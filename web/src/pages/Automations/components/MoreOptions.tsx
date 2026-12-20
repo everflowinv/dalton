@@ -27,7 +27,8 @@ import ReportProfileFields from '@/components/dalton/ReportProfileFields';
 // DALTON-HOOK(dalton-notify): detect built-in dalton-* automations and routed custom tasks managed by Dalton notify settings
 import { isDaltonNotifyManagedTask } from '@/lib/dalton/automationNotify';
 import { formatAntigravityVariantLabel, inspectSavedAntigravityModel } from '@/lib/antigravitySeries';
-import { effortLabelFor, effortOptions, resolveEffort } from '@/lib/modelTuning';
+import { effortLabelFor, effortOptions } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 import { cn } from '@/lib/utils';
 import type { Automation, DeliveryAttempt } from '@/types/automation';
 import { useAutomationPlace } from '../hooks/useAutomationPlace';
@@ -338,10 +339,10 @@ export default function MoreOptions({
 
         {/* DALTON-HOOK(automation-effort): reasoning effort dropdown for non-Antigravity models and account default */}
         {showEffortSelector && (
-          <FormRow label={t('chat.modelSelector.reasoningEffort')}>
+          <FormRow label={t('chatView:chat.modelSelector.reasoningEffort')}>
             <div className="max-w-sm">
               <NativeSelect
-                aria-label={t('chat.modelSelector.reasoningEffort')}
+                aria-label={t('chatView:chat.modelSelector.reasoningEffort')}
                 value={form.reasoning_effort ?? ''}
                 onChange={(e) => {
                   const next = e.target.value || null;

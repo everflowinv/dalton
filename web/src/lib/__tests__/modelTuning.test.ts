@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { EFFORT_ORDER, TUNING_FIELDS, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
+import { EFFORT_ORDER, TUNING_FIELDS, offersPersistent, persistentClosed, turnModelsOf, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 import type { ModelProfile, TuningField } from '@/lib/modelTuning';
 
 /**

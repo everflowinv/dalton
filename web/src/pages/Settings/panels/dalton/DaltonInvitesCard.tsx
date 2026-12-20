@@ -236,14 +236,14 @@ export function DaltonInvitesCard({
         <DaltonInlineNotice tone="error">
           {isForbiddenError(createMutation.error) && apiErrorDetail(createMutation.error) != null
             ? formatApiErrorDetail(createMutation.error)
-            : t('dalton.common.saveFailed')}
+            : t('dalton:common.saveFailed')}
         </DaltonInlineNotice>
       )}
       {revokeMutation.isError && (
         <DaltonInlineNotice tone="error">
           {isForbiddenError(revokeMutation.error) && apiErrorDetail(revokeMutation.error) != null
             ? formatApiErrorDetail(revokeMutation.error)
-            : t('dalton.common.saveFailed')}
+            : t('dalton:common.saveFailed')}
         </DaltonInlineNotice>
       )}
 
@@ -283,9 +283,9 @@ export function DaltonInvitesCard({
       )}
 
       {invitesQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : invitesQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
       ) : (
         <DaltonKeyValueList isEmpty={invites.length === 0} empty={t('auth.invites.empty')}>
           {invites.map((item) => {

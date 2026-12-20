@@ -594,8 +594,8 @@ function FileHeaderActions({
             <button
               onClick={() => openUnshareOnly(unsharePath ?? selectedFile)}
               className="file-panel-icon-btn tap-target"
-              title={t('artifact.unshareOnly')}
-              aria-label={t('artifact.unshareOnly')}
+              title={t('filePanel:artifact.unshareOnly')}
+              aria-label={t('filePanel:artifact.unshareOnly')}
               disabled={isPendingHtmlDoc}
             >
               <Link2Off className="h-4 w-4" />
@@ -614,8 +614,8 @@ function FileHeaderActions({
             <button
               onClick={() => openPublish(selectedFile)}
               className="file-panel-icon-btn"
-              title={t('artifact.publish')}
-              aria-label={t('artifact.publish')}
+              title={t('filePanel:artifact.publish')}
+              aria-label={t('filePanel:artifact.publish')}
               disabled={isPendingHtmlDoc}
             >
               <Link2 className="h-4 w-4" />
@@ -715,10 +715,10 @@ export function useArtifactMenuState({
   const goesLine = !goesTo
     ? null
     : sameTarget(beside, goesTo.target)
-      ? t('artifact.commentsGoHere')
+      ? t('filePanel:artifact.commentsGoHere')
       : !('threadId' in goesTo.target)
-        ? t('artifact.commentsGoNew')
-        : t('artifact.commentsGoTo', { thread: goesTo.label });
+        ? t('filePanel:artifact.commentsGoNew')
+        : t('filePanel:artifact.commentsGoTo', { thread: goesTo.label });
   const bound = artifact?.bound_thread_id ?? null;
   // DALTON-HOOK(mobile-web): shared bind/unbind visibility and mutation handlers for desktop & mobile HTML menus
   const showBind = Boolean(canBind && besideThreadId);
@@ -734,7 +734,7 @@ export function useArtifactMenuState({
   const onUnbind = () => {
     if (!artifactId) return;
     unbind.mutate(artifactId, {
-      onError: () => toast({ description: t('artifact.unbindFailed'), variant: 'destructive' }),
+      onError: () => toast({ description: t('filePanel:artifact.unbindFailed'), variant: 'destructive' }),
     });
   };
 
@@ -774,7 +774,7 @@ function ArtifactMenu({ workspaceId, path, onPublish, disabled = false }: {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button className="file-panel-icon-btn" title={t('artifact.publish')} aria-label={t('artifact.publish')} disabled={disabled}>
+        <button className="file-panel-icon-btn" title={t('filePanel:artifact.publish')} aria-label={t('filePanel:artifact.publish')} disabled={disabled}>
           <Link2 className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
@@ -782,7 +782,7 @@ function ArtifactMenu({ workspaceId, path, onPublish, disabled = false }: {
         <DropdownMenuItem onSelect={() => onPublish(path)}>
           <Link2 className="h-3.5 w-3.5" />
           {/* DALTON-HOOK(monitors): show Manage label for active shares and historical public monitors */}
-          {menu.artifact?.shared || menu.hasPublicMonitor ? t('artifact.manage') : t('artifact.publishEllipsis')}
+          {menu.artifact?.shared || menu.hasPublicMonitor ? t('filePanel:artifact.manage') : t('filePanel:artifact.publishEllipsis')}
         </DropdownMenuItem>
         {(menu.goesLine || menu.showBind || menu.showUnbind) && <DropdownMenuSeparator />}
         {menu.goesLine && (
@@ -799,7 +799,7 @@ function ArtifactMenu({ workspaceId, path, onPublish, disabled = false }: {
         {menu.showUnbind && (
           <DropdownMenuItem onSelect={menu.onUnbind}>
             <PinOff className="h-3.5 w-3.5" />
-            {t('artifact.unbind')}
+            {t('filePanel:artifact.unbind')}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

@@ -173,7 +173,7 @@ describe('DaltonNotifyTargetsCard', () => {
     fireEvent.click(accountToggle);
     expect(h.mutateAsync).not.toHaveBeenCalled();
 
-    const confirmBtn = await screen.findByRole('button', { name: 'dalton.common.confirm' });
+    const confirmBtn = await screen.findByRole('button', { name: 'dalton:common.confirm' });
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -194,7 +194,7 @@ describe('DaltonNotifyTargetsCard', () => {
     expect(h.mutateAsync).not.toHaveBeenCalled();
 
     const confirmBtns = await screen.findAllByRole('button', {
-      name: 'dalton.notifyTargets.removeLabel',
+      name: 'dalton:notifyTargets.removeLabel',
     });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
 
@@ -209,14 +209,14 @@ describe('DaltonNotifyTargetsCard', () => {
     delete h.prefs.model_preference.dalton_notify_enabled;
     const { unmount } = renderCard(false);
     expect(
-      await screen.findByRole('switch', { name: 'dalton.notifyTargets.masterSwitchLabel' }),
+      await screen.findByRole('switch', { name: 'dalton:notifyTargets.masterSwitchLabel' }),
     ).toHaveAttribute('aria-checked', 'false');
     unmount();
 
     h.prefs.model_preference.dalton_notify_enabled = null;
     renderCard(false);
     expect(
-      await screen.findByRole('switch', { name: 'dalton.notifyTargets.masterSwitchLabel' }),
+      await screen.findByRole('switch', { name: 'dalton:notifyTargets.masterSwitchLabel' }),
     ).toHaveAttribute('aria-checked', 'false');
   });
 
@@ -228,12 +228,12 @@ describe('DaltonNotifyTargetsCard', () => {
 
     fireEvent.change(input, { target: { value: 'feishu:chat:oc_group1' } });
     fireEvent.click(addBtn);
-    expect(await screen.findByRole('alert')).toHaveTextContent('dalton.notifyTargets.groupTargetHint');
+    expect(await screen.findByRole('alert')).toHaveTextContent('dalton:notifyTargets.groupTargetHint');
     expect(h.mutateAsync).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: 'discord:channel:123456' } });
     fireEvent.click(addBtn);
-    expect(await screen.findByRole('alert')).toHaveTextContent('dalton.notifyTargets.groupTargetHint');
+    expect(await screen.findByRole('alert')).toHaveTextContent('dalton:notifyTargets.groupTargetHint');
     expect(h.mutateAsync).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: 'feishu:user:ou_newuser' } });
@@ -337,10 +337,10 @@ describe('DaltonNotifyTargetsCard', () => {
     const { unmount } = renderCard(true);
 
     const inputOff = screen.getByTestId('dalton-notify-manual-input');
-    expect(inputOff).toHaveAttribute('placeholder', 'dalton.notifyTargets.manualAddPlaceholder');
+    expect(inputOff).toHaveAttribute('placeholder', 'dalton:notifyTargets.manualAddPlaceholder');
     fireEvent.change(inputOff, { target: { value: 'weixin:user:wx_unallowed' } });
     fireEvent.click(screen.getByTestId('dalton-notify-manual-add'));
-    expect(await screen.findByText('dalton.notifyTargets.manualAddError')).toBeInTheDocument();
+    expect(await screen.findByText('dalton:notifyTargets.manualAddError')).toBeInTheDocument();
     expect(h.mutateAsync).not.toHaveBeenCalled();
     unmount();
 
@@ -350,7 +350,7 @@ describe('DaltonNotifyTargetsCard', () => {
     const inputOn = screen.getByTestId('dalton-notify-manual-input');
     expect(inputOn).toHaveAttribute(
       'placeholder',
-      'dalton.notifyTargets.manualAddPlaceholderWithWeixin',
+      'dalton:notifyTargets.manualAddPlaceholderWithWeixin',
     );
     fireEvent.change(inputOn, { target: { value: 'weixin:user:wx_me_1' } });
     fireEvent.click(screen.getByTestId('dalton-notify-manual-add'));
@@ -390,7 +390,7 @@ describe('DaltonNotifyTargetsCard', () => {
     await screen.findByTestId('dalton-notify-bound-weixin');
     fireEvent.click(screen.getByRole('switch', { name: 'Alice WX' }));
     expect(
-      await screen.findByText('dalton.notifyTargets.disableBoundWeixinConfirmWithCount:2'),
+      await screen.findByText('dalton:notifyTargets.disableBoundWeixinConfirmWithCount:2'),
     ).toBeInTheDocument();
     unmount();
 
@@ -399,7 +399,7 @@ describe('DaltonNotifyTargetsCard', () => {
     await screen.findByTestId('dalton-notify-bound-weixin');
     fireEvent.click(screen.getByRole('switch', { name: 'Alice WX' }));
     expect(
-      await screen.findByText('dalton.notifyTargets.disableBoundWeixinConfirm'),
+      await screen.findByText('dalton:notifyTargets.disableBoundWeixinConfirm'),
     ).toBeInTheDocument();
   });
 
@@ -454,7 +454,7 @@ describe('DaltonNotifyTargetsCard', () => {
     await screen.findByTestId('dalton-notify-bound-weixin');
     fireEvent.click(screen.getByRole('switch', { name: 'Alice WX' }));
     expect(
-      await screen.findByText('dalton.notifyTargets.disableBoundWeixinConfirmWithCount:1'),
+      await screen.findByText('dalton:notifyTargets.disableBoundWeixinConfirmWithCount:1'),
     ).toBeInTheDocument();
   });
 

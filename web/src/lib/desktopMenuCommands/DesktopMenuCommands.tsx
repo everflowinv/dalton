@@ -1,9 +1,11 @@
 import { lazy, Suspense, type ReactElement } from 'react';
 import { canReceiveMenuCommands, isMainWindow } from '@/lib/desktop';
 
+import { withCopy } from '@/i18n'; // DALTON-HOOK(i18n)
+
 // Loaded only inside a shell that sends menu commands, so a browser build
 // carries none of it on first load.
-const MenuCommandHandler = lazy(() => import('./MenuCommandHandler'));
+const MenuCommandHandler = lazy(withCopy(() => import('./MenuCommandHandler'), ['commandPalette']));
 
 /**
  * The shell's menu commands (New Thread, Go › Market, a notification's Open),

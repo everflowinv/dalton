@@ -429,7 +429,7 @@ describe('DaltonCoverageCard', () => {
     const loadingCard = screen.getByTestId('dalton-coverage-card');
     expect(loadingCard).toBeInTheDocument();
     expect(loadingCard).toHaveAttribute('id', 'dalton-coverage');
-    expect(screen.getByText('dalton.common.loading')).toBeInTheDocument();
+    expect(screen.getByText('dalton:common.loading')).toBeInTheDocument();
     loading.unmount();
 
     h.unitsLoading = false;

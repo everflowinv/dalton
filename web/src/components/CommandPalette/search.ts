@@ -102,7 +102,7 @@ export function mergeThreads(
 
 /** The row at a capped group's end that opens the whole group. */
 export function showAllRow(kind: SearchKind, t: T): PaletteItem {
-  const title = t(`palette.showAll.${kind}`);
+  const title = t(`commandPalette:palette.showAll.${kind}`);
   return {
     id: `more:${kind}`,
     icon: ChevronsRight,
@@ -119,7 +119,7 @@ export function daltonDocGroup(
 ): PaletteGroup {
   return {
     id: kind,
-    label: t(`palette.group.${kind}`),
+    label: t(`commandPalette:palette.group.${kind}`),
     open: { kind, via: 'drill' },
     items,
   };
@@ -127,7 +127,7 @@ export function daltonDocGroup(
 
 /** A server kind's group in a view of everything: its first rows, then Show all when it holds more. */
 export function serverGroup(kind: SearchKind, items: PaletteItem[], more: boolean, t: T): PaletteGroup {
-  return { id: kind, label: t(`palette.group.${kind}`), open: { kind, via: 'drill' }, items: more ? [...items, showAllRow(kind, t)] : items };
+  return { id: kind, label: t(`commandPalette:palette.group.${kind}`), open: { kind, via: 'drill' }, items: more ? [...items, showAllRow(kind, t)] : items };
 }
 
 /** A pack's kind's matches in a view of everything, with its group's header. */
@@ -187,14 +187,14 @@ export function arrangeSearch(
   // DALTON-HOOK(global-search): place File content right after Files
   const fileContentGroup = daltonDocGroup('fileContent', found.fileContent ?? [], t);
   return [
-    { id: 'top', label: t('palette.group.topHit'), items: top ? [top.item] : [] },
+    { id: 'top', label: t('commandPalette:palette.group.topHit'), items: top ? [top.item] : [] },
     ...(['threads', 'turns', 'files'] as const).map((kind) => serverGroup(kind, rest(found[kind]), found[kind].length > 0 && more[kind], t)),
     fileContentGroup,
     ...kindGroups(true),
-    group('workspaces', t('palette.group.workspaces'), found.workspaces),
-    group('skills', t('palette.group.skills'), found.skills),
-    group('places', t('palette.group.places'), found.places),
-    group('actions', t('palette.group.actions'), found.actions),
+    group('workspaces', t('commandPalette:palette.group.workspaces'), found.workspaces),
+    group('skills', t('commandPalette:palette.group.skills'), found.skills),
+    group('places', t('commandPalette:palette.group.places'), found.places),
+    group('actions', t('commandPalette:palette.group.actions'), found.actions),
     ...kindGroups(false),
   ].filter((g) => g.items.length > 0);
 }

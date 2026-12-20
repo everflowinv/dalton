@@ -211,7 +211,7 @@ describe('DaltonSystemJobsCard', () => {
     expect(await screen.findByText('Sector Track')).toBeInTheDocument();
     expect(screen.queryByText('Company Track')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'dalton.systemJobs.showLogs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'dalton:systemJobs.showLogs' }));
     expect(await screen.findByText('ok line 1')).toBeInTheDocument();
   });
 });

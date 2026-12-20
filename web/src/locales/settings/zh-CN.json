@@ -418,13 +418,9 @@
   "timezoneDesc": "日期和时间按此时区显示。",
   "desktopGroup": "桌面应用",
   "helpGroup": "帮助",
-  "helpDocs": "使用文档与更新",
-  "helpDocsDesc": "查看使用指南、新功能与更新日志。",
   "displayGroup": "显示",
   "themeDesc": "浅色或深色。自动则跟随系统设置。",
   "fontSizeDesc": "在此设备上缩放整个应用的文字。",
-  "pageTabs": "顶部页面标签",
-  "pageTabsDesc": "在窗口顶部以标签栏展示已打开的页面，方便在对话、行情和仪表盘之间切换。",
   "repliesGroup": "Agent 回复时",
   "composerGroup": "输入框",
   "artifacts": {
@@ -564,6 +560,38 @@
     "list": "你的计算机",
     "loadFailed": "无法加载你的计算机。"
   },
+  "portal": {
+    "unavailable": "账户页面无法在此处打开。",
+    "openInNewTab": "在新标签页中打开"
+  },
+  "menubar": {
+    "open": "打开 {{brand}}",
+    "settings": "桌面应用设置",
+    "agent": {
+      "title": "Agent",
+      "running": "运行中",
+      "needsInput": "等待输入",
+      "finished": "已完成，未查看",
+      "untitled": "未命名对话",
+      "empty": "没有正在运行或等待您处理的任务。",
+      "more": "还有 {{count}} 个"
+    },
+    "signedOut": {
+      "title": "登录 {{brand}}",
+      "body": "登录后，这里会显示 Agent 的工作进度。",
+      "action": "登录"
+    }
+  },
+  "desktopApp": {
+    "untitledThread": "未命名对话"
+  },
+  "vendorTerms": {
+    "notification": "你的 Agent 需要你接受 {{name}} 的服务条款"
+  },
+  "helpDocs": "使用文档与更新",
+  "helpDocsDesc": "查看使用指南、新功能与更新日志。",
+  "pageTabs": "顶部页面标签",
+  "pageTabsDesc": "在窗口顶部以标签栏展示已打开的页面，方便在对话、行情和仪表盘之间切换。",
   "xaiConnectTitle": "连接 xAI Grok（SuperGrok）",
   "connectedAccounts": "已连接账户",
   "connectedAccountsDesc": "连接外部账户以通过您的现有订阅使用模型。",
@@ -1821,9 +1849,5 @@
     "statusUnavailable": "团队凭据状态暂时读取不到，请稍后刷新"
   },
   "daltonAuthOnly": "此页面仅在 {{brand}} 团队版提供",
-  "portal": {
-    "unavailable": "账户页面无法在此处打开。",
-    "openInNewTab": "在新标签页中打开"
-  },
   "capabilitiesUnread": "无法读取部署设置，部分设置项暂时没有显示。"
 }

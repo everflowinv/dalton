@@ -268,7 +268,7 @@ export function ModelSelector({
                   })}
                   {lockedOptions.map((opt) => (
                     <option key={opt.value} value={opt.value} disabled>
-                      {opt.label} · {t("payer.locked")}
+                      {opt.label} · {t("models:payer.locked")}
                     </option>
                   ))}
                 </optgroup>
@@ -278,7 +278,7 @@ export function ModelSelector({
           {/* DALTON-HOOK(antigravity-series): companion effort dropdown for selected Antigravity series */}
           {showSeriesEffortPicker && selectedHit && (
             <Select
-              aria-label={`${label ?? ariaLabel ?? selectedHit.displayName} ${t("chat.modelSelector.reasoningEffort")}`}
+              aria-label={`${label ?? ariaLabel ?? selectedHit.displayName} ${t("chatView:chat.modelSelector.reasoningEffort")}`}
               value={selectedHit.effort}
               onChange={(e) => {
                 const nextEffort = e.target.value
@@ -291,7 +291,7 @@ export function ModelSelector({
               {seriesEfforts.map((lv) => {
                 const effLabel = effortLabelFor(t, lv) ?? lv
                 const text = lv === seriesDefaultEffort
-                  ? `${effLabel} (${t("chat.modelSelector.defaultBadge")})`
+                  ? `${effLabel} (${t("chatView:chat.modelSelector.defaultBadge")})`
                   : effLabel
                 return (
                   <option key={lv} value={lv}>

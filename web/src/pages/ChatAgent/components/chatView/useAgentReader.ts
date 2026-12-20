@@ -19,7 +19,7 @@ export function useAgentReader(
   runsOf: (id: string) => readonly TaskRun[],
 ) {
   const { t } = useTranslation();
-  const worker = t('chat.worker');
+  const worker = t('chatView:chat.worker');
   const project = useMemo(() => createAgentProjector(worker), [worker]);
   return useCallback((id: string) => {
     const card = cards[`subagent-${id}`]?.subagentData;

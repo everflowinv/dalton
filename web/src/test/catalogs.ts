@@ -41,3 +41,9 @@ export function lookup(catalog: unknown, key: string): unknown {
     catalog,
   );
 }
+
+// DALTON-HOOK(i18n): a key in the namespace its separator names (colon: that namespace, dot: the main catalog), as the app reads it
+export function lookupKey(lng: 'en-US' | 'zh-CN', key: string): unknown {
+  const colon = key.indexOf(':');
+  return colon > 0 ? lookup(resources[lng][key.slice(0, colon)], key.slice(colon + 1)) : lookup(resources[lng].translation, key);
+}

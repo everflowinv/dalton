@@ -80,7 +80,7 @@ describe('DaltonFeishuGroupsCard', () => {
     fireEvent.click(btn1);
     expect(h.sendTest).toHaveBeenCalledWith('feishu:chat:oc_g1');
     expect(btn1).toBeDisabled();
-    expect(btn1).toHaveTextContent('dalton.notifyTargets.testing');
+    expect(btn1).toHaveTextContent('dalton:notifyTargets.testing');
 
     resolveFirst({ ok: true, detail: null, error_code: null });
     expect(await screen.findByTestId('dalton-feishu-group-test-ok-oc_g1')).toBeInTheDocument();
@@ -97,6 +97,6 @@ describe('DaltonFeishuGroupsCard', () => {
   it('renders empty state cleanly without OpenClaw jargon', async () => {
     h.fetchGroups.mockResolvedValueOnce({ ok: true, groups: [] });
     renderCard();
-    expect(await screen.findByText('dalton.feishuGroups.empty')).toBeInTheDocument();
+    expect(await screen.findByText('dalton:feishuGroups.empty')).toBeInTheDocument();
   });
 });

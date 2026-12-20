@@ -2,7 +2,7 @@ import type { AntigravitySeriesEntry } from '@/api/model';
 import type { CustomModelEntry, ProviderModelsData } from '@/components/model/types';
 import { getModelDisplayName } from '@/components/ui/chat-input.helpers';
 import { customPairKey, type ModelMetadataEntry } from '@/hooks/useFilteredModels';
-import { EFFORT_ORDER, effortLabelFor, resolveEffort } from '@/lib/modelTuning';
+import { EFFORT_ORDER, effortLabelFor, resolveEffort } from '@/lib/effortLabels';
 
 export const ANTIGRAVITY_PROVIDER = 'antigravity-oauth';
 

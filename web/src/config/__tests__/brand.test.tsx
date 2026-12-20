@@ -236,11 +236,11 @@ describe('brand configuration (VITE_BRAND_NAME & VITE_BRAND_MARK)', () => {
     const { default: i18nDefault, initI18n: initDefault } = await import('@/i18n');
     await initDefault(catalogs);
     await i18nDefault.changeLanguage('en-US');
-    expect(i18nDefault.t('workspace.welcomeTitle')).toBe('Welcome to LangAlpha');
+    expect(i18nDefault.t('workspaces:workspace.welcomeTitle')).toBe('Welcome to LangAlpha');
     expect(i18nDefault.t('shareLink.goToLangAlpha')).toBe('Go to LangAlpha');
 
     await i18nDefault.changeLanguage('zh-CN');
-    expect(i18nDefault.t('workspace.welcomeTitle')).toBe('欢迎使用 LangAlpha');
+    expect(i18nDefault.t('workspaces:workspace.welcomeTitle')).toBe('欢迎使用 LangAlpha');
     expect(i18nDefault.t('shareLink.goToLangAlpha')).toBe('前往 LangAlpha');
 
     vi.stubEnv('VITE_BRAND_NAME', 'Everflow');
@@ -249,11 +249,11 @@ describe('brand configuration (VITE_BRAND_NAME & VITE_BRAND_MARK)', () => {
     const { default: i18n, initI18n } = await import('@/i18n');
     await initI18n(catalogs);
     await i18n.changeLanguage('en-US');
-    expect(i18n.t('workspace.welcomeTitle')).toBe('Welcome to Everflow');
+    expect(i18n.t('workspaces:workspace.welcomeTitle')).toBe('Welcome to Everflow');
     expect(i18n.t('shareLink.goToLangAlpha')).toBe('Go to Everflow');
 
     await i18n.changeLanguage('zh-CN');
-    expect(i18n.t('workspace.welcomeTitle')).toBe('欢迎使用 Everflow');
+    expect(i18n.t('workspaces:workspace.welcomeTitle')).toBe('欢迎使用 Everflow');
     expect(i18n.t('shareLink.goToLangAlpha')).toBe('前往 Everflow');
   });
 
@@ -370,9 +370,9 @@ describe('copy under another name', () => {
   });
 
   it.each([
-    ['a base string', 'menubar.open', 'Open Acme', '打开 Acme'],
+    ['a base string', 'settings:menubar.open', 'Open Acme', '打开 Acme'],
     ['a base namespace string', 'settings:localeDesc', 'The language Acme is shown in.', 'Acme 界面显示的语言。'],
-    ['a pack fragment string', 'menubar.portfolio.add', 'Add holdings in Acme', '在 Acme 中添加持仓'],
+    ['a pack fragment string', 'settings:menubar.portfolio.add', 'Add holdings in Acme', '在 Acme 中添加持仓'],
     ["a pack's own namespace", 'dashboard:title', 'Acme', 'Acme'],
     ['a reworded string', 'brandTest:greeting', 'Welcome to Acme', '欢迎使用 Acme'],
   ])('%s shows the other name', (_, key, en, zh) => {
@@ -383,13 +383,13 @@ describe('copy under another name', () => {
   it('keeps the variables a call passes', () => {
     expect(i18n.getFixedT('en-US')('kit.noAnswer', { method: 'quote' })).toBe('Acme did not answer quote');
     expect(i18n.getFixedT('zh-CN')('kit.noAnswer', { method: 'quote' })).toBe('Acme 未响应 quote');
-    expect(i18n.getFixedT('en-US')('computer.reconnect.onThatMac', { name: 'Studio' })).toBe(
+    expect(i18n.getFixedT('en-US')('computers:computer.reconnect.onThatMac', { name: 'Studio' })).toBe(
       'Studio is connected by the Acme app on its Mac. Open Acme on that Mac and choose Reconnect there.',
     );
   });
 
   it('lets a t() call name it otherwise', () => {
-    expect(i18n.getFixedT('en-US')('menubar.open', { brand: 'Other' })).toBe('Open Other');
+    expect(i18n.getFixedT('en-US')('settings:menubar.open', { brand: 'Other' })).toBe('Open Other');
   });
 
   it.each(LOCALES)('fills a <Trans> string in %s, with and without its own values', async (lng) => {

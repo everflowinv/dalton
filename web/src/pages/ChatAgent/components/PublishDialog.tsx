@@ -1001,9 +1001,9 @@ function PublishReview({ open, workspaceId, path, busyRef, onClose, unshareOnly 
     hasVisibilityDraft: visibilityDraft !== null,
   });
   const stateHint = publishStatus.hintKind === 'paused'
-    ? t('organization.share.pausedShort', { whoMid: setterName(RULE.publicLinks).mid })
+    ? t('org:organization.share.pausedShort', { whoMid: setterName(RULE.publicLinks).mid })
     : publishStatus.hintKind === 'orgMembers'
-      ? orgT('organization.share.fileMembersHint')
+      ? orgT('org:organization.share.fileMembersHint')
       : t(publishStatus.hintKey ?? 'publish:privateHint', publishStatus.hintParams);
 
   const listHeading = !monitorPublished && !shared

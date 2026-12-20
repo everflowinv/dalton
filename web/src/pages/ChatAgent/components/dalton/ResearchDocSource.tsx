@@ -39,10 +39,10 @@ export function ResearchDocSource({
   const title =
     record.title ||
     record.identifier ||
-    t('chat.sources.unknownSource', { defaultValue: 'Research Document' });
+    t('chatView:chat.sources.unknownSource', { defaultValue: 'Research Document' });
   const identityKey = record.detail || '';
   const badgeLabel = identityKey
-    ? t(`dalton.sources.identity.${identityKey}`, {
+    ? t(`dalton:sources.identity.${identityKey}`, {
         defaultValue: IDENTITY_LABELS_ZH[identityKey] || identityKey,
       })
     : '';
@@ -69,7 +69,7 @@ export function ResearchDocSource({
       <button
         type="button"
         onClick={() => onOpenRecord(record)}
-        aria-label={`${title} — ${t('chat.sources.viewDetails', { defaultValue: 'View details' })}`}
+        aria-label={`${title} — ${t('chatView:chat.sources.viewDetails', { defaultValue: 'View details' })}`}
         className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-hidden cursor-pointer focus-visible:ring-2 focus-visible:ring-ring rounded-md"
       >
         <span
@@ -116,8 +116,8 @@ export function ResearchDocSource({
         <button
           type="button"
           onClick={handleCopyId}
-          title={t('dalton.sources.copyId', { id: record.identifier })}
-          aria-label={t('dalton.sources.copyId', { id: record.identifier })}
+          title={t('dalton:sources.copyId', { id: record.identifier })}
+          aria-label={t('dalton:sources.copyId', { id: record.identifier })}
           className="tap-target relative z-10 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-75 hover:opacity-100 hover:bg-(--color-bg-subtle) cursor-pointer"
           style={{ color: 'var(--color-text-tertiary)' }}
         >
@@ -128,7 +128,7 @@ export function ResearchDocSource({
 
       {accessCount > 1 && <TagBadge soft>×{accessCount}</TagBadge>}
 
-      {subagent && <TagBadge soft>{t('chat.sources.subagent')}</TagBadge>}
+      {subagent && <TagBadge soft>{t('chatView:chat.sources.subagent')}</TagBadge>}
 
       <ChevronRight
         aria-hidden="true"

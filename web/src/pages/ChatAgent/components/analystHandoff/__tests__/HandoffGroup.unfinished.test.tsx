@@ -34,8 +34,8 @@ describe('HandoffGroup: an unfinished report', () => {
     renderWithProviders(
       <HandoffGroup views={[view({ id: 'a' }), view({ id: 'b', unfinished: true })]} />,
     );
-    expect(screen.getByText('chat.analystCard.summaryFinished:1')).toBeInTheDocument();
-    expect(screen.getByText('chat.analystCard.summaryUnfinished:1')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.summaryFinished:1')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.analystCard.summaryUnfinished:1')).toBeInTheDocument();
   });
 
   it('keeps the ring in its row, not the done glyph', () => {

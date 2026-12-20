@@ -159,7 +159,7 @@ describe('ProviderRow (muse-oauth subscription & usage)', () => {
     renderRow(makeMuseItem());
 
     expect(screen.getByTestId('dalton-provider-probe-error-muse-oauth')).toHaveTextContent(
-      'dalton.providers.probeFailed:Network timeout',
+      'dalton:providers.probeFailed:Network timeout',
     );
     const probeBtn = screen.getByTestId('dalton-provider-probe-muse-oauth');
     expect(probeBtn).toBeEnabled();

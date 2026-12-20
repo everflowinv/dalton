@@ -11,7 +11,7 @@ import { withCopy } from '@/i18n';
 // app down with it, and the next open asks for the code afresh: a lazy
 // component keeps whatever its one load gave it, so a new one is made.
 // DALTON-HOOK(i18n): CommandPalette reaches McpPrimitives ('mcp') in Dalton chunk graph
-const loadPalette = withCopy(() => import('./CommandPalette'), ['mcp', 'settings', 'setup', ...__PACK_COPY_PALETTE__]);
+const loadPalette = withCopy(() => import('./CommandPalette'), ['commandPalette', 'computers', 'dalton', 'mcp', 'models', 'settings', 'setup', 'welcome', ...__PACK_COPY_PALETTE__]);
 interface PaletteProps {
   open: boolean;
   onClose: () => void;

@@ -19,29 +19,29 @@ const ACTION_ICON: Record<WatchlistProposalActionType, typeof ListChecks> = {
 };
 
 const TIER_KEY: Record<string, string> = {
-  core: 'chat.watchlistConfirm.tiers.core',
-  watch: 'chat.watchlistConfirm.tiers.watch',
-  radar: 'chat.watchlistConfirm.tiers.radar',
+  core: 'chatView:chat.watchlistConfirm.tiers.core',
+  watch: 'chatView:chat.watchlistConfirm.tiers.watch',
+  radar: 'chatView:chat.watchlistConfirm.tiers.radar',
 };
 
 function formatTaskNameLabel(name: string, t: (k: string) => string): string {
   const lower = name.toLowerCase();
-  if (lower.endsWith('-watch')) return t('chat.watchlistConfirm.tasks.watch');
-  if (lower.endsWith('-delta')) return t('chat.watchlistConfirm.tasks.delta');
+  if (lower.endsWith('-watch')) return t('chatView:chat.watchlistConfirm.tasks.watch');
+  if (lower.endsWith('-delta')) return t('chatView:chat.watchlistConfirm.tasks.delta');
   if (lower.endsWith('-move-up') || lower.endsWith('-move-down')) {
-    return t('chat.watchlistConfirm.tasks.move');
+    return t('chatView:chat.watchlistConfirm.tasks.move');
   }
-  if (lower.includes('-earn-')) return t('chat.watchlistConfirm.tasks.earnings');
+  if (lower.includes('-earn-')) return t('chatView:chat.watchlistConfirm.tasks.earnings');
   return name;
 }
 
 const CHANGE_LABEL_KEY: Record<string, string> = {
-  create: 'chat.watchlistConfirm.changeLabels.create',
-  update: 'chat.watchlistConfirm.changeLabels.update',
-  resume: 'chat.watchlistConfirm.changeLabels.resume',
-  pause: 'chat.watchlistConfirm.changeLabels.pause',
-  preserve_user_pause: 'chat.watchlistConfirm.changeLabels.preserveUserPause',
-  preserve_handoff_pause: 'chat.watchlistConfirm.changeLabels.preserveHandoff',
+  create: 'chatView:chat.watchlistConfirm.changeLabels.create',
+  update: 'chatView:chat.watchlistConfirm.changeLabels.update',
+  resume: 'chatView:chat.watchlistConfirm.changeLabels.resume',
+  pause: 'chatView:chat.watchlistConfirm.changeLabels.pause',
+  preserve_user_pause: 'chatView:chat.watchlistConfirm.changeLabels.preserveUserPause',
+  preserve_handoff_pause: 'chatView:chat.watchlistConfirm.changeLabels.preserveHandoff',
 };
 
 function formatTaskChangeLabel(change: string, t: (k: string) => string): string {
@@ -87,21 +87,21 @@ export function WatchlistConfirmCard({
   } = proposalData;
 
   const Icon = ACTION_ICON[actionType] ?? ListChecks;
-  const title = name || t(`chat.watchlistConfirm.actions.${actionType}`);
+  const title = name || t(`chatView:chat.watchlistConfirm.actions.${actionType}`);
   const isPartial = status === 'approved' && reconcile_status === 'partial' && !retryDone;
 
   const settledLabel =
     status === 'approved'
       ? isPartial
-        ? t('chat.watchlistConfirm.settled.partial')
-        : t('chat.watchlistConfirm.settled.approved')
+        ? t('chatView:chat.watchlistConfirm.settled.partial')
+        : t('chatView:chat.watchlistConfirm.settled.approved')
       : status === 'failed'
         ? failure_code === 'scope_changed'
-          ? t('chat.watchlistConfirm.settled.scopeChanged')
+          ? t('chatView:chat.watchlistConfirm.settled.scopeChanged')
           : failure_error
-            ? t('chat.watchlistConfirm.settled.failedWithReason', { reason: failure_error })
-            : t('chat.watchlistConfirm.settled.failed')
-        : t('chat.watchlistConfirm.settled.rejected');
+            ? t('chatView:chat.watchlistConfirm.settled.failedWithReason', { reason: failure_error })
+            : t('chatView:chat.watchlistConfirm.settled.failed')
+        : t('chatView:chat.watchlistConfirm.settled.rejected');
 
   const handleRetryReconcile = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -114,14 +114,14 @@ export function WatchlistConfirmCard({
         setRetryDone(true);
       } else if (res && (res.status === 'running' || res.claimed === false)) {
         setRetryDone(false);
-        setRetryError(t('chat.watchlistConfirm.retryRunningError'));
+        setRetryError(t('chatView:chat.watchlistConfirm.retryRunningError'));
       } else {
         setRetryDone(false);
-        setRetryError(t('chat.watchlistConfirm.retryPartialError'));
+        setRetryError(t('chatView:chat.watchlistConfirm.retryPartialError'));
       }
     } catch {
       setRetryDone(false);
-      setRetryError(t('chat.watchlistConfirm.retryFailedError'));
+      setRetryError(t('chatView:chat.watchlistConfirm.retryFailedError'));
     } finally {
       setRetrying(false);
     }
@@ -135,16 +135,16 @@ export function WatchlistConfirmCard({
 
   const summaryParts: string[] = [];
   if ((task_summary?.create_count ?? 0) > 0) {
-    summaryParts.push(t('chat.watchlistConfirm.summary.create', { count: task_summary!.create_count }));
+    summaryParts.push(t('chatView:chat.watchlistConfirm.summary.create', { count: task_summary!.create_count }));
   }
   if ((task_summary?.update_count ?? 0) > 0) {
-    summaryParts.push(t('chat.watchlistConfirm.summary.update', { count: task_summary!.update_count }));
+    summaryParts.push(t('chatView:chat.watchlistConfirm.summary.update', { count: task_summary!.update_count }));
   }
   if ((task_summary?.resume_count ?? 0) > 0) {
-    summaryParts.push(t('chat.watchlistConfirm.summary.resume', { count: task_summary!.resume_count }));
+    summaryParts.push(t('chatView:chat.watchlistConfirm.summary.resume', { count: task_summary!.resume_count }));
   }
   if ((task_summary?.pause_count ?? 0) > 0) {
-    summaryParts.push(t('chat.watchlistConfirm.summary.pause', { count: task_summary!.pause_count }));
+    summaryParts.push(t('chatView:chat.watchlistConfirm.summary.pause', { count: task_summary!.pause_count }));
   }
 
   const details = (
@@ -162,51 +162,51 @@ export function WatchlistConfirmCard({
           }}
         >
           <div className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {t('chat.watchlistConfirm.policyDiffTitle')}
+            {t('chatView:chat.watchlistConfirm.policyDiffTitle')}
           </div>
           {(
             [
               [
-                t('chat.watchlistConfirm.tasks.watch'),
-                policy_diff.before.watch_enabled ? policy_diff.before.watch_cron || 'ON' : t('chat.watchlistConfirm.policyOff'),
-                policy_diff.after.watch_enabled ? policy_diff.after.watch_cron || 'ON' : t('chat.watchlistConfirm.policyOff'),
+                t('chatView:chat.watchlistConfirm.tasks.watch'),
+                policy_diff.before.watch_enabled ? policy_diff.before.watch_cron || 'ON' : t('chatView:chat.watchlistConfirm.policyOff'),
+                policy_diff.after.watch_enabled ? policy_diff.after.watch_cron || 'ON' : t('chatView:chat.watchlistConfirm.policyOff'),
               ],
               [
-                t('chat.watchlistConfirm.tasks.delta'),
+                t('chatView:chat.watchlistConfirm.tasks.delta'),
                 policy_diff.before.delta_enabled
                   ? `${policy_diff.before.delta_cron || 'ON'} (${policy_diff.before.delta_timezone || 'Asia/Shanghai'})`
-                  : t('chat.watchlistConfirm.policyOff'),
+                  : t('chatView:chat.watchlistConfirm.policyOff'),
                 policy_diff.after.delta_enabled
                   ? `${policy_diff.after.delta_cron || 'ON'} (${policy_diff.after.delta_timezone || 'Asia/Shanghai'})`
-                  : t('chat.watchlistConfirm.policyOff'),
+                  : t('chatView:chat.watchlistConfirm.policyOff'),
               ],
               [
-                t('chat.watchlistConfirm.tasks.move'),
-                policy_diff.before.move_enabled ? `±${policy_diff.before.move_threshold_pct ?? 4}%` : t('chat.watchlistConfirm.policyOff'),
-                policy_diff.after.move_enabled ? `±${policy_diff.after.move_threshold_pct ?? 4}%` : t('chat.watchlistConfirm.policyOff'),
+                t('chatView:chat.watchlistConfirm.tasks.move'),
+                policy_diff.before.move_enabled ? `±${policy_diff.before.move_threshold_pct ?? 4}%` : t('chatView:chat.watchlistConfirm.policyOff'),
+                policy_diff.after.move_enabled ? `±${policy_diff.after.move_threshold_pct ?? 4}%` : t('chatView:chat.watchlistConfirm.policyOff'),
               ],
               ...(policy_diff.before.earnings_calendar !== undefined ||
               policy_diff.after.earnings_calendar !== undefined
                 ? [
                     [
-                      t('chat.watchlistConfirm.tasks.earningsCalendar'),
+                      t('chatView:chat.watchlistConfirm.tasks.earningsCalendar'),
                       policy_diff.before.earnings_calendar
-                        ? t('chat.watchlistConfirm.policyOn')
-                        : t('chat.watchlistConfirm.policyOff'),
+                        ? t('chatView:chat.watchlistConfirm.policyOn')
+                        : t('chatView:chat.watchlistConfirm.policyOff'),
                       policy_diff.after.earnings_calendar
-                        ? t('chat.watchlistConfirm.policyOn')
-                        : t('chat.watchlistConfirm.policyOff'),
+                        ? t('chatView:chat.watchlistConfirm.policyOn')
+                        : t('chatView:chat.watchlistConfirm.policyOff'),
                     ] as const,
                   ]
                 : []),
               [
-                t('chat.watchlistConfirm.tasks.earnings'),
+                t('chatView:chat.watchlistConfirm.tasks.earnings'),
                 (policy_diff.before.earnings_stages || []).length > 0
                   ? (policy_diff.before.earnings_stages || []).join(', ')
-                  : t('chat.watchlistConfirm.policyOff'),
+                  : t('chatView:chat.watchlistConfirm.policyOff'),
                 (policy_diff.after.earnings_stages || []).length > 0
                   ? (policy_diff.after.earnings_stages || []).join(', ')
-                  : t('chat.watchlistConfirm.policyOff'),
+                  : t('chatView:chat.watchlistConfirm.policyOff'),
               ],
             ] as const
           ).map(([label, beforeVal, afterVal]) => {
@@ -230,7 +230,7 @@ export function WatchlistConfirmCard({
       {affected_tickers.length > 0 && (
         <div className="space-y-1">
           <div className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {t('chat.watchlistConfirm.affectedCompanies', { count: affected_tickers.length })}
+            {t('chatView:chat.watchlistConfirm.affectedCompanies', { count: affected_tickers.length })}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {affected_tickers.slice(0, 12).map((item) => (
@@ -267,7 +267,7 @@ export function WatchlistConfirmCard({
       {affected_workspaces.length > 0 && (
         <div className="space-y-1">
           <div className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {t('chat.watchlistConfirm.affectedWorkspaces', { count: affected_workspaces.length })}
+            {t('chatView:chat.watchlistConfirm.affectedWorkspaces', { count: affected_workspaces.length })}
           </div>
           {summaryParts.length > 0 && (
             <div style={{ color: 'var(--color-text-secondary)' }}>
@@ -316,7 +316,7 @@ export function WatchlistConfirmCard({
             }}
           >
             <RefreshCw className="h-3 w-3" />
-            <span>{retrying ? t('chat.watchlistConfirm.retrying') : t('chat.watchlistConfirm.retryReconcile')}</span>
+            <span>{retrying ? t('chatView:chat.watchlistConfirm.retrying') : t('chatView:chat.watchlistConfirm.retryReconcile')}</span>
           </button>
           {retryError && (
             <div className="text-[11px]" style={{ color: 'var(--color-warning)' }}>
@@ -336,10 +336,10 @@ export function WatchlistConfirmCard({
       settledLabel={settledLabel}
       approveLabel={
         status === 'submitting'
-          ? t('chat.watchlistConfirm.submitting')
-          : t('chat.watchlistConfirm.confirm')
+          ? t('chatView:chat.watchlistConfirm.submitting')
+          : t('chatView:chat.watchlistConfirm.confirm')
       }
-      rejectLabel={t('chat.watchlistConfirm.decline')}
+      rejectLabel={t('chatView:chat.watchlistConfirm.decline')}
       onApprove={onApprove}
       onReject={onReject}
       busy={status === 'submitting'}

@@ -27,7 +27,8 @@ import type { TurnModel } from '@/types/chat';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, QuoteMention, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, MAX_FILES, sameMention, sideChatPrompt, withGivenBack } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
-import { isCodexModel, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
+import { isCodexModel, offersPersistent, persistentClosed } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 import { PERSISTENT } from '@/lib/effortLabels';
 // DALTON-HOOK(antigravity-series): series display name, effort switching, collapsed picker wiring, and modelPickSeq forwarding
 // DALTON-HOOK(model-picker-races): attach displayed model & Antigravity series metadata on composer options
@@ -390,7 +391,7 @@ function ChatInput({
       const currentWidgetImages = widgetSnapshotsRef.current.filter((s) => Boolean(s.image_jpeg_data_url)).length;
       if (attachedCountRef.current + currentWidgetImages + externalSlotsRef.current >= MAX_FILES) {
         toast({
-          title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+          title: t('chatView:chat.attachmentsTooMany', { max: MAX_FILES }),
           variant: 'destructive',
         });
         return false;
@@ -1003,7 +1004,7 @@ function ChatInput({
     // DALTON-HOOK(chat-attachment-count): refuse before taking/clearing files if screenshots + files exceed MAX_FILES
     if (!bareSideChat && attachedFiles.length + reservedAttachmentSlots > MAX_FILES) {
       toast({
-        title: t('chat.attachmentsTooMany', { max: MAX_FILES }),
+        title: t('chatView:chat.attachmentsTooMany', { max: MAX_FILES }),
         variant: 'destructive',
       });
       return null;
@@ -1199,7 +1200,7 @@ function ChatInput({
   // so once one ran any other way the row stays, greyed, saying why. The
   // server holds the same rule over the whole thread, not only what is loaded.
   const persistentBlocked = pillModel && persistentClosed(pillModel, modelMetadata[pillModel], threadTurnModels)
-    ? t('chat.modelSelector.persistentNewThread')
+    ? t('chatView:chat.modelSelector.persistentNewThread')
     : undefined;
   const persistent = useMemo(() => ({ blocked: persistentBlocked }), [persistentBlocked]);
   const modelTuning = useMemo<ModelTuning>(() => ({
@@ -1374,7 +1375,7 @@ function ChatInput({
             >
               {(copiesExpanded ? inFlightCopies : inFlightCopies.slice(0, 3)).map((copy) => (
                 <div key={copy.id} className="flex flex-col gap-1.5" data-testid="in-flight-draft-entry">
-                  <div>{t('chat.composer.inFlightDraftRestored')}</div>
+                  <div>{t('chatView:chat.composer.inFlightDraftRestored')}</div>
                   {copy.text.trim() && (
                     <div
                       data-testid="in-flight-draft-text"
@@ -1391,7 +1392,7 @@ function ChatInput({
                       className="press inline-flex items-center h-9 md:h-7 rounded-md border border-(--color-border-muted) px-2.5 text-xs font-medium hover:bg-(--color-bg-hover)"
                       onClick={() => restoreInFlightCopy(copy.id)}
                     >
-                      {t('chat.composer.inFlightDraftRestore')}
+                      {t('chatView:chat.composer.inFlightDraftRestore')}
                     </button>
                     <button
                       type="button"
@@ -1400,7 +1401,7 @@ function ChatInput({
                       className="press inline-flex items-center h-9 md:h-7 rounded-md px-2.5 text-xs font-medium hover:bg-(--color-bg-hover)"
                       onClick={() => discardInFlightCopy(copy.id)}
                     >
-                      {t('chat.composer.inFlightDraftDiscard')}
+                      {t('chatView:chat.composer.inFlightDraftDiscard')}
                     </button>
                   </div>
                 </div>
@@ -1413,7 +1414,7 @@ function ChatInput({
                   className="press inline-flex items-center self-start h-9 md:h-7 rounded-md px-2.5 text-xs font-medium hover:bg-(--color-bg-hover)"
                   onClick={() => setCopiesExpanded(true)}
                 >
-                  {t('chat.composer.inFlightDraftMore', { count: inFlightCopies.length - 3 })}
+                  {t('chatView:chat.composer.inFlightDraftMore', { count: inFlightCopies.length - 3 })}
                 </button>
               )}
             </div>
@@ -1427,7 +1428,7 @@ function ChatInput({
               data-testid="attachments-lost-notice"
               className="rounded-lg border border-(--color-warning)/30 bg-(--color-warning-soft) px-2.5 py-1.5 text-xs text-(--color-text-secondary)"
             >
-              {t('chat.composer.draftAttachmentsRestored')}
+              {t('chatView:chat.composer.draftAttachmentsRestored')}
               {lostFileNames.length > 0 && ` ${lostFileNames.join(', ')}`}
             </div>
           )}
@@ -1470,7 +1471,7 @@ function ChatInput({
               onCompositionEnd={releaseDraftWrites}
               // Named apart from the placeholder, which says what state the
               // thread is in and is empty while listening.
-              aria-label={t("chat.composer.messageLabel")}
+              aria-label={t("chatView:chat.composer.messageLabel")}
               placeholder={isListening || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}
@@ -1493,7 +1494,7 @@ function ChatInput({
                 // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on composer attach icon
                 className="tap-target press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                 type="button"
-                aria-label={t('chat.composer.attachFile')}
+                aria-label={t('chatView:chat.composer.attachFile')}
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1510,8 +1511,8 @@ function ChatInput({
                   // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on chart capture icon
                   className="tap-target press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                   type="button"
-                  title={t('chat.composer.attachChart')}
-                  aria-label={t('chat.composer.captureChart')}
+                  title={t('chatView:chat.composer.attachChart')}
+                  aria-label={t('chatView:chat.composer.captureChart')}
                 >
                   <ChartCandlestick className="w-4 h-4" />
                 </button>

@@ -124,7 +124,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
       )}
       <motion.aside
         className={cn('file-panel-tree', overlay && 'is-overlay', props.full && 'is-full')}
-        aria-label={t('chat.workspaceFiles')}
+        aria-label={t('chatView:chat.workspaceFiles')}
         {...columnMotion}
       >
        <div className="file-panel-tree-inner">
@@ -255,8 +255,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 <button
                   className="file-panel-icon-btn tap-target"
                   onClick={props.onOpenSettings}
-                  aria-label={t('chat.computerSettings')}
-                  title={t('chat.computerSettings')}
+                  aria-label={t('chatView:chat.computerSettings')}
+                  title={t('chatView:chat.computerSettings')}
                 >
                   <Settings className="h-4 w-4" />
                 </button>
@@ -407,7 +407,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
         <div
           className="file-panel-tree-list file-tree-root"
           role="tree"
-          aria-label={t('chat.workspaceFiles')}
+          aria-label={t('chatView:chat.workspaceFiles')}
           aria-multiselectable={selection.selectMode}
           ref={listRef}
           // The rows rove with tabIndex -1, so the tree itself is the tab stop;

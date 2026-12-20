@@ -113,10 +113,10 @@ export function RedactedWidgetCard(): React.ReactElement {
       </div>
       <div className="min-w-0 space-y-0.5">
         <p className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('share.redactedWidgetTitle')}
+          {t('filePanel:share.redactedWidgetTitle')}
         </p>
         <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('share.redactedWidgetDescription')}
+          {t('filePanel:share.redactedWidgetDescription')}
         </p>
       </div>
     </div>
@@ -125,7 +125,7 @@ export function RedactedWidgetCard(): React.ReactElement {
 
 export function RedactedImage({ alt }: { node?: unknown; alt?: string }): React.ReactElement {
   const { t } = useTranslation();
-  const label = alt && alt.trim() ? alt.trim() : t('share.redactedImageLabel');
+  const label = alt && alt.trim() ? alt.trim() : t('filePanel:share.redactedImageLabel');
   return (
     <span
       className="my-1.5 inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs align-middle"
@@ -588,39 +588,39 @@ export function ShareBoundaryNotice({ allowFiles, summary }: ShareBoundaryNotice
 
   let detailLine: string;
   if (allowFiles) {
-    detailLine = t('share.boundaryWithFiles');
+    detailLine = t('filePanel:share.boundaryWithFiles');
   } else {
     const parts: string[] = [];
     if (summary) {
       if (summary.widgets > 0) {
-        parts.push(t('share.boundaryCountWidgets', { count: summary.widgets }));
+        parts.push(t('filePanel:share.boundaryCountWidgets', { count: summary.widgets }));
       }
       if (summary.tool_calls > 0) {
-        parts.push(t('share.boundaryCountToolCalls', { count: summary.tool_calls }));
+        parts.push(t('filePanel:share.boundaryCountToolCalls', { count: summary.tool_calls }));
       }
       if (summary.images > 0) {
-        parts.push(t('share.boundaryCountImages', { count: summary.images }));
+        parts.push(t('filePanel:share.boundaryCountImages', { count: summary.images }));
       }
       if (summary.attachments > 0) {
-        parts.push(t('share.boundaryCountAttachments', { count: summary.attachments }));
+        parts.push(t('filePanel:share.boundaryCountAttachments', { count: summary.attachments }));
       }
     }
     if (parts.length === 0) {
-      detailLine = t('share.boundaryAllHidden');
+      detailLine = t('filePanel:share.boundaryAllHidden');
     } else {
       let joined: string;
       if (parts.length === 1) {
         joined = parts[0];
       } else if (parts.length === 2) {
-        joined = t('share.boundaryListLastTwo', { first: parts[0], second: parts[1] });
+        joined = t('filePanel:share.boundaryListLastTwo', { first: parts[0], second: parts[1] });
       } else {
-        const sep = t('share.boundaryListSeparator');
-        joined = t('share.boundaryListLastMany', {
+        const sep = t('filePanel:share.boundaryListSeparator');
+        joined = t('filePanel:share.boundaryListLastMany', {
           head: parts.slice(0, -1).join(sep),
           last: parts[parts.length - 1],
         });
       }
-      detailLine = t('share.boundarySummaryPrefix', { items: joined });
+      detailLine = t('filePanel:share.boundarySummaryPrefix', { items: joined });
     }
   }
 
@@ -634,7 +634,7 @@ export function ShareBoundaryNotice({ allowFiles, summary }: ShareBoundaryNotice
       }}
     >
       <p className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-        {t('share.boundaryLine')}
+        {t('filePanel:share.boundaryLine')}
       </p>
       <p style={{ color: 'var(--color-text-tertiary)' }}>{detailLine}</p>
     </div>

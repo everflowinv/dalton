@@ -271,7 +271,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
     expect(detail429).toContain('429');
     expect(detail429).not.toMatch(/[\u4e00-\u9fff]/);
     // Inline row must NOT append hints list
-    expect(detail429).not.toContain(i18n.t('chat.errorHintRateLimited'));
+    expect(detail429).not.toContain(i18n.t('chatView:chat.errorHintRateLimited'));
     row429.unmount();
 
     const bar429 = render(
@@ -288,9 +288,9 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
     );
     expect(bar429.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
     expect(screen.getByText(/Test Model/)).toBeInTheDocument();
-    expect(screen.getByText(i18n.t('chat.errorSourceOwnKeyNamed', { account: 'OpenAI' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorSourceOwnKeyNamed', { account: 'OpenAI' }))).toBeInTheDocument();
     expect(screen.getByText(String(RATE_LIMIT_OWN_KEY_FRAME.error))).toBeInTheDocument();
-    expect(screen.getByText(i18n.t('chat.errorHintRateLimited'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorHintRateLimited'))).toBeInTheDocument();
     bar429.unmount();
 
     // 2. 429 credits payer: ErrorBanner hides vendor raw error and shows platform generic copy
@@ -306,7 +306,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.errorPlatformDetail'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorPlatformDetail'))).toBeInTheDocument();
     expect(screen.queryByText(/Raw secret vendor error body/)).toBeNull();
     barCredits.unmount();
 
@@ -323,8 +323,8 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.errorHintProviderBalance'))).toBeInTheDocument();
-    expect(screen.getByText(i18n.t('chat.errorSourceOwnKeyNamed', { account: 'OpenRouter' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorHintProviderBalance'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorSourceOwnKeyNamed', { account: 'OpenRouter' }))).toBeInTheDocument();
     bar402.unmount();
 
     // 4. Subscription plan_limit with fixed until -> inline shows planStopCopy.text, bar renders PlanStopRow
@@ -351,7 +351,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.planLimitTitle', { plan: 'ChatGPT Plus' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.planLimitTitle', { plan: 'ChatGPT Plus' }))).toBeInTheDocument();
     expect(screen.getByText(/12:30/)).toBeInTheDocument();
     barPlan.unmount();
 
@@ -362,7 +362,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
       qc,
     );
     expect(screen.getByTestId('subagent-row-detail').textContent).toContain(
-      i18n.t('chat.planLimitUnknown', { plan: 'Google Antigravity' }),
+      i18n.t('chatView:chat.planLimitUnknown', { plan: 'Google Antigravity' }),
     );
     rowNullUntil.unmount();
 
@@ -378,7 +378,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.planLimitUnknown', { plan: 'Google Antigravity' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.planLimitUnknown', { plan: 'Google Antigravity' }))).toBeInTheDocument();
     barNullUntil.unmount();
 
     // 6. ClaudeTurnFailed(no_result) -> error_kind: internal renders upstream generic internal banner
@@ -394,7 +394,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.errorInternalHeadline'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorInternalHeadline'))).toBeInTheDocument();
     barInternal.unmount();
   });
 
@@ -408,7 +408,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
       qc,
     );
     expect(screen.getByTestId('subagent-row-detail').textContent).toBe(
-      i18n.t('chat.errorUpstreamHeadlineModelStatus', { model: 'Test Model', status: 429 }),
+      i18n.t('chatView:chat.errorUpstreamHeadlineModelStatus', { model: 'Test Model', status: 429 }),
     );
     row429.unmount();
 
@@ -424,7 +424,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.planLimitTitle', { plan: 'ChatGPT Plus' }))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.planLimitTitle', { plan: 'ChatGPT Plus' }))).toBeInTheDocument();
     expect(barPlan.container.textContent).toContain('ChatGPT Plus');
     expect(barPlan.container.textContent).toContain('12:30');
     barPlan.unmount();
@@ -441,7 +441,7 @@ describe('subagentFailure — bilingual rendering (en-US & zh-CN)', () => {
         />
       </Providers>,
     );
-    expect(screen.getByText(i18n.t('chat.errorHintRateLimited'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('chatView:chat.errorHintRateLimited'))).toBeInTheDocument();
     bar429.unmount();
   });
 });
@@ -601,7 +601,7 @@ describe('subagentFailure — three entrances produce identical rendering (live 
     expect(rowTexts[0]).toContain('ChatGPT Plus');
     expect(rowTexts[0]).toBe(rowTexts[1]);
     expect(rowTexts[1]).toBe(rowTexts[2]);
-    expect(barTexts[0]).toContain(i18n.t('chat.planLimitTitle', { plan: 'ChatGPT Plus' }));
+    expect(barTexts[0]).toContain(i18n.t('chatView:chat.planLimitTitle', { plan: 'ChatGPT Plus' }));
     expect(barTexts[0]).toBe(barTexts[1]);
     expect(barTexts[1]).toBe(barTexts[2]);
   });

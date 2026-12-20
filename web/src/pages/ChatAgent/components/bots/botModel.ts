@@ -14,7 +14,7 @@ import { useEffectiveTuning } from '@/hooks/useModelProfile';
 import { useProviderCatalog } from '@/hooks/useProviderCatalog';
 import { useTurnDefaultModel } from '@/hooks/useTurnModels';
 import { catalogBrandOf, modelGroups } from '@/lib/modelGroups';
-import { resolveEffort } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 
 export interface BotModelChoice {
   model: string | null;

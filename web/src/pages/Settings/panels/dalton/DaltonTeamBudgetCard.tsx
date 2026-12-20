@@ -411,9 +411,9 @@ export function DaltonTeamBudgetCard({
       }
     >
       {budgetQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : budgetQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           {showBudgetRows && (
@@ -757,7 +757,7 @@ export function DaltonTeamBudgetCard({
               onClick={() => void handleSaveTeamBudget()}
               data-testid="dalton-team-budget-save"
             >
-              {isSaving ? t('dalton.common.saving') : t('dalton.common.save')}
+              {isSaving ? t('dalton:common.saving') : t('dalton:common.save')}
             </Button>
           </div>
 

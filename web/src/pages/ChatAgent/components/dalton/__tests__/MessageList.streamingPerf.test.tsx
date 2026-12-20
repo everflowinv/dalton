@@ -318,9 +318,9 @@ describe('MessageList long-history streaming cache', () => {
 
     const view = render(wrap(history, false, new Map()));
     const bubbleOf = (id: string) => view.container.querySelector(`[data-message-id="${id}"]`);
-    expect(bubbleOf('u-0')?.querySelector('button[title="chat.actions.editMessage"]')).not.toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.regenerate"]')).not.toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.forkFromHere"]')).not.toBeNull();
+    expect(bubbleOf('u-0')?.querySelector('button[title="chatView:chat.actions.editMessage"]')).not.toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.regenerate"]')).not.toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.forkFromHere"]')).not.toBeNull();
 
     projectTurnsSpy.mockClear();
     projectContentSpy.mockClear();
@@ -352,11 +352,11 @@ describe('MessageList long-history streaming cache', () => {
     expect(touchedIdsOnSend).not.toContain('a-19');
 
     // Action bar visibility matches upstream: edit/copy/regenerate hidden during loading, fork stays visible.
-    expect(bubbleOf('u-0')?.querySelector('button[title="chat.actions.editMessage"]')).toBeNull();
-    expect(bubbleOf('u-0')?.querySelector('button[title="chat.actions.copyMessage"]')).toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.regenerate"]')).toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.copyMessage"]')).toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.forkFromHere"]')).not.toBeNull();
+    expect(bubbleOf('u-0')?.querySelector('button[title="chatView:chat.actions.editMessage"]')).toBeNull();
+    expect(bubbleOf('u-0')?.querySelector('button[title="chatView:chat.actions.copyMessage"]')).toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.regenerate"]')).toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.copyMessage"]')).toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.forkFromHere"]')).not.toBeNull();
 
     // Streaming chunks + fresh empty plans Maps never re-render the settled prefix.
     projectContentSpy.mockClear();
@@ -401,9 +401,9 @@ describe('MessageList long-history streaming cache', () => {
     expect(touchedIdsOnEnd).not.toContain('a-19');
 
     // History action buttons reappear once loading ends.
-    expect(bubbleOf('u-0')?.querySelector('button[title="chat.actions.editMessage"]')).not.toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.regenerate"]')).not.toBeNull();
-    expect(bubbleOf('a-0')?.querySelector('button[title="chat.actions.copyMessage"]')).not.toBeNull();
+    expect(bubbleOf('u-0')?.querySelector('button[title="chatView:chat.actions.editMessage"]')).not.toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.regenerate"]')).not.toBeNull();
+    expect(bubbleOf('a-0')?.querySelector('button[title="chatView:chat.actions.copyMessage"]')).not.toBeNull();
 
     view.unmount();
   });

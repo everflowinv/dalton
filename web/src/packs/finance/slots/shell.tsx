@@ -3,8 +3,8 @@ import { ChartCandlestick, LayoutDashboard, Receipt } from 'lucide-react';
 import { withCopy } from '@/i18n';
 // DALTON-HOOK(hide-trading): omit useOrdersVisible/useSettledServerPacks since orders gate is disabled in Dalton
 import { draftKeys } from '@/lib/composerDrafts';
-import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/saved';
-import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
+import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/savedKey';
+import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPointers';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
 import { LOADING_WALL } from '../shell/loadingWall';
 
@@ -31,7 +31,7 @@ const shell: ShellPart = {
       paths: ['/dashboard'],
       // DALTON-HOOK(i18n): Dashboard reaches McpPrimitives ('mcp') in Dalton chunk graph
       load: withCopy(() => import('../../../pages/Dashboard/Dashboard'), [
-        'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'settings',
+        'automation', 'chatView', 'computers', 'customDashboard', 'dalton', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'org', 'settings', 'welcome', 'workspaces', // DALTON-HOOK(i18n)
       ]),
       warm: 'start',
     },
@@ -39,7 +39,7 @@ const shell: ShellPart = {
       section: 'market',
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
-        'automation', 'bots', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'toolArtifact',
+        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dalton', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces', // DALTON-HOOK(i18n)
       ]),
       warm: { after: 'chat' },
     },

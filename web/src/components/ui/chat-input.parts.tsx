@@ -53,12 +53,12 @@ function ProgressRing({ percent }: { percent: number }) {
  * way in and on the way out. */
 
 const FAILURE_KEYS = {
-  send: 'chat.composer.attachment.sendFailed',
-  tooLarge: 'chat.composer.attachment.tooLarge',
-  blocked: 'chat.composer.attachment.blocked',
+  send: 'chatView:chat.composer.attachment.sendFailed',
+  tooLarge: 'chatView:chat.composer.attachment.tooLarge',
+  blocked: 'chatView:chat.composer.attachment.blocked',
   challenged: 'edgeBlock.challenge',
-  refused: 'chat.composer.attachment.failed',
-  unknown: 'chat.composer.attachment.failed',
+  refused: 'chatView:chat.composer.attachment.failed',
+  unknown: 'chatView:chat.composer.attachment.failed',
 } as const satisfies Record<UploadFailure['kind'], string>;
 
 // DALTON-HOOK(chat-large-upload): normalize legacy Dalton uploadStatus fixtures alongside staged #782 uploads
@@ -94,7 +94,7 @@ function UploadState({ file, variant, onRetry }: Omit<TileProps, 'onRemove'> & {
       title={file.file.name}
     >
       <span className="truncate">{text}</span>
-      {saving && !overlay && <Loader size={10} label={t('chat.composer.attachment.saving')} style={{ color: 'inherit' }} />}
+      {saving && !overlay && <Loader size={10} label={t('chatView:chat.composer.attachment.saving')} style={{ color: 'inherit' }} />}
     </p>
   );
   const strip = (children: ReactNode) => (
@@ -112,7 +112,7 @@ function UploadState({ file, variant, onRetry }: Omit<TileProps, 'onRemove'> & {
           <div data-testid="attachment-uploading" className="pointer-events-none">
             <div className="absolute inset-0 flex items-center justify-center text-white">
               {percent === null
-                ? <Loader size={16} label={t('chat.composer.attachment.saving')} className="text-white" />
+                ? <Loader size={16} label={t('chatView:chat.composer.attachment.saving')} className="text-white" />
                 : <ProgressRing percent={percent} />}
             </div>
             {strip(caption(meta))}
@@ -164,7 +164,7 @@ function UploadState({ file, variant, onRetry }: Omit<TileProps, 'onRemove'> & {
             )}
           >
             <RotateCcw className="w-2.5 h-2.5" aria-hidden />
-            {t('chat.composer.attachment.retry')}
+            {t('chatView:chat.composer.attachment.retry')}
           </button>
         </div>
       );
@@ -182,9 +182,9 @@ function TileShell({ file, onRemove, children }: Omit<TileProps, 'onRetry'> & { 
   const upload = resolveTileUpload(file);
   const name = file.file.name;
   const label = upload.status === 'uploading'
-    ? t('chat.composer.attachment.uploadingLabel', { name, percent: upload.percent ?? 100 })
+    ? t('chatView:chat.composer.attachment.uploadingLabel', { name, percent: upload.percent ?? 100 })
     : upload.status === 'failed'
-      ? t('chat.composer.attachment.failedLabel', { name, error: failureText(t, upload.failure) })
+      ? t('chatView:chat.composer.attachment.failedLabel', { name, error: failureText(t, upload.failure) })
       : name;
   const failed = upload.status === 'failed';
   return (
@@ -204,7 +204,7 @@ function TileShell({ file, onRemove, children }: Omit<TileProps, 'onRetry'> & { 
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); onRemove(file.id); }}
-        aria-label={t('chat.composer.remove')}
+        aria-label={t('chatView:chat.composer.remove')}
         // The tile clips what reaches past its corner, so the finger's box
         // moves in by that much and keeps its whole 44px inside the tile.
         className={cn(
@@ -242,7 +242,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
           e.stopPropagation();
           setPreviewOpen(true);
         }}
-        aria-label={t('chat.composer.previewImage')}
+        aria-label={t('chatView:chat.composer.previewImage')}
         className="group/preview relative block w-full h-full rounded-xl border-none bg-transparent p-0 cursor-zoom-in focus-visible:outline-hidden"
       >
         {src && <img src={src} alt={file.file.name} className="w-full h-full object-cover" />}
@@ -542,7 +542,7 @@ export function MentionAutocompleteList({
     <motion.div data-slot="menu" className="mention-autocomplete" ref={listRef} inert={!present} {...MENU_PRESENCE}>
       {files.length === 0 ? (
         <div className="mention-autocomplete-empty">
-          {hasWorkspaceFiles ? t('chat.mention.noMatching') : t('chat.mention.noFiles')}
+          {hasWorkspaceFiles ? t('chatView:chat.mention.noMatching') : t('chatView:chat.mention.noFiles')}
         </div>
       ) : (
         files.map((filePath, idx) => {
@@ -585,7 +585,7 @@ export function SlashCommandList({
   return (
     <motion.div data-slot="menu" className="mention-autocomplete" ref={listRef} inert={!present} {...MENU_PRESENCE}>
       {commands.length === 0 ? (
-        <div className="mention-autocomplete-empty">{t('chat.slashCommand.noMatching')}</div>
+        <div className="mention-autocomplete-empty">{t('chatView:chat.slashCommand.noMatching')}</div>
       ) : (
         commands.map((cmd, idx) => (
           <div
@@ -650,9 +650,9 @@ export function ChatInputWidgetDeck({
         <div className="widget-deck-eyebrow">
           <span className="widget-deck-eyebrow-left">
             <span className="widget-deck-dot" />
-            {t('chat.widgetContext.inContext', { count: cardCount, defaultValue: '{{count}} in context' })}
+            {t('chatView:chat.widgetContext.inContext', { count: cardCount, defaultValue: '{{count}} in context' })}
             {cardCount > 1 && !fanned && (
-              <span className="widget-deck-hint">{t('chat.widgetContext.fanHint', { defaultValue: 'click to fan' })}</span>
+              <span className="widget-deck-hint">{t('chatView:chat.widgetContext.fanHint', { defaultValue: 'click to fan' })}</span>
             )}
           </span>
           <span className="widget-deck-eyebrow-right">
@@ -666,7 +666,7 @@ export function ChatInputWidgetDeck({
                   onCollapse();
                 }}
               >
-                {t('chat.widgetContext.showLess', { defaultValue: 'Show less' })}
+                {t('chatView:chat.widgetContext.showLess', { defaultValue: 'Show less' })}
               </button>
             )}
             <button
@@ -677,7 +677,7 @@ export function ChatInputWidgetDeck({
                 onClear();
               }}
             >
-              {t('chat.widgetContext.clear', { defaultValue: 'Clear' })}
+              {t('chatView:chat.widgetContext.clear', { defaultValue: 'Clear' })}
             </button>
           </span>
         </div>
@@ -690,7 +690,7 @@ export function ChatInputWidgetDeck({
             e.stopPropagation();
             onRemove(s.widget_id);
           }}
-          aria-label={t('chat.widgetContext.removeAria', { defaultValue: 'Remove from context' })}
+          aria-label={t('chatView:chat.widgetContext.removeAria', { defaultValue: 'Remove from context' })}
         >
           <X className="h-3 w-3" />
         </button>

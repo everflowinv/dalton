@@ -30,34 +30,34 @@ export function CoverageSuggestionNotice({
     ? isCompany
       ? suggestion.ticker
         ? t(
-            'workspace.coverageSuggestion.companyWithTicker',
+            'workspaces:workspace.coverageSuggestion.companyWithTicker',
             '"{{name}}" looks like a company ({{ticker}}). Review the pre-filled coverage fields above and choose whether to register a coverage unit when creating.',
             { name: requestedName, ticker: suggestion.ticker },
           )
         : t(
-            'workspace.coverageSuggestion.company',
+            'workspaces:workspace.coverageSuggestion.company',
             '"{{name}}" looks like a company. Review the pre-filled coverage fields above and choose whether to register a coverage unit when creating.',
             { name: requestedName },
           )
       : t(
-          'workspace.coverageSuggestion.sector',
+          'workspaces:workspace.coverageSuggestion.sector',
           '"{{name}}" looks like a sector. Review the pre-filled coverage fields above and choose whether to register a coverage unit when creating.',
           { name: requestedName },
         )
     : isCompany
       ? suggestion.ticker
         ? t(
-            'workspace.coverageSuggestion.companyWithTickerUnavailable',
+            'workspaces:workspace.coverageSuggestion.companyWithTickerUnavailable',
             '"{{name}}" looks like a company ({{ticker}}). Coverage registration fields are currently unavailable; you can create the workspace without registering.',
             { name: requestedName, ticker: suggestion.ticker },
           )
         : t(
-            'workspace.coverageSuggestion.companyUnavailable',
+            'workspaces:workspace.coverageSuggestion.companyUnavailable',
             '"{{name}}" looks like a company. Coverage registration fields are currently unavailable; you can create the workspace without registering.',
             { name: requestedName },
           )
       : t(
-          'workspace.coverageSuggestion.sectorUnavailable',
+          'workspaces:workspace.coverageSuggestion.sectorUnavailable',
           '"{{name}}" looks like a sector. Coverage registration fields are currently unavailable; you can create the workspace without registering.',
           { name: requestedName },
         );
@@ -76,7 +76,7 @@ export function CoverageSuggestionNotice({
           disabled={disabled}
           onClick={() => onCreateWithoutRegistering(requestedName)}
         >
-          {t('workspace.coverageSuggestion.createWithoutRegistering', 'Create without registering')}
+          {t('workspaces:workspace.coverageSuggestion.createWithoutRegistering', 'Create without registering')}
         </Button>
         {registrable && (
           <Button
@@ -86,7 +86,7 @@ export function CoverageSuggestionNotice({
             disabled={disabled || !canRegister}
             onClick={() => onRegisterAndCreate(requestedName)}
           >
-            {t('workspace.coverageSuggestion.registerAndCreate', 'Register & Create')}
+            {t('workspaces:workspace.coverageSuggestion.registerAndCreate', 'Register & Create')}
           </Button>
         )}
       </div>

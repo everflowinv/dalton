@@ -498,7 +498,7 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
 
   const stretch = layout ? layout.scale / pageScale : 1;
   // Names what the rail holds, so it never reads as the app's own sidebar.
-  const railLabel = t(hasOutline ? 'pdfViewer.sidebar' : 'pdfViewer.pages');
+  const railLabel = t(hasOutline ? 'pageViewer:pdfViewer.sidebar' : 'pageViewer:pdfViewer.pages');
   // DALTON-HOOK(mobile-web): auto-close floating rail and restore focus after selecting a thumbnail or outline item on phones
   const handleRailGoToPage = (index: number) => {
     scrollToPage(index);
@@ -560,14 +560,14 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
             disabled={!numPages || currentPage <= 1}
             className="pdf-btn open-style:control-voice"
           >
-            {t('pdfViewer.prev')}
+            {t('pageViewer:pdfViewer.prev')}
           </button>
           <span className="pdf-page-info">
             <input
               className="pdf-page-input"
               type="text"
               inputMode="numeric"
-              aria-label={t('pdfViewer.pageNumber')}
+              aria-label={t('pageViewer:pdfViewer.pageNumber')}
               disabled={!numPages}
               value={pageDraft ?? String(currentPage)}
               style={{ width: `calc(${String(numPages ?? currentPage).length}ch + 14px)` }}
@@ -607,7 +607,7 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
             disabled={!numPages || currentPage >= numPages}
             className="pdf-btn open-style:control-voice"
           >
-            {t('pdfViewer.next')}
+            {t('pageViewer:pdfViewer.next')}
           </button>
         </div>
         <div className="pdf-zoom">
@@ -616,8 +616,8 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
             onClick={() => zoomOutTo && setZoom(zoomOutTo)}
             disabled={zoomOutTo === null}
             className="pdf-btn open-style:control-voice"
-            aria-label={t('pdfViewer.zoomOut')}
-            title={t('pdfViewer.zoomOut')}
+            aria-label={t('pageViewer:pdfViewer.zoomOut')}
+            title={t('pageViewer:pdfViewer.zoomOut')}
           >
             −
           </button>
@@ -627,8 +627,8 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
             onClick={() => zoomInTo && setZoom(zoomInTo)}
             disabled={zoomInTo === null}
             className="pdf-btn open-style:control-voice"
-            aria-label={t('pdfViewer.zoomIn')}
-            title={t('pdfViewer.zoomIn')}
+            aria-label={t('pageViewer:pdfViewer.zoomIn')}
+            title={t('pageViewer:pdfViewer.zoomIn')}
           >
             +
           </button>
@@ -637,9 +637,9 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
             onClick={() => setZoom('fit')}
             aria-pressed={zoom === 'fit'}
             className="pdf-btn open-style:control-voice"
-            title={t('pdfViewer.fitWidth')}
+            title={t('pageViewer:pdfViewer.fitWidth')}
           >
-            {t('pdfViewer.fit')}
+            {t('pageViewer:pdfViewer.fit')}
           </button>
         </div>
       </div>
@@ -679,7 +679,7 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
               onItemClick={({ pageNumber }) => scrollToPage(pageNumber - 1)}
               externalLinkTarget="_blank"
               externalLinkRel="noopener noreferrer"
-              loading={<div className="pdf-loading">{t('pdfViewer.loading')}</div>}
+              loading={<div className="pdf-loading">{t('pageViewer:pdfViewer.loading')}</div>}
             >
               {layout && pageSizes ? (
                 layout.heights.map((height, i) => (
@@ -710,7 +710,7 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
                                 height: Math.floor(pageSizes[i].height * pageScale),
                               }}
                             >
-                              {t('pdfViewer.rendering')}
+                              {t('pageViewer:pdfViewer.rendering')}
                             </div>
                           }
                         />
@@ -719,7 +719,7 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
                   </div>
                 ))
               ) : (
-                <div className="pdf-loading">{t('pdfViewer.loading')}</div>
+                <div className="pdf-loading">{t('pageViewer:pdfViewer.loading')}</div>
               )}
             </Document>
           </div>

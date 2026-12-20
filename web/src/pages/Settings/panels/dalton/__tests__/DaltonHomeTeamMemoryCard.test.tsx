@@ -205,7 +205,7 @@ describe('DaltonHomeTeamMemoryCard', () => {
 
     fireEvent.click(toggle);
     expect(await screen.findByTestId('dalton-home-team-memory-error')).toHaveTextContent(
-      'dalton.common.saveFailed',
+      'dalton:common.saveFailed',
     );
     expect(screen.queryByText('validation schema mismatch')).toBeNull();
 
@@ -233,7 +233,7 @@ describe('DaltonHomeTeamMemoryCard', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('dalton-home-team-memory-card')).not.toBeInTheDocument(),
     );
-    expect(screen.queryByText('dalton.common.loadFailed')).toBeNull();
+    expect(screen.queryByText('dalton:common.loadFailed')).toBeNull();
   });
 
   it('reverts optimistic toggle, hides card without saveFailed, and invalidates capabilities and userSettings when PUT /user-settings returns 404', async () => {

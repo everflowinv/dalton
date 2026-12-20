@@ -11,11 +11,11 @@ import type { Workspace } from '@/types/api';
 import { withCopy } from '@/i18n';
 
 const CreateWorkspaceModal = lazy(withCopy(() => import('@/pages/ChatAgent/components/CreateWorkspaceModal'), [
-  'filePanel',
+  'chatView', 'computers', 'filePanel', 'workspaces',
 ]));
 // DALTON-HOOK(settings-reorg): fallback Computers host for pages without their own ComputersDialogHost.
 const ComputersDialogHost = lazy(withCopy(() => import('@/pages/ChatAgent/components/ComputersDialogHost'), [
-  'filePanel', 'settings', 'setup',
+  'chatView', 'computers', 'filePanel', 'models', 'org', 'settings', 'setup',
 ]));
 
 /** Keep the opening form visible while the workspace dialog and its copy load. */

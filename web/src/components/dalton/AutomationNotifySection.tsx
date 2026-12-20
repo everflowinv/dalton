@@ -284,7 +284,7 @@ export function AutomationNotifySection({
     ? wxAccount?.ilink_username ||
       wxAccount?.platform_username ||
       wxAccount?.masked_ilink_user_id ||
-      t('dalton.notifyTargets.platformWeixin', '微信')
+      t('dalton:notifyTargets.platformWeixin', '微信')
     : '';
 
   const discordChannelNames = new Map<string, string>();
@@ -439,7 +439,7 @@ export function AutomationNotifySection({
   const isLeftGroup = (target: string) => !groupNames.has(target.replace(/^feishu:chat:/, ''));
 
   const staleChatLabel = (target: string): string =>
-    `${target.replace(/^feishu:chat:/, '')}（${t('dalton.notify.targetsGroupLeft', '已退群')}）`;
+    `${target.replace(/^feishu:chat:/, '')}（${t('dalton:notify.targetsGroupLeft', '已退群')}）`;
 
   const formatTargetLabel = (target: string): string => {
     if (effectiveLabels[target]) return effectiveLabels[target];
@@ -1031,7 +1031,7 @@ export function AutomationNotifySection({
                         style={{ color: 'var(--color-text-tertiary)' }}
                         data-testid="automation-notify-inherits-category"
                       >
-                        {t('dalton.notify.targetsInheritCategory')}
+                        {t('dalton:notify.targetsInheritCategory')}
                       </p>
                     )
                   }

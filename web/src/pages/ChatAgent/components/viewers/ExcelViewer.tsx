@@ -401,7 +401,7 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
   if (parseError) throw parseError;
 
   if (!sheets) {
-    return <div className="excel-viewer-empty">{t('excelViewer.parsing')}</div>;
+    return <div className="excel-viewer-empty">{t('pageViewer:excelViewer.parsing')}</div>;
   }
   if (!sheet) {
     throw new Error('No sheets found in workbook');
@@ -416,24 +416,24 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
   );
   const notes: string[] = [];
   if (sheet.totalRows > sheet.rows.length) {
-    notes.push(t('excelViewer.rowsShown', { shown: integer(sheet.rows.length, locale), total: integer(sheet.totalRows, locale) }));
+    notes.push(t('pageViewer:excelViewer.rowsShown', { shown: integer(sheet.rows.length, locale), total: integer(sheet.totalRows, locale) }));
   }
   const shownCols = sheet.visibleColCount ?? sheet.colCount;
   const totalColsForNote = sheet.totalVisibleCols ?? sheet.totalCols;
   if (totalColsForNote > shownCols) {
-    notes.push(t('excelViewer.colsShown', { shown: integer(shownCols, locale), total: integer(totalColsForNote, locale) }));
+    notes.push(t('pageViewer:excelViewer.colsShown', { shown: integer(shownCols, locale), total: integer(totalColsForNote, locale) }));
   }
   if (sheet.uncalculated > 0) {
-    notes.push(t('excelViewer.uncalculated', { count: sheet.uncalculated, n: integer(sheet.uncalculated, locale) }));
+    notes.push(t('pageViewer:excelViewer.uncalculated', { count: sheet.uncalculated, n: integer(sheet.uncalculated, locale) }));
   }
   // The grid draws cells only. Said nowhere, a chart the agent made reads as
   // one it never made.
   if (sheet.charts + sheet.pictures > 0) {
-    const charts = sheet.charts > 0 ? t('excelViewer.charts', { count: sheet.charts, n: integer(sheet.charts, locale) }) : '';
-    const pictures = sheet.pictures > 0 ? t('excelViewer.pictures', { count: sheet.pictures, n: integer(sheet.pictures, locale) }) : '';
-    const items = charts && pictures ? t('excelViewer.chartsAndPictures', { charts, pictures }) : charts || pictures;
+    const charts = sheet.charts > 0 ? t('pageViewer:excelViewer.charts', { count: sheet.charts, n: integer(sheet.charts, locale) }) : '';
+    const pictures = sheet.pictures > 0 ? t('pageViewer:excelViewer.pictures', { count: sheet.pictures, n: integer(sheet.pictures, locale) }) : '';
+    const items = charts && pictures ? t('pageViewer:excelViewer.chartsAndPictures', { charts, pictures }) : charts || pictures;
     const count = sheet.charts + sheet.pictures;
-    notes.push(canDownload ? t('excelViewer.notShown', { count, items }) : t('excelViewer.notShownNoDownload', { items }));
+    notes.push(canDownload ? t('pageViewer:excelViewer.notShown', { count, items }) : t('pageViewer:excelViewer.notShownNoDownload', { items }));
   }
   const note = notes.join(' · ');
 
@@ -441,7 +441,7 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
     <div className="excel-viewer clips-focus-ring">
       {!isEmpty && (
         <div className="excel-fbar rule-b">
-          <div className="excel-namebox" title={t('excelViewer.selection')}>{sel ? formatRange(sel.box) : ''}</div>
+          <div className="excel-namebox" title={t('pageViewer:excelViewer.selection')}>{sel ? formatRange(sel.box) : ''}</div>
           <div className="excel-fx">
             {active?.formula ? (
               <>
@@ -453,9 +453,9 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
                   ) : active.calculated ? (
                     <>= <b>{active.text}</b></>
                   ) : (
-                    <span className="excel-fx-muted">{t('excelViewer.notCalculated')}</span>
+                    <span className="excel-fx-muted">{t('pageViewer:excelViewer.notCalculated')}</span>
                   )}
-                  <span className="excel-fx-fmt"> · {active.numFmt || t('excelViewer.generalFormat')}</span>
+                  <span className="excel-fx-fmt"> · {active.numFmt || t('pageViewer:excelViewer.generalFormat')}</span>
                   {precedents.external.length > 0 && (
                     <span className="excel-fx-fmt"> · {precedents.external.join(', ')}</span>
                   )}
@@ -465,12 +465,12 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
               <>
                 <span className="excel-fx-formula">{active.text}</span>
                 <span className="excel-fx-value">
-                  {active.isText ? t('excelViewer.labelCell') : t('excelViewer.inputCell')}
+                  {active.isText ? t('pageViewer:excelViewer.labelCell') : t('pageViewer:excelViewer.inputCell')}
                   {active.numFmt && <span className="excel-fx-fmt"> · {active.numFmt}</span>}
                 </span>
               </>
             ) : (
-              <span className="excel-fx-muted">{t('excelViewer.emptyCell')}</span>
+              <span className="excel-fx-muted">{t('pageViewer:excelViewer.emptyCell')}</span>
             )}
           </div>
           <button
@@ -478,7 +478,7 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
             className={`excel-fx-toggle${showFormulas ? ' is-on' : ''}`}
             onClick={() => setShowFormulas((v) => !v)}
             aria-pressed={showFormulas}
-            title={t('excelViewer.showFormulas')}
+            title={t('pageViewer:excelViewer.showFormulas')}
           >
             <FunctionSquare className="h-3.5 w-3.5" />
           </button>
@@ -497,12 +497,12 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
             role: 'grid',
             tabIndex: 0,
             onKeyDown: handleKeyDown,
-            'aria-label': t('excelViewer.cellsOf', { sheet: sheet.name }),
+            'aria-label': t('pageViewer:excelViewer.cellsOf', { sheet: sheet.name }),
             'aria-activedescendant': sel ? focusId : undefined,
           })}
         >
           {isEmpty ? (
-            <div className="excel-viewer-empty">{t('excelViewer.emptySheet')}</div>
+            <div className="excel-viewer-empty">{t('pageViewer:excelViewer.emptySheet')}</div>
           ) : (
             <table
               className="excel-table excel-grid"
@@ -523,7 +523,7 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
               </colgroup>
               <thead>
                 <tr role="row">
-                  <th className="excel-row-num excel-corner" aria-label={t('excelViewer.rowHeader')} />
+                  <th className="excel-row-num excel-corner" aria-label={t('pageViewer:excelViewer.rowHeader')} />
                   {visibleColumns.map((c) => (
                     <th
                       key={c}
@@ -531,7 +531,7 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
                       tabIndex={-1}
                       data-c={c}
                       className={selBox && c >= selBox.left && c <= selBox.right ? 'is-active' : undefined}
-                      title={t('excelViewer.selectColumn', { name: columnName(c) })}
+                      title={t('pageViewer:excelViewer.selectColumn', { name: columnName(c) })}
                     >
                       {columnName(c)}
                     </th>
@@ -569,10 +569,10 @@ export default function ExcelViewer({ data, filePath, focusCell, focusSeq, onAdd
       {onAddContext && !isEmpty && offerable && (
         <div className="excel-selchip">
           <span>
-            <Trans i18nKey="excelViewer.addOffer" values={{ locator: offer }} components={{ code: <code /> }} />
+            <Trans i18nKey="pageViewer:excelViewer.addOffer" values={{ locator: offer }} components={{ code: <code /> }} />
           </span>
           <button type="button" onClick={handleAddContext} title={t('context.addToContext')}>
-            {t('excelViewer.add')}
+            {t('pageViewer:excelViewer.add')}
           </button>
         </div>
       )}

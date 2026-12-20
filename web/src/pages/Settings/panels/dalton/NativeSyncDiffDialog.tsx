@@ -131,15 +131,15 @@ export function NativeSyncDiffDialog({
       <OverlayPortal>
         <ModalShell
           labelId={labelId}
-          title={t('dalton.nativeModels.diffTitle')}
-          subtitle={t('dalton.nativeModels.diffSummary')}
+          title={t('dalton:nativeModels.diffTitle')}
+          subtitle={t('dalton:nativeModels.diffSummary')}
           width="wide"
           covered={confirmRetireOpen}
           onClose={onClose}
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2 w-full">
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('dalton.nativeModels.unchangedCount', {
+              {t('dalton:nativeModels.unchangedCount', {
                 count: unchangedCount,
                 defaultValue: `${unchangedCount} unchanged`,
               })}
@@ -156,12 +156,12 @@ export function NativeSyncDiffDialog({
                   data-testid="native-models-retire-btn"
                 >
                   {retiring
-                    ? t('dalton.nativeModels.retiring')
-                    : t('dalton.nativeModels.retireSelected', { count: selectedRetire.size })}
+                    ? t('dalton:nativeModels.retiring')
+                    : t('dalton:nativeModels.retireSelected', { count: selectedRetire.size })}
                 </Button>
               )}
               <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-                {t('dalton.common.close')}
+                {t('dalton:common.close')}
               </Button>
               {hasAdded && (
                 <Button
@@ -173,8 +173,8 @@ export function NativeSyncDiffDialog({
                   data-testid="native-models-apply-btn"
                 >
                   {syncing
-                    ? t('dalton.nativeModels.applying')
-                    : t('dalton.nativeModels.apply')}
+                    ? t('dalton:nativeModels.applying')
+                    : t('dalton:nativeModels.apply')}
                 </Button>
               )}
             </div>
@@ -184,14 +184,14 @@ export function NativeSyncDiffDialog({
         <div className="space-y-4">
           {!hasAdded && !hasDeprecated && (
             <DaltonInlineNotice tone="success">
-              {t('dalton.nativeModels.upToDate')}
+              {t('dalton:nativeModels.upToDate')}
             </DaltonInlineNotice>
           )}
 
           {hasAdded && (
             <div className="space-y-2">
               <div className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                {t('dalton.nativeModels.added')} ({added.length})
+                {t('dalton:nativeModels.added')} ({added.length})
               </div>
               <DaltonKeyValueList>
                 {added.map((item) => {
@@ -207,13 +207,13 @@ export function NativeSyncDiffDialog({
                           {item.conflict && (
                             <DaltonStatusBadge
                               tone="warning"
-                              label={item.conflict_reason || t('dalton.nativeModels.keyConflictHint')}
+                              label={item.conflict_reason || t('dalton:nativeModels.keyConflictHint')}
                             />
                           )}
                           {item.previously_retired && (
                             <DaltonStatusBadge
                               tone="neutral"
-                              label={t('dalton.nativeModels.previouslyRetired')}
+                              label={t('dalton:nativeModels.previouslyRetired')}
                             />
                           )}
                         </span>
@@ -245,10 +245,10 @@ export function NativeSyncDiffDialog({
                   className="text-xs font-medium"
                   style={{ color: 'var(--color-text-primary)' }}
                 >
-                  {t('dalton.nativeModels.deprecated')} ({deprecated.length})
+                  {t('dalton:nativeModels.deprecated')} ({deprecated.length})
                 </div>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.nativeModels.deprecatedHint')}
+                  {t('dalton:nativeModels.deprecatedHint')}
                 </p>
               </div>
               <DaltonKeyValueList>
@@ -264,8 +264,8 @@ export function NativeSyncDiffDialog({
                             tone={inUse ? 'warning' : 'neutral'}
                             label={
                               inUse
-                                ? t('dalton.nativeModels.inUse')
-                                : t('dalton.nativeModels.notReferenced')
+                                ? t('dalton:nativeModels.inUse')
+                                : t('dalton:nativeModels.notReferenced')
                             }
                           />
                         </span>
@@ -295,7 +295,7 @@ export function NativeSyncDiffDialog({
         <OverlayPortal>
           <ModalShell
             labelId={confirmRetireLabelId}
-            title={t('dalton.nativeModels.retireConfirmTitle')}
+            title={t('dalton:nativeModels.retireConfirmTitle')}
             width="narrow"
             stacked
             closeDisabled={retiring}
@@ -323,13 +323,13 @@ export function NativeSyncDiffDialog({
                     }
                   }}
                 >
-                  {t('dalton.nativeModels.retireConfirm')}
+                  {t('dalton:nativeModels.retireConfirm')}
                 </Button>
               </div>
             }
           >
             <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('dalton.nativeModels.retireConfirmBody', {
+              {t('dalton:nativeModels.retireConfirmBody', {
                 count: selectedRetire.size,
               })}
             </p>

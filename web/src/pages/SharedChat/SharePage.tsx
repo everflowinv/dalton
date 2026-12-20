@@ -26,15 +26,15 @@ import {
 // the file viewers.
 // DALTON-HOOK(monitors): SharedChatView and OwnerArtifactView reach PublishDialog ('monitors')
 const SharedChatView = React.lazy(withCopy(() => import('./SharedChatView'), [
-  'automation', 'bots', 'filePanel', 'mcp', 'monitors', 'pageViewer', 'plugins', 'publish', 'toolArtifact', ...__PACK_COPY_SHARED_CHAT__,
+  'automation', 'bots', 'chatView', 'computers', 'dalton', 'filePanel', 'mcp', 'models', 'monitors', 'org', 'pageViewer', 'plugins', 'publish', 'toolArtifact', 'workspaces', ...__PACK_COPY_SHARED_CHAT__, // DALTON-HOOK(i18n)
 ]));
 const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
-  'filePanel', 'pageViewer', 'toolArtifact',
+  'chatView', 'filePanel', 'pageViewer', 'toolArtifact',
 ]));
 const SharedPageView = React.lazy(withCopy(() => import('./SharedPageView'), ['filePanel']));
 // The owner's own HTML file, live with comments; their other files read as a visitor's do.
 const OwnerArtifactView = React.lazy(withCopy(() => import('./OwnerArtifactView'), [
-  'filePanel', 'monitors', 'pageViewer', 'publish',
+  'chatView', 'filePanel', 'monitors', 'org', 'pageViewer', 'publish', 'workspaces',
 ]));
 
 /** An app's signed URL lasts an hour; swapping it reloads the running app, so only near the end. */

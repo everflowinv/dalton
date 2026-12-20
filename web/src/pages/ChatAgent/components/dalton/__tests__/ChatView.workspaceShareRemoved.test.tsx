@@ -71,7 +71,7 @@ describe('ChatView top bar — workspace sharing entry removed', () => {
 
     expect(screen.queryByTestId('workspace-sharing-control')).toBeNull();
     expect(screen.queryByTestId('workspace-sharing-button')).toBeNull();
-    expect(screen.getByRole('button', { name: 'share.shareConversation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'filePanel:share.shareConversation' })).toBeInTheDocument();
   });
 
   it('does not render WorkspaceSharingModal on mobile while keeping thread share entry', () => {
@@ -80,6 +80,6 @@ describe('ChatView top bar — workspace sharing entry removed', () => {
 
     expect(screen.queryByTestId('workspace-sharing-control')).toBeNull();
     expect(screen.queryByTestId('workspace-sharing-button')).toBeNull();
-    expect(screen.getByRole('button', { name: 'share.shareConversation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'filePanel:share.shareConversation' })).toBeInTheDocument();
   });
 });

@@ -298,7 +298,7 @@ export function useModelPicker({
       })));
     } catch (e) {
       const detail = apiErrorDetail(e);
-      setError(typeof detail === 'string' ? detail : t('modelAccess.models.saveFailed'));
+      setError(typeof detail === 'string' ? detail : t('models:modelAccess.models.saveFailed'));
       setSaving(false);
       return false;
     }

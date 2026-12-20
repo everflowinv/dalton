@@ -88,9 +88,9 @@ describe('priceSource shared resolver', () => {
     expect(priceSourceBadgeTone('estimated')).toBe('warning');
     expect(priceSourceBadgeTone('third_party')).toBe('accent');
 
-    expect(priceSourceLabelKey('official')).toBe('dalton.priceSource.official');
-    expect(priceSourceLabelKey('estimated')).toBe('dalton.priceSource.estimated');
-    expect(priceSourceLabelKey('third_party')).toBe('dalton.priceSource.thirdParty');
+    expect(priceSourceLabelKey('official')).toBe('dalton:priceSource.official');
+    expect(priceSourceLabelKey('estimated')).toBe('dalton:priceSource.estimated');
+    expect(priceSourceLabelKey('third_party')).toBe('dalton:priceSource.thirdParty');
   });
 
   it('withCustomModels preserves price source metadata only when shadowing the same provider and model_id', () => {

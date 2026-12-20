@@ -24,10 +24,10 @@ export function AudiencePicker({ value, publicAllowed, hideMembers = false, disa
   const { orgT } = useAccount();
   const name = useId();
   const allOptions: { audience: ShareAudience; label: string; Icon: typeof Globe; off: boolean }[] = [
-    { audience: 'public', label: t('organization.share.audienceAnyone'), Icon: Globe, off: !publicAllowed },
+    { audience: 'public', label: t('org:organization.share.audienceAnyone'), Icon: Globe, off: !publicAllowed },
     {
       audience: 'organization',
-      label: orgT('organization.share.audienceMembers'),
+      label: orgT('org:organization.share.audienceMembers'),
       Icon: Building2,
       off: false,
     },
@@ -37,7 +37,7 @@ export function AudiencePicker({ value, publicAllowed, hideMembers = false, disa
   return (
     <fieldset className="space-y-1.5" disabled={disabled}>
       <legend className="text-xs mb-1.5" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('organization.share.audienceLabel')}
+        {t('org:organization.share.audienceLabel')}
       </legend>
       {options.map(({ audience, label, Icon, off }) => (
         <label

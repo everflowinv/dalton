@@ -222,7 +222,7 @@ export function removeRefusalMessage(
     // DALTON-HOOK(workspace-delete-guard): a workspace on it holds immutable published reports.
     case 'published_reports':
       return t(
-        'computer.removeRefused.published_reports',
+        'computers:computer.removeRefused.published_reports',
         'A workspace on this computer has published reports and can only be archived, not deleted.',
       );
   }

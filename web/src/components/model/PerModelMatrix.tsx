@@ -28,7 +28,8 @@ import {
   inspectSavedAntigravityModel,
   type AntigravitySeriesCatalog,
 } from '@/lib/antigravitySeries';
-import { EFFORT_ORDER, effortLabelFor, resolveEffort } from '@/lib/modelTuning';
+import { EFFORT_ORDER, effortLabelFor } from '@/lib/modelTuning';
+import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 
 export interface PerModelMatrixProps {
   metadata: Record<string, ModelMetadataEntry>;
@@ -479,13 +480,13 @@ export function PerModelMatrix({
               <Select
                 value={activeAddEffort}
                 onChange={(e) => setSelectedAddEffort(e.target.value)}
-                aria-label={`${activeAddSeries.label} ${t('chat.modelSelector.reasoningEffort')}`}
+                aria-label={`${activeAddSeries.label} ${t('chatView:chat.modelSelector.reasoningEffort')}`}
                 className="w-auto min-w-28 text-xs"
               >
                 {activeAddSeries.efforts.map((lv) => {
                   const effLabel = effortLabelFor(t, lv) ?? lv;
                   const text = lv === activeAddSeries.defaultEffort
-                    ? `${effLabel} (${t('chat.modelSelector.defaultBadge')})`
+                    ? `${effLabel} (${t('chatView:chat.modelSelector.defaultBadge')})`
                     : effLabel;
                   return (
                     <option key={lv} value={lv}>

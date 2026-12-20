@@ -332,7 +332,7 @@ export function DaltonNotifyTargetsCard() {
       setFormError(
         typeof detail === 'string' && detail.trim()
           ? detail
-          : t('dalton.notifyTargets.saveFailed'),
+          : t('dalton:notifyTargets.saveFailed'),
       );
     }
   };
@@ -351,7 +351,7 @@ export function DaltonNotifyTargetsCard() {
       setFormError(
         typeof detail === 'string' && detail.trim()
           ? detail
-          : t('dalton.notifyTargets.saveFailed'),
+          : t('dalton:notifyTargets.saveFailed'),
       );
     }
   };
@@ -375,7 +375,7 @@ export function DaltonNotifyTargetsCard() {
   const handleManualAdd = async () => {
     const cleaned = manualInput.trim();
     if (GROUP_TARGET_RE.test(cleaned)) {
-      setFormError(t('dalton.notifyTargets.groupTargetHint'));
+      setFormError(t('dalton:notifyTargets.groupTargetHint'));
       return;
     }
     if (
@@ -388,8 +388,8 @@ export function DaltonNotifyTargetsCard() {
       setFormError(
         t(
           canWeixin
-            ? 'dalton.notifyTargets.manualAddErrorWithWeixin'
-            : 'dalton.notifyTargets.manualAddError',
+            ? 'dalton:notifyTargets.manualAddErrorWithWeixin'
+            : 'dalton:notifyTargets.manualAddError',
         ),
       );
       return;
@@ -425,7 +425,7 @@ export function DaltonNotifyTargetsCard() {
       setFormError(
         typeof detail === 'string' && detail.trim()
           ? detail
-          : t('dalton.notifyTargets.saveFailed'),
+          : t('dalton:notifyTargets.saveFailed'),
       );
     }
   };
@@ -434,8 +434,8 @@ export function DaltonNotifyTargetsCard() {
     <Input
       value={labelDrafts[target] ?? labels[target] ?? ''}
       disabled={updatePrefs.isPending}
-      aria-label={t('dalton.notifyTargets.aliasAria', { target })}
-      placeholder={t('dalton.notifyTargets.aliasPlaceholder')}
+      aria-label={t('dalton:notifyTargets.aliasAria', { target })}
+      placeholder={t('dalton:notifyTargets.aliasPlaceholder')}
       data-testid={`dalton-notify-label-${target}`}
       onChange={(e) =>
         setLabelDrafts((prev) => ({ ...prev, [target]: e.target.value }))
@@ -458,17 +458,17 @@ export function DaltonNotifyTargetsCard() {
       if (res.ok) {
         setTestNotice({
           tone: 'success',
-          message: t('dalton.notifyTargets.testSuccess', { target }),
+          message: t('dalton:notifyTargets.testSuccess', { target }),
         });
       } else {
         setTestNotice({
           tone: 'error',
-          message: res.detail || t('dalton.notifyTargets.testFailed'),
+          message: res.detail || t('dalton:notifyTargets.testFailed'),
         });
       }
     },
     onError: () => {
-      setTestNotice({ tone: 'error', message: t('dalton.notifyTargets.testFailed') });
+      setTestNotice({ tone: 'error', message: t('dalton:notifyTargets.testFailed') });
     },
   });
 
@@ -536,14 +536,14 @@ export function DaltonNotifyTargetsCard() {
   const confirmDisableMessage =
     pendingDisable?.platform === 'weixin'
       ? pendingWeixinRouteCount !== null && pendingWeixinRouteCount > 0
-        ? t('dalton.notifyTargets.disableBoundWeixinConfirmWithCount', {
+        ? t('dalton:notifyTargets.disableBoundWeixinConfirmWithCount', {
             label: pendingDisable.label,
             count: pendingWeixinRouteCount,
           })
-        : t('dalton.notifyTargets.disableBoundWeixinConfirm', {
+        : t('dalton:notifyTargets.disableBoundWeixinConfirm', {
             label: pendingDisable.label,
           })
-      : t('dalton.notifyTargets.disableBoundConfirm', {
+      : t('dalton:notifyTargets.disableBoundConfirm', {
           label: pendingDisable?.label ?? '',
         });
 
@@ -551,8 +551,8 @@ export function DaltonNotifyTargetsCard() {
     <DaltonSettingsCard
       id="dalton-notify-targets"
       testId="dalton-notify-targets-card"
-      title={t('dalton.notifyTargets.title')}
-      description={t('dalton.notifyTargets.description')}
+      title={t('dalton:notifyTargets.title')}
+      description={t('dalton:notifyTargets.description')}
       layout="padded"
       bodyClassName="space-y-4"
       action={
@@ -562,17 +562,17 @@ export function DaltonNotifyTargetsCard() {
             tone={masterEnabled ? 'success' : 'neutral'}
             label={
               masterEnabled
-                ? t('dalton.notifyTargets.masterOn')
-                : t('dalton.notifyTargets.masterOff')
+                ? t('dalton:notifyTargets.masterOn')
+                : t('dalton:notifyTargets.masterOff')
             }
           />
         ) : undefined
       }
     >
       {prefsLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : !isLoaded ? (
-        <DaltonInlineNotice tone="error">{t('dalton.notifyTargets.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:notifyTargets.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
               <div
@@ -584,16 +584,16 @@ export function DaltonNotifyTargetsCard() {
               >
                 <SettingRow
                   id="dalton-notify-master-toggle"
-                  label={t('dalton.notifyTargets.masterSwitchLabel')}
+                  label={t('dalton:notifyTargets.masterSwitchLabel')}
                   description={t(
                     canWeixin
-                      ? 'dalton.notifyTargets.masterSwitchDescWithWeixin'
-                      : 'dalton.notifyTargets.masterSwitchDesc',
+                      ? 'dalton:notifyTargets.masterSwitchDescWithWeixin'
+                      : 'dalton:notifyTargets.masterSwitchDesc',
                   )}
                 >
                   <ToggleSwitch
                     id="dalton-notify-master-toggle-switch"
-                    ariaLabel={t('dalton.notifyTargets.masterSwitchLabel')}
+                    ariaLabel={t('dalton:notifyTargets.masterSwitchLabel')}
                     checked={masterEnabled}
                     disabled={updatePrefs.isPending}
                     onChange={() => void handleMasterToggle(!masterEnabled)}
@@ -607,7 +607,7 @@ export function DaltonNotifyTargetsCard() {
                     className="text-xs font-medium"
                     style={{ color: 'var(--color-text-primary)' }}
                   >
-                    {t('dalton.notifyTargets.boundAccountsTitle')}
+                    {t('dalton:notifyTargets.boundAccountsTitle')}
                   </h4>
                   <p
                     className="text-xs mt-0.5"
@@ -615,20 +615,20 @@ export function DaltonNotifyTargetsCard() {
                   >
                     {t(
                       canWeixin
-                        ? 'dalton.notifyTargets.boundAccountsDescWithWeixin'
-                        : 'dalton.notifyTargets.boundAccountsDesc',
+                        ? 'dalton:notifyTargets.boundAccountsDescWithWeixin'
+                        : 'dalton:notifyTargets.boundAccountsDesc',
                     )}
                   </p>
                 </div>
 
                 {bindingsQuery.isLoading ? (
-                  <DaltonLoadingRow label={t('dalton.common.loading')} />
+                  <DaltonLoadingRow label={t('dalton:common.loading')} />
                 ) : boundCandidates.length === 0 ? (
                   <DaltonInlineNotice tone="info" testId="dalton-notify-no-bound-accounts">
                     {t(
                       canWeixin
-                        ? 'dalton.notifyTargets.noBoundAccountsWithWeixin'
-                        : 'dalton.notifyTargets.noBoundAccounts',
+                        ? 'dalton:notifyTargets.noBoundAccountsWithWeixin'
+                        : 'dalton:notifyTargets.noBoundAccounts',
                     )}
                   </DaltonInlineNotice>
                 ) : (
@@ -644,10 +644,10 @@ export function DaltonNotifyTargetsCard() {
                           title={
                             <span>
                               {item.platform === 'feishu'
-                                ? t('dalton.notifyTargets.platformFeishu')
+                                ? t('dalton:notifyTargets.platformFeishu')
                                 : item.platform === 'discord'
-                                  ? t('dalton.notifyTargets.platformDiscord')
-                                  : t('dalton.notifyTargets.platformWeixin')}
+                                  ? t('dalton:notifyTargets.platformDiscord')
+                                  : t('dalton:notifyTargets.platformWeixin')}
                               {' · '}
                               {item.label}
                               {labels[item.target] && (
@@ -676,8 +676,8 @@ export function DaltonNotifyTargetsCard() {
                                 <Send className="h-3.5 w-3.5" />
                                 <span>
                                   {isTesting
-                                    ? t('dalton.notifyTargets.testing')
-                                    : t('dalton.notifyTargets.testButton')}
+                                    ? t('dalton:notifyTargets.testing')
+                                    : t('dalton:notifyTargets.testButton')}
                                 </span>
                               </Button>
                               <ToggleSwitch
@@ -699,14 +699,14 @@ export function DaltonNotifyTargetsCard() {
 
           {isAdmin && (
             <DaltonAdvancedFold
-              label={t('dalton.notifyTargets.manualAddTitle')}
+              label={t('dalton:notifyTargets.manualAddTitle')}
               testId="dalton-notify-manual-fold"
             >
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 {t(
                   canWeixin
-                    ? 'dalton.notifyTargets.manualAddDescWithWeixin'
-                    : 'dalton.notifyTargets.manualAddDesc',
+                    ? 'dalton:notifyTargets.manualAddDescWithWeixin'
+                    : 'dalton:notifyTargets.manualAddDesc',
                 )}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -715,8 +715,8 @@ export function DaltonNotifyTargetsCard() {
                 onChange={(e) => setManualInput(e.target.value)}
                 placeholder={t(
                   canWeixin
-                    ? 'dalton.notifyTargets.manualAddPlaceholderWithWeixin'
-                    : 'dalton.notifyTargets.manualAddPlaceholder',
+                    ? 'dalton:notifyTargets.manualAddPlaceholderWithWeixin'
+                    : 'dalton:notifyTargets.manualAddPlaceholder',
                 )}
                 data-testid="dalton-notify-manual-input"
                 className="h-9 md:h-8 w-full md:w-72 text-xs font-mono"
@@ -730,7 +730,7 @@ export function DaltonNotifyTargetsCard() {
                 onClick={() => void handleManualAdd()}
                 data-testid="dalton-notify-manual-add"
               >
-                {t('dalton.notifyTargets.manualAddButton')}
+                {t('dalton:notifyTargets.manualAddButton')}
               </Button>
               </div>
             </DaltonAdvancedFold>
@@ -743,13 +743,13 @@ export function DaltonNotifyTargetsCard() {
                     className="text-xs font-medium"
                     style={{ color: 'var(--color-text-primary)' }}
                   >
-                    {t('dalton.notifyTargets.customTargetsTitle')}
+                    {t('dalton:notifyTargets.customTargetsTitle')}
                   </h4>
                   <p
                     className="text-xs mt-0.5"
                     style={{ color: 'var(--color-text-tertiary)' }}
                   >
-                    {t('dalton.notifyTargets.customTargetsDesc')}
+                    {t('dalton:notifyTargets.customTargetsDesc')}
                   </p>
                 </div>
               <DaltonKeyValueList>
@@ -782,17 +782,17 @@ export function DaltonNotifyTargetsCard() {
                             <Send className="h-3.5 w-3.5" />
                             <span>
                               {isTesting
-                                ? t('dalton.notifyTargets.testing')
-                                : t('dalton.notifyTargets.testButton')}
+                                ? t('dalton:notifyTargets.testing')
+                                : t('dalton:notifyTargets.testButton')}
                             </span>
                           </Button>
                           <DaltonActionConfirmButton
-                            label={t('dalton.notifyTargets.removeLabel')}
-                            confirmTitle={t('dalton.notifyTargets.removeTitle')}
-                            confirmMessage={t('dalton.notifyTargets.removeConfirm', {
+                            label={t('dalton:notifyTargets.removeLabel')}
+                            confirmTitle={t('dalton:notifyTargets.removeTitle')}
+                            confirmMessage={t('dalton:notifyTargets.removeConfirm', {
                               target,
                             })}
-                            confirmLabel={t('dalton.notifyTargets.removeLabel')}
+                            confirmLabel={t('dalton:notifyTargets.removeLabel')}
                             busy={updatePrefs.isPending}
                             onConfirm={() => handleRemoveTarget(target)}
                             testId={`dalton-notify-remove-${target}`}
@@ -808,7 +808,7 @@ export function DaltonNotifyTargetsCard() {
 
           {formError && <DaltonInlineNotice tone="error">{formError}</DaltonInlineNotice>}
           {savedNotice && (
-            <DaltonInlineNotice tone="success">{t('dalton.notifyTargets.saved')}</DaltonInlineNotice>
+            <DaltonInlineNotice tone="success">{t('dalton:notifyTargets.saved')}</DaltonInlineNotice>
           )}
           {testNotice && (
             <DaltonInlineNotice tone={testNotice.tone}>{testNotice.message}</DaltonInlineNotice>
@@ -818,9 +818,9 @@ export function DaltonNotifyTargetsCard() {
 
       <ConfirmDialog
         open={Boolean(pendingDisable)}
-        title={t('dalton.notifyTargets.disableBoundTitle')}
+        title={t('dalton:notifyTargets.disableBoundTitle')}
         message={confirmDisableMessage}
-        confirmLabel={t('dalton.common.confirm')}
+        confirmLabel={t('dalton:common.confirm')}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setPendingDisable(null);
         }}

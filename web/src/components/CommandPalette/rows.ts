@@ -408,7 +408,7 @@ export function fileContentRow(doc: GlobalSearchDocumentItem, v: Verbs): Palette
  * the on-demand File content search view without scanning body text on every keystroke.
  */
 export function searchFileContentRow(query: string, v: Verbs): PaletteItem {
-  const title = v.t('palette.searchFileContent', { query: query.trim() });
+  const title = v.t('commandPalette:palette.searchFileContent', { query: query.trim() });
   return {
     id: 'search-file-content',
     icon: Search,

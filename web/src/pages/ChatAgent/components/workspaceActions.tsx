@@ -29,9 +29,13 @@ import { WorkspaceMoveOutcomes } from './WorkspaceMoveOutcomes';
 // Lazy: the sidebar mounts these actions on every page, and the dialog brings
 // framer, which stays off the first load.
 const MoveWorkspaceDialog = lazyWithMotion(() => import('./MoveWorkspaceDialog'));
+import { withCopy } from '@/i18n'; // DALTON-HOOK(workspace-share-entry)
 // DALTON-HOOK(workspace-share-entry): lazy-load WorkspaceSharingModal (pulls ModalShell/framer) off first load
-const LazyWorkspaceSharingModal = lazyWithMotion(() =>
-  import('./dalton/WorkspaceSharingModal').then((m) => ({ default: m.WorkspaceSharingModal })),
+const LazyWorkspaceSharingModal = lazyWithMotion(
+  withCopy(
+    () => import('./dalton/WorkspaceSharingModal').then((m) => ({ default: m.WorkspaceSharingModal })),
+    ['dalton', 'filePanel'], // DALTON-HOOK(i18n)
+  ),
 );
 
 /** Minimal workspace shape the menu + actions need — both the gallery's richer

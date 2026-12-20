@@ -13,7 +13,7 @@ export function TeamCredentialManageHint({ className }: { className?: string }) 
       className={cn('min-w-0 text-xs break-words', className)}
       style={{ color: 'var(--color-text-tertiary)' }}
     >
-      {t('modelAccess.teamManageInSettingsHint')}
+      {t('models:modelAccess.teamManageInSettingsHint')}
     </p>
   );
 }
@@ -72,7 +72,7 @@ export function SetupSubscriptionConnectGuard({
   if (teamManagedByAdmin) {
     return (
       <p className="min-w-0 text-xs break-words" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('modelAccess.teamManagedByAdmin')}
+        {t('models:modelAccess.teamManagedByAdmin')}
       </p>
     );
   }

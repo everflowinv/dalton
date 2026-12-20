@@ -93,7 +93,7 @@ function SharedInWorkspace({
     <div className="pt-3 mt-3 border-t space-y-2" style={{ borderColor: 'var(--color-border-muted)' }}>
       <div className="flex items-center justify-between">
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('share.sharedInWorkspace')}
+          {t('filePanel:share.sharedInWorkspace')}
         </p>
         <span className="text-xs tabular-nums" style={{ color: 'var(--color-text-quaternary)' }}>{links.length}</span>
       </div>
@@ -107,7 +107,7 @@ function SharedInWorkspace({
               </p>
               {link.shared_at && (
                 <p className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('share.sharedOn', { date: shortMonthDay(new Date(link.shared_at), locale) })}
+                  {t('filePanel:share.sharedOn', { date: shortMonthDay(new Date(link.shared_at), locale) })}
                 </p>
               )}
             </div>
@@ -131,7 +131,7 @@ function SharedInWorkspace({
               className="text-xs px-1.5 py-0.5 rounded-md shrink-0 disabled:opacity-50 hover:underline"
               style={{ color: 'var(--color-text-secondary)' }}
             >
-              {t('share.stop')}
+              {t('filePanel:share.stop')}
             </button>
           </li>
         ))}
@@ -219,7 +219,7 @@ export function ThreadSharePanel({
       const description =
         isForbiddenError(e) && apiErrorDetail(e) != null
           ? formatApiErrorDetail(e)
-          : t('share.updateFailed');
+          : t('filePanel:share.updateFailed');
       toast({ description, variant: 'destructive' });
     } finally {
       setUpdating(false);
@@ -350,7 +350,7 @@ export function ThreadSharePanel({
   if (isPending) {
     return (
       <div className="px-4 py-6 text-center">
-        <Heading className="sr-only">{t('share.shareConversation')}</Heading>
+        <Heading className="sr-only">{t('filePanel:share.shareConversation')}</Heading>
         <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.loading')}</span>
       </div>
     );
@@ -361,8 +361,8 @@ export function ThreadSharePanel({
   if (isError && !shareState) {
     return (
       <div className="px-4 py-6 text-center space-y-2">
-        <Heading className="sr-only">{t('share.shareConversation')}</Heading>
-        <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('share.statusLoadFailed')}</p>
+        <Heading className="sr-only">{t('filePanel:share.shareConversation')}</Heading>
+        <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:share.statusLoadFailed')}</p>
         <button
           type="button"
           onClick={() => void refetch()}
@@ -400,7 +400,7 @@ export function ThreadSharePanel({
   const filePermissionCheckboxes = showFilePermissions ? (
     <div className="space-y-2 pt-1">
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('share.permissions')}
+        {t('filePanel:share.permissions')}
       </p>
       <label className="flex items-center gap-2 cursor-pointer">
         <input
@@ -411,7 +411,7 @@ export function ThreadSharePanel({
           className="rounded border-gray-300"
         />
         <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('share.allowFileBrowsing')}
+          {t('filePanel:share.allowFileBrowsing')}
         </span>
       </label>
       {effectiveAllowFiles && (
@@ -424,7 +424,7 @@ export function ThreadSharePanel({
             className="rounded border-gray-300"
           />
           <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('share.allowFileDownload')}
+            {t('filePanel:share.allowFileDownload')}
           </span>
         </label>
       )}
@@ -441,7 +441,7 @@ export function ThreadSharePanel({
           style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-secondary)' }}
         >
           <Loader size={12} className="text-(--color-text-tertiary)" />
-          <span>{t('share.confirmingIdentity')}</span>
+          <span>{t('filePanel:share.confirmingIdentity')}</span>
         </div>
       )}
       {!identity.isConfirming && identity.status === 'error' && (
@@ -450,7 +450,7 @@ export function ThreadSharePanel({
           className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs"
           style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-warning)' }}
         >
-          <span>{t('share.identityFailed')}</span>
+          <span>{t('filePanel:share.identityFailed')}</span>
           <button
             type="button"
             onClick={() => void identity.revalidate()}
@@ -471,9 +471,9 @@ export function ThreadSharePanel({
             <Lock className="h-4 w-4" style={{ color: 'var(--color-text-tertiary)' }} />
           )}
           <Heading className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {paused ? t('organization.share.paused')
-              : isShared && isOrgAudience ? t('organization.share.membersLinkEnabled')
-                : isShared ? t('share.publicLinkEnabled') : t('share.shareConversation')}
+            {paused ? t('org:organization.share.paused')
+              : isShared && isOrgAudience ? t('org:organization.share.membersLinkEnabled')
+                : isShared ? t('filePanel:share.publicLinkEnabled') : t('filePanel:share.shareConversation')}
           </Heading>
         </div>
         {/* Toggle — DALTON-HOOK(external-share-guard): external members may toggle public thread sharing; stopping stays clickable while confirming/error */}
@@ -482,7 +482,7 @@ export function ThreadSharePanel({
             type="button"
             role="switch"
             aria-checked={isShared}
-            aria-label={t('share.shareConversation')}
+            aria-label={t('filePanel:share.shareConversation')}
             onClick={() => handleToggleShare(!isShared)}
             disabled={toggleDisabled}
             className="tap-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:cursor-not-allowed"
@@ -510,12 +510,12 @@ export function ThreadSharePanel({
             <>
               {isExternal && (
                 <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('share.externalPublicOnlyHint')}
+                  {t('filePanel:share.externalPublicOnlyHint')}
                 </p>
               )}
               {!isExternal && !isOrgAudience && (
                 <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('share.publicFilesExcludedHint')}
+                  {t('filePanel:share.publicFilesExcludedHint')}
                 </p>
               )}
             </>
@@ -566,7 +566,7 @@ export function ThreadSharePanel({
                 style={{ color: 'var(--color-accent-primary)' }}
               >
                 <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                <span>{isOrgAudience ? t('share.previewMemberView') : t('share.previewVisitorView')}</span>
+                <span>{isOrgAudience ? t('filePanel:share.previewMemberView') : t('filePanel:share.previewVisitorView')}</span>
               </a>
             );
           })()}
@@ -582,7 +582,7 @@ export function ThreadSharePanel({
               filePermissionCheckboxes
             ) : (
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                {isExternal ? t('share.externalPublicOnlyHint') : t('share.publicFilesExcludedHint')}
+                {isExternal ? t('filePanel:share.externalPublicOnlyHint') : t('filePanel:share.publicFilesExcludedHint')}
               </p>
             )}
             {/* DALTON-HOOK(share-redaction): fixed publishing boundary and DB-only hidden item counts */}
@@ -592,7 +592,7 @@ export function ThreadSharePanel({
           {/* Info: under "no one" the workspace's line says who opens it. */}
           {!keptIn && (
           <p className="text-xs pt-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            {isOrgAudience ? orgT('organization.share.membersCanView') : t('share.anyoneWithLink')}
+            {isOrgAudience ? orgT('org:organization.share.membersCanView') : t('filePanel:share.anyoneWithLink')}
           </p>
           )}
           <LinkRuleNote note={standing.note} />

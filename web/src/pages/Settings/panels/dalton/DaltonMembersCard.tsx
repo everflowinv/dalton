@@ -689,7 +689,7 @@ export function DaltonMembersCard({
                       })
                     : '—';
               const subLimitSummary = membersQuery.isFetching
-                ? t('dalton.common.loading')
+                ? t('dalton:common.loading')
                 : member.effective_notional_daily_cap_usd === undefined
                   ? t('settings:dalton.members.limitUnknown')
                   : member.effective_notional_daily_cap_usd != null
@@ -700,7 +700,7 @@ export function DaltonMembersCard({
                       : formatSpendUsd(member.effective_notional_daily_cap_usd, locale)
                     : t('settings:dalton.members.limitUnlimited');
               const subCapPlaceholder = membersQuery.isFetching
-                ? t('dalton.common.loading')
+                ? t('dalton:common.loading')
                 : member.team_default_notional_daily_cap_usd === undefined
                   ? t('settings:dalton.members.limitUnknown')
                   : member.team_default_notional_daily_cap_usd != null
@@ -978,8 +978,8 @@ export function DaltonMembersCard({
                           onClick={() => void handleSaveMemberLimits(member)}
                         >
                           {isSavingLimitsThis
-                            ? t('dalton.common.saving')
-                            : t('dalton.common.save')}
+                            ? t('dalton:common.saving')
+                            : t('dalton:common.save')}
                         </Button>
                       </div>
                     </div>

@@ -240,7 +240,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
         if (e?.response?.status === 413) {
           const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
           const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-          setProgressError(detail || t('workspace.fileTooLarge', { name: file.name, size: sizeMB }));
+          setProgressError(detail || t('workspaces:workspace.fileTooLarge', { name: file.name, size: sizeMB }));
         } else {
           setProgressError(denialMessage(err, t));
         }
@@ -295,7 +295,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   ) => {
     const submittedName = (overrideName ?? name).trim();
     if (!submittedName || submitting || preparingTarget) {
-      if (!submittedName) setRefusal({ kind: 'message', message: t('workspace.workspaceNameRequired') });
+      if (!submittedName) setRefusal({ kind: 'message', message: t('workspaces:workspace.workspaceNameRequired') });
       return;
     }
 
@@ -362,14 +362,14 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
     // DALTON-HOOK(workspace-dedup): show non-fatal hint when workspace succeeded but coverage registration or dedup check did not
     if (workspace.dedup_warning) {
       toast({
-        title: t('workspace.dedup.unavailableTitle', '公司查重暂不可用'),
+        title: t('workspaces:workspace.dedup.unavailableTitle', '公司查重暂不可用'),
         description: workspace.dedup_warning,
       });
     }
     const coverageWarning = formatCoverageUnitWarning(t, workspace);
     if (coverageWarning) {
       toast({
-        title: t('workspace.coverage.registrationWarningTitle', 'Workspace created, coverage unit not registered'),
+        title: t('workspaces:workspace.coverage.registrationWarningTitle', 'Workspace created, coverage unit not registered'),
         description: coverageWarning,
       });
     }
@@ -580,7 +580,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           {/* Header */}
           <div className="cwm-header">
             <h2 id={titleId} data-bracket="title" className="cwm-title">
-              {creationStep === 'done' ? t('workspace.workspaceReady') : t('workspace.uploadingFiles')}
+              {creationStep === 'done' ? t('workspaces:workspace.workspaceReady') : t('workspaces:workspace.uploadingFiles')}
             </h2>
             {canClose && (
               <button type="button" className="cwm-close-btn" aria-label={t('common.close')} onClick={handleOpenWorkspace}>
@@ -593,7 +593,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             {/* The upload operation includes preparing its destination. */}
             <div className="cwm-steps">
               <StepRow
-                label={t('workspace.uploadingFiles')}
+                label={t('workspaces:workspace.uploadingFiles')}
                 status={
                   creationStep === 'uploading' ? 'active'
                     : creationStep === 'done' ? (failedCount > 0 ? 'error' : 'done')
@@ -601,7 +601,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
                 }
               />
               <StepRow
-                label={t('workspace.ready')}
+                label={t('workspaces:workspace.ready')}
                 status={creationStep === 'done' ? 'done' : 'pending'}
               />
             </div>
@@ -651,7 +651,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             <div className="cwm-actions">
               {creationStep === 'done' && (
                 <button {...buttonSlot()} className="cwm-btn-create" onClick={handleOpenWorkspace}>
-                  {t('workspace.openWorkspace')}
+                  {t('workspaces:workspace.openWorkspace')}
                 </button>
               )}
               {creationStep === 'error' && (
@@ -699,7 +699,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
               setCoveragePrefilled(false);
             }
           }}
-          placeholder={t('workspace.enterWorkspaceName')}
+          placeholder={t('workspaces:workspace.enterWorkspaceName')}
           className="w-full"
           style={{
             backgroundColor: 'var(--color-shell-fill, var(--color-bg-card))',
@@ -746,7 +746,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           readOnly={submitting}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder={t('workspace.enterWorkspaceDesc')}
+          placeholder={t('workspaces:workspace.enterWorkspaceDesc')}
           rows={3}
           data-slot="input"
           className="cwm-textarea"
@@ -786,7 +786,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           </span>
           <span>
             {t(
-              'computer.prepare.blocksWorkspace',
+              'computers:computer.prepare.blocksWorkspace',
               "{{name}} is being prepared. You can create a workspace on it once it's ready.",
               { name: preparingTarget.name },
             )}
@@ -878,7 +878,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           refusal={refusal}
           message={refusal.kind === 'needsComputer'
             ? t(
-              'computer.needsComputer.body',
+              'computers:computer.needsComputer.body',
               "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
             )
             : t('homePlacement.needsBackup', { name: refusal.name })}
@@ -906,10 +906,10 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           {submitting ? (
             <>
               <Loader size={12} className="text-current" />
-              {t('workspace.creating', 'Creating...')}
+              {t('workspaces:workspace.creating', 'Creating...')}
             </>
           ) : (
-            t(pickerTrigger ? 'workspace.createAndSelect' : 'common.create')
+            t(pickerTrigger ? 'workspaces:workspace.createAndSelect' : 'common.create')
           )}
         </button>
       </div>
@@ -1013,8 +1013,8 @@ function computerOptionLabel(t: TFunction, computer: Computer, source: string | 
   const preparing = isComputerPreparing(computer);
   if (computer.is_primary) {
     return preparing
-      ? t('computer.primaryPreparingOption', '{{name}} (Primary, Preparing)', { name })
+      ? t('computers:computer.primaryPreparingOption', '{{name}} (Primary, Preparing)', { name })
       : t('computer.primaryOption', '{{name}} (Primary)', { name });
   }
-  return preparing ? t('computer.preparingOption', '{{name}} (Preparing)', { name }) : name;
+  return preparing ? t('computers:computer.preparingOption', '{{name}} (Preparing)', { name }) : name;
 }

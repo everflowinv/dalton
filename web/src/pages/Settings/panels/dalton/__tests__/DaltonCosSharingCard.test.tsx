@@ -116,8 +116,8 @@ describe('DaltonCosSharingCard', () => {
 
     const toggle = await screen.findByRole('switch');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText('dalton.cosSharing.notice1')).toBeInTheDocument();
-    expect(screen.getByText('dalton.cosSharing.notice3')).toBeInTheDocument();
+    expect(screen.getByText('dalton:cosSharing.notice1')).toBeInTheDocument();
+    expect(screen.getByText('dalton:cosSharing.notice3')).toBeInTheDocument();
 
     fireEvent.click(toggle);
 
@@ -196,7 +196,7 @@ describe('DaltonCosSharingCard', () => {
 
     fireEvent.click(toggle);
     expect(await screen.findByTestId('dalton-cos-sharing-error')).toHaveTextContent(
-      'dalton.common.saveFailed',
+      'dalton:common.saveFailed',
     );
     expect(screen.queryByText('raw backend traceback')).toBeNull();
 
@@ -224,7 +224,7 @@ describe('DaltonCosSharingCard', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('dalton-cos-sharing-card')).not.toBeInTheDocument(),
     );
-    expect(screen.queryByText('dalton.common.loadFailed')).toBeNull();
+    expect(screen.queryByText('dalton:common.loadFailed')).toBeNull();
     view1.unmount();
 
     h.get.mockResolvedValueOnce({
@@ -242,7 +242,7 @@ describe('DaltonCosSharingCard', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('dalton-cos-sharing-card')).not.toBeInTheDocument(),
     );
-    expect(screen.queryByText('dalton.common.loadFailed')).toBeNull();
+    expect(screen.queryByText('dalton:common.loadFailed')).toBeNull();
   });
 
   it('hides card without saveFailed and invalidates capabilities and userSharing when PUT /sharing/user-settings returns 404', async () => {

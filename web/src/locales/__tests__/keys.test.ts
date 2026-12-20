@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { packFolders, REPO_PACK_ROOTS } from '../../../scripts/vite-plugins/packRoots';
 import enUSMain from '../en-US.json';
 import i18n from '@/i18n';
-import { enUS, lookup, zhCN } from '@/test/catalogs';
+import { enUS, lookup, lookupKey, resources } from '@/test/catalogs'; // DALTON-HOOK(i18n)
 
 const REPO_ROOT = resolve(__dirname, '..', '..', '..');
 // Sweep the whole source tree: any statically-written locale key anywhere in
@@ -20,6 +20,8 @@ const SRC_DIR = resolve(REPO_ROOT, 'src');
 // catalog's `section.key`; the other spelling is caught below, since it
 // resolves here and nowhere at runtime.
 const MAIN_SECTIONS = new Set(Object.keys(enUSMain as Record<string, unknown>));
+// DALTON-HOOK(i18n): a deferred namespace (`dalton`) may share a name with a main section (`dalton.*`)
+const NS_FOLDERS = new Set(Object.keys(resources['en-US']).filter((k) => k !== 'translation'));
 const NAMESPACES = new Set(Object.keys(enUS));
 function isLocaleKey(candidate: string): boolean {
   const cut = candidate.search(/[.:]/);
@@ -65,9 +67,15 @@ function walk(dir: string, out: string[] = []): string[] {
 // `_ordinal_*` ones when it also passes `ordinal: true`. A test that only
 // checks the bare key would falsely flag those plural-only entries.
 const PLURAL_SUFFIXES = ['', '_one', '_other', '_zero', '_two', '_few', '_many', '_ordinal_other'];
-function resolveAnyVariant(obj: unknown, key: string): boolean {
+// DALTON-HOOK(i18n): every leaf of every namespace as [ns:key, value]
+function namespaceValues(lng: 'en-US' | 'zh-CN'): (readonly [string, string])[] {
+  return Object.entries(resources[lng]).flatMap(([ns, catalog]) =>
+    leaves(catalog).map((key) => [ns === 'translation' ? key : `${ns}:${key}`, String(lookup(catalog, key))] as const),
+  );
+}
+function resolveAnyVariant(lng: 'en-US' | 'zh-CN', key: string): boolean {
   for (const suffix of PLURAL_SUFFIXES) {
-    if (typeof lookup(obj, key + suffix) === 'string') return true;
+    if (typeof lookupKey(lng, key + suffix) === 'string') return true;
   }
   return false;
 }
@@ -107,8 +115,8 @@ function collectKeys(): { keys: Set<string>; perFile: Map<string, string[]> } {
 const VAR = /\{\{\s*-?\s*([A-Za-z_$][\w$]*)/g;
 const FILLED = new Set(Object.keys(i18n.options.interpolation?.defaultVariables ?? {}));
 
-function stringVariants(obj: unknown, key: string): string[] {
-  return PLURAL_SUFFIXES.map((suffix) => lookup(obj, key + suffix)).filter((v): v is string => typeof v === 'string');
+function stringVariants(lng: 'en-US' | 'zh-CN', key: string): string[] { // DALTON-HOOK(i18n)
+  return PLURAL_SUFFIXES.map((suffix) => lookupKey(lng, key + suffix)).filter((v): v is string => typeof v === 'string'); // DALTON-HOOK(i18n)
 }
 
 /** The source from `start` (an opening bracket) to its match, skipping
@@ -215,9 +223,9 @@ describe('locale interpolation (src-wide)', () => {
   it('every {{variable}} in a key is passed where the key is used', () => {
     const offenders: string[] = [];
     for (const site of sites) {
-      for (const [name, catalog] of [['en-US', enUS], ['zh-CN', zhCN]] as const) {
+      for (const name of ['en-US', 'zh-CN'] as const) {
         const missing = new Set<string>();
-        for (const text of stringVariants(catalog, site.key)) {
+        for (const text of stringVariants(name, site.key)) {
           VAR.lastIndex = 0;
           let v: RegExpExecArray | null;
           while ((v = VAR.exec(text)) !== null) if (!site.passed.has(v[1]) && !FILLED.has(v[1])) missing.add(v[1]);
@@ -245,8 +253,10 @@ describe('locale key parity (src-wide)', () => {
       for (const key of fileKeys) {
         const cut = key.search(/[.:]/);
         const head = key.slice(0, cut);
-        const folder = !MAIN_SECTIONS.has(head);
-        if (folder !== (key[cut] === ':')) wrong.push(`  - ${key} in ${file.replace(REPO_ROOT + '/', '')} (want ${head}${folder ? ':' : '.'})`);
+        // DALTON-HOOK(i18n): allow a deferred namespace (`dalton`) to share its name with a main section (`dalton.*`)
+        const isColon = key[cut] === ':';
+        const valid = isColon ? NS_FOLDERS.has(head) : MAIN_SECTIONS.has(head);
+        if (!valid) wrong.push(`  - ${key} in ${file.replace(REPO_ROOT + '/', '')} (want ${head}${isColon ? '.' : ':'})`);
       }
     }
     if (wrong.length > 0) throw new Error(`Keys with the wrong separator (${wrong.length}):\n${[...new Set(wrong)].join('\n')}`);
@@ -255,7 +265,7 @@ describe('locale key parity (src-wide)', () => {
   it('every referenced key resolves in en-US.json', () => {
     const missing: { key: string; files: string[] }[] = [];
     for (const key of keys) {
-      if (resolveAnyVariant(enUS, key)) continue;
+      if (resolveAnyVariant('en-US', key)) continue; // DALTON-HOOK(i18n)
       const where: string[] = [];
       for (const [file, fileKeys] of perFile) {
         if (fileKeys.includes(key)) where.push(file.replace(REPO_ROOT + '/', ''));
@@ -271,7 +281,7 @@ describe('locale key parity (src-wide)', () => {
   it('every referenced key resolves in zh-CN.json', () => {
     const missing: string[] = [];
     for (const key of keys) {
-      if (!resolveAnyVariant(zhCN, key)) missing.push(key);
+      if (!resolveAnyVariant('zh-CN', key)) missing.push(key); // DALTON-HOOK(i18n)
     }
     if (missing.length > 0) {
       throw new Error(`Missing zh-CN keys (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
@@ -285,7 +295,7 @@ describe('locale key parity (src-wide)', () => {
     // are fully translated, just that the slot is non-empty.
     const offenders: string[] = [];
     for (const key of keys) {
-      const value = lookup(zhCN, key);
+      const value = lookupKey('zh-CN', key);
       if (typeof value === 'string' && value.length === 0) offenders.push(key);
     }
     expect(offenders).toEqual([]);
@@ -318,7 +328,10 @@ function unresolvedInZh(en: unknown, zh: unknown): string[] {
 
 describe('zh-CN covers the whole en-US catalog', () => {
   it('every en-US key resolves in zh-CN', () => {
-    const missing = unresolvedInZh(enUS, zhCN);
+    // DALTON-HOOK(i18n): check each namespace separately so同名 `dalton` ns never hides `translation.dalton`
+    const missing = Object.entries(resources['en-US']).flatMap(([ns, enCatalog]) =>
+      unresolvedInZh(enCatalog, resources['zh-CN'][ns]).map((k) => (ns === 'translation' ? k : `${ns}:${k}`)),
+    );
     if (missing.length > 0) {
       throw new Error(`en-US keys zh-CN cannot resolve (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
     }
@@ -369,10 +382,11 @@ describe('zh-CN covers en-US in every catalog file', () => {
 describe('Trans slots', () => {
   it('no catalog value has an empty paired tag', () => {
     const EMPTY_PAIR = /<(\w+)><\/\1>/;
-    const offenders = ([['en-US', enUS], ['zh-CN', zhCN]] as const).flatMap(([name, catalog]) =>
-      leaves(catalog)
-        .filter((key) => EMPTY_PAIR.test(String(lookup(catalog, key))))
-        .map((key) => `${name}: ${key}`),
+    // DALTON-HOOK(i18n): walk each namespace on its own, so a folder named like a main-catalog section hides neither
+    const offenders = (['en-US', 'zh-CN'] as const).flatMap((name) =>
+      namespaceValues(name)
+        .filter(([, value]) => EMPTY_PAIR.test(value))
+        .map(([key]) => `${name}: ${key}`),
     );
     expect(offenders).toEqual([]);
   });
@@ -386,7 +400,7 @@ describe('Trans slots', () => {
 // Staff" are product names, left in English rather than rendered as 智能体 or
 // 幕僚长.
 describe('zh-CN house rules', () => {
-  const values = leaves(zhCN).map((key) => [key, String(lookup(zhCN, key))] as const);
+  const values = namespaceValues('zh-CN'); // DALTON-HOOK(i18n)
 
   it('puts a space between CJK and Latin letters', () => {
     const TOUCHING = /[一-鿿][A-Za-z]|[A-Za-z][一-鿿]/;

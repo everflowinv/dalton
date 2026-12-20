@@ -318,13 +318,9 @@
   "timezoneDesc": "Dates and times are shown in this timezone.",
   "desktopGroup": "Desktop app",
   "helpGroup": "Help",
-  "helpDocs": "Documentation & updates",
-  "helpDocsDesc": "Guides, release notes and changelog.",
   "displayGroup": "Display",
   "themeDesc": "Light or dark. Auto follows your system setting.",
   "fontSizeDesc": "Scales the text across the app on this device.",
-  "pageTabs": "Top page tabs",
-  "pageTabsDesc": "Show open pages as tabs along the top of the window for switching between chats, market views, and the dashboard.",
   "repliesGroup": "While the agent replies",
   "composerGroup": "Composer",
   "artifacts": {
@@ -465,6 +461,38 @@
     "list": "Your computers",
     "loadFailed": "Couldn't load your computers."
   },
+  "portal": {
+    "unavailable": "Your account pages could not open here.",
+    "openInNewTab": "Open in a new tab"
+  },
+  "menubar": {
+    "open": "Open {{brand}}",
+    "settings": "Desktop app settings",
+    "agent": {
+      "title": "Agent",
+      "running": "Running",
+      "needsInput": "Needs input",
+      "finished": "Finished",
+      "untitled": "Untitled thread",
+      "empty": "Nothing running or waiting for you.",
+      "more": "{{count}} more"
+    },
+    "signedOut": {
+      "title": "Sign in to {{brand}}",
+      "body": "Your agent's work shows here once you're signed in.",
+      "action": "Sign in"
+    }
+  },
+  "desktopApp": {
+    "untitledThread": "Untitled thread"
+  },
+  "vendorTerms": {
+    "notification": "Your agent needs you to accept {{name}}'s terms"
+  },
+  "helpDocs": "Documentation & updates",
+  "helpDocsDesc": "Guides, release notes and changelog.",
+  "pageTabs": "Top page tabs",
+  "pageTabsDesc": "Show open pages as tabs along the top of the window for switching between chats, market views, and the dashboard.",
   "xaiConnectTitle": "Connect xAI Grok (SuperGrok)",
   "connectedAccounts": "Connected Accounts",
   "connectedAccountsDesc": "Connect external accounts to use models through your existing subscriptions.",
@@ -1722,9 +1750,5 @@
     "statusUnavailable": "Could not load team credentials status right now. Refresh to try again."
   },
   "daltonAuthOnly": "This page is only available in {{brand}} Team Edition.",
-  "portal": {
-    "unavailable": "Your account pages could not open here.",
-    "openInNewTab": "Open in a new tab"
-  },
   "capabilitiesUnread": "Couldn't read this deployment's settings, so some sections are hidden for now."
 }

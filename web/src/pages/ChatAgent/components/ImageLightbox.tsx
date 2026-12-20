@@ -49,7 +49,7 @@ function LightboxFrame({
         ref={dialogRef}
         role="dialog"
         aria-modal={ariaModal || undefined}
-        aria-label={alt ?? fileName ?? t('chat.composer.previewImage')}
+        aria-label={alt ?? fileName ?? t('chatView:chat.composer.previewImage')}
         className={cn('fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in', fileName && 'pt-12 pb-4')}
         {...backdrop}
       >

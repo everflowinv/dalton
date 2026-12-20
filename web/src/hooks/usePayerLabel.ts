@@ -18,7 +18,7 @@ export function usePayerLabel(): (payer: Payer, options?: { markLegacy?: boolean
   return useCallback(
     (payer: Payer, { markLegacy = true }: { markLegacy?: boolean } = {}) => {
       const label = payerLabel(t, payer, (provider) => entryFor(provider)?.display_name);
-      const base = markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('modelAccess.claude.legacyName', { name: label }) : label;
+      const base = markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('models:modelAccess.claude.legacyName', { name: label }) : label;
       return formatPersonalOrTeamPayerLabel(t, payer, base, resolveScope(payer)); // DALTON-HOOK(personal-credentials)
     },
     [t, entryFor, legacy, resolveScope], // DALTON-HOOK(personal-credentials)

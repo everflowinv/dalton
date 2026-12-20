@@ -164,10 +164,10 @@ export default function OwnerArtifactView({ code, metadata }: {
               <>
                 {/* DALTON-HOOK(external-share-guard): standalone stop-share entry stays enabled for shared files and historical public monitors even while identity is unknown/confirming */}
                 {canShowUnshareOnly && (
-                  <ShareTopBarAction icon={Link2Off} label={t('artifact.unshareOnly')} onClick={() => setDialogMode('unshare')} />
+                  <ShareTopBarAction icon={Link2Off} label={t('filePanel:artifact.unshareOnly')} onClick={() => setDialogMode('unshare')} />
                 )}
                 {canShowPublish && (
-                  <ShareTopBarAction icon={Link2} label={t('artifact.publish')} onClick={() => setDialogMode('publish')} disabled={publishDisabled} />
+                  <ShareTopBarAction icon={Link2} label={t('filePanel:artifact.publish')} onClick={() => setDialogMode('publish')} disabled={publishDisabled} />
                 )}
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
@@ -200,11 +200,11 @@ export default function OwnerArtifactView({ code, metadata }: {
                 <ShareTopBarAction icon={FileDown} label={t('filePanel:saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
                 {/* DALTON-HOOK(external-share-guard): standalone stop-share entry stays enabled for shared files and historical public monitors even while identity is unknown/confirming */}
                 {canShowUnshareOnly && (
-                  <ShareTopBarAction icon={Link2Off} label={t('artifact.unshareOnly')} onClick={() => setDialogMode('unshare')} />
+                  <ShareTopBarAction icon={Link2Off} label={t('filePanel:artifact.unshareOnly')} onClick={() => setDialogMode('unshare')} />
                 )}
                 {/* DALTON-HOOK(external-share-guard): publish entry shows for owners (disabled while identity is unknown/confirming) */}
                 {canShowPublish && (
-                  <ShareTopBarAction icon={Link2} label={t('artifact.publish')} onClick={() => setDialogMode('publish')} disabled={publishDisabled} />
+                  <ShareTopBarAction icon={Link2} label={t('filePanel:artifact.publish')} onClick={() => setDialogMode('publish')} disabled={publishDisabled} />
                 )}
               </>
             )}

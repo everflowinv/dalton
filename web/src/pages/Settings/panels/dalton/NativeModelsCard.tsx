@@ -56,10 +56,10 @@ export function NativeModelsCard() {
       if (count > 0 || (res.diff?.deprecated?.length ?? 0) > 0) {
         setDiffOpen(true);
       } else {
-        setNotice({ tone: 'info', message: t('dalton.nativeModels.noChanges') });
+        setNotice({ tone: 'info', message: t('dalton:nativeModels.noChanges') });
       }
     } catch {
-      setNotice({ tone: 'error', message: t('dalton.common.loadFailed') });
+      setNotice({ tone: 'error', message: t('dalton:common.loadFailed') });
     }
   };
 
@@ -68,9 +68,9 @@ export function NativeModelsCard() {
     try {
       await syncMutation.mutateAsync({ models: selectedModels });
       setDiffOpen(false);
-      setNotice({ tone: 'success', message: t('dalton.nativeModels.syncDone') });
+      setNotice({ tone: 'success', message: t('dalton:nativeModels.syncDone') });
     } catch {
-      setNotice({ tone: 'error', message: t('dalton.common.saveFailed') });
+      setNotice({ tone: 'error', message: t('dalton:common.saveFailed') });
     }
   };
 
@@ -92,16 +92,16 @@ export function NativeModelsCard() {
 
       const parts: string[] = [];
       if (retiredCount > 0) {
-        parts.push(t('dalton.nativeModels.retireDone', { count: retiredCount }));
+        parts.push(t('dalton:nativeModels.retireDone', { count: retiredCount }));
       }
       for (const item of inUseItems) {
         parts.push(
           item.in_use_by?.length
-            ? t('dalton.nativeModels.retireInUseItem', {
+            ? t('dalton:nativeModels.retireInUseItem', {
                 model: item.key,
                 roles: item.in_use_by.join(', '),
               })
-            : t('dalton.nativeModels.retireInUseSkipped', {
+            : t('dalton:nativeModels.retireInUseSkipped', {
                 count: 1,
                 keys: item.key,
               }),
@@ -109,14 +109,14 @@ export function NativeModelsCard() {
       }
       for (const item of notDeprecatedItems) {
         parts.push(
-          t('dalton.nativeModels.retireNotDeprecatedItem', { model: item.key }),
+          t('dalton:nativeModels.retireNotDeprecatedItem', { model: item.key }),
         );
       }
       for (const item of otherSkippedItems) {
         parts.push(`${item.key} (${item.status})`);
       }
       if (retiredCount === 0 && skippedCount === 0) {
-        parts.push(t('dalton.nativeModels.retireNoChange'));
+        parts.push(t('dalton:nativeModels.retireNoChange'));
       }
 
       setNotice({
@@ -124,7 +124,7 @@ export function NativeModelsCard() {
         message: parts.join(' '),
       });
     } catch {
-      setNotice({ tone: 'error', message: t('dalton.common.saveFailed') });
+      setNotice({ tone: 'error', message: t('dalton:common.saveFailed') });
     }
   };
 
@@ -134,10 +134,10 @@ export function NativeModelsCard() {
       await restoreMutation.mutateAsync({ keys: [key] });
       setNotice({
         tone: 'success',
-        message: t('dalton.nativeModels.restoreDone', { model: key }),
+        message: t('dalton:nativeModels.restoreDone', { model: key }),
       });
     } catch {
-      setNotice({ tone: 'error', message: t('dalton.common.saveFailed') });
+      setNotice({ tone: 'error', message: t('dalton:common.saveFailed') });
     }
   };
 
@@ -146,8 +146,8 @@ export function NativeModelsCard() {
       <DaltonSettingsCard
         id="dalton-native-models"
         testId="dalton-native-models-card"
-        title={t('dalton.nativeModels.title')}
-        description={t('dalton.nativeModels.footnote')}
+        title={t('dalton:nativeModels.title')}
+        description={t('dalton:nativeModels.footnote')}
         layout="padded"
         bodyClassName="space-y-3"
         action={
@@ -161,7 +161,7 @@ export function NativeModelsCard() {
                 onClick={() => setDiffOpen(true)}
                 data-testid="native-models-view-diff"
               >
-                {t('dalton.nativeModels.viewDiff')}
+                {t('dalton:nativeModels.viewDiff')}
               </Button>
             )}
             <Button
@@ -170,21 +170,21 @@ export function NativeModelsCard() {
               size="sm"
               className="h-8 text-xs"
               disabled={!isAdmin || checkMutation.isPending}
-              title={!isAdmin ? t('dalton.nativeModels.pmOnly') : undefined}
+              title={!isAdmin ? t('dalton:nativeModels.pmOnly') : undefined}
               onClick={() => void handleCheck()}
               data-testid="native-models-check"
             >
               {checkMutation.isPending
-                ? t('dalton.nativeModels.checking')
-                : t('dalton.nativeModels.check')}
+                ? t('dalton:nativeModels.checking')
+                : t('dalton:nativeModels.check')}
             </Button>
           </div>
         }
       >
         {statusQuery.isLoading ? (
-          <DaltonLoadingRow label={t('dalton.nativeModels.loading')} />
+          <DaltonLoadingRow label={t('dalton:nativeModels.loading')} />
         ) : statusQuery.isError ? (
-          <DaltonInlineNotice tone="error">{t('dalton.common.loadFailed')}</DaltonInlineNotice>
+          <DaltonInlineNotice tone="error">{t('dalton:common.loadFailed')}</DaltonInlineNotice>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
@@ -193,27 +193,27 @@ export function NativeModelsCard() {
                 tone={data?.overlay?.exists ? 'accent' : 'neutral'}
                 label={
                   data?.overlay?.exists
-                    ? t('dalton.nativeModels.runtimeOverlay')
-                    : t('dalton.nativeModels.noOverlay')
+                    ? t('dalton:nativeModels.runtimeOverlay')
+                    : t('dalton:nativeModels.noOverlay')
                 }
               />
               {added.length > 0 && (
                 <DaltonStatusBadge
                   tone="success"
-                  label={t('dalton.nativeModels.foundNew', { count: added.length })}
+                  label={t('dalton:nativeModels.foundNew', { count: added.length })}
                 />
               )}
               <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 {data?.last_check?.started_at
-                  ? t('dalton.nativeModels.lastCheck', {
+                  ? t('dalton:nativeModels.lastCheck', {
                       time: formatTimestamp(data.last_check.started_at, locale),
                     })
-                  : t('dalton.nativeModels.neverChecked')}
+                  : t('dalton:nativeModels.neverChecked')}
               </span>
             </div>
 
             {!isAdmin && (
-              <DaltonInlineNotice tone="info">{t('dalton.nativeModels.pmOnlyHint')}</DaltonInlineNotice>
+              <DaltonInlineNotice tone="info">{t('dalton:nativeModels.pmOnlyHint')}</DaltonInlineNotice>
             )}
 
             {notice && <DaltonInlineNotice tone={notice.tone}>{notice.message}</DaltonInlineNotice>}
@@ -244,12 +244,12 @@ export function NativeModelsCard() {
                           }
                           label={
                             p.status === 'ok'
-                              ? t('dalton.nativeModels.providerOk', { count: p.model_count })
+                              ? t('dalton:nativeModels.providerOk', { count: p.model_count })
                               : p.status === 'unsupported'
-                                ? t('dalton.nativeModels.providerUnsupported')
+                                ? t('dalton:nativeModels.providerUnsupported')
                                 : p.status === 'error'
-                                  ? t('dalton.nativeModels.providerError')
-                                  : t('dalton.nativeModels.providerNever')
+                                  ? t('dalton:nativeModels.providerError')
+                                  : t('dalton:nativeModels.providerNever')
                           }
                         />
                       </div>
@@ -274,13 +274,13 @@ export function NativeModelsCard() {
                     <ChevronRight className="h-3.5 w-3.5" />
                   )}
                   <span>
-                    {t('dalton.nativeModels.previouslyRetired')} ({retired.length})
+                    {t('dalton:nativeModels.previouslyRetired')} ({retired.length})
                   </span>
                 </Button>
                 <Disclosure open={retiredOpen}>
                   <div className="mt-2 space-y-2">
                     <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                      {t('dalton.nativeModels.previouslyRetiredHint')}
+                      {t('dalton:nativeModels.previouslyRetiredHint')}
                     </p>
                     <DaltonKeyValueList>
                       {retired.map((r) => (
@@ -302,7 +302,7 @@ export function NativeModelsCard() {
                                 disabled={restoreMutation.isPending}
                                 onClick={() => void handleRestore(r.key)}
                               >
-                                {t('dalton.nativeModels.restore')}
+                                {t('dalton:nativeModels.restore')}
                               </Button>
                             ) : undefined
                           }

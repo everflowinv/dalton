@@ -49,7 +49,7 @@ export function useArtifactCrumbsState({
   const { data: status } = useArtifactStatus(artifact, {
     enabled: enabled && shared && latest > 0 && version === null,
   });
-  const publish = usePublish(t('artifact.updateFailed'));
+  const publish = usePublish(t('filePanel:artifact.updateFailed'));
   // The file an Update is reviewing. Dropped once the crumb shows another, so
   // coming back to this one later publishes nothing on its own.
   const [reviewing, setReviewing] = useState<string | null>(null);
@@ -95,7 +95,7 @@ export function useArtifactCrumbsState({
       });
       if (result.kind === 'published') {
         // An Update that finds the files as the latest version left them cuts nothing.
-        toast({ description: result.cut ? t('artifact.updatedTo', { seq: result.version.seq }) : t('artifact.unchanged') });
+        toast({ description: result.cut ? t('filePanel:artifact.updatedTo', { seq: result.version.seq }) : t('filePanel:artifact.unchanged') });
       } else if (result.kind !== 'failed') {
         // A list that moved, or one the server refuses, is the dialog's to show.
         onReview();
@@ -154,18 +154,18 @@ export function ArtifactCrumbs({ view, onReview, readAt, updateDisabled = false 
       <ArtifactVersionPicker view={view} variant="chip" />
       {crumbs.refused ? (
         // The list goes through the dialog: it may still be past the caps.
-        <CrumbStatus key="refused" tone="warning" words={t('artifact.legacyRefused')} label={t('publish:legacyRefused')}>
+        <CrumbStatus key="refused" tone="warning" words={t('filePanel:artifact.legacyRefused')} label={t('publish:legacyRefused')}>
           <button
             type="button"
             className="file-panel-artifact-update"
             onClick={updateDisabled ? undefined : crumbs.onUpdate}
             disabled={updateDisabled}
           >
-            {t('artifact.update')}
+            {t('filePanel:artifact.update')}
           </button>
         </CrumbStatus>
       ) : crumbs.changed && (
-        <CrumbStatus key="changed" words={t('artifact.changedSince')} label={t('publish:changedSince', { seq: sharedSeq(artifact) })}>
+        <CrumbStatus key="changed" words={t('filePanel:artifact.changedSince')} label={t('publish:changedSince', { seq: sharedSeq(artifact) })}>
           <button
             type="button"
             className="file-panel-artifact-update"
@@ -173,7 +173,7 @@ export function ArtifactCrumbs({ view, onReview, readAt, updateDisabled = false 
             onClick={updateDisabled ? undefined : crumbs.onUpdate}
             disabled={crumbs.updatePending || updateDisabled}
           >
-            {t('artifact.update')}
+            {t('filePanel:artifact.update')}
           </button>
         </CrumbStatus>
       )}

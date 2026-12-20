@@ -124,7 +124,7 @@ export function NavDisplayOptionsPopover({ open, onOpenChange }: ControlledPopov
         label={t('nav.orderBy')}
         choices={ORDER_CHOICES}
         value={orderBy}
-        format={(c) => (c === 'activity' ? t('workspace.activity') : c === 'name' ? t('common.name') : t('workspace.custom'))}
+        format={(c) => (c === 'activity' ? t('workspaces:workspace.activity') : c === 'name' ? t('common.name') : t('workspaces:workspace.custom'))}
         onSelect={(c) => setNavPrefs({ orderBy: c })}
       />
       <ChoiceGroup
@@ -178,7 +178,7 @@ export function SectionDisplayOptionsPopover({
 }: SectionDisplayOptionsPopoverProps) {
   const { t } = useTranslation();
   const formatOrderChoice = (c: NavOrderBy) =>
-    c === 'activity' ? t('workspace.activity') : c === 'name' ? t('common.name') : t('workspace.custom');
+    c === 'activity' ? t('workspaces:workspace.activity') : c === 'name' ? t('common.name') : t('workspaces:workspace.custom');
 
   return (
     <DisplayOptionsPopover

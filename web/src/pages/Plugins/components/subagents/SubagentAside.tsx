@@ -233,7 +233,7 @@ export function EffortBlock({ view, models, write }: AsideProps) {
             {seriesEfforts.map((lv) => {
               const effLabel = effortLabelFor(t, lv) ?? lv;
               const text = lv === defaultEffort
-                ? `${effLabel} (${t('chat.modelSelector.defaultBadge')})`
+                ? `${effLabel} (${t('chatView:chat.modelSelector.defaultBadge')})`
                 : effLabel;
               return <option key={lv} value={lv}>{text}</option>;
             })}

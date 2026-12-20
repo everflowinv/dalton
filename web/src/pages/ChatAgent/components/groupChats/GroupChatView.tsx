@@ -319,8 +319,8 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
                   onClick={leave}
                   className="tap-target shrink-0 rounded-md p-2 transition-colors hover:bg-(--color-border-muted)"
                   style={{ color: 'var(--color-text-primary)' }}
-                  title={t('workspace.backToThreads')}
-                  aria-label={t('workspace.backToThreads')}
+                  title={t('workspaces:workspace.backToThreads')}
+                  aria-label={t('workspaces:workspace.backToThreads')}
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
@@ -386,8 +386,8 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
                     aria-pressed={panelOpen}
                     className="tap-target rounded-md p-2 transition-colors hover:bg-(--color-border-muted) md:-mr-2 md:rounded-[4px] md:p-1.5"
                     style={{ color: 'var(--color-text-primary)' }}
-                    title={t('chat.workspaceFiles')}
-                    aria-label={t('chat.workspaceFiles')}
+                    title={t('chatView:chat.workspaceFiles')}
+                    aria-label={t('chatView:chat.workspaceFiles')}
                   >
                     <PanelRight className="size-5 md:size-4" />
                   </button>

@@ -103,7 +103,7 @@ describe('HandoffApproval: Antigravity display & submission alignment', () => {
     expect(modelBtn.textContent).not.toContain('chat.modelSelector.effortHigh');
 
     // Approve directly without opening or touching the picker.
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.handOff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' }));
 
     expect(onApprove).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith({ report_back: true, effort: '' });
@@ -129,7 +129,7 @@ describe('HandoffApproval: Antigravity display & submission alignment', () => {
     expect(modelBtn.textContent).toContain('Gemini 4 Neon');
     expect(modelBtn.textContent).toContain('chat.modelSelector.effortLow');
 
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.handOff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' }));
 
     expect(onApprove).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith({ report_back: true, effort: '' });
@@ -152,8 +152,8 @@ describe('HandoffApproval: Antigravity display & submission alignment', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /chat\.analystCard\.selectModel/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.defaultModel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.handOff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.defaultModel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chatView:chat.analystCard.handOff' }));
 
     expect(onApprove).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith({ report_back: true, model: '' });

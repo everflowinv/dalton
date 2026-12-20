@@ -33,7 +33,7 @@ export function daltonInterviewKickoff(t: Translate): {
   additionalContext: Record<string, unknown>[];
 } {
   return {
-    initialMessage: t('onboarding.kickoff.noBrokerage'),
+    initialMessage: t('welcome:onboarding.kickoff.noBrokerage'),
     additionalContext: [
       {
         type: 'skills',
@@ -94,7 +94,7 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
     navigate('/chat/t/__default__', {
       replace: true,
       state: edit
-        ? { workspaceId, initialMessage: t('onboarding.kickoff.modifyPreferences') }
+        ? { workspaceId, initialMessage: t('welcome:onboarding.kickoff.modifyPreferences') }
         : { workspaceId, ...daltonInterviewKickoff(t) },
     });
   }, [navigate, queryClient, toast, t, edit]);
@@ -135,13 +135,13 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
             className="text-xl font-semibold tracking-tight"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            {t('onboarding.daltonCore.title')}
+            {t('welcome:onboarding.daltonCore.title')}
           </h1>
           <p
             className="text-sm leading-relaxed"
             style={{ color: 'var(--color-text-secondary)' }}
           >
-            {t('onboarding.daltonCore.description')}
+            {t('welcome:onboarding.daltonCore.description')}
           </p>
         </div>
         <div className="flex flex-col gap-2.5 pt-1">
@@ -151,7 +151,7 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
             onClick={() => void launchInterview()}
             data-testid="dalton-onboarding-start"
           >
-            {starting ? t('common.loading') : t('onboarding.daltonCore.startButton')}
+            {starting ? t('common.loading') : t('welcome:onboarding.daltonCore.startButton')}
           </Button>
           <Button
             type="button"
@@ -160,7 +160,7 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
             onClick={() => navigate('/chat', { replace: true })}
             data-testid="dalton-onboarding-skip"
           >
-            {t('onboarding.daltonCore.skipButton')}
+            {t('welcome:onboarding.daltonCore.skipButton')}
           </Button>
         </div>
       </div>

@@ -56,9 +56,9 @@ describe('handoffTally', () => {
       { phase: 'working' },
     ], t);
     expect(parts.map((part) => part.text)).toEqual([
-      'chat.analystCard.summaryWorking:1',
-      'chat.analystCard.summaryFinished:1',
-      'chat.analystCard.summaryUnfinished:1',
+      'chatView:chat.analystCard.summaryWorking:1',
+      'chatView:chat.analystCard.summaryFinished:1',
+      'chatView:chat.analystCard.summaryUnfinished:1',
     ]);
   });
 
@@ -67,18 +67,18 @@ describe('handoffTally', () => {
       { phase: 'finished', unfinished: true },
       { phase: 'finished', unfinished: true },
     ], t);
-    expect(parts.map((part) => part.text)).toEqual(['chat.analystCard.summaryUnfinished:2']);
+    expect(parts.map((part) => part.text)).toEqual(['chatView:chat.analystCard.summaryUnfinished:2']);
     expect(parts[0].keep).toBe(true);
   });
 
   it('adds starting and working together, since both read as working', () => {
     const { parts } = handoffTally([{ phase: 'starting' }, { phase: 'working' }], t);
-    expect(parts.map((part) => part.text)).toEqual(['chat.analystCard.summaryWorking:2']);
+    expect(parts.map((part) => part.text)).toEqual(['chatView:chat.analystCard.summaryWorking:2']);
   });
 
   it('counts finished work as before when no report is unfinished', () => {
     const { parts } = handoffTally([{ phase: 'finished' }, { phase: 'finished' }], t);
-    expect(parts.map((part) => part.text)).toEqual(['chat.analystCard.summaryFinished:2']);
+    expect(parts.map((part) => part.text)).toEqual(['chatView:chat.analystCard.summaryFinished:2']);
   });
 });
 

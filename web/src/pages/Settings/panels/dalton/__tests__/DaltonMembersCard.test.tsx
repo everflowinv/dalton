@@ -1195,7 +1195,7 @@ describe('DaltonMembersCard', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('dalton-member-limits-summary-u-ext-1')).toHaveTextContent(
-        `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:dalton.common.loading`,
+        `settings:dalton.members.limitsSummary:${formatSpendUsd(30, 'zh-CN')}:dalton:common.loading`,
       );
     });
     expect(screen.getByTestId('dalton-member-limits-summary-u-ext-1')).not.toHaveTextContent(
@@ -1203,7 +1203,7 @@ describe('DaltonMembersCard', () => {
     );
     expect(
       (screen.getByTestId('dalton-member-sub-cap-u-ext-1') as HTMLInputElement).placeholder,
-    ).toBe('dalton.common.loading');
+    ).toBe('dalton:common.loading');
 
     resolveRefetch({
       members: [

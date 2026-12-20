@@ -45,7 +45,7 @@ export function CoverageUnitFields({
     <>
       <div className="cwm-field">
         <span id={typeLabelId} className="cwm-label">
-          {t('workspace.coverage.typeLabel', 'Type')}
+          {t('workspaces:workspace.coverage.typeLabel', 'Type')}
         </span>
         <SegmentedControl<CoverageUnitKindChoice>
           value={coverageKind}
@@ -53,15 +53,15 @@ export function CoverageUnitFields({
           labelledBy={typeLabelId}
           disabled={disabled}
           options={[
-            { value: 'company', label: t('workspace.coverage.company', 'Company') },
-            { value: 'sector', label: t('workspace.coverage.sector', 'Sector') },
-            { value: 'none', label: t('workspace.coverage.other', 'Other') },
+            { value: 'company', label: t('workspaces:workspace.coverage.company', 'Company') },
+            { value: 'sector', label: t('workspaces:workspace.coverage.sector', 'Sector') },
+            { value: 'none', label: t('workspaces:workspace.coverage.other', 'Other') },
           ]}
         />
         {prefilled && coverageKind !== 'none' && (
           <div className="cwm-field-hint">
             {t(
-              'workspace.coverage.prefilledHint',
+              'workspaces:workspace.coverage.prefilledHint',
               'Pre-filled from workspace check — you can edit these before creating.',
             )}
           </div>
@@ -72,7 +72,7 @@ export function CoverageUnitFields({
         <>
           <div className="cwm-field">
             <label className="cwm-label" htmlFor={tickerId}>
-              {t('workspace.coverage.tickerLabel', 'Ticker')}{' '}
+              {t('workspaces:workspace.coverage.tickerLabel', 'Ticker')}{' '}
               <span className="cwm-label-optional">{t('common.optional')}</span>
             </label>
             <Input
@@ -81,7 +81,7 @@ export function CoverageUnitFields({
               value={ticker}
               onChange={(e) => onChangeTicker(e.target.value)}
               placeholder={t(
-                'workspace.coverage.tickerPlaceholder',
+                'workspaces:workspace.coverage.tickerPlaceholder',
                 'e.g. NVDA, 0700.HK (optional if unlisted)',
               )}
               disabled={disabled}
@@ -91,16 +91,16 @@ export function CoverageUnitFields({
             <div className="cwm-field-hint" style={tickerTooLong ? { color: 'var(--color-loss)' } : undefined}>
               {tickerTooLong
                 ? t(
-                    'workspace.coverage.tickerLengthExceeded',
+                    'workspaces:workspace.coverage.tickerLengthExceeded',
                     'Max {{max}} characters (currently {{count}}) — workspace will be created without registering.',
                     { max: MAX_TICKER_LEN, count: ticker.trim().length },
                   )
-                : t('workspace.coverage.tickerLengthHint', 'Max {{max}} characters', { max: MAX_TICKER_LEN })}
+                : t('workspaces:workspace.coverage.tickerLengthHint', 'Max {{max}} characters', { max: MAX_TICKER_LEN })}
             </div>
           </div>
           <div className="cwm-field">
             <label className="cwm-label" htmlFor={displayNameId}>
-              {t('workspace.coverage.companyNameLabel', 'Company Name')}{' '}
+              {t('workspaces:workspace.coverage.companyNameLabel', 'Company Name')}{' '}
               <span className="cwm-label-optional">{t('common.optional')}</span>
             </label>
             <Input
@@ -109,7 +109,7 @@ export function CoverageUnitFields({
               value={displayName}
               onChange={(e) => onChangeDisplayName(e.target.value)}
               placeholder={t(
-                'workspace.coverage.companyNamePlaceholder',
+                'workspaces:workspace.coverage.companyNamePlaceholder',
                 'e.g. NVIDIA Corporation (defaults to workspace name)',
               )}
               disabled={disabled}
@@ -119,11 +119,11 @@ export function CoverageUnitFields({
             <div className="cwm-field-hint" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
               {displayNameTooLong
                 ? t(
-                    'workspace.coverage.displayNameLengthExceeded',
+                    'workspaces:workspace.coverage.displayNameLengthExceeded',
                     'Max {{max}} characters (currently {{count}}) — workspace will be created without registering.',
                     { max: MAX_DISPLAY_NAME_LEN, count: displayName.trim().length },
                   )
-                : t('workspace.coverage.displayNameLengthHint', 'Max {{max}} characters', { max: MAX_DISPLAY_NAME_LEN })}
+                : t('workspaces:workspace.coverage.displayNameLengthHint', 'Max {{max}} characters', { max: MAX_DISPLAY_NAME_LEN })}
             </div>
           </div>
         </>
@@ -132,7 +132,7 @@ export function CoverageUnitFields({
       {coverageKind === 'sector' && (
         <div className="cwm-field">
           <label className="cwm-label" htmlFor={displayNameId}>
-            {t('workspace.coverage.sectorNameLabel', 'Sector Name')}{' '}
+            {t('workspaces:workspace.coverage.sectorNameLabel', 'Sector Name')}{' '}
             <span className="cwm-label-optional">{t('common.optional')}</span>
           </label>
           <Input
@@ -141,7 +141,7 @@ export function CoverageUnitFields({
             value={displayName}
             onChange={(e) => onChangeDisplayName(e.target.value)}
             placeholder={t(
-              'workspace.coverage.sectorNamePlaceholder',
+              'workspaces:workspace.coverage.sectorNamePlaceholder',
               'e.g. AI Infrastructure (defaults to workspace name)',
             )}
             disabled={disabled}
@@ -151,11 +151,11 @@ export function CoverageUnitFields({
           <div className="cwm-field-hint" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
             {displayNameTooLong
               ? t(
-                  'workspace.coverage.displayNameLengthExceeded',
+                  'workspaces:workspace.coverage.displayNameLengthExceeded',
                   'Max {{max}} characters (currently {{count}}) — workspace will be created without registering.',
                   { max: MAX_DISPLAY_NAME_LEN, count: displayName.trim().length },
                 )
-              : t('workspace.coverage.displayNameLengthHint', 'Max {{max}} characters', { max: MAX_DISPLAY_NAME_LEN })}
+              : t('workspaces:workspace.coverage.displayNameLengthHint', 'Max {{max}} characters', { max: MAX_DISPLAY_NAME_LEN })}
           </div>
         </div>
       )}

@@ -17,10 +17,10 @@ import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
-const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['mcp', 'plugins', 'settings', 'vault']);
+const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['chatView', 'mcp', 'models', 'org', 'plugins', 'settings', 'vault']);
 // The knowledge bases are read in the Drive, so its page carries their copy.
 const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
-  'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
+  'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
 ]);
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
@@ -29,10 +29,10 @@ const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
 // routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
-    'automation', 'bots', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', ...__PACK_COPY_CHAT__,
+    'automation', 'bots', 'chatView', 'computers', 'dalton', 'filePanel', 'mcp', 'models', 'org', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', 'welcome', 'workspaces', ...__PACK_COPY_CHAT__, // DALTON-HOOK(i18n)
   ]),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
-    'automation', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
+    'automation', 'chatView', 'computers', 'dalton', 'mcp', 'models', 'org', 'settings', ...__PACK_COPY_AUTOMATIONS__, // DALTON-HOOK(i18n)
   ]),
   // DALTON-HOOK(monitors): Monitors primary section chunk (also reaches providerLabels/freshness & McpPrimitives)
   monitors: withCopy(() => import('../../pages/Monitors/Monitors'), ['marketView', 'mcp', 'monitors']),
@@ -43,7 +43,7 @@ const routeChunks = {
   plugins: pluginsChunk,
   // DALTON-HOOK(i18n): Settings reaches McpPrimitives ('mcp') and Dalton-owned integrations copy ('daltonIntegrations') in Dalton chunk graph
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
-    'daltonIntegrations', 'filePanel', 'mcp', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
+    'chatView', 'computers', 'dalton', 'daltonIntegrations', 'filePanel', 'mcp', 'models', 'org', 'pageViewer', 'settings', 'setup', 'welcome', ...__PACK_COPY_SETTINGS__,
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
@@ -77,7 +77,7 @@ export function UnknownAddress() {
 const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
-const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'settings']));
+const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'dalton', 'models', 'org', 'settings', 'workspaces'])); // DALTON-HOOK(i18n)
 const Settings = lazyWithMotion(routeChunks.settings);
 
 /** Each pack route's page, made once here as the base pages are above. */

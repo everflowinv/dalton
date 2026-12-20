@@ -47,23 +47,23 @@ interface ExtractedWeixinError {
 }
 
 const WEIXIN_ERROR_KEY_MAP: Record<string, string> = {
-  ilink_user_already_bound: 'dalton.weixinBind.errors.alreadyBound',
-  weixin_capacity_full: 'dalton.weixinBind.errors.capacityFull',
-  weixin_channel_disabled: 'dalton.weixinBind.errors.channelDisabled',
-  external_access_disabled: 'dalton.weixinBind.errors.externalDisabled',
-  member_not_in_roster: 'dalton.weixinBind.errors.memberNotInRoster',
-  session_revoked: 'dalton.weixinBind.errors.sessionRevoked',
-  login_session_revoked: 'dalton.weixinBind.errors.sessionRevoked',
-  session_expired: 'dalton.weixinBind.errors.sessionExpired',
-  qr_expired: 'dalton.weixinBind.errors.sessionExpired',
-  invalid_verify_code: 'dalton.weixinBind.errors.invalidVerifyCode',
-  verify_code_expired: 'dalton.weixinBind.errors.verifyCodeExpired',
-  weixin_login_failed: 'dalton.weixinBind.errors.weixinLoginFailed',
-  weixin_rate_limited: 'dalton.weixinBind.errors.rateLimited',
-  stale_bot_generation: 'dalton.weixinBind.errors.staleBotGeneration',
-  roster_lookup_error: 'dalton.weixinBind.errors.rosterLookupError',
-  stale_gateway_epoch: 'dalton.weixinBind.errors.gatewayBusy',
-  gateway_unreachable: 'dalton.weixinBind.errors.gatewayBusy',
+  ilink_user_already_bound: 'dalton:weixinBind.errors.alreadyBound',
+  weixin_capacity_full: 'dalton:weixinBind.errors.capacityFull',
+  weixin_channel_disabled: 'dalton:weixinBind.errors.channelDisabled',
+  external_access_disabled: 'dalton:weixinBind.errors.externalDisabled',
+  member_not_in_roster: 'dalton:weixinBind.errors.memberNotInRoster',
+  session_revoked: 'dalton:weixinBind.errors.sessionRevoked',
+  login_session_revoked: 'dalton:weixinBind.errors.sessionRevoked',
+  session_expired: 'dalton:weixinBind.errors.sessionExpired',
+  qr_expired: 'dalton:weixinBind.errors.sessionExpired',
+  invalid_verify_code: 'dalton:weixinBind.errors.invalidVerifyCode',
+  verify_code_expired: 'dalton:weixinBind.errors.verifyCodeExpired',
+  weixin_login_failed: 'dalton:weixinBind.errors.weixinLoginFailed',
+  weixin_rate_limited: 'dalton:weixinBind.errors.rateLimited',
+  stale_bot_generation: 'dalton:weixinBind.errors.staleBotGeneration',
+  roster_lookup_error: 'dalton:weixinBind.errors.rosterLookupError',
+  stale_gateway_epoch: 'dalton:weixinBind.errors.gatewayBusy',
+  gateway_unreachable: 'dalton:weixinBind.errors.gatewayBusy',
 };
 
 const KNOWN_QR_TEXT_URL_RE = /^https:\/\/liteapp\.weixin\.qq\.com\//i;
@@ -146,15 +146,15 @@ function statusBadgeProps(
 ): { tone: DaltonStatusTone; label: string } {
   switch (status) {
     case 'active':
-      return { tone: 'success', label: t('dalton.weixinBind.statusActive') };
+      return { tone: 'success', label: t('dalton:weixinBind.statusActive') };
     case 'pending_verification':
-      return { tone: 'accent', label: t('dalton.weixinBind.statusPendingVerification') };
+      return { tone: 'accent', label: t('dalton:weixinBind.statusPendingVerification') };
     case 'expired':
-      return { tone: 'warning', label: t('dalton.weixinBind.statusExpired') };
+      return { tone: 'warning', label: t('dalton:weixinBind.statusExpired') };
     case 'paused':
-      return { tone: 'warning', label: t('dalton.weixinBind.statusPaused') };
+      return { tone: 'warning', label: t('dalton:weixinBind.statusPaused') };
     default:
-      return { tone: 'neutral', label: t('dalton.weixinBind.statusUnconfigured') };
+      return { tone: 'neutral', label: t('dalton:weixinBind.statusUnconfigured') };
   }
 }
 
@@ -371,7 +371,7 @@ export function DaltonWeixinBindCard() {
     if (extracted.message) {
       return { text: extracted.message, extracted };
     }
-    return { text: t('dalton.weixinBind.loginFailed'), extracted };
+    return { text: t('dalton:weixinBind.loginFailed'), extracted };
   };
 
   const enterTerminalFailure = (
@@ -426,7 +426,7 @@ export function DaltonWeixinBindCard() {
         abortControllerRef.current = null;
       }
       if (next.status === 'error') {
-        enterTerminalFailure(next.message || t('dalton.weixinBind.loginFailed'));
+        enterTerminalFailure(next.message || t('dalton:weixinBind.loginFailed'));
         return;
       }
       setQrFailed(false);
@@ -513,7 +513,7 @@ export function DaltonWeixinBindCard() {
         return;
       }
       if (resp.status === 'error') {
-        enterTerminalFailure(resp.message || t('dalton.weixinBind.loginFailed'));
+        enterTerminalFailure(resp.message || t('dalton:weixinBind.loginFailed'));
         return;
       }
       setQrError(null);
@@ -556,7 +556,7 @@ export function DaltonWeixinBindCard() {
         return;
       }
       if (resp.status === 'error') {
-        enterTerminalFailure(resp.message || t('dalton.weixinBind.loginFailed'));
+        enterTerminalFailure(resp.message || t('dalton:weixinBind.loginFailed'));
         return;
       }
       setQrError(null);
@@ -641,7 +641,7 @@ export function DaltonWeixinBindCard() {
         setQrState(null);
         setVerifyCode('');
         setQrFailed(true);
-        setQrError(t('dalton.weixinBind.unbindFailed'));
+        setQrError(t('dalton:weixinBind.unbindFailed'));
       }
     },
   });
@@ -722,8 +722,8 @@ export function DaltonWeixinBindCard() {
     <DaltonSettingsCard
       id="dalton-weixin-bind"
       testId="dalton-weixin-bind-card"
-      title={t('dalton.weixinBind.title')}
-      description={t('dalton.weixinBind.description')}
+      title={t('dalton:weixinBind.title')}
+      description={t('dalton:weixinBind.description')}
       layout="padded"
       bodyClassName="space-y-3"
       action={
@@ -744,24 +744,24 @@ export function DaltonWeixinBindCard() {
       }
     >
       {bindingsQuery.isLoading ? (
-        <DaltonLoadingRow label={t('dalton.common.loading')} />
+        <DaltonLoadingRow label={t('dalton:common.loading')} />
       ) : bindingsQuery.isError ? (
-        <DaltonInlineNotice tone="error">{t('dalton.weixinBind.loadFailed')}</DaltonInlineNotice>
+        <DaltonInlineNotice tone="error">{t('dalton:weixinBind.loadFailed')}</DaltonInlineNotice>
       ) : (
         <>
           {displayStatus === 'paused' && (
             <DaltonInlineNotice tone="warning" testId="dalton-weixin-paused-notice">
-              {t('dalton.weixinBind.pausedNotice')}
+              {t('dalton:weixinBind.pausedNotice')}
             </DaltonInlineNotice>
           )}
           {displayStatus === 'expired' && (
             <DaltonInlineNotice tone="warning" testId="dalton-weixin-expired-notice">
-              {t('dalton.weixinBind.expiredNotice')}
+              {t('dalton:weixinBind.expiredNotice')}
             </DaltonInlineNotice>
           )}
           {displayStatus === 'pending_verification' && (
             <DaltonInlineNotice tone="info" testId="dalton-weixin-pending-verification-notice">
-              {t('dalton.weixinBind.pendingVerificationNotice')}
+              {t('dalton:weixinBind.pendingVerificationNotice')}
             </DaltonInlineNotice>
           )}
 
@@ -781,7 +781,7 @@ export function DaltonWeixinBindCard() {
                       className="font-medium break-words"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
-                      {nickname || t('dalton.weixinBind.unnamedWechat')}
+                      {nickname || t('dalton:weixinBind.unnamedWechat')}
                     </span>
                     {maskedId && (
                       <code
@@ -802,17 +802,17 @@ export function DaltonWeixinBindCard() {
                   >
                     {updatedAt && (
                       <span>
-                        {t('dalton.weixinBind.updatedAt', {
+                        {t('dalton:weixinBind.updatedAt', {
                           time: formatTimestamp(updatedAt, locale),
                         })}
                       </span>
                     )}
                     <span>
                       {lastInboundAt
-                        ? t('dalton.weixinBind.lastInboundAt', {
+                        ? t('dalton:weixinBind.lastInboundAt', {
                             time: formatTimestamp(lastInboundAt, locale),
                           })
-                        : t('dalton.weixinBind.noInboundYet')}
+                        : t('dalton:weixinBind.noInboundYet')}
                     </span>
                   </div>
                 </div>
@@ -820,12 +820,12 @@ export function DaltonWeixinBindCard() {
                 <DaltonActionConfirmButton
                   label={
                     unbindMutation.isPending
-                      ? t('dalton.weixinBind.unbinding')
-                      : t('dalton.weixinBind.unbind')
+                      ? t('dalton:weixinBind.unbinding')
+                      : t('dalton:weixinBind.unbind')
                   }
-                  confirmTitle={t('dalton.weixinBind.unbindTitle')}
-                  confirmMessage={t('dalton.weixinBind.unbindConfirm')}
-                  confirmLabel={t('dalton.weixinBind.unbind')}
+                  confirmTitle={t('dalton:weixinBind.unbindTitle')}
+                  confirmMessage={t('dalton:weixinBind.unbindConfirm')}
+                  confirmLabel={t('dalton:weixinBind.unbind')}
                   busy={unbindMutation.isPending}
                   onConfirm={handleUnbindConfirm}
                   className="h-8 text-xs gap-1 tap-target"
@@ -844,14 +844,14 @@ export function DaltonWeixinBindCard() {
                     tone={activePushReady ? 'success' : 'warning'}
                     label={
                       activePushReady
-                        ? t('dalton.weixinBind.pushReadyBadge')
-                        : t('dalton.weixinBind.pushPendingBadge')
+                        ? t('dalton:weixinBind.pushReadyBadge')
+                        : t('dalton:weixinBind.pushPendingBadge')
                     }
                   />
                   <span style={{ color: 'var(--color-text-secondary)' }}>
                     {activePushReady
-                      ? t('dalton.weixinBind.pushReadyDesc')
-                      : t('dalton.weixinBind.pushActivationHint')}
+                      ? t('dalton:weixinBind.pushReadyDesc')
+                      : t('dalton:weixinBind.pushActivationHint')}
                   </span>
                 </div>
               )}
@@ -860,17 +860,17 @@ export function DaltonWeixinBindCard() {
 
           {isConnected && (
             <DaltonInlineNotice tone="info" testId="dalton-weixin-forward-guide">
-              {t('dalton.weixinBind.forwardGuide')}
+              {t('dalton:weixinBind.forwardGuide')}
             </DaltonInlineNotice>
           )}
 
           {unlinkedNotice && (
             <DaltonInlineNotice tone="success" testId="dalton-weixin-unlinked-success">
-              {t('dalton.weixinBind.unlinkedSuccess')}
+              {t('dalton:weixinBind.unlinkedSuccess')}
             </DaltonInlineNotice>
           )}
           {unbindMutation.isError && !qrFailed && (
-            <DaltonInlineNotice tone="error">{t('dalton.weixinBind.unbindFailed')}</DaltonInlineNotice>
+            <DaltonInlineNotice tone="error">{t('dalton:weixinBind.unbindFailed')}</DaltonInlineNotice>
           )}
 
           <div className="flex flex-wrap items-center gap-2">
@@ -886,19 +886,19 @@ export function DaltonWeixinBindCard() {
               <QrCode className="h-3.5 w-3.5" />
               <span>
                 {startMutation.isPending
-                  ? t('dalton.weixinBind.starting')
+                  ? t('dalton:weixinBind.starting')
                   : qrState || qrFailed
-                    ? t('dalton.weixinBind.refreshQr')
+                    ? t('dalton:weixinBind.refreshQr')
                     : hasAccount
-                      ? t('dalton.weixinBind.rescanConnect')
-                      : t('dalton.weixinBind.scanConnect')}
+                      ? t('dalton:weixinBind.rescanConnect')
+                      : t('dalton:weixinBind.scanConnect')}
               </span>
             </Button>
           </div>
 
           {hasAccount && displayStatus !== 'paused' && (
             <p className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('dalton.weixinBind.rescanNote')}
+              {t('dalton:weixinBind.rescanNote')}
             </p>
           )}
 
@@ -917,7 +917,7 @@ export function DaltonWeixinBindCard() {
                   data-testid="dalton-weixin-retry-qr"
                 >
                   <RefreshCw className="h-3 w-3" />
-                  <span>{t('dalton.weixinBind.retryQr')}</span>
+                  <span>{t('dalton:weixinBind.retryQr')}</span>
                 </Button>
               }
             >
@@ -943,8 +943,8 @@ export function DaltonWeixinBindCard() {
               {normalizedQrStatus === 'confirmed' ? (
                 <DaltonInlineNotice tone="success" testId="dalton-weixin-qr-confirmed">
                   {confirmedPendingVerify
-                    ? t('dalton.weixinBind.connectedPendingVerify')
-                    : t('dalton.weixinBind.connectedSuccess')}
+                    ? t('dalton:weixinBind.connectedPendingVerify')
+                    : t('dalton:weixinBind.connectedSuccess')}
                 </DaltonInlineNotice>
               ) : qrTerminalExpired ? (
                 <DaltonInlineNotice
@@ -961,13 +961,13 @@ export function DaltonWeixinBindCard() {
                       data-testid="dalton-weixin-refresh-qr"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      <span>{t('dalton.weixinBind.refreshQr')}</span>
+                      <span>{t('dalton:weixinBind.refreshQr')}</span>
                     </Button>
                   }
                 >
                   {qrState.revoked || normalizedQrStatus === 'superseded'
-                    ? t('dalton.weixinBind.qrRevoked')
-                    : t('dalton.weixinBind.qrExpired')}
+                    ? t('dalton:weixinBind.qrRevoked')
+                    : t('dalton:weixinBind.qrExpired')}
                 </DaltonInlineNotice>
               ) : (
                 <>
@@ -983,17 +983,17 @@ export function DaltonWeixinBindCard() {
                     }
                   >
                     {normalizedQrStatus === 'scaned'
-                      ? t('dalton.weixinBind.scanedPrompt')
+                      ? t('dalton:weixinBind.scanedPrompt')
                       : normalizedQrStatus === 'verify_code'
-                        ? t('dalton.weixinBind.verifyCodePrompt')
-                        : t('dalton.weixinBind.scanPrompt')}
+                        ? t('dalton:weixinBind.verifyCodePrompt')
+                        : t('dalton:weixinBind.scanPrompt')}
                   </p>
 
                   {qrSrc && normalizedQrStatus !== 'verify_code' && (
                     <WeixinQrCodeGraphic
                       qrSrc={qrSrc}
-                      alt={t('dalton.weixinBind.title')}
-                      tooLongText={t('dalton.weixinBind.qrTooLong')}
+                      alt={t('dalton:weixinBind.title')}
+                      tooLongText={t('dalton:weixinBind.qrTooLong')}
                     />
                   )}
 
@@ -1002,8 +1002,8 @@ export function DaltonWeixinBindCard() {
                       <Input
                         value={verifyCode}
                         onChange={(e) => setVerifyCode(e.target.value)}
-                        placeholder={t('dalton.weixinBind.verifyCodePlaceholder')}
-                        aria-label={t('dalton.weixinBind.verifyCodePlaceholder')}
+                        placeholder={t('dalton:weixinBind.verifyCodePlaceholder')}
+                        aria-label={t('dalton:weixinBind.verifyCodePlaceholder')}
                         disabled={
                           verifyMutation.isPending ||
                           startMutation.isPending ||
@@ -1032,16 +1032,16 @@ export function DaltonWeixinBindCard() {
                         data-testid="dalton-weixin-verify-code-submit"
                       >
                         {verifyMutation.isPending
-                          ? t('dalton.common.saving')
-                          : t('dalton.common.confirm')}
+                          ? t('dalton:common.saving')
+                          : t('dalton:common.confirm')}
                       </Button>
                     </div>
                   ) : (
                     <DaltonLoadingRow
                       label={
                         normalizedQrStatus === 'scaned'
-                          ? t('dalton.weixinBind.confirmingHint')
-                          : t('dalton.weixinBind.pollingHint')
+                          ? t('dalton:weixinBind.confirmingHint')
+                          : t('dalton:weixinBind.pollingHint')
                       }
                     />
                   )}

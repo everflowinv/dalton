@@ -86,7 +86,7 @@ export default function ShareButton({
             // DALTON-HOOK(external-share-guard): dim trigger when identity is unconfirmed and no active share exists
             opacity: triggerDisabled ? 0.5 : 1,
           }}
-          title={triggerDisabled ? t('share.confirmingIdentity') : t('share.shareConversation')}
+          title={triggerDisabled ? t('filePanel:share.confirmingIdentity') : t('filePanel:share.shareConversation')}
         >
           <Share2 className="size-5 md:size-4" />
         </button>

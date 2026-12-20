@@ -26,7 +26,7 @@ export function DaltonTeamOpsPanel() {
   const hasAnyChannel = canChannelFeishu || canChannelDiscord || canChannelWeixin;
 
   if (capsLoading) {
-    return <DaltonLoadingRow label={t('dalton.common.loading')} />;
+    return <DaltonLoadingRow label={t('dalton:common.loading')} />;
   }
 
   return (

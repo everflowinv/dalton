@@ -124,13 +124,13 @@ export function PublishApprovalCard({
 
   const requestId = String(args?.request_id ?? '');
   const title = String(
-    args?.title ?? args?.slug ?? t('dalton.publish.defaultTitle'),
+    args?.title ?? args?.slug ?? t('dalton:publish.defaultTitle'),
   );
   const ticker = String(args?.ticker ?? args?.company ?? args?.['公司'] ?? '');
   const rawKind = String(args?.kind ?? args?.report_type ?? args?.['类型'] ?? '');
   const kindLabel = rawKind
     ? KNOWN_REPORT_KINDS.has(rawKind)
-      ? t(`dalton.publish.kindNames.${rawKind}`)
+      ? t(`dalton:publish.kindNames.${rawKind}`)
       : rawKind
     : '';
   const draftPath = String(args?.draft_path ?? args?.['草稿'] ?? '');
@@ -184,7 +184,7 @@ export function PublishApprovalCard({
   const incidentalCount = incidentalItems.length || Number(figSum?.incidental ?? 0);
 
   const auditSummary = figSum
-    ? t('dalton.publish.auditSummaryLine', {
+    ? t('dalton:publish.auditSummaryLine', {
         verified: figSum.verified ?? 0,
         contradicted: figSum.contradicted ?? 0,
         unverified: figSum.unverified ?? 0,
@@ -200,7 +200,7 @@ export function PublishApprovalCard({
   );
   const verdictLabel = revObj
     ? revObj.verdict === 'pass' || !revObj.verdict
-      ? t('dalton.publish.verdictPass')
+      ? t('dalton:publish.verdictPass')
       : revObj.verdict
     : '';
   const reviewMode = revObj?.review_mode ?? null;
@@ -208,23 +208,23 @@ export function PublishApprovalCard({
   // Everflow keeps its exact original "独立审稿" row label with no mode badge.
   const showReviewMode = Boolean(revObj?.show_review_mode) || isCoreDaltonProfile(args?.dalton_profile as string | undefined);
   const reviewerRowLabel = !showReviewMode
-    ? t('dalton.publish.reviewerLabel')
+    ? t('dalton:publish.reviewerLabel')
     : reviewMode === 'cross_family'
-      ? t('dalton.publish.reviewerLabel')
+      ? t('dalton:publish.reviewerLabel')
       : reviewMode === 'single_family'
-        ? t('dalton.publish.reviewerLabelSelf')
+        ? t('dalton:publish.reviewerLabelSelf')
         : reviewMode === 'unknown_family'
-          ? t('dalton.publish.reviewerLabelUnknown')
-          : t('dalton.publish.reviewerLabelLegacy');
+          ? t('dalton:publish.reviewerLabelUnknown')
+          : t('dalton:publish.reviewerLabelLegacy');
   const reviewModeBadge = !showReviewMode
     ? null
     : reviewMode === 'cross_family'
-      ? t('dalton.publish.reviewMode.cross_family')
+      ? t('dalton:publish.reviewMode.cross_family')
       : reviewMode === 'single_family'
-        ? t('dalton.publish.reviewMode.single_family')
+        ? t('dalton:publish.reviewMode.single_family')
         : reviewMode === 'unknown_family'
-          ? t('dalton.publish.reviewMode.unknown_family')
-          : t('dalton.publish.reviewMode.legacy');
+          ? t('dalton:publish.reviewMode.unknown_family')
+          : t('dalton:publish.reviewMode.legacy');
   const reviewerSummary = revObj
     ? `${verdictLabel}${revObj.model ? ` · ${revObj.model}` : ''}`
     : String(args?.reviewer_summary ?? args?.reviewer ?? args?.['独立审稿'] ?? '');
@@ -236,8 +236,8 @@ export function PublishApprovalCard({
     args?.['thesis 正式版本'] ??
     (typeof updatesThesis === 'boolean'
       ? updatesThesis
-        ? t('dalton.publish.thesisYes')
-        : t('dalton.publish.thesisNo')
+        ? t('dalton:publish.thesisYes')
+        : t('dalton:publish.thesisNo')
       : undefined);
 
   const hasTechDetails = Boolean(requestId || draftPath || publishedPath || revObj?.family);
@@ -284,15 +284,15 @@ export function PublishApprovalCard({
           <div className="space-y-1 font-medium" style={{ color: 'var(--color-text-primary)' }}>
             {labelingIncomplete && (
               <div>
-                {t('dalton.publish.labelingIncompleteWarning')}
+                {t('dalton:publish.labelingIncompleteWarning')}
                 {failedBatches > 0
-                  ? t('dalton.publish.failedBatchesCount', { count: failedBatches })
+                  ? t('dalton:publish.failedBatchesCount', { count: failedBatches })
                   : ''}
               </div>
             )}
             {derivedMatchingIncomplete && (
               <div data-testid="publish-derived-incomplete-warning">
-                {t('dalton.publish.derivedMatchingIncompleteWarning')}
+                {t('dalton:publish.derivedMatchingIncompleteWarning')}
               </div>
             )}
             {failedBatchDetails.length > 0 && (
@@ -305,8 +305,8 @@ export function PublishApprovalCard({
                   return (
                     <div key={`${batchNo}-${dIdx}`}>
                       {isColloquialScan
-                        ? t('dalton.publish.failedBatchColloquialItem', { batch: batchNo })
-                        : t('dalton.publish.failedBatchDetailItem', {
+                        ? t('dalton:publish.failedBatchColloquialItem', { batch: batchNo })
+                        : t('dalton:publish.failedBatchDetailItem', {
                             batch: batchNo,
                             start: startFig,
                             end: endFig,
@@ -320,14 +320,14 @@ export function PublishApprovalCard({
         </DaltonInlineNotice>
       )}
       <div className="flex items-center justify-between gap-2">
-        <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton.publish.titleLabel')}</span>
+        <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton:publish.titleLabel')}</span>
         <span className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
           {ticker ? `[${ticker}] ` : ''}{title}
         </span>
       </div>
       {kindLabel && (
         <div className="flex items-center justify-between gap-2">
-          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton.publish.kindLabel')}</span>
+          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton:publish.kindLabel')}</span>
           <span>{kindLabel}</span>
         </div>
       )}
@@ -337,10 +337,10 @@ export function PublishApprovalCard({
           data-testid="publish-labeling-coverage"
         >
           <span style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('dalton.publish.labelingCoverageLabel')}
+            {t('dalton:publish.labelingCoverageLabel')}
           </span>
           <span className="tabular-nums">
-            {t('dalton.publish.labelingCoverageValue', {
+            {t('dalton:publish.labelingCoverageValue', {
               labeled: labeling?.labeled,
               total: labeling?.total,
             })}
@@ -349,7 +349,7 @@ export function PublishApprovalCard({
       )}
       {auditSummary && (
         <div className="flex items-center justify-between gap-2">
-          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton.publish.auditLabel')}</span>
+          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton:publish.auditLabel')}</span>
           <span className="tabular-nums">{auditSummary}</span>
         </div>
       )}
@@ -359,10 +359,10 @@ export function PublishApprovalCard({
           data-testid="publish-verified-breakdown"
         >
           <span style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('dalton.publish.verifiedBreakdownLabel')}
+            {t('dalton:publish.verifiedBreakdownLabel')}
           </span>
           <span className="tabular-nums">
-            {t('dalton.publish.verifiedBreakdownValue', {
+            {t('dalton:publish.verifiedBreakdownValue', {
               footnote: verifiedByCounts.footnote ?? 0,
               llm_judge: verifiedByCounts.llm_judge ?? 0,
               derived: verifiedByCounts.derived ?? 0,
@@ -399,7 +399,7 @@ export function PublishApprovalCard({
       )}
       {thesisVersion !== undefined && (
         <div className="flex items-center justify-between gap-2">
-          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton.publish.thesisLabel')}</span>
+          <span style={{ color: 'var(--color-text-tertiary)' }}>{t('dalton:publish.thesisLabel')}</span>
           <span>{String(thesisVersion)}</span>
         </div>
       )}
@@ -417,7 +417,7 @@ export function PublishApprovalCard({
             data-testid="publish-incidental-toggle"
           >
             <span>
-              {t('dalton.publish.incidentalHeader', { count: incidentalCount })}
+              {t('dalton:publish.incidentalHeader', { count: incidentalCount })}
             </span>
             {incidentalExpanded ? (
               <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -431,10 +431,10 @@ export function PublishApprovalCard({
                 const cat =
                   item.incidental_category ||
                   item.category ||
-                  t('dalton.publish.incidentalCategoryMissing');
+                  t('dalton:publish.incidentalCategoryMissing');
                 return (
                   <div key={item.id ?? idx} style={{ color: 'var(--color-text-tertiary)' }}>
-                    <span>{t('dalton.publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
+                    <span>{t('dalton:publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
                     <strong>{item.raw}</strong>
                     {cat ? ` [${cat}]` : ''}
                     {item.sentence ? ` — ${item.sentence}` : ''}
@@ -452,7 +452,7 @@ export function PublishApprovalCard({
           data-testid="publish-llm-verified-items"
         >
           <div className="font-medium text-[11px]" style={{ color: 'var(--color-text-primary)' }}>
-            {t('dalton.publish.llmVerifiedHeader')}（{llmVerifiedItems.length}）
+            {t('dalton:publish.llmVerifiedHeader')}（{llmVerifiedItems.length}）
           </div>
           {llmVerifiedItems.map((item, idx) => (
             <div
@@ -463,10 +463,10 @@ export function PublishApprovalCard({
             >
               <div className="space-y-0.5">
                 <div className="font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.draftSentenceLabel')}
+                  {t('dalton:publish.draftSentenceLabel')}
                 </div>
                 <div>
-                  <span>{t('dalton.publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
+                  <span>{t('dalton:publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
                   <strong>{item.raw}</strong>
                   {item.metric ? ` (${item.metric}${item.period ? ` · ${item.period}` : ''})` : ''}
                 </div>
@@ -476,7 +476,7 @@ export function PublishApprovalCard({
               </div>
               <div className="space-y-0.5">
                 <div className="font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.sourceQuoteLabel')}
+                  {t('dalton:publish.sourceQuoteLabel')}
                   {(item.matched_source || item.ref) ? ` · ${item.matched_source || item.ref}` : ''}
                 </div>
                 {item.quote_metric_raw && (
@@ -499,23 +499,23 @@ export function PublishApprovalCard({
           data-testid="publish-unverified-items"
         >
           <div className="font-medium text-[11px]" style={{ color: 'var(--color-text-primary)' }}>
-            {t('dalton.publish.unverifiedHeader')}（{unverifiedItems.length}）
+            {t('dalton:publish.unverifiedHeader')}（{unverifiedItems.length}）
           </div>
           {unverifiedItems.map((item, idx) => (
             <div key={item.id ?? idx} className="text-[11px] space-y-0.5">
               <div>
-                <span>{t('dalton.publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
+                <span>{t('dalton:publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
                 <strong>{item.raw}</strong>
                 {item.metric ? ` (${item.metric}${item.period ? ` · ${item.period}` : ''})` : ''}
               </div>
               {item.sentence && (
                 <div className="truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.originalSentenceLabel', { text: item.sentence })}
+                  {t('dalton:publish.originalSentenceLabel', { text: item.sentence })}
                 </div>
               )}
               {item.hint && (
                 <div style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.reasonLabel', { text: item.hint })}
+                  {t('dalton:publish.reasonLabel', { text: item.hint })}
                 </div>
               )}
               {renderCandidatesList(item.candidates)}
@@ -530,23 +530,23 @@ export function PublishApprovalCard({
           data-testid="publish-uncertain-items"
         >
           <div className="font-medium text-[11px]" style={{ color: 'var(--color-text-primary)' }}>
-            {t('dalton.publish.uncertainHeader')}（{uncertainItems.length}）
+            {t('dalton:publish.uncertainHeader')}（{uncertainItems.length}）
           </div>
           {uncertainItems.map((item, idx) => (
             <div key={item.id ?? idx} className="text-[11px] space-y-0.5">
               <div>
-                <span>{t('dalton.publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
+                <span>{t('dalton:publish.lineNumber', { line: item.line ?? '?' })}</span> ·{' '}
                 <strong>{item.raw}</strong>
                 {item.metric ? ` (${item.metric}${item.period ? ` · ${item.period}` : ''})` : ''}
               </div>
               {item.sentence && (
                 <div className="truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.originalSentenceLabel', { text: item.sentence })}
+                  {t('dalton:publish.originalSentenceLabel', { text: item.sentence })}
                 </div>
               )}
               {item.hint && (
                 <div style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('dalton.publish.reasonLabel', { text: item.hint })}
+                  {t('dalton:publish.reasonLabel', { text: item.hint })}
                 </div>
               )}
               {renderCandidatesList(item.candidates)}
@@ -568,7 +568,7 @@ export function PublishApprovalCard({
             ) : (
               <ChevronRight className="h-3 w-3 shrink-0" />
             )}
-            <span>{t('dalton.publish.moreInfoToggle')}</span>
+            <span>{t('dalton:publish.moreInfoToggle')}</span>
           </button>
           <Disclosure open={techExpanded}>
             <div
@@ -581,7 +581,7 @@ export function PublishApprovalCard({
               {requestId && (
                 <div className="flex items-center justify-between gap-2">
                   <span style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t('dalton.publish.requestIdLabel')}
+                    {t('dalton:publish.requestIdLabel')}
                   </span>
                   <code className="font-mono">{requestId.slice(0, 12)}</code>
                 </div>
@@ -589,7 +589,7 @@ export function PublishApprovalCard({
               {draftPath && (
                 <div className="flex items-center justify-between gap-2">
                   <span style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t('dalton.publish.draftLabel')}
+                    {t('dalton:publish.draftLabel')}
                   </span>
                   <code className="font-mono truncate">{draftPath}</code>
                 </div>
@@ -597,7 +597,7 @@ export function PublishApprovalCard({
               {publishedPath && (
                 <div className="flex items-center justify-between gap-2">
                   <span style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t('dalton.publish.publishedPathLabel')}
+                    {t('dalton:publish.publishedPathLabel')}
                   </span>
                   <code className="font-mono truncate">{publishedPath}</code>
                 </div>
@@ -605,7 +605,7 @@ export function PublishApprovalCard({
               {revObj?.family && (
                 <div className="flex items-center justify-between gap-2">
                   <span style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t('dalton.publish.reviewerLabel')}
+                    {t('dalton:publish.reviewerLabel')}
                   </span>
                   <code className="font-mono">{revObj.family}</code>
                 </div>
@@ -624,8 +624,8 @@ export function PublishApprovalCard({
         reason={isRejected ? data.reason : null}
         label={
           isApproved
-            ? t('dalton.publish.approvedLabel', { title })
-            : t('dalton.publish.rejectedLabel', { title })
+            ? t('dalton:publish.approvedLabel', { title })
+            : t('dalton:publish.rejectedLabel', { title })
         }
       >
         {detailBlock}
@@ -651,7 +651,7 @@ export function PublishApprovalCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-medium truncate" style={{ color: 'var(--color-text-primary)' }}>
-            {t('dalton.publish.cardTitle')}
+            {t('dalton:publish.cardTitle')}
           </div>
           <div className="text-xs truncate" style={{ color: 'var(--color-text-tertiary)' }}>
             {ticker ? `${ticker} · ` : ''}{title}
@@ -676,7 +676,7 @@ export function PublishApprovalCard({
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
             <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-            {t('dalton.publish.approveBtn')}
+            {t('dalton:publish.approveBtn')}
           </Button>
           <Button
             type="button"
@@ -690,15 +690,15 @@ export function PublishApprovalCard({
             className="gap-1.5 max-md:min-h-[44px]"
           >
             <X className="h-3.5 w-3.5" />
-            {t('dalton.publish.rejectBtn')}
+            {t('dalton:publish.rejectBtn')}
           </Button>
           <Input
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             maxLength={200}
-            placeholder={t('dalton.publish.reasonPlaceholder')}
-            aria-label={t('dalton.publish.reasonPlaceholder')}
+            placeholder={t('dalton:publish.reasonPlaceholder')}
+            aria-label={t('dalton:publish.reasonPlaceholder')}
             className="flex-1 min-w-40 h-8 text-xs"
           />
         </div>

@@ -35,7 +35,7 @@ export function SubscriptionFlow({
   // DALTON-HOOK(team-credentials): non-PM members cannot initiate subscription OAuth under team sharing.
   const { isShared: isTeamShared, canManage } = useTeamCredentials();
   if (isTeamCredentialWriteBlocked(useCredentialScope(), isTeamShared, canManage, isDaltonAuth)) { // DALTON-HOOK(personal-credentials)
-    return <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>;
+    return <QuietNote>{t('models:modelAccess.teamManagedByAdmin')}</QuietNote>;
   }
   // DALTON-HOOK(native-oauth-ui): Antigravity signs in with a browser flow, not a device code.
   if (provider === 'claude-oauth') {
@@ -89,20 +89,20 @@ export function ManageSheet({
     if (!allowManage) {
       return (
         <div className="flex flex-col gap-4">
-          {needsReauth && <QuietNote>{t('modelAccess.reconnectNote')}</QuietNote>}
-          <QuietNote>{t('modelAccess.teamManagedByAdmin')}</QuietNote>
+          {needsReauth && <QuietNote>{t('models:modelAccess.reconnectNote')}</QuietNote>}
+          <QuietNote>{t('models:modelAccess.teamManagedByAdmin')}</QuietNote>
         </div>
       );
     }
     const done = () => setReconnecting(false);
     return (
       <div className="flex flex-col gap-4">
-        {needsReauth && <QuietNote>{t('modelAccess.reconnectNote')}</QuietNote>}
+        {needsReauth && <QuietNote>{t('models:modelAccess.reconnectNote')}</QuietNote>}
         <SubscriptionFlow provider={subscription} onConnected={done} onCancel={needsReauth ? undefined : done} />
         {needsReauth && allowDisconnect && (
           <div className="border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
             <Button type="button" variant="ghost" size="sm" tone="danger" onClick={onRemove} style={{ color: 'var(--color-loss)' }}>
-              {t('modelAccess.remove.disconnect')}
+              {t('models:modelAccess.remove.disconnect')}
             </Button>
           </div>
         )}
@@ -120,7 +120,7 @@ export function ManageSheet({
         <div className="shell-box flex items-center justify-between gap-3 p-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {local ? t('setup:baseUrlLabel') : t('modelAccess.apiKey.savedKey')}
+              {local ? t('setup:baseUrlLabel') : t('models:modelAccess.apiKey.savedKey')}
             </span>
             <span className="truncate font-mono text-sm" style={{ color: 'var(--color-text-primary)' }}>
               {keyDetail(p, t)}
@@ -134,7 +134,7 @@ export function ManageSheet({
           {/* DALTON-HOOK(team-credentials): changing the key writes the shared credential. */}
           {option && allowManage && (
             <Button type="button" variant="outline" size="sm" onClick={() => setEditingKey(true)}>
-              {local ? t('modelAccess.apiKey.edit') : t('modelAccess.apiKey.change')}
+              {local ? t('models:modelAccess.apiKey.edit') : t('models:modelAccess.apiKey.change')}
             </Button>
           )}
         </div>
@@ -142,7 +142,7 @@ export function ManageSheet({
 
       <section className="flex flex-col gap-2">
         <h3 id={modelsHeadingId} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('modelAccess.models.title')}
+          {t('models:modelAccess.models.title')}
         </h3>
         <ModelPickerList picker={picker} labelledBy={modelsHeadingId} />
       </section>
@@ -150,18 +150,18 @@ export function ManageSheet({
       <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
         {teamSourcedReadOnly && ( // DALTON-HOOK(personal-credentials)
           <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('modelAccess.teamManageInSettingsHint')}
+            {t('models:modelAccess.teamManageInSettingsHint')}
           </span>
         )}
         {removable && (
           <Button type="button" variant="ghost" size="sm" tone="danger" onClick={onRemove} style={{ color: 'var(--color-loss)' }}>
-            {subscription ? t('modelAccess.remove.disconnect') : t('modelAccess.remove.remove')}
+            {subscription ? t('models:modelAccess.remove.disconnect') : t('models:modelAccess.remove.remove')}
           </Button>
         )}
         {/* DALTON-HOOK(team-credentials): reconnecting writes the shared credential. */}
         {subscription && allowManage && (
           <Button type="button" variant="ghost" size="sm" onClick={() => setReconnecting(true)}>
-            {t('modelAccess.reconnect')}
+            {t('models:modelAccess.reconnect')}
           </Button>
         )}
         <span className="ml-auto text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -179,7 +179,7 @@ export function ManageSheet({
             }
           }}
         >
-          {picker.saving ? t('setup:saving') : t('modelAccess.models.save')}
+          {picker.saving ? t('setup:saving') : t('models:modelAccess.models.save')}
         </Button>
       </div>
     </div>

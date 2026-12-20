@@ -49,7 +49,7 @@ export const ACCESS_OPTIONS: Array<{
 }> = [
   { value: 'rw', labelZh: '可读写', labelKey: 'dalton.sharing.levelRw' },
   { value: 'ro', labelZh: '仅可读', labelKey: 'dalton.sharing.levelRo' },
-  { value: 'hidden', labelZh: '不可见', labelKey: 'dalton.sharing.levelHidden' },
+  { value: 'hidden', labelZh: '不可见', labelKey: 'dalton:sharing.levelHidden' },
 ];
 
 export function formatAccessLevelZh(level: WorkspaceAccessLevel | string | undefined): string {
@@ -450,7 +450,7 @@ export function WorkspaceSharingModal({
         setSaveError(
           forbiddenWithDetail
             ? formatApiErrorDetail(forbiddenWithDetail.reason)
-            : t('dalton.teamMemory.saveFailed', '设置保存失败，请稍后重试'),
+            : t('dalton:teamMemory.saveFailed', '设置保存失败，请稍后重试'),
         );
         return;
       }
@@ -473,7 +473,7 @@ export function WorkspaceSharingModal({
       ? createPortal(
           <ModalShell
             labelId={titleId}
-            title={t('dalton.sharing.title')}
+            title={t('dalton:sharing.title')}
             onClose={handleClose}
             closeDisabled={isPending}
             width="narrow"
@@ -513,7 +513,7 @@ export function WorkspaceSharingModal({
             >
               {identity.isConfirming && (
                 <DaltonInlineNotice tone="info" testId="workspace-sharing-identity-confirming">
-                  {t('share.confirmingIdentity')}
+                  {t('filePanel:share.confirmingIdentity')}
                 </DaltonInlineNotice>
               )}
               {identity.status === 'error' && !identity.isConfirming && (
@@ -533,7 +533,7 @@ export function WorkspaceSharingModal({
                     </Button>
                   }
                 >
-                  {t('share.identityFailed')}
+                  {t('filePanel:share.identityFailed')}
                 </DaltonInlineNotice>
               )}
 
@@ -543,7 +543,7 @@ export function WorkspaceSharingModal({
                   className="flex items-center justify-between gap-3 text-xs"
                   style={{ color: 'var(--color-text-tertiary)' }}
                 >
-                  <span>{t('dalton.teamMemory.loading')}</span>
+                  <span>{t('dalton:teamMemory.loading')}</span>
                 </div>
               )}
 
@@ -565,7 +565,7 @@ export function WorkspaceSharingModal({
                     </Button>
                   }
                 >
-                  {t('dalton.common.loadFailed')}
+                  {t('dalton:common.loadFailed')}
                 </DaltonInlineNotice>
               )}
 
@@ -578,7 +578,7 @@ export function WorkspaceSharingModal({
                         style={{ color: 'var(--color-text-secondary)' }}
                         data-testid="sharing-cos-settings-hint"
                       >
-                        {t('dalton.sharing.cosManagedInSettingsHint')}
+                        {t('dalton:sharing.cosManagedInSettingsHint')}
                       </p>
                     ) : (
                       <fieldset
@@ -591,7 +591,7 @@ export function WorkspaceSharingModal({
                           className="text-xs font-medium mb-1"
                           style={{ color: 'var(--color-text-secondary)' }}
                         >
-                          {t('dalton.sharing.cosLabel')}
+                          {t('dalton:sharing.cosLabel')}
                         </legend>
                         <SegmentedControl<WorkspaceAccessLevel>
                           value={draftCos}
@@ -620,7 +620,7 @@ export function WorkspaceSharingModal({
                       className="text-xs font-medium mb-1"
                       style={{ color: 'var(--color-text-secondary)' }}
                     >
-                      {t('dalton.sharing.webLabel')}
+                      {t('dalton:sharing.webLabel')}
                     </legend>
                     <SegmentedControl<WorkspaceAccessLevel>
                       value={draftWeb}
@@ -652,19 +652,19 @@ export function WorkspaceSharingModal({
                             className="h-4 w-4 shrink-0 mt-0.5"
                             style={{ color: 'var(--color-warning)' }}
                           />
-                          <span>{t('dalton.sharing.webRwWarningTitle')}</span>
+                          <span>{t('dalton:sharing.webRwWarningTitle')}</span>
                         </div>
                         <p
                           className="text-xs pl-6"
                           style={{ color: 'var(--color-text-secondary)' }}
                         >
-                          {t('dalton.sharing.webDescRw')}
+                          {t('dalton:sharing.webDescRw')}
                         </p>
                         <p
                           className="text-xs whitespace-pre-line pl-6"
                           style={{ color: 'var(--color-text-secondary)' }}
                         >
-                          {t('dalton.sharing.webRwWarningBody')}
+                          {t('dalton:sharing.webRwWarningBody')}
                         </p>
                       </div>
                     </DaltonInlineNotice>
@@ -675,7 +675,7 @@ export function WorkspaceSharingModal({
                     style={{ color: 'var(--color-text-tertiary)' }}
                     data-testid="sharing-home-note"
                   >
-                    {t('dalton.sharing.homeNote')}
+                    {t('dalton:sharing.homeNote')}
                   </p>
                 </>
               )}
@@ -689,7 +689,7 @@ export function WorkspaceSharingModal({
                   )}
                   style={{ color: 'var(--color-text-tertiary)' }}
                 >
-                  <span>{t('dalton.teamMemory.loading')}</span>
+                  <span>{t('dalton:teamMemory.loading')}</span>
                 </div>
               )}
 
@@ -712,7 +712,7 @@ export function WorkspaceSharingModal({
                       </Button>
                     }
                   >
-                    {t('dalton.common.loadFailed')}
+                    {t('dalton:common.loadFailed')}
                   </DaltonInlineNotice>
                 </div>
               )}
@@ -731,20 +731,20 @@ export function WorkspaceSharingModal({
                       className="text-xs font-medium"
                       style={{ color: 'var(--color-text-secondary)' }}
                     >
-                      {t('dalton.teamMemory.workspaceTitle')}
+                      {t('dalton:teamMemory.workspaceTitle')}
                     </span>
                     <span
                       className="text-xs"
                       style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      {t('dalton.teamMemory.workspaceDesc')}
+                      {t('dalton:teamMemory.workspaceDesc')}
                     </span>
                   </div>
                   <ToggleSwitch
                     checked={draftTeamMemory === true}
                     disabled={isTeamMemoryDisabled}
                     ariaBusy={settingsMutation.isPending}
-                    ariaLabel={t('dalton.teamMemory.workspaceTitle')}
+                    ariaLabel={t('dalton:teamMemory.workspaceTitle')}
                     ariaDescribedBy={teamMemoryTitleId}
                     testId="workspace-team-memory-switch"
                     onChange={() => {
@@ -802,15 +802,15 @@ export function WorkspaceSharingModal({
           compact && 'w-8 justify-center px-0',
         )}
         style={toolbarChipStyle('neutral')}
-        title={t('dalton.sharing.title')}
-        aria-label={compact ? t('dalton.sharing.title') : undefined}
+        title={t('dalton:sharing.title')}
+        aria-label={compact ? t('dalton:sharing.title') : undefined}
       >
         {compact ? (
           <Users className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
         ) : (
           <>
             <Share2 className="h-3.5 w-3.5 shrink-0 opacity-75" />
-            <span>{t('dalton.sharing.title')}</span>
+            <span>{t('dalton:sharing.title')}</span>
           </>
         )}
       </button>

@@ -233,7 +233,7 @@ describe('discarded pre-finish tool calls & same-frame text', () => {
       malformed_call: 'Tool call not executed: malformed tool call',
       interrupted: 'Tool call not executed: model output interrupted',
     });
-    expect(lookup(enUS, 'chat.autoRetryExhausted')).toBe("Couldn't finish this reply after a few tries. Try again in a moment.");
+    expect(lookup(enUS, 'chatView:chat.autoRetryExhausted')).toBe("Couldn't finish this reply after a few tries. Try again in a moment.");
   });
 
   it('ignores discarded-looking prefix in ordinary Bash output without discarded=true & status=error', () => {

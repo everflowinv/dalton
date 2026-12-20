@@ -100,7 +100,7 @@ export default function CommandPalette({ open, onClose, typed, returnFocus }: Co
             if (isImeComposing(e) || (e.target as Element | null)?.matches?.('.command-palette-field input')) e.preventDefault();
           }}
         >
-          <DialogTitle className="sr-only">{t('palette.title')}</DialogTitle>
+          <DialogTitle className="sr-only">{t('commandPalette:palette.title')}</DialogTitle>
           {/* DALTON-HOOK(dialog-focus-return): forward the palette's persistent return-focus target to local actions */}
           <PaletteBody open={open} onClose={onClose} typed={typed} archiveThread={archiveThread} returnFocus={returnFocus} />
         </DialogContent>
@@ -345,7 +345,7 @@ function PaletteBody({ open, onClose, typed, archiveThread, returnFocus }: BodyP
         onText={(text) => dispatch(editing ? { type: 'editText', text } : { type: 'type', text })}
         onKeyDown={onKeyDown}
         placeholder={editing ? editing.placeholder : placeholder(spec, t)}
-        label={editing ? t('palette.editLabel', { action: editing.label, name: editing.value }) : fieldLabel(chips, t)}
+        label={editing ? t('commandPalette:palette.editLabel', { action: editing.label, name: editing.value }) : fieldLabel(chips, t)}
         selected={!!editing}
         maxLength={editing?.maxLength}
         chips={chips}
@@ -373,7 +373,7 @@ function PaletteBody({ open, onClose, typed, archiveThread, returnFocus }: BodyP
           ref={listRef}
           id={listId}
           role="listbox"
-          aria-label={actionsOf ? t('palette.actionsFor', { name: rowName }) : (trailing ?? chips.at(-1) ?? t('palette.title'))}
+          aria-label={actionsOf ? t('commandPalette:palette.actionsFor', { name: rowName }) : (trailing ?? chips.at(-1) ?? t('commandPalette:palette.title'))}
           className="command-palette-list"
           onScroll={onScroll}
         >
@@ -423,7 +423,7 @@ function PaletteBody({ open, onClose, typed, archiveThread, returnFocus }: BodyP
       <PaletteFooter
         describedId={describedId}
         keys={{
-          enter: editing ? (editing.text.trim() ? t('common.save') : undefined) : actionsOf ? t('palette.do.run') : active?.actions[0].label,
+          enter: editing ? (editing.text.trim() ? t('common.save') : undefined) : actionsOf ? t('commandPalette:palette.do.run') : active?.actions[0].label,
           move: !editing,
           actions: !actionsOf && !!active && active.actions.length > 1,
           ask: !!view.ask && !actionsOf,

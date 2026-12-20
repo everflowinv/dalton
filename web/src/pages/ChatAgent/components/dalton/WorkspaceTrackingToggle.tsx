@@ -31,13 +31,13 @@ export {
 
 function formatTrackingTaskName(name: string, t: TFunction): string {
   if (name.startsWith('dalton-sector-')) {
-    if (name.endsWith('-agenda')) return t('dalton.tracking.taskSectorAgenda');
-    if (name.endsWith('-delta')) return t('dalton.tracking.taskSectorDelta');
+    if (name.endsWith('-agenda')) return t('dalton:tracking.taskSectorAgenda');
+    if (name.endsWith('-delta')) return t('dalton:tracking.taskSectorDelta');
   }
-  if (name.endsWith('-watch')) return t('dalton.tracking.taskWatch');
-  if (name.endsWith('-delta')) return t('dalton.tracking.taskDelta');
-  if (name.endsWith('-move-up')) return t('dalton.tracking.taskMoveUp');
-  if (name.endsWith('-move-down')) return t('dalton.tracking.taskMoveDown');
+  if (name.endsWith('-watch')) return t('dalton:tracking.taskWatch');
+  if (name.endsWith('-delta')) return t('dalton:tracking.taskDelta');
+  if (name.endsWith('-move-up')) return t('dalton:tracking.taskMoveUp');
+  if (name.endsWith('-move-down')) return t('dalton:tracking.taskMoveDown');
   return name;
 }
 
@@ -47,16 +47,16 @@ function formatNextRunAt(
   locale: string,
 ): string {
   if (!task.exists || task.status === 'missing') {
-    return t('dalton.tracking.statusMissing');
+    return t('dalton:tracking.statusMissing');
   }
   if (task.status === 'paused') {
-    return t('dalton.tracking.statusPaused');
+    return t('dalton:tracking.statusPaused');
   }
   if (task.trigger_type === 'price') {
-    return t('dalton.tracking.triggerPrice');
+    return t('dalton:tracking.triggerPrice');
   }
   if (!task.next_run_at) {
-    return t('dalton.tracking.statusPending');
+    return t('dalton:tracking.statusPending');
   }
   return formatTimestamp(task.next_run_at, locale) || task.next_run_at;
 }
@@ -103,15 +103,15 @@ export function WorkspaceTrackingToggle({
       : 'var(--color-text-quaternary)';
 
   const shortLabel = isIncomplete
-    ? t('dalton.tracking.incompleteShort')
+    ? t('dalton:tracking.incompleteShort')
     : isEnabled
-      ? t('dalton.tracking.enabledShort')
-      : t('dalton.tracking.disabledShort');
+      ? t('dalton:tracking.enabledShort')
+      : t('dalton:tracking.disabledShort');
 
   const detailText =
     status === 'disabled'
-      ? t('dalton.tracking.disabledDetail')
-      : t('dalton.tracking.enabledDetail');
+      ? t('dalton:tracking.disabledDetail')
+      : t('dalton:tracking.enabledDetail');
 
   const handleToggle = () => {
     if (!canEdit || mutation.isPending) return;
@@ -142,7 +142,7 @@ export function WorkspaceTrackingToggle({
             data-testid="workspace-tracking-expand"
             data-compact={compact ? 'true' : undefined}
             aria-expanded={open}
-            aria-label={compact ? `${shortLabel} — ${t('dalton.tracking.expandAriaLabel')}` : t('dalton.tracking.expandAriaLabel')}
+            aria-label={compact ? `${shortLabel} — ${t('dalton:tracking.expandAriaLabel')}` : t('dalton:tracking.expandAriaLabel')}
             title={detailText}
             className={cn(
               TOOLBAR_CHIP_CLASS,
@@ -192,7 +192,7 @@ export function WorkspaceTrackingToggle({
               onChange={handleToggle}
               disabled={!canEdit || mutation.isPending}
               testId="workspace-tracking-switch"
-              ariaLabel={t('dalton.tracking.switchAriaLabel')}
+              ariaLabel={t('dalton:tracking.switchAriaLabel')}
             />
           </div>
 
@@ -215,7 +215,7 @@ export function WorkspaceTrackingToggle({
                 className="h-7 px-2.5 text-xs gap-1"
               >
                 <PauseCircle className="h-3.5 w-3.5" />
-                <span>{t('dalton.tracking.pauseAll')}</span>
+                <span>{t('dalton:tracking.pauseAll')}</span>
               </Button>
               <Button
                 type="button"
@@ -227,7 +227,7 @@ export function WorkspaceTrackingToggle({
                 className="h-7 px-2.5 text-xs gap-1"
               >
                 <Wrench className="h-3.5 w-3.5" />
-                <span>{t('dalton.tracking.repair')}</span>
+                <span>{t('dalton:tracking.repair')}</span>
               </Button>
             </div>
           )}
@@ -270,7 +270,7 @@ export function WorkspaceTrackingToggle({
                     >
                       <Clock className="h-3 w-3 opacity-70" />
                       <span>
-                        {t('dalton.tracking.nextRunPrefix', {
+                        {t('dalton:tracking.nextRunPrefix', {
                           time: formatNextRunAt(task, t, locale),
                         })}
                       </span>

@@ -374,7 +374,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(screen.getByTestId('dalton-weixin-qr-error')).toHaveTextContent(
-      'dalton.weixinBind.errors.invalidVerifyCode',
+      'dalton:weixinBind.errors.invalidVerifyCode',
     );
     expect(screen.getByTestId('dalton-weixin-verify-code-input')).toBeInTheDocument();
 
@@ -393,7 +393,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.getByTestId('dalton-weixin-qr-confirmed')).toHaveTextContent(
-      'dalton.weixinBind.connectedPendingVerify',
+      'dalton:weixinBind.connectedPendingVerify',
     );
     // Bindings query invalidated and refetched after confirmation
     expect(h.fetchBindings).toHaveBeenCalledTimes(2);
@@ -487,7 +487,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     fireEvent.click(screen.getByTestId('dalton-weixin-verify-code-submit'));
 
     expect(await screen.findByTestId('dalton-weixin-qr-expired')).toHaveTextContent(
-      'dalton.weixinBind.qrRevoked',
+      'dalton:weixinBind.qrRevoked',
     );
     await waitFor(() => expect(h.fetchBindings).toHaveBeenCalledTimes(2));
   });
@@ -542,7 +542,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     });
     fireEvent.click(screen.getByTestId('dalton-weixin-start-qr'));
     expect(await screen.findByTestId('dalton-weixin-qr-too-long')).toHaveTextContent(
-      'dalton.weixinBind.qrTooLong',
+      'dalton:weixinBind.qrTooLong',
     );
     expect(screen.getByTestId('dalton-weixin-qr-open-link')).toHaveAttribute('href', longUrl);
     expect(screen.queryByTestId('dalton-weixin-qr-encoded')).not.toBeInTheDocument();
@@ -600,10 +600,10 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     h.unbind.mockRejectedValueOnce(new Error('network_error'));
     fireEvent.click(screen.getByTestId('dalton-weixin-unbind'));
     const unbindDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(unbindDialog).getByRole('button', { name: 'dalton.weixinBind.unbind' }));
+    fireEvent.click(within(unbindDialog).getByRole('button', { name: 'dalton:weixinBind.unbind' }));
 
     expect(await screen.findByTestId('dalton-weixin-qr-failed')).toHaveTextContent(
-      'dalton.weixinBind.unbindFailed',
+      'dalton:weixinBind.unbindFailed',
     );
     expect(screen.getByTestId('dalton-weixin-retry-qr')).toBeInTheDocument();
     expect(screen.queryByTestId('dalton-weixin-qr-panel')).not.toBeInTheDocument();
@@ -636,14 +636,14 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     fireEvent.change(vcInput2, { target: { value: '111111' } });
     fireEvent.click(screen.getByTestId('dalton-weixin-verify-code-submit'));
     expect(await screen.findByTestId('dalton-weixin-qr-error')).toHaveTextContent(
-      'dalton.weixinBind.errors.rateLimited',
+      'dalton:weixinBind.errors.rateLimited',
     );
     expect(screen.getByTestId('dalton-weixin-verify-code-input')).toBeInTheDocument();
 
     // weixin_login_failed during verify-code prompts rescan with retry button
     fireEvent.click(screen.getByTestId('dalton-weixin-verify-code-submit'));
     expect(await screen.findByTestId('dalton-weixin-qr-failed')).toHaveTextContent(
-      'dalton.weixinBind.errors.weixinLoginFailed',
+      'dalton:weixinBind.errors.weixinLoginFailed',
     );
     expect(screen.getByTestId('dalton-weixin-retry-qr')).toBeInTheDocument();
   });
@@ -732,11 +732,11 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
 
     renderWithClient(<DaltonWeixinBindCard />);
     const startBtn = await screen.findByTestId('dalton-weixin-start-qr');
-    expect(startBtn).toHaveTextContent('dalton.weixinBind.rescanConnect');
+    expect(startBtn).toHaveTextContent('dalton:weixinBind.rescanConnect');
     fireEvent.click(startBtn);
 
     const failedNotice = await screen.findByTestId('dalton-weixin-qr-failed');
-    expect(failedNotice).toHaveTextContent('dalton.weixinBind.errors.alreadyBound');
+    expect(failedNotice).toHaveTextContent('dalton:weixinBind.errors.alreadyBound');
     // Stale QR image & polling spinner are cleared
     expect(screen.queryByTestId('dalton-weixin-qr-image')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dalton-weixin-qr-panel')).not.toBeInTheDocument();
@@ -769,7 +769,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     fireEvent.click(refreshBtn);
 
     expect(await screen.findByTestId('dalton-weixin-qr-confirmed')).toHaveTextContent(
-      'dalton.weixinBind.connectedSuccess',
+      'dalton:weixinBind.connectedSuccess',
     );
     expect(await screen.findByText('AliceWX-Renewed')).toBeInTheDocument();
   });
@@ -793,21 +793,21 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
 
     const { unmount: unmountActive } = renderWithClient(<DaltonWeixinBindCard />);
     expect(await screen.findByTestId('dalton-weixin-bind-status-badge')).toHaveTextContent(
-      'dalton.weixinBind.statusActive',
+      'dalton:weixinBind.statusActive',
     );
     expect(screen.getByText('AliceWX')).toBeInTheDocument();
     expect(screen.getByTestId('dalton-weixin-masked-id')).toHaveTextContent('****a1b2');
     expect(screen.getByTestId('dalton-weixin-push-status')).toHaveTextContent(
-      'dalton.weixinBind.pushReadyBadge',
+      'dalton:weixinBind.pushReadyBadge',
     );
     expect(screen.getByTestId('dalton-weixin-forward-guide')).toHaveTextContent(
-      'dalton.weixinBind.forwardGuide',
+      'dalton:weixinBind.forwardGuide',
     );
 
     fireEvent.click(screen.getByTestId('dalton-weixin-unbind'));
     expect(h.unbind).not.toHaveBeenCalled();
     const confirmBtns = await screen.findAllByRole('button', {
-      name: 'dalton.weixinBind.unbind',
+      name: 'dalton:weixinBind.unbind',
     });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
     await waitFor(() => expect(h.unbind).toHaveBeenCalledWith('weixin'));
@@ -829,7 +829,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     );
     const { unmount: unmountPending } = renderWithClient(<DaltonWeixinBindCard />);
     expect(await screen.findByTestId('dalton-weixin-bind-status-badge')).toHaveTextContent(
-      'dalton.weixinBind.statusPendingVerification',
+      'dalton:weixinBind.statusPendingVerification',
     );
     expect(screen.getByTestId('dalton-weixin-pending-verification-notice')).toBeInTheDocument();
     unmountPending();
@@ -848,7 +848,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     );
     const { unmount: unmountExpired } = renderWithClient(<DaltonWeixinBindCard />);
     expect(await screen.findByTestId('dalton-weixin-bind-status-badge')).toHaveTextContent(
-      'dalton.weixinBind.statusExpired',
+      'dalton:weixinBind.statusExpired',
     );
     unmountExpired();
 
@@ -867,7 +867,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     );
     renderWithClient(<DaltonWeixinBindCard />);
     expect(await screen.findByTestId('dalton-weixin-bind-status-badge')).toHaveTextContent(
-      'dalton.weixinBind.statusPaused',
+      'dalton:weixinBind.statusPaused',
     );
     expect(screen.getByTestId('dalton-weixin-start-qr')).toBeDisabled();
   });
@@ -943,7 +943,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     );
     renderWithClient(<DaltonWeixinBindCard />);
     expect(await screen.findByTestId('dalton-weixin-bind-status-badge')).toHaveTextContent(
-      'dalton.weixinBind.statusPaused',
+      'dalton:weixinBind.statusPaused',
     );
   });
 
@@ -1017,7 +1017,7 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     expect(screen.getByTestId('dalton-weixin-stat-attention')).toHaveTextContent('1 / 1');
     expect(screen.getByTestId('dalton-weixin-stat-slots')).toHaveTextContent('3 / 200');
     expect(screen.getByTestId('dalton-weixin-gateway-lease-badge')).toHaveTextContent(
-      'dalton.weixinBot.gatewayLeaseActive',
+      'dalton:weixinBot.gatewayLeaseActive',
     );
 
     // Member rows: Alice (nickname + masked ID) & Bob (pending login with localized stage label)
@@ -1025,26 +1025,26 @@ describe('DaltonWeixinBindCard (personal "我的微信") & DaltonWeixinBotCard (
     expect(within(aliceRow).getByText('AliceWX')).toBeInTheDocument();
     expect(within(aliceRow).getByText('****a1b2')).toBeInTheDocument();
     expect(screen.getByTestId('dalton-weixin-member-status-u-alice')).toHaveTextContent(
-      'dalton.weixinBot.memberStatusActive',
+      'dalton:weixinBot.memberStatusActive',
     );
     expect(screen.getByTestId('dalton-weixin-member-status-u-bob')).toHaveTextContent(
-      'dalton.weixinBot.memberStatusLoginPending',
+      'dalton:weixinBot.memberStatusLoginPending',
     );
     // Audit log includes actor/target line
     expect(screen.getByTestId('dalton-weixin-audit-logs')).toHaveTextContent(
-      'dalton.weixinBot.auditActorTarget',
+      'dalton:weixinBot.auditActorTarget',
     );
 
     // Toggle channel switch & external member switch
     fireEvent.click(
-      screen.getByRole('switch', { name: 'dalton.weixinBot.channelSwitchLabel' }),
+      screen.getByRole('switch', { name: 'dalton:weixinBot.channelSwitchLabel' }),
     );
     await waitFor(() =>
       expect(h.updateAdminConfig).toHaveBeenCalledWith({ enabled: false }),
     );
 
     fireEvent.click(
-      screen.getByRole('switch', { name: 'dalton.weixinBot.externalSwitchLabel' }),
+      screen.getByRole('switch', { name: 'dalton:weixinBot.externalSwitchLabel' }),
     );
     await waitFor(() =>
       expect(h.updateAdminConfig).toHaveBeenCalledWith({ allow_external: false }),

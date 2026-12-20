@@ -56,7 +56,7 @@ interface MonitorViewerProps {
 
 const SharedFileBody = React.lazy(withCopy(
   () => import('@/pages/SharedChat/SharedFileView').then((m) => ({ default: m.FileBody })),
-  ['filePanel', 'pageViewer', 'toolArtifact'],
+  ['chatView', 'filePanel', 'pageViewer', 'toolArtifact'],
 ));
 
 export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps): React.ReactElement {
