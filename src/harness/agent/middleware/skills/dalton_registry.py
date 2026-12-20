@@ -10,6 +10,7 @@ import time. Fields this module reads besides ``description``:
 - ``depends_on_skills``: skills kept on (and synced) whenever this one loads.
 - ``requires_capabilities``: deployment capabilities that must all be on.
 - ``feature``: feature flag key (as upstream ``market-watch``).
+- ``tool_set``: switchable tool set whose tools this skill teaches (as upstream ``market-watch``).
 - ``hidden``: activated programmatically only, out of listings.
 - ``supersedes_upstream``: upstream skills this one replaces; they stay hidden.
 - ``gated_upstream_skills``: upstream skills gated with ``UPSTREAM_RESEARCH_SKILLS``.
@@ -347,6 +348,7 @@ def _definitions(declared: Mapping[str, dict]) -> dict[str, SkillDefinition]:
             feature=str(meta["feature"]) if meta.get("feature") else None,
             requires=_str_tuple(meta.get("depends_on_skills")),
             hidden=_resolve_hidden(name, meta, meta.get("hidden") is True),
+            tool_set=str(meta["tool_set"]).strip() or None if meta.get("tool_set") else None,
             system_gate=(
                 partial(is_dalton_skill_enabled, name)
                 if meta.get("requires_capabilities")

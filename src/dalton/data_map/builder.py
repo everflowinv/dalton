@@ -23,6 +23,9 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from harness.agent import parts as harness_parts
+from harness.config import plugins as harness_plugins
+from src.dalton.bot_profiles import is_tool_word_on
 from src.dalton.capabilities import (
     CapabilityId,
     effective_capabilities,
@@ -39,6 +42,8 @@ MAX_DATA_MAP_TOKENS = 1500
 CACHE_READ_TIMEOUT_S = 2.0
 
 _PAREN_NOTE_RE = re.compile(r"(\([^()\n]*\)|（[^（）\n]*）)")
+_DIRECT_BULLET_RE = re.compile(r"^- `([^`]+)`\(")
+_ROUTE_BULLET_RE = re.compile(r"^- `([^`]+)`\[")
 
 # Per-turn execution context only (never cross-request module cache).
 _TURN_DATA_MAP_VAR: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -220,6 +225,173 @@ def _entry_server_name(decl: Any) -> str:
     return ""
 
 
+def _has_words_off() -> bool:
+    ceiling = harness_parts.ceiling()
+    return ceiling is not None and bool(ceiling.words_off)
+
+
+def _item_allowed_by_ceiling(item: Mapping[str, Any]) -> bool:
+    raw = item.get("tool_word")
+    word = raw.strip() if isinstance(raw, str) else ""
+    return not word or is_tool_word_on(word)
+
+
+def _route_allowed_by_ceiling(server_name: str = "") -> bool:
+    if not server_name:
+        return True
+    word = harness_plugins.server_tool_words().get(server_name)
+    return word is None or is_tool_word_on(word)
+
+
+def _strip_execute_code_clauses(text: str) -> str:
+    if "ExecuteCode" not in text:
+        return text
+    ended_period = text.endswith("。")
+    kept = [part.strip() for part in text.split("；") if part.strip() and "ExecuteCode" not in part]
+    cleaned = "；".join(kept)
+    if cleaned and ended_period and not cleaned.endswith("。"):
+        cleaned = f"{cleaned}。"
+    return cleaned
+
+
+def _apply_tool_ceiling_filter(markdown: str) -> str:
+    """Filter a rendered/cached data map by the active turn's ToolCeiling."""
+    if not _has_words_off():
+        return markdown
+    if not markdown or not markdown.strip():
+        return ""
+
+    code_on = is_tool_word_on("code")
+
+    from src.dalton.plugin_loader import load_plugin_index
+
+    spec = load_sources_spec()
+    direct_tools = spec.get("direct_tools") or {}
+    direct_by_id: dict[str, Mapping[str, Any]] = {}
+    if isinstance(direct_tools, Mapping):
+        for tid, raw in direct_tools.items():
+            if isinstance(raw, Mapping):
+                direct_by_id[str(tid).strip()] = raw
+                display_id = str(raw.get("display_id") or "").strip()
+                if display_id:
+                    direct_by_id[display_id] = raw
+
+    unavailable_list = spec.get("unavailable_sources") or []
+    unavail_by_title: dict[str, Mapping[str, Any]] = {}
+    if isinstance(unavailable_list, Sequence) and not isinstance(unavailable_list, (str, bytes)):
+        for item in unavailable_list:
+            if isinstance(item, Mapping):
+                title = str(item.get("title") or item.get("id") or "").strip()
+                if title:
+                    unavail_by_title[title] = item
+
+    idx = load_plugin_index()
+
+    header_lines: list[str] = []
+    sec1_heading: str | None = None
+    sec1_lines: list[str] = []
+    sec2_heading: str | None = None
+    sec2_lines: list[str] = []
+    sec3_heading: str | None = None
+    sec3_lines: list[str] = []
+
+    section = 0
+    skip_nested = False
+    for line in markdown.splitlines():
+        if line.startswith("### 1. "):
+            section = 1
+            sec1_heading = line
+            skip_nested = False
+            continue
+        if line.startswith("### 2. 已启用"):
+            section = 2
+            sec2_heading = line
+            skip_nested = False
+            continue
+        if line.startswith("### 2. ") or line.startswith("### 3. "):
+            section = 3
+            sec3_heading = line
+            skip_nested = False
+            continue
+
+        if section == 0:
+            header_lines.append(line)
+        elif section == 1:
+            if not line.strip():
+                skip_nested = False
+                continue
+            if line.startswith("  - "):
+                if not skip_nested:
+                    sec1_lines.append(line)
+                continue
+            match = _DIRECT_BULLET_RE.match(line)
+            if match:
+                item = direct_by_id.get(match.group(1))
+                if item is not None and not _item_allowed_by_ceiling(item):
+                    skip_nested = True
+                    continue
+                skip_nested = False
+                if not code_on and ":" in line:
+                    head, tail = line.split(":", 1)
+                    cleaned_tail = _strip_execute_code_clauses(tail.strip())
+                    if not cleaned_tail:
+                        skip_nested = True
+                        continue
+                    line = f"{head}:{cleaned_tail}"
+            sec1_lines.append(line)
+        elif section == 2:
+            if not code_on or not line.strip():
+                continue
+            match = _ROUTE_BULLET_RE.match(line)
+            if match:
+                rid = match.group(1)
+                pair = idx.get_data_map_entry(rid)
+                decl = pair[0] if pair is not None else None
+                server_name = _entry_server_name(decl) if decl is not None else ""
+                if not _route_allowed_by_ceiling(server_name):
+                    continue
+            sec2_lines.append(line)
+        else:
+            if not line.strip():
+                continue
+            if line.startswith("- ") and ":" in line:
+                title = line[2:].split(":", 1)[0].strip()
+                item = unavail_by_title.get(title)
+                if item is not None:
+                    if not _item_allowed_by_ceiling(item):
+                        continue
+                    # Only narrow: the warmed line already honours the caller's
+                    # excluded sources, so recompute nothing while code is on.
+                    if "note_template" in item and not code_on:
+                        line = f"- {title}:{str(item.get('fallback_note') or '').strip()}"
+            sec3_lines.append(line)
+
+    has_sec1_entries = any(ln.startswith("- ") for ln in sec1_lines)
+    has_sec2_entries = code_on and any(ln.startswith("- ") for ln in sec2_lines)
+    has_sec3_entries = any(ln.startswith("- ") for ln in sec3_lines)
+    if not has_sec1_entries and not has_sec2_entries and not has_sec3_entries:
+        return ""
+
+    out: list[str] = [*header_lines]
+    section_idx = 1
+    if has_sec1_entries and sec1_heading is not None:
+        out.append(re.sub(r"^### \d+\.", f"### {section_idx}.", sec1_heading))
+        out.extend(sec1_lines)
+        section_idx += 1
+    if has_sec2_entries and sec2_heading is not None:
+        if section_idx > 1:
+            out.append("")
+        out.append(re.sub(r"^### \d+\.", f"### {section_idx}.", sec2_heading))
+        out.extend(sec2_lines)
+        section_idx += 1
+    if has_sec3_entries and sec3_heading is not None:
+        if section_idx > 1:
+            out.append("")
+        out.append(re.sub(r"^### \d+\.", f"### {section_idx}.", sec3_heading))
+        out.extend(sec3_lines)
+    return "\n".join(out).strip()
+
+
 def _resolve_unavailable_source_note(
     item: Mapping[str, Any],
     active_caps: frozenset[CapabilityId],
@@ -229,6 +401,8 @@ def _resolve_unavailable_source_note(
 ) -> str:
     """Resolve an ``unavailable_sources`` note from plugin declarations and access filters."""
     if "note_template" in item:
+        if not is_tool_word_on("code"):
+            return str(item.get("fallback_note") or "").strip()
         from src.dalton.plugin_loader import load_plugin_index
         from src.dalton.profile import is_core_profile
 
@@ -242,6 +416,7 @@ def _resolve_unavailable_source_note(
             and not (core_profile and dm.core_section2 is False)
             and not _is_route_excluded(dm.id, excluded_sources, index=idx)
             and is_research_source_enabled(dm.id, capabilities=active_caps, index=idx)
+            and _route_allowed_by_ceiling(_entry_server_name(_decl))
         )
         if enabled_source_ids:
             template = str(item.get("note_template") or "").strip()
@@ -302,6 +477,7 @@ def merge_catalog_routes(
         and not _hidden_in_core(dm)
         and not _is_route_excluded(dm.id, excluded, index=idx)
         and _route_enabled(dm.id)
+        and _route_allowed_by_ceiling(_entry_server_name(decl))
     ]
 
     merged: list[dict[str, Any]] = []
@@ -343,6 +519,8 @@ def merge_catalog_routes(
             decl, dm = pair
             if _hidden_in_core(dm):
                 continue
+            if not _route_allowed_by_ceiling(_entry_server_name(decl)):
+                continue
             seen_ids.add(route_id)
             if route_id == "all":
                 all_row_idx = len(merged)
@@ -369,6 +547,7 @@ def merge_catalog_routes(
                 or _is_route_excluded(rid, excluded, index=idx)
                 or _hidden_in_core(dm)
                 or not _route_enabled(rid)
+                or not _route_allowed_by_ceiling(_entry_server_name(decl))
             ):
                 continue
             seen_ids.add(rid)
@@ -462,15 +641,10 @@ def _build_data_map_lines(
     active_caps: frozenset[CapabilityId],
     excluded_sources: frozenset[str] = frozenset(),
 ) -> list[str]:
-    has_conv_cap = CapabilityId.CONVERSATION_ARCHIVE in active_caps
-    section1_heading = (
-        "### 1. 直接工具与对话归档" if has_conv_cap else "### 1. 直接工具"
-    )
-    lines: list[str] = [
-        "## Dalton 数据地图",
-        section1_heading,
-    ]
+    code_on = is_tool_word_on("code")
+    effective_routes = routes if code_on else []
 
+    direct_lines: list[str] = []
     for tool_id, raw_tool in direct_tools.items():
         tid = str(tool_id).strip()
         if not tid or not isinstance(raw_tool, Mapping):
@@ -479,32 +653,65 @@ def _build_data_map_lines(
             continue
         if not _capabilities_satisfied(raw_tool.get("capability"), active_caps):
             continue
+        if not _item_allowed_by_ceiling(raw_tool):
+            continue
         display_id = str(raw_tool.get("display_id") or tid).strip()
         title = str(raw_tool.get("title") or tid).strip()
         call_hint = str(raw_tool.get("call") or display_id).strip()
         desc = str(raw_tool.get("description") or "未写说明").strip()
+        if not code_on:
+            desc = _strip_execute_code_clauses(desc)
+            if not desc:
+                continue
         st_label = format_health_status(health_lookup.get(tid))
         call_part = f"|`{call_hint}`" if (call_hint and call_hint != display_id) else ""
-        lines.append(f"- `{display_id}`({title}|{st_label}{call_part}):{desc}")
+        direct_lines.append(f"- `{display_id}`({title}|{st_label}{call_part}):{desc}")
         if tid == "conversation_search":
-            lines.append(
+            direct_lines.append(
                 f"  - {_format_conversation_stats_line(conversation_stats, include_top_subjects=include_top_subjects)}"
             )
 
-    if routes:
+    unavail_lines: list[str] = []
+    for item in unavailable_list:
+        if not isinstance(item, Mapping):
+            continue
+        if not _capabilities_satisfied(item.get("capability"), active_caps):
+            continue
+        if not _item_allowed_by_ceiling(item):
+            continue
+        uid = str(item.get("id") or "").strip()
+        utitle = str(item.get("title") or uid).strip()
+        unote = _resolve_unavailable_source_note(
+            item, active_caps, excluded_sources=excluded_sources
+        )
+        if utitle:
+            unavail_lines.append(f"- {utitle}:{unote}")
+
+    if not direct_lines and not effective_routes and not unavail_lines:
+        return []
+
+    lines: list[str] = ["## Dalton 数据地图"]
+    section_idx = 1
+
+    if direct_lines:
+        has_conv_cap = CapabilityId.CONVERSATION_ARCHIVE in active_caps
+        section1_label = "直接工具与对话归档" if has_conv_cap else "直接工具"
+        lines.append(f"### {section_idx}. {section1_label}")
+        lines.extend(direct_lines)
+        section_idx += 1
+
+    if effective_routes:
         from src.dalton.profile import is_core_profile
 
-        lines.append("")
+        if section_idx > 1:
+            lines.append("")
         if is_core_profile():
-            lines.append(
-                "### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）"
-            )
+            section2_label = "已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）"
         else:
-            lines.append(
-                "### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）"
-            )
+            section2_label = "已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）"
+        lines.append(f"### {section_idx}. {section2_label}")
 
-        for r in routes:
+        for r in effective_routes:
             rid = r["id"]
             cat = r["category"]
             title = r["title"]
@@ -514,22 +721,13 @@ def _build_data_map_lines(
             st_label = format_health_status(health_lookup.get(rid))
             rules_part = f"({rules_text})" if rules_text else ""
             lines.append(f"- `{rid}`[{cat}/{title}|{st_label}|`{entry_name}`]:{desc}{rules_part}")
+        section_idx += 1
 
-    unavail_idx = 3 if routes else 2
-    lines.append("")
-    lines.append(f"### {unavail_idx}. 明确没有的数据（切勿以为查过）")
-    for item in unavailable_list:
-        if not isinstance(item, Mapping):
-            continue
-        if not _capabilities_satisfied(item.get("capability"), active_caps):
-            continue
-        uid = str(item.get("id") or "").strip()
-        utitle = str(item.get("title") or uid).strip()
-        unote = _resolve_unavailable_source_note(
-            item, active_caps, excluded_sources=excluded_sources
-        )
-        if utitle:
-            lines.append(f"- {utitle}:{unote}")
+    if unavail_lines:
+        if section_idx > 1:
+            lines.append("")
+        lines.append(f"### {section_idx}. 明确没有的数据（切勿以为查过）")
+        lines.extend(unavail_lines)
 
     return lines
 
@@ -588,7 +786,7 @@ def render_data_map_markdown(
         excluded_sources=excluded,
     )
     md = "\n".join(lines).strip()
-    if estimate_data_map_tokens(md) <= max_tokens:
+    if not md or estimate_data_map_tokens(md) <= max_tokens:
         return md
 
     # Step 1: drop Top 10 subjects from conversation stats
@@ -604,7 +802,7 @@ def render_data_map_markdown(
         excluded_sources=excluded,
     )
     md = "\n".join(lines).strip()
-    if estimate_data_map_tokens(md) <= max_tokens:
+    if not md or estimate_data_map_tokens(md) <= max_tokens:
         return md
 
     # Step 2: progressively drop parenthetical remarks on each line until within budget
@@ -779,8 +977,10 @@ async def get_or_build_data_map_markdown(
         )
         cached = await asyncio.wait_for(read_coro, timeout=timeout_s)
         if cached and cached.get("rendered_markdown"):
-            if excluded:
-                raw_payload = cached.get("payload")
+            ceiling_filtered = _has_words_off()
+            raw_payload = cached.get("payload")
+            has_payload = isinstance(raw_payload, Mapping) and bool(raw_payload)
+            if excluded or (ceiling_filtered and has_payload):
                 payload = raw_payload if isinstance(raw_payload, Mapping) else {}
                 raw_cat = payload.get("catalog_routes")
                 raw_health = payload.get("health_map")
@@ -797,7 +997,8 @@ async def get_or_build_data_map_markdown(
             md = _apply_search_api_filter(
                 str(cached["rendered_markdown"]), search_api, x_search_enabled
             )
-            return _apply_team_memory_filter(md, team_memory_enabled)
+            md = _apply_team_memory_filter(md, team_memory_enabled)
+            return _apply_tool_ceiling_filter(md) if ceiling_filtered else md
         return render_static_data_map_markdown(
             search_api=search_api,
             x_search_enabled=x_search_enabled,
@@ -871,10 +1072,15 @@ def resolve_prompt_data_map(*, team_memory_enabled: bool | None = None) -> str:
     It does not follow ``search_api``.
     """
     current = _TURN_DATA_MAP_VAR.get()
+    if current == "":
+        return ""
     if current and current.strip():
-        if team_memory_enabled is not None:
-            return _apply_team_memory_filter(current, team_memory_enabled)
-        return current
+        md = (
+            _apply_team_memory_filter(current, team_memory_enabled)
+            if team_memory_enabled is not None
+            else current
+        )
+        return _apply_tool_ceiling_filter(md)
     if team_memory_enabled is None:
         effective = has_capability(CapabilityId.CONVERSATION_ARCHIVE)
     else:
