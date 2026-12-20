@@ -1910,13 +1910,17 @@ def _exporting(thread):
     from src.server.services.history.reader import CheckpointHistoryReader
 
     @asynccontextmanager
-    async def connection():
-        async with thread.saver.conn.connection() as conn:
-            conn.row_factory = tuple_row
+    async def connection(conn=None):
+        # DALTON-HOOK(personal-integrations): match get_db_connection(conn=None).
+        if conn is not None:
+            yield conn
+            return
+        async with thread.saver.conn.connection() as pooled:
+            pooled.row_factory = tuple_row
             try:
-                yield conn
+                yield pooled
             finally:
-                conn.row_factory = dict_row
+                pooled.row_factory = dict_row
 
     with (
         patch.object(
