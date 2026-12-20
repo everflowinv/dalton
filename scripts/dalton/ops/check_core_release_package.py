@@ -85,6 +85,7 @@ EXPORT_MIGRATED_TARGETS: tuple[str, ...] = (
     "plugins/dalton_sec",
     "plugins/dalton_macro",
     "plugins/dalton_discord_history",
+    "integrations/dalton-channel-gateway/src",
     "scripts/standalone",
     "deploy/standalone",
     "docker-compose.core.yml",

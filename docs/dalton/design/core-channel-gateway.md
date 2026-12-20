@@ -247,19 +247,19 @@ channel-gateway:
 
 - `scripts/standalone/package_release.sh`：
   - 将 `integrations/dalton-channel-gateway` 加入 `ALLOWLIST_OPTIONAL`（`:231-248`）；
-  - 对照 `:320-325` 剔除 `web/e2e` 与 `web/**/__tests__`，当 `INCLUDE_CI -eq 0`（默认客户发布包）时增加 `rm -rf "${EXPORT_ROOT}/integrations/dalton-channel-gateway/test"`。
+  - 无论是否传入 `--include-ci`，**两种发布包统一剔除** `${EXPORT_ROOT}/integrations/dalton-channel-gateway/test`（`--include-ci` 包只运行核心安装自己的 `tests/standalone` 检查，网关测试依赖仓库里的共享夹具，在仓库的网关目录运行 `pnpm test`）。
 - `scripts/dalton/ops/check_core_release_package.py`：
   - 将 `integrations/dalton-channel-gateway/src` 加入 `EXPORT_MIGRATED_TARGETS`（`:81-94`），持续守门防回流；
-  - **必改**：在 `CI_TEST_EXEMPT_PATH_PATTERNS`（`:114-126`）加入 `"integrations/dalton-channel-gateway/test/**"`（`--include-ci` 测试包中保留测试目录时，其内 13 处虚构 `discord:user:` / `discord:channel:` ID 会命中 `LEAK_REGEX_PATTERNS`，必须加此豁免）。
+  - `CI_TEST_EXEMPT_PATH_PATTERNS` 保持原样（两种发布包都不带网关 `test/`，无需豁免条目）。
 - `tests/standalone/test_check_framework.py`：
-  - 更新 `:297,381`（当前断言发布包不得包含 `integrations/dalton-channel-gateway`）。
+  - 用单一模块级常量 `_GATEWAY_BUILD_INPUT_PATHS` 覆盖网关 `Dockerfile` 全部 `COPY` 输入（含 `pnpm-workspace.yaml`、`build.mjs`、`tsconfig.json`、`THIRD_PARTY_NOTICES.md`、`src/`），建夹具与导出断言共用该常量，并断言两种发布包都不含 `integrations/dalton-channel-gateway/test`。
   - 注：`tests/standalone/checks/b1_dev_mode.py:76` 检查的是 **backend 镜像内**不得含网关目录，无需改动。
 
 ### 7.2 实跑扫描结果回顾（第 1 轮核实）
 
 - `WHOLE_PACKAGE_FORBIDDEN_COMMERCIAL_TERMS`：**0 处**；
 - `PROPRIETARY_SCAN_TERMS`：**48 处**（全部为 `alphaengine`：`src/ops-alerts.ts` 13 处 + `test/ops-alerts.test.ts` 35 处，按 §6 切换后生产源码降为 0）；
-- `LEAK_REGEX_PATTERNS`：**13 处**（全部为 `test/` 下虚构 `discord_target_id`，默认包随 `test/` 剔除，`--include-ci` 由 `CI_TEST_EXEMPT_PATH_PATTERNS` 豁免）。
+- `LEAK_REGEX_PATTERNS`：**13 处**（全部为网关 `test/` 下虚构 `discord_target_id`，默认包与 `--include-ci` 包均已剔除该目录，扫描零命中）。
 
 ---
 
@@ -390,9 +390,9 @@ sys.exit(0 if resp.status == 200 and data.get("ok") is True and data.get("ready"
 ### 第 3 步：核心发布包
 
 **改动文件（3 个）**：
-1. `scripts/standalone/package_release.sh`（加入 `ALLOWLIST_OPTIONAL`，非 `--include-ci` 时剔除 `integrations/dalton-channel-gateway/test`）
-2. `scripts/dalton/ops/check_core_release_package.py`（`EXPORT_MIGRATED_TARGETS` 加 `integrations/dalton-channel-gateway/src`；`CI_TEST_EXEMPT_PATH_PATTERNS` 必加 `"integrations/dalton-channel-gateway/test/**"`）
-3. `tests/standalone/test_check_framework.py`（更新 `:297,381`）
+1. `scripts/standalone/package_release.sh`（加入 `ALLOWLIST_OPTIONAL`，两种发布包统一剔除 `integrations/dalton-channel-gateway/test`）
+2. `scripts/dalton/ops/check_core_release_package.py`（`EXPORT_MIGRATED_TARGETS` 加 `integrations/dalton-channel-gateway/src`）
+3. `tests/standalone/test_check_framework.py`（单一常量 `_GATEWAY_BUILD_INPUT_PATHS` 覆盖全部 `Dockerfile` 构建输入，并断言两种包都不含 `test/`）
 
 **验收命令**：
 - 沙箱内：
@@ -400,7 +400,7 @@ sys.exit(0 if resp.status == 200 and data.get("ok") is True and data.get("ready"
   - `./scripts/dalton/check_hooks.sh --strict --audit 2>&1 | grep -c UNHOOKED_EDIT`（不高于主分支基线）
 - **`[lead 沙箱外执行]`**：
   - 默认客户包 + tarball 检查：`bash scripts/standalone/package_release.sh --ref HEAD --output /tmp/dalton-core-dist --tar /tmp/dalton-core.tar.gz --report /tmp/scan.txt`（确认 `status: PASS`、无 `test/`）
-  - CI 包 + tarball 检查：`bash scripts/standalone/package_release.sh --ref HEAD --include-ci --tar /tmp/dalton-core-ci.tar.gz --report /tmp/scan-ci.txt`（确认 `status: PASS`、`CI_TEST_EXEMPT_PATH_PATTERNS` 生效）
+  - CI 包 + tarball 检查：`bash scripts/standalone/package_release.sh --ref HEAD --include-ci --tar /tmp/dalton-core-ci.tar.gz --report /tmp/scan-ci.txt`（确认 `status: PASS`、无 `test/`）
   - 从实际客户发布包构建网关镜像：`docker build -t dalton-core-channel-gateway:pkg-check /tmp/dalton-core-dist/integrations/dalton-channel-gateway`（验证构建上下文完整）
 
 ### 第 4 步：Compose 配置组、升级 / 恢复、安装指南和帮助页

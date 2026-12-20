@@ -20,6 +20,19 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKS_DIR = REPO_ROOT / "tests" / "standalone" / "checks"
 PACKAGE_SCRIPT = REPO_ROOT / "scripts" / "standalone" / "package_release.sh"
 
+# Single list covering every file/directory COPY'd by integrations/dalton-channel-gateway/Dockerfile.
+_GATEWAY_BUILD_INPUT_PATHS: tuple[str, ...] = (
+    "integrations/dalton-channel-gateway/Dockerfile",
+    "integrations/dalton-channel-gateway/.dockerignore",
+    "integrations/dalton-channel-gateway/package.json",
+    "integrations/dalton-channel-gateway/pnpm-lock.yaml",
+    "integrations/dalton-channel-gateway/pnpm-workspace.yaml",
+    "integrations/dalton-channel-gateway/build.mjs",
+    "integrations/dalton-channel-gateway/tsconfig.json",
+    "integrations/dalton-channel-gateway/THIRD_PARTY_NOTICES.md",
+    "integrations/dalton-channel-gateway/src/main.ts",
+)
+
 
 def _make_docker_save_tar(
     layers: list[tuple[str, bytes]],
@@ -283,6 +296,13 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
 
     _touch("src/dalton/settings.py", 'CONTACT = "demo@example.com"\n')
 
+    for gw_rel in _GATEWAY_BUILD_INPUT_PATHS:
+        _touch(gw_rel)
+    _touch(
+        "integrations/dalton-channel-gateway/test/ops-alerts.test.ts",
+        'const t = "discord:user:123456789012345678";\n',
+    )
+
     for excluded in (
         "plugins/dalton_data/plugin.json",
         "plugins/dalton_data/dalton_sec_mcp_server.py",
@@ -294,7 +314,6 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
         "src/dalton/nested.dalton.yaml",
         "docker-compose.dalton.yml",
         "web/.env.dalton",
-        "integrations/dalton-channel-gateway/package.json",
         "deploy/dalton/Caddyfile",
     ):
         _touch(excluded, "Proprietary everflowinv\n")
@@ -357,6 +376,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
         "scripts/dalton/monitor_feeds/market_holidays.json",
         "docs-site/package.json",
         "docs-site/src/content/docs/getting-started.md",
+        *_GATEWAY_BUILD_INPUT_PATHS,
         ".release_git_sha",
     ):
         assert (out_dir / expected).exists(), f"Missing expected core file: {expected}"
@@ -364,6 +384,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
     assert not (out_dir / "docker-compose.ci.yml").exists()
     assert not (out_dir / "tests/fakes").exists()
     assert not (out_dir / "tests/standalone").exists()
+    assert not (out_dir / "integrations/dalton-channel-gateway/test").exists()
 
     for excluded in (
         "plugins/dalton_data",
@@ -378,7 +399,6 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
         "src/dalton/nested.dalton.yaml",
         "docker-compose.dalton.yml",
         "web/.env.dalton",
-        "integrations/dalton-channel-gateway",
         "deploy/dalton",
         "docs-site/src/content/docs/everflow",
         "docs-site/src/content/docs/everflow/monitors.md",
@@ -415,6 +435,7 @@ def test_package_release_exports_clean_allowlist_and_include_ci_option(
     ):
         assert (ci_out / expected_ci).exists(), f"Missing CI export file: {expected_ci}"
     assert not (ci_out / "plugins/dalton_data").exists()
+    assert not (ci_out / "integrations/dalton-channel-gateway/test").exists()
 
 
 def _seed_minimal_core_repo(repo: Path) -> None:
