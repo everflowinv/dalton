@@ -39,6 +39,11 @@ from src.dalton.transcription_service import worker_registry as ts_registry  # n
 
 DiskUsage = namedtuple("usage", ["total", "used", "free"])
 
+# Segmentation tests call the host ffmpeg/ffprobe at the Homebrew path used on the production Mac.
+_needs_homebrew_ffmpeg = pytest.mark.skipif(
+    not Path("/opt/homebrew/bin/ffmpeg").is_file(), reason="needs /opt/homebrew/bin/ffmpeg"
+)
+
 
 def _test_credentials() -> sac.SeedAsrCredentials:
     return sac.SeedAsrCredentials(
@@ -161,6 +166,7 @@ def _make_fake_source_store(audio_bytes: bytes) -> ts_worker_base.SourceObjectSt
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_30_minute_boundary_1799_1800_1801_and_last_short_segment(
     tmp_path: Path,
 ) -> None:
@@ -339,6 +345,7 @@ async def test_30_minute_boundary_1799_1800_1801_and_last_short_segment(
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_real_ffprobe_and_ffmpeg_segmentation_on_synthetic_audio(
     tmp_path: Path,
 ) -> None:
@@ -595,6 +602,7 @@ async def test_lost_submit_response_persists_request_id_marks_indeterminate_and_
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_lost_submit_and_unreachable_query_stays_indeterminate_until_retry_queries(
     tmp_path: Path,
 ) -> None:
@@ -714,6 +722,7 @@ async def test_lost_submit_and_unreachable_query_stays_indeterminate_until_retry
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_partial_segment_failure_retries_only_failed_segment_and_deduplicates_retry(
     tmp_path: Path,
 ) -> None:
@@ -1126,6 +1135,7 @@ def test_merge_global_timestamp_offset_and_speaker_segment_scope() -> None:
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_terminal_cleanup_on_success_failure_and_cancel_and_cleanup_error_resilience(
     tmp_path: Path,
 ) -> None:
@@ -1577,6 +1587,7 @@ def test_fix1_item1_host_runner_subprocesses_explicitly_pass_env() -> None:
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix1_item2_query_exhaustion_marks_indeterminate_not_failed_and_preserves_tos_and_id(
     tmp_path: Path,
 ) -> None:
@@ -1690,6 +1701,7 @@ async def test_fix1_item2_query_exhaustion_marks_indeterminate_not_failed_and_pr
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix1_item3_persist_request_id_failure_aborts_before_submit(
     tmp_path: Path,
 ) -> None:
@@ -1861,6 +1873,7 @@ async def test_fix1_item4_deadline_checked_before_generating_id_and_clear_id_rul
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix1_item5_job_deadline_constrains_download_probe_split_and_upload(
     tmp_path: Path,
 ) -> None:
@@ -1932,6 +1945,7 @@ async def test_fix1_item5_job_deadline_constrains_download_probe_split_and_uploa
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix1_item6_and_item7_pre_persisted_tos_key_cancel_mid_upload_and_uncategorized_exception_cleanup(
     tmp_path: Path,
 ) -> None:
@@ -2040,6 +2054,7 @@ async def test_fix1_item6_and_item7_pre_persisted_tos_key_cancel_mid_upload_and_
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix1_item8_and_item9_duration_persisted_across_restart_and_backend_accepts_indeterminate_to_transcribing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2205,6 +2220,7 @@ async def test_fix1_item8_and_item9_duration_persisted_across_restart_and_backen
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix2_items_1_to_4_query_errors_retain_id_and_indeterminate_while_only_task_not_found_and_pre_accept_submit_clear_id(
     tmp_path: Path,
 ) -> None:
@@ -2556,6 +2572,7 @@ async def test_fix2_item5_historical_state_without_submit_accepted_treated_as_ac
 
 
 @pytest.mark.asyncio
+@_needs_homebrew_ffmpeg
 async def test_fix2_item6_and_item7_blocking_download_and_upload_wait_bounded_by_deadline_and_interrupted_upload_never_deletes_tos(
     tmp_path: Path,
 ) -> None:

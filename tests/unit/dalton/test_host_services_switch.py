@@ -8,9 +8,14 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any
 
+import pytest
+
+# These scripts drive macOS host tools (launchctl, plutil, osascript, shlock).
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS host tools")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
