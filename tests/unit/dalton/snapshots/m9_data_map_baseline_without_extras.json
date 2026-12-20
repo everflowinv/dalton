@@ -6,7 +6,6 @@
         "available_count": 5,
         "catalog_routes": null,
         "checked_count": 5,
-        "handoff_routes": [],
         "outbound_macro_calls": [],
         "outbound_research_host_calls": [
           [
@@ -113,7 +112,6 @@
         "available_count": 3,
         "catalog_routes": null,
         "checked_count": 3,
-        "handoff_routes": [],
         "outbound_macro_calls": [],
         "outbound_research_host_calls": [],
         "outbound_sec_call_count": 1,
@@ -188,7 +186,6 @@
         "available_count": 11,
         "catalog_routes": null,
         "checked_count": 11,
-        "handoff_routes": [],
         "outbound_macro_calls": [
           [
             "get_fred_series",

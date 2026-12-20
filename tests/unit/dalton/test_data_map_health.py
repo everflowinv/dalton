@@ -82,7 +82,7 @@ async def test_health_loop_leaves_discord_history_unprobed(
         rh_calls.append((route_id, tool_name))
         return {"ok": True}
 
-    rows, catalog, _handoff = await health_mod._execute_probes(
+    rows, catalog = await health_mod._execute_probes(
         clamped_timeout=5,
         clamped_concurrency=2,
         probe_web=create_autospec(health_mod.default_web_search_probe, return_value={"ok": True}),
@@ -220,7 +220,7 @@ class TestHealthProbeWindows:
                 }
             return {"ok": True, "status": "ok", "results": []}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -257,7 +257,7 @@ class TestHealthProbeWindows:
                 calls.append(dict(arguments))
             return {"ok": True, "status": "ok", "results": []}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -293,7 +293,7 @@ class TestHealthProbeWindows:
                 "results": [{"id": "library_ts:gp-9", "date": "2026-10-19"}],
             }
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -325,7 +325,7 @@ class TestHealthProbeWindows:
                 raise asyncio.TimeoutError("slow upstream")
             return {"ok": True, "status": "ok", "results": []}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -379,7 +379,7 @@ class TestHealthProbeWindows:
             sec_calls.append(timeout_s)
             return {"ok": True, "status": "ok", "rows": [{"accession_no": "1"}]}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=create_autospec(
@@ -440,7 +440,7 @@ class TestHealthProbeWindows:
                 }
             return {"ok": True, "status": "ok", "results": []}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -496,7 +496,7 @@ class TestHealthProbeWindows:
                 }
             return {"ok": True, "status": "ok", "results": []}
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -530,7 +530,7 @@ class TestHealthProbeWindows:
                 "_sources": [{"document_id": f"community:{tool_name}:probe"}],
             }
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,
@@ -576,7 +576,7 @@ class TestHealthProbeWindows:
                 "_sources": [{"document_id": "community:employee:blind"}],
             }
 
-        results, _catalog, _handoff = await health_mod._execute_probes(
+        results, _catalog = await health_mod._execute_probes(
             clamped_timeout=10.0,
             clamped_concurrency=2,
             probe_sec_filings=None,

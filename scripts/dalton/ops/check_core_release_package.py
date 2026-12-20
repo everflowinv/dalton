@@ -63,6 +63,8 @@ CORE_SOURCE_SCAN_KNOWN_EXCEPTIONS: tuple[str, ...] = (
 )
 
 PUBLIC_MIGRATED_SOURCE_DIRS: tuple[str, ...] = (
+    "src/dalton/data_map",
+    "src/dalton/provenance",
     "src/dalton/research_host",
     "src/dalton/research_source_access.py",
     "plugins/dalton_company_wiki",
@@ -78,13 +80,8 @@ EXPORT_FORBIDDEN_PATHS: tuple[str, ...] = _RELEASE_EXCLUSIONS.RELEASE_DENY_PATHS
     "scripts/dalton/data_assets/everflow_only.txt",
 )
 
-EXPORT_MIGRATED_TARGETS: tuple[str, ...] = (
-    "src/dalton/research_host",
-    "plugins/dalton_company_wiki",
-    "plugins/dalton_research_all",
-    "plugins/dalton_sec",
-    "plugins/dalton_macro",
-    "plugins/dalton_discord_history",
+# The export scan covers every migrated source path plus the Core install files.
+EXPORT_MIGRATED_TARGETS: tuple[str, ...] = PUBLIC_MIGRATED_SOURCE_DIRS + (
     "scripts/standalone",
     "deploy/standalone",
     "docker-compose.core.yml",

@@ -31,18 +31,6 @@ def _mount_extra_plugins_for_everflow_data_map(monkeypatch: pytest.MonkeyPatch) 
     if _EXTRA_PLUGINS_DIR.is_dir():
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(_EXTRA_PLUGINS_DIR))
 
-FIXED_HANDOFF_ROUTES: frozenset[str] = frozenset(
-    {
-        "web-news",
-        "web-page",
-        "filings",
-        "agent-reach",
-        "x-timeline",
-        "x-search",
-    }
-)
-
-
 def _sample_catalog_routes() -> list[dict[str, Any]]:
     return [
         {"id": "all", "category": "research", "title": "跨库初筛", "rules": ["四库+AE+GP"]},
@@ -63,7 +51,7 @@ def _sample_catalog_routes() -> list[dict[str, Any]]:
         {"id": "last30days", "category": "community", "title": "跨平台社区情绪", "kind": "skill"},
         # Undocumented route present in catalog but not in sources.yaml:
         {"id": "new-alt-route", "category": "research", "title": "实验研究源", "rules": ["按ticker查询"]},
-        # Filtered routes that handoff_routes excludes:
+        # Filtered routes not declared in PluginIndex:
         {"id": "agent-reach", "category": "community", "title": "Agent Reach", "kind": "skill"},
         {"id": "web-news", "category": "news", "title": "网页新闻", "kind": "agent_tool"},
     ]
@@ -130,10 +118,9 @@ def _sample_conversation_stats() -> dict[str, Any]:
 
 
 def test_merge_catalog_routes_filters_handoff_and_unknown_routes() -> None:
-    """Routes in `handoff_routes` or unknown to `RESEARCH_SOURCE_CAPABILITY_MAP` are excluded."""
+    """Routes unknown to `PluginIndex` are excluded."""
     merged = map_builder.merge_catalog_routes(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
     )
     ids = [r["id"] for r in merged]
 
@@ -151,7 +138,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     """Rendered Data Map has date-free title, dedicated connector tags, accurate cn-hk/HKEX notes, no `get_market_movers`, and respects `x_search_enabled`."""
     md = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         x_search_enabled=True,
@@ -195,7 +181,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     # 6. When x_search_enabled is omitted or False, x_search is excluded
     md_no_x = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="tavily",
@@ -205,7 +190,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     # The mount switch wins over search_api when the caller passes it.
     md_switch_on = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="gemini_grounding",
@@ -214,7 +198,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     assert "- `x_search`" in md_switch_on
     md_switch_off = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="gemini_grounding",
@@ -253,7 +236,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     """When rendered map exceeds `max_tokens`, drops Top10 subjects first, then parenthetical notes until <= `max_tokens`."""
     full_md = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=10000,
@@ -266,7 +248,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     step1_budget = full_tokens - 10
     step1_md = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step1_budget,
@@ -279,7 +260,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     step2_budget = map_builder.estimate_data_map_tokens(step1_md) - 80
     step2_md = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step2_budget,
@@ -293,7 +273,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     step3_budget = 800
     step3_md = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step3_budget,
@@ -317,7 +296,6 @@ async def test_turn_cache_miss_timeout_and_cancelled_error(
     """
     cached_text = map_builder.render_data_map_markdown(
         catalog_routes=_sample_catalog_routes(),
-        handoff_routes=FIXED_HANDOFF_ROUTES,
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         x_search_enabled=True,
@@ -940,7 +918,6 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
         *,
         cache_date: date | None = None,
         catalog_routes: Any = None,
-        handoff_routes: Any = None,
         conn: Any = None,
     ) -> dict[str, Any]:
         assert cache_date is not None
@@ -952,7 +929,7 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
     mock_refresh_map = create_autospec(health_mod.refresh_daily_data_map, side_effect=_fake_refresh_map)
     mock_execute_probes = create_autospec(
         health_mod._execute_probes,
-        return_value=([{"source_id": "tmtb", "status": "available"}], [], set(FIXED_HANDOFF_ROUTES)),
+        return_value=([{"source_id": "tmtb", "status": "available"}], []),
     )
 
     monkeypatch.setattr(

@@ -263,7 +263,6 @@ def _build_fixed_cached_data_map() -> str:
     """Build deterministic cached PostgreSQL data-map markdown (with x_search + team memory)."""
     return render_data_map_markdown(
         catalog_routes=None,
-        handoff_routes=None,
         health_map=_FIXED_HEALTH_MAP,
         conversation_stats=_FIXED_CONV_STATS,
         x_search_enabled=True,

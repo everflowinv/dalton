@@ -266,14 +266,11 @@ def _format_all_route_copy(
 def merge_catalog_routes(
     *,
     catalog_routes: Sequence[Mapping[str, Any]] | None = None,
-    handoff_routes: set[str] | frozenset[str] | None = None,
-    spec: Mapping[str, Any] | None = None,
     capabilities: frozenset[CapabilityId] | None = None,
     excluded_sources: frozenset[str] | set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Merge live `catalog()` routes with `PluginIndex` data-map declarations.
 
-    - Routes in `handoff_routes` are excluded.
     - Routes whose required capability is disabled or omitted from `PluginIndex` are excluded.
     - Routes whose canonical source ID is in `excluded_sources` are omitted before rendering.
     """
@@ -290,18 +287,6 @@ def merge_catalog_routes(
 
     def _route_enabled(rid: str) -> bool:
         return is_research_source_enabled(rid, capabilities=active_caps, index=idx)
-
-    loaded_spec = dict(spec) if isinstance(spec, Mapping) else load_sources_spec()
-    default_handoff = {
-        str(r).strip()
-        for r in (loaded_spec.get("handoff_filtered_routes") or [])
-        if str(r).strip()
-    }
-    effective_handoff = (
-        {str(r).strip() for r in handoff_routes if str(r).strip()}
-        if handoff_routes is not None
-        else default_handoff
-    )
 
     all_entries = idx.all_data_map_entries()
     all_subsource_ids = frozenset(
@@ -350,11 +335,7 @@ def merge_catalog_routes(
             if not isinstance(raw_route, Mapping):
                 continue
             route_id = str(raw_route.get("id") or "").strip()
-            if (
-                not route_id
-                or route_id in effective_handoff
-                or _is_route_excluded(route_id, excluded, index=idx)
-            ):
+            if not route_id or _is_route_excluded(route_id, excluded, index=idx):
                 continue
             pair = idx.get_data_map_entry(route_id)
             if pair is None or not _route_enabled(route_id):
@@ -375,7 +356,7 @@ def merge_catalog_routes(
                 )
             )
         for decl, dm in extra_dm_entries:
-            if dm.id in seen_ids or dm.id in effective_handoff:
+            if dm.id in seen_ids:
                 continue
             seen_ids.add(dm.id)
             merged.append(_make_row(dm.id, decl, dm))
@@ -385,7 +366,6 @@ def merge_catalog_routes(
             if (
                 not dm.listed
                 or not rid
-                or rid in effective_handoff
                 or _is_route_excluded(rid, excluded, index=idx)
                 or _hidden_in_core(dm)
                 or not _route_enabled(rid)
@@ -557,7 +537,6 @@ def _build_data_map_lines(
 def render_data_map_markdown(
     *,
     catalog_routes: Sequence[Mapping[str, Any]] | None = None,
-    handoff_routes: set[str] | frozenset[str] | None = None,
     health_map: Mapping[str, Mapping[str, Any]] | None = None,
     conversation_stats: Mapping[str, Any] | None = None,
     spec: Mapping[str, Any] | None = None,
@@ -583,8 +562,6 @@ def render_data_map_markdown(
 
     routes = merge_catalog_routes(
         catalog_routes=catalog_routes,
-        handoff_routes=handoff_routes,
-        spec=loaded_spec,
         capabilities=active_caps,
         excluded_sources=excluded,
     )
@@ -686,7 +663,6 @@ def render_static_data_map_markdown(
     """Render the static fallback data map with all sources marked `未体检` (never touches DB or network)."""
     md = render_data_map_markdown(
         catalog_routes=None,
-        handoff_routes=None,
         health_map={},
         conversation_stats=None,
         spec=spec,
@@ -702,7 +678,6 @@ async def refresh_daily_data_map(
     *,
     cache_date: date | None = None,
     catalog_routes: Sequence[Mapping[str, Any]] | None = None,
-    handoff_routes: set[str] | frozenset[str] | None = None,
     capabilities_fingerprint: str | None = None,
     conn: Any = None,
 ) -> dict[str, Any]:
@@ -728,7 +703,6 @@ async def refresh_daily_data_map(
 
     rendered = render_data_map_markdown(
         catalog_routes=catalog_routes,
-        handoff_routes=handoff_routes,
         health_map=health_map,
         conversation_stats=conv_stats,
         x_search_enabled=True,
@@ -745,8 +719,6 @@ async def refresh_daily_data_map(
     }
     if catalog_routes is not None:
         payload["catalog_routes"] = [dict(r) for r in catalog_routes if isinstance(r, Mapping)]
-    if handoff_routes is not None:
-        payload["handoff_routes"] = sorted(str(r) for r in handoff_routes)
 
     if capabilities_fingerprint is not None:
         await db_data_map.upsert_cached_data_map(
@@ -811,12 +783,10 @@ async def get_or_build_data_map_markdown(
                 raw_payload = cached.get("payload")
                 payload = raw_payload if isinstance(raw_payload, Mapping) else {}
                 raw_cat = payload.get("catalog_routes")
-                raw_ho = payload.get("handoff_routes")
                 raw_health = payload.get("health_map")
                 raw_conv = payload.get("conversation_stats")
                 md = render_data_map_markdown(
                     catalog_routes=raw_cat if isinstance(raw_cat, Sequence) else None,
-                    handoff_routes=frozenset(str(r) for r in raw_ho) if isinstance(raw_ho, Sequence) else None,
                     health_map=raw_health if isinstance(raw_health, Mapping) else {},
                     conversation_stats=raw_conv if isinstance(raw_conv, Mapping) else None,
                     search_api=search_api,
