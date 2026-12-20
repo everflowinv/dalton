@@ -2312,7 +2312,9 @@ async def _fetch_default_sec_facts(
     fiscal_year_end_month: int | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Fetch public SEC EDGAR XBRL company facts via ``dalton_sec`` (Codex R2 #1 fix)."""
-    if not is_mcp_server_enabled_by_capability("dalton_sec"):
+    from src.dalton.bot_profiles import is_tool_word_on
+
+    if not is_mcp_server_enabled_by_capability("dalton_sec") or not is_tool_word_on("market_data"):
         return [], "dalton_sec capability disabled"
     try:
         from plugins.dalton_sec import dalton_sec_mcp_server as sec_srv  # type: ignore[import-not-found]
@@ -4711,7 +4713,9 @@ async def run_check_model_numbers(
         )
         for c in cells
     )
-    if is_mcp_server_enabled_by_capability("dalton_sec"):
+    from src.dalton.bot_profiles import is_tool_word_on
+
+    if is_mcp_server_enabled_by_capability("dalton_sec") and is_tool_word_on("market_data"):
         sources_enabled.append("dalton_sec")
         if has_sec_eligible_cell:
             if sec_facts is not None:

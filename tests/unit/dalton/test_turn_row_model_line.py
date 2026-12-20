@@ -158,6 +158,7 @@ def test_single_computer_agent_has_no_copy_file_tool(role: str) -> None:
     mcp_registry = create_autospec(MCPRegistry, instance=True)
     mcp_registry.get_all_tools.return_value = {}
     mcp_registry.server_configs = {}
+    mcp_registry.connectors = {}
 
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
@@ -224,6 +225,7 @@ def test_single_computer_roster_gives_no_copy_file_via_turn_computers() -> None:
     mcp_registry = create_autospec(MCPRegistry, instance=True)
     mcp_registry.get_all_tools.return_value = {}
     mcp_registry.server_configs = {}
+    mcp_registry.connectors = {}
 
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),

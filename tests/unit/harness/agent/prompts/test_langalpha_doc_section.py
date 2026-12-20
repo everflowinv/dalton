@@ -87,6 +87,7 @@ def _built_prompt(*, skills: bool = True, disabled: frozenset[str] = frozenset()
     sandbox.livefs_lost = False
     mcp_registry = create_autospec(MCPRegistry, instance=True)
     mcp_registry.get_all_tools.return_value = {}
+    mcp_registry.connectors = {}  # DALTON-HOOK(standalone-core)
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=llm),
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),

@@ -24,6 +24,8 @@ from harness.core.session import Session
 from src.server.agent_runtime.part import RUNTIME, RuntimeInputs
 
 if TYPE_CHECKING:
+    from harness.agent.parts import AgentPart
+    from harness.agent.subagents.ceiling import ToolCeiling
     from src.server.contracts.group_chat import GroupBot
     from src.server.contracts.message_refs import OwnChat
 
@@ -236,6 +238,8 @@ async def build_agent_graph_with_session(
     member_context: Any | None = None,
     group_bot: "GroupBot | None" = None,
     own_chat: "OwnChat | None" = None,
+    parts_scope: "tuple[AgentPart, ...] | None" = None,
+    tool_ceiling: "ToolCeiling | None" = None,
 ) -> Any:
     """Build a BackgroundSubagentOrchestrator from a pre-acquired session (WorkspaceManager path).
 
@@ -271,205 +275,216 @@ async def build_agent_graph_with_session(
     in its thread by the messages it posts, and ``group_bot`` the bot seated
     on a shared workspace it is, which reads and answers the group chats it
     is called in there (both ``RuntimeInputs``).
+
+    ``parts_scope`` is the agent parts the turn is built with
+    (``harness.agent.parts.scope``), None for every installed one, and
+    ``tool_ceiling`` the most its agents may use (``AgentBuilder.build``);
+    both come from the bot whose conversation the thread is
+    (``AgentInputs.scope``). The run's own task sets the same scope
+    (``AgentInputs.scoped``), which the middleware reads as it runs.
     """
-    if not any(part is RUNTIME for part in parts.installed()):
-        # Without it the build still succeeds, as the agent alone, so a
-        # process that skipped the install would serve turns without the
-        # server's tools and say nothing.
-        raise RuntimeError(
-            "The server's agent part is not installed; call "
-            "install_agent_runtime() where the process starts"
+    # Every part the build reads is the turn's: the scope is set for the
+    # whole build, the tasks it starts included.
+    with parts.scope(parts_scope, ceiling=tool_ceiling):
+        if not any(part is RUNTIME for part in parts.installed()):
+            # Without it the build still succeeds, as the agent alone, so a
+            # process that skipped the install would serve turns without the
+            # server's tools and say nothing.
+            raise RuntimeError(
+                "The server's agent part is not installed; call "
+                "install_agent_runtime() where the process starts"
+            )
+        mcp_registry = (
+            tool_view.mcp_registry if tool_view is not None else session.mcp_registry
         )
-    mcp_registry = (
-        tool_view.mcp_registry if tool_view is not None else session.mcp_registry
-    )
-    workspace_mcp_registry = mcp_registry  # DALTON-HOOK(standalone-core)
-    tool_summary = (
-        tool_view.mcp_tool_summary
-        if tool_view is not None
-        else getattr(session, "mcp_tool_summary", None)
-    )
-    # From the project, never from the session: the session is cached per
-    # computer and several workspaces share it, so its own label names
-    # whichever workspace happened to acquire it first.
-    workspace_id = project.workspace_id if project else ""
-    logger.debug(f"Building agent graph with session for workspace: {workspace_id}")
-
-    if not session.sandbox or not mcp_registry:
-        raise RuntimeError(
-            f"Session for workspace {workspace_id} is not properly initialized"
+        workspace_mcp_registry = mcp_registry  # DALTON-HOOK(standalone-core)
+        tool_summary = (
+            tool_view.mcp_tool_summary
+            if tool_view is not None
+            else getattr(session, "mcp_tool_summary", None)
         )
+        # From the project, never from the session: the session is cached per
+        # computer and several workspaces share it, so its own label names
+        # whichever workspace happened to acquire it first.
+        workspace_id = project.workspace_id if project else ""
+        logger.debug(f"Building agent graph with session for workspace: {workspace_id}")
 
-    (
-        user_data_counts,
-        builder,
-        workspace,
-        (harness_blocks, computers),
-    ) = await asyncio.gather(
-        fetch_user_data_counts(user_id if own_data else None),
-        asyncio.to_thread(AgentBuilder, config),
-        _read_workspace_naming(
-            project.owner_id if project else "",
-            role,
-            runs_in=project.workspace_id if project else None,
-        ),
-        _read_harness_blocks(
-            user_id, session, project.owner_id if project else "", thread_id,
-            turn_context, role, reached_computers, group_bot, own_data,
-        ),
-    )
+        if not session.sandbox or not mcp_registry:
+            raise RuntimeError(
+                f"Session for workspace {workspace_id} is not properly initialized"
+            )
 
-    vault_refresh = None
-    # DALTON-HOOK(colleague-dispatch): merge workspace owner B's and caller A's vault secrets for leak detection
-    from src.server.database.shared_workspaces import is_holder
-
-    eff_owner_id = workspace_owner_id or owner_id or user_id
-    if workspace_id and eff_owner_id:
-        from src.server.database.user_vault_secrets import get_user_secrets_decrypted
-        from src.server.services import vault_generation
-
-        # Leak detection redacts the owner's whole vault, read fresh: every
-        # workspace can read every secret, and the sandbox's cached copy is
-        # process-local, so a rotation handled by another worker leaves it stale.
-        # The generation first, so a write landing between the two reads is read again.
-        generation = await vault_generation.read(eff_owner_id)
-        vault_secrets = dict(await get_user_secrets_decrypted(eff_owner_id) or {})
-        vault_refresh = vault_generation.follower(eff_owner_id, generation)
-        if (
-            not is_holder(eff_owner_id)
-            and user_id
-            and str(user_id) != str(eff_owner_id)
-        ):
-            caller_secrets = await get_user_secrets_decrypted(user_id) or {}
-            for k, v in caller_secrets.items():
-                if not v:
-                    continue
-                if k in vault_secrets and vault_secrets[k] != v:
-                    vault_secrets[f"{k}#caller"] = v
-                else:
-                    vault_secrets.setdefault(k, v)
-    else:
-        vault_secrets = dict(getattr(session.sandbox, "vault_secrets", None) or {})
-    # DALTON-HOOK(dalton-tools): the caller's tier gates internal-only Dalton
-    # tools at mount time. Resolved fresh per build off the roster (never
-    # cached — multi-worker truth lives in Postgres) and it fails closed: a
-    # failed lookup reads "external", which withholds the tool rather than
-    # mounting something every call would refuse.
-    caller_tier: str | None = None
-    if user_id:
-        from src.dalton.access_tiers import get_user_tier
-
-        caller_tier = await get_user_tier(user_id)
-
-    # DALTON-HOOK(team-memory-toggle): resolve per-turn Team Memory switch from Postgres; data map follows deployment/tier availability only
-    from src.dalton.access_tiers import is_internal_tier
-    from src.dalton.capabilities import CapabilityId, has_capability
-    from src.dalton.data_map import warm_turn_data_map
-    from src.dalton.sharing import resolve_turn_team_memory_enabled
-
-    team_memory_enabled = await resolve_turn_team_memory_enabled(
-        role=role,
-        workspace_id=workspace_id,
-        user_id=user_id,
-        user_tier=caller_tier,
-    )
-    conversations_available = bool(
-        has_capability(CapabilityId.CONVERSATION_ARCHIVE)
-        and (caller_tier is None or is_internal_tier(caller_tier))
-    )
-
-    # DALTON-HOOK(data-map): warm per-turn data map from Postgres daily cache (falls back to static unprobed map)
-    # DALTON-HOOK(x-search-direct): the x_search line follows x_search.enabled.
-    # DALTON-HOOK(research-source-access): omit external-unreadable research sources from <data_map> for external callers
-    await warm_turn_data_map(
-        search_api=getattr(config, "search_api", None),
-        x_search_enabled=bool(getattr(config, "x_search_enabled", False)),
-        team_memory_enabled=conversations_available,
-        caller_tier=caller_tier,
-    )
-
-    # DALTON-HOOK(research-source-access): filter per-turn MCP registry & tool summary by turn member tier (shared workspaces included)
-    from src.dalton.research_source_access import filter_mcp_registry_for_caller
-
-    mcp_registry, _mcp_filtered = await filter_mcp_registry_for_caller(
-        mcp_registry,
-        caller_tier=caller_tier,
-        user_id=user_id,
-    )
-    if _mcp_filtered:
-        tool_summary = None
-
-    inner_agent = builder.build(
-        sandbox=session.sandbox,
-        mcp_registry=mcp_registry,
-        workspace_mcp_registry=workspace_mcp_registry,  # DALTON-HOOK(standalone-core)
-        disable_subagents=disable_subagents,
-        operation_callback=operation_callback,
-        checkpointer=checkpointer,
-        background_registry=background_registry,
-        namespace_owner=namespace_owner,
-        user_profile=user_profile,
-        session=session,
-        thread_id=thread_id,
-        workspace=workspace,
-        on_agent_md_write=session.note_agent_md_write,
-        store=store,
-        on_signed_url=on_signed_url,
-        vault_secrets=vault_secrets,
-        vault_refresh=vault_refresh,
-        user_id=user_id,
-        owner_id=owner_id,
-        own_data=own_data,
-        user_data_counts=user_data_counts,
-        # Session-cached tool summary (precomputed once per session) so the per
-        # turn build never recomputes it, which keeps the prompt-cache prefix
-        # byte-stable. None → build computes from the registry.
-        tool_summary=tool_summary,
-        direct_mcp=direct_mcp,
-        # The server's own part reads its input where a pack's part reads one.
-        part_inputs={
-            **(part_inputs or {}),
-            RUNTIME.name: RuntimeInputs(
-                group_bot=group_bot,
-                own_chat=own_chat,
+        (
+            user_data_counts,
+            builder,
+            workspace,
+            (harness_blocks, computers),
+        ) = await asyncio.gather(
+            fetch_user_data_counts(user_id if own_data else None),
+            asyncio.to_thread(AgentBuilder, config),
+            _read_workspace_naming(
+                project.owner_id if project else "",
+                role,
+                runs_in=project.workspace_id if project else None,
             ),
-        },
-        turn_context=turn_context,
-        project=project,
-        role=role,
-        user_tier=caller_tier,  # DALTON-HOOK(dalton-tools)
-        is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
-        harness_blocks=harness_blocks,
-        subagent_switch=subagent_switch,
-        window_coverage=window_coverage,
-        cancel_notices=cancel_notices,
-        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and tail_turn_no_new_work
-        **(
-            {"workspace_owner_id": workspace_owner_id}
-            if workspace_owner_id is not None
-            else {}
-        ),
-        **(
-            {"tail_turn_no_new_work": tail_turn_no_new_work}
-            if tail_turn_no_new_work
-            else {}
-        ),
-        computers=computers,
-        claude_code_launcher=claude_code_launcher,
-        thread_history=thread_history,
-        transcript_origin=transcript_origin,
-        **(
-            {"team_memory_enabled": True}
-            if team_memory_enabled
-            else {}
-        ),  # DALTON-HOOK(team-memory-toggle)
-        research_writing_enabled=True,  # DALTON-HOOK(research-writing)
-        member_context=member_context,
-    )
+            _read_harness_blocks(
+                user_id, session, project.owner_id if project else "", thread_id,
+                turn_context, role, reached_computers, group_bot, own_data,
+            ),
+        )
 
-    logger.debug(
-        f"Created agent for workspace {workspace_id} "
-        f"(checkpointer={'enabled' if checkpointer else 'disabled'})"
-    )
+        vault_refresh = None
+        # DALTON-HOOK(colleague-dispatch): merge workspace owner B's and caller A's vault secrets for leak detection
+        from src.server.database.shared_workspaces import is_holder
 
-    return inner_agent
+        eff_owner_id = workspace_owner_id or owner_id or user_id
+        if workspace_id and eff_owner_id:
+            from src.server.database.user_vault_secrets import get_user_secrets_decrypted
+            from src.server.services import vault_generation
+
+            # Leak detection redacts the owner's whole vault, read fresh: every
+            # workspace can read every secret, and the sandbox's cached copy is
+            # process-local, so a rotation handled by another worker leaves it stale.
+            # The generation first, so a write landing between the two reads is read again.
+            generation = await vault_generation.read(eff_owner_id)
+            vault_secrets = dict(await get_user_secrets_decrypted(eff_owner_id) or {})
+            vault_refresh = vault_generation.follower(eff_owner_id, generation)
+            if (
+                not is_holder(eff_owner_id)
+                and user_id
+                and str(user_id) != str(eff_owner_id)
+            ):
+                caller_secrets = await get_user_secrets_decrypted(user_id) or {}
+                for k, v in caller_secrets.items():
+                    if not v:
+                        continue
+                    if k in vault_secrets and vault_secrets[k] != v:
+                        vault_secrets[f"{k}#caller"] = v
+                    else:
+                        vault_secrets.setdefault(k, v)
+        else:
+            vault_secrets = dict(getattr(session.sandbox, "vault_secrets", None) or {})
+        # DALTON-HOOK(dalton-tools): the caller's tier gates internal-only Dalton
+        # tools at mount time. Resolved fresh per build off the roster (never
+        # cached — multi-worker truth lives in Postgres) and it fails closed: a
+        # failed lookup reads "external", which withholds the tool rather than
+        # mounting something every call would refuse.
+        caller_tier: str | None = None
+        if user_id:
+            from src.dalton.access_tiers import get_user_tier
+
+            caller_tier = await get_user_tier(user_id)
+
+        # DALTON-HOOK(team-memory-toggle): resolve per-turn Team Memory switch from Postgres; data map follows deployment/tier availability only
+        from src.dalton.access_tiers import is_internal_tier
+        from src.dalton.capabilities import CapabilityId, has_capability
+        from src.dalton.data_map import warm_turn_data_map
+        from src.dalton.sharing import resolve_turn_team_memory_enabled
+
+        team_memory_enabled = await resolve_turn_team_memory_enabled(
+            role=role,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            user_tier=caller_tier,
+        )
+        conversations_available = bool(
+            has_capability(CapabilityId.CONVERSATION_ARCHIVE)
+            and (caller_tier is None or is_internal_tier(caller_tier))
+        )
+
+        # DALTON-HOOK(data-map): warm per-turn data map from Postgres daily cache (falls back to static unprobed map)
+        # DALTON-HOOK(x-search-direct): the x_search line follows x_search.enabled.
+        # DALTON-HOOK(research-source-access): omit external-unreadable research sources from <data_map> for external callers
+        await warm_turn_data_map(
+            search_api=getattr(config, "search_api", None),
+            x_search_enabled=bool(getattr(config, "x_search_enabled", False)),
+            team_memory_enabled=conversations_available,
+            caller_tier=caller_tier,
+        )
+
+        # DALTON-HOOK(research-source-access): filter per-turn MCP registry & tool summary by turn member tier (shared workspaces included)
+        from src.dalton.research_source_access import filter_mcp_registry_for_caller
+
+        mcp_registry, _mcp_filtered = await filter_mcp_registry_for_caller(
+            mcp_registry,
+            caller_tier=caller_tier,
+            user_id=user_id,
+        )
+        if _mcp_filtered:
+            tool_summary = None
+
+        inner_agent = builder.build(
+            sandbox=session.sandbox,
+            mcp_registry=mcp_registry,
+            workspace_mcp_registry=workspace_mcp_registry,  # DALTON-HOOK(standalone-core)
+            disable_subagents=disable_subagents,
+            operation_callback=operation_callback,
+            checkpointer=checkpointer,
+            background_registry=background_registry,
+            namespace_owner=namespace_owner,
+            user_profile=user_profile,
+            session=session,
+            thread_id=thread_id,
+            workspace=workspace,
+            on_agent_md_write=session.note_agent_md_write,
+            store=store,
+            on_signed_url=on_signed_url,
+            vault_secrets=vault_secrets,
+            vault_refresh=vault_refresh,
+            user_id=user_id,
+            owner_id=owner_id,
+            own_data=own_data,
+            user_data_counts=user_data_counts,
+            # Session-cached tool summary (precomputed once per session) so the per
+            # turn build never recomputes it, which keeps the prompt-cache prefix
+            # byte-stable. None → build computes from the registry.
+            tool_summary=tool_summary,
+            direct_mcp=direct_mcp,
+            # The server's own part reads its input where a pack's part reads one.
+            part_inputs={
+                **(part_inputs or {}),
+                RUNTIME.name: RuntimeInputs(
+                    group_bot=group_bot,
+                    own_chat=own_chat,
+                ),
+            },
+            turn_context=turn_context,
+            project=project,
+            role=role,
+            user_tier=caller_tier,  # DALTON-HOOK(dalton-tools)
+            is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
+            harness_blocks=harness_blocks,
+            subagent_switch=subagent_switch,
+            window_coverage=window_coverage,
+            cancel_notices=cancel_notices,
+            # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and tail_turn_no_new_work
+            **(
+                {"workspace_owner_id": workspace_owner_id}
+                if workspace_owner_id is not None
+                else {}
+            ),
+            **(
+                {"tail_turn_no_new_work": tail_turn_no_new_work}
+                if tail_turn_no_new_work
+                else {}
+            ),
+            computers=computers,
+            claude_code_launcher=claude_code_launcher,
+            thread_history=thread_history,
+            transcript_origin=transcript_origin,
+            **(
+                {"team_memory_enabled": True}
+                if team_memory_enabled
+                else {}
+            ),  # DALTON-HOOK(team-memory-toggle)
+            research_writing_enabled=True,  # DALTON-HOOK(research-writing)
+            member_context=member_context,
+            tool_ceiling=tool_ceiling,
+        )
+
+        logger.debug(
+            f"Created agent for workspace {workspace_id} "
+            f"(checkpointer={'enabled' if checkpointer else 'disabled'})"
+        )
+
+        return inner_agent

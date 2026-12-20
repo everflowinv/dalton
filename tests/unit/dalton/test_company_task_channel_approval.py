@@ -714,6 +714,7 @@ def _setup_web_messaging_harness(
         extra_configurable: Any = None,
         setup_over: Any = None,
         upload_preclaimed: bool = False,
+        bot: Any = None,
     ) -> Any:
         state["workflow_calls"].append(
             {

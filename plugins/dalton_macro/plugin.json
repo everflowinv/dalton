@@ -13,6 +13,7 @@
         "dalton_macro": {
           "description": "Official keyless US macro series (FRED/ALFRED with vintage dates) and US Treasury Fiscal Data (daily TGA closing balance and federal debt).",
           "tool_exposure_mode": "summary",
+          "tool_word": "market_data",
           "instruction": "Use `get_fred_series(series, start, end, vintage=None)` for FRED/ALFRED macro series (e.g., DGS10, SOFR, CPIAUCSL, WALCL, RRPONTSYD, WTREGEN) with optional point-in-time `vintage` (YYYY-MM-DD). Use `get_treasury_data(dataset='tga'|'debt', start, end)` for official US Treasury General Account closing balance or Debt to the Penny. Use `list_macro_catalog()` to view common series IDs."
         }
       }

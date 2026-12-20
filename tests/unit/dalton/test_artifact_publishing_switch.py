@@ -668,6 +668,7 @@ def test_off_main_agent_registers_no_reply_to_comment() -> None:
     sandbox.livefs_lost = False
     mcp_registry = create_autospec(MCPRegistry, instance=True)
     mcp_registry.get_all_tools.return_value = {}
+    mcp_registry.connectors = {}
     with patch.object(AgentConfig, "get_llm_client", return_value=target):
         graph = AgentBuilder(config).build(
             llm=target,

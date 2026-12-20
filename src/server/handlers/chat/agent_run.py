@@ -36,6 +36,7 @@ from src.server.services.shared_workspaces.member_context import (
     replaced_turn_typed,
 )
 from src.server.services.shared_workspaces.turn import TurnIdentity
+from src.server.services.agent_profiles import TurnBot
 from src.server.services.forks.carry import ForkTurnStart
 from src.server.services.forks.start import ThreadStart
 from src.server.database.runs.hook_jobs import BOT_RUN_META
@@ -86,6 +87,7 @@ from src.server.services.chat_attachment_turns import (
     resolve_turn_attachments,
 )
 from src.server.database.conversation.queries import set_run_query_metadata
+from src.server.database.pool import get_db_connection
 from src.server.database.conversation.senders import UNTYPED_KEY
 from src.server.utils.multimodal_context import (
     build_attachment_metadata,
@@ -186,6 +188,38 @@ async def _admit_attachments(
         )
 
 
+async def _record_detected_skills(
+    run_id: str,
+    query_metadata: dict,
+    skill_contexts: list[dict] | None,
+    *,
+    reused_row: bool = False,
+) -> None:
+    """START records a typed ``/command`` before the turn's tools are read, so
+    its guess can name a skill the turn then refuses or miss one a direct-only
+    server makes available. Correct the query row once the turn's own set
+    picked the skills, so the history shows the skill the agent was given.
+    ``reused_row``: START wrote no row (a retry), so ``query_metadata`` is not
+    what the row holds and the row is written whatever it says. Best effort:
+    a failed write leaves the history's guess and the turn runs."""
+    detected = [{"type": "skills", "name": c["name"]} for c in skill_contexts or ()] or None
+    if not reused_row and detected == query_metadata.get("additional_context"):
+        return
+    if detected is None:
+        query_metadata.pop("additional_context", None)
+    else:
+        query_metadata["additional_context"] = detected
+    try:
+        async with get_db_connection() as conn:
+            await set_run_query_metadata(conn, run_id, "additional_context", detected)
+    except Exception:
+        logger.warning(
+            "[AGENT_CHAT] Could not record run %s's skills on its query row",
+            run_id,
+            exc_info=True,
+        )
+
+
 async def _resolve_origin_meta(request, thread_id: str) -> dict:
     """The watching Chief of Staff thread (+ dispatch generation) for this run's hooks.
 
@@ -257,6 +291,7 @@ async def astream_agent_workflow(
     setup_over: asyncio.Event | None = None,
     # DALTON-HOOK(chat-large-upload): adopt provisional claim acquired pre-stream in messaging.py
     upload_preclaimed: bool = False,
+    bot: TurnBot | None = None,
 ):
     """Async generator that streams the agent's workflow events.
 
@@ -284,6 +319,11 @@ async def astream_agent_workflow(
 
     ``setup_over`` is set once the run's stream is yielding, which keeps the
     connection alive from there (``SetupKeepaliveResponse``).
+
+    ``bot`` is the route's one read of the bot whose own conversation the
+    thread is, which ``config`` was resolved under (``TurnBot``); the build
+    and the run take the same one. A caller that passes none has it read
+    here, once.
     """
     workspace_id = route.workspace_id
     # The workspace whose computer and folder the turn runs in: Home's
@@ -619,6 +659,10 @@ async def astream_agent_workflow(
                 # resolved registry while the metadata had nothing to gate on. The
                 # route already resolves before this generator runs, so this only
                 # moves the standalone path onto the ordering production has.
+                # One read of the bot for the turn: the scope its config is
+                # resolved under is the one it is built and run with.
+                if bot is None:
+                    bot = await TurnBot.read(prior_thread.bot_id, user_id=identity.owner)
                 if config is None:
                     # DALTON-HOOK(automation-subscription-fallback): resolve LLM config with automation subscription fallback
                     # DALTON-HOOK(team-model-catalog): bind resume_verify_scope on standalone/automation refire so verify_resume_route runs before client build
@@ -633,9 +677,10 @@ async def astream_agent_workflow(
 
                     _resume_src_id = getattr(request, "resume_of_run_id", None)
                     with (
+                        bot.scope.bound(),
                         resume_verify_scope(str(_resume_src_id), thread_id=thread_id)
                         if _resume_src_id
-                        else nullcontext()
+                        else nullcontext(),
                     ):
                         config, run_metadata = await resolve_ptc_turn_llm_config(
                             runtime.agent_config, user_id, request, is_byok=is_byok, thread_id=thread_id,
@@ -764,7 +809,7 @@ async def astream_agent_workflow(
                         query_metadata,
                         user_input,
                         extra_commands=user_skill_commands(config),
-                        allowed_skills=turn_skill_names(config),
+                        allowed_skills=turn_skill_names(config, bot.scope),
                     )
 
                 if request.artifact_comments:
@@ -1295,7 +1340,7 @@ async def astream_agent_workflow(
             acting_for=workspace_id,
             member_context=member_context,
             fork=prior_thread.fork,
-            bot_id=prior_thread.bot_id,
+            bot=bot,
             answers=mention_rb.answers(answering),
         )
         from src.server.services.report_back.steer import SteeredReportInbox
@@ -1517,8 +1562,22 @@ async def astream_agent_workflow(
                 messages,
                 request,
                 extra_commands=user_skill_commands(config),
-                allowed_skills=turn_skill_names(config),
+                allowed_skills=turn_skill_names(
+                    config,
+                    inputs.scope,
+                    mcp_registry=inputs.tool_view.mcp_registry,
+                    direct_tools=inputs.direct_mcp.tools,
+                ),
             )
+            if not request.additional_context:
+                await _record_detected_skills(
+                    run_id,
+                    query_metadata,
+                    skill_contexts,
+                    # START chained a retry onto the failed attempt's query
+                    # row, or refused it; it wrote none.
+                    reused_row=bool(request.retry_of_run_id),
+                )
         else:
             skill_contexts = None
         skill_dirs = (
@@ -1873,31 +1932,34 @@ async def astream_agent_workflow(
         await manager.start_run(
             thread_id=thread_id,
             run_id=run_id,
-            # The project is bound outermost, in the run's own task: a graph
-            # node runs in a task created from the caller's context, so a
-            # ContextVar set inside the graph would not reach the next node.
+            # The project and the turn's agent parts are bound outermost, in
+            # the run's own task: a graph node runs in a task created from the
+            # caller's context, so a ContextVar set inside the graph would not
+            # reach the next node.
             workflow_generator=run_with_catalog_snapshot(
                 getattr(run_handle, "catalog_snapshot", None),
-                run_with_project(
-                    project,
-                    run_with_credit_gate(
-                        credit_gate,
-                        # A Mac the turn runs on stays out of idle sleep until the
-                        # turn ends, between its calls as well as in them.
-                        held_awake(
-                            lambda: getattr(getattr(session, "sandbox", None), "runtime", None),
-                            # Relay sessions for direct tools open and close with the
-                            # run, in the run's task, not with this request's generator.
-                            direct_mcp.drive(
-                                handler.stream_workflow(
-                                    graph=agent_graph,
-                                    input_state=input_state,
-                                    config=graph_config,
-                                    settled_results=cancelled_calls,
-                                )
+                inputs.scoped(
+                    run_with_project(
+                        project,
+                        run_with_credit_gate(
+                            credit_gate,
+                            # A Mac the turn runs on stays out of idle sleep until the
+                            # turn ends, between its calls as well as in them.
+                            held_awake(
+                                lambda: getattr(getattr(session, "sandbox", None), "runtime", None),
+                                # Relay sessions for direct tools open and close with the
+                                # run, in the run's task, not with this request's generator.
+                                direct_mcp.drive(
+                                    handler.stream_workflow(
+                                        graph=agent_graph,
+                                        input_state=input_state,
+                                        config=graph_config,
+                                        settled_results=cancelled_calls,
+                                    )
+                                ),
                             ),
                         ),
-                    ),
+                    )
                 ),
             ),
             metadata={

@@ -219,9 +219,17 @@ async def _run_ptc_through_graph_config(
         checkpointer=None,
         guard=None,
     )
+    from src.server.services.agent_profiles import EVERY_PART
+    from src.server.services.computer_manager._types import WorkspaceToolView
+    from src.server.services.egress.direct_tools import DirectMCPBinding
+
     inputs_mock = create_autospec(AgentInputs, instance=True)
     inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
-    inputs_mock.direct_mcp = None
+    inputs_mock.scope = EVERY_PART
+    inputs_mock.tool_view = create_autospec(WorkspaceToolView, instance=True)
+    inputs_mock.tool_view.mcp_registry = None
+    inputs_mock.direct_mcp = create_autospec(DirectMCPBinding, instance=True)
+    inputs_mock.direct_mcp.tools = ()
     inputs_mock.bot = None
     inputs_mock.own_chat.return_value = None
     inputs_mock.build_kwargs.return_value = {}
@@ -1076,9 +1084,17 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
             agent_config=SimpleNamespace(tool_exposure_mode="ptc", enabled_tools=None, subagents=SimpleNamespace(enabled=False)),
             store=None,
         )
+        from src.server.services.agent_profiles import EVERY_PART
+        from src.server.services.computer_manager._types import WorkspaceToolView
+        from src.server.services.egress.direct_tools import DirectMCPBinding
+
         inputs_mock = create_autospec(AgentInputs, instance=True)
         inputs_mock.project = SimpleNamespace(workspace_root="/tmp/ws")
-        inputs_mock.direct_mcp = None
+        inputs_mock.scope = EVERY_PART
+        inputs_mock.tool_view = create_autospec(WorkspaceToolView, instance=True)
+        inputs_mock.tool_view.mcp_registry = None
+        inputs_mock.direct_mcp = create_autospec(DirectMCPBinding, instance=True)
+        inputs_mock.direct_mcp.tools = ()
         inputs_mock.bot = None
         inputs_mock.own_chat.return_value = None
         inputs_mock.build_kwargs.return_value = {}

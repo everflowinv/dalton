@@ -1889,7 +1889,7 @@ async def _acall_single_candidate_inner(
     name: str,
     client: Any,
     index: int,
-    answering_ctx: Callable[[int], Any],
+    answering_ctx: Callable[[int, Any], Any],
     refuse_unfinished: Callable[[Any], None],
     stripped_ids: Callable[[Any, Any], list[str]],
     attempt_record_cls: Any,
@@ -1911,7 +1911,7 @@ async def _acall_single_candidate_inner(
         attempts += 1
         await mw._enforce_credit_gate_for_client(req.model)
         try:
-            with answering_ctx(index):
+            with answering_ctx(index, request.model):
                 response = await handler(req)
             refuse_unfinished(response)
             return mw._answered(
@@ -1988,7 +1988,7 @@ async def acall_single_candidate(
     name: str,
     client: Any,
     index: int,
-    answering_ctx: Callable[[int], Any],
+    answering_ctx: Callable[[int, Any], Any],
     refuse_unfinished: Callable[[Any], None],
     stripped_ids: Callable[[Any, Any], list[str]],
     attempt_record_cls: Any,

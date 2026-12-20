@@ -23,7 +23,7 @@ import json
 import logging
 import re
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass, field, replace
 from hashlib import sha1
@@ -784,9 +784,11 @@ async def direct_tools_for_turn(
     caller_user_id: str | None = None,
     workspace_id: str,
     view: "WorkspaceToolView | None" = None,
+    servers: Collection[str] | None = None,
 ) -> DirectMCPBinding:
     """A turn's direct toolset, bound but not opened (the run opens it,
-    ``drive``).
+    ``drive``), of ``servers`` alone where the turn reaches only those
+    (``harness.agent.subagents.ceiling.turn_reach``).
 
     A binder that fails costs the turn its direct tools and not the turn: the
     rest of the toolset is still reachable through the sandbox.
@@ -799,6 +801,7 @@ async def direct_tools_for_turn(
             user_id=eff_owner_id,
             workspace_id=workspace_id,
             view=view,
+            servers=servers,
             **(
                 {
                     "owner_user_id": eff_owner_id,
@@ -823,9 +826,12 @@ async def bind_direct_mcp_tools(
     caller_user_id: str | None = None,
     workspace_id: str,
     view: "WorkspaceToolView | None" = None,
+    servers: Collection[str] | None = None,
 ) -> DirectMCPBinding:
     """The agent turn's shape: the split and the grants come from the project's frozen
-    view when the caller holds one.
+    view when the caller holds one. ``servers`` is the turn's reach, None for
+    every server: a server outside it is left out before the budget is
+    shared, so it neither spends the budget nor gets a client.
 
     The project comes from the caller, never from the session: one session
     serves every project on its machine, so its own labels name whichever
@@ -836,6 +842,8 @@ async def bind_direct_mcp_tools(
     eff_owner_id = owner_user_id or user_id
     eff_caller_id = caller_user_id or user_id or eff_owner_id
     by_server = view.direct_mcp_tools if view is not None else session.direct_mcp_tools
+    if servers is not None:
+        by_server = {name: entry for name, entry in by_server.items() if name in servers}
     egress = view.egress_binding if view is not None else session.egress_binding
     if not by_server or egress is None:
         return DirectMCPBinding(user_id=eff_owner_id)

@@ -122,7 +122,7 @@ def _stub_thread_agent():
         thread_id, verb, config=None, checkpointer=None, user_id=None, held=None, role="analyst", route=None, **_kwargs
     ):
         return ThreadAgent(
-            thread_id, graph, state, messages, "ws-1", None, PROJECT, recorded_as=user_id
+            thread_id, graph, state, messages, "ws-1", None, PROJECT, parts_scope=None, recorded_as=user_id
         )
 
     return _stub
