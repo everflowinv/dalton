@@ -293,6 +293,7 @@ class TestRead:
         readme = await backend.aread_range(README)
 
         assert "available.json" in readme and "Editing rules" in readme
+        # DALTON-HOOK(computer-cli-tokens-off): README points at list_message_targets when la CLI is off.
         assert (
             "editing them sends nothing. To message the user, use `send_message`;"
             " `list_message_targets` shows where you can send now."

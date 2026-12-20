@@ -737,3 +737,45 @@ class DaltonStreamControl:
             for alias in stream_aliases.get(msg_id, ()):
                 by_msg[alias] = dict(captured)
         return by_msg
+
+    def settle_uncommitted_finish(
+        self,
+        producer: Any,
+        message_chunk: Any,
+        *,
+        agent_name: str,
+        message_id: str,
+        finish_reason: str,
+        held: bool,
+    ) -> list[Any]:
+        """Settle already-emitted tool calls when a finish does not hold them for commit."""
+        if held:
+            return []
+        from harness.agent.middleware.tool.empty_call_retry import (
+            malformed_call_stop_reason,
+            output_cap_stop_reason,
+        )
+        from src.server.services.runs.sse_producer import (
+            _DISCARDED_INTERRUPTED_TEXT,
+            _DISCARDED_MALFORMED_TEXT,
+            _DISCARDED_TRUNCATED_TEXT,
+        )
+
+        cap_reason = output_cap_stop_reason(message_chunk)
+        malformed_reason = malformed_call_stop_reason(message_chunk)
+        if finish_reason == "error" or cap_reason is not None or malformed_reason is not None:
+            discard_text, discard_reason_key = (
+                (_DISCARDED_TRUNCATED_TEXT, "output_cap")
+                if cap_reason is not None
+                else (_DISCARDED_MALFORMED_TEXT, "malformed_call")
+                if malformed_reason is not None
+                else (_DISCARDED_INTERRUPTED_TEXT, "interrupted")
+            )
+            return producer._flush_discarded_tool_calls(
+                producer._emitted_tool_calls.pop((agent_name, message_id), []),
+                agent_name=agent_name,
+                message_id=message_id,
+                reason=discard_text,
+                discarded_reason=discard_reason_key,
+            )
+        return []

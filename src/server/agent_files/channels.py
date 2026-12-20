@@ -35,7 +35,7 @@ with Read, Write, Edit, Grep and Glob only; Bash and code can't.
   workspaces by id, which `channels.json` may name.
 
 These files hold settings; editing them sends nothing. To message the user,
-use `send_message`; `list_message_targets` shows where you can send now.
+use `send_message`; `la message targets` shows where you can send now.
 
 Read `channels.json` before you write it; a save over a change you haven't
 seen is refused.
@@ -44,7 +44,7 @@ seen is refused.
 
 Dalton supports Feishu (`feishu`), Discord (`discord`), and personal WeChat
 (`weixin`, direct messages only: `weixin:@me`). Take group chat addresses from
-`available.json` or `list_message_targets`.
+`available.json` or `la message targets`.
 
 ```json
 {
@@ -87,7 +87,7 @@ messages only).
 
 - Change only what the user asked for. Never add an allowed chat or set a
   preferred chat on your own initiative.
-- Take addresses from `available.json` or `list_message_targets`; never
+- Take addresses from `available.json` or `la message targets`; never
   make one up.
 - Removing a chat's entry makes it follow `default`; removing an address
   from `allowed` takes away your reach there.
@@ -104,6 +104,10 @@ class ChannelsBackend(DbJsonRoute):
     files = CHANNEL_FILES
     read_only_files = frozenset({AVAILABLE_FILE})
     readme_content = _README_CONTENT
+
+    async def _readme(self) -> str:
+        from src.dalton.thread_handles import message_targets_ref  # DALTON-HOOK(computer-cli-tokens-off)
+        return message_targets_ref(self.readme_content)
     mountable = False
 
     source = "channels_backend"

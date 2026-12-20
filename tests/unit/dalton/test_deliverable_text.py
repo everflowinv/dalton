@@ -1072,15 +1072,19 @@ async def test_r5_output_cap_named_tool_call_malformed_then_continuation_three_w
             live_events.append({"event": ev_type, "data": ev_data})
             live_acc.push_event(ev_type, ev_data)
 
-    # Producer emitted the discarded tool_call_result and kept continuation pointing at lc_run--0.
+    # Upstream #1073 never emits tool_calls from uncommitted AIMessageChunks, so
+    # antigravity_call_1 never opens a card or emits a discarded tool_call_result.
     discarded_tc = [
         e["data"]
         for e in live_events
         if e["event"] == "tool_call_result" and e["data"].get("discarded") is True
     ]
-    assert len(discarded_tc) == 1
-    assert discarded_tc[0]["tool_call_id"] == "antigravity_call_1"
-    assert discarded_tc[0]["discarded_reason"] == "malformed_call"
+    assert discarded_tc == []
+    assert [
+        e["data"]
+        for e in live_events
+        if e["event"] == "tool_calls"
+    ] == []
 
     tail_chunks = [
         e["data"]
@@ -1697,3 +1701,100 @@ async def test_bot_retried_attempt_bubble_ignored_in_checkpoint_extraction() -> 
     res = extract_deliverable_text_from_messages(messages)
     assert res.text == "重试后的正式正文。"
     assert res.saw_business_tool_call is False
+
+
+@pytest.mark.asyncio
+async def test_failed_finish_settles_emitted_tool_calls_without_commit():
+    from src.server.services.runs.sse_producer import _DISCARDED_INTERRUPTED_TEXT
+
+    producer = RunSSEProducer(thread_id="t-failed-finish", run_id="r-failed-finish")
+    frames = []
+    async for frame in producer._process_message_chunk(
+        AIMessage(
+            content="",
+            id="m-fail",
+            tool_calls=[
+                {"name": "Write", "args": {"file_path": "a.py"}, "id": "call_fail", "type": "tool_call"}
+            ],
+            response_metadata={"status": "failed"},
+        ),
+        "model:task-1",
+        {"langgraph_node": "model"},
+    ):
+        frames.append(frame)
+
+    emitted_calls = [c for f in frames if f.event == "tool_calls" for c in f.data["tool_calls"]]
+    assert [(c["name"], c["id"]) for c in emitted_calls] == [("Write", "call_fail")]
+    results = [f.data for f in frames if f.event == "tool_call_result"]
+    assert len(results) == 1
+    assert results[0]["tool_call_id"] == "call_fail"
+    assert results[0]["status"] == "error"
+    assert results[0]["discarded"] is True
+    assert results[0]["discarded_reason"] == "interrupted"
+    assert results[0]["content"] == _DISCARDED_INTERRUPTED_TEXT
+    assert producer._emitted_tool_calls == {}
+
+
+@pytest.mark.asyncio
+async def test_normal_tool_calls_finish_keeps_emitted_record_until_tool_message():
+    from src.server.services.runs.sse_producer import _DISCARDED_INTERRUPTED_TEXT
+
+    producer = RunSSEProducer(thread_id="t-keep-emitted", run_id="r-keep-emitted")
+    frames = []
+    async for frame in producer._process_message_chunk(
+        AIMessage(
+            content="",
+            id="m-normal",
+            tool_calls=[
+                {"name": "Write", "args": {"file_path": "a.py"}, "id": "call_ok", "type": "tool_call"}
+            ],
+            response_metadata={"finish_reason": "tool_calls"},
+        ),
+        "model:task-1",
+        {"langgraph_node": "model"},
+    ):
+        frames.append(frame)
+
+    assert [f.event for f in frames] == ["tool_calls"]
+    assert producer._emitted_tool_calls == {
+        ("model:task-1", "m-normal"): [
+            {"name": "Write", "args": {"file_path": "a.py"}, "id": "call_ok", "type": "tool_call"}
+        ]
+    }
+    # A timeout before ToolMessage still emits an interrupted result.
+    flushed = producer.flush_pending_tool_calls()
+    assert len(flushed) == 1
+    assert flushed[0].event == "tool_call_result"
+    assert flushed[0].data["tool_call_id"] == "call_ok"
+    assert flushed[0].data["discarded_reason"] == "interrupted"
+    assert flushed[0].data["content"] == _DISCARDED_INTERRUPTED_TEXT
+
+
+@pytest.mark.asyncio
+async def test_thinking_leak_held_streamed_call_hides_marker_on_stop_finish():
+    producer = RunSSEProducer(thread_id="t-held-leak", run_id="r-held-leak")
+    chunks = (
+        AIMessageChunk(content="<thinking_mode>interleaved</thinking_mode>过渡说明。", id="m-held"),
+        # Unparseable JSON chunk leaves tool_calls=[] while streamed_calls holds the message.
+        AIMessageChunk(
+            content=[],
+            tool_call_chunks=[
+                {"name": "Bash", "args": "not json", "id": "call_g1", "index": 0, "type": "tool_call_chunk"}
+            ],
+            id="m-held",
+        ),
+        AIMessageChunk(content="", id="m-held", response_metadata={"finish_reason": "STOP"}),
+    )
+    frames = []
+    for chunk in chunks:
+        async for frame in producer._process_message_chunk(
+            chunk, "model:task-1", {"langgraph_node": "model"}
+        ):
+            frames.append(frame)
+
+    shown = [
+        f.data["content"]
+        for f in frames
+        if f.data.get("content_type") == "text" and f.data.get("content")
+    ]
+    assert shown == []

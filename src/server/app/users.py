@@ -27,6 +27,7 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    backfill_user_name as db_backfill_user_name,
     refresh_sign_in as db_refresh_sign_in,
     claim_legacy_user,
     create_user as db_create_user,
@@ -195,6 +196,22 @@ def _note_replaced_email(
     )
 
 
+def _sign_in_name(name: str | None) -> str | None:
+    """The name a sign-in brings, or None for a blank one."""
+    return (name or "").strip()[:255] or None
+
+
+async def _fill_missing_name(
+    user_id: str, stored: str | None, sign_in: str | None, **conn_kw: Any  # DALTON-HOOK(member-removal)
+) -> bool:
+    """Give an account with no name (one a sign-in that carried none made)
+    the name this sign-in brings, such as a linked Google identity's.
+    Settings never saves a blank name, so a blank one is never a choice."""
+    if (name := _sign_in_name(sign_in)) and not (stored or "").strip():
+        return await db_backfill_user_name(user_id, name, replacing=stored, **conn_kw)
+    return False
+
+
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
 @handle_api_exceptions("sync user", logger)
 async def sync_user(
@@ -236,6 +253,7 @@ async def sync_user(
     )
 
     created_user = None
+    name_backfilled = False
     async with serialized_auth_sync_tx(user_id=user_id, email=sync_email) as sync_conn:
         conn_kw = {"conn": sync_conn} if sync_conn is not None else {}
 
@@ -252,6 +270,7 @@ async def sync_user(
             # "no preference; use browser locale via the frontend detector".
             if body.timezone and not existing.get("timezone"):
                 updates["timezone"] = body.timezone
+            name_backfilled = await _fill_missing_name(user_id, existing.get("name"), body.name, **conn_kw)
             # The sign-in server owns the address of an account it signed up, so
             # a change made there arrives here; the provider is backfilled where
             # the row has none. An account a pack wrote under a provider it
@@ -292,11 +311,12 @@ async def sync_user(
                 **conn_kw,
             )
             synced_branch = "existing"
-        elif allow_legacy_migration and sync_email and await claim_legacy_user(
-            sync_email, user_id, auth_provider
+        elif allow_legacy_migration and sync_email and (
+            claimed := await claim_legacy_user(sync_email, user_id, auth_provider)
         ):
             # 2. A pre-sign-in account registered under the token's email?
             # DALTON-HOOK(dalton-auth): legacy email migration disabled in Dalton mode; new user uses token email
+            name_backfilled = await _fill_missing_name(user_id, claimed.get("name"), body.name, **conn_kw)
             synced_branch = "migrated"
         else:
             # 3. Brand-new user. `locale` is left NULL — only set when the user
@@ -305,7 +325,7 @@ async def sync_user(
             created_user = await create_user_from_auth(
                 user_id=user_id,
                 email=sync_email,
-                name=body.name,
+                name=_sign_in_name(body.name),
                 avatar_url=body.avatar_url,
                 auth_provider=auth_provider,
                 timezone=body.timezone,
@@ -315,6 +335,10 @@ async def sync_user(
                 **conn_kw,
             )
             synced_branch = "created"
+
+    # DALTON-HOOK(member-removal): invalidate profile cache only after the auth-sync transaction commits
+    if name_backfilled:
+        await invalidate_user_profile_cache(user_id)
 
     # DALTON-HOOK(user-defaults): return the seeded preferences row (the
     # hand-off default) instead of None, so the client's first sync does not
