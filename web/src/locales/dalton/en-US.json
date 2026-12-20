@@ -1,11 +1,4 @@
 {
-  "autoIngest": {
-    "disabledHint": "With it off, ingests keep the two-step flow: preview first, write after the user confirms.",
-    "enabledHint": "With it on, incoming materials are automatically filed into seller notes or the company research wiki by source with a brief receipt; suspected duplicates or unclear items still ask first.",
-    "error": "Failed to toggle, try again",
-    "off": "Auto-ingest: off",
-    "on": "Auto-ingest: on"
-  },
   "common": {
     "adminOnlyHint": "Admins only",
     "close": "Close",

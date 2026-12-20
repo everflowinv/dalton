@@ -35,8 +35,8 @@
 |---|---|---|
 | 工作区迁移（更换计算机） | 在目标工作区菜单选择「迁移到其他计算机…」，并指定目标计算机 | **否。** 迁移须由所有者在页面操作 |
 | 工作区置顶 / 取消置顶 | 工作区列表中的工作区菜单 | **能，直接生效。** 调用 `manage_workspaces`，`action` 取 `pin` 或 `unpin`（附 `workspace_id`），限用户自己的工作区；`action="list"` 的 `is_pinned` 显示当前状态 |
-<!-- DALTON_CAP:company_wiki|sales_notes -->| 工作区自动入库（`dalton_auto_ingest`） | 在对应工作区的对话列表顶部切换「自动入库：开启 / 关闭」 | **能（经确认）。** 用 `manage_workspaces(action="set_auto_ingest", workspace_id=..., enabled=true/false)`，用户在确认卡片上确认后生效；`action="get_settings"` 查看当前状态；仅适用于具体工作区 |
-<!-- /DALTON_CAP --><!-- DALTON_CAP:channel_discord -->| Discord 自动入库频道与发送者策略 | 对应自动化任务的任务指令（`instruction`）中配置频道 ID 与发送者策略<!-- DALTON_CAP:company_wiki|sales_notes -->；工作区是否启用自动入库在工作区对话列表顶部切换<!-- /DALTON_CAP --> | **部分能。** 个人自动化任务可在 `.agents/user/automations/*.json` 修改任务指令；公司公共任务由有权限的成员在页面修改<!-- DALTON_CAP:company_wiki|sales_notes -->；工作区自动入库开关可用 `manage_workspaces(action="set_auto_ingest", ...)` 经确认修改<!-- /DALTON_CAP --> |
+<!-- DALTON_CAP:company_wiki|sales_notes -->| 工作区自动入库（`dalton_auto_ingest`） | 在对话里让研究总监修改，或在该工作区的对话里直接修改 | **能（经确认）。** 研究总监用 `manage_workspaces(action="set_auto_ingest", workspace_id=..., enabled=true/false)`，工作区分析师用 `set_workspace_auto_ingest(enabled=true/false)`（仅改当前工作区，限内部成员和管理员），用户在确认卡片上确认后生效；`action="get_settings"` 查看当前状态；仅适用于具体工作区 |
+<!-- /DALTON_CAP --><!-- DALTON_CAP:channel_discord -->| Discord 自动入库频道与发送者策略 | 对应自动化任务的任务指令（`instruction`）中配置频道 ID 与发送者策略<!-- DALTON_CAP:company_wiki|sales_notes -->；工作区自动入库开关在对话里让研究总监修改，或在该工作区的对话里直接修改<!-- /DALTON_CAP --> | **部分能。** 个人自动化任务可在 `.agents/user/automations/*.json` 修改任务指令；公司公共任务由有权限的成员在页面修改<!-- DALTON_CAP:company_wiki|sales_notes -->；工作区自动入库开关可用 `manage_workspaces(action="set_auto_ingest", ...)` 或工作区分析师的 `set_workspace_auto_ingest(enabled=...)` 经确认修改<!-- /DALTON_CAP --> |
 <!-- /DALTON_CAP -->| 账户插件与连接器（MCP，模型上下文协议服务）管理 | 侧栏「插件」页（插件、连接器、技能、密钥、子 Agent） | **否。** 账户级安装与启停在插件页管理 |
 | 单个工作区的技能与 MCP 启停 | 对应工作区设置打开的 `Sandbox Settings` 面板（`MCP` / `Skills` 标签页） | **否。** 在该工作区的 `Sandbox Settings` 面板操作 |
 

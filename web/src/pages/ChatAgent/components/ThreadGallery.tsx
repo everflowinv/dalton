@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { SharedGoneNotice } from '@/components/sharedWorkspaces/SharedGoneNotice';
 import { leaveGoneWorkspace } from '@/lib/sharedGone';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(mobile-web)
+import { useWorkspaceSharingEntry } from '@/lib/dalton/workspaceSharingEntry'; // DALTON-HOOK(mobile-web)
 import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
 // DALTON-HOOK(colleague-dispatch): read current user to gate thread card actions
 import { useUser } from '@/hooks/useUser';
@@ -62,8 +62,6 @@ import { resolveNavThreadPermissions } from '@/lib/dalton/navPermissions';
 import { WorkspaceTrackingToggle } from './dalton/WorkspaceTrackingToggle';
 // DALTON-HOOK(workspace-sharing-settings): per-workspace sharing settings modal
 import { WorkspaceSharingModal } from './dalton/WorkspaceSharingModal';
-// DALTON-HOOK(wiki-ingest): workspace auto-ingest switch
-import { AutoIngestToggle } from './dalton/AutoIngestToggle';
 // DALTON-HOOK(coverage-tree): sector/company affiliation bar under the header
 import { CoverageAffiliationBar } from './dalton/CoverageAffiliationBar';
 import { TWEEN } from '@/lib/motion';
@@ -134,10 +132,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     ? null
     : (identity.status === 'ready' && !identity.isConfirming ? identity.tier : 'unknown');
   // DALTON-HOOK(colleague-dispatch): resolve per-thread ownership in gallery
-  // DALTON-HOOK(mobile-web): gate WorkspaceSharingModal on colleague_sharing or conversation_archive capability
-  const { hasCapability } = useCapabilities();
-  const workspaceSharingEntryReady =
-    hasCapability('colleague_sharing') || hasCapability('conversation_archive');
+  // DALTON-HOOK(mobile-web): gate WorkspaceSharingModal on internal identity and sharing capability
+  const workspaceSharingEntryReady = useWorkspaceSharingEntry();
   const { user: currentUser } = useUser();
   const { data: teamData } = useTeamWorkspaces(isDaltonAuth);
   // Shared with others in the organization: said under its name, with its
@@ -563,8 +559,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               {workspaceId && <CoverageAffiliationBar workspaceId={workspaceId} />}
               {/* DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle */}
               {/* DALTON-HOOK(workspace-sharing-settings): company workspace sharing settings modal */}
-              {/* DALTON-HOOK(wiki-ingest): workspace auto-ingest switch (workspaces.config) */}
-              {/* DALTON-HOOK(mobile-web): gate WorkspaceSharingModal on confirmed colleague_sharing or conversation_archive capability */}
+              {/* DALTON-HOOK(mobile-web): gate WorkspaceSharingModal on internal identity and sharing capability */}
               {!isHome && workspaceId && (
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                   <WorkspaceTrackingToggle
@@ -577,10 +572,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                       readOnly={teamReadOnly.isColleague}
                     />
                   )}
-                  <AutoIngestToggle
-                    workspaceId={workspaceId}
-                    readOnly={teamReadOnly.isColleague}
-                  />
                 </div>
               )}
               {sharedEntry && <SharedPeopleButton entry={sharedEntry} className="mt-3" />}

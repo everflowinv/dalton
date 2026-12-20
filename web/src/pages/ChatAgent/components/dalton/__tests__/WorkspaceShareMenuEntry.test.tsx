@@ -275,24 +275,16 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
     expect(screen.queryByTestId('workspace-menu-sharing')).toBeNull();
   });
 
-  it('allows external member to open workspace sharing on own workspace when colleague_sharing is on (web_access only)', async () => {
+  it('hides workspace sharing item for external member even when colleague_sharing and conversation_archive are on', async () => {
     setExternalIdentity();
-    h.fetchWorkspaceSharing.mockResolvedValue({
-      ...OWN_SHARING,
-      owner_external: true,
-      can_edit_cos_access: false,
-      can_edit_web_access: true,
-    });
     const user = userEvent.setup();
     renderSidebarPanel(['colleague_sharing', 'conversation_archive']);
 
     await user.click(screen.getByRole('button', { name: /options|选项/i }));
-    const shareItem = await screen.findByTestId('workspace-menu-sharing');
-    await user.click(shareItem);
-
-    expect(await screen.findByTestId('sharing-web-fieldset')).toBeInTheDocument();
-    expect(screen.queryByTestId('sharing-cos-fieldset')).toBeNull();
-    expect(screen.queryByTestId('workspace-team-memory-section')).toBeNull();
+    expect(await screen.findByText(/duplicate|复制/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-menu-sharing')).toBeNull();
+    expect(h.fetchWorkspaceSharing).not.toHaveBeenCalled();
+    expect(h.fetchWorkspaceSettings).not.toHaveBeenCalled();
   });
 
   it('does not render options menu on Home or colleague workspaces', () => {

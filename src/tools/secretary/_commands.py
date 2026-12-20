@@ -112,6 +112,8 @@ _CARDS: dict[str, frozenset[str] | None] = {
     ),
     # DALTON-HOOK(account-defaults): switch_thread_model set_account_default pauses on hitl_confirm
     "switch_thread_model": frozenset({"set_account_default"}),
+    # DALTON-HOOK(workspace-auto-ingest): set_workspace_auto_ingest pauses on hitl_confirm
+    "set_workspace_auto_ingest": None,
 }
 
 

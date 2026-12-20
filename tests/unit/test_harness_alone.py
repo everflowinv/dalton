@@ -55,7 +55,7 @@ _DALTON_MAIN_AGENT_EXTRA_TOOLS = [
     "feishu_read", "ingest_company_wiki", "ingest_research", "ingest_sales_note",
     "knowledge_append_verdict", "knowledge_read", "knowledge_update",
     "podcast_weekly_read", "podcast_weekly_write", "publish_report", "report_issue",
-    "switch_thread_model", "watchlist_apply_table_state",
+    "set_workspace_auto_ingest", "switch_thread_model", "watchlist_apply_table_state",
     "watchlist_manage_columns", "watchlist_query_metrics",
 ]
 
