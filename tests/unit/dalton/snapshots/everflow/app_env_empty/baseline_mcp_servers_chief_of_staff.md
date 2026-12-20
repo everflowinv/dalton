@@ -2,10 +2,6 @@
 Each server below is importable as `tools.<server_name>` inside `execute_code`; read the tool's doc under `.agents/tools/docs/<server_name>/` before you call it the first time.
 
 
-x_api: Search X (Twitter) posts and fetch users, tweets, and reply threads. Read-only.
-  Instructions: Use for X/Twitter search and thread retrieval. Tools: search_posts, search_all_posts, get_conversation, get_user_by_username, get_tweet_by_id. For a single known X post URL, prefer web_fetch; reserve these tools for search, aggregation, and thread traversal. Every call needs bearer_token from the vault: `from vault import get; token = get("X_BEARER_TOKEN")`. Prefer search_posts by default; reach for search_all_posts only when the user needs posts older than ~7 days. See skills/x-api/ for usage and errors.
-  - Tools: 5 tools available
-
 scrape: Web scraping with anti-bot bypass and markdown extraction
   Instructions: Use scrape_page for one URL, scrape_pages for batches. Start with mode='fast'; use 'browser' for JS-rendered pages, 'stealth' for bot-protected sites (add solve_cloudflare=true if still blocked). extraction: markdown|html|text.
   - Tools: 2 tools available

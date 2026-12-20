@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from harness.core.sandbox._defaults import DEFAULT_DEPENDENCIES
+from harness.core.sandbox._shared import _SANDBOX_INTERNAL_PACKAGES
 from harness.core.sandbox.retry import RetryPolicy
 
 from ..paths import SandboxLayout
@@ -522,7 +523,7 @@ def _known_local_names(sandbox: "Sandbox | None") -> set[str]:
     """Names of the workspace directory itself and sandbox layout tiers."""
     # DALTON-HOOK(sandbox-pip-system): skip workspace directory names (e.g.
     # ai_strategy_lp) and sandbox layout folders when auto-installing imports.
-    names: set[str] = {"tools", "_internal", "mcp_servers"}
+    names: set[str] = {"_internal", "mcp_servers"}
     if sandbox is None:
         return names
     ws_fn = getattr(sandbox, "workspace", None)
@@ -616,6 +617,25 @@ async def _filter_local_packages(
     return remaining
 
 
+#: Modules the sandbox provides itself: the generated MCP wrappers (``tools``),
+#: the client they import (``mcp_client``) and every package it ships. A missing
+#: one means a server, wrapper or upload is absent, never a package to fetch:
+#: PyPI holds unrelated projects under the first two names, and anyone can
+#: register the rest.
+FIRST_PARTY_MODULES: frozenset[str] = frozenset(
+    {"tools", "mcp_client", *_SANDBOX_INTERNAL_PACKAGES}
+)
+
+
+def _distribution_key(name: str) -> str:
+    """``name`` as an index resolves it (PEP 503), so ``Tools`` and
+    ``MCP__Client`` name the same projects as ``tools`` and ``mcp-client``."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+_FIRST_PARTY_KEYS: frozenset[str] = frozenset(map(_distribution_key, FIRST_PARTY_MODULES))
+
+
 def missing_import(raised: str | None) -> str | None:
     """The base package of the module a code run failed to import, read
     from its own ``RAISED_FILE`` record; None when it names none.
@@ -633,6 +653,8 @@ def missing_import(raised: str | None) -> str | None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", name):
         return None
     package = name.split(".")[0]
+    if _distribution_key(package) in _FIRST_PARTY_KEYS:
+        return None
     logger.info("Detected missing imports", packages=[package])
     return package
 

@@ -26,11 +26,13 @@ from harness.agent.backends.results import (
     RouteRefused,
     RouteUnavailable,
     WriteTextResult,
+    not_found,
+    resolve_edit,
 )
 from harness.agent.backends.read_window import MAX_READ_CHARS
 from harness.agent.backends.text_grep import PageGrep
 from harness.agent.middleware.utils import run_ids
-from harness.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, name_fold
+from harness.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, lexical_path, name_fold
 from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
 from harness.core.sandbox.files import FileOverCap
 from harness.core.sandbox.livefs_mount import CallContext
@@ -310,9 +312,6 @@ class DriveRoute:
     def normalize_path(self, path: str) -> str:
         return self._sandbox.normalize_path(path)
 
-    def virtualize_path(self, path: str) -> str:
-        return self._sandbox.virtualize_path(path)
-
     def validate_path(self, path: str) -> bool:
         return self._sandbox.validate_path(path)
 
@@ -321,10 +320,6 @@ class DriveRoute:
         return self._sandbox.filesystem_config
 
     # -- paths ------------------------------------------------------------
-
-    def _shown(self, path: str) -> str:
-        virtual = self._sandbox.virtualize_path(path)
-        return virtual.lstrip("/") if virtual != path else path
 
     def _split(self, path: str) -> tuple[str | None, str]:
         """The space folder ``path`` is in and the path inside it; no space
@@ -353,7 +348,7 @@ class DriveRoute:
         except DriveError as e:
             if e.code == "not_found":
                 return None
-            shown = self._shown(self._absolute(folder, ""))
+            shown = lexical_path(self._absolute(folder, ""))
             raise DriveRefused(refusal(e, shown, folder=folder)) from None
 
     @staticmethod
@@ -387,14 +382,14 @@ class DriveRoute:
             names = [s.folder for s in await self._drive.spaces(self._user_id)]
         except DriveError as e:
             if self._holder:
-                raise DriveRefused(refusal(e, self._shown(path), holder=True), e.code) from None
+                raise DriveRefused(refusal(e, lexical_path(path), holder=True), e.code) from None
             names = [DRIVE_PERSONAL]
         if not names:
-            raise DriveRefused(f"{self._shown(path)} was not saved: {KNOWLEDGE_ONLY}")
-        tops = [f"{self._shown(self._absolute(name, '')).rstrip('/')}/" for name in names]
+            raise DriveRefused(f"{lexical_path(path)} was not saved: {KNOWLEDGE_ONLY}")
+        tops = [f"{lexical_path(self._absolute(name, '')).rstrip('/')}/" for name in names]
         listed = tops[0] if len(tops) == 1 else f"{', '.join(tops[:-1])} or {tops[-1]}"
         raise DriveRefused(
-            f"{self._shown(path)} is not a file in the Drive: its files go under {listed}."
+            f"{lexical_path(path)} is not a file in the Drive: its files go under {listed}."
         )
 
     # -- reads ------------------------------------------------------------
@@ -407,10 +402,10 @@ class DriveRoute:
                 raise IsADirectoryError(target.path) from None
             if e.code in ("not_found", "invalid_path"):
                 return None
-            raise DriveRefused(refusal(e, self._shown(target.path), folder=target.folder)) from None
+            raise DriveRefused(refusal(e, lexical_path(target.path), folder=target.folder)) from None
 
     def _few(self, paths: list[str]) -> str:
-        names = ", ".join(self._shown(p) for p in paths[:3])
+        names = ", ".join(lexical_path(p) for p in paths[:3])
         return names + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
 
     async def _on_disk(self) -> bool:
@@ -432,7 +427,7 @@ class DriveRoute:
             "then open it with code.",
         )
         return DriveRefused(
-            f"{self._shown(target.path)} is not text ({entry.content_type or 'binary'}, "
+            f"{lexical_path(target.path)} is not text ({entry.content_type or 'binary'}, "
             f"{byte_size(entry.size or 0)}), and Read shows only text, PDFs and images. {how}"
         )
 
@@ -443,7 +438,7 @@ class DriveRoute:
             "then read it in parts with code.",
         )
         return DriveRefused(
-            f"Line {line} of {self._shown(target.path)} is longer than Read shows at once "
+            f"Line {line} of {lexical_path(target.path)} is longer than Read shows at once "
             f"({MAX_READ_CHARS} characters). {how}"
         )
 
@@ -455,7 +450,7 @@ class DriveRoute:
         )
         bound = byte_size(_WHOLE_MAX_BYTES)
         return DriveRefused(
-            f"{self._shown(target.path)} is {byte_size(size)}, more than the file tools take whole "
+            f"{lexical_path(target.path)} is {byte_size(size)}, more than the file tools take whole "
             f"from the Drive ({bound}); Read pages through only its first {bound}. {how}"
         )
 
@@ -463,7 +458,7 @@ class DriveRoute:
         code = "read that part with code, such as DuckDB or a few lines of Python."
         how = await self._how(target, f"Open it at this same path and {code}", f"then {code}")
         return DriveRefused(
-            f"Line {line} of {self._shown(target.path)} is past the first "
+            f"Line {line} of {lexical_path(target.path)} is past the first "
             f"{byte_size(_WHOLE_MAX_BYTES)}, as far into a Drive file as Read goes. {how}"
         )
 
@@ -535,7 +530,7 @@ class DriveRoute:
         except UnicodeDecodeError:
             raise await self._binary(target, entry) from None
         except DriveError as e:
-            raise DriveRefused(refusal(e, self._shown(target.path), folder=target.folder)) from None
+            raise DriveRefused(refusal(e, lexical_path(target.path), folder=target.folder)) from None
         text = "".join(held)
         if limit is not None:
             text = text[: MAX_READ_CHARS + 1]
@@ -604,7 +599,7 @@ class DriveRoute:
         except DriveError as e:
             # Bytes the store could not hand over now: a refusal the Read
             # tool words, as a text read's is, not an error that ends the turn.
-            raise DriveRefused(refusal(e, self._shown(filepath), folder=folder or DRIVE_PERSONAL)) from None
+            raise DriveRefused(refusal(e, lexical_path(filepath), folder=folder or DRIVE_PERSONAL)) from None
 
     async def _comment_picture(
         self, path: str, inner: str, cap: Callable[[bytes], int]
@@ -622,7 +617,7 @@ class DriveRoute:
         except Exception as e:  # noqa: BLE001 - a refusal the Read tool words
             logger.warning("Comment picture read failed", error_type=e.__class__.__name__)
             raise DriveRefused(
-                refusal(DriveError("unavailable", "down"), self._shown(path))
+                refusal(DriveError("unavailable", "down"), lexical_path(path))
             ) from None
         if data is None:
             return None
@@ -649,7 +644,7 @@ class DriveRoute:
             raise DriveRefused(
                 refusal(
                     e,
-                    self._shown(target.path),
+                    lexical_path(target.path),
                     ctx,
                     folder=target.folder,
                     holder=self._holder,
@@ -674,7 +669,7 @@ class DriveRoute:
         return {
             "success": True,
             "message": (
-                f"Saved {len(data)} bytes to {self._shown(file_path)} in the Drive "
+                f"Saved {len(data)} bytes to {lexical_path(file_path)} in the Drive "
                 f"(version {entry.head_seq})."
             ),
         }
@@ -690,7 +685,7 @@ class DriveRoute:
         # DALTON-HOOK(colleague-access): do not expose owner's .agents/drive to non-owner callers
         if self._is_cross_user():
             return {"success": False, "error": DRIVE_NOT_HERE}
-        shown = self._shown(file_path)
+        shown = lexical_path(file_path)
         if old_string == new_string:
             return {"success": False, "error": "old_string and new_string are identical"}
         try:
@@ -710,9 +705,12 @@ class DriveRoute:
                     if found is None:
                         return {"success": False, "error": f"File not found: {shown}"}
                     text, read = found
-                    occurrences = text.count(old_string)
+                    # Resolved against this attempt's text: a save in between
+                    # sends the loop round to read and resolve again.
+                    resolution = resolve_edit(text, old_string)
+                    occurrences = resolution.occurrences
                     if occurrences == 0:
-                        return {"success": False, "error": f"String not found: {old_string!r}"}
+                        return not_found(f"String not found: {old_string!r}", text=text)
                     if occurrences > 1 and not replace_all:
                         return {
                             "success": False,
@@ -721,7 +719,7 @@ class DriveRoute:
                                 "context or set replace_all=True."
                             ),
                         }
-                    edited = text.replace(old_string, new_string, -1 if replace_all else 1)
+                    edited = resolution.apply(text, new_string)
                     try:
                         # Conditional on the text this edit was made to, so a
                         # save by anyone else in between is edited, never
@@ -733,7 +731,7 @@ class DriveRoute:
                         raise
                     if entry.sha256:
                         self._seen[(*run, *target.key)] = entry.sha256
-                    return {
+                    result: EditTextResult = {
                         "success": True,
                         "occurrences": occurrences if replace_all else 1,
                         "size": len(edited),
@@ -743,6 +741,9 @@ class DriveRoute:
                             else f"Edited {shown} in the Drive"
                         ),
                     }
+                    if resolution.folded:
+                        result["folded"] = True
+                    return result
         except DriveRefused as e:
             return {"success": False, "error": str(e)}
         except IsADirectoryError:

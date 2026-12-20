@@ -22,6 +22,10 @@ interface NavExpansionState {
   workspaces: Set<string>;
   /** Bots whose handed-off threads are folded away; every other bot shows them. */
   foldedBots?: Set<string>;
+  /** A thread asked to be shown in its workspace, until the visible panel has. */
+  reveal?: RevealRequest | null;
+  /** Whether the Bots section lists every bot, past the first few. */
+  allBots?: boolean;
   version: number;
   listeners: Set<() => void>;
 }
@@ -105,6 +109,18 @@ export function unfoldBot(botId: string): void {
   notifyNavExpansion();
 }
 
+/** Whether the Bots section lists every bot, as a snapshot that changes with it.
+ *  An expansion like a folder's: it holds for the session, not across reloads. */
+export function useAllBotsShown(): boolean {
+  return useSyncExternalStore(subscribeNavExpansion, () => !!state.allBots);
+}
+
+export function setAllBotsShown(shown: boolean): void {
+  if (!!state.allBots === shown) return;
+  state.allBots = shown;
+  notifyNavExpansion();
+}
+
 /**
  * Forgets folds of bots no longer listed. Unlike the workspace list, the bot
  * list is whole, so a bot missing from it is gone.
@@ -129,6 +145,8 @@ export function keepFoldedBots(listed: Iterable<string>): void {
 // repaints the affected row.
 export function resetNavPanelExpansion(): void {
   state.workspaces.clear();
+  state.reveal = null;
+  state.allBots = false;
   // The folds name the account's bots, which the next account on this
   // device does not have.
   foldedBots.clear();
@@ -142,4 +160,37 @@ export function resetNavPanelExpansion(): void {
 // can mean "scrolled out", not "gone".
 export function forgetNavPanelExpansion(workspaceId: string): void {
   state.workspaces.delete(workspaceId);
+}
+
+
+/** "Show in workspace": a thread to bring into view under its workspace. */
+export interface RevealRequest {
+  wsId: string;
+  threadId: string;
+  /** Tells one request from the next, for the same thread or after one is done. */
+  seq: number;
+}
+
+// Counts every request, never reset with one: the panel tells a new request
+// from the one it last served by this alone.
+let revealSeq = 0;
+
+/** Opens the thread's workspace and asks the visible panel to bring it into view. */
+export function revealInWorkspace(wsId: string, threadId: string): void {
+  state.workspaces.add(wsId);
+  revealSeq += 1;
+  state.reveal = { wsId, threadId, seq: revealSeq };
+  notifyNavExpansion();
+}
+
+/** The reveal waiting to be done, as a snapshot that changes with it. */
+export function useRevealRequest(): RevealRequest | null {
+  return useSyncExternalStore(subscribeNavExpansion, () => state.reveal ?? null);
+}
+
+/** Marks a reveal done, unless a newer one has replaced it. */
+export function finishReveal(seq: number): void {
+  if (state.reveal?.seq !== seq) return;
+  state.reveal = null;
+  notifyNavExpansion();
 }

@@ -195,6 +195,12 @@ _MIME_OVERRIDES: dict[str, str] = {
 }
 
 
+def written_digest(text: str) -> dict[str, Any]:
+    """``written_sha256`` / ``written_size`` of the UTF-8 bytes an edit wrote."""
+    data = text.encode("utf-8")
+    return {"written_sha256": hashlib.sha256(data).hexdigest(), "written_size": len(data)}
+
+
 def has_control_chars(value: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
@@ -500,6 +506,9 @@ class TurnDeliverableRecorder:
                 written_sha256 = hashlib.sha256(encoded).hexdigest()
                 written_size = len(encoded)
 
+        if op == "edit_file" and not written_sha256:
+            # A no-op edit wrote nothing: keep any record already confirmed for this path.
+            return
         if not written_sha256 or written_size is None or written_size < 0:
             self._records.pop(rel_path, None)
             return
