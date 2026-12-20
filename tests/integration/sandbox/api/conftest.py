@@ -9,7 +9,7 @@ external infrastructure.
 from __future__ import annotations
 
 from contextlib import nullcontext
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch  # DALTON-HOOK(chat-large-upload)
 
 import pytest
 import pytest_asyncio
@@ -124,10 +124,25 @@ async def files_client(mock_session, sandbox):
     # The dual-router package resolves sessions from three modules — patch
     # WorkspaceManager at every import site or the real singleton gets hit.
     # The row is read twice: once for ownership, and again after acquisition.
+    from src.dalton.services import chat_uploads
+
+    # DALTON-HOOK(chat-large-upload): delete fences retained uploads in DB; stub with autospec alongside mocked DB.
     workspace = AsyncMock(return_value=_make_workspace())
     with (
         patch("src.server.app.workspace_files.crud.db_get_workspace", workspace),
         patch("src.server.services.workspace_files.db_get_workspace", workspace),
+        patch(
+            "src.dalton.services.chat_uploads.begin_delete_workspace_chat_uploads",
+            create_autospec(chat_uploads.begin_delete_workspace_chat_uploads, return_value=[]),
+        ),
+        patch(
+            "src.dalton.services.chat_uploads.abort_delete_workspace_chat_uploads",
+            create_autospec(chat_uploads.abort_delete_workspace_chat_uploads, return_value=0),
+        ),
+        patch(
+            "src.dalton.services.chat_uploads.retire_deleted_workspace_chat_uploads",
+            create_autospec(chat_uploads.retire_deleted_workspace_chat_uploads, return_value=0),
+        ),
         # The folder hold is an advisory lock; the database is mocked here.
         patch(
             "src.server.services.workspace_files.workspace_folder_in_use",

@@ -90,7 +90,7 @@ async def test_another_members_send_is_refused_and_the_sender_steers(
         thread, run = await _seed(conn)
 
     with pytest.raises(HTTPException) as refused:
-        await wait_or_steer(_Manager(), thread, "B butts in", B)
+        await wait_or_steer(_Manager(), thread, "B butts in", B, shared=True)  # DALTON-HOOK(shared-workspace-admission)
     assert refused.value.status_code == 409
     detail = refused.value.detail
     assert detail["code"] == "another_member"
@@ -104,7 +104,7 @@ async def test_another_members_send_is_refused_and_the_sender_steers(
             conn, "SELECT count(*) FROM conversation_responses WHERE conversation_thread_id = %s", thread
         ) == 1
 
-    ready, steering = await wait_or_steer(_Manager(), thread, "A adds a note", A)
+    ready, steering = await wait_or_steer(_Manager(), thread, "A adds a note", A, shared=True)  # DALTON-HOOK(shared-workspace-admission)
     assert ready is False and steering is not None
     async with patched_get_db_connection() as conn:
         assert await _count(conn, "SELECT count(*) FROM hook_outbox WHERE conversation_thread_id = %s", thread) == 1

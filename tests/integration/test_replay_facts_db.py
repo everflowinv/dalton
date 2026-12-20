@@ -197,7 +197,9 @@ async def test_a_runs_model_is_recorded_at_admission_and_outlives_its_settle(
         parent_run_id=response_id,
         model=model,
     )
-    assert born["replay_facts"] == {"model": model}
+    # DALTON-HOOK(team-model-catalog): start_task_run may also persist catalog_revision and effective_catalog_snapshot.
+    assert born["replay_facts"]["model"] == model
+    assert set(born["replay_facts"]) <= {"model", "catalog_revision", "effective_catalog_snapshot"}
 
     won = await subagent_runs.finalize_task_run_idempotent(
         task_run_id=task_run_id, status="completed"
@@ -209,7 +211,13 @@ async def test_a_runs_model_is_recorded_at_admission_and_outlives_its_settle(
     returned = {"content": "c", "input_id": "in-1", "reason": "run_ended"}
     await replay_facts.append_returned_steering(task_run_id, [returned])
 
-    assert (await subagent_runs.get_task_run(task_run_id))["replay_facts"] == {
+    # DALTON-HOOK(team-model-catalog): ignore Dalton catalog snapshot metadata alongside upstream keys.
+    stored_facts = (await subagent_runs.get_task_run(task_run_id))["replay_facts"]
+    assert {
+        k: v
+        for k, v in stored_facts.items()
+        if k not in {"catalog_revision", "effective_catalog_snapshot"}
+    } == {
         "model": model,
         "steering_returned": [returned],
     }

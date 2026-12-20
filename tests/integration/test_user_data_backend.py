@@ -231,8 +231,11 @@ class TestPreferenceApply:
         row = await io.fetch_preferences_for_user(user_id)
         assert row is not None
         assert row["risk_preference"] == {"tolerance": "moderate"}
-        # other_preference seeded to empty object on first insert
-        assert row["other_preference"] == {}
+        # DALTON-HOOK(user-defaults): account creation seeds default other_preference keys.
+        from src.dalton.user_defaults import build_new_account_other_preference
+        from src.server.database.user import DEFAULT_OTHER_PREFERENCE
+
+        assert row["other_preference"] == build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
 
     async def test_update_preserves_other_preference(
         self, seed_user, patched_get_db_connection, test_db_pool,

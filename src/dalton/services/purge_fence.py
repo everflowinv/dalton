@@ -13,7 +13,7 @@ import logging
 from typing import Any
 
 from fastapi import HTTPException
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from src.dalton.database.user_integrations import touch_user_lock_key
@@ -819,7 +819,7 @@ async def _upload_and_register_blobs_tracked(
     stamps: list[tuple[str, datetime]] = []
     if landed:
         async with get_db_connection() as reg_conn:
-            async with reg_conn.cursor() as cur:
+            async with reg_conn.cursor(row_factory=tuple_row) as cur:
                 for sha, size in landed:
                     await cur.execute(
                         REGISTER_SQL + " RETURNING last_referenced_at",

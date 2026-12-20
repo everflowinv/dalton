@@ -73,22 +73,26 @@ class TestSweepBoundaries:
         self, seed_user, patched_get_db_connection
     ):
         db = patched_get_db_connection
-        from src.server.database.automation_executions import list_abandoned_executions
+        from src.server.database.automation_executions import (
+            default_execution_timeout_seconds,
+            list_abandoned_executions,
+        )
 
         aid = await _automation(seed_user["user_id"])
         stale_running = await _firing(db, aid, heartbeat=_STALE)
         stale_waiting = await _firing(db, aid, status="waiting", heartbeat=_STALE)
         await _firing(db, aid)  # fresh
         await _firing(db, aid, heartbeat="NULL")  # young, no heartbeat
-        await _firing(db, aid, heartbeat="NULL", age=2 * 86400)  # old, no heartbeat
+        old_no_hb = await _firing(db, aid, heartbeat="NULL", age=2 * 86400)  # old, no heartbeat
         await _firing(db, aid, status="completed", heartbeat=_STALE)
 
         rows = await list_abandoned_executions(300)
 
-        assert {str(r["automation_execution_id"]) for r in rows} == {
-            stale_running,
-            stale_waiting,
-        }
+        # DALTON-HOOK(automation-continuation-identity): running rows past hard timeout are swept even with NULL heartbeat.
+        expected = {stale_running, stale_waiting}
+        if 2 * 86400 > default_execution_timeout_seconds():
+            expected.add(old_no_hb)
+        assert {str(r["automation_execution_id"]) for r in rows} == expected
         assert all(r["user_id"] == seed_user["user_id"] for r in rows)
 
     async def test_legacy_rows_close_after_a_day_without_touching_the_automation(
@@ -615,9 +619,14 @@ class TestAFinishJobKeepsItsRecord(_HeldRuns):
 
     async def _claimed(self, db, run_id, attempts):
         """The job as a drainer claims it, with what earlier attempts merged."""
+        # DALTON-HOOK(dalton-notify): persist claimed status and attempt token for owns_claimed_job().
         async with db() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT * FROM hook_outbox WHERE run_id = %s", (run_id,))
-            return {**(await cur.fetchone()), "attempts": attempts}
+            await cur.execute(
+                "UPDATE hook_outbox SET status = 'claimed', attempts = %s "
+                "WHERE run_id = %s RETURNING *",
+                (attempts, run_id),
+            )
+            return dict(await cur.fetchone())
 
     async def _record(self, db, eid):
         async with db() as conn, conn.cursor() as cur:
