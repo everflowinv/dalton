@@ -143,7 +143,8 @@ def _assert_attempt_column(state: dict[str, Any]) -> None:
 def _prepare_migration_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "agent_config.yaml"
     config.write_text("{}\n")
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(config))
+    monkeypatch.delenv("PTC_CONFIG_FILE", raising=False)
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(config))
     os.environ.setdefault(
         "BYOK_ENCRYPTION_KEY", "test-channel-gateway-encryption-key-32b"
     )

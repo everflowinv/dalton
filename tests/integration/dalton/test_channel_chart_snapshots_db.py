@@ -64,6 +64,7 @@ from src.server.database import pool as db_pool
 from src.config.encryption import get_encryption_key
 from src.server.database.runs import command_runs as cr_db
 from src.server.models.chart_layer import ChartRef, CommandOutbox
+from src.server.services.commands.outbox import JoinedOutbox
 from src.tools.chart_annotation import layers as chart_layers_mod
 
 pytestmark = pytest.mark.integration
@@ -724,12 +725,13 @@ async def test_command_finalize_report_back_pinning_and_at_me_download_real_pg(
         layers=(ref.artifact("NVDA BG Layer", None, None),),
         unsaved_report="Unsaved",
     )
-    # finalize takes what the settle staged (``StagedOutbox``), as upstream's command_runs test does.
+    # finalize takes what the settle staged (``JoinedOutbox``), as upstream's command_runs test does.
+    staged = StagedLayers(chart_layers_mod.Staged(), outbox)
     ended = await cr_db.finalize(
         cmd_row,
         cr_db.Outcome.exited(0, up=True),
         tail="ok",
-        outbox=StagedLayers(chart_layers_mod.Staged(), outbox),
+        outbox=JoinedOutbox((staged,), caption=staged),
     )
     assert ended is not None
     pending_snaps = ended.get("_pending_chart_snapshots")

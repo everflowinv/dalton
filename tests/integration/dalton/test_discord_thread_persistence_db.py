@@ -43,6 +43,7 @@ from src.dalton import sharing as dalton_sharing
 from src.dalton.app.channels_router import channels_router
 from src.dalton.auth import roles as dalton_roles
 from src.dalton.database import channel_gateway as cg_db
+from src.dalton.database import member_removals as dalton_member_removals
 from src.dalton.database import members as dalton_members
 from src.dalton.database import weixin_multi_account as wx_db
 from src.server.database import pool as db_pool
@@ -131,6 +132,7 @@ async def seeded_env(
     monkeypatch.setattr(wx_db, "get_db_connection", mock_gdc)
     monkeypatch.setattr(dalton_sharing, "get_db_connection", mock_gdc)
     monkeypatch.setattr(dalton_invites, "get_db_connection", mock_gdc)
+    monkeypatch.setattr(dalton_member_removals, "get_db_connection", mock_gdc)
     monkeypatch.setattr(dalton_members, "get_db_connection", mock_gdc)
     monkeypatch.setattr(dalton_roles, "get_db_connection", mock_gdc)
     monkeypatch.setattr(user_db, "get_db_connection", mock_gdc)

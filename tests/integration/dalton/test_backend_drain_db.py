@@ -15,6 +15,7 @@ from src.dalton.autonomy import price_trigger as dalton_pt
 from src.server.database import automation as auto_db
 from src.server.database import backend_drain as drain_db
 from src.packs.finance.database import market_targets as mt_db
+from src.packs.finance.wakeups import fire as finance_wakeup_fire_db
 from src.server.database.runs import outbox as outbox_db
 from src.server.database.wakeups import arm as wakeups_arm
 from src.server.database.wakeups import fire as wakeup_fire_db
@@ -332,7 +333,7 @@ async def test_price_and_wakeup_claimers_respect_drain_and_recover_once(
         #    while claim_outbox_jobs holds delivery until drain stops!
         fired_targets = await mt_db.fire_targets([target_id], 155.0)
         assert [str(r["target_id"]) for r in fired_targets] == [target_id]
-        fired_pw = await wakeup_fire_db.fire_price_wakeups([price_wakeup_id], 155.0)
+        fired_pw = await finance_wakeup_fire_db.fire_price_wakeups([price_wakeup_id], 155.0)
         assert [str(r["wakeup_id"]) for r in fired_pw] == [price_wakeup_id]
 
         # Outbox must NOT claim wakeup or market_target while draining!

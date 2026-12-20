@@ -2147,10 +2147,12 @@ async def test_read_only_reconciliation_exhausted_uncertain_fairness_and_multi_i
                     ),
                 ),
             )
-            # Seed ordinary non-`data:` rows AFTER the 6 exhausted uncertain `data:` rows:
-            # (a) an ordinary `pending` row with `attempt_count = 3` and `error_code = 'delivery_uncertain'`
-            #     (must NOT be excluded by `data:` uncertain rules; transitions to `failed`/`attempts_exhausted`);
-            # (b) an ordinary `failed` row (`attempt_count = 1`, `channel = 'unknown_test_channel'`)
+            # Seed ordinary non-`data:` gateway rows AFTER the 6 exhausted uncertain `data:` rows
+            # (after PR-A retired legacy non-gateway retries, retry_failed_notify_deliveries only
+            # selects data:/report/transport=gateway rows, and skips uncertain pending non-data rows):
+            # (a) an ordinary `pending` gateway row with `attempt_count = 3` and non-uncertain `error_code = 'http_502'`
+            #     (must NOT be starved by `data:` uncertain rows; transitions to `failed`/`attempts_exhausted`);
+            # (b) an ordinary `failed` gateway row (`attempt_count = 1`, `channel = 'unknown_test_channel'`)
             #     (must be claimed and processed by `retry_failed_notify_deliveries` within `limit=5`!).
             await cur.execute(
                 """
@@ -2161,7 +2163,7 @@ async def test_read_only_reconciliation_exhausted_uncertain_fairness_and_multi_i
                 )
                 VALUES
                 (%s, %s, 'briefing:morning', %s, 'feishu', 'feishu:oc_ord_1',
-                 'pending', 3, 'delivery_uncertain', %s,
+                 'pending', 3, 'http_502', %s,
                  NOW() - INTERVAL '25 minutes', NOW() - INTERVAL '25 minutes'),
                 (%s, %s, 'briefing:evening', %s, 'unknown_test_channel', 'unknown:target_1',
                  'failed', 1, 'http_502', %s, NOW(), NOW())
@@ -2170,11 +2172,11 @@ async def test_read_only_reconciliation_exhausted_uncertain_fairness_and_multi_i
                     str(uuid4()),
                     ordinary_exhausted_exec_id,
                     pm_uid,
-                    Jsonb({"title": "Morning Briefing", "summary": "Ordinary non-data pending row"}),
+                    Jsonb({"title": "Morning Briefing", "summary": "Ordinary non-data pending row", "transport": "gateway"}),
                     str(uuid4()),
                     ordinary_retry_exec_id,
                     pm_uid,
-                    Jsonb({"title": "Evening Briefing", "summary": "Ordinary non-data retryable row"}),
+                    Jsonb({"title": "Evening Briefing", "summary": "Ordinary non-data retryable row", "transport": "gateway"}),
                 ),
             )
 

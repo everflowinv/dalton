@@ -469,6 +469,9 @@ async def _run_alembic_upgrade(db_uri: str) -> None:
     await asyncio.to_thread(
         migrate.upgrade, migrate.Postgres(sa_url), migrate.pack_chains()
     )
+    # DALTON-HOOK(dalton-schema): keep Dalton migrations applied even when running upstream tests alone
+    from tests.integration.dalton._isolated_migration_db import upgrade_dalton_to_head  # DALTON-HOOK(dalton-schema)
+    await asyncio.to_thread(upgrade_dalton_to_head, db_uri)  # DALTON-HOOK(dalton-schema)
 
 
 @pytest.fixture(scope="session")
