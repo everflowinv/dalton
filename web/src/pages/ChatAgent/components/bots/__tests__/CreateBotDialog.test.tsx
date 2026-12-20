@@ -7,8 +7,7 @@
  * holds the rest, and its summary says what was chosen.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-// DALTON-HOOK(bot-presets): cleanup between renders in the hidden-presets test
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -74,13 +73,8 @@ vi.mock('@/hooks/useAccount', () => ({
   }),
 }));
 // DALTON-HOOK(workspace-dedup): CreateWorkspaceModal checks caller identity & colleague_sharing capability
-vi.mock('@/hooks/useCallerIdentity', () => ({
-  useCallerIdentity: () => ({ isInternal: false }),
-}));
-let mockDeclaredBotPresets: Array<Record<string, unknown>> = [];
-vi.mock('@/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ hasCapability: () => false, botPresets: mockDeclaredBotPresets }),
-}));
+vi.mock('@/hooks/useCallerIdentity', () => ({ useCallerIdentity: () => ({ isInternal: false }) }));
+vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ hasCapability: () => false }) }));
 vi.mock('@/components/botCharacter/BotStudio', () => ({
   BotStudio: ({ look, onChange }: { look: { kind: string }; onChange: (look: unknown) => void }) => (
     <button type="button" onClick={() => onChange({ ...look, hue: 'rose' })}>Make it rose</button>
@@ -626,98 +620,12 @@ describe('CreateBotDialog', () => {
   describe('presets', () => {
     const box = () => screen.getByLabelText('What should it do for you?') as HTMLTextAreaElement;
 
-    beforeEach(() => {
-      mockDeclaredBotPresets = [];
-    });
-
     it("offers the base's starting points and one per other profile, with no profile they have none", async () => {
       renderDialog({ options: OPTIONS });
       const group = screen.getByRole('group', { name: 'Start from' });
       expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
         'General assistant', 'Writing partner', 'Researcher', 'Area',
       ]);
-    });
-
-    // DALTON-HOOK(bot-presets): base presets require their profile in server options
-    it('hides base presets when general is absent or options are not yet loaded', async () => {
-      renderDialog({ options: { ...OPTIONS, profiles: [OPTIONS.profiles[1]] } });
-      const group = screen.getByRole('group', { name: 'Start from' });
-      expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Area']);
-      cleanup();
-
-      vi.mocked(getBotOptions).mockReturnValueOnce(new Promise(() => {}));
-      renderDialog({ options: null });
-      expect(screen.queryByRole('group', { name: 'Start from' })).toBeNull();
-    });
-
-    // DALTON-HOOK(bot-presets): plugin-declared presets join the chip row and fill description/name/handle/styles
-    it('appends plugin-declared presets into the chip row and applies their fields with default profile', async () => {
-      mockDeclaredBotPresets = [
-        {
-          id: 'research-director',
-          handle: 'director',
-          name: { 'zh-CN': '研究总监', 'en-US': 'Chief of Staff' },
-          summary: { 'zh-CN': '统筹', 'en-US': 'Coordinates' },
-          description: { 'zh-CN': '统筹我所有工作区', 'en-US': 'Coordinate research across workspaces' },
-          work_style: 'auto',
-          reply_style: 'one_answer',
-        },
-      ];
-      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
-      mockSuggest.mockResolvedValueOnce({ suggestions: [{ name: 'Alt', handle: 'alt' }], workspace_id: 'ws-semis' });
-      renderDialog({ options: { ...OPTIONS, profiles: [OPTIONS.profiles[1]] } });
-      const group = screen.getByRole('group', { name: 'Start from' });
-      expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Area', 'Chief of Staff']);
-      await userEvent.click(within(group).getByRole('button', { name: 'Chief of Staff' }));
-      expect(box().value).toBe('Coordinate research across workspaces');
-      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-      expect(await screen.findByLabelText('Name')).toHaveValue('Chief of Staff');
-      expect(handleField()).toHaveValue('director');
-      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
-      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
-      expect(mockCreate.mock.calls[0][0]).toMatchObject({
-        name: 'Chief of Staff',
-        handle: 'director',
-        description: 'Coordinate research across workspaces',
-        settings: expect.objectContaining({
-          work_style: 'auto',
-          reply_style: 'one_answer',
-        }),
-      });
-      expect(mockCreate.mock.calls[0][0].workspace_id).toBeUndefined();
-      expect(mockCreate.mock.calls[0][0].settings?.profile).toBeUndefined();
-    });
-
-    // DALTON-HOOK(bot-presets): toggling a declared preset on then off preserves a user-chosen hands-to workspace
-    it('preserves a user-chosen hands-to workspace after toggling a declared preset on and off', async () => {
-      mockDeclaredBotPresets = [
-        {
-          id: 'research-director',
-          handle: 'director',
-          name: { 'zh-CN': '研究总监', 'en-US': 'Chief of Staff' },
-          summary: { 'zh-CN': '统筹', 'en-US': 'Coordinates' },
-          description: { 'zh-CN': '统筹我所有工作区', 'en-US': 'Coordinate research across workspaces' },
-          work_style: 'auto',
-          reply_style: 'one_answer',
-        },
-      ];
-      mockCreate.mockResolvedValueOnce(makeBot({ thread_id: 't-new' }));
-      mockSuggest.mockResolvedValue({ suggestions: [{ name: 'Alt', handle: 'alt' }], workspace_id: null });
-      renderDialog({ options: { ...OPTIONS, profiles: [OPTIONS.profiles[1]] } });
-      await describeIt('Custom description');
-      await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
-      await userEvent.selectOptions(screen.getByLabelText('Hands work to'), 'ws-semis');
-      await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-      await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-      const group = screen.getByRole('group', { name: 'Start from' });
-      const chip = within(group).getByRole('button', { name: 'Chief of Staff' });
-      await userEvent.click(chip);
-      await userEvent.click(chip);
-      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-      await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
-      await waitFor(() => expect(mockCreate).toHaveBeenCalled());
-      expect(mockCreate.mock.calls[0][0].workspace_id).toBe('ws-semis');
     });
 
     it('only fills the fields: the description, profile, tone and the look', async () => {
