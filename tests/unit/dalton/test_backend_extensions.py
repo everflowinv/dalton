@@ -54,6 +54,7 @@ _EXPECTED_EVERFLOW_TOOL_ORDER: dict[tuple[str, bool], list[str]] = {
         "ingest_company_wiki",
         "ingest_sales_note",
         "ingest_research",
+        "set_workspace_auto_ingest",
         "dalton_mail",
     ],
     ("analyst", True): [
@@ -96,6 +97,7 @@ _EXPECTED_EVERFLOW_TOOL_ORDER: dict[tuple[str, bool], list[str]] = {
         "ingest_company_wiki",
         "ingest_sales_note",
         "ingest_research",
+        "set_workspace_auto_ingest",
         "dalton_mail",
     ],
     ("chief_of_staff", False): [

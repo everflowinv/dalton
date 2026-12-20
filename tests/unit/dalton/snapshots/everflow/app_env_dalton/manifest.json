@@ -1017,6 +1017,7 @@
     "publish_report",
     "report_issue",
     "screen_stocks",
+    "set_workspace_auto_ingest",
     "switch_thread_model",
     "watchlist_apply_table_state",
     "watchlist_manage_columns",

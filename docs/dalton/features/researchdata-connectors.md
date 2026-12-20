@@ -110,7 +110,7 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 2. **单能力注册与聚合源逐项门控**：
    - 每个连接器绑定对应 `CapabilityId`（`alphaengine`、`guidepoint`、`company_wiki`、`sales_notes`、`tmtb`、`funda_ai`、`bbg`、`estimates`、`cn_hk`、`community_sources`、`fund_automations`、`data_jobs`、`transcription`、`conversation_archive`、`feishu_docs`、`channel_discord` 等）。
    - 聚合连接器 `dalton_research_all` 对应任一已启用内部研究源即挂载入口；在服务端执行器内按 `effective_capabilities()` 对当次请求涉及的每个具体来源逐一鉴权。
-3. **前端首屏与运行时能力同步**：`web/src/hooks/useCapabilities.ts` 的 `CAPABILITY_IDS` 与后端 `src/dalton/capabilities.py` 的 `CapabilityId` 保持 1:1 一致；`CORE_DEFAULT_CAPABILITIES` 默认启用公开 `company_wiki`，并在加载 `/api/v1/dalton/capabilities` 后按实际部署配置动态渲染功能入口与自动入库开关（`AutoIngestToggle.tsx` 检查 `company_wiki` 与 `sales_notes`）。
+3. **前端首屏与运行时能力同步**：`web/src/hooks/useCapabilities.ts` 的 `CAPABILITY_IDS` 与后端 `src/dalton/capabilities.py` 的 `CapabilityId` 保持 1:1 一致；`CORE_DEFAULT_CAPABILITIES` 默认启用公开 `company_wiki`，并在加载 `/api/v1/dalton/capabilities` 后按实际部署配置动态渲染功能入口。
 
 ### 3.2 能力关闭时全栈各层的表现
 

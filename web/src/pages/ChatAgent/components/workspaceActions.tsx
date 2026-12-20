@@ -2,10 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-// DALTON-HOOK(workspace-share-entry): Share2 icon, capabilities, and caller identity for workspace sharing menu entry
+// DALTON-HOOK(workspace-share-entry): Share2 icon and sharing entry hook for workspace sharing menu entry
 import { Pin, Pencil, Copy, FolderOutput, Share2, Trash2 } from 'lucide-react';
-import { useCapabilities } from '@/hooks/useCapabilities';
-import { useCallerIdentity } from '@/hooks/useCallerIdentity';
+import { useWorkspaceSharingEntry } from '@/lib/dalton/workspaceSharingEntry';
 import { toast } from '@/components/ui/use-toast';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Computer } from '@/types/api';
@@ -92,14 +91,9 @@ export function WorkspaceMenuItems<W extends MenuWorkspace>({
     !workspace.is_home
     && !!workspace.computer_id
     && liveComputers(computerData?.computers).filter(takesWorkspaces).length >= 2;
-  // DALTON-HOOK(workspace-share-entry): gate sharing entry on colleague_sharing or internal conversation_archive (matching WorkspaceSharingModal)
-  const { hasCapability } = useCapabilities();
-  const identity = useCallerIdentity();
-  const canShareWorkspace =
-    !!onShare
-    && !workspace.is_home
-    && (hasCapability('colleague_sharing')
-      || (hasCapability('conversation_archive') && identity.isInternal));
+  // DALTON-HOOK(workspace-share-entry): gate sharing entry on internal identity and sharing capability
+  const canOpenWorkspaceSharing = useWorkspaceSharingEntry();
+  const canShareWorkspace = !!onShare && !workspace.is_home && canOpenWorkspaceSharing;
   const { Item, Separator } = NAV_MENU_PARTS[menu];
 
   return (

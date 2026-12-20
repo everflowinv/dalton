@@ -19,6 +19,7 @@ from src.dalton.capabilities import (
     is_langsmith_tracing_active,
 )
 from src.dalton.tools.coverage_tools import build_coverage_tools
+from src.dalton.tools.workspace_switch_tools import AUTO_INGEST_CAPABILITIES
 from src.dalton.tools.director_tools import build_director_tools
 from src.dalton.tools.watchlist_tools import build_watchlist_tools
 
@@ -418,6 +419,18 @@ _DALTON_TOOL_REGISTRY_TAIL: tuple[DaltonToolRegistration, ...] = (
         capability=(CapabilityId.COMPANY_WIKI, CapabilityId.SALES_NOTES),
         description="研究资料统一入库路由（Wiki / 销售笔记）",
         kwarg_mode="fs_and_allow_home",
+        single_tool=True,
+    ),
+    DaltonToolRegistration(
+        id="workspace_auto_ingest_tool",
+        module="src.dalton.tools.workspace_switch_tools",
+        builder_name="build_workspace_auto_ingest_tool",
+        tool_names=("set_workspace_auto_ingest",),
+        roles=_ANALYST_ONLY,
+        min_tier="non_external",
+        capability=AUTO_INGEST_CAPABILITIES,
+        description="当前工作区自动入库开关（经确认卡片生效）",
+        kwarg_mode="none",
         single_tool=True,
     ),
     DaltonToolRegistration(

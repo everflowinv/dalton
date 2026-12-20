@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 
 from src.dalton.capabilities import CapabilityId, has_capability
@@ -27,6 +29,7 @@ from src.dalton.confirm_tokens import (
 from src.dalton.turn_origin import is_user_started_turn
 from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.tools.secretary._commands import (
+    InjectedToolCallId,
     decline_command,
     error_command,
     hitl_confirm,
@@ -36,12 +39,13 @@ from src.tools.secretary._commands import (
 logger = logging.getLogger(__name__)
 
 WORKSPACE_SETTING_ACTION_TYPE = "dalton_workspace_setting"
+WORKSPACE_AUTO_INGEST_TOOL_NAME = "set_workspace_auto_ingest"
 
 WorkspaceSettingAction = Literal["get_settings", "set_auto_ingest", "set_team_memory"]
 
 HOME_AUTO_INGEST_ERROR = "自动入库开关仅适用于具体工作区，请提供目标工作区的 workspace_id。"
 
-#: The capabilities the web's auto-filing switch (``AutoIngestToggle``) shows under; any one will do.
+#: Capabilities under which workspace auto-filing applies; any one will do.
 AUTO_INGEST_CAPABILITIES = (CapabilityId.COMPANY_WIKI, CapabilityId.SALES_NOTES)
 
 _CARD_COPY: dict[str, dict[str, str]] = {
@@ -352,8 +356,36 @@ async def workspaces_settings(
     )
 
 
+def build_workspace_auto_ingest_tool() -> BaseTool:
+    """Build the analyst tool that toggles auto-ingest for the current workspace."""
+
+    @tool(WORKSPACE_AUTO_INGEST_TOOL_NAME)
+    async def set_workspace_auto_ingest(
+        enabled: bool,
+        *,
+        config: RunnableConfig = None,  # type: ignore[assignment]
+        tool_call_id: Annotated[str, InjectedToolCallId] = "",
+    ) -> Command:
+        """开关当前工作区的自动入库，只改当前工作区且用户确认后生效。默认关闭时入库要先预览、再等用户确认。"""
+        from src.dalton.tools.knowledge_tools import _extract_run_identity
+
+        user_id, workspace_id, _, _ = _extract_run_identity(config)
+        return await workspaces_settings(
+            user_id or "",
+            "set_auto_ingest",
+            workspace_id,
+            enabled,
+            tool_call_id,
+            config=config,
+        )
+
+    return set_workspace_auto_ingest
+
+
 __all__ = [
+    "WORKSPACE_AUTO_INGEST_TOOL_NAME",
     "WORKSPACE_SETTING_ACTION_TYPE",
+    "build_workspace_auto_ingest_tool",
     "workspaces_pin",
     "workspaces_settings",
 ]
