@@ -66,7 +66,7 @@ PROPRIETARY_TEXT_BLACKLIST: tuple[str, ...] = (
     "everflow",
 )
 
-# Independent list of the 22 Everflow-coupled Dalton skills (not derived from DALTON_SKILL_CAPABILITY_MAP)
+# Independent list of the 21 Everflow-coupled Dalton skills (not derived from DALTON_SKILL_CAPABILITY_MAP)
 EXPLICIT_PROPRIETARY_SKILLS: frozenset[str] = frozenset(
     {
         "dalton-transcript-polish",
@@ -76,7 +76,6 @@ EXPLICIT_PROPRIETARY_SKILLS: frozenset[str] = frozenset(
         "dalton-us-weekly-movers",
         "dalton-x-accounts-daily",
         "dalton-humanoid-robot-weekly",
-        "dalton-weekly-trend-impact-scan",
         "dalton-ct-semi-sentiment",
         "dalton-china-consumer-weekly",
         "dalton-global-consumer-weekly",
@@ -156,7 +155,7 @@ class TestSkillCapabilityInterceptionAndPrune:
             for p in dalton_reg_mod.DALTON_SKILLS_DIR.iterdir()
             if p.is_dir() and not p.name.startswith(".")
         }
-        assert len(disk_skills) == 62
+        assert len(disk_skills) == 61
         assert set(dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.keys()) == disk_skills
 
         for name, req in dalton_reg_mod.DALTON_SKILL_CAPABILITY_MAP.items():

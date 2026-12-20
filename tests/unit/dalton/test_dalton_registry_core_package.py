@@ -87,7 +87,6 @@ _PINNED_SPECS: frozenset[tuple[str, str | None, tuple[str, ...]]] = frozenset({
     ('dalton-us-weekly-movers', None, ('dalton-conventions',)),
     ('dalton-vip-news-alert', None, ('dalton-conventions',)),
     ('dalton-weekly-review', 'weekly-review', ('dalton-conventions', 'run-workflow', 'dalton-model')),
-    ('dalton-weekly-trend-impact-scan', None, ()),
     ('dalton-wiki-auto-ingest', None, ('dalton-conventions',)),
     ('dalton-x-accounts-daily', None, ('dalton-conventions',)),
 })
@@ -153,7 +152,6 @@ _PINNED_CAPABILITIES: dict[str, tuple[str, ...]] = {
     'dalton-us-weekly-movers': ('fund_automations',),
     'dalton-vip-news-alert': ('fund_automations',),
     'dalton-weekly-review': (),
-    'dalton-weekly-trend-impact-scan': ('fund_automations',),
     'dalton-wiki-auto-ingest': ('company_wiki', 'channel_discord'),
     'dalton-x-accounts-daily': ('fund_automations',),
 }

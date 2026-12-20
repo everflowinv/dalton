@@ -13,7 +13,7 @@ Verifies the full Batch 3 surface under Standalone Core (`auth: oss`):
    independently writable (temporary rows cleaned up on exit).
 2. Host -> `backend` container (`uv run --no-sync python -` under
    `APP_ENV=core`, `DALTON_PROFILE=core`):
-   - Skill load-by-name interception (all 22 disabled skills refused by
+   - Skill load-by-name interception (all 21 disabled skills refused by
      `get_skill()` / `build_skill_content()`, Core skills stay loadable).
    - Managed-skill pruning against a real temporary managed-skills directory
      (disabled platform skill removed, active Core + user skills preserved).
@@ -176,7 +176,7 @@ def check_skills_interception() -> dict[str, Any]:
 
     outside = registry.skills_outside_sandbox()
     disabled = dalton_registry.disabled_dalton_skills()
-    assert len(disabled) == 22, f"Expected 22 disabled Dalton skills in Core, got {len(disabled)}"
+    assert len(disabled) == 21, f"Expected 21 disabled Dalton skills in Core, got {len(disabled)}"
     repo_dirs = [str(dalton_registry.DALTON_SKILLS_DIR)]
 
     for name in PROPRIETARY_SKILL_SAMPLES:

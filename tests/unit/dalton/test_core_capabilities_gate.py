@@ -2722,7 +2722,7 @@ class TestBatch3BackendTextAndSkillGates:
 
         # Disabled skills refused on get_skill() and excluded from sandbox sync
         disabled = dr_mod.disabled_dalton_skills()
-        assert len(disabled) == 22
+        assert len(disabled) == 21
         outside = skill_reg_mod.skills_outside_sandbox()
         for name in disabled:
             assert skill_reg_mod.get_skill(name) is None
