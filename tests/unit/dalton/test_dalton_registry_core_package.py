@@ -2,8 +2,9 @@
 skill's command, dependencies and required capabilities come from its own
 ``SKILL.md`` frontmatter.
 
-The pinned tables below are the registry's hand-written tables as they stood
-before the skills declared these fields; the declarations must reproduce them.
+The upstream pinned sets below document the superseded / capability-gated
+upstream skills; Dalton skill specs and capabilities are validated directly
+against ``SKILL.md`` frontmatter and cross-field invariants.
 A release package that strips a skill directory simply has no such skill.
 """
 
@@ -11,6 +12,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from harness.agent.middleware.skills.dalton_registry import (
     _DALTON_SKILL_SPECS,
@@ -22,142 +24,14 @@ from harness.agent.middleware.skills.dalton_registry import (
     is_dalton_skill_enabled,
     is_dalton_skill_hidden,
 )
-from src.dalton.capabilities import CapabilityId
+from src.dalton.capabilities import CapabilityId, effective_capabilities
+from tests.unit.dalton._skill_inventory import (
+    disk_everflow_only_skills,
+    disk_skill_required_capabilities,
+    disk_skill_specs,
+)
 
-EVERFLOW_ONLY = "dalton-ai-app-weekly-monitor"
-
-# (skill, command, depends_on_skills) before skills declared them (lane 389).
-_PINNED_SPECS: frozenset[tuple[str, str | None, tuple[str, ...]]] = frozenset({
-    ('dalton-13f-tracker', None, ('dalton-conventions',)),
-    ('dalton-agenda', None, ('dalton-conventions',)),
-    ('dalton-ai-app-weekly-monitor', None, ('dalton-conventions',)),
-    ('dalton-ai-chain-daily', None, ('dalton-conventions',)),
-    ('dalton-ai-finance-daily', None, ()),
-    ('dalton-bdc-analyst', None, ()),
-    ('dalton-bullbear', 'bullbear', ('dalton-conventions', 'run-workflow')),
-    ('dalton-bullbear-tracker', None, ('dalton-thesis-delta', 'dalton-conventions', 'dalton-model')),
-    ('dalton-call', 'dalton-call', ('dalton-conventions',)),
-    ('dalton-check-deck', 'dalton-check-deck', ('dalton-conventions',)),
-    ('dalton-check-model', 'dalton-check-model', ('dalton-conventions',)),
-    ('dalton-china-consumer-weekly', None, ('dalton-conventions',)),
-    ('dalton-company-background', 'dalton-company-background', ('dalton-conventions',)),
-    ('dalton-company-profile', 'dalton-company-profile', ('dalton-conventions',)),
-    ('dalton-competitive-analysis', 'dalton-competitive-analysis', ('dalton-conventions',)),
-    ('dalton-comps-analysis', 'dalton-comps-analysis', ('dalton-conventions',)),
-    ('dalton-conventions', None, ()),
-    ('dalton-ct-semi-sentiment', None, ()),
-    ('dalton-daily-filing-alert', None, ('dalton-conventions',)),
-    ('dalton-earnings-calendar', 'dalton-earnings-calendar', ('dalton-conventions',)),
-    ('dalton-earnings-calendar-sync', None, ('dalton-conventions',)),
-    ('dalton-earnings-deep', 'dalton-earnings-deep', ('dalton-conventions', 'dalton-model', 'run-workflow')),
-    ('dalton-earnings-flash', 'dalton-earnings-flash', ('dalton-conventions', 'dalton-model')),
-    ('dalton-earnings-preview', 'dalton-earnings-preview', ('dalton-conventions', 'dalton-model')),
-    ('dalton-filing-review', 'dalton-filing-review', ('dalton-conventions',)),
-    ('dalton-financial-lenses', 'dalton-financial-lenses', ('dalton-conventions',)),
-    ('dalton-full-coverage', 'full-coverage', ('dalton-conventions', 'dalton-model', 'dalton-comps-analysis', 'run-workflow')),
-    ('dalton-global-consumer-weekly', None, ('dalton-conventions',)),
-    ('dalton-humanoid-robot-weekly', None, ('dalton-conventions',)),
-    ('dalton-idea-generation', 'dalton-idea-generation', ('dalton-conventions', 'dalton-knowledge')),
-    ('dalton-impact-analysis', 'dalton-impact-analysis', ('dalton-conventions',)),
-    ('dalton-init-company', 'dalton-init-company', ('dalton-conventions',)),
-    ('dalton-init-sector', None, ('dalton-conventions', 'dalton-knowledge')),
-    ('dalton-initial-coverage', 'initial-coverage', ('dalton-conventions', 'dalton-comps-analysis', 'run-workflow')),
-    ('dalton-knowledge', None, ('dalton-conventions', 'dalton-idea-generation')),
-    ('dalton-language', None, ()),
-    ('dalton-mark-weekly-newenergy', None, ('dalton-conventions',)),
-    ('dalton-market-digest', None, ()),
-    ('dalton-market-watch', 'dalton-market-watch', ('dalton-conventions',)),
-    ('dalton-model', 'dalton-model', ('dalton-conventions',)),
-    ('dalton-onboarding', None, ()),
-    ('dalton-option-put-skew', None, ()),
-    ('dalton-pm-qa', 'pm-qa', ('dalton-conventions',)),
-    ('dalton-podcast-weekly', None, ()),
-    ('dalton-portfolio-diagnosis', 'dalton-portfolio-diagnosis', ('dalton-conventions',)),
-    ('dalton-publish', 'dalton-publish', ('dalton-conventions',)),
-    ('dalton-research-director', 'dalton-director', ('dalton-conventions',)),
-    ('dalton-richard-coverage-weekly', None, ()),
-    ('dalton-sector-delta', None, ('dalton-conventions', 'dalton-knowledge', 'dalton-agenda')),
-    ('dalton-short-screen', None, ()),
-    ('dalton-stock-move', 'dalton-stock-move', ('dalton-conventions', 'dalton-model')),
-    ('dalton-thesis-delta', 'dalton-thesis-delta', ('dalton-conventions', 'dalton-model')),
-    ('dalton-tmeet-weekly-minutes', None, ('dalton-conventions',)),
-    ('dalton-tob-industry-weekly', None, ('dalton-conventions',)),
-    ('dalton-topic-research', 'topic-research', ('dalton-conventions', 'run-workflow')),
-    ('dalton-transcript-polish', 'transcribe', ('dalton-conventions',)),
-    ('dalton-us-weekly-movers', None, ('dalton-conventions',)),
-    ('dalton-vip-news-alert', None, ('dalton-conventions',)),
-    ('dalton-weekly-review', 'weekly-review', ('dalton-conventions', 'run-workflow', 'dalton-model')),
-    ('dalton-wiki-auto-ingest', None, ('dalton-conventions',)),
-    ('dalton-x-accounts-daily', None, ('dalton-conventions',)),
-})
-
-# skill -> required capability values (empty = every deployment).
-_PINNED_CAPABILITIES: dict[str, tuple[str, ...]] = {
-    'dalton-13f-tracker': ('fund_automations',),
-    'dalton-agenda': (),
-    'dalton-ai-app-weekly-monitor': ('fund_automations',),
-    'dalton-ai-chain-daily': ('fund_automations',),
-    'dalton-ai-finance-daily': ('fund_automations',),
-    'dalton-bdc-analyst': (),
-    'dalton-bullbear': (),
-    'dalton-bullbear-tracker': ('fund_automations',),
-    'dalton-call': (),
-    'dalton-check-deck': (),
-    'dalton-check-model': (),
-    'dalton-china-consumer-weekly': ('fund_automations',),
-    'dalton-company-background': (),
-    'dalton-company-profile': (),
-    'dalton-competitive-analysis': (),
-    'dalton-comps-analysis': (),
-    'dalton-conventions': (),
-    'dalton-ct-semi-sentiment': ('fund_automations',),
-    'dalton-daily-filing-alert': ('fund_automations',),
-    'dalton-earnings-calendar': (),
-    'dalton-earnings-calendar-sync': (),
-    'dalton-earnings-deep': (),
-    'dalton-earnings-flash': (),
-    'dalton-earnings-preview': (),
-    'dalton-filing-review': (),
-    'dalton-financial-lenses': (),
-    'dalton-full-coverage': (),
-    'dalton-global-consumer-weekly': ('fund_automations',),
-    'dalton-humanoid-robot-weekly': ('fund_automations',),
-    'dalton-idea-generation': (),
-    'dalton-impact-analysis': (),
-    'dalton-init-company': (),
-    'dalton-init-sector': (),
-    'dalton-initial-coverage': (),
-    'dalton-knowledge': (),
-    'dalton-language': (),
-    'dalton-mark-weekly-newenergy': ('fund_automations',),
-    'dalton-market-digest': ('fund_automations',),
-    'dalton-market-watch': (),
-    'dalton-model': (),
-    'dalton-onboarding': (),
-    'dalton-option-put-skew': (),
-    'dalton-pm-qa': (),
-    'dalton-podcast-weekly': ('fund_automations',),
-    'dalton-portfolio-diagnosis': (),
-    'dalton-publish': (),
-    'dalton-research-director': (),
-    'dalton-richard-coverage-weekly': ('fund_automations',),
-    'dalton-sector-delta': (),
-    'dalton-short-screen': (),
-    'dalton-stock-move': (),
-    'dalton-thesis-delta': (),
-    'dalton-tmeet-weekly-minutes': ('fund_automations', 'feishu_docs'),
-    'dalton-tob-industry-weekly': ('fund_automations',),
-    'dalton-topic-research': (),
-    'dalton-transcript-polish': ('transcription',),
-    'dalton-us-weekly-movers': ('fund_automations',),
-    'dalton-vip-news-alert': ('fund_automations',),
-    'dalton-weekly-review': (),
-    'dalton-wiki-auto-ingest': ('company_wiki', 'channel_discord'),
-    'dalton-x-accounts-daily': ('fund_automations',),
-}
-
-
-# Upstream skills hidden as superseded (19 via Dalton `supersedes_upstream` +
+# Upstream skills hidden as superseded (via Dalton `supersedes_upstream` +
 # `order-execution` under `DALTON-HOOK(hide-trading)`).
 _PINNED_SUPERSEDED: frozenset[str] = frozenset({
     "3-statements", "catalyst-calendar", "check-deck", "check-model",
@@ -189,8 +63,24 @@ def _set_profile(monkeypatch: pytest.MonkeyPatch, profile: str) -> None:
         monkeypatch.delenv("DALTON_PROFILE", raising=False)
 
 
-def test_declared_specs_match_the_pinned_table():
-    assert frozenset(_DALTON_SKILL_SPECS) == _PINNED_SPECS
+def _write_synthetic_skill(
+    skills_dir: Path,
+    name: str,
+    frontmatter: dict,
+    *,
+    raw_extra: str = "",
+) -> Path:
+    skill_dir = skills_dir / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    header = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).rstrip()
+    (skill_dir / "SKILL.md").write_text(f"---\n{header}\n{raw_extra}---\n# {name}\n", encoding="utf-8")
+    return skill_dir
+
+
+def test_declared_specs_match_skill_frontmatter():
+    expected = disk_skill_specs(DALTON_SKILLS_DIR)
+    assert expected
+    assert list(_DALTON_SKILL_SPECS) == expected
 
 
 def test_declared_superseded_upstream_skills_match_the_pinned_set():
@@ -248,14 +138,16 @@ def test_superseded_upstream_skills_stay_excluded_from_gated_upstream_skills(
     assert gated.isdisjoint(SUPERSEDED_UPSTREAM_SKILLS)
 
 
-def test_declared_capabilities_match_the_pinned_table():
+def test_declared_capabilities_match_skill_frontmatter():
+    expected = disk_skill_required_capabilities(DALTON_SKILLS_DIR)
+    assert expected
     actual = {
         name: tuple(cap.value for cap in (req if isinstance(req, tuple) else (req,)))
         if req is not None
         else ()
         for name, req in DALTON_SKILL_CAPABILITY_MAP.items()
     }
-    assert actual == _PINNED_CAPABILITIES
+    assert actual == expected
 
 
 @pytest.mark.parametrize(
@@ -410,9 +302,118 @@ def test_a_stripped_skill_directory_is_omitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
 ):
     _set_profile(monkeypatch, profile)
-    defs = build_dalton_skill_definitions(_copy_skills(tmp_path, EVERFLOW_ONLY))
-    assert EVERFLOW_ONLY not in defs
-    assert "dalton-conventions" in defs
+    skills_dir = tmp_path / "skills"
+    _write_synthetic_skill(
+        skills_dir,
+        "synth-core",
+        {"name": "synth-core", "description": "Core skill"},
+    )
+    stripped_dir = _write_synthetic_skill(
+        skills_dir,
+        "synth-everflow",
+        {
+            "name": "synth-everflow",
+            "description": "Everflow-only skill",
+            "release": "everflow_only",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-everflow-report"],
+        },
+    )
+    assert set(build_dalton_skill_definitions(skills_dir)) == {"synth-core", "synth-everflow"}
+
+    shutil.rmtree(stripped_dir)
+    defs = build_dalton_skill_definitions(skills_dir)
+    assert "synth-everflow" not in defs
+    assert "synth-core" in defs
+
+
+def test_removing_synthetic_skill_dir_updates_derived_inventories(tmp_path: Path):
+    """Synthesized skills in tmp_path verify removal, inline YAML comments,
+    specific capability gating, and .release_trimmed without naming repo skills."""
+    from tests.unit.dalton import _skill_inventory as inv
+
+    skills_dir = tmp_path / "skills"
+    _write_synthetic_skill(
+        skills_dir,
+        "synth-core",
+        {"name": "synth-core", "description": "Core skill"},
+    )
+    _write_synthetic_skill(
+        skills_dir,
+        "synth-commented",
+        {"name": "synth-commented", "description": "Gated with inline comment"},
+        raw_extra="requires_capabilities: [fund_automations]  # disabled in core\n",
+    )
+    removed_dir = _write_synthetic_skill(
+        skills_dir,
+        "synth-removable",
+        {
+            "name": "synth-removable",
+            "description": "Removable report skill",
+            "release": "everflow_only",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-removable-report"],
+        },
+    )
+    (skills_dir / ".release_trimmed").write_text("synth-trimmed-only\n", encoding="utf-8")
+
+    # Present before deletion; YAML comment parsed accurately; .release_trimmed included.
+    assert inv.disk_skill_names(skills_dir) == ["synth-commented", "synth-core", "synth-removable"]
+    assert inv.disk_skill_required_capabilities(skills_dir)["synth-commented"] == ("fund_automations",)
+    assert inv.disk_everflow_only_skills(skills_dir) == ("synth-removable",)
+    assert inv.disk_report_skill_names(skills_dir) == frozenset({"synth-removable"})
+    assert inv.disk_report_profiles(skills_dir) == frozenset({"synth-removable-report"})
+    assert inv.disk_disabled_skills(frozenset(), skills_dir) == frozenset(
+        {"synth-commented", "synth-removable", "synth-trimmed-only"}
+    )
+    assert inv.disk_disabled_skills(frozenset({CapabilityId.FUND_AUTOMATIONS}), skills_dir) == frozenset(
+        {"synth-trimmed-only"}
+    )
+
+    shutil.rmtree(removed_dir)
+    defs = build_dalton_skill_definitions(skills_dir)
+    assert sorted(defs) == ["synth-commented", "synth-core"]
+    assert inv.disk_skill_names(skills_dir) == ["synth-commented", "synth-core"]
+    assert [s[0] for s in inv.disk_skill_specs(skills_dir)] == ["synth-commented", "synth-core"]
+    assert "synth-removable" not in inv.disk_skill_required_capabilities(skills_dir)
+    assert "synth-removable" not in inv.disk_capability_gated_skills(skills_dir)
+    assert inv.disk_everflow_only_skills(skills_dir) == ()
+    assert inv.disk_report_skill_names(skills_dir) == frozenset()
+    assert inv.disk_disabled_skills(frozenset(), skills_dir) == frozenset(
+        {"synth-commented", "synth-trimmed-only"}
+    )
+
+
+def test_everflow_only_skills_declare_capabilities_and_are_disabled_in_core(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from harness.agent.middleware.skills.dalton_registry import disabled_dalton_skills
+    from src.config.core import clear_config_cache
+    from src.dalton.profile import DeploymentProfile
+    from src.dalton.settings import get_dalton_config
+
+    _set_profile(monkeypatch, "core")
+    clear_config_cache()
+    get_dalton_config.cache_clear()
+    try:
+        core_caps = effective_capabilities(
+            profile=DeploymentProfile.CORE,
+            environ={},
+            yaml_capabilities={},
+        )
+        everflow_only = disk_everflow_only_skills(DALTON_SKILLS_DIR)
+        assert everflow_only
+        req_map = disk_skill_required_capabilities(DALTON_SKILLS_DIR)
+        disabled = disabled_dalton_skills(capabilities=core_caps)
+        for name in everflow_only:
+            assert req_map[name], f"{name} declares release: everflow_only without requires_capabilities"
+            assert not is_dalton_skill_enabled(name, capabilities=core_caps), (
+                f"{name} is everflow_only yet enabled under Core default capabilities"
+            )
+            assert name in disabled, f"{name} missing from disabled_dalton_skills() in Core"
+    finally:
+        clear_config_cache()
+        get_dalton_config.cache_clear()
 
 
 def test_a_skill_directory_without_skill_md_fails_loud(tmp_path: Path):

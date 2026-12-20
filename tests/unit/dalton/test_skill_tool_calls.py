@@ -16,6 +16,7 @@ import pytest
 from src.dalton.tools import build_dalton_tools
 from src.dalton.web_search.x_search_direct import build_direct_x_search_tool
 from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
+from tests.unit.dalton._skill_inventory import disk_report_skill_names
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILLS_ROOT = REPO_ROOT / "plugins" / "dalton" / "skills"
@@ -39,30 +40,7 @@ BATCH2_SKILL_DIRS: frozenset[str] = frozenset(
 AUTOMATION_TURN_SKILL_FILES: frozenset[str] = frozenset(
     {"dalton-conventions/references/general-card-report.md"}
 )
-AUTOMATION_TURN_SKILL_DIRS: frozenset[str] = frozenset(
-    {
-        "dalton-ai-app-weekly-monitor",
-        "dalton-ai-chain-daily",
-        "dalton-ai-finance-daily",
-        "dalton-bullbear-tracker",
-        "dalton-china-consumer-weekly",
-        "dalton-ct-semi-sentiment",
-        "dalton-daily-filing-alert",
-        "dalton-earnings-calendar-sync",
-        "dalton-global-consumer-weekly",
-        "dalton-humanoid-robot-weekly",
-        "dalton-mark-weekly-newenergy",
-        "dalton-market-digest",
-        "dalton-podcast-weekly",
-        "dalton-richard-coverage-weekly",
-        "dalton-tmeet-weekly-minutes",
-        "dalton-tob-industry-weekly",
-        "dalton-us-weekly-movers",
-        "dalton-vip-news-alert",
-        "dalton-wiki-auto-ingest",
-        "dalton-x-accounts-daily",
-    }
-)
+AUTOMATION_TURN_SKILL_DIRS: frozenset[str] = disk_report_skill_names(SKILLS_ROOT)
 
 # Explicit known exceptions in Batch 2 skills (all resolved in Batch 2).
 KNOWN_BATCH2_EXCEPTIONS: dict[tuple[str, int, str], dict[str, str]] = {}

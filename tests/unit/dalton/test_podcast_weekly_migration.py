@@ -56,6 +56,7 @@ from harness.agent.middleware.skills.dalton_registry import (
     DALTON_SKILL_DEFINITIONS,
     _DALTON_SKILL_SPECS,
 )
+from tests.unit.dalton._skill_inventory import disk_skill_specs
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OVERLAY_CLI_PATH = (
@@ -710,8 +711,10 @@ def test_dalton_podcast_weekly_skill_contract_and_safety() -> None:
     assert len(fm["description"]) <= 120
     assert "触发词" not in fm["description"]
 
+    expected_specs = disk_skill_specs()
+    assert expected_specs
     assert ("dalton-podcast-weekly", None, ()) in _DALTON_SKILL_SPECS
-    assert len(_DALTON_SKILL_SPECS) == 61
+    assert list(_DALTON_SKILL_SPECS) == expected_specs
     assert "dalton-podcast-weekly" in DALTON_SKILL_DEFINITIONS
     assert "dalton-podcast-weekly" in builtin_skills()
     assert "podcast-weekly" in REPORT_PROFILES

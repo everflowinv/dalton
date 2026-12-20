@@ -299,6 +299,7 @@ def test_frontmatter_registry_profile_and_hard_rule() -> None:
         _DALTON_SKILL_SPECS,
         read_skill_description,
     )
+    from tests.unit.dalton._skill_inventory import disk_skill_specs
 
     text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")
@@ -311,8 +312,10 @@ def test_frontmatter_registry_profile_and_hard_rule() -> None:
     assert description == read_skill_description(SKILL_NAME)
     assert len(description) <= 120
     assert "触发词" not in description
+    expected_specs = disk_skill_specs()
+    assert expected_specs
     assert (SKILL_NAME, None, ("dalton-conventions",)) in _DALTON_SKILL_SPECS
-    assert len(_DALTON_SKILL_SPECS) == 61
+    assert list(_DALTON_SKILL_SPECS) == expected_specs
     assert PROFILE in REPORT_PROFILES
     body, _heading, rules = text.partition("## 撰写硬规则")
     assert text.count("## 撰写硬规则") == 1

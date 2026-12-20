@@ -23,46 +23,87 @@ from src.dalton.database.automation_reports import (
 from src.dalton.report_skills import clear_report_skills_cache, report_skills
 from src.dalton.services import report_delivery as rd
 from src.dalton.watchlist import task_owner
+from tests.unit.dalton._skill_inventory import disk_skill_frontmatter
 
-# One-time expectation: the hard-coded tables these declarations replaced.
-_FORMER_EXACT_SKILL_TO_PROFILE = {
-    "dalton-ai-finance-daily": "ai-finance-daily",
-    "dalton-us-weekly-movers": "us-weekly-movers",
-    "dalton-x-accounts-daily": "x-accounts-daily",
-    "dalton-humanoid-robot-weekly": "humanoid-robot-weekly",
-    "dalton-ct-semi-sentiment": "ct-semi-sentiment",
-    "dalton-china-consumer-weekly": "china-consumer-weekly",
-    "dalton-global-consumer-weekly": "global-consumer-weekly",
-    "dalton-daily-filing-alert": "daily-filing-alert",
-    "dalton-tob-industry-weekly": "tob-industry-weekly",
-    "dalton-vip-news-alert": "vip-news-alert",
-    "dalton-mark-weekly-newenergy": "mark-weekly-newenergy",
-    "dalton-tmeet-weekly-minutes": "tmeet-weekly-minutes",
-    "dalton-ai-app-weekly-monitor": "ai-app-weekly",
-    "dalton-ai-chain-daily": "ai-chain-daily",
-    "dalton-earnings-calendar-sync": "earnings-calendar-sync",
-    "dalton-richard-coverage-weekly": "richard-coverage-weekly",
-    "dalton-wiki-auto-ingest": "wiki-auto-ingest",
-    "dalton-podcast-weekly": "podcast-weekly",
-}
-# Former ``_STATIC_REPORT_PROFILES`` in ``automation_reports.py``.
-_FORMER_STATIC_REPORT_PROFILES = {
-    *_FORMER_EXACT_SKILL_TO_PROFILE.values(),
-    "market-digest-am",
-    "market-digest-pm",
-    "market-alert-ta-screen",
-}
-_FORMER_OWNER_WATCHLIST_REPORT_PROFILES = {
-    "earnings-calendar-sync",
-    "richard-coverage-weekly",
-}
-_FORMER_OWNER_WATCHLIST_SKILLS = {
-    "dalton-earnings-calendar-sync",
-    "dalton-richard-coverage-weekly",
-}
+
+def _use_synthetic_skills_dir(monkeypatch: pytest.MonkeyPatch, skills_dir: Path) -> None:
+    declared = dalton_registry.loaded_dalton_skill_frontmatter(skills_dir)
+    cap_map = {
+        name: dalton_registry._capability_requirement(
+            dalton_registry._capabilities(meta.get("requires_capabilities"))
+        )
+        for name, meta in declared.items()
+    }
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    monkeypatch.setattr(dalton_registry, "_DECLARED", declared)
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILL_CAPABILITY_MAP", cap_map)
+    clear_report_skills_cache()
+
+
+def _write_skill(skills_dir: Path, name: str, frontmatter: dict) -> Path:
+    import yaml
+
+    skill_dir = skills_dir / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    header = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).rstrip()
+    (skill_dir / "SKILL.md").write_text(f"---\n{header}\n---\n# {name}\n", encoding="utf-8")
+    return skill_dir
+
+
+def _declared_report_expectations() -> dict[str, object]:
+    fm = disk_skill_frontmatter(dalton_registry.DALTON_SKILLS_DIR)
+    exact_skill_to_profile: dict[str, str] = {}
+    multi_skills: set[str] = set()
+    static_profiles: set[str] = set()
+    labels: dict[str, tuple[str, str]] = {}
+    owner_skills: set[str] = set()
+    owner_profiles: set[str] = set()
+    industry_skills: set[str] = set()
+    industry_profiles: set[str] = set()
+    inferences: dict[str, str] = {}
+    skill_static_profiles: dict[str, tuple[str, ...]] = {}
+
+    for name, meta in fm.items():
+        rp = tuple(str(p).strip() for p in (meta.get("report_profiles") or ()) if str(p).strip())
+        hp = tuple(str(p).strip() for p in (meta.get("helper_report_profiles") or ()) if str(p).strip())
+        provider = meta.get("report_profiles_provider")
+        inference = meta.get("report_profile_inference")
+        if rp and not provider and not inference and len(rp) == 1:
+            exact_skill_to_profile[name] = rp[0]
+        elif provider or inference or len(rp) > 1:
+            multi_skills.add(name)
+        if not provider and rp:
+            skill_static_profiles[name] = rp
+        if inference:
+            inferences[name] = str(inference)
+        static_profiles.update(rp)
+        static_profiles.update(hp)
+        for profile, lbl in (meta.get("report_profile_labels") or {}).items():
+            labels[str(profile)] = (lbl["zh-CN"], lbl["en-US"])
+        if meta.get("reads_owner_watchlist"):
+            owner_skills.add(name)
+            owner_profiles.update(rp)
+        if meta.get("report_radar") == "industry_weekly":
+            industry_skills.add(name)
+            industry_profiles.update(rp)
+
+    assert static_profiles
+    assert labels
+    return {
+        "exact": exact_skill_to_profile,
+        "multi": multi_skills,
+        "static_skill_profiles": skill_static_profiles,
+        "inferences": inferences,
+        "static_profiles": static_profiles,
+        "labels": labels,
+        "owner_skills": owner_skills,
+        "owner_profiles": owner_profiles,
+        "industry_skills": industry_skills,
+        "industry_profiles": industry_profiles,
+    }
+
 
 _AUTO_UUID = "11111111-2222-3333-4444-555555555555"
-_STRIPPED = "dalton-ai-app-weekly-monitor"
 
 
 @pytest.fixture(autouse=True)
@@ -81,32 +122,29 @@ def _tracker_config():
     )
 
 
-def test_declared_mapping_matches_former_hard_coded_tables() -> None:
-    bullbear_report_profiles = _tracker_config().bullbear_report_profiles
-
+def test_declared_mapping_matches_skill_frontmatter() -> None:
+    expected = _declared_report_expectations()
     declared = report_skills()
-    multi = {
-        "dalton-bullbear-tracker": bullbear_report_profiles(),
-        "dalton-market-digest": ("market-digest-am", "market-digest-pm"),
-    }
-    assert set(declared) == set(_FORMER_EXACT_SKILL_TO_PROFILE) | set(multi)
-    for skill, profile in _FORMER_EXACT_SKILL_TO_PROFILE.items():
+
+    assert set(declared) == set(expected["exact"]) | set(expected["multi"])
+    for skill, profile in expected["exact"].items():
         assert declared[skill].profiles() == (profile,)
-    for skill, profiles in multi.items():
+    for skill, profiles in expected["static_skill_profiles"].items():
         assert declared[skill].profiles() == profiles
-    assert declared["dalton-bullbear-tracker"].inference == "ticker"
-    assert declared["dalton-market-digest"].inference == "am_pm"
+    for skill, inference in expected["inferences"].items():
+        assert declared[skill].inference == inference
 
     owner = [s for s in declared.values() if s.reads_owner_watchlist]
-    assert {s.name for s in owner} == _FORMER_OWNER_WATCHLIST_SKILLS
-    assert {p for s in owner for p in s.profiles()} == _FORMER_OWNER_WATCHLIST_REPORT_PROFILES
+    assert {s.name for s in owner} == expected["owner_skills"]
+    assert {p for s in owner for p in s.profiles()} == expected["owner_profiles"]
 
 
-def test_report_profiles_match_former_list_in_everflow() -> None:
+def test_report_profiles_match_skill_frontmatter_in_everflow() -> None:
     bullbear_report_profiles = _tracker_config().bullbear_report_profiles
+    expected = _declared_report_expectations()
 
     assert set(REPORT_PROFILES) == (
-        _FORMER_STATIC_REPORT_PROFILES
+        expected["static_profiles"]
         | set(bullbear_report_profiles())
         | {GENERAL_CARD_REPORT_PROFILE}
     )
@@ -185,18 +223,59 @@ def test_ticker_inference_uses_each_skill_own_candidates(
     assert exc_info.value.code == "unsupported_ticker"
 
 
-def test_am_pm_inference_reads_declaration() -> None:
-    inst = "完整读取并执行 dalton-market-digest/SKILL.md"
-    assert rd.infer_report_profile(f"{inst} 晨报")[0] == "market-digest-am"
-    assert rd.infer_report_profile(f"{inst} 晚报")[0] == "market-digest-pm"
+def test_am_pm_inference_reads_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skills_dir = tmp_path / "skills"
+    _write_skill(
+        skills_dir,
+        "synth-ampm-digest",
+        {
+            "name": "synth-ampm-digest",
+            "description": "Synthetic AM/PM digest",
+            "report_profiles": ["synth-digest-am", "synth-digest-pm"],
+            "report_profile_inference": "am_pm",
+        },
+    )
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    clear_report_skills_cache()
+
+    inst = "完整读取并执行 synth-ampm-digest/SKILL.md"
+    assert rd.infer_report_profile(f"{inst} 晨报")[0] == "synth-digest-am"
+    assert rd.infer_report_profile(f"{inst} 晚报")[0] == "synth-digest-pm"
     assert rd.infer_report_profile(inst)[0] is None
 
 
-def test_only_declared_shared_helper_path_is_exempt() -> None:
-    inst = "python dalton-bullbear-tracker/scripts/md_to_report_cards.py --in x.md"
+def test_only_declared_shared_helper_path_is_exempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skills_dir = tmp_path / "skills"
+    _write_skill(
+        skills_dir,
+        "synth-helper-owner",
+        {
+            "name": "synth-helper-owner",
+            "description": "Owns shared helper",
+            "report_profiles": ["synth-owner"],
+            "shared_helper_scripts": ["scripts/md_to_report_cards.py"],
+        },
+    )
+    _write_skill(
+        skills_dir,
+        "synth-other-report",
+        {
+            "name": "synth-other-report",
+            "description": "Other report skill",
+            "report_profiles": ["synth-other"],
+        },
+    )
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    clear_report_skills_cache()
+
+    inst = "python synth-helper-owner/scripts/md_to_report_cards.py --in x.md"
     assert rd.extract_report_skills(inst) == []
-    other = "python dalton-market-digest/scripts/md_to_report_cards.py --in x.md"
-    assert rd.extract_report_skills(other) == ["dalton-market-digest"]
+    other = "python synth-other-report/scripts/md_to_report_cards.py --in x.md"
+    assert rd.extract_report_skills(other) == ["synth-other-report"]
 
 
 @pytest.mark.asyncio
@@ -208,12 +287,29 @@ async def test_core_package_without_skill_does_not_reject_route_for_task_naming_
 
     _core_profile(monkeypatch)
     skills_dir = tmp_path / "skills"
-    shutil.copytree(dalton_registry.DALTON_SKILLS_DIR, skills_dir)
-    shutil.rmtree(skills_dir / _STRIPPED)
+    _write_skill(
+        skills_dir,
+        "synth-kept",
+        {"name": "synth-kept", "description": "Kept report", "report_profiles": ["synth-kept"]},
+    )
+    stripped_name = "synth-stripped-report"
+    stripped_dir = _write_skill(
+        skills_dir,
+        stripped_name,
+        {
+            "name": stripped_name,
+            "description": "Stripped report",
+            "release": "everflow_only",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-stripped"],
+        },
+    )
+    shutil.rmtree(stripped_dir)
     monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    clear_report_skills_cache()
 
-    instruction = f"按 {_STRIPPED} 的步骤整理本周 AI 应用变化"
-    assert _STRIPPED not in report_skills()
+    instruction = f"按 {stripped_name} 的步骤整理本周变化"
+    assert stripped_name not in report_skills()
     assert rd.extract_report_skills(instruction) == []
     assert rd.instruction_uses_report_skill(instruction) is False
 
@@ -247,17 +343,30 @@ def _core_profile(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.asyncio
 async def test_capability_off_skill_does_not_reject_route_for_task_naming_it(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from src.dalton.llm import model_prefs as model_prefs_mod
     from src.server.database import automation as auto_db
 
     _core_profile(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
-    instruction = "完整读取并执行 dalton-market-digest/SKILL.md，定时摘要"
-    assert "dalton-market-digest" not in report_skills()
+    skills_dir = tmp_path / "skills"
+    _write_skill(
+        skills_dir,
+        "synth-gated-digest",
+        {
+            "name": "synth-gated-digest",
+            "description": "Gated digest",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-digest-am"],
+        },
+    )
+    _use_synthetic_skills_dir(monkeypatch, skills_dir)
+
+    instruction = "完整读取并执行 synth-gated-digest/SKILL.md，定时摘要"
+    assert "synth-gated-digest" not in report_skills()
     assert rd.instruction_uses_report_skill(instruction) is False
-    assert "market-digest-am" not in REPORT_PROFILES
+    assert "synth-digest-am" not in REPORT_PROFILES
 
     monkeypatch.setattr(
         auto_db,
@@ -288,72 +397,72 @@ def test_core_package_rejects_profile_of_stripped_skill(
     _core_profile(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     skills_dir = tmp_path / "skills"
-    shutil.copytree(dalton_registry.DALTON_SKILLS_DIR, skills_dir)
-    shutil.rmtree(skills_dir / "dalton-richard-coverage-weekly")
+    _write_skill(
+        skills_dir,
+        "synth-kept-report",
+        {
+            "name": "synth-kept-report",
+            "description": "Kept report",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-kept-profile"],
+        },
+    )
+    stripped_dir = _write_skill(
+        skills_dir,
+        "synth-stripped-owner",
+        {
+            "name": "synth-stripped-owner",
+            "description": "Stripped owner report",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-stripped-profile"],
+        },
+    )
     monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    clear_report_skills_cache()
+    assert "synth-stripped-profile" in REPORT_PROFILES
 
-    assert "richard-coverage-weekly" not in REPORT_PROFILES
-    assert "ai-finance-daily" in REPORT_PROFILES
+    shutil.rmtree(stripped_dir)
+    clear_report_skills_cache()
+    assert "synth-stripped-profile" not in REPORT_PROFILES
+    assert "synth-kept-profile" in REPORT_PROFILES
 
 
-def test_owner_watchlist_follows_declaration() -> None:
+def test_owner_watchlist_follows_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skills_dir = tmp_path / "skills"
+    _write_skill(
+        skills_dir,
+        "synth-owner-skill",
+        {
+            "name": "synth-owner-skill",
+            "description": "Reads owner watchlist",
+            "report_profiles": ["synth-owner-profile"],
+            "reads_owner_watchlist": True,
+        },
+    )
+    _write_skill(
+        skills_dir,
+        "synth-plain-report",
+        {
+            "name": "synth-plain-report",
+            "description": "Plain report",
+            "report_profiles": ["synth-plain-profile"],
+        },
+    )
+    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    clear_report_skills_cache()
+
     base = {"scope": "company", "user_id": "company"}
     assert task_owner.automation_uses_owner_watchlist(
-        {**base, "metadata": {"report_profile": {"profile": "earnings-calendar-sync"}}}
+        {**base, "metadata": {"report_profile": {"profile": "synth-owner-profile"}}}
     )
     assert task_owner.automation_uses_owner_watchlist(
-        {**base, "metadata": {}, "instruction": "run dalton-richard-coverage-weekly"}
+        {**base, "metadata": {}, "instruction": "run synth-owner-skill"}
     )
     assert not task_owner.automation_uses_owner_watchlist(
-        {**base, "metadata": {"report_profile": {"profile": "daily-filing-alert"}}}
+        {**base, "metadata": {"report_profile": {"profile": "synth-plain-profile"}}}
     )
-
-
-# One-time expectation: the app's former tables (`reportProfileUtils.ts`,
-# `industryReportRadar.ts`, `locales/automation/*.json`) these declarations replaced.
-_FORMER_APP_SKILL_PROFILES = _FORMER_STATIC_REPORT_PROFILES
-_FORMER_APP_LABELS = {
-    "market-digest-am": ("盘前市场摘要", "Pre-Market Digest"),
-    "market-digest-pm": ("盘后市场摘要", "Post-Market Digest"),
-    "ai-finance-daily": ("AI + 金融日报", "AI + Finance Daily"),
-    "us-weekly-movers": ("美股周度异动", "US Weekly Movers"),
-    "x-accounts-daily": ("X 账号日报", "X Accounts Daily"),
-    "humanoid-robot-weekly": ("人形机器人周报", "Humanoid Robotics Weekly"),
-    "ct-semi-sentiment": ("半导体情绪周报", "Semiconductor Sentiment Weekly"),
-    "china-consumer-weekly": ("中国消费周报", "China Consumer Weekly"),
-    "global-consumer-weekly": ("全球消费周报", "Global Consumer Weekly"),
-    "daily-filing-alert": ("每日公告提醒", "Daily Filing Alert"),
-    "tob-industry-weekly": ("ToB 行业周报", "ToB Industry Weekly"),
-    "vip-news-alert": ("重要资讯快讯", "VIP News Alert"),
-    "mark-weekly-newenergy": ("新能源与中概周报", "New Energy & China ADR Weekly"),
-    "tmeet-weekly-minutes": ("周会纪要", "Weekly Meeting Minutes"),
-    "ai-app-weekly": ("AI 应用周报", "AI Apps Weekly"),
-    "ai-chain-daily": ("AI 产业链日报", "AI Supply Chain Daily"),
-    "earnings-calendar-sync": ("个人财报日历同步", "Personal Earnings Calendar Sync"),
-    "richard-coverage-weekly": ("重点覆盖周报", "Core Coverage Weekly"),
-    "wiki-auto-ingest": ("知识库入库日报", "Wiki Auto-Ingest Daily"),
-    "podcast-weekly": ("播客周报", "Podcast Weekly"),
-    "market-alert-ta-screen": ("技术面异动筛选", "Technical Alert Screen"),
-}
-_FORMER_INDUSTRY_WEEKLY_PROFILES = {
-    "ai-app-weekly",
-    "tob-industry-weekly",
-    "china-consumer-weekly",
-    "global-consumer-weekly",
-    "mark-weekly-newenergy",
-    "humanoid-robot-weekly",
-    "us-weekly-movers",
-}
-_FORMER_INDUSTRY_WEEKLY_SKILLS = {
-    "dalton-ai-app-weekly-monitor",
-    "dalton-tob-industry-weekly",
-    "dalton-china-consumer-weekly",
-    "dalton-global-consumer-weekly",
-    "dalton-mark-weekly-newenergy",
-    "dalton-bdc-analyst",
-    "dalton-humanoid-robot-weekly",
-    "dalton-us-weekly-movers",
-}
 
 
 def _radar(catalog: dict, kind: str) -> tuple[set[str], set[str]]:
@@ -363,31 +472,31 @@ def _radar(catalog: dict, kind: str) -> tuple[set[str], set[str]]:
     )
 
 
-def test_catalog_matches_former_app_tables_in_everflow() -> None:
+def test_catalog_matches_skill_frontmatter_in_everflow() -> None:
     from src.dalton.report_skills import report_profile_catalog
 
+    expected = _declared_report_expectations()
     catalog = report_profile_catalog()
     profiles = {p["profile"]: p for p in catalog["profiles"]}
     assert len(profiles) == len(catalog["profiles"])
-    # Provider profiles (one per configured ticker) come on top of the former tables.
+    # Provider profiles (one per configured ticker) come on top of the declared static profiles.
     provided = {
         name for skill in report_skills().values() if skill.profiles_provider for name in skill.profiles()
     }
     assert provided and all(name.endswith("-tracker") for name in provided)
     assert all(profiles[name]["radar"] is None for name in provided)
     profiles = {name: entry for name, entry in profiles.items() if name not in provided}
-    # The picker lists these plus the static general-card-report, as before.
-    assert set(profiles) == _FORMER_APP_SKILL_PROFILES
+    assert set(profiles) == expected["static_profiles"]
     assert {
         name: (entry["label"]["zh-CN"], entry["label"]["en-US"]) for name, entry in profiles.items()
-    } == _FORMER_APP_LABELS
+    } == expected["labels"]
     assert _radar(catalog, "industry_weekly") == (
-        _FORMER_INDUSTRY_WEEKLY_PROFILES,
-        _FORMER_INDUSTRY_WEEKLY_SKILLS,
+        expected["industry_profiles"],
+        expected["industry_skills"],
     )
     assert _radar(catalog, "owner_watchlist") == (
-        _FORMER_OWNER_WATCHLIST_REPORT_PROFILES,
-        _FORMER_OWNER_WATCHLIST_SKILLS,
+        expected["owner_profiles"],
+        expected["owner_skills"],
     )
 
 
@@ -399,17 +508,39 @@ def test_catalog_leaves_out_trimmed_and_disabled_skills(
     _core_profile(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "true")
     skills_dir = tmp_path / "skills"
-    shutil.copytree(dalton_registry.DALTON_SKILLS_DIR, skills_dir)
-    shutil.rmtree(skills_dir / _STRIPPED)
-    monkeypatch.setattr(dalton_registry, "DALTON_SKILLS_DIR", skills_dir)
+    stripped_dir = _write_skill(
+        skills_dir,
+        "synth-stripped-radar",
+        {
+            "name": "synth-stripped-radar",
+            "description": "Stripped radar skill",
+            "release": "everflow_only",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-stripped-radar-p"],
+            "report_radar": "industry_weekly",
+        },
+    )
+    _write_skill(
+        skills_dir,
+        "synth-kept-gated",
+        {
+            "name": "synth-kept-gated",
+            "description": "Kept gated skill",
+            "requires_capabilities": ["fund_automations"],
+            "report_profiles": ["synth-kept-gated-p"],
+        },
+    )
+    shutil.rmtree(stripped_dir)
+    _use_synthetic_skills_dir(monkeypatch, skills_dir)
+
     catalog = report_profile_catalog()
-    assert "ai-app-weekly" not in {p["profile"] for p in catalog["profiles"]}
-    assert _STRIPPED not in {s["skill"] for s in catalog["radar_skills"]}
-    assert "ai-finance-daily" in {p["profile"] for p in catalog["profiles"]}
+    assert "synth-stripped-radar-p" not in {p["profile"] for p in catalog["profiles"]}
+    assert "synth-stripped-radar" not in {s["skill"] for s in catalog["radar_skills"]}
+    assert "synth-kept-gated-p" in {p["profile"] for p in catalog["profiles"]}
 
     clear_report_skills_cache()
     monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "false")
-    assert "dalton-market-digest" not in {p["skill"] for p in report_profile_catalog()["profiles"]}
+    assert "synth-kept-gated" not in {p["skill"] for p in report_profile_catalog()["profiles"]}
 
 
 def test_report_profiles_route_returns_catalog() -> None:
@@ -490,11 +621,13 @@ def test_failing_provider_is_unavailable_not_empty(
     assert "dalton-bullbear-tracker" in caplog.text
 
     # Other skills' profiles stay known; the provider's own may not be judged invalid.
-    assert "market-digest-am" in rs.declared_report_profiles()
-    assert "market-digest-am" in REPORT_PROFILES
+    static_skill = next(s for s in report_skills().values() if not s.profiles_provider and s.profiles())
+    static_profile = static_skill.profiles()[0]
+    assert static_profile in rs.declared_report_profiles()
+    assert static_profile in REPORT_PROFILES
     with pytest.raises(rs.ReportProfilesUnavailable):
         "msft-tracker" in REPORT_PROFILES  # noqa: B015
-    assert any(p["skill"] == "dalton-market-digest" for p in rs.report_profile_catalog()["profiles"])
+    assert any(p["skill"] == static_skill.name for p in rs.report_profile_catalog()["profiles"])
 
 
 def test_failing_provider_never_switches_the_inferred_profile(
@@ -508,8 +641,10 @@ def test_failing_provider_never_switches_the_inferred_profile(
         assert exc_info.value.code == "profiles_unavailable"
 
     # A task on another skill still resolves and validates.
-    digest = "完整读取并执行 dalton-market-digest/SKILL.md 晨报"
-    assert rd.resolve_report_profile_id(digest) == "market-digest-am"
+    static_skill = next(
+        s for s in report_skills().values() if not s.profiles_provider and len(s.profiles()) == 1
+    )
+    assert rd.resolve_report_profile_id(f"完整读取并执行 {static_skill.name}/SKILL.md") == static_skill.profiles()[0]
     with pytest.raises(ValueError, match="retry"):
         validate_report_profile_metadata_for_rest(
             {"report_profile": {"profile": "msft-tracker", "report_targets": ["feishu:chat:oc_abc"]}}
@@ -564,15 +699,20 @@ def test_real_provider_raises_when_config_is_unreadable(
         report_skills()["dalton-bullbear-tracker"].profiles()
 
     # Tracker + one static report skill: the static profile must not be picked instead.
-    fake_daily = fake_skills / "dalton-daily-filing-alert"
-    fake_daily.mkdir(parents=True)
-    real_daily = orig_skills_dir / "dalton-daily-filing-alert" / "SKILL.md"
-    (fake_daily / "SKILL.md").write_text(real_daily.read_text(encoding="utf-8"), encoding="utf-8")
+    _write_skill(
+        fake_skills,
+        "synth-static-report",
+        {
+            "name": "synth-static-report",
+            "description": "Synthetic static report",
+            "report_profiles": ["synth-static-profile"],
+        },
+    )
     clear_report_skills_cache()
 
     mixed = (
         "完整读取并执行 dalton-bullbear-tracker/SKILL.md（跟踪 MSFT），"
-        "再按 dalton-daily-filing-alert/SKILL.md 运行。"
+        "再按 synth-static-report/SKILL.md 运行。"
     )
     with pytest.raises(rd.ReportDeliveryError) as exc_info:
         rd.resolve_report_profile_id(mixed)
@@ -587,6 +727,7 @@ def test_read_path_warnings_survive_a_failing_provider(
 
     from src.dalton.services.company_automations import populate_report_and_route_warnings
 
+    static_skill = next(s for s in report_skills().values() if not s.profiles_provider and s.profiles())
     _failing_bullbear_provider(monkeypatch)
     dynamic_meta = {
         "report_profile": {"profile": "msft-tracker", "report_targets": ["feishu:chat:oc_abc"]}
@@ -613,7 +754,7 @@ def test_read_path_warnings_survive_a_failing_provider(
         )
 
     dynamic = item("完整读取并执行 dalton-bullbear-tracker/SKILL.md", dynamic_meta)
-    static = item("按 dalton-daily-filing-alert/SKILL.md 运行。", {})
+    static = item(f"按 {static_skill.name}/SKILL.md 运行。", {})
     asyncio.run(populate_report_and_route_warnings([dynamic, static]))
     assert dynamic.report_delivery_warning is None
     assert static.report_delivery_warning == rd.MISSING_REPORT_PROFILE_WARNING

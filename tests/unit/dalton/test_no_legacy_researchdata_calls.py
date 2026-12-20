@@ -476,19 +476,14 @@ def test_check_bridge_sh_probes_research_host_without_cutover_state() -> None:
 
 
 def test_weekly_scripts_parse_full_ast_and_catch_aliases_and_syntax_errors() -> None:
-    """All weekly plan scripts (including `mark_weekly.py`) must not be exempted,
-    parse cleanly via full-source AST, catch injected import aliases, and treat Python
-    SyntaxError as a hard guard failure."""
-    weekly_scripts = (
-        "plugins/dalton/skills/dalton-china-consumer-weekly/scripts/china_consumer_weekly.py",
-        "plugins/dalton/skills/dalton-global-consumer-weekly/scripts/global_consumer_weekly.py",
-        "plugins/dalton/skills/dalton-humanoid-robot-weekly/scripts/humanoid_robot_weekly.py",
-        "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py",
-        "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/rd_transport.py",
-        "plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/richard_cov_transport.py",
-        "plugins/dalton/skills/dalton-stock-move/scripts/cn_price_fallback.py",
-        "plugins/dalton/skills/dalton-tob-industry-weekly/scripts/tob_industry_weekly.py",
+    """All non-exempt skill scripts parse cleanly via full-source AST, catch
+    injected import aliases, and treat Python SyntaxError as a hard guard failure."""
+    weekly_scripts = sorted(
+        rel
+        for p in (REPO_ROOT / "plugins/dalton/skills").glob("*/scripts/*.py")
+        if (rel := p.relative_to(REPO_ROOT).as_posix()) not in _INFRA_EXEMPT_FILES
     )
+    assert weekly_scripts
     for rel in weekly_scripts:
         assert rel not in _INFRA_EXEMPT_FILES, f"{rel} must not be whole-file exempted"
         raw = (REPO_ROOT / rel).read_text(encoding="utf-8")

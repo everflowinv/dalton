@@ -386,11 +386,15 @@ class TestDaltonSkillRegistrySingleSource:
             _DALTON_SKILL_SPECS,
         )
         from harness.agent.middleware.skills.registry import builtin_skills
+        from tests.unit.dalton._skill_inventory import disk_skill_names, disk_skill_specs
 
         skills = builtin_skills()
+        expected_specs = disk_skill_specs(DALTON_SKILLS_DIR)
+        expected_names = disk_skill_names(DALTON_SKILLS_DIR)
 
-        assert len(_DALTON_SKILL_SPECS) == 61
-        assert len(DALTON_SKILL_DEFINITIONS) == 61
+        assert expected_specs
+        assert list(_DALTON_SKILL_SPECS) == expected_specs
+        assert sorted(DALTON_SKILL_DEFINITIONS) == expected_names
 
         for name, skill_def in DALTON_SKILL_DEFINITIONS.items():
             skill_md = DALTON_SKILLS_DIR / name / "SKILL.md"

@@ -80,6 +80,7 @@ from harness.agent.middleware.skills.registry import (
     list_skills,
     skills_outside_sandbox,
 )
+from tests.unit.dalton._skill_inventory import disk_skill_names
 from harness.agent.prompts.loader import init_loader, reset_loader
 from harness.config.agent import AgentConfig
 from harness.config.file_utils import load_yaml_config
@@ -498,10 +499,8 @@ def _capture_insight_surface(config: AgentConfig) -> dict[str, Any]:
 
 
 def _collect_dalton_skills_visibility() -> dict[str, dict[str, Any]]:
-    disk_skills = sorted(
-        p.name for p in DALTON_SKILLS_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")
-    )
-    assert len(disk_skills) == 61, f"Expected 61 Dalton skills on disk, got {len(disk_skills)}"
+    disk_skills = disk_skill_names(DALTON_SKILLS_DIR)
+    assert disk_skills
     assert sorted(DALTON_SKILL_DEFINITIONS) == disk_skills
 
     enabled_registry = get_skill_registry()
@@ -523,11 +522,10 @@ def _collect_dalton_skills_visibility() -> dict[str, dict[str, Any]]:
 
 
 def _assemble_all_dalton_skills_fulltext() -> str:
-    """Assemble full text of all 61 Dalton skills from repo dirs only (never ~/.ptc-agent)."""
-    disk_skills = sorted(
-        p.name for p in DALTON_SKILLS_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")
-    )
-    assert len(disk_skills) == 61
+    """Assemble full text of all Dalton skills on disk from repo dirs only (never ~/.ptc-agent)."""
+    disk_skills = disk_skill_names(DALTON_SKILLS_DIR)
+    assert disk_skills
+    assert sorted(DALTON_SKILL_DEFINITIONS) == disk_skills
     repo_skill_dirs = [str(DALTON_SKILLS_DIR)]
 
     sections: list[str] = []

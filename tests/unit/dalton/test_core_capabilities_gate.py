@@ -2720,9 +2720,16 @@ class TestBatch3BackendTextAndSkillGates:
         dm_builder.set_turn_data_map(None)
         reset_loader()
 
+        from src.dalton.capabilities import effective_capabilities
+        from tests.unit.dalton._skill_inventory import disk_disabled_skills
+
         # Disabled skills refused on get_skill() and excluded from sandbox sync
         disabled = dr_mod.disabled_dalton_skills()
-        assert len(disabled) == 21
+        expected_disabled = disk_disabled_skills(
+            effective_capabilities(), dr_mod.DALTON_SKILLS_DIR
+        )
+        assert expected_disabled
+        assert disabled == expected_disabled
         outside = skill_reg_mod.skills_outside_sandbox()
         for name in disabled:
             assert skill_reg_mod.get_skill(name) is None
@@ -2753,12 +2760,19 @@ class TestBatch3BackendTextAndSkillGates:
         _clean_cap_env(monkeypatch, app_env="core")
         core_caps = effective_capabilities()
 
-        # All 40 Core-visible Dalton skills assemble cleanly with 0 proprietary hits
+        from tests.unit.dalton._skill_inventory import disk_disabled_skills, disk_skill_names
+
+        # All Core-visible Dalton skills assemble cleanly with 0 proprietary hits
         core_skills = sorted(
             name for name in dr_mod.DALTON_SKILL_DEFINITIONS
             if dr_mod.is_dalton_skill_enabled(name)
         )
-        assert len(core_skills) == 40
+        expected_core_skills = sorted(
+            set(disk_skill_names(dr_mod.DALTON_SKILLS_DIR))
+            - disk_disabled_skills(core_caps, dr_mod.DALTON_SKILLS_DIR)
+        )
+        assert expected_core_skills
+        assert core_skills == expected_core_skills
         assert "dalton-13f-tracker" not in core_skills
         assert "dalton-bullbear-tracker" not in core_skills
 
@@ -3066,18 +3080,6 @@ class TestDeploymentCredentialsReadContract:
 class TestUpstreamResearchSkillsGate:
     """Verify `langalpha-research` bundle and upstream `onboarding` hiding under Everflow."""
 
-    _RETAINED_DALTON_SKILLS = (
-        "dalton-comps-analysis",
-        "dalton-idea-generation",
-        "dalton-competitive-analysis",
-        "dalton-check-model",
-        "dalton-check-deck",
-        "dalton-impact-analysis",
-        "dalton-company-profile",
-        "dalton-portfolio-diagnosis",
-        "dalton-market-watch",
-    )
-
     def test_research_bundle_is_derived_from_plugin_membership(self, tmp_path: Path) -> None:
         import shutil
 
@@ -3187,15 +3189,24 @@ class TestUpstreamResearchSkillsGate:
         assert get_skill("order-execution") is None
         assert "order-execution" in outside
 
-        # All 8 unflagged retained dalton-* skills stay active and synced to sandbox;
-        # dalton-market-watch follows the wakeups feature flag (opt-in per user).
-        for dalton_name in self._RETAINED_DALTON_SKILLS:
-            if dalton_name == "dalton-market-watch":
+        # All non-capability-gated, non-hidden Dalton skills stay active and synced
+        # to sandbox; feature-flagged skills follow their declared feature flag.
+        from harness.agent.middleware.skills import dalton_registry as dr_mod
+
+        retained_dalton_skills = sorted(
+            name
+            for name, meta in dr_mod.loaded_dalton_skill_frontmatter().items()
+            if not meta.get("requires_capabilities") and not meta.get("hidden")
+        )
+        assert retained_dalton_skills
+        for dalton_name in retained_dalton_skills:
+            feature = dr_mod.DALTON_SKILL_DEFINITIONS[dalton_name].feature
+            if feature:
                 assert dalton_name in get_skill_registry(
-                    feature_resolver=lambda key: key == "wakeups"
+                    feature_resolver=lambda key, f=feature: key == f
                 )
                 assert dalton_name not in get_skill_registry(
-                    feature_resolver=lambda key: key != "wakeups"
+                    feature_resolver=lambda key, f=feature: key != f
                 )
                 continue
             assert get_skill(dalton_name) is not None, dalton_name
@@ -3230,8 +3241,17 @@ class TestUpstreamResearchSkillsGate:
         core_cmds = get_command_to_skill_map()
         core_outside = skills_outside_sandbox()
 
-        # All 20 SUPERSEDED_UPSTREAM_SKILLS (19 replaced research skills + order-execution) stay hidden in Core too
-        assert len(SUPERSEDED_UPSTREAM_SKILLS) == 20
+        # SUPERSEDED_UPSTREAM_SKILLS matches declared `supersedes_upstream` plus order-execution.
+        from harness.agent.middleware.skills.dalton_registry import _str_tuple
+        from tests.unit.dalton._skill_inventory import disk_skill_frontmatter
+
+        expected_superseded = frozenset(
+            upstream
+            for meta in disk_skill_frontmatter().values()
+            for upstream in _str_tuple(meta.get("supersedes_upstream"))
+        ) | {"order-execution"}
+        assert expected_superseded
+        assert SUPERSEDED_UPSTREAM_SKILLS == expected_superseded
         for sup_name in SUPERSEDED_UPSTREAM_SKILLS:
             assert get_skill(sup_name) is None, sup_name
             assert sup_name not in core_registry, sup_name
