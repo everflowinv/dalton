@@ -13,62 +13,29 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promi
 import { dirname, join } from "node:path";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-const ALERT_CODES = new Set([
-  "backend_down",
-  "backend_recovered",
-  "backup_failed",
-  "model_unavailable",
-  "model_released",
-  "monitor_publish_failed",
-  "alphaengine_login_required",
-  "alphaengine_module_page_required",
-  "alphaengine_token_expiring",
-  "redis_diag_p1",
-  "redis_diag_p2",
-  "redis_diag_p3",
-]);
-const DETAIL_ALERT_CODES = new Set([
-  "backup_failed",
-  "model_unavailable",
-  "model_released",
-  "monitor_publish_failed",
-  "alphaengine_token_expiring",
-  "redis_diag_p1",
-  "redis_diag_p2",
-  "redis_diag_p3",
-]);
 const ALLOWED_BODY_KEYS = new Set(["code", "detail", "provider", "models"]);
-const ALLOWED_MESSAGE_KEYS = new Set([
-  "backend_down",
-  "backend_recovered",
-  "backup_failed",
-  "model_unavailable",
-  "model_released",
-  "monitor_publish_failed",
-  "alphaengine_login_required",
-  "alphaengine_module_page_required",
-  "alphaengine_token_expiring",
-  "redis_diag_p1",
-  "redis_diag_p2",
-  "redis_diag_p3",
-]);
 export const DEFAULT_FIXED_MESSAGES: Readonly<Record<string, string>> = {
   backend_down: "Dalton 后端服务不可用，请检查后端进程与依赖服务状态。",
   backend_recovered: "Dalton 后端服务已恢复正常。",
-  alphaengine_login_required: "AlphaEngine 登录态失效，请在宿主机打开 AlphaEngine Desktop 完成登录。",
-  alphaengine_module_page_required:
-    "AlphaEngine 登录态正常，但需要在 AlphaEngine Desktop 打开任意模块页，MCP 才能读取令牌。",
 };
-const DEFAULT_DETAIL_TEMPLATES: Record<string, string> = {
+export const DEFAULT_DETAIL_TEMPLATES: Readonly<Record<string, string>> = {
   backup_failed: "Dalton 备份失败：{detail}",
   model_unavailable: "Dalton 模型可用性告警：{detail}",
   model_released: "订阅已开放 {provider} 的 {models}，核对档位后将其设为可见并去掉 awaiting_release 标记",
   monitor_publish_failed: "Dalton 看板发布告警：{detail}",
-  alphaengine_token_expiring: "请在 AlphaEngine App 里登录账号 {detail}",
+  host_monitor_alert: "Dalton 宿主机监控告警：{detail}",
   redis_diag_p1: "Dalton Redis P1 告警：{detail}",
   redis_diag_p2: "Dalton Redis P2 退化告警：{detail}",
   redis_diag_p3: "Dalton Redis P3 预警：{detail}",
 };
+export const DETAIL_ALERT_CODES: ReadonlySet<string> = new Set(
+  Object.keys(DEFAULT_DETAIL_TEMPLATES),
+);
+export const ALERT_CODES: ReadonlySet<string> = new Set([
+  ...Object.keys(DEFAULT_FIXED_MESSAGES),
+  ...Object.keys(DEFAULT_DETAIL_TEMPLATES),
+]);
+export const ALLOWED_MESSAGE_KEYS: ReadonlySet<string> = new Set(ALERT_CODES);
 export const MAX_OPS_ALERT_TARGETS = 10;
 export const OPS_ALERT_TARGETS_CACHE_TTL_MS = 30_000;
 export const OPS_ALERT_TARGETS_FETCH_TIMEOUT_MS = 2_000;
@@ -659,8 +626,7 @@ export async function handleOpsAlert(options: {
       data: {
         ok: false,
         code: "invalid_request",
-        message:
-          "code must be backend_down, backend_recovered, backup_failed, model_unavailable, model_released, monitor_publish_failed, alphaengine_login_required, alphaengine_module_page_required, alphaengine_token_expiring, redis_diag_p1, redis_diag_p2, or redis_diag_p3.",
+        message: `code must be ${[...ALERT_CODES].join(", ")}.`,
       },
     };
   }
@@ -670,8 +636,7 @@ export async function handleOpsAlert(options: {
       data: {
         ok: false,
         code: "invalid_request",
-        message:
-          "detail is only supported for backup_failed, model_unavailable, model_released, monitor_publish_failed, alphaengine_token_expiring, redis_diag_p1, redis_diag_p2, or redis_diag_p3.",
+        message: `detail is only supported for ${[...DETAIL_ALERT_CODES].join(", ")}.`,
       },
     };
   }

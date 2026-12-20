@@ -544,7 +544,10 @@ class TestUserPreferences:
     async def test_delete_preferences(
         self, seed_user, patched_get_db_connection
     ):
+        from src.dalton.user_defaults import build_new_account_other_preference
         from src.server.database.user import (
+            DEFAULT_OTHER_PREFERENCE,
+            _KEPT_MODEL_KEYS,
             delete_user_preferences,
             get_user_preferences,
         )
@@ -553,7 +556,13 @@ class TestUserPreferences:
         assert deleted is True
 
         prefs = await get_user_preferences(seed_user["user_id"])
-        assert prefs is None
+        # DALTON-HOOK(user-defaults): delete preserves seeded model keys in other_preference.
+        kept = {
+            k: v
+            for k, v in build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE).items()
+            if k in _KEPT_MODEL_KEYS
+        }
+        assert (prefs is None) if not kept else (prefs["other_preference"] == kept)
 
     async def test_get_user_with_preferences(
         self, seed_user, patched_get_db_connection

@@ -193,3 +193,29 @@ standalone_load_compose_env() {
   COMPOSE_PRINT_ARGS=(-p "$PROJECT_NAME" "${COMPOSE_FILE_ARGS[@]}" --env-file "$env_file")
   return 0
 }
+
+# Probe channel-gateway readiness from inside the backend container.
+# Reads INTERNAL_SERVICE_TOKEN directly from backend's environment (never argv)
+# and bypasses any proxy configured in .env.
+standalone_probe_channel_gateway_health() {
+  local timeout_s="${1:-10}"
+  local py_probe='
+import json, os, sys, urllib.request
+tok = os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+if not tok:
+    sys.exit(1)
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(
+    "http://channel-gateway:8962/health",
+    headers={"X-Service-Token": tok},
+)
+with opener.open(req, timeout=5) as resp:
+    data = json.loads(resp.read().decode("utf-8"))
+sys.exit(0 if resp.status == 200 and data.get("ok") is True and data.get("ready") is True else 1)
+'
+  if declare -F compose_cmd_timeout >/dev/null 2>&1; then
+    compose_cmd_timeout "$timeout_s" exec -T backend /app/.venv/bin/python -c "$py_probe" >/dev/null 2>&1
+  else
+    compose_cmd exec -T backend /app/.venv/bin/python -c "$py_probe" >/dev/null 2>&1
+  fi
+}

@@ -2298,6 +2298,36 @@ else
   info "4/5 Skipping Wiki data volume (research-host service not configured in Compose)."
 fi
 
+# 4b. Optional channel-gateway data volume backup (/var/dalton: Feishu doc registry)
+GATEWAY_FILE_COUNT=0
+GATEWAY_BACKUP_INCLUDED=0
+if compose_cmd config --services 2>/dev/null | grep -qx "channel-gateway"; then
+  info "4/5 Backing up channel-gateway data volume (/var/dalton)..."
+  set +e
+  if compose_cmd ps --status running --services 2>/dev/null | grep -qx "channel-gateway"; then
+    compose_cmd exec -T channel-gateway tar -czf - -C /var/dalton . > "${STAGE_DIR}/channel-gateway-data.tar.gz"
+    gw_backup_rc=$?
+  else
+    compose_cmd run --rm -T --no-deps --entrypoint /bin/sh channel-gateway -c 'tar -czf - -C /var/dalton .' > "${STAGE_DIR}/channel-gateway-data.tar.gz"
+    gw_backup_rc=$?
+  fi
+  set -e
+  if [[ "$gw_backup_rc" -ne 0 ]]; then
+    rm -f "${STAGE_DIR}/channel-gateway-data.tar.gz"
+    err "channel-gateway data volume backup failed (exit=${gw_backup_rc})."
+    exit 1
+  fi
+  GATEWAY_BACKUP_INCLUDED=1
+  if [[ "$VERIFY" -eq 1 ]]; then
+    GATEWAY_FILE_COUNT="$(tar -tzf "${STAGE_DIR}/channel-gateway-data.tar.gz" | awk '!/\/$/ && $0 != "." && $0 != "./" { c++ } END { print c+0 }')"
+    ok "channel-gateway data volume verified (${GATEWAY_FILE_COUNT} file(s))."
+  else
+    ok "channel-gateway data volume archived (verification skipped)."
+  fi
+else
+  info "4/5 Skipping channel-gateway data volume (channel-gateway service not configured in Compose)."
+fi
+
 # 5. .env handling (never copy plaintext .env into backup directory)
 ENV_BACKUP_STATUS="excluded"
 if [[ -n "$ENV_PASSPHRASE_FILE" ]]; then
@@ -2347,7 +2377,9 @@ python3 - "${STAGE_DIR}/manifest.json" \
   "$ENV_KDF_DIGEST" \
   "$ENV_KDF_ITER" \
   "$ASR_BACKUP_INCLUDED" \
-  "$ASR_FILE_COUNT" <<'PY'
+  "$ASR_FILE_COUNT" \
+  "$GATEWAY_BACKUP_INCLUDED" \
+  "$GATEWAY_FILE_COUNT" <<'PY'
 import json, sys
 
 (
@@ -2374,6 +2406,8 @@ import json, sys
     env_iter,
     asr_included,
     asr_files,
+    gateway_included,
+    gateway_files,
 ) = sys.argv[1:]
 
 with open(minio_manifest_path, encoding="utf-8") as mfh:
@@ -2433,6 +2467,14 @@ manifest = {
         if int(wiki_included) == 1
         else None
     ),
+    "channel_gateway": (
+        {
+            "file": "channel-gateway-data.tar.gz",
+            "file_count": int(gateway_files),
+        }
+        if int(gateway_included) == 1
+        else None
+    ),
     "env_backup": env_status,
     "env_encryption": (
         {
@@ -2458,7 +2500,7 @@ chmod 600 "${STAGE_DIR}/manifest.json"
 (
   cd "$STAGE_DIR"
   : > SHA256SUMS
-  for f in postgres.dump minio-objects.tar.gz asr-jobs.tar.gz caddy-data.tar.gz wiki-data.tar.gz manifest.json env.enc; do
+  for f in postgres.dump minio-objects.tar.gz asr-jobs.tar.gz caddy-data.tar.gz wiki-data.tar.gz channel-gateway-data.tar.gz manifest.json env.enc; do
     if [[ -f "$f" ]]; then
       printf '%s  %s\n' "$(sha256_file "$f")" "$f" >> SHA256SUMS
     fi
@@ -2540,6 +2582,9 @@ printf "  MinIO objects    : %s object(s) across %s bucket(s)\n" "$MINIO_OBJECT_
 printf "  Caddy data       : %s file(s)\n" "$CADDY_FILE_COUNT"
 if [[ "$WIKI_BACKUP_INCLUDED" -eq 1 ]]; then
   printf "  Wiki data        : %s file(s)\n" "$WIKI_FILE_COUNT"
+fi
+if [[ "$GATEWAY_BACKUP_INCLUDED" -eq 1 ]]; then
+  printf "  Channel gateway  : %s file(s)\n" "$GATEWAY_FILE_COUNT"
 fi
 printf "  .env handling    : %s\n" "$ENV_BACKUP_STATUS"
 if (( RETAIN > 0 )); then

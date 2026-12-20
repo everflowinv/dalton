@@ -72,6 +72,9 @@ async def test_every_workspace_keyed_table_moves_or_stays(test_db_pool):
         )
     }
 
+    # DALTON-HOOK(home-fold): Dalton-owned tables are outside upstream MOVES/STAYS and pack_folds.
+    found = {t for t in found if not t.startswith("dalton_")}
+
     decided = [set(MOVES), set(STAYS)]
     for _, fold in pack_folds():
         decided += [set(fold.moves), set(fold.stays)]

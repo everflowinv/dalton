@@ -11790,21 +11790,28 @@ export class ChannelGatewayOrchestrator {
     return true;
   }
 
-  private isWatchBusyError(err: unknown): boolean {
-    if (!(err instanceof BackendHttpError) || err.status !== 409) {
+  /** True when `err` is a backend reply with this HTTP status and business code
+   *  (top-level `code` or FastAPI `detail.code`). */
+  private isBackendError(err: unknown, status: number, code: string): boolean {
+    if (!(err instanceof BackendHttpError) || err.status !== status) {
       return false;
     }
     const bodyObj = err.body as {
       code?: unknown;
-      detail?: { code?: unknown } | null;
+      detail?: { code?: unknown } | string | null;
     } | null;
+    const detail = bodyObj?.detail;
     const errCode =
       typeof bodyObj?.code === "string"
         ? bodyObj.code
-        : typeof bodyObj?.detail?.code === "string"
-          ? bodyObj.detail.code
+        : typeof detail === "object" && detail !== null && typeof detail.code === "string"
+          ? detail.code
           : "";
-    return errCode === "watch_busy";
+    return errCode === code;
+  }
+
+  private isWatchBusyError(err: unknown): boolean {
+    return this.isBackendError(err, 409, "watch_busy");
   }
 
   private async syncWatchReconnectState(
@@ -12021,7 +12028,23 @@ export class ChannelGatewayOrchestrator {
   // =========================================================================
 
   async fetchStartupRecoverySnapshot(): Promise<I7RecoverResponse> {
-    return await this.backend.recoverState({ mode: "startup" });
+    try {
+      return await this.backend.recoverState({ mode: "startup" });
+    } catch (err) {
+      if (this.isBackendError(err, 404, "channel_platforms_disabled")) {
+        this.logger.info(
+          "No channel platform is enabled; starting with an empty recovery snapshot",
+        );
+        return {
+          mode: "startup",
+          inbound_events: [],
+          background_runs: [],
+          thread_watches: [],
+          automation_runs: [],
+        };
+      }
+      throw err;
+    }
   }
 
   dispatchStartupRecoverySnapshot(recovery: I7RecoverResponse): Promise<void> {

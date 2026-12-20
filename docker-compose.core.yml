@@ -358,6 +358,38 @@ services:
       - core_internal
       - sandbox-net
 
+  # Optional messaging channel gateway (Feishu / Discord / Weixin + automation delivery).
+  # Opt in with COMPOSE_PROFILES=channel-gateway and CHANNEL_GATEWAY_URL=http://channel-gateway:8962 in .env.
+  channel-gateway:
+    profiles: ["channel-gateway"]
+    build:
+      context: ./integrations/dalton-channel-gateway
+      dockerfile: Dockerfile
+    image: ${DALTON_CHANNEL_GATEWAY_IMAGE:-dalton-core-channel-gateway:local}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DALTON_BACKEND_URL: http://backend:8000
+      DALTON_FEISHU_CREDENTIAL_SOURCE: deployment
+      GATEWAY_PORT: "8962"
+    volumes:
+      - dalton-channel-gateway-data:/var/dalton
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'const tok=(process.env.INTERNAL_SERVICE_TOKEN||"").trim(); if(!tok) process.exit(1); fetch("http://127.0.0.1:8962/health",{headers:{"X-Service-Token":tok}}).then(async r=>{if(!r.ok) process.exit(1); const d=await r.json(); process.exit(d&&d.ok===true&&d.ready===true?0:1);}).catch(()=>process.exit(1));'
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - core_internal
+
   ssh-gateway:
     # !override drops upstream docker-compose.yml's shell-interpolated BYOK_ENCRYPTION_KEY
     # so ssh-gateway and backend always share the exact same key from `env_file: .env`.
@@ -442,5 +474,6 @@ volumes:
   dalton-backend-var:
   dalton-asr-jobs:
   dalton-wiki-data:
+  dalton-channel-gateway-data:
   dalton-caddy-data:
   dalton-caddy-config:

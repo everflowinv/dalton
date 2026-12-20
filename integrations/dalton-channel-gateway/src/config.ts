@@ -27,8 +27,8 @@ export interface StatusFeedbackConfig {
 }
 
 export interface GatewayConfig {
-  /** Strictly `127.0.0.1` (§0.2, §5.1). */
-  host: "127.0.0.1";
+  /** `"127.0.0.1"` by default; `"0.0.0.0"` only when CLI passes `--listen-all-interfaces`. */
+  host: "127.0.0.1" | "0.0.0.0";
   /** Default `8962` (§0.2, §5.1). */
   port: number;
   /** Startup mode: `"incoming"` (default) or `"outgoing"` (notification-only, no inbound listeners/Weixin/startup recovery). */
@@ -89,9 +89,15 @@ function parseBool(value: string | undefined, defaultValue = false): boolean {
   return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
 }
 
+export interface LoadConfigOptions {
+  /** Bind all interfaces (`0.0.0.0`) — set strictly from CLI argv, never env/env-file. */
+  listenAllInterfaces?: boolean;
+}
+
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   logger?: SubsystemLogger,
+  options?: LoadConfigOptions,
 ): GatewayConfig & {
   mode: GatewayStartupMode;
   feishuCredentialSource: FeishuCredentialSource;
@@ -296,7 +302,7 @@ export function loadConfig(
       : DEFAULT_PENDING_FINALIZE_FLUSH_INTERVAL_MS;
 
   return {
-    host: "127.0.0.1",
+    host: options?.listenAllInterfaces ? "0.0.0.0" : "127.0.0.1",
     port,
     mode,
     feishuCredentialSource,

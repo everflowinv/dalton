@@ -82,6 +82,7 @@ EXPORT_FORBIDDEN_PATHS: tuple[str, ...] = _RELEASE_EXCLUSIONS.RELEASE_DENY_PATHS
 
 # The export scan covers every migrated source path plus the Core install files.
 EXPORT_MIGRATED_TARGETS: tuple[str, ...] = PUBLIC_MIGRATED_SOURCE_DIRS + (
+    "integrations/dalton-channel-gateway/src",
     "scripts/standalone",
     "deploy/standalone",
     "docker-compose.core.yml",
