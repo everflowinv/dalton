@@ -411,13 +411,13 @@ async def test_r5_item3_public_stdio_real_tool_calls_vs_probes(
     # 1. Run data-map probes (sec_filings ok, fred ok, treasury timeout) -> MUST NOT touch `sources`!
     sem = asyncio.Semaphore(2)
     await data_map_health_mod._run_single_probe(
-        "sec_filings", "filing", lambda: asyncio.sleep(0, result={"latest_date": "2026-11-28"}), sem=sem, timeout_s=5.0
+        "sec_filings", "filing", lambda: asyncio.sleep(0, result={"latest_date": "2026-11-28"}), sem=sem, timeout_s=5.0, stdio_source="dalton_sec"
     )
     await data_map_health_mod._run_single_probe(
-        "fred", "macro", lambda: asyncio.sleep(0, result={"latest_date": "2026-11-28"}), sem=sem, timeout_s=5.0
+        "fred", "macro", lambda: asyncio.sleep(0, result={"latest_date": "2026-11-28"}), sem=sem, timeout_s=5.0, stdio_source="dalton_macro"
     )
     await data_map_health_mod._run_single_probe(
-        "treasury", "macro", lambda: asyncio.sleep(0.5), sem=sem, timeout_s=0.05
+        "treasury", "macro", lambda: asyncio.sleep(0.5), sem=sem, timeout_s=0.05, stdio_source="dalton_macro"
     )
 
     sources_after_probes, probes_after_probes = load_public_stdio_metrics_document(stdio_file)
