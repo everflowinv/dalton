@@ -17,7 +17,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.config import env
 from src.dalton.access_tiers import get_user_tier, is_admin_user
@@ -583,6 +583,23 @@ class AutomationRunFinishRequest(BaseModel):
 
 class BindCodeCreateRequest(BaseModel):
     platform: str
+
+
+class ForwardReplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: UUID
+    response_id: UUID
+    platform: str
+    request_id: UUID
+
+    @field_validator("platform")
+    @classmethod
+    def _validate_platform(cls, value: str) -> str:
+        cleaned = str(value or "").strip().lower()
+        if cleaned not in SUPPORTED_PLATFORMS:
+            raise ValueError(f"Unsupported platform: {value!r}")
+        return cleaned
 
 
 class WeixinVerifyCodeRequest(BaseModel):
@@ -2377,6 +2394,24 @@ async def web_delete_binding_endpoint(
         platform=cleaned_platform,
         user_id=user_id,
     )
+
+
+@channels_router.post("/forward-reply")
+async def web_forward_reply_endpoint(
+    body: ForwardReplyRequest,
+    user_id: CurrentUserId,
+) -> JSONResponse:
+    """Forward a settled chat reply to the caller's bound channel DM."""
+    from src.dalton.channels.forward_reply import forward_reply_to_dm
+
+    status_code, payload = await forward_reply_to_dm(
+        user_id=user_id,
+        thread_id=str(body.thread_id),
+        response_id=str(body.response_id),
+        platform=body.platform,
+        request_id=str(body.request_id),
+    )
+    return JSONResponse(status_code=status_code, content=payload)
 
 
 async def _require_weixin_admin(user_id: str) -> str:
