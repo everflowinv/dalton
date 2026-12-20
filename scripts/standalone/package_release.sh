@@ -172,7 +172,7 @@ SHORT_SHA="${COMMIT_SHA:0:9}"
 RELEASE_TOP_DIR="dalton-core-${SHORT_SHA}"
 
 # Explicit allowlist of paths required to build and run Standalone Core.
-# Host-only Everflow runtime, ops, launchd, channel gateway, Everflow-only
+# Host-only Everflow runtime, ops, launchd, Everflow-only
 # data-asset scripts/skills, and *.dalton.* deployment overlays are excluded
 # by omission and post-extract stripping.
 ALLOWLIST_REQUIRED=(
@@ -245,6 +245,7 @@ ALLOWLIST_OPTIONAL=(
   "plugins/dalton_company_wiki"
   "plugins/dalton_research_all"
   "plugins/dalton_discord_history"
+  "integrations/dalton-channel-gateway"
 )
 
 # Exported only when `--include-ci` is explicitly passed so customer release
@@ -316,7 +317,9 @@ for deny in "${DENY_PATHS[@]}"; do
   fi
 done
 
-# Customer release artifacts exclude frontend test fixtures unless --include-ci is set.
+# Both customer and --include-ci packages drop gateway tests (they depend on repo
+# fixtures and run in main repo CI); frontend test fixtures drop only without --include-ci.
+rm -rf "${EXPORT_ROOT}/integrations/dalton-channel-gateway/test"
 if [[ "$INCLUDE_CI" -eq 0 ]]; then
   rm -rf "${EXPORT_ROOT}/web/e2e"
   if [[ -d "${EXPORT_ROOT}/web" ]]; then

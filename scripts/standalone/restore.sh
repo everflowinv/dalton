@@ -1241,6 +1241,25 @@ if [[ "$ENV_FROM_BACKUP" -eq 0 ]]; then
   warn "If BYOK_ENCRYPTION_KEY in ${ENV_FILE} differs from the backup's original .env, saved LLM API keys will fail to decrypt."
 fi
 
+# Prepare optional channel-gateway image before data writes so a build failure aborts cleanly.
+if compose_cmd config --services 2>/dev/null | grep -qx "channel-gateway"; then
+  gw_image="$(python3 - "$COMPOSE_CFG_TMP" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    cfg = json.load(fh)
+svc = (cfg.get("services") or {}).get("channel-gateway") or {}
+img = svc.get("image") or ""
+if isinstance(img, str):
+    print(img.strip())
+PY
+)"
+  if [[ -z "$gw_image" ]] || ! docker image inspect "$gw_image" >/dev/null 2>&1; then
+    info "3/7 Building channel-gateway image before data restore..."
+    compose_cmd build channel-gateway
+    ok "Built channel-gateway image."
+  fi
+fi
+
 # Ensure infrastructure services are up before starting data writes
 compose_cmd up -d postgres redis minio
 
@@ -2240,6 +2259,21 @@ else
   info "6/7 Skipping Wiki data volume restore."
 fi
 
+if [[ -f "${BACKUP_DIR}/channel-gateway-data.tar.gz" ]]; then
+  if compose_cmd config --services 2>/dev/null | grep -qx "channel-gateway"; then
+    info "6/7 Restoring channel-gateway data volume (/var/dalton)..."
+    if ! compose_cmd run --rm -T --no-deps --user 0:0 --entrypoint /bin/sh channel-gateway \
+        -c 'mkdir -p /var/dalton && rm -rf /var/dalton/* /var/dalton/.[!.]* /var/dalton/..?* 2>/dev/null || true; tar -xzf - -C /var/dalton && chown -R 1000:1000 /var/dalton' \
+        < "${BACKUP_DIR}/channel-gateway-data.tar.gz"; then
+      err "Failed to extract channel-gateway data volume from ${BACKUP_DIR}/channel-gateway-data.tar.gz."
+      exit 1
+    fi
+    ok "channel-gateway data volume restored."
+  else
+    warn "Backup includes channel-gateway-data.tar.gz, but channel-gateway service is not defined in Compose; skipping channel-gateway restore."
+  fi
+fi
+
 # Backfill missing research-host tokens in restored/existing .env before starting the stack
 # (pre-Batch-3a backups lack DALTON_RESEARCH_HOST_TOKEN / DALTON_RESEARCH_ADMIN_TOKEN).
 if compose_cmd config --services 2>/dev/null | grep -qx "research-host"; then
@@ -2268,6 +2302,24 @@ if [[ "$backend_healthy" -ne 1 ]]; then
   exit 1
 fi
 ok "Backend /health passed."
+
+if compose_cmd config --services 2>/dev/null | grep -qx "channel-gateway"; then
+  info "Waiting for channel-gateway cross-container /health check..."
+  gateway_healthy=0
+  for _ in $(seq 1 60); do
+    if standalone_probe_channel_gateway_health 10; then
+      gateway_healthy=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$gateway_healthy" -ne 1 ]]; then
+    err "channel-gateway did not pass cross-container /health check after 60 attempts (up to 5s request timeout + 2s sleep each)."
+    err "Inspect logs with: $(fmt_cmd docker compose -p "$COMPOSE_PROJECT" "${COMPOSE_FILE_ARGS[@]}" --env-file "$ENV_FILE" logs --tail=100 channel-gateway)"
+    exit 1
+  fi
+  ok "channel-gateway cross-container /health passed."
+fi
 
 if ! compose_cmd ps --status running --services | grep -qx "edge"; then
   err "Edge container is not running after restore."

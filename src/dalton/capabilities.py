@@ -732,6 +732,8 @@ def _serialize_plugin_declarations_for_fingerprint(decls: Iterable[Any]) -> str:
                         "include_in_all": dm.include_in_all,
                         "order": dm.order,
                         "core_section2": dm.core_section2,
+                        "listed": dm.listed,
+                        "alt_data_secondary": dm.alt_data_secondary,
                         "probe": (
                             {
                                 "target": dm.probe.target,
@@ -739,6 +741,8 @@ def _serialize_plugin_declarations_for_fingerprint(decls: Iterable[Any]) -> str:
                                 "args": dict(dm.probe.args),
                                 "window_days": dm.probe.window_days,
                                 "unprobed_reason": dm.probe.unprobed_reason,
+                                "require_non_empty": dm.probe.require_non_empty,
+                                "expand_when_undated": dm.probe.expand_when_undated,
                             }
                             if dm.probe is not None
                             else None
@@ -1477,26 +1481,30 @@ def enabled_extra_plugin_dalton_specs(
     )
 
 
-def extra_trusted_provenance_servers(
+def enabled_trusted_provenance_servers(
     *,
     capabilities: frozenset[CapabilityId] | None = None,
     profile: DeploymentProfile | None = None,
     environ: Mapping[str, str] | None = None,
     index: Any = None,
 ) -> frozenset[str]:
-    """Return trusted provenance MCP server names owned by enabled extra plugins."""
+    """Return trusted provenance MCP server names owned by enabled built-in and extra plugins."""
     from src.dalton.plugin_loader import load_plugin_index
 
+    active = (
+        effective_capabilities(profile=profile, environ=environ)
+        if capabilities is None
+        else capabilities
+    )
     idx = load_plugin_index(environ=environ) if index is None else index
     return frozenset(
         srv
         for srv, owner in idx.by_mcp_server.items()
-        if not owner.is_builtin
-        and owner.has_dalton_extension
+        if owner.has_dalton_extension
         and srv in owner.trusted_provenance_servers
         and _is_declaration_enabled(
             owner,
-            capabilities=capabilities,
+            capabilities=active,
             profile=profile,
             environ=environ,
             index=idx,

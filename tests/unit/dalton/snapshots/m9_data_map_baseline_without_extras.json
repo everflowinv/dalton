@@ -1,0 +1,404 @@
+{
+  "fixed_date": "2026-11-20",
+  "scenarios": {
+    "B1_core_default": {
+      "health": {
+        "available_count": 5,
+        "catalog_routes": null,
+        "checked_count": 5,
+        "outbound_macro_calls": [],
+        "outbound_research_host_calls": [
+          [
+            "company-wiki",
+            "list",
+            {
+              "limit": 3
+            },
+            10.0
+          ]
+        ],
+        "outbound_sec_call_count": 1,
+        "public_stdio_metrics": {
+          "probes": {
+            "dalton_sec": {
+              "failures": 0,
+              "ok": 1,
+              "requests": 1,
+              "timeouts": 0
+            }
+          },
+          "sources_keys": []
+        },
+        "results": [
+          {
+            "category": "research",
+            "detail": {
+              "subroute_latest": {
+                "company-wiki": "2026-11-19"
+              }
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "all",
+            "status": "available"
+          },
+          {
+            "category": "research",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "company-wiki",
+            "status": "available"
+          },
+          {
+            "category": "market",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "market_quotes",
+            "status": "available"
+          },
+          {
+            "category": "filing",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-15",
+            "source_id": "sec_filings",
+            "status": "available"
+          },
+          {
+            "category": "web",
+            "detail": {
+              "count": 2
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "web_search",
+            "status": "available"
+          }
+        ],
+        "unavailable_count": 0
+      },
+      "map": {
+        "budgets": {
+          "10000": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1200": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1500": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "900": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "cache_replay": {
+          "tm_off_x_off": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "tm_on_x_on": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "with_scenario_filters": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "catalog_variants": {
+          "dynamic": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "empty": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "enabled_capabilities": [
+          "company_wiki",
+          "upstream_research_skills"
+        ],
+        "static_unprobed": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|未体检):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|未体检|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|未体检|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+      }
+    },
+    "B2_core_company_wiki_off": {
+      "health": {
+        "available_count": 3,
+        "catalog_routes": null,
+        "checked_count": 3,
+        "outbound_macro_calls": [],
+        "outbound_research_host_calls": [],
+        "outbound_sec_call_count": 1,
+        "public_stdio_metrics": {
+          "probes": {
+            "dalton_sec": {
+              "failures": 0,
+              "ok": 1,
+              "requests": 1,
+              "timeouts": 0
+            }
+          },
+          "sources_keys": []
+        },
+        "results": [
+          {
+            "category": "market",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "market_quotes",
+            "status": "available"
+          },
+          {
+            "category": "filing",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-15",
+            "source_id": "sec_filings",
+            "status": "available"
+          },
+          {
+            "category": "web",
+            "detail": {
+              "count": 2
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "web_search",
+            "status": "available"
+          }
+        ],
+        "unavailable_count": 0
+      },
+      "map": {
+        "budgets": {
+          "10000": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1200": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1500": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "900": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "cache_replay": {
+          "tm_off_x_off": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "tm_on_x_on": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "with_scenario_filters": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "catalog_variants": {
+          "dynamic": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "empty": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "enabled_capabilities": [
+          "upstream_research_skills"
+        ],
+        "static_unprobed": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|未体检):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+      }
+    },
+    "B3_everflow_without_extras": {
+      "health": {
+        "available_count": 11,
+        "catalog_routes": null,
+        "checked_count": 11,
+        "outbound_macro_calls": [
+          [
+            "get_fred_series",
+            {
+              "end": "2026-11-20",
+              "limit": 1,
+              "series": "DGS10",
+              "start": "2026-10-21"
+            }
+          ],
+          [
+            "get_treasury_data",
+            {
+              "dataset": "tga",
+              "end": "2026-11-20",
+              "limit": 1,
+              "start": "2026-10-21"
+            }
+          ]
+        ],
+        "outbound_research_host_calls": [
+          [
+            "company-wiki",
+            "list",
+            {
+              "limit": 3
+            },
+            10.0
+          ]
+        ],
+        "outbound_sec_call_count": 2,
+        "public_stdio_metrics": {
+          "probes": {
+            "dalton_macro": {
+              "failures": 0,
+              "ok": 2,
+              "requests": 2,
+              "timeouts": 0
+            },
+            "dalton_sec": {
+              "failures": 0,
+              "ok": 2,
+              "requests": 2,
+              "timeouts": 0
+            }
+          },
+          "sources_keys": []
+        },
+        "results": [
+          {
+            "category": "research",
+            "detail": {
+              "subroute_latest": {
+                "company-wiki": "2026-11-19"
+              }
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "all",
+            "status": "available"
+          },
+          {
+            "category": "research",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "company-wiki",
+            "status": "available"
+          },
+          {
+            "category": "memory",
+            "detail": {
+              "min_date": "2026-01-10",
+              "total_cards": 120
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-19",
+            "source_id": "conversation_search",
+            "status": "available"
+          },
+          {
+            "category": "data_tasks",
+            "detail": {
+              "failed_count": 0,
+              "failed_tasks": [],
+              "reason": "过去 36 小时内无未恢复的数据任务异常",
+              "window_hours": 36
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": null,
+            "source_id": "data_tasks",
+            "status": "available"
+          },
+          {
+            "category": "macro",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": null,
+            "source_id": "fred",
+            "status": "available"
+          },
+          {
+            "category": "market",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "market_quotes",
+            "status": "available"
+          },
+          {
+            "category": "finance",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-15",
+            "source_id": "sec",
+            "status": "available"
+          },
+          {
+            "category": "filing",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-15",
+            "source_id": "sec_filings",
+            "status": "available"
+          },
+          {
+            "category": "macro",
+            "detail": {},
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": null,
+            "source_id": "treasury",
+            "status": "available"
+          },
+          {
+            "category": "web",
+            "detail": {
+              "count": 2
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "web_search",
+            "status": "available"
+          },
+          {
+            "category": "social",
+            "detail": {
+              "count": 2
+            },
+            "error_type": null,
+            "latency_ms": 1,
+            "latest_date": "2026-11-20",
+            "source_id": "x_search",
+            "status": "available"
+          }
+        ],
+        "unavailable_count": 0
+      },
+      "map": {
+        "budgets": {
+          "10000": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1200": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "1500": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "900": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "cache_replay": {
+          "tm_off_x_off": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "tm_on_x_on": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "with_scenario_filters": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|可用|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|可用|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|可用|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "catalog_variants": {
+          "dynamic": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `company-wiki`[research/公司资料库|可用|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `discord-history`[research/Discord 频道历史|未体检|`dalton_discord_history`]:只读 Discord 白名单频道历史消息翻页与附件链接刷新。(operation=list_messages,只读白名单频道)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。",
+          "empty": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|可用):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：覆盖 `2026-01-10~2026-11-19` | 共 **120** 张（fact:40 estimate:15 model_assumption:10 opinion:20 question:12 decision:13 todo:10）| Top10：NVDA(24)、MSFT(18)、AAPL(12)。\n- `WebSearch`(全网新闻|可用):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|可用|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|可用|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+        },
+        "enabled_capabilities": [
+          "alphaengine",
+          "bbg",
+          "channel_discord",
+          "channel_feishu",
+          "channel_gateway",
+          "channel_weixin",
+          "cn_hk",
+          "colleague_sharing",
+          "community_sources",
+          "company_wiki",
+          "conversation_archive",
+          "data_jobs",
+          "estimates",
+          "feishu_calendar",
+          "feishu_docs",
+          "feishu_mail",
+          "fund_automations",
+          "funda_ai",
+          "google_calendar",
+          "google_gmail",
+          "guidepoint",
+          "native_oauth_sync",
+          "problem_reports",
+          "sales_notes",
+          "tmtb"
+        ],
+        "static_unprobed": "## Dalton 数据地图\n### 1. 直接工具与对话归档\n- `conversation_search`(团队对话归档|未体检):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。\n  - 归档统计：未统计（仅在团队记忆开启时可用 `conversation_search` 查 fact/estimate/model_assumption/opinion/question/decision/todo 卡片）。\n- `WebSearch`(全网新闻|未体检):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `x_search`(X社媒检索|未体检):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。\n- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）\n- `all`[research/跨库初筛|未体检|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|未体检|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n- `sec`[finance/美股SEC|未体检|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)\n- `fred`[macro/FRED宏观|未体检|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)\n- `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
+      }
+    }
+  },
+  "suite": "without_extras"
+}

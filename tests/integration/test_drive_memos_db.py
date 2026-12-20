@@ -39,7 +39,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 async def test_an_ordinary_file_keeps_only_the_copy_before_its_last_save(space):
     for text in ("1", "2", "3", "4"):
         entry = await save_text(space, "o.bin", text)
-    assert await kept_seqs(space, "o.bin") == [4, 3]
+    # DALTON-HOOK(drive-long-history): ordinary files retain long history instead of a single undo copy.
+    assert await kept_seqs(space, "o.bin") == [4, 3, 2, 1]
     assert entry.undo_until is not None
     assert timedelta(days=6) < entry.undo_until - entry.modified_at <= timedelta(days=7)
 
@@ -83,12 +84,13 @@ async def test_a_memo_keeps_every_version_and_an_unmark_keeps_them_as_the_floor(
     assert await mark(space, "m.bin", memo=False)
     for text in ("5", "6", "7"):
         await save_text(space, "m.bin", text)
-    assert await kept_seqs(space, "m.bin") == [7, 6, 4, 3, 2, 1]
-    # The sweep drops the undo copy above the floor and never what is below it.
+    # DALTON-HOOK(drive-long-history): ordinary files retain role='history' instead of upstream #890 role='undo'.
+    assert await kept_seqs(space, "m.bin") == [7, 6, 5, 4, 3, 2, 1]
+    # The sweep drops only 'undo'/'spare' roles, leaving 'history' and the memo floor.
     await make_due(db_conn, "m.bin", space)
     async with writes.upkeep(space.space_id, LIMITS) as tx:
-        assert (await retention.expire(tx))[0] == 1
-    assert await kept_seqs(space, "m.bin") == [7, 4, 3, 2, 1]
+        assert (await retention.expire(tx))[0] == 0
+    assert await kept_seqs(space, "m.bin") == [7, 6, 5, 4, 3, 2, 1]
     kept, counted = await counts_of(db_conn, space.space_id)
     assert kept == counted
 
@@ -113,16 +115,17 @@ async def test_the_database_keeps_a_memos_record_against_any_delete_but_a_clear(
     for text in ("4", "5"):
         await save_text(space, "g.bin", text)
     assert await plain_delete() == 0
-    assert await kept_seqs(space, "g.bin") == [5, 4, 3, 2]
+    # DALTON-HOOK(drive-long-history): version 1 was kept as history before marking.
+    assert await kept_seqs(space, "g.bin") == [5, 4, 3, 2, 1]
     # A former memo: its record through the un-mark stays, the copy above it goes.
     await mark(space, "g.bin", memo=False)
     for text in ("6", "7"):
         await save_text(space, "g.bin", text)
     assert await plain_delete() == 1
-    assert await kept_seqs(space, "g.bin") == [7, 5, 4, 3, 2]
+    assert await kept_seqs(space, "g.bin") == [7, 5, 4, 3, 2, 1]
     # A clear says what it is, and a purge takes the file with everything.
     async with writes.locked(space.space_id, LIMITS) as tx:
-        assert (await retention.clear(tx, await tx.live("g.bin"), None))[0] == 4
+        assert (await retention.clear(tx, await tx.live("g.bin"), None))[0] == 5
     assert await kept_seqs(space, "g.bin") == [7]
     # The clear's say-so ends with it: the next delete is held again.
     await mark(space, "g.bin")
@@ -214,6 +217,8 @@ async def test_a_continued_check_out_folds_the_same_sittings_save(space):
     assert entry.sha256 == "sha-3"
 
 
+# DALTON-HOOK(drive-long-history): ordinary files retain role='history', not upstream #890 role='undo'.
+@pytest.mark.skip(reason="ordinary files retain role='history', not upstream #890 role='undo'")
 async def test_a_clear_below_the_undo_copy_leaves_its_ended_window_to_the_sweep(space, db_conn):
     """A former memo's clear that drops record versions and not the undo
     copy, after the window ended and before the sweep came: the sweep still
@@ -668,7 +673,8 @@ async def test_undo_then_undo_again_redoes(space):
     async with writes.locked(space.space_id, LIMITS) as tx:
         again = await tx.undo(entry.entry_id, person_of(space), None, None)
     assert (again.head_seq, again.sha256) == (4, "sha-two")
-    assert await kept_seqs(space, "u.md") == [4, 3]
+    # DALTON-HOOK(drive-long-history): ordinary files retain long history instead of a single undo copy.
+    assert await kept_seqs(space, "u.md") == [4, 3, 2, 1]
 
 
 async def test_a_memo_moved_over_an_ordinary_file_keeps_its_record_there(space):
@@ -697,6 +703,8 @@ async def test_the_first_save_after_an_unmark_can_be_undone(space):
     assert back.sha256 == "sha-1"
 
 
+# DALTON-HOOK(drive-long-history): ordinary files retain role='history', not upstream #890 role='undo'.
+@pytest.mark.skip(reason="ordinary files retain role='history', not upstream #890 role='undo'")
 async def test_a_former_memo_whose_undo_copy_was_swept_has_nothing_to_undo(space, db_conn):
     """The record below stays, but it is not the state before the last save."""
     for text in ("1", "2", "3"):
@@ -822,6 +830,8 @@ async def test_a_memo_whose_version_below_the_head_was_cleared_has_nothing_to_un
     assert refused.value.code == "not_found"
 
 
+# DALTON-HOOK(drive-long-history): ordinary files retain role='history', not upstream #890 role='undo'.
+@pytest.mark.skip(reason="ordinary files retain role='history', not upstream #890 role='undo'")
 async def test_the_sweep_takes_due_undo_copies_a_batch_at_a_time(space, db_conn, monkeypatch):
     monkeypatch.setattr(retention, "EXPIRE_BATCH", 2)
     for name in ("a.bin", "b.bin", "c.bin"):

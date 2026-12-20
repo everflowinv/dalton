@@ -188,7 +188,6 @@ def _sample_cached_data_map_markdown() -> str:
         catalog_routes=[
             {"id": "all", "category": "research", "title": "跨库初筛", "rules": ["四库+AE+GP"]},
         ],
-        handoff_routes=frozenset(),
         health_map={
             "conversation_search": {"status": "available", "latency_ms": 12, "latest_date": "2026-11-05"},
             "web_search": {"status": "available", "latency_ms": 80, "latest_date": "2026-11-05"},

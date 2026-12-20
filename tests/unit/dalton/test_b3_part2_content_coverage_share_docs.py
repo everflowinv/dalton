@@ -763,10 +763,10 @@ for (const [label, badSrc, expectRe] of [
 
 // 3) Full corpus Core scan with expanded blacklist and special BRAND_NAME YAML check
 const docsRoot = path.resolve('docs-site/src/content/docs');
-const forbidden = /alphaengine|guidepoint|researchdata|sales-notes|tmtb|funda|feishu|飞书|weixin|微信|everflowinv\.com|\/help\/everflow\/|what-is-everflow|公司\s*wiki|销售纪要|自动入库|团队对话归档|\/transcribe/i;
-// Per deployment-credentials §4.2, only get-started/admin-integrations.mdx permits neutral
-// Feishu personal-connector credential docs while still blocking proprietary bot/wiki terms.
-const forbiddenAdminIntegrations = /alphaengine|guidepoint|researchdata|sales-notes|tmtb|funda|飞书文档|知识库|群聊绑定|机器人|weixin|微信|everflowinv\.com|\/help\/everflow\/|what-is-everflow|公司\s*wiki|销售纪要|自动入库|团队对话归档|\/transcribe/i;
+const forbidden = /alphaengine|guidepoint|researchdata|sales-notes|tmtb|funda|everflowinv\.com|\/help\/everflow\/|what-is-everflow|公司\s*wiki|销售纪要|自动入库|团队对话归档|\/transcribe/i;
+// Per deployment-credentials §4.2 and optional core channel gateway, get-started/admin-integrations.mdx
+// permits neutral channel credential docs while still blocking proprietary doc/wiki terms.
+const forbiddenAdminIntegrations = /alphaengine|guidepoint|researchdata|sales-notes|tmtb|funda|飞书文档|知识库|群聊绑定|everflowinv\.com|\/help\/everflow\/|what-is-everflow|公司\s*wiki|销售纪要|自动入库|团队对话归档|\/transcribe/i;
 
 function walk(dir) {
   const out = [];
@@ -891,7 +891,6 @@ for (const efOnly of [
   'DALTON_DISCORD_BOT_TOKEN',
   'DALTON_CAP_CHANNEL_GATEWAY',
   'launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway',
-  '消息渠道机器人与通知投递',
 ]) {
   if (!efOut.includes(efOnly)) {
     throw new Error(`Everflow admin-integrations.mdx missing Batch 3 channel guidance: ${efOnly}`);

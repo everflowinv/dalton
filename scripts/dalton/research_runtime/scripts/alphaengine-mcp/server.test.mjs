@@ -439,8 +439,8 @@ test('expiring account (< 3 days) sends ops alert once per day per account and k
     assert.equal(s1.authenticated, true);
     assert.equal(s1.accounts.length, 2);
     assert.equal(h.alertsSent.length, 1);
-    assert.equal(h.alertsSent[0].code, 'alphaengine_token_expiring');
-    assert.equal(h.alertsSent[0].detail, '尾号5678');
+    assert.equal(h.alertsSent[0].code, 'host_monitor_alert');
+    assert.equal(h.alertsSent[0].detail, '请在 AlphaEngine App 里登录账号 尾号5678');
     assert.equal(h.alertsSent[0].message, '请在 AlphaEngine App 里登录账号 尾号5678');
 
     // Second check on the same day must NOT alert again

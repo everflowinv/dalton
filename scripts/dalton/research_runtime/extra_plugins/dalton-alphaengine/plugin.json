@@ -31,11 +31,13 @@
           "rules": "search_library后get_document",
           "description": "文档、机构/个人会议、录制状态、词典。",
           "include_in_all": true,
+          "alt_data_secondary": true,
           "order": 10,
           "probe": {
             "operation": "search_library",
             "args": { "query": "NVDA", "limit": 3 },
-            "window_days": 30
+            "window_days": 30,
+            "expand_when_undated": true
           }
         },
         {
@@ -49,7 +51,8 @@
           "probe": {
             "operation": "transcript",
             "args": { "ticker": "NVDA", "limit": 3 },
-            "window_days": 120
+            "window_days": 120,
+            "expand_when_undated": true
           }
         }
       ]

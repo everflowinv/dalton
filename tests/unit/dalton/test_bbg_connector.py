@@ -27,6 +27,7 @@ from src.dalton.capabilities import (
 )
 from src.dalton.data_map import builder as data_map_builder
 from src.dalton.data_map import health as data_map_health
+from src.dalton.plugin_loader import clear_plugin_index_cache
 from src.dalton.provenance.declared_sources import expand_declared_sources
 from src.dalton.research_host.app import ResearchHostConfig, create_app
 from src.dalton.settings import get_dalton_config
@@ -137,6 +138,7 @@ def _parse_mcp_payload(resp: Any) -> dict[str, Any]:
 
 def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     csv_path = tmp_path / "temp" / "bbg_data_latest.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +169,7 @@ def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     assert list_payload["status"] == "ok"
     assert list_payload["updated_at"] == "2026-12-02T12:00:00Z"
     assert list_payload["as_of"] == "2026-12-02"
+    assert list_payload["latest_date"] == list_payload["as_of"]
     assert list_payload["stale_days"] == 0
     assert list_payload["stale"] is False
     assert list_payload["warnings"] == []
@@ -236,7 +239,12 @@ def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     ]
     assert "points" not in csv_payload["series"][0]
 
-    # 5. Provenance declared_sources whitelists `dalton_bbg`
+    # 5. Provenance declared_sources whitelists `dalton_bbg` when extra plugins and research host are active
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    clear_plugin_index_cache()
     expanded = expand_declared_sources(
         "dalton_bbg",
         "get_series",
@@ -454,9 +462,6 @@ def test_bbg_core_default_off_everflow_default_on_plugin_and_data_map(
     ef_with_host_md = data_map_builder.render_static_data_map_markdown(team_memory_enabled=False)
     assert "- `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读" in ef_with_host_md
     assert data_map_health.resolve_route_probe_target("bbg") == "research_host"
-    assert data_map_health.resolve_research_host_probe_call(
-        "bbg", {"route": "bbg", "operation": "list_series"}
-    ) == ("bbg", "list_series", {})
 
     plugin_doc = json.loads((EXTRA_PLUGINS_DIR / "dalton-bbg" / "plugin.json").read_text(encoding="utf-8"))
     mcp_doc = json.loads((EXTRA_PLUGINS_DIR / "dalton-bbg" / "mcp.json").read_text(encoding="utf-8"))
@@ -548,7 +553,7 @@ async def test_bbg_health_check_and_status_recording(
         rh_calls.append((conn_id, op_name))
         return {"ok": True, "status": "ok", "as_of": "2026-12-01", "stale": False, "warnings": []}
 
-    results_off, cat_off, _ = await data_map_health._execute_probes(
+    results_off, cat_off = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -572,7 +577,7 @@ async def test_bbg_health_check_and_status_recording(
             side_effect=AssertionError("Must not issue any outbound HTTP call when DALTON_RESEARCH_HOST_URL is unset"),
         )
         mp.setattr(httpx, "AsyncClient", http_spy)
-        results_unconf, _cat_unconf, _ = await data_map_health._execute_probes(
+        results_unconf, _cat_unconf = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -617,7 +622,7 @@ async def test_bbg_health_check_and_status_recording(
                 "warnings": [_w],
             }
 
-        res_bad, cat_bad, _ = await data_map_health._execute_probes(
+        res_bad, cat_bad = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -652,12 +657,13 @@ async def test_bbg_health_check_and_status_recording(
             "ok": True,
             "status": "ok",
             "as_of": "2026-11-24",
+            "latest_date": "2026-11-24",
             "stale": True,
             "stale_days": 8,
             "warnings": [stale_warning],
         }
 
-    res_stale, cat_stale, _ = await data_map_health._execute_probes(
+    res_stale, cat_stale = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -777,7 +783,7 @@ async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
             active_caps=frozenset({CapabilityId.BBG}),
         )
 
-    res_na, _cat_na, _ = await data_map_health._execute_probes(
+    res_na, _cat_na = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,

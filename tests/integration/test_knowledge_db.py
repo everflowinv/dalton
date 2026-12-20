@@ -316,7 +316,8 @@ async def test_every_small_version_is_kept_and_a_large_file_only_its_latest(spac
     # The same rule in a files space keeps only an undo copy.
     for n in (1, 2, 3):
         await save_text(space, "plain.md", f"p{n}")
-    assert len(await _seqs(space, "plain.md", small.history)) <= 2
+    # DALTON-HOOK(drive-long-history): ordinary files retain up to HistoryRule.keep_max earlier versions.
+    assert await _seqs(space, "plain.md", small.history) == [3, 2, 1]
 
 
 async def test_neither_the_sweep_nor_the_trash_bound_takes_a_withdrawn_file(space, db_conn):  # noqa: F811

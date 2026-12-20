@@ -242,7 +242,6 @@
 | `DALTON_FRONTEND_URL` | `docs-site/astro.config.mjs` | 帮助站顶部「返回应用」按钮跳转地址覆盖 | `docs-site/astro.config.mjs` | 帮助站构建期 | 重新构建 `edge` 镜像并重建容器 | 选填 |
 | `FRONTEND_URL` | `docs-site/astro.config.mjs` | `DALTON_FRONTEND_URL` 的兼容回退变量 | `docs-site/astro.config.mjs` | 帮助站构建期 | 重新构建 `edge` 镜像并重建容器 | 选填 |
 | `DALTON_BACKUP_PASSPHRASE_FILE` | `scripts/standalone/backup.sh`, `restore.sh` | 独立核心备份归档对称加密口令文件路径 | `scripts/standalone/backup.sh`, `restore.sh` | 每次执行备份或恢复脚本时 | 下次执行脚本生效 | 选填（生产备份强烈推荐配置） |
-| `DALTON_HEALTH_TOKEN` | `scripts/standalone/upgrade.sh` | 升级脚本轮询详细健康检查端点的可选鉴权令牌 | `scripts/standalone/upgrade.sh` | 执行升级脚本时 | 下次执行脚本生效 | 选填 |
 | `EVENT_LOG_DIR` | `.env.example` | 结构化事件文件落盘目录路径 | `src/observability/` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `EVENT_LOG_KEEP_DAYS` | `.env.example` | 本地事件日志文件保留天数 | `src/observability/` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `RECOVERY_SCAN_INTERVAL` | `src/config/settings.py` | 后台中断回合恢复扫描间隔秒数 | `src/config/settings.py` | 启动一次 | 重建 `backend` 容器 | 选填 |

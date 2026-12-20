@@ -30,11 +30,13 @@
         "rules": "匿名引职务,原话≤20词",
         "description": "供应链/渠道/竞品专家访谈，查产业景气与格局。",
         "include_in_all": true,
+        "alt_data_secondary": true,
         "order": 20,
         "probe": {
           "operation": "search_library",
           "args": { "query": "NVDA", "limit": 3 },
-          "window_days": 30
+          "window_days": 30,
+          "expand_when_undated": true
         }
       }
     }

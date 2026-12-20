@@ -60,9 +60,13 @@ def redis(monkeypatch) -> Redis:
 @pytest.fixture(autouse=True)
 def database_only(monkeypatch):
     """The database holds every byte, and no reader starts on a saved PDF."""
+    from unittest.mock import create_autospec
+
     monkeypatch.setattr(drive, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(content_bytes, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(extract, "after_write", lambda space, entry: None)
+    # DALTON-HOOK(drive-kill-switch): Drive defaults off in Dalton; opt Drive on when exercising former_memos.
+    monkeypatch.setattr(drive, "enabled", create_autospec(drive.enabled, return_value=True))
 
 
 async def former(space, **memos) -> InMemoryStore:

@@ -8,9 +8,14 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any
 
+import pytest
+
+# Most tests here drive macOS host tools (launchctl, plutil, shlock).
+_needs_macos = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS host tools")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DALTON = REPO_ROOT / "scripts" / "dalton"
@@ -27,6 +32,7 @@ def _make_stub(path: Path, body: str) -> Path:
     return path
 
 
+@_needs_macos
 def test_desktop_watchdog_uses_header_file_without_token_in_argv_and_falls_back_to_osascript(
     tmp_path: Path,
 ) -> None:
@@ -97,7 +103,8 @@ printf '200'
     state = json.loads((research_home / "state" / "alphaengine-desktop-watchdog.json").read_text(encoding="utf-8"))
     assert state["status"] == "module_page_required"
     argv_text = curl_argv_log.read_text(encoding="utf-8")
-    assert "alphaengine_module_page_required" in argv_text
+    assert '"code":"host_monitor_alert"' in argv_text
+    assert "打开任意模块页" in argv_text
     assert "gw_tok_never_in_argv" not in argv_text
     # Builtin `printf` is used, so the PATH printf stub must never see the token (or even be invoked).
     assert not printf_argv_log.exists()
@@ -132,6 +139,7 @@ printf '503'
     assert "AlphaEngine 登录失效" in osa_log.read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_desktop_watchdog_alerts_login_required_on_upstream_rejected_health(
     tmp_path: Path,
 ) -> None:
@@ -216,8 +224,9 @@ printf '200'
         assert state["mcp_authenticated"] is False
 
         argv_text = curl_argv_log.read_text(encoding="utf-8")
-        assert '"code":"alphaengine_login_required"' in argv_text
-        assert "alphaengine_module_page_required" not in argv_text
+        assert '"code":"host_monitor_alert"' in argv_text
+        assert "登录态失效" in argv_text
+        assert "打开任意模块页" not in argv_text
         assert "gw_tok_upstream_rejected" not in argv_text
         assert "X-Service-Token: gw_tok_upstream_rejected" in curl_hdr_log.read_text(encoding="utf-8")
         assert not osa_log.exists()
@@ -270,7 +279,9 @@ printf '200'
     )
     r_mod = subprocess.run(["/bin/bash", str(WATCHDOG_SH)], env=shared_env, capture_output=True, text=True)
     assert r_mod.returncode == 0, r_mod.stderr
-    assert '"code":"alphaengine_module_page_required"' in shared_curl_log.read_text(encoding="utf-8")
+    mod_argv = shared_curl_log.read_text(encoding="utf-8")
+    assert '"code":"host_monitor_alert"' in mod_argv
+    assert "打开任意模块页" in mod_argv
 
     # 2. Immediately switch to upstream_rejected -> login_required MUST still fire despite module_page cooldown
     shared_curl_log.unlink()
@@ -287,7 +298,9 @@ printf '200'
     )
     r_login = subprocess.run(["/bin/bash", str(WATCHDOG_SH)], env=shared_env, capture_output=True, text=True)
     assert r_login.returncode == 0, r_login.stderr
-    assert '"code":"alphaengine_login_required"' in shared_curl_log.read_text(encoding="utf-8")
+    login_argv = shared_curl_log.read_text(encoding="utf-8")
+    assert '"code":"host_monitor_alert"' in login_argv
+    assert "登录态失效" in login_argv
 
     # 3. Immediate repeat of login_required IS suppressed by its own cooldown
     shared_curl_log.unlink()
@@ -601,6 +614,7 @@ exit 7
     }
 
 
+@_needs_macos
 def test_new_mode_injects_dalton_research_home_and_runs_disable_on_switch(
     tmp_path: Path,
 ) -> None:
@@ -644,6 +658,7 @@ def test_new_mode_injects_dalton_research_home_and_runs_disable_on_switch(
     assert "--rollback is removed" in rb_res.stderr
 
 
+@_needs_macos
 def test_aborts_without_starting_new_service_when_port_not_released(tmp_path: Path) -> None:
     ctx = _setup_switch_env(tmp_path, mode="new")
     env = ctx["env"]
@@ -668,6 +683,7 @@ exit 0
     assert "ai.openclaw.alphaengine-mcp" in ctx["loaded_file"].read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_health_check_fails_and_rolls_back_when_port_owned_by_other_pid(tmp_path: Path) -> None:
     ctx = _setup_switch_env(tmp_path, mode="new")
     env = ctx["env"]
@@ -715,6 +731,7 @@ PY
     assert "com.dalton.guidepoint-mcp-proxy" not in loaded_file.read_text(encoding="utf-8")
 
 
+@_needs_macos
 def test_rerender_only_updates_loaded_services_and_restores_plist_on_failure(
     tmp_path: Path,
 ) -> None:
@@ -810,6 +827,7 @@ exit 7
     assert not list(launch_agents.glob("*.tmp.*"))
 
 
+@_needs_macos
 def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Path) -> None:
     app_bundle = tmp_path / "AlphaEngine.app"
     app_exec = app_bundle / "Contents" / "MacOS" / "AlphaEngine"
@@ -869,6 +887,7 @@ def test_desktop_watchdog_cleans_stale_lock_and_respects_live_lock(tmp_path: Pat
         sleeper.wait(timeout=5)
 
 
+@_needs_macos
 def test_old_watchdog_state_write_during_bootout_does_not_pass_new_watchdog_health_check(
     tmp_path: Path,
 ) -> None:
@@ -969,6 +988,7 @@ PY
             assert " -k " not in f" {line} "
 
 
+@_needs_macos
 def test_rerender_only_restores_earlier_services_when_a_later_template_fails_to_render(
     tmp_path: Path,
 ) -> None:

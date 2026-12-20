@@ -77,9 +77,9 @@ write_state() {
 }
 
 notify() {
-  local title="$1" body="$2" ops_code="${3:-}"
+  local title="$1" body="$2" alert_key="${3:-}" alert_detail="${4:-}"
   local now last=0 token="" http_code=000
-  local notify_file="${NOTIFY_FILE}.${ops_code:-generic}"
+  local notify_file="${NOTIFY_FILE}.${alert_key:-generic}"
   now="$(/bin/date +%s)"
   if [[ -f "$notify_file" ]]; then
     read -r last <"$notify_file" || last=0
@@ -87,17 +87,18 @@ notify() {
   if (( now - last < NOTIFY_COOLDOWN_SECONDS )); then
     return 0
   fi
-  if [[ -n "$ops_code" && -r "$GATEWAY_ENV" ]]; then
+  if [[ -n "$alert_key" && -r "$GATEWAY_ENV" ]]; then
     token="$(grep -E '^INTERNAL_SERVICE_TOKEN=' "$GATEWAY_ENV" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'"'" || true)"
   fi
-  if [[ -n "$token" && -n "$ops_code" ]]; then
-    local hdr_file
+  if [[ -n "$token" && -n "$alert_key" ]]; then
+    local payload hdr_file
+    payload="$("$JQ_CMD" -nc --arg detail "$alert_detail" '{code:"host_monitor_alert",detail:$detail}')"
     hdr_file="$(umask 077 && /usr/bin/mktemp)"
     CURRENT_HDR_FILE="$hdr_file"
     printf 'X-Service-Token: %s\n' "$token" >"$hdr_file"
     chmod 600 "$hdr_file" 2>/dev/null || true
     http_code="$("$CURL_CMD" -s -m 20 --noproxy '*' -o /dev/null -w '%{http_code}' -X POST "$GATEWAY_OPS_ALERTS_URL" \
-      -H "Content-Type: application/json" -H "@${hdr_file}" --data "{\"code\":\"$ops_code\"}" 2>/dev/null || echo 000)"
+      -H "Content-Type: application/json" -H "@${hdr_file}" --data "$payload" 2>/dev/null || echo 000)"
     rm -f "$hdr_file"
     CURRENT_HDR_FILE=""
   fi
@@ -109,11 +110,11 @@ notify() {
 }
 
 notify_module_page_required() {
-  notify "AlphaEngine 需要打开模块页" "登录态正常，但 App 里没有打开的模块页，MCP 读不到 token" "alphaengine_module_page_required"
+  notify "AlphaEngine 需要打开模块页" "登录态正常，但 App 里没有打开的模块页，MCP 读不到 token" "module_page_required" "AlphaEngine 登录态正常，但需要在 AlphaEngine Desktop 打开任意模块页，MCP 才能读取令牌。"
 }
 
 notify_login_required() {
-  notify "AlphaEngine 登录失效" "请打开 AlphaEngine Desktop 完成登录" "alphaengine_login_required"
+  notify "AlphaEngine 登录失效" "请打开 AlphaEngine Desktop 完成登录" "login_required" "AlphaEngine 登录态失效，请在宿主机打开 AlphaEngine Desktop 完成登录。"
 }
 
 if [[ ! -d "$APP_BUNDLE" ]]; then

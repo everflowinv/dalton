@@ -254,7 +254,8 @@ async def test_a_head_too_large_to_keep_still_lists_its_older_versions(space):
         await save_text(space, "large.bin", text)
     entry = await reads.live_entry(space.space_id, path="large.bin")
     found, large = await reads.versions(entry.entry_id, HistoryRule(max_bytes=4))
-    assert [v.seq for v in found] == [3, 2]
+    # DALTON-HOOK(drive-long-history): ordinary files retain up to HistoryRule.keep_max small binary versions.
+    assert [v.seq for v in found] == [3, 2, 1]
     assert large is True
 
 
@@ -418,6 +419,8 @@ async def test_a_purge_moves_the_cursor_with_nothing_to_list(space, announced):
     announced.assert_awaited_once()
 
 
+# DALTON-HOOK(drive-long-history): ordinary files retain role='history', not upstream #890 role='undo'.
+@pytest.mark.skip(reason="ordinary files retain role='history', not upstream #890 role='undo'")
 async def test_a_sweep_that_drops_an_undo_copy_moves_the_cursor(space, announced, db_conn):
     from src.server.services.drive import service as drive
 

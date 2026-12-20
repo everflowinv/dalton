@@ -368,12 +368,15 @@ fi
 BACKEND_IMAGE="$(read_env_file_var "$ENV_FILE" "DALTON_BACKEND_IMAGE" "dalton-core-backend:local")"
 EDGE_IMAGE="$(read_env_file_var "$ENV_FILE" "DALTON_EDGE_IMAGE" "dalton-core-edge:local")"
 CRAWLER_IMAGE="$(read_env_file_var "$ENV_FILE" "DALTON_CRAWLER_IMAGE" "$BACKEND_IMAGE")"
+CHANNEL_GATEWAY_IMAGE="$(read_env_file_var "$ENV_FILE" "DALTON_CHANNEL_GATEWAY_IMAGE" "dalton-core-channel-gateway:local")"
 BACKEND_REPO="${BACKEND_IMAGE%:*}"
 EDGE_REPO="${EDGE_IMAGE%:*}"
+CHANNEL_GATEWAY_REPO="${CHANNEL_GATEWAY_IMAGE%:*}"
 
 PRE_BACKEND_TAG=""
 PRE_EDGE_TAG=""
 PRE_CRAWLER_TAG=""
+PRE_GATEWAY_TAG=""
 ENV_SNAPSHOT_FILE="${SNAPSHOT_DIR}/.env"
 ENV_SNAPSHOT_SAVED=0
 ENV_PRE_UNLOCK_FILE="${WORK_DIR}/.upgrade-backup/.env.pre-unlock-${UPGRADE_TS}"
@@ -521,7 +524,7 @@ print_rollback_steps() {
     printf "         %s\n" "$(fmt_cmd "${rsync_cmd[@]}")" >&2
     step_no=$(( step_no + 1 ))
   fi
-  if [[ -n "$PRE_BACKEND_TAG" || -n "$PRE_EDGE_TAG" || -n "$PRE_CRAWLER_TAG" ]]; then
+  if [[ -n "$PRE_BACKEND_TAG" || -n "$PRE_EDGE_TAG" || -n "$PRE_CRAWLER_TAG" || -n "$PRE_GATEWAY_TAG" ]]; then
     printf "    %d. Restore the pre-upgrade container image tags:\n" "$step_no" >&2
     if [[ -n "$PRE_BACKEND_TAG" ]]; then
       printf "         %s\n" "$(fmt_cmd docker tag "$PRE_BACKEND_TAG" "$BACKEND_IMAGE")" >&2
@@ -531,6 +534,9 @@ print_rollback_steps() {
     fi
     if [[ -n "$PRE_CRAWLER_TAG" && "$PRE_CRAWLER_TAG" != "$PRE_BACKEND_TAG" ]]; then
       printf "         %s\n" "$(fmt_cmd docker tag "$PRE_CRAWLER_TAG" "$CRAWLER_IMAGE")" >&2
+    fi
+    if [[ -n "$PRE_GATEWAY_TAG" ]]; then
+      printf "         %s\n" "$(fmt_cmd docker tag "$PRE_GATEWAY_TAG" "$CHANNEL_GATEWAY_IMAGE")" >&2
     fi
     step_no=$(( step_no + 1 ))
   fi
@@ -740,7 +746,8 @@ tag_service_image() {
 PRE_BACKEND_TAG="$(tag_service_image "backend" "${BACKEND_REPO}:${PRE_UPGRADE_TAG}")"
 PRE_EDGE_TAG="$(tag_service_image "edge" "${EDGE_REPO}:${PRE_UPGRADE_TAG}")"
 PRE_CRAWLER_TAG="$(tag_service_image "crawler" "dalton-core-crawler:${PRE_UPGRADE_TAG}")"
-ok "Tagged pre-upgrade images: backend=${PRE_BACKEND_TAG:-none}, edge=${PRE_EDGE_TAG:-none}, crawler=${PRE_CRAWLER_TAG:-none}."
+PRE_GATEWAY_TAG="$(tag_service_image "channel-gateway" "${CHANNEL_GATEWAY_REPO}:${PRE_UPGRADE_TAG}")"
+ok "Tagged pre-upgrade images: backend=${PRE_BACKEND_TAG:-none}, edge=${PRE_EDGE_TAG:-none}, crawler=${PRE_CRAWLER_TAG:-none}, channel-gateway=${PRE_GATEWAY_TAG:-none}."
 
 mkdir -p "${WORK_DIR}/.upgrade-backup"
 chmod 700 "${WORK_DIR}/.upgrade-backup"
@@ -1761,11 +1768,18 @@ fi
 
 # Step 4: Build, migrate, rolling-replace services, converge with `up -d`, and verify health
 info "4/4 Building, migrating, replacing services, and verifying health..."
+if [[ -z "$CONFIG_SERVICES_LIST" ]]; then
+  CONFIG_SERVICES_LIST="$(compose_cmd config --services 2>/dev/null || true)"
+fi
+BUILD_SERVICES=(backend edge)
+if grep -qx "channel-gateway" <<<"$CONFIG_SERVICES_LIST"; then
+  BUILD_SERVICES+=(channel-gateway)
+fi
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  info "Building updated service images (backend, edge)..."
+  info "Building updated service images (${BUILD_SERVICES[*]})..."
   IMAGES_BUILT=1
   build_sha="${NEW_RELEASE_SHA:-standalone}"
-  compose_cmd build --build-arg "BUILD_GIT_SHA=${build_sha}" --build-arg "BUILD_GIT_DIRTY=false" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} backend edge
+  compose_cmd build --build-arg "BUILD_GIT_SHA=${build_sha}" --build-arg "BUILD_GIT_DIRTY=false" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} "${BUILD_SERVICES[@]}"
   ok "Updated images built."
 else
   info "Skipping image build (--skip-build)."
@@ -1994,14 +2008,15 @@ PY
   if [[ -n "$PRE_CRAWLER_TAG" ]]; then
     docker tag "$PRE_CRAWLER_TAG" "$CRAWLER_IMAGE" || return 1
   fi
+  if [[ -n "$PRE_GATEWAY_TAG" ]]; then
+    docker tag "$PRE_GATEWAY_TAG" "$CHANNEL_GATEWAY_IMAGE" || return 1
+  fi
   return 0
 }
 
 probe_service_health_once() {
   local svc="$1"
   local crawler_port="$2"
-  local gw_port="$3"
-  local gw_token="$4"
   case "$svc" in
     backend)
       compose_cmd_timeout 10 exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1
@@ -2010,16 +2025,9 @@ probe_service_health_once() {
       compose_cmd_timeout 10 exec -T crawler curl -sf "http://127.0.0.1:${crawler_port}/health" >/dev/null 2>&1
       ;;
     channel-gateway)
-      if [[ -z "$gw_token" ]]; then
-        return 1
-      fi
-      # R13/R14 (Codex #1, #9 / Grok high): Gateway readiness is signaled solely by GET /health
-      # returning HTTP 200 with JSON `{"ok": true, "ready": true}` (startup snapshot applied
-      # and write gate open). Missing `ready` or `ready: false` is treated as not ready until
-      # timeout; do not fall back to /agent/settings or substring matching.
-      DALTON_HEALTH_TOKEN="$gw_token" compose_cmd_timeout 10 exec -T -e DALTON_HEALTH_TOKEN channel-gateway sh -c \
-        'if [ -z "${DALTON_HEALTH_TOKEN:-}" ]; then exit 1; fi; if command -v node >/dev/null 2>&1; then node -e "const base=process.argv[1]; const hdr={\"X-Service-Token\": process.env.DALTON_HEALTH_TOKEN || \"\"}; (async()=>{const r=await fetch(base+\"/health\",{headers:hdr}); if(!r.ok) process.exit(1); const d=await r.json(); process.exit(d&&d.ok===true&&d.ready===true?0:1);})().catch(()=>process.exit(1));" "$1"; elif command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then body="$(curl -sf -H "X-Service-Token: ${DALTON_HEALTH_TOKEN}" "$1/health")" || exit 1; printf "%s" "$body" | python3 -c "import json,sys; d=json.loads(sys.stdin.read(), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))); sys.exit(0 if isinstance(d, dict) and d.get(\"ok\") is True and d.get(\"ready\") is True else 1)" 2>/dev/null; else exit 1; fi' \
-        _ "http://127.0.0.1:${gw_port}" >/dev/null 2>&1
+      # Probe from backend over core_internal so Compose's fixed 8962 port is checked
+      # and INTERNAL_SERVICE_TOKEN stays strictly in backend's environment (never argv).
+      standalone_probe_channel_gateway_health 10
       ;;
     research-host)
       local rh_port rh_token rh_wiki_state
@@ -2055,12 +2063,9 @@ wait_services_healthy() {
   shift 2
   local svcs=("$@")
   LAST_UNHEALTHY_SERVICES=""
-  local crawler_port gw_port gw_token
+  local crawler_port
   crawler_port="$(read_env_file_var "$ENV_FILE" "CRAWL_SERVICE_PORT" "8100")"
   if [[ ! "$crawler_port" =~ ^[0-9]+$ ]]; then crawler_port=8100; fi
-  gw_port="$(read_env_file_var "$ENV_FILE" "GATEWAY_PORT" "8962")"
-  if [[ ! "$gw_port" =~ ^[0-9]+$ ]]; then gw_port=8962; fi
-  gw_token="$(read_env_file_var "$ENV_FILE" "INTERNAL_SERVICE_TOKEN" "")"
 
   for _ in $(seq 1 "$retries"); do
     local running_svcs=""
@@ -2072,7 +2077,7 @@ wait_services_healthy() {
         unhealthy_svcs="${unhealthy_svcs:+${unhealthy_svcs} }${svc}(not-running)"
         continue
       fi
-      if ! probe_service_health_once "$svc" "$crawler_port" "$gw_port" "$gw_token"; then
+      if ! probe_service_health_once "$svc" "$crawler_port"; then
         unhealthy_svcs="${unhealthy_svcs:+${unhealthy_svcs} }${svc}(/health)"
       fi
     done

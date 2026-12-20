@@ -360,8 +360,8 @@ async def get_latest_cached_route_metadata(
     *,
     capabilities_fingerprint: str | None = None,
     conn: Any = None,
-) -> tuple[list[dict[str, Any]] | None, set[str] | None]:
-    """Read the most recent persisted ``catalog_routes`` and ``handoff_routes`` metadata.
+) -> list[dict[str, Any]] | None:
+    """Read the most recent persisted ``catalog_routes`` metadata.
 
     Filters ``dalton_data_map_scoped_cache`` by the active capability fingerprint so
     different profiles/capability sets sharing a database never cross-contaminate
@@ -407,27 +407,18 @@ async def get_latest_cached_route_metadata(
                     await cur.execute(sql, params)
                     row = await cur.fetchone()
         except Exception:
+            # An unreadable newest table must not hand the startup backfill an older catalog.
+            return None
+        if row is None:
             continue
-        if not isinstance(row, Mapping):
-            continue
-        payload = row.get("payload")
-        if not isinstance(payload, Mapping):
-            continue
-        raw_catalog = payload.get("catalog_routes")
-        raw_handoff = payload.get("handoff_routes")
-        catalog_routes = (
-            [dict(r) for r in raw_catalog if isinstance(r, Mapping)]
-            if isinstance(raw_catalog, list)
-            else None
-        )
-        handoff_routes = (
-            {str(r).strip() for r in raw_handoff if str(r).strip()}
-            if isinstance(raw_handoff, list)
-            else None
-        )
-        if catalog_routes is not None or handoff_routes is not None:
-            return catalog_routes, handoff_routes
-    return None, None
+        # The newest cache row decides; one without a catalog means "build from PluginIndex",
+        # not "look further back in older tables".
+        payload = row.get("payload") if isinstance(row, Mapping) else None
+        raw_catalog = payload.get("catalog_routes") if isinstance(payload, Mapping) else None
+        if not isinstance(raw_catalog, list):
+            return None
+        return [dict(r) for r in raw_catalog if isinstance(r, Mapping)]
+    return None
 
 
 async def upsert_cached_data_map(

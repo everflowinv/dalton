@@ -742,13 +742,17 @@ def transcript_rows(patched_get_db_connection, test_db_pool):
     from psycopg.rows import tuple_row
 
     @asynccontextmanager
-    async def connection():
-        async with test_db_pool.connection() as conn:
-            conn.row_factory = tuple_row
+    async def connection(conn=None):
+        # DALTON-HOOK(personal-integrations): match get_db_connection(conn=None).
+        if conn is not None:
+            yield conn
+            return
+        async with test_db_pool.connection() as pooled:
+            pooled.row_factory = tuple_row
             try:
-                yield conn
+                yield pooled
             finally:
-                conn.row_factory = dict_row
+                pooled.row_factory = dict_row
 
     with patch("src.server.database.thread_transcripts.get_db_connection", connection):
         yield

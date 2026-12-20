@@ -45,10 +45,13 @@ async def test_a_write_from_a_stale_read_is_refused_whole(seed_user, patched_get
         await _write(uid, {"a": ["x"], "b": ["y"]}, expect_other_preference={KEY: {"a": ["x"]}})
     assert refused.value.keys == [KEY]
 
-    from src.server.database.user import get_user_preferences
+    from src.dalton.user_defaults import build_new_account_other_preference
+    from src.server.database.user import DEFAULT_OTHER_PREFERENCE, get_user_preferences
 
+    # DALTON-HOOK(user-defaults): include defaults seeded on account creation.
+    seeded = build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE)
     other = (await get_user_preferences(uid, cached=False))["other_preference"]
-    assert other == {KEY: {"a": []}, "beside": {"a": []}}
+    assert other == {**seeded, KEY: {"a": []}, "beside": {"a": []}}
 
 
 async def test_a_write_without_an_expectation_applies_as_before(seed_user, patched_get_db_connection):

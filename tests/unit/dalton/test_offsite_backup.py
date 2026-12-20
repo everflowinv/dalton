@@ -354,7 +354,7 @@ def test_config_git_backup_subprocess_e2e_no_churn_plaintext_abort_and_push_retr
     home_dir.mkdir()
     bare_remote = tmp_path / "remote.git"
     subprocess.run(
-        ["git", "init", "--bare", str(bare_remote)],
+        ["git", "init", "--bare", "-b", "main", str(bare_remote)],
         check=True,
         capture_output=True,
         text=True,
@@ -1497,7 +1497,7 @@ def test_config_git_backup_pushes_unpushed_commits_when_clean_and_trap_on_error(
     home_dir = tmp_path / "home"
     home_dir.mkdir()
     bare_remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "--bare", str(bare_remote)], check=True, capture_output=True)
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(bare_remote)], check=True, capture_output=True)
 
     repo_dir = tmp_path / "cfg-repo"
     subprocess.run(["git", "init", "-b", "main", str(repo_dir)], check=True, capture_output=True)
@@ -1976,7 +1976,7 @@ def test_default_encrypt_allowlist_codex_r2_four_cases_and_fallback_encrypt(
     home_dir.mkdir()
     bare_remote = tmp_path / "remote.git"
     subprocess.run(
-        ["git", "init", "--bare", str(bare_remote)],
+        ["git", "init", "--bare", "-b", "main", str(bare_remote)],
         check=True,
         capture_output=True,
         text=True,
@@ -2114,7 +2114,7 @@ def test_key_rotation_reencrypts_all_files_on_replace_and_delete_rebuild(
     home_dir.mkdir()
     bare_remote = tmp_path / "remote.git"
     subprocess.run(
-        ["git", "init", "--bare", str(bare_remote)],
+        ["git", "init", "--bare", "-b", "main", str(bare_remote)],
         check=True,
         capture_output=True,
         text=True,

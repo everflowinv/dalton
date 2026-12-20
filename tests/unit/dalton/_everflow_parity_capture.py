@@ -123,10 +123,9 @@ _SKILL_REFERENCE_EXTENSIONS = frozenset({".md", ".json", ".yaml", ".yml"})
 _WORKFLOW_EXTENSIONS = frozenset({".js", ".json"})
 
 _FIXED_HEALTH_MAP: dict[str, dict[str, Any]] = {
-    "researchdata:alphaengine": {"status": "available", "latest_date": "2026-11-19"},
-    "researchdata:guidepoint": {"status": "available", "latest_date": "2026-11-18"},
-    "researchdata:wiki": {"status": "available", "latest_date": "2026-11-20"},
-    "researchdata:sec": {"status": "available", "latest_date": "2026-11-19"},
+    "alphaengine": {"status": "available", "latest_date": "2026-11-19"},
+    "guidepoint": {"status": "available", "latest_date": "2026-11-18"},
+    "sec": {"status": "available", "latest_date": "2026-11-19"},
     "x_search": {"status": "available", "latest_date": "2026-11-20"},
 }
 _FIXED_CONV_STATS: dict[str, Any] = {
@@ -147,7 +146,9 @@ class _FixedDatetime(datetime):
 
 def _offline_token_estimate(markdown: str) -> int:
     """Deterministic offline token estimate matching ``builder.py:62`` fallback."""
-    return max(1, len(markdown) // 2)
+    from tests.unit.dalton.unit_fixtures import offline_data_map_token_estimate
+
+    return offline_data_map_token_estimate(markdown)
 
 
 def _has_dot_part(rel_path: Path) -> bool:
@@ -262,7 +263,6 @@ def _build_fixed_cached_data_map() -> str:
     """Build deterministic cached PostgreSQL data-map markdown (with x_search + team memory)."""
     return render_data_map_markdown(
         catalog_routes=None,
-        handoff_routes=None,
         health_map=_FIXED_HEALTH_MAP,
         conversation_stats=_FIXED_CONV_STATS,
         x_search_enabled=True,

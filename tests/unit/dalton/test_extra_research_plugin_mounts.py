@@ -21,9 +21,9 @@ from src.dalton.capabilities import (
     effective_capabilities,
     extra_data_map_specs,
     enabled_image_source_ids,
+    enabled_trusted_provenance_servers,
     extra_internal_library_servers,
     extra_research_connector_specs,
-    extra_trusted_provenance_servers,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
     is_research_source_enabled,
@@ -273,7 +273,7 @@ class TestExtraPluginEnablementAndCapabilities:
 
         assert not hasattr(plugin_loader, "is_extra_plugin_enabled")
         assert load_plugin_index().valid_declarations(extra_only=True) == ()
-        assert extra_trusted_provenance_servers() == frozenset()
+        assert "dalton_acme_notes" not in enabled_trusted_provenance_servers()
         assert extra_internal_library_servers() == ()
         assert extra_research_connector_specs() == ()
         assert extra_data_map_specs() == ()
@@ -526,8 +526,10 @@ class TestExtraPluginProvenanceAndContentAssembly:
 
         # Enable Plugin A only -> only its own non-colliding server is trusted; spoofed/cross-plugin ignored & logged.
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
-        trusted = extra_trusted_provenance_servers()
-        assert trusted == frozenset({"dalton_acme_notes"})
+        trusted = enabled_trusted_provenance_servers()
+        assert "dalton_acme_notes" in trusted
+        for bad in ("dalton_beta_notes", "firecrawl", "yf_price"):
+            assert bad not in trusted
         warn_text = "\n".join(rec.getMessage() for rec in caplog.records)
         assert "dalton_beta_notes" in warn_text
         assert "firecrawl" in warn_text
@@ -557,7 +559,7 @@ class TestExtraPluginProvenanceAndContentAssembly:
             enabled_env="DALTON_PLUGIN_ACME_NOTES_ENABLED",
         )
         monkeypatch.setenv("DALTON_PLUGIN_BETA_NOTES_ENABLED", "1")
-        assert extra_trusted_provenance_servers() == frozenset()
+        assert "dalton_acme_notes" not in enabled_trusted_provenance_servers()
         assert expand_declared_sources("dalton_acme_notes", "search", payload) == []
 
     def test_content_assembly_internal_memory_decision(
@@ -630,7 +632,7 @@ class TestExtraPluginDataMapAndHealth:
             capabilities=core_caps,
         )
         assert "`acme-notes`[research/Acme Notes|可用|`dalton_acme_notes`]:Fictional internal notes archive for testing.(先search再read)" in md
-        assert "company-wiki+acme-notes" in md
+        assert "(公司资料库+Acme Notes)" in md
         assert "公司资料库/Acme Notes联搜" in md
 
         # Without connector.py -> treated as disabled and absent from data map.
@@ -645,7 +647,7 @@ class TestExtraPluginDataMapAndHealth:
         ef_caps = effective_capabilities()
         ef_routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=ef_caps)
         all_row = next(r for r in ef_routes if r["id"] == "all")
-        assert "+acme-notes" in all_row["rules"]
+        assert "+Acme Notes" in all_row["rules"]
         assert "Acme Notes联搜" in all_row["description"]
 
     def test_publish_date_extracted_only_for_extra_plugin_probes(
@@ -669,14 +671,10 @@ class TestExtraPluginDataMapAndHealth:
         )
 
         assert data_map_health.resolve_route_probe_target("acme-notes") == "research_host"
-        t_name, t_args = data_map_health.build_route_probe_spec("acme-notes", "research")
-        assert t_name == "research"
-        assert t_args == {"route": "acme-notes", "operation": "list", "limit": 1}
-        assert data_map_health.resolve_research_host_probe_call("acme-notes", t_args) == (
-            "acme-notes",
-            "list",
-            {"limit": 1},
-        )
+        acme_pair = plugin_loader.load_plugin_index().get_data_map_entry("acme-notes")
+        assert acme_pair is not None and acme_pair[1].probe is not None
+        assert acme_pair[1].probe.operation == "list"
+        assert dict(acme_pair[1].probe.args) == {"limit": 1}
 
         called: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -1217,7 +1215,7 @@ class TestResearchHostStartupBindingHTTP:
             idx = load_plugin_index()
             specs = [d for d in idx.declarations if not d.is_builtin]
             enabled_rc = extra_research_connector_specs()
-            trusted = extra_trusted_provenance_servers()
+            trusted = enabled_trusted_provenance_servers()
 
         by_name = {s.plugin_name: s for s in specs}
         assert by_name["acme-notes"].conflict_reason is None
@@ -1248,7 +1246,9 @@ class TestResearchHostStartupBindingHTTP:
         assert is_mcp_server_enabled_by_capability("user_custom_mcp") is True
 
         # Provenance trust only accepts `dalton_acme_notes`; spoofed & non-mcp.json servers are rejected.
-        assert trusted == frozenset({"dalton_acme_notes"})
+        assert "dalton_acme_notes" in trusted
+        for bad in ("firecrawl", "user_custom_mcp", "workspace_only_mcp"):
+            assert bad not in trusted
         payload = json.dumps(
             {
                 "ok": True,
@@ -1430,7 +1430,10 @@ def register(registry: Any, config: Any) -> None:
 
         assert {s.plugin_name for s in extra_research_connector_specs()} == {"acme-notes"}
         assert {dm.id for s in extra_data_map_specs() for dm in s.data_map} == {"acme-notes"}
-        assert extra_trusted_provenance_servers() == frozenset({"dalton_acme_notes"})
+        trusted_conflict = enabled_trusted_provenance_servers()
+        assert "dalton_acme_notes" in trusted_conflict
+        assert "dalton_hijack_wiki" not in trusted_conflict
+        assert "dalton_hijack_peer" not in trusted_conflict
         assert enabled_image_source_ids() == frozenset({"company-wiki", "acme-notes"})
 
         from harness.config.plugins import bundled_mcp_servers

@@ -83,21 +83,6 @@ _NON_CALLER_INFRA_FILES: frozenset[str] = frozenset(
     }
 )
 
-# Tightly scoped allowlist for pre-cutover compatibility probe specs whose runtime
-# dispatch after cutover is verified by dedicated dispatch tests below.
-# Entry format: (repo_relative_posix_path, violation_kind_prefix)
-_PRE_CUTOVER_COMPAT_ALLOWLIST: dict[tuple[str, str], str] = {
-    (
-        "src/dalton/data_map/health.py",
-        "dict:guidepoint",
-    ): (
-        "build_route_probe_spec('guidepoint', ...) holds the shared probe spec used as "
-        "pre-cutover bridge fallback when DALTON_RESEARCH_HOST_URL is unset; post-cutover "
-        "resolve_route_probe_target('guidepoint') dispatches directly to dalton-research-host "
-        "(/mcp/guidepoint), verified by test_data_map_health_probe_dispatches_to_research_host_after_cutover."
-    ),
-}
-
 SCAN_EXTENSIONS: frozenset[str] = frozenset(
     {".md", ".mdx", ".py", ".js", ".mjs", ".ts", ".yaml", ".yml", ".json", ".sh", ".txt", ".j2"}
 )
@@ -424,9 +409,7 @@ def test_no_legacy_researchdata_calls_for_migrated_6_routes() -> None:
         rel = path.relative_to(REPO_ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         all_violations.extend(
-            scan_text_for_legacy_6_route_calls(
-                text, label=rel, allowlist=_PRE_CUTOVER_COMPAT_ALLOWLIST
-            )
+            scan_text_for_legacy_6_route_calls(text, label=rel)
         )
 
     assert not all_violations, (

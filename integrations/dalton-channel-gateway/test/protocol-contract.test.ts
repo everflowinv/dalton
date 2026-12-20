@@ -1,7 +1,9 @@
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { verifyServiceToken } from "../src/auth.js";
 import { HttpBackendClient, parseSseStream, type SseEvent } from "../src/backend-client.js";
 import { loadConfig } from "../src/config.js";
+import { prepareGatewayRuntime } from "../src/main.js";
 import { CHANNEL_ATTACHMENT_LIMITS } from "../src/types.js";
 import {
   DALTON_CHANNEL_NAMESPACE,
@@ -84,6 +86,54 @@ describe("Protocol Contract & Wire Payloads (PROTOCOL.md)", () => {
       },
     );
     expect(valid.status).toBe(200);
+  });
+
+  it("binds to 127.0.0.1 by default and 0.0.0.0 only with --listen-all-interfaces CLI flag", async () => {
+    await expect(
+      prepareGatewayRuntime({
+        env: {
+          GATEWAY_HOST: "0.0.0.0",
+          GATEWAY_PORT: "0",
+          DALTON_GATEWAY_MODE: "outgoing",
+          INTERNAL_SERVICE_TOKEN: TEST_SERVICE_TOKEN,
+        },
+        argv: ["--listen-all-interfaces"],
+      }),
+    ).rejects.toThrow(/127\.0\.0\.1/);
+
+    const defaultRuntime = await prepareGatewayRuntime({
+      env: {
+        GATEWAY_PORT: "0",
+        DALTON_GATEWAY_MODE: "outgoing",
+        INTERNAL_SERVICE_TOKEN: TEST_SERVICE_TOKEN,
+      },
+      argv: [],
+    });
+    try {
+      const started = await defaultRuntime.app.start();
+      const addr = defaultRuntime.app.server.address() as AddressInfo;
+      expect(started.host).toBe("127.0.0.1");
+      expect(addr.address).toBe("127.0.0.1");
+    } finally {
+      await defaultRuntime.app.stop();
+    }
+
+    const allInterfacesRuntime = await prepareGatewayRuntime({
+      env: {
+        GATEWAY_PORT: "0",
+        DALTON_GATEWAY_MODE: "outgoing",
+        INTERNAL_SERVICE_TOKEN: TEST_SERVICE_TOKEN,
+      },
+      argv: ["--listen-all-interfaces"],
+    });
+    try {
+      const started = await allInterfacesRuntime.app.start();
+      const addr = allInterfacesRuntime.app.server.address() as AddressInfo;
+      expect(started.host).toBe("0.0.0.0");
+      expect(addr.address).toBe("0.0.0.0");
+    } finally {
+      await allInterfacesRuntime.app.stop();
+    }
   });
 
   it("generates deterministic RFC 9562 UUIDv5 keys for inbound, :turn, :retry, :returned, and :steer", () => {

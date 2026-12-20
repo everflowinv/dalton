@@ -683,20 +683,22 @@ class TestDataMapD046AndFiltering:
         spec = map_builder.load_sources_spec()
         valid_cap_values = {c.value for c in CapabilityId}
 
-        for section in ("catalog_routes", "direct_tools"):
-            entries = spec.get(section)
-            assert isinstance(entries, dict) and entries
-            for key, entry in entries.items():
-                assert "capability" in entry, f"sources.yaml {section}.{key} missing 'capability'"
-                cap = entry["capability"]
-                if cap is None:
-                    continue
-                if isinstance(cap, str):
-                    assert cap in valid_cap_values
-                elif isinstance(cap, list):
-                    assert cap and all(c in valid_cap_values for c in cap)
-                else:
-                    pytest.fail(f"Invalid capability value for {section}.{key}: {cap!r}")
+        entries = spec.get("direct_tools")
+        assert isinstance(entries, dict) and entries
+        for key, entry in entries.items():
+            assert "capability" in entry, f"sources.yaml direct_tools.{key} missing 'capability'"
+            cap = entry["capability"]
+            if cap is None:
+                continue
+            if isinstance(cap, str):
+                assert cap in valid_cap_values
+            elif isinstance(cap, list):
+                assert cap and all(c in valid_cap_values for c in cap)
+            else:
+                pytest.fail(f"Invalid capability value for direct_tools.{key}: {cap!r}")
+
+        # Plugin route declarations (including their capabilities) are validated by
+        # test_m8_m9_declaration_parity.py, which loads the full index with the extras dir.
 
         unavail = spec.get("unavailable_sources")
         assert isinstance(unavail, list) and unavail
@@ -877,7 +879,7 @@ class TestDataMapD046AndFiltering:
 
         recent_ts = datetime.now(UTC) - timedelta(hours=2)
         recent_health = {
-            "researchdata:alphaengine": {
+            "alphaengine": {
                 "status": "available",
                 "latest_date": "2026-11-22",
                 "checked_at": recent_ts,
@@ -922,7 +924,6 @@ class TestDataMapD046AndFiltering:
             {"id": "dynamic-live-route", "category": "research", "title": "动态新源"},
             {"id": "custom-handoff-route", "category": "research", "title": "转交过滤源"},
         ]
-        saved_handoff_routes = {"web-news", "custom-handoff-route"}
         recorded_queries: list[tuple[str, Any]] = []
         scoped_route_rows: list[dict[str, Any]] = [
             {
@@ -931,7 +932,6 @@ class TestDataMapD046AndFiltering:
                 "updated_at": datetime(2026, 11, 22, 12, 0, tzinfo=UTC),
                 "payload": {
                     "catalog_routes": saved_catalog_routes,
-                    "handoff_routes": sorted(saved_handoff_routes),
                 },
             }
         ]
@@ -1034,7 +1034,6 @@ class TestDataMapD046AndFiltering:
                 "updated_at": datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
                 "payload": {
                     "catalog_routes": [{"id": "core-only-route", "category": "public", "title": "公开源"}],
-                    "handoff_routes": ["core-handoff"],
                 },
             },
             {
@@ -1043,7 +1042,6 @@ class TestDataMapD046AndFiltering:
                 "updated_at": datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
                 "payload": {
                     "catalog_routes": [{"id": "everflow-route", "category": "research", "title": "卖方研报"}],
-                    "handoff_routes": ["everflow-handoff"],
                 },
             },
         ]
@@ -1087,17 +1085,79 @@ class TestDataMapD046AndFiltering:
 
         # In Everflow, must pick the older Everflow row and ignore the newer Core row
         _clean_env(monkeypatch, app_env="dalton")
-        ef_catalog, ef_handoff = await db_data_map.get_latest_cached_route_metadata()
+        ef_catalog = await db_data_map.get_latest_cached_route_metadata()
         assert ef_catalog == [{"id": "everflow-route", "category": "research", "title": "卖方研报"}]
-        assert ef_handoff == {"everflow-handoff"}
         assert recorded[-1][1] == (everflow_fp,)
 
         # In Core, must pick the Core row and ignore the Everflow row
         _clean_env(monkeypatch, app_env="core")
-        core_catalog, core_handoff = await db_data_map.get_latest_cached_route_metadata()
+        core_catalog = await db_data_map.get_latest_cached_route_metadata()
         assert core_catalog == [{"id": "core-only-route", "category": "public", "title": "公开源"}]
-        assert core_handoff == {"core-handoff"}
         assert recorded[-1][1] == (core_fp,)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("scoped", "expected", "expected_queries"),
+        [
+            # Newest scoped row without a catalog: build from PluginIndex, never read the legacy table.
+            ({"payload": {"handoff_routes": []}}, None, 1),
+            # Newest scoped row whose payload is not an object: same.
+            ({"payload": []}, None, 1),
+            # Scoped table unreadable: same.
+            (RuntimeError("timeout"), None, 1),
+            # No scoped row at all: the legacy table still supplies the catalog.
+            (None, [{"id": "legacy-route"}], 2),
+        ],
+    )
+    async def test_newest_scoped_row_decides_the_startup_catalog(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        scoped: Any,
+        expected: Any,
+        expected_queries: int,
+    ) -> None:
+        from contextlib import asynccontextmanager
+
+        _clean_env(monkeypatch, app_env="dalton")
+        executed: list[str] = []
+
+        class _Cursor:
+            def __init__(self) -> None:
+                self._row: Any = None
+
+            async def __aenter__(self) -> "_Cursor":
+                return self
+
+            async def __aexit__(self, *args: Any) -> bool:
+                return False
+
+            async def execute(self, sql: str, params: Any = None) -> None:
+                _ = params
+                executed.append(sql)
+                if "dalton_data_map_scoped_cache" in sql:
+                    if isinstance(scoped, Exception):
+                        raise scoped
+                    self._row = scoped
+                else:
+                    assert "dalton_data_map_cache" in sql
+                    self._row = {"payload": {"catalog_routes": [{"id": "legacy-route"}]}}
+
+            async def fetchone(self) -> Any:
+                return self._row
+
+        class _Conn:
+            def cursor(self, row_factory: Any = None) -> _Cursor:
+                _ = row_factory
+                return _Cursor()
+
+        @asynccontextmanager
+        async def _fake_get_db_connection(conn: Any = None):
+            _ = conn
+            yield _Conn()
+
+        monkeypatch.setattr(db_data_map, "get_db_connection", _fake_get_db_connection)
+        assert await db_data_map.get_latest_cached_route_metadata() == expected
+        assert len(executed) == expected_queries
 
     @pytest.mark.asyncio
     async def test_refresh_daily_data_map_skips_archive_stats_in_core(

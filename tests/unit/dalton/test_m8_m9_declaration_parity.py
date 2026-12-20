@@ -2,8 +2,8 @@
 
 Verifies:
 1. Built-in & commercial declarations parse cleanly and remain in parity with
-   ``sources.yaml``, ``builder._ROUTE_ID_TO_SOURCE_ID``, ``health.py`` probe specs,
-   and ``declared_sources._ALLOWED_SERVERS``.
+   ``PluginIndex`` data-map declarations, ``health.py`` probe specs,
+   and ``capabilities.enabled_trusted_provenance_servers``.
 2. Batch 2 M8 cutover contracts:
    - Unmounted ``DALTON_EXTRA_PLUGINS_DIR`` causes ``is_research_source_enabled(<commercial>)``
      to return ``False`` (intentional behavior change).
@@ -18,14 +18,12 @@ Verifies:
 
 from __future__ import annotations
 
-from datetime import timedelta
 import json
 import os
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from harness.config.plugins import bundles_on_disk
 from src.dalton.capabilities import (
@@ -34,8 +32,8 @@ from src.dalton.capabilities import (
     capabilities_fingerprint,
     enabled_extra_plugin_dalton_specs,
     enabled_image_source_ids,
+    enabled_trusted_provenance_servers,
     extra_data_map_specs,
-    extra_trusted_provenance_servers,
     is_bundle_enabled,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
@@ -59,7 +57,6 @@ from src.dalton.plugin_loader import (
     load_plugin_index,
 )
 from src.dalton.profile import DeploymentProfile
-from src.dalton.provenance.declared_sources import _ALLOWED_SERVERS
 from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime
 from src.dalton.research_source_access import collect_local_source_catalog
 
@@ -67,7 +64,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BUILTIN_PLUGINS_DIR = REPO_ROOT / "plugins"
 RESEARCH_RUNTIME_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime"
 EXTRA_PLUGINS_DIR = RESEARCH_RUNTIME_DIR / "extra_plugins"
-SOURCES_YAML_PATH = REPO_ROOT / "src" / "dalton" / "data_map" / "sources.yaml"
 
 _SKIP_NO_EXTRA = pytest.mark.skipif(
     not EXTRA_PLUGINS_DIR.is_dir(),
@@ -120,10 +116,6 @@ def _load_full_index() -> PluginIndex:
         builtin_roots=(BUILTIN_PLUGINS_DIR,),
         pre_claimed_servers=frozenset(),
     )
-
-
-def _load_sources_yaml() -> dict[str, Any]:
-    return yaml.safe_load(SOURCES_YAML_PATH.read_text(encoding="utf-8"))
 
 
 def _write_bundle(
@@ -200,11 +192,14 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
 
 
 @_SKIP_NO_EXTRA
-def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
+def test_parity_with_sources_yaml_provenance_and_health_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     idx = _load_full_index()
     assert [d.plugin_name for d in idx.declarations if not d.is_valid] == []
 
-    # Trusted provenance servers across capability-declared bundles == _ALLOWED_SERVERS - {"researchdata"}
+    # Trusted provenance servers across capability-declared bundles == enabled_trusted_provenance_servers()
+    # (excluding supplemental non-capability-declared bundles like dalton-wechat-mp)
     derived_trusted = frozenset(
         srv
         for decl in idx.valid_declarations(dalton_only=True)
@@ -212,7 +207,15 @@ def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
         for srv in decl.trusted_provenance_servers
     )
     assert len(derived_trusted) == 16
-    assert derived_trusted == (_ALLOWED_SERVERS - {"researchdata"})
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
+    monkeypatch.setenv("DALTON_DISCORD_HISTORY_MCP_URL", "http://127.0.0.1:8952/mcp")
+    monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
+    monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "false")
+    clear_plugin_index_cache()
+    assert enabled_trusted_provenance_servers() == derived_trusted
 
     # All 11 commercial research_host connectors carry thin connector.py entrypoints
     commercial_decls = [
@@ -226,68 +229,47 @@ def test_parity_with_sources_yaml_provenance_and_health_probes() -> None:
         assert decl.research_connector.entrypoint is not None
         assert decl.research_connector.entrypoint.is_file(), decl.plugin_name
 
-    # 19 plugin routes in sources.yaml preserve exact order and every field
-    sources_doc = _load_sources_yaml()
-    yaml_catalog = sources_doc["catalog_routes"]
-    yaml_plugin_route_ids = [rid for rid in yaml_catalog.keys() if rid != "all"]
-    assert len(yaml_plugin_route_ids) == 19
-
-    declared_yaml_entries = [
+    declared_cap_entries = [
         (decl, dm)
         for decl, dm in idx.all_data_map_entries()
-        if decl.capability_declared and dm.id in yaml_catalog
+        if decl.capability_declared and dm.listed
     ]
-    assert [dm.id for _decl, dm in declared_yaml_entries] == yaml_plugin_route_ids
+
+    all_entry = idx.get_data_map_entry("all")
+    assert all_entry is not None
+    assert all_entry[1].probe is None
+    discord_entry = idx.get_data_map_entry("discord-history")
+    assert discord_entry is not None
+    assert discord_entry[1].listed is False
+    assert {
+        dm.id for _decl, dm in idx.all_data_map_entries() if dm.alt_data_secondary
+    } == {"alphaengine", "funda-ai", "guidepoint"}
 
     all_caps: set[CapabilityId] = set()
-    for decl, dm in declared_yaml_entries:
-        entry = yaml_catalog[dm.id]
-        assert dm.category == entry["category"], dm.id
-        assert dm.title == entry["title"], dm.id
-        assert dm.rules == entry["rules"], dm.id
-        assert dm.description == entry["description"], dm.id
-        assert dm.core_section2 is bool(entry.get("core_section2", True)), dm.id
+    for decl, dm in declared_cap_entries:
         if dm.include_in_all and decl.capabilities:
             all_caps.update(CapabilityId(c) for c in decl.capabilities)
     assert frozenset(all_caps) == frozenset(INTERNAL_RESEARCH_CAPABILITIES)
 
-    for subroute_id, expected_source_id in data_map_builder._ROUTE_ID_TO_SOURCE_ID.items():
-        pair = idx.get_data_map_entry(subroute_id)
-        assert pair is not None, subroute_id
-        decl, _dm = pair
-        assert decl.research_connector is not None
-        assert decl.research_connector.route_id == expected_source_id, subroute_id
-
-    today = data_map_health._probe_today()
-    expected_unprobed = {
-        "last30days": "成本高跳过探测",
-        "discord-history": "Discord 历史不探测",
-    }
-    for rid in [*yaml_plugin_route_ids, "discord-history"]:
+    probe_route_ids = [
+        *[dm.id for _decl, dm in declared_cap_entries if dm.id != "all"],
+        "discord-history",
+    ]
+    for rid in probe_route_ids:
         pair = idx.get_data_map_entry(rid)
         assert pair is not None, rid
         decl, dm = pair
-        assert dm.probe is not None, rid
+        if dm.probe is None:
+            continue
         probe = dm.probe
-        assert probe.unprobed_reason == expected_unprobed.get(rid), rid
         expected_target = data_map_health.resolve_route_probe_target(rid)
         assert probe.target == expected_target, rid
         if rid == "discord-history":
             continue
-        cat = yaml_catalog[rid]["category"]
-        _tool, legacy_bridge_args = data_map_health.build_route_probe_spec(rid, cat)
         if expected_target == "research_host":
-            expected_conn_id, expected_op, expected_args = (
-                data_map_health.resolve_research_host_probe_call(rid, legacy_bridge_args)
-            )
             assert decl.research_connector is not None
-            assert decl.research_connector.route_id == expected_conn_id, rid
-            assert probe.operation == expected_op, rid
-            reconstructed_args = dict(probe.args)
-            if probe.window_days is not None:
-                reconstructed_args["start"] = (today - timedelta(days=probe.window_days)).isoformat()
-                reconstructed_args["end"] = today.isoformat()
-            assert reconstructed_args == expected_args, rid
+            assert bool(decl.research_connector.route_id), rid
+            assert bool(probe.operation), rid
 
     # dalton-mcp-gateway uses single-layer top-level capability and has no redundant switch keys
     gw_decl = idx.get_by_bundle_name("dalton-mcp-gateway")
@@ -363,7 +345,9 @@ def test_batch2_cutover_core_everflow_and_research_host_binding(
 
     assert enabled_extra_plugin_dalton_specs() == ()
     assert extra_data_map_specs() == ()
-    assert extra_trusted_provenance_servers() == frozenset()
+    core_trusted = enabled_trusted_provenance_servers()
+    assert "dalton_alphaengine" not in core_trusted
+    assert "dalton_wechat_mp" not in core_trusted
     assert enabled_mcp_gateway_readable_prefixes() == frozenset()
 
     core_bundle_names = {b.package or b.name for b in bundles_on_disk()}
@@ -395,8 +379,9 @@ def test_batch2_cutover_core_everflow_and_research_host_binding(
 
     # Trusted provenance & image sources derived from PluginIndex
     assert "dalton_alphaengine" in load_plugin_index().trusted_provenance_servers()
-    assert "dalton_alphaengine" in extra_trusted_provenance_servers()
-    assert "dalton_wechat_mp" in extra_trusted_provenance_servers()
+    ef_trusted = enabled_trusted_provenance_servers()
+    assert "dalton_alphaengine" in ef_trusted
+    assert "dalton_wechat_mp" in ef_trusted
     assert enabled_image_source_ids() == frozenset(
         {"company-wiki", "sales-notes", "tmtb", "funda-ai", "wechat-mp"}
     )

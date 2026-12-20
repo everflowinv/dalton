@@ -240,7 +240,9 @@ def _threads_client(user_id: str):
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/threads/")
 
 
-async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, transcript_rows, db_conn):
+async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, transcript_rows, db_conn, monkeypatch):
+    # DALTON-HOOK(computer-cli-tokens-off): pin the Dalton default (tokens off).
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     from src.server.database import thread_handles
     from src.server.database.conversation.threads_read import get_thread_by_id
     from src.server.services.history.reader import CheckpointHistoryReader
@@ -291,10 +293,12 @@ async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, trans
                 attachment = await client.post(f"{upper}/{side_id.upper()}/context")
                 assert attachment.status_code == 200, attachment.text
                 sent = attachment.json()
+                # DALTON-HOOK(computer-cli-tokens-off): computer CLI tokens default off, so the attachment is an inline quote.
+                expected_kind = "quote"
                 assert (sent["from_turn"], sent["to_turn"], sent["kind"]) == (
                     1,
                     1,
-                    "reference",
+                    expected_kind,
                 )
                 assert sent["bookmark"]
                 url = f"{side_id.upper()}/transcript?from_turn=1&to_turn=1"
@@ -655,6 +659,8 @@ async def test_forks_of_a_side_chat_only_borrow_visible_files(
 async def test_attachment_stops_at_last_readable_turn(
     thread, seed_user, transcript_rows, monkeypatch, limit, spare
 ):
+    # DALTON-HOOK(computer-cli-tokens-off): pin the Dalton default (tokens off).
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     from src.server.services import transcripts, transcript_output as output
     from src.server.services.forks import ForkRequest, fork_thread
     from src.server.services.forks.model import SIDE_CHAT, LatestStep
@@ -698,8 +704,10 @@ async def test_attachment_stops_at_last_readable_turn(
         with patch.object(output, "read_turn_files", wraps=output.read_turn_files) as read:
             first = await output.side_chat_attachment(thread.id, sid, user)
             read.assert_awaited_once()
+        # DALTON-HOOK(computer-cli-tokens-off): computer CLI tokens default off, so the attachment is an inline quote.
+        expected_kind = "quote"
         assert (first.kind, first.from_turn, first.to_turn, first.more) == (
-            "reference",
+            expected_kind,
             1,
             1,
             True,

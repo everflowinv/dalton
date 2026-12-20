@@ -9,7 +9,7 @@
 - `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。
 
 ### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）
-- `all`[research/跨库初筛|未体检|`dalton_research_all`]:四库+卖方/专家联搜，不确定资料在哪时初筛。
+- `all`[research/跨库初筛|未体检|`dalton_research_all`]:卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/FUNDA AI联搜，不确定资料在哪时初筛。
 - `alphaengine`[research/卖方研报|未体检|`dalton_alphaengine`]:文档、机构/个人会议、录制状态、词典。
 - `guidepoint`[research/专家访谈|未体检|`dalton_guidepoint`]:供应链/渠道/竞品专家访谈，查产业景气与格局。(匿名引职务,原话≤20词)
 - `transcript`[research/业绩会转写|未体检|`dalton_alphaengine`]:财报电话会与回访，清单定位后另读正文，核对管理层原话、指引与Q&A。(all不含,须单调)
@@ -31,5 +31,5 @@
 
 ### 3. 明确没有的数据（切勿以为查过）
 - 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。
-- 暗池/期权异动流:未接通(13F见dalton-13f-tracker;期权链用get_options_chain)。
+- 暗池/期权异动流:未接通(期权链用get_options_chain)。
 - 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，仅从alphaengine/funda-ai/guidepoint查二手引述。

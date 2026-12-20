@@ -1,7 +1,7 @@
 """Dalton data source health check service and startup runner.
 
 Probes each connected data source with a minimal real call:
-- `researchdata` bridge catalog + every non-handoff route (`research` / `finance` / `macro`)
+- Plugin-declared data map sources (`research_host` connectors and built-in stdio MCP servers)
 - `web_search` (1 minimal search)
 - `x_search` (1 minimal search)
 - Market data (`get_quote` snapshot for 1 stock, verifying `quotes` is non-empty and has `price`)
@@ -34,7 +34,6 @@ import uuid
 import httpx
 
 from src.dalton.data_map.builder import (
-    load_sources_spec,
     refresh_daily_data_map,
     today_cache_date,
 )
@@ -50,7 +49,7 @@ DEFAULT_MAX_CONCURRENCY: int = 4
 HEALTH_CHECK_LOOP_INTERVAL_S: float = 3600.0
 HEALTH_ADVISORY_LOCK_KEY = db_data_map.HEALTH_ADVISORY_LOCK_KEY
 
-_DATE_PREFIX_RE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
+_DATE_PREFIX_RE = re.compile(r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)")
 
 # Data-intrinsic date keys only (never `fetched_at`, `retrieved_at`, or envelope `as_of`).
 _DATA_DATE_KEYS: tuple[str, ...] = (
@@ -69,33 +68,14 @@ _DATA_DATE_KEYS: tuple[str, ...] = (
     "timestamp",
 )
 _EXTRA_PLUGIN_DATA_DATE_KEYS: tuple[str, ...] = ("publish_date",)
-
-BRIDGE_COMMUNITY_ROUTES: frozenset[str] = frozenset(
-    {"xueqiu", "employee", "last30days", "x-timeline"}
+_INVALID_PROBE_STATUSES: tuple[str, ...] = (
+    "source_missing",
+    "invalid_source",
+    "unavailable",
+    "no_data",
 )
+_RECORD_SEQUENCE_KEYS: tuple[str, ...] = ("items", "posts", "reviews", "results", "rows")
 
-# Local libraries whose upstream `list` operation is `ORDER BY date DESC`; their probes read
-# the newest rows directly instead of a relevance-ranked search.
-LOCAL_LIBRARY_SUBROUTES: tuple[str, ...] = (
-    "company-wiki",
-    "sales-notes",
-    "tmtb",
-    "funda-ai",
-)
-
-# Routes whose catalog parameters accept a `start`/`end` date window and only rank by
-# relevance upstream; probes search the last `PROBE_WINDOW_DAYS_DEFAULT` days first so
-# `latest_date` reflects the newest item, not the most relevant one (guidepoint
-# `query=NVDA, limit=1` used to surface 2023-08-24).
-WINDOWED_PROBE_ROUTE_IDS: frozenset[str] = frozenset(
-    {
-        "alphaengine",
-        "guidepoint",
-        "transcript",
-        "sales-notes",
-    }
-)
-PROBE_WINDOW_DAYS_DEFAULT = 30
 PROBE_WINDOW_DAYS_EXPANDED = 365
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -173,7 +153,7 @@ def extract_latest_date(
 
 
 def _unwrap_mcp_proxy_payload(inner: Mapping[str, Any]) -> dict[str, Any]:
-    """Unwrap AlphaEngine / Guidepoint MCP proxy response (`structuredContent` or `content[0].text`)."""
+    """Unwrap an MCP proxy response (`structuredContent` or `content[0].text`)."""
     sc = inner.get("structuredContent")
     if isinstance(sc, Mapping):
         return dict(sc)
@@ -256,229 +236,43 @@ def _probe_today() -> date:
     return datetime.now(ZoneInfo("America/New_York")).date()
 
 
-def build_route_probe_spec(
-    route_id: str, category: str, *, window_days: int = PROBE_WINDOW_DAYS_DEFAULT
-) -> tuple[str, dict[str, Any]]:
-    """Return `(tool_name, arguments)` for a minimal real probe of a `researchdata` route.
+def _payload_has_records(res: Mapping[str, Any]) -> bool:
+    """Return True when a probe response contains real records outside synthetic `_sources` envelopes."""
+    raw_data = res.get("data")
+    if isinstance(raw_data, Sequence) and not isinstance(raw_data, (str, bytes, bytearray)):
+        return len(raw_data) > 0
+    if isinstance(raw_data, Mapping):
+        for key in _RECORD_SEQUENCE_KEYS:
+            seq = raw_data.get(key)
+            if isinstance(seq, Sequence) and not isinstance(seq, (str, bytes, bytearray)) and len(seq) > 0:
+                return True
+        count = raw_data.get("count")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            return True
+        return False
+    for key in _RECORD_SEQUENCE_KEYS:
+        seq = res.get(key)
+        if isinstance(seq, Sequence) and not isinstance(seq, (str, bytes, bytearray)) and len(seq) > 0:
+            return True
+    return False
 
-    `window_days` sets the `start`/`end` window for routes in `WINDOWED_PROBE_ROUTE_IDS`
-    (ignored elsewhere); the caller widens it to `PROBE_WINDOW_DAYS_EXPANDED` when the
-    default window returns nothing. The `all` route has no date-sorted upstream operation,
-    so `_execute_probes` aggregates its four local sublibraries instead of using this spec.
-    """
-    # Upstream routes reject an end date past *their* today (US); the Shanghai cache date runs a
-    # day ahead every evening ET, which failed alphaengine/cn-hk probes.
+
+def _build_probe_window_args(days: int) -> dict[str, str]:
     today = _probe_today()
-    days = max(1, int(window_days))
-    start_window = (today - timedelta(days=days)).isoformat()
-    end_today = today.isoformat()
-
-    rid = route_id.strip()
-    cat = (category or "research").strip()
-    if rid in WINDOWED_PROBE_ROUTE_IDS:
-        window = {"start": start_window, "end": end_today}
-        limit = 3
-    else:
-        window = {}
-        limit = 1
-    if rid == "alphaengine":
-        return (
-            "research",
-            {
-                "route": "alphaengine",
-                "operation": "search_library",
-                "query": "NVDA",
-                "limit": limit,
-                **window,
-            },
-        )
-    if rid == "guidepoint":
-        return (
-            "research",
-            {
-                "route": "guidepoint",
-                "operation": "search_library",
-                "query": "NVDA",
-                "limit": limit,
-                **window,
-            },
-        )
-    if rid == "transcript":
-        # Calls come once a quarter, so a 30-day window is often empty; start with a full quarter.
-        q_window = {"start": (today - timedelta(days=max(days, 120))).isoformat(), "end": today.isoformat()}
-        return "research", {"route": "transcript", "ticker": "NVDA", "limit": limit, **q_window}
-    if rid == "sales-notes":
-        # Its `list` does not return within the probe budget; a windowed search does.
-        return "research", {"route": rid, "operation": "search", "query": "NVDA", "limit": 3, **window}
-    if rid in LOCAL_LIBRARY_SUBROUTES:
-        # Upstream `list` is `ORDER BY date DESC`, so the first rows are the newest —
-        # no relevance ranking to work around and no date window needed.
-        return "research", {"route": rid, "operation": "list", "limit": 3}
-    if rid == "sec":
-        return "finance", {"route": "sec", "operation": "list-filings", "ticker": "NVDA", "limit": 1}
-    if rid == "estimates":
-        return "finance", {"route": "estimates", "operation": "consensus", "ticker": "NVDA"}
-    if rid == "cn-hk":
-        return (
-            "finance",
-            {
-                "route": "cn-hk",
-                "operation": "filings",
-                "ticker": "300750",
-                "start": start_window,
-                "end": end_today,
-                "limit": 1,
-            },
-        )
-    if rid == "fred":
-        return "macro", {"route": "fred", "series": "DGS10", "start": start_window, "end": end_today, "limit": 1}
-    if rid == "treasury":
-        return (
-            "macro",
-            {
-                "route": "treasury",
-                "operation": "treasury",
-                "dataset": "tga",
-                "start": start_window,
-                "end": end_today,
-                "limit": 1,
-            },
-        )
-    if rid == "market-regime":
-        return "macro", {"route": "market-regime", "operation": "snapshot"}
-    if rid == "bbg":
-        return "macro", {"route": "bbg", "operation": "list_series"}
-    if rid == "xueqiu":
-        return (
-            "community",
-            {"route": "xueqiu", "operation": "posts", "ticker": "00700", "pages": 1},
-        )
-    if rid == "employee":
-        return (
-            "community",
-            {"route": "employee", "operation": "blind", "company": "NVIDIA", "pages": 1},
-        )
-    if rid == "last30days":
-        return (
-            "community",
-            {"route": "last30days", "query": "NVDA", "days": 7, "quick": True},
-        )
-    if rid == "x-timeline":
-        # Public mega-account; 3 items are enough for `latest_date` = newest returned post.
-        return (
-            "community",
-            {"route": "x-timeline", "operation": "tweets", "handle": "nvidia", "count": 3},
-        )
-    if rid == "tmeet":
-        # Login state only. A search probe is not an operation this route accepts.
-        return "research", {"route": "tmeet", "operation": "auth_status"}
-    if rid == "discord-history":
-        # Valid short read for contract checks. The health loop does not call it.
-        return (
-            "research",
-            {
-                "route": "discord-history",
-                "operation": "list_messages",
-                "channel_id": "0",
-                "limit": 1,
-            },
-        )
-
-    tool_name = cat if cat in ("research", "finance", "macro", "news", "community") else "research"
-    from src.dalton.capabilities import is_bundle_enabled
-    from src.dalton.plugin_loader import load_plugin_index
-
-    extra_spec = load_plugin_index().get_by_route_id(rid)
-    if (
-        extra_spec is not None
-        and extra_spec.research_connector is not None
-        and is_bundle_enabled(extra_spec)
-    ):
-        probe_op = extra_spec.research_connector.probe_operation or "list"
-        if probe_op == "list":
-            return tool_name, {"route": rid, "operation": "list", "limit": 1}
-        if probe_op == "search":
-            return tool_name, {"route": rid, "operation": "search", "query": "NVDA", "limit": 1}
-        return tool_name, {"route": rid, "operation": probe_op}
-    return tool_name, {"route": rid, "operation": "search", "query": "NVDA", "limit": 1}
-
-
-RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
-    {
-        "company-wiki",
-        "guidepoint",
-        "sales-notes",
-        "tmtb",
-        "funda-ai",
-        "bbg",
+    span = max(1, int(days))
+    return {
+        "start": (today - timedelta(days=span)).isoformat(),
+        "end": today.isoformat(),
     }
-)
-
-BATCH4_RESEARCH_HOST_CONNECTOR_ROUTES: frozenset[str] = frozenset(
-    {
-        "alphaengine",
-        "transcript",
-        "tmeet",
-        "estimates",
-        "cn-hk",
-        "market-regime",
-        "xueqiu",
-        "employee",
-        "last30days",
-        "x-timeline",
-    }
-)
-
-
-def resolve_research_host_probe_call(
-    route_id: str,
-    call_args: Mapping[str, Any],
-) -> tuple[str, str, dict[str, Any]]:
-    """Map a data-map probe `(route_id, bridge_args)` to `(connector_id, tool_name, tool_args)` on `:8951`."""
-    rid = str(route_id or "").strip()
-    op_name = str(call_args.get("operation") or "").strip()
-    no_route = {k: v for k, v in call_args.items() if k != "route"}
-    no_route_op = {k: v for k, v in no_route.items() if k != "operation"}
-
-    if rid in RESEARCH_HOST_CONNECTOR_ROUTES:
-        return rid, (op_name or "list"), no_route_op
-    if rid == "alphaengine":
-        return "alphaengine", (op_name or "search_library"), no_route_op
-    if rid == "transcript":
-        return "alphaengine", "transcript", no_route_op
-    if rid == "tmeet":
-        return "office", rid, no_route
-    if rid == "estimates":
-        return "estimates", (op_name or "consensus"), no_route_op
-    if rid == "cn-hk":
-        return "cnhk", (op_name or "filings"), no_route_op
-    if rid == "market-regime":
-        return "market-regime", (op_name or "snapshot"), no_route_op
-    if rid in ("xueqiu", "employee"):
-        return "community", rid, no_route
-    if rid == "last30days":
-        return "community", "last30days", no_route_op
-    if rid == "x-timeline":
-        return "community", "x_timeline", no_route
-    from src.dalton.plugin_loader import load_plugin_index
-
-    extra_spec = load_plugin_index().get_by_route_id(rid)
-    if extra_spec is not None and extra_spec.research_connector is not None:
-        conn_id = extra_spec.research_connector.route_id or rid
-        default_op = extra_spec.research_connector.probe_operation or "list"
-        return conn_id, (op_name or default_op), no_route_op
-    return rid, (op_name or "list"), no_route_op
 
 
 def resolve_route_probe_target(route_id: str) -> str:
-    """Return the active probe backend for `route_id`: 'research_host', 'dalton_macro', or 'dalton_sec'."""
-    rid = str(route_id or "").strip()
-    if rid in RESEARCH_HOST_CONNECTOR_ROUTES or rid in BATCH4_RESEARCH_HOST_CONNECTOR_ROUTES:
-        return "research_host"
-    if rid in ("fred", "treasury"):
-        return "dalton_macro"
-    if rid == "sec":
-        return "dalton_sec"
+    """Return the declared probe backend for `route_id` from `PluginIndex`."""
+    from src.dalton.plugin_loader import load_plugin_index
+
+    pair = load_plugin_index().get_data_map_entry(route_id)
+    if pair is not None and pair[1].probe is not None and pair[1].probe.target:
+        return pair[1].probe.target
     return "research_host"
 
 
@@ -774,24 +568,17 @@ async def check_data_task_runs_health(
     }
 
 
-_PUBLIC_STDIO_SOURCE_BY_PROBE_ID: dict[str, str] = {
-    "sec_filings": "dalton_sec",
-    "sec": "dalton_sec",
-    "fred": "dalton_macro",
-    "treasury": "dalton_macro",
-}
 _PROCESS_STDIO_BOOT_ID: str = f"health-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
 
 def _record_public_stdio_probe_sample(
-    probe_source_id: str,
+    stdio_source: str | None,
     *,
     ok: bool,
     timed_out: bool = False,
     error_code: str = "",
 ) -> None:
     """Best-effort persist data-map probe outcome under `probes` (strictly separate from real tool-call `sources`)."""
-    stdio_source = _PUBLIC_STDIO_SOURCE_BY_PROBE_ID.get(str(probe_source_id or "").strip())
     if not stdio_source:
         return
     try:
@@ -816,6 +603,7 @@ async def _run_single_probe(
     *,
     sem: asyncio.Semaphore,
     timeout_s: float,
+    stdio_source: str | None = None,
 ) -> dict[str, Any]:
     """Run one source probe under `sem` and `timeout_s` (<= 60s), isolating any failure."""
     clamped_timeout = clamp_timeout_s(timeout_s)
@@ -842,7 +630,7 @@ async def _run_single_probe(
                 ):
                     if k in outcome and outcome[k] is not None:
                         detail[k] = outcome[k]
-            _record_public_stdio_probe_sample(source_id, ok=True)
+            _record_public_stdio_probe_sample(stdio_source, ok=True)
             return {
                 "source_id": source_id,
                 "category": category,
@@ -854,7 +642,7 @@ async def _run_single_probe(
             }
         except asyncio.TimeoutError:
             latency_ms = int((time.monotonic() - t0) * 1000)
-            _record_public_stdio_probe_sample(source_id, ok=False, timed_out=True, error_code="timeout")
+            _record_public_stdio_probe_sample(stdio_source, ok=False, timed_out=True, error_code="timeout")
             return {
                 "source_id": source_id,
                 "category": category,
@@ -876,7 +664,7 @@ async def _run_single_probe(
                     if sanitized_msg and sanitized_msg != err_cls
                     else err_cls
                 )
-            _record_public_stdio_probe_sample(source_id, ok=False, timed_out=False, error_code=err_cls)
+            _record_public_stdio_probe_sample(stdio_source, ok=False, timed_out=False, error_code=err_cls)
             return {
                 "source_id": source_id,
                 "category": category,
@@ -898,92 +686,61 @@ async def _execute_probes(
     probe_sec_filings: Callable[..., Any] | None,
     probe_conv: Callable[..., Any],
     research_host_caller: Callable[..., Any] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None, set[str]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
     from src.dalton.capabilities import (
         CapabilityId,
         effective_capabilities,
         is_research_source_enabled,
     )
     from src.dalton.data_map.builder import _configured_x_search_enabled
+    from src.dalton.plugin_loader import load_plugin_index
     from src.dalton.profile import is_core_profile
+    from src.dalton.settings import get_dalton_research_host_base_url
     from src.dalton.web_search_spec import resolve_web_search_provider_for_agent
 
     active_caps = effective_capabilities()
+    core_profile = is_core_profile()
     sem = asyncio.Semaphore(clamped_concurrency)
-    spec = load_sources_spec()
-    handoff_routes = {
-        str(r).strip()
-        for r in (spec.get("handoff_filtered_routes") or [])
-        if str(r).strip()
-    }
-
-    # 1. Discover enabled routes from `sources.yaml` (all routes probe dedicated connectors / research-host).
-    catalog_routes: list[dict[str, Any]] | None = None
-    routes_to_probe: list[tuple[str, str]] = []
-    if not is_core_profile():
-        yaml_routes = (
-            dict(spec.get("catalog_routes") or {})
-            if isinstance(spec.get("catalog_routes"), Mapping)
-            else {}
-        )
-        for rid, entry in yaml_routes.items():
-            rid_s = str(rid).strip()
-            if (
-                rid_s
-                and rid_s not in handoff_routes
-                and isinstance(entry, Mapping)
-                and is_research_source_enabled(rid_s, capabilities=active_caps)
-            ):
-                routes_to_probe.append((rid_s, str(entry.get("category") or "research").strip()))
-    else:
-        catalog_routes = []
-        # Standalone Core: probe enabled research-host connectors
-        # using the actually resolved research-host base URL (including Core's default
-        # `http://research-host:8951`) or an injected caller.
-        from src.dalton.settings import get_dalton_research_host_base_url
-
-        if research_host_caller is not None or bool(get_dalton_research_host_base_url()):
-            for rid in ("company-wiki", "sales-notes", "tmtb", "funda-ai", "guidepoint"):
-                if is_research_source_enabled(rid, capabilities=active_caps):
-                    routes_to_probe.append((rid, "research"))
-
-    from src.dalton.capabilities import extra_research_connector_specs
-    from src.dalton.settings import get_dalton_research_host_base_url as _get_rh_base_url
-
-    extra_plugin_route_ids: set[str] = set()
-    can_probe_extra_rh = (
-        not is_core_profile()
+    idx = load_plugin_index()
+    can_probe_rh = (
+        not core_profile
         or research_host_caller is not None
-        or bool(_get_rh_base_url())
+        or bool(get_dalton_research_host_base_url())
     )
-    if can_probe_extra_rh:
-        scheduled_ids = {rid for rid, _cat in routes_to_probe}
-        for extra_spec in extra_research_connector_specs():
-            if extra_spec.connector_tier != "research_host":
-                continue
-            rc = extra_spec.research_connector
-            if rc is None:
-                continue
-            dm_items = (
-                [(dm.id, dm.category) for dm in extra_spec.data_map]
-                if extra_spec.data_map
-                else [(rc.route_id, "research")]
-            )
-            for extra_rid, extra_cat in dm_items:
-                if extra_rid and not extra_spec.capability_declared:
-                    extra_plugin_route_ids.add(extra_rid)
-                if extra_rid and extra_rid not in handoff_routes and extra_rid not in scheduled_ids:
-                    scheduled_ids.add(extra_rid)
-                    routes_to_probe.append((extra_rid, extra_cat))
 
-    # 2. Schedule all probes with bounded concurrency and per-item timeout <= 60s
+    # 1. Discover enabled entries from `PluginIndex` in a single pass.
+    catalog_routes: list[dict[str, Any]] | None = None
+    enabled_all_subsources: list[str] = []
+    entries_to_schedule: list[tuple[Any, Any]] = []
+
+    for decl, dm in idx.all_data_map_entries():
+        if not dm.listed:
+            continue
+        if core_profile and dm.core_section2 is False:
+            continue
+        if not is_research_source_enabled(dm.id, capabilities=active_caps, index=idx):
+            continue
+        entries_to_schedule.append((decl, dm))
+
+    # 2. Schedule plugin-declared probes with bounded concurrency and per-item timeout <= 60s
     tasks: list[asyncio.Task[dict[str, Any]]] = []
     all_route_requested = False
 
-    for rid, cat in routes_to_probe:
-        if rid == "last30days":
-            async def _unprobed_last30days(
-                r_id: str = rid, r_cat: str = cat
+    for decl, dm in entries_to_schedule:
+        rid = dm.id
+        cat = dm.category
+        probe = dm.probe
+
+        if probe is None:
+            if rid == "all":
+                all_route_requested = True
+            continue
+
+        if probe.unprobed_reason:
+            unprobed_reason = probe.unprobed_reason
+
+            async def _unprobed_row(
+                r_id: str = rid, r_cat: str = cat, reason: str = unprobed_reason
             ) -> dict[str, Any]:
                 return {
                     "source_id": r_id,
@@ -991,62 +748,51 @@ async def _execute_probes(
                     "status": "unprobed",
                     "latency_ms": 0,
                     "latest_date": None,
-                    "error_type": "成本高跳过探测",
-                    "detail": {"reason": "成本高跳过探测"},
+                    "error_type": reason,
+                    "detail": {"reason": reason},
                 }
 
-            tasks.append(asyncio.create_task(_unprobed_last30days()))
+            tasks.append(asyncio.create_task(_unprobed_row()))
             continue
 
-        if rid == "discord-history":
-            async def _unprobed_discord_history(
-                r_id: str = rid, r_cat: str = cat
-            ) -> dict[str, Any]:
-                return {
-                    "source_id": r_id,
-                    "category": r_cat,
-                    "status": "unprobed",
-                    "latency_ms": 0,
-                    "latest_date": None,
-                    "error_type": "Discord 历史不探测",
-                    "detail": {"reason": "Discord 历史不探测"},
-                }
-
-            tasks.append(asyncio.create_task(_unprobed_discord_history()))
+        if probe.target == "research_host" and not can_probe_rh:
             continue
 
-        if rid == "all":
-            # `all` aggregates relevance-ranked searches with no date-sorted operation;
-            # its row is derived after the gather from the four local sublibrary probes.
-            all_route_requested = True
-            continue
+        if rid != "all" and dm.include_in_all:
+            enabled_all_subsources.append(rid)
 
-        tool_name, tool_args = build_route_probe_spec(rid, cat)
+        date_extra_keys = (
+            _EXTRA_PLUGIN_DATA_DATE_KEYS
+            if (not decl.is_builtin and not decl.capability_declared)
+            else ()
+        )
+        stdio_source = probe.target if probe.target != "research_host" else None
+        conn_id = (
+            decl.research_connector.route_id
+            if decl.research_connector is not None and decl.research_connector.route_id
+            else rid
+        )
 
         async def _probe_route(
             r_id: str = rid,
-            r_cat: str = cat,
-            t_name: str = tool_name,
-            t_args: dict[str, Any] = tool_args,
-            r_windowed: bool = rid in WINDOWED_PROBE_ROUTE_IDS,
+            r_probe: Any = probe,
+            r_conn_id: str = conn_id,
+            r_extra_keys: tuple[str, ...] = date_extra_keys,
         ) -> dict[str, Any]:
-            async def _attempt(window_days: int) -> dict[str, Any]:
-                call_args = (
-                    t_args
-                    if window_days == PROBE_WINDOW_DAYS_DEFAULT
-                    else build_route_probe_spec(r_id, r_cat, window_days=window_days)[1]
-                )
-                probe_target = resolve_route_probe_target(r_id)
-                if probe_target == "research_host":
-                    conn_id, op_name, conn_args = resolve_research_host_probe_call(r_id, call_args)
+            async def _attempt(window_days: int | None) -> Any:
+                call_args = dict(r_probe.args)
+                if window_days is not None:
+                    call_args.update(_build_probe_window_args(window_days))
+
+                if r_probe.target == "research_host":
                     rh_call = research_host_caller or default_call_research_host_connector
                     res = await rh_call(
-                        conn_id, op_name, conn_args, timeout_s=clamped_timeout
+                        r_conn_id, r_probe.operation, call_args, timeout_s=clamped_timeout
                     )
-                elif probe_target == "dalton_macro":
+                elif r_probe.target == "dalton_macro":
                     from plugins.dalton_macro import dalton_macro_mcp_server as macro_mod
 
-                    if r_id == "treasury":
+                    if r_probe.operation == "get_treasury_data":
                         res = await asyncio.to_thread(
                             macro_mod.get_treasury_data,
                             dataset=str(call_args.get("dataset") or "tga"),
@@ -1054,7 +800,7 @@ async def _execute_probes(
                             end=call_args.get("end"),
                             limit=int(call_args.get("limit") or 1),
                         )
-                    else:
+                    elif r_probe.operation == "get_fred_series":
                         res = await asyncio.to_thread(
                             macro_mod.get_fred_series,
                             series=str(call_args.get("series") or "DGS10"),
@@ -1062,139 +808,80 @@ async def _execute_probes(
                             end=call_args.get("end"),
                             limit=int(call_args.get("limit") or 1),
                         )
-                elif probe_target == "dalton_sec":
+                    else:
+                        raise RuntimeError(
+                            f"Unsupported dalton_macro probe operation {r_probe.operation!r} for route {r_id!r}"
+                        )
+                elif r_probe.target == "dalton_sec":
                     sec_fn = probe_sec_filings or default_sec_filings_probe
                     res = await sec_fn(timeout_s=clamped_timeout)
                 else:
-                    raise RuntimeError(f"Unsupported probe target for route {r_id!r}: {probe_target!r}")
+                    raise RuntimeError(
+                        f"Unsupported probe target for route {r_id!r}: {r_probe.target!r}"
+                    )
+
                 if isinstance(res, Mapping):
                     _validate_bridge_payload(res)
-                    if r_id == "xueqiu":
-                        raw_data = res.get("data")
-                        has_posts = (
-                            (isinstance(raw_data, list) and len(raw_data) > 0)
-                            or (
-                                isinstance(raw_data, Mapping)
-                                and bool(
-                                    raw_data.get("posts")
-                                    or raw_data.get("results")
-                                    or raw_data.get("items")
-                                )
-                            )
-                            or bool(
-                                res.get("posts")
-                                or res.get("results")
-                                or res.get("_sources")
-                            )
+                    status_lower = str(res.get("status") or "").strip().lower()
+                    if status_lower in _INVALID_PROBE_STATUSES:
+                        raw_warnings = res.get("warnings")
+                        first_warn = (
+                            str(raw_warnings[0]).strip()
+                            if isinstance(raw_warnings, list) and raw_warnings
+                            else status_lower
                         )
-                        if not has_posts:
-                            raise RuntimeError("空结果")
-                    elif r_id == "employee":
-                        raw_data = res.get("data")
-                        has_reviews = (
-                            (isinstance(raw_data, list) and len(raw_data) > 0)
-                            or (
-                                isinstance(raw_data, Mapping)
-                                and bool(
-                                    raw_data.get("reviews")
-                                    or raw_data.get("results")
-                                    or raw_data.get("count")
-                                )
-                            )
-                            or bool(
-                                res.get("reviews")
-                                or res.get("results")
-                                or res.get("_sources")
-                            )
-                        )
-                        if not has_reviews:
-                            raise RuntimeError("空结果")
-                    elif r_id == "x-timeline":
-                        raw_data = res.get("data")
-                        items = (
-                            raw_data.get("items")
-                            if isinstance(raw_data, Mapping)
-                            else None
-                        )
-                        if not isinstance(items, list) or not items:
-                            raise RuntimeError("空结果")
-                    elif r_id == "bbg":
-                        bbg_status = str(res.get("status") or "").strip().lower()
-                        if bbg_status in (
-                            "source_missing",
-                            "invalid_source",
-                            "unavailable",
-                            "empty",
-                            "no_data",
-                        ):
-                            bbg_warnings = res.get("warnings")
-                            first_warn = (
-                                str(bbg_warnings[0]).strip()
-                                if isinstance(bbg_warnings, list) and bbg_warnings
-                                else bbg_status
-                            )
-                            raise RuntimeError(first_warn or bbg_status)
+                        raise RuntimeError(first_warn or status_lower)
+                    if r_probe.require_non_empty and not _payload_has_records(res):
+                        raise RuntimeError("空结果")
                 return res
 
             adopted_expanded = False
-            date_extra_keys = (
-                _EXTRA_PLUGIN_DATA_DATE_KEYS if r_id in extra_plugin_route_ids else ()
-            )
             try:
-                res = await _attempt(PROBE_WINDOW_DAYS_DEFAULT)
+                res = await _attempt(r_probe.window_days)
             except (asyncio.TimeoutError, httpx.TimeoutException):
                 # A timeout means the route is slow, not that the window is empty.
                 raise
             else:
-                if r_windowed and extract_latest_date(res, extra_keys=date_extra_keys) is None:
+                if (
+                    r_probe.expand_when_undated
+                    and r_probe.window_days is not None
+                    and extract_latest_date(res, extra_keys=r_extra_keys) is None
+                ):
                     widened = await _attempt(PROBE_WINDOW_DAYS_EXPANDED)
-                    if extract_latest_date(widened, extra_keys=date_extra_keys) is not None:
+                    if extract_latest_date(widened, extra_keys=r_extra_keys) is not None:
                         res = widened
                         adopted_expanded = True
 
             if isinstance(res, Mapping):
-                if r_id == "market-regime" and isinstance(res.get("date"), str):
-                    m = _DATE_PREFIX_RE.search(res["date"])
-                    if m:
-                        return {"latest_date": m.group(1)}
-                if r_id == "x-timeline":
-                    raw_data = res.get("data")
-                    items = (
-                        raw_data.get("items") if isinstance(raw_data, Mapping) else None
-                    )
-                    dates = [
-                        str(it.get("created_at") or "")[:10]
-                        for it in (items or [])
-                        if isinstance(it, Mapping) and len(str(it.get("created_at") or "")) >= 10
-                    ]
-                    latest = max(
-                        (d for d in dates if _DATE_PREFIX_RE.fullmatch(d)), default=None
-                    )
-                    return {"latest_date": latest}
-                if r_id == "bbg":
-                    bbg_outcome: dict[str, Any] = {
-                        "latest_date": res.get("as_of") or extract_latest_date(res)
-                    }
-                    if res.get("stale") is True:
-                        bbg_outcome["stale"] = True
-                        if res.get("stale_days") is not None:
-                            bbg_outcome["stale_days"] = res.get("stale_days")
-                    bbg_warnings = res.get("warnings")
-                    if isinstance(bbg_warnings, list) and bbg_warnings:
-                        bbg_outcome["warnings"] = [
-                            str(w) for w in bbg_warnings if str(w).strip()
-                        ]
-                    return bbg_outcome
-            outcome: dict[str, Any] = {
-                "latest_date": extract_latest_date(res, extra_keys=date_extra_keys)
-            }
-            if r_windowed and adopted_expanded:
+                latest_raw = res.get("latest_date")
+                if latest_raw is None:
+                    latest_raw = extract_latest_date(res, extra_keys=r_extra_keys)
+                outcome: dict[str, Any] = {"latest_date": latest_raw}
+                if res.get("stale") is True:
+                    outcome["stale"] = True
+                    if res.get("stale_days") is not None:
+                        outcome["stale_days"] = res.get("stale_days")
+                raw_warnings = res.get("warnings")
+                if isinstance(raw_warnings, list) and raw_warnings:
+                    cleaned_warnings = [str(w) for w in raw_warnings if str(w).strip()]
+                    if cleaned_warnings:
+                        outcome["warnings"] = cleaned_warnings
+            else:
+                outcome = {"latest_date": extract_latest_date(res, extra_keys=r_extra_keys)}
+            if r_probe.expand_when_undated and adopted_expanded:
                 outcome["window_days"] = PROBE_WINDOW_DAYS_EXPANDED
             return outcome
 
         tasks.append(
             asyncio.create_task(
-                _run_single_probe(rid, cat, _probe_route, sem=sem, timeout_s=clamped_timeout)
+                _run_single_probe(
+                    rid,
+                    cat,
+                    _probe_route,
+                    sem=sem,
+                    timeout_s=clamped_timeout,
+                    stdio_source=stdio_source,
+                )
             )
         )
 
@@ -1210,7 +897,7 @@ async def _execute_probes(
                 )
             )
         )
-    if not is_core_profile() or _configured_x_search_enabled():
+    if not core_profile or _configured_x_search_enabled():
         tasks.append(
             asyncio.create_task(
                 _run_single_probe(
@@ -1242,6 +929,7 @@ async def _execute_probes(
                     lambda: probe_sec_filings(timeout_s=clamped_timeout),
                     sem=sem,
                     timeout_s=clamped_timeout,
+                    stdio_source="dalton_sec",
                 )
             )
         )
@@ -1259,33 +947,29 @@ async def _execute_probes(
         )
 
     probe_results: list[dict[str, Any]] = list(await asyncio.gather(*tasks))
-    if all_route_requested:
-        probe_results.append(_aggregate_all_route_row(probe_results))
-    return probe_results, catalog_routes, handoff_routes
+    if all_route_requested and enabled_all_subsources:
+        probe_results.append(
+            _aggregate_all_route_row(probe_results, all_subsource_ids=tuple(enabled_all_subsources))
+        )
+    return probe_results, catalog_routes
 
 
-def _aggregate_all_route_row(probe_results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Derive the `all` row from the four local sublibrary probes (max `latest_date`).
+def _aggregate_all_route_row(
+    probe_results: list[dict[str, Any]],
+    *,
+    all_subsource_ids: Sequence[str],
+) -> dict[str, Any]:
+    """Derive the `all` row from enabled `include_in_all` subsource probes (max `latest_date`).
 
     `all` aggregates relevance-ranked searches upstream and has no date-sorted operation,
-    so its freshness is the newest date across the sublibraries it fans out to.
+    so its freshness is the newest date across the enabled subsources it fans out to.
     """
     rows_by_id = {
         str(r.get("source_id")): r
         for r in probe_results
         if isinstance(r, Mapping) and r.get("source_id")
     }
-    # `all` fans out to the local libraries plus AlphaEngine and Guidepoint (and enabled extra plugins).
-    from src.dalton.capabilities import extra_data_map_specs
-
-    base_all_sources = (*LOCAL_LIBRARY_SUBROUTES, "alphaengine", "guidepoint")
-    extra_all_ids = tuple(
-        dm.id
-        for spec in extra_data_map_specs()
-        for dm in spec.data_map
-        if dm.include_in_all and dm.id not in base_all_sources
-    )
-    sources = (*base_all_sources, *extra_all_ids)
+    sources = tuple(all_subsource_ids)
     sub_rows = [rows_by_id[sub] for sub in sources if isinstance(rows_by_id.get(sub), Mapping)]
     missing = [sub for sub in sources if not isinstance(rows_by_id.get(sub), Mapping)]
     if not sub_rows:
@@ -1329,7 +1013,7 @@ def _aggregate_all_route_row(probe_results: list[dict[str, Any]]) -> dict[str, A
         "latency_ms": latency_ms,
         "latest_date": None,
         "error_type": first_failed.get("error_type"),
-        "detail": {"reason": str((first_failed.get("detail") or {}).get("reason") or "本地四库均不可用")},
+        "detail": {"reason": str((first_failed.get("detail") or {}).get("reason") or "已启用子库均不可用")},
     }
 
 
@@ -1406,7 +1090,7 @@ async def run_all_health_checks(
         probe_market = market_quote_prober or default_market_quote_probe
         probe_conv = conversation_prober or (lambda: default_conversation_probe(conn=conn))
 
-        probe_results, catalog_routes, handoff_routes = await _execute_probes(
+        probe_results, catalog_routes = await _execute_probes(
             clamped_timeout=clamped_timeout,
             clamped_concurrency=clamped_concurrency,
             probe_web=probe_web,
@@ -1455,7 +1139,6 @@ async def run_all_health_checks(
             refreshed_map = await refresh_daily_data_map(
                 cache_date=target_date,
                 catalog_routes=catalog_routes,
-                handoff_routes=handoff_routes,
                 conn=conn,
             )
 
@@ -1519,14 +1202,14 @@ async def _has_recent_health_check_within_24h(*, conn: Any = None) -> bool:
 
 async def _load_saved_route_metadata(
     *, conn: Any = None
-) -> tuple[list[dict[str, Any]] | None, set[str] | None]:
-    """Load persisted ``catalog_routes`` / ``handoff_routes`` for startup cache backfill."""
+) -> list[dict[str, Any]] | None:
+    """Load persisted ``catalog_routes`` for startup cache backfill."""
     try:
         return await db_data_map.get_latest_cached_route_metadata(conn=conn)
     except asyncio.CancelledError:
         raise
     except Exception:
-        return None, None
+        return None
 
 
 async def _is_data_health_paused_by_user(*, conn: Any = None) -> bool:
@@ -1621,11 +1304,10 @@ async def run_startup_health_check_once(
             # probing external data sources.
             try:
                 if not await _has_today_scoped_cache() and await _has_recent_source_health_within_24h():
-                    saved_catalog, saved_handoff = await _load_saved_route_metadata()
+                    saved_catalog = await _load_saved_route_metadata()
                     refreshed = await refresh_daily_data_map(
                         cache_date=today_cache_date(),
                         catalog_routes=saved_catalog,
-                        handoff_routes=saved_handoff,
                     )
                     logger.info(
                         "[DaltonDataMap] Backfilled today's scoped data map cache from existing health rows while paused"
@@ -1701,11 +1383,10 @@ async def run_startup_health_check_once(
             )
             has_recent_health = False
         if has_recent_health:
-            saved_catalog, saved_handoff = await _load_saved_route_metadata()
+            saved_catalog = await _load_saved_route_metadata()
             refreshed = await refresh_daily_data_map(
                 cache_date=today_cache_date(),
                 catalog_routes=saved_catalog,
-                handoff_routes=saved_handoff,
             )
             logger.info(
                 "[DaltonDataMap] Backfilled today's scoped data map cache from existing health rows without re-probing"

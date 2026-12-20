@@ -96,7 +96,10 @@ async def test_the_row_follows_its_user_to_a_new_id_and_goes_with_them(patched_g
 
 async def test_a_preferences_reset_keeps_the_account_setup_stamp(user):
     """Reset clears the user's choices beside the stamp, which it keeps."""
+    from src.dalton.user_defaults import build_new_account_other_preference
     from src.server.database.user import (
+        DEFAULT_OTHER_PREFERENCE,
+        _KEPT_MODEL_KEYS,
         delete_user_preferences,
         get_user_preferences,
         upsert_user_preferences,
@@ -110,4 +113,13 @@ async def test_a_preferences_reset_keeps_the_account_setup_stamp(user):
     assert await delete_user_preferences(user) is True
     kept = await get_user_preferences(user, cached=False)
 
-    assert kept["other_preference"] == {"account_setup_completed_at": "2026-11-15T09:30:00Z"}
+    # DALTON-HOOK(user-defaults): delete preserves seeded model keys alongside the setup stamp.
+    seeded_kept = {
+        k: v
+        for k, v in build_new_account_other_preference(DEFAULT_OTHER_PREFERENCE).items()
+        if k in _KEPT_MODEL_KEYS
+    }
+    assert kept["other_preference"] == {
+        **seeded_kept,
+        "account_setup_completed_at": "2026-11-15T09:30:00Z",
+    }

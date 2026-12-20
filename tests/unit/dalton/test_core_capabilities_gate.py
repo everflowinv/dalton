@@ -459,6 +459,58 @@ class TestCapabilityRegistry:
         fp_everflow = capabilities_fingerprint()
         assert fp_everflow != fp_core_1
 
+    def test_fingerprint_changes_when_data_map_listed_or_alt_data_secondary_flips(self) -> None:
+        from dataclasses import replace
+        from pathlib import Path
+        from src.dalton.capabilities import _serialize_plugin_declarations_for_fingerprint
+        from src.dalton.plugin_loader import DataMapProbeSpec, PluginDataMapEntry, PluginDeclaration
+
+        base_probe = DataMapProbeSpec(
+            target="research_host",
+            operation="list",
+            require_non_empty=False,
+            expand_when_undated=False,
+        )
+        base_dm = PluginDataMapEntry(
+            id="sample-src",
+            category="research",
+            title="Sample",
+            rules="",
+            description="Sample source",
+            listed=True,
+            alt_data_secondary=False,
+            probe=base_probe,
+        )
+        base_decl = PluginDeclaration(
+            plugin_dir=Path("plugins/sample"),
+            dir_name="sample",
+            plugin_name="sample",
+            is_builtin=True,
+            has_dalton_extension=True,
+            capability_declared=True,
+            capabilities=None,
+            data_map=(base_dm,),
+        )
+        base_fp = _serialize_plugin_declarations_for_fingerprint([base_decl])
+        listed_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, listed=False),))]
+        )
+        alt_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, alt_data_secondary=True),))]
+        )
+        req_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, probe=replace(base_probe, require_non_empty=True)),))]
+        )
+        expand_fp = _serialize_plugin_declarations_for_fingerprint(
+            [replace(base_decl, data_map=(replace(base_dm, probe=replace(base_probe, expand_when_undated=True)),))]
+        )
+        assert listed_fp != base_fp
+        assert alt_fp != base_fp
+        assert listed_fp != alt_fp
+        assert req_fp != base_fp
+        assert expand_fp != base_fp
+        assert req_fp != expand_fp
+
     def test_host_platform_exclusively_gates_alphaengine_independent_of_sys_platform(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -2037,6 +2089,7 @@ class TestBackendCapabilityPruning:
             persist=False,
         )
         assert {r["source_id"] for r in summary["results"]} == {
+            "all",
             "company-wiki",
             "market_quotes",
             "sec_filings",

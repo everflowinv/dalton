@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row  # DALTON-HOOK(colleague-dispatch)
 
 from src.server.database import pool
 from src.server.database.conversation import _sql
@@ -90,7 +90,8 @@ async def hidden(thread_ids: Iterable[str], user_id: str, *, conn=None) -> set[s
     if not ids:
         return set()
     async with pool.get_db_connection(conn) as conn:
-        async with conn.cursor() as cur:
+        # DALTON-HOOK(colleague-dispatch): callers may pass their own connection (any row factory).
+        async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 f"SELECT t.conversation_thread_id::text FROM conversation_threads t"
                 f" JOIN workspaces w ON w.workspace_id = t.workspace_id"

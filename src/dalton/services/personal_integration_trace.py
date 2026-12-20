@@ -141,6 +141,7 @@ async def read_thread_first_personal_segment(
     earliest ``turn_index`` in ``dalton_thread_integration_touches`` so later turns
     and task transcripts never leak personal calendar/mail content.
     """
+    from psycopg.rows import tuple_row
     from src.server.database.conversation import _sql
     from src.server.database.pool import get_db_connection
     from src.server.utils.pg_sanitize import normalize_uuid
@@ -150,7 +151,7 @@ async def read_thread_first_personal_segment(
         return None
     try:
         async with get_db_connection(conn) as db_conn:
-            async with db_conn.cursor() as cur:
+            async with db_conn.cursor(row_factory=tuple_row) as cur:
                 await cur.execute(
                     f"""
                     SELECT COALESCE(has_personal_integration_data, FALSE),

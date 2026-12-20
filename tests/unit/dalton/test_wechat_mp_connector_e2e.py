@@ -17,7 +17,7 @@ from src.dalton.capabilities import (
     effective_capabilities,
     extra_data_map_specs,
     extra_research_connector_specs,
-    extra_trusted_provenance_servers,
+    enabled_trusted_provenance_servers,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
     is_research_source_enabled,
@@ -558,11 +558,16 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
             assert wx_prov[0].detail == "news"
 
             # 9. Data map rendering includes 公众号文章库 & all route mentions it
+            from src.dalton.plugin_loader import load_plugin_index
+
+            wx_entry = load_plugin_index().get_data_map_entry("wechat-mp")
+            assert wx_entry is not None
+            wx_title = wx_entry[1].title
             caps = effective_capabilities()
             routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=caps)
             all_row = next(r for r in routes if r["id"] == "all")
-            assert "+wechat-mp" in all_row["rules"]
-            assert "公众号文章库联搜" in all_row["description"]
+            assert f"+{wx_title}" in all_row["rules"]
+            assert f"{wx_title}联搜" in all_row["description"]
 
             md = data_map_builder.render_data_map_markdown(
                 catalog_routes=None,
@@ -760,7 +765,7 @@ def test_unmounted_or_disabled_leaves_core_unchanged(
     assert load_plugin_index().valid_declarations(extra_only=True) == ()
     assert extra_research_connector_specs() == ()
     assert extra_data_map_specs() == ()
-    assert extra_trusted_provenance_servers() == frozenset()
+    assert "dalton_wechat_mp" not in enabled_trusted_provenance_servers()
     assert is_research_source_enabled("wechat-mp") is False
     assert all(r["id"] != "wechat-mp" for r in baseline_routes)
     assert "wechat-mp" not in baseline_md
@@ -801,7 +806,7 @@ def test_unmounted_or_disabled_leaves_core_unchanged(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "0")
     assert is_research_source_enabled("wechat-mp") is False
-    assert "dalton_wechat_mp" not in extra_trusted_provenance_servers()
+    assert "dalton_wechat_mp" not in enabled_trusted_provenance_servers()
 
 
 def test_unmounted_federated_tmtb_and_funda_keep_document_id_identifier(

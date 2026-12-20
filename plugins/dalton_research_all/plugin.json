@@ -25,7 +25,19 @@
       "research_connector": {
         "route_id": "federated",
         "required_any_tools": ["search", "list", "read", "sales_mail"]
-      }
+      },
+      "data_map": [
+        {
+          "id": "all",
+          "category": "research",
+          "title": "跨库初筛",
+          "rules": "",
+          "description": "跨已启用研究子源联搜，不确定资料在哪时初筛。",
+          "include_in_all": false,
+          "order": 5,
+          "probe": null
+        }
+      ]
     }
   }
 }

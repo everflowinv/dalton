@@ -1,6 +1,6 @@
 # Dalton Channel Gateway (`@dalton/channel-gateway`)
 
-Dalton 多渠道接入网关（监听 `127.0.0.1:8962`）与平台原生命令菜单注册工具。后端接口对照表见 [`PROTOCOL.md`](./PROTOCOL.md)，第三方代码归属见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
+Dalton 多渠道接入网关（默认监听 `127.0.0.1:8962`；Docker 容器入口传入 `--listen-all-interfaces` 后监听 `0.0.0.0:8962`）与平台原生命令菜单注册工具。后端接口对照表见 [`PROTOCOL.md`](./PROTOCOL.md)，第三方代码归属见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
 
 ## 构建与检查
 
@@ -16,30 +16,39 @@ pnpm test        # 运行 Vitest 单元测试
 
 ---
 
-## 网关服务启动、Vault 凭据引导与数据任务群组报告推送
+## 网关服务启动、凭据引导与容器部署
 
-### 1. 启动模式与无明文飞书凭据机制
+### 1. 启动模式与凭据来源
 
-网关监听本地回环地址 `127.0.0.1:8962`（拒绝任何非 `127.0.0.1` 绑定），支持两种运行模式：
+网关默认监听本地回环地址 `127.0.0.1:8962`（环境变量 `GATEWAY_HOST` 仅允许 `127.0.0.1`）；仅在容器镜像 `ENTRYPOINT` 显式传入 CLI 参数 `--listen-all-interfaces` 时监听 `0.0.0.0:8962`。支持两种运行模式：
 
 - `DALTON_GATEWAY_MODE=outgoing`（或 CLI 参数 `--outgoing-only` / `--mode=outgoing`）：专用于出站通知与数据任务报告投递，不启动飞书 WebSocket 长连接、不加载微信状态、不执行入站会话恢复。
 - `DALTON_GATEWAY_MODE=incoming`（默认）：同时启动入站消息监听、恢复扫描与出站投递。
 
-生产环境下飞书专用应用凭据（`DALTON_FEISHU_APP_ID`、`DALTON_FEISHU_APP_SECRET`）不在 LaunchAgent plist、环境变量文件、仓库配置或命令行参数中落盘明文：
+推荐通过部署级凭据来源 `DALTON_FEISHU_CREDENTIAL_SOURCE=deployment` 启动网关，凭据统一由管理员在网页 **「设置 → 团队管理 → 集成凭据」** 维护并加密存入 PostgreSQL `deployment_settings` 表：
 
-1. **后端受控内部接口**：`POST /api/v1/dalton/channels/internal/data-task-notifications/feishu-credentials` 要求 `X-Service-Token` 鉴权，拒绝任何调用方传入的查询参数、`X-User-Id` 请求头或额外 JSON 字段，仅按数据库凭据持有人 / 首位管理员（见 `dalton_credential_holder` 与 `dalton_user_roles`）从 Dalton Vault（`user_vault_secrets`）解密读取固定的两项键名，并设置 `Cache-Control: no-store`。
-2. **启动期内存加载（Fail-Closed）**：当 `DALTON_FEISHU_CREDENTIAL_SOURCE=vault` 时，`prepareGatewayRuntime()` 在构造适配器与监听端口（输出就绪日志）**之前**以有界超时、`redirect: "error"` 与 `cache: "no-store"` 拉取并校验这两项非空凭据，仅存于当前进程内存中的 `FeishuChannelAdapter` 实例。若 Vault 不可达、鉴权失败、重定向、JSON 异常或任一凭据缺失，启动立即失败退出，绝不静默回退到环境变量或 OpenClaw 凭据，且日志与错误消息至多包含凭据键名，绝不输出凭据值或原始响应体。
-3. **服务鉴权令牌文件**：LaunchAgent 模板（`scripts/dalton/launchd/com.dalton.channel-gateway.plist.template`）通过 `DALTON_CHANNEL_GATEWAY_ENV_FILE` 指向权限严格为 `0600` 的普通文件 `~/.config/dalton/channel-gateway.env`（拒绝符号链接或组/其他用户可读权限）提供 `INTERNAL_SERVICE_TOKEN`；在 `vault` 模式下，该文件若出现明文飞书凭据键将被直接拒绝。
+1. **后端受控内部接口**：网关启动时使用 `INTERNAL_SERVICE_TOKEN`（`X-Service-Token`）向后端拉取当前启用的渠道能力开关、飞书 / Discord 凭据、前端根地址及状态反馈开关，响应禁止缓存（`Cache-Control: no-store`）。
+2. **启动期内存加载**：`prepareGatewayRuntime()` 在构造适配器与监听端口**之前**以有界超时、`redirect: "error"` 与 `cache: "no-store"` 完成拉取并校验，凭据仅存于当前进程内存。拉取运行凭据遇到网络不可用（`vault_unavailable`）或超时（`vault_timeout`）时，网关会按指数退避重试，重试用尽后退出；`INTERNAL_SERVICE_TOKEN` 缺失或不足 32 位、鉴权失败或返回凭据含非法空白 / 前缀时也会退出；单个已启用渠道缺少必需凭据时，仅跳过该渠道适配器，网关照常为其余渠道启动。日志与错误消息绝不输出凭据值或原始响应体。
+3. **宿主机部署的令牌文件**：宿主机 `launchd` 模板（`scripts/dalton/launchd/com.dalton.channel-gateway.plist.template`）通过 `DALTON_CHANNEL_GATEWAY_ENV_FILE` 指向权限严格为 `0600` 的普通文件 `~/.config/dalton/channel-gateway.env`（拒绝符号链接或组/其他用户可读权限）提供 `INTERNAL_SERVICE_TOKEN`。
 
-### 2. 飞书专用凭据安全刷新与重启流程
+### 2. 独立核心版 Docker 容器部署
 
-网关运行期间不会在投递中途热替换内存凭据，以保证正在进行的卡片或图表上传原子一致。更新飞书凭据的标准步骤：
+独立核心安装通过 `docker-compose.core.yml` 的 `channel-gateway` 可选配置组运行网关容器（详见 `docs/dalton/dev-guide/STANDALONE-DEPLOY.md` §5.7）：
 
-1. 主管理员在 Dalton Web 设置的 Vault 中更新 `DALTON_FEISHU_APP_ID` 与/或 `DALTON_FEISHU_APP_SECRET`。
-2. 由运维/主助手在确认无在途关键投递窗口后执行受控重启（例如 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway`）。
-3. 新进程在对外就绪（`server.listen`）前重新向后端 Vault 接口加载最新凭据；若新凭据不完整或后端校验未通过，新进程拒绝就绪并不会生成半可用适配器。
+- 镜像通过多阶段 `Dockerfile` 构建（非 root `node` 用户，UID/GID `1000:1000`），`ENTRYPOINT` 固定为 `["node", "/app/dist/index.mjs", "--listen-all-interfaces"]`。
+- Compose 仅接入内部网络 `core_internal`（不映射宿主机 `8962` 端口），固定 `DALTON_BACKEND_URL=http://backend:8000`、`DALTON_FEISHU_CREDENTIAL_SOURCE=deployment`、`GATEWAY_PORT=8962`；命名卷 `dalton-channel-gateway-data` 挂载到 `/var/dalton` 以保留飞书文档登记。
+- 容器健康检查直接访问 `http://127.0.0.1:8962/health`（携带容器内 `INTERNAL_SERVICE_TOKEN`），仅在 HTTP `200` 且返回 `{"ok": true, "ready": true}` 时判定就绪。
+- 更新网页渠道开关或凭据后执行 `docker compose ... restart channel-gateway` 即可重新拉取并生效。
 
-### 3. 管理员数据任务群组报告投递授权
+### 3. 凭据刷新与重启流程
+
+网关运行期间不会在投递中途热替换内存凭据，以保证正在进行的卡片或图表上传原子一致。更新凭据的标准步骤：
+
+1. 管理员在 Dalton Web **「设置 → 团队管理 → 集成凭据」** 保存更新后的渠道开关或凭据。
+2. 在确认无在途关键投递窗口后重启网关：宿主机 `launchd` 部署执行 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway`；独立核心容器部署执行 `docker compose ... restart channel-gateway`。
+3. 新进程在对外就绪（`server.listen`）前重新向后端拉取最新配置。拉取失败或返回凭据格式非法时新进程退出；某个渠道缺少必需凭据时仅跳过该渠道，其余渠道照常运行。
+
+### 4. 管理员数据任务群组报告投递授权
 
 - **私聊（`dm`）**：继续严格要求属主在 `dalton_channel_identities` 中绑定 Dalton 专用平台个人身份，并保留跨用户与跨应用 `open_id` 拦截。
 - **群组（`group`）**：主管理员无需绑定个人聊天账号或事先在群内触发入站消息即可向已授权群组投递生产数据任务报告，但必须同时满足：
@@ -48,7 +57,7 @@ pnpm test        # 运行 Vitest 单元测试
   3. 群组已在 Dalton 渠道设置（`dalton_channel_user_settings` 与 `dalton_channel_chat_bindings`）中显式登记，且属主具备绑定工作区写权限（绝不以“机器人在群列表中可见”替代 Dalton 渠道授权）；
   4. 网关发送首条消息前通过适配器实时核验机器人群组可达性（飞书调用完整分页的 `im.chat.list` 与 `im.chat.get`，若分页未完成返回 `unavailable`，若机器人不在目标群返回 `not_allowed`，均在写入发送台账或调用发送接口前中止）。
 
-### 4. 处理状态反馈与所需平台权限
+### 5. 处理状态反馈与所需平台权限
 
 当入站消息通过群聊触发门控且后端 `I-1` 校验返回已绑定、已允许后，网关会以旁路、非阻塞方式添加“已收到/处理中”反馈；首条回复投递成功、进入 `interrupt`（等待用户确认/提问）或主轮次结束（包括已移交后台 `ActiveWatchHandle` 的情况）时自动清理，连错误提示也无法投递的彻底失败场景下给出失败视觉信号。
 

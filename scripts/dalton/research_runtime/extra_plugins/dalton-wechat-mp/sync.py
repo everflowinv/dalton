@@ -421,7 +421,8 @@ def _emit_alphaengine_unavailable_alert(
         return emit_daily_ops_alert(
             store,
             alert_key="alphaengine_unavailable",
-            code="alphaengine_module_page_required",
+            code="host_monitor_alert",
+            detail="AlphaEngine 登录态正常，但需要在 AlphaEngine Desktop 打开任意模块页，MCP 才能读取令牌。",
             today=today,
             alert_sender=alert_sender,
         )
@@ -437,7 +438,8 @@ def _emit_alphaengine_unavailable_alert(
     return emit_daily_ops_alert(
         store,
         alert_key="alphaengine_unavailable",
-        code="alphaengine_login_required",
+        code="host_monitor_alert",
+        detail="AlphaEngine 登录态失效，请在宿主机打开 AlphaEngine Desktop 完成登录。",
         today=today,
         alert_sender=alert_sender,
     )

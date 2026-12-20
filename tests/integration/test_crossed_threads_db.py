@@ -334,13 +334,17 @@ async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
     from src.server.services.history.reader import CheckpointHistoryReader
 
     @asynccontextmanager
-    async def tuple_rows():
-        async with test_db_pool.connection() as conn:
-            conn.row_factory = tuple_row
+    async def tuple_rows(conn=None):
+        # DALTON-HOOK(personal-integrations): match get_db_connection(conn=None).
+        if conn is not None:
+            yield conn
+            return
+        async with test_db_pool.connection() as pooled:
+            pooled.row_factory = tuple_row
             try:
-                yield conn
+                yield pooled
             finally:
-                conn.row_factory = dict_row
+                pooled.row_factory = dict_row
 
     monkeypatch.setattr("src.server.database.thread_transcripts.get_db_connection", tuple_rows)
     saver = AsyncPostgresSaver(test_db_pool)

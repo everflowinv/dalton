@@ -5,32 +5,11 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Sequence, Set as AbstractSet
 from datetime import datetime, timezone
 from typing import Any
 
 from harness.agent.provenance.types import ProvenanceSource, SNIPPET_MAX_CHARS
-
-_ALLOWED_SERVERS: frozenset[str] = frozenset(
-    {
-        "researchdata",
-        "dalton_sec",
-        "dalton_macro",
-        "dalton_company_wiki",
-        "dalton_research_all",
-        "dalton_guidepoint",
-        "dalton_sales_notes",
-        "dalton_tmtb",
-        "dalton_funda_ai",
-        "dalton_bbg",
-        "dalton_alphaengine",
-        "dalton_office",
-        "dalton_estimates",
-        "dalton_cnhk",
-        "dalton_market_regime",
-        "dalton_community",
-        "dalton_discord_history",
-    }
-)
 
 _ALLOWED_SOURCE_TYPES: frozenset[str] = frozenset(
     {"sec_filing", "research_doc", "market_data", "data_api"}
@@ -105,6 +84,7 @@ def expand_declared_sources(
     tool_call_id: str | None = None,
     *,
     timestamp: str | None = None,
+    trusted_servers: AbstractSet[str] | None = None,
 ) -> list[ProvenanceSource]:
     """Expand `_declared_sources` / `_sources` from a whitelisted MCP server result body.
 
@@ -114,11 +94,15 @@ def expand_declared_sources(
     try:
         if not server:
             return []
-        if server not in _ALLOWED_SERVERS:
-            from src.dalton.capabilities import extra_trusted_provenance_servers
+        if trusted_servers is None:
+            from src.dalton.capabilities import enabled_trusted_provenance_servers
 
-            if server not in extra_trusted_provenance_servers():
-                return []
+            active_trusted: AbstractSet[str] = enabled_trusted_provenance_servers()
+        else:
+            active_trusted = trusted_servers
+
+        if server not in active_trusted:
+            return []
         if not body or not isinstance(body, str):
             return []
 
@@ -219,3 +203,47 @@ def expand_declared_sources(
         return out
     except Exception:
         return []
+
+
+def expand_declared_sources_for_trace_entry(
+    source: ProvenanceSource,
+    *,
+    trusted_servers: AbstractSet[str] | None = None,
+) -> list[ProvenanceSource]:
+    """Expand declared sources referenced by one trace entry's ``result_body``."""
+    server = (source.provider or "").removeprefix("mcp:")
+    _, _, tool = source.identifier.partition(":")
+    if not server or not tool:
+        return []
+    return expand_declared_sources(
+        server,
+        tool,
+        source.result_body,
+        source.tool_call_id,
+        timestamp=source.timestamp,
+        trusted_servers=trusted_servers,
+    )
+
+
+def expand_declared_sources_for_trace_batch(
+    sources: Sequence[ProvenanceSource],
+) -> list[ProvenanceSource]:
+    """Expand declared sources across a batch of trace entries, preserving batch order."""
+    if not sources:
+        return []
+    from src.dalton.capabilities import enabled_trusted_provenance_servers
+
+    try:
+        trusted = enabled_trusted_provenance_servers()
+    except Exception:
+        # Same contract as expand_declared_sources: a broken plugin index skips
+        # declared-source expansion, never the trace's own records.
+        return []
+    if not trusted:
+        return []
+    declared: list[ProvenanceSource] = []
+    for source in sources:
+        declared.extend(
+            expand_declared_sources_for_trace_entry(source, trusted_servers=trusted)
+        )
+    return declared

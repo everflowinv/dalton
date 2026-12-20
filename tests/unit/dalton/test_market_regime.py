@@ -324,15 +324,21 @@ async def test_tools_list_catalog_and_data_map_integration(
     for param_key in ("top", "order", "category", "query"):
         assert param_key in crowding_props
 
-    # 2. Data map sources.yaml and health probe spec + latest_date extraction
-    spec = map_builder.load_sources_spec()
-    mr_yaml = spec["catalog_routes"]["market-regime"]
-    assert mr_yaml["category"] == "macro"
-    assert "大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读" in mr_yaml["description"]
+    # 2. Data map PluginIndex declaration and health probe spec + latest_date extraction
+    from src.dalton.plugin_loader import load_plugin_index
 
-    probe_tool, probe_args = health_mod.build_route_probe_spec("market-regime", "macro")
-    assert probe_tool == "macro"
-    assert probe_args == {"route": "market-regime", "operation": "snapshot"}
+    plugin_idx = load_plugin_index(
+        environ={"DALTON_EXTRA_PLUGINS_DIR": str(REPO_ROOT / "scripts/dalton/research_runtime/extra_plugins")}
+    )
+    mr_pair = plugin_idx.get_data_map_entry("market-regime")
+    assert mr_pair is not None
+    _mr_decl, mr_dm = mr_pair
+    assert mr_dm.category == "macro"
+    assert "大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读" in mr_dm.description
+    assert mr_dm.probe is not None
+    assert mr_dm.probe.target == "research_host"
+    assert mr_dm.probe.operation == "snapshot"
+    assert dict(mr_dm.probe.args) == {}
 
     snap_payload = await _call_op(connector, "snapshot")
     assert health_mod.extract_latest_date(snap_payload) == "2026-10-22"
