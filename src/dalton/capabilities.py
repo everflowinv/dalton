@@ -2372,6 +2372,8 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("integrations_router.py", "feishu_integration_internal_events_endpoint"): CORE_CAPABILITY,
         # --- report_profiles_router.py (report profiles the exposed skills declare) ---
         ("report_profiles_router.py", "list_report_profiles"): CORE_CAPABILITY,
+        # --- feedback_router.py (admin read-only conversation feedback list) ---
+        ("feedback_router.py", "list_feedback_endpoint"): CORE_CAPABILITY,
     }
 )
 

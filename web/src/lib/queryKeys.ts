@@ -719,6 +719,8 @@ export const queryKeys = {
     opsNotifyTargets: () => [...queryKeys.dalton.all, 'ops-notify-targets'],
     // DALTON-HOOK(mandate): odds hurdles settings query key
     mandate: () => [...queryKeys.dalton.all, 'mandate'],
+    // DALTON-HOOK(feedback-card): admin read-only conversation feedback list query key
+    feedback: (rating: 'thumbs_down' | 'all' = 'thumbs_down') => [...queryKeys.dalton.all, 'feedback', rating],
     // DALTON-HOOK(user-coverage): Dashboard earnings calendar query key scoped by tab ('mine' | 'market') and user
     earningsCalendar: (
       scope: 'mine' | 'market',

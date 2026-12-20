@@ -3,6 +3,7 @@ import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { DaltonLoadingRow } from '@/components/dalton/primitives';
 import { DaltonDiscordChannelsCard } from './DaltonDiscordChannelsCard';
+import { DaltonFeedbackCard } from './DaltonFeedbackCard';
 import { DaltonFeishuGroupsCard } from './DaltonFeishuGroupsCard';
 import { DaltonOpsNotifyTargetsCard } from './DaltonOpsNotifyTargetsCard';
 import { DaltonSystemJobsCard } from './DaltonSystemJobsCard';
@@ -36,6 +37,7 @@ export function DaltonTeamOpsPanel() {
       {canChannelFeishu && <DaltonFeishuGroupsCard />}
       {isAdmin && canChannelDiscord && <DaltonDiscordChannelsCard />}
       {canDataJobs && <DaltonSystemJobsCard />}
+      {isAdmin && <DaltonFeedbackCard />}
     </div>
   );
 }

@@ -259,6 +259,7 @@ export function sectionShown(
   }
   if (
     section === 'teamChannels' &&
+    ctx?.callerTier !== 'admin' && // DALTON-HOOK(feedback-card)
     !hasRequiredCapability(ctx?.capabilities, [
       'channel_feishu',
       'channel_discord',
