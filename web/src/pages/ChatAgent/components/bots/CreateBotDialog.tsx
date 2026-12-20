@@ -94,7 +94,7 @@ function CreateBotSession({ open, onOpenChange, onCreated }: CreateBotDialogProp
   const changeSetup = (patch: Partial<BotSetup>) => setSetup((prev) => ({ ...prev, ...patch }));
   const { data: options, refetch: refetchOptions } = useBotOptions();
   const daltonPresets = useDaltonBotPresets(); // DALTON-HOOK(bot-presets)
-  const presets = daltonPresets.apply(botPresets(options, t), options); // DALTON-HOOK(bot-presets)
+  const presets = daltonPresets.apply(botPresets(options, t)); // DALTON-HOOK(bot-presets)
   // The preset last picked: it only filled the fields, so the person may
   // have changed any of them since.
   const [preset, setPreset] = useState<BotPreset | null>(null);

@@ -1,13 +1,11 @@
 /**
  * Dalton bot preset helpers for the New bot dialog's single chip-row entry.
  *
- * - Base presets whose profile is absent from the server's `GET /bots/options`
- *   (notably `general`, which Dalton omits) are hidden, including while
- *   options are still loading.
  * - Plugin-declared presets (`extensions["ai.dalton"]["bot_presets"]`) are
- *   appended as chip presets carrying their localized name/description, handle,
- *   and optional work/reply styles, leaving `profile` empty (default) and
- *   ignoring suggested default workspaces when applying name suggestions.
+ *   appended after upstream's presets as chip presets carrying their localized
+ *   name/description, handle, and optional work/reply styles, leaving `profile`
+ *   empty (default) and ignoring suggested default workspaces when applying
+ *   name suggestions.
  */
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +15,7 @@ import {
   type BotPresetLocalizedText,
 } from '@/hooks/useCapabilities';
 import type { BotPreset } from '@/pages/ChatAgent/components/bots/createBot/presets';
-import type { BotNameSuggestion, BotOptions, BotReplyStyle, BotWorkStyle } from '@/types/bots';
+import type { BotNameSuggestion, BotReplyStyle, BotWorkStyle } from '@/types/bots';
 
 export interface DaltonPresetMeta {
   name: string;
@@ -34,15 +32,6 @@ const DALTON_PRESET_PREFIX = 'dalton-';
 
 export function pickPresetText(map: BotPresetLocalizedText, language: string): string {
   return (language.toLowerCase().startsWith('zh') ? map['zh-CN'] : map['en-US']).trim();
-}
-
-export function filterBasePresetsByOptions(
-  base: readonly BotPreset[],
-  options: BotOptions | undefined,
-): BotPreset[] {
-  if (!options) return [];
-  const available = new Set(options.profiles.map((p) => p.name));
-  return base.filter((p) => available.has(p.profile));
 }
 
 export function toDaltonChipPresets(
@@ -94,9 +83,8 @@ export function useDaltonBotPresets() {
   }, [declared, i18n.language]);
 
   return useMemo(() => ({
-    apply(upstream: readonly BotPreset[], options: BotOptions | undefined): BotPreset[] {
-      const visible = filterBasePresetsByOptions(upstream, options);
-      return [...visible, ...extra];
+    apply(upstream: readonly BotPreset[]): BotPreset[] {
+      return [...upstream, ...extra];
     },
 
     stylePatch(

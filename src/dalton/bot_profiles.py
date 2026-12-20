@@ -1,19 +1,10 @@
-"""Dalton bot profile visibility policy.
-
-Upstream keeps ``general`` in ``agent_profiles.profiles()`` because
-``running_name()`` falls back to it when a stored profile's pack stops running.
-Dalton omits ``general`` from the choices offered to the web and rejected on
-create/update, as a fixed code constant (no configuration switch).
-"""
+"""Dalton bot profile scope and tool-ceiling helpers."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any, Literal, TypeVar, get_args
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Literal, get_args
 
-_ProfileT = TypeVar("_ProfileT")
-
-HIDDEN_BOT_PROFILES: frozenset[str] = frozenset({"general"})
 ProfileScope = Literal["platform", "finance"]
 VALID_PROFILE_SCOPES: frozenset[str] = frozenset(get_args(ProfileScope))
 
@@ -25,11 +16,6 @@ def normalize_profile_scope(raw: object, where: str, *, default: str = "finance"
     if isinstance(raw, str) and (cleaned := raw.strip().lower()) in VALID_PROFILE_SCOPES:
         return cleaned
     raise ValueError(f"Invalid profile_scope {raw!r} in {where}")
-
-
-def offered_bot_profiles(profiles: Iterable[_ProfileT]) -> tuple[_ProfileT, ...]:
-    """Return profiles offered to clients and accepted when saving a bot."""
-    return tuple(p for p in profiles if getattr(p, "name", None) not in HIDDEN_BOT_PROFILES)
 
 
 def apply_profile_prompt_context(context: dict[str, Any]) -> bool:
@@ -75,6 +61,73 @@ def extra_left_out_bundles(left: Iterable[Any]) -> tuple[str, ...]:
         if scope != "platform" and scope in left_names and decl.plugin_name not in seen:
             seen.add(decl.plugin_name)
             out.append(decl.plugin_name)
+    return tuple(out)
+
+
+def read_subagent_profile_scope(
+    loaded: Mapping[str, Any],
+    fields: dict[str, Any],
+    plan: Any,
+    make_diag: Callable[[str], Any],
+) -> None:
+    """Copy a valid optional ``profile_scope`` from subagent frontmatter into ``fields``.
+
+    An invalid value is left out (the subagent keeps the plugin default) and
+    recorded as a diagnostic on ``plan``.
+    """
+    raw = loaded.get("profile_scope")
+    if raw is None:
+        return
+    try:
+        fields["profile_scope"] = normalize_profile_scope(
+            raw, f"subagent {getattr(plan, 'name', '')!r}"
+        )
+    except ValueError as exc:
+        plan.diagnostics.append(make_diag(str(exc)))
+
+
+def filter_bundled_agent_plans(
+    bundled: Iterable[tuple[str, Any]],
+) -> tuple[tuple[str, Any], ...]:
+    """Filter bundled plugin subagent plans for the active turn scope.
+
+    Returns ``bundled`` without inspecting plans or reading plugin declarations
+    when ``left_out()`` is empty. Subagents from a Dalton plugin default to
+    ``profile_scope="finance"`` unless their frontmatter declares otherwise.
+    """
+    from harness.agent.parts import left_out
+
+    if not left_out():
+        return bundled if isinstance(bundled, tuple) else tuple(bundled)
+    from src.dalton.plugin_loader import load_plugin_index
+
+    dalton_plugins = {
+        decl.plugin_name
+        for decl in load_plugin_index().valid_declarations(dalton_only=True)
+    }
+    active_scopes: dict[str, bool] = {}
+
+    def _scope_active(scope: str) -> bool:
+        if scope not in active_scopes:
+            active_scopes[scope] = is_profile_scope_active(scope)
+        return active_scopes[scope]
+
+    out: list[tuple[str, Any]] = []
+    for bundle_name, plan in bundled:
+        row = getattr(plan, "row", None) or {}
+        fields = row.get("fields") or {}
+        raw_scope = fields.get("profile_scope")
+        if raw_scope is None:
+            if bundle_name not in dalton_plugins:
+                out.append((bundle_name, plan))
+                continue
+            scope = "finance"
+        else:
+            scope = normalize_profile_scope(
+                raw_scope, f"subagent {getattr(plan, 'name', '')!r}"
+            )
+        if _scope_active(scope):
+            out.append((bundle_name, plan))
     return tuple(out)
 
 
