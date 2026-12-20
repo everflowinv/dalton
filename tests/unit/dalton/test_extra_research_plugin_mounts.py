@@ -632,7 +632,7 @@ class TestExtraPluginDataMapAndHealth:
             capabilities=core_caps,
         )
         assert "`acme-notes`[research/Acme Notes|可用|`dalton_acme_notes`]:Fictional internal notes archive for testing.(先search再read)" in md
-        assert "company-wiki+acme-notes" in md
+        assert "(公司资料库+Acme Notes)" in md
         assert "公司资料库/Acme Notes联搜" in md
 
         # Without connector.py -> treated as disabled and absent from data map.
@@ -647,7 +647,7 @@ class TestExtraPluginDataMapAndHealth:
         ef_caps = effective_capabilities()
         ef_routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=ef_caps)
         all_row = next(r for r in ef_routes if r["id"] == "all")
-        assert "+acme-notes" in all_row["rules"]
+        assert "+Acme Notes" in all_row["rules"]
         assert "Acme Notes联搜" in all_row["description"]
 
     def test_publish_date_extracted_only_for_extra_plugin_probes(

@@ -29,6 +29,7 @@
         "rules": "operation=list_messages,只读白名单频道",
         "description": "只读 Discord 白名单频道历史消息翻页与附件链接刷新。",
         "include_in_all": false,
+        "listed": false,
         "order": 210,
         "probe": {
           "unprobed_reason": "Discord 历史不探测"

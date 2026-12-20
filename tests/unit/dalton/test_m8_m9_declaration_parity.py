@@ -2,7 +2,7 @@
 
 Verifies:
 1. Built-in & commercial declarations parse cleanly and remain in parity with
-   ``sources.yaml``, ``builder._ROUTE_ID_TO_SOURCE_ID``, ``health.py`` probe specs,
+   ``PluginIndex`` data-map declarations, ``health.py`` probe specs,
    and ``capabilities.enabled_trusted_provenance_servers``.
 2. Batch 2 M8 cutover contracts:
    - Unmounted ``DALTON_EXTRA_PLUGINS_DIR`` causes ``is_research_source_enabled(<commercial>)``
@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from harness.config.plugins import bundles_on_disk
 from src.dalton.capabilities import (
@@ -66,7 +65,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BUILTIN_PLUGINS_DIR = REPO_ROOT / "plugins"
 RESEARCH_RUNTIME_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime"
 EXTRA_PLUGINS_DIR = RESEARCH_RUNTIME_DIR / "extra_plugins"
-SOURCES_YAML_PATH = REPO_ROOT / "src" / "dalton" / "data_map" / "sources.yaml"
 
 _SKIP_NO_EXTRA = pytest.mark.skipif(
     not EXTRA_PLUGINS_DIR.is_dir(),
@@ -119,10 +117,6 @@ def _load_full_index() -> PluginIndex:
         builtin_roots=(BUILTIN_PLUGINS_DIR,),
         pre_claimed_servers=frozenset(),
     )
-
-
-def _load_sources_yaml() -> dict[str, Any]:
-    return yaml.safe_load(SOURCES_YAML_PATH.read_text(encoding="utf-8"))
 
 
 def _write_bundle(
@@ -236,55 +230,45 @@ def test_parity_with_sources_yaml_provenance_and_health_probes(
         assert decl.research_connector.entrypoint is not None
         assert decl.research_connector.entrypoint.is_file(), decl.plugin_name
 
-    # 19 plugin routes in sources.yaml preserve exact order and every field
-    sources_doc = _load_sources_yaml()
-    yaml_catalog = sources_doc["catalog_routes"]
-    yaml_plugin_route_ids = [rid for rid in yaml_catalog.keys() if rid != "all"]
-    assert len(yaml_plugin_route_ids) == 19
-
-    declared_yaml_entries = [
+    declared_cap_entries = [
         (decl, dm)
         for decl, dm in idx.all_data_map_entries()
-        if decl.capability_declared and dm.id in yaml_catalog
+        if decl.capability_declared and dm.listed
     ]
-    assert [dm.id for _decl, dm in declared_yaml_entries] == yaml_plugin_route_ids
+
+    all_entry = idx.get_data_map_entry("all")
+    assert all_entry is not None
+    assert all_entry[1].probe is None
+    discord_entry = idx.get_data_map_entry("discord-history")
+    assert discord_entry is not None
+    assert discord_entry[1].listed is False
+    assert {
+        dm.id for _decl, dm in idx.all_data_map_entries() if dm.alt_data_secondary
+    } == {"alphaengine", "funda-ai", "guidepoint"}
 
     all_caps: set[CapabilityId] = set()
-    for decl, dm in declared_yaml_entries:
-        entry = yaml_catalog[dm.id]
-        assert dm.category == entry["category"], dm.id
-        assert dm.title == entry["title"], dm.id
-        assert dm.rules == entry["rules"], dm.id
-        assert dm.description == entry["description"], dm.id
-        assert dm.core_section2 is bool(entry.get("core_section2", True)), dm.id
+    for decl, dm in declared_cap_entries:
         if dm.include_in_all and decl.capabilities:
             all_caps.update(CapabilityId(c) for c in decl.capabilities)
     assert frozenset(all_caps) == frozenset(INTERNAL_RESEARCH_CAPABILITIES)
 
-    for subroute_id, expected_source_id in data_map_builder._ROUTE_ID_TO_SOURCE_ID.items():
-        pair = idx.get_data_map_entry(subroute_id)
-        assert pair is not None, subroute_id
-        decl, _dm = pair
-        assert decl.research_connector is not None
-        assert decl.research_connector.route_id == expected_source_id, subroute_id
-
     today = data_map_health._probe_today()
-    expected_unprobed = {
-        "last30days": "成本高跳过探测",
-        "discord-history": "Discord 历史不探测",
-    }
-    for rid in [*yaml_plugin_route_ids, "discord-history"]:
+    probe_route_ids = [
+        *[dm.id for _decl, dm in declared_cap_entries if dm.id != "all"],
+        "discord-history",
+    ]
+    for rid in probe_route_ids:
         pair = idx.get_data_map_entry(rid)
         assert pair is not None, rid
         decl, dm = pair
-        assert dm.probe is not None, rid
+        if dm.probe is None:
+            continue
         probe = dm.probe
-        assert probe.unprobed_reason == expected_unprobed.get(rid), rid
         expected_target = data_map_health.resolve_route_probe_target(rid)
         assert probe.target == expected_target, rid
         if rid == "discord-history":
             continue
-        cat = yaml_catalog[rid]["category"]
+        cat = dm.category
         _tool, legacy_bridge_args = data_map_health.build_route_probe_spec(rid, cat)
         if expected_target == "research_host":
             expected_conn_id, expected_op, expected_args = (

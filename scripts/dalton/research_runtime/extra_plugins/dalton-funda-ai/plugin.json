@@ -35,6 +35,7 @@
         "rules": "先search再read",
         "description": "FUNDA AI拆解与高频图，查AI算力与科技跟踪。",
         "include_in_all": true,
+        "alt_data_secondary": true,
         "order": 70,
         "probe": {
           "operation": "list",
