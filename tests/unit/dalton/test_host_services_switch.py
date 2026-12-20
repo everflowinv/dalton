@@ -97,7 +97,8 @@ printf '200'
     state = json.loads((research_home / "state" / "alphaengine-desktop-watchdog.json").read_text(encoding="utf-8"))
     assert state["status"] == "module_page_required"
     argv_text = curl_argv_log.read_text(encoding="utf-8")
-    assert "alphaengine_module_page_required" in argv_text
+    assert '"code":"host_monitor_alert"' in argv_text
+    assert "打开任意模块页" in argv_text
     assert "gw_tok_never_in_argv" not in argv_text
     # Builtin `printf` is used, so the PATH printf stub must never see the token (or even be invoked).
     assert not printf_argv_log.exists()
@@ -216,8 +217,9 @@ printf '200'
         assert state["mcp_authenticated"] is False
 
         argv_text = curl_argv_log.read_text(encoding="utf-8")
-        assert '"code":"alphaengine_login_required"' in argv_text
-        assert "alphaengine_module_page_required" not in argv_text
+        assert '"code":"host_monitor_alert"' in argv_text
+        assert "登录态失效" in argv_text
+        assert "打开任意模块页" not in argv_text
         assert "gw_tok_upstream_rejected" not in argv_text
         assert "X-Service-Token: gw_tok_upstream_rejected" in curl_hdr_log.read_text(encoding="utf-8")
         assert not osa_log.exists()
@@ -270,7 +272,9 @@ printf '200'
     )
     r_mod = subprocess.run(["/bin/bash", str(WATCHDOG_SH)], env=shared_env, capture_output=True, text=True)
     assert r_mod.returncode == 0, r_mod.stderr
-    assert '"code":"alphaengine_module_page_required"' in shared_curl_log.read_text(encoding="utf-8")
+    mod_argv = shared_curl_log.read_text(encoding="utf-8")
+    assert '"code":"host_monitor_alert"' in mod_argv
+    assert "打开任意模块页" in mod_argv
 
     # 2. Immediately switch to upstream_rejected -> login_required MUST still fire despite module_page cooldown
     shared_curl_log.unlink()
@@ -287,7 +291,9 @@ printf '200'
     )
     r_login = subprocess.run(["/bin/bash", str(WATCHDOG_SH)], env=shared_env, capture_output=True, text=True)
     assert r_login.returncode == 0, r_login.stderr
-    assert '"code":"alphaengine_login_required"' in shared_curl_log.read_text(encoding="utf-8")
+    login_argv = shared_curl_log.read_text(encoding="utf-8")
+    assert '"code":"host_monitor_alert"' in login_argv
+    assert "登录态失效" in login_argv
 
     # 3. Immediate repeat of login_required IS suppressed by its own cooldown
     shared_curl_log.unlink()

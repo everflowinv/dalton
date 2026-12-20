@@ -1295,8 +1295,8 @@ function createAccountManager({
         let deliveryOutcome = "failed";
         try {
           const result = await sendOpsAlert({
-            code: "alphaengine_token_expiring",
-            detail: label,
+            code: "host_monitor_alert",
+            detail: message,
             message,
             userId: acc.userId,
           });

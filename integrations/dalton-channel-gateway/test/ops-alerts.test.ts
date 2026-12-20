@@ -224,9 +224,9 @@ describe("ops-alerts backup_failed", () => {
   });
 });
 
-describe("ops-alerts alphaengine watchdog codes", () => {
-  it("falls back to built-in default messages when alphaengine message keys are omitted", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-ae-missing-"));
+describe("ops-alerts host_monitor_alert", () => {
+  it("renders default and configured templates with sanitized detail", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-host-monitor-"));
     const configPath = join(dir, "ops-alerts.json");
     writeFileSync(
       configPath,
@@ -239,104 +239,47 @@ describe("ops-alerts alphaengine watchdog codes", () => {
       }),
     );
 
-    const sender = vi.fn(async () => ({ messageId: "om_1" }));
-    const backendRes = await handleOpsAlert({
-      body: { code: "backend_down" },
+    const sender = vi.fn(async () => ({ messageId: "om_hm_1" }));
+    const resDefault = await handleOpsAlert({
+      body: { code: "host_monitor_alert", detail: "需要打开模块页" },
       remoteAddress: "127.0.0.1",
       configPath,
       sendPlainText: sender,
     });
-    expect(backendRes.status).toBe(200);
-    expect(sender).toHaveBeenCalledTimes(1);
-
-    for (const code of ["alphaengine_login_required", "alphaengine_module_page_required"]) {
-      const res = await handleOpsAlert({
-        body: { code },
-        remoteAddress: "127.0.0.1",
-        configPath,
-        sendPlainText: sender,
-      });
-      expect(res.status).toBe(200);
-      expect(sender).toHaveBeenLastCalledWith(
-        "feishu:user:ou_ops_a",
-        DEFAULT_FIXED_MESSAGES[code],
-      );
-    }
-    expect(sender).toHaveBeenCalledTimes(3);
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("handles configured alphaengine watchdog codes via handleOpsAlert, falls back on blank override, and rejects detail", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-ae-direct-"));
-    const configPath = join(dir, "ops-alerts.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        targets: ["feishu:user:ou_ops_a"],
-        messages: {
-          backend_down: "Dalton 后端不可用",
-          backend_recovered: "Dalton 后端已恢复",
-          alphaengine_login_required: "AlphaEngine 登录失效",
-          alphaengine_module_page_required: "AlphaEngine 需要打开模块页",
-        },
-      }),
-    );
-
-    const sender = vi.fn(async () => ({ messageId: "om_ae_1" }));
-    const r1 = await handleOpsAlert({
-      body: { code: "alphaengine_login_required" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(r1.status).toBe(200);
-    expect(sender).toHaveBeenLastCalledWith("feishu:user:ou_ops_a", "AlphaEngine 登录失效");
-
-    const r2 = await handleOpsAlert({
-      body: { code: "alphaengine_module_page_required" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(r2.status).toBe(200);
-    expect(sender).toHaveBeenLastCalledWith("feishu:user:ou_ops_a", "AlphaEngine 需要打开模块页");
-
-    const rDetail = await handleOpsAlert({
-      body: { code: "alphaengine_module_page_required", detail: "no" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(rDetail.status).toBe(400);
-
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        targets: ["feishu:user:ou_ops_a"],
-        messages: {
-          backend_down: "Dalton 后端不可用",
-          backend_recovered: "Dalton 后端已恢复",
-          alphaengine_login_required: "   ",
-        },
-      }),
-    );
-    const rBlank = await handleOpsAlert({
-      body: { code: "alphaengine_login_required" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(rBlank.status).toBe(200);
+    expect(resDefault.status).toBe(200);
     expect(sender).toHaveBeenLastCalledWith(
       "feishu:user:ou_ops_a",
-      DEFAULT_FIXED_MESSAGES.alphaengine_login_required,
+      "Dalton 宿主机监控告警：需要打开模块页",
+    );
+
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        targets: ["feishu:user:ou_ops_a"],
+        messages: {
+          backend_down: "Dalton 后端不可用",
+          backend_recovered: "Dalton 后端已恢复",
+          host_monitor_alert: "[宿主机] {detail}",
+        },
+      }),
+    );
+    const resCustom = await handleOpsAlert({
+      body: { code: "host_monitor_alert", detail: "请登录账号 尾号6789\n\t\x00" },
+      remoteAddress: "127.0.0.1",
+      configPath,
+      sendPlainText: sender,
+    });
+    expect(resCustom.status).toBe(200);
+    expect(sender).toHaveBeenLastCalledWith(
+      "feishu:user:ou_ops_a",
+      "[宿主机] 请登录账号 尾号6789",
     );
 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("sends configured alphaengine_login_required and alphaengine_module_page_required alerts and rejects detail", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-ae-ok-"));
+  it("delivers host_monitor_alert over HTTP and returns 200 on partial failure / 502 when all fail", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-host-http-"));
     const configPath = join(dir, "ops-alerts.json");
     writeFileSync(
       configPath,
@@ -345,8 +288,7 @@ describe("ops-alerts alphaengine watchdog codes", () => {
         messages: {
           backend_down: "Dalton 后端不可用",
           backend_recovered: "Dalton 后端已恢复",
-          alphaengine_login_required: "AlphaEngine 登录失效，请在宿主机重新登录",
-          alphaengine_module_page_required: "AlphaEngine 需要打开任意模块页",
+          host_monitor_alert: "{detail}",
         },
       }),
     );
@@ -366,46 +308,55 @@ describe("ops-alerts alphaengine watchdog codes", () => {
     const { host, port } = await app.start();
 
     try {
-      const loginRes = await fetch(`http://${host}:${port}/internal/ops-alerts`, {
+      const res = await fetch(`http://${host}:${port}/internal/ops-alerts`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Service-Token": TEST_SERVICE_TOKEN,
         },
-        body: JSON.stringify({ code: "alphaengine_login_required" }),
+        body: JSON.stringify({ code: "host_monitor_alert", detail: "登录已失效，请重新登录" }),
       });
-      expect(loginRes.status).toBe(200);
-
-      const pageRes = await fetch(`http://${host}:${port}/internal/ops-alerts`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Service-Token": TEST_SERVICE_TOKEN,
-        },
-        body: JSON.stringify({ code: "alphaengine_module_page_required" }),
-      });
-      expect(pageRes.status).toBe(200);
-
-      const withDetail = await fetch(`http://${host}:${port}/internal/ops-alerts`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Service-Token": TEST_SERVICE_TOKEN,
-        },
-        body: JSON.stringify({ code: "alphaengine_login_required", detail: "unexpected" }),
-      });
-      expect(withDetail.status).toBe(400);
-
+      expect(res.status).toBe(200);
       expect(sent).toEqual([
-        { targetAddress: "feishu:user:ou_ops_a", text: "AlphaEngine 登录失效，请在宿主机重新登录" },
-        { targetAddress: "feishu:chat:oc_ops_room", text: "AlphaEngine 登录失效，请在宿主机重新登录" },
-        { targetAddress: "feishu:user:ou_ops_a", text: "AlphaEngine 需要打开任意模块页" },
-        { targetAddress: "feishu:chat:oc_ops_room", text: "AlphaEngine 需要打开任意模块页" },
+        { targetAddress: "feishu:user:ou_ops_a", text: "登录已失效，请重新登录" },
+        { targetAddress: "feishu:chat:oc_ops_room", text: "登录已失效，请重新登录" },
       ]);
     } finally {
       await app.stop();
-      rmSync(dir, { recursive: true, force: true });
     }
+
+    const partialSender = vi.fn(async (target: string) => {
+      if (target === "feishu:chat:oc_ops_room") throw new Error("send failed");
+      return { messageId: "om_ok_1" };
+    });
+    const partialRes = await handleOpsAlert({
+      body: { code: "host_monitor_alert", detail: "尾号6789" },
+      remoteAddress: "127.0.0.1",
+      configPath,
+      sendPlainText: partialSender,
+    });
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.data.ok).toBe(true);
+    expect(partialRes.data.any_succeeded).toBe(true);
+    expect(partialRes.data.partial_failure).toBe(true);
+    expect(partialRes.data.results).toEqual([
+      { target: "feishu:user:ou_ops_a", ok: true, message_id: "om_ok_1" },
+      { target: "feishu:chat:oc_ops_room", ok: false, error: "Error" },
+    ]);
+
+    const allFailRes = await handleOpsAlert({
+      body: { code: "host_monitor_alert", detail: "尾号6789" },
+      remoteAddress: "127.0.0.1",
+      configPath,
+      sendPlainText: vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    });
+    expect(allFailRes.status).toBe(502);
+    expect(allFailRes.data.ok).toBe(false);
+    expect(allFailRes.data.any_succeeded).toBe(false);
+
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 
@@ -514,110 +465,6 @@ describe("ops-alerts model_released", () => {
       sendPlainText: sender,
     });
     expect(badProvider.status).toBe(400);
-
-    rmSync(dir, { recursive: true, force: true });
-  });
-});
-
-describe("ops-alerts alphaengine_token_expiring", () => {
-  it("renders default and configured templates with sanitized account label detail", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-ae-expiring-"));
-    const configPath = join(dir, "ops-alerts.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        targets: ["feishu:user:ou_ops_a"],
-        messages: {
-          backend_down: "Dalton 后端不可用",
-          backend_recovered: "Dalton 后端已恢复",
-        },
-      }),
-    );
-
-    const sender = vi.fn(async () => ({ messageId: "om_exp_1" }));
-    const resDefault = await handleOpsAlert({
-      body: { code: "alphaengine_token_expiring", detail: "尾号6789" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(resDefault.status).toBe(200);
-    expect(sender).toHaveBeenLastCalledWith(
-      "feishu:user:ou_ops_a",
-      "请在 AlphaEngine App 里登录账号 尾号6789",
-    );
-
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        targets: ["feishu:user:ou_ops_a"],
-        messages: {
-          backend_down: "Dalton 后端不可用",
-          backend_recovered: "Dalton 后端已恢复",
-          alphaengine_token_expiring: "[即将过期] 请在 AlphaEngine App 里登录账号 {detail}",
-        },
-      }),
-    );
-    const resCustom = await handleOpsAlert({
-      body: { code: "alphaengine_token_expiring", detail: "张三\n\t\x00" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: sender,
-    });
-    expect(resCustom.status).toBe(200);
-    expect(sender).toHaveBeenLastCalledWith(
-      "feishu:user:ou_ops_a",
-      "[即将过期] 请在 AlphaEngine App 里登录账号 张三",
-    );
-
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("returns 200 on partial delivery with failed targets marked and 502 only when all targets fail", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dalton-ops-ae-partial-"));
-    const configPath = join(dir, "ops-alerts.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        targets: ["feishu:user:ou_ops_a", "feishu:user:ou_ops_b"],
-        messages: {
-          backend_down: "Dalton 后端不可用",
-          backend_recovered: "Dalton 后端已恢复",
-        },
-      }),
-    );
-
-    const partialSender = vi.fn(async (target: string) => {
-      if (target === "feishu:user:ou_ops_b") throw new Error("send failed");
-      return { messageId: "om_ok_1" };
-    });
-    const partialRes = await handleOpsAlert({
-      body: { code: "alphaengine_token_expiring", detail: "尾号6789" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: partialSender,
-    });
-    expect(partialRes.status).toBe(200);
-    expect(partialRes.data.ok).toBe(true);
-    expect(partialRes.data.any_succeeded).toBe(true);
-    expect(partialRes.data.partial_failure).toBe(true);
-    expect(partialRes.data.results).toEqual([
-      { target: "feishu:user:ou_ops_a", ok: true, message_id: "om_ok_1" },
-      { target: "feishu:user:ou_ops_b", ok: false, error: "Error" },
-    ]);
-
-    const allFailSender = vi.fn(async () => {
-      throw new Error("network down");
-    });
-    const allFailRes = await handleOpsAlert({
-      body: { code: "alphaengine_token_expiring", detail: "尾号6789" },
-      remoteAddress: "127.0.0.1",
-      configPath,
-      sendPlainText: allFailSender,
-    });
-    expect(allFailRes.status).toBe(502);
-    expect(allFailRes.data.ok).toBe(false);
-    expect(allFailRes.data.any_succeeded).toBe(false);
 
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1393,9 +1240,14 @@ describe("ops-alerts default messages, target resolver fallback, and 5-prefix di
 });
 
 describe("ops alert fixes (lane 206 s1 r3)", () => {
-  it("ships built-in text for the AlphaEngine alerts", async () => {
+  it("derives alert code sets from template maps and declares host_monitor_alert once", async () => {
     const mod = await import("../src/ops-alerts.js");
-    expect(mod.DEFAULT_FIXED_MESSAGES.alphaengine_login_required).toBeTruthy();
-    expect(mod.DEFAULT_FIXED_MESSAGES.alphaengine_module_page_required).toBeTruthy();
+    const fixedKeys = Object.keys(mod.DEFAULT_FIXED_MESSAGES);
+    const detailKeys = Object.keys(mod.DEFAULT_DETAIL_TEMPLATES);
+    const expectedAll = new Set([...fixedKeys, ...detailKeys]);
+    expect(mod.DEFAULT_DETAIL_TEMPLATES.host_monitor_alert).toBeTruthy();
+    expect(mod.DETAIL_ALERT_CODES).toEqual(new Set(detailKeys));
+    expect(mod.ALERT_CODES).toEqual(expectedAll);
+    expect(mod.ALLOWED_MESSAGE_KEYS).toEqual(expectedAll);
   });
 });

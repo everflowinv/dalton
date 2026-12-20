@@ -662,7 +662,7 @@ def test_ops_alerts_three_conditions_and_quota_silence(tmp_path: Path) -> None:
     assert alerts == []
     assert store.get_sync_states()["INST_Z"]["consecutive_failures"] == 0
 
-    # 2. Auth失效 -> sends alphaengine_login_required (no detail), deduplicated same day
+    # 2. Auth失效 -> sends host_monitor_alert, deduplicated same day
     def bad_auth_mcp(name: str, _args: dict[str, Any]) -> dict[str, Any]:
         if name == "auth_status":
             return {"status": "token_expired"}
@@ -677,7 +677,12 @@ def test_ops_alerts_three_conditions_and_quota_silence(tmp_path: Path) -> None:
         alert_sender=lambda p: (alerts.append(p), True)[1],
     )
     assert ra["status"] == "alphaengine_unavailable"
-    assert alerts == [{"code": "alphaengine_login_required"}]
+    assert alerts == [
+        {
+            "code": "host_monitor_alert",
+            "detail": "AlphaEngine 登录态失效，请在宿主机打开 AlphaEngine Desktop 完成登录。",
+        }
+    ]
 
     # 3. Account failing 2 consecutive days -> alerts on day 2 only
     def failing_doc_mcp(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1777,7 +1782,12 @@ def test_transport_errors_http_401_whitelist_and_adjacent_failure_days(tmp_path:
         assert r_401["status"] == "alphaengine_unavailable"
         assert r_401["error"] == "E_AUTH_REQUIRED"
         assert auth_fetched == ["a1"]  # stopped immediately
-        assert auth_alerts == [{"code": "alphaengine_login_required"}]
+        assert auth_alerts == [
+            {
+                "code": "host_monitor_alert",
+                "detail": "AlphaEngine 登录态失效，请在宿主机打开 AlphaEngine Desktop 完成登录。",
+            }
+        ]
 
     # 4. Consecutive failures ONLY count adjacent Shanghai calendar days (and same-day deferral preserves failure_dates)
     store_cf = store_mod.Store(root=tmp_path / "cf", code_root=CODE_ROOT)
@@ -2241,7 +2251,7 @@ def test_image_worker_mcp_auth_and_transport_error_halts_preserves_attempts_and_
             "http401",
             lambda: urllib.error.HTTPError("http://127.0.0.1:8950/mcp", 401, "Unauthorized", {}, None),
             "E_AUTH_REQUIRED",
-            "alphaengine_login_required",
+            "host_monitor_alert",
         ),
         (
             "transport",
