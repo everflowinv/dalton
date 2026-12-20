@@ -123,10 +123,9 @@ _SKILL_REFERENCE_EXTENSIONS = frozenset({".md", ".json", ".yaml", ".yml"})
 _WORKFLOW_EXTENSIONS = frozenset({".js", ".json"})
 
 _FIXED_HEALTH_MAP: dict[str, dict[str, Any]] = {
-    "researchdata:alphaengine": {"status": "available", "latest_date": "2026-11-19"},
-    "researchdata:guidepoint": {"status": "available", "latest_date": "2026-11-18"},
-    "researchdata:wiki": {"status": "available", "latest_date": "2026-11-20"},
-    "researchdata:sec": {"status": "available", "latest_date": "2026-11-19"},
+    "alphaengine": {"status": "available", "latest_date": "2026-11-19"},
+    "guidepoint": {"status": "available", "latest_date": "2026-11-18"},
+    "sec": {"status": "available", "latest_date": "2026-11-19"},
     "x_search": {"status": "available", "latest_date": "2026-11-20"},
 }
 _FIXED_CONV_STATS: dict[str, Any] = {

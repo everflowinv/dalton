@@ -133,17 +133,25 @@ def test_sources_yaml_builder_and_health_probe_routing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Data map includes `tmeet`, maps dedicated Batch 4 servers, and never probes `:8960`."""
-    sources_cfg = yaml.safe_load(
-        (REPO_ROOT / "src/dalton/data_map/sources.yaml").read_text(encoding="utf-8")
+    from src.dalton.plugin_loader import load_plugin_index
+
+    plugin_idx = load_plugin_index(
+        environ={"DALTON_EXTRA_PLUGINS_DIR": str(REPO_ROOT / "scripts/dalton/research_runtime/extra_plugins")}
     )
-    catalog_routes = sources_cfg["catalog_routes"]
-    assert "tmeet" in catalog_routes
-    assert catalog_routes["tmeet"]["capability"] == "fund_automations"
-    assert catalog_routes["estimates"]["capability"] == "estimates"
-    assert catalog_routes["cn-hk"]["capability"] == "cn_hk"
-    assert catalog_routes["market-regime"]["capability"] == "data_jobs"
-    for comm_id in ("xueqiu", "employee", "last30days", "x-timeline"):
-        assert catalog_routes[comm_id]["capability"] == "community_sources"
+    expected_caps = {
+        "tmeet": ("fund_automations",),
+        "estimates": ("estimates",),
+        "cn-hk": ("cn_hk",),
+        "market-regime": ("data_jobs",),
+        "xueqiu": ("community_sources",),
+        "employee": ("community_sources",),
+        "last30days": ("community_sources",),
+        "x-timeline": ("community_sources",),
+    }
+    for route_id, caps in expected_caps.items():
+        pair = plugin_idx.get_data_map_entry(route_id)
+        assert pair is not None, f"Missing PluginIndex data_map entry for {route_id}"
+        assert pair[0].capabilities == caps, route_id
 
     # All routes probe dedicated targets (`research_host` / `dalton_macro` / `dalton_sec`), never legacy `bridge`
     _set_profile_env(monkeypatch, "everflow")

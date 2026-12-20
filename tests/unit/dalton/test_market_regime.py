@@ -324,11 +324,17 @@ async def test_tools_list_catalog_and_data_map_integration(
     for param_key in ("top", "order", "category", "query"):
         assert param_key in crowding_props
 
-    # 2. Data map sources.yaml and health probe spec + latest_date extraction
-    spec = map_builder.load_sources_spec()
-    mr_yaml = spec["catalog_routes"]["market-regime"]
-    assert mr_yaml["category"] == "macro"
-    assert "大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读" in mr_yaml["description"]
+    # 2. Data map PluginIndex declaration and health probe spec + latest_date extraction
+    from src.dalton.plugin_loader import load_plugin_index
+
+    plugin_idx = load_plugin_index(
+        environ={"DALTON_EXTRA_PLUGINS_DIR": str(REPO_ROOT / "scripts/dalton/research_runtime/extra_plugins")}
+    )
+    mr_pair = plugin_idx.get_data_map_entry("market-regime")
+    assert mr_pair is not None
+    _mr_decl, mr_dm = mr_pair
+    assert mr_dm.category == "macro"
+    assert "大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读" in mr_dm.description
 
     probe_tool, probe_args = health_mod.build_route_probe_spec("market-regime", "macro")
     assert probe_tool == "macro"

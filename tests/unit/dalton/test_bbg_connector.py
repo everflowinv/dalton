@@ -169,6 +169,7 @@ def test_bbg_list_and_get_series_with_duplicate_columns_and_csv_format(
     assert list_payload["status"] == "ok"
     assert list_payload["updated_at"] == "2026-12-02T12:00:00Z"
     assert list_payload["as_of"] == "2026-12-02"
+    assert list_payload["latest_date"] == list_payload["as_of"]
     assert list_payload["stale_days"] == 0
     assert list_payload["stale"] is False
     assert list_payload["warnings"] == []
