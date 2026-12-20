@@ -868,7 +868,6 @@ class TestOrderToolsAreNeverBound:
         from unittest.mock import patch
 
         from src.server.services.brokerage_capabilities import (
-            _CURATION,
             _ORDER_TOOLS,
             denied_tools,
             effective_capabilities,
@@ -877,7 +876,7 @@ class TestOrderToolsAreNeverBound:
         from src.server.services.egress.direct_tools import prepare_direct_mcp_tools
         from src.server.services.mcp_tool_split import DirectServerTools, DirectTool
 
-        for vendor, groups_map in _CURATION.items():
+        for vendor, groups_map in CURATION.items():
             live_trading_tools = frozenset(t.lower() for t in groups_map.get("trading", ()))
             vendor_order_tools = frozenset(t.lower() for t in _ORDER_TOOLS.get(vendor, ()))
 

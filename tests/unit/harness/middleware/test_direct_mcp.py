@@ -353,8 +353,8 @@ async def test_default_capability_grants_and_direct_mcp_never_expose_live_order_
     # new users, existing users, nor colleague-dispatched turns can bind order tools
     import src.server.services.egress.direct_tools as dt_mod
     from harness.agent.middleware.direct_mcp import bindable_direct_tools
+    from src.packs.finance.brokerage_curation import CURATION
     from src.server.services.brokerage_capabilities import (
-        _CURATION,
         _ORDER_TOOLS,
         denied_tools,
         effective_capabilities,
@@ -372,7 +372,7 @@ async def test_default_capability_grants_and_direct_mcp_never_expose_live_order_
         resolve_tool,
     )
 
-    for vendor, groups_map in _CURATION.items():
+    for vendor, groups_map in CURATION.items():
         live_trading_tools = frozenset(t.lower() for t in groups_map.get("trading", ()))
         vendor_order_tools = frozenset(t.lower() for t in _ORDER_TOOLS.get(vendor, ()))
 

@@ -105,6 +105,8 @@ async def test_the_route_passes_the_user_only_for_bot_work_false_in_a_workspace(
         patch("src.server.app.threads.crud.reach_of", AsyncMock(return_value=None)),
         patch("src.server.database.workspace.get_workspace", AsyncMock(return_value={})),
         patch("src.server.app.threads.crud.workspace_access", AsyncMock(return_value=access)),
+        # DALTON-HOOK(workspace-sharing-settings): Dalton routes non-holder rows its own way; this pins the holder path
+        patch("src.server.database.shared_workspaces.is_holder", autospec=True, return_value=True),
     ):
         resp = await threads_client.get(f"/api/v1/threads?{query}")
     assert resp.status_code == 200

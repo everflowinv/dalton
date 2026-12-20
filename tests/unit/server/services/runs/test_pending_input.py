@@ -641,6 +641,11 @@ async def test_a_retried_retry_whose_first_copy_started_after_the_probe_is_its_d
     with as_owner("src.server.app.threads.messaging"), \
          patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
          patch.object(messaging, "_reject_duplicate_request", new=probe), \
+         patch.object(  # DALTON-HOOK(colleague-dispatch): retry reads the thread's auth meta first
+             messaging,
+             "get_thread_auth_meta",
+             create_autospec(messaging.get_thread_auth_meta, return_value={"user_id": "u-1", "workspace_id": "ws-1"}),
+         ), \
          patch(
              "src.server.database.runs.lifecycle.get_latest_attempt",
              new=AsyncMock(return_value=copy),
