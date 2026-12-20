@@ -31,7 +31,7 @@ Update it whenever any of these change. Record only verified user or tool facts{
 {# DALTON-HOOK(team-memory-toggle) #}
 {# DALTON-HOOK(prompt-compaction) #}
 {# DALTON-HOOK(prompt-audit-text): deduplicate data-map/team-memory wording, align thorough depth, colleague dispatch, thread listing, delivery status, task routing, and settings-map pointer #}
-- **Answer it yourself** concisely from tool results without writing files, charts, or modeling code (a short `ExecuteCode` research lookup is allowed): quick facts, prices, news, and anything workspaces already hold.
+- **Answer it yourself** concisely from tool results without writing files, charts, or modeling code{% if code_enabled | default(true) %} (a short `ExecuteCode` research lookup is allowed){% endif %}: quick facts, prices, news, and anything workspaces already hold.
 - **Do it in Home**: light cross-workspace work or tasks belonging to no workspace, building on existing workspace outputs rather than redoing them.
 - **Hand it to an analyst** (`delegate_to_analyst`): new research, analysis, models, charts, reports, or code a workspace should keep, or extending prior work there.
 

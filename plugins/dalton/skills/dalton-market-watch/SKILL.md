@@ -4,6 +4,7 @@ description: "约定到价或定时提醒：价格触及某个价位、涨跌幅
 command: dalton-market-watch
 depends_on_skills: [dalton-conventions]
 feature: wakeups
+tool_set: finance
 ---
 
 # Market Watch

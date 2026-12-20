@@ -10,6 +10,7 @@ direct_tools:
     description: "团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。"
   web_search:
     capability: null
+    tool_word: web
     display_id: WebSearch
     category: web
     title: 全网新闻
@@ -17,24 +18,28 @@ direct_tools:
     description: "公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。"
   x_search:
     capability: null
+    tool_word: web
     category: social
     title: X社媒检索
     call: "x_search"
     description: "X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。"
   market_quotes:
     capability: null
+    tool_word: market_data
     category: market
     title: 行情与K线
     call: "get_quote/get_daily_prices/get_market_overview"
     description: "美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。"
   company_options_screener:
     capability: null
+    tool_word: market_data
     category: market
     title: 公司与期权选股
     call: "get_company_overview/get_options_chain/screen_stocks"
     description: "公司基本面快照、美股期权链及选股，用于公司画像与期权波动。"
   sec_filings:
     capability: null
+    tool_word: market_data
     category: filing
     title: SEC XBRL与报表
     call: "get_sec_filing"
@@ -43,10 +48,12 @@ direct_tools:
 unavailable_sources:
   - id: futures_realtime
     capability: null
+    tool_word: market_data
     title: 期货与大宗商品实时(非延迟)行情
     note: "yfinance期货延迟约15分钟，注明延迟。"
   - id: institutional_13f_flow
     capability: null
+    tool_word: market_data
     title: 暗池/期权异动流
     note: "未接通(期权链用get_options_chain)。"
   - id: alt_data
