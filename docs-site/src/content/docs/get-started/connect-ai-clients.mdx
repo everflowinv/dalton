@@ -1,7 +1,7 @@
 ---
 title: 用 ChatGPT、Claude 等 AI 客户端连接
 description: 使用自己的账号，通过 MCP 协议将 ChatGPT、Claude、Claude Code、Codex、Cursor 及 API / SDK 连接到本系统，开展深度研究、数据查询与后台建模。
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-21
 ---
 
 这页介绍如何通过 **MCP（Model Context Protocol，模型上下文协议）**，把 ChatGPT、Claude、Claude Code、Codex、Cursor 或自研程序接入 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */}，用你自己的账号开展深度研究。
@@ -250,10 +250,11 @@ print(message.content)
 
 | 工具名 | 所需权限 | 说明 |
 | :--- | :--- | :--- |
-| `submit_research_task` | `agent:run` | 后台提交研究分析任务并立即返回任务编号（指定工作区时交给对应分析师，留空时交给本人研究总监） |
+| `submit_research_task` | `agent:run` | 后台提交研究分析任务并立即返回 `task_id` 与 `run_id`（留空 `thread_id` 新建对话；传入本人已有对话的 `thread_id` 可继续追问） |
+| `cancel_task` | `agent:run` | 取消当前账号通过 MCP 提交、仍在运行中的指定回合（需同时传入 `task_id` 与 `run_id`） |
 | `run_company_model` | `agent:run` | 向指定工作区的分析师派发后台公司财务建模或模型审计任务，支持 `auto`（自动判断）、`build`（新建模型）、`update`（更新模型）、`audit`（审计模型）四种模式 |
-| `get_task_status` | `agent:read` | 查询后台任务的当前状态（运行中、已完成、已停止或失败）、耗时与活跃子任务 |
-| `get_task_result` | `agent:read` | 读取已完成任务的最终答复与产出文件清单，长答复支持分段续读 |
+| `get_task_status` | `agent:read` | 查询后台任务的状态（`running` / `interrupted` / `completed` / `failed` / `stopped`）、耗时与活跃子任务；可选传 `run_id` 查询指定回合 |
+| `get_task_result` | `agent:read` | 读取后台任务指定回合的答复正文与产出文件清单（支持分段续读）；省略 `run_id` 时读取最新回合 |
 
 ### 报告与结论卡
 
@@ -310,10 +311,12 @@ print(message.content)
 
 深度研究和财务建模需要多步检索、计算与核验，因此采用**后台提交、稍后取结果**的工作流：
 
-1. **提交任务立即返回**：你在外部客户端提出研究或建模需求后，客户端调用 `submit_research_task` 或 `run_company_model`，网关会立即返回 `task_id`（任务编号）与网页直达链接，随后后台进入执行阶段，通常耗时 **2–20 分钟**。
-2. **等待后再查状态与结果**：客户端拿到任务编号后会先回复确认任务已启动。等待几分钟后，在下一轮对话让客户端查询该任务的状态（`get_task_status`）；状态显示完成后，调用 `get_task_result` 获取完整结论与产出文件清单。
-3. **网络波动重试自动去重**：提交研究、建模或自动化任务时，客户端可附带去重标识（`idempotency_key`，幂等键）；若因网络波动在 **10 分钟**内重试，系统会直接返回原有任务编号，避免重复创建同一任务。
-4. **回网页端继续追问**：每次后台任务都会作为一条正式对话保存在对应的工作区里（提交时留空工作区则保存在本人研究总监 `Home` 中）。点击返回信息里的网页链接，即可直接进入网页端查看执行步骤、打开右侧结果文件，并基于完整上下文继续追问。
+1. **提交任务立即返回**：你在外部客户端提出研究或建模需求后，客户端调用 `submit_research_task` 或 `run_company_model`，网关会立即返回 `task_id`（任务编号）、`run_id`（回合编号）与网页直达链接，随后后台进入执行阶段，通常耗时 **2–20 分钟**。
+2. **在原对话继续追问**：调用 `submit_research_task` 时传入本人已有对话的 `thread_id`，即可在同一对话里追加问题；目标对话正在运行或等待网页确认时，接口会返回 `busy`，等当前回合结束后重试即可。
+3. **按回合查询状态与结果**：等待几分钟后，在下一轮对话让客户端调用 `get_task_status` 查询状态；状态为 `interrupted` 表示当前回合正在等待你在网页端确认。调用 `get_task_result` 读取正文与产出文件清单时，传入 `run_id` 可精确定位该回合（状态、正文、文件与分页均取自同一回合），省略时默认读取最新回合。
+4. **取消指定回合**：需要停止自己通过 MCP 提交的在跑任务时，让客户端调用 `cancel_task` 并同时传入 `task_id` 与提交时拿到的 `run_id`。取消动作只作用于该回合，保留你在网页端排队的后续消息，并如实返回 `cancelled`（已请求停止）、`nothing_running`（当前已结束）或 `another_run_active`（已有其他回合在跑）。
+5. **网络波动重试自动去重**：提交研究、建模或自动化任务时，客户端可附带去重标识（`idempotency_key`，幂等键）；若因网络波动在 **10 分钟**内重试，系统会直接返回原有任务编号，避免重复创建同一任务。
+6. **回网页端继续查看与确认**：每次后台任务都会作为一条正式对话保存在对应的工作区里（提交时留空工作区则保存在本人研究总监 `Home` 中）。点击返回信息里的网页链接，即可直接进入网页端查看执行步骤、完成确认卡片或打开右侧结果文件。
 
 ## 限制与额度
 
