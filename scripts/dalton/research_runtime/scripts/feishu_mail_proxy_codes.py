@@ -12,7 +12,10 @@ Feishu error numbers and upstream HTTP statuses come through as ``feishu_<number
 ``http_<status>`` (``src/dalton/integrations/oauth_clients.py``) and pass by prefix instead of being listed.
 """
 
+import importlib.util
+from pathlib import Path
 import re
+from typing import Any
 
 BACKEND_ERROR_CODE = "backend_error"
 
@@ -111,3 +114,24 @@ _NUMBERED_CODE_RE = re.compile(r"feishu_[0-9]{1,12}|http_[0-9]{3}")
 def is_proxy_reason_code(code: object) -> bool:
     """Whether a failed proxy reply may carry ``code`` as is."""
     return isinstance(code, str) and (code in FEISHU_MAIL_PROXY_REASON_CODES or bool(_NUMBERED_CODE_RE.fullmatch(code)))
+
+
+def load_feishu_mail_codec() -> Any:
+    """Load shared pure-stdlib Feishu Mail codec from ``src/dalton/integrations/feishu_mail_codec.py``."""
+    try:
+        from src.dalton.integrations import feishu_mail_codec as mod
+
+        return mod
+    except ImportError:
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "src"
+            / "dalton"
+            / "integrations"
+            / "feishu_mail_codec.py"
+        )
+        spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_codec", path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod

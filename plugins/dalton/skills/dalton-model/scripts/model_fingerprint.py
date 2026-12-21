@@ -106,7 +106,6 @@ _PLAIN_CELL_COORD_RE = re.compile(r"^[A-Za-z]{1,3}\d+$")
 _SINGLE_COMPANY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+-model-v\d+\.xlsx$", re.IGNORECASE)
 _TICKER_SUFFIX_RE = re.compile(r"\s*[-–—]\s*([A-Z0-9]{1,10})\s*$")
 _SHARED_SHEET_KEYWORDS = ("readme", "changelog", "change log", "checks", "industry", "sector", "summary", "overview", "comp")
-_CONSENSUS_SHEET_KEYWORDS = ("vs consensus", "street vs house", "consensus")
 
 # Explicit changelog / README worksheet names (exact case-insensitive normalized match;
 # never substring-match "change" so sheets like "Exchange Rates" are never misidentified).
