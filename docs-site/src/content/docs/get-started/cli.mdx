@@ -28,15 +28,11 @@ node -v
 ### macOS 与 Linux
 
 ```bash
-# macOS（使用 shasum）
-shasum -a 256 -c dalton-everflow.sha256
-
-# Linux（使用 sha256sum）
-sha256sum -c dalton-everflow.sha256
-
-# 赋予执行权限，改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
-chmod +x dalton-everflow
-sudo mv dalton-everflow /usr/local/bin/dalton
+# 校验通过后才安装：macOS 用 shasum，Linux 可把 shasum -a 256 换成 sha256sum
+# 安装时改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+shasum -a 256 -c dalton-everflow.sha256 &&
+  chmod +x dalton-everflow &&
+  sudo mv dalton-everflow /usr/local/bin/dalton
 
 # 验证安装
 dalton --version
@@ -49,13 +45,10 @@ dalton --version
 先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
 
 ```powershell
-# 查看文件 SHA256，与 dalton-everflow.sha256 中的值对比
-Get-FileHash .\dalton-everflow -Algorithm SHA256
-Get-Content .\dalton-everflow.sha256
-
-# 改名并运行
-Rename-Item .\dalton-everflow dalton
-node .\dalton --version
+# 校验值一致时才改名并运行
+$expected = (Get-Content .\dalton-everflow.sha256).Split(' ')[0]
+$actual = (Get-FileHash .\dalton-everflow -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { Rename-Item .\dalton-everflow dalton; node .\dalton --version } else { Write-Error "校验值不一致，请重新下载" }
 ```
 
 可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
@@ -66,15 +59,11 @@ node .\dalton --version
 ### macOS 与 Linux
 
 ```bash
-# macOS（使用 shasum）
-shasum -a 256 -c dalton-core.sha256
-
-# Linux（使用 sha256sum）
-sha256sum -c dalton-core.sha256
-
-# 赋予执行权限，改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
-chmod +x dalton-core
-sudo mv dalton-core /usr/local/bin/dalton
+# 校验通过后才安装：macOS 用 shasum，Linux 可把 shasum -a 256 换成 sha256sum
+# 安装时改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+shasum -a 256 -c dalton-core.sha256 &&
+  chmod +x dalton-core &&
+  sudo mv dalton-core /usr/local/bin/dalton
 
 # 验证安装
 dalton --version
@@ -87,13 +76,10 @@ dalton --version
 先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
 
 ```powershell
-# 查看文件 SHA256，与 dalton-core.sha256 中的值对比
-Get-FileHash .\dalton-core -Algorithm SHA256
-Get-Content .\dalton-core.sha256
-
-# 改名并运行
-Rename-Item .\dalton-core dalton
-node .\dalton --version
+# 校验值一致时才改名并运行
+$expected = (Get-Content .\dalton-core.sha256).Split(' ')[0]
+$actual = (Get-FileHash .\dalton-core -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { Rename-Item .\dalton-core dalton; node .\dalton --version } else { Write-Error "校验值不一致，请重新下载" }
 ```
 
 可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
@@ -133,7 +119,7 @@ export DALTON_CLI_URL=https://你的站点域名
 dalton login
 ```
 
-自托管部署启用命令行登录前，需要已开启 AI 工具连接（远程 MCP 网关）、配置 HTTPS 与签名密钥。部署说明见 [独立核心安装与部署](/help/get-started/standalone-core/#五开源研究数据与可选扩展) 与 [用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)。
+自托管部署启用命令行登录前，需要已开启 AI 工具连接（远程 MCP 网关，`.env` 中 `DALTON_CAP_MCP_GATEWAY=true`）、站点使用 HTTPS 地址，并在 `.env` 中配置签名私钥 `DALTON_MCP_OAUTH_PRIVATE_KEY_PEM`；改完 `.env` 后重建后端容器生效。部署说明见 [独立核心安装与部署](/help/get-started/standalone-core/#五开源研究数据与可选扩展) 与 [用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)。
 
 ## 常用命令示例
 
@@ -195,7 +181,8 @@ dalton workspaces create <名称> --description "<说明>"
 # 删除个人工作区
 dalton workspaces delete <工作区>
 
-# 归档：作用于工作区所在的整台电脑，这台电脑上的全部工作区一起归档，需先停止
+# 归档：作用于工作区所在的整台电脑，这台电脑上的全部工作区一起归档；
+# 需先停止，且电脑的运行方式支持归档（本机 Docker 电脑用删除即可）
 dalton workspaces archive <工作区>
 ```
 
@@ -252,7 +239,7 @@ dalton --json workspaces list
 dalton logout
 ```
 
-`dalton logout` 会清除当前电脑上保存的登录凭据。凭据默认存放在 `~/.config/langalpha/cli/dalton/credentials.json`，文件权限仅本人可读。
+`dalton logout` 会清除当前电脑上为所选服务器保存的登录凭据；登录过多个服务器时，其他服务器的登录保持不变。凭据默认存放在 `~/.config/langalpha/cli/dalton/credentials.json`，文件权限仅本人可读。
 
 ### 在网页设置页撤销授权
 
