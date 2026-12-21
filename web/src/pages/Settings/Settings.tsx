@@ -5,6 +5,7 @@ import { useUser } from '@/hooks/useUser';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useTranslation } from 'react-i18next';
+import { withCopy } from '@/i18n'; // DALTON-HOOK(team-skills)
 import { BRAND_NAME } from '@/config/brand'; // DALTON-HOOK(brand-name)
 import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(settings-reorg)
 import settingsParts from 'virtual:packs/settings';
@@ -60,6 +61,8 @@ const ServerPanel = lazy(() => import('./panels/ServerPanel'));
 const DaltonDeploymentCredentialsPanel = lazy(() => import('./panels/dalton/DaltonDeploymentCredentialsPanel'));
 // DALTON-HOOK(research-source-access): lazy-load admin data source access panel
 const DaltonDataSourceAccessPanel = lazy(() => import('./panels/dalton/DaltonDataSourceAccessPanel'));
+// DALTON-HOOK(team-skills): lazy-load team skills panel with plugins copy namespace
+const DaltonTeamSkillsPanel = lazy(withCopy(() => import('./panels/dalton/DaltonTeamSkillsPanel'), ['plugins']));
 
 /**
  * The panel of each section a pack adds. A pack draws exactly the sections its
@@ -134,6 +137,8 @@ function SectionBody({ section }: { section: Section }) {
     case 'dataSourceAccess': return <Suspense fallback={<SettingsSkeleton />}><DaltonDataSourceAccessPanel /></Suspense>;
     // DALTON-HOOK(deployment-credentials): render lazy deployment credentials panel
     case 'deploymentCredentials': return <Suspense fallback={<SettingsSkeleton />}><DaltonDeploymentCredentialsPanel /></Suspense>;
+    // DALTON-HOOK(team-skills): render lazy team skills panel
+    case 'teamSkills': return <Suspense fallback={<SettingsSkeleton />}><DaltonTeamSkillsPanel /></Suspense>;
     // DALTON-HOOK(hide-experiments): Dalton hides experimental labs section
     case 'experiments': return <AccountPanel />;
   }

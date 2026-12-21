@@ -460,6 +460,18 @@ async def _skill_folder(
             )
         return folder
 
+    # DALTON-HOOK(team-skills): delegate to extracted built-in preview helper
+    return await _resolve_builtin_skill_folder(
+        user_id, name, disabled_skills=await get_disabled_builtin_skills(effective_user_id)
+    )
+
+
+async def _resolve_builtin_skill_folder(  # DALTON-HOOK(team-skills): shared with team skills router
+    user_id: str,
+    name: str,
+    *,
+    disabled_skills: frozenset[str] | set[str],
+) -> DiskFolder:
     # Platform tier: resolve through the effective registry so a hidden skill,
     # or one the account has disabled, is not readable here. Deliberately the
     # account tier only, matching the row branch above: this reads a skill's
@@ -470,7 +482,7 @@ async def _skill_folder(
     registry = build_effective_skill_registry(
         # DALTON-HOOK(wakeups): the reader's own feature gate, as their turns apply it
         feature_resolver=await reader_feature_gate(user_id, flags=audience.flags),
-        disabled_skills=await get_disabled_builtin_skills(effective_user_id),
+        disabled_skills=disabled_skills,  # DALTON-HOOK(team-skills): caller-supplied disabled set
         withheld=computer_withheld_skills(audience),
     )
     skill = registry.get(name)

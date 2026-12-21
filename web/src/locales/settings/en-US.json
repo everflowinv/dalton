@@ -283,7 +283,8 @@
     "teamMembers": "Members & Access",
     "teamChannels": "Team Channels & Ops",
     "dataSourceAccess": "Data Source Access",
-    "deploymentCredentials": "Integration Credentials"
+    "deploymentCredentials": "Integration Credentials",
+    "teamSkills": "Team Skills"
   },
   "definition": {
     "server": "Where the agent runs and the vendor keys this server holds.",
@@ -626,6 +627,31 @@
     },
     "dataSourceAccessLabel": "Data Source Access",
     "dataSourceAccessDesc": "Manage which research data sources are available to external members with automatic sync.",
+    "teamSkills": {
+      "title": "Team Skills",
+      "readonlyNotice": "View only. Uploading or removing team skills requires an administrator web session.",
+      "teamGroupTitle": "Installed by team",
+      "teamEmpty": "No team skills installed yet. Upload a skill's folder, a .zip or a SKILL.md, or paste one in.",
+      "teamRowNote": "Managed by administrators and provided read-only on every computer.",
+      "builtinGroupTitle": "Built-in skills",
+      "builtinReadonlyBadge": "Read-only",
+      "builtinRowNote": "Built-in skill that ships with the system and is available in every workspace.",
+      "viewAria": "View contents of skill {{name}}",
+      "deleteButton": "Remove",
+      "deleteConfirmTitle": "Remove \"{{name}}\"?",
+      "deleteConfirmDesc": "After removal, every member's computer will remove this skill on the next sync or boot. Any modified copy on a computer is kept as a disabled personal skill for that owner.",
+      "deleteSuccess": "Removed {{name}}",
+      "deleteNotFound": "This skill has already been removed.",
+      "deleteRetryError": "Could not remove the team skill. Please try again.",
+      "errorReserved": "Skill name \"{{name}}\" conflicts with a built-in skill or reserved command. Rename it and try again.",
+      "errorExists": "Team skill \"{{name}}\" already exists. Remove the existing version before uploading a new one.",
+      "errorLoginRequired": "Sign-in mode is required to upload or remove team skills.",
+      "errorSessionRequired": "Use an administrator web session for this action.",
+      "errorAdminRequired": "Administrator privileges are required to upload or remove team skills.",
+      "loadError": "Could not load team skills.",
+      "sourceTeam": "Uploaded by a team administrator",
+      "sourceBuiltin": "Comes with the app"
+    },
     "dataSourceAccess": {
       "cardTitle": "Research Data Source Access",
       "cardDesc": "Lists all research data sources currently loaded in this deployment (including third-party plugins) so admins can choose which ones are readable by external members.",
@@ -1708,7 +1734,8 @@
     "teamChannelsWeixinDiscordDataJobs": "Manage team WeChat channel access, Discord team channels, and scheduled team jobs.",
     "teamChannelsFeishuDiscordDataJobs": "Manage Feishu team groups, Discord team channels, and scheduled team jobs.",
     "dataSourceAccess": "Manage which research data sources are available to external members with automatic sync.",
-    "deploymentCredentials": "Configure deployment-level integration client credentials and verify official endpoints."
+    "deploymentCredentials": "Configure deployment-level integration client credentials and verify official endpoints.",
+    "teamSkills": "View built-in skills and let administrators add or remove deployment-wide team skills."
   },
   "adminRequired": "Admin permission required",
   "adminRequiredDesc": "This settings section is restricted to team admins. Returning to personal settings.",

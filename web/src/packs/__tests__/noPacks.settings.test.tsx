@@ -68,7 +68,8 @@ describe('Settings with no pack', () => {
       ],
       [
         'settings:group.team',
-        ['teamModels', 'teamMembers', 'teamChannels', 'dataSourceAccess', 'deploymentCredentials'],
+        // DALTON-HOOK(team-skills): include teamSkills under Team Management
+        ['teamModels', 'teamMembers', 'teamChannels', 'dataSourceAccess', 'deploymentCredentials', 'teamSkills'],
         undefined,
       ],
     ]);
