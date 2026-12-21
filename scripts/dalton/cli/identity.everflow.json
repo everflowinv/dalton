@@ -1,0 +1,8 @@
+{
+  "packageName": "@everflowinv/dalton-cli",
+  "command": "dalton",
+  "aliases": [],
+  "displayName": "Dalton",
+  "namespace": "dalton",
+  "defaultServer": "https://dalton.everflowinv.com:8443"
+}
