@@ -14,8 +14,8 @@ CODE_ROWS = {
     "claude-haiku-5-5-code",
     "claude-sonnet-5-5-code",
     "claude-opus-5-5-code",
-    "claude-sonnet-5-6-code",
-    "claude-opus-5-6-code",
+    "claude-sonnet-5-6-code",  # DALTON-HOOK(llm-overlay): native_overlay.json registers the 5.6 -code rows
+    "claude-opus-5-6-code",  # DALTON-HOOK(llm-overlay)
     "claude-fable-5-2-code",
 }
 

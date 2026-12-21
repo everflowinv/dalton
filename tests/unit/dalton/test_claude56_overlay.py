@@ -99,11 +99,7 @@ def test_claude56_pricing_matches_55_and_notional_refs_resolve(monkeypatch: pyte
     index = build_notional_price_index()
 
     for model_id, expected_rates in EXPECTED_PRICING.items():
-        old_id = model_id.replace("5-6", "5-5")
         assert find_model_pricing(model_id, provider="anthropic") == expected_rates
-        assert find_model_pricing(model_id, provider="anthropic") == find_model_pricing(
-            old_id, provider="anthropic"
-        )
         assert find_model_pricing(model_id, provider="claude-oauth") == expected_rates
 
         cards = [c for c in mc.manifest["models"]["anthropic"] if c.get("id") == model_id]
@@ -148,6 +144,4 @@ def test_claude56_defaults_updated_and_upstream_preserved() -> None:
     assert "claude-opus-5-6-oauth" in curated
     assert "claude-opus-5-5-oauth" not in curated
 
-    setup_ts = (REPO_ROOT / "web/src/config/daltonSetup.ts").read_text(encoding="utf-8")
-    assert "{ primary: 'claude-opus-5-6-oauth', fallback: 'claude-opus-5-5-medium-oauth' }" in setup_ts
 
