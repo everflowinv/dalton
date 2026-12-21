@@ -1566,13 +1566,6 @@ settings:
   # 部署级集成凭据（deployment_settings 表，src/dalton/deployment_credentials/catalog.py）
   # ===========================================================================
 
-  - key: deployment_env.DALTON_MAIL_INGEST_BACKEND
-    stored_in: 环境变量 DALTON_MAIL_INGEST_BACKEND（由 plugins/dalton_data/backend/settings.py 读取；默认 legacy_gws；可选 legacy_gws / shadow_compare / shadow_compare_user_only / feishu_user_only / feishu_user_prod_plus_public_shadow / feishu_mail / legacy_gws_plus_feishu_public；修改 .env 后重建 backend 容器生效）
-    web_entry: 仅部署环境变量维护（不在网页端修改）
-    cos: excluded:部署级邮件采集通道切换与回退开关，由运维在部署环境 .env 维护
-    profiles: [everflow]
-    capability: fund_automations
-
   - key: integration.preferences
     stored_in: dalton_user_integrations（primary_calendar_id / allow_create_draft / allow_send_mail）
     web_entry: 设置 → 个人设置 → 消息与渠道 → 个人日历与邮箱连接（授权连接、授予日历写入权限、换账号或断开连接）

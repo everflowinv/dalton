@@ -67,7 +67,7 @@
 
 # 异地备份与宿主机运维脚本（`scripts/dalton/ops/prod/`）
 
-本目录集中存放 Everflow 生产专用的异地备份（B2 GitHub 私有仓库配置备份、B3b 每周数据库流式加密上传、B3 每周数据包流式加密上传）、宿主机服务切换、用量采集、邮件切流探针、模型可用性监控与 `launchd/` 模板。完整系统运维拓扑与故障处置另见 [OPERATIONS.md](../../../../docs/dalton/OPERATIONS.md)。
+本目录集中存放 Everflow 生产专用的异地备份（B2 GitHub 私有仓库配置备份、B3b 每周数据库流式加密上传、B3 每周数据包流式加密上传）、宿主机服务切换、用量采集、模型可用性监控与 `launchd/` 模板。完整系统运维拓扑与故障处置另见 [OPERATIONS.md](../../../../docs/dalton/OPERATIONS.md)。
 
 > 注：`var/dalton/openclaw-data` 当前是 Dalton 数据任务、市场情绪看板与工作区技能资产的活跃卷目录（OpenClaw 守护进程本身已退役，仅保留数据结构）；每周包会通过 `sqlite3` 在线备份 API 对其中 SQLite 库生成一致副本后再打包。
 
@@ -157,7 +157,6 @@ bash scripts/dalton/ops/prod/data_backup.sh
 | `host_services_switch.sh` | 切换或重新渲染宿主机研究服务（`alphaengine-mcp`、`alphaengine-desktop-watchdog`、`guidepoint-mcp-proxy`）的 `launchd` plist | `DALTON_RESEARCH_HOST_ENV_FILE`、`DALTON_LAUNCH_AGENTS_DIR` |
 | `usage_collector.py` / `usage_collector_run.sh` | 每 60 秒采集易轮转的模型用量日志写入账本，供 `T61` 周报汇总 | `DALTON_USAGE_STATE_DIR`、`DALTON_USAGE_PYTHON` |
 | `model_availability_watch.py` | 宿主机数据任务 `T87`：每日检测订阅模型可用性并经 Gateway 发送去重告警 | `DALTON_MODEL_AVAILABILITY_STATE_DIR`、`DALTON_HOST_VAR_DIR` |
-| `gws_migration_probe.py` | Everflow 邮件影子对账（`mail-shadow-streak`）与切流排空（`drain --target mail`）探针 | `DALTON_RESEARCH_HOST_ENV_FILE` |
 | `refresh_etf_features.py` | 离线补全美股 ETF 特点缓存（`config/etf_characteristics.json`），每月 1–2 日在后端容器内运行 | `--dry-run`、`--limit N`（默认 50） |
 
 ## 7. 关闭主桶前必跑引用核验（`storage_refs`）

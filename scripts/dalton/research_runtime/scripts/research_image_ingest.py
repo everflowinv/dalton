@@ -43,6 +43,7 @@ _PERMANENT_VALUE_ERRORS={
     'image_too_large':'image_too_large',
     'too_many_image_redirects':'too_many_image_redirects',
     'missing_feishu_attachment_locator':'missing_feishu_attachment_locator',
+    'gmail_attachment_download_removed':'gmail_attachment_download_removed',
     '图片格式不支持':'unsupported_image_format',
     '图片为空或超过 20MB':'image_empty_or_too_large',
     '图片像素过大':'image_too_large',
@@ -250,12 +251,6 @@ def gmail_items(message):
         part['locator']='mime:'+str(part['cid'] or part['body'].get('attachmentId') or sha(part['body'].get('data','').encode()))
     parts += [{'kind':'url',**i,'locator':'url:'+sha(i['src'].encode())} for i in parser.items if not i['src'].startswith('cid:')]
     return parts
-
-
-def gws(*args):
-    p=subprocess.run(['gws',*args],capture_output=True,text=True,timeout=35)
-    if p.returncode:raise RuntimeError('gmail_read_failed')
-    return json.loads(p.stdout)
 
 
 def public_address(host,port):
@@ -566,9 +561,7 @@ def fetch_item(item,job,proxy_ctx=None):
     if item['kind']=='gmail':
         body=item['body']
         if body.get('data'):return base64.urlsafe_b64decode(body['data'])
-        message_id=job.get('metadata',{}).get('gmail_message_id') or job['doc_key']
-        result=gws('gmail','users','messages','attachments','get','--params',json.dumps({'userId':'me','messageId':message_id,'id':body['attachmentId']}))
-        return base64.urlsafe_b64decode(result['data'])
+        raise ValueError('gmail_attachment_download_removed')
     if item['kind']=='feishu':
         inline_data=item.get('inline_data') or (item.get('body') or {}).get('data')
         if inline_data:
@@ -585,33 +578,7 @@ def fetch_item(item,job,proxy_ctx=None):
     raise ValueError('unknown_image_item')
 
 
-def _is_feishu_queue_job(job):
-    """Return True if a queued image job originated from Feishu mail (including inline ``kind='file'``)."""
-    if not isinstance(job, dict):
-        return False
-    if job.get('kind') == 'feishu':
-        return True
-    meta = job.get('metadata')
-    if isinstance(meta, dict):
-        if str(meta.get('source_channel') or '').strip().lower().startswith('feishu'):
-            return True
-        if str(meta.get('mail_channel') or '').strip().lower().startswith('feishu'):
-            return True
-        if str(meta.get('mailbox_key') or '').strip() or str(meta.get('feishu_message_id') or '').strip():
-            return True
-    payload = job.get('payload')
-    if isinstance(payload, dict):
-        if str(payload.get('source_channel') or '').strip().lower().startswith('feishu'):
-            return True
-        if str(payload.get('mailbox_key') or '').strip() or str(payload.get('feishu_message_id') or '').strip():
-            return True
-    doc_key = str(job.get('doc_key') or '').strip()
-    if doc_key.startswith('feishu:'):
-        return True
-    return False
-
-
-def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=None,legacy_gmail_only=False,max_jobs=None,max_discoveries=None,usage_date=None):
+def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=None,max_jobs=None,max_discoveries=None,usage_date=None):
     if not 1<=seconds<=600 or not 1<=max_images<=500:raise ValueError('invalid_worker_limits')
     if max_jobs is not None and not 1<=max_jobs<=500:raise ValueError('invalid_worker_limits')
     if max_discoveries is not None and not 0<=max_discoveries<=500:raise ValueError('invalid_worker_limits')
@@ -629,8 +596,6 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
     try:
         # New mail arrivals precede historical EML backfill, so history cannot
         # hold up the image evidence needed for the next market digest.
-        # In legacy_gmail_only mode (legacy_gws / Gmail formal), never touch Feishu queue jobs
-        # (including Feishu FUNDA AI inline image jobs queued as kind='file').
         # Only wechat-mp reserves min(remaining discovery budget, legacy jobs) slots ahead of
         # pre-discovered jobs; all other sources keep the original mtime ordering.
         mail_entries=[]
@@ -639,12 +604,11 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
         wechat_predisc=[]
         for qf in (store.home/'queue').glob('*.json'):
             qdoc=json.loads(qf.read_text())
-            if legacy_gmail_only and _is_feishu_queue_job(qdoc):continue
             if (source and source!=qdoc.get('source')) or qdoc.get('status')=='complete':continue
             if qdoc.get('attempts',0)>=3 and not retry:continue
             mtime=qf.stat().st_mtime
             kind=qdoc.get('kind')
-            is_mail=(kind=='gmail') if legacy_gmail_only else (kind in ('feishu','gmail'))
+            is_mail=kind in ('feishu','gmail')
             if is_mail:
                 mail_entries.append((mtime,qf))
             elif qdoc.get('source')=='wechat-mp':
@@ -663,7 +627,6 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
         for file in files:
             if time.monotonic()>=deadline or processed>=max_images or (max_jobs is not None and len(jobs)>=max_jobs):break
             job=json.loads(file.read_text())
-            if legacy_gmail_only and _is_feishu_queue_job(job):continue
             if (source and source!=job['source']) or job['status']=='complete':continue
             if job.get('attempts',0)>=3 and not retry:continue
             needs_discover='items' not in job
@@ -730,7 +693,6 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
         remaining=[];exhausted=[]
         for file in (store.home/'queue').glob('*.json'):
             j=json.loads(file.read_text())
-            if legacy_gmail_only and _is_feishu_queue_job(j):continue
             if (not source or j['source']==source) and j['status']!='complete':
                 if j.get('attempts',0)>=3:exhausted.append(j['key'])
                 else:remaining.append(j['key'])
@@ -739,7 +701,7 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
              'jobs':jobs,'ocr_calls':0}
         if upstream_error is not None:
             out['error']=upstream_error
-        if not legacy_gmail_only and (proxy_ctx is not None or paused > 0):
+        if proxy_ctx is not None or paused > 0:
             out['paused']=paused
         return out
     finally:lock.close()

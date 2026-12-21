@@ -211,7 +211,6 @@ def test_market_digest_cli_reuses_single_genai_client_in_concurrent_and_self_tes
     # Also verify cmd_self_test reuses get_genai_client() instead of constructing a second client.
     monkeypatch.setattr(md_mod, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(md_mod, "DB_PATH", tmp_path / "vectors.db")
-    monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", "feishu_user_only")
     output_stub = create_autospec(md_mod.output)
     monkeypatch.setattr(md_mod, "output", output_stub)
 

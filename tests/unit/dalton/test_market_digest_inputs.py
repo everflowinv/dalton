@@ -256,6 +256,7 @@ class RecordingRunner:
         stdout_limit_bytes: int,
         stderr_limit_bytes: int,
         on_spawn: Callable[[int], None] | None = None,
+        input_bytes: bytes | None = None,
     ) -> mod.ChildResult:
         kind = "tmtb" if "sync" in argv else "digest" if "digest" in argv else "other"
         with self._guard:
@@ -716,9 +717,9 @@ def test_digest_runner_exception_does_not_retry_or_call_tmtb(tmp_path: Path) -> 
             "feishu_auth_expired",
         ),
         (
-            {"ok": False, "code": "  ", "error_code": "gws_token_revoked", "error": "raw-acct-secret@example.com"},
-            "digest_failed:gws_token_revoked",
-            "gws_token_revoked",
+            {"ok": False, "code": "  ", "error_code": "feishu_token_revoked", "error": "raw-acct-secret@example.com"},
+            "digest_failed:feishu_token_revoked",
+            "feishu_token_revoked",
         ),
         (
             {"ok": False, "error": "raw-acct-secret@example.com"},

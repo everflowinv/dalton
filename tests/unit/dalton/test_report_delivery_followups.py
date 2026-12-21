@@ -587,7 +587,6 @@ async def test_plugin_and_warning_validators_accept_company_profile_without_repo
 
     from plugins.dalton_data.backend.database import ai_finance, market_digest
     from src.dalton.services import company_automations as company_svc
-    from src.server.database import pool as db_pool
 
     group = "feishu:chat:oc_company_report_grp"
     now = datetime.now(UTC)
@@ -696,35 +695,6 @@ async def test_plugin_and_warning_validators_accept_company_profile_without_repo
         period="AM",
     )
     assert md_res["ok"] is True
-
-    def _make_shift_cursor(*_args: Any, **_kwargs: Any) -> Any:
-        cur = create_autospec(AsyncCursor, instance=True)
-        cur.__aenter__.return_value = cur
-        cur.__aexit__.return_value = False
-        rows_holder: list[list[dict[str, Any]]] = [[]]
-
-        async def _exec(sql: str, _params: Any = None) -> None:
-            rows_holder[0] = [dict(digest_row)] if "FROM automations" in sql else []
-
-        cur.execute.side_effect = _exec
-        cur.fetchall.side_effect = lambda: list(rows_holder[0])
-        return cur
-
-    @asynccontextmanager
-    async def _fake_shift_conn(_conn: Any = None):
-        conn = create_autospec(AsyncConnection, instance=True)
-        conn.cursor.side_effect = _make_shift_cursor
-        yield conn
-
-    monkeypatch.setattr(
-        market_digest,
-        "get_db_connection",
-        create_autospec(db_pool.get_db_connection, side_effect=_fake_shift_conn),
-    )
-    schedules, _outcomes = await market_digest.load_market_digest_shift_schedules_and_outcomes()
-    assert len(schedules) == 1
-    assert schedules[0]["automation_id"] == _AUTO
-    assert schedules[0]["period"] == "AM"
 
 
 @pytest.mark.asyncio

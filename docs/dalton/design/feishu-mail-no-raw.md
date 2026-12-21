@@ -110,15 +110,11 @@
 
 ---
 
-## 4. 切流标准与操作手册对齐
+## 4. 现行状态（历史切流已完成）
 
-生产当前运行 `DALTON_MAIL_INGEST_BACKEND=shadow_compare`（个人与公共双邮箱均已连通），切流目标为双邮箱生产模式 **`feishu_mail`**（异常回退至 `shadow_compare`、`legacy_gws` 或 `legacy_gws_plus_feishu_public`）。现有影子对账代码与探针（`gws_migration_probe.py`）原样保留。
+生产晨晚报、`funda-ai` 与图片入库已固定从飞书个人与公共两个邮箱读取（`feishu_mail`）；Gmail（`gws`）邮件通道、影子比对代码、`DALTON_MAIL_INGEST_BACKEND` 开关与 `gws_migration_probe.py` 探针已于 2026-12-21 全部删除。日常运维见 `docs/dalton/OPERATIONS.md` §9。
 
-- **切流条件（2027 年 1 月无论如何完成切换）**：
-  1. 连续 **2 个班次**（含早、晚两条定时日程各至少 1 次），飞书个人邮箱（`user`）与公共邮箱（`public`）均完整扫描；
-  2. 两个班次失败读取均为 `0`（零 `empty_body`、`missing_internal_date` 或接口报错），每封邮件正文非空、附件均可正常读取；
-  3. lead 查看两班报告后，手动切换 `.env` 为 `DALTON_MAIL_INGEST_BACKEND=feishu_mail` 并按 `OPERATIONS.md §9.3` 重建后端；影子模式下飞书邮件不归档，切流后首个班次由 lead 人工抽查飞书读到并保存的邮件（归档结构化 `.json` 与正文，含 1 封 FUNDA 事务邮件分类），有缺失即回退到 `shadow_compare`。
-- **操作手册（`docs/dalton/OPERATIONS.md` §9）**：更新主路线为 `shadow_compare` → `feishu_mail`，§9.1–§9.2 同步上述连续 2 班验收，人工抽查写在 §9.4 第 3 项，§9.3–§9.5 切换与核对目标更新为 `feishu_mail`，回退更新为 `shadow_compare` / `legacy_gws`。
+*(原切流前影子验收标准与手册对齐记录已归档，如需回退请按版本回滚代码。)*
 
 ---
 
@@ -169,15 +165,13 @@
     tests/unit/dalton/test_market_digest_shadow_reason_codes.py
   ```
 
-### 步骤 3：只更新操作手册（1 个文件）
+### 步骤 3：操作手册（历史记录）
 
-- **改动文件**：
-  1. `docs/dalton/OPERATIONS.md`（§9 更新为 `shadow_compare` → `feishu_mail` 与连续 2 班 + 人工抽查切流步骤）
-- **验收命令**：核对 §9 步骤与命令可复制执行，确认 `git diff --stat` 仅含 `docs/dalton/OPERATIONS.md`。
+- *(历史记录)* 切流完成并删除 Gmail / 影子代码后，`docs/dalton/OPERATIONS.md` §9 已更新为飞书双邮箱日常运维说明。
 
 ---
 
 ## 6. 分离与约束核对
 
 - **形态与能力分离**：形态判断沿用 `src.dalton.profile`，能力门控沿用 `src.dalton.capabilities`；核心集成层（`src/dalton/integrations/`）仅含通用飞书编解码与客户端，卖方域名白名单留在宿主机 `config.json`，FUNDA 归档规则留在 `scripts/dalton/research_runtime/scripts/funda_ai.py`，核心代码中零硬编码任务名、人名或部署地址。
-- **单一开关与单一实现**：沿用既有 `DALTON_MAIL_INGEST_BACKEND`；飞书编解码与地址格式化全仓仅 `src/dalton/integrations/feishu_mail_codec.py` 一份源文件。
+- **单一实现**：飞书编解码与地址格式化全仓仅 `src/dalton/integrations/feishu_mail_codec.py` 一份源文件（原 `DALTON_MAIL_INGEST_BACKEND` 开关已于 2026-12-21 随 Gmail / 影子退役删除）。
