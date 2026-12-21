@@ -275,9 +275,9 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec backend \
   uv run --no-sync python -m src.dalton.auth.cli reset-password --email admin@example.com
 
-# 非交互环境从标准输入读取新密码
-printf '%s\n' '<新密码>' | docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
-  uv run --no-sync python -m src.dalton.auth.cli reset-password --email admin@example.com --password-stdin
+# 非交互环境从仅管理员可读的文件读取新密码
+docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
+  uv run --no-sync python -m src.dalton.auth.cli reset-password --email admin@example.com --password-stdin < <新密码文件>
 
 # 为已有用户授予管理员角色
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
@@ -1027,8 +1027,8 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec backend \
   uv run --no-sync python -m src.dalton.auth.cli reset-password --email <管理员邮箱>
 
-printf '%s\n' '<新密码>' | docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
-  uv run --no-sync python -m src.dalton.auth.cli reset-password --email <管理员邮箱> --password-stdin
+docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
+  uv run --no-sync python -m src.dalton.auth.cli reset-password --email <管理员邮箱> --password-stdin < <新密码文件>
 ```
 
 ### 7.7 提示无法访问 `/var/run/docker.sock`

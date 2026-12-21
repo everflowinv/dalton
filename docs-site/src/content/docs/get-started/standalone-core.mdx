@@ -91,9 +91,9 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
    docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec backend \
      uv run --no-sync python -m src.dalton.auth.cli reset-password --email <账号邮箱>
 
-   # 非交互环境从标准输入读取新密码
-   printf '%s\n' '<新密码>' | docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
-     uv run --no-sync python -m src.dalton.auth.cli reset-password --email <账号邮箱> --password-stdin
+   # 非交互环境从仅管理员可读的文件读取新密码
+   docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
+     uv run --no-sync python -m src.dalton.auth.cli reset-password --email <账号邮箱> --password-stdin < <新密码文件>
    ```
 
 ## 四、模型接入、动态默认模型与网页凭据管理
