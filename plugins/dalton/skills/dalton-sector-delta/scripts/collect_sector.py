@@ -48,22 +48,13 @@ THESIS_DELTA_COLLECT = (
     SKILL_DIR.parent / "dalton-thesis-delta" / "scripts" / "collect.py"
 )
 
-SECTOR_ROUTES = ("sales-notes", "tmtb", "funda-ai", "guidepoint")
-OPTIONAL_SECTOR_ROUTES: tuple[str, ...] = ("wechat-mp",)
-OPTIONAL_SECTOR_ROUTE_SET: frozenset[str] = frozenset(OPTIONAL_SECTOR_ROUTES)
-SECTOR_ROUTE_SERVERS: dict[str, str] = {
-    "sales-notes": "dalton_sales_notes",
-    "tmtb": "dalton_tmtb",
-    "funda-ai": "dalton_funda_ai",
-    "wechat-mp": "dalton_wechat_mp",
-    "guidepoint": "dalton_guidepoint",
-}
 SECTOR_ROUTE_DEFAULT_TOOLS: dict[str, str] = {
     "sales-notes": "search",
     "tmtb": "search",
     "funda-ai": "search",
     "wechat-mp": "search",
     "guidepoint": "search_library",
+    "company-wiki": "search",
 }
 SKIPPED_SOURCES = [
     {"source": "sec", "reason": "行业不采集证券类事件：公司侧发现一次，经跨单元联动进入行业"},
@@ -113,10 +104,41 @@ build_internal_route_request = _base.build_internal_route_request
 _extract_route_items_with_page_info = _base._extract_route_items_with_page_info
 _extract_route_warnings_and_status = _base._extract_route_warnings_and_status
 _is_source_status_incomplete = _base._is_source_status_incomplete
+_is_company_wiki_truncated = _base._is_company_wiki_truncated
 _normalize_guidepoint_doc_id = _base._normalize_guidepoint_doc_id
 _extract_ae_doc_id_from_doc = _base._extract_ae_doc_id_from_doc
 _collect_seen_ae_doc_ids = _base._collect_seen_ae_doc_ids
 _resolve_optional_internal_routes = _base._resolve_optional_internal_routes
+_enabled_internal_routes = _base._enabled_internal_routes
+
+# Reuse thesis-delta's single route list and server map (no duplicated route table or order).
+SECTOR_ROUTES: tuple[str, ...] = tuple(_base.INTERNAL_ROUTES)
+OPTIONAL_SECTOR_ROUTES: tuple[str, ...] = tuple(_base.OPTIONAL_INTERNAL_ROUTES)
+OPTIONAL_SECTOR_ROUTE_SET: frozenset[str] = frozenset(OPTIONAL_SECTOR_ROUTES)
+SECTOR_ROUTE_SERVERS: dict[str, str] = {
+    r: _base.MIGRATED_ROUTE_TO_SERVER[r]
+    for r in (*SECTOR_ROUTES, *OPTIONAL_SECTOR_ROUTES)
+    if r in _base.MIGRATED_ROUTE_TO_SERVER
+}
+
+
+def _build_sector_route_request(
+    route: str,
+    meta: dict[str, Any],
+    since: str,
+    until: str,
+) -> tuple[str, dict[str, Any]]:
+    tool_name, req_args = build_internal_route_request(route, meta, since, until)
+    if route == "company-wiki":
+        args = dict(req_args)
+        args["query"] = str(meta.get("name") or "").strip()
+        return f"{SECTOR_ROUTE_SERVERS['company-wiki']}.search", args
+    return tool_name, req_args
+
+
+def _default_sector_routes() -> tuple[str, ...]:
+    enabled_set = set(_enabled_internal_routes())
+    return tuple(r for r in SECTOR_ROUTES if r in enabled_set)
 
 
 def sector_tracker_paths(workspace_dir: Path) -> dict[str, Path]:
@@ -174,7 +196,7 @@ def _term_meta(term: str) -> dict[str, Any]:
 
 
 def resolve_enabled_sector_routes(
-    routes: Sequence[str] = SECTOR_ROUTES,
+    routes: Sequence[str] | None = None,
 ) -> tuple[list[str], list[dict[str, str]], str]:
     """Resolve currently enabled sector connector routes without requiring `researchdata_bridge`.
 
@@ -182,6 +204,11 @@ def resolve_enabled_sector_routes(
     per-connector availability (`tools.<server>`). Returns ``(enabled_routes,
     disabled_entries, error_if_none)``.
     """
+    is_default_routes = routes is None
+    candidate_routes = _default_sector_routes() if routes is None else tuple(routes)
+    server_label = " / ".join(
+        SECTOR_ROUTE_SERVERS[r] for r in candidate_routes if r in SECTOR_ROUTE_SERVERS
+    ) or "无已启用内部来源"
     loader = getattr(_base, "_load_connector_transport_helper", None)
     ct = loader() if callable(loader) else None
     enabled: list[str] = []
@@ -192,7 +219,7 @@ def resolve_enabled_sector_routes(
         servers_cfg, cfg_err = ct.load_mcp_servers_config()
 
     if servers_cfg is not None:
-        for route in routes:
+        for route in candidate_routes:
             srv = SECTOR_ROUTE_SERVERS.get(route)
             if not srv:
                 continue
@@ -210,16 +237,16 @@ def resolve_enabled_sector_routes(
             return (
                 [],
                 disabled,
-                "工作区未启用任何行业研究独立连接器（dalton_sales_notes / dalton_tmtb / dalton_funda_ai / dalton_guidepoint）",
+                f"工作区未启用任何行业研究独立连接器（{server_label}）",
             )
-        if tuple(routes) == SECTOR_ROUTES:
+        if is_default_routes:
             for opt_route in _resolve_optional_internal_routes():
                 if opt_route not in enabled:
                     enabled.append(opt_route)
         return enabled, disabled, ""
 
     # Fallback when mcp_client_config.json is absent: probe importable sandbox wrappers directly
-    for route in routes:
+    for route in candidate_routes:
         srv = SECTOR_ROUTE_SERVERS.get(route)
         tool = SECTOR_ROUTE_DEFAULT_TOOLS.get(route, "search")
         if not srv:
@@ -249,7 +276,7 @@ def resolve_enabled_sector_routes(
             [],
             disabled,
             cfg_err
-            or "沙箱内未找到任何可用的行业研究独立连接器包装模块（tools.dalton_sales_notes / tools.dalton_tmtb / tools.dalton_funda_ai / tools.dalton_guidepoint）",
+            or f"沙箱内未找到任何可用的行业研究独立连接器包装模块（{server_label}）",
         )
     return enabled, disabled, ""
 
@@ -273,10 +300,11 @@ def collect_sector_sources(
     `has_more=true` 等未扫完信号让该次查询记 `incomplete`，来源聚合
     `ok=false`，最终 `all_sources_ok=false`、不允许短路成"无新增"。
     """
+    default_routes = _default_sector_routes()
     active_routes = (
         tuple(routes)
         if routes is not None
-        else (*SECTOR_ROUTES, *tuple(r for r in _resolve_optional_internal_routes() if r not in SECTOR_ROUTES))
+        else (*default_routes, *tuple(r for r in _resolve_optional_internal_routes() if r not in default_routes))
     )
     new_docs: dict[str, dict[str, Any]] = {}
     status: dict[str, dict[str, Any]] = {}
@@ -292,7 +320,7 @@ def collect_sector_sources(
         for term in terms:
             meta = _term_meta(term)
             for route in route_batch:
-                tool_name, req_args = build_internal_route_request(route, meta, since, until)
+                tool_name, req_args = _build_sector_route_request(route, meta, since, until)
                 st_key = f"{route}:{term}"
                 res = call_bridge_jsonrpc(tool_name, req_args)
                 data = res.get("data") if isinstance(res.get("data"), dict) else {}
@@ -300,8 +328,12 @@ def collect_sector_sources(
                 ok = bool(res.get("ok", False))
                 err_msg = res.get("error") or data.get("error")
                 status_val, warnings = _extract_route_warnings_and_status(res, data)
+                wiki_truncated = route == "company-wiki" and _is_company_wiki_truncated(
+                    res, limit=req_args.get("limit")
+                )
                 incomplete = bool(
-                    _is_source_status_incomplete(
+                    wiki_truncated
+                    or _is_source_status_incomplete(
                         {
                             "status": status_val,
                             "has_more": bool(page_info.get("has_more")),
@@ -365,7 +397,12 @@ def collect_sector_sources(
                                 entry["qa"].append(qa_pair)
                     else:
                         did = r.get("document_id")
-                        if not did or str(did).startswith("image:") or did in seen or did in new_docs:
+                        if not did or str(did).startswith("image:") or did in seen:
+                            continue
+                        existing = new_docs.get(did)
+                        if existing is not None:
+                            if term not in existing["matched_terms"]:
+                                existing["matched_terms"].append(term)
                             continue
                         ae_raw = _extract_ae_doc_id_from_doc(str(did), r) if route == "wechat-mp" else None
                         if ae_raw and (ae_raw in seen_ae_ids or ae_raw in collected_ae_ids):
@@ -534,8 +571,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
                     "subject_kind": "sector",
                     "error": transport_err,
                     "hint": (
-                        "沙箱内应至少挂载一个行业研究独立连接器（dalton_sales_notes / "
-                        "dalton_tmtb / dalton_funda_ai / dalton_guidepoint）；当前均不可用，"
+                        "沙箱内应至少挂载一个已启用的行业研究独立连接器；当前均不可用，"
                         "本轮未采集任何来源，按取数失败如实汇报，不要当成“本轮无新文档”"
                     ),
                 },

@@ -2403,6 +2403,33 @@ def collect_optional_wechat_mp(
             internal_new[did] = doc_entry
 
 
+_WIKI_TRUNCATION_TOKENS: tuple[str, ...] = ("列表有更多文档", "更多文档", "缩小筛选", "提高 limit")
+
+
+def _is_company_wiki_truncated(
+    result: dict[str, Any],
+    *,
+    limit: int | None = None,
+) -> bool:
+    """Whether a ``company-wiki`` list/search response may be truncated.
+
+    ``dalton_company_wiki.search`` slices ``scored[:limit]`` without emitting a
+    truncation flag (``wiki_store.py``), so returning ``limit`` items is treated
+    as truncated alongside ``status="partial"`` and truncation warnings.
+    """
+    if not bool(result.get("ok", False)):
+        return False
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    status_val, route_warnings = _extract_route_warnings_and_status(result, data)
+    if str(status_val or "").strip().lower() == "partial":
+        return True
+    if any(tok in w for w in route_warnings for tok in _WIKI_TRUNCATION_TOKENS):
+        return True
+    if limit is not None and limit > 0 and len(_extract_route_items(data)) >= limit:
+        return True
+    return False
+
+
 def collect_internal_and_ae(
     meta: dict[str, Any],
     since: str,
@@ -2438,17 +2465,7 @@ def collect_internal_and_ae(
         status_val, route_warnings = _extract_route_warnings_and_status(res, data)
 
         if route == "company-wiki":
-            wiki_truncated = bool(
-                ok
-                and (
-                    str(status_val or "").strip().lower() == "partial"
-                    or any(
-                        tok in w
-                        for w in route_warnings
-                        for tok in ("列表有更多文档", "更多文档", "缩小筛选", "提高 limit")
-                    )
-                )
-            )
+            wiki_truncated = _is_company_wiki_truncated(res)  # list flags truncation itself
             wiki_incomplete_reason = (
                 f"未完成: company-wiki 列表被截断或覆盖不完整（{'; '.join(route_warnings) or 'status=partial'}）"
                 if wiki_truncated

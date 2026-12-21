@@ -446,9 +446,70 @@ def test_earnings_calendar_sync_visibility_follows_calendar_capabilities(
     monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "1" if google_on else "0")
     monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "1" if feishu_on else "0")
 
-    assert is_dalton_skill_hidden("dalton-earnings-calendar-sync") is expected_hidden
+    from harness.agent.middleware.skills.registry import get_skill, list_skills
+
+    expected_enabled = not expected_hidden
+    listed_names = {entry["name"] for entry in list_skills()}
+    assert (get_skill("dalton-earnings-calendar-sync") is not None) is expected_enabled
+    assert ("dalton-earnings-calendar-sync" in listed_names) is expected_enabled
+    assert ("dalton-earnings-calendar-sync" not in dalton_registry.disabled_dalton_skills()) is expected_enabled
     meta = dalton_registry.read_skill_frontmatter("dalton-earnings-calendar-sync")
     assert meta.get("writes_tracker_calendar") is True
     assert meta.get("reads_owner_watchlist") is True
     assert meta.get("report_profiles") == ["earnings-calendar-sync"]
     assert "release" not in meta
+
+
+def test_earnings_calendar_sync_disabled_without_calendar_capabilities(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from harness.agent.middleware.skills.dalton_registry import disabled_dalton_skills
+    from harness.agent.middleware.skills.registry import get_skill
+    from src.config.core import clear_config_cache
+    from src.dalton.profile import DeploymentProfile
+    from src.dalton.settings import get_dalton_config
+
+    clear_config_cache()
+    get_dalton_config.cache_clear()
+    try:
+        # Core defaults: neither google_calendar nor feishu_calendar -> disabled
+        _set_profile(monkeypatch, "core")
+        monkeypatch.delenv("DALTON_CAP_GOOGLE_CALENDAR", raising=False)
+        monkeypatch.delenv("DALTON_CAP_FEISHU_CALENDAR", raising=False)
+        core_caps = effective_capabilities(
+            profile=DeploymentProfile.CORE, environ={}, yaml_capabilities={}
+        )
+        assert "dalton-earnings-calendar-sync" in disabled_dalton_skills(capabilities=core_caps)
+        assert get_skill("dalton-earnings-calendar-sync") is None
+
+        # Core with google_calendar enabled -> enabled
+        monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "1")
+        assert "dalton-earnings-calendar-sync" not in disabled_dalton_skills(
+            capabilities=core_caps | {CapabilityId.GOOGLE_CALENDAR}
+        )
+        assert get_skill("dalton-earnings-calendar-sync") is not None
+
+        # Core with feishu_calendar only -> enabled (matches dalton_calendar OR semantics)
+        monkeypatch.setenv("DALTON_CAP_GOOGLE_CALENDAR", "0")
+        monkeypatch.setenv("DALTON_CAP_FEISHU_CALENDAR", "1")
+        assert "dalton-earnings-calendar-sync" not in disabled_dalton_skills(
+            capabilities=core_caps | {CapabilityId.FEISHU_CALENDAR}
+        )
+        assert get_skill("dalton-earnings-calendar-sync") is not None
+
+        # Everflow defaults: both calendars default on -> enabled
+        _set_profile(monkeypatch, "everflow")
+        monkeypatch.delenv("DALTON_CAP_GOOGLE_CALENDAR", raising=False)
+        monkeypatch.delenv("DALTON_CAP_FEISHU_CALENDAR", raising=False)
+        everflow_caps = effective_capabilities(
+            profile=DeploymentProfile.EVERFLOW, environ={}, yaml_capabilities={}
+        )
+        assert CapabilityId.GOOGLE_CALENDAR in everflow_caps
+        assert CapabilityId.FEISHU_CALENDAR in everflow_caps
+        assert "dalton-earnings-calendar-sync" not in disabled_dalton_skills(
+            capabilities=everflow_caps
+        )
+        assert get_skill("dalton-earnings-calendar-sync") is not None
+    finally:
+        clear_config_cache()
+        get_dalton_config.cache_clear()

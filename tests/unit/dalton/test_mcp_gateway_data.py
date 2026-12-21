@@ -1842,6 +1842,7 @@ async def test_deadline_computed_in_worker_thread_and_enforced_across_http_read_
 
     # 3. SEC `_http_get_json` read loop stops when slow trickle chunks exceed one absolute deadline.
     monkeypatch.setenv("DALTON_SEC_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("SEC_USER_AGENT", "DaltonTest ops@dalton-research.org")
     monkeypatch.setattr(sec_mod, "_LAST_HTTP_TS", 0.0)
     sec_chunks_read = 0
 
@@ -2044,6 +2045,7 @@ def test_r4_http_read_uses_read1_chunks_and_stops_at_deadline(
     fake_macro_resp.read.assert_not_called()
 
     monkeypatch.setenv("DALTON_SEC_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("SEC_USER_AGENT", "DaltonTest ops@dalton-research.org")
     monkeypatch.setattr(sec_mod, "_LAST_HTTP_TS", 0.0)
     sec_amts: list[int] = []
 
@@ -2744,6 +2746,7 @@ async def test_r5_sec_http_get_json_rejects_truncated_content_length_without_par
     from plugins.dalton_sec import dalton_sec_mcp_server as sec_mod
 
     monkeypatch.setenv("DALTON_SEC_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("SEC_USER_AGENT", "DaltonTest ops@dalton-research.org")
     monkeypatch.setattr(sec_mod, "_LAST_HTTP_TS", 0.0)
 
     # 1. Premature EOF with syntactically valid JSON shorter than declared Content-Length (12 < 64).
@@ -2998,6 +3001,7 @@ async def test_item7_data_tools_chunked_deadline_timer_budget_and_cnhk_search_do
         seen_sec_timeout.append(timeout)
         return fast_resp
 
+    monkeypatch.setenv("SEC_USER_AGENT", "DaltonTest ops@dalton-research.org")
     monkeypatch.setattr(sec_mod, "_LAST_HTTP_TS", 0.0)
     monkeypatch.setattr(
         sec_mod,

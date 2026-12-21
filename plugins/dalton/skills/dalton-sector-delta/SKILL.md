@@ -11,23 +11,23 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 目标与边界
 
-对行业覆盖单元（sector 单元）每周收一次"资料增量包"：以 `data/sector.json` 的行业名（`name` / `name_zh`）与成员公司名（`members[].name`）为检索词，<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->检索已启用的内部研究来源（<!-- DALTON_CAP:sales_notes -->`dalton_sales_notes`<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes,tmtb|sales_notes,funda_ai|sales_notes,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb`<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb,funda_ai|tmtb,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai`<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:guidepoint -->`dalton_guidepoint`<!-- /DALTON_CAP -->）<!-- DALTON_CAP_ELSE -->通过公开新闻、行业统计与 `WebSearch` / `x_search` 扫描行业边际信息<!-- /DALTON_CAP -->，判断相对现有行业知识层是否存在**重要变化（material change）**。<!-- DALTON_CAP:wechat_mp -->可按需补充检索公众号文章库（`dalton_wechat_mp`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。<!-- /DALTON_CAP -->
+对行业覆盖单元（sector 单元）每周收一次"资料增量包"：以 `data/sector.json` 的行业名（`name` / `name_zh`）与成员公司名（`members[].name`）为检索词，<!-- DALTON_CAP:company_wiki|sales_notes|tmtb|funda_ai|guidepoint -->检索已启用的内部研究来源（<!-- DALTON_CAP:company_wiki -->`dalton_company_wiki`<!-- /DALTON_CAP --><!-- DALTON_CAP:company_wiki,sales_notes|company_wiki,tmtb|company_wiki,funda_ai|company_wiki,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes`<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes,tmtb|sales_notes,funda_ai|sales_notes,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb`<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb,funda_ai|tmtb,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai`<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai,guidepoint --> / <!-- /DALTON_CAP --><!-- DALTON_CAP:guidepoint -->`dalton_guidepoint`<!-- /DALTON_CAP -->）<!-- DALTON_CAP_ELSE -->通过公开新闻、行业统计与 `WebSearch`（有 `x_search` 时用它，没有时用网页搜索）扫描行业边际信息<!-- /DALTON_CAP -->，判断相对现有行业知识层是否存在**重要变化（material change）**。<!-- DALTON_CAP:wechat_mp -->可按需补充检索公众号文章库（`dalton_wechat_mp`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。<!-- /DALTON_CAP -->
 
 **行业不采集单公司证券数据**（见行业议程任务说明）：SEC filing、港 A 公告、财报窗口、一致预期与股价都不采集——成员公司的这类事件由**公司侧**的 `dalton-<t>-watch` / `dalton-<t>-delta` 发现一次，再经跨单元联动向本行业产生待复核/更新候选；本技能绝不为成员公司重复采集证券类材料。<!-- DALTON_CAP:alphaengine -->`alphaengine` 的“覆盖边界”窗口模型按单一公司查询词维护游标，行业多检索词无法复用该状态，暂不扫描（`packet` 的 `skipped` 有说明）。<!-- /DALTON_CAP -->
 
 - **零成本预检与 `<dalton_wake>`**：每周 cron（`dalton-sector-<slug>-delta.json`，北京时间 11:00）唤醒后线程首条上下文包含 `<dalton_wake>`（`probe` 为 `"schedule"`，`kind` 为 `"sector_delta"`），无信号的轮次在预检就被记 `skip`、花费为 0。
-- **无重要变化不打扰 PM**：所有来源取数成功且判定不属于重要变化时，只记一条 `NO_CHANGE` 结论<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->并 `commit --material no`<!-- /DALTON_CAP -->，**绝不向 PM 推送消息**。出现行业级冲击时，按 `.agents/skills/dalton-conventions/references/writing.md` §1 将一、二、三阶影响分行写进增量笔记。
+- **无重要变化不打扰 PM**：所有来源取数成功且判定不属于重要变化时，只记一条 `NO_CHANGE` 结论<!-- DALTON_CAP:company_wiki|sales_notes|tmtb|funda_ai|guidepoint -->并 `commit --material no`<!-- /DALTON_CAP -->，**绝不向 PM 推送消息**。出现行业级冲击时，按 `.agents/skills/dalton-conventions/references/writing.md` §1 将一、二、三阶影响分行写进增量笔记。
 
 ## 三步执行流程
 
-### 第 1 步：读取 `<dalton_wake>` 并<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->运行 `collect_sector.py`
+### 第 1 步：读取 `<dalton_wake>` 并<!-- DALTON_CAP:company_wiki|sales_notes|tmtb|funda_ai|guidepoint -->运行 `collect_sector.py`
 
 ```bash
 python3 .agents/skills/dalton-sector-delta/scripts/collect_sector.py collect \
   --workspace-dir .
 ```
 
-脚本读取 `data/sector.json` 生成检索词（行业名 + 成员公司名，默认上限 6 个，`--max-terms` 调整），逐词通过已启用的独立研究连接器检索内部来源，写 `research/tracker/<run_id>/packet.json` 与 `packet.md`（未启用的连接器自动记入 `skipped` 跳过<!-- DALTON_CAP:wechat_mp -->；公众号文章库（`wechat-mp` / `dalton_wechat_mp`）在原有来源之后按需补充扫描，失败记入 `warnings`（警告列表）<!-- /DALTON_CAP -->）。脚本直接调用工作区内的独立连接器模块（`tools.dalton_*`）；返回 `status` 为 `"researchdata_transport_unconfigured"` 时表示当前无可用独立研究连接器，本轮未采集任何来源，此时直接按“所有来源取数失败”如实汇报并停止，区分为取数失败而非“本轮无新文档”。
+脚本读取 `data/sector.json` 生成检索词（行业名 + 成员公司名，默认上限 6 个，`--max-terms` 调整），逐词通过已启用的独立研究连接器检索内部来源，写 `research/tracker/<run_id>/packet.json` 与 `packet.md`（未启用的连接器自动记入 `skipped` 跳过<!-- DALTON_CAP:wechat_mp -->；公众号文章库（`wechat-mp` / `dalton_wechat_mp`）在原有来源之后按需补充扫描，失败记入 `warnings`（警告列表）<!-- /DALTON_CAP -->）。脚本直接调用工作区内的独立连接器模块（`tools.dalton_*`）；<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->返回 `status` 为 `"researchdata_transport_unconfigured"` 时表示当前无可用独立研究连接器，本轮未采集任何来源，此时直接按“所有来源取数失败”如实汇报并停止，区分为取数失败而非“本轮无新文档”。<!-- /DALTON_CAP -->
 
 ### 第 2 步：短路判断（要求全部来源 ok 且 0 新增）
 
@@ -52,7 +52,7 @@ python3 .agents/skills/dalton-sector-delta/scripts/collect_sector.py collect \
 - `done=false` 时按 `missing` 先补齐再查；补不了的缺项只能如实汇报“未完成”并列出缺项，不得汇报“完成”。<!-- DALTON_CAP_ELSE -->检索公开行业增量
 
 1. 读取 `data/sector.json` 获取行业名（`name` / `name_zh`）与核心成员公司名（`members[].name`，默认选取前 6 个关键词），无需运行 `collect_sector.py`。
-2. 直接使用 `WebSearch`、`web_fetch` 与 `x_search` 围绕行业名与核心成员公司名定向检索本轮窗口内（上次 verdict 之后至当前）的公开新闻、政策公告、行业协会统计与产业链动态。
+2. 直接使用 `WebSearch` 与 `web_fetch`（有 `x_search` 工具时用它，没有时用网页搜索）围绕行业名与核心成员公司名定向检索本轮窗口内（上次 verdict 之后至当前）的公开新闻、政策公告、行业协会统计与产业链动态。
 
 ### 第 2 步：短路判断（无实质变化时）
 

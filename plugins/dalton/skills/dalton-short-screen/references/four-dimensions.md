@@ -172,6 +172,7 @@ WebSearch(query='"{COMPANY}" ("short report" OR "short thesis") OR "${TICKER}" "
 ```
 - X 平台按原帖 status URL 去重并注明发帖日期。
 - `last30days` 仅用于近 30 天 StockTwits / HN / YouTube / 公开新闻情绪参考。<!-- DALTON_CAP_ELSE -->```python
+# 有 x_search 工具时用它，没有时用下面的 WebSearch（网页搜索）
 x_search(query='"{COMPANY}" (fraud OR short OR "red flag")', from_date="<两年前 YYYY-MM-DD>", to_date="<今天 YYYY-MM-DD>")
 WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")
 WebSearch(query='"{COMPANY}" ("short report" OR "short thesis") OR "${TICKER}" "short"', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")

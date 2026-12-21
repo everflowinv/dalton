@@ -157,8 +157,8 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 
 ### 第 3 步：社媒与社区讨论（最后辅助）
 
-1. **X（推特）讨论检索（`x_search`<!-- DALTON_CAP:community_sources --> 及 PTC `x-timeline`<!-- /DALTON_CAP -->，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
-   调用直连工具 `x_search`（定义见 `src/dalton/web_search/x_search_direct.py`）：
+1. **X（推特）讨论检索（有 `x_search` 工具时用它<!-- DALTON_CAP:community_sources --> 及 PTC `x-timeline`<!-- /DALTON_CAP -->，没有时用网页搜索，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
+   有 `x_search` 工具时用它，没有时用网页搜索：
    ```python
    x_search(
        query=f"{TICKER} OR {COMPANY_NAME}",
@@ -180,12 +180,12 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
    - 只保留有实质内容的帖子（管理层/官方账号表态、具体业务数据拆解、行业上下游交叉验证、知名机构/基本面投资人分析、突发事件一线反应），过滤纯情绪宣泄与 meme。
    - 附上作者 handle、帖子链接（及发帖时间，如有），明确区分**有信息量的专业观点（informed opinion）**与**散户情绪**。
    - 若目标公司为港股、A 股或中概股，<!-- DALTON_CAP:community_sources -->同步调用 `dalton_community.xueqiu(operation="posts", ticker=CODE, pages=2)`（港股传 5 位代码如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`；如需全文或评论可追加 `operation="post"` / `"comments"`）拉取异动日前后的讨论流，<!-- DALTON_CAP_ELSE -->同步通过 `WebSearch` 检索雪球及中文投资社区在异动日前后的深度讨论帖，<!-- /DALTON_CAP -->区分中文 KOL 深度拆解与散户情绪，且只引用带原帖链接（`url`）和发帖时间（`created_at`）的帖子。
-2. **社媒纪律**：社媒与社区讨论只能作辅助线索，必须在报告中明确标为“市场传闻 / 未经证实”，不得与一手公告、权威新闻、卖方研报等硬证据混为一谈；`x_search` 的综合摘要可能编造事实（例：把未发布的财报说成已发布），只能当线索，结论只引用有链接的具体帖子，并用公告、新闻或研究库核实。
+2. **社媒纪律**：社媒与社区讨论只能作辅助线索，必须在报告中明确标为“市场传闻 / 未经证实”，不得与一手公告、权威新闻、卖方研报等硬证据混为一谈；有 `x_search` 时其综合摘要可能编造事实（例：把未发布的财报说成已发布），没有时用网页搜索；无论哪种渠道都只能当线索，结论只引用有链接的具体帖子，并用公告、新闻或研究库核实。
 
 ### 第 4 步：跨资产时间线、去 Beta 持续性检验与历史窗口补检
 
 1. **跨资产时间线与去 Beta 持续性检验**：当需要进一步拆解盘内拐点或多周持续性时，按上文“盘前 / 盘后 / 盘中异动的取证方法与去 Beta 方法”第 1、2、5 点完成盘外分钟线对比、隔夜宏观 30 分钟时间线对齐及去市场基准后的 `4w`、`13w` 持续性检验。
-2. **历史单日与多日窗口的新闻/X 补检**：若分析对象为历史单日（“昨天”或指定某一天 `YYYY-MM-DD`，事件窗口 `NEWS_START = end - 1d` 至 `NEWS_END = end`）或多日区间（如 `1w`、`1m`，事件窗口 `NEWS_START` 至 `NEWS_END` 为区间起点前 1 天至终点），核对第 2、3 步的检索确实按事件窗口（而非检索当日）执行；有遗漏时必须用 `WebSearch(query=f"{TICKER} {COMPANY_NAME} news", start_date=NEWS_START, end_date=NEWS_END, topic="news")` 与 `x_search(query=f"{TICKER} OR {COMPANY_NAME}", from_date=NEWS_START, to_date=NEWS_END, handles=HANDLES)` 按事件窗口补搜新闻与 X。
+2. **历史单日与多日窗口的新闻/X 补检**：若分析对象为历史单日（“昨天”或指定某一天 `YYYY-MM-DD`，事件窗口 `NEWS_START = end - 1d` 至 `NEWS_END = end`）或多日区间（如 `1w`、`1m`，事件窗口 `NEWS_START` 至 `NEWS_END` 为区间起点前 1 天至终点），核对第 2、3 步的检索确实按事件窗口（而非检索当日）执行；有遗漏时必须用 `WebSearch(query=f"{TICKER} {COMPANY_NAME} news", start_date=NEWS_START, end_date=NEWS_END, topic="news")` 补搜新闻，并按事件窗口补搜 X（有 `x_search` 时用它，参数 `query=f"{TICKER} OR {COMPANY_NAME}", from_date=NEWS_START, to_date=NEWS_END, handles=HANDLES`，没有时用网页搜索）。
 
 ### 第 5 步：并行组织原则
 

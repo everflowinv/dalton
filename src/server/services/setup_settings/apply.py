@@ -172,10 +172,12 @@ async def refresh() -> dict[str, str]:
         dalton_state = None
         try:
             rows, dalton_state = await _read_rows()
-            changed = export(rows) | _unapplied
+            # DALTON-HOOK(deployment-credentials): compare SEC env before export() vs after sync so differing aliases do not oscillate
+            sec_before = dalton_hooks.capture_sec_identity_env()
+            changed = dalton_hooks.merge_sec_identity_changes(export(rows), sec_before) | _unapplied
             # DALTON-HOOK(deployment-credentials): atomically swap process CredentialSnapshot and sync SEC env before _rebuild_config
             dalton_hooks.commit_dalton_snapshot(dalton_state)
-            changed = changed | dalton_hooks.sync_sec_identity_env()
+            changed = changed | dalton_hooks.sync_sec_identity_env(before=sec_before)
             _unapplied = changed
             if changed:
                 # What a pack built with the old values, such as a data client.

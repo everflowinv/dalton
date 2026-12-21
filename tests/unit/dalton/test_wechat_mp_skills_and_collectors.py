@@ -273,7 +273,7 @@ def test_only_wechat_mp_preserves_public_branches_and_does_not_enable_topic_inte
         capabilities=no_internal_caps,
         runtime_flags={"research_all": False},
     )
-    assert "通过公开新闻、行业统计与 `WebSearch` / `x_search`" in sd_only_wx
+    assert "通过公开新闻、行业统计与 `WebSearch`（有 `x_search` 时用它，没有时用网页搜索）" in sd_only_wx
     assert "无需运行 `collect_sector.py`" in sd_only_wx
 
     # 5. Server-side decide_topic_research_internal_memory & assemble_text:
@@ -824,7 +824,7 @@ def test_sector_delta_collect_zero_core_fails_and_appends_wechat_mp_last(
     monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(cfg_on))
     enabled_on, _, err_on = mod.resolve_enabled_sector_routes()
     assert err_on == ""
-    assert enabled_on == ["sales-notes", "funda-ai", "wechat-mp"]
+    assert enabled_on == ["funda-ai", "sales-notes", "wechat-mp"]
 
     call_log: list[tuple[str, str]] = []
     bridge_stub = create_autospec(_bridge_call_sig, spec_set=True)
@@ -861,10 +861,10 @@ def test_sector_delta_collect_zero_core_fails_and_appends_wechat_mp_last(
     )
     # All core calls finished BEFORE any wechat-mp call; core doc order preserved (f1 before s2), wxmp last
     assert [t for t, _ in call_log] == [
-        "dalton_sales_notes.search",
         "dalton_funda_ai.search",
         "dalton_sales_notes.search",
         "dalton_funda_ai.search",
+        "dalton_sales_notes.search",
         "dalton_wechat_mp.search",
         "dalton_wechat_mp.search",
     ]

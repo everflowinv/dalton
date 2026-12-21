@@ -108,7 +108,7 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 | 来源 | 检索调用 | 关键规则 |
 |---|---|---|
 | 员工口碑（Blind / Glassdoor / PayScale / Levels.fyi / WARN） | `WebSearch(query='"{COMPANY}" (Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs)', start_date="<两年前>", end_date="<今天>")`<br>需要读公开页面时调用 `WebFetch` | 记录公开可见评分、裁员记录与高频投诉词，每条附来源 URL |
-| X / Twitter | `x_search(query='"{COMPANY}" (fraud OR short OR "red flag")', from_date="<两年前>", to_date="<今天>")`<br>辅以 `WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前>", end_date="<今天>")` | 按原帖 status URL 去重，记录发布时间 |
+| X / Twitter | 有 `x_search` 工具时用它：`x_search(query='"{COMPANY}" (fraud OR short OR "red flag")', from_date="<两年前>", to_date="<今天>")`；没有时用网页搜索：`WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前>", end_date="<今天>")` | 按原帖 status URL 去重，记录发布时间 |
 | 投资者社区（StockTwits / HN / YouTube / 垂直论坛） | `WebSearch(query='"{COMPANY}" "{TICKER}" (StockTwits OR "Hacker News" OR "short thesis")', start_date="<近30天>", end_date="<今天>")` | 仅作近 30 天社区情绪与焦点证据 |
 | Reddit | **当前无通路** | 报告中**必须明写「Reddit 未覆盖」**，严禁伪造 UA/代理/cookie/RSS |
 | 新闻 / 监管 / 诉讼 / 做空报告 | `WebSearch(query='"{COMPANY}" ("SEC investigation" OR restatement OR whistleblower OR "auditor resigned" OR "short report")', start_date="<两年前>", end_date="<今天>")`<br>需要读报告或公告全文时调用 `WebFetch(url="<具体URL>", prompt="提取核心指控、诉讼进展或薪酬评价")` | 必须核对结果发布日期；所有 URL 均须来自搜索或工具返回 |

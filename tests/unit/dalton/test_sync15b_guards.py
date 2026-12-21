@@ -151,9 +151,13 @@ class TestEdgarIdentityCompat:
                     os.environ[key] = prev
 
     def test_dalton_sec_mcp_server_skips_unexpanded_placeholders(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         import importlib.util
+        import urllib.request
+        from unittest.mock import create_autospec
+
+        from data_client.edgar_access import EdgarIdentityMissing
 
         spec = importlib.util.spec_from_file_location(
             "dalton_sec_mcp_server_under_test",
@@ -163,12 +167,59 @@ class TestEdgarIdentityCompat:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
+        # Valid EDGAR_IDENTITY used when SEC_USER_AGENT is an unexpanded placeholder
         monkeypatch.setenv("SEC_USER_AGENT", "${SEC_USER_AGENT}")
-        monkeypatch.setenv("EDGAR_IDENTITY", "Core Ops ops@core.example")
-        assert mod._sec_user_agent() == "Core Ops ops@core.example"
+        monkeypatch.setenv("EDGAR_IDENTITY", "Core Ops ops@core-research.org")
+        assert mod._sec_user_agent() == "Core Ops ops@core-research.org"
 
-        monkeypatch.setenv("EDGAR_IDENTITY", "${EDGAR_IDENTITY}")
-        assert mod._sec_user_agent() == sec_identity.DEFAULT_SEC_USER_AGENT
+        # Unset, placeholder, and reserved-domain identities are all rejected without HTTP requests
+        monkeypatch.setenv("DALTON_SEC_CACHE_DIR", str(tmp_path / "sec_cache"))
+        orig_urlopen = urllib.request.urlopen
+        urlopen_spy = create_autospec(orig_urlopen)
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen_spy)
+
+        for bad_sec, bad_edgar in (
+            ("", ""),
+            ("${SEC_USER_AGENT}", "${EDGAR_IDENTITY}"),
+            ("DaltonResearch sec-contact@example.com", ""),
+            ("Core Ops ops@core.example", ""),
+        ):
+            monkeypatch.setenv("SEC_USER_AGENT", bad_sec)
+            monkeypatch.setenv("EDGAR_IDENTITY", bad_edgar)
+            with pytest.raises(EdgarIdentityMissing, match="请管理员在设置 → 部署凭据里填写 SEC 联系身份"):
+                mod._sec_user_agent()
+            res = mod.list_filings(ticker="NVDA", limit=1)
+            assert "error" in res
+            assert "请管理员在设置 → 部署凭据里填写 SEC 联系身份" in res["detail"]
+            assert urlopen_spy.call_count == 0
+
+        # When a real identity is configured, request proceeds with that User-Agent
+        monkeypatch.setenv("SEC_USER_AGENT", "Core Ops ops@core-research.org")
+        monkeypatch.setenv("EDGAR_IDENTITY", "")
+        sent_headers: list[str] = []
+
+        import io
+
+        class _FakeResp(io.BytesIO):
+            status = 200
+            headers: dict[str, str] = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        def _fake_urlopen(req, timeout=None):
+            _ = timeout
+            sent_headers.append(req.get_header("User-agent"))
+            return _FakeResp(b'{"filings": {"recent": {}}}')
+
+        urlopen_ok = create_autospec(orig_urlopen, side_effect=_fake_urlopen)
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen_ok)
+        res_ok = mod.list_filings(ticker="NVDA", limit=1)
+        assert "error" not in res_ok
+        assert sent_headers == ["Core Ops ops@core-research.org"]
 
 
 class TestHostedSecStoreToolPruning:

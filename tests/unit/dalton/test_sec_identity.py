@@ -394,3 +394,69 @@ async def test_sec_identity_placeholder_cleanup_across_snapshot_sync_refresh_and
     dc_hooks.sync_sec_identity_env()
     assert sec_identity.os.environ["SEC_USER_AGENT"] == "RealOrg real@example.com"
     assert sec_identity.os.environ["EDGAR_IDENTITY"] == "RealOrg real@example.com"
+
+
+@pytest.mark.asyncio
+async def test_refresh_does_not_oscillate_when_sec_user_agent_and_edgar_identity_differ(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When .env sets distinct SEC_USER_AGENT and EDGAR_IDENTITY, repeated refreshes report no change."""
+    from src.server.services.setup_settings import apply as setup_apply
+
+    monkeypatch.setattr(
+        setup_env,
+        "_at_start",
+        {
+            "SEC_USER_AGENT": "PrimaryOrg sec@primary-research.org",
+            "EDGAR_IDENTITY": "LegacyOrg old@legacy-research.org",
+        },
+    )
+    monkeypatch.setenv("SEC_USER_AGENT", "PrimaryOrg sec@primary-research.org")
+    monkeypatch.setenv("EDGAR_IDENTITY", "LegacyOrg old@legacy-research.org")
+
+    db_rows: dict[str, str] = {}
+    observed_changes: list[set[str]] = []
+
+    async def _fake_read_rows():
+        return dict(db_rows), dc_hooks.DaltonReadState(
+            revision=1,
+            rows=dict(db_rows),
+        )
+
+    async def _record_notify(state, changed, rows):
+        _ = (state, rows)
+        observed_changes.append(set(changed))
+
+    monkeypatch.setattr(setup_apply, "_read_rows", create_autospec(setup_apply._read_rows, side_effect=_fake_read_rows))
+    monkeypatch.setattr(setup_apply, "_current_config", create_autospec(setup_apply._current_config, return_value=None))
+    monkeypatch.setattr(
+        dc_hooks,
+        "notify_dalton_refreshed",
+        create_autospec(dc_hooks.notify_dalton_refreshed, side_effect=_record_notify),
+    )
+
+    # Refresh 1: EDGAR_IDENTITY converges to SEC_USER_AGENT -> reported once
+    await setup_apply.refresh()
+    assert sec_identity.os.environ["SEC_USER_AGENT"] == "PrimaryOrg sec@primary-research.org"
+    assert sec_identity.os.environ["EDGAR_IDENTITY"] == "PrimaryOrg sec@primary-research.org"
+    assert observed_changes[-1] == {"EDGAR_IDENTITY"}
+
+    # Refresh 2: export() briefly re-applies .env EDGAR_IDENTITY, sync restores SEC_USER_AGENT -> net change empty
+    await setup_apply.refresh()
+    assert sec_identity.os.environ["SEC_USER_AGENT"] == "PrimaryOrg sec@primary-research.org"
+    assert sec_identity.os.environ["EDGAR_IDENTITY"] == "PrimaryOrg sec@primary-research.org"
+    assert observed_changes[-1] == set()
+
+    # Genuine SEC_USER_AGENT change is still reported
+    monkeypatch.setattr(
+        setup_env,
+        "_at_start",
+        {
+            "SEC_USER_AGENT": "UpdatedOrg sec@updated-research.org",
+            "EDGAR_IDENTITY": "LegacyOrg old@legacy-research.org",
+        },
+    )
+    await setup_apply.refresh()
+    assert sec_identity.os.environ["SEC_USER_AGENT"] == "UpdatedOrg sec@updated-research.org"
+    assert sec_identity.os.environ["EDGAR_IDENTITY"] == "UpdatedOrg sec@updated-research.org"
+    assert observed_changes[-1] == {"SEC_USER_AGENT", "EDGAR_IDENTITY"}

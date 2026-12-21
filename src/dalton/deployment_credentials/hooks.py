@@ -113,18 +113,40 @@ def commit_dalton_snapshot(state: DaltonReadState | None) -> None:
     )
 
 
-def sync_sec_identity_env() -> set[str]:
+def capture_sec_identity_env() -> dict[str, str | None]:
+    """Snapshot current SEC identity env values before ``export(rows)`` runs."""
+    return {key: os.environ.get(key) for key in (SEC_USER_AGENT_KEY, EDGAR_IDENTITY_KEY)}
+
+
+def merge_sec_identity_changes(
+    exported: set[str],
+    before: Mapping[str, str | None],
+) -> set[str]:
+    """Exclude SEC identity keys from ``export(rows)`` so only net post-sync changes count."""
+    return exported - before.keys()
+
+
+def sync_sec_identity_env(
+    *,
+    before: Mapping[str, str | None] | None = None,
+) -> set[str]:
     """Synchronize ``SEC_USER_AGENT`` and ``EDGAR_IDENTITY`` in ``os.environ`` from the active snapshot.
 
     Invoked after ``export(rows)`` + ``commit_dalton_snapshot()`` and **before**
     ``_rebuild_config()`` / ``clear_config_cache()`` expands ``plugins/dalton_sec/mcp.json``
     so MCP configs and in-process EDGAR calls always observe the resolved identity (§2.1, §2.4).
+    When ``before`` is passed (values captured prior to ``export(rows)``), only keys
+    whose final value differs from ``before`` are reported as changed, preventing
+    refresh oscillation when ``.env`` sets distinct ``SEC_USER_AGENT`` and ``EDGAR_IDENTITY``.
     """
     identity, _configured = resolve_sec_user_agent()
     changed: set[str] = set()
     for key in (SEC_USER_AGENT_KEY, EDGAR_IDENTITY_KEY):
         if os.environ.get(key) != identity:
             os.environ[key] = identity
+            if before is None:
+                changed.add(key)
+        if before is not None and os.environ.get(key) != before.get(key):
             changed.add(key)
     return changed
 

@@ -646,7 +646,7 @@ def test_sector_delta_and_thesis_delta_capability_gating(
     enabled_routes, disabled_entries, err = sec_mod.resolve_enabled_sector_routes()
     assert err == ""
     assert enabled_routes == ["sales-notes", "tmtb"]
-    assert {d["source"] for d in disabled_entries} == {"funda-ai", "guidepoint"}
+    assert {d["source"] for d in disabled_entries} == {"company-wiki", "funda-ai", "guidepoint"}
 
     # 2. thesis-delta default-thresholds.json emits neutral allowlist in Core (zero proprietary names)
     thr_path = (

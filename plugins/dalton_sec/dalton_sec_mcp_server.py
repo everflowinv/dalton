@@ -205,12 +205,19 @@ def _cache_dir() -> Path:
     return d
 
 
+from data_client.edgar_access import EdgarIdentityMissing, edgar_identity
+
+_SEC_IDENTITY_MISSING_MSG = (
+    "未配置有效的 SEC 联系身份（SEC_USER_AGENT / EDGAR_IDENTITY，需包含非保留域名的真实联系邮箱），"
+    "已拒绝请求 SEC。请管理员在设置 → 部署凭据里填写 SEC 联系身份。"
+)
+
+
 def _sec_user_agent() -> str:
-    for key in ("SEC_USER_AGENT", "EDGAR_IDENTITY"):
-        ua = os.environ.get(key, "").strip()
-        if ua and not (ua.startswith("${") and ua.endswith("}")):
-            return ua
-    return "DaltonResearch sec-contact@example.com"
+    identity = edgar_identity()
+    if identity is None:
+        raise EdgarIdentityMissing(_SEC_IDENTITY_MISSING_MSG)
+    return identity
 
 
 _HTTP_READ_CHUNK_BYTES = 65536
