@@ -6,9 +6,9 @@ import { api } from '@/api/client';
 import { queryKeys } from '@/lib/queryKeys';
 import { getQuoteBatcher } from '@/lib/quotes/quoteBatcher';
 import { deriveQuoteDisplay, snapshotToStockPrice, writeQuoteFromWs, type QuoteRow, type WsQuoteFields } from '@/lib/quotes';
-import { extractSelectedPriceTradeTsMs, mergeRestQuoteRow, mergeWsQuoteRow } from '@/lib/dalton/quotes/quoteMerge';
+import { extractSelectedPriceTradeTsMs, mergeRestQuoteRow, mergeWsQuoteRow } from '@/packs/finance/dalton/quoteMerge';
 import { getExtendedHoursInfo } from '@/lib/dalton/quotes/extendedHoursCore';
-import { resolveExtendedHoursDisplay } from '@/components/dalton/ExtendedHours';
+import { resolveExtendedHoursDisplay } from '@/packs/finance/dalton/ExtendedHours';
 import { mergeQuotesIntoWatchlistMetrics } from '@/packs/finance/dalton/daltonWatchlistMerge';
 import {
   DEFAULT_WATCHLIST_COLUMNS,

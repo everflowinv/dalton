@@ -11,7 +11,7 @@ import {
   type QuoteRow,
   type useQuotes as useQuotesFn,
 } from '@/lib/quotes';
-import { mergeRestQuoteRow } from '@/lib/dalton/quotes/quoteMerge';
+import { mergeRestQuoteRow } from '@/packs/finance/dalton/quoteMerge';
 import { WatchlistRowItem } from '@/pages/Dashboard/widgets/definitions/_holdingsPrimitives';
 import type { WatchlistRow } from '@/pages/Dashboard/hooks/useWatchlistData';
 import {

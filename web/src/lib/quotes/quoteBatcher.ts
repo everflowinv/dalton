@@ -30,7 +30,7 @@ import { normalizeIndexKey } from '@/lib/marketUtils';
 import { queryKeys } from '@/lib/queryKeys';
 import { asQuoteTier } from '@/lib/freshness';
 import { chunkQuotePool } from '@/lib/dalton/quotes/chunkQuotePool'; // DALTON-HOOK(watchlist)
-import { mergeRestQuoteRow } from '@/lib/dalton/quotes/quoteMerge'; // DALTON-HOOK(watchlist)
+import { mergeRestQuoteRow } from '@/packs/finance/dalton/quoteMerge'; // DALTON-HOOK(watchlist)
 import type { SnapshotData } from '@/types/market';
 
 /** The canonical quote row: the snapshot endpoints' wire row, with its tier

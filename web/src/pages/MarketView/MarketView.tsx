@@ -7,7 +7,7 @@ import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
 // DALTON-HOOK(watchlist): Dalton personal watchlist route & toolbar helpers
 import * as daltonWatchlist from './components/watchlist/marketViewWatchlistHook';
-import { consumeMarketReturnReveal, marketReturnRevealKey } from '@/lib/dalton/marketReturnReveal'; // DALTON-HOOK(watchlist)
+import { consumeMarketReturnReveal, marketReturnRevealKey } from '@/packs/finance/dalton/marketReturnReveal'; // DALTON-HOOK(watchlist)
 import './MarketView.css';
 import StockHeader from './components/StockHeader';
 import { primaryInterval } from '@/packs/finance/marketLayouts/resolveLayout';

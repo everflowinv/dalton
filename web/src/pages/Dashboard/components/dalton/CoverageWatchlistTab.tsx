@@ -38,7 +38,7 @@ import {
   type WatchlistTier,
 } from '@/lib/dalton/watchlist';
 import { TermChange } from '@/packs/finance/chat/TermMarks';
-import { ExtendedHours, formatExtendedQuotePrice } from '@/components/dalton/ExtendedHours';
+import { ExtendedHours, formatExtendedQuotePrice } from '@/packs/finance/dalton/ExtendedHours';
 import {
   buildCoverageRowsForCompanies,
   coverageQuoteRow,

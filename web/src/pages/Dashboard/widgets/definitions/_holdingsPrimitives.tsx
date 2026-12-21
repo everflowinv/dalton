@@ -27,7 +27,7 @@ import {
   normalizePortfolioCurrency,
 } from '../../utils/portfolioSummary';
 import { RowExtraContextMenu } from '../../components/dalton/RowExtraContextMenu'; // DALTON-HOOK(watchlist)
-import { ExtendedHours } from '@/components/dalton/ExtendedHours'; // DALTON-HOOK(watchlist)
+import { ExtendedHours } from '@/packs/finance/dalton/ExtendedHours'; // DALTON-HOOK(watchlist)
 
 type MarketStatusData = MarketStatusInput;
 

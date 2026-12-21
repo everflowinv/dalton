@@ -183,18 +183,9 @@ describe('what imports a pack', () => {
   });
 
   it('is nothing: base imports no pack, and no pack imports another', () => {
-    // DALTON-HOOK(sync17-layers): ratcheted allowlist for existing Dalton base->finance imports
-    const DALTON_ALLOWED_CROSSINGS = new Set([
-      'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/lib/bars',
-      'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/lib/quotes',
-      'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/packs/finance/chat/TermMarks',
-      'src/lib/dalton/marketReturnReveal.ts (base) reaches finance: @/lib/bars/exchanges',
-      'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteBatcher',
-      'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteWriteThrough',
-    ]);
-    const found = FILES.filter((file) => SOURCE.test(file) && !TEST_CODE.test(file))
-      .flatMap((file) => crossings(readFileSync(path.join(WEB, file), 'utf8'), file))
-      .filter((entry) => !DALTON_ALLOWED_CROSSINGS.has(entry));
+    const found = FILES.filter((file) => SOURCE.test(file) && !TEST_CODE.test(file)).flatMap((file) =>
+      crossings(readFileSync(path.join(WEB, file), 'utf8'), file),
+    );
     expect(found).toEqual([]);
   });
 
