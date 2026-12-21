@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import stat
 import time
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -89,8 +88,8 @@ from src.dalton.data_jobs.runner_wrapper import (
 from src.dalton.data_jobs.safe_fs import (
     MAX_RUN_METADATA_BYTES,
     SafeFsError,
-    _open_verified_dir_chain,
     safe_read_contained_regular_bytes,
+    safe_rmtree_under,
 )
 from src.dalton.notify.channel_transport import (
     extract_target_uncertain_code,
@@ -5263,34 +5262,14 @@ def _cleanup_run_mail_dir(
             "mail",
             path_map=path_map,
         )
-        chain = _open_verified_dir_chain(
+        safe_rmtree_under(
             run_dir,
-            (),
+            leaf,
             anchor_dir=paths.backend_data_root,
             reject_base_symlink=True,
-            create_missing=False,
-            allow_missing=True,
         )
     except (SafeFsError, OSError) as exc:
-        logger.warning("Failed resolving mail dir for cleanup (run_id=%s): %s", run_id, exc)
-        return
-    if chain is None:
-        return
-    try:
-        try:
-            st = os.stat(leaf, dir_fd=chain.leaf_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            return
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            os.unlink(leaf, dir_fd=chain.leaf_fd)
-        else:
-            shutil.rmtree(leaf, dir_fd=chain.leaf_fd)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
         logger.warning("Failed cleaning mail dir (run_id=%s): %s", run_id, exc)
-    finally:
-        chain.close()
 
 
 async def _prefetch_task_mail_attachments(

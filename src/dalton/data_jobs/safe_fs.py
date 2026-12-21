@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import secrets
+import shutil
 import stat
 from typing import Any
 
@@ -972,5 +973,58 @@ def safe_unlink_contained_regular_file(
         return True
     except OSError:
         return False
+    finally:
+        chain.close()
+
+
+def safe_ensure_verified_dir(
+    base_dir: Path,
+    *,
+    anchor_dir: Path | None = None,
+    reject_base_symlink: bool = True,
+) -> None:
+    """Create missing directories under ``anchor_dir`` via ``dir_fd`` without following symlinks."""
+    chain = _open_verified_dir_chain(
+        base_dir,
+        (),
+        anchor_dir=anchor_dir,
+        reject_base_symlink=reject_base_symlink,
+        create_missing=True,
+    )
+    if chain is not None:
+        chain.close()
+
+
+def safe_rmtree_under(
+    base_dir: Path,
+    leaf_name: str,
+    *,
+    anchor_dir: Path | None = None,
+    reject_base_symlink: bool = True,
+) -> None:
+    """Remove ``leaf_name`` (directory tree, symlink, or non-directory) under a verified ``base_dir`` via ``dir_fd``."""
+    if len(normalize_strict_relative_parts(leaf_name)) != 1:
+        raise SafeFsError(f"Expected a single path segment: {leaf_name!r}", code="path_traversal")
+    chain = _open_verified_dir_chain(
+        base_dir,
+        (),
+        anchor_dir=anchor_dir,
+        reject_base_symlink=reject_base_symlink,
+        create_missing=False,
+        allow_missing=True,
+    )
+    if chain is None:
+        return
+    try:
+        try:
+            st = os.stat(leaf_name, dir_fd=chain.leaf_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            os.unlink(leaf_name, dir_fd=chain.leaf_fd)
+        else:
+            shutil.rmtree(leaf_name, dir_fd=chain.leaf_fd)
+    except FileNotFoundError:
+        return
     finally:
         chain.close()

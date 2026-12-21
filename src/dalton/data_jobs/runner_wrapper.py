@@ -39,8 +39,8 @@ from src.dalton.data_jobs.manifest import (
 )
 from src.dalton.data_jobs.safe_fs import (
     SafeFsError,
-    _open_verified_dir_chain,
     safe_atomic_write_bytes,
+    safe_ensure_verified_dir,
     safe_unlink_contained_regular_file,
 )
 from src.dalton.data_jobs.task_config import (
@@ -474,14 +474,10 @@ async def run_wrapped_command(
 
     outbox_path = Path(workspace_dir) / ".dalton-runs" / str(run_id) / "outbox.json"
     try:
-        pre_chain = _open_verified_dir_chain(
+        safe_ensure_verified_dir(
             outbox_path.parent,
-            (),
             anchor_dir=Path(workspace_dir),
-            create_missing=True,
         )
-        if pre_chain is not None:
-            pre_chain.close()
     except SafeFsError:
         pass
 

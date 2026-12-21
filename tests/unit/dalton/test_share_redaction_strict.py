@@ -28,6 +28,7 @@ import pytest
 
 from src.dalton.history_phase import split_content_blocks_by_phase
 from src.dalton.migrations.versions import d059_share_redaction_meta as d059
+from src.dalton.migrations.versions import d090_drop_org_library_title_meta as d090
 from src.dalton.share_media import (
     candidate_upstream_keys,
     is_public_avatar_key,
@@ -657,6 +658,29 @@ def test_d059_migration_contract() -> None:
         assert "DROP TABLE IF EXISTS dalton_org_library_title_meta" in joined_down
     finally:
         d059.op = orig_op
+
+
+def test_d090_migration_contract() -> None:
+    assert d090.revision == "d090"
+    assert d090.down_revision == "d089"
+    executed: list[str] = []
+    fake_op = create_autospec(d090.op, instance=False)
+    fake_op.execute.side_effect = lambda sql: executed.append(str(sql))
+    orig_op = d090.op
+    try:
+        d090.op = fake_op  # type: ignore[assignment]
+        d090.upgrade()
+        joined = "\n".join(executed)
+        assert "DROP TABLE IF EXISTS dalton_org_library_title_meta" in joined
+        executed.clear()
+        d090.downgrade()
+        joined_down = "\n".join(executed)
+        assert "CREATE TABLE IF NOT EXISTS dalton_org_library_title_meta" in joined_down
+        assert "item_id" in joined_down
+        assert "custom_title" in joined_down
+        assert "updated_at" in joined_down
+    finally:
+        d090.op = orig_op
 
 
 def test_need_more_thinking_with_inline_code_strips_entire_paragraph() -> None:
