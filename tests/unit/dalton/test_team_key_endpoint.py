@@ -138,7 +138,7 @@ def _patch_holder_prefs(
         for uid, pref in extra_prefs.items():
             prefs_by_user[uid] = dict(pref)
 
-    async def _get_pref(user_id: str) -> dict[str, Any]:
+    async def _get_pref(user_id: str, *, cached: bool = True) -> dict[str, Any]:
         return dict(prefs_by_user.get(user_id, {}))
 
     monkeypatch.setattr(
@@ -200,7 +200,7 @@ def _patch_resolve_llm_config_deps(
     async def _require_policy(user_id: str) -> Policy:
         return unrestricted
 
-    async def _get_model_pref(user_id: str) -> dict[str, Any]:
+    async def _get_model_pref(user_id: str, *, cached: bool = True) -> dict[str, Any]:
         return dict(model_pref_by_user.get(user_id, {}))
 
     async def _effective_flags(user_id: str, overrides: dict[str, Any]) -> dict[str, bool]:

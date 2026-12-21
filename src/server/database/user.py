@@ -741,8 +741,8 @@ _USER_PREFS_TTL = 86400  # 24h — freshness via explicit invalidation
 _USER_PREFS_SHAPE = 3
 
 
-def _user_prefs_cache_key(user_id: str) -> str:
-    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}"
+def _user_prefs_cache_keys(user_id: str) -> tuple[str, str]:
+    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}", f"user_prefs_epoch:{user_id}"
 
 
 # DALTON-HOOK(dalton-notify): allow callers holding a DB connection to reuse it without nested pool checkout
@@ -762,8 +762,7 @@ async def get_user_preferences(
     Args:
         user_id: User ID
         cached: False reads the row itself and leaves the cache alone, for a
-            read that must see the latest write: a read that misses the cache
-            as a write commits can put the old value back for the TTL.
+            read that must see the latest write even if invalidation failed.
         conn: Optional already-acquired DB connection to reuse instead of
             checking out a second connection from the pool.
 
@@ -773,16 +772,18 @@ async def get_user_preferences(
     import json as _json
     from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _user_prefs_cache_key(user_id)
+    cache_key, epoch_key = _user_prefs_cache_keys(user_id)
     cache = get_cache_client()
-    use_cache = cached and cache.enabled and cache.client
-    if use_cache:
+    epoch = None
+    # DALTON-HOOK(dalton-notify): caller-supplied conn reads inside a transaction, so bypass and do not fill cache
+    if cached and conn is None and cache.enabled and cache.client:
         try:
-            hit = await cache.client.get(cache_key)
+            hit, generation = await cache.client.mget([cache_key, epoch_key])
             if hit is not None:
-                return _json.loads(hit) if hit != b"null" else None
+                return _json.loads(hit)
+            epoch = int(generation or 0)
         except Exception:
-            pass  # Redis down — fall through to DB
+            pass  # Without a generation, read Postgres but skip the cache fill.
 
     # DALTON-HOOK(dalton-notify): reuse caller's connection when provided
     async with get_db_connection(conn) as db_conn:
@@ -800,17 +801,26 @@ async def get_user_preferences(
             row = await cur.fetchone()
             result = dict(row) if row else None
 
-    if use_cache:
-        try:
-            await cache.client.set(
-                cache_key,
-                _json.dumps(result, default=str) if result else b"null",
-                ex=_USER_PREFS_TTL,
-            )
-        except Exception:
-            pass
+    if epoch is not None:
+        # A preference save that overtook this SELECT invalidated its result.
+        await cache.set_many_fenced(
+            [(cache_key, result, _USER_PREFS_TTL)],
+            counter=(epoch_key, epoch, _USER_PREFS_TTL),
+        )
 
     return result
+
+
+# DALTON-HOOK(colleague-dispatch): allow callers holding a transaction connection to reuse it
+async def read_feature_overrides(user_id: str, *, conn: Any = None) -> dict[str, Any]:
+    """Read committed overrides so a failed cache invalidation cannot undo an opt-out."""
+    async with get_db_connection(conn) as db_conn, db_conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT other_preference -> 'feature_overrides' FROM user_preferences WHERE user_id = %s",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        return row[0] if row and isinstance(row[0], dict) else {}
 
 
 async def invalidate_user_prefs_cache(user_id: str) -> None:
@@ -818,11 +828,21 @@ async def invalidate_user_prefs_cache(user_id: str) -> None:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    if cache.enabled and cache.client:
+    if not cache.enabled or not cache.client:
+        return
+    key, epoch_key = _user_prefs_cache_keys(user_id)
+    # A lost reply can mean the first bump committed. Advancing twice is
+    # safe: readers only check whether the generation is unchanged.
+    for attempt in range(2):
         try:
-            await cache.client.delete(_user_prefs_cache_key(user_id))
-        except Exception:
-            pass
+            await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
+            return
+        except Exception as exc:
+            if attempt:
+                logger.error(
+                    "Failed to invalidate preferences after two attempts for user_id=%s (%s)",
+                    user_id, type(exc).__name__,
+                )
 
 
 def _split_updates_and_deletes(data: Optional[Dict[str, Any]]) -> tuple[Dict[str, Any], list[str]]:
@@ -1074,29 +1094,15 @@ _KEPT_MODEL_KEYS: frozenset[str] = frozenset(MOVED_MODEL_KEYS) | {
 }
 
 
-async def delete_user_preferences(  # DALTON-HOOK(data-jobs): allow callers to delete inside an existing transaction and profile lock
+async def delete_user_preferences(
     user_id: str,
-    conn=None,
+    conn=None,  # DALTON-HOOK(data-jobs): allow callers to delete inside an existing transaction and profile lock
     *,
-    keep_overrides: Collection[str] = (),
-    preserve_dalton_notify: bool = False,
+    preserve_dalton_notify: bool = False,  # DALTON-HOOK(data-jobs): keep primary admin's dalton_notify* keys
 ) -> bool:
-    """
-    Delete a user's preferences, except their model settings, the
-    ``feature_overrides`` named in ``keep_overrides`` and the account setup
-    stamp (``ACCOUNT_SETUP_KEY``). The reset sits with the investing profile, so
-    it clears what the user told the agent about investing and leaves the
-    models their turns run on: wiping those fell back to a deployment default
-    the user may hold no key for. Grants and the stamp are the server's, a
-    record of what their account has done rather than a choice.
-
-    Args:
-        user_id: User ID
-        conn: Optional existing database connection
-        keep_overrides: Server-granted feature_overrides keys to preserve
-
-    Returns:
-        True if a row was deleted, False if no preferences existed
+    """Reset the investing profile and agent settings. Keep model settings,
+    all feature switches (including opt-outs and server grants), and the
+    account setup stamp. Return whether a row existed.
     """
     async with get_db_connection(conn) as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -1113,10 +1119,9 @@ async def delete_user_preferences(  # DALTON-HOOK(data-jobs): allow callers to d
             model = (row or {}).get("model_preference")
             model = model if isinstance(model, dict) else {}
             overrides = other.get("feature_overrides")
-            kept = {k: v for k, v in overrides.items() if k in keep_overrides} if isinstance(overrides, dict) else {}
             saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_MODEL_KEYS}
-            if kept:
-                saved["feature_overrides"] = kept
+            if isinstance(overrides, dict) and overrides:
+                saved["feature_overrides"] = overrides
             if other.get(ACCOUNT_SETUP_KEY) is not None:
                 saved[ACCOUNT_SETUP_KEY] = other[ACCOUNT_SETUP_KEY]
             # DALTON-HOOK(data-jobs): preserve primary admin's `dalton_notify*` keys

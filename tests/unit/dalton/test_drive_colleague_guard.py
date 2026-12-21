@@ -261,9 +261,12 @@ async def test_drive_off_by_default_in_everflow_and_core_profiles(
         assert effective_flags({"drive": True})["drive"] is False
 
         # Upstream Drive service reads per-user feature state -> False.
+        from src.server.services import features as features_service
+
         monkeypatch.setattr(
-            "src.server.services.features._get_overrides",
-            AsyncMock(return_value={"drive": True}),
+            features_service,
+            "read_feature_overrides",
+            create_autospec(features_service.read_feature_overrides, return_value={"drive": True}),
         )
         assert await drive_service_mod.enabled(OWNER) is False
 

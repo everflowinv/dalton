@@ -151,15 +151,15 @@ def test_dalton_overlay_disables_browser_feature_and_skill(dalton_overlay):
 async def test_dalton_overlay_omits_browser_from_user_feature_listing(
     dalton_overlay, monkeypatch: pytest.MonkeyPatch
 ):
-    get_prefs = create_autospec(
-        features_service.get_user_preferences,
-        return_value={"user_id": _USER_ID, "other_preference": {"feature_overrides": {"browser": True}}},
+    read_overrides = create_autospec(
+        features_service.read_feature_overrides,
+        return_value={"browser": True},
     )
     account_for = create_autospec(
         account_service.account_for,
         return_value=NO_ORG,
     )
-    monkeypatch.setattr(features_service, "get_user_preferences", get_prefs)
+    monkeypatch.setattr(features_service, "read_feature_overrides", read_overrides)
     monkeypatch.setattr(features_service.accounts, "account_for", account_for)
 
     listed = await features_service.list_user_features(_USER_ID)
@@ -207,9 +207,9 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
     )
     acquire = create_autospec(acquire_sandbox)
     if_running = create_autospec(sandbox_if_running)
-    get_prefs = create_autospec(
-        features_service.get_user_preferences,
-        return_value={"user_id": _USER_ID, "other_preference": {"feature_overrides": {"browser": True}}},
+    read_overrides = create_autospec(
+        features_service.read_feature_overrides,
+        return_value={"browser": True},
     )
     account_for = create_autospec(
         account_service.account_for,
@@ -219,7 +219,7 @@ async def test_browser_routes_and_view_helpers_unavailable_under_dalton_overlay(
     monkeypatch.setattr(workspace_browser_module, "reached_workspace_on_computer", reach)
     monkeypatch.setattr(workspace_browser_module, "acquire_sandbox", acquire)
     monkeypatch.setattr(workspace_browser_module, "sandbox_if_running", if_running)
-    monkeypatch.setattr(features_service, "get_user_preferences", get_prefs)
+    monkeypatch.setattr(features_service, "read_feature_overrides", read_overrides)
     monkeypatch.setattr(features_service.accounts, "account_for", account_for)
 
     app = create_test_app(workspace_browser_module.router)

@@ -3634,6 +3634,8 @@ async def test_claude_code_create_workspace_persists_snapshot_pauses_and_resumes
         ),
     )
 
+    from harness.agent.claude_code.cli import _never as _never_ends_round
+
     class _FakeStore:
         def drain(self, through=None):
             return []
@@ -3641,6 +3643,7 @@ async def test_claude_code_create_workspace_persists_snapshot_pauses_and_resumes
     class _FakeRun:
         def __init__(self) -> None:
             self.store = _FakeStore()
+            self.blank = None
 
         async def next_message(self, _on_compact):
             return None
@@ -3664,6 +3667,8 @@ async def test_claude_code_create_workspace_persists_snapshot_pauses_and_resumes
             self.started = False
             self.steering = _FakeSteering()
             self.waits = SimpleNamespace(drain=lambda: [], after=None)
+            # The runtime's own default round check (RuntimeSpec.ends_round).
+            self.spec = SimpleNamespace(ends_round=_never_ends_round)
             self._run = _FakeRun()
 
         @property

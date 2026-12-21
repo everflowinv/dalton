@@ -58,6 +58,10 @@ install cut short leaves a named runtime that the next start resumes in place,
 and the collector keeps that source until the carry is done. Last, what no
 computer names is collected (``GC_SH``).
 
+A split Linux install builds privately before switching the active record.
+It carries completed Playwright downloads even into a runtime with launchers,
+skipping a live sibling if its launcher would need to move.
+
 A deployment can pin a Linux archive. Its digest enters the recipe and the
 packages layer. The script verifies it again under the lock and installs the
 baseline from local wheels offline. User additions may still need a registry.
@@ -91,7 +95,7 @@ Naming no groups installs everything but Chromium, and hashes as it always has.
 from __future__ import annotations
 
 from ._ssh_packages import GROUP_DISTRIBUTIONS as _GROUP_DISTRIBUTIONS, OPTIONS, runtime_probe
-from ._ssh_carry import carry_script
+from ._ssh_carry import BROWSER_CARRY, carry_script, prior_source_script
 
 import hashlib
 import json
@@ -251,8 +255,8 @@ gone() {
 """
 # Run under the lock, with ``TRASH_SH``. ``la_ours PATH`` says whether PATH's
 # name is a runtime id (see the module docstring); ``la_shared STATE ID ME``
-# whether a computer but ME names runtime ID; ``la_held STATE ID`` whether any
-# computer names it or a named runtime's carry is still to take from it;
+# whether a computer but ME names runtime ID; ``la_held STATE ID [ME]`` whether
+# any other computer names it or any pin or carry still needs it;
 # ``la_gc STATE`` removes every runtime of ours none holds. One a computer
 # names stays with nothing of it running, since the computer may start on it
 # at any time without the lock. The runtime at the top of STATE is never
@@ -275,7 +279,7 @@ la_shared() {{
   return 1
 }}
 la_held() {{
-  la_shared "$1" "$2" "" && return 0
+  la_shared "$1" "$2" "${{3:-}}" && return 0
   for _l in "$1"/runtime/*/{STAMP_FILE}.layers; do
     grep -qxF "from=$1/runtime/$2" "$_l" 2>/dev/null || continue
     _l=${{_l%/*}}; la_shared "$1" "${{_l##*/}}" "" && return 0
@@ -464,7 +468,7 @@ def _launcher_steps(p: RuntimePaths, recorded: str) -> str:
   # never failing the install: browsing alone goes without. set -e does not
   # reach into an if's condition, so each write's failure is checked. The
   # mark goes first, so a launcher left half written is cleared as one.
-  if missing=$(PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -c {shlex.quote(_MISSING_BROWSERS)}) &&
+  if missing=$(PLAYWRIGHT_BROWSERS_PATH="$B" "{p.venv_bin}/python" -I -c {shlex.quote(_MISSING_BROWSERS)}) &&
     printf '%s\\n' "$missing" | while IFS= read -r f; do
       case "$f" in "$B"/*) ;; *) continue ;; esac
       rel="${{f#"$B"/}}"
@@ -503,7 +507,17 @@ def _chromium_steps(p: RuntimePaths, recorded: str) -> str:
 """
 
 
-def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: str) -> str:
+_LAYER_RECORDS = f"""current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
+record() {{
+  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
+  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
+}}
+"""
+
+
+def _browsers_layer(
+    p: RuntimePaths, groups: frozenset[str] | None, recorded: str, *, staged: bool = False
+) -> str:
     if not recorded:
         return ""
     steps = (
@@ -511,21 +525,24 @@ def _browsers_layer(p: RuntimePaths, groups: frozenset[str] | None, recorded: st
         if groups is not None and "chromium" in groups
         else _launcher_steps(p, recorded)
     )
-    return f"""if ! current browsers {recorded}; then
-  phase browsers
+    # An interrupted helper finalization can have recorded a launcher layer
+    # without publishing the final stamp. Recreate its launchers on replay.
+    setup = f"""  phase browsers
   B="{p.browsers}"
-  mkdir -p "$B" || {{ echo "Could not create the browser directory." >&2; return 0; }}
-  # Whatever was installed is about to go, so neither the stamp nor the record
-  # may say it is there until these steps put it back.
-  rm -f "$R/{STAMP_FILE}"
   record browsers ""
+  mkdir -p "$B" || {{ echo "Could not create the browser directory." >&2; return 0; }}
   # Launchers from an earlier install go first, so the probe sees only
   # Playwright's own browsers. One that `playwright install` has since
   # replaced with the real build, marked complete, stays.
   for d in "$B"/*/; do
     if [ -f "$d.langalpha-launcher" ] && [ ! -f "${{d}}INSTALLATION_COMPLETE" ]; then rm -rf "$d"; fi
   done
-{steps}fi
+{steps}"""
+    if staged:
+        return setup
+    return f"""if ! current browsers {recorded}; then
+  rm -f "$R/{STAMP_FILE}"
+{setup}fi
 """
 
 
@@ -539,6 +556,55 @@ def _stamp(want: str, browsers: str) -> str:
     # A browsers layer that did not install leaves the stamp unwritten, so the
     # next start runs the script again and retries it.
     return f"if current browsers {browsers}; then\n  {write}\nfi"
+
+
+def preparation_stamp(plan: RuntimeBundle) -> str:
+    """The helper certifies Python packages before the backend sets up launchers."""
+    if plan.groups and "browsing" in plan.groups:
+        return _hash("python-only-v1", plan.fingerprint)
+    return plan.fingerprint
+
+
+def finish_launchers(
+    computer: str, source: str, active: str, candidate: str, plan: RuntimeBundle, wait: int
+) -> str:
+    """Finish only the acknowledged pin. Ordinary starts never join a Python-only stamp."""
+    assert plan.partial and plan.groups and "browsing" in plan.groups
+    if not re.fullmatch(r"(prep-)?[a-zA-Z0-9]{8}", active) or not re.fullmatch(
+        r"prep-[a-zA-Z0-9]{8}", candidate
+    ):
+        raise ValueError("Invalid runtime identity")
+    p = RuntimePaths.of("$L", "$R")
+    browsers = layer_hashes(plan.groups)["browsers"]
+    return f"""set -euo pipefail
+L="$HOME/{STATE_DIR}"; D="$HOME/{COMPUTERS}/"{shlex.quote(computer)}
+R="$L/runtime/{candidate}"
+exec 9>"$L/{LOCK_FILE}"
+{LOCK_SH}lock {int(wait)} || exit 75
+[ ! -e "$D/{REPAIR_REQUEST}" ] && [ ! -L "$R" ] && [ ! -e "$R/{CARRY_PENDING}" ] &&
+  grep -qxF {active} "$D/{RUNTIME_RECORD}" &&
+  grep -qxF {shlex.quote(source)} "$L/runtime/{active}/{STAMP_FILE}" &&
+  grep -qxF {candidate} "$D/{RUNTIME_RECORD}.full" || exit 75
+{_LAYER_RECORDS}current packages {package_layer(plan.groups, plan.digest)} || exit 75
+# A sibling may have finished this same candidate between the two locks.
+if grep -qxF {plan.fingerprint} "$R/{STAMP_FILE}"; then
+  current browsers {browsers} || exit 75
+else
+  grep -qxF {preparation_stamp(plan)} "$R/{STAMP_FILE}" || exit 75
+  phase() {{ :; }}
+  setup_browsers() {{
+    {_browsers_layer(p, plan.groups, browsers, staged=True)}
+  }}
+  setup_browsers
+  current browsers {browsers} || exit 1
+  {_stamp(plan.fingerprint, browsers)}
+fi
+# A ready recipe can still be unusable by this computer. Retry before
+# stopping it if a sibling now owns a launcher we would have to replace.
+{prior_source_script(STAMP_FILE)}{BROWSER_CARRY}
+o="$L/runtime/{active}"
+browsers check "$R" "$o" "$(prior_source "$o")" || exit 75
+"""
 
 
 def package_sources(home: str, computer_dir: str) -> str:
@@ -613,7 +679,11 @@ def bootstrap_script(
     if prepare_only:
         publish = 'name "$R" || exit 1'
     elif plan:
-        publish = f"""name "$R" || exit 1
+        publish = f"""# Setup and verification can take long enough for another download.
+if [ -n "$from" ]; then
+  browsers verify "$R" "$from" "$prior" || copy_browsers "$R" "$from" "$prior" || exit 1
+fi
+name "$R" || exit 1
 if [ -f "$D/{REPAIR_REQUEST}" ]; then mv -f "$D/{REPAIR_REQUEST}" "$D/{REPAIR_ASSETS}"; fi"""
     return f"""set -euo pipefail
 L="$HOME/{STATE_DIR}"; D="$HOME/{COMPUTERS}/"{me}
@@ -643,22 +713,7 @@ uvo() {{
     {{ echo "The computer's folder is gone." >&2; exit 1; }}
   {f'rm -f {active}.full' if clear_candidate else ':'}
 }}
-current() {{ grep -qxF "$1=$2" "$R/{STAMP_FILE}.layers" 2>/dev/null; }}
-record() {{
-  {{ grep -v "^$1=" "$R/{STAMP_FILE}.layers" 2>/dev/null || true; [ -z "$2" ] || echo "$1=$2"; }} > "$R/{STAMP_FILE}.layers.new"
-  mv "$R/{STAMP_FILE}.layers.new" "$R/{STAMP_FILE}.layers"
-}}
-# A downloaded ARM Chromium lives under the runtime, even when the
-# Playwright group is absent. Copy privately before making it visible.
-carry_browser() {{
-  if {"true" if plan else "false"} && [ -d "$1/ms-playwright" ] && [ ! -e "$2/ms-playwright" ]; then
-    _stage=$(mktemp -d "$2/.install.browser.XXXXXX") || return 0
-    cp -a --reflink=auto "$1/ms-playwright" "$_stage/browser" &&
-      mv -T "$_stage/browser" "$2/ms-playwright" ||
-      echo "Browser files could not be carried over." >&2
-    rm -rf "$_stage" || :
-  fi
-}}
+{_LAYER_RECORDS}{BROWSER_CARRY if plan else ""}
 setup_browsers() {{
   {_browsers_layer(p, groups, layers["browsers"]) or ":"}
 }}
@@ -684,6 +739,7 @@ fi
 o=$R
 [ -n "$o$r" ] || [ ! -e "$D/env.sh" ] || o=$L
 # The live source may still gain, lose or upgrade packages until cutover.
+prior=$(prior_source "$o")
 {"o=" if prepare_only else ""}
 # 1. A complete runtime of this recipe. The carry goes first, so a join cut
 # short leaves the computer on its former runtime, which then stays.
@@ -699,6 +755,7 @@ for x in "$L/runtime/$candidate" "$L"/runtime/*/; do
   {f'case "${{x##*/}}" in {_PREPARED_ID}) ;; *) continue ;; esac' if prepare_only else ""}
   if stamped "$x" || {{ [ "$x" = "$L/runtime/$candidate" ] &&
     grep -qxF pending_browser={want} "$x/{STAMP_FILE}.layers" 2>/dev/null && reusable "$x"; }}; then
+    {'browsers check "$x" "${R:-$o}" "$prior" || continue' if plan else ":"}
     n=$x; break
   fi
 done
@@ -709,11 +766,15 @@ if [ -n "$n" ]; then
     # connection. Until publication, exclude this target from future joins.
     # Existing users can still use it through their own runtime records.
     {'touch "$n/' + CARRY_PENDING + '"' if plan else ':'}
-    if ! carry_all "$o" "$n"; then
-      echo "The computer stays on its former runtime until its packages can go along." >&2
+    if ! carry_packages "$o" "$n" "$prior"; then
+      echo "The computer stays on its former runtime until its packages and browsers can go along." >&2
       exit 1
     fi
-    carry_browser "$o" "$n"
+    # On a live runtime browser copies only add complete directories
+    # atomically. A failed copy cannot invalidate the sibling's packages.
+    # Keep private targets fenced while moving their launchers aside.
+    {f'if browser_target_live "$n"; then rm -f "$n/{CARRY_PENDING}"; fi' if plan else ':'}
+    {'copy_browsers "$n" "$o" "$prior" || exit 1' if plan else ':'}
   fi
   name "$n"
   {'rm -f "$n/' + CARRY_PENDING + '"' if plan else ':'}
@@ -724,6 +785,11 @@ fi
 # computer holds, or 4. a new one, either named before the install, so one cut
 # short is resumed, with the carry's source, which the collector then keeps.
 if {"true" if plan else "false"}; then
+  # A failed carry disqualifies this candidate. Release only our pin before
+  # allocating a replacement. Active records and other pins still protect it.
+  if [ -n "$candidate" ] && [ -e "$L/runtime/$candidate/{CARRY_PENDING}" ]; then
+    rm -f {active}.full
+  fi
   # A killed installer cannot run its EXIT trap. Collect abandoned venvs
   # before allocating another, keeping every named runtime and carry source.
   la_gc "$L" || :
@@ -826,10 +892,10 @@ fi
 {"unset UV_NO_INDEX UV_FIND_LINKS UV_OFFLINE" if bundle else ""}
 if [ -n "$from" ]; then
   phase carry
-  {"carry_all" if plan else "carry"} "$from" "$R" || exit 1
+  {"carry_packages" if plan else "carry"} "$from" "$R" "$prior" || exit 1
+  {'copy_browsers "$R" "$from" "$prior" || exit 1' if plan else ':'}
   record from ""
 fi
-if [ -n "$from" ]; then carry_browser "$from" "$R"; fi
 
 setup_browsers
 if [ "$(uname -s)" = Darwin ]; then

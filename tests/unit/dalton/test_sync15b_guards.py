@@ -566,11 +566,11 @@ class TestMigrationHeads:
 
 
 class TestBotsFeatureOverlay:
-    """User 12-14 decision: bots enabled for everyone in Everflow (config.dalton.yaml),
-    still off (404) in standalone core (config.core.yaml)."""
+    """Everflow keeps bots enabled for everyone (config.dalton.yaml, gate: none);
+    Core follows upstream's OPT_OUT default (enabled by default, per-user opt-out)."""
 
     @pytest.mark.asyncio
-    async def test_bots_route_enabled_in_everflow_and_404_in_core(
+    async def test_bots_route_enabled_in_everflow_and_core_opt_out(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from unittest.mock import create_autospec
@@ -590,8 +590,8 @@ class TestBotsFeatureOverlay:
         monkeypatch.setattr(bots_service, "list_bots", list_mock)
         monkeypatch.setattr(
             features_service,
-            "_get_overrides",
-            create_autospec(features_service._get_overrides, return_value={}),
+            "read_feature_overrides",
+            create_autospec(features_service.read_feature_overrides, return_value={}),
         )
 
         try:
@@ -609,15 +609,17 @@ class TestBotsFeatureOverlay:
                 assert resp_everflow.status_code == 200
                 assert resp_everflow.json() == {"bots": []}
 
-                # Core (APP_ENV=core): bots remains off (upstream default), /api/v1/bots -> 404
+                # Core (APP_ENV=core): follows upstream OPT_OUT default, /api/v1/bots -> 200
                 monkeypatch.setenv("DALTON_PROFILE", "core")
                 monkeypatch.setenv("APP_ENV", "core")
                 config_core.clear_config_cache()
                 _clear_dalton_config_caches()
-                assert is_feature_enabled_system("bots") is False
-                assert effective_flags(None)["bots"] is False
+                assert is_feature_enabled_system("bots") is True
+                assert effective_flags(None)["bots"] is True
+                assert effective_flags({"bots": False})["bots"] is False
                 resp_core = await client.get("/api/v1/bots")
-                assert resp_core.status_code == 404
+                assert resp_core.status_code == 200
+                assert resp_core.json() == {"bots": []}
         finally:
             config_core.clear_config_cache()
             _clear_dalton_config_caches()
