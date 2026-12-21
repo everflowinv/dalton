@@ -40,6 +40,14 @@ def is_profile_scope_active(scope: str) -> bool:
     return all(part.name != scope for part in left_out())
 
 
+def offers_coverage_registration() -> bool:
+    """Whether workspace creation may suggest registering a coverage unit this turn.
+
+    Coverage units belong to the finance profile; a turn without it creates a
+    plain workspace."""
+    return is_profile_scope_active("finance")
+
+
 def extra_left_out_bundles(left: Iterable[Any]) -> tuple[str, ...]:
     """Return Dalton MCP-bearing plugin bundle names whose ``profile_scope`` is in ``left``.
 
