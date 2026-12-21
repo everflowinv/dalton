@@ -4840,25 +4840,20 @@ def _parse_check_md_meta(check_md_path: Path) -> dict[str, Any] | None:
         return None
 
     # 1. Machine-readable metadata comment written by _render_check_md
-    m_meta = re.search(r"<!--\s*model-check-meta:\s*(\{.*?\})\s*-->", text)
-    if m_meta:
-        try:
-            parsed = json.loads(m_meta.group(1))
-            if isinstance(parsed, dict) and parsed.get("candidate_sha256"):
-                sha = str(parsed["candidate_sha256"]).strip().lower()
-                counts = parsed.get("counts") if isinstance(parsed.get("counts"), dict) else None
-                out_meta: dict[str, Any] = {
-                    "candidate_sha256": sha,
-                    "run_id": parsed.get("run_id"),
-                    "counts": counts,
-                }
-                if isinstance(parsed.get("independent_verify"), bool):
-                    out_meta["independent_verify"] = parsed["independent_verify"]
-                if isinstance(parsed.get("calc_engine"), str) and parsed["calc_engine"].strip():
-                    out_meta["calc_engine"] = parsed["calc_engine"].strip()
-                return out_meta
-        except Exception:
-            pass
+    parsed = report_meta.parse_model_check_meta_comment(text)
+    if parsed is not None and parsed.get("candidate_sha256"):
+        sha = str(parsed["candidate_sha256"]).strip().lower()
+        counts = parsed.get("counts") if isinstance(parsed.get("counts"), dict) else None
+        out_meta: dict[str, Any] = {
+            "candidate_sha256": sha,
+            "run_id": parsed.get("run_id"),
+            "counts": counts,
+        }
+        if isinstance(parsed.get("independent_verify"), bool):
+            out_meta["independent_verify"] = parsed["independent_verify"]
+        if isinstance(parsed.get("calc_engine"), str) and parsed["calc_engine"].strip():
+            out_meta["calc_engine"] = parsed["calc_engine"].strip()
+        return out_meta
 
     # 2. Fallback: parse visible markdown candidate sha256 + 4-class counts table
     m_sha = re.search(r"候选文件[^`\n]*`[^`\n]+`[^`\n]*`sha256:\s*([0-9a-fA-F]{64})`", text)

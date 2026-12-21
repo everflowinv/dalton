@@ -12,8 +12,6 @@ from typing import Any
 
 from harness.agent.middleware.skills.dalton_registry import (
     DALTON_SKILLS_DIR,
-    _capabilities,
-    _for_profile,
     _str_tuple,
     disabled_dalton_skills,
     loaded_dalton_skill_frontmatter,
@@ -21,17 +19,6 @@ from harness.agent.middleware.skills.dalton_registry import (
 from src.dalton.capabilities import CapabilityId
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[3]
-
-
-def _read_release_trimmed(skills_dir: Path) -> frozenset[str]:
-    trimmed_file = skills_dir / ".release_trimmed"
-    if not trimmed_file.is_file():
-        return frozenset()
-    return frozenset(
-        line.strip()
-        for line in trimmed_file.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    )
 
 
 def disk_skill_frontmatter(skills_dir: Path = DALTON_SKILLS_DIR) -> dict[str, dict[str, Any]]:
@@ -83,15 +70,9 @@ def disk_disabled_skills(
         cap if isinstance(cap, CapabilityId) else CapabilityId(cap)
         for cap in active_capabilities
     )
-    if skills_dir.resolve() == DALTON_SKILLS_DIR.resolve():
-        return disabled_dalton_skills(capabilities=active)
-    declared = disk_skill_frontmatter(skills_dir)
-    return _read_release_trimmed(skills_dir) | frozenset(
-        name
-        for name, meta in declared.items()
-        if (required := _capabilities(_for_profile(name, meta).get("requires_capabilities")))
-        and not all(cap in active for cap in required)
-    )
+    if skills_dir.resolve() != DALTON_SKILLS_DIR.resolve():
+        disk_skill_frontmatter(skills_dir)
+    return disabled_dalton_skills(capabilities=active, skills_dir=skills_dir)
 
 
 def disk_everflow_only_skills(skills_dir: Path = DALTON_SKILLS_DIR) -> tuple[str, ...]:

@@ -586,3 +586,55 @@ def test_report_meta_single_source_shared_with_modeling_probe():
     assert mchk.report_meta.extract_report_candidate_sha("model-review-pack.md", txt) == sha
     assert modeling_probe.report_matches_candidate_sha("model-review-pack.md", txt, sha)
     assert loaded_meta.report_matches_candidate_sha("model-review-pack.md", txt, sha)
+
+
+def test_parse_check_md_meta_and_report_meta_agree_on_candidate_sha(tmp_path: Path):
+    sha_cand = "c" * 64
+    sha_base = "d" * 64
+    comment_text = (
+        f'<!-- model-check-meta: {{"candidate_sha256": "{sha_cand}", "baseline_sha256": "{sha_base}", '
+        '"run_id": "r1", "counts": {"actionable": 0, "baseline_legacy": 0, "missing_evidence": 0, "not_applicable": 0}} -->\n'
+        f"# Check\n- **基线文件**：`v01.xlsx`（`sha256: {sha_base}`）\n"
+    )
+    fallback_text = (
+        "<!-- model-check-meta: {not-json} -->\n"
+        f"# Check\n- **基线文件**：`v01.xlsx`（`sha256: {sha_base}`）\n"
+        f"- **候选文件**：`v02.xlsx`（`sha256: {sha_cand}`）\n"
+        "- **运行 ID**：`r2`\n"
+    )
+    for label, text, expected_rid in (
+        ("comment", comment_text, "r1"),
+        ("fallback", fallback_text, "r2"),
+    ):
+        md_path = tmp_path / f"{label}.md"
+        md_path.write_text(text, encoding="utf-8")
+        parsed = mchk._parse_check_md_meta(md_path)
+        assert parsed is not None, label
+        assert parsed["candidate_sha256"] == sha_cand, label
+        assert parsed["run_id"] == expected_rid, label
+        assert mchk.report_meta.extract_report_candidate_sha("model-check.md", text) == sha_cand, label
+
+
+def test_parse_check_md_meta_body_fallback_matches_base_behavior(tmp_path: Path):
+    sha_cand = "a" * 64
+    sha_base = "b" * 64
+
+    # 1. Comment missing, backticked baseline hash before non-list 候选文件 line -> returns candidate A
+    no_prefix_md = tmp_path / "no_prefix.md"
+    no_prefix_md.write_text(
+        f"# Check\n基线文件：`v01.xlsx`（`sha256: {sha_base}`）\n"
+        f"候选文件：`v02.xlsx`（`sha256: {sha_cand}`）\n",
+        encoding="utf-8",
+    )
+    parsed = mchk._parse_check_md_meta(no_prefix_md)
+    assert parsed is not None
+    assert parsed["candidate_sha256"] == sha_cand
+
+    # 2. Comment missing candidate_sha256, body hash without backticks -> returns None
+    no_backtick_md = tmp_path / "no_backtick.md"
+    no_backtick_md.write_text(
+        f'<!-- model-check-meta: {{"baseline_sha256": "{sha_base}"}} -->\n'
+        f"# Check\n- **候选文件**：`v02.xlsx`（sha256: {sha_cand}）\n",
+        encoding="utf-8",
+    )
+    assert mchk._parse_check_md_meta(no_backtick_md) is None
