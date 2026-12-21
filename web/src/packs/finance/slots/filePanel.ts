@@ -5,6 +5,8 @@ import { chartTabKind, lastChartSymbol } from '../chat/chartTabKind';
 import { CHART_TAB } from '../chat/chartTabName';
 import { PinAppOffer } from '../dashboards/PinAppOffer';
 import { PinPageButton } from '../dashboards/PinPageButton';
+// DALTON-HOOK(mobile-web): register mobile menu offer beside desktop page action
+import { PinPageMenuOffer } from '../dalton/PinPageMenuOffer';
 
 const filePanel: FilePanelPart = {
   tabs: { [CHART_TAB]: chartTabKind },
@@ -21,7 +23,7 @@ const filePanel: FilePanelPart = {
     },
   ],
   // The dashboard is a page or an app the owner pins from the panel.
-  pageActions: [{ key: 'dashboard', Action: PinPageButton }],
+  pageActions: [{ key: 'dashboard', Action: PinPageButton, MenuOffer: PinPageMenuOffer }], // DALTON-HOOK(mobile-web)
   appActions: [{ key: 'dashboard', Offer: PinAppOffer }],
 };
 

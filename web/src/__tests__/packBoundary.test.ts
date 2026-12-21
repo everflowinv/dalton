@@ -188,14 +188,9 @@ describe('what imports a pack', () => {
       'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/lib/bars',
       'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/lib/quotes',
       'src/components/dalton/ExtendedHours.tsx (base) reaches finance: @/packs/finance/chat/TermMarks',
-      'src/components/dalton/MobileHtmlOverflowMenu.tsx (base) reaches finance: @/lib/dashboards',
-      'src/lib/dalton/industryReportRadar.ts (base) reaches finance: @/lib/bars/exchanges',
       'src/lib/dalton/marketReturnReveal.ts (base) reaches finance: @/lib/bars/exchanges',
       'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteBatcher',
       'src/lib/dalton/quotes/quoteMerge.ts (base) reaches finance: @/lib/quotes/quoteWriteThrough',
-      'src/lib/dalton/watchlist.ts (base) reaches finance: @/lib/quotes',
-      'src/pages/ChatAgent/components/chatView/useChannelDeepLinks.ts (base) reaches finance: @/pages/MarketView/stores/layerViewStore',
-      'src/pages/ChatAgent/components/chatView/useChannelDeepLinks.ts (base) reaches finance: @/lib/bars/chartId',
     ]);
     const found = FILES.filter((file) => SOURCE.test(file) && !TEST_CODE.test(file))
       .flatMap((file) => crossings(readFileSync(path.join(WEB, file), 'utf8'), file))

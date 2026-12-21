@@ -85,7 +85,7 @@ export function DaltonOnboardingRedirect({ edit = false }: { edit?: boolean }) {
       toast({
         variant: 'destructive',
         title: t('common.error'),
-        description: t('dashboard:failedOnboarding'),
+        description: t('welcome:onboarding.failed'),
       });
       navigate('/chat', { replace: true });
       return;

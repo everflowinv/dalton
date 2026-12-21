@@ -16,5 +16,9 @@
     "title": "Example sign-in",
     "body": "This page comes from the sample pack, outside the sign-in gate. A pack's sign-in hands over to its provider from a page like this one and comes back signed in. This one signs no one in.",
     "back": "Back to sign-in"
+  },
+  "filePanel": {
+    "bookmarkPage": "Bookmark page",
+    "bookmarkedPage": "Bookmarked {{path}}"
   }
 }

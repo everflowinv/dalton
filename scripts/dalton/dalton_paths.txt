@@ -361,3 +361,8 @@ tests/unit/core/sandbox/test_text_write_pinned_parent.py
 web/perf/
 # Lane 686 (personal-credentials Step 2a): frontend credential route scoping and team-source read-only tests.
 web/src/api/__tests__/credentialRoutes.dalton.test.ts
+# Dalton-owned modules colocated inside the finance pack.
+web/src/packs/finance/dalton/
+# Lane 759 (no-packs build): example pack fills the optional mobile menu offer.
+web/examples/packs/example/slots/filePanel.tsx
+web/examples/packs/example/locales/copy.json

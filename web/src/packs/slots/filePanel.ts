@@ -5,6 +5,7 @@ import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { CommentAsk, CommentUi } from '@/pages/ChatAgent/components/viewers/html/comments/useCommentUi';
 import type { PanelWidthKind } from '@/pages/ChatAgent/components/filePanel/panelWidths';
 import type { Anchor } from '../types';
+import type { PageMenuOffer } from '@/lib/dalton/pageMenuAction'; // DALTON-HOOK(mobile-web)
 
 /**
  * An ask for a pack's kind of tab: which kind, and the kind's own words for
@@ -105,6 +106,7 @@ export interface PageView {
 export interface PageAction {
   key: string;
   Action: ComponentType<PageView>;
+  MenuOffer?: PageMenuOffer; // DALTON-HOOK(mobile-web)
 }
 
 /** A running app, as a card in the transcript or the panel's tab on it shows one. */

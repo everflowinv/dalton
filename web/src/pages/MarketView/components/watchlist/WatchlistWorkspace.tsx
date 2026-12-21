@@ -18,6 +18,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { apiErrorDetailMessage, apiErrorObject, apiErrorStatus } from '@/api/errors';
 import { useQuotes } from '@/lib/quotes';
 import { useMarketStatus } from '@/lib/quotes/useMarketStatus';
+import { mergeQuotesIntoWatchlistMetrics } from '@/packs/finance/dalton/daltonWatchlistMerge';
 import {
   BATCH1_WATCHLIST_COLUMNS,
   DEFAULT_WATCHLIST_COLUMNS,
@@ -34,7 +35,6 @@ import {
   isBuiltinWatchlistColumn,
   isCustomColumnKey,
   isSortableWatchlistColumn,
-  mergeQuotesIntoWatchlistMetrics,
   mutateWatchlist,
   previewWatchlistMutation,
   reconcileWatchlist,

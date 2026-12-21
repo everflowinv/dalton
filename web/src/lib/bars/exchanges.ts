@@ -12,6 +12,9 @@
  * Mirrors the backend's suffix registry (`libs/market-protocol/market_protocol/symbology.py`
  * `_MICS`) — keep the two in sync when adding venues.
  */
+// DALTON-HOOK(watchlist): share canonical display-spelling rules with Dalton radar outside finance pack
+import { displaySpelling, usClassShare } from '@/lib/dalton/symbolSpelling';
+export { displaySpelling, usClassShare };
 
 export interface ExchangeInfo {
   /** ISO listing currency. */
@@ -25,10 +28,6 @@ export interface ExchangeInfo {
   /** Short venue name prefixed to a status badge (`HK Closed`); index
    *  families carry none. */
   label?: string;
-  /** The suffix this one is shown as. Shanghai has two spellings and both are
-   *  accepted, but `.SH` is the one stored, compared and shown (the backend's
-   *  `display_spelling`). */
-  displayAs?: string;
   /** Places between the venue's quote unit and its currency's major unit:
    *  London quotes in pence, which the backend serves in pounds. */
   minorUnitPlaces?: number;
@@ -36,10 +35,6 @@ export interface ExchangeInfo {
    *  partitioned by instrument type, so the code alone names the class
    *  (the backend's `_CN_INDEX_PREFIXES`). */
   indexCodePrefix?: string;
-  /** Digits a numeric code is written at. HKEX codes are typed with and
-   *  without leading zeros (700, 00700) and all name one listing, so they
-   *  collapse to this width (the backend's `_venue_code`). */
-  codeWidth?: number;
   /** A code range that trades in another currency than the venue's (the
    *  backend's `_CODE_CURRENCY`): codes of `width` digits, leading zeros
    *  dropped, that start with `prefix`. HKEX's 80000 to 89999 are its RMB
@@ -72,7 +67,7 @@ const INDIA_HOURS: SessionHours = [[555, 930]];
 
 const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   L: { currency: 'GBP', foreign: true, tz: 'Europe/London', hours: LONDON_HOURS, label: 'LON', minorUnitPlaces: 2 }, // London
-  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeWidth: 4, codeCurrency: { prefix: '8', width: 5, currency: 'CNY' } }, // Hong Kong
+  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeCurrency: { prefix: '8', width: 5, currency: 'CNY' } }, // Hong Kong // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
   T: { currency: 'JPY', foreign: true, tz: 'Asia/Tokyo', hours: TOKYO_HOURS, label: 'TYO' }, // Tokyo
   TO: { currency: 'CAD', foreign: true, tz: 'America/Toronto', hours: TORONTO_HOURS, label: 'TSX' }, // Toronto
   PA: { currency: 'EUR', foreign: true, tz: 'Europe/Paris', hours: EU_HOURS, label: 'PAR' }, // Paris
@@ -81,7 +76,7 @@ const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   MI: { currency: 'EUR', foreign: true, tz: 'Europe/Rome', hours: EU_HOURS, label: 'MIL' }, // Milan
   MC: { currency: 'EUR', foreign: true, tz: 'Europe/Madrid', hours: EU_HOURS, label: 'BME' }, // Madrid
   SW: { currency: 'CHF', foreign: true, tz: 'Europe/Zurich', label: 'SIX' }, // Switzerland (SIX)
-  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', displayAs: 'SH', indexCodePrefix: '000' }, // Shanghai (vendor spelling, still accepted)
+  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000' }, // Shanghai (vendor spelling, still accepted) // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
   SH: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000' }, // Shanghai
   SZ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SZ', indexCodePrefix: '399' }, // Shenzhen
   BJ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'BJ', indexCodePrefix: '899' }, // Beijing (BSE)
@@ -140,39 +135,6 @@ function splitVenueSuffix(symbol: string): { stem: string; info: ExchangeInfo } 
 function exchangeInfoForSymbol(symbol: string): ExchangeInfo | null {
   if (isIndexFamilySpelling(symbol)) return INDEX_FAMILIES[symbol.trim().slice(1).toUpperCase()] ?? null;
   return splitVenueSuffix(symbol)?.info ?? null;
-}
-
-/**
- * A US class share's stem and class in either spelling (`BRK.B`, `BRK-B`),
- * or null. Only these classes read so: a lone letter after a dot names a venue
- * elsewhere (`SAP.F` is Frankfurt).
- */
-export function usClassShare(symbol: string): [string, string] | null {
-  const share = /^([A-Z]+)[.-]([ABC])$/.exec(symbol);
-  return share ? [share[1], share[2]] : null;
-}
-
-/**
- * The spelling a symbol is stored, compared and shown in: trimmed, uppercased,
- * and with its venue suffix and code in our form (`600519.ss` becomes
- * `600519.SH`, `700.HK` becomes `0700.HK`, `BRK.B` becomes `BRK-B`). Mirrors the backend's
- * `display_spelling`, so applying it where a symbol enters the page means
- * every key built from it matches the server's. A Chinese IME's full-width
- * forms fold first, and its ideographic full stop reads as a dot.
- */
-export function displaySpelling(symbol: string): string {
-  const s = symbol.normalize('NFKC').replace(/。/g, '.').trim().toUpperCase();
-  const venue = splitVenueSuffix(s);
-  if (!venue) {
-    const share = usClassShare(s);
-    return share ? share.join('-') : s;
-  }
-  const { stem, info } = venue;
-  const code =
-    info.codeWidth && /^\d+$/.test(stem)
-      ? (stem.replace(/^0+/, '') || '0').padStart(info.codeWidth, '0')
-      : stem;
-  return `${code}.${info.displayAs ?? s.slice(s.lastIndexOf('.') + 1)}`;
 }
 
 /**

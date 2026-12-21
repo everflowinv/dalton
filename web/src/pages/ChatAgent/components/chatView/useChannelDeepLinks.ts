@@ -1,86 +1,20 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { requestShowLayers } from '@/pages/MarketView/stores/layerViewStore';
-import { chartKeyFor } from '@/lib/bars/chartId';
-
-export interface ChartDeepLinkTarget {
-  symbol: string;
-  timeframe: string;
-  workspaceId: string;
-}
-
 /**
- * Parse a `?chart=<chartId>` query parameter (e.g. `NVDA:1day` or `NVDA`) into
- * `{ symbol, timeframe }`, or null when empty.
- */
-export function parseChartDeepLinkParam(
-  rawChart: string | null | undefined,
-): { symbol: string; timeframe: string } | null {
-  const cleaned = (rawChart ?? '').trim();
-  if (!cleaned) return null;
-  const colonIdx = cleaned.lastIndexOf(':');
-  const symbol = (colonIdx > 0 ? cleaned.slice(0, colonIdx) : cleaned).trim();
-  const timeframe = (colonIdx > 0 ? cleaned.slice(colonIdx + 1) : '1day').trim() || '1day';
-  if (!symbol) return null;
-  return { symbol, timeframe };
-}
-
-/**
- * Resolve `?chart=<chartId>&layer=<layerId>` and `?widget=<artifactId>` channel deep links
- * in `ChatView`:
- * - `?chart=&layer=` un-hides/focuses the requested layer via `requestShowLayers`, opens the
- *   right-hand chart panel via `onOpenChart`, and strips `chart`/`layer` from the URL.
- * - `?widget=` locates `[data-widget-id="<artifactId>"]` once rendered, scrolls it into view
- *   with a temporary accent highlight, and strips `widget` from the URL.
+ * Resolve `?widget=<artifactId>` channel deep links in `ChatView`: locates
+ * `[data-widget-id="<artifactId>"]` once rendered, scrolls it into view with a
+ * temporary accent highlight, and strips `widget` from the URL.
  */
 export function useChannelDeepLinks({
   active,
-  workspaceId,
-  onOpenChart,
   messagesDeps,
 }: {
   active: boolean;
-  workspaceId: string | null | undefined;
-  onOpenChart: (spec: ChartDeepLinkTarget) => void;
   messagesDeps: unknown;
 }): void {
   const location = useLocation();
   const navigate = useNavigate();
-
-  const consumedChartRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!active || !workspaceId || consumedChartRef.current === location.key) return;
-    const params = new URLSearchParams(location.search);
-    const parsed = parseChartDeepLinkParam(params.get('chart'));
-    if (!parsed) return;
-    const rawLayer = params.get('layer')?.trim() || '';
-
-    consumedChartRef.current = location.key;
-    if (rawLayer) {
-      const key = chartKeyFor(workspaceId, parsed.symbol, parsed.timeframe);
-      if (key) {
-        requestShowLayers(key, [rawLayer]);
-      }
-    }
-    onOpenChart({ symbol: parsed.symbol, timeframe: parsed.timeframe, workspaceId });
-    params.delete('chart');
-    params.delete('layer');
-    const nextSearch = params.toString();
-    navigate(
-      { pathname: location.pathname, search: nextSearch ? `?${nextSearch}` : '' },
-      { replace: true, state: location.state },
-    );
-  }, [
-    active,
-    workspaceId,
-    location.key,
-    location.search,
-    location.pathname,
-    location.state,
-    onOpenChart,
-    navigate,
-  ]);
 
   const consumedWidgetRef = useRef<string | null>(null);
   const highlightCleanupRef = useRef<(() => void) | null>(null);
