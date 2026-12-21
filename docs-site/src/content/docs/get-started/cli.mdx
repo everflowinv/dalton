@@ -16,13 +16,13 @@ lastUpdated: 2026-12-21
 
 ## 安装
 
-先确认电脑已安装 **Node.js 20 或以上版本**：
+先确认电脑已安装 **Node.js 20.19 或以上版本**（推荐 22 或 24）：
 
 ```bash
 node -v
 ```
 
-然后从发行页下载 `dalton` 和 `dalton.sha256` 到同一个目录，按操作系统完成校验与安装。
+然后从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton` 和 `dalton.sha256` 到同一个目录，按操作系统完成校验与安装。
 
 ### macOS 与 Linux
 
@@ -150,9 +150,11 @@ dalton workspaces list --include-home
 # 创建工作区
 dalton workspaces create <名称> --description "<说明>"
 
-# 归档或删除个人工作区
-dalton workspaces archive <工作区>
+# 删除个人工作区
 dalton workspaces delete <工作区>
+
+# 归档：作用于工作区所在的整台电脑，这台电脑上的全部工作区一起归档，需先停止
+dalton workspaces archive <工作区>
 ```
 
 ### 个人定时任务

@@ -32,13 +32,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 IDENTITY_FILE="$(cd "$(dirname "$IDENTITY_INPUT")" && pwd)/$(basename "$IDENTITY_INPUT")"
 
-mkdir -p "$OUTPUT_INPUT"
-OUTPUT_DIR="$(cd "$OUTPUT_INPUT" && pwd)"
-
-if ! git -C "$REPO_ROOT" rev-parse --verify "${GIT_REF}^{commit}" >/dev/null 2>&1; then
+if ! COMMIT="$(git -C "$REPO_ROOT" rev-parse --verify "${GIT_REF}^{commit}" 2>/dev/null)"; then
   echo "ERROR: invalid git ref: ${GIT_REF}" >&2
   exit 1
 fi
+
+mkdir -p "$OUTPUT_INPUT"
+OUTPUT_DIR="$(cd "$OUTPUT_INPUT" && pwd)"
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
@@ -46,7 +46,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git -C "$REPO_ROOT" archive --format=tar "$GIT_REF" -- cli | tar -xf - -C "$TMP_DIR"
+git -C "$REPO_ROOT" archive --format=tar "$COMMIT" -- cli | tar -xf - -C "$TMP_DIR"
 
 CLI_DIR="${TMP_DIR}/cli"
 if [[ ! -f "${CLI_DIR}/scripts/configure.mjs" ]]; then
@@ -56,6 +56,8 @@ fi
 
 (
   cd "$CLI_DIR"
+  # The identity file alone decides the default server baked into the build.
+  unset DALTON_CLI_DEFAULT_SERVER
   node scripts/configure.mjs "$IDENTITY_FILE"
   pnpm install --frozen-lockfile
   pnpm run build
@@ -76,4 +78,4 @@ else
   (cd "$OUTPUT_DIR" && shasum -a 256 dalton > dalton.sha256)
 fi
 
-echo "Built ${OUTPUT_DIR}/dalton and ${OUTPUT_DIR}/dalton.sha256 from ${GIT_REF}"
+echo "Built ${OUTPUT_DIR}/dalton and ${OUTPUT_DIR}/dalton.sha256 from ${GIT_REF} (${COMMIT})"
