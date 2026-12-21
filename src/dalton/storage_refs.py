@@ -1112,8 +1112,7 @@ async def warn_main_bucket_references_on_startup(
         log.warning(
             "Main storage is disabled (`is_storage_enabled()=False`), but existing "
             "main-bucket references were detected — %s. Startup is NOT blocked; "
-            "keep `STORAGE_PROVIDER=s3` (or set `DALTON_WSFILES_WRITE_INLINE_ONLY=1` "
-            "to route new workspace files inline) and run "
+            "keep `STORAGE_PROVIDER=s3` and run "
             "`python -m src.dalton.storage_refs check --strict` before shutting down "
             "the main bucket.",
             hit_summary,

@@ -103,7 +103,6 @@
 | `STORAGE_PUBLIC_URL_BASE` | 无 | **留空 / 不设置** | 桶为私有，所有拉取均走短期预签名 URL |
 | `STORAGE_MAX_UPLOAD_SIZE` | `10485760`（代码默认 10 MiB，`.env.example` 30 MiB） | **保持现有值不改** | 仅控制后端内存中转接口与聊天附件上限；工作区直传有独立的 2 GiB 上限（`MAX_DIRECT_UPLOAD_BYTES`），**切勿调大 `STORAGE_MAX_UPLOAD_SIZE`** |
 | `DALTON_CAP_TRANSCRIPTION` | 未设置（默认关闭） | `true`（或 `1`/`yes`/`on`，大小写不敏感） | 录音转写能力开关（A1）：开启时注册 `prepare_transcription` 工具、显示 `dalton-transcript-polish` 技能、开放 `/api/v1/dalton/transcriptions*` 路由并运行后台对账循环。开启前先完成第 0 节独立存储（`DALTON_ASR_STORAGE_*`，要求 `is_transcription_storage_configured()` 为真，见 `src/dalton/transcription_storage.py`）与转写工作器凭据（Everflow 为火山 Seed-ASR / TOS，核心安装为 Whisper）的端到端验证；Everflow 宿主机服务 `com.dalton.transcription` 运行在仓库虚拟环境 `<repo>/.venv/bin/python`（预装 `fastapi`、`uvicorn`、`boto3`、`httpx`，见 `scripts/dalton/launchd/com.dalton.transcription.plist.template`） |
-| `DALTON_TRANSCRIPTION_RECONCILE_ENABLED` | `1`（默认开启） | `1` | 5 分钟后台对账循环的独立关闭开关；受 `DALTON_CAP_TRANSCRIPTION` 能力开关约束 |
 
 ---
 

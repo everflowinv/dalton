@@ -26,7 +26,6 @@ from src.dalton.autonomy import preflight as preflight_mod
 from src.dalton.database import automation_recycle as recycle_mod
 from src.dalton.database import channel_gateway as cg_db
 from src.dalton.database import watch as watch_db
-from src.dalton.settings import is_automation_capacity_retry_enabled
 from src.server.database import automation as auto_db_mod
 from src.server.database import automation_executions as exec_db_mod
 from src.server.database import conversation as conv_db_mod
@@ -580,7 +579,6 @@ async def test_executor_failure_and_cancellation_pass_reset_in_settlement_transa
 ) -> None:
     """Both normal pre-START failure and CancelledError pass reset_prestart_thread_status=True
     into settle() so failure settlement and thread reset commit in one transaction."""
-    monkeypatch.setenv("DALTON_AUTOMATION_CAPACITY_RETRY", "0")
     auto = _automation()
 
     def _boom(**kwargs):
@@ -675,7 +673,6 @@ async def test_settle_runs_thread_reset_inside_in_transaction_and_propagates_fai
 async def test_retry_succeeds_execution_completes_and_delivers_once(monkeypatch) -> None:
     """Attempt 1 hits WriterGuardUnavailable -> parked; Attempt 2 links run and
     settle_by_run settles execution to status='completed' with exactly one delivery."""
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     auto = _automation(delivery_config={"methods": ["slack:T/C1"]})
     held_delivery = delivery_mod.Delivery(
         id=_EXEC,
@@ -798,91 +795,7 @@ async def test_retry_succeeds_execution_completes_and_delivers_once(monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# 5. Switch OFF stops new parks AND drains already-waiting executions to FAILED_OURS
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_switch_off_stops_new_parks_and_drains_existing_waiting_as_failed_ours(
-    monkeypatch,
-) -> None:
-    """When DALTON_AUTOMATION_CAPACITY_RETRY=0, new capacity failures do not park, and
-    sweep_capacity_parked drains all remaining capacity_limit rows to FAILED_OURS."""
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
-    assert is_automation_capacity_retry_enabled() is True
-
-    monkeypatch.setenv("DALTON_AUTOMATION_CAPACITY_RETRY", "0")
-    assert is_automation_capacity_retry_enabled() is False
-
-    # 1) New capacity error does NOT park
-    assert (
-        await cr.try_park_for_capacity(
-            WriterGuardUnavailable("exhausted"),
-            automation=_automation(),
-            execution_id=_EXEC,
-            thread_id=_THREAD,
-        )
-        is False
-    )
-
-    # 2) Existing waiting execution IS drained to FAILED_OURS (not left stranded in waiting)
-    waiting_row = {
-        "automation_execution_id": _EXEC,
-        "automation_id": _AUTO,
-        "status": "waiting",
-        "parked_status": "active",
-        "conversation_thread_id": _THREAD,
-        "delivery": {
-            cr.CAPACITY_RETRY_KEY: {
-                "attempt": 1,
-                "next_retry_at": (_NOW + timedelta(minutes=2)).isoformat(),
-                "deadline_at": (_NOW + timedelta(minutes=14)).isoformat(),
-                "last_error": "WriterGuardUnavailable: exhausted",
-            }
-        },
-        "user_id": _USER,
-        "workspace_id": _HOME,
-        "expired": False,
-        "due": False,
-    }
-    list_mock = create_autospec(
-        cr.list_capacity_parked_executions, return_value=[waiting_row]
-    )
-    touch_mock = create_autospec(cr.touch_capacity_parked_executions, return_value=0)
-    get_auto_mock = create_autospec(auto_db_mod.get_automation, return_value=_automation())
-    settle_mock = create_autospec(cr.settle, return_value=True)
-    disp_mock = _make_dispatch_mock()
-
-    drain_notify_mock = create_autospec(
-        cr.drain_pending_failure_notifications, return_value=0
-    )
-    with (
-        patch.object(cr, "list_capacity_parked_executions", new=list_mock),
-        patch.object(cr, "touch_capacity_parked_executions", new=touch_mock),
-        patch.object(cr.auto_db, "get_automation", new=get_auto_mock),
-        patch.object(cr, "settle", new=settle_mock),
-        patch.object(cr, "drain_pending_failure_notifications", new=drain_notify_mock),
-    ):
-        await cr.sweep_capacity_parked(disp_mock, stopping=lambda: False)
-
-    touch_mock.assert_not_awaited()
-    list_mock.assert_awaited_once_with(drain_all=True)
-    disp_mock.assert_not_called()
-    settle_mock.assert_awaited_once()
-    assert settle_mock.await_args.args[2] is Outcome.FAILED_OURS
-    kw = settle_mock.await_args.kwargs
-    assert kw["from_statuses"] == ("waiting", "pending")
-    assert kw["expected_wait_reason"] == cr.CAPACITY_WAIT_REASON
-    assert kw["expected_claim_token"] is None
-    assert kw["require_capacity_expired"] is False
-    assert kw["release_pre_start_signals"] is True
-    assert kw["reset_prestart_thread_status"] is True
-    assert kw["enqueue_failure_notify"] is True
-    drain_notify_mock.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
-# 6. Expiry sweep enqueues durable failure notify in-tx & delivers once on winner
+# 5. Expiry sweep enqueues durable failure notify in-tx & delivers once on winner
 # ---------------------------------------------------------------------------
 
 
@@ -1018,7 +931,6 @@ async def test_delivery_changed_or_cleared_during_capacity_wait_re_resolves_or_r
     """When recipients change during capacity wait, Attempt 2 re-resolves under a new
     delivery start and replaces the stamp. When recipients are cleared, Attempt 2 clears
     the persisted stamp and revokes the old gateway registration -> zero posts to old targets."""
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     old_delivery = delivery_mod.Delivery(
         id=_EXEC,
         targets=[delivery_mod.Target(entry="slack:T/OLD", address="slack:T/OLD", name="#old", ok=True)],
@@ -1373,7 +1285,6 @@ async def test_default_feishu_and_discord_targets_re_resolve_on_retry_and_expiry
     """When methods contains a bare default app entry ('feishu' / 'discord'),
     both retry execution and expiry failure settlement re-resolve the default
     group even though methods stayed unchanged."""
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     auto = _automation(delivery_config={"methods": ["feishu", "discord"]})
     old_delivery = delivery_mod.Delivery(
         id=_EXEC,

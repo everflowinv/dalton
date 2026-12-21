@@ -34,7 +34,6 @@ def _clean_transcription_switch_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
     for key in (
         "DALTON_CAP_TRANSCRIPTION",
-        "DALTON_TRANSCRIPTION_RECONCILE_ENABLED",
         "DALTON_ASR_STORAGE_ENDPOINT_URL",
         "DALTON_TRANSCRIPTION_S3_PUBLIC_ENDPOINT",
         "DALTON_ASR_STORAGE_BUCKET_NAME",
@@ -215,12 +214,11 @@ def test_switch_on_storage_on_shows_transcript_polish_skill(
 # ---------------------------------------------------------------------------
 
 
-def test_switch_off_reconciliation_disabled_even_with_reconcile_env_on(
+def test_switch_off_reconciliation_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _switch_off(monkeypatch)
     _set_storage(monkeypatch, True)
-    monkeypatch.setenv("DALTON_TRANSCRIPTION_RECONCILE_ENABLED", "1")
     assert svc_transcriptions.is_transcription_reconciliation_enabled() is False
 
 
@@ -230,15 +228,12 @@ def test_storage_off_reconciliation_disabled(monkeypatch: pytest.MonkeyPatch) ->
     assert svc_transcriptions.is_transcription_reconciliation_enabled() is False
 
 
-def test_switch_on_reconciliation_enabled_and_independently_killable(
+def test_switch_on_reconciliation_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
     _set_storage(monkeypatch, True)
     assert svc_transcriptions.is_transcription_reconciliation_enabled() is True
-
-    monkeypatch.setenv("DALTON_TRANSCRIPTION_RECONCILE_ENABLED", "0")
-    assert svc_transcriptions.is_transcription_reconciliation_enabled() is False
 
 
 # ---------------------------------------------------------------------------
