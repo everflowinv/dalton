@@ -274,6 +274,10 @@ async def _admit(
 
     body = stamp_turn_sender_token(principal, body)
     body = stamp_origin(principal, raw_request, body)
+    # DALTON-HOOK(cli-pair-limit)
+    from src.dalton.agent_message_cli_cap import enforce_cli_pair_limit
+
+    await enforce_cli_pair_limit(body.origin, thread_id)
     return AdmittedTurn(
         thread_id=thread_id or str(uuid4()),
         body=body,

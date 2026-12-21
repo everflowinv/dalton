@@ -238,6 +238,11 @@ async def agent_message_verdict(job: Mapping[str, Any]) -> OwedNotice | NotOwed:
     thread = await receiving_thread(job)
     if isinstance(thread, NotOwed):
         return thread
+    # DALTON-HOOK(message-agent-channel-guard): recheck channel binding at delivery time
+    from src.dalton.agent_message_cli_cap import channel_bound_refusal
+
+    if (refusal := await channel_bound_refusal(job)) is not None:
+        return refusal
     return OwedNotice(
         report,
         str(thread["user_id"]),
