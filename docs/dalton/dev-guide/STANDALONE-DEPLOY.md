@@ -784,25 +784,27 @@ bash scripts/standalone/pg_incremental_restore.sh --work-dir /opt/dalton --targe
 
 #### 最常用的升级命令
 
+先下载并校验新版本发行包（替换为实际版本与地址）：
+
 ```bash
-# 1. 下载新版本发行包与 .sha256 校验文件（替换为实际版本与地址）
 curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz
 curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz.sha256
-
-# 2. 校验压缩包完整性
 sha256sum -c dalton-core-<版本>.tar.gz.sha256
+```
 
-# 3. 解压到临时目录
-rm -rf /tmp/dalton-core-new && mkdir -p /tmp/dalton-core-new
-tar -xzf dalton-core-<版本>.tar.gz --strip-components=1 -C /tmp/dalton-core-new
+看到 `dalton-core-<版本>.tar.gz: OK` 后再继续。发行方只提供 `.tar.gz` 时，向发行方索取校验值并用 `sha256sum dalton-core-<版本>.tar.gz` 比对一致后继续。
 
-# 4. 在新包目录运行升级脚本（指向现有部署目录与备份目录）
-cd /tmp/dalton-core-new
-bash scripts/standalone/upgrade.sh \
-  --work-dir /opt/dalton \
-  --release-dir /tmp/dalton-core-new \
-  --backup-dir /var/backups/dalton
-# 也可以改为传入原压缩包（二选一）：
+接着解压到新建的临时目录，并在新包目录里运行升级脚本（指向现有部署目录与备份目录）：
+
+```bash
+NEW_DIR="$(mktemp -d)" &&
+  tar -xzf dalton-core-<版本>.tar.gz --strip-components=1 -C "$NEW_DIR" &&
+  cd "$NEW_DIR" &&
+  bash scripts/standalone/upgrade.sh \
+    --work-dir /opt/dalton \
+    --release-dir "$NEW_DIR" \
+    --backup-dir /var/backups/dalton
+# 也可以改为传入原压缩包（与 --release-dir 二选一）：
 #   --release-tar /path/to/dalton-core-<版本>.tar.gz
 # 使用企业自有或私有 CA 签发的 HTTPS 证书时，加上：
 #   --ca-file /etc/dalton/ca.pem
