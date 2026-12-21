@@ -275,6 +275,10 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec backend \
   uv run --no-sync python -m src.dalton.auth.cli reset-password --email admin@example.com
 
+# 非交互环境从标准输入读取新密码
+printf '%s\n' '<新密码>' | docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
+  uv run --no-sync python -m src.dalton.auth.cli reset-password --email admin@example.com --password-stdin
+
 # 为已有用户授予管理员角色
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
   uv run --no-sync python -m src.dalton.auth.cli grant-admin --email member@example.com
@@ -282,7 +286,7 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 
 ### 4.4 邀请团队成员
 
-首位管理员登录后，进入网页 **设置 → 团队管理 → 成员与权限**，在角色下拉框中选择 **内部成员（`internal`）**、**外部成员（`external`，默认选中）** 或 **管理员（`admin`）**，点击生成一次性邀请链接（默认 7 天有效）。受邀成员打开链接设置密码（至少 10 个字符）即可完成注册。
+首位管理员登录后，进入网页 **设置 → 团队管理 → 成员与权限**，在角色下拉框中选择 **内部成员（`internal`）**、**外部成员（`external`，默认选中）** 或 **管理员（`admin`）**，点击生成一次性邀请链接（默认 7 天有效）。受邀成员打开链接填写**用户名**和密码（至少 10 个字符）即可完成注册（系统自动生成 `<用户名>@team.dalton.local` 作为登录名）。
 
 ---
 
@@ -486,7 +490,7 @@ docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core
 - **默认部署时区**：独立核心安装默认时区为 **`UTC`（协调世界时）**，可在 **「设置 → 团队管理 → 集成凭据」** 或 `.env` 的 `DALTON_TIMEZONE` 中调整（Everflow 部署保持 `Asia/Shanghai`）；额度重置时间按实际时区显示友好标签（如 `UTC`、`UTC+8`、`HKT`、`EST`/`EDT`）。
 - **本地账号模式支持分享**：分享、共享链接与同事工作区读取统一依据 `DALTON_CAP_COLLEAGUE_SHARING` 能力开关判定（取代按登录方式判定）。开启同事共享能力后，独立核心安装在本地账号登录模式下同样支持分享与同事工作区协作。
 - **按能力禁用技能与 SEC 身份校验**：内置技能支持在覆盖文件中声明 `any_capabilities`（任一能力开启即可用），例如未接个人日历连接器时自动隐藏财报日历同步技能；`dalton_sec` 缺少合规 `SEC_USER_AGENT` 时会拒绝调用并给出配置指引。
-- **团队技能与用户反馈**：管理员可在 **「设置 → 团队管理 → 团队技能」** 上传或删除全部署共享的团队技能（迁移 `d091`），并在 **「设置 → 团队管理 → 团队渠道与运维 → 用户反馈」** 查看成员提交的赞/踩反馈（严守私有对话读取权限）。
+- **团队技能与用户反馈**：管理员可在 **「设置 → 团队管理 → 团队技能」** 上传或删除全部署共享的团队技能（迁移 `d091`），并在 **「设置 → 团队管理 → 团队渠道与运维 → 用户反馈」**（`/settings?tab=teamChannels`）查看成员提交的赞/踩反馈（严守私有对话读取权限）。
 - **默认 Bot 状态**：独立核心安装默认开启 **Bot（智能体机器人）**。管理员可通过 `config.core.yaml` 关闭该功能：在 `features.bots` 下设置 `enabled: false`。因为 `config.core.yaml` 会打进后端镜像（见 `scripts/dalton/Dockerfile.dalton`），修改后执行 `docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env build backend` 重建镜像，再用 `up -d --no-deps backend` 重新创建后端容器生效。升级时 `upgrade.sh` 会用新发行包覆盖 `config.core.yaml`：如需持续关闭，请在升级后重新写入并重建后端镜像，或先修改已解压新发行包目录里的 `config.core.yaml`，再用 `--release-dir` 升级。
 - **小额额度提示**：低于 1 美分的额度提示统一显示 `<$0.01`。
 - **初始化脚本帮助说明**：`scripts/standalone/init.sh --help` 如实说明本地登录认证行为。
@@ -1017,11 +1021,14 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 
 ### 7.6 管理员忘记密码
 
-在服务器执行 `reset-password` 交互式设置新密码（命令同时撤销所有旧会话）：
+在服务器执行 `reset-password` 设置新密码（命令同时撤销所有旧会话）；非交互环境加 `--password-stdin` 从标准输入读取新密码：
 
 ```bash
 docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec backend \
   uv run --no-sync python -m src.dalton.auth.cli reset-password --email <管理员邮箱>
+
+printf '%s\n' '<新密码>' | docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env exec -T backend \
+  uv run --no-sync python -m src.dalton.auth.cli reset-password --email <管理员邮箱> --password-stdin
 ```
 
 ### 7.7 提示无法访问 `/var/run/docker.sock`

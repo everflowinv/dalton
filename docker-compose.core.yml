@@ -241,6 +241,10 @@ services:
       - ./Dockerfile.sandbox:/app/Dockerfile.sandbox:ro
       - ./agent_config.core.yaml:/app/agent_config.core.yaml:ro
       - dalton-backend-var:/app/var/dalton
+    # Cold start with optional profiles (e.g. channel-gateway) can exceed upstream's 30s + 10x10s window.
+    # Failures during start_period do not count toward retries; passing /health marks healthy immediately.
+    healthcheck:
+      start_period: 300s
     networks:
       - core_internal
       - sandbox-net

@@ -51,7 +51,7 @@ export function useSlashCommands({
       ...(sideChatAvailable && !message.slice(0, slashStart).trim()
         ? [{ type: 'side-chat', name: 'btw', aliases: ['side'], description: t('chatView:chat.slashCommand.btwDesc') }]
         : []),
-      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chatView:chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }) })),
+      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chatView:chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }), origin: s.origin })), // DALTON-HOOK(team-skills)
       ...BUILTIN_SLASH_COMMANDS.map((c) => ({ ...c, description: t(`chatView:chat.slashCommand.${c.name}Desc`) })),
     ];
     return items

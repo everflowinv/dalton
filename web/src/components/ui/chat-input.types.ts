@@ -84,6 +84,7 @@ export interface SlashCommand {
   skillName?: string;
   description?: string;
   aliases?: string[];
+  origin?: string; // DALTON-HOOK(team-skills)
 }
 
 /**
