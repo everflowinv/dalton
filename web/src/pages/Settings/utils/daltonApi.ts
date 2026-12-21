@@ -335,7 +335,7 @@ export async function probeDaltonProvider(
 ): Promise<DaltonProviderProbeResponse> {
   const { data } = await api.post<DaltonProviderProbeResponse>(
     `/api/v1/dalton/providers/${encodeURIComponent(provider)}/probe`,
-    model ? { model } : {},
+    model ? { model_key: model } : {},
   );
   return data;
 }
