@@ -6,6 +6,10 @@ scrape: Web scraping with anti-bot bypass and markdown extraction
   Instructions: Use scrape_page for one URL, scrape_pages for batches. Start with mode='fast'; use 'browser' for JS-rendered pages, 'stealth' for bot-protected sites (add solve_cloudflare=true if still blocked). extraction: markdown|html|text.
   - Tools: 2 tools available
 
+dalton_macro: Official keyless US macro series (FRED/ALFRED with vintage dates) and US Treasury Fiscal Data (daily TGA closing balance and federal debt).
+  Instructions: Use `get_fred_series(series, start, end, vintage=None)` for FRED/ALFRED macro series (e.g., DGS10, SOFR, CPIAUCSL, WALCL, RRPONTSYD, WTREGEN) with optional point-in-time `vintage` (YYYY-MM-DD). Use `get_treasury_data(dataset='tga'|'debt', start, end)` for official US Treasury General Account closing balance or Debt to the Penny. Use `list_macro_catalog()` to view common series IDs.
+  - Tools: 3 tools available
+
 dalton_sec: SEC EDGAR XBRL facts with deterministic period normalization (calendar/fiscal quarter, annual, YTD, derived Q4, trailing) and restatement selection.
   Instructions: Use `get_company_facts(ticker, concepts, period)` for exact quarterly/annual/YTD/derived Q4/trailing SEC XBRL numbers with explicit `restatement` (`as_reported` vs `latest`) and `accession_no` provenance. Use `list_filings(ticker)` to list recent 10-K/10-Q/20-F/6-K filings.
   - Tools: 2 tools available

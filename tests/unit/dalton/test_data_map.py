@@ -21,6 +21,7 @@ from src.dalton.web_search import gemini_grounding as grounding_mod
 from src.tools.web import search as _web_search_mod  # noqa: F401 -- bind real tool_settings.get_search_api before monkeypatching
 from harness.agent.prompts.loader import PromptLoader
 import src.tools.market_data.implementations as market_impl
+from tests.unit.dalton.unit_fixtures import LOOPBACK_RESEARCH_HOST_URL
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
@@ -30,32 +31,6 @@ _EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "ex
 def _mount_extra_plugins_for_everflow_data_map(monkeypatch: pytest.MonkeyPatch) -> None:
     if _EXTRA_PLUGINS_DIR.is_dir():
         monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(_EXTRA_PLUGINS_DIR))
-
-def _sample_catalog_routes() -> list[dict[str, Any]]:
-    return [
-        {"id": "all", "category": "research", "title": "跨库初筛", "rules": ["四库+AE+GP"]},
-        {"id": "alphaengine", "category": "research", "title": "卖方研报", "rules": ["search_library后get_document"]},
-        {"id": "guidepoint", "category": "research", "title": "专家访谈", "rules": ["匿名引职务"]},
-        {"id": "transcript", "category": "research", "title": "业绩会转写", "rules": ["all不含,须单调"]},
-        {"id": "company-wiki", "category": "research", "title": "公司资料库", "rules": ["只读;params.company=TICKER"]},
-        {"id": "sales-notes", "category": "research", "title": "销售邮件", "rules": ["raw独立源/digest线索"]},
-        {"id": "tmtb", "category": "research", "title": "TMT总结", "rules": ["转述与原件计同源"]},
-        {"id": "funda-ai", "category": "research", "title": "FUNDA AI", "rules": ["先search再read"]},
-        {"id": "sec", "category": "finance", "title": "美股SEC", "rules": ["10-K/10-Q/8-K/20-F/6-K"]},
-        {"id": "estimates", "category": "finance", "title": "一致预期", "rules": ["operation=consensus"]},
-        {"id": "cn-hk", "category": "finance", "title": "港A股财务公告", "rules": ["operation=ask|filings"]},
-        {"id": "fred", "category": "macro", "title": "FRED宏观", "rules": ["按series查"]},
-        {"id": "treasury", "category": "macro", "title": "美债与发债", "rules": ["财政部官方"]},
-        {"id": "xueqiu", "category": "community", "title": "雪球讨论", "kind": "skill"},
-        {"id": "employee", "category": "community", "title": "员工评论", "kind": "skill"},
-        {"id": "last30days", "category": "community", "title": "跨平台社区情绪", "kind": "skill"},
-        # Undocumented route present in catalog but not in sources.yaml:
-        {"id": "new-alt-route", "category": "research", "title": "实验研究源", "rules": ["按ticker查询"]},
-        # Filtered routes not declared in PluginIndex:
-        {"id": "agent-reach", "category": "community", "title": "Agent Reach", "kind": "skill"},
-        {"id": "web-news", "category": "news", "title": "网页新闻", "kind": "agent_tool"},
-    ]
-
 
 def _sample_health_map() -> dict[str, dict[str, Any]]:
     return {
@@ -118,10 +93,8 @@ def _sample_conversation_stats() -> dict[str, Any]:
 
 
 def test_merge_catalog_routes_filters_handoff_and_unknown_routes() -> None:
-    """Routes unknown to `PluginIndex` are excluded."""
-    merged = map_builder.merge_catalog_routes(
-        catalog_routes=_sample_catalog_routes(),
-    )
+    """PluginIndex declarations populate research routes and exclude undeclared handoff/tool routes."""
+    merged = map_builder.merge_catalog_routes()
     ids = [r["id"] for r in merged]
 
     assert "xueqiu" in ids
@@ -137,7 +110,6 @@ def test_merge_catalog_routes_filters_handoff_and_unknown_routes() -> None:
 def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> None:
     """Rendered Data Map has date-free title, dedicated connector tags, accurate cn-hk/HKEX notes, no `get_market_movers`, and respects `x_search_enabled`."""
     md = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         x_search_enabled=True,
@@ -168,9 +140,9 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     unavail_ids = [item.get("id") for item in spec.get("unavailable_sources", [])]
     assert "hkexnews" not in unavail_ids
     assert (
-        "`filings` 覆盖 A 股和港股的法定公告（巨潮转载），港股约有 5% 的缺口，"
-        "主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`"
-    ) in md
+        "`filings` 覆盖 A 股和港股的法定公告" in md
+        and "港股约有 5% 的缺口，主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`" in md
+    )
     assert "港交所披露易公告" not in md
     assert "期货与大宗商品实时(非延迟)行情" in md
 
@@ -180,7 +152,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
 
     # 6. When x_search_enabled is omitted or False, x_search is excluded
     md_no_x = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="tavily",
@@ -189,7 +160,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
 
     # The mount switch wins over search_api when the caller passes it.
     md_switch_on = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="gemini_grounding",
@@ -197,7 +167,6 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     )
     assert "- `x_search`" in md_switch_on
     md_switch_off = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         search_api="gemini_grounding",
@@ -235,7 +204,6 @@ def test_static_prompt_fallback_follows_x_search_switch(monkeypatch: pytest.Monk
 def test_render_data_map_token_limit_trimming() -> None:
     """When rendered map exceeds `max_tokens`, drops Top10 subjects first, then parenthetical notes until <= `max_tokens`."""
     full_md = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=10000,
@@ -247,7 +215,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     # Budget just below full_tokens -> drops Top10 first while keeping route parenthetical rules
     step1_budget = full_tokens - 10
     step1_md = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step1_budget,
@@ -259,7 +226,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     # Tighter budget -> also drops parenthetical remarks from lines until within budget
     step2_budget = map_builder.estimate_data_map_tokens(step1_md) - 80
     step2_md = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step2_budget,
@@ -272,7 +238,6 @@ def test_render_data_map_token_limit_trimming() -> None:
     # -> truncates Section 2 tail route lines and appends overflow notice
     step3_budget = 800
     step3_md = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         max_tokens=step3_budget,
@@ -295,7 +260,6 @@ async def test_turn_cache_miss_timeout_and_cancelled_error(
     4) `asyncio.CancelledError` propagates upwards.
     """
     cached_text = map_builder.render_data_map_markdown(
-        catalog_routes=_sample_catalog_routes(),
         health_map=_sample_health_map(),
         conversation_stats=_sample_conversation_stats(),
         x_search_enabled=True,
@@ -917,7 +881,6 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
     async def _fake_refresh_map(
         *,
         cache_date: date | None = None,
-        catalog_routes: Any = None,
         conn: Any = None,
     ) -> dict[str, Any]:
         assert cache_date is not None
@@ -929,7 +892,7 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
     mock_refresh_map = create_autospec(health_mod.refresh_daily_data_map, side_effect=_fake_refresh_map)
     mock_execute_probes = create_autospec(
         health_mod._execute_probes,
-        return_value=([{"source_id": "tmtb", "status": "available"}], []),
+        return_value=[{"source_id": "tmtb", "status": "available"}],
     )
 
     monkeypatch.setattr(
@@ -1252,5 +1215,64 @@ def test_sources_yaml_omits_retired_gcal_and_has_no_personal_names() -> None:
     assert idx.get_data_map_entry("gcal") is None
     for _decl, dm in idx.all_data_map_entries():
         assert "Richard" not in str(dm.title or "")
+
+
+@pytest.mark.asyncio
+async def test_cached_payload_legacy_catalog_routes_ignored_uses_plugin_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy `payload.catalog_routes` in DB cache rows is ignored; rerendering follows PluginIndex order."""
+    monkeypatch.setenv("DALTON_APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_HOST_PLATFORM", "macos")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", LOOPBACK_RESEARCH_HOST_URL)
+    monkeypatch.delenv("DALTON_CAP_BBG", raising=False)
+    monkeypatch.delenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", raising=False)
+    legacy_payload = {
+        "catalog_routes": [
+            {"id": "xueqiu", "category": "community", "title": "雪球讨论"},
+            {"id": "tmtb", "category": "research", "title": "TMT总结"},
+            {"id": "legacy-stale-route", "category": "research", "title": "过期路由"},
+        ],
+        "health_map": {
+            "bbg": {"status": "available", "latest_date": "2026-12-20"},
+            "wechat-mp": {"status": "available", "latest_date": "2026-12-20"},
+            "tmtb": {"status": "available", "latest_date": "2026-12-20"},
+            "funda-ai": {"status": "available", "latest_date": "2026-12-20"},
+            "xueqiu": {"status": "available", "latest_date": "2026-12-20"},
+        },
+        "conversation_stats": _sample_conversation_stats(),
+    }
+    mock_get_cached = create_autospec(
+        db_data_map.get_cached_data_map,
+        return_value={
+            "cache_date": "2026-12-20",
+            "rendered_markdown": "## Dalton 数据地图\n(stale)",
+            "payload": legacy_payload,
+        },
+    )
+    monkeypatch.setattr(db_data_map, "get_cached_data_map", mock_get_cached)
+
+    # Trigger structural rerender from cached payload (same path used when turn filters/exclusions apply)
+    md = await map_builder.get_or_build_data_map_markdown(
+        cache_date=date(2026, 12, 20),
+        x_search_enabled=True,
+        team_memory_enabled=True,
+        excluded_sources=frozenset({"last30days"}),
+    )
+
+    assert "legacy-stale-route" not in md
+    assert "- `bbg`[" in md and "可用" in md.split("- `bbg`[", 1)[1].splitlines()[0]
+    assert "- `wechat-mp`[" in md and "可用" in md.split("- `wechat-mp`[", 1)[1].splitlines()[0]
+    assert md.index("- `tmtb`[") < md.index("- `wechat-mp`[") < md.index("- `funda-ai`[")
+    assert md.index("- `market-regime`[") < md.index("- `bbg`[") < md.index("- `xueqiu`[")
+
+    expected = map_builder.render_data_map_markdown(
+        health_map=legacy_payload["health_map"],
+        conversation_stats=legacy_payload["conversation_stats"],
+        x_search_enabled=True,
+        team_memory_enabled=True,
+        excluded_sources=frozenset({"last30days"}),
+    )
+    assert md == expected
 
 

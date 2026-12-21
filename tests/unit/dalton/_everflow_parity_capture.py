@@ -263,11 +263,21 @@ def _make_direct_mcp_double() -> Any:
 def _build_fixed_cached_data_map() -> str:
     """Build deterministic cached PostgreSQL data-map markdown (with x_search + team memory)."""
     return render_data_map_markdown(
-        catalog_routes=None,
         health_map=_FIXED_HEALTH_MAP,
         conversation_stats=_FIXED_CONV_STATS,
         x_search_enabled=True,
     )
+
+
+def _build_fixed_cached_data_map_record(rendered_markdown: str) -> dict[str, Any]:
+    """Build deterministic cached row matching ``refresh_daily_data_map`` payload shape."""
+    return {
+        "rendered_markdown": rendered_markdown,
+        "payload": {
+            "health_map": _FIXED_HEALTH_MAP,
+            "conversation_stats": _FIXED_CONV_STATS,
+        },
+    }
 
 
 async def _capture_production_graph_surface(
@@ -390,7 +400,7 @@ async def _capture_production_graph_surface(
         )
         db_data_map.get_cached_data_map = create_autospec(  # type: ignore[assignment]
             orig_get_cached_dm,
-            return_value={"rendered_markdown": cached_data_map_md},
+            return_value=_build_fixed_cached_data_map_record(cached_data_map_md),
         )
 
         set_turn_data_map(None)
@@ -707,7 +717,7 @@ async def run_capture(app_env: str) -> dict[str, Any]:
         orig_get_cached = db_data_map.get_cached_data_map
         db_data_map.get_cached_data_map = create_autospec(  # type: ignore[assignment]
             orig_get_cached,
-            return_value={"rendered_markdown": cached_data_map_md},
+            return_value=_build_fixed_cached_data_map_record(cached_data_map_md),
         )
         try:
             cached_dm_on = await get_or_build_data_map_markdown(

@@ -183,22 +183,27 @@ def _sample_workspace(
     }
 
 
-def _sample_cached_data_map_markdown() -> str:
-    return map_builder.render_data_map_markdown(
-        catalog_routes=[
-            {"id": "all", "category": "research", "title": "跨库初筛", "rules": ["四库+AE+GP"]},
-        ],
-        health_map={
+def _sample_cached_data_map_payload() -> dict[str, object]:
+    return {
+        "health_map": {
             "conversation_search": {"status": "available", "latency_ms": 12, "latest_date": "2026-11-05"},
             "web_search": {"status": "available", "latency_ms": 80, "latest_date": "2026-11-05"},
         },
-        conversation_stats={
+        "conversation_stats": {
             "total_cards": 1542,
             "min_date": "2026-06-01",
             "max_date": "2026-11-05",
             "by_type": {"fact": 412, "opinion": 364},
             "top_subjects": [{"label": "NVDA", "count": 218}],
         },
+    }
+
+
+def _sample_cached_data_map_markdown() -> str:
+    payload = _sample_cached_data_map_payload()
+    return map_builder.render_data_map_markdown(
+        health_map=payload["health_map"],  # type: ignore[arg-type]
+        conversation_stats=payload["conversation_stats"],  # type: ignore[arg-type]
         search_api="openclaw",
     )
 
@@ -558,7 +563,7 @@ async def test_colleague_turn_in_enabled_workspace_uses_workspace_setting(
             return_value={
                 "cache_date": "2026-11-05",
                 "rendered_markdown": cached_md,
-                "payload": {},
+                "payload": _sample_cached_data_map_payload(),
             },
         ),
     )
@@ -2102,9 +2107,10 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
     )
 
     loader = PromptLoader()
-    map_builder.set_turn_data_map(cached_md)
     try:
         # 1) Direct PromptLoader checks across main agent tiers & subagent surfaces
+        # Team-memory filtering now runs once in warm_turn_data_map; resolve_prompt_data_map passes through verbatim.
+        await map_builder.warm_turn_data_map(team_memory_enabled=False)
         for tier in ("external", "company"):
             for role in ("analyst", "chief_of_staff"):
                 ext_prompt = loader.get_system_prompt(role=role, user_tier=tier)
@@ -2113,6 +2119,16 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
                 assert "归档统计：" not in ext_prompt
                 assert "团队记忆可用时（以本轮运行时说明为准）" not in ext_prompt
 
+        tool_guide_standalone = loader.render(
+            "components/tool_guide.md.j2",
+            tool_summary="- yfinance: quotes",
+        )
+        assert "<data_map>" in tool_guide_standalone
+        assert "conversation_search" not in tool_guide_standalone
+        assert "归档统计：" not in tool_guide_standalone
+        assert "团队记忆可用时（以本轮运行时说明为准）" not in tool_guide_standalone
+
+        await map_builder.warm_turn_data_map(team_memory_enabled=True)
         for tier in ("internal", "admin"):
             for role in ("analyst", "chief_of_staff"):
                 int_prompt = loader.get_system_prompt(role=role, user_tier=tier)
@@ -2129,15 +2145,6 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
         assert "conversation_search" not in subagent_base_prompt
         assert "归档统计：" not in subagent_base_prompt
         assert "团队记忆可用时（以本轮运行时说明为准）" not in subagent_base_prompt
-
-        tool_guide_standalone = loader.render(
-            "components/tool_guide.md.j2",
-            tool_summary="- yfinance: quotes",
-        )
-        assert "<data_map>" in tool_guide_standalone
-        assert "conversation_search" not in tool_guide_standalone
-        assert "归档统计：" not in tool_guide_standalone
-        assert "团队记忆可用时（以本轮运行时说明为准）" not in tool_guide_standalone
 
         # 2) SubagentCompiler with non-empty MCP registry (so tool_guide IS rendered)
         from harness.core.mcp_schema import MCPToolInfo
@@ -2259,8 +2266,8 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
             )
         return {**captured[0], "_captured_subagents": captured_subagents}
 
-    map_builder.set_turn_data_map(cached_md)
     try:
+        await map_builder.warm_turn_data_map(team_memory_enabled=False)
         for ext_tier in ("external", "company"):
             ext_built = _build_full(ext_tier, True)
             assert "<data_map>" in ext_built["system_prompt"]
@@ -2271,6 +2278,7 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
                 assert "conversation_search" not in spec["system_prompt"]
                 assert "归档统计：" not in spec["system_prompt"]
 
+        await map_builder.warm_turn_data_map(team_memory_enabled=True)
         int_built_off = _build_full("internal", False)
         int_built_on = _build_full("internal", True)
         assert int_built_off["system_prompt"] == int_built_on["system_prompt"]

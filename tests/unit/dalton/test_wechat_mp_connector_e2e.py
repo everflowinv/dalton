@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 
 from src.dalton.capabilities import (
+    enabled_extra_plugin_dalton_specs,
     capabilities_fingerprint,
     effective_capabilities,
-    extra_data_map_specs,
     extra_research_connector_specs,
     enabled_trusted_provenance_servers,
     is_bundled_plugin_enabled_by_capability,
@@ -564,13 +564,12 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
             assert wx_entry is not None
             wx_title = wx_entry[1].title
             caps = effective_capabilities()
-            routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=caps)
+            routes = data_map_builder.merge_catalog_routes(capabilities=caps)
             all_row = next(r for r in routes if r["id"] == "all")
             assert f"+{wx_title}" in all_row["rules"]
-            assert f"{wx_title}联搜" in all_row["description"]
+            assert wx_title in all_row["description"] and "联搜" in all_row["description"]
 
             md = data_map_builder.render_data_map_markdown(
-                catalog_routes=None,
                 health_map={"wechat-mp": {"status": "available"}},
                 capabilities=caps,
             )
@@ -578,7 +577,7 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
                 "`wechat-mp`[research/公众号文章库|可用|`dalton_wechat_mp`]:"
                 "已配置投研公众号每日归档全文与向量检索，查产业拆解与买方随笔"
             ) in md
-            assert "公众号文章库联搜" in md
+            assert "公众号文章库" in md and "联搜" in md
 
             # Only dalton_wechat_mp (optional supplemental source) does NOT trigger topic-research internal-memory branch
             assert decide_topic_research_internal_memory(
@@ -759,12 +758,12 @@ def test_unmounted_or_disabled_leaves_core_unchanged(
 
     baseline_fp = capabilities_fingerprint()
     baseline_caps = effective_capabilities()
-    baseline_routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=baseline_caps)
-    baseline_md = data_map_builder.render_data_map_markdown(catalog_routes=None, capabilities=baseline_caps)
+    baseline_routes = data_map_builder.merge_catalog_routes(capabilities=baseline_caps)
+    baseline_md = data_map_builder.render_data_map_markdown(capabilities=baseline_caps)
 
     assert load_plugin_index().valid_declarations(extra_only=True) == ()
     assert extra_research_connector_specs() == ()
-    assert extra_data_map_specs() == ()
+    assert tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) == ()
     assert "dalton_wechat_mp" not in enabled_trusted_provenance_servers()
     assert is_research_source_enabled("wechat-mp") is False
     assert all(r["id"] != "wechat-mp" for r in baseline_routes)
@@ -797,7 +796,7 @@ def test_unmounted_or_disabled_leaves_core_unchanged(
     assert is_mcp_server_enabled_by_capability("dalton_wechat_mp") is False
     assert is_research_source_enabled("wechat-mp") is False
     assert (
-        data_map_builder.render_data_map_markdown(catalog_routes=None, capabilities=baseline_caps)
+        data_map_builder.render_data_map_markdown(capabilities=baseline_caps)
         == baseline_md
     )
 

@@ -543,7 +543,7 @@ async def test_bbg_health_check_and_status_recording(
     async def _noop_probe(**_kwargs: Any) -> dict[str, Any]:
         return {"latest_date": "2026-12-01"}
 
-    # 1a. When BBG capability is disabled, `bbg` is NOT probed and NOT added to catalog_routes
+    # 1a. When BBG capability is disabled, `bbg` is NOT probed
     _clean_env(monkeypatch, app_env="dalton")
     monkeypatch.setenv("DALTON_CAP_BBG", "false")
     rh_calls: list[tuple[str, str]] = []
@@ -553,7 +553,7 @@ async def test_bbg_health_check_and_status_recording(
         rh_calls.append((conn_id, op_name))
         return {"ok": True, "status": "ok", "as_of": "2026-12-01", "stale": False, "warnings": []}
 
-    results_off, cat_off = await data_map_health._execute_probes(
+    results_off = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -564,7 +564,6 @@ async def test_bbg_health_check_and_status_recording(
         research_host_caller=_rh_spy,
     )
     assert all(r["source_id"] != "bbg" for r in results_off)
-    assert cat_off is None
     assert all(conn_id != "bbg" for conn_id, _ in rh_calls)
 
     # 1b. Default probe entry when DALTON_RESEARCH_HOST_URL is unset fails closed with zero HTTP calls
@@ -577,7 +576,7 @@ async def test_bbg_health_check_and_status_recording(
             side_effect=AssertionError("Must not issue any outbound HTTP call when DALTON_RESEARCH_HOST_URL is unset"),
         )
         mp.setattr(httpx, "AsyncClient", http_spy)
-        results_unconf, _cat_unconf = await data_map_health._execute_probes(
+        results_unconf = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -622,7 +621,7 @@ async def test_bbg_health_check_and_status_recording(
                 "warnings": [_w],
             }
 
-        res_bad, cat_bad = await data_map_health._execute_probes(
+        res_bad = await data_map_health._execute_probes(
             clamped_timeout=5.0,
             clamped_concurrency=4,
             probe_web=_noop_probe,
@@ -632,7 +631,6 @@ async def test_bbg_health_check_and_status_recording(
             probe_conv=_noop_probe,
             research_host_caller=_rh_bad,
         )
-        assert cat_bad is None
         bbg_row = next(r for r in res_bad if r["source_id"] == "bbg")
         assert bbg_row["status"] == "unavailable"
         assert warn_text[:10] in (bbg_row["error_type"] or "")
@@ -663,7 +661,7 @@ async def test_bbg_health_check_and_status_recording(
             "warnings": [stale_warning],
         }
 
-    res_stale, cat_stale = await data_map_health._execute_probes(
+    res_stale = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,
@@ -674,7 +672,6 @@ async def test_bbg_health_check_and_status_recording(
         research_host_caller=_rh_stale,
     )
     assert bbg_stale_seen == ["list_series"]
-    assert cat_stale is None
     bbg_stale_row = next(r for r in res_stale if r["source_id"] == "bbg")
     assert bbg_stale_row["status"] == "available"
     assert bbg_stale_row["latest_date"] == "2026-11-24"
@@ -783,7 +780,7 @@ async def test_bbg_all_na_series_marked_no_data_and_unavailable_in_health(
             active_caps=frozenset({CapabilityId.BBG}),
         )
 
-    res_na, _cat_na = await data_map_health._execute_probes(
+    res_na = await data_map_health._execute_probes(
         clamped_timeout=5.0,
         clamped_concurrency=4,
         probe_web=_noop_probe,

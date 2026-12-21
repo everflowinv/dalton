@@ -33,7 +33,6 @@ from src.dalton.capabilities import (
     enabled_extra_plugin_dalton_specs,
     enabled_image_source_ids,
     enabled_trusted_provenance_servers,
-    extra_data_map_specs,
     is_bundle_enabled,
     is_bundled_plugin_enabled_by_capability,
     is_mcp_server_enabled_by_capability,
@@ -291,7 +290,7 @@ def test_parity_with_sources_yaml_provenance_and_health_probes(
     assert wx_decl is not None and wx_decl.is_valid
     assert wx_decl.capability_declared is False
     assert wx_decl.enabled_env == "DALTON_PLUGIN_WECHAT_MP_ENABLED"
-    assert len(wx_decl.data_map) == 1 and wx_decl.data_map[0].order == 1000
+    assert len(wx_decl.data_map) == 1 and wx_decl.data_map[0].order == 65
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +343,7 @@ def test_batch2_cutover_core_everflow_and_research_host_binding(
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
 
     assert enabled_extra_plugin_dalton_specs() == ()
-    assert extra_data_map_specs() == ()
+    assert tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) == ()
     core_trusted = enabled_trusted_provenance_servers()
     assert "dalton_alphaengine" not in core_trusted
     assert "dalton_wechat_mp" not in core_trusted
@@ -981,7 +980,6 @@ async def test_round2b_data_map_single_route_set_wiki_store_and_federated_behavi
     unmounted_routes = {
         r["id"]: r
         for r in data_map_builder.merge_catalog_routes(
-            catalog_routes=None,
             capabilities=frozenset(
                 {
                     CapabilityId.COMPANY_WIKI,
@@ -1005,8 +1003,7 @@ async def test_round2b_data_map_single_route_set_wiki_store_and_federated_behavi
         narrow_routes = [
             r["id"]
             for r in data_map_builder.merge_catalog_routes(
-                catalog_routes=None,
-                capabilities=frozenset({CapabilityId.COMPANY_WIKI}),
+                    capabilities=frozenset({CapabilityId.COMPANY_WIKI}),
             )
         ]
         assert "alphaengine" not in narrow_routes

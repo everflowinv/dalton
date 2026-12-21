@@ -99,7 +99,10 @@ async def build_agent_graph(
     # DALTON-HOOK(team-memory-toggle): resolve per-turn Team Memory switch from Postgres; data map follows deployment/tier availability only
     from src.dalton.access_tiers import is_internal_tier
     from src.dalton.capabilities import CapabilityId, has_capability
-    from src.dalton.data_map import warm_turn_data_map
+    from src.dalton.data_map import (  # DALTON-HOOK(data-map)
+        resolve_turn_server_reach,
+        warm_turn_data_map,
+    )
     from src.dalton.sharing import resolve_turn_team_memory_enabled
 
     caller_tier: str | None = None
@@ -119,16 +122,6 @@ async def build_agent_graph(
         and (caller_tier is None or is_internal_tier(caller_tier))
     )
 
-    # DALTON-HOOK(data-map): warm per-turn data map from Postgres daily cache (falls back to static unprobed map)
-    # DALTON-HOOK(x-search-direct): the x_search line follows x_search.enabled.
-    # DALTON-HOOK(research-source-access): omit external-unreadable research sources from <data_map> for external callers
-    await warm_turn_data_map(
-        search_api=getattr(config, "search_api", None),
-        x_search_enabled=bool(getattr(config, "x_search_enabled", False)),
-        team_memory_enabled=conversations_available,
-        caller_tier=caller_tier,
-    )
-
     # DALTON-HOOK(research-source-access): filter per-turn MCP registry & tool summary by caller tier
     from src.dalton.research_source_access import filter_mcp_registry_for_caller
 
@@ -139,6 +132,18 @@ async def build_agent_graph(
     )
     effective_tool_summary = (
         None if _mcp_filtered else getattr(session, "mcp_tool_summary", None)
+    )
+
+    # DALTON-HOOK(data-map): compute allowed connectors from turn reach and warm data map from Postgres daily cache
+    # DALTON-HOOK(x-search-direct): the x_search line follows x_search.enabled.
+    # DALTON-HOOK(research-source-access): omit external-unreadable research sources from <data_map> for external callers
+    allowed_connectors = resolve_turn_server_reach(effective_mcp_registry, None)
+    await warm_turn_data_map(
+        search_api=getattr(config, "search_api", None),
+        x_search_enabled=bool(getattr(config, "x_search_enabled", False)),
+        team_memory_enabled=conversations_available,
+        caller_tier=caller_tier,
+        allowed_connectors=allowed_connectors,
     )
 
     inner_agent = builder.build(

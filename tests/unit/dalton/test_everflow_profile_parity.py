@@ -35,6 +35,7 @@ from src.dalton.data_map import builder as data_map_builder
 from tests.unit.dalton.unit_fixtures import (
     assert_or_update_json as _shared_assert_or_update_json,
     assert_or_update_text as _shared_assert_or_update_text,
+    LOOPBACK_RESEARCH_HOST_URL,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -65,6 +66,7 @@ def _isolated_subprocess_env(app_env: str, empty_home: Path) -> dict[str, str]:
         "LANGCHAIN_TRACING_V2": "false",
         "LANGCHAIN_TRACING": "false",
         "DALTON_EXTRA_PLUGINS_DIR": str(EXTRA_PLUGINS_DIR),
+        "DALTON_RESEARCH_HOST_URL": LOOPBACK_RESEARCH_HOST_URL,
     }
     return env
 
@@ -229,6 +231,7 @@ def test_data_map_render_when_tiktoken_vocab_unavailable(
     """When tiktoken cannot load o200k_base (offline/no cache), data-map rendering falls back cleanly."""
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", LOOPBACK_RESEARCH_HOST_URL)
     failing_get_encoding = create_autospec(
         tiktoken.get_encoding,
         side_effect=OSError("offline: o200k_base vocab unavailable"),

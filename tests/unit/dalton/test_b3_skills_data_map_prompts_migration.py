@@ -723,18 +723,8 @@ class TestDataMapD046AndFiltering:
     ) -> None:
         _clean_env(monkeypatch, app_env="core")
 
-        # Live catalog routes without enabled sub-sources (and core_section2=false routes) are filtered out in Core
-        live_routes = [
-            {"id": "all", "category": "research"},
-            {"id": "alphaengine", "category": "research"},
-            {"id": "guidepoint", "category": "research"},
-            {"id": "sec", "category": "finance"},
-            {"id": "custom-bridge-route", "category": "research"},
-        ]
-        assert map_builder.merge_catalog_routes(catalog_routes=live_routes) == []
-
         # Core default enables open-source company-wiki (and federated `all` over it) with zero proprietary text
-        default_core_routes = [r["id"] for r in map_builder.merge_catalog_routes(catalog_routes=None)]
+        default_core_routes = [r["id"] for r in map_builder.merge_catalog_routes()]
         assert default_core_routes == ["all", "company-wiki"]
         rendered_static_default = map_builder.render_static_data_map_markdown(
             team_memory_enabled=True,
@@ -752,8 +742,7 @@ class TestDataMapD046AndFiltering:
 
         # When company_wiki is explicitly disabled in Core, no research connector routes remain
         monkeypatch.setenv("DALTON_CAP_COMPANY_WIKI", "false")
-        assert map_builder.merge_catalog_routes(catalog_routes=live_routes) == []
-        assert map_builder.merge_catalog_routes(catalog_routes=None) == []
+        assert map_builder.merge_catalog_routes() == []
         rendered_static = map_builder.render_static_data_map_markdown(
             team_memory_enabled=True,
         )
@@ -782,7 +771,7 @@ class TestDataMapD046AndFiltering:
                 / "extra_plugins"
             ),
         )
-        partial_routes = [r["id"] for r in map_builder.merge_catalog_routes(catalog_routes=None)]
+        partial_routes = [r["id"] for r in map_builder.merge_catalog_routes()]
         assert "alphaengine" in partial_routes
         assert "transcript" in partial_routes
         assert "company-wiki" in partial_routes
@@ -797,7 +786,6 @@ class TestDataMapD046AndFiltering:
         explicit_core_routes = [
             r["id"]
             for r in map_builder.merge_catalog_routes(
-                catalog_routes=None,
                 capabilities=frozenset({CapabilityId.ALPHAENGINE}),
             )
         ]
@@ -812,7 +800,7 @@ class TestDataMapD046AndFiltering:
         # Core default (company_wiki alone) -> `all` route narrows copy (no AE/GP/四库/专家)
         _clean_env(monkeypatch, app_env="core")
         wiki_only_routes = {
-            r["id"]: r for r in map_builder.merge_catalog_routes(catalog_routes=None)
+            r["id"]: r for r in map_builder.merge_catalog_routes()
         }
         assert list(wiki_only_routes) == ["all", "company-wiki"]
         all_text = f"{wiki_only_routes['all']['rules']} {wiki_only_routes['all']['description']}"
@@ -825,7 +813,6 @@ class TestDataMapD046AndFiltering:
         ef_no_subsources = [
             r["id"]
             for r in map_builder.merge_catalog_routes(
-                catalog_routes=None,
                 capabilities=frozenset(),
             )
         ]
@@ -833,7 +820,6 @@ class TestDataMapD046AndFiltering:
         ef_ae_only = [
             r["id"]
             for r in map_builder.merge_catalog_routes(
-                catalog_routes=None,
                 capabilities=frozenset({CapabilityId.ALPHAENGINE}),
             )
         ]
@@ -931,82 +917,22 @@ class TestDataMapD046AndFiltering:
                 return_value={"card_count": 100, "latest_date": "2026-11-18"},
             ),
         )
-        saved_catalog_routes = [
-            {"id": "alphaengine", "category": "research", "title": "卖方研报"},
-            {"id": "dynamic-live-route", "category": "research", "title": "动态新源"},
-            {"id": "custom-handoff-route", "category": "research", "title": "转交过滤源"},
-        ]
-        recorded_queries: list[tuple[str, Any]] = []
-        scoped_route_rows: list[dict[str, Any]] = [
-            {
-                "capabilities_fingerprint": fp,
-                "cache_date": date(2026, 11, 22),
-                "updated_at": datetime(2026, 11, 22, 12, 0, tzinfo=UTC),
-                "payload": {
-                    "catalog_routes": saved_catalog_routes,
-                },
-            }
-        ]
-
-        class _RecordingCursor:
-            def __init__(self) -> None:
-                self._row: dict[str, Any] | None = None
-
-            async def __aenter__(self) -> _RecordingCursor:
-                return self
-
-            async def __aexit__(self, *args: Any) -> bool:
-                return False
-
-            async def execute(self, sql: str, params: Any = None) -> None:
-                recorded_queries.append((sql, params))
-                if "dalton_data_map_scoped_cache" in sql:
-                    target_fp = params[0] if params else None
-                    matching = [
-                        r for r in scoped_route_rows if r["capabilities_fingerprint"] == target_fp
-                    ]
-                    matching.sort(key=lambda r: (r["cache_date"], r["updated_at"]), reverse=True)
-                    self._row = {"payload": matching[0]["payload"]} if matching else None
-                else:
-                    self._row = None
-
-            async def fetchone(self) -> dict[str, Any] | None:
-                return self._row
-
-        class _FakeConn:
-            def cursor(self, row_factory: Any = None) -> _RecordingCursor:
-                _ = row_factory
-                return _RecordingCursor()
-
-        from contextlib import asynccontextmanager
-
-        @asynccontextmanager
-        async def _fake_get_db_connection(conn: Any = None):
-            _ = conn
-            yield _FakeConn()
-
-        monkeypatch.setattr(db_data_map, "get_db_connection", _fake_get_db_connection)
         probe_spy = create_autospec(
             map_health.run_all_health_checks,
             side_effect=AssertionError("Must not re-probe external sources when <24h health exists"),
         )
         monkeypatch.setattr(map_health, "run_all_health_checks", probe_spy)
 
-        # First startup after d046 upgrade: scoped cache empty, <24h health rows exist -> backfill!
+        # First startup after d046 upgrade: scoped cache empty, <24h health rows exist -> backfill from PluginIndex!
         res1 = await map_health.run_startup_health_check_once()
         assert res1 is not None
         assert res1["skipped"] == "backfilled_from_health"
         assert res1["backfilled"] is True
         assert probe_spy.await_count == 0
         assert (map_builder.today_cache_date(), fp) in stored_scoped
-        assert any(
-            "dalton_data_map_scoped_cache" in sql
-            and "capabilities_fingerprint" in sql
-            and params == (fp,)
-            for sql, params in recorded_queries
-        ), f"Expected fingerprint-filtered scoped cache query, got {recorded_queries}"
+        assert "catalog_routes" not in stored_scoped[(map_builder.today_cache_date(), fp)]["payload"]
 
-        # Subsequent turn reads the backfilled scoped cache (with live health status; unknown legacy bridge routes dropped)
+        # Subsequent turn reads the backfilled scoped cache (with live health status; rendered strictly from PluginIndex)
         dm = await map_builder.get_or_build_data_map_markdown(
             x_search_enabled=True,
             team_memory_enabled=True,
@@ -1014,8 +940,6 @@ class TestDataMapD046AndFiltering:
         assert dm == stored_scoped[(map_builder.today_cache_date(), fp)]["rendered_markdown"]
         assert "`x_search`(X社媒检索|可用)" in dm
         assert "`alphaengine`" in dm and "可用" in dm
-        assert "`dynamic-live-route`" not in dm
-        assert "`custom-handoff-route`" not in dm
         assert "Dalton 数据地图" in dm
 
         # Second startup check sees today's scoped cache -> already_cached
@@ -1023,153 +947,6 @@ class TestDataMapD046AndFiltering:
         assert res2 is not None
         assert res2["skipped"] == "already_cached"
         assert probe_spy.await_count == 0
-
-    @pytest.mark.asyncio
-    async def test_get_latest_cached_route_metadata_isolates_by_capabilities_fingerprint(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from contextlib import asynccontextmanager
-        from datetime import UTC, datetime
-
-        _clean_env(monkeypatch, app_env="dalton")
-        everflow_fp = capabilities_fingerprint()
-        _clean_env(monkeypatch, app_env="core")
-        core_fp = capabilities_fingerprint()
-        assert everflow_fp != core_fp
-
-        # Core row is NEWER than Everflow row in the same shared database
-        rows = [
-            {
-                "capabilities_fingerprint": core_fp,
-                "cache_date": date(2026, 11, 23),
-                "updated_at": datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
-                "payload": {
-                    "catalog_routes": [{"id": "core-only-route", "category": "public", "title": "公开源"}],
-                },
-            },
-            {
-                "capabilities_fingerprint": everflow_fp,
-                "cache_date": date(2026, 11, 22),
-                "updated_at": datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
-                "payload": {
-                    "catalog_routes": [{"id": "everflow-route", "category": "research", "title": "卖方研报"}],
-                },
-            },
-        ]
-        recorded: list[tuple[str, Any]] = []
-
-        class _FilteringCursor:
-            def __init__(self) -> None:
-                self._row: dict[str, Any] | None = None
-
-            async def __aenter__(self) -> _FilteringCursor:
-                return self
-
-            async def __aexit__(self, *args: Any) -> bool:
-                return False
-
-            async def execute(self, sql: str, params: Any = None) -> None:
-                recorded.append((sql, params))
-                if "dalton_data_map_scoped_cache" in sql:
-                    assert "capabilities_fingerprint" in sql
-                    target_fp = params[0] if params else None
-                    matching = [r for r in rows if r["capabilities_fingerprint"] == target_fp]
-                    matching.sort(key=lambda r: (r["cache_date"], r["updated_at"]), reverse=True)
-                    self._row = {"payload": matching[0]["payload"]} if matching else None
-                else:
-                    self._row = None
-
-            async def fetchone(self) -> dict[str, Any] | None:
-                return self._row
-
-        class _FakeConn:
-            def cursor(self, row_factory: Any = None) -> _FilteringCursor:
-                _ = row_factory
-                return _FilteringCursor()
-
-        @asynccontextmanager
-        async def _fake_get_db_connection(conn: Any = None):
-            _ = conn
-            yield _FakeConn()
-
-        monkeypatch.setattr(db_data_map, "get_db_connection", _fake_get_db_connection)
-
-        # In Everflow, must pick the older Everflow row and ignore the newer Core row
-        _clean_env(monkeypatch, app_env="dalton")
-        ef_catalog = await db_data_map.get_latest_cached_route_metadata()
-        assert ef_catalog == [{"id": "everflow-route", "category": "research", "title": "卖方研报"}]
-        assert recorded[-1][1] == (everflow_fp,)
-
-        # In Core, must pick the Core row and ignore the Everflow row
-        _clean_env(monkeypatch, app_env="core")
-        core_catalog = await db_data_map.get_latest_cached_route_metadata()
-        assert core_catalog == [{"id": "core-only-route", "category": "public", "title": "公开源"}]
-        assert recorded[-1][1] == (core_fp,)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("scoped", "expected", "expected_queries"),
-        [
-            # Newest scoped row without a catalog: build from PluginIndex, never read the legacy table.
-            ({"payload": {"handoff_routes": []}}, None, 1),
-            # Newest scoped row whose payload is not an object: same.
-            ({"payload": []}, None, 1),
-            # Scoped table unreadable: same.
-            (RuntimeError("timeout"), None, 1),
-            # No scoped row at all: the legacy table still supplies the catalog.
-            (None, [{"id": "legacy-route"}], 2),
-        ],
-    )
-    async def test_newest_scoped_row_decides_the_startup_catalog(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        scoped: Any,
-        expected: Any,
-        expected_queries: int,
-    ) -> None:
-        from contextlib import asynccontextmanager
-
-        _clean_env(monkeypatch, app_env="dalton")
-        executed: list[str] = []
-
-        class _Cursor:
-            def __init__(self) -> None:
-                self._row: Any = None
-
-            async def __aenter__(self) -> "_Cursor":
-                return self
-
-            async def __aexit__(self, *args: Any) -> bool:
-                return False
-
-            async def execute(self, sql: str, params: Any = None) -> None:
-                _ = params
-                executed.append(sql)
-                if "dalton_data_map_scoped_cache" in sql:
-                    if isinstance(scoped, Exception):
-                        raise scoped
-                    self._row = scoped
-                else:
-                    assert "dalton_data_map_cache" in sql
-                    self._row = {"payload": {"catalog_routes": [{"id": "legacy-route"}]}}
-
-            async def fetchone(self) -> Any:
-                return self._row
-
-        class _Conn:
-            def cursor(self, row_factory: Any = None) -> _Cursor:
-                _ = row_factory
-                return _Cursor()
-
-        @asynccontextmanager
-        async def _fake_get_db_connection(conn: Any = None):
-            _ = conn
-            yield _Conn()
-
-        monkeypatch.setattr(db_data_map, "get_db_connection", _fake_get_db_connection)
-        assert await db_data_map.get_latest_cached_route_metadata() == expected
-        assert len(executed) == expected_queries
 
     @pytest.mark.asyncio
     async def test_refresh_daily_data_map_skips_archive_stats_in_core(

@@ -16,10 +16,10 @@ import pytest
 
 from src.dalton import access_tiers, plugin_loader
 from src.dalton.capabilities import (
+    enabled_extra_plugin_dalton_specs,
     CapabilityId,
     capabilities_fingerprint,
     effective_capabilities,
-    extra_data_map_specs,
     enabled_image_source_ids,
     enabled_trusted_provenance_servers,
     extra_internal_library_servers,
@@ -276,7 +276,7 @@ class TestExtraPluginEnablementAndCapabilities:
         assert "dalton_acme_notes" not in enabled_trusted_provenance_servers()
         assert extra_internal_library_servers() == ()
         assert extra_research_connector_specs() == ()
-        assert extra_data_map_specs() == ()
+        assert tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) == ()
         assert enabled_image_source_ids() == frozenset()
         assert is_research_source_enabled("acme-notes") is False
         assert load_plugin_index().get_by_route_id("company-wiki") is not None
@@ -615,19 +615,18 @@ class TestExtraPluginDataMapAndHealth:
 
         # Disabled in Core -> absent from data map.
         core_caps = effective_capabilities()
-        routes_off = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=core_caps)
+        routes_off = data_map_builder.merge_catalog_routes(capabilities=core_caps)
         assert all(r["id"] != "acme-notes" for r in routes_off)
 
         # Enabled in Core -> appears in routes, rendered markdown with server name, and `all` description.
         monkeypatch.setenv("DALTON_PLUGIN_ACME_NOTES_ENABLED", "1")
-        routes_on = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=core_caps)
+        routes_on = data_map_builder.merge_catalog_routes(capabilities=core_caps)
         acme_row = next((r for r in routes_on if r["id"] == "acme-notes"), None)
         assert acme_row is not None
         assert acme_row["title"] == "Acme Notes"
         assert acme_row["server_name"] == "dalton_acme_notes"
 
         md = data_map_builder.render_data_map_markdown(
-            catalog_routes=None,
             health_map={"acme-notes": {"status": "available"}},
             capabilities=core_caps,
         )
@@ -637,7 +636,7 @@ class TestExtraPluginDataMapAndHealth:
 
         # Without connector.py -> treated as disabled and absent from data map.
         _write_acme_plugin(extra_root, with_connector_py=False)
-        routes_no_conn = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=core_caps)
+        routes_no_conn = data_map_builder.merge_catalog_routes(capabilities=core_caps)
         assert all(r["id"] != "acme-notes" for r in routes_no_conn)
 
         # Restore connector.py; Everflow full capabilities + research-host enabled -> full `all` copy includes Acme Notes.
@@ -645,7 +644,7 @@ class TestExtraPluginDataMapAndHealth:
         monkeypatch.setenv("APP_ENV", "dalton")
         monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
         ef_caps = effective_capabilities()
-        ef_routes = data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=ef_caps)
+        ef_routes = data_map_builder.merge_catalog_routes(capabilities=ef_caps)
         all_row = next(r for r in ef_routes if r["id"] == "all")
         assert "+Acme Notes" in all_row["rules"]
         assert "Acme Notes联搜" in all_row["description"]
@@ -1067,7 +1066,7 @@ class TestResearchHostStartupBindingHTTP:
 
         assert is_bundled_plugin_enabled_by_capability("acme-notes") is False
         assert is_research_source_enabled("acme-notes") is False
-        assert extra_data_map_specs() == ()
+        assert tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) == ()
 
         cfg = ResearchHostConfig(
             data_root=tmp_path / "rh_data_missing",
@@ -1236,7 +1235,7 @@ class TestResearchHostStartupBindingHTTP:
             assert is_bundled_plugin_enabled_by_capability(bad_name) is False
             assert is_research_source_enabled(bad_route) is False
         assert {s.plugin_name for s in enabled_rc} == {"acme-notes"}
-        assert {dm.id for s in extra_data_map_specs() for dm in s.data_map} == {"acme-notes"}
+        assert {dm.id for s in tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) for dm in s.data_map} == {"acme-notes"}
         assert "spoof-builtin" not in enabled_image_source_ids()
         assert "spoof-user" not in enabled_image_source_ids()
         assert "spoof-peer" not in enabled_image_source_ids()
@@ -1429,7 +1428,7 @@ def register(registry: Any, config: Any) -> None:
             assert is_research_source_enabled(bad_name) is False
 
         assert {s.plugin_name for s in extra_research_connector_specs()} == {"acme-notes"}
-        assert {dm.id for s in extra_data_map_specs() for dm in s.data_map} == {"acme-notes"}
+        assert {dm.id for s in tuple(d for d in enabled_extra_plugin_dalton_specs() if d.data_map) for dm in s.data_map} == {"acme-notes"}
         trusted_conflict = enabled_trusted_provenance_servers()
         assert "dalton_acme_notes" in trusted_conflict
         assert "dalton_hijack_wiki" not in trusted_conflict
@@ -1444,11 +1443,11 @@ def register(registry: Any, config: Any) -> None:
         assert "dalton_hijack_peer" not in loaded_mcp_names
 
         core_caps = effective_capabilities()
-        dm_ids = {r["id"] for r in data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=core_caps)}
+        dm_ids = {r["id"] for r in data_map_builder.merge_catalog_routes(capabilities=core_caps)}
         assert "acme-notes" in dm_ids
         assert "hijack-wiki" not in dm_ids
         assert "hijack-peer" not in dm_ids
-        dm_md = data_map_builder.render_data_map_markdown(catalog_routes=None, capabilities=core_caps)
+        dm_md = data_map_builder.render_data_map_markdown(capabilities=core_caps)
         assert "hijack-wiki" not in dm_md
         assert "hijack-peer" not in dm_md
         assert "dalton_hijack_peer" not in dm_md
@@ -1528,7 +1527,7 @@ def register(registry: Any, config: Any) -> None:
         assert is_mcp_server_enabled_by_capability("dalton_hijack_peer") is True
         assert is_bundled_plugin_enabled_by_capability("hijack-wiki") is False
         fixed_dm_ids = {
-            r["id"] for r in data_map_builder.merge_catalog_routes(catalog_routes=None, capabilities=core_caps)
+            r["id"] for r in data_map_builder.merge_catalog_routes(capabilities=core_caps)
         }
         assert "hijack-peer" in fixed_dm_ids
         assert "hijack-wiki" not in fixed_dm_ids
@@ -1667,8 +1666,7 @@ def register(registry: Any, config: Any) -> None:
         dm_ids = {
             r["id"]
             for r in data_map_builder.merge_catalog_routes(
-                catalog_routes=None,
-                capabilities=effective_capabilities(),
+                    capabilities=effective_capabilities(),
             )
         }
         assert "plain-notes" in dm_ids

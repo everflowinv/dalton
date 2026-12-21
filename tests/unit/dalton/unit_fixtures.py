@@ -13,6 +13,10 @@ import pytest
 from tests.unit.packs.deployment import runs
 
 
+# Loopback research-host URL shared by the snapshot captures that load research-host connectors.
+LOOPBACK_RESEARCH_HOST_URL = "http://127.0.0.1:8951"
+
+
 def offline_data_map_token_estimate(markdown: str) -> int:
     """Deterministic offline token estimate matching ``builder.py`` fallback."""
     return max(1, len(markdown) // 2)
