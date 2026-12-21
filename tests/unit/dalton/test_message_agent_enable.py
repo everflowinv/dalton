@@ -385,3 +385,67 @@ async def test_message_agent_tool_surfaces_channel_bound_refusal() -> None:
     assert artifact["reason"] == "channel_bound"
     assert artifact["thread_id"] == TARGET
     assert artifact["title"] == "Feishu Chat"
+
+
+@pytest.mark.asyncio
+async def test_agent_message_verdict_refuses_channel_bound_target_at_delivery() -> None:
+    """Delivery-time verdict re-checks channel binding and returns ``NotOwed``."""
+    from src.server.services.report_back import agent_message as rb
+    from src.server.services.report_back.notify_turn import NotOwed
+
+    job = {
+        "conversation_thread_id": TARGET,
+        "payload": {
+            "sender_thread_id": SENDER,
+            "sender_kind": "home",
+            "message_id": "m-delivery-1",
+            "text": "late update",
+        },
+    }
+    target_row = _thread_row(TARGET)
+    is_bound = create_autospec(guard.is_channel_bound, return_value=True)
+    shown_one = create_autospec(rb.shown_one, return_value="sender-1234")
+
+    with (
+        patch.object(rb, "receiving_thread", create_autospec(rb.receiving_thread, return_value=target_row)),
+        patch.object(guard, "is_channel_bound", is_bound),
+        patch.object(rb, "shown_one", shown_one),
+    ):
+        verdict = await rb.agent_message_verdict(job)
+
+    assert isinstance(verdict, NotOwed)
+    assert verdict.reason == "its thread is connected to an outside chat app"
+    is_bound.assert_awaited_once_with(TARGET)
+    shown_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_agent_message_verdict_allows_unbound_target_at_delivery() -> None:
+    """Unbound target proceeds to ``OwedNotice`` as usual."""
+    from src.server.services.report_back import agent_message as rb
+
+    job = {
+        "conversation_thread_id": TARGET,
+        "payload": {
+            "sender_thread_id": SENDER,
+            "sender_kind": "home",
+            "message_id": "m-delivery-2",
+            "text": "ok update",
+        },
+    }
+    target_row = _thread_row(TARGET)
+    is_bound = create_autospec(guard.is_channel_bound, return_value=False)
+    shown_one = create_autospec(rb.shown_one, return_value="sender-1234")
+
+    with (
+        patch.object(rb, "receiving_thread", create_autospec(rb.receiving_thread, return_value=target_row)),
+        patch.object(guard, "is_channel_bound", is_bound),
+        patch.object(rb, "shown_one", shown_one),
+    ):
+        verdict = await rb.agent_message_verdict(job)
+
+    assert isinstance(verdict, rb.OwedNotice)
+    assert verdict.user_id == USER
+    assert verdict.workspace_id == WS
+    is_bound.assert_awaited_once_with(TARGET)
+    shown_one.assert_awaited_once_with(SENDER)
