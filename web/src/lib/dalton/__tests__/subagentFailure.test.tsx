@@ -30,7 +30,7 @@ import { putTaskRun, runsOfTask, taskRunFromWire, type TaskRun, type TaskRunInde
 import type { SSEEvent, StreamProcessorRefs, SubagentHistoryData, TaskRefs } from '@/pages/ChatAgent/session/types';
 import * as chatApi from '@/pages/ChatAgent/utils/api';
 import { renderSubagentErrorBanner, subagentRowFailureText } from '../subagentFailure';
-import { resolveSubagentFailureReason, withCurrentRunError } from '../subagentFailureFrame';
+import { recordSubagentErrorEvent, resolveSubagentFailureReason, withCurrentRunError } from '../subagentFailureFrame';
 
 vi.mock('@/pages/ChatAgent/components/Markdown', () => ({
   default: ({ content }: { content: string }) => <span>{content}</span>,
@@ -1120,5 +1120,24 @@ describe('subagentFailure — completed guard, non-model errors, and resume clea
     expect('errorType' in (strippedA ?? {})).toBe(false);
     expect('errorFrame' in (strippedA ?? {})).toBe(false);
     expect('errorRunId' in (strippedA ?? {})).toBe(false);
+  });
+});
+
+describe('failure fields replace as one group', () => {
+  it('a later failure without a frame clears the earlier frame', () => {
+    const putRun = vi.fn();
+    const first = recordSubagentErrorEvent(
+      { _runId: 'r1', error_type: 'rate_limit', error_frame: { status: 429 } }, 't1', '限流', 'r1', putRun,
+    );
+    const second = recordSubagentErrorEvent({ _runId: 'r2' }, 't1', '普通失败', 'r2', putRun);
+    const card = { ...first, ...second };
+    expect(card).toMatchObject({ error: '普通失败', errorRunId: 'r2' });
+    expect(card.errorFrame).toBeUndefined();
+    expect(card.errorType).toBeUndefined();
+  });
+
+  it('a failure without a run id clears the earlier run stamp', () => {
+    const patch = recordSubagentErrorEvent({}, 't1', '失败', 'r2', vi.fn());
+    expect(patch).toHaveProperty('errorRunId', undefined);
   });
 });

@@ -22,11 +22,11 @@ export function useAgentReader(
   const worker = t('chatView:chat.worker');
   const project = useMemo(() => createAgentProjector(worker), [worker]);
   return useCallback((id: string) => {
-    const latest = latestRun(runsOf?.(id) ?? []);
+    const latest = latestRun(runsOf?.(id) ?? []); // DALTON-HOOK(subagent-upstream-failure)
     const card = withCurrentRunError(cards[`subagent-${id}`]?.subagentData, latest?.runId); // DALTON-HOOK(subagent-upstream-failure)
     // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel (or card drill-in fallback) over admission model
     const model = resolveSubagentDisplayModel(
-      latest,
+      latest, // DALTON-HOOK(subagent-upstream-failure)
       card?.finalModel as AgentInfo['model'] | undefined,
     );
     return project(id, card, history?.[id], model);

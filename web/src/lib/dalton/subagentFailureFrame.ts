@@ -17,10 +17,12 @@ export function buildSubagentErrorCardPatch(
 ): Record<string, unknown> | undefined {
   const errorFrame = readSubagentErrorFrame(rawErrorFrame);
   if (!errMsg && !errorFrame) return undefined;
+  // The failure fields are replaced as one group so a field missing from this
+  // event never keeps a value from an earlier failure.
   return {
-    ...(errMsg ? { error: errMsg } : {}),
-    ...(errorType ? { errorType } : {}),
-    ...(errorFrame ? { errorFrame } : {}),
+    error: errMsg || undefined,
+    errorType: errorType || undefined,
+    errorFrame,
   };
 }
 
@@ -107,7 +109,7 @@ export function recordSubagentErrorEvent(
   const eventRunId = [event._runId, event.task_run_id, event.run_id].find(
     (v): v is string => typeof v === 'string' && v.length > 0,
   );
-  if (!eventRunId) return cardPatch;
+  if (!eventRunId) return cardPatch ? { ...cardPatch, errorRunId: undefined } : undefined;
   const errorFrame = readSubagentErrorFrame(event.error_frame);
   if (errorFrame) putRun(eventRunId, { taskId, errorFrame });
   if (currentLatestRunId && currentLatestRunId !== eventRunId) return undefined;
