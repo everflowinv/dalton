@@ -536,16 +536,16 @@ def format_quota_cooldown_message(
     expires_at: float | int | None,
 ) -> str:
     """Format an actionable pre-dispatch quota exhaustion message in the deployment timezone."""
-    ts = (
-        float(expires_at)
-        if isinstance(expires_at, (int, float))
-        else time.time() + DEFAULT_QUOTA_EXHAUSTION_TTL_SECONDS
-    )
-    when = _format_deployment_recovery_time(ts)
     label = model_name or "当前模型"
+    if isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool):
+        when = _format_deployment_recovery_time(float(expires_at))
+        return (
+            f"{label} 的订阅额度已用完，预计 {when} 恢复；"
+            "可以换用其他模型派发，或等恢复后再派"
+        )
     return (
-        f"{label} 的订阅额度已用完，预计 {when} 恢复；"
-        "可以换用其他模型派发，或等恢复后再派"
+        f"{label} 的订阅额度已用完；"
+        "可以换用其他模型派发，或稍后再派"
     )
 
 
@@ -581,13 +581,10 @@ def format_cooldown_refusal_message(
     if reason == "plan_limit" and not isinstance(expires_at, (int, float)):
         return f"{label} 的订阅额度已用完；{tail_wait}"
     if shared_antigravity_vendor:
-        ts = (
-            float(expires_at)
-            if isinstance(expires_at, (int, float))
-            else time.time() + DEFAULT_QUOTA_EXHAUSTION_TTL_SECONDS
-        )
-        when = _format_deployment_recovery_time(ts)
-        return f"{label} 的订阅额度已用完，预计 {when} 恢复；{tail_wait}"
+        if isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool):
+            when = _format_deployment_recovery_time(float(expires_at))
+            return f"{label} 的订阅额度已用完，预计 {when} 恢复；{tail_wait}"
+        return f"{label} 的订阅额度已用完；{tail_later}"
     return format_quota_cooldown_message(label, expires_at)
 
 
@@ -636,6 +633,9 @@ async def check_oauth_quota_cooldown_info(
     refusal_raw = data.get("refusal")
     reason: str | None = _extract_cooldown_record_reason(data)
     reset_at: float | int | None = expires_at
+    if "provider_reset_at" in data:
+        parsed_pr = _parse_stored_provider_reset_at(data.get("provider_reset_at"))
+        reset_at = parsed_pr.timestamp() if parsed_pr is not None else None
     if isinstance(refusal_raw, dict):
         raw_reason = refusal_raw.get("reason")
         if isinstance(raw_reason, str) and raw_reason:
@@ -830,6 +830,13 @@ def build_benched_refusal(
     frozen_refusal, expires_at = mw._freeze_cooldown_refusal(orig_exc, remaining_s)
     if isinstance(frozen_refusal, ProviderRefusal) and frozen_refusal.reason == "plan_limit":
         eff_status = status if isinstance(status, int) else 429
+        if reset_at_synthetic and frozen_refusal.until is not None:
+            frozen_refusal = ProviderRefusal(
+                frozen_refusal.reason,
+                tier=frozen_refusal.tier,
+                window=frozen_refusal.window,
+                until=None,
+            )
         until_dt = frozen_refusal.until
         exp_ts = until_dt.timestamp() if until_dt is not None else None
         msg = format_cooldown_refusal_message(
@@ -1116,6 +1123,21 @@ def parse_provider_reset_value(
         return None
 
 
+def _anthropic_reset_headers_for_window(window: Any) -> tuple[str, ...]:
+    """Return Anthropic reset headers in priority order for the refused quota window."""
+    if window == "five_hour":
+        return (
+            "anthropic-ratelimit-unified-5h-reset",
+            "anthropic-ratelimit-unified-reset",
+        )
+    if isinstance(window, str) and window.startswith("seven_day"):
+        return (
+            "anthropic-ratelimit-unified-7d-reset",
+            "anthropic-ratelimit-unified-reset",
+        )
+    return ("anthropic-ratelimit-unified-reset",)
+
+
 def extract_provider_reset_at(
     exc: BaseException, orig_refusal: Any, *, now_epoch: float
 ) -> datetime | None:
@@ -1123,6 +1145,7 @@ def extract_provider_reset_at(
     if bool(getattr(exc, "_dalton_reset_at_synthetic", False)):
         return None
     candidates: list[datetime] = []
+    window_reset: datetime | None = None
     orig_until = getattr(orig_refusal, "until", None) if orig_refusal is not None else None
     if isinstance(orig_until, datetime):
         dt_utc = (
@@ -1175,21 +1198,25 @@ def extract_provider_reset_at(
                     candidates.append(
                         datetime.fromtimestamp(now_epoch + parsed_ra, tz=timezone.utc)
                     )
-            for hdr in (
-                "anthropic-ratelimit-unified-5h-reset",
-                "anthropic-ratelimit-unified-7d-reset",
-                "anthropic-ratelimit-unified-reset",
+            for hdr in _anthropic_reset_headers_for_window(
+                getattr(orig_refusal, "window", None)
             ):
                 parsed_hdr = parse_provider_reset_value(
                     headers.get(hdr), now_epoch
                 )
                 if parsed_hdr is not None:
                     candidates.append(parsed_hdr)
+                    if hdr != "anthropic-ratelimit-unified-reset" and window_reset is None:
+                        window_reset = parsed_hdr
+                    break
         parsed_reset = parse_provider_reset_value(
             _extract_resets_at_raw(current), now_epoch
         )
         if parsed_reset is not None:
             candidates.append(parsed_reset)
+    if window_reset is not None:
+        # The refused window's own reset header wins over the broader unified one.
+        return window_reset
     return max(candidates) if candidates else None
 
 
@@ -1231,11 +1258,33 @@ def evaluate_cooldown(
             setattr(exc, "_dalton_provider_reset_at", provider_reset_dt)
         except Exception:
             pass
+        if (
+            isinstance(frozen_refusal, _pe.ProviderRefusal)
+            and frozen_refusal.reason == "plan_limit"
+            and frozen_refusal.until != provider_reset_dt
+        ):
+            frozen_refusal = _pe.ProviderRefusal(
+                frozen_refusal.reason,
+                tier=frozen_refusal.tier,
+                window=frozen_refusal.window,
+                until=provider_reset_dt,
+            )
     else:
         try:
             setattr(exc, "_dalton_reset_at_synthetic", True)
         except Exception:
             pass
+        if (
+            isinstance(frozen_refusal, _pe.ProviderRefusal)
+            and frozen_refusal.reason == "plan_limit"
+            and frozen_refusal.until is not None
+        ):
+            frozen_refusal = _pe.ProviderRefusal(
+                frozen_refusal.reason,
+                tier=frozen_refusal.tier,
+                window=frozen_refusal.window,
+                until=None,
+            )
     return horizon, frozen_refusal, frozen_expires_at
 
 
@@ -1330,7 +1379,11 @@ def apply_remote_quota_state(
     msg_ts = (
         refusal_until_ts
         if provider_refusal.reason == "plan_limit"
-        else (exp_ts if isinstance(expires_at, (int, float)) else None)
+        else (
+            provider_reset_dt.timestamp()
+            if provider_reset_dt is not None
+            else (exp_ts if legacy_unstructured else None)
+        )
     )
     msg = str(
         data.get("message")

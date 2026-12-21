@@ -93,7 +93,9 @@ async def search(
             status_code=422, detail=f"q must be 1 to {MAX_QUERY_CHARS} characters"
         )
     try:
-        return await search_service.search(
+        from src.dalton.database.thread_handles import search_with_colleague_handles  # DALTON-HOOK(colleague-dispatch)
+        return await search_with_colleague_handles(  # DALTON-HOOK(colleague-dispatch)
+            search_service.search,  # DALTON-HOOK(colleague-dispatch)
             user_id,
             q,
             kinds=_kinds(kinds),
