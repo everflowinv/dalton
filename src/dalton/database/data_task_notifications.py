@@ -25,7 +25,6 @@ from src.dalton.data_jobs.container_runner import (
     build_path_map,
     read_validated_run_json_metadata,
 )
-from src.dalton.data_jobs.manifest import discord_mirror_enabled
 from src.dalton.data_jobs.notification_payloads import (
     DataTaskArtifactError,
     DataTaskArtifactNotFoundError,
@@ -33,11 +32,12 @@ from src.dalton.data_jobs.notification_payloads import (
     DataTaskNotificationError,
     ResolvedDataTaskPlan,
     ValidatedArtifactBytes,
+    _channel_mirror_applies,
     build_data_task_delivery_plan,
-    discord_mirror_plan_target,
-    discord_mirror_targets,
+    channel_mirror_plan_target,
     normalize_run_uuid,
     read_validated_run_artifact,
+    safe_channel_mirror_decl,
 )
 from src.dalton.data_jobs.runner_wrapper import (
     extract_last_json_object,
@@ -109,7 +109,7 @@ def build_data_task_item_delivery_key(
     return f"data_task:{norm_run_id}:{cleaned_platform}:{cleaned_recipient}:item:{int(item_index)}"
 
 
-def _requested_target_is_snapshotted_discord_mirror(
+def _requested_target_is_snapshotted_channel_mirror(
     run_row: Mapping[str, Any],
     run_id: str,
     job_key: str,
@@ -117,11 +117,12 @@ def _requested_target_is_snapshotted_discord_mirror(
     cleaned_target: str,
     path_map: DataTaskPathMap,
 ) -> bool:
-    """True when ``cleaned_target`` is a Discord target of this run's declared Discord copy.
+    """True when ``cleaned_target`` is a target of this run's declared cross-channel copy.
 
-    Reads the same outbox and snapshot as the delivery plan (manifest ``discord_mirror``).
+    Reads the same outbox and snapshot as the delivery plan (manifest ``channel_mirror``).
     """
-    if platform != "discord" or not discord_mirror_enabled(job_key):
+    decl = safe_channel_mirror_decl(job_key)
+    if decl is None or str(platform or "").strip().lower() != decl.channel:
         return False
     try:
         raw_outbox = _load_persisted_run_raw_outbox(
@@ -133,8 +134,11 @@ def _requested_target_is_snapshotted_discord_mirror(
         )
     except DataTaskArtifactError:
         raw_outbox = None
-    return cleaned_target in discord_mirror_targets(
-        job_key, raw_outbox, path_map.backend_run_artifacts_dir(run_id)
+    return _channel_mirror_applies(
+        raw_outbox,
+        path_map.backend_run_artifacts_dir(run_id),
+        decl,
+        cleaned_target,
     )
 
 
@@ -606,7 +610,7 @@ async def _authorize_run_and_target_in_tx(
         target_kind=target_kind,
         raw_ident=raw_ident,
         effective_targets=list(effective_targets or []),
-    ) and not _requested_target_is_snapshotted_discord_mirror(
+    ) and not _requested_target_is_snapshotted_channel_mirror(
         run_row,
         norm_run_id,
         job_key,
@@ -1934,15 +1938,16 @@ async def load_authorized_data_task_artifact(
             run_artifacts_dir=run_art_dir,
         )
     except DataTaskArtifactNotFoundError:
-        mirror_target = discord_mirror_plan_target(job_key, raw_outbox, run_art_dir)
-        if mirror_target is None:
+        mirror_decl = safe_channel_mirror_decl(job_key)
+        mirror_target = channel_mirror_plan_target(job_key, raw_outbox, run_art_dir)
+        if mirror_decl is None or mirror_target is None:
             raise
         mirror_plan = build_data_task_delivery_plan(
             run_id=norm_run_id,
             job_key=job_key,
             raw_outbox=raw_outbox,
             run_artifacts_dir=run_art_dir,
-            delivery_platform="discord",
+            delivery_platform=mirror_decl.channel,
             delivery_target=mirror_target,
         )
         return read_validated_run_artifact(

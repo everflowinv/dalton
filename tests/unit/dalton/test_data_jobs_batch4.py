@@ -942,11 +942,12 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
 ) -> None:
     """The declared Discord copy lets its Discord targets past the route check, nothing else."""
     from src.dalton.data_jobs.container_runner import build_path_map
-    from src.dalton.data_jobs.manifest import discord_mirror_snapshot
+    from src.dalton.data_jobs.notification_payloads import safe_channel_mirror_decl
 
     discord_channel = "discord:channel:1480405100672581875"
-    snapshot_rel = discord_mirror_snapshot("us-etf-monthly-flows")
-    assert snapshot_rel
+    mirror_decl = safe_channel_mirror_decl("us-etf-monthly-flows")
+    assert mirror_decl is not None
+    snapshot_rel = mirror_decl.snapshot
 
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-batch4")
@@ -1054,19 +1055,20 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
 
 
 @pytest.mark.asyncio
-async def test_discord_mirror_continues_after_team_channel_removed(
+async def test_channel_mirror_continues_after_team_channel_removed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Step 2 Test Point 5: Removing a Discord channel from team channel registration does not
-    block an independent ``discord_mirror`` data task (e.g. ``us-etf-monthly-flows``)."""
+    block an independent ``channel_mirror`` data task (e.g. ``us-etf-monthly-flows``)."""
     from src.dalton.channels import discord as discord_pkg
     from src.dalton.data_jobs.container_runner import build_path_map
-    from src.dalton.data_jobs.manifest import discord_mirror_snapshot
+    from src.dalton.data_jobs.notification_payloads import safe_channel_mirror_decl
     from tests.unit.dalton.conftest import wire_db_roster_doubles
 
-    snapshot_rel = discord_mirror_snapshot("us-etf-monthly-flows")
-    assert snapshot_rel
+    mirror_decl = safe_channel_mirror_decl("us-etf-monthly-flows")
+    assert mirror_decl is not None
+    snapshot_rel = mirror_decl.snapshot
     channel_id = "1481256083589697566"
     discord_target = f"discord:channel:{channel_id}"
 
@@ -1148,3 +1150,86 @@ async def test_discord_mirror_continues_after_team_channel_removed(
     assert [item.text for item in auth.plan.items] == ["ETF 独立镜像正文"]
     channel_ok.assert_awaited_once_with(channel_id)
     group_denied.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_authorized_artifact_falls_back_to_channel_mirror_plan(
+    tmp_path: Path,
+) -> None:
+    """Mirror attachment download falls back to ``channel_mirror`` plan and returns real bytes."""
+    import hashlib
+    from contextlib import asynccontextmanager
+
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.data_jobs.notification_payloads import safe_channel_mirror_decl
+
+    mirror_decl = safe_channel_mirror_decl("us-etf-monthly-flows")
+    assert mirror_decl is not None
+
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
+    run_art_dir = path_map.backend_run_artifacts_dir(RUN_ID)
+    chart_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+        b"\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    chart_rel = "writeback/etf_chart.png"
+    chart_path = run_art_dir / chart_rel
+    chart_path.parent.mkdir(parents=True, exist_ok=True)
+    chart_path.write_bytes(chart_bytes)
+    chart_sha = hashlib.sha256(chart_bytes).hexdigest()
+
+    snapshot_path = run_art_dir / mirror_decl.snapshot
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "skipped": False,
+                "messages": ["ETF 镜像正文"],
+                "targets": [f"{mirror_decl.channel}:channel:1480405100672581875"],
+                "images": [
+                    {
+                        "rel": chart_rel,
+                        "size_bytes": len(chart_bytes),
+                        "sha256": chart_sha,
+                        "filename": "etf_chart.png",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
+    cursor.fetchone.return_value = {
+        "run_id": RUN_ID,
+        "job_key": "us-etf-monthly-flows",
+        "status": "succeeded",
+        "notify_status": "dispatched",
+        "outbox_payload": {"text": "主消息"},
+        "log_tail": None,
+        "def_job_key": "us-etf-monthly-flows",
+        "task_enabled": True,
+        "task_notify_enabled": True,
+    }
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+
+    @asynccontextmanager
+    async def _cursor_cm(**_kwargs):
+        yield cursor
+
+    conn.cursor.side_effect = _cursor_cm
+
+    artifact = await dtn_db.load_authorized_data_task_artifact(
+        run_id=RUN_ID,
+        artifact_id="item1-media0",
+        path_map=path_map,
+        conn=conn,
+    )
+    assert artifact.content == chart_bytes
+    assert artifact.mime_type == "image/png"
+    assert artifact.filename == "etf_chart.png"
+    assert artifact.size_bytes == len(chart_bytes)
+    assert artifact.sha256 == chart_sha

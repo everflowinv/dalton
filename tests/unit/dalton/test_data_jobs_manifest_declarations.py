@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import sys
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -26,13 +27,16 @@ from src.dalton.data_jobs.batch3_messages import (
 )
 from src.dalton.data_jobs.manifest import (
     CORE_MANIFEST_PATH,
+    ChannelMirrorDecl,
     DataTaskManifestEntry,
-    discord_mirror_enabled,
     load_data_task_manifest,
     manifest_forwarded_env_keys,
     manifest_required_env_specs,
 )
-from src.dalton.data_jobs.notification_payloads import build_data_task_delivery_plan
+from src.dalton.data_jobs.notification_payloads import (
+    build_data_task_delivery_plan,
+    safe_channel_mirror_decl,
+)
 from src.dalton.data_jobs.task_config import (
     CONTAINER_FORWARDED_DATA_TASK_ENV_KEYS,
     collect_container_data_task_env,
@@ -235,40 +239,77 @@ def test_bad_manifest_keeps_core_panels_and_module_importable(
     assert list(fresh.MONITOR_DATA_JOB_REGISTRY) == ["monitor-live-demo"]
 
 
-def test_only_the_etf_task_declares_discord_mirror() -> None:
-    declared = [t.job_key for t in load_data_task_manifest().tasks if t.discord_mirror]
+def test_only_the_etf_task_declares_channel_mirror(tmp_path: Path) -> None:
+    import yaml
+
+    declared = [t.job_key for t in load_data_task_manifest().tasks if t.channel_mirror is not None]
     assert declared == ["us-etf-monthly-flows"]
-    assert discord_mirror_enabled("us-etf-monthly-flows") is True
-    assert discord_mirror_enabled("e-watch-daily") is False
-    assert discord_mirror_enabled("not-a-task") is False
+    decl = safe_channel_mirror_decl("us-etf-monthly-flows")
+    assert decl == ChannelMirrorDecl(channel="discord", snapshot="writeback/etf_mirror.json")
+    assert ChannelMirrorDecl(channel=" Discord ", snapshot=" writeback/etf_mirror.json ") == decl
+    assert safe_channel_mirror_decl("e-watch-daily") is None
+    assert safe_channel_mirror_decl("not-a-task") is None
+
+    # No legacy field alias is kept.
+    base = load_data_task_manifest().tasks[0].model_dump()
+    base.pop("channel_mirror", None)
+    base["discord_mirror"] = "writeback/legacy.json"
+    assert DataTaskManifestEntry.model_validate(base).channel_mirror is None
+
+    # Unsupported channels (and aliases with no platform normalizer) and blank fields fail manifest load.
+    bad_cases = [
+        {"channel": "slack", "snapshot": "writeback/a.json"},
+        {"channel": "wechat", "snapshot": "writeback/a.json"},
+        {"channel": "   ", "snapshot": "writeback/a.json"},
+        {"channel": "discord", "snapshot": "   "},
+    ]
+    for idx, bad_mirror in enumerate(bad_cases):
+        bad_entry = load_data_task_manifest().tasks[0].model_dump()
+        bad_entry["channel_mirror"] = bad_mirror
+        bad_file = tmp_path / f"bad_manifest_{idx}.yaml"
+        bad_file.write_text(yaml.safe_dump({"tasks": [bad_entry]}), encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_data_task_manifest(bad_file)
 
 
 def test_old_etf_run_without_writeback_kind_still_plans_its_mirror(tmp_path: Path) -> None:
-    """A run recorded before ``delivery_writeback.kind`` existed has only the snapshot file."""
+    """A run recorded before ``delivery_writeback.kind`` existed (or with legacy kind) plans via ``channel_mirror``."""
     import json
     import uuid
 
+    discord_target = "discord:user:100001"
     run_dir = tmp_path / "run"
     (run_dir / "writeback").mkdir(parents=True)
     (run_dir / "writeback" / "etf_mirror.json").write_text(
-        json.dumps({"skipped": False, "messages": ["镜像正文"], "targets": ["discord:user:1"], "images": []}),
+        json.dumps({"skipped": False, "messages": ["镜像正文"], "targets": [discord_target], "images": []}),
         encoding="utf-8",
     )
-    outbox = {"text": "飞书正文"}
     run_id = str(uuid.uuid4())
 
-    def plan(job_key: str):
+    def plan(job_key: str, outbox: dict, *, platform: str = "discord"):
         return build_data_task_delivery_plan(
             run_id=run_id,
             job_key=job_key,
             raw_outbox=outbox,
             run_artifacts_dir=run_dir,
-            delivery_platform="discord",
-            delivery_target="discord:user:1",
+            delivery_platform=platform,
+            delivery_target=discord_target,
         )
 
-    assert [item.text for item in plan("us-etf-monthly-flows").items] == ["镜像正文"]
-    assert "镜像正文" not in [item.text for item in plan("e-watch-daily").items]
+    outbox_no_kind = {"text": "飞书正文"}
+    assert [item.text for item in plan("us-etf-monthly-flows", outbox_no_kind).items] == ["镜像正文"]
+    assert [item.text for item in plan("us-etf-monthly-flows", outbox_no_kind, platform="DISCORD").items] == ["镜像正文"]
+    assert "镜像正文" not in [item.text for item in plan("e-watch-daily", outbox_no_kind).items]
+
+    outbox_legacy_kind = {
+        "text": "飞书正文",
+        "delivery_writeback": {
+            "kind": "etf_discord_mirror",
+            "mirror_skipped": False,
+            "targets": ["discord:user:100001"],
+        },
+    }
+    assert [item.text for item in plan("us-etf-monthly-flows", outbox_legacy_kind).items] == ["镜像正文"]
 
 
 # Every setting Core forwarded into task containers before the task-named ones moved to the
@@ -402,19 +443,36 @@ def test_bad_manifest_does_not_block_a_feishu_text_plan(tmp_path: Path, monkeypa
     import uuid
 
     from src.dalton.data_jobs import manifest as manifest_mod
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.database.data_task_notifications import (
+        _requested_target_is_snapshotted_channel_mirror,
+    )
 
     bad = tmp_path / "manifest.yaml"
     bad.write_text("tasks: [unclosed\n", encoding="utf-8")
     monkeypatch.setattr(manifest_mod, "DEPLOYMENT_MANIFEST_PATH", bad)
     manifest_mod.load_data_task_manifest.cache_clear()
+    run_id = str(uuid.uuid4())
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
     try:
         plan = build_data_task_delivery_plan(
-            run_id=str(uuid.uuid4()),
+            run_id=run_id,
             job_key="us-etf-monthly-flows",
             raw_outbox={"text": "飞书正文"},
             run_artifacts_dir=tmp_path / "run",
             delivery_platform="feishu",
-            delivery_target="feishu:chat:oc_x",
+            delivery_target="feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1",
+        )
+        assert (
+            _requested_target_is_snapshotted_channel_mirror(
+                {"outbox_payload": {"text": "飞书正文"}},
+                run_id,
+                "us-etf-monthly-flows",
+                "feishu",
+                "feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1",
+                path_map,
+            )
+            is False
         )
     finally:
         manifest_mod.load_data_task_manifest.cache_clear()
@@ -521,58 +579,455 @@ def test_named_evaluator_that_is_not_registered_fails_the_run(monkeypatch: pytes
     assert plain.ok is True
 
 
-def test_discord_copy_follows_the_manifest_declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Core finds a task's Discord copy only through ``discord_mirror``, whatever the writeback kind."""
+def test_channel_mirror_follows_the_manifest_declaration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Core finds a task's cross-channel copy only through ``channel_mirror``, whatever the writeback kind."""
     import json
     import uuid
 
     from src.dalton.data_jobs import manifest as manifest_mod
+    from src.dalton.data_jobs.notification_payloads import (
+        DataTaskArtifactError,
+        DataTaskNotificationError,
+        _build_channel_mirror_plan,
+        channel_mirror_targets,
+    )
     from src.dalton.database.data_task_notifications import (
-        _requested_target_is_snapshotted_discord_mirror,
-        discord_mirror_plan_target,
+        _requested_target_is_snapshotted_channel_mirror,
+        channel_mirror_plan_target,
     )
 
     base = load_data_task_manifest().tasks[0]
-    declared = base.model_copy(update={"job_key": "copy-task", "discord_mirror": "writeback/copy.json"})
-    plain = base.model_copy(update={"job_key": "plain-task", "discord_mirror": None})
-    fake = manifest_mod.DataTaskManifest(tasks=[declared, plain])
-    monkeypatch.setattr(manifest_mod, "load_data_task_manifest", lambda path=None: fake)
+    declared = base.model_copy(
+        update={
+            "job_key": "copy-task",
+            "channel_mirror": ChannelMirrorDecl(channel=" Discord ", snapshot="writeback/copy.json"),
+        }
+    )
+    feishu_declared = base.model_copy(
+        update={
+            "job_key": "feishu-copy-task",
+            "channel_mirror": ChannelMirrorDecl(channel="feishu", snapshot="writeback/feishu_copy.json"),
+        }
+    )
+    plain = base.model_copy(update={"job_key": "plain-task", "channel_mirror": None})
+    fake = manifest_mod.DataTaskManifest(tasks=[declared, feishu_declared, plain])
+    monkeypatch.setattr(
+        manifest_mod,
+        "load_data_task_manifest",
+        create_autospec(manifest_mod.load_data_task_manifest.__wrapped__, return_value=fake),
+    )
 
     from src.dalton.data_jobs.container_runner import build_path_map
+
+    discord_target = "discord:user:100007"
+    feishu_chat_id = "oc_90001"
+    feishu_target = f"feishu:chat:{feishu_chat_id}"
+    other_feishu_target = "feishu:chat:oc_10001"
 
     path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
     run_id = str(uuid.uuid4())
     run_dir = path_map.backend_run_artifacts_dir(run_id)
     (run_dir / "writeback").mkdir(parents=True)
-    (run_dir / "writeback" / "copy.json").write_text(
-        json.dumps({"skipped": False, "messages": ["副本正文"], "targets": ["discord:user:7"], "images": []}),
+    snap_file = run_dir / "writeback" / "copy.json"
+    snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["副本正文"], "targets": [discord_target], "images": []}),
+        encoding="utf-8",
+    )
+    feishu_snap_file = run_dir / "writeback" / "feishu_copy.json"
+    feishu_snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["飞书副本"], "targets": [feishu_target], "images": []}),
         encoding="utf-8",
     )
     outbox = {
         "text": "主消息",
-        "delivery_writeback": {"kind": "any_plugin_copy", "mirror_skipped": False, "targets": ["discord:user:7"]},
+        "delivery_writeback": {"kind": "any_plugin_copy", "mirror_skipped": False, "targets": [discord_target]},
     }
 
-    def plan(job_key: str):
+    def plan(job_key: str, *, platform: str = "discord", target: str = discord_target):
         return build_data_task_delivery_plan(
             run_id=run_id,
             job_key=job_key,
             raw_outbox=outbox,
             run_artifacts_dir=run_dir,
-            delivery_platform="discord",
-            delivery_target="discord:user:7",
+            delivery_platform=platform,
+            delivery_target=target,
         )
 
     assert [item.text for item in plan("copy-task").items] == ["副本正文"]
     assert "副本正文" not in [item.text for item in plan("plain-task").items]
-    assert discord_mirror_plan_target("copy-task", outbox, run_dir) == "discord:user:7"
-    assert discord_mirror_plan_target("plain-task", outbox, run_dir) is None
+    assert channel_mirror_plan_target("copy-task", outbox, run_dir) == discord_target
+    assert channel_mirror_plan_target("plain-task", outbox, run_dir) is None
+    assert [
+        item.text for item in plan("feishu-copy-task", platform="FEISHU", target=feishu_target).items
+    ] == ["飞书副本"]
     row = {"outbox_payload": json.dumps(outbox)}
 
-    def authorised(job_key: str) -> bool:
-        return _requested_target_is_snapshotted_discord_mirror(
-            row, run_id, job_key, "discord", "discord:user:7", path_map
+    def authorised(job_key: str, platform: str = "discord", target: str = discord_target) -> bool:
+        return _requested_target_is_snapshotted_channel_mirror(
+            row, run_id, job_key, platform, target, path_map
         )
 
     assert authorised("copy-task") is True
+    assert authorised("copy-task", platform="DISCORD") is True
+    assert authorised("copy-task", platform="feishu") is False
+    assert authorised("feishu-copy-task", platform="feishu", target=feishu_target) is True
     assert authorised("plain-task") is False
+
+    # Feishu shorthand ``oc_...`` in the snapshot is recognized via parse_channel_target.
+    feishu_snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["飞书简写副本"], "targets": [feishu_chat_id], "images": []}),
+        encoding="utf-8",
+    )
+    assert channel_mirror_targets("feishu-copy-task", outbox, run_dir) == [feishu_chat_id]
+    assert [
+        item.text for item in plan("feishu-copy-task", platform="feishu", target=feishu_target).items
+    ] == ["飞书简写副本"]
+    assert authorised("feishu-copy-task", platform="feishu", target=feishu_target) is True
+
+    # Channel mismatch in snapshot targets is rejected.
+    snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["错渠道"], "targets": [other_feishu_target], "images": []}),
+        encoding="utf-8",
+    )
+    assert channel_mirror_targets("copy-task", outbox, run_dir) == []
+    assert channel_mirror_plan_target("copy-task", outbox, run_dir) is None
+    assert "错渠道" not in [item.text for item in plan("copy-task", target=other_feishu_target).items]
+
+    # Invalid Feishu chat ID (e.g. ``oc_9``) is rejected by parse_channel_target.
+    feishu_snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["无效群"], "targets": ["feishu:chat:oc_9"], "images": []}),
+        encoding="utf-8",
+    )
+    assert channel_mirror_targets("feishu-copy-task", outbox, run_dir) == []
+    assert authorised("feishu-copy-task", platform="feishu", target="feishu:chat:oc_9") is False
+
+    # Empty targets list skips mirror.
+    snap_file.write_text(
+        json.dumps({"skipped": False, "messages": ["空目标"], "targets": [], "images": []}),
+        encoding="utf-8",
+    )
+    assert channel_mirror_targets("copy-task", outbox, run_dir) == []
+    assert channel_mirror_plan_target("copy-task", outbox, run_dir) is None
+
+    # skipped: true skips mirror and fails closed if plan builder is called directly.
+    snap_file.write_text(
+        json.dumps({"skipped": True, "messages": ["跳过"], "targets": [discord_target], "images": []}),
+        encoding="utf-8",
+    )
+    assert channel_mirror_targets("copy-task", outbox, run_dir) == []
+    assert authorised("copy-task") is False
+    with pytest.raises(DataTaskNotificationError) as skip_exc:
+        _build_channel_mirror_plan(
+            run_id=run_id, job_key="copy-task", run_artifacts_dir=run_dir, snapshot_rel="writeback/copy.json"
+        )
+    assert skip_exc.value.code == "mirror_skipped"
+
+    # Missing snapshot: without writeback targets -> empty; with writeback targets -> fails closed.
+    snap_file.unlink()
+    assert channel_mirror_targets("copy-task", {"text": "主消息"}, run_dir) == []
+    assert channel_mirror_plan_target("copy-task", {"text": "主消息"}, run_dir) is None
+    with pytest.raises(DataTaskArtifactError) as missing_exc:
+        plan("copy-task")
+    assert missing_exc.value.code == "artifact_missing"
+
+
+@pytest.mark.asyncio
+async def test_feishu_group_mirror_checks_binding_in_authorize_run_and_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Feishu group mirror passes route check for valid chat IDs and enforces group binding."""
+    import json
+    import uuid
+    from unittest.mock import create_autospec
+
+    import psycopg
+
+    from src.dalton.data_jobs import manifest as manifest_mod
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.database import data_task_notifications as dtn_db
+    from tests.unit.dalton.conftest import wire_db_roster_doubles
+
+    feishu_chat_id = "oc_a6b59323f034cb246c80e1b3684e71d1"
+    feishu_target = f"feishu:chat:{feishu_chat_id}"
+    run_id = str(uuid.uuid4())
+    base = load_data_task_manifest().tasks[0]
+    feishu_declared = base.model_copy(
+        update={
+            "job_key": "feishu-mirror-task",
+            "channel_mirror": ChannelMirrorDecl(channel="feishu", snapshot="writeback/feishu_copy.json"),
+        }
+    )
+    fake = manifest_mod.DataTaskManifest(tasks=[feishu_declared])
+    monkeypatch.setattr(
+        manifest_mod,
+        "load_data_task_manifest",
+        create_autospec(manifest_mod.load_data_task_manifest.__wrapped__, return_value=fake),
+    )
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
+    monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-mirror")
+    wire_db_roster_doubles(
+        monkeypatch,
+        roles_by_id={"pm-mirror": "admin"},
+        holder_user_id="pm-mirror",
+        patch_members_db=False,
+    )
+    monkeypatch.setattr(
+        dtn_db,
+        "_authorize_saved_report_in_tx",
+        create_autospec(dtn_db._authorize_saved_report_in_tx, return_value=None),
+    )
+    monkeypatch.setattr(
+        dtn_db,
+        "evaluate_user_notify_eligibility",
+        create_autospec(dtn_db.evaluate_user_notify_eligibility, return_value=(True, None, [])),
+    )
+
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
+    snap_path = path_map.backend_run_artifacts_dir(run_id) / "writeback" / "feishu_copy.json"
+    snap_path.parent.mkdir(parents=True)
+    snap_path.write_text(
+        json.dumps({"skipped": False, "messages": ["飞书镜像正文"], "targets": [feishu_chat_id], "images": []}),
+        encoding="utf-8",
+    )
+
+    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
+    run_row = {
+        "run_id": run_id,
+        "job_key": "feishu-mirror-task",
+        "status": "succeeded",
+        "notify_status": "pending_dispatch",
+        "outbox_payload": {"text": "主消息"},
+        "log_tail": None,
+        "def_job_key": "feishu-mirror-task",
+        "task_enabled": True,
+        "task_notify_enabled": True,
+    }
+
+    async def _execute(sql: object, _params: object = None) -> None:
+        norm = " ".join(str(sql).split())
+        cursor.fetchone.return_value = run_row if "FROM dalton_data_task_runs" in norm else None
+
+    cursor.execute.side_effect = _execute
+
+    group_check = create_autospec(
+        dtn_db._verify_group_target_deliverable,
+        return_value=(False, "Group chat is not bound in channel settings.", None),
+    )
+    monkeypatch.setattr(dtn_db, "_verify_group_target_deliverable", group_check)
+    denied = await dtn_db._authorize_run_and_target_in_tx(
+        cursor, object(), run_id=run_id, target=feishu_target, path_map=path_map
+    )
+    assert denied.allowed is False
+    assert denied.deny_code == "not_allowed"
+
+    group_check.return_value = (True, None, None)
+    allowed = await dtn_db._authorize_run_and_target_in_tx(
+        cursor, object(), run_id=run_id, target=feishu_target, path_map=path_map
+    )
+    assert allowed.allowed is True
+    assert allowed.platform == "feishu"
+    assert allowed.recipient_id == feishu_chat_id
+    assert allowed.plan is not None
+    assert [item.text for item in allowed.plan.items] == ["飞书镜像正文"]
+
+
+@pytest.mark.asyncio
+async def test_channel_mirror_writeback_fails_on_channel_mismatch_or_skipped_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writeback retry does not mark ``done`` for mismatched channels, non-mirror plans, or skipped sends."""
+    import json
+    import uuid
+    from unittest.mock import create_autospec
+
+    from src.dalton.data_jobs import manifest as manifest_mod
+    from src.dalton.data_jobs import scheduler
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.notify.channel_transport import post_data_task_gateway_notify
+
+    discord_target = "discord:channel:1480405100672581875"
+    feishu_target = "feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1"
+    run_id = str(uuid.uuid4())
+
+    base = load_data_task_manifest().tasks[0]
+    declared = base.model_copy(
+        update={
+            "job_key": "copy-task",
+            "channel_mirror": ChannelMirrorDecl(channel="discord", snapshot="writeback/copy.json"),
+        }
+    )
+    fake = manifest_mod.DataTaskManifest(tasks=[declared])
+    monkeypatch.setattr(
+        manifest_mod,
+        "load_data_task_manifest",
+        create_autospec(manifest_mod.load_data_task_manifest.__wrapped__, return_value=fake),
+    )
+
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
+    path_map.backend_data_root.mkdir(parents=True, exist_ok=True)
+    snap_path = path_map.backend_run_artifacts_dir(run_id) / "writeback" / "copy.json"
+    snap_path.parent.mkdir(parents=True)
+    snap_path.write_text(
+        json.dumps({"skipped": False, "messages": ["镜像正文"], "targets": [discord_target], "images": []}),
+        encoding="utf-8",
+    )
+    outbox = {"text": "主消息", "delivery_writeback": {"kind": "fake_mirror"}}
+
+    # 1) Plugin returns a target whose channel does not match the manifest declaration.
+    apply_double = create_autospec(
+        batch3_messages.apply_confirmed_delivery_writeback,
+        return_value=[feishu_target],
+    )
+    monkeypatch.setattr(batch3_messages, "apply_confirmed_delivery_writeback", apply_double)
+    post_double = create_autospec(
+        post_data_task_gateway_notify,
+        return_value={"ok": True, "status": "sent", "results": [{"target": discord_target, "ok": True, "status": "sent"}]},
+    )
+    status = await scheduler._complete_confirmed_delivery_writeback(
+        None,
+        run_id=run_id,
+        job_key="copy-task",
+        db_outbox_payload=outbox,
+        path_map=path_map,
+        post_notify_fn=post_double,
+    )
+    assert status == "failed"
+    post_double.assert_not_awaited()
+
+    # 2) Plugin returns a Discord target not in the snapshot (would fall back to main plan).
+    apply_double.return_value = ["discord:channel:1480405100672581999"]
+    status = await scheduler._complete_confirmed_delivery_writeback(
+        None,
+        run_id=run_id,
+        job_key="copy-task",
+        db_outbox_payload=outbox,
+        path_map=path_map,
+        post_notify_fn=post_double,
+    )
+    assert status == "failed"
+    post_double.assert_not_awaited()
+
+    # 3) Gateway returns top-level ok/sent with a skipped target in results.
+    apply_double.return_value = [discord_target]
+    post_double.return_value = {
+        "ok": True,
+        "status": "sent",
+        "results": [
+            {
+                "target": discord_target,
+                "ok": False,
+                "skipped": True,
+                "status": "skipped",
+                "reason": "target_not_routed",
+            }
+        ],
+    }
+    status = await scheduler._complete_confirmed_delivery_writeback(
+        None,
+        run_id=run_id,
+        job_key="copy-task",
+        db_outbox_payload=outbox,
+        path_map=path_map,
+        post_notify_fn=post_double,
+    )
+    assert status == "failed"
+    post_double.assert_awaited_once()
+
+    # 4) Valid target and sent result succeeds.
+    post_double.reset_mock()
+    post_double.return_value = {
+        "ok": True,
+        "status": "sent",
+        "results": [{"target": discord_target, "ok": True, "status": "sent"}],
+    }
+    status = await scheduler._complete_confirmed_delivery_writeback(
+        None,
+        run_id=run_id,
+        job_key="copy-task",
+        db_outbox_payload=outbox,
+        path_map=path_map,
+        post_notify_fn=post_double,
+    )
+    assert status == "done"
+
+    # 5) Mixed bad target + valid unnormalized/duplicate channel: send canonical valid once, fail run.
+    post_double.reset_mock()
+    apply_double.return_value = [
+        feishu_target,
+        " Discord:Channel:1480405100672581875 ",
+        "discord:1480405100672581875",
+    ]
+    post_double.return_value = {
+        "ok": True,
+        "status": "sent",
+        "results": [{"target": discord_target, "ok": True, "status": "sent"}],
+    }
+    status = await scheduler._complete_confirmed_delivery_writeback(
+        None,
+        run_id=run_id,
+        job_key="copy-task",
+        db_outbox_payload=outbox,
+        path_map=path_map,
+        post_notify_fn=post_double,
+    )
+    assert status == "failed"
+    post_double.assert_awaited_once_with([discord_target], run_id=run_id)
+
+
+@pytest.mark.asyncio
+async def test_corrupt_manifest_unknown_artifact_raises_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the manifest fails to load, requesting an unknown artifact still raises NotFound."""
+    import uuid
+    from contextlib import asynccontextmanager
+    from unittest.mock import create_autospec
+
+    import psycopg
+    import yaml
+
+    from src.dalton.data_jobs import manifest as manifest_mod
+    from src.dalton.data_jobs.container_runner import build_path_map
+    from src.dalton.data_jobs.notification_payloads import DataTaskArtifactNotFoundError
+    from src.dalton.database import data_task_notifications as dtn_db
+
+    run_id = str(uuid.uuid4())
+    path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
+    run_row = {
+        "run_id": run_id,
+        "job_key": "copy-task",
+        "status": "succeeded",
+        "notify_status": "pending_dispatch",
+        "outbox_payload": {"text": "主消息"},
+        "log_tail": None,
+        "def_job_key": "copy-task",
+        "task_enabled": True,
+        "task_notify_enabled": True,
+    }
+
+    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
+    cursor.fetchone.return_value = run_row
+
+    @asynccontextmanager
+    async def _fake_cursor(*_args: object, **_kwargs: object):
+        yield cursor
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+    conn.cursor.side_effect = _fake_cursor
+
+    monkeypatch.setattr(
+        manifest_mod,
+        "load_data_task_manifest",
+        create_autospec(
+            manifest_mod.load_data_task_manifest,
+            side_effect=yaml.YAMLError("broken manifest"),
+        ),
+    )
+
+    with pytest.raises(DataTaskArtifactNotFoundError):
+        await dtn_db.load_authorized_data_task_artifact(
+            run_id=run_id,
+            artifact_id="missing-artifact",
+            path_map=path_map,
+            conn=conn,
+        )

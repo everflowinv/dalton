@@ -382,7 +382,7 @@ def apply_confirmed_delivery_writeback(
     *,
     run_artifacts_dir: Path | None = None,
 ) -> list[str]:
-    """Apply this run's snapshotted writeback. Return Discord mirror targets still to send.
+    """Apply this run's snapshotted writeback. Return channel mirror targets still to send.
 
     No-op unless delivery is confirmed. A second call for the same run does not
     append another history line, refresh ``news_seen`` timestamps, or flip
@@ -412,7 +412,7 @@ MESSAGE_BUILDERS: dict[str, Callable[..., dict[str, Any] | _SuppressOutbox | Non
 
 # ``delivery_writeback.kind`` -> (capture before send, apply after a confirmed send).
 # Capture is ``(outbox, spec, workspace, snapshot_dir)``; apply is
-# ``(workspace, spec, run_artifacts_dir)`` and returns Discord mirror targets still to send.
+# ``(workspace, spec, run_artifacts_dir)`` and returns channel mirror targets still to send.
 DELIVERY_WRITEBACKS: dict[str, tuple[Callable[..., None], Callable[..., list[str] | None]]] = {}
 
 DEPLOYMENT_BUILDERS_PATH = DEPLOYMENT_DATA_JOBS_DIR / "builders.py"

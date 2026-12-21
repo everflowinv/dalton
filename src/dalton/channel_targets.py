@@ -164,3 +164,13 @@ def normalize_channel_target(raw: object) -> str | None:
     """Return the canonical form of a target string, or ``None`` when it is not valid."""
     parsed = parse_channel_target(raw)
     return parsed.canonical if parsed is not None else None
+
+
+def canonical_target_for_platform(raw: object, platform: str) -> str | None:
+    """Return the canonical target when ``raw`` parses as a valid target on ``platform``, else ``None``."""
+    parsed = parse_channel_target(raw)
+    if parsed is None:
+        return None
+    if parsed.platform != str(platform or "").strip().lower():
+        return None
+    return parsed.canonical

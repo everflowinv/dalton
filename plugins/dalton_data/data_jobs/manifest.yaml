@@ -567,7 +567,7 @@ tasks:
     secret_names: []
     freeze_paths: []
     notify_enabled: false
-    discord_mirror: "writeback/etf_mirror.json"
+    channel_mirror: {channel: "discord", snapshot: "writeback/etf_mirror.json"}
     enabled: false
 
   - task_code: "T42"
