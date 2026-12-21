@@ -723,7 +723,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
     seed_user: dict[str, Any],
     seed_workspace: dict[str, Any],
 ) -> None:
-    """B6: Real DB migrations (upstream + Dalton d059), real thread insert & delete, and real SQL multi-page cursor pagination."""
+    """B6: Real DB migrations (upstream + Dalton d059..d090), real thread insert & delete, and real SQL multi-page cursor pagination."""
     from datetime import timedelta
     from src.server.database import org_catalog as org_catalog_db
 
@@ -743,7 +743,7 @@ async def test_e2e_b6_deleted_thread_org_library_and_activity_cursor_pagination(
                 row["table_name"] if isinstance(row, dict) else row[0]
                 for row in rows_tbl
             ]
-    assert tables == ["dalton_org_library_title_meta", "dalton_storage_key_migrations"]
+    assert tables == ["dalton_storage_key_migrations"]
 
     user_id = str(seed_user["user_id"])
     workspace_id = str(seed_workspace["workspace_id"])

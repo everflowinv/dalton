@@ -1598,7 +1598,7 @@ async def astream_agent_workflow(
             project=project,
             user_id=user_id,
             workspace_id=workspace_id,
-            is_existing_colleague_thread=(workspace_owner_id != str(user_id)),
+            is_existing_colleague_thread=is_colleague_turn,
             additional_context=(None if request.hitl_response else request.additional_context),
         )
         if prior_thread.bot_id and isinstance(request.report_source, MentionReport):
