@@ -4464,7 +4464,7 @@ async def test_s2_r5_item3e_ops_mail_shadow_streak_wires_cron_and_execution_id_o
     terminal states, verifying each shadow report's `execution_id` against DB terminal status."""
     from contextlib import asynccontextmanager
 
-    probe = _load_module("test_probe_s2_r5_3e", REPO_ROOT / "scripts" / "dalton" / "ops" / "gws_migration_probe.py")
+    probe = _load_module("test_probe_s2_r5_3e", REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "gws_migration_probe.py")
     fmi = _load_module("test_fmi_s2_r5_3e", RUNTIME_SCRIPTS_DIR / "feishu_mail_ingest.py")
     from plugins.dalton_data.backend.database import market_digest as md_db
 

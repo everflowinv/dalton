@@ -62,3 +62,134 @@
 ## 宿主机任务
 
 清单（`plugins/dalton_data/data_jobs/manifest.yaml`）里 `runner: "host"` 的任务由宿主任务守护进程执行，当前共 7 项：`T1`（`bbg-data-pull-asia`）与 `T29`（`bbg-data-pull-us`）经 SSH 触发 Windows 端拉取 BBG 数据，`T34`（`richard-relative-dashboard-refresh`），`T58`（`gs-pb-weekly-rundown`，由调度器按清单 `mail_attachments` 从主管理员飞书个人邮箱预取 PDF 附件到 `$DALTON_RUN_DIR/mail/`，任务结束后清理），`T60`（`podcast-weekly-pipeline`），`T61`（`weekly-token-usage`）用量统计，`T87`（`model-availability-watch`）模型可用性监控。其余任务（例如 `T22` `us-top-monitor`、`T83` `semi-bottom-checklist-1030et`）是容器任务。执行器说明见 [data-jobs.md](../../../../docs/dalton/features/data-jobs.md) §3。
+
+---
+
+# 异地备份与宿主机运维脚本（`scripts/dalton/ops/prod/`）
+
+本目录集中存放 Everflow 生产专用的异地备份（B2 GitHub 私有仓库配置备份、B3b 每周数据库流式加密上传、B3 每周数据包流式加密上传）、宿主机服务切换、用量采集、邮件切流探针、模型可用性监控与 `launchd/` 模板。完整系统运维拓扑与故障处置另见 [OPERATIONS.md](../../../../docs/dalton/OPERATIONS.md)。
+
+> 注：`var/dalton/openclaw-data` 当前是 Dalton 数据任务、市场情绪看板与工作区技能资产的活跃卷目录（OpenClaw 守护进程本身已退役，仅保留数据结构）；每周包会通过 `sqlite3` 在线备份 API 对其中 SQLite 库生成一致副本后再打包。
+
+## 1. 加密口令备份到密码管理器
+
+两套备份的加密均使用同一个口令文件（默认 `~/.config/dalton/backup.key`，权限 `0600`）：
+- 首次运行脚本时若不存在会自动生成 32 字节随机口令（`openssl rand -base64 32`）。
+- **`backup.key` 仅保留在本地与团队密码管理器中，隔离在 Git 仓库与 Google Drive 之外。**
+- 生成后立即把 `~/.config/dalton/backup.key` 的内容另存到密码管理器（1Password / Bitwarden 等），供灾备恢复时解密 GitHub 中的 `.enc` 文件与 Google Drive 上的加密包。
+
+手动预生成口令（可选）：
+```bash
+mkdir -p ~/.config/dalton && chmod 700 ~/.config/dalton
+(umask 077 && openssl rand -base64 32 > ~/.config/dalton/backup.key)
+chmod 600 ~/.config/dalton/backup.key
+```
+
+## 2. 安装 rclone 与 Google Drive 授权（B3）
+
+Google Drive 上传使用 `rclone` 直传，并将 `RCLONE_CACHE_DIR`、`TMPDIR`、日志全部指向外置盘 `/Volumes/EveSSD`（所有 `rclone` 调用前均通过 `env -u` 清空代理环境变量）。
+
+1. 安装 `rclone`：
+   ```bash
+   brew install rclone
+   ```
+2. 由用户本人在本机完成一次性的 Google Drive OAuth 浏览器授权：
+   ```bash
+   rclone config
+   ```
+   按交互提示新建名为 `gdrive`（与 `offsite-backup.env` 中的 `DALTON_RCLONE_REMOTE` 一致）的 Google Drive 远端，完成后确认 `rclone listremotes` 输出包含 `gdrive:`。
+
+`data_backup.sh` 与 `db_offsite.sh` 在 `rclone` 或远端未配置时发送 `RCLONE_NOT_CONFIGURED` 告警并退出；外置盘未挂载时发送 `EXTERNAL_DRIVE_UNMOUNTED` 告警并退出。
+
+## 3. 初始化配置文件与 GitHub 配置备份仓库（B1 / B2）
+
+1. 复制配置模板并按宿主机真实路径修改（权限 `0600`）：
+   ```bash
+   mkdir -p ~/.config/dalton && chmod 700 ~/.config/dalton
+   cp scripts/dalton/ops/prod/offsite-backup.env.example ~/.config/dalton/offsite-backup.env
+   chmod 600 ~/.config/dalton/offsite-backup.env
+   ```
+2. 准备本地 Git 配置备份仓库并绑定 GitHub 私有仓库：
+   ```bash
+   mkdir -p ~/Backups/dalton-config-repo
+   git -C ~/Backups/dalton-config-repo init -b main
+   git -C ~/Backups/dalton-config-repo remote add origin git@github.com:<owner>/<private-repo>.git
+   ```
+
+## 4. 安装与启用 launchd 定时任务
+
+`scripts/dalton/ops/prod/launchd/` 集中提供 Everflow 生产 `LaunchAgent` 模板（安装到 `~/Library/LaunchAgents/` 时按模板中的占位符替换为宿主机真实路径）：
+- `com.dalton.config-git-backup.plist.template`（占位符 `__REPO_ROOT__`、`__HOME__`、`__PYTHON_BIN__`）：每 6 小时（00:15 / 06:15 / 12:15 / 18:15）执行 `scripts/dalton/ops/prod/dalton_config_git_backup.sh`（配置备份涵盖小而常变的配置与轻量状态；大目录由每周数据包负责）。
+- `com.dalton.db-offsite.plist.template`（占位符 `__REPO_ROOT__`、`__HOME__`、`__PYTHON_BIN__`）：每周日 17:30 执行 `scripts/dalton/ops/prod/db_offsite.sh`（流式加密上传至 `<remote>:DaltonBackup/db/<日期>/`，核对远端大小与 MD5 后原子 `moveto`，保留 `DALTON_DB_RETAIN_COUNT` 默认 7 份，上传前校验远端剩余空间不少于 2 倍）。
+- `com.dalton.data-backup.plist.template`（占位符 `__REPO_ROOT__`、`__HOME__`、`__PYTHON_BIN__`）：每周日 14:00 执行 `scripts/dalton/ops/prod/data_backup.sh`（流式加密上传 MinIO 卷、沙箱 `/home/workspace`、Redis 快照与宿主机 `DALTON_PROD_VAR_DIR`，保留 4 周；`var-dalton` 打包前按文件头 `SQLite format 3\0` 在外置盘 staging 目录生成 SQLite 在线一致副本）。
+- `com.dalton.backend-watchdog.plist.template`（占位符 `__REPO__`、`__HOME__`、`__LOG_DIR__`）：每 60 秒执行 `watchdog.sh`。
+- `com.dalton.colima.plist.template`：登录后前台保活运行 `colima_launch.sh`。
+- `com.dalton.pg-backup.plist.template`：每周日 13:00 执行 `backup.sh`。
+- `com.dalton.pg-basebackup.plist.template`：每天 12:45 执行增量物理备份（见 [PG_INCREMENTAL_BACKUP_RUNBOOK.md](./PG_INCREMENTAL_BACKUP_RUNBOOK.md)）。
+- `com.dalton.wechat-mp-sync.plist.template`、`com.dalton.wechat-mp-backfill.plist.template`：公众号文章库每日同步与补库。
+- `com.dalton.portwatch.plist.template`：每 300 秒执行 `portwatch.sh`，记录临时端口（49152–65535）占用与进程快照，写入 `~/Library/Logs/dalton-portwatch/portwatch.jsonl`。
+
+首次安装后可手动运行一次并查看日志 `~/Library/Logs/dalton-offsite-backup.log` 与 `~/Library/Logs/dalton-offsite-backup-alerts.log`：
+```bash
+bash scripts/dalton/ops/prod/dalton_config_git_backup.sh
+bash scripts/dalton/ops/prod/db_offsite.sh
+bash scripts/dalton/ops/prod/data_backup.sh
+```
+
+## 5. 告警文件与 Gateway 通知说明（B5）
+
+1. **本地告警日志**：`DALTON_OPS_ALERTS_FILE` 在 `dalton-channel-gateway` 中指向严格 JSON 配置（`ops-alerts.json`）；备份脚本将行式告警写入 `DALTON_BACKUP_ALERTS_FILE`（默认 `~/Library/Logs/dalton-offsite-backup-alerts.log`）。
+2. **Gateway 飞书告警（`backup_failed`）**：`dalton-channel-gateway` 的 `POST /internal/ops-alerts` 支持 `{"code":"backup_failed","detail":"<一行说明>"}`，复用 `ops-alerts.json` 中的 `targets`，默认模板为 `Dalton 备份失败：{detail}`。在 `~/.config/dalton/offsite-backup.env`（`0600`）中配置 `DALTON_CHANNEL_GATEWAY_URL` 与 `INTERNAL_SERVICE_TOKEN` 后，显式失败或非零退出都会先发送告警再写日志（令牌通过标准输入传给 `curl -K -`）。
+
+## 6. 生产部署与宿主机运维脚本
+
+所有路径均从脚本所在仓库根目录自动推导，支持通过环境变量覆盖默认值（完整部署流程与参数说明见 [OPERATIONS.md](../../../../docs/dalton/OPERATIONS.md#14-生产部署)）：
+
+| 文件 | 用途 | 关键环境变量（默认值） |
+|---|---|---|
+| `deploy_main.sh` | 生产发布主脚本：部署前增量物理备份、快进 `origin/dalton/main`、构建前端、后端有界排空后重启/重建 `backend`/`crawler`、按变更重建 `edge`、健康与公开入口检查 | `DALTON_REPO_ROOT`、`DALTON_PG_BASEBACKUP_LOG`、`DALTON_EDGE_PORT`（`8088`） |
+| `wait_backend_idle.sh` | 轮询 Postgres `conversation_threads` 与 `subagent_runs`，连续两次间隔 60 秒均无进行中任务后返回 `0` | — |
+| `backup.sh` | 每周一致性备份集：按同一数据库快照执行 `pg_dump -Fc`，记录对象存储版本清单与转写任务目录，核对 `storage_refs` 后原子落盘并分层保留 | `DALTON_REPO_ROOT`、`DALTON_BACKUP_ROOT`、`DALTON_BACKUP_DIR` |
+| `watchdog.sh` | 每分钟探测 `127.0.0.1:8000/health`，连续失败 3 次重启后端容器，中断满 5 分钟及恢复时通过 Gateway `/internal/ops-alerts` 发送告警（网关不可用时改发 macOS 通知） | `DALTON_REPO_ROOT`、`DALTON_BACKUP_DIR`、`DALTON_OPS_STATE_DIR`、`DALTON_CHANNEL_GATEWAY_ENV_FILE` |
+| `colima_launch.sh` | 等待外置盘 Colima 目录就绪后在前台启动 `colima start -f`，供 `launchd` 托管 | `DALTON_COLIMA_WAIT_DIR`（`/Volumes/EveSSD/Dalton/colima/_lima`） |
+| `dalton_config_git_backup.sh` | 每 6 小时将加密后的宿主机与部署配置同步至本地 Git 仓库并推送私有远端 | `DALTON_OFFSITE_BACKUP_ENV_FILE`、`DALTON_BACKUP_KEY_FILE` |
+| `_common.sh` / `backup_lib.py` | 异地备份与一致性备份共用的 Shell/Python 库（日志、环境加载、密钥管理、告警与 SQLite 在线快照） | — |
+| `host_services_switch.sh` | 切换或重新渲染宿主机研究服务（`alphaengine-mcp`、`alphaengine-desktop-watchdog`、`guidepoint-mcp-proxy`）的 `launchd` plist | `DALTON_RESEARCH_HOST_ENV_FILE`、`DALTON_LAUNCH_AGENTS_DIR` |
+| `usage_collector.py` / `usage_collector_run.sh` | 每 60 秒采集易轮转的模型用量日志写入账本，供 `T61` 周报汇总 | `DALTON_USAGE_STATE_DIR`、`DALTON_USAGE_PYTHON` |
+| `model_availability_watch.py` | 宿主机数据任务 `T87`：每日检测订阅模型可用性并经 Gateway 发送去重告警 | `DALTON_MODEL_AVAILABILITY_STATE_DIR`、`DALTON_HOST_VAR_DIR` |
+| `gws_migration_probe.py` | Everflow 邮件影子对账（`mail-shadow-streak`）与切流排空（`drain --target mail`）探针 | `DALTON_RESEARCH_HOST_ENV_FILE` |
+| `refresh_etf_features.py` | 离线补全美股 ETF 特点缓存（`config/etf_characteristics.json`），每月 1–2 日在后端容器内运行 | `--dry-run`、`--limit N`（默认 50） |
+
+## 7. 关闭主桶前必跑引用核验（`storage_refs`）
+
+后端启动时的主桶引用检查记录 `WARNING`。执行 `check --strict` 需在暂停全部主桶写入的状态下按顺序完成，并一直保持到步骤 3 配置切换完成：
+
+### 步骤 1：暂停并排空所有主桶写入（保持 PostgreSQL 运行）
+
+1. 等待正在进行的对话轮次与子代理任务结束：
+   ```bash
+   bash scripts/dalton/ops/prod/wait_backend_idle.sh
+   ```
+2. 卸载后端看门狗，切换完成、`/health` 恢复正常后再装回：
+   ```bash
+   launchctl bootout gui/$(id -u)/com.dalton.backend-watchdog
+   ```
+3. 暂停写入主桶的定时/后台任务与外部写流量，停止后端写入进程（保持 PostgreSQL 运行供只读核验连接）。
+
+### 步骤 2：只读全量核验
+
+```bash
+python -m src.dalton.storage_refs check --strict
+```
+
+- **退出码 `0`**：17 类主桶消费者均未检出确认引用，进入步骤 3（出现头像疑似告警时人工复核后再切换）。
+- **退出码 `1`**：存在确认引用；保持 `STORAGE_PROVIDER=s3` 并按需恢复服务。
+- **退出码 `2`**：检查失败或中断；保持暂停状态排障并重跑至退出码 `0`。
+
+### 步骤 3：退出码 `0` 后切换配置
+
+1. 在保持暂停写入状态下将 `STORAGE_PROVIDER` 设为 `none`（或清空 `STORAGE_BUCKET_NAME`），并用以下命令核对 `is_storage_enabled` 为 `false`：
+   ```bash
+   python -m src.dalton.storage_config show
+   ```
+2. 重建/启动后端容器，确认 `/health` 正常且启动日志 `storage_refs` 无命中告警后，恢复外部流量与定时任务。

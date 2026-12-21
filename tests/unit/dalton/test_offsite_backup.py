@@ -20,7 +20,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OPS_DIR = REPO_ROOT / "scripts" / "dalton" / "ops"
 PROD_DIR = OPS_DIR / "prod"
-sys.path.insert(0, str(OPS_DIR))
+sys.path.insert(0, str(PROD_DIR))
 
 import backup_lib  # noqa: E402
 
@@ -408,7 +408,7 @@ def test_config_git_backup_subprocess_e2e_no_churn_plaintext_abort_and_push_retr
         colima=colima,
     )
 
-    script = OPS_DIR / "dalton_config_git_backup.sh"
+    script = PROD_DIR / "dalton_config_git_backup.sh"
     sub_env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(home_dir),
@@ -583,7 +583,7 @@ def test_weekly_retention_pruning_local_and_drive(tmp_path: Path) -> None:
         ]
     )
     proc = subprocess.run(
-        [sys.executable, str(OPS_DIR / "backup_lib.py"), "select-prune-names", "--retain", "4"],
+        [sys.executable, str(PROD_DIR / "backup_lib.py"), "select-prune-names", "--retain", "4"],
         input=lsf_input,
         capture_output=True,
         text=True,
@@ -641,7 +641,7 @@ def test_stream_cap_and_latest_pg_dump(tmp_path: Path) -> None:
     proc = subprocess.run(
         [
             sys.executable,
-            str(OPS_DIR / "backup_lib.py"),
+            str(PROD_DIR / "backup_lib.py"),
             "stream-cap",
             "--max-bytes",
             "10",
@@ -695,7 +695,7 @@ def test_alert_line_format_and_json_config_guard(tmp_path: Path) -> None:
     proc = subprocess.run(
         [
             sys.executable,
-            str(OPS_DIR / "backup_lib.py"),
+            str(PROD_DIR / "backup_lib.py"),
             "emit-alert",
             "--level",
             "ERROR",
@@ -804,7 +804,7 @@ pathlib.Path({str(env_dump)!r}).write_text("\\n".join(lines) + "\\n")
         [
             "bash",
             "-c",
-            f'source "{OPS_DIR / "_common.sh"}" && rclone_noproxy version',
+            f'source "{PROD_DIR / "_common.sh"}" && rclone_noproxy version',
         ],
         env=sub_env,
         check=True,
@@ -830,7 +830,7 @@ pathlib.Path({str(dump)!r}).write_text(os.environ.get("RCLONE_DRIVE_CHUNK_SIZE",
     )
     fake_rclone.chmod(0o755)
     base_env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(tmp_path)}
-    script = f'source "{OPS_DIR / "_common.sh"}" && rclone_noproxy version'
+    script = f'source "{PROD_DIR / "_common.sh"}" && rclone_noproxy version'
 
     subprocess.run(["bash", "-c", script], env=base_env, check=True, capture_output=True, text=True)
     assert dump.read_text(encoding="utf-8") == "128M"
@@ -1307,7 +1307,7 @@ sys.exit(int(os.environ.get("FAKE_CURL_RC", "0")))
         [
             "bash",
             "-c",
-            f'SCRIPT_NAME=dalton_db_offsite; source "{OPS_DIR / "_common.sh"}" && load_offsite_backup_env && emit_alert ERROR DB_UPLOAD_FAILED "上传超时"',
+            f'SCRIPT_NAME=dalton_db_offsite; source "{PROD_DIR / "_common.sh"}" && load_offsite_backup_env && emit_alert ERROR DB_UPLOAD_FAILED "上传超时"',
         ],
         env=sub_env,
         capture_output=True,
@@ -1338,7 +1338,7 @@ sys.exit(int(os.environ.get("FAKE_CURL_RC", "0")))
         [
             "bash",
             "-c",
-            f'SCRIPT_NAME=dalton_db_offsite; source "{OPS_DIR / "_common.sh"}" && load_offsite_backup_env && emit_alert ERROR DB_UPLOAD_FAILED "网关断开"',
+            f'SCRIPT_NAME=dalton_db_offsite; source "{PROD_DIR / "_common.sh"}" && load_offsite_backup_env && emit_alert ERROR DB_UPLOAD_FAILED "网关断开"',
         ],
         env=sub_env,
         capture_output=True,
@@ -1545,7 +1545,7 @@ def test_config_git_backup_pushes_unpushed_commits_when_clean_and_trap_on_error(
 
     # Initial run commits & pushes.
     res1 = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_config_git_backup.sh")],
+        ["bash", str(PROD_DIR / "dalton_config_git_backup.sh")],
         env=sub_env,
         capture_output=True,
         text=True,
@@ -1560,7 +1560,7 @@ def test_config_git_backup_pushes_unpushed_commits_when_clean_and_trap_on_error(
 
     # Next scheduled run has 0 file changes, yet MUST push the pending commit!
     res2 = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_config_git_backup.sh")],
+        ["bash", str(PROD_DIR / "dalton_config_git_backup.sh")],
         env=sub_env,
         capture_output=True,
         text=True,
@@ -1587,7 +1587,7 @@ def test_config_git_backup_pushes_unpushed_commits_when_clean_and_trap_on_error(
     trap_script.write_text(
         f"""#!/usr/bin/env bash
 SCRIPT_NAME="trap_probe"
-source "{OPS_DIR / '_common.sh'}"
+source "{PROD_DIR / '_common.sh'}"
 DALTON_OFFSITE_BACKUP_LOG_FILE="{unwritable_log_dir}"
 DALTON_BACKUP_ALERTS_FILE="{alerts_file}"
 DALTON_CHANNEL_GATEWAY_URL="http://127.0.0.1:8962"
@@ -2060,7 +2060,7 @@ def test_default_encrypt_allowlist_codex_r2_four_cases_and_fallback_encrypt(
     )
 
     res = subprocess.run(
-        ["bash", str(OPS_DIR / "dalton_config_git_backup.sh")],
+        ["bash", str(PROD_DIR / "dalton_config_git_backup.sh")],
         env={
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "HOME": str(home_dir),
@@ -2175,7 +2175,7 @@ def test_key_rotation_reencrypts_all_files_on_replace_and_delete_rebuild(
         "DALTON_OFFSITE_BACKUP_ENV_FILE": str(env_file),
         "DALTON_REPO_PYTHON": sys.executable,
     }
-    script = OPS_DIR / "dalton_config_git_backup.sh"
+    script = PROD_DIR / "dalton_config_git_backup.sh"
 
     # Run 1: generate initial key, encrypt 3 files, record key_fingerprint.
     r1 = subprocess.run(["bash", str(script)], env=sub_env, capture_output=True, text=True, check=False)
@@ -2227,7 +2227,7 @@ def test_key_rotation_reencrypts_all_files_on_replace_and_delete_rebuild(
 @pytest.mark.parametrize(
     "script_name",
     [
-        "dalton_config_git_backup.sh",
+        "prod/dalton_config_git_backup.sh",
         "prod/data_backup.sh",
         "prod/db_offsite.sh",
     ],
@@ -2380,7 +2380,7 @@ def test_var_dalton_pure_helpers_escaping_and_retry_logic(tmp_path: Path) -> Non
         proc = subprocess.run(
             [
                 sys.executable,
-                str(OPS_DIR / "backup_lib.py"),
+                str(PROD_DIR / "backup_lib.py"),
                 "should-retry-tar",
                 "--attempt",
                 attempt,
@@ -2548,7 +2548,7 @@ def test_snapshot_sqlite_wal_header_detection_excludes_and_failure(
         proc = subprocess.run(
             [
                 sys.executable,
-                str(OPS_DIR / "backup_lib.py"),
+                str(PROD_DIR / "backup_lib.py"),
                 "snapshot-sqlite",
                 "--src-dir",
                 str(src_dir),
@@ -2628,7 +2628,7 @@ def test_snapshot_sqlite_wal_header_detection_excludes_and_failure(
     proc_fail = subprocess.run(
         [
             sys.executable,
-            str(OPS_DIR / "backup_lib.py"),
+            str(PROD_DIR / "backup_lib.py"),
             "snapshot-sqlite",
             "--src-dir",
             str(src_dir),
@@ -2927,9 +2927,9 @@ def test_config_and_data_var_excludes_match_env_example() -> None:
     assert "openclaw-data/skills/*/temp" in backup_lib.DEFAULT_DATA_VAR_EXCLUDES
     assert "run-secrets" in backup_lib.DEFAULT_DATA_VAR_EXCLUDES
 
-    cfg_sh = (OPS_DIR / "dalton_config_git_backup.sh").read_text(encoding="utf-8")
+    cfg_sh = (PROD_DIR / "dalton_config_git_backup.sh").read_text(encoding="utf-8")
     data_sh = (OPS_DIR / "prod" / "data_backup.sh").read_text(encoding="utf-8")
-    env_ex = (OPS_DIR / "offsite-backup.env.example").read_text(encoding="utf-8")
+    env_ex = (PROD_DIR / "offsite-backup.env.example").read_text(encoding="utf-8")
 
     m_cfg_sh = re.search(
         r'^VAR_EXCLUDES="\$\{DALTON_CONFIG_VAR_EXCLUDES:-([^"]+)\}"',
@@ -2964,7 +2964,7 @@ def test_config_and_data_var_excludes_match_env_example() -> None:
 
 def test_ops_shell_scripts_bash_syntax() -> None:
     """All shell scripts in scripts/dalton/ops pass `bash -n` syntax validation."""
-    scripts = sorted(OPS_DIR.glob("*.sh"))
+    scripts = sorted(OPS_DIR.rglob("*.sh"))
     assert scripts
     for script in scripts:
         proc = subprocess.run(
@@ -3058,7 +3058,7 @@ def test_env_path_expands_home_vars_in_python_and_common_sh(
             "bash",
             "-c",
             (
-                f'source "{OPS_DIR / "_common.sh"}" && load_offsite_backup_env && '
+                f'source "{PROD_DIR / "_common.sh"}" && load_offsite_backup_env && '
                 'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" '
                 '"${DALTON_BACKUP_ALERTS_FILE}" '
                 '"${DALTON_OFFSITE_BACKUP_LOG_FILE}" '

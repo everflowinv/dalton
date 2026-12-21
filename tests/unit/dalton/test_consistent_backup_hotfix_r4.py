@@ -38,7 +38,7 @@ import pytest
 from botocore.exceptions import ClientError
 from botocore.parsers import ResponseParserError
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from scripts.dalton.ops.prod import local_backup_set
 from src.dalton import consistent_backup, storage_bucket_rules, storage_refs
 

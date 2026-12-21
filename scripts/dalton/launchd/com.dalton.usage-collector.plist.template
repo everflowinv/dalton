@@ -15,7 +15,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>__REPO__/scripts/dalton/ops/usage_collector_run.sh</string>
+        <string>__REPO__/scripts/dalton/ops/prod/usage_collector_run.sh</string>
     </array>
     <key>WorkingDirectory</key>
     <string>__REPO__</string>

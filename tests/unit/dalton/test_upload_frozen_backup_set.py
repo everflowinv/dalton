@@ -25,10 +25,10 @@ UPLOAD_SCRIPT = PROD_DIR / "upload_frozen_backup_set.sh"
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-if str(OPS_DIR) not in sys.path:
-    sys.path.insert(0, str(OPS_DIR))
+if str(PROD_DIR) not in sys.path:
+    sys.path.insert(0, str(PROD_DIR))
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from scripts.dalton.ops.prod import offsite_sync
 from tests.unit.dalton.test_offsite_backup import (
     _make_mounted_python_wrapper,

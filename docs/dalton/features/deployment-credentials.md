@@ -530,13 +530,13 @@
 | `DALTON_OPS_JOBS_VIA_BRIDGE` | 无（已退役） | 旧数据桥运维任务查询开关，已于 2026-12-12 随旧桥退役；运维状态由 `com.dalton.ops-status-exporter` 导出 JSON | 无 | 已退役 | 从 `.env` 删除即可 | 否 |
 | `DALTON_OPS_STATUS_FILE` | `src/dalton/autonomy/system_jobs.py` | 宿主机 `export_ops_status.py` 导出的状态快照 JSON 路径 | `src/dalton/autonomy/system_jobs.py` | 每次请求系统任务页时 | 重建 `backend` 容器 | 否 |
 | `DALTON_OPS_STATUS_MAX_AGE_SECONDS` | `src/dalton/autonomy/system_jobs.py` | 宿主机运维状态快照判定陈旧的最大秒数 | `src/dalton/autonomy/system_jobs.py` | 每次检查时 | 重建 `backend` 容器 | 否 |
-| `DALTON_OPS_ALERTS_FILE` | `channel-gateway`, `scripts/dalton/ops/_common.sh` | 宿主机看门狗与备份告警队列文件路径 | `channel-gateway`, `scripts/dalton/ops/` | 守护进程轮询时 | 重启宿主机渠道网关进程或脚本下次运行 | 否 |
+| `DALTON_OPS_ALERTS_FILE` | `channel-gateway`, `scripts/dalton/ops/prod/_common.sh` | 宿主机看门狗与备份告警队列文件路径 | `channel-gateway`, `scripts/dalton/ops/prod/` | 守护进程轮询时 | 重启宿主机渠道网关进程或脚本下次运行 | 否 |
 | `DALTON_OPS_ALERTS_URL` | `scripts/dalton/ops/prod/watchdog.sh` | 宿主机看门狗推送告警至渠道网关的本地回调地址 | `scripts/dalton/ops/prod/watchdog.sh` | 看门狗每次巡检时 | 下次巡检生效 | 否 |
 | `DALTON_BRIDGE_ENV_FILE` | 无（已退役） | 旧数据桥环境文件路径，已于 2026-12-12 随旧桥退役；研究宿主使用 `DALTON_RESEARCH_HOST_ENV_FILE`（默认 `~/.config/dalton/research-host.env`） | 无 | 已退役 | 从环境删除即可 | 否 |
 | `DALTON_TRANSCRIPTION_ENV_FILE` | `src/dalton/transcription_service/__main__.py` | 宿主机独立转写守护进程环境文件路径 | `transcription_service/__main__.py` | 进程启动一次 | 重启宿主机转写守护进程 | 否 |
 | `DALTON_PROD_ENV_FILE` | `scripts/dalton/ops/prod/data_backup.sh` | Everflow 生产备份脚本读取的仓库 `.env` 路径 | `scripts/dalton/ops/prod/data_backup.sh` | 备份脚本每次执行时 | 下次备份生效 | 否（核心版用 `scripts/standalone/backup.sh`） |
-| `DALTON_OFFSITE_BACKUP_ENV_FILE` | `scripts/dalton/ops/_common.sh` | Everflow 异地备份凭据环境文件路径 | `scripts/dalton/ops/` | 备份脚本每次执行时 | 下次备份生效 | 否 |
-| `DALTON_BACKUP_KEY_FILE` | `scripts/dalton/ops/_common.sh` | Everflow 生产备份加密密钥文件路径 | `scripts/dalton/ops/` | 备份脚本每次执行时 | 下次备份生效 | 否 |
+| `DALTON_OFFSITE_BACKUP_ENV_FILE` | `scripts/dalton/ops/prod/_common.sh` | Everflow 异地备份凭据环境文件路径 | `scripts/dalton/ops/prod/` | 备份脚本每次执行时 | 下次备份生效 | 否 |
+| `DALTON_BACKUP_KEY_FILE` | `scripts/dalton/ops/prod/_common.sh` | Everflow 生产备份加密密钥文件路径 | `scripts/dalton/ops/prod/` | 备份脚本每次执行时 | 下次备份生效 | 否 |
 | `DALTON_RCLONE_REMOTE` | `scripts/dalton/ops/prod/data_backup.sh` | Everflow 异地网盘同步 `rclone` 远端名称 | `prod/data_backup.sh`, `prod/db_offsite.sh` | 备份脚本每次执行时 | 下次备份生效 | 否 |
 | `DALTON_RCLONE_DRIVE_DIR` | `scripts/dalton/ops/prod/data_backup.sh` | Everflow 异地网盘备份目标目录路径 | `prod/data_backup.sh`, `prod/db_offsite.sh` | 备份脚本每次执行时 | 下次备份生效 | 否 |
 

@@ -19,7 +19,7 @@ HOMEBREW_PYTHON_312 = Path("/opt/homebrew/bin/python3.12")
 SYSTEM_PYTHON_PATH = "/usr/bin/python3"
 
 _REPO_SKILL_SCRIPTS_DIR = (
-    Path(__file__).resolve().parents[3]
+    Path(__file__).resolve().parents[4]
     / "scripts"
     / "dalton"
     / "data_assets"
@@ -36,7 +36,7 @@ def resolve_repo_root() -> Path:
     raw = (os.environ.get("DALTON_REPO_ROOT") or "").strip()
     if raw:
         return Path(raw).expanduser().resolve()
-    return Path(__file__).resolve().parents[3]
+    return Path(__file__).resolve().parents[4]
 
 
 def resolve_skill_dir(repo_root: Path | None = None) -> Path:

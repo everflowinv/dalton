@@ -17,8 +17,8 @@ from unittest.mock import create_autospec, patch
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-COLLECTOR_PATH = REPO_ROOT / "scripts" / "dalton" / "ops" / "usage_collector.py"
-COLLECTOR_RUN_SH_PATH = REPO_ROOT / "scripts" / "dalton" / "ops" / "usage_collector_run.sh"
+COLLECTOR_PATH = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "usage_collector.py"
+COLLECTOR_RUN_SH_PATH = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "usage_collector_run.sh"
 SKILL_DIR = REPO_ROOT / "scripts" / "dalton" / "data_assets" / "skills" / "model-usage-cost"
 SKILL_SCRIPTS_DIR = SKILL_DIR / "scripts"
 TRACKER_PATH = REPO_ROOT / "scripts" / "dalton" / "data_assets" / "scripts" / "token_weekly_usage_tracker.py"

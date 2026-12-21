@@ -6,7 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../.." && pwd)}"
+REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../../.." && pwd)}"
 
 HOST_ENV_FILE="${DALTON_RESEARCH_HOST_ENV_FILE:-${HOME}/.config/dalton/research-host.env}"
 LAUNCH_AGENTS_DIR="${DALTON_LAUNCH_AGENTS_DIR:-${HOME}/Library/LaunchAgents}"
@@ -253,7 +253,7 @@ render_plist_template() {
   local dest_path="$2"
   local helper_py
   helper_py="$(resolve_helper_python)"
-  local bse_py="${SCRIPT_DIR}/../bridge_subprocess_env.py"
+  local bse_py="${SCRIPT_DIR}/../../bridge_subprocess_env.py"
   if [[ ! -f "${bse_py}" ]]; then
     bse_py="${REPO_ROOT}/scripts/dalton/bridge_subprocess_env.py"
   fi

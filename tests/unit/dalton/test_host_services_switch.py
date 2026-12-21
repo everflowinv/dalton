@@ -23,7 +23,7 @@ WATCHDOG_SH = (
     SCRIPTS_DALTON / "research_runtime" / "scripts" / "alphaengine-mcp" / "desktop-watchdog.sh"
 )
 PROD_WATCHDOG_SH = SCRIPTS_DALTON / "ops" / "prod" / "watchdog.sh"
-SWITCH_SH = SCRIPTS_DALTON / "ops" / "host_services_switch.sh"
+SWITCH_SH = SCRIPTS_DALTON / "ops" / "prod" / "host_services_switch.sh"
 
 
 def _make_stub(path: Path, body: str) -> Path:

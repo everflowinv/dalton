@@ -253,9 +253,9 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 | `com.dalton.portwatch` | 定时（300s） | `scripts/dalton/ops/prod/launchd/com.dalton.portwatch.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.portwatch` | `~/Library/Logs/dalton-portwatch/portwatch.jsonl` |
 | `com.dalton.pg-basebackup` | 定时（每日 12:45） | `scripts/dalton/ops/prod/launchd/com.dalton.pg-basebackup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.pg-basebackup` | 调用 `scripts/dalton/ops/prod/pg_incremental_backup.sh`（见 `PG_INCREMENTAL_BACKUP_RUNBOOK.md`） |
 | `com.dalton.pg-backup` | 定时（周日 13:00） | `scripts/dalton/ops/prod/launchd/com.dalton.pg-backup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.pg-backup` | `~/Library/Logs/dalton-pg-backup.log`（执行 `scripts/dalton/ops/prod/backup.sh` 一致性备份集） |
-| `com.dalton.config-git-backup` | 定时（每 6h，0/6/12/18:15） | `scripts/dalton/ops/launchd/com.dalton.config-git-backup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.config-git-backup` | `~/Library/Logs/dalton-config-git-backup.{out.log,err.log}` |
-| `com.dalton.data-backup` | 定时（周日 14:00） | `scripts/dalton/ops/launchd/com.dalton.data-backup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.data-backup` | `~/Library/Logs/dalton-data-backup.{out.log,err.log}` |
-| `com.dalton.db-offsite` | 定时（周日 17:30） | `scripts/dalton/ops/launchd/com.dalton.db-offsite.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.db-offsite` | `~/Library/Logs/dalton-db-offsite.{out.log,err.log}` |
+| `com.dalton.config-git-backup` | 定时（每 6h，0/6/12/18:15） | `scripts/dalton/ops/prod/launchd/com.dalton.config-git-backup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.config-git-backup` | `~/Library/Logs/dalton-config-git-backup.{out.log,err.log}` |
+| `com.dalton.data-backup` | 定时（周日 14:00） | `scripts/dalton/ops/prod/launchd/com.dalton.data-backup.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.data-backup` | `~/Library/Logs/dalton-data-backup.{out.log,err.log}` |
+| `com.dalton.db-offsite` | 定时（周日 17:30） | `scripts/dalton/ops/prod/launchd/com.dalton.db-offsite.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.db-offsite` | `~/Library/Logs/dalton-db-offsite.{out.log,err.log}` |
 | `com.dalton.wechat-mp-sync` | 定时（每日两次） | `scripts/dalton/ops/prod/launchd/com.dalton.wechat-mp-sync.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.wechat-mp-sync` | 公众号文章库每日增量同步日志 |
 | `com.dalton.wechat-mp-backfill` | 定时（每日 13:30） | `scripts/dalton/ops/prod/launchd/com.dalton.wechat-mp-backfill.plist.template` | `launchctl kickstart -k gui/$(id -u)/com.dalton.wechat-mp-backfill` | `~/Library/Logs/dalton-wechat-mp-backfill.{out.log,err.log}`（补库完成后 `launchd` 仍每天 13:30 启动，已补完月份跳过正文回填，图片处理照常） |
 
@@ -288,13 +288,13 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 - **唯一运行模式与配置同步**：`com.dalton.research-host` 与三项宿主机常驻服务统一采用 `DALTON_RESEARCH_CODE`（代码与虚拟环境目录）+ `DALTON_RESEARCH_HOME`（运行时数据与配置目录）双目录模式；`host_services_switch.sh` 渲染 plist 时统一注入 `DALTON_RESEARCH_CODE` 与 `DALTON_RESEARCH_HOME`：
   ```bash
   # 1. 只读查看模式、服务数据路径与标签当前状态
-  bash scripts/dalton/ops/host_services_switch.sh --plan
+  bash scripts/dalton/ops/prod/host_services_switch.sh --plan
 
   # 2. 按顺序加载并切换到 com.dalton.* 服务并完成健康与 PID 校验
-  bash scripts/dalton/ops/host_services_switch.sh --apply
+  bash scripts/dalton/ops/prod/host_services_switch.sh --apply
 
   # 3. 仅重新渲染并重启已加载的 com.dalton.* 服务（适合切换目录后同步路径）
-  bash scripts/dalton/ops/host_services_switch.sh --apply --rerender-only
+  bash scripts/dalton/ops/prod/host_services_switch.sh --apply --rerender-only
   ```
   可执行 `curl -fsS http://127.0.0.1:8951/healthz` 做免鉴权存活探测；需要查看各连接器探针与 Guidepoint / AlphaEngine 状态时，带管理令牌 `DALTON_RESEARCH_ADMIN_TOKEN` 请求 `GET http://127.0.0.1:8951/admin/health`（详见 §3.7）。
 
@@ -315,7 +315,7 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 
 ### 3.3 token 用量采集
 
-- **作用**：`scripts/dalton/ops/usage_collector_run.sh` 选用技能自带 venv 或 `/opt/homebrew/bin/python3.12` 启动 `scripts/dalton/ops/usage_collector.py`，每 60 秒调用 Dalton 技能 `scripts/dalton/data_assets/skills/model-usage-cost` 的 `collect-broker --days 2 --json` 子命令（超时 120 秒，通过 `collector.lock` 互斥锁跳过重叠调度），把 Grok CLI 等易轮转的本地日志及时写入账本，供每周六 12:00 HKT 的宿主机数据任务 `T61`（`weekly-token-usage`）汇总。
+- **作用**：`scripts/dalton/ops/prod/usage_collector_run.sh` 选用技能自带 venv 或 `/opt/homebrew/bin/python3.12` 启动 `scripts/dalton/ops/prod/usage_collector.py`，每 60 秒调用 Dalton 技能 `scripts/dalton/data_assets/skills/model-usage-cost` 的 `collect-broker --days 2 --json` 子命令（超时 120 秒，通过 `collector.lock` 互斥锁跳过重叠调度），把 Grok CLI 等易轮转的本地日志及时写入账本，供每周六 12:00 HKT 的宿主机数据任务 `T61`（`weekly-token-usage`）汇总。
 - **标签**：`com.dalton.usage-collector`（模板位于 `scripts/dalton/launchd/com.dalton.usage-collector.plist.template`，调度参数为 `StartInterval = 60`、`Nice = 10`）。
 - **指针文件与账本位置**：
   - 活跃账本指针文件位于 `~/.config/dalton/usage-state-dir`（权限 `0600`，内容为当前活跃账本目录的绝对路径）。采集器、技能 CLI 与周报脚本优先读取 `DALTON_USAGE_STATE_DIR` 环境变量或 `~/.config/dalton/usage-state-dir` 指针。
@@ -330,7 +330,7 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
   - 采集日志：`~/Library/Logs/dalton-usage-collector.log` 与 `~/Library/Logs/dalton-usage-collector.err.log`
   - 手动单次执行验证（显式指向临时目录，保持生产账本目录干净）：
     ```bash
-    DALTON_USAGE_STATE_DIR="$(mktemp -d)" bash scripts/dalton/ops/usage_collector_run.sh
+    DALTON_USAGE_STATE_DIR="$(mktemp -d)" bash scripts/dalton/ops/prod/usage_collector_run.sh
     ```
 
 ### 3.4 生产模型切换脚本（`switch_model_refs.py`）
@@ -470,7 +470,7 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 
 ## 4. 备份与恢复
 
-> **脚本目录分工**：Everflow 生产备份与恢复脚本位于 `scripts/dalton/ops/prod/`（`backup.sh`、`db_offsite.sh`、`data_backup.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`、`upload_frozen_backup_set.sh`），完整配置与首次 `rclone` 授权步骤见 [scripts/dalton/ops/README.md](../../scripts/dalton/ops/README.md)；独立核心安装的在线备份、恢复、增量物理备份与升级脚本位于 `scripts/standalone/`（`backup.sh`、`restore.sh`、`upgrade.sh`、`migrate.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`，共享库 `pg_incremental_lib.py`），详见 [STANDALONE-DEPLOY.md](./dev-guide/STANDALONE-DEPLOY.md)。Everflow 生产关键规则如下：
+> **脚本目录分工**：Everflow 生产备份与恢复脚本位于 `scripts/dalton/ops/prod/`（`backup.sh`、`db_offsite.sh`、`data_backup.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`、`upload_frozen_backup_set.sh`），完整配置与首次 `rclone` 授权步骤见 [scripts/dalton/ops/prod/README.md](../../scripts/dalton/ops/prod/README.md)；独立核心安装的在线备份、恢复、增量物理备份与升级脚本位于 `scripts/standalone/`（`backup.sh`、`restore.sh`、`upgrade.sh`、`migrate.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`，共享库 `pg_incremental_lib.py`），详见 [STANDALONE-DEPLOY.md](./dev-guide/STANDALONE-DEPLOY.md)。Everflow 生产关键规则如下：
 
 1. **本地增量物理备份 + 三层异地容灾**：
    - `pg_incremental_backup.sh` / `com.dalton.pg-basebackup`：PostgreSQL 18 物理备份链（每周日全量 + 每日增量 + `deploy_main.sh` 部署前快速增量，详见 [pg-incremental-backup.md](./features/pg-incremental-backup.md) 与 `scripts/dalton/ops/prod/PG_INCREMENTAL_BACKUP_RUNBOOK.md`）；仅覆盖数据库本身，完整灾备恢复仍以“数据库 + 对象存储”一致性备份集与下方异地备份为准。
@@ -508,9 +508,9 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
      8. **收敛在途任务并核对引用**（在仓库根目录，数据库、MinIO、`var/dalton` 与转写归档都已恢复后）：
         ```bash
         # 把快照时未完成的上传与转写任务收敛到终态
-        .venv/bin/python scripts/dalton/ops/backup_lib.py reconcile-restored-inflight-states --asr-jobs-dir "$ASR_JOBS_DIR"
+        .venv/bin/python scripts/dalton/ops/prod/backup_lib.py reconcile-restored-inflight-states --asr-jobs-dir "$ASR_JOBS_DIR"
         # 核对数据库里的每条文件引用都在当天对象清单里，且目标桶里有对应的键、大小一致；已完成的转写任务在转写目录里有对应文件
-        .venv/bin/python scripts/dalton/ops/backup_lib.py verify-restored-refs --manifest "$MINIO_MANIFEST" --asr-dir "$ASR_JOBS_DIR"
+        .venv/bin/python scripts/dalton/ops/prod/backup_lib.py verify-restored-refs --manifest "$MINIO_MANIFEST" --asr-dir "$ASR_JOBS_DIR"
         ```
         两条命令都以退出码 0 为通过。
      9. **沙箱工作区（`gdrive:DaltonBackup/weekly/<baseline_dir>/sandbox-<容器名>-<YYYY-MM-DD>-<运行编号>.tar.gz.enc`，运行编号是周清单里的 `run_id`）**：如果目标 `langalpha-sandbox-*` 容器还在宿主机上且需要还原 `/home/workspace`，可以把对应 `.tar.gz.enc` 解密后在容器停机或无写入时 `docker cp` 解压回 `/home/workspace`。超过 `DALTON_SANDBOX_MAX_SIZE_GB`（默认 `5` GiB）的沙箱在备份时会被跳过；常规工作区和聊天附件也能靠恢复好的 Postgres 和 MinIO 重放冷重建。
@@ -716,7 +716,7 @@ RESEARCH_PY="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$RH_PLIST
 2. **连续 2 个班次验收**（覆盖早、晚两条定时日程各至少 1 次）：
 
    ```bash
-   .venv/bin/python scripts/dalton/ops/gws_migration_probe.py mail-shadow-streak \
+   .venv/bin/python scripts/dalton/ops/prod/gws_migration_probe.py mail-shadow-streak \
      --backend shadow_compare --required 2 --research-home "$RESEARCH_HOME"
    ```
 
@@ -731,7 +731,7 @@ RESEARCH_PY="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$RH_PLIST
 2. **排空在途班次**：
 
    ```bash
-   .venv/bin/python scripts/dalton/ops/gws_migration_probe.py drain \
+   .venv/bin/python scripts/dalton/ops/prod/gws_migration_probe.py drain \
      --target mail --wait-seconds 600 --research-home "$RESEARCH_HOME"
    ```
 

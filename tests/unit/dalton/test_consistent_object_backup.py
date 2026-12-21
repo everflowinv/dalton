@@ -25,7 +25,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from scripts.dalton.ops.prod import local_backup_set, offsite_sync
 from scripts.standalone import consistent_backup as standalone_cb
 from src.dalton import consistent_backup, storage_refs
@@ -1318,13 +1318,13 @@ def test_launchd_templates_deploy_main_compat_and_standalone_wrapper(
     assert pg_plist["EnvironmentVariables"]["DALTON_BACKUP_DIR"] == "/Volumes/EveSSD/Dalton/backups/pg"
 
     db_plist = plistlib.loads(
-        (OPS_DIR / "launchd" / "com.dalton.db-offsite.plist.template").read_bytes()
+        (PROD_DIR / "launchd" / "com.dalton.db-offsite.plist.template").read_bytes()
     )
     assert db_plist["ProgramArguments"][1].endswith("/scripts/dalton/ops/prod/db_offsite.sh")
     assert db_plist["EnvironmentVariables"]["DALTON_EXTERNAL_MOUNT_ROOT"] == "/Volumes/EveSSD"
 
     data_plist = plistlib.loads(
-        (OPS_DIR / "launchd" / "com.dalton.data-backup.plist.template").read_bytes()
+        (PROD_DIR / "launchd" / "com.dalton.data-backup.plist.template").read_bytes()
     )
     assert data_plist["ProgramArguments"][1].endswith("/scripts/dalton/ops/prod/data_backup.sh")
 
