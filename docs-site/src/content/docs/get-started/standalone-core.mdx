@@ -122,6 +122,46 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 2. **空机恢复（`restore.sh`）**：在新主机解压同版本发行包后，使用备份目录恢复数据库与对象存储；恢复到空机时须保有原 `.env` 文件，或同时持有 `env.enc` 与对应口令文件（若使用自有证书则同时还原证书与私钥），恢复完成后执行引用完整性校验。
 3. **原地平滑升级（`upgrade.sh`）**：先对现有实例做升级前备份，排空非空闲数据库连接后依次执行数据库迁移、镜像更新与健康检查；支持 `--unlock-web-settings` 将历史版本写入 `.env` 的通用项平稳交回网页「集成凭据」管理。
 
+### 升级到新版本
+
+```bash
+# 1. 下载新版本发行包与 .sha256 校验文件（替换为实际版本与地址）
+curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz
+curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz.sha256
+
+# 2. 校验压缩包完整性
+sha256sum -c dalton-core-<版本>.tar.gz.sha256
+
+# 3. 解压到临时目录
+rm -rf /tmp/dalton-core-new && mkdir -p /tmp/dalton-core-new
+tar -xzf dalton-core-<版本>.tar.gz --strip-components=1 -C /tmp/dalton-core-new
+
+# 4. 在新包目录运行升级脚本（指向现有部署目录与备份目录）
+cd /tmp/dalton-core-new
+bash scripts/standalone/upgrade.sh \
+  --work-dir /opt/dalton \
+  --release-dir /tmp/dalton-core-new \
+  --backup-dir /var/backups/dalton
+# 也可以改为传入原压缩包（二选一）：
+#   --release-tar /path/to/dalton-core-<版本>.tar.gz
+# 使用企业自有或私有 CA 签发的 HTTPS 证书时，加上：
+#   --ca-file /etc/dalton/ca.pem
+```
+
+如果发行方仅提供了 `.tar.gz` 发行包，从第 3 步开始解压并升级即可。本脚本适用于 Compose 托管的 PostgreSQL；使用外部 PostgreSQL 时，先用 `pg_dump` 完成备份再按部署手册手动升级。
+
+- **升级会保留的内容**：
+  - **数据库与文件存储**：保留现有 PostgreSQL 数据卷、MinIO 对象存储卷（或外部 S3 兼容主桶），原地执行数据库迁移；
+  - **配置与凭据**：保留部署目录中的 `.env`（可按需传入 `--unlock-web-settings` 将历史默认项交回网页管理）；
+  - **证书与自定义片段**：保留 `deploy/standalone/certs/`、`deploy/standalone/extra/` 及 Caddy 证书卷 `/data`；
+  - **历史备份与快照**：保留 `backups/`、`.upgrade-backup/` 与 `.restore-backup/`。
+- **升级前自动备份位置**：
+  - **全量在线备份**：写入 `--backup-dir` 下带时间戳的子目录（省略 `--backup-dir` 时默认位于 `<部署目录>/backups/`），包含数据库转储、对象存储归档、Caddy 证书卷、`manifest.json` 与 `SHA256SUMS`（启用渠道网关时一并包含网关数据卷）；同时传入 `--env-passphrase-file <口令文件>` 时会生成加密配置备份 `env.enc`；
+  - **旧发行文件与 `.env` 快照**：保存在 `<部署目录>/.upgrade-backup/<时间戳>/`（其中 `.env` 权限为 `0600`）；涉及释放或解锁 `.env` 默认项时，改写前副本保存在 `<部署目录>/.upgrade-backup/.env.pre-unlock-<时间戳>`；
+  - **旧镜像标签**：升级前的 `backend`、`edge`、`crawler`（启用渠道网关时含 `channel-gateway`）镜像会保留为 `pre-upgrade-<时间戳>` 标签。
+- **常用可选参数**：启用企业自有或私有 CA 签发的 HTTPS 证书时加 `--ca-file <企业CA根证书.pem>` 完成升级后 HTTPS 探测；需加密备份 `.env` 时加 `--env-passphrase-file <口令文件>`；需显式指定 Compose 项目名时加 `--project-name <项目名>`；需将历史 `.env` 默认项交回网页「集成凭据」管理时加 `--unlock-web-settings`。
+- **失败时怎么回滚**：任意步骤失败时，脚本会在输出末尾打印带部署目录绝对路径及精确 `-p` / `-f` / `--env-file` 参数的回滚命令，直接照抄执行即可。迁移尚未开始时，脚本会在条件允许时自动恢复旧版发行文件、`.env` 与旧镜像标签并重启原服务，同时保留现有数据卷；数据库表结构版本已变化时，按脚本打印的步骤恢复旧文件、旧镜像标签，再从升级前备份完成恢复。完整的回滚分支与双链迁移核对见发行包内 `docs/dalton/dev-guide/STANDALONE-DEPLOY.md` 的 §6.3「平滑升级与回滚」。
+
 ## 七、卸载 / 清理
 
 如需停机并移除当前实例的容器与数据卷，先确认所需数据已完成备份，再在部署目录执行下面的清理命令（HTTPS 模式在 Compose 命令里一并加上 `-f deploy/standalone/docker-compose.tls.yml`）。
