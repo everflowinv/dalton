@@ -139,6 +139,7 @@
     "scopeDescDataRead": "检索授权研究库文档、实时行情、财务报表、公告与宏观数据。",
     "scopeDescAgentRun": "在您的工作区中派发异步研究分析、公司建模或运行个人自动化任务。",
     "scopeDescWorkspaceWrite": "新建个人工作区及在您的工作区内创建或更新文档文件。",
+    "scopeDescAutomationWrite": "创建、暂停、恢复你的个人定时任务，任务会按计划自动运行。",
     "scopeDescOfflineAccess": "连续使用会自动续期，可随时在设置里断开。",
     "scopeRequired": "请至少保留一项访问权限。",
     "scopeRequiredNotice": "请至少勾选一项访问权限后再允许连接。",

@@ -697,6 +697,7 @@
       "scopeDataRead": "检索研究与市场数据",
       "scopeAgentRun": "提交后台研究与建模",
       "scopeWorkspaceWrite": "创建工作区与写文件",
+      "scopeAutomationWrite": "管理个人定时任务",
       "expiryLabel": "有效期",
       "expiry30Days": "30 天",
       "expiry90Days": "90 天",
