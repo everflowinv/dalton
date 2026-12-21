@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse  # DALTON-HOOK(drive-kill-switch)
 from fastapi.routing import APIRoute  # DALTON-HOOK(drive-kill-switch)
 
+from src.config.cli import CLI_COMMAND
 from src.config.core import get_infrastructure_config
 from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-kill-switch)
 from src.server import runtime
@@ -519,7 +520,7 @@ async def list_versions(
 #: What a computer's agent is told when it asks to clear a file's history.
 CLEAR_REFUSED = (
     "Only the user clears a file's earlier versions, from the Drive page or "
-    "their own la login. Ask them to."
+    f"their own {CLI_COMMAND} login. Ask them to."
 )
 
 

@@ -55,6 +55,7 @@ def projection_sources() -> list[Path]:
             # Helpers that shape the projected text and payloads. The
             # sanitizer is here so a scrubbing fix reaches lines stored before
             # it, the credit payload so a field it hides stays hidden.
+            _SRC / "config/cli.py",
             _SRC / "utils/error_text.py",
             # DALTON-HOOK(standalone-core): extra credential query param names merged into error_text
             _SRC / "dalton/log_redaction.py",
