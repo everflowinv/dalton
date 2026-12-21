@@ -33,6 +33,7 @@ from src.dalton.sec_identity import (
     resolve_sec_user_agent,
 )
 from src.dalton.settings import (
+    DaltonConfig,
     get_dalton_config,
     get_deployment_timezone,
     get_fake_ip_real_resolvers,
@@ -297,12 +298,54 @@ class TestCoreAndEverflowOverlayParity:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        assert DaltonConfig().timezone == "UTC"
         _set_profile_env(monkeypatch, app_env="", dalton_profile="core")
         assert get_deployment_timezone() == "UTC"
         _set_profile_env(monkeypatch, app_env="dalton", dalton_profile=None)
         assert get_deployment_timezone() == "Asia/Shanghai"
         monkeypatch.setenv("DALTON_TIMEZONE", "Not/AZone")
         assert get_deployment_timezone() == "UTC"
+
+    def test_notice_and_cooldown_messages_use_deployment_timezone_and_utc_offset(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import create_autospec
+
+        from src.dalton.llm import model_resilience_dalton as mr
+        from src.dalton.llm import unattended_fallback as uf
+
+        reset_dt = datetime(2026, 11, 21, 5, 0, tzinfo=timezone.utc)
+        now_dt = datetime(2026, 11, 21, 3, 0, tzinfo=timezone.utc)
+        tz_stub = create_autospec(get_deployment_timezone, return_value="America/New_York")
+        monkeypatch.setattr("src.dalton.settings.get_deployment_timezone", tz_stub)
+
+        unattended_msg = uf.format_unattended_quota_notice(
+            "subscription_quota_exhausted",
+            model_name="demo-model",
+            reset_at=reset_dt,
+            now=now_dt,
+        )
+        assert "2026-11-21 00:00 EST" in unattended_msg
+        assert "HKT" not in unattended_msg
+        assert "2026-11-21 00:00 EST" in mr.format_quota_cooldown_message(
+            "demo-model", reset_dt.timestamp()
+        )
+        assert "2026-11-21 00:00 EST" in mr.format_cooldown_refusal_message(
+            "demo-model", reset_dt.timestamp(), reason="rate_limited"
+        )
+        assert uf._resolve_notice_timezone().key == "America/New_York"
+
+        tz_stub.return_value = "Asia/Shanghai"
+        assert "2026-11-21 13:00 UTC+8" in mr.format_quota_cooldown_message(
+            "demo-model", reset_dt.timestamp()
+        )
+
+        tz_stub.return_value = "UTC"
+        assert "2026-11-21 05:00 UTC" in mr.format_quota_cooldown_message(
+            "demo-model", reset_dt.timestamp()
+        )
 
     def test_both_everflow_entries_match_existing_behavior(
         self,
@@ -474,3 +517,29 @@ def _drop_profile_config_caches_after_test():
 
     _clear_config_cache()
     _get_dalton_config.cache_clear()
+
+
+def test_recovery_time_label_uses_utc_offset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify recovery timestamps use ``zone_label()`` and treat naive datetimes as UTC."""
+    from datetime import datetime, timezone as _tz
+
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+    winter_utc = datetime(2026, 12, 21, 0, 0, tzinfo=_tz.utc)
+    winter_naive = datetime(2026, 12, 21, 0, 0)
+    summer_utc = datetime(2026, 7, 1, 0, 0, tzinfo=_tz.utc)
+    cases = [
+        ("Asia/Shanghai", winter_utc, "2026-12-21 08:00 UTC+8"),
+        ("Asia/Hong_Kong", winter_utc, "2026-12-21 08:00 HKT"),
+        ("Asia/Kolkata", winter_utc, "2026-12-21 05:30 UTC+5:30"),
+        ("America/New_York", winter_utc, "2026-12-20 19:00 EST"),
+        ("America/New_York", summer_utc, "2026-06-30 20:00 EDT"),
+        ("UTC", winter_utc, "2026-12-21 00:00 UTC"),
+    ]
+    for tz_name, ts, expected in cases:
+        monkeypatch.setenv("DALTON_TIMEZONE", tz_name)
+        get_dalton_config.cache_clear()
+        assert _format_deployment_recovery_time(ts) == expected
+    monkeypatch.setenv("DALTON_TIMEZONE", "UTC")
+    get_dalton_config.cache_clear()
+    assert _format_deployment_recovery_time(winter_naive) == "2026-12-21 00:00 UTC"

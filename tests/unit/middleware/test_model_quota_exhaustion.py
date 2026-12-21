@@ -867,7 +867,13 @@ async def test_oauth_account_switch_uses_distinct_redis_key_and_pre_dispatch_blo
     msg_a = await check_oauth_quota_cooldown(client_a)
     assert msg_a is not None
     assert "claude-opus-oauth 的订阅额度已用完" in msg_a
-    assert "2026-11-21 16:30 HKT" in msg_a
+    # DALTON-HOOK(quota-exhaustion): expect deployment-timezone label
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+    expected_when = _format_deployment_recovery_time(
+        datetime(2026, 11, 21, 8, 30, tzinfo=timezone.utc)
+    )
+    assert expected_when in msg_a
     assert "可以换用其他模型派发，或等恢复后再派" in msg_a
     assert await check_oauth_quota_cooldown(client_b) is None
 
@@ -901,7 +907,7 @@ async def test_oauth_account_switch_uses_distinct_redis_key_and_pre_dispatch_blo
     assert isinstance(reply, ToolMessage)
     assert reply.status == "error"
     assert "claude-opus-oauth 的订阅额度已用完" in str(reply.content)
-    assert "2026-11-21 16:30 HKT" in str(reply.content)
+    assert expected_when in str(reply.content)  # DALTON-HOOK(quota-exhaustion)
     assert register_calls == []
     assert handler_calls == []
 
@@ -1148,7 +1154,12 @@ async def test_antigravity_vendor_cooldown_shared_with_oauth_billing_and_isolate
             await mw_sib.awrap_model_call(_FakeRequest(sibling), sib_handler)
         assert sib_calls == []
         assert getattr(sib_err.value, "status_code", None) == 429
-        assert "HKT" in str(sib_err.value)
+        # DALTON-HOOK(quota-exhaustion): expect deployment-timezone label
+        from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+        assert _format_deployment_recovery_time(store[google_key]["expires_at"]) in str(
+            sib_err.value
+        )
         sib_trace = getattr(sib_err.value, RESILIENCE_TRACE_ATTR, None)
         assert sib_trace is not None
         assert sib_trace["model"] == sibling.model
@@ -1261,7 +1272,11 @@ async def test_all_skipped_cooldown_classified_as_upstream_plan_limit_with_reset
     )
     assert getattr(exc, "status_code", None) == 429
     assert "gemini-4-hydrogen-high-oauth" in str(exc)
-    assert "2026-11-21 16:30 HKT" in str(exc)
+    # DALTON-HOOK(quota-exhaustion): expect deployment-timezone label
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+    expected_when = _format_deployment_recovery_time(expires_at)
+    assert expected_when in str(exc)
 
     assert failure_kind(exc) == {
         "kind": "upstream",
@@ -1287,7 +1302,7 @@ async def test_all_skipped_cooldown_classified_as_upstream_plan_limit_with_reset
         "window": None,
         "until": expected_until,
     }
-    assert "2026-11-21 16:30 HKT" in frame["error"]
+    assert expected_when in frame["error"]  # DALTON-HOOK(quota-exhaustion)
     assert len(frame["attempted_models"]) == 1
     assert frame["attempted_models"][0]["model"] == "gemini-4-hydrogen-high-oauth"
     assert frame["attempted_models"][0]["status_code"] == 429
@@ -1740,7 +1755,10 @@ async def test_pre_dispatch_cooldown_message_respects_recorded_rate_limited_reas
     assert msg is not None
     assert "请求频率限制" in msg
     assert "订阅额度已用完" not in msg
-    assert "2026-11-21 13:02 HKT" in msg
+    # DALTON-HOOK(quota-exhaustion): expect deployment-timezone label
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+    assert _format_deployment_recovery_time(fixed_now + 120) in msg
 
 
 @pytest.mark.asyncio
@@ -2460,12 +2478,13 @@ async def test_cooldown_extension_syncs_refusal_until_across_redis_and_local(
     assert store[expected_key]["expires_at"] == pytest.approx(exp_30m.timestamp())
     assert store[expected_key]["refusal"]["until"] == exp_30m.isoformat()
 
-    exp_30m_hkt = (
-        exp_30m.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") + " HKT"
-    )
+    # DALTON-HOOK(quota-exhaustion): expect deployment-timezone label
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
+    exp_30m_label = _format_deployment_recovery_time(exp_30m)
     pre_msg_1 = await check_oauth_quota_cooldown(client_a)
     assert pre_msg_1 == (
-        f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_30m_hkt} 恢复；"
+        f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_30m_label} 恢复；"
         "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或等恢复后再试"
     )
 
@@ -2516,12 +2535,10 @@ async def test_cooldown_extension_syncs_refusal_until_across_redis_and_local(
     assert store[expected_key]["expires_at"] == pytest.approx(exp_2h.timestamp())
     assert store[expected_key]["refusal"]["until"] == exp_2h.isoformat()
 
-    exp_2h_hkt = (
-        exp_2h.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") + " HKT"
-    )
+    exp_2h_label = _format_deployment_recovery_time(exp_2h)  # DALTON-HOOK(quota-exhaustion)
     pre_msg_2 = await check_oauth_quota_cooldown(client_a)
     assert pre_msg_2 == (
-        f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_2h_hkt} 恢复；"
+        f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_2h_label} 恢复；"
         "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或等恢复后再试"
     )
 

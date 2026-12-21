@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -26,7 +26,10 @@ from src.dalton.services.team_model_catalog.snapshot import (
     RouteFingerprint,
     resolve_live_route_fingerprint,
 )
-from src.dalton.llm.model_resilience_dalton import build_quota_cooldown_key
+from src.dalton.llm.model_resilience_dalton import (
+    _format_deployment_recovery_time,
+    build_quota_cooldown_key,
+)
 from src.dalton.timeparse import ensure_utc
 from src.llms.error_classification import sdk_status_code
 from src.llms.provider_errors import TERMINAL_REASONS, read_refusal
@@ -39,8 +42,6 @@ from src.server.contracts.turn_kinds import (
 )
 
 logger = logging.getLogger(__name__)
-
-_HKT = timezone(timedelta(hours=8))
 
 # Structured refusal reasons representing terminal subscription quota exhaustion or
 # confirmed invalid credentials (plain 429 / ``rate_limited`` is explicitly excluded).
@@ -1190,7 +1191,7 @@ def format_unattended_quota_notice(
     reset_utc = ensure_utc(reset_at) if reset_at is not None else None
     # A provider reset time that has already passed is not an "expected recovery" time.
     if reset_utc is not None and reset_utc > now_utc:
-        when = reset_utc.astimezone(_HKT).strftime("%Y-%m-%d %H:%M") + " HKT"
+        when = _format_deployment_recovery_time(reset_utc)
         if fallback_model:
             return f"{label} 订阅额度已用完（预计 {when} 恢复），本次已改用 {fallback_model}。"
         return f"{label} 订阅额度已用完，预计 {when} 恢复。"
@@ -1200,18 +1201,15 @@ def format_unattended_quota_notice(
 
 
 def _resolve_notice_timezone() -> Any:
-    """Resolve deployment display timezone for channel notices (default Asia/Shanghai / HKT)."""
+    """Resolve deployment display timezone for channel notices (default UTC)."""
     try:
         from zoneinfo import ZoneInfo
 
-        from src.dalton.settings import get_dalton_config
+        from src.dalton.settings import get_deployment_timezone
 
-        tz_name = str(get_dalton_config().timezone or "").strip()
-        if tz_name:
-            return ZoneInfo(tz_name)
+        return ZoneInfo(get_deployment_timezone())
     except Exception:
-        pass
-    return _HKT
+        return timezone.utc
 
 
 def _resolve_model_display_name(model_name: str | None) -> str:

@@ -25,7 +25,7 @@ from scripts.dalton.monitor_feeds.pm_cockpit import run as pm_run
 from scripts.dalton.monitor_feeds.run_feeds import FeedDaemon
 from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
 from src.dalton.data_jobs.evaluators import (
-    SENTIMENT_DASHBOARD_PANEL_SLUGS,
+    DEPLOYMENT_EVALUATORS,
     TaskEvaluationContext,
     evaluate_task_run,
 )
@@ -838,7 +838,8 @@ def test_sentiment_dashboard_evaluator_and_kweb_no_upload_failure(
     shared.mkdir(parents=True)
     (shared / "panel.css").write_text("body{}", encoding="utf-8")
     (shared / "panel.js").write_text("console.log(1)", encoding="utf-8")
-    for slug in SENTIMENT_DASHBOARD_PANEL_SLUGS:
+    assert DEPLOYMENT_EVALUATORS is not None
+    for slug in DEPLOYMENT_EVALUATORS.SENTIMENT_DASHBOARD_PANEL_SLUGS:
         p = base / "panels" / slug / "index.html"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("<html>ok</html>", encoding="utf-8")

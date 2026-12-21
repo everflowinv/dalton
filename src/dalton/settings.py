@@ -403,7 +403,7 @@ class DaltonConfig(BaseModel):
     """Root Dalton behavioral configuration loaded from ``src/dalton/dalton.yaml``."""
 
     pm_user_ids: list[str] = Field(default_factory=lambda: [LOCAL_DEV_USER_ID])
-    timezone: str = "Asia/Shanghai"
+    timezone: str = "UTC"
     colleague_dispatch: DaltonColleagueDispatchConfig = Field(
         default_factory=DaltonColleagueDispatchConfig
     )
