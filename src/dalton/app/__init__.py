@@ -66,9 +66,13 @@ from src.dalton.app.team_credentials_router import (  # noqa: E402
     api_keys_router as _team_api_keys_router,
     oauth_router as _team_oauth_router,
 )
+from src.dalton.app.team_skills_router import (  # noqa: E402
+    router as _team_skills_router,
+)
 
 dalton_router.include_router(_team_api_keys_router)
 dalton_router.include_router(_team_oauth_router)
+dalton_router.include_router(_team_skills_router)
 
 # If setup.py already ran app.include_router(dalton_router) while the import
 # above was in flight, mount the two team routers onto setup.app once.
@@ -78,5 +82,7 @@ if _setup_mod is not None and hasattr(_setup_mod, "_dalton_oauth_first_router"):
     if "/api/v1/dalton/team-credentials/api-keys" not in _mounted_paths:
         _setup_mod.app.include_router(_team_api_keys_router)
         _setup_mod.app.include_router(_team_oauth_router)
+    if "/api/v1/dalton/team-skills" not in _mounted_paths:
+        _setup_mod.app.include_router(_team_skills_router)
 
 __all__ = ["dalton_router"]

@@ -695,6 +695,8 @@ export const queryKeys = {
     researchSourceAccess: () => [...queryKeys.dalton.all, 'research-source-access'],
     // DALTON-HOOK(connector-daily-quota): per-connector daily search quota overrides query key
     connectorDailyQuotas: () => [...queryKeys.dalton.all, 'connector-daily-quotas'],
+    // DALTON-HOOK(team-skills): deployment-wide team skills query key
+    teamSkills: () => [...queryKeys.dalton.all, 'team-skills'],
     nativeModelsStatus: () => [...queryKeys.dalton.all, 'native-models', 'status'],
     providersStatus: () => [...queryKeys.dalton.all, 'providers', 'status'],
     budget:          () => [...queryKeys.dalton.all, 'budget'],

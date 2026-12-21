@@ -427,6 +427,11 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("report_profiles_router.py", "list_report_profiles"): CORE_CAPABILITY,
         # --- feedback_router.py (admin read-only conversation feedback list) ---
         ("feedback_router.py", "list_feedback_endpoint"): CORE_CAPABILITY,
+        # --- team_skills_router.py (deployment-wide team skills; Core & Everflow) ---
+        ("team_skills_router.py", "list_team_skills_endpoint"): CORE_CAPABILITY,
+        ("team_skills_router.py", "get_team_skill_content_endpoint"): CORE_CAPABILITY,
+        ("team_skills_router.py", "upload_team_skill_endpoint"): CORE_CAPABILITY,
+        ("team_skills_router.py", "delete_team_skill_endpoint"): CORE_CAPABILITY,
     }
 )
 

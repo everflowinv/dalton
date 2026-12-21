@@ -158,7 +158,8 @@ def _view_hash(rows: list[dict[str, Any]]) -> str:
     # its content hash, and is delivered read-only where the own one is not,
     # so the view (and the delivery signature it feeds) must move with it.
     key = "\n".join(
-        f"{r['name']}:{r['content_hash']}" + (":catalog" if r.get("catalog_item_id") else "")
+        # DALTON-HOOK(team-skills): mark team skills read-only in the view hash like catalog skills
+        f"{r['name']}:{r['content_hash']}" + (":catalog" if (r.get("catalog_item_id") or r.get("team_skill_id")) else "")
         for r in sorted(rows, key=lambda r: r["name"])
     )
     return sha256(key.encode()).hexdigest()[:32]
@@ -175,6 +176,10 @@ async def fetch_skill_archive(user_id: str, row: dict[str, Any]) -> bytes:
             raise skill_archive_storage.SkillArchiveFetchError(
                 f"catalog skill {row['name']!r}: {exc.message}"
             ) from exc
+    if row.get("team_skill_id"):  # DALTON-HOOK(team-skills): inline blob fallback for team skills
+        from src.dalton.team_skills.storage import fetch_team_skill_blob
+
+        return await fetch_team_skill_blob(row["team_skill_id"])
     blob = await get_user_skill_archive_blob(user_id, row["user_skill_id"])
     if blob is None:
         raise skill_archive_storage.SkillArchiveFetchError(
@@ -453,7 +458,8 @@ async def load_user_skill_bundle(
         disabled_servers=off.servers,
         workspace_withheld=withheld,
         command_overrides=command_overrides,
-        catalog_names=frozenset(r["name"] for r in ok_rows if r.get("catalog_item_id")),
+        # DALTON-HOOK(team-skills): deliver team skills read-only like catalog skills
+        catalog_names=frozenset(r["name"] for r in ok_rows if r.get("catalog_item_id") or r.get("team_skill_id")),
     )
 
 

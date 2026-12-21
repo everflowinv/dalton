@@ -563,4 +563,12 @@ describe('Settings reorganization (groups, minTier guards, legacy links, dropdow
     expect(optionTexts).toContain('Workspace 125');
     expect(select.options.length).toBeGreaterThan(100);
   });
+
+  it('registers teamSkills as self-hosted, readable by all tiers, with team-skills tab alias', () => {
+    expect(readSection(new URLSearchParams('tab=team-skills'), '')).toBe('teamSkills');
+    expect(sectionShown('teamSkills', { capabilities: EVERFLOW_CAPS, callerTier: 'admin' })).toBe(true);
+    expect(sectionShown('teamSkills', { capabilities: EVERFLOW_CAPS, callerTier: 'internal' })).toBe(true);
+    expect(sectionShown('teamSkills', { capabilities: EVERFLOW_CAPS, callerTier: 'external' })).toBe(true);
+    expect(searchableSettings(false, { capabilities: EVERFLOW_CAPS, callerTier: 'external' }).map((s) => s.anchor)).toContain('dalton-team-skills');
+  });
 });

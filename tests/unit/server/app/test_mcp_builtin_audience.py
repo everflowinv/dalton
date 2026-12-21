@@ -276,6 +276,7 @@ def _skills(feature_resolver=None):  # DALTON-HOOK(wakeups): autospec passes the
 @pytest.mark.asyncio
 async def test_the_skills_listing_leaves_its_skills_out(management_worker):
     from src.server.app import skills as skills_api
+    from src.server.services.org_catalog.delivery import NO_CATALOG  # DALTON-HOOK(team-skills)
     from src.server.services.user_skills import listing
 
     with (
@@ -302,6 +303,8 @@ async def test_the_skills_listing_leaves_its_skills_out(management_worker):
             "src.server.services.user_skills.listing.list_user_skills",
             new=AsyncMock(return_value=[]),
         ),
+        # DALTON-HOOK(team-skills): stub catalog_delivery like list_user_skills in DB-less unit test
+        patch("src.server.services.user_skills.listing.catalog_delivery", autospec=True, return_value=NO_CATALOG),
         patch(
             "src.server.database.user_skills.workspace_skill_switches",
             new=AsyncMock(return_value=(set(), {"pictures"})),

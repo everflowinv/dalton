@@ -93,6 +93,8 @@ const BASE_SECTIONS = {
   dataSourceAccess: { labelKey: 'settings:section.dataSourceAccess', descKey: 'settings:sectionDesc.dataSourceAccess', icon: Database, minTier: 'admin' },
   // DALTON-HOOK(deployment-credentials): admin-only deployment credentials tab (renders static notice in OSS mode)
   deploymentCredentials: { labelKey: 'settings:section.deploymentCredentials', descKey: 'settings:sectionDesc.deploymentCredentials', icon: KeyRound, minTier: 'admin' },
+  // DALTON-HOOK(team-skills): deployment-wide team skills (read-only for non-admin/OSS, self-hosted only)
+  teamSkills: { labelKey: 'settings:section.teamSkills', descKey: 'settings:sectionDesc.teamSkills', icon: Layers, selfHostedOnly: true },
   experiments: { labelKey: 'settings:section.experiments', descKey: 'settings:definition.experiments', icon: FlaskConical },
 } satisfies Record<string, SectionMeta>;
 
@@ -132,7 +134,8 @@ const BASE_GROUPS = [
     labelKey: 'settings:group.team',
     // DALTON-HOOK(deployment-credentials): add deploymentCredentials under Team Management
     // DALTON-HOOK(research-source-access): add dataSourceAccess under Team Management
-    sections: ['teamModels', 'teamMembers', 'teamChannels', 'dataSourceAccess', 'deploymentCredentials'],
+    // DALTON-HOOK(team-skills): add teamSkills under Team Management
+    sections: ['teamModels', 'teamMembers', 'teamChannels', 'dataSourceAccess', 'deploymentCredentials', 'teamSkills'],
   },
 ] as const satisfies readonly SettingsGroup<BaseSection>[];
 
@@ -461,6 +464,8 @@ const BASE_SETTINGS = {
   daltonDataSourceAccess: { section: 'dataSourceAccess', anchor: 'dalton-data-source-access', labelKey: 'settings:dalton.dataSourceAccessLabel', descKey: 'settings:dalton.dataSourceAccessDesc', keywords: '数据源访问 外部成员可读 研究数据源 权限 插件 data source access external readable research connector plugin' },
   // DALTON-HOOK(deployment-credentials): register neutral base keywords; channel tokens appended dynamically by capability
   daltonDeploymentCredentials: { section: 'deploymentCredentials', anchor: 'dalton-deployment-credentials', labelKey: 'settings:dalton.deploymentCredentialsLabel', descKey: 'settings:dalton.deploymentCredentialsDesc', keywords: '集成凭据 部署凭据 OAuth Google 日历 邮箱 搜索 数据源 SEC FMP Tavily Serper Exa Bocha Parallel Firecrawl 沙箱 Daytona E2B 品牌 时区 插件市场 APNs integration credentials calendar email search sandbox marketplace timezone brand' },
+  // DALTON-HOOK(team-skills): searchable entry for Team Skills
+  daltonTeamSkills: { section: 'teamSkills', anchor: 'dalton-team-skills', labelKey: 'settings:dalton.teamSkills.title', descKey: 'settings:sectionDesc.teamSkills', keywords: '团队技能 上传 删除 插件 SKILL.md team skills upload delete plugin' },
   experiments: { section: 'experiments', anchor: 'experiments', labelKey: 'settings:experiments', descKey: 'settings:experimentsIntro' },
 } satisfies Record<string, BaseSettingEntry>;
 
@@ -485,6 +490,8 @@ const LEGACY_SECTIONS: Record<string, Section> = {
   'deployment-credentials': 'deploymentCredentials',
   // DALTON-HOOK(research-source-access): hyphenated tab alias
   'data-source-access': 'dataSourceAccess',
+  // DALTON-HOOK(team-skills): hyphenated tab alias
+  'team-skills': 'teamSkills',
 };
 
 /**

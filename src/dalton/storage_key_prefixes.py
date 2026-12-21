@@ -8,6 +8,7 @@ and per-bucket sensitive-prefix lists all derive from the tuples below.
 from __future__ import annotations
 
 PRIVATE_MEDIA_ROOT = "private-media"
+TEAM_SKILLS_KEY_ROOT = "team-skills"
 
 # Upstream media roots (legacy top-level, or nested under ``private-media/``).
 UPSTREAM_MEDIA_ROOTS: tuple[str, ...] = ("response-images", "attachments", "widgets")
@@ -19,6 +20,7 @@ MAIN_BUCKET_KEY_ROOTS: tuple[str, ...] = (
     "provenance",
     "memo",
     "user-skills",
+    TEAM_SKILLS_KEY_ROOT,
     "org-library",
     "org-catalog",
     *UPSTREAM_MEDIA_ROOTS,

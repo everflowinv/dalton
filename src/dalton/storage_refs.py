@@ -18,7 +18,7 @@ Two modes with clear separation of responsibilities:
 
    Run manually by operators **before disabling the main bucket** (closing the main
    bucket requires exit code ``0``):
-   - Batched full-table scans across all 17 main-bucket consumers (no recent-N
+   - Batched full-table scans across all 19 main-bucket consumers (no recent-N
      windows), with progress output to ``stderr`` and clean ``SIGINT`` interruption.
    - Stops immediately on the first confirmed reference hit (fail-fast).
    - Structurally verifies widget events and ``data_ref.key`` using the exact
@@ -875,6 +875,17 @@ STARTUP_MAIN_BUCKET_PROBES: tuple[StartupConsumerProbe, ...] = (
         source_ref="migrations/versions/174_org_catalog.py:74-93; src/server/services/skill_archive_storage.py",
     ),
     StartupConsumerProbe(
+        name="dalton_team_skills",
+        table="public.dalton_team_skills",
+        count_sql=(
+            "SELECT COUNT(*) FROM ("
+            f"SELECT 1 FROM dalton_team_skills WHERE archive_key IS NOT NULL LIMIT {STARTUP_COUNT_CAP}"
+            ") sub"
+        ),
+        where_summary=f"archive_key IS NOT NULL (partial index, capped at {STARTUP_COUNT_CAP})",
+        source_ref="src/dalton/migrations/versions/d091_team_skills.py; src/dalton/team_skills/storage.py",
+    ),
+    StartupConsumerProbe(
         name="chat_attachments",
         table="public.chat_attachments",
         count_sql=(
@@ -1140,7 +1151,7 @@ enforce_storage_off_startup_gate = warn_main_bucket_references_on_startup
 
 @dataclass(frozen=True)
 class StrictConsumerSpec:
-    """Declarative specification for one of the 17 strict main-bucket consumers."""
+    """Declarative specification for one of the 19 strict main-bucket consumers."""
 
     name: str
     table: str
@@ -1264,6 +1275,16 @@ STRICT_MAIN_BUCKET_CONSUMERS: tuple[StrictConsumerSpec, ...] = (
         ),
         where_summary="archive_key IS NOT NULL (partial index)",
         source_ref="migrations/versions/026_user_skills.py:56-120; src/server/services/skill_archive_storage.py:54-65,94-117",
+    ),
+    StrictConsumerSpec(
+        name="dalton_team_skills",
+        table="public.dalton_team_skills",
+        mode="indexed_exists",
+        exists_sql=(
+            "SELECT EXISTS (SELECT 1 FROM dalton_team_skills WHERE archive_key IS NOT NULL LIMIT 1)"
+        ),
+        where_summary="archive_key IS NOT NULL (partial index)",
+        source_ref="src/dalton/migrations/versions/d091_team_skills.py; src/dalton/team_skills/storage.py",
     ),
     StrictConsumerSpec(
         name="org_library_items",
@@ -3565,6 +3586,23 @@ async def enumerate_snapshot_refs(
             else:
                 inv.skipped_missing_tables.append("public.org_catalog_versions")
 
+            # 9c. dalton_team_skills (archive_key + content_hash 'sha256:<hex>')
+            if await _table_exists(cur, "public.dalton_team_skills"):
+                await cur.execute(
+                    "SELECT team_skill_id, archive_key, content_hash "
+                    "FROM dalton_team_skills "
+                    "WHERE archive_key IS NOT NULL AND archive_key <> ''"
+                )
+                for row in await cur.fetchall():
+                    team_skill_id, akey, chash = _extract_tuple(row, 3)
+                    inv.references.append(
+                        _build_skill_archive_ref(
+                            "dalton_team_skills", str(team_skill_id), akey, chash
+                        )
+                    )
+            else:
+                inv.skipped_missing_tables.append("public.dalton_team_skills")
+
             # 10. Widgets (turn_slices, checkpoint_blobs, checkpoint_writes)
             if await _table_exists(cur, "public.turn_slices"):
                 await cur.execute(
@@ -5633,7 +5671,7 @@ def main(argv: list[str] | None = None) -> int:
     check_p.add_argument(
         "--strict",
         action="store_true",
-        help="Run batched full-table structural verification across all 17 consumers.",
+        help="Run batched full-table structural verification across all 19 consumers.",
     )
     check_p.add_argument(
         "--batch-size",

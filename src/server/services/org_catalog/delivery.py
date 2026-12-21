@@ -65,7 +65,10 @@ async def catalog_delivery(user_id: str) -> CatalogDelivery:
         logger.warning("[org_catalog] account unknown; no catalog skills this turn (user=%s)", user_id)
         return NO_CATALOG
     if member is None:
-        return NO_CATALOG
+        # DALTON-HOOK(team-skills): serve deployment-wide team skills when org catalog is off
+        from src.dalton.team_skills.delivery import load_team_catalog_delivery
+
+        return await load_team_catalog_delivery(user_id)
     rows = await db.delivered_versions(
         member.org.id, user_id, member.account.team_ids, admin=member.org.admin
     )

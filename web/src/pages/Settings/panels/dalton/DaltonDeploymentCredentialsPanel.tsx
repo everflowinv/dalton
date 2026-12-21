@@ -37,7 +37,8 @@ import {
   DaltonStatusBadge,
   type DaltonStatusTone,
 } from '@/components/dalton/primitives';
-import { DEFAULT_DALTON_INVITE_EMAIL_DOMAIN, isDaltonAuth } from '@/config/daltonAuth';
+import { DEFAULT_DALTON_INVITE_EMAIL_DOMAIN } from '@/config/daltonAuth';
+import { isAdminLoginUnavailable } from '@/lib/dalton/adminLoginMode';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -1238,10 +1239,7 @@ export default function DaltonDeploymentCredentialsPanel() {
   const { profile, brandName, hasCapability } = useCapabilities();
   const baseId = useId();
 
-  const isOssMode =
-    identity.isSingleUserOss ||
-    identity.authMode === 'oss' ||
-    (!isDaltonAuth && identity.status === 'ready' && !identity.isMultiUserAuth);
+  const isOssMode = isAdminLoginUnavailable(identity);
 
   const canFetchSettings =
     !isOssMode && identity.status === 'ready' && identity.isAdmin;
