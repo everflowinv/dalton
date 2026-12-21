@@ -756,6 +756,8 @@
       "compactDesc": "压缩对话上下文以释放 token 空间",
       "offloadDesc": "精简较早消息中的大型工具参数和过时的文件读取结果",
       "noMatching": "无匹配命令",
+      "teamSkillReadOnly": "只读",
+      "teamSkillReadOnlyTitle": "由团队管理员上传",
       "comps-analysisDesc": "可比公司分析：经营指标、估值倍数、同业对标",
       "dcf-modelDesc": "DCF 估值：自由现金流预测、WACC、终值、敏感性分析",
       "earnings-previewDesc": "盈利前瞻：一致预期、关键指标、牛/基/熊情景",

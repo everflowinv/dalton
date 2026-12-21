@@ -1,3 +1,4 @@
+@import '../../lib/dalton/slashNarrowWrap.css'; /* DALTON-HOOK(team-skills): narrow-screen slash items wrap */
 /* ====== ChatInput — tokens in the draft ====== */
 
 /* A `/skill` or `@file` where it was typed. The tint is drawn on a copy of the

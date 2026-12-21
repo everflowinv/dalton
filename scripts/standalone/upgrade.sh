@@ -2019,7 +2019,7 @@ probe_service_health_once() {
   local crawler_port="$2"
   case "$svc" in
     backend)
-      compose_cmd_timeout 10 exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1
+      standalone_wait_backend_healthy 0 0
       ;;
     crawler)
       compose_cmd_timeout 10 exec -T crawler curl -sf "http://127.0.0.1:${crawler_port}/health" >/dev/null 2>&1
@@ -2116,13 +2116,17 @@ recover_previous_services_after_abort() {
     return 1
   fi
 
-  local health_retries="${DALTON_RECOVERY_HEALTH_RETRIES:-15}"
-  local health_sleep="${DALTON_RECOVERY_HEALTH_SLEEP_S:-2}"
-  if [[ ! "$health_retries" =~ ^[0-9]+$ || "$health_retries" -lt 1 ]]; then
-    health_retries=15
-  fi
+  local health_sleep="${DALTON_RECOVERY_HEALTH_SLEEP_S:-$BACKEND_HEALTH_POLL_INTERVAL_S}"
   if [[ ! "$health_sleep" =~ ^[0-9]+$ ]]; then
-    health_sleep=2
+    health_sleep="$BACKEND_HEALTH_POLL_INTERVAL_S"
+  fi
+  local default_health_retries="$BACKEND_HEALTH_WAIT_SECONDS"
+  if [[ "$health_sleep" -gt 0 ]]; then
+    default_health_retries=$(( (BACKEND_HEALTH_WAIT_SECONDS + health_sleep - 1) / health_sleep ))
+  fi
+  local health_retries="${DALTON_RECOVERY_HEALTH_RETRIES:-$default_health_retries}"
+  if [[ ! "$health_retries" =~ ^[0-9]+$ || "$health_retries" -lt 1 ]]; then
+    health_retries="$default_health_retries"
   fi
   AUTO_HEALTH_OK=0
   info "Verifying restored previous services (${STOPPED_SERVICES[*]}) are running and pass their /health endpoints (up to ${health_retries} attempts)..."
@@ -2807,17 +2811,9 @@ ok "Database migrations and bucket check succeeded."
 info "Performing rolling replacement of backend, crawler, and edge..."
 compose_cmd up -d --no-deps --force-recreate backend
 
-info "Waiting for new backend container to pass /health..."
-backend_healthy=0
-for _ in $(seq 1 60); do
-  if compose_cmd exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-    backend_healthy=1
-    break
-  fi
-  sleep 2
-done
-if [[ "$backend_healthy" -ne 1 ]]; then
-  err "New backend failed /health check within 120s."
+info "Waiting for new backend container to pass /health (up to ${BACKEND_HEALTH_WAIT_SECONDS}s)..."
+if ! standalone_wait_backend_healthy; then
+  err "New backend failed /health check within ${BACKEND_HEALTH_WAIT_SECONDS}s."
   exit 1
 fi
 ok "New backend is healthy."
