@@ -33,6 +33,7 @@ import asyncio
 import logging
 import multiprocessing
 import os
+import sys
 import threading
 import time
 import traceback
@@ -226,6 +227,29 @@ def _run_one(
             raise HeavyComputeError(label, exc_type, message, tb)
     finally:
         gate.release()
+
+
+_PROC_SELF_STATUS = "/proc/self/status"
+
+
+def own_peak_rss_bytes() -> int:
+    """This process's own peak resident memory, in bytes.
+
+    On Linux ``ru_maxrss`` carries the parent's peak into a spawned child (it
+    survives fork and exec), so a large parent would make every child look
+    over budget; ``VmHWM`` in ``/proc/self/status`` belongs to the child's own
+    address space. Elsewhere ``ru_maxrss`` is used (bytes on macOS)."""
+    try:
+        with open(_PROC_SELF_STATUS, encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
 
 
 async def run_in_heavy_subprocess(
