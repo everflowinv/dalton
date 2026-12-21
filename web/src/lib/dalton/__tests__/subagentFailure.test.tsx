@@ -30,7 +30,7 @@ import { putTaskRun, runsOfTask, taskRunFromWire, type TaskRun, type TaskRunInde
 import type { SSEEvent, StreamProcessorRefs, SubagentHistoryData, TaskRefs } from '@/pages/ChatAgent/session/types';
 import * as chatApi from '@/pages/ChatAgent/utils/api';
 import { renderSubagentErrorBanner, subagentRowFailureText } from '../subagentFailure';
-import { resolveSubagentFailureReason } from '../subagentFailureFrame';
+import { resolveSubagentFailureReason, withCurrentRunError } from '../subagentFailureFrame';
 
 vi.mock('@/pages/ChatAgent/components/Markdown', () => ({
   default: ({ content }: { content: string }) => <span>{content}</span>,
@@ -1092,5 +1092,33 @@ describe('subagentFailure — completed guard, non-model errors, and resume clea
     const r2FailedTel = resolveSubagentTelemetry(cardAfterR2Error, undefined, runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p'), 'call-2');
     expect(r2FailedTel?.errorFrame).toEqual(PLAN_LIMIT_WITH_UNTIL_FRAME);
     expect(r2FailedTel?.stopReason).toBe('plan limit reached');
+  });
+
+  it('withCurrentRunError returns the same object for the same card and runId and strips stale failure fields', () => {
+    expect(withCurrentRunError(undefined, 'run-2')).toBeUndefined();
+
+    const card = {
+      agentId: 'task:k7Xm2p',
+      status: 'running',
+      error: 'Error code: 429',
+      errorType: 'RateLimitError',
+      errorFrame: RATE_LIMIT_OWN_KEY_FRAME,
+      errorRunId: 'run-1',
+    };
+
+    // Matching runId or absent runId returns the exact same card reference.
+    expect(withCurrentRunError(card, 'run-1')).toBe(card);
+    expect(withCurrentRunError(card, undefined)).toBe(card);
+
+    // Different runId strips the 4 failure fields and caches the copy per (card, runId).
+    const strippedA = withCurrentRunError(card, 'run-2');
+    const strippedB = withCurrentRunError(card, 'run-2');
+    expect(strippedA).toBe(strippedB);
+    expect(strippedA).not.toBe(card);
+    expect(strippedA).toEqual({ agentId: 'task:k7Xm2p', status: 'running' });
+    expect('error' in (strippedA ?? {})).toBe(false);
+    expect('errorType' in (strippedA ?? {})).toBe(false);
+    expect('errorFrame' in (strippedA ?? {})).toBe(false);
+    expect('errorRunId' in (strippedA ?? {})).toBe(false);
   });
 });

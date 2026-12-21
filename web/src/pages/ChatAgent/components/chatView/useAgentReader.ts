@@ -6,7 +6,7 @@ import { countToolCalls } from '../../session/subagents/subagentMetrics';
 import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
 import { resolveSubagentDisplayModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
-import { cardMatchesTaskRun, readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { readSubagentErrorFrame, withCurrentRunError } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { taskIdFromAgentId } from '../../utils/agentId';
 import { ZERO_USAGE } from '../../utils/tokenUsage';
 import type { AgentInfo, SubagentMessage } from './types';
@@ -22,14 +22,14 @@ export function useAgentReader(
   const worker = t('chatView:chat.worker');
   const project = useMemo(() => createAgentProjector(worker), [worker]);
   return useCallback((id: string) => {
-    const card = cards[`subagent-${id}`]?.subagentData;
     const latest = latestRun(runsOf?.(id) ?? []);
+    const card = withCurrentRunError(cards[`subagent-${id}`]?.subagentData, latest?.runId); // DALTON-HOOK(subagent-upstream-failure)
     // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel (or card drill-in fallback) over admission model
     const model = resolveSubagentDisplayModel(
       latest,
       card?.finalModel as AgentInfo['model'] | undefined,
     );
-    return project(id, card, history?.[id], model, latest?.runId); // DALTON-HOOK(subagent-upstream-failure)
+    return project(id, card, history?.[id], model);
   }, [cards, history, runsOf, project]);
 }
 
@@ -42,23 +42,20 @@ function sameRunModel(a: AgentInfo['model'], b: AgentInfo['model']): boolean {
 }
 
 function createAgentProjector(worker: string) {
-  const cache = new WeakMap<object, { source: object; errorAllowed: boolean; agent: AgentInfo }>(); // DALTON-HOOK(subagent-upstream-failure)
-  return (id: string, card: CardData, entry: HistoryEntry | undefined, model: AgentInfo['model'], latestRunId?: string) => { // DALTON-HOOK(subagent-upstream-failure)
+  const cache = new WeakMap<object, { source: object; agent: AgentInfo }>();
+  return (id: string, card: CardData, entry: HistoryEntry | undefined, model: AgentInfo['model']) => {
     // A close and the replay it describes can arrive in either order.
     // Invalidate on a new card or a new source of transcript content.
     const source = entry && shouldReadTaskReplay(card) ? entry : card;
     if (!source) return undefined;
-    const errorAllowed = cardMatchesTaskRun(card, { runId: latestRunId }); // DALTON-HOOK(subagent-upstream-failure)
     const key = card ?? source;
     const kept = cache.get(key);
-    if (kept?.source === source && kept.errorAllowed === errorAllowed && sameRunModel(kept.agent.model, model)) return kept.agent; // DALTON-HOOK(subagent-upstream-failure)
-    const cardError = errorAllowed ? card : undefined; // DALTON-HOOK(subagent-upstream-failure)
-    const sourceError = source === card ? cardError : source; // DALTON-HOOK(subagent-upstream-failure)
+    if (kept?.source === source && sameRunModel(kept.agent.model, model)) return kept.agent;
     const taskId = taskIdFromAgentId(id);
     const messages = (source.messages ?? []) as SubagentMessage[];
     const sameOutcome = !card || card.status === source.status;
-    const errorType = cardError?.errorType ?? (sameOutcome ? sourceError?.errorType : undefined); // DALTON-HOOK(subagent-upstream-failure)
-    const errorFrame = readSubagentErrorFrame(cardError?.errorFrame ?? (sameOutcome ? sourceError?.errorFrame : undefined)); // DALTON-HOOK(subagent-upstream-failure)
+    const errorType = card?.errorType ?? (sameOutcome ? source.errorType : undefined);
+    const errorFrame = readSubagentErrorFrame(card?.errorFrame ?? (sameOutcome ? source.errorFrame : undefined)); // DALTON-HOOK(subagent-upstream-failure)
     const agent: AgentInfo = {
       id, model, messages,
       name: card?.displayId || (taskId ? `Task-${taskId}` : worker),
@@ -67,7 +64,7 @@ function createAgentProjector(worker: string) {
       prompt: source.prompt || '',
       type: source.type || 'general-purpose',
       status: card?.status || source.status || 'initializing',
-      error: cardError?.error ?? (sameOutcome ? sourceError?.error : undefined), // DALTON-HOOK(subagent-upstream-failure)
+      error: card?.error ?? (sameOutcome ? source.error : undefined),
       errorType: typeof errorType === 'string' ? errorType : undefined,
       ...(errorFrame ? { errorFrame } : {}), // DALTON-HOOK(subagent-upstream-failure)
       toolCalls: countToolCalls(messages),
@@ -77,7 +74,7 @@ function createAgentProjector(worker: string) {
       ownerTaskId: source.ownerTaskId ?? card?.ownerTaskId,
       workflowRun: card?.workflowRun ?? source.workflowRun,
     };
-    cache.set(key, { source, errorAllowed, agent }); // DALTON-HOOK(subagent-upstream-failure)
+    cache.set(key, { source, agent });
     return agent;
   };
 }

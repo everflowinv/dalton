@@ -35,6 +35,34 @@ export function cardMatchesTaskRun(
   return !card?.errorRunId || !run?.runId || card.errorRunId === run.runId;
 }
 
+const strippedCardCache = new WeakMap<object, Map<string, object>>();
+
+/**
+ * Return `card` unchanged when its stamped failure info belongs to
+ * `latestRunId`, or a cached shallow copy without `error`, `errorType`,
+ * `errorFrame`, and `errorRunId` so WeakMap projector caches stay stable.
+ */
+export function withCurrentRunError<
+  T extends { error?: unknown; errorType?: unknown; errorFrame?: unknown; errorRunId?: string },
+>(card: T | undefined, latestRunId: string | undefined): T | undefined {
+  if (!card || cardMatchesTaskRun(card, { runId: latestRunId })) return card;
+  const key = latestRunId as string;
+  let byRun = strippedCardCache.get(card);
+  const cached = byRun?.get(key);
+  if (cached) return cached as T;
+  const stripped = { ...card } as Record<string, unknown>;
+  delete stripped.error;
+  delete stripped.errorType;
+  delete stripped.errorFrame;
+  delete stripped.errorRunId;
+  if (!byRun) {
+    byRun = new Map();
+    strippedCardCache.set(card, byRun);
+  }
+  byRun.set(key, stripped);
+  return stripped as T;
+}
+
 /**
  * Pick one failure-reason source once (card when it matches the run and has
  * `error` or `errorFrame`, otherwise history) so `stopReason`, `stopReasonType`,
