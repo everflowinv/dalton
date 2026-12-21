@@ -66,6 +66,8 @@ def projection_sources() -> list[Path]:
             # DALTON-HOOK(share-redaction): mixed-phase text block splitter & thinking span scanner shape replayed lines
             _SRC / "dalton/history_phase.py",
             _SRC / "dalton/thinking_spans.py",
+            # DALTON-HOOK(channel-deep-links): legacy widget_id matching shapes upgraded widget rows
+            _SRC / "dalton/legacy_widget_replay.py",
             _SRC / "server/database/provenance.py",
             _SRC / "server/services/answer_model.py",
             _SRC / "server/contracts/conversation_messages.py",

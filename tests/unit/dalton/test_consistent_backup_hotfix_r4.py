@@ -709,7 +709,7 @@ def _setup_standalone_backup_harness(
         if rel.endswith(".sh"):
             dst_p.chmod(0o755)
     (work_dir / "src" / "dalton").mkdir(parents=True)
-    for rel in ("src/dalton/__init__.py", "src/dalton/pg_config.py"):
+    for rel in ("src/dalton/__init__.py", "src/dalton/pg_config.py", "src/dalton/storage_bucket_rules.py"):
         src_p = REPO_ROOT / rel
         dst_p = work_dir / rel
         dst_p.write_text(

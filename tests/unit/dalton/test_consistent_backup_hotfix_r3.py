@@ -1262,7 +1262,7 @@ def test_r3_standalone_compose_backup_summary_caps_at_10_and_host_backup_persist
         if rel.endswith(".sh"):
             dst_p.chmod(0o755)
     (work_dir / "src" / "dalton").mkdir(parents=True)
-    for rel in ("src/dalton/__init__.py", "src/dalton/pg_config.py"):
+    for rel in ("src/dalton/__init__.py", "src/dalton/pg_config.py", "src/dalton/storage_bucket_rules.py"):
         src_p = REPO_ROOT / rel
         dst_p = work_dir / rel
         if src_p.exists():

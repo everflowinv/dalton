@@ -34,15 +34,21 @@ from src.dalton.profile import (
     resolve_yaml_overlay_env,
 )
 
+from src.dalton.storage_bucket_rules import (
+    CORE_ALLOWED_STORAGE_PROVIDERS,
+    CORE_DEFAULT_ENDPOINT_URL,
+    normalize_storage_endpoint_url,
+    normalize_storage_provider,
+    resolve_storage_bucket_name,
+    resolve_storage_provider_name,
+)
+
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DALTON_YAML_PATH = Path(__file__).resolve().parent / "dalton.yaml"
 DALTON_CORE_YAML_PATH = Path(__file__).resolve().parent / "dalton.core.yaml"
 
-CORE_DEFAULT_BUCKET = "dalton-storage"
-CORE_DEFAULT_ENDPOINT_URL = "http://minio:9000"
-CORE_ALLOWED_STORAGE_PROVIDERS = frozenset({"s3", "none"})
 CORE_STORAGE_PROVIDER_ERROR = (
     "核心安装的主存储请用 S3 兼容服务（内置 MinIO 或外部 S3）"
 )
@@ -263,18 +269,15 @@ def resolve_storage_provider(
     3. Environment ``STORAGE_PROVIDER`` (default ``"none"``).
     """
     em = _env_map(env)
-    env_provider = (em.get("STORAGE_PROVIDER") or "").strip().lower()
+    env_provider = normalize_storage_provider(em.get("STORAGE_PROVIDER"))
     if env_provider == "none":
         return "none"
 
     storage_section = _load_agent_storage_section(env=em, agent_config=agent_config)
-    yaml_value = storage_section.get("provider")
-    if yaml_value is not None:
-        yaml_provider = str(yaml_value).strip().lower()
-        if yaml_provider:
-            return yaml_provider
-
-    return env_provider or "none"
+    return resolve_storage_provider_name(
+        env_provider=env_provider,
+        yaml_provider=storage_section.get("provider"),
+    )
 
 
 def validate_core_storage_provider(
@@ -290,7 +293,7 @@ def validate_core_storage_provider(
     if _active_profile(em) is not DeploymentProfile.CORE:
         return
 
-    env_provider = (em.get("STORAGE_PROVIDER") or "").strip().lower()
+    env_provider = normalize_storage_provider(em.get("STORAGE_PROVIDER"))
     if env_provider and env_provider not in CORE_ALLOWED_STORAGE_PROVIDERS:
         raise DaltonStartupConfigError(CORE_STORAGE_PROVIDER_ERROR)
 
@@ -318,22 +321,13 @@ def resolve_storage_bucket(
         default to ``"dalton-storage"``.
     """
     em = _env_map(env)
-    norm_provider = (provider or "").strip().lower()
-    if not norm_provider or norm_provider == "none":
-        return ""
-    if norm_provider == "oss":
-        return (em.get("OSS_BUCKET_NAME") or "").strip()
-
-    if "STORAGE_BUCKET_NAME" in em:
-        return (em.get("STORAGE_BUCKET_NAME") or "").strip()
-
-    legacy = (em.get("S3_BUCKET_NAME") or "").strip()
-    if legacy:
-        return legacy
-
-    if apply_core_defaults and _active_profile(em) is DeploymentProfile.CORE:
-        return CORE_DEFAULT_BUCKET
-    return ""
+    return resolve_storage_bucket_name(
+        provider,
+        env=em,
+        apply_core_defaults=(
+            apply_core_defaults and _active_profile(em) is DeploymentProfile.CORE
+        ),
+    )
 
 
 def resolve_storage_endpoint_url(
@@ -343,10 +337,10 @@ def resolve_storage_endpoint_url(
 ) -> str:
     """Resolve S3-compatible endpoint URL (``STORAGE_ENDPOINT_URL`` -> ``S3_ENDPOINT_URL``)."""
     em = _env_map(env)
-    primary = (em.get("STORAGE_ENDPOINT_URL") or "").strip()
+    primary = normalize_storage_endpoint_url(em.get("STORAGE_ENDPOINT_URL"))
     if primary:
         return primary
-    legacy = (em.get("S3_ENDPOINT_URL") or "").strip()
+    legacy = normalize_storage_endpoint_url(em.get("S3_ENDPOINT_URL"))
     if legacy:
         return legacy
     if apply_core_defaults and _active_profile(em) is DeploymentProfile.CORE:

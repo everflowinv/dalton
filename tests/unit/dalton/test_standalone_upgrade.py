@@ -2346,7 +2346,12 @@ def _build_r11_backup_fixture(
         if name.endswith(".sh"):
             dst.chmod(0o755)
     (work_dir / "src" / "dalton").mkdir(parents=True)
-    for rel in ("src/__init__.py", "src/dalton/__init__.py", "src/dalton/pg_config.py"):
+    for rel in (
+        "src/__init__.py",
+        "src/dalton/__init__.py",
+        "src/dalton/pg_config.py",
+        "src/dalton/storage_bucket_rules.py",
+    ):
         shutil.copy2(_REPO_ROOT / rel, work_dir / rel)
     (work_dir / "docker-compose.yml").write_text("services:\n  postgres: {}\n", encoding="utf-8")
     (work_dir / "docker-compose.core.yml").write_text("services:\n  research-host: {}\n", encoding="utf-8")

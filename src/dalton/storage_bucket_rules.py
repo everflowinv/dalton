@@ -46,10 +46,15 @@ import json
 import os
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+CORE_DEFAULT_MAIN_BUCKET = "dalton-storage"
+CORE_DEFAULT_ENDPOINT_URL = "http://minio:9000"
+CORE_ALLOWED_STORAGE_PROVIDERS = frozenset({"s3", "none"})
 
 ROLE_MAIN = "main"
 ROLE_SECONDARY = "secondary"
@@ -175,6 +180,92 @@ def normalize_storage_key_prefix(raw: str | None) -> str:
             f"STORAGE_KEY_PREFIX {cleaned!r} must be a relative path such as 'staging/'"
         )
     return cleaned if cleaned.endswith("/") else f"{cleaned}/"
+
+
+def normalize_storage_provider(raw: str | None) -> str:
+    """Normalize a main-storage provider name (stripped, lowercased)."""
+    return ("" if raw is None else str(raw)).strip().lower()
+
+
+def resolve_storage_provider_name(
+    *,
+    env_provider: str | None,
+    yaml_provider: str | None,
+    default_provider: str = "none",
+    allowed_providers: frozenset[str] | None = None,
+) -> str:
+    """Resolve effective provider: explicit ``none`` (or disallowed env override) wins, else YAML, else env, else default."""
+    norm_env = normalize_storage_provider(env_provider)
+    if norm_env == "none":
+        return "none"
+    if allowed_providers is not None and norm_env and norm_env not in allowed_providers:
+        return norm_env
+    norm_yaml = normalize_storage_provider(yaml_provider)
+    if norm_yaml:
+        return norm_yaml
+    return norm_env or normalize_storage_provider(default_provider)
+
+
+def normalize_storage_endpoint_url(url: str | None) -> str:
+    """Normalize an S3/MinIO endpoint URL (lowercase scheme/host, IPv6 brackets, no trailing slash)."""
+    raw = ("" if url is None else str(url)).strip().rstrip("/")
+    if not raw:
+        return ""
+    try:
+        has_scheme = "://" in raw
+        parts = urlsplit(raw if has_scheme else f"//{raw}")
+        if parts.hostname is not None:
+            host = parts.hostname.lower()
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            port = parts.port
+            netloc = f"{host}:{port}" if port is not None else host
+            path = parts.path.rstrip("/") if not (parts.query or parts.fragment) else parts.path
+            if has_scheme:
+                return urlunsplit((parts.scheme.lower(), netloc, path, parts.query, parts.fragment))
+            return urlunsplit(("", netloc, path, parts.query, parts.fragment)).lstrip("/")
+    except Exception:
+        pass
+    return raw
+
+
+def normalize_storage_path_prefix(raw: str | None) -> str:
+    """Normalize an auxiliary object key prefix (stripped of whitespace and outer slashes)."""
+    return ("" if raw is None else str(raw)).strip().strip("/")
+
+
+def resolve_storage_bucket_name(
+    provider: str | None,
+    *,
+    env: Mapping[str, str],
+    apply_core_defaults: bool = False,
+    allow_legacy_bucket: bool = True,
+) -> str:
+    """Resolve main-storage bucket name for ``provider`` (single shared rule).
+
+    - ``""`` / ``"none"`` -> ``""``.
+    - ``"oss"`` -> ``OSS_BUCKET_NAME`` (trimmed).
+    - S3-compatible:
+      - If ``STORAGE_BUCKET_NAME`` is present in ``env``, return its trimmed value
+        verbatim (explicit empty string disables main storage without falling back
+        to ``S3_BUCKET_NAME`` or ``CORE_DEFAULT_MAIN_BUCKET``).
+      - Else when ``allow_legacy_bucket`` is True, fall back to ``S3_BUCKET_NAME``.
+      - Else when ``apply_core_defaults`` is True, return ``CORE_DEFAULT_MAIN_BUCKET``.
+    """
+    norm_provider = normalize_storage_provider(provider)
+    if not norm_provider or norm_provider == "none":
+        return ""
+    if norm_provider == "oss":
+        return (env.get("OSS_BUCKET_NAME") or "").strip()
+    if "STORAGE_BUCKET_NAME" in env:
+        return (env.get("STORAGE_BUCKET_NAME") or "").strip()
+    if allow_legacy_bucket:
+        legacy = (env.get("S3_BUCKET_NAME") or "").strip()
+        if legacy:
+            return legacy
+    if apply_core_defaults:
+        return CORE_DEFAULT_MAIN_BUCKET
+    return ""
 
 
 def normalize_key_prefix(raw_prefix: str | None) -> str:

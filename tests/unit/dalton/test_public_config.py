@@ -447,3 +447,59 @@ class TestPublicConfigEndpoint:
             resp = client.get("/api/v1/dalton/public-config")
             assert resp.status_code == 200
             assert resp.json()["cookie_domain"] == ""
+
+    def test_profile_yaml_public_config_booleans_and_capabilities_parity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from src.server.utils.api import get_current_user_id
+
+        app = FastAPI()
+        app.include_router(dalton_router)
+        app.dependency_overrides[get_current_user_id] = lambda: "u-test"
+        client = TestClient(app)
+
+        results: dict[str, tuple[dict, dict]] = {}
+        for profile_name in ("everflow", "core"):
+            _reset_env(monkeypatch)
+            monkeypatch.setenv("DALTON_PROFILE", profile_name)
+            monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+            pub = client.get("/api/v1/dalton/public-config")
+            cap = client.get("/api/v1/dalton/capabilities")
+            assert pub.status_code == 200
+            assert cap.status_code == 200
+            results[profile_name] = (pub.json(), cap.json())
+
+        ev_pub, ev_cap = results["everflow"]
+        core_pub, core_cap = results["core"]
+
+        assert ev_pub["onboarding_auto_start"] is True
+        assert ev_pub["curated_empty_means_no_models"] is True
+        assert core_pub["onboarding_auto_start"] is False
+        assert core_pub["curated_empty_means_no_models"] is False
+
+        # Capabilities endpoint carries neither boolean and reflects each profile.
+        assert "onboarding_auto_start" not in ev_cap
+        assert "curated_empty_means_no_models" not in ev_cap
+        assert "onboarding_auto_start" not in core_cap
+        assert "curated_empty_means_no_models" not in core_cap
+        assert ev_cap["profile"] == "everflow"
+        assert core_cap["profile"] == "core"
+
+        # Verify router delegates to settings getters rather than profile checks.
+        _reset_env(monkeypatch)
+        monkeypatch.setenv("DALTON_PROFILE", "core")
+        monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+        onboarding_spy = create_autospec(
+            dalton_settings_mod.get_onboarding_auto_start, return_value=True
+        )
+        curated_spy = create_autospec(
+            dalton_settings_mod.get_curated_empty_means_no_models, return_value=True
+        )
+        monkeypatch.setattr(dalton_settings_mod, "get_onboarding_auto_start", onboarding_spy)
+        monkeypatch.setattr(dalton_settings_mod, "get_curated_empty_means_no_models", curated_spy)
+        overridden = client.get("/api/v1/dalton/public-config")
+        assert overridden.status_code == 200
+        assert overridden.json()["onboarding_auto_start"] is True
+        assert overridden.json()["curated_empty_means_no_models"] is True
+        onboarding_spy.assert_called_once_with()
+        curated_spy.assert_called_once_with()

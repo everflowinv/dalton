@@ -11,6 +11,10 @@ brand:
   mark: "langalpha"
   bot_name: ""
 
+public_config:
+  onboarding_auto_start: false
+  curated_empty_means_no_models: false
+
 colleague_dispatch:
   enabled: false
 

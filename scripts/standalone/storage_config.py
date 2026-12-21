@@ -22,31 +22,23 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.dalton.pg_config import PgConfigConflictError, resolve_pg_config
-
-try:
-    from src.dalton.storage_bucket_rules import normalize_storage_key_prefix
-except ImportError:
-    def normalize_storage_key_prefix(raw: str | None) -> str:
-        """Fallback copy of ``src/utils/storage/key_prefix.py:_load_key_prefix`` when ``src`` is not staged."""
-        cleaned = ("" if raw is None else str(raw)).strip()
-        if not cleaned:
-            return ""
-        if cleaned.startswith("/") or ".." in cleaned.split("/"):
-            raise ValueError(
-                f"STORAGE_KEY_PREFIX {cleaned!r} must be a relative path such as 'staging/'"
-            )
-        return cleaned if cleaned.endswith("/") else f"{cleaned}/"
-
-BUILTIN_MINIO_ENDPOINT = "http://minio:9000"
-CORE_DEFAULT_MAIN_BUCKET = "dalton-storage"
-CORE_ALLOWED_PROVIDERS = frozenset({"s3", "none"})
+from src.dalton.storage_bucket_rules import (
+    CORE_ALLOWED_STORAGE_PROVIDERS as CORE_ALLOWED_PROVIDERS,
+    CORE_DEFAULT_ENDPOINT_URL as BUILTIN_MINIO_ENDPOINT,
+    normalize_storage_endpoint_url as _norm_ep,
+    normalize_storage_key_prefix,
+    normalize_storage_path_prefix as _norm_prefix,
+    normalize_storage_provider,
+    resolve_storage_bucket_name,
+    resolve_storage_provider_name,
+)
 
 _ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*([=:])(.*)$")
 _COPY_HEADER_RE = re.compile(
@@ -90,32 +82,6 @@ def parse_env_file(env_path: Path) -> dict[str, str]:
 
 def _strip(val: str | None) -> str:
     return (val or "").strip()
-
-
-def _norm_ep(url: str | None) -> str:
-    raw = (url or "").strip().rstrip("/")
-    if not raw:
-        return ""
-    try:
-        has_scheme = "://" in raw
-        parts = urlsplit(raw if has_scheme else f"//{raw}")
-        if parts.hostname is not None:
-            host = parts.hostname.lower()
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            port = parts.port
-            netloc = f"{host}:{port}" if port is not None else host
-            path = parts.path.rstrip("/") if not (parts.query or parts.fragment) else parts.path
-            if has_scheme:
-                return urlunsplit((parts.scheme.lower(), netloc, path, parts.query, parts.fragment))
-            return urlunsplit(("", netloc, path, parts.query, parts.fragment)).lstrip("/")
-    except Exception:
-        pass
-    return raw
-
-
-def _norm_prefix(raw: str | None) -> str:
-    return (raw or "").strip().strip("/")
 
 
 def validate_storage_key_prefix(raw: str | None) -> str | None:
@@ -204,7 +170,7 @@ def _extract_yaml_storage_provider_file(yaml_path: Path) -> str | None:
                 val = storage.get("provider")
                 if val is None:
                     return ""
-                return str(val).strip().lower()
+                return normalize_storage_provider(str(val))
         return None
 
     in_storage = False
@@ -349,22 +315,18 @@ def resolve_effective_storage(
             )
 
     yaml_provider, yaml_found = resolve_yaml_storage_provider(work_dir, env_map)
-    env_storage_provider = _strip(env_map.get("STORAGE_PROVIDER")).lower()
-    if env_storage_provider == "none":
-        raw_provider = "none"
-    elif env_storage_provider and env_storage_provider not in CORE_ALLOWED_PROVIDERS:
-        raw_provider = env_storage_provider
-    elif yaml_found:
-        if yaml_provider:
-            raw_provider = yaml_provider
-        elif env_storage_provider:
-            raw_provider = env_storage_provider
-        elif apply_compose_defaults:
-            raw_provider = "s3"
-        else:
-            raw_provider = "none"
-    else:
-        raw_provider = env_storage_provider if env_storage_provider else missing_yaml_default_provider
+    env_storage_provider = normalize_storage_provider(env_map.get("STORAGE_PROVIDER"))
+    default_provider = (
+        ("s3" if apply_compose_defaults else "none")
+        if yaml_found
+        else missing_yaml_default_provider
+    )
+    raw_provider = resolve_storage_provider_name(
+        env_provider=env_storage_provider,
+        yaml_provider=yaml_provider if yaml_found else None,
+        default_provider=default_provider,
+        allowed_providers=CORE_ALLOWED_PROVIDERS,
+    )
 
     if raw_provider and raw_provider not in CORE_ALLOWED_PROVIDERS:
         config_errors.append(
@@ -386,7 +348,6 @@ def resolve_effective_storage(
                 "启用主存储请填写非空 STORAGE_BUCKET_NAME（默认 dalton-storage）。"
             )
         else:
-            s3_bucket = _strip(env_map.get("STORAGE_BUCKET_NAME"))
             has_storage_context = bool(
                 (minio_user and minio_pass)
                 or env_storage_provider
@@ -396,8 +357,12 @@ def resolve_effective_storage(
                 or raw_chat_bucket
                 or asr_target is not None
             )
-            if not s3_bucket and apply_compose_defaults and has_storage_context:
-                s3_bucket = CORE_DEFAULT_MAIN_BUCKET
+            s3_bucket = resolve_storage_bucket_name(
+                raw_provider,
+                env=env_map,
+                apply_core_defaults=apply_compose_defaults and has_storage_context,
+                allow_legacy_bucket=False,
+            )
             if s3_bucket:
                 s3_ep = _norm_ep(env_map.get("STORAGE_ENDPOINT_URL"))
                 if not s3_ep and apply_compose_defaults:
@@ -974,7 +939,7 @@ def configured_minio_init_buckets(env_map: Mapping[str, str] | None = None) -> l
     if chat_bucket:
         buckets.add(chat_bucket)
 
-    storage_provider = _strip(em.get("STORAGE_PROVIDER")).lower()
+    storage_provider = normalize_storage_provider(em.get("STORAGE_PROVIDER"))
     storage_bucket = "" if storage_provider == "none" else _first("STORAGE_BUCKET_NAME", "S3_BUCKET_NAME")
     if storage_bucket:
         storage_ep = _norm_ep(

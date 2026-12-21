@@ -43,3 +43,17 @@ export function retractDiscardedSegmentsOnMessage(
     .join('');
   return { ...msg, contentSegments: kept, content };
 }
+
+/**
+ * Optional discarded/status metadata fields carried on ``tool_call_result``
+ * events for ``empty-turn-guard`` (keeps upstream handlers to a 1-line spread).
+ */
+export function discardedToolResultMeta(
+  result: Record<string, unknown>,
+): { status?: unknown; discarded?: true; discarded_reason?: unknown } {
+  return {
+    ...(result.status ? { status: result.status } : {}),
+    ...(result.discarded === true ? { discarded: true } : {}),
+    ...(result.discarded_reason ? { discarded_reason: result.discarded_reason } : {}),
+  };
+}

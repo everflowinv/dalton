@@ -546,6 +546,29 @@ def get_brand_mark() -> str:
     return _yaml_brand_value("mark") or _NEUTRAL_BRAND_MARK
 
 
+def _yaml_public_config_bool(key: str, *, default: bool = False) -> bool:
+    """Return ``public_config.<key>`` from the merged profile YAML.
+
+    Kept outside ``DaltonConfig`` (like ``brand:`` and ``capabilities:``) so
+    ``DaltonConfig.model_dump()`` stays byte-identical for Everflow parity.
+    """
+    section = _load_profile_dalton_raw(resolve_profile()).get("public_config")
+    if not isinstance(section, dict):
+        return default
+    value = section.get(key)
+    return value if isinstance(value, bool) else default
+
+
+def get_onboarding_auto_start() -> bool:
+    """Whether the onboarding interview starts on its own (``public_config.onboarding_auto_start``)."""
+    return _yaml_public_config_bool("onboarding_auto_start", default=False)
+
+
+def get_curated_empty_means_no_models() -> bool:
+    """Whether an empty curated list leaves members with no setup models (``public_config.curated_empty_means_no_models``)."""
+    return _yaml_public_config_bool("curated_empty_means_no_models", default=False)
+
+
 def get_profile_dalton_config(profile: DeploymentProfile) -> DaltonConfig:
     """Return the file-backed ``DaltonConfig`` for an explicit deployment ``profile``."""
     return _load_profile_dalton_config(profile)

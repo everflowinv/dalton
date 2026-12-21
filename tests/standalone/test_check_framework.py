@@ -1033,6 +1033,7 @@ def test_b6_prepare_clean_restore_dir_extracts_packaged_release_tarball(tmp_path
             "src/__init__.py",
             "src/dalton/__init__.py",
             "src/dalton/pg_config.py",
+            "src/dalton/storage_bucket_rules.py",
             "deploy/standalone/Caddyfile",
         ):
             tf.add(REPO_ROOT / rel, arcname=f"{top}/{rel}")

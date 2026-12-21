@@ -16,6 +16,7 @@ import { isTaskAgentId } from '../../utils/agentId';
 import { appendTextChunk } from '../stream/textChunks';
 import { addToolCallChunk, hasPreparing, removeLandedToolCall, withoutPending } from '../stream/toolCallChunks';
 import { MAIN_AGENT_PROVENANCE } from '../provenance';
+import { discardedToolResultMeta } from '@/lib/dalton/streamDiscard'; // DALTON-HOOK(empty-turn-guard)
 import type { ContentSegment, PendingToolCallChunk } from '@/types/chat';
 import type {
   StreamRefs, TaskRefs, ToolCallChunkRecord, UpdateSubagentCard,
@@ -561,9 +562,7 @@ export function handleSubagentToolCallResult({ taskId, assistantMessageId, toolC
           content_type: result.content_type,
           tool_call_id: result.tool_call_id,
           artifact: result.artifact,
-          ...(result.status ? { status: result.status } : {}),
-          ...(result.discarded === true ? { discarded: true } : {}),
-          ...(result.discarded_reason ? { discarded_reason: result.discarded_reason } : {}),
+          ...discardedToolResultMeta(result), // DALTON-HOOK(empty-turn-guard)
         },
         isInProgress: false,
         isComplete: true,
