@@ -194,6 +194,29 @@ standalone_load_compose_env() {
   return 0
 }
 
+# Shared backend /health startup wait window matching backend healthcheck start_period in docker-compose.core.yml.
+BACKEND_HEALTH_WAIT_SECONDS=300
+BACKEND_HEALTH_POLL_INTERVAL_S=2
+
+standalone_wait_backend_healthy() {
+  local wait_s="${1:-$BACKEND_HEALTH_WAIT_SECONDS}"
+  local sleep_s="${2:-$BACKEND_HEALTH_POLL_INTERVAL_S}"
+  local attempts="$wait_s"
+  if [[ "$sleep_s" -gt 0 ]]; then
+    attempts=$(( (wait_s + sleep_s - 1) / sleep_s ))
+  fi
+  local i
+  for i in $(seq 1 "$attempts"); do
+    if compose_cmd exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+      return 0
+    fi
+    if [[ "$i" -lt "$attempts" && "$sleep_s" -gt 0 ]]; then
+      sleep "$sleep_s"
+    fi
+  done
+  return 1
+}
+
 # Probe channel-gateway readiness from inside the backend container.
 # Reads INTERNAL_SERVICE_TOKEN directly from backend's environment (never argv)
 # and bypasses any proxy configured in .env.

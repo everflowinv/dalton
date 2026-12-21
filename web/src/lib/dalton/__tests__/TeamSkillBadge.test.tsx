@@ -8,7 +8,8 @@ import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([
-    { name: 'qa-test-skill', command: 'qa-test-skill', description: 'Team QA skill', origin: 'org' },
+    { name: 'qa-test-skill', command: 'qa-test-skill', description: 'Team QA skill', origin: 'org', catalog_item_id: null },
+    { name: 'catalog-skill', command: 'catalog-skill', description: 'Org catalog skill', origin: 'org', catalog_item_id: 'cat-123' },
     { name: 'my-user-skill', command: 'my-user-skill', description: 'Personal skill', origin: 'user' },
     { name: 'ws-skill', command: 'ws-skill', description: 'Workspace skill', origin: 'workspace' },
     { name: 'builtin-skill', command: 'builtin-skill', description: 'Platform skill', origin: 'platform' },
@@ -54,29 +55,26 @@ describe('TeamSkillBadge in ChatInput slash menu', () => {
     ChatInputRegistry.__resetForTests();
   });
 
-  it('shows the team read-only badge only for org-origin skills', async () => {
+  it('shows the short read-only marker only for deployment team skills (excluding org catalog skills)', async () => {
     renderInput();
     const textarea = document.querySelector('textarea')!;
     fireEvent.change(textarea, { target: { value: '/', selectionStart: 1 } });
 
     await waitFor(() => {
       expect(rowFor('/qa-test-skill')).toBeTruthy();
+      expect(rowFor('/catalog-skill')).toBeTruthy();
     });
 
-    const expectedLabel = `${i18n.t('settings:section.teamSkills')} · ${i18n.t('settings:dalton.teamSkills.builtinReadonlyBadge')}`;
     const orgRow = rowFor('/qa-test-skill')!;
     const orgBadge = orgRow.querySelector('[data-testid="slash-team-skill-badge"]');
     expect(orgBadge).not.toBeNull();
-    expect(orgBadge?.textContent).toBe(expectedLabel);
-    expect(orgBadge?.querySelector('[title]')?.getAttribute('title')).toBe(
-      i18n.t('settings:dalton.teamSkills.sourceTeam'),
-    );
+    expect(orgBadge?.textContent).toBe(i18n.t('settings:dalton.teamSkills.builtinReadonlyBadge'));
+    expect(orgBadge?.getAttribute('title')).toBe(i18n.t('settings:dalton.teamSkills.sourceTeam'));
 
-    for (const other of ['/my-user-skill', '/ws-skill', '/builtin-skill', '/compact']) {
+    for (const other of ['/catalog-skill', '/my-user-skill', '/ws-skill', '/builtin-skill', '/compact']) {
       const row = rowFor(other);
-      if (row) {
-        expect(row.querySelector('[data-testid="slash-team-skill-badge"]')).toBeNull();
-      }
+      expect(row).toBeTruthy();
+      expect(row!.querySelector('[data-testid="slash-team-skill-badge"]')).toBeNull();
     }
   });
 });

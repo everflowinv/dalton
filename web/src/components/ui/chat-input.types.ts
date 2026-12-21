@@ -85,6 +85,7 @@ export interface SlashCommand {
   description?: string;
   aliases?: string[];
   origin?: string; // DALTON-HOOK(team-skills)
+  catalogItemId?: string | null; // DALTON-HOOK(team-skills)
 }
 
 /**

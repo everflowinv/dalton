@@ -2287,17 +2287,9 @@ fi
 info "7/7 Starting services and running health checks..."
 compose_cmd up -d
 
-info "Waiting for backend health check..."
-backend_healthy=0
-for _ in $(seq 1 60); do
-  if compose_cmd exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-    backend_healthy=1
-    break
-  fi
-  sleep 2
-done
-if [[ "$backend_healthy" -ne 1 ]]; then
-  err "Backend did not pass /health within 120s."
+info "Waiting for backend health check (up to ${BACKEND_HEALTH_WAIT_SECONDS}s)..."
+if ! standalone_wait_backend_healthy; then
+  err "Backend did not pass /health within ${BACKEND_HEALTH_WAIT_SECONDS}s."
   err "Inspect logs with: $(fmt_cmd docker compose -p "$COMPOSE_PROJECT" "${COMPOSE_FILE_ARGS[@]}" --env-file "$ENV_FILE" logs --tail=100 backend)"
   exit 1
 fi

@@ -247,6 +247,13 @@
   white-space: nowrap;
 }
 
+/* DALTON-HOOK(team-skills): wrap slash items on narrow viewports so name, marker, and description stay readable */
+@media (max-width: 639px) {
+  .mention-autocomplete-item:has(.slash-cmd-desc) { flex-wrap: wrap; row-gap: 2px; }
+  .mention-autocomplete-item .slash-cmd-name { flex: 1 1 auto; }
+  .mention-autocomplete-item .slash-cmd-desc { flex: 1 0 100%; order: 2; padding-left: 24px; }
+}
+
 .mention-autocomplete-item .file-name {
   min-width: 0;
   overflow: hidden;
