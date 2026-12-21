@@ -154,7 +154,7 @@ bash scripts/dalton/ops/prod/data_backup.sh
 | `colima_launch.sh` | 等待外置盘 Colima 目录就绪后在前台启动 `colima start -f`，供 `launchd` 托管 | `DALTON_COLIMA_WAIT_DIR`（`/Volumes/EveSSD/Dalton/colima/_lima`） |
 | `dalton_config_git_backup.sh` | 每 6 小时将加密后的宿主机与部署配置同步至本地 Git 仓库并推送私有远端 | `DALTON_OFFSITE_BACKUP_ENV_FILE`、`DALTON_BACKUP_KEY_FILE` |
 | `_common.sh` / `backup_lib.py` | 异地备份与一致性备份共用的 Shell/Python 库（日志、环境加载、密钥管理、告警与 SQLite 在线快照） | — |
-| `host_services_switch.sh` | 切换或重新渲染宿主机研究服务（`alphaengine-mcp`、`alphaengine-desktop-watchdog`、`guidepoint-mcp-proxy`）的 `launchd` plist | `DALTON_RESEARCH_HOST_ENV_FILE`、`DALTON_LAUNCH_AGENTS_DIR` |
+| `host_services_switch.sh` | 切换或重新渲染宿主机研究服务（`alphaengine-mcp`、`alphaengine-desktop-watchdog`）的 `launchd` plist | `DALTON_RESEARCH_HOST_ENV_FILE`、`DALTON_LAUNCH_AGENTS_DIR` |
 | `usage_collector.py` / `usage_collector_run.sh` | 每 60 秒采集易轮转的模型用量日志写入账本，供 `T61` 周报汇总 | `DALTON_USAGE_STATE_DIR`、`DALTON_USAGE_PYTHON` |
 | `model_availability_watch.py` | 宿主机数据任务 `T87`：每日检测订阅模型可用性并经 Gateway 发送去重告警 | `DALTON_MODEL_AVAILABILITY_STATE_DIR`、`DALTON_HOST_VAR_DIR` |
 | `refresh_etf_features.py` | 离线补全美股 ETF 特点缓存（`config/etf_characteristics.json`），每月 1–2 日在后端容器内运行 | `--dry-run`、`--limit N`（默认 50） |

@@ -21,32 +21,16 @@ def register(registry: Any, config: Any) -> None:
     ae_upstream_url = str(
         cfg_env.get("DALTON_ALPHAENGINE_MCP_URL") or DEFAULT_ALPHAENGINE_UPSTREAM_URL
     ).strip()
-    ae_ownership_raw = (
-        str(cfg_env.get("DALTON_ALPHAENGINE_OWNERSHIP_FILE") or "").strip()
-        or str(cfg_env.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-        or None
-    )
     ae_conn = AlphaEngineConnector(
         usage_file=usage_file,
-        ownership_file=ae_ownership_raw,
         upstream_url=ae_upstream_url,
         code_root=code_root,
         quota_resolver=registry.quota_resolver,
         environ=cfg_env,
     )
-    ae_conn.initialize_from_ownership(timeout_s=2.0)
+    ae_conn.initialize(timeout_s=2.0)
     registry.register_connector(ae_conn)
     registry.register_health_probe("alphaengine", ae_conn.health)
-    registry.register_lock_handoff(
-        "alphaengine",
-        ae_conn.handle_acquire_lock,
-        capability=CapabilityId.ALPHAENGINE,
-    )
-    registry.register_lock_prepare_handoff(
-        "alphaengine",
-        CapabilityId.ALPHAENGINE,
-        ae_conn.handle_prepare_handoff,
-    )
     registry.register_shutdown_hook(ae_conn.shutdown)
 
     async def _ae_federated_leg(

@@ -15,8 +15,9 @@
 #             when both migration chains match TARGET heads; otherwise take a fresh incremental
 #             physical backup (aborting with ops alert on failure; no com.dalton.pg-backup fallback).
 # --recreate: recreate backend/crawler containers with explicit Compose files after config check.
-# --bridge:   update com.dalton.research-host (:8951: -B --self-test, pin Guidepoint owner, drain,
-#             kickstart + new-PID check, :8951/healthz matching pinned owner), com.dalton.alphaengine-mcp
+# --bridge:   update com.dalton.research-host (:8951: -B --self-test, drain,
+#             kickstart + new-PID check, :8951/healthz requiring both Guidepoint and AlphaEngine
+#             locks held and not standby), com.dalton.alphaengine-mcp
 #             (:8950: kickstart + read-only /mcp tools/list when loaded), and com.dalton.host-task-daemon
 #             (:8952: -B --self-test, drain, kickstart, :8952/healthz when loaded), then re-check backend
 #             idle before backend restart/health.
@@ -177,15 +178,14 @@ Usage: deploy_main.sh [--local-build] [--bridge] [--research-host] [--gateway] [
                             before host service restarts, for running automations; before the backend
                             drain, for conversations running longer than DALTON_DRAIN_LONG_TASK_MIN (default 30)
                             minutes that still have active subagents. For urgent deploys.
-  --bridge                  Update com.dalton.research-host (pin expected Guidepoint ownership + drain + kickstart
-                            with confirmed new-PID check + /healthz matching pinned owner/lock/standby for both
-                            research_host_8951 and legacy_proxy_8943), com.dalton.alphaengine-mcp (:8950, when
-                            loaded in launchd: kickstart + read-only /mcp tools/list check), and
+  --bridge                  Update com.dalton.research-host (drain + kickstart with confirmed new-PID check
+                            + /admin/health requiring both Guidepoint and AlphaEngine probes present, locks held, and not standby),
+                            com.dalton.alphaengine-mcp
+                            (:8950, when loaded in launchd: kickstart + read-only /mcp tools/list check), and
                             com.dalton.host-task-daemon (:8952, when loaded in launchd: -B --self-test +
                             /admin/drain + kickstart + /healthz), then re-check backend idle before touching backend.
-  --research-host           Update com.dalton.research-host (self-test, pin expected Guidepoint ownership, drain,
-                            kickstart with confirmed new-PID check, /healthz, then re-check backend idle before
-                            touching backend).
+  --research-host           Update com.dalton.research-host (self-test, drain, kickstart with confirmed
+                            new-PID check, /healthz, then re-check backend idle before touching backend).
   --gateway                 Force build and restart of com.dalton.channel-gateway (auto when integrations/dalton-channel-gateway/ changes).
   --first-releases-rollout [--pre-ff <sha>]
                             One-time first rollout from legacy web/dist to web/releases/current after fast-forward.
@@ -5456,207 +5456,18 @@ _fetch_research_host_health_body() {
   return "${rc:-1}"
 }
 
-# Resolve and pin the expected Guidepoint target_owner BEFORE draining/restarting research-host.
-# Prints one of: "research_host_8951", "legacy_proxy_8943", or "none" (only when Guidepoint is
-# not configured/active in this checkout or running host). Returns non-zero if production ownership
-# cannot be confirmed so deploy aborts before restarting research-host.
-_resolve_expected_guidepoint_owner() {
-  local py="" live_body=""
-  py=$(_resolve_deploy_python) || return 1
-  live_body=$(_fetch_research_host_health_body 5 || true)
-  "$py" -B - "$REPO_ROOT" "$RESEARCH_HOST_PLIST_FILE" "${RESEARCH_HOST_ENV_FILE:-$HOME/.config/dalton/research-host.env}" "$live_body" <<'PY'
-import importlib
-import json
-import os
-import plistlib
-import sys
-
-repo_root, plist_path, default_host_env, live_body = sys.argv[1:5]
-VALID_OWNERS = {"legacy_proxy_8943", "research_host_8951"}
-
-prog_args: list[str] = []
-plist_env: dict[str, str] = {}
-raw_workdir = repo_root
-if plist_path and os.path.isfile(plist_path):
-    try:
-        with open(plist_path, "rb") as fh:
-            plist_data = plistlib.load(fh)
-        if isinstance(plist_data, dict):
-            prog = plist_data.get("ProgramArguments")
-            if isinstance(prog, list) and all(isinstance(x, str) for x in prog):
-                prog_args = list(prog[1:])
-            env_dict = plist_data.get("EnvironmentVariables")
-            if isinstance(env_dict, dict):
-                for k, v in env_dict.items():
-                    if isinstance(k, str) and isinstance(v, str):
-                        plist_env[k] = v
-            wd = plist_data.get("WorkingDirectory")
-            if isinstance(wd, str) and wd.strip():
-                raw_workdir = wd.strip()
-    except Exception:
-        pass
-
-effective_home = str(plist_env.get("HOME") or os.environ.get("HOME") or "").strip()
-
-def _resolve_path(raw: str, wd: str, eff_home: str) -> str:
-    p = str(raw or "").strip()
-    if not p:
-        return ""
-    if p == "~":
-        p = eff_home or os.path.expanduser("~")
-    elif p.startswith("~/"):
-        p = os.path.join(eff_home or os.path.expanduser("~"), p[2:])
-    elif p.startswith("~"):
-        p = os.path.expanduser(p)
-    if not os.path.isabs(p):
-        p = os.path.join(wd, p)
-    return os.path.abspath(p)
-
-workdir = _resolve_path(raw_workdir, repo_root, effective_home)
-
-def _extract_opt(args: list[str], opt: str) -> str:
-    prefix = opt + "="
-    for idx, tok in enumerate(args):
-        if tok == opt and idx + 1 < len(args):
-            return args[idx + 1].strip()
-        if tok.startswith(prefix):
-            return tok[len(prefix):].strip()
-    return ""
-
-# Merge plist env + research-host env files so DALTON_GUIDEPOINT_OWNERSHIP_FILE in host env is honored.
-service_env = dict(plist_env)
-orig_cwd = os.getcwd()
-orig_home = os.environ.get("HOME")
-try:
-    if effective_home:
-        os.environ["HOME"] = effective_home
-    if os.path.isdir(workdir):
-        os.chdir(workdir)
-    for p in reversed([
-        *[_resolve_path(x.strip(), workdir, effective_home) for x in str(plist_env.get("PYTHONPATH") or "").split(":") if x.strip()],
-        os.path.join(repo_root, "src"),
-        repo_root,
-    ]):
-        if p and os.path.isdir(p) and p not in sys.path:
-            sys.path.insert(0, p)
-    eff_host_env = _extract_opt(prog_args, "--env-file") or str(plist_env.get("DALTON_RESEARCH_HOST_ENV_FILE") or "").strip() or default_host_env
-    eff_repo_env = (
-        _extract_opt(prog_args, "--repo-env-file")
-        or str(plist_env.get("DALTON_DOTENV_PATH") or "").strip()
-        or str(plist_env.get("DALTON_REPO_ENV_FILE") or "").strip()
-        or os.path.join(repo_root, ".env")
-    )
-    try:
-        rh_file = os.path.join(repo_root, "src", "dalton", "research_host", "__main__.py")
-        rh_has_loader = False
-        if os.path.isfile(rh_file):
-            with open(rh_file, "r", encoding="utf-8", errors="replace") as rfh:
-                rh_has_loader = "def load_shared_and_host_env(" in rfh.read()
-        if rh_has_loader:
-            rh_mod = importlib.import_module("src.dalton.research_host.__main__")
-            loader = getattr(rh_mod, "load_shared_and_host_env", None)
-            if callable(loader):
-                loader(env_file=eff_host_env or None, repo_env_file=eff_repo_env or None, environ=service_env)
-    except BaseException:
-        pass
-finally:
-    try:
-        os.chdir(orig_cwd)
-    except OSError:
-        pass
-    if orig_home is None:
-        os.environ.pop("HOME", None)
-    else:
-        os.environ["HOME"] = orig_home
-
-explicit_raw = (
-    str(service_env.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-    or str(service_env.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-    or str(os.environ.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-    or str(os.environ.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-)
-canonical_path = os.path.abspath(
-    os.path.join(repo_root, "var", "dalton", "cutover-snapshots", "research-host", "handoff-journal.json")
-)
-target_path = _resolve_path(explicit_raw, workdir, effective_home) if explicit_raw else canonical_path
-
-gp_probe = None
-if live_body:
-    try:
-        live_obj = json.loads(live_body)
-        if isinstance(live_obj, dict):
-            probes = live_obj.get("probes")
-            if isinstance(probes, dict) and isinstance(probes.get("guidepoint"), dict):
-                gp_probe = probes.get("guidepoint")
-    except Exception:
-        gp_probe = None
-
-host_connectors_dir = os.path.join(repo_root, "scripts", "dalton", "research_runtime", "host_connectors")
-production_gp_active = (
-    (gp_probe is not None)
-    or bool(explicit_raw)
-    or os.path.isdir(host_connectors_dir)
-    or os.path.exists(target_path)
-)
-
-file_owner = ""
-file_err = ""
-if not os.path.isfile(target_path):
-    file_err = "missing"
-else:
-    try:
-        with open(target_path, "r", encoding="utf-8") as fh:
-            obj = json.load(fh)
-        if not isinstance(obj, dict):
-            file_err = "not a JSON object"
-        else:
-            raw = str(obj.get("target_owner") or "").strip()
-            if raw in VALID_OWNERS:
-                file_owner = raw
-            else:
-                file_err = f"invalid target_owner={raw!r}"
-    except Exception as exc:
-        file_err = f"unreadable ({type(exc).__name__})"
-
-if file_owner:
-    if isinstance(gp_probe, dict) and gp_probe.get("owner_lock_held") is True and file_owner != "research_host_8951":
-        print(
-            f"ERROR: Guidepoint ownership conflict before restart: running research-host holds owner lock "
-            f"but ownership file {target_path} declares target_owner={file_owner!r}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    print(file_owner)
-    sys.exit(0)
-
-if production_gp_active:
-    print(
-        f"ERROR: cannot confirm expected Guidepoint ownership before restarting research-host "
-        f"(ownership file {target_path}: {file_err}); aborting before drain/restart",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-print("none")
-sys.exit(0)
-PY
-}
-
 _research_host_health_body_ok() {
-  local body="${1:-}" pinned_owner="${2:-${EXPECTED_GUIDEPOINT_OWNER:-}}" py=""
+  local body="${1:-}" py=""
   if [ -z "$body" ]; then
     return 1
   fi
   py=$(_resolve_deploy_python) || return 1
-  "$py" -B - "$REPO_ROOT" "$RESEARCH_HOST_PLIST_FILE" "$pinned_owner" "$body" <<'PY'
+  "$py" -B - "$body" <<'PY'
 import json
-import os
-import plistlib
 import sys
 
-repo_root, plist_path, pinned_owner, body_raw = sys.argv[1:5]
 try:
-    data = json.loads(body_raw)
+    data = json.loads(sys.argv[1])
 except Exception:
     sys.exit(1)
 if not isinstance(data, dict):
@@ -5664,93 +5475,15 @@ if not isinstance(data, dict):
 if data.get("ok") is not True or data.get("draining") is True:
     sys.exit(1)
 
-VALID_OWNERS = {"legacy_proxy_8943", "research_host_8951"}
-pinned = str(pinned_owner or "").strip()
-
-effective_target_owner = ""
-if pinned in VALID_OWNERS:
-    effective_target_owner = pinned
-elif pinned == "none":
-    effective_target_owner = ""
-else:
-    # Fallback when called directly without pre-pinned EXPECTED_GUIDEPOINT_OWNER.
-    raw_workdir = repo_root
-    plist_env: dict[str, str] = {}
-    if plist_path and os.path.isfile(plist_path):
-        try:
-            with open(plist_path, "rb") as fh:
-                plist_data = plistlib.load(fh)
-            if isinstance(plist_data, dict):
-                env_dict = plist_data.get("EnvironmentVariables")
-                if isinstance(env_dict, dict):
-                    for k, v in env_dict.items():
-                        if isinstance(k, str) and isinstance(v, str):
-                            plist_env[k] = v
-                wd = plist_data.get("WorkingDirectory")
-                if isinstance(wd, str) and wd.strip():
-                    raw_workdir = wd.strip()
-        except Exception:
-            pass
-    eff_home = str(plist_env.get("HOME") or os.environ.get("HOME") or "").strip()
-    def _res(raw: str, wd: str) -> str:
-        p = str(raw or "").strip()
-        if not p:
-            return ""
-        if p == "~":
-            p = eff_home or os.path.expanduser("~")
-        elif p.startswith("~/"):
-            p = os.path.join(eff_home or os.path.expanduser("~"), p[2:])
-        elif p.startswith("~"):
-            p = os.path.expanduser(p)
-        if not os.path.isabs(p):
-            p = os.path.join(wd, p)
-        return os.path.abspath(p)
-    wd = _res(raw_workdir, repo_root)
-    explicit = (
-        str(plist_env.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-        or str(plist_env.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-        or str(os.environ.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-        or str(os.environ.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-    )
-    cand_path = _res(explicit, wd) if explicit else os.path.abspath(
-        os.path.join(repo_root, "var", "dalton", "cutover-snapshots", "research-host", "handoff-journal.json")
-    )
-    if os.path.isfile(cand_path):
-        try:
-            with open(cand_path, "r", encoding="utf-8") as fh:
-                obj = json.load(fh)
-            raw = str(obj.get("target_owner") or "").strip() if isinstance(obj, dict) else ""
-            if raw in VALID_OWNERS:
-                effective_target_owner = raw
-            else:
-                sys.exit(1)
-        except Exception:
-            sys.exit(1)
-
 probes = data.get("probes")
-gp_probe = probes.get("guidepoint") if isinstance(probes, dict) else None
-probe_owner = str(gp_probe.get("target_owner") or "").strip() if isinstance(gp_probe, dict) else ""
-
-if effective_target_owner in VALID_OWNERS:
-    # Both production Guidepoint ownerships require an explicit Guidepoint probe matching
-    # target_owner, owner_lock_held, and standby; responses lacking probes.guidepoint are not ready.
-    if not isinstance(gp_probe, dict):
+if not isinstance(probes, dict):
+    sys.exit(1)
+for key in ("guidepoint", "alphaengine"):
+    probe = probes.get(key)
+    if not isinstance(probe, dict):
         sys.exit(1)
-    if probe_owner != effective_target_owner:
+    if probe.get("owner_lock_held") is not True or probe.get("standby") is not False:
         sys.exit(1)
-    if effective_target_owner == "research_host_8951":
-        if gp_probe.get("owner_lock_held") is not True or gp_probe.get("standby") is not False:
-            sys.exit(1)
-    elif effective_target_owner == "legacy_proxy_8943":
-        if gp_probe.get("owner_lock_held") is not False or gp_probe.get("standby") is not True:
-            sys.exit(1)
-elif isinstance(gp_probe, dict) and probe_owner in VALID_OWNERS:
-    if probe_owner == "research_host_8951":
-        if gp_probe.get("owner_lock_held") is not True or gp_probe.get("standby") is not False:
-            sys.exit(1)
-    elif probe_owner == "legacy_proxy_8943":
-        if gp_probe.get("owner_lock_held") is not False or gp_probe.get("standby") is not True:
-            sys.exit(1)
 
 sys.exit(0)
 PY
@@ -9648,7 +9381,6 @@ run_deploy_main() {
     RESEARCH_HOST_POST_RESTART_PID=""
     RESEARCH_HOST_UNDRAIN_STATE="none"
     HOST_DAEMON_UNDRAIN_FAILED=0
-    EXPECTED_GUIDEPOINT_OWNER=""
     IMAGE_REBUILD_NEEDED=0
     IMAGE_REBUILT=0
     IMAGE_PRE_BUILD_ID=""
@@ -9804,7 +9536,6 @@ run_deploy_main() {
     RESEARCH_HOST_POST_RESTART_PID=""
     RESEARCH_HOST_UNDRAIN_STATE="none"
     HOST_DAEMON_UNDRAIN_FAILED=0
-    EXPECTED_GUIDEPOINT_OWNER=""
     IMAGE_REBUILD_NEEDED=0
     IMAGE_REBUILT=0
     IMAGE_PRE_BUILD_ID=""
@@ -10366,13 +10097,7 @@ run_deploy_main() {
       _wait_running_automations_before_host_restart
     fi
     if [ "$research_host_loaded" = "1" ]; then
-      if ! EXPECTED_GUIDEPOINT_OWNER=$(_resolve_expected_guidepoint_owner); then
-        echo "ERROR: cannot confirm Guidepoint ownership before restarting research-host: reverting (backend not restarted)" >&2
-        revert_deploy
-        release_deploy_lock || true
-        exit 1
-      fi
-      echo "$(date '+%T') draining and restarting research-host (expected_guidepoint_owner=${EXPECTED_GUIDEPOINT_OWNER})"
+      echo "$(date '+%T') draining and restarting research-host"
       RESEARCH_HOST_PRE_RESTART_PID=$(_get_launchd_service_pid "com.dalton.research-host" || true)
       local _rh_drain_rc=0
       drain_research_host || _rh_drain_rc=$?

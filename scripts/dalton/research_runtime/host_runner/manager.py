@@ -1,9 +1,7 @@
-"""Shared host data-task state manager and mixin extracted from ``scripts/dalton/researchdata_bridge.py``.
+"""Shared host data-task state manager for ``host_task_daemon.py``.
 
-Both ``ResearchDataBridge`` (via :class:`HostRunnerMixin`) and the standalone
-``scripts/dalton/ops/prod/host_task_daemon.py`` (via :class:`HostTaskManager`) execute
-this exact state-file persistence, startup recovery, ``fence_lost`` protection,
-``host-run``, and ``host-kill`` implementation.
+Implements state-file persistence, startup recovery, ``fence_lost`` protection,
+``host-run``, and ``host-kill`` for the standalone host task daemon.
 """
 
 from __future__ import annotations

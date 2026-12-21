@@ -342,7 +342,7 @@ if echo "$*" | grep -q ":8951/admin/health"; then
     exit 22
   fi
   echo "curl:research_host_health" >> "{events_trace}"
-  echo '{{"ok":true,"draining":false,"guidepoint_owner":"none"}}'
+  echo '{{"ok":true,"draining":false,"probes":{{"guidepoint":{{"owner_lock_held":true,"standby":false}},"alphaengine":{{"owner_lock_held":true,"standby":false}}}}}}'
   exit 0
 fi
 if echo "$*" | grep -q ":8951/healthz"; then

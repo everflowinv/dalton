@@ -1,9 +1,9 @@
 """Commercial Community host connector (`/mcp/community`: `xueqiu`, `employee`, `last30days`, `x-timeline`).
 
-Excluded from Standalone Core releases. Migrates `community(...)` from `researchdata_bridge.py`
+Excluded from Standalone Core releases. Serves `community(...)` on `dalton-research-host`
 with per-route semaphores, per-route internal timeouts (`xueqiu` 60s, `employee` 120s,
 `x-timeline` 60s, `last30days` 600s), single-deadline enforcement, process-group reaping
-before inflight release, legacy bridge env filtering, and strict error redaction.
+before inflight release, subprocess env filtering, and strict error redaction.
 """
 
 from __future__ import annotations

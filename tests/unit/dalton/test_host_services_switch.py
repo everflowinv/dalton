@@ -428,7 +428,6 @@ def _setup_switch_env(
     for old_label in (
         "ai.openclaw.alphaengine-mcp",
         "ai.openclaw.alphaengine-desktop-watchdog",
-        "ai.openclaw.guidepoint-mcp-proxy",
     ):
         (launch_agents / f"{old_label}.plist").write_text(
             f'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>{old_label}</string></dict></plist>\n',
@@ -443,13 +442,11 @@ def _setup_switch_env(
             (
                 "com.dalton.alphaengine-mcp",
                 "com.dalton.alphaengine-desktop-watchdog",
-                "com.dalton.guidepoint-mcp-proxy",
             )
             if preloaded_new
             else (
                 "ai.openclaw.alphaengine-mcp",
                 "ai.openclaw.alphaengine-desktop-watchdog",
-                "ai.openclaw.guidepoint-mcp-proxy",
             )
         )
         + "\n",
@@ -463,8 +460,6 @@ def _setup_switch_env(
         "com.dalton.alphaengine-mcp": "2101",
         "ai.openclaw.alphaengine-desktop-watchdog": "1102",
         "com.dalton.alphaengine-desktop-watchdog": "2102",
-        "ai.openclaw.guidepoint-mcp-proxy": "1103",
-        "com.dalton.guidepoint-mcp-proxy": "2103",
     }
     pid_map_json = json.dumps(pid_map)
 
@@ -557,8 +552,6 @@ for a in args:
 
 if port == "8950":
     candidates = ("com.dalton.alphaengine-mcp", "ai.openclaw.alphaengine-mcp")
-elif port == "8943":
-    candidates = ("com.dalton.guidepoint-mcp-proxy", "ai.openclaw.guidepoint-mcp-proxy")
 else:
     candidates = ()
 
@@ -577,10 +570,6 @@ PY
         tmp_path / "curl",
         """
 url="${@: -1}"
-if [[ "$url" == *":8943/mcp" ]]; then
-  printf '405'
-  exit 0
-fi
 if [[ "$url" == *":8950/health" ]]; then
   printf '{"ok":true}'
   exit 0
@@ -630,27 +619,17 @@ def test_new_mode_injects_dalton_research_home_and_runs_disable_on_switch(
     for label in (
         "com.dalton.alphaengine-mcp",
         "com.dalton.alphaengine-desktop-watchdog",
-        "com.dalton.guidepoint-mcp-proxy",
     ):
         env_vars = plistlib.loads((launch_agents / f"{label}.plist").read_bytes())["EnvironmentVariables"]
         assert env_vars["DALTON_RESEARCH_HOME"] == str(research_home.resolve())
         assert "DALTON_OCW_ROOT" not in env_vars
 
-    gp_env_vars = plistlib.loads((launch_agents / "com.dalton.guidepoint-mcp-proxy.plist").read_bytes())[
-        "EnvironmentVariables"
-    ]
-    assert gp_env_vars["GUIDEPOINT_ENV_FILE"] == str(research_home.resolve() / "config" / "guidepoint_mcp.env")
-    assert gp_env_vars["GUIDEPOINT_TOKENS_FILE"] == str(
-        research_home.resolve() / "config" / "guidepoint_mcp_tokens.json"
-    )
-
     apply_log = launchctl_log.read_text(encoding="utf-8")
     for old_label in (
         "ai.openclaw.alphaengine-mcp",
         "ai.openclaw.alphaengine-desktop-watchdog",
-        "ai.openclaw.guidepoint-mcp-proxy",
     ):
-        assert f"disable gui/" in apply_log and old_label in apply_log
+        assert "disable gui/" in apply_log and old_label in apply_log
 
     # --rollback back to legacy ~/.openclaw launchd labels has been removed
     rb_res = subprocess.run(["/bin/bash", str(SWITCH_SH), "--rollback"], env=env, capture_output=True, text=True)
@@ -689,8 +668,8 @@ def test_health_check_fails_and_rolls_back_when_port_owned_by_other_pid(tmp_path
     env = ctx["env"]
     loaded_file: Path = ctx["loaded_file"]
 
-    # Return rogue PID 9999 for port 8943 when com.dalton.guidepoint-mcp-proxy is loaded,
-    # while returning real PID 1103 when ai.openclaw.guidepoint-mcp-proxy is restored.
+    # Return rogue PID 9999 for port 8950 when com.dalton.alphaengine-mcp is loaded,
+    # while returning real PID 1101 when ai.openclaw.alphaengine-mcp is restored.
     rogue_lsof = _make_stub(
         tmp_path / "lsof_rogue",
         f"""
@@ -704,17 +683,10 @@ for a in sys.argv[2:]:
         port = a.split(":", 1)[1]
 if port == "8950":
     if "com.dalton.alphaengine-mcp" in loaded:
-        print("COMMAND PID USER\\nnode 2101 u")
+        print("COMMAND PID USER\\nnode 9999 u")
         sys.exit(0)
     if "ai.openclaw.alphaengine-mcp" in loaded:
         print("COMMAND PID USER\\nnode 1101 u")
-        sys.exit(0)
-if port == "8943":
-    if "com.dalton.guidepoint-mcp-proxy" in loaded:
-        print("COMMAND PID USER\\npython 9999 u")
-        sys.exit(0)
-    if "ai.openclaw.guidepoint-mcp-proxy" in loaded:
-        print("COMMAND PID USER\\npython 1103 u")
         sys.exit(0)
 sys.exit(1)
 PY
@@ -725,10 +697,9 @@ PY
     res = subprocess.run(["/bin/bash", str(SWITCH_SH), "--apply"], env=env, capture_output=True, text=True)
     assert res.returncode != 0
     combined = res.stdout + "\n" + res.stderr
-    assert "alphaengine-mcp:com.dalton.alphaengine-mcp" in combined
-    assert "guidepoint-mcp-proxy:ai.openclaw.guidepoint-mcp-proxy" in combined
-    assert "ai.openclaw.guidepoint-mcp-proxy" in loaded_file.read_text(encoding="utf-8")
-    assert "com.dalton.guidepoint-mcp-proxy" not in loaded_file.read_text(encoding="utf-8")
+    assert "alphaengine-mcp:ai.openclaw.alphaengine-mcp" in combined
+    assert "ai.openclaw.alphaengine-mcp" in loaded_file.read_text(encoding="utf-8")
+    assert "com.dalton.alphaengine-mcp" not in loaded_file.read_text(encoding="utf-8")
 
 
 @_needs_macos
@@ -741,10 +712,9 @@ def test_rerender_only_updates_loaded_services_and_restores_plist_on_failure(
     loaded_file: Path = ctx["loaded_file"]
     research_home: Path = ctx["research_home"]
 
-    # Only alphaengine-mcp and guidepoint-mcp-proxy are loaded; watchdog is NOT loaded
-    loaded_file.write_text("com.dalton.alphaengine-mcp\ncom.dalton.guidepoint-mcp-proxy\n", encoding="utf-8")
+    # Only alphaengine-mcp is loaded; watchdog is NOT loaded
+    loaded_file.write_text("com.dalton.alphaengine-mcp\n", encoding="utf-8")
     (launch_agents / "com.dalton.alphaengine-mcp.plist").write_text("<plist><dict><key>Label</key><string>old_sentinel</string></dict></plist>\n", encoding="utf-8")
-    (launch_agents / "com.dalton.guidepoint-mcp-proxy.plist").write_text("<plist><dict><key>Label</key><string>gp_sentinel</string></dict></plist>\n", encoding="utf-8")
 
     ok_res = subprocess.run(
         ["/bin/bash", str(SWITCH_SH), "--apply", "--rerender-only"],
@@ -759,15 +729,14 @@ def test_rerender_only_updates_loaded_services_and_restores_plist_on_failure(
         "DALTON_RESEARCH_HOME"
     ] == str(research_home.resolve())
 
-    # Now load all 3 services with pre-rerender sentinel plists and make service #3 fail health check:
-    # verify ALL 3 (including #1 and #2 that already succeeded) are restored to their snapshots.
+    # Now load both services with pre-rerender sentinel plists and make service #2 fail health check:
+    # verify BOTH (including #1 that already succeeded) are restored to their snapshots.
     loaded_file.write_text(
-        "com.dalton.alphaengine-mcp\ncom.dalton.alphaengine-desktop-watchdog\ncom.dalton.guidepoint-mcp-proxy\n",
+        "com.dalton.alphaengine-mcp\ncom.dalton.alphaengine-desktop-watchdog\n",
         encoding="utf-8",
     )
     ae_plist = launch_agents / "com.dalton.alphaengine-mcp.plist"
     wd_plist = launch_agents / "com.dalton.alphaengine-desktop-watchdog.plist"
-    gp_plist = launch_agents / "com.dalton.guidepoint-mcp-proxy.plist"
     ae_sentinel = (
         '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
         "<key>Label</key><string>com.dalton.alphaengine-mcp</string>"
@@ -782,35 +751,24 @@ def test_rerender_only_updates_loaded_services_and_restores_plist_on_failure(
         f"<key>DALTON_RESEARCH_HOME</key><string>{research_home}</string>"
         "</dict></dict></plist>\n"
     )
-    gp_sentinel = (
-        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
-        "<key>Label</key><string>com.dalton.guidepoint-mcp-proxy</string>"
-        "<key>Sentinel</key><string>pre_rerender</string>"
-        "</dict></plist>\n"
-    )
     ae_plist.write_text(ae_sentinel, encoding="utf-8")
     wd_plist.write_text(wd_sentinel, encoding="utf-8")
-    gp_plist.write_text(gp_sentinel, encoding="utf-8")
 
-    toggle_curl = _make_stub(
-        tmp_path / "curl_toggle",
+    # Make watchdog health check fail on the rerendered plist while leaving alphaengine-mcp healthy.
+    orig_launchctl = Path(env["LAUNCHCTL_BIN"])
+    wd_fail_launchctl = _make_stub(
+        tmp_path / "launchctl_wd_fail",
         f"""
-url="${{@: -1}}"
-if [[ "$url" == *":8950/health" ]]; then
-  printf '{{"ok":true}}'
-  exit 0
-fi
-if [[ "$url" == *":8943/mcp" ]]; then
-  if ! grep -q "pre_rerender" "{gp_plist}" 2>/dev/null; then
-    exit 7
+cmd="${{1:-}}"
+if [[ "$cmd" == "kickstart" && "$*" == *"alphaengine-desktop-watchdog"* ]]; then
+  if [[ -f "{wd_plist}" ]] && ! grep -q "pre_wd" "{wd_plist}" 2>/dev/null; then
+    exit 0
   fi
-  printf '405'
-  exit 0
 fi
-exit 7
+exec "{orig_launchctl}" "$@"
 """,
     )
-    env["CURL_BIN"] = str(toggle_curl)
+    env["LAUNCHCTL_BIN"] = str(wd_fail_launchctl)
     fail_res = subprocess.run(
         ["/bin/bash", str(SWITCH_SH), "--apply", "--rerender-only"],
         env=env,
@@ -820,10 +778,8 @@ exit 7
     assert fail_res.returncode != 0
     assert ae_plist.read_text(encoding="utf-8") == ae_sentinel
     assert wd_plist.read_text(encoding="utf-8") == wd_sentinel
-    assert gp_plist.read_text(encoding="utf-8") == gp_sentinel
     assert "alphaengine-mcp:com.dalton.alphaengine-mcp" in fail_res.stderr
     assert "alphaengine-desktop-watchdog:com.dalton.alphaengine-desktop-watchdog" in fail_res.stderr
-    assert "guidepoint-mcp-proxy:com.dalton.guidepoint-mcp-proxy" in fail_res.stderr
     assert not list(launch_agents.glob("*.tmp.*"))
 
 
@@ -910,8 +866,6 @@ def test_old_watchdog_state_write_during_bootout_does_not_pass_new_watchdog_heal
         {
             "ai.openclaw.alphaengine-mcp": "1101",
             "com.dalton.alphaengine-mcp": "2101",
-            "ai.openclaw.guidepoint-mcp-proxy": "1103",
-            "com.dalton.guidepoint-mcp-proxy": "2103",
         }
     )
     _make_stub(
@@ -1004,11 +958,11 @@ def test_rerender_only_restores_earlier_services_when_a_later_template_fails_to_
     env["DALTON_REPO_ROOT"] = str(fake_repo)
 
     loaded_file.write_text(
-        "com.dalton.alphaengine-mcp\ncom.dalton.alphaengine-desktop-watchdog\ncom.dalton.guidepoint-mcp-proxy\n",
+        "com.dalton.alphaengine-mcp\ncom.dalton.alphaengine-desktop-watchdog\n",
         encoding="utf-8",
     )
     sentinels = {}
-    for label in ("com.dalton.alphaengine-mcp", "com.dalton.alphaengine-desktop-watchdog", "com.dalton.guidepoint-mcp-proxy"):
+    for label in ("com.dalton.alphaengine-mcp", "com.dalton.alphaengine-desktop-watchdog"):
         text = (
             '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
             f"<key>Label</key><string>{label}</string>"

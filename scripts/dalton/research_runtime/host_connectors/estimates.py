@@ -1,7 +1,7 @@
 """Commercial Estimates host connector (`/mcp/estimates`: sell-side consensus & implied_model snapshot).
 
-Excluded from Standalone Core releases. Migrates `finance(route="estimates", operation="consensus")`
-from `researchdata_bridge.py` / `data_gateway.py`.
+Excluded from Standalone Core releases. Serves `finance(route="estimates", operation="consensus")`
+via `data_gateway.py`.
 """
 
 from __future__ import annotations

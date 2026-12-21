@@ -1,7 +1,7 @@
 """Commercial Market Regime host connector (`/mcp/market-regime`: `snapshot`, `us_topbottom`, `crowding`, `cn_leverage`).
 
-Excluded from Standalone Core releases. Migrates `macro(route="market-regime")`
-from `researchdata_bridge.py` (`:13998-14335`) with identical JSON/CSV reading,
+Excluded from Standalone Core releases. Serves `macro(route="market-regime")`
+with JSON/CSV reading,
 staleness checks, path scrubbing, and response schemas.
 """
 

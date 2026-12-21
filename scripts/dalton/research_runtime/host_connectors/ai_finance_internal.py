@@ -1,6 +1,6 @@
 """AI + Finance Daily internal admin routes for `dalton-research-host` (Everflow-only, excluded from Core).
 
-Migrates the 5 `/internal/ai-finance/*` admin routes from `researchdata_bridge.py`
+Serves the 5 `/internal/ai-finance/*` admin routes on `dalton-research-host`
 with identical request validation, 1 MiB / 256 KiB request body caps, error codes,
 timeout/process-group reaping, response sanitization, and in-process `AlphaEngineConnector`
 invocation (sharing SQLite v4 cache, rate limiter, and usage ledgers without loopback HTTP).

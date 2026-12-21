@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Summarize the researchdata bridge's AlphaEngine usage ledger (B5).
+"""Summarize the research host's AlphaEngine usage ledger.
 
 Reads ``alphaengine_usage.jsonl`` — one line per served AlphaEngine call, as
-written by ``researchdata_bridge.py`` — and reports:
+written by the research host's AlphaEngine connector — and reports:
 
 - per day (Beijing time, Asia/Shanghai): requests, upstream calls, cache
   hits, coalesced, stale fallbacks, fresh refreshes, and failures;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -91,6 +92,17 @@ def _clean_env(
     get_dalton_config.cache_clear()
 
 
+_CREATED_APPS: list[Any] = []
+
+
+@pytest.fixture(autouse=True)
+def _shutdown_created_apps() -> Any:
+    yield
+    while _CREATED_APPS:
+        app = _CREATED_APPS.pop()
+        asyncio.run(app.state.runtime.shutdown())
+
+
 def _make_host_client(
     tmp_path: Path,
     *,
@@ -99,6 +111,12 @@ def _make_host_client(
 ) -> TestClient:
     eff_env = dict(environ or {"APP_ENV": "dalton"})
     eff_env.setdefault("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    eff_env.setdefault("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
+    eff_env.setdefault("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_cache.sqlite3"))
+    eff_env.setdefault("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
+    eff_env.setdefault("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_usage.jsonl"))
+    eff_env.setdefault("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_query_logs"))
+    eff_env.setdefault("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "guidepoint_tokens.json"))
     cfg = ResearchHostConfig(
         data_root=tmp_path,
         mcp_token=MCP_TOKEN,
@@ -114,6 +132,7 @@ def _make_host_client(
         capabilities_provider=capabilities_provider,
         external_access_loader=_empty_overrides,
     )
+    _CREATED_APPS.append(app)
     return TestClient(app)
 
 

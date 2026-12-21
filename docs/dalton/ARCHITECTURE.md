@@ -89,7 +89,7 @@ FastAPI backend（Everflow 监听 127.0.0.1:8000；核心安装监听容器内 :
           └── 研究宿主 HTTP MCP：→ dalton-research-host（Everflow 127.0.0.1:8951 / 核心 sandbox-net 容器）
                                  ├── 开源连接器：company-wiki、federated（跨库联搜）
                                  ├── 商业连接器插件与共用运行时（DALTON_EXTRA_PLUGINS_DIR，按 plugin.json 能力声明启用）：
-                                 │   alphaengine（对接 :8950）、guidepoint（归属锁接管或对接 :8943）、
+                                 │   alphaengine（对接 :8950）、guidepoint（研究宿主直持 OAuth 令牌与排他锁）、
                                  │   sales-notes、tmtb、funda-ai、bbg、estimates、cnhk、
                                  │   market-regime、community、office
                                  ├── 后端管理入口：/admin/health、/admin/drain、/admin/sources、/ingest/*、
@@ -136,10 +136,10 @@ Dalton 链自 `d031` 起的非线性串联顺序为：
 
 ## 5. 常驻进程与双形态部署划分
 
-Everflow 生产的 macOS 宿主机通过 `launchd` 托管常驻守护与定时服务（仓库内共提供 19 份 `.plist.template` 模板与 1 份 `monitor-feeds` plist，分置于 `scripts/dalton/launchd/`、`scripts/dalton/ops/prod/launchd/` 与 `scripts/dalton/monitor_feeds/`；旧版 `com.dalton.researchdata-bridge` 已退役移除，宿主机实际装载状态以 `launchctl list` 为准）。带 `StartCalendarInterval` 的定时任务按宿主机本地时区触发，生产运维统一通过 `scripts/dalton/ops/prod/` 下脚本管理（完整服务表与管理命令见 [OPERATIONS.md §3](./OPERATIONS.md#3-宿主机-launchd-服务运维)）：
+Everflow 生产的 macOS 宿主机通过 `launchd` 托管常驻守护与定时服务（仓库内共提供 18 份 `.plist.template` 模板与 1 份 `monitor-feeds` plist，分置于 `scripts/dalton/launchd/`、`scripts/dalton/ops/prod/launchd/` 与 `scripts/dalton/monitor_feeds/`；宿主机实际装载状态以 `launchctl list` 为准）。带 `StartCalendarInterval` 的定时任务按宿主机本地时区触发，生产运维统一通过 `scripts/dalton/ops/prod/` 下脚本管理（完整服务表与管理命令见 [OPERATIONS.md §3](./OPERATIONS.md#3-宿主机-launchd-服务运维)）：
 
-- **研究宿主、任务守护、转写与消息网关（常驻 `KeepAlive`）**：`com.dalton.research-host`（`127.0.0.1:8951`，承载宿主机研究连接器、内部管理/入库接口与 Guidepoint/AlphaEngine 排他锁）、`com.dalton.host-task-daemon`（`127.0.0.1:8952`，执行 `runner: host` 数据任务的独立守护进程）、`com.dalton.transcription`（`127.0.0.1:8965`，独立语音转写服务，内置 `.owner.lock` 排他锁）、`com.dalton.channel-gateway`（`127.0.0.1:8962`，飞书 / Discord 含 `discord-history` / 多账号微信网关）。其中 `scripts/dalton/ops/prod/deploy_main.sh` 按代码改动自动重启（或按 `--bridge` / `--research-host` / `--gateway` 强制重启）研究宿主、AlphaEngine MCP、宿主任务守护进程与渠道网关；转写服务变更后由运维独立重启并核验 `:8965/healthz`。
-- **研究数据代理、公众号同步与计量**：`com.dalton.alphaengine-mcp`（`127.0.0.1:8950`，常驻）、`com.dalton.alphaengine-desktop-watchdog`（120s 巡检）、`com.dalton.guidepoint-mcp-proxy`（`127.0.0.1:8943`，常驻，研究宿主接管后 Guidepoint 归属在 `:8951`）、`com.dalton.wechat-mp-sync` & `com.dalton.wechat-mp-backfill`（公众号文章库每日同步与补库）、`com.dalton.usage-collector`（60s 用量账本采集）。
+- **研究宿主、任务守护、转写与消息网关（常驻 `KeepAlive`）**：`com.dalton.research-host`（`127.0.0.1:8951`，承载宿主机研究连接器、内部管理/入库接口，直接持有 Guidepoint 与 AlphaEngine 排他锁）、`com.dalton.host-task-daemon`（`127.0.0.1:8952`，执行 `runner: host` 数据任务的独立守护进程）、`com.dalton.transcription`（`127.0.0.1:8965`，独立语音转写服务，内置 `.owner.lock` 排他锁）、`com.dalton.channel-gateway`（`127.0.0.1:8962`，飞书 / Discord 含 `discord-history` / 多账号微信网关）。其中 `scripts/dalton/ops/prod/deploy_main.sh` 按代码改动自动重启（或按 `--bridge` / `--research-host` / `--gateway` 强制重启）研究宿主、AlphaEngine MCP、宿主任务守护进程与渠道网关；转写服务变更后由运维独立重启并核验 `:8965/healthz`。
+- **研究数据代理、公众号同步与计量**：`com.dalton.alphaengine-mcp`（`127.0.0.1:8950`，常驻）、`com.dalton.alphaengine-desktop-watchdog`（120s 巡检）、`com.dalton.wechat-mp-sync` & `com.dalton.wechat-mp-backfill`（公众号文章库每日同步与补库）、`com.dalton.usage-collector`（60s 用量账本采集）。Guidepoint 由研究宿主（`:8951/mcp/guidepoint`）直接提供，不再运行独立代理。
 - **实时看板采集与状态导出**：`com.dalton.monitor-feeds`（交易时段 60s 轮询，推送 `cn-intraday` 与 `hk-momentum` 实时快照）、`com.dalton.ops-status-exporter`（60s 周期运行 `scripts/dalton/ops/prod/export_ops_status.py`，导出 `var/dalton/ops_jobs_status.json` 供后端读取）。
 - **生产底座与灾备**：`com.dalton.colima`（容器虚拟机）、`com.dalton.backend-watchdog`（60s 健康巡检）、`com.dalton.portwatch`（300s 端口观测）、`com.dalton.pg-basebackup`（PostgreSQL 18 每日增量 / 每周全量物理备份，调用 `scripts/dalton/ops/prod/pg_incremental_backup.sh`）、`com.dalton.pg-backup`（周日 13:00 执行 `scripts/dalton/ops/prod/backup.sh` 生成含 `pg_dump` 与对象存储版本镜像的一致性备份集，转写任务目录存在时，附带归档终态（成功、失败、取消）转写任务）、`com.dalton.config-git-backup`、`com.dalton.db-offsite`、`com.dalton.data-backup`（三层异地加密备份）。
 - **独立核心安装（Standalone Core）**：运行在 Linux Docker Compose 上（`docker-compose.yml` + `docker-compose.core.yml`），将 `backend`、`crawler`、`research-host`、`transcription`、`minio`、`minio-s3`、`migrate`、`edge`、`ssh-gateway` 等全部以容器编排，并由 `scripts/standalone/` 提供初始化、迁移、备份、恢复与升级脚本。

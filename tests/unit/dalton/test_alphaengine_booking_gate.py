@@ -21,9 +21,6 @@ from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentit
 
 
 def _make_connector(tmp_path: Path, seen_requests: list[dict[str, Any]]) -> AlphaEngineConnector:
-    own = tmp_path / "ownership.json"
-    own.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
-
     def handler(req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
         seen_requests.append(body)
@@ -49,10 +46,9 @@ def _make_connector(tmp_path: Path, seen_requests: list[dict[str, Any]]) -> Alph
         usage_file=tmp_path / "usage.json",
         alphaengine_usage_file=tmp_path / "usage.jsonl",
         query_log_dir=tmp_path / "qlog",
-        ownership_file=own,
         http_client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     return ae
 
 
@@ -132,8 +128,6 @@ async def test_internal_and_admin_callers_allowed_and_top_level_dry_run_wins(
 async def test_unknown_timeout_result_passes_through_host_connector_without_error_masking(
     tmp_path: Path,
 ) -> None:
-    own = tmp_path / "ownership.json"
-    own.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
     seen: list[dict[str, Any]] = []
 
     unknown_payload = {
@@ -174,10 +168,9 @@ async def test_unknown_timeout_result_passes_through_host_connector_without_erro
         usage_file=tmp_path / "usage.json",
         alphaengine_usage_file=tmp_path / "usage.jsonl",
         query_log_dir=tmp_path / "qlog",
-        ownership_file=own,
         http_client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     caller = CallerIdentity(verified=True, user="u_internal", tier="internal")
     tok = CURRENT_CALLER_IDENTITY.set(caller)
     try:

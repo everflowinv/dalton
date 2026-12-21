@@ -12,15 +12,13 @@ Lifecycle & ownership invariants:
      constructing `HostTaskManager`, running `recover_host_runner_state_sync()`, or
      binding the HTTP socket.
 2. Shared execution & recovery engine:
-   - Reuses `scripts/dalton/research_runtime/host_runner` (`HostTaskManager`), the exact
-     same implementation inherited by `scripts/dalton/researchdata_bridge.py`.
+   - Reuses `scripts/dalton/research_runtime/host_runner` (`HostTaskManager`).
 3. Endpoints:
    - `GET /healthz` (unauthenticated): lock status, active run count & pgids, draining
      state, `ready_to_release_lock`, `max_seen_generation`, and `fence_lost`.
-   - `POST /internal/data-tasks/host-run` (admin-token authenticated): identical request
-     and response contract to `researchdata_bridge.py` (`503 service_draining` while draining).
-   - `POST /internal/data-tasks/host-kill` (admin-token authenticated): identical request
-     and response contract to `researchdata_bridge.py`.
+   - `POST /internal/data-tasks/host-run` (admin-token authenticated): executes host data tasks
+     (`503 service_draining` while draining).
+   - `POST /internal/data-tasks/host-kill` (admin-token authenticated): terminates running host tasks.
    - `POST /internal/data-tasks/drain` (and `GET /internal/data-tasks/drain`, plus
      `/admin/drain` alias; admin-token authenticated): stops accepting new runs, waits
      up to `timeout` seconds for already-started process groups to finish naturally,
@@ -489,7 +487,7 @@ class HostTaskDaemonRuntime:
 
 
 # ----------------------------------------------------------------------
-# Minimal stdlib HTTP/1.1 server (matching researchdata_bridge.py semantics)
+# Minimal stdlib HTTP/1.1 server
 # ----------------------------------------------------------------------
 
 _STATUS_TEXTS: dict[int, str] = {
@@ -534,7 +532,7 @@ async def _send_http(
 
 
 def _extract_supplied_token(headers: Mapping[str, str]) -> str:
-    """Extract admin token matching ``researchdata_bridge.py`` (`Authorization: Bearer` or `X-Dalton-Bridge-Token`)."""
+    """Extract admin token (`Authorization: Bearer`, `X-Dalton-Bridge-Token`, or `X-Dalton-Host-Task-Token`)."""
     lowered = {k.lower(): v for k, v in headers.items()}
     auth_header = lowered.get("authorization", "").strip()
     if auth_header.lower().startswith("bearer "):

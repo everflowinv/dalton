@@ -10,7 +10,7 @@
   revert abort, SIGTERM/SIGINT) restore drain=false and verify /healthz without kickstart -k
 - admin token resolution reusing research-host dotenv parsing & precedence (plist --env-file,
   quotes, trailing comments, stdin-only curl auth, HTTP 401 handling)
-- research-host /healthz Guidepoint owner_lock_held + non-standby check when target_owner=research_host_8951
+- research-host /admin/health requires both Guidepoint and AlphaEngine owner_lock_held + non-standby
 - revert path skips research-host kickstart when old .venv sync fails, recording skipped
   restarts in failed_steps and manual recovery instructions
 - --self-test CLI flags offline behavior with host_connectors (using create_autospec)
@@ -85,7 +85,6 @@ def _setup_bridge_deploy_env(
     bridge_healthz_uninitialized: bool = False,
     corrupt_handoff_journal: bool = False,
     create_host_connectors_dir: bool = False,
-    corrupt_journal_on_host_ks_num: int = 0,
     research_host_healthz_after_ks_json: str | None = None,
     research_host_healthz_revert_json: str | None = None,
     compose_config_secret: str = "",
@@ -560,9 +559,6 @@ case "${{1:-}}" in
       if [ "$c" -ge 2 ] && [ "{1 if revert_host_pid_missing else 0}" = "1" ]; then
         exit 0
       fi
-      if [ "{corrupt_journal_on_host_ks_num}" -gt 0 ] && [ "$c" -eq "{corrupt_journal_on_host_ks_num}" ]; then
-        rm -f "{journal_path}" 2>/dev/null || true
-      fi
       cur_pid=$(cat "{host_pid_file}")
       echo $((cur_pid + 1)) > "{host_pid_file}"
       if [ "{1 if host_pid_missing_keep_draining else 0}" != "1" ]; then
@@ -814,7 +810,7 @@ if [[ "$*" == *":8951/admin/health"* ]]; then
   if [ "$(cat "{drain_state_file}")" = "1" ]; then
     echo '{{"ok":false,"draining":true,"in_flight":2}}'
   else
-    echo '{{"ok":true,"draining":false,"in_flight":0}}'
+    echo '{{"ok":true,"draining":false,"in_flight":0,"probes":{{"guidepoint":{{"owner_lock_held":true,"standby":false}},"alphaengine":{{"owner_lock_held":true,"standby":false}}}}}}'
   fi
   exit 0
 fi
@@ -1292,17 +1288,17 @@ def test_admin_token_dotenv_comments_alt_plist_path_and_401(tmp_path: Path) -> N
     assert any(e.startswith("docker:restart") for e in events2)
 
 
-def test_research_host_health_requires_guidepoint_lock_when_target_owner_is_research_host(tmp_path: Path) -> None:
-    """When target_owner == research_host_8951:
-    1) /healthz returning ok:true but owner_lock_held:false (standby:true) is rejected and reverts.
-    2) /healthz returning ok:true with owner_lock_held:true and standby:false succeeds."""
+def test_research_host_health_requires_guidepoint_lock_when_configured(tmp_path: Path) -> None:
+    """/admin/health requires both probes.guidepoint and probes.alphaengine:
+    1) ok:true with guidepoint standby -> rejected.
+    2) ok:true with both owner_lock_held:true and standby:false -> accepted.
+    3) Missing either probe (or missing probes object) -> rejected."""
     # Case 1: ok:true but NOT holding lock (standby fallback) -> rejected
     c1 = tmp_path / "standby_rejected"
     c1.mkdir()
     ctx1 = _setup_bridge_deploy_env(
         c1,
         research_host_loaded=True,
-        handoff_target_owner="research_host_8951",
         research_host_healthz_json=json.dumps(
             {
                 "ok": True,
@@ -1312,8 +1308,11 @@ def test_research_host_health_requires_guidepoint_lock_when_target_owner_is_rese
                     "guidepoint": {
                         "owner_lock_held": False,
                         "standby": True,
-                        "target_owner": "legacy_proxy_8943",
-                    }
+                    },
+                    "alphaengine": {
+                        "owner_lock_held": True,
+                        "standby": False,
+                    },
                 },
             }
         ),
@@ -1326,13 +1325,12 @@ def test_research_host_health_requires_guidepoint_lock_when_target_owner_is_rese
     assert not any("kickstart:bridge" in e for e in events1)
     assert not any(e.startswith("docker:restart") for e in events1)
 
-    # Case 2: ok:true AND owner_lock_held:true AND standby:false -> accepted
+    # Case 2: ok:true AND both owner_lock_held:true AND standby:false -> accepted
     c2 = tmp_path / "lock_held_ok"
     c2.mkdir()
     ctx2 = _setup_bridge_deploy_env(
         c2,
         research_host_loaded=True,
-        handoff_target_owner="research_host_8951",
         research_host_healthz_json=json.dumps(
             {
                 "ok": True,
@@ -1342,8 +1340,11 @@ def test_research_host_health_requires_guidepoint_lock_when_target_owner_is_rese
                     "guidepoint": {
                         "owner_lock_held": True,
                         "standby": False,
-                        "target_owner": "research_host_8951",
-                    }
+                    },
+                    "alphaengine": {
+                        "owner_lock_held": True,
+                        "standby": False,
+                    },
                 },
             }
         ),
@@ -1351,6 +1352,27 @@ def test_research_host_health_requires_guidepoint_lock_when_target_owner_is_rese
     res2 = _run_deploy(ctx2, c2, args=["--bridge"])
     assert res2.returncode == 0, res2.stdout + res2.stderr
     assert "research-host health ok" in res2.stdout
+
+    # Case 3: missing either required probe (or missing probes object) -> rejected
+    for label, probes_payload in (
+        ("missing_guidepoint", {"alphaengine": {"owner_lock_held": True, "standby": False}}),
+        ("missing_alphaengine", {"guidepoint": {"owner_lock_held": True, "standby": False}}),
+        ("missing_probes", None),
+    ):
+        case_dir = tmp_path / label
+        case_dir.mkdir()
+        body: dict[str, object] = {"ok": True, "draining": False, "in_flight": 0}
+        if probes_payload is not None:
+            body["probes"] = probes_payload
+        ctx_m = _setup_bridge_deploy_env(
+            case_dir,
+            research_host_loaded=True,
+            research_host_healthz_json=json.dumps(body),
+        )
+        res_m = _run_deploy(ctx_m, case_dir, args=["--bridge"])
+        assert res_m.returncode != 0, f"{label} should have been rejected"
+        assert "research-host health" in (res_m.stdout + res_m.stderr)
+        assert subprocess.check_output(["git", "-C", str(ctx_m["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx_m["v1"]
 
 
 def test_revert_skips_research_services_restart_when_old_venv_sync_fails(tmp_path: Path) -> None:
@@ -1576,7 +1598,6 @@ def test_research_host_and_bridge_self_test_cli_offline_no_writes_and_no_pycache
         .replace("__HOME__", str(iso_home))
         .replace("__RESEARCH_CODE__", str(stage_repo / "scripts/dalton/research_runtime"))
         .replace("__RESEARCH_HOME__", str(iso_home / "research-data"))
-        .replace("__GUIDEPOINT_OWNERSHIP_FILE__", str(iso_home / "handoff-journal.json"))
         .replace("__GUIDEPOINT_TOKENS_FILE__", str(iso_home / "gp-tokens.json"))
         .replace("__LOG_DIR__", str(iso_home / "logs")),
         encoding="utf-8",
@@ -1877,17 +1898,15 @@ def test_launchagent_relative_paths_tilde_home_and_bridge_literal_dollar_secret_
     assert f"TOK={tilde_admin_tok}" in res_tilde.stdout
 
 
-def test_guidepoint_ownership_pinned_before_restart_and_fails_closed_when_unconfirmable(
+def test_guidepoint_standby_rejected_without_handoff_journal_on_forward_and_revert(
     tmp_path: Path,
 ) -> None:
-    """Guidepoint ownership hardening:
-    Case 1: Production checkout (host_connectors present) with missing/corrupt handoff-journal.json
-            aborts BEFORE draining or kickstarting research-host.
-    Case 2: Ownership confirmed as research_host_8951 before restart; journal vanishes during forward
-            restart and restarted host falls back to standby/legacy_proxy_8943 -> pinned owner STILL rejects it.
-    Case 3: Forward succeeds with lock held, backend health fails triggering revert, and journal vanishes
-            during revert so reverted host starts in standby -> pinned owner STILL rejects it on revert."""
-    standby_fallback_body = json.dumps(
+    """Without any handoff-journal.json:
+    Case 1: Missing or corrupt handoff-journal.json does not block restarting research-host.
+    Case 2: Forward restarted host reporting standby=true / owner_lock_held=false is rejected & reverted.
+    Case 3: Reverted host reporting standby=true / owner_lock_held=false fails POST-REVERT health check.
+    Case 4: Forward or revert host missing probes.alphaengine or probes.guidepoint is rejected."""
+    standby_body = json.dumps(
         {
             "ok": True,
             "draining": False,
@@ -1896,8 +1915,11 @@ def test_guidepoint_ownership_pinned_before_restart_and_fails_closed_when_unconf
                 "guidepoint": {
                     "owner_lock_held": False,
                     "standby": True,
-                    "target_owner": "legacy_proxy_8943",
-                }
+                },
+                "alphaengine": {
+                    "owner_lock_held": True,
+                    "standby": False,
+                },
             },
         }
     )
@@ -1910,58 +1932,77 @@ def test_guidepoint_ownership_pinned_before_restart_and_fails_closed_when_unconf
                 "guidepoint": {
                     "owner_lock_held": True,
                     "standby": False,
-                    "target_owner": "research_host_8951",
-                }
+                },
+                "alphaengine": {
+                    "owner_lock_held": True,
+                    "standby": False,
+                },
+            },
+        }
+    )
+    missing_ae_body = json.dumps(
+        {
+            "ok": True,
+            "draining": False,
+            "in_flight": 0,
+            "probes": {
+                "guidepoint": {
+                    "owner_lock_held": True,
+                    "standby": False,
+                },
+            },
+        }
+    )
+    missing_gp_body = json.dumps(
+        {
+            "ok": True,
+            "draining": False,
+            "in_flight": 0,
+            "probes": {
+                "alphaengine": {
+                    "owner_lock_held": True,
+                    "standby": False,
+                },
             },
         }
     )
 
-    # Case 1a: corrupt handoff-journal.json -> fails closed in Guidepoint ownership pin BEFORE drain/kickstart
-    c1 = tmp_path / "corrupt_before_restart"
+    # Case 1a: missing handoff-journal.json still deploys and checks both probes
+    c1 = tmp_path / "missing_journal_ok"
     c1.mkdir()
     ctx1 = _setup_bridge_deploy_env(
         c1,
         research_host_loaded=True,
         create_host_connectors_dir=True,
-        corrupt_handoff_journal=True,
+        handoff_target_owner=None,
+        research_host_healthz_json=active_lock_body,
     )
     res1 = _run_deploy(ctx1, c1, args=["--bridge"])
-    assert res1.returncode != 0
-    assert "cannot confirm expected Guidepoint ownership before restarting research-host" in res1.stderr
-    assert "unreadable" in res1.stderr
-    events1_path = Path(ctx1["events_trace"])
-    events1 = events1_path.read_text().splitlines() if events1_path.exists() else []
-    assert not any("drain" in e for e in events1), f"Should not drain when journal corrupt: {events1}"
-    assert not any("kickstart:research-host" in e for e in events1), f"Should not kickstart: {events1}"
-    assert not any(e.startswith("docker:restart") for e in events1)
+    assert res1.returncode == 0, res1.stdout + res1.stderr
+    assert "research-host health ok" in res1.stdout
 
-    # Case 1b: missing handoff-journal.json on production checkout -> aborts in Guidepoint ownership pin BEFORE drain or kickstart
-    c1b = tmp_path / "missing_before_restart"
+    # Case 1b: corrupt handoff-journal.json does not block deploy
+    c1b = tmp_path / "corrupt_journal_ok"
     c1b.mkdir()
     ctx1b = _setup_bridge_deploy_env(
         c1b,
         research_host_loaded=True,
         create_host_connectors_dir=True,
-        handoff_target_owner=None,
+        corrupt_handoff_journal=True,
+        research_host_healthz_json=active_lock_body,
     )
     res1b = _run_deploy(ctx1b, c1b, args=["--bridge"])
-    assert res1b.returncode != 0
-    assert "cannot confirm expected Guidepoint ownership before restarting research-host" in res1b.stderr
-    events1b = Path(ctx1b["events_trace"]).read_text().splitlines()
-    assert not any("drain" in e for e in events1b), f"Should not drain when ownership unconfirmable: {events1b}"
-    assert not any("kickstart:research-host" in e for e in events1b), f"Should not kickstart: {events1b}"
-    assert not any(e.startswith("docker:restart") for e in events1b)
+    assert res1b.returncode == 0, res1b.stdout + res1b.stderr
+    assert "research-host health ok" in res1b.stdout
 
-    # Case 2: journal confirmed as research_host_8951 before restart, vanishes during forward kickstart
-    c2 = tmp_path / "vanish_on_forward"
+    # Case 2: forward kickstart falls into standby -> rejected & reverted
+    c2 = tmp_path / "standby_on_forward"
     c2.mkdir()
     ctx2 = _setup_bridge_deploy_env(
         c2,
         research_host_loaded=True,
-        handoff_target_owner="research_host_8951",
-        corrupt_journal_on_host_ks_num=1,
         research_host_healthz_json=active_lock_body,
-        research_host_healthz_after_ks_json=standby_fallback_body,
+        research_host_healthz_after_ks_json=standby_body,
         research_host_healthz_revert_json=active_lock_body,
     )
     res2 = _run_deploy(ctx2, c2, args=["--bridge"])
@@ -1969,23 +2010,52 @@ def test_guidepoint_ownership_pinned_before_restart_and_fails_closed_when_unconf
     assert "research-host health check failed" in res2.stderr
     assert subprocess.check_output(["git", "-C", str(ctx2["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx2["v1"]
 
-    # Case 3: forward succeeds, backend health fails -> revert; journal vanishes during revert kickstart
-    c3 = tmp_path / "vanish_on_revert"
+    # Case 3: forward succeeds, backend health fails -> revert host reports standby -> FAILED
+    c3 = tmp_path / "standby_on_revert"
     c3.mkdir()
     ctx3 = _setup_bridge_deploy_env(
         c3,
         research_host_loaded=True,
-        handoff_target_owner="research_host_8951",
         backend_health_fail=True,
-        corrupt_journal_on_host_ks_num=2,
         research_host_healthz_json=active_lock_body,
         research_host_healthz_after_ks_json=active_lock_body,
-        research_host_healthz_revert_json=standby_fallback_body,
+        research_host_healthz_revert_json=standby_body,
     )
     res3 = _run_deploy(ctx3, c3, args=["--bridge"])
     assert res3.returncode != 0
     assert "POST-REVERT CHECK: research-host health FAILED" in res3.stdout
     assert "research_host_health" in res3.stdout
+
+    # Case 4a: forward host missing probes.alphaengine -> rejected & reverted
+    c4a = tmp_path / "missing_ae_on_forward"
+    c4a.mkdir()
+    ctx4a = _setup_bridge_deploy_env(
+        c4a,
+        research_host_loaded=True,
+        research_host_healthz_json=active_lock_body,
+        research_host_healthz_after_ks_json=missing_ae_body,
+        research_host_healthz_revert_json=active_lock_body,
+    )
+    res4a = _run_deploy(ctx4a, c4a, args=["--bridge"])
+    assert res4a.returncode != 0
+    assert "research-host health check failed" in res4a.stderr
+    assert subprocess.check_output(["git", "-C", str(ctx4a["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx4a["v1"]
+
+    # Case 4b: revert host missing probes.guidepoint -> POST-REVERT FAILED
+    c4b = tmp_path / "missing_gp_on_revert"
+    c4b.mkdir()
+    ctx4b = _setup_bridge_deploy_env(
+        c4b,
+        research_host_loaded=True,
+        backend_health_fail=True,
+        research_host_healthz_json=active_lock_body,
+        research_host_healthz_after_ks_json=active_lock_body,
+        research_host_healthz_revert_json=missing_gp_body,
+    )
+    res4b = _run_deploy(ctx4b, c4b, args=["--bridge"])
+    assert res4b.returncode != 0
+    assert "POST-REVERT CHECK: research-host health FAILED" in res4b.stdout
+    assert "research_host_health" in res4b.stdout
 
 
 def test_research_host_pid_temporarily_missing_then_appears_and_permanently_missing_undrains(
@@ -2066,132 +2136,6 @@ def test_research_host_pid_temporarily_missing_then_appears_and_permanently_miss
     events3 = Path(ctx3["events_trace"]).read_text().splitlines()
     assert "curl:research_host_undrain_post" in events3
     assert "launchctl:kickstart:research-host:#2" not in events3
-
-
-def test_guidepoint_ownership_legacy_proxy_forward_and_revert_checks(tmp_path: Path) -> None:
-    """When expected Guidepoint ownership is pinned to legacy_proxy_8943:
-    Case 1 (forward positive): /healthz reports target_owner=legacy_proxy_8943, owner_lock_held=false,
-            standby=true -> deploy succeeds.
-    Case 2 (forward reject - wrong owner/lock held): after kickstart /healthz reports
-            research_host_8951 with owner_lock_held=true, standby=false -> rejected & reverted.
-    Case 3 (forward reject - missing Guidepoint probe): after kickstart /healthz lacks
-            probes.guidepoint -> rejected & reverted.
-    Case 4 (revert positive): forward succeeds with legacy_proxy_8943 standby, backend fails ->
-            reverted host returns legacy_proxy_8943 standby -> POST-REVERT research-host health OK.
-    Case 5 (revert reject): forward succeeds with legacy_proxy_8943 standby, backend fails ->
-            reverted host returns research_host_8951 lock held (or missing probe) ->
-            POST-REVERT research-host health FAILED."""
-    legacy_standby_body = json.dumps(
-        {
-            "ok": True,
-            "draining": False,
-            "in_flight": 0,
-            "probes": {
-                "guidepoint": {
-                    "owner_lock_held": False,
-                    "standby": True,
-                    "target_owner": "legacy_proxy_8943",
-                }
-            },
-        }
-    )
-    host_locked_body = json.dumps(
-        {
-            "ok": True,
-            "draining": False,
-            "in_flight": 0,
-            "probes": {
-                "guidepoint": {
-                    "owner_lock_held": True,
-                    "standby": False,
-                    "target_owner": "research_host_8951",
-                }
-            },
-        }
-    )
-    missing_probe_body = json.dumps({"ok": True, "draining": False, "in_flight": 0, "probes": {}})
-
-    # Case 1: forward positive
-    c1 = tmp_path / "legacy_fwd_ok"
-    c1.mkdir()
-    ctx1 = _setup_bridge_deploy_env(
-        c1,
-        research_host_loaded=True,
-        handoff_target_owner="legacy_proxy_8943",
-        research_host_healthz_json=legacy_standby_body,
-        research_host_healthz_after_ks_json=legacy_standby_body,
-    )
-    res1 = _run_deploy(ctx1, c1, args=["--bridge"])
-    assert res1.returncode == 0, res1.stdout + res1.stderr
-    assert "expected_guidepoint_owner=legacy_proxy_8943" in res1.stdout
-    assert "research-host health ok" in res1.stdout
-
-    # Case 2: forward reject when restarted host reports research_host_8951 + owner_lock_held=true
-    c2 = tmp_path / "legacy_fwd_wrong_owner"
-    c2.mkdir()
-    ctx2 = _setup_bridge_deploy_env(
-        c2,
-        research_host_loaded=True,
-        handoff_target_owner="legacy_proxy_8943",
-        research_host_healthz_json=legacy_standby_body,
-        research_host_healthz_after_ks_json=host_locked_body,
-        research_host_healthz_revert_json=legacy_standby_body,
-    )
-    res2 = _run_deploy(ctx2, c2, args=["--bridge"])
-    assert res2.returncode != 0
-    assert "research-host health check failed" in res2.stderr
-    assert "POST-REVERT CHECK: research-host health OK" in res2.stdout
-    assert subprocess.check_output(["git", "-C", str(ctx2["repo"]), "rev-parse", "HEAD"], text=True).strip() == ctx2["v1"]
-
-    # Case 3: forward reject when restarted host omits probes.guidepoint
-    c3 = tmp_path / "legacy_fwd_missing_probe"
-    c3.mkdir()
-    ctx3 = _setup_bridge_deploy_env(
-        c3,
-        research_host_loaded=True,
-        handoff_target_owner="legacy_proxy_8943",
-        research_host_healthz_json=legacy_standby_body,
-        research_host_healthz_after_ks_json=missing_probe_body,
-        research_host_healthz_revert_json=legacy_standby_body,
-    )
-    res3 = _run_deploy(ctx3, c3, args=["--bridge"])
-    assert res3.returncode != 0
-    assert "research-host health check failed" in res3.stderr
-    assert "POST-REVERT CHECK: research-host health OK" in res3.stdout
-
-    # Case 4: revert positive for legacy_proxy_8943
-    c4 = tmp_path / "legacy_rev_ok"
-    c4.mkdir()
-    ctx4 = _setup_bridge_deploy_env(
-        c4,
-        research_host_loaded=True,
-        handoff_target_owner="legacy_proxy_8943",
-        backend_health_fail=True,
-        research_host_healthz_json=legacy_standby_body,
-        research_host_healthz_after_ks_json=legacy_standby_body,
-        research_host_healthz_revert_json=legacy_standby_body,
-    )
-    res4 = _run_deploy(ctx4, c4, args=["--bridge"])
-    assert res4.returncode != 0
-    assert "POST-REVERT CHECK: research-host health OK" in res4.stdout
-
-    # Case 5: revert reject when reverted host switches to research_host_8951 or drops probe
-    for sub, bad_revert_body in (("wrong_owner", host_locked_body), ("missing_probe", missing_probe_body)):
-        c5 = tmp_path / f"legacy_rev_fail_{sub}"
-        c5.mkdir()
-        ctx5 = _setup_bridge_deploy_env(
-            c5,
-            research_host_loaded=True,
-            handoff_target_owner="legacy_proxy_8943",
-            backend_health_fail=True,
-            research_host_healthz_json=legacy_standby_body,
-            research_host_healthz_after_ks_json=legacy_standby_body,
-            research_host_healthz_revert_json=bad_revert_body,
-        )
-        res5 = _run_deploy(ctx5, c5, args=["--bridge"])
-        assert res5.returncode != 0
-        assert "POST-REVERT CHECK: research-host health FAILED" in res5.stdout
-        assert "research_host_health" in res5.stdout
 
 
 def test_full_deploy_under_bash_x_never_leaks_compose_or_launchctl_tokens(tmp_path: Path) -> None:

@@ -29,7 +29,7 @@
         "filings": {"type": "object", "additionalProperties": false,
           "properties": {"sources": {"type": "array", "items": {"enum": ["sec","hkex","cninfo"]}},
                          "forms": {"type": "array", "items": {"type": "string"}, "description": "如 8-K 10-Q 10-K 6-K DEF 14A"}}},
-        "internal": {"type": "object", "additionalProperties": false, "description": "内部研究库新材料（经 researchdata 桥，P0D-P1）",
+        "internal": {"type": "object", "additionalProperties": false, "description": "内部研究库新材料（经研究宿主）",
           "properties": {"queries": {"type": "array", "items": {"type": "string"}}}}
       }},
     "wake_conditions": {"type": "array", "items": {"type": "object", "additionalProperties": false,

@@ -455,10 +455,8 @@ def is_batch3_connectors_enabled(
 
     - ``DeploymentProfile.CORE``: always True (Core ships and uses the split
       public connectors by default, subject to each connector's capability).
-    - ``DeploymentProfile.EVERFLOW``: False by default so pre-cutover Everflow
-      keeps legacy ``researchdata`` as the sole authoritative handler; becomes
-      True once ``DALTON_RESEARCH_HOST_URL`` (or ``DALTON_RESEARCH_HOST_BASE_URL``)
-      is explicitly set in ``.env`` by ``switch_research_host.sh --switch``.
+    - ``DeploymentProfile.EVERFLOW``: True once ``DALTON_RESEARCH_HOST_URL`` (or
+      ``DALTON_RESEARCH_HOST_BASE_URL``) is explicitly set in ``.env``.
     """
     env = os.environ if environ is None else environ
     active_profile = (

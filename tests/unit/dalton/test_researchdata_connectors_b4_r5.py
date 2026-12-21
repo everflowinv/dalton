@@ -2,8 +2,8 @@
 
 Covers:
 1. Unified shutdown drain (stop admission -> wait management ops & write threads -> release
-   AlphaEngine owner lock) on both legacy bridge and host, with blocked ledger publish and
-   blocked receipt write ensuring no late write overwrites a new lock holder's ledger.
+   AlphaEngine owner lock) on the host, with blocked ledger publish ensuring no late write
+   overwrites a new lock holder's ledger.
 2. Shared AlphaEngine upstream business-failure detection (`isError=false`,
    `structuredContent.ok=false`) and HTTP 429 rate-limit classification (breaker + stale-cache
    fallback, zero cache write on failure, zero daily usage increment on failed `get_document`).
@@ -104,13 +104,6 @@ async def test_r5_item1_shutdown_drains_blocked_ledger_publish_and_receipt_write
     side = "host"
     side_dir = tmp_path / f"ledger_{side}"
     side_dir.mkdir(parents=True, exist_ok=True)
-    ownership_file = side_dir / "handoff-journal.json"
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
-    ownership_file.write_text(
-        json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST, "operation_id": "op-host"}),
-        encoding="utf-8",
-    )
-
     cache_db = side_dir / "ae_cache.sqlite3"
     usage_file = side_dir / "bridge-usage.json"
     holder = AlphaEngineConnector(
@@ -118,9 +111,8 @@ async def test_r5_item1_shutdown_drains_blocked_ledger_publish_and_receipt_write
         usage_file=usage_file,
         alphaengine_usage_file=side_dir / "ae.jsonl",
         query_log_dir=side_dir / "ae_q",
-        ownership_file=ownership_file,
     )
-    holder.initialize_from_ownership()
+    holder.initialize()
     cache_obj = holder.cache
 
     publish_entered = threading.Event()
@@ -190,68 +182,6 @@ async def test_r5_item1_shutdown_drains_blocked_ledger_publish_and_receipt_write
     finally:
         new_lock.release()
 
-    # --- Part B: Blocked receipt write during prepare-handoff + concurrent shutdown ---
-    side_dir = tmp_path / "receipt_host"
-    side_dir.mkdir(parents=True, exist_ok=True)
-    ownership_file = side_dir / "handoff-journal.json"
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
-    ownership_file.write_text(
-        json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST, "operation_id": "op-r-host"}),
-        encoding="utf-8",
-    )
-
-    cache_db = side_dir / "ae_cache.sqlite3"
-    holder = AlphaEngineConnector(
-        cache_db=cache_db,
-        usage_file=side_dir / "bridge-usage.json",
-        alphaengine_usage_file=side_dir / "ae.jsonl",
-        query_log_dir=side_dir / "ae_q",
-        ownership_file=ownership_file,
-    )
-    holder.initialize_from_ownership()
-
-    receipt_entered = threading.Event()
-    release_receipt = threading.Event()
-    orig_write_atomic = ae_lock_mod._write_json_atomic
-
-    def _blocking_receipt_json(target: Path, payload: dict[str, Any], *, prefix: str) -> Path:
-        if "receipt" in prefix:
-            receipt_entered.set()
-            assert release_receipt.wait(timeout=5.0), "timed out waiting to unblock receipt write"
-        return orig_write_atomic(target, payload, prefix=prefix)
-
-    monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", _blocking_receipt_json)
-
-    prep_task = asyncio.create_task(
-        holder.handle_prepare_handoff("POST", {"operation_id": "op-shut-host"})
-    )
-    for _ in range(200):
-        if receipt_entered.is_set():
-            break
-        await asyncio.sleep(0.01)
-    assert receipt_entered.is_set(), "host: receipt write never started"
-
-    shutdown_task = asyncio.create_task(holder.shutdown())
-    await asyncio.sleep(0.08)
-
-    # Lock MUST NOT be released while receipt write thread is still blocked!
-    assert not shutdown_task.done(), "host: shutdown released lock while receipt write was blocked"
-    probe_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-    with pytest.raises(ae_lock_mod.AlphaEngineLockBusyError):
-        probe_lock.acquire(timeout_s=0.05)
-
-    release_receipt.set()
-    code, body = await asyncio.wait_for(prep_task, timeout=5.0)
-    assert code == 200 and body["handoff_ready"] is True
-    await asyncio.wait_for(shutdown_task, timeout=5.0)
-    monkeypatch.setattr(ae_lock_mod, "_write_json_atomic", orig_write_atomic)
-
-    check_lock = ae_lock_mod.AlphaEngineOwnerLock(cache_db, service_name="new-holder")
-    check_lock.acquire(timeout_s=1.0)
-    check_lock.release()
-    saved_receipt = ae_lock_mod.read_handoff_receipt(cache_db)
-    assert saved_receipt is not None and saved_receipt["operation_id"] == "op-shut-host"
-
 
 # ---------------------------------------------------------------------------
 # Item 2: Shared AlphaEngine business failure & HTTP 429 rate-limit classification
@@ -271,8 +201,6 @@ async def test_r5_item2_alphaengine_shared_business_failure_and_http_429_parity(
     # --- Host setup ---
     host_dir = tmp_path / "host"
     host_dir.mkdir()
-    host_own = host_dir / "handoff-journal.json"
-    host_own.write_text(json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST}), encoding="utf-8")
     host_mode: dict[str, Any] = {"kind": "business_fail"}
 
     async def _host_post(_url: str, **kwargs: Any) -> httpx.Response:
@@ -319,10 +247,9 @@ async def test_r5_item2_alphaengine_shared_business_failure_and_http_429_parity(
         usage_file=host_dir / "bridge-usage.json",
         alphaengine_usage_file=host_dir / "ae_usage.jsonl",
         query_log_dir=host_dir / "ae_q",
-        ownership_file=host_own,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_host_post),
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
 
     try:
         # 1) Structured business failure (`isError=false`, `structuredContent.ok=false`) on search_library:
@@ -579,8 +506,6 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
     assert leg_cov["continuation_params"]["cursor"] == "cur-page-2"
 
     # Host `AlphaEngineConnector.call_tool("transcript", ...)`
-    host_own = tmp_path / "host-tr-journal.json"
-    host_own.write_text(json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST}), encoding="utf-8")
     host_page_calls: list[dict[str, Any]] = []
 
     async def _host_tr_post(_url: str, **kwargs: Any) -> httpx.Response:
@@ -600,11 +525,10 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
         usage_file=tmp_path / "ae_r5_i4_u.json",
         alphaengine_usage_file=tmp_path / "ae_r5_i4_u.jsonl",
         query_log_dir=tmp_path / "ae_r5_i4_q",
-        ownership_file=host_own,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_host_tr_post),
         company_name_resolver=lambda _t: "Acme Corp",
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     try:
         host_tr_fail = await ae.call_tool(
             "transcript",
@@ -729,16 +653,13 @@ async def test_r5_item5_transcript_usage_count_supports_transcripts_results_and_
     _clean_env(monkeypatch, app_env="dalton")
     host_dir = tmp_path / "host"
     host_dir.mkdir()
-    host_own = host_dir / "handoff-journal.json"
-    host_own.write_text(json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST}), encoding="utf-8")
     ae = AlphaEngineConnector(
         cache_db=host_dir / "ae.sqlite3",
         usage_file=host_dir / "bridge-usage.json",
         alphaengine_usage_file=host_dir / "ae_usage.jsonl",
         query_log_dir=host_dir / "ae_q",
-        ownership_file=host_own,
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
 
     samples: list[tuple[str, dict[str, Any], int]] = [
         ("data_transcripts", {"ok": True, "data": {"transcripts": [{"doc_id": "t1"}, {"doc_id": "t2"}]}}, 2),

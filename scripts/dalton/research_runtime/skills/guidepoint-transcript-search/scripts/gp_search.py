@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""CLI for Guidepoint MCP search_library via the local auto-refresh proxy (127.0.0.1:8943/mcp).
+"""CLI for Guidepoint MCP search_library via the research host (127.0.0.1:8951/mcp/guidepoint).
 
 Used by skills/subagents that need Guidepoint expert-transcript search from bash.
-The proxy (LaunchAgent ai.openclaw.guidepoint-mcp-proxy) handles OAuth token refresh.
+The research host (LaunchAgent com.dalton.research-host) handles OAuth token refresh.
 """
 import http.client
 import argparse
@@ -14,40 +14,39 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("DALTON_GUIDEPOINT_MCP_URL", "").strip() or "http://127.0.0.1:8943/mcp"
+_RUNTIME_DIR = Path(__file__).resolve().parents[3]
+_LEGACY_SHARED_MOD = None
+
+
+def _get_legacy_shared():
+    global _LEGACY_SHARED_MOD
+    if _LEGACY_SHARED_MOD is not None:
+        return _LEGACY_SHARED_MOD
+    for cand in (
+        _RUNTIME_DIR,
+        Path(os.environ["DALTON_RESEARCH_CODE"]).expanduser().resolve()
+        if os.environ.get("DALTON_RESEARCH_CODE", "").strip()
+        else None,
+        Path.cwd() / "scripts" / "dalton" / "research_runtime",
+    ):
+        if cand is not None and (cand / "legacy_shared.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            break
+    try:
+        from scripts.dalton.research_runtime import legacy_shared as mod
+    except ImportError:
+        import legacy_shared as mod  # type: ignore[no-redef]
+    _LEGACY_SHARED_MOD = mod
+    return mod
 
 
 def _read_research_host_env_fallback(key: str) -> str:
-    env_file = Path(
-        os.environ.get("DALTON_RESEARCH_HOST_ENV_FILE", "").strip()
-        or (Path.home() / ".config" / "dalton" / "research-host.env")
-    ).expanduser()
-    if not env_file.is_file():
-        return ""
-    try:
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            if line.startswith("export "):
-                line = line[len("export ") :].strip()
-            k, v = line.split("=", 1)
-            if k.strip() == key:
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                return v
-    except OSError:
-        return ""
-    return ""
+    return _get_legacy_shared().read_research_host_env_value(key)
 
 
-def _resolve_base_url():
-    return (
-        os.environ.get("DALTON_GUIDEPOINT_MCP_URL", "").strip()
-        or _read_research_host_env_fallback("DALTON_GUIDEPOINT_MCP_URL")
-        or BASE
-    )
+def _resolve_base_url() -> str:
+    return _get_legacy_shared().resolve_guidepoint_mcp_url()
 
 
 def _resolve_host_token():
@@ -99,7 +98,7 @@ def _resolve_deadline_timeout_s(requested_timeout_s: float) -> float:
 
 
 def _extract_transcripts(res: dict) -> list:
-    """Extract transcript rows from both legacy `:8943` and Batch 3 `:8951/mcp/guidepoint` responses."""
+    """Extract transcript rows from research-host `/mcp/guidepoint` responses."""
     candidates = []
     if isinstance(res.get("structuredContent"), dict):
         candidates.append(res["structuredContent"])
@@ -187,8 +186,8 @@ def cmd_self_test(args):
     try:
         result, sid = mcp_session(deadline_mono=deadline_mono)
     except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException) as e:
-        print(f"FAIL: proxy unreachable at {_resolve_base_url()} ({e})")
-        print("Hint: launchctl kickstart -k gui/$UID/com.dalton.guidepoint-mcp-proxy")
+        print(f"FAIL: research host unreachable at {_resolve_base_url()} ({e})")
+        print("Hint: launchctl kickstart -k gui/$UID/com.dalton.research-host")
         return 1
     except Exception as e:
         print(f"FAIL: initialize error: {e}")
@@ -245,8 +244,8 @@ def cmd_search(args):
             "params": {"name": "search_library", "arguments": call_arguments},
         }, sid, timeout_s=rem_s)
     except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
-        print(f"ERROR: proxy unreachable at {_resolve_base_url()} ({e})", file=sys.stderr)
-        print("Hint: launchctl kickstart -k gui/$UID/com.dalton.guidepoint-mcp-proxy", file=sys.stderr)
+        print(f"ERROR: research host unreachable at {_resolve_base_url()} ({e})", file=sys.stderr)
+        print("Hint: launchctl kickstart -k gui/$UID/com.dalton.research-host", file=sys.stderr)
         return 1
 
     if res.get("error"):
@@ -343,10 +342,10 @@ def cmd_search(args):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Guidepoint expert transcript search (via local MCP proxy)")
+    p = argparse.ArgumentParser(description="Guidepoint expert transcript search (via research host)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    st = sub.add_parser("self-test", help="check proxy + upstream connectivity")
+    st = sub.add_parser("self-test", help="check research host + upstream connectivity")
     st.add_argument("--timeout", type=int, default=120, help="request timeout in seconds (1–600; default 120)")
 
     s = sub.add_parser("search", help="run search_library")

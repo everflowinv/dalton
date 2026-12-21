@@ -10,7 +10,7 @@ Covers all five Step 1 acceptance groups plus Round 2 hardening:
   (c) Short-observation gating (`boot_id` + counter maps + `draining == False` before timing),
       restart delta + >300s gap deduction, real bridge counters, public stdio source sampling
       (`dalton_sec`, `dalton_macro`), and Guidepoint persisted refresh counters
-  (d) host admin route isolation (`/admin/alphaengine/prepare-handoff`),
+  (d) host admin route isolation (`/admin/health`; removed `/admin/alphaengine/prepare-handoff` returns 404/405),
       `legacy_gws` bidirectional event cleanup (cutover & rollback) with legacy markers/contracts
   (e) Guidepoint non-search `unsupported_operation`, Xueqiu 5-op CLI parity, community
       env filtering & token redaction in responses/logs, single-deadline timeouts & process-group
@@ -94,8 +94,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_RESEARCH_HOST_TOKEN",
             "DALTON_RESEARCH_ADMIN_TOKEN",
             "DALTON_BRIDGE_URL",
-            "DALTON_ALPHAENGINE_OWNERSHIP_FILE",
-            "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
             "DALTON_OPS_CONTROLLED_PROBE",
             "DALTON_PUBLIC_STDIO_METRICS_FILE",
             "CHANNEL_GATEWAY_URL",
@@ -137,8 +135,11 @@ def _make_host_app(
     admin_token: str = "host-admin-secret",
     environ: dict[str, str] | None = None,
 ) -> Any:
+    from tests.unit.dalton.conftest import isolated_research_host_disk_env
+
     env_map = dict(os.environ) if environ is None else dict(environ)
     env_map.setdefault("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
+    env_map.update(isolated_research_host_disk_env(tmp_path))
     cfg = ResearchHostConfig(
         data_root=tmp_path / "data",
         mcp_token=mcp_token,
@@ -321,9 +322,6 @@ async def test_group_c_guidepoint_persisted_refresh_metrics(tmp_path: Path) -> N
         json.dumps({"access_token": "old-tok", "refresh_token": "ref-tok-1", "expires_at": int(time.time()) - 60}),
         encoding="utf-8",
     )
-    ownership_file = tmp_path / "handoff-journal.json"
-    ownership_file.write_text(json.dumps({"target_owner": "research_host_8951"}), encoding="utf-8")
-
     async def _post_oauth(*_args: Any, **_kwargs: Any) -> Any:
         return _make_httpx_response_double(
             200, {"access_token": "new-tok-1", "refresh_token": "ref-tok-2", "expires_in": 3600}
@@ -333,10 +331,9 @@ async def test_group_c_guidepoint_persisted_refresh_metrics(tmp_path: Path) -> N
         token_file,
         client_id="cid",
         client_secret="csec",
-        ownership_file=ownership_file,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_post_oauth),
     )
-    mgr.initialize_from_ownership()
+    mgr.initialize()
     try:
         assert await mgr.ensure_fresh_token() == "new-tok-1"
         mgr.record_post_refresh_search_ok()
@@ -348,7 +345,7 @@ async def test_group_c_guidepoint_persisted_refresh_metrics(tmp_path: Path) -> N
     finally:
         mgr.release_owner_lock()
 
-    mgr2 = GuidepointTokenManager(token_file, client_id="cid", client_secret="csec", ownership_file=ownership_file)
+    mgr2 = GuidepointTokenManager(token_file, client_id="cid", client_secret="csec")
     h2 = mgr2.health()
     assert h2["refresh_success_count"] == 1
     assert h2["post_refresh_search_ok_count"] == 1
@@ -422,24 +419,64 @@ def test_group_d_host_admin_route_isolation(
     _clean_env(monkeypatch, app_env="dalton")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_TOKEN", "host-mcp-secret")
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "host-admin-secret")
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
 
     app = _make_host_app(tmp_path)
-    client = TestClient(app)
+    try:
+        client = TestClient(app)
 
-    # /admin/alphaengine/prepare-handoff rejects MCP token and accepts admin token
-    resp_ae_mcp = client.get(
-        "/admin/alphaengine/prepare-handoff",
-        headers={"Authorization": "Bearer host-mcp-secret"},
+        # Removed /admin/alphaengine/prepare-handoff returns 404/405
+        resp_gone = client.get(
+            "/admin/alphaengine/prepare-handoff",
+            headers={"Authorization": "Bearer host-admin-secret"},
+        )
+        assert resp_gone.status_code in (404, 405)
+
+        # /admin/health rejects MCP token and accepts admin token
+        resp_mcp = client.get(
+            "/admin/health",
+            headers={"Authorization": "Bearer host-mcp-secret"},
+        )
+        assert resp_mcp.status_code in (401, 403)
+        resp_admin = client.get(
+            "/admin/health",
+            headers={"Authorization": "Bearer host-admin-secret"},
+        )
+        assert resp_admin.status_code == 200
+        assert resp_admin.json()["ok"] is True
+    finally:
+        asyncio.run(app.state.runtime.shutdown())
+
+
+def test_alphaengine_acquires_lock_without_handoff_journal(tmp_path: Path) -> None:
+    """With no `handoff-journal.json`, AlphaEngine acquires `.alphaengine.owner.lock` directly and is not standby."""
+    from alphaengine_lock import AlphaEngineLockBusyError, AlphaEngineOwnerLock
+    from host_connectors.alphaengine import AlphaEngineConnector
+
+    cache_db = tmp_path / "ae_fresh.sqlite3"
+    ae = AlphaEngineConnector(
+        cache_db=cache_db,
+        usage_file=tmp_path / "bridge-usage.json",
+        alphaengine_usage_file=tmp_path / "ae_usage.jsonl",
+        query_log_dir=tmp_path / "ae_q",
     )
-    assert resp_ae_mcp.status_code in (401, 403)
-    resp_ae_admin = client.get(
-        "/admin/alphaengine/prepare-handoff",
-        headers={"Authorization": "Bearer host-admin-secret"},
-    )
-    assert resp_ae_admin.status_code == 200
-    assert resp_ae_admin.json()["ok"] is True
+    assert ae.initialize(timeout_s=1.0) is True
+    try:
+        assert ae.lock_held is True
+        assert ae.standby is False
+        h = ae.health()
+        assert h["owner_lock_held"] is True
+        assert h["standby"] is False
+        assert "target_owner" not in h
+
+        second_lock = AlphaEngineOwnerLock(cache_db, service_name="second-research-host")
+        with pytest.raises(AlphaEngineLockBusyError):
+            second_lock.acquire(timeout_s=0.05)
+    finally:
+        ae.release_owner_lock()
+
+    second_lock = AlphaEngineOwnerLock(cache_db, service_name="second-research-host")
+    second_lock.acquire(timeout_s=0.5)
+    second_lock.release()
 
 
 @pytest.mark.asyncio
@@ -463,7 +500,6 @@ async def test_item7_community_env_filtering_and_token_redaction_for_community_a
     base_env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(tmp_path),
-        "DALTON_BRIDGE_TOKEN": canary,
         "DALTON_RESEARCH_HOST_TOKEN": canary,
         "DALTON_RESEARCH_ADMIN_TOKEN": canary,
         "OPENAI_API_KEY": canary,
@@ -478,7 +514,6 @@ async def test_item7_community_env_filtering_and_token_redaction_for_community_a
     env_xq = comm_env_check._build_subprocess_env("xueqiu")
     assert "FIRECRAWL_API_KEY" not in env_xq
     for forbidden in (
-        "DALTON_BRIDGE_TOKEN",
         "DALTON_RESEARCH_HOST_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "OPENAI_API_KEY",
@@ -518,9 +553,6 @@ async def test_item7_community_env_filtering_and_token_redaction_for_community_a
         assert canary not in caplog.text
 
     # 3. AlphaEngine error redaction (RPC error, tool isError, httpx.HTTPError): canary NEVER in response or logs
-    ownership_file = tmp_path / "ae-redact-journal.json"
-    ownership_file.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
-
     for ae_case in ("rpc_error", "tool_error", "http_exc"):
         caplog.clear()
 
@@ -543,10 +575,9 @@ async def test_item7_community_env_filtering_and_token_redaction_for_community_a
             usage_file=tmp_path / f"u_{ae_case}.json",
             alphaengine_usage_file=tmp_path / f"au_{ae_case}.jsonl",
             query_log_dir=tmp_path / f"q_{ae_case}",
-            ownership_file=ownership_file,
             http_client_factory=lambda **_kw: _make_httpx_async_client_double(_ae_fail_post),
         )
-        ae.initialize_from_ownership()
+        ae.initialize()
         try:
             with caplog.at_level(logging.DEBUG):
                 r = await ae.call_tool("list_filters", {"filter_type": "industries"}, active_caps=frozenset({CapabilityId.ALPHAENGINE}))
@@ -652,8 +683,6 @@ async def test_item11_transcript_cache_singleflight_breaker_soft_reminder_and_ma
     tmp_path: Path,
 ) -> None:
     # 1. AlphaEngine transcript: cache hit, singleflight dedup, session soft reminder, circuit breaker
-    ownership_file = tmp_path / "ae-t-journal.json"
-    ownership_file.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
     upstream_calls = [0]
     fail_mode = [False]
     gate = asyncio.Event()
@@ -694,11 +723,10 @@ async def test_item11_transcript_cache_singleflight_breaker_soft_reminder_and_ma
         usage_file=tmp_path / "ae_tr_u.json",
         alphaengine_usage_file=tmp_path / "ae_tr_u.jsonl",
         query_log_dir=tmp_path / "ae_tr_q",
-        ownership_file=ownership_file,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_ae_post),
         company_name_resolver=company_name_resolver,
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     try:
         # Singleflight: two concurrent identical transcript calls -> only 1 upstream call!
         gate.clear()

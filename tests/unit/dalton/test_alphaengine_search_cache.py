@@ -1205,19 +1205,13 @@ def test_alphaengine_wal_recovery_and_quick_check_timing_fields(
 def _make_owned_alphaengine_connector(tmp_path: Path) -> Any:
     from scripts.dalton.research_runtime.host_connectors.alphaengine import AlphaEngineConnector
 
-    ownership_file = tmp_path / "handoff-journal.json"
-    ownership_file.write_text(
-        json.dumps({"alphaengine_target_owner": "research_host_8951", "operation_id": "test-op"}),
-        encoding="utf-8",
-    )
     connector = AlphaEngineConnector(
         cache_db=tmp_path / "alphaengine_search_cache.sqlite3",
         usage_file=tmp_path / "bridge-usage.json",
         alphaengine_usage_file=tmp_path / "alphaengine_usage.jsonl",
         query_log_dir=tmp_path / "alphaengine_search_queries",
-        ownership_file=ownership_file,
     )
-    assert connector.initialize_from_ownership(timeout_s=2.0) is True
+    assert connector.initialize(timeout_s=2.0) is True
     return connector
 
 

@@ -43,7 +43,7 @@
 - **单一操作映射与扣减口径**：
   - 将 `alphaengine_usage_report.py:41-56` 与 `legacy_shared.py:1770-1784` 收拢为唯一 `OP_CATEGORY_MAP`（补齐 `"book_institution_meeting": "write"`）与 `is_search_operation(op)`；归为 `search` 的有 `search_library`、`transcript`、`list_filters`、`list_recording_tasks`，未来新增且尚未登记进映射的操作保守按 `search` 计；`get_document`（`read`）、`meta`、`write`、`status` 免计。
   - **校验先于扣减**：参数校验（含 `transcript` 必填 `ticker`、`list_filters` 校验）、就绪态检查与外部白名单检查全部通过后，在读缓存/进并发队列前原子扣减 1 次（缓存命中 `hit` 与合并 `coalesced` 照常计 1 次；`transcript` 多页扫描按 1 次计）。按扣减时刻北京时间日期（与 `alphaengine_usage_report.py:33, 72-82` 共用同一个北京时间切日函数，`00:00 Asia/Shanghai` 重置）记账；扣减后发生上游超时或熔断维持已扣次数。
-- **本地 SQLite 原子账本**：选定宿主现有 `alphaengine_search_cache.db`（WAL 模式 + 进程内 `self.cache._lock` + `BEGIN IMMEDIATE` + 跨进程 `.alphaengine.owner.lock`，单机重启自动走 `wal_recover_and_check_sync`，`handle_prepare_handoff` 切换前刷 WAL，避免热路径依赖 Postgres 与向核心库加表）。在 `alphaengine_search_cache.py:1152-1208` 新增表 `ae_user_daily_search_quota(beijing_date, user_id, used_count, updated_at, PRIMARY KEY(beijing_date, user_id))` 及原子方法 `try_consume_user_search_quota`，随 `_cleanup_conn` 清理 14 天前旧行。
+- **本地 SQLite 原子账本**：选定宿主现有 `alphaengine_search_cache.db`（WAL 模式 + 进程内 `self.cache._lock` + `BEGIN IMMEDIATE` + 跨进程 `.alphaengine.owner.lock`，单机重启自动走 `wal_recover_and_check_sync`，进程退出时经 `drain_and_release_alphaengine_owner_lock` 排空写线程后释放锁，避免热路径依赖 Postgres 与向核心库加表）。在 `alphaengine_search_cache.py:1152-1208` 新增表 `ae_user_daily_search_quota(beijing_date, user_id, used_count, updated_at, PRIMARY KEY(beijing_date, user_id))` 及原子方法 `try_consume_user_search_quota`，随 `_cleanup_conn` 清理 14 天前旧行。
 
 ### 2.3 超额返回、远程网关转换与联邦汇总
 

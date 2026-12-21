@@ -4,8 +4,7 @@ Covers every Round 3 must-fix item (1–9):
   1. Legacy bridge & host AlphaEngine startup init + one-shot handoff receipt + crash WAL recovery
   2. Legacy bridge HTTP `all` fanout single admission spanning upstream + disk writes, write-thread
      ownership/sealed checks, and cancelled thread-pool task drain
-  3. Host `acquire-lock` & `prepare-handoff` serialized via shared management state machine +
-     idempotent retry preserving `draining`
+  3. Retired host `acquire-lock` & `prepare-handoff` routes return 404/405
   4. Cutover mode & handoff conflict handling across research host connectors.
      gws migration probe, and legacy bridge calendar endpoints
   5. Shared `legacy_shared.py` parity across all 5 new connectors using scrubbed raw fixtures:
@@ -63,7 +62,6 @@ for _p in (
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import alphaengine_lock as ae_lock_mod  # noqa: E402
 import alphaengine_usage_report as ae_report_mod  # noqa: E402
 import data_gateway as data_gateway_mod  # noqa: E402
 from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
@@ -88,8 +86,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_RESEARCH_HOST_TOKEN",
             "DALTON_RESEARCH_ADMIN_TOKEN",
             "DALTON_BRIDGE_URL",
-            "DALTON_ALPHAENGINE_OWNERSHIP_FILE",
-            "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
             "TMEET_BIN",
             "GWS_BIN",
             "XREACH_BIN",
@@ -168,171 +164,78 @@ def _make_host_app(
     admin_token: str = "host-admin-tok",
     environ: dict[str, str] | None = None,
 ) -> Any:
+    env_map = dict(os.environ) if environ is None else dict(environ)
+    env_map.setdefault("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
+    env_map.setdefault("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_cache.sqlite3"))
+    env_map.setdefault("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
+    env_map.setdefault("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_usage.jsonl"))
+    env_map.setdefault("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_query_logs"))
+    env_map.setdefault("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "guidepoint_tokens.json"))
     cfg = ResearchHostConfig(
         data_root=tmp_path / "host_data",
         mcp_token=mcp_token,
         admin_token=admin_token,
         profile=DeploymentProfile.EVERFLOW,
         extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
-        environ=dict(os.environ) if environ is None else dict(environ),
+        environ=env_map,
     )
     return create_app(cfg)
 
 
 # ---------------------------------------------------------------------------
-# Item 3: Host `acquire-lock` & `prepare-handoff` serialized + idempotent retry
+# Item 3: Retired host `acquire-lock` & `prepare-handoff` routes return 404/405
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_r3_item3_host_acquire_lock_and_prepare_handoff_serialized_and_idempotent(
+async def test_r3_item3_retired_lock_handoff_routes_return_404_or_405(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
-    ownership_file = tmp_path / "ae_own.json"
-    ae_lock_mod.set_alphaengine_target_owner(
-        ae_lock_mod.OWNER_RESEARCH_HOST,
-        ownership_file=ownership_file,
-        extra_fields={"operation_id": "op-host-init"},
-    )
-
-    inflight_started = asyncio.Event()
-    inflight_release = asyncio.Event()
-
-    async def _slow_post(url: str, **kwargs: Any) -> Any:
-        inflight_started.set()
-        await inflight_release.wait()
-        body = kwargs.get("json") or {}
-        sc = {"results": [], "returned": 0}
-        return _make_httpx_response_double(
-            200,
-            {
-                "jsonrpc": "2.0",
-                "id": body.get("id", 1),
-                "result": {"content": [{"type": "text", "text": json.dumps(sc)}], "structuredContent": sc, "isError": False},
-            },
-        )
 
     ae = AlphaEngineConnector(
         cache_db=tmp_path / "ae_item3.sqlite3",
         usage_file=tmp_path / "ae_item3.json",
         alphaengine_usage_file=tmp_path / "ae_item3.jsonl",
         query_log_dir=tmp_path / "ae_item3_q",
-        ownership_file=ownership_file,
-        http_client_factory=lambda **_kw: _make_httpx_async_client_double(_slow_post),
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     assert ae.lock_held is True
+    assert ae.standby is False
+    assert "target_owner" not in ae.health()
 
     app = _make_host_app(tmp_path)
     app.state.runtime.registry.register_connector(ae)
-    app.state.runtime.registry.register_lock_prepare_handoff("alphaengine", CapabilityId.ALPHAENGINE, ae.handle_prepare_handoff)
-    app.state.runtime.registry.register_lock_handoff("alphaengine", ae.handle_acquire_lock, capability=CapabilityId.ALPHAENGINE)
-
-    startup_calls = [0]
-    orig_startup = ae._startup_initialize_owned
-
-    def _spy_startup(*args: Any, **kwargs: Any) -> Any:
-        startup_calls[0] += 1
-        return orig_startup(*args, **kwargs)
-
-    monkeypatch.setattr(ae, "_startup_initialize_owned", _spy_startup)
 
     admin_hdr = {"Authorization": "Bearer host-admin-tok"}
-    mcp_hdr = {"Authorization": "Bearer host-mcp-tok"}
 
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://127.0.0.1:8951",
         ) as client:
-            # 1) Already holding lock with draining=True -> retrying acquire-lock MUST be idempotent,
-            #    return current state (draining still True), and NOT re-run _startup_initialize_owned!
-            ae._draining = True
-            r_retry = await client.post(
+            r_acquire = await client.post(
                 "/admin/alphaengine/acquire-lock",
                 headers=admin_hdr,
-                json={"operation_id": "op-retry-1"},
+                json={"operation_id": "op-gone"},
             )
-            assert r_retry.status_code == 200
-            body_retry = r_retry.json()
-            assert body_retry["ok"] is True
-            assert body_retry["status"] == "already_held"
-            assert body_retry["already_held"] is True
-            assert body_retry["draining"] is True
-            assert ae._draining is True
-            assert startup_calls[0] == 0
-            ae._draining = False
+            assert r_acquire.status_code in (404, 405)
 
-            # 2) In-flight MCP request + concurrent prepare-handoff + acquire-lock -> serialized!
-            mcp_task = asyncio.create_task(
-                client.post(
-                    "/mcp/alphaengine",
-                    headers=mcp_hdr,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/call",
-                        "params": {"name": "search_library", "arguments": {"query": "NVDA"}},
-                    },
-                )
-            )
-            await asyncio.wait_for(inflight_started.wait(), timeout=2.0)
-
-            ho_task = asyncio.create_task(
-                client.post(
-                    "/admin/alphaengine/prepare-handoff",
-                    headers=admin_hdr,
-                    json={"operation_id": "op-serial-1", "drain_timeout_s": 5.0},
-                )
-            )
-            await asyncio.sleep(0.05)
-            assert ae._draining is True
-            assert not ho_task.done()
-
-            acq_task = asyncio.create_task(
-                client.post(
-                    "/admin/alphaengine/acquire-lock",
-                    headers=admin_hdr,
-                    json={"operation_id": "op-serial-1"},
-                )
-            )
-            await asyncio.sleep(0.05)
-            # `acquire-lock` MUST wait behind `prepare-handoff` on `_handoff_mgmt_lock`!
-            assert not acq_task.done()
-            assert ae._draining is True
-
-            inflight_release.set()
-            r_mcp, r_ho, r_acq = await asyncio.gather(mcp_task, ho_task, acq_task)
-            assert r_mcp.status_code == 200
-            assert r_ho.status_code == 200 and r_ho.json()["ok"] is True
-            # After prepare-handoff finishes (still holding lock with draining=True), the queued
-            # acquire-lock runs next on `_handoff_mgmt_lock`, sees `lock_held == True`, returns
-            # `already_held` without clearing `draining` or re-running `_startup_initialize_owned`!
-            assert r_acq.status_code == 200
-            body_acq = r_acq.json()
-            assert body_acq["ok"] is True
-            assert body_acq["status"] == "already_held"
-            assert body_acq["already_held"] is True
-            assert body_acq["draining"] is True
-            assert ae.lock_held is True
-            assert ae._draining is True
-            assert startup_calls[0] == 0
-
-            # Once lock is genuinely released (standby), acquire-lock takes ownership & clears draining!
-            ae.release_owner_lock()
-            ae._standby = True
-            r_acq2 = await client.post(
-                "/admin/alphaengine/acquire-lock",
+            r_prep_post = await client.post(
+                "/admin/alphaengine/prepare-handoff",
                 headers=admin_hdr,
-                json={"operation_id": "op-serial-2"},
+                json={"operation_id": "op-gone"},
             )
-            assert r_acq2.status_code == 200 and r_acq2.json()["ok"] is True
-            assert ae.lock_held is True
-            assert ae._draining is False
-            assert startup_calls[0] == 1
+            assert r_prep_post.status_code in (404, 405)
+
+            r_prep_get = await client.get(
+                "/admin/alphaengine/prepare-handoff",
+                headers=admin_hdr,
+            )
+            assert r_prep_get.status_code in (404, 405)
     finally:
+        await app.state.runtime.shutdown()
         ae.release_owner_lock()
 
 
@@ -481,20 +384,12 @@ async def test_r3_item6_verified_caller_identity_thread_isolation_and_company_al
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
     ae_fx = json.loads((FIXTURES_DIR / "b4_alphaengine_raw_samples.json").read_text(encoding="utf-8"))
-    ownership_file = tmp_path / "ae_item6_own.json"
-    ae_lock_mod.set_alphaengine_target_owner(
-        ae_lock_mod.OWNER_RESEARCH_HOST,
-        ownership_file=ownership_file,
-        extra_fields={"operation_id": "op-item6"},
-    )
-
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(ownership_file))
+    monkeypatch.setenv("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
     monkeypatch.setenv("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_item6.sqlite3"))
-    monkeypatch.setenv("DALTON_ALPHAENGINE_USAGE_JSON", str(tmp_path / "ae_item6.json"))
+    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "ae_item6.json"))
     monkeypatch.setenv("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_item6.jsonl"))
     monkeypatch.setenv("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_item6_q"))
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(tmp_path / "gp_own.json"))
-    monkeypatch.setenv("DALTON_GUIDEPOINT_TOKENS_FILE", str(tmp_path / "gp_toks.json"))
+    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "gp_toks.json"))
 
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
     # Register through sibling shared_runtime + extra plugin connector.py via `create_app`
@@ -619,10 +514,7 @@ async def test_r3_item6_verified_caller_identity_thread_isolation_and_company_al
         assert sc_tr["data"]["names_matched"] == old_tr["data"]["names_matched"]
         assert sc_tr["data"]["coverage"] == old_tr["data"]["coverage"]
     finally:
-        ae.release_owner_lock()
-        gp = app.state.runtime.registry.connectors.get("guidepoint")
-        if gp is not None and hasattr(gp, "release_owner_lock"):
-            gp.release_owner_lock()
+        await app.state.runtime.shutdown()
 
 
 # ---------------------------------------------------------------------------
@@ -637,16 +529,9 @@ async def test_r3_item7_alphaengine_usage_report_sqlite_json_three_way_parity(
 ) -> None:
     _clean_env(monkeypatch, app_env="dalton")
     ae_fx = json.loads((FIXTURES_DIR / "b4_alphaengine_raw_samples.json").read_text(encoding="utf-8"))
-    ownership_file = tmp_path / "ae_item7_own.json"
     cache_db = tmp_path / "ae_item7.sqlite3"
     usage_json = tmp_path / "ae_item7_usage.json"
     usage_jsonl = tmp_path / "ae_item7_usage.jsonl"
-
-    ae_lock_mod.set_alphaengine_target_owner(
-        ae_lock_mod.OWNER_RESEARCH_HOST,
-        ownership_file=ownership_file,
-        extra_fields={"operation_id": "op-item7"},
-    )
 
     async def _doc_post(url: str, **kwargs: Any) -> Any:
         body = kwargs.get("json") or {}
@@ -665,10 +550,9 @@ async def test_r3_item7_alphaengine_usage_report_sqlite_json_three_way_parity(
         usage_file=usage_json,
         alphaengine_usage_file=usage_jsonl,
         query_log_dir=tmp_path / "ae_item7_q",
-        ownership_file=ownership_file,
         http_client_factory=lambda **_kw: _make_httpx_async_client_double(_doc_post),
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
 
     caller_tok = CURRENT_CALLER_IDENTITY.set(

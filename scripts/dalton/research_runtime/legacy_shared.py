@@ -1,9 +1,8 @@
-"""Shared legacy bridge helpers reused by both `researchdata_bridge.py` and Batch 4 host connectors.
+"""Shared research-host helpers reused by host connectors.
 
-Centralizes battle-tested parsing, normalization, environment filtering, process-group reaping,
+Centralizes parsing, normalization, environment filtering, process-group reaping,
 path resolution, financial error sanitization, company alias resolution, and AlphaEngine usage
-ledger formatting so the legacy bridge (`:8960`) and research host (`:8951`) execute one
-identical implementation. Excluded from Standalone Core releases via `scripts/dalton/research_runtime/`.
+ledger formatting for ``dalton-research-host`` (``:8951``). Excluded from Standalone Core releases via ``scripts/dalton/research_runtime/``.
 """
 
 from __future__ import annotations
@@ -2062,7 +2061,6 @@ def build_alphaengine_usage_entry(
 
 # ---------------------------------------------------------------------------
 # 10. AlphaEngine upstream business-failure & rate-limit classification
-#     (extracted from legacy `researchdata_bridge.py` so host & legacy share 1 impl)
 # ---------------------------------------------------------------------------
 
 BUSINESS_NO_MATCH_REASONS: frozenset[str] = frozenset(
@@ -2689,6 +2687,61 @@ def normalize_research_host_url(raw_url: str) -> str:
     return cleaned
 
 
+def read_research_host_env_value(
+    key: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Read one key from ``DALTON_RESEARCH_HOST_ENV_FILE`` or ``~/.config/dalton/research-host.env``."""
+    env = os.environ if environ is None else environ
+    env_file = Path(
+        str(env.get("DALTON_RESEARCH_HOST_ENV_FILE") or "").strip()
+        or (Path.home() / ".config" / "dalton" / "research-host.env")
+    ).expanduser()
+    if not env_file.is_file():
+        return ""
+    try:
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[len("export ") :].strip()
+            k, v = line.split("=", 1)
+            if k.strip() == key:
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                return v
+    except OSError:
+        return ""
+    return ""
+
+
+def resolve_guidepoint_mcp_url(
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve the Guidepoint MCP endpoint on the research host.
+
+    Precedence: process env -> ``research-host.env`` -> default ``http://127.0.0.1:8951/mcp/guidepoint``.
+    Maps ``host.docker.internal`` / ``{HOST_IP}`` to ``127.0.0.1`` outside Docker via
+    ``normalize_research_host_url``.
+    """
+    env = os.environ if environ is None else environ
+    raw_url = str(env.get("DALTON_RESEARCH_HOST_URL") or "").strip() or read_research_host_env_value(
+        "DALTON_RESEARCH_HOST_URL", environ=env
+    )
+    base = normalize_research_host_url(raw_url)
+    if base:
+        return f"{base}/mcp/guidepoint"
+    port = (
+        str(env.get("DALTON_RESEARCH_HOST_PORT") or "").strip()
+        or read_research_host_env_value("DALTON_RESEARCH_HOST_PORT", environ=env)
+        or "8951"
+    )
+    return f"http://127.0.0.1:{port}/mcp/guidepoint"
+
+
 __all__ = [
     "BUSINESS_NO_MATCH_REASONS",
     "CNINFO_RATE_LIMITED_HINT",
@@ -2750,6 +2803,8 @@ __all__ = [
     "normalize_alphaengine_doc_id",
     "normalize_financial_script_output",
     "normalize_research_host_url",
+    "read_research_host_env_value",
+    "resolve_guidepoint_mcp_url",
     "normalize_x_timeline_output",
     "normalize_xreach_item",
     "parse_xreach_created_at",
