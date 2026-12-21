@@ -68,7 +68,7 @@ uv run python scripts/dalton/check_report_claims.py --strict <path/to/report.md>
 
 ## 5. 前端首屏体积预算与按需导入规则
 
-生产前端包会用 `web/scripts/check-critical-path.mjs` 强制卡住两项指标：首屏 JS 块集合必须等于 `EXPECTED = ['index', 'rolldown-runtime', 'vendor-react']`，首屏总负载上限是 **`MAX_EAGER_KB = 520`**（单位为 **KiB**，即 `bytes / 1024`）。统计范围包括 **gzip** 压缩后的入口 `index.html`、所有被引用的首屏 JS/CSS 资源，以及体积最大的语言包（当前为默认中文包 `zh-CN`）字节总和。
+生产前端包会用 `web/scripts/check-critical-path.mjs` 强制卡住两项指标：首屏 JS 块集合必须等于 `EXPECTED = ['index', 'rolldown-runtime', 'vendor-react']`，首屏总负载上限是 **`MAX_EAGER_KB = 557`**（单位为 **KiB**，即 `bytes / 1024`）。统计范围包括 **gzip** 压缩后的入口 `index.html`、所有被引用的首屏 JS/CSS 资源，以及体积最大的语言包（当前为默认中文包 `zh-CN`）字节总和。
 
 - **按需文案命名空间（`locales/<ns>/<locale>.json`）**：仅懒加载页面使用的文案放在 `web/src/locales/<ns>/` 下，并在懒加载入口通过 `withCopy(..., ['<ns>'])` 声明所需命名空间；构建插件 `copyNamespaces` 会在入口或懒加载块未声明就读取命名空间时直接令构建失败。
 - **严禁在 Settings 以外的页面从 `@/components/dalton/primitives`（即 `web/src/components/dalton/primitives/index.ts` 汇总导出入口）导入组件**。
@@ -88,7 +88,7 @@ uv run python scripts/dalton/check_report_claims.py --strict <path/to/report.md>
 
 - Dalton 迁移独立于上游 `migrations/`，放在 `src/dalton/migrations/versions/`，配置文件是 `src/dalton/alembic.ini`，数据库里用独立版本表 `alembic_version_dalton`。
 - 迁移脚本统一写原生异步友好 SQL（`op.execute(...)`），不用 ORM 模型自动生成。
-- `d031` 之后由于多线并发合入，当前真实依赖链路（`d001`–`d079`，无 `d034`）的非线性段为：**`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d079`**（当前唯一头节点为 **`d079`**）。
+- `d031` 之后由于多线并发合入，当前真实依赖链路（`d001`–`d091`，无 `d034`）的非线性段为：**`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d091`**（当前唯一头节点为 **`d091`**）。
 - 新增迁移前，一定要先跑下面这条命令确认唯一线性头节点，再沿着它往下接 `down_revision`：
 
 ```bash
