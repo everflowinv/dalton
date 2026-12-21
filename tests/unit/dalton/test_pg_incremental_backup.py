@@ -2729,3 +2729,121 @@ def test_prod_backup_test_guard_rejects_production_library_logs_path(tmp_path: P
     # 4. Runbook documents DALTON_PG_BASEBACKUP_DETAIL_LOG override
     runbook_text = (REPO_ROOT / "scripts/dalton/ops/prod/PG_INCREMENTAL_BACKUP_RUNBOOK.md").read_text(encoding="utf-8")
     assert "DALTON_PG_BASEBACKUP_DETAIL_LOG" in runbook_text
+
+
+def test_prod_backup_loads_allowlisted_dotenv_via_shared_helper(tmp_path: Path) -> None:
+    """pg_incremental_backup.sh must source _dotenv.sh and load only allowlisted PG keys."""
+    script_text = PROD_BACKUP_SH.read_text(encoding="utf-8")
+    assert 'source "${SCRIPT_DIR}/_dotenv.sh"' in script_text
+    assert "load_dotenv_allowlist" in script_text
+    assert "export-dotenv" not in script_text
+
+    fake_repo = tmp_path / "repo"
+    incr_stub = fake_repo / "scripts" / "standalone" / "pg_incremental_lib.py"
+    incr_stub.parent.mkdir(parents=True)
+    capture_file = tmp_path / "captured.json"
+    incr_stub.write_text(
+        f"""import json, os, sys
+from pathlib import Path
+
+cmd = sys.argv[1]
+if cmd == "canonical-path":
+    idx = sys.argv.index("--path")
+    print(os.path.realpath(sys.argv[idx + 1]))
+    sys.exit(0)
+if cmd == "backup":
+    payload = {{"argv": sys.argv[2:], "env": dict(os.environ)}}
+    Path({str(capture_file)!r}).write_text(json.dumps(payload), encoding="utf-8")
+    print("2026-12-21 00:00:00 ok  1M /tmp/stub id=stub-1 kind=full tag=scheduled verified=true")
+    sys.exit(0)
+sys.exit(2)
+""",
+        encoding="utf-8",
+    )
+
+    mount_root = _find_mount_root(tmp_path)
+    base_dir = tmp_path / "pg-base"
+    restore_dir = tmp_path / "pg-restore"
+    base_dir.mkdir()
+    restore_dir.mkdir()
+
+    env_file = fake_repo / ".env"
+    env_file.write_text(
+        "UNQUOTED_SPACES=https://a.example https://b.example\n"
+        "UNRELATED_SECRET=must-not-leak\n"
+        "DB_USER=custom_db_user\n"
+        "DB_PASSWORD=custom_db_pw\n"
+        "DB_NAME=custom_db_name\n"
+        "PG_HOST_PORT=5544\n"
+        "POSTGRES_USER=fallback_user\n"
+        "POSTGRES_PASSWORD=fallback_pw\n"
+        "POSTGRES_DB=fallback_db\n",
+        encoding="utf-8",
+    )
+
+    base_env = {
+        **dict(os.environ),
+        "DALTON_REPO_ROOT": str(fake_repo),
+        "DALTON_REPO_PYTHON": sys.executable,
+        "DALTON_EXTERNAL_MOUNT_ROOT": str(mount_root),
+        "DALTON_PG_BASE_BACKUP_DIR": str(base_dir),
+        "DALTON_PG_BASE_RESTORE_DIR": str(restore_dir),
+    }
+
+    # 1. Valid .env with unquoted spaces: only allowlisted keys are loaded
+    res_ok = subprocess.run(
+        ["bash", str(PROD_BACKUP_SH)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_ok.returncode == 0, f"stdout={res_ok.stdout!r} stderr={res_ok.stderr!r}"
+    captured = json.loads(capture_file.read_text(encoding="utf-8"))
+    argv = captured["argv"]
+    assert argv[argv.index("--pg-user") + 1] == "custom_db_user"
+    assert argv[argv.index("--pg-db") + 1] == "custom_db_name"
+    assert argv[argv.index("--pg-port") + 1] == "5544"
+    assert captured["env"]["PGPASSWORD"] == "custom_db_pw"
+    assert "UNRELATED_SECRET" not in captured["env"]
+    assert "UNQUOTED_SPACES" not in captured["env"]
+    assert captured["env"]["POSTGRES_USER"] == "fallback_user"
+    assert captured["env"]["POSTGRES_PASSWORD"] == "fallback_pw"
+    assert captured["env"]["POSTGRES_DB"] == "fallback_db"
+
+    # 2. Malformed .env fails loudly with `fail dotenv_parse:` and non-zero exit code
+    env_file.write_text("BROKEN_NO_EQUALS_SECRET_MARKER\n", encoding="utf-8")
+    res_bad = subprocess.run(
+        ["bash", str(PROD_BACKUP_SH)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_bad.returncode != 0
+    assert "fail dotenv_parse:" in res_bad.stderr
+    assert "BROKEN_NO_EQUALS_SECRET_MARKER" not in res_bad.stderr
+
+    # 3. DALTON_BACKUP_LOAD_ENV=0 skips malformed .env
+    res_skip = subprocess.run(
+        ["bash", str(PROD_BACKUP_SH)],
+        env={**base_env, "DALTON_BACKUP_LOAD_ENV": "0"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_skip.returncode == 0, f"stdout={res_skip.stdout!r} stderr={res_skip.stderr!r}"
+
+    # 4. Symlinked .env is skipped even when target is malformed
+    bad_target = tmp_path / "malformed.env"
+    bad_target.write_text("BROKEN_SYMLINK_TARGET\n", encoding="utf-8")
+    env_file.unlink()
+    env_file.symlink_to(bad_target)
+    res_sym = subprocess.run(
+        ["bash", str(PROD_BACKUP_SH)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_sym.returncode == 0, f"stdout={res_sym.stdout!r} stderr={res_sym.stderr!r}"

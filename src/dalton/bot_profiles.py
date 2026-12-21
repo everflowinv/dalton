@@ -18,8 +18,24 @@ def normalize_profile_scope(raw: object, where: str, *, default: str = "finance"
     raise ValueError(f"Invalid profile_scope {raw!r} in {where}")
 
 
+# The finance wording is the templates' own default text; only the general profile overrides it.
+_GENERAL_PROFILE_COPY: Mapping[str, str] = {
+    "memory_knowledge_clause": "",
+    "memory_workspace_scope": "Working arrangements and ongoing plans for this workspace.",
+    "memory_cos_project_note": "",
+    "memory_analyst_project_note": "",
+    "memory_not_saved": (
+        "不要保存一次性计算结果、临时新闻或动态，以及没有长期用途的临时信息；"
+        "产物写入任务目录 `<task_name>/` 或共享目录 `data/`。"
+        "如果用户要求“记住”上述内容，只保存其明确表达的长期偏好或资源位置。"
+    ),
+    "memory_verify_fact": "Before acting on a recalled fact, verify it.",
+    "citation_report_rules": "",
+}
+
+
 def apply_profile_prompt_context(context: dict[str, Any]) -> bool:
-    """Set ``finance_profile_active`` and disable finance-only prompt flags when inactive."""
+    """Set ``finance_profile_active``, disable finance-only flags, and supply profile copy."""
     context.setdefault("finance_profile_active", is_profile_scope_active("finance"))
     active = bool(context["finance_profile_active"])
     if not active:
@@ -28,6 +44,7 @@ def apply_profile_prompt_context(context: dict[str, Any]) -> bool:
         context["sellside_research_enabled"] = False
         context["market_regime_enabled"] = False
         context["industry_weekly_radar_enabled"] = False
+        context.setdefault("dalton_profile_copy", _GENERAL_PROFILE_COPY)
     return active
 
 
