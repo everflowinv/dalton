@@ -188,14 +188,15 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         from src.server.services.turn_origin import message_agent_bound
 
         if message_agent_bound(own_data=build.own_data):
+            from src.dalton.messaging_targets import agent_message_tools  # DALTON-HOOK(message-agents-tool)
             from src.tools.agent_messages.tool import build_message_agent_tool
 
-            message = build_message_agent_tool(build.role)
+            tools = agent_message_tools(build_message_agent_tool(build.role))
             sets.append(
                 ToolSet(
                     name="agent_messages",
-                    tools=(message,),
-                    free_of_computer=(message.name,),
+                    tools=tools,
+                    free_of_computer=tuple(tool.name for tool in tools),
                     main_only=True,
                     place=AFTER_PLAN,
                 )

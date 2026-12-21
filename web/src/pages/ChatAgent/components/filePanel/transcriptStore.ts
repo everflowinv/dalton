@@ -63,12 +63,6 @@ export function createTranscriptStore(initial: TranscriptSource) {
       source.resolveSubagentModel,
     ),
     sources: (messageId) => source.messages.find((m) => m.id === messageId)?.provenanceRecords,
-    agentMessage: (messageId) => {
-      for (const m of source.messages) {
-        if (m.provenance?.kind === 'agent_message' && m.provenance.messageId === messageId) return m.provenance;
-      }
-      return undefined;
-    },
     allSources: () => {
       const from: Record<string, ProvenanceRecord>[] = [];
       for (const m of source.messages) {

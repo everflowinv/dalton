@@ -75,23 +75,29 @@ async def _send_with_channel_rows(
     count_pair = create_autospec(svc._count_pair, return_value=("k", 1))
     read_thread = create_autospec(svc.db.read_thread, side_effect=lambda tid: reads.get(tid))
     has_messaged = create_autospec(svc.db.has_messaged, return_value=False)
-    message_written = create_autospec(svc.db.message_written, return_value=False)
+    message_written = create_autospec(svc.db.written, return_value=None)
     nudge = create_autospec(svc._nudge)
     is_home = create_autospec(svc.is_home_id, return_value=False)
+    from src.dalton.services import personal_integration_guard as personal_guard
+
+    dispatch_guard = create_autospec(
+        personal_guard.check_personal_thread_dispatch_allowed,
+        return_value=(True, None),
+    )
 
     with (
         patch.object(pool, "get_db_connection", _make_pool_getter(cur)),
         patch.object(svc.db, "read_thread", read_thread),
         patch.object(svc.db, "has_messaged", has_messaged),
-        patch.object(svc.db, "message_written", message_written),
+        patch.object(svc.db, "written", message_written),
         patch.object(svc.db, "enqueue_agent_message", enq),
         patch.object(svc, "_count_pair", count_pair),
         patch.object(svc, "_nudge", nudge),
         patch.object(svc, "is_home_id", is_home),
+        patch.object(personal_guard, "check_personal_thread_dispatch_allowed", dispatch_guard),
     ):
         result = await svc.send(
             user_id=USER,
-            role="analyst",
             sender_thread_id=sender_id,
             run_id="r-1",
             origin=TurnOrigin("agent", "cli", thread_id=target_id),
@@ -281,13 +287,73 @@ async def test_channel_bound_helpers_ignore_invalid_thread_id() -> None:
 
 def test_result_line_covers_channel_bound_and_all_refusals() -> None:
     """Every ``Refusal`` literal has a non-empty model-facing line (no ``KeyError``)."""
-    line = msg_tool.result_line("channel_bound", TARGET)
+    from src.dalton.services.personal_integration_guard import PERSONAL_THREAD_DISPATCH_REFUSAL
+
+    line = msg_tool.result_line(svc.SendResult(TARGET, "channel_bound"), TARGET)
     assert line.startswith("Not sent:")
     assert "chat app" in line
 
     for reason in get_args(svc.Refusal):
-        rendered = msg_tool.result_line(reason, TARGET)
-        assert rendered.startswith("Not sent:")
+        rendered = msg_tool.result_line(svc.SendResult(TARGET, reason), TARGET)
+        if reason == "personal_thread":
+            assert rendered == PERSONAL_THREAD_DISPATCH_REFUSAL
+        else:
+            assert rendered.startswith("Not sent:")
+
+
+@pytest.mark.asyncio
+async def test_send_refuses_when_source_thread_carries_personal_data() -> None:
+    """``message_agent`` reuses ``check_personal_thread_dispatch_allowed`` and surfaces its explanation."""
+    from src.dalton.services import personal_integration_guard as personal_guard
+
+    reads = {
+        TARGET: _thread_row(TARGET, title="Target Thread"),
+        SENDER: _thread_row(SENDER, title="Private Thread"),
+    }
+    enq = create_autospec(svc.db.enqueue_agent_message, return_value="written")
+    count_pair = create_autospec(svc._count_pair, return_value=("k", 1))
+    read_thread = create_autospec(svc.db.read_thread, side_effect=lambda tid: reads.get(tid))
+    message_written = create_autospec(svc.db.written, return_value=None)
+    is_home = create_autospec(svc.is_home_id, return_value=False)
+    is_channel_bound = create_autospec(guard.is_channel_bound, return_value=False)
+    dispatch_guard = create_autospec(
+        personal_guard.check_personal_thread_dispatch_allowed,
+        return_value=(False, personal_guard.PERSONAL_THREAD_DISPATCH_REFUSAL),
+    )
+
+    with (
+        patch.object(svc.db, "read_thread", read_thread),
+        patch.object(svc.db, "written", message_written),
+        patch.object(svc.db, "enqueue_agent_message", enq),
+        patch.object(svc, "_count_pair", count_pair),
+        patch.object(svc, "is_home_id", is_home),
+        patch.object(guard, "is_channel_bound", is_channel_bound),
+        patch.object(personal_guard, "check_personal_thread_dispatch_allowed", dispatch_guard),
+    ):
+        result = await svc.send(
+            user_id=USER,
+            sender_thread_id=SENDER,
+            run_id="r-1",
+            origin=TurnOrigin("agent", "cli", thread_id=TARGET),
+            target_thread_id=TARGET,
+            text="update for you",
+            message_id="m-personal-1",
+        )
+
+    assert result.refusal == "personal_thread"
+    assert not result.sent
+    assert (
+        msg_tool.result_line(result, TARGET)
+        == personal_guard.PERSONAL_THREAD_DISPATCH_REFUSAL
+    )
+    dispatch_guard.assert_awaited_once_with(
+        source_thread_id=SENDER,
+        caller_user_id=USER,
+        target_workspace_id=WS,
+        target_thread_id=TARGET,
+    )
+    enq.assert_not_awaited()
+    count_pair.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -307,14 +373,14 @@ async def test_message_agent_tool_surfaces_channel_bound_refusal() -> None:
 
     with patch.object(svc, "send", send_stub):
         content, artifact = await tool.coroutine(
-            to=TARGET,
-            message="hello",
+            target=TARGET,
+            text="hello",
             tool_call_id="tc-1",
             config={"configurable": {"user_id": USER, "thread_id": SENDER, "run_id": "r-1"}},
             state={"messages": []},
         )
 
-    assert content == msg_tool.result_line("channel_bound", TARGET)
+    assert content == msg_tool.result_line(svc.SendResult(TARGET, "channel_bound"), TARGET)
     assert artifact["status"] == "not_sent"
     assert artifact["reason"] == "channel_bound"
     assert artifact["thread_id"] == TARGET

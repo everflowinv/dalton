@@ -556,10 +556,10 @@ async def test_owner_cannot_message_colleague_opened_thread_in_own_workspace() -
             create_autospec(svc.db.read_thread, side_effect=lambda tid: reads.get(tid)),
         ),
         patch.object(svc.db, "enqueue_agent_message", enq),
+        patch.object(svc.db, "written", create_autospec(svc.db.written, return_value=None)),
     ):
         result = await svc.send(
             user_id=OWNER_B,
-            role="analyst",
             sender_thread_id=SENDER_THREAD,
             run_id="r-1",
             origin=TurnOrigin("agent", "cli", thread_id=COLLEAGUE_THREAD),

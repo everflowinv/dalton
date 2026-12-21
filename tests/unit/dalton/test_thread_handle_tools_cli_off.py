@@ -538,8 +538,8 @@ async def test_analyst_message_agent_unknown_handle_omits_cos_tool_names(
 @pytest.mark.parametrize(
     ("cli_enabled", "expected", "absent"),
     [
-        (False, "which thread_id, `agent_output`, and `manage_threads` take", "`la`"),
-        (True, "which thread_id and `la` take", "`agent_output`, and `manage_threads`"),
+        (False, "which target, `agent_output`, and `manage_threads` take", "`la`"),
+        (True, "which target and `la` take", "`agent_output`, and `manage_threads`"),
     ],
     ids=["cli-off", "cli-on"],
 )

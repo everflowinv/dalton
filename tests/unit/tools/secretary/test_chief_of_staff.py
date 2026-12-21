@@ -42,7 +42,7 @@ def _call(args: dict) -> dict:
     "args",
     [
         {"question": "Value NVDA", "workspace_id": HOME_ID},
-        {"question": "And the margins?", "thread_id": THREAD_ID},
+        {"question": "And the margins?", "target": THREAD_ID},
         # The owner check reads any spelling the database accepts as the same row.
         {"question": "Value NVDA", "workspace_id": f"urn:uuid:{HOME_ID.upper()}"},
     ],
@@ -241,9 +241,10 @@ async def test_a_bots_hand_off_naming_nothing_goes_to_the_workspace_it_hands_to(
     ("args", "expected"),
     [
         ({"workspace_id": "55555555-5555-5555-5555-555555555555"}, ("55555555-5555-5555-5555-555555555555", None)),
-        ({"thread_id": THREAD_ID}, (None, THREAD_ID)),
+        ({"target": THREAD_ID}, (None, THREAD_ID)),
+        ({"target": f"[the analysis](https://example.com/chat/t/{THREAD_ID})"}, (None, THREAD_ID)),
     ],
-    ids=["workspace", "thread"],
+    ids=["workspace", "thread", "link"],
 )
 async def test_a_workspace_or_thread_the_call_names_wins_over_the_bots(args, expected):
     assert await _dispatched_to(
@@ -310,3 +311,28 @@ def test_the_hand_off_is_the_chief_of_staffs_only_tool():
         "agent_output",
         "manage_threads",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"thread_id": THREAD_ID}, (None, THREAD_ID)),
+        # The current name wins where a call carries both.
+        ({"thread_id": "66666666-6666-6666-6666-666666666666", "target": THREAD_ID}, (None, THREAD_ID)),
+    ],
+    ids=["earlier", "both"],
+)
+async def test_a_saved_call_under_the_earlier_name_continues_its_thread(args, expected):
+    """A call saved before ``thread_id`` became ``target`` (one paused on its
+    approval card across the change, then resumed) still names its thread:
+    read under the current name, it neither fails for naming no workspace
+    nor, in a bot's conversation, starts a new thread in the bot's."""
+    assert await _dispatched_to(
+        {"question": "And the margins?", **args}, {BOT_HANDS_TO_CONFIG_KEY: BOT_WORKSPACE}
+    ) == expected
+
+
+def test_the_earlier_name_is_no_argument_the_model_reads():
+    assert "thread_id" not in delegate_to_analyst.args
+    assert "target" in delegate_to_analyst.args

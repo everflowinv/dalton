@@ -1077,6 +1077,12 @@ async def check_personal_thread_send_allowed(
         return await _run(db_conn)
 
 
+PERSONAL_THREAD_DISPATCH_REFUSAL = (
+    "当前对话包含个人日历/邮箱私密数据，不支持向其他工作区或线程转派任务；"
+    "请直接在当前私密对话中继续处理，或另开不含私密数据的研究对话后再转派。"
+)
+
+
 async def check_personal_thread_dispatch_allowed(
     *,
     source_thread_id: str | None,
@@ -1085,7 +1091,7 @@ async def check_personal_thread_dispatch_allowed(
     target_thread_id: str | None = None,
     conn: Any = None,
 ) -> tuple[bool, str | None]:
-    """Gate ``delegate_to_analyst`` when the source thread carries personal integration data.
+    """Gate ``delegate_to_analyst`` and ``message_agent`` when the source thread carries personal integration data.
 
     Any delegation from a thread containing personal integration data is refused
     (no privacy-flag inheritance) with a clear user-facing explanation.
@@ -1098,11 +1104,7 @@ async def check_personal_thread_dispatch_allowed(
     if not await is_thread_personal_private(src_tid, conn=conn):
         return True, None
 
-    refusal = (
-        "当前对话包含个人日历/邮箱私密数据，不支持向其他工作区或线程转派任务；"
-        "请直接在当前私密对话中继续处理，或另开不含私密数据的研究对话后再转派。"
-    )
-    return False, refusal
+    return False, PERSONAL_THREAD_DISPATCH_REFUSAL
 
 
 async def check_thread_surface_still_private(
@@ -1382,6 +1384,7 @@ __all__ = [
     "PERSONAL_INTEGRATION_GROUP_REDIRECT_NOTICE",
     "PERSONAL_INTEGRATION_NOT_SHARABLE_CODE",
     "PERSONAL_INTEGRATION_NOT_SHARABLE_MESSAGE",
+    "PERSONAL_THREAD_DISPATCH_REFUSAL",
     "PersonalIntegrationNotSharableError",
     "PersonalSurfaceDeniedError",
     "PersonalSurfaceVerificationResult",

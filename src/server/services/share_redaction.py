@@ -80,13 +80,16 @@ _EARLIER_SECRETARY_TOOL_NAMES = frozenset(
 _LA_RUN = "\x00la"
 # A message to another of the owner's conversations names that thread and is
 # written for its agent, not the thread's readers: it goes as a hand-off does,
-# and its answer's slip keeps no id, title or workspace name of the other thread.
-_MESSAGE_SLIP_PRIVATE_KEYS = frozenset({"thread_id", "title", "workspace_name"})
+# and its answer's slip keeps no id, title or workspace name of the other
+# thread, nor the bot whose conversation it is.
+_MESSAGE_SLIP_PRIVATE_KEYS = frozenset({"thread_id", "title", "workspace_name", "bot"})
 _SECRETARY_TOOL_NAMES = _EARLIER_SECRETARY_TOOL_NAMES | {
     HANDOFF_TOOL_NAME,
     MESSAGE_TOOL_NAME,
     _LA_RUN,
 }
+# DALTON-HOOK(share-redaction): list_message_agents stands in for `la message agents` and names other threads
+_SECRETARY_TOOL_NAMES = _SECRETARY_TOOL_NAMES | {"list_message_agents"}
 # The retired user data tools answered with raw rows until they dropped the
 # owner's user_id, and threads stored before then still spell it out in the
 # answer text, as a repr or JSON pair no key strip reaches. The tools are gone

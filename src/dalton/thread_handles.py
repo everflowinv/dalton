@@ -20,9 +20,9 @@ from langgraph.types import Command
 #: ``integrations/dalton-channel-gateway/src/shared/sandbox-links.ts``.
 THREAD_ROUTE_PATH = "/chat/t/"
 
-_DELEGATE_UPSTREAM_HANDLE_CLAUSE = "which thread_id and `la` take"
+_DELEGATE_UPSTREAM_HANDLE_CLAUSE = "which target and `la` take"
 _DELEGATE_CLI_OFF_HANDLE_CLAUSE = (
-    "which thread_id, `agent_output`, and `manage_threads` take"
+    "which target, `agent_output`, and `manage_threads` take"
 )
 
 
@@ -242,28 +242,35 @@ async def resolve_transcript_file_namespaces(files: list[Any]) -> list[Any]:
 
 
 def message_targets_ref(text: str) -> str:
-    """Rewrite ``la message targets`` references to ``list_message_targets`` when la CLI is off."""
+    """Rewrite ``la message targets`` / ``la message agents`` references and flags when la CLI is off."""
     from src.dalton.settings import is_computer_cli_tokens_enabled
 
     if is_computer_cli_tokens_enabled():
         return text
-    return text.replace("`la message targets`", "`list_message_targets`")
+    return (
+        text.replace("la message targets", "list_message_targets")
+        .replace("la message agents", "list_message_agents")
+        .replace("--offset", "offset")
+        .replace("--workspace", "workspace_id")
+    )
 
 
 def message_targets_tool_copy(tool: BaseTool) -> BaseTool:
-    """Rewrite ``la message targets`` in a tool's description and arg schemas when la CLI is off."""
+    """Rewrite ``la message targets`` / ``la message agents`` in tool copy when la CLI is off."""
     from src.dalton.settings import is_computer_cli_tokens_enabled
 
     if is_computer_cli_tokens_enabled():
         return tool
     updates: dict[str, Any] = {}
     desc = getattr(tool, "description", None)
-    if isinstance(desc, str) and "`la message targets`" in desc:
-        updates["description"] = message_targets_ref(desc)
+    if isinstance(desc, str):
+        rewritten = message_targets_ref(desc)
+        if rewritten != desc:
+            updates["description"] = rewritten
     schema = getattr(tool, "args_schema", None)
     fields = getattr(schema, "model_fields", None) if schema is not None else None
     if fields and any(
-        isinstance(f.description, str) and "`la message targets`" in f.description
+        isinstance(f.description, str) and message_targets_ref(f.description) != f.description
         for f in fields.values()
     ):
         import copy
@@ -272,7 +279,10 @@ def message_targets_tool_copy(tool: BaseTool) -> BaseTool:
 
         new_fields: dict[str, Any] = {}
         for name, field in fields.items():
-            if isinstance(field.description, str) and "`la message targets`" in field.description:
+            if (
+                isinstance(field.description, str)
+                and message_targets_ref(field.description) != field.description
+            ):
                 copied = copy.copy(field)
                 copied.description = message_targets_ref(field.description)
                 new_fields[name] = (field.annotation, copied)

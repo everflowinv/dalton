@@ -26,7 +26,7 @@ from src.server.services import hook_outbox
 from src.server.services.hook_outbox import HookOutboxDrainer
 
 EXECUTOR_MOD = "src.server.services.report_back.handoff.executor"
-RESERVE_MOD = "src.server.services.report_back.handoff.reserve"
+PHANTOMS_MOD = "src.server.services.report_back.handoff.phantoms"
 POINTER_MOD = "src.server.services.report_back.handoff.pointer"
 WAKE_MOD = "src.server.services.report_back.handoff.wake"
 
@@ -54,6 +54,16 @@ def _quiescent_analyst():
         ),
     ) as probe:
         yield probe
+
+
+@pytest.fixture(autouse=True)
+def _clears_cover_their_own_generation():
+    """A clear's run took no newer watch in (``executor.covering_gen``)."""
+    with patch(
+        "src.server.database.runs.lifecycle.run_has_dispatch_gen",
+        AsyncMock(return_value=False),
+    ):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -522,7 +532,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -566,7 +576,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -609,7 +619,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -642,7 +652,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             with pytest.raises(ConnectionError):
@@ -700,7 +710,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -737,7 +747,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
@@ -2639,7 +2649,7 @@ class TestHandoffKeepOnResumable:
         from unittest.mock import create_autospec
 
         from src.server.database.runs import lifecycle as tl_db
-        from src.server.services.report_back.handoff import pointer, reserve
+        from src.server.services.report_back.handoff import phantoms, pointer
         from src.server.contracts.handoff_keys import (
             origin_key,
             user_pending_key,
@@ -2704,7 +2714,7 @@ class TestHandoffKeepOnResumable:
             )
 
             # 2) Same for resolve_orphaned_watch: ORPHAN_RESOLVE_LUA checks awaiting_resume in Lua
-            resolved, _ = await reserve.resolve_orphaned_watch(
+            resolved, _ = await phantoms.resolve_orphaned_watch(
                 cache,
                 "ptc-dash",
                 "cos-home",
