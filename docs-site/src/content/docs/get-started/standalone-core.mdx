@@ -124,15 +124,17 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 
 ### 升级到新版本
 
+从仍在使用 Redis 7.4 缓存的早期版本（首批发行版）升级时，直接按部署手册 §6.3 中「Redis 7.4 → Valkey 8 卷迁移」小节的专用流程操作；其他版本按下面的步骤升级。
+
 先下载并校验新版本发行包（替换为实际版本与地址）：
 
 ```bash
-curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz
-curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz.sha256
-sha256sum -c dalton-core-<版本>.tar.gz.sha256
+curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz &&
+  curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz.sha256 &&
+  sha256sum -c dalton-core-<版本>.tar.gz.sha256
 ```
 
-看到 `dalton-core-<版本>.tar.gz: OK` 后再继续。发行方只提供 `.tar.gz` 时，向发行方索取校验值并用 `sha256sum dalton-core-<版本>.tar.gz` 比对一致后继续。
+看到 `dalton-core-<版本>.tar.gz: OK` 后再继续。发行方只提供 `.tar.gz` 时，确认本次下载成功后，向发行方索取校验值并用 `sha256sum dalton-core-<版本>.tar.gz` 比对一致后继续。
 
 接着解压到新建的临时目录，并在新包目录里运行升级脚本（指向现有部署目录与备份目录）：
 
@@ -150,7 +152,7 @@ NEW_DIR="$(mktemp -d)" &&
 #   --ca-file /etc/dalton/ca.pem
 ```
 
-从仍在使用 Redis 7.4 缓存的早期版本（首批发行版）升级时，先按部署手册 §6.3 的「Redis 7.4 → Valkey 8 卷迁移」步骤操作。本脚本适用于 Compose 托管的 PostgreSQL；使用外部 PostgreSQL 时，先用 `pg_dump` 完成备份再按部署手册手动升级。
+本脚本适用于 Compose 托管的 PostgreSQL；使用外部 PostgreSQL 时，先用 `pg_dump` 完成备份再按部署手册手动升级。
 
 - **升级会保留的内容**：
   - **数据库与文件存储**：保留现有 PostgreSQL 数据卷、MinIO 对象存储卷（或外部 S3 兼容主桶），原地执行数据库迁移；
@@ -162,7 +164,7 @@ NEW_DIR="$(mktemp -d)" &&
   - **旧发行文件与 `.env` 快照**：保存在 `<部署目录>/.upgrade-backup/<时间戳>/`（其中 `.env` 权限为 `0600`）；涉及释放或解锁 `.env` 默认项时，改写前副本保存在 `<部署目录>/.upgrade-backup/.env.pre-unlock-<时间戳>`；
   - **旧镜像标签**：升级前的 `backend`、`edge`、`crawler`（启用渠道网关时含 `channel-gateway`）镜像会保留为 `pre-upgrade-<时间戳>` 标签。
 - **常用可选参数**：启用企业自有或私有 CA 签发的 HTTPS 证书时加 `--ca-file <企业CA根证书.pem>` 完成升级后 HTTPS 探测；需加密备份 `.env` 时加 `--env-passphrase-file <口令文件>`；需显式指定 Compose 项目名时加 `--project-name <项目名>`；需将历史 `.env` 默认项交回网页「集成凭据」管理时加 `--unlock-web-settings`。
-- **失败时怎么回滚**：参数或证书预检失败时，脚本在改动部署目录之前退出，原服务照常运行，修正参数后重新执行即可。进入升级阶段后失败，脚本会在输出末尾打印适用于当前情况的回滚步骤：迁移尚未开始时，脚本会在条件允许时自动恢复旧版发行文件、`.env` 与旧镜像标签并重启原服务，同时保留现有数据卷；数据库表结构已变化时，回滚需要从升级前备份恢复数据库，备份完成之后写入的数据会丢失，先按部署手册核对迁移版本再决定是否回滚。完整的回滚分支与双链迁移核对见发行包内 `docs/dalton/dev-guide/STANDALONE-DEPLOY.md` 的 §6.3「平滑升级与回滚」。
+- **失败时怎么回滚**：参数或证书预检失败时，脚本在改动部署目录之前退出，原服务照常运行，修正参数后重新执行即可。进入升级阶段后失败，脚本会在输出末尾打印适用于当前情况的回滚步骤；按这些步骤和部署手册的迁移版本核对结果选择回滚方式。只有表结构变化无法降级时才需要从升级前备份恢复数据库，这时备份完成之后写入的数据会丢失。完整的回滚分支与双链迁移核对见发行包内 `docs/dalton/dev-guide/STANDALONE-DEPLOY.md` 的 §6.3「平滑升级与回滚」。
 
 ## 七、卸载 / 清理
 
