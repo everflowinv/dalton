@@ -46,8 +46,9 @@ def test_native_overlay_does_not_collide_with_upstream():
     # gpt-6.3-astra{,-oauth} graduated into upstream; gemini-4-neon-{low,medium,high,xhigh}-oauth
     # added; gemini-3.8-flash-{low,medium,high}-oauth, gemini-3-flash-oauth, grok-4.3-oauth,
     # gemini-4-argon-{low,medium,high}-oauth, and gpt-oss-120b-medium-oauth removed;
-    # glm-5.4-plan, glm-5.4, gemini-helium, and gemini-helium-{low,medium,high,xhigh}-oauth added (36).
-    assert len(native_models) == 36
+    # glm-5.4-plan, glm-5.4, gemini-helium, gemini-helium-{low,medium,high,xhigh}-oauth,
+    # and claude-{opus,sonnet}-5-6{,-oauth,-code} added (36 + 6 = 42).
+    assert len(native_models) == 42
     overlap = set(native_models) & set(upstream_models)
     # The Grok subscription keys are Dalton's pinned routes: upstream grew
     # same-named entries on its own grok-oauth (api.x.ai) line, and the
@@ -1460,12 +1461,12 @@ def test_muse_ember_registration_metadata_and_role_policy(monkeypatch: pytest.Mo
         {"llm": {"name": "muse-ember-1.0-oauth"}},
         assist_model="glm-5.3-flash-plan",
         assist_fallback_models=["glm-5.3-plan"],
-        reviewer_models=["claude-opus-5-5-oauth"],
+        reviewer_models=["claude-opus-5-6-oauth"],
         available_models={
             "muse-ember-1.0-oauth",
             "glm-5.3-flash-plan",
             "glm-5.3-plan",
-            "claude-opus-5-5-oauth",
+            "claude-opus-5-6-oauth",
         },
     )
     warning_codes = {w["code"] for w in warnings}
@@ -2386,7 +2387,7 @@ def test_inherit_antigravity_gemini_ratings_leaves_non_antigravity_unchanged():
 
 def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch):
     """Static overlay (native_overlay.json only, without runtime sync file) carries exact calibrated
-    intelligence/speed/plain_language ratings for all 19 entries across the 5 onboarding series,
+    intelligence/speed/plain_language ratings for all 16 entries across the 5 onboarding series,
     and get_model_metadata() surfaces plain_language only for rated models."""
     from src.dalton.llm import overlay as overlay_mod
 
@@ -2407,13 +2408,10 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
         "gemini-4-carbon-low-oauth": (5, 3, 5),
         "gemini-4-carbon-medium-oauth": (5, 3, 5),
         "gemini-4-carbon-high-oauth": (5, 3, 5),
-        # Claude Opus 5.5: intelligence=5, speed unchanged (3; high-oauth=2), plain_language=4
-        "claude-opus-5-5": (5, 3, 4),
-        "claude-opus-5-5-oauth": (5, 3, 4),
-        "claude-opus-5-5-code": (5, 3, 4),
-        "claude-opus-5-5-low-oauth": (5, 3, 4),
-        "claude-opus-5-5-medium-oauth": (5, 3, 4),
-        "claude-opus-5-5-high-oauth": (5, 2, 4),
+        # Claude Opus 5.6: intelligence=5, speed unchanged (3), plain_language=4
+        "claude-opus-5-6": (5, 3, 4),
+        "claude-opus-5-6-oauth": (5, 3, 4),
+        "claude-opus-5-6-code": (5, 3, 4),
         # GPT-6.3 Astra: intelligence=5, speed=2, plain_language=3
         "gpt-6.3-astra": (5, 2, 3),
         "gpt-6.3-astra-oauth": (5, 2, 3),
@@ -2425,7 +2423,7 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
     series_prefixes = (
         "gemini-4-neon",
         "gemini-4-carbon",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
         "gpt-6.3-astra",
         "gpt-6.2-sol",
     )
@@ -2452,16 +2450,24 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
     for candidate in (
         "gemini-4-neon-high-oauth",
         "gemini-4-carbon-medium-oauth",
-        "claude-opus-5-5-oauth",
-        "claude-opus-5-5-medium-oauth",
+        "claude-opus-5-6-oauth",
         "gpt-6.3-astra-oauth",
         "gpt-6.2-sol-oauth",
     ):
         assert candidate in metadata, candidate
         assert metadata[candidate]["plain_language"] == expected_ratings[candidate][2], candidate
+    # The Antigravity Opus 5.5 rows (setup fallback) keep their exact calibrated ratings.
+    for key, (exp_int, exp_spd, exp_pln) in {
+        "claude-opus-5-5-low-oauth": (5, 3, 4),
+        "claude-opus-5-5-medium-oauth": (5, 3, 4),
+        "claude-opus-5-5-high-oauth": (5, 2, 4),
+    }.items():
+        entry = mc.get_model_config(key)
+        assert entry is not None, key
+        assert (entry["intelligence"], entry["speed"], entry["plain_language"]) == (exp_int, exp_spd, exp_pln), key
 
     # Non-five-series models must not carry plain_language.
-    for other in ("gemini-4-hydrogen-low-oauth", "claude-sonnet-5-5-oauth", "grok-4.7-oauth"):
+    for other in ("gemini-4-hydrogen-low-oauth", "claude-sonnet-5-5-oauth", "claude-sonnet-5-6-oauth", "grok-4.7-oauth"):
         entry = mc.get_model_config(other)
         assert entry is not None, other
         assert "plain_language" not in entry, other
@@ -2520,7 +2526,7 @@ def test_agent_config_dalton_merged_fallback_order(monkeypatch):
     merged = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
     assert (merged.get("llm") or {}).get("fallback") == [
         "gemini-4-neon-high-oauth",
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "gpt-6.2-sol-oauth",
         "grok-4.7-oauth",
         "deepseek-flash",

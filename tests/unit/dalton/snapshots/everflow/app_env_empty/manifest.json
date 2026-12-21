@@ -101,14 +101,14 @@
         "gpt-6.2-sol-oauth",
         "gpt-6.1-terra-oauth",
         "claude-fable-5-2-oauth",
-        "claude-opus-5-5-oauth",
-        "claude-sonnet-5-5-oauth",
+        "claude-opus-5-6-oauth",
+        "claude-sonnet-5-6-oauth",
         "grok-4.7-oauth",
         "deepseek-flash"
       ],
       "probe_models": {
         "antigravity-oauth": "gemini-helium-low-oauth",
-        "claude-oauth": "claude-sonnet-5-5-oauth",
+        "claude-oauth": "claude-sonnet-5-6-oauth",
         "codex-oauth": "gpt-6.2-sol-oauth",
         "deepseek": "deepseek-flash",
         "gemini": "gemini-4-neon",
@@ -137,7 +137,7 @@
       "approval_ttl_hours": 168,
       "audit_concurrency": 8,
       "audit_fallback_models": [
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "grok-4.7-oauth"
       ],
       "audit_judge_batch_size": 50,
@@ -152,7 +152,7 @@
         "gpt-6.2-sol-oauth",
         "gemini-4-neon-high-oauth",
         "grok-4.7-oauth",
-        "claude-opus-5-5-oauth"
+        "claude-opus-5-6-oauth"
       ]
     },
     "stop_backup_attach_timeout_s": 60.0,

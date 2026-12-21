@@ -192,7 +192,7 @@ vi.mock('@/hooks/useAllModels', () => ({
           },
           'claude-oauth': {
             display_name: 'Claude',
-            models: ['claude-opus-5-5-oauth'],
+            models: ['claude-opus-5-6-oauth'],
           },
           'codex-oauth': {
             display_name: 'Codex',
@@ -220,7 +220,7 @@ vi.mock('@/hooks/useAllModels', () => ({
           },
           'claude-oauth': {
             display_name: 'Claude',
-            models: ['claude-opus-5-5-oauth'],
+            models: ['claude-opus-5-6-oauth'],
           },
           'codex-oauth': {
             display_name: 'Codex',
@@ -238,7 +238,7 @@ vi.mock('@/hooks/useAllModels', () => ({
       'gemini-helium-high-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
       'gemini-helium-xhigh-oauth': { provider: 'antigravity-oauth', intelligence: 4, speed: 5 },
       'claude-sonnet-5-5-high-oauth': { provider: 'antigravity-oauth', intelligence: 5, speed: 2 },
-      'claude-opus-5-5-oauth': { display_name: 'Claude Opus 5.5', provider: 'claude-oauth', intelligence: 5, speed: 3 },
+      'claude-opus-5-6-oauth': { display_name: 'Claude Opus 5.6', provider: 'claude-oauth', intelligence: 5, speed: 3 },
       'claude-opus-5-5-medium-oauth': { provider: 'antigravity-oauth', intelligence: 5, speed: 3 },
       'gpt-6.3-astra-oauth': { display_name: 'GPT-6.3 Astra', provider: 'codex-oauth', intelligence: 5, speed: 3 },
       'gpt-6.2-sol-oauth': { display_name: 'GPT-6.2 Sol', provider: 'codex-oauth', intelligence: 5, speed: 3 },
@@ -339,7 +339,7 @@ vi.mock('@/hooks/useAllModels', () => ({
         'gemini-helium-high-oauth': 'subscription:antigravity-oauth',
         'gemini-helium-xhigh-oauth': 'subscription:antigravity-oauth',
         'claude-sonnet-5-5-high-oauth': 'subscription:antigravity-oauth',
-        'claude-opus-5-5-oauth': 'subscription:claude-oauth',
+        'claude-opus-5-6-oauth': 'subscription:claude-oauth',
         'claude-opus-5-5-medium-oauth': 'subscription:antigravity-oauth',
         'gpt-6.3-astra-oauth': 'subscription:codex-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
@@ -651,7 +651,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
             'claude-code-sonnet',
           ],
         },
-        'claude-oauth': { models: ['claude-opus-5-5-oauth'] },
+        'claude-oauth': { models: ['claude-opus-5-6-oauth'] },
         'codex-oauth': { models: ['gpt-6.2-sol-oauth', 'gpt-6.3-astra-oauth'] },
       },
       slotModels: [
@@ -659,7 +659,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-carbon-medium-oauth',
         'gemini-4-hydrogen-low-oauth',
         'gemini-helium-low-oauth',
-        'claude-opus-5-5-oauth',
+        'claude-opus-5-6-oauth',
         'gpt-6.3-astra-oauth',
         'gpt-6.2-sol-oauth',
         'credits-only-model',
@@ -669,7 +669,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-carbon-medium-oauth': 'subscription:antigravity-oauth',
         'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth',
         'gemini-helium-low-oauth': 'subscription:antigravity-oauth',
-        'claude-opus-5-5-oauth': 'subscription:claude-oauth',
+        'claude-opus-5-6-oauth': 'subscription:claude-oauth',
         'gpt-6.3-astra-oauth': 'subscription:codex-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
         'credits-only-model': 'credits',
@@ -681,7 +681,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
         'gemini-4-carbon-medium-oauth': { intelligence: 5, speed: 3 },
         'gemini-4-hydrogen-low-oauth': { intelligence: 4, speed: 5 },
         'gemini-helium-low-oauth': { intelligence: 4, speed: 5 },
-        'claude-opus-5-5-oauth': { intelligence: 5, speed: 3 },
+        'claude-opus-5-6-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.3-astra-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.2-sol-oauth': { intelligence: 5, speed: 3 },
         'credits-only-model': { intelligence: 5, speed: 5 },
@@ -698,7 +698,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect(result.list).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);
@@ -718,7 +718,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect(radios.map((r) => r.value)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);
@@ -740,7 +740,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect([...fetchSelect.options].map((o) => o.value).filter(Boolean)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);
@@ -853,7 +853,7 @@ describe('Dalton SetupWizard external & internal member flows', () => {
     expect(fetchGroupOptions).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);

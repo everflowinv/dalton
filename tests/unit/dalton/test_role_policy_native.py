@@ -203,6 +203,7 @@ def test_glm_coding_role_policy_main_roles() -> None:
             cfg,
             available_models={
                 "claude-opus-5-5-oauth",
+                "claude-opus-5-6-oauth",  # publish.reviewer_models / audit_fallback_models
                 "gemini-4-hydrogen-low-oauth",
                 "gemini-helium-medium-oauth",  # publish.audit_model
                 "grok-4.7-oauth",  # publish.audit_fallback_models

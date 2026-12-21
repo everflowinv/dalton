@@ -365,11 +365,11 @@ class TestCoreAndEverflowOverlayParity:
             "fmp",
         ]
         assert agent_dalton["search_api"] == "serper"
-        assert agent_dalton["llm"]["name"] == "claude-opus-5-5-oauth"
+        assert agent_dalton["llm"]["name"] == "gemini-4-neon-high-oauth"
         assert dalton_cfg_dalton.artifact_publishing.enabled is False
         assert dalton_cfg_dalton.network.fake_ip_cidrs == ["28.0.0.0/8", "198.18.0.0/15"]
         assert dalton_cfg_dalton.timezone == "Asia/Shanghai"
-        assert role_cfg_dalton["llm"]["name"] == "claude-opus-5-5-oauth"
+        assert role_cfg_dalton["llm"]["name"] == "gemini-4-neon-high-oauth"
 
         _set_profile_env(monkeypatch, app_env="", dalton_profile=None)
         infra_empty = load_infrastructure_config(str(REPO_ROOT / "config.yaml"))
@@ -389,7 +389,7 @@ class TestCoreAndEverflowOverlayParity:
         assert dalton_cfg_empty.model_dump(mode="json") == dalton_cfg_dalton.model_dump(
             mode="json"
         )
-        assert role_cfg_empty["llm"]["name"] == "claude-opus-5-5-oauth"
+        assert role_cfg_empty["llm"]["name"] == "gemini-4-neon-high-oauth"
         assert role_cfg_empty["subagents"]["definitions"]["research"]["model"] == "gemini-helium-high-oauth"
 
 

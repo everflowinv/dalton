@@ -44,7 +44,7 @@ export interface DaltonCandidateEntry {
 export const DALTON_SETUP_CANDIDATES: readonly DaltonCandidateEntry[] = [
   { primary: 'gemini-4-neon-high-oauth' },
   { primary: 'gemini-4-carbon-medium-oauth' },
-  { primary: 'claude-opus-5-5-oauth', fallback: 'claude-opus-5-5-medium-oauth' },
+  { primary: 'claude-opus-5-6-oauth', fallback: 'claude-opus-5-5-medium-oauth' },
   { primary: 'gpt-6.3-astra-oauth' },
   { primary: 'gpt-6.2-sol-oauth' },
 ];

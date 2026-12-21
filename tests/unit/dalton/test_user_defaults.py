@@ -39,8 +39,8 @@ EXPECTED_EVERFLOW_FAVORITES = [
     "gpt-6.2-sol-oauth",
     "gpt-6.1-terra-oauth",
     "claude-fable-5-2-oauth",
-    "claude-opus-5-5-oauth",
-    "claude-sonnet-5-5-oauth",
+    "claude-opus-5-6-oauth",
+    "claude-sonnet-5-6-oauth",
     "grok-4.7-oauth",
     "deepseek-flash",
 ]

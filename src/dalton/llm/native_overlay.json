@@ -1000,6 +1000,233 @@
       "intelligence": 4,
       "speed": 4,
       "plain_language": 5
+    },
+    "claude-opus-5-6": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-opus-5-6",
+      "provider": "anthropic",
+      "display_name": "Claude Opus 5.6",
+      "visible": true,
+      "speed": 3,
+      "intelligence": 5,
+      "plain_language": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-sonnet-5-6": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-sonnet-5-6",
+      "provider": "anthropic",
+      "display_name": "Claude Sonnet 5.6",
+      "visible": true,
+      "speed": 4,
+      "intelligence": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-opus-5-6-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-opus-5-6",
+      "provider": "claude-oauth",
+      "display_name": "Claude Opus 5.6",
+      "visible": true,
+      "speed": 3,
+      "intelligence": 5,
+      "plain_language": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-sonnet-5-6-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-sonnet-5-6",
+      "provider": "claude-oauth",
+      "display_name": "Claude Sonnet 5.6",
+      "visible": true,
+      "speed": 4,
+      "intelligence": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-opus-5-6-code": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-opus-5-6",
+      "provider": "claude-code",
+      "display_name": "Claude Opus 5.6",
+      "visible": true,
+      "speed": 3,
+      "intelligence": 5,
+      "plain_language": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000
+      },
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-sonnet-5-6-code": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-sonnet-5-6",
+      "provider": "claude-code",
+      "display_name": "Claude Sonnet 5.6",
+      "visible": true,
+      "speed": 4,
+      "intelligence": 4,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000
+      },
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
     }
   },
   "model_overrides": {
@@ -1027,15 +1254,6 @@
     "gemini-4-hydrogen": {
       "display_name": "Gemini Hydrogen",
       "compaction_profile": "expansive"
-    },
-    "claude-opus-5-5": {
-      "plain_language": 4
-    },
-    "claude-opus-5-5-oauth": {
-      "plain_language": 4
-    },
-    "claude-opus-5-5-code": {
-      "plain_language": 4
     },
     "gpt-6.3-astra": {
       "visible": false,
@@ -1218,6 +1436,40 @@
           },
           "context_window": 131072,
           "max_output": 32768
+        }
+      ],
+      "anthropic": [
+        {
+          "id": "claude-opus-5-6",
+          "name": "Claude Opus 5.6",
+          "is_reasoning": true,
+          "description": "Claude Opus 5.6 model",
+          "pricing": {
+            "input": 4.0,
+            "cached_input": 0.2,
+            "cache_5m": 5.0,
+            "cache_1h": 8.0,
+            "output": 20.0,
+            "unit": "per_1m_tokens"
+          },
+          "context_window": 1000000,
+          "max_output": 128000
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "name": "Claude Sonnet 5.6",
+          "is_reasoning": true,
+          "description": "Claude Sonnet 5.6 model",
+          "pricing": {
+            "input": 2.0,
+            "cached_input": 0.1,
+            "cache_5m": 2.5,
+            "cache_1h": 4.0,
+            "output": 10.0,
+            "unit": "per_1m_tokens"
+          },
+          "context_window": 1000000,
+          "max_output": 128000
         }
       ]
     },
@@ -1549,6 +1801,16 @@
       "billing": "cash",
       "tool_calling": true
     },
+    "claude-opus-5-6": {
+      "family": "anthropic-claude",
+      "billing": "cash",
+      "tool_calling": true
+    },
+    "claude-sonnet-5-6": {
+      "family": "anthropic-claude",
+      "billing": "cash",
+      "tool_calling": true
+    },
     "claude-haiku-5-5": {
       "family": "anthropic-claude",
       "billing": "cash",
@@ -1718,6 +1980,30 @@
       "tool_calling": true,
       "notional_ref": "claude-sonnet-5-5"
     },
+    "claude-opus-5-6-oauth": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-opus-5-6"
+    },
+    "claude-sonnet-5-6-oauth": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-sonnet-5-6"
+    },
+    "claude-opus-5-6-code": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-opus-5-6"
+    },
+    "claude-sonnet-5-6-code": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-sonnet-5-6"
+    },
     "claude-haiku-5-5-oauth": {
       "family": "anthropic-claude",
       "billing": "subscription",
@@ -1766,7 +2052,7 @@
   "curated_setup_defaults": [
     "gemini-4-neon-high-oauth",
     "gemini-4-carbon-medium-oauth",
-    "claude-opus-5-5-oauth",
+    "claude-opus-5-6-oauth",
     "gpt-6.3-astra-oauth",
     "gpt-6.2-sol-oauth"
   ],

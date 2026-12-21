@@ -197,8 +197,6 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/providers/muse/oauth.py", "muse-build/0.1.0"): "Required Meta Muse OAuth User-Agent header",
     ("llm/providers/muse/oauth.py", "muse-code/launcher-1.4.12"): "Required Meta Muse OAuth launcher header",
     # Fallback nominal rate table in budget/service.py when models.json price card is unavailable
-    ("llm/notional_pricing.py", "claude-opus-5-5-high-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
-    ("llm/notional_pricing.py", "claude-opus-5-5-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gemini-4-neon-low-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gemini-4-neon-medium-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
     ("llm/notional_pricing.py", "gemini-4-neon-high-oauth"): "Fallback nominal rate in _notional_price_index when models.json price card is unavailable",
@@ -262,7 +260,7 @@ def test_settings_defaults_empty_when_dalton_yaml_missing_and_single_assist_sour
     assert "ocb-deepseek-deepseek-flash" not in settings_mod.get_assist_fallback_models()
     assert real_settings.publish.audit_model == "gemini-helium-medium-oauth"
     assert real_settings.publish.audit_fallback_models == [
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "grok-4.7-oauth",
     ]
     assert real_settings.publish.audit_timeout_s == 300.0
@@ -281,7 +279,7 @@ def test_settings_defaults_empty_when_dalton_yaml_missing_and_single_assist_sour
 
     assert mp_mod.dalton_model_default("dalton_audit_model") == "gemini-helium-medium-oauth"
     assert mp_mod.dalton_model_default("dalton_audit_fallback_models") == [
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "grok-4.7-oauth",
     ]
     assert mp_mod.dalton_model_default("dalton_audit_timeout_s") == 300
@@ -318,7 +316,7 @@ async def test_saved_member_preferences_do_not_override_system_defaults(
     yaml_settings = settings_mod.get_dalton_settings()
     assert await mp_mod.resolve_dalton_audit_model("user-member") == yaml_settings.publish.audit_model
     assert await mp_mod.resolve_dalton_audit_fallback_models("user-member") == [
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "grok-4.7-oauth",
     ]
     assert (
@@ -390,7 +388,7 @@ async def test_assist_and_reviewer_use_dalton_model_pref_and_fail_cleanly_when_u
     assert await assist_mod.resolve_assist_fallback_models(
         role="audit_fallback", user_id="user-custom"
     ) == [
-        "claude-opus-5-5-oauth",
+        "claude-opus-5-6-oauth",
         "grok-4.7-oauth",
     ]
 
@@ -533,9 +531,9 @@ async def test_restore_probe_models_budget_fallback_and_complete_empty_model_gua
     # 1. _pick_probe_model reads from dalton.yaml models.probe_models table
     assert (
         ps_mod._pick_probe_model(
-            "claude-oauth", ["claude-sonnet-5-5-oauth", "claude-opus-5-5-oauth"], {}
+            "claude-oauth", ["claude-sonnet-5-6-oauth", "claude-opus-5-6-oauth"], {}
         )
-        == "claude-sonnet-5-5-oauth"
+        == "claude-sonnet-5-6-oauth"
     )
     assert (
         ps_mod._pick_probe_model(
@@ -691,7 +689,7 @@ async def test_caller_custom_model_shadows_the_yaml_default(
     prefs_by_user: dict[str, Any] = {
         "user-member": {
             "model_preference": {
-                "custom_models": [{"name": "claude-opus-5-5-oauth", "model_id": "custom-opus"}],
+                "custom_models": [{"name": "claude-opus-5-6-oauth", "model_id": "custom-opus"}],
             }
         },
     }
@@ -716,7 +714,7 @@ async def test_caller_custom_model_shadows_the_yaml_default(
     # The yaml audit model itself shadowed -> unconfigured, and assist_json refuses cleanly.
     prefs_by_user["user-member"]["model_preference"] = {
         "custom_models": [
-            {"name": "claude-opus-5-5-oauth", "model_id": "custom-opus"},
+            {"name": "claude-opus-5-6-oauth", "model_id": "custom-opus"},
             {"name": "gemini-helium-medium-oauth", "model_id": "custom-helium"},
         ],
     }
@@ -846,7 +844,7 @@ async def test_audit_entry_points_use_yaml_audit_settings(
     assert {c["task"] for c in seen_calls} == {"audit.judge"}
     for call in seen_calls:
         assert call["model"] == "gemini-helium-medium-oauth"
-        assert call["fallback_models"] == ["claude-opus-5-5-oauth", "grok-4.7-oauth"]
+        assert call["fallback_models"] == ["claude-opus-5-6-oauth", "grok-4.7-oauth"]
         assert call["timeout_s"] == 90.0
         assert call["deadline"] is not None
 
