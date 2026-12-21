@@ -401,6 +401,44 @@ def test_probe_provider_executes_via_dalton_complete_and_checks_pong(
     assert body2["error_kind"] == "unexpected_reply"
 
 
+def test_probe_provider_endpoint_forwards_model_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.dalton.app.router as router_mod
+
+    probe_spy = create_autospec(
+        router_mod.probe_provider,
+        return_value={
+            "ok": True,
+            "provider": "xai",
+            "model": "grok-4.7",
+            "latency_ms": 10,
+            "reply": "PONG",
+            "error_kind": None,
+            "message": "ok",
+        },
+    )
+    monkeypatch.setattr(router_mod, "probe_provider", probe_spy)
+
+    resp = client.post("/api/v1/dalton/providers/xai/probe", json={"model_key": "grok-4.7"})
+    assert resp.status_code == 200
+    probe_spy.assert_awaited_once_with(
+        user_id="local-dev-user",
+        provider="xai",
+        model_key="grok-4.7",
+    )
+
+    probe_spy.reset_mock()
+    resp_empty = client.post("/api/v1/dalton/providers/xai/probe", json={})
+    assert resp_empty.status_code == 200
+    probe_spy.assert_awaited_once_with(
+        user_id="local-dev-user",
+        provider="xai",
+        model_key=None,
+    )
+
+
 def test_providers_status_reads_real_byok_dict_shape(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
