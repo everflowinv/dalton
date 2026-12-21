@@ -2720,7 +2720,7 @@ export function TeamModelEditSheet({
                             id="task-cost-ref"
                             value={taskCostRefModel}
                             onChange={(e) => setTaskCostRefModel(e.target.value)}
-                            placeholder="claude-sonnet-5-5"
+                            placeholder="claude-sonnet-5-6"
                             className={inputCls}
                             data-testid="edit-model-task-cost-ref-input"
                           />

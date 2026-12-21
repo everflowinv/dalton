@@ -45,7 +45,7 @@ describe('daltonSetup candidate list & background defaults', () => {
       'gemini-4-hydrogen-low-oauth',
       'claude-opus-5-5-medium-oauth',
       'gpt-6.3-astra-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gemini-4-carbon-medium-oauth',
       'gemini-4-neon-high-oauth',
       'claude-sonnet-5-5-high-oauth',
@@ -53,13 +53,13 @@ describe('daltonSetup candidate list & background defaults', () => {
     expect(resolveDaltonSetupCandidates(available)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);
   });
 
-  it('falls back to claude-opus-5-5-medium-oauth when claude-opus-5-5-oauth is unavailable', () => {
+  it('falls back to claude-opus-5-5-medium-oauth when claude-opus-5-6-oauth is unavailable', () => {
     const available = [
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
@@ -120,7 +120,7 @@ describe('daltonSetup candidate list & background defaults', () => {
     const curated = filterDaltonCuratedModels(
       {
         'codex-oauth': { display_name: 'Codex', models: ['gpt-6.2-sol-oauth', 'gpt-6.3-astra-oauth', 'gpt-5'] },
-        'claude-oauth': { display_name: 'Claude', models: ['claude-opus-5-5-oauth', 'claude-sonnet-5-5-oauth'] },
+        'claude-oauth': { display_name: 'Claude', models: ['claude-opus-5-6-oauth', 'claude-sonnet-5-6-oauth'] },
         'antigravity-oauth': {
           display_name: 'Antigravity',
           models: ['gemini-4-hydrogen-low-oauth', 'gemini-4-carbon-medium-oauth', 'gemini-4-neon-high-oauth'],
@@ -132,7 +132,7 @@ describe('daltonSetup candidate list & background defaults', () => {
     expect(Object.values(curated).flatMap((g) => g.models ?? [])).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);
@@ -149,7 +149,7 @@ describe('daltonSetup candidate list & background defaults', () => {
       'claude-sonnet-5-5-high-oauth',
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'claude-opus-5-5-medium-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
@@ -158,7 +158,7 @@ describe('daltonSetup candidate list & background defaults', () => {
       models: 'langalpha_models',
       offered: {
         'codex-oauth': { models: ['gpt-6.2-sol-oauth', 'gpt-6.3-astra-oauth'] },
-        'claude-oauth': { models: ['claude-opus-5-5-oauth'] },
+        'claude-oauth': { models: ['claude-opus-5-6-oauth'] },
         'antigravity-oauth': {
           models: [
             'gemini-4-hydrogen-low-oauth',
@@ -183,7 +183,7 @@ describe('daltonSetup candidate list & background defaults', () => {
         'gemini-helium-medium-oauth': 'subscription:antigravity-oauth',
         'gemini-helium-high-oauth': 'subscription:antigravity-oauth',
         'gemini-helium-xhigh-oauth': 'subscription:antigravity-oauth',
-        'claude-opus-5-5-oauth': 'subscription:claude-oauth',
+        'claude-opus-5-6-oauth': 'subscription:claude-oauth',
         'gpt-6.3-astra-oauth': 'subscription:codex-oauth',
         'gpt-6.2-sol-oauth': 'subscription:codex-oauth',
       },
@@ -196,7 +196,7 @@ describe('daltonSetup candidate list & background defaults', () => {
         'gemini-helium-medium-oauth': { intelligence: 4, speed: 5 },
         'gemini-helium-high-oauth': { intelligence: 4, speed: 5 },
         'gemini-helium-xhigh-oauth': { intelligence: 4, speed: 5 },
-        'claude-opus-5-5-oauth': { intelligence: 5, speed: 3 },
+        'claude-opus-5-6-oauth': { intelligence: 5, speed: 3 },
         'gpt-6.3-astra-oauth': { intelligence: 5, speed: 2 },
         'gpt-6.2-sol-oauth': { intelligence: 4, speed: 3 },
       },
@@ -211,7 +211,7 @@ describe('daltonSetup candidate list & background defaults', () => {
     expect(result.list).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
-      'claude-opus-5-5-oauth',
+      'claude-opus-5-6-oauth',
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ]);

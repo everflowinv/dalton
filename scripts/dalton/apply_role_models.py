@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.lead_model:
         cfg.setdefault("llm", {})["name"] = args.lead_model
 
-    lead_model = str((cfg.get("llm") or {}).get("name") or "claude-opus-5-5-oauth")
+    lead_model = str((cfg.get("llm") or {}).get("name") or "claude-opus-5-6-oauth")
     candidates = list(get_dalton_settings().publish.reviewer_models)
 
     availability_report = {}

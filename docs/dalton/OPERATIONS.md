@@ -347,6 +347,11 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
   --from gpt-6-astra-oauth --to gpt-6.2-astra-oauth \
   --actor-user-id <内部成员或管理员 user_id> \
   --apply
+
+# 例：Claude 5.5 → 5.6（同样先跑计划模式，确认后再加 --apply 与 --actor-user-id）
+.venv/bin/python scripts/dalton/ops/switch_model_refs.py \
+  --from claude-opus-5-5-oauth --to claude-opus-5-6-oauth \
+  --from claude-sonnet-5-5-oauth --to claude-sonnet-5-6-oauth
 ```
 
 - **先计划后写入**：默认不加 `--apply` 为只读计划模式；写入前会校验 `scope='company'` 是否提供了合法的 `--actor-user-id`（经 `is_internal_or_admin` 校验为内部成员或管理员），缺失或无权限会在写入任何数据前报错退出。
