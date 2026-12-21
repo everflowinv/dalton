@@ -303,9 +303,12 @@ def generate_batch2_contract_fixtures(
             CapabilityId.CHANNEL_WEIXIN,
         ),
     )
+    from src.dalton.capability_parts import guards as capability_guards
+
     monkeypatch.setattr(
-        "src.dalton.capability_parts.guards.require_capability",
-        lambda *_caps: None,
+        capability_guards,
+        "require_capability",
+        create_autospec(capability_guards.require_capability, return_value=None),
     )
     monkeypatch.setattr(
         ccs,

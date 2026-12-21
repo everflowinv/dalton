@@ -61,44 +61,21 @@ _FEISHU_TOKEN_INVALID_CODES: frozenset[int] = frozenset({99991661, 99991663, 999
 _MAX_UDS_LINE_BYTES = 2 * 1024 * 1024
 
 
-def _load_feishu_mail_codec() -> Any:
-    """Load shared pure-stdlib Feishu Mail codec from ``src/dalton/integrations/feishu_mail_codec.py``."""
-    try:
-        from src.dalton.integrations import feishu_mail_codec as mod
-
-        return mod
-    except ImportError:
-        path = (
-            Path(__file__).resolve().parents[2]
-            / "src"
-            / "dalton"
-            / "integrations"
-            / "feishu_mail_codec.py"
-        )
-        spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_codec", path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
-
-_FEISHU_MAIL_CODEC = _load_feishu_mail_codec()
-_MAX_ATTACHMENT_BYTES: int = _FEISHU_MAIL_CODEC.FEISHU_MAIL_MAX_ATTACHMENT_BYTES
-_BoundedAttachmentCollector = _FEISHU_MAIL_CODEC.BoundedAttachmentCollector
-
-
-def _load_reason_codes() -> tuple[Callable[[object], bool], str]:
-    """Reason-code check shared with the attachment client (``research_runtime/scripts/feishu_mail_proxy_codes.py``)."""
+def _load_reason_codes() -> tuple[Callable[[object], bool], str, Callable[[], Any]]:
+    """Shared helpers loaded from ``research_runtime/scripts/feishu_mail_proxy_codes.py``."""
     path = Path(__file__).resolve().parent / "research_runtime" / "scripts" / "feishu_mail_proxy_codes.py"
     spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_proxy_codes", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.is_proxy_reason_code, str(mod.BACKEND_ERROR_CODE)
+    return mod.is_proxy_reason_code, str(mod.BACKEND_ERROR_CODE), mod.load_feishu_mail_codec
 
 
 # Backend codes outside the shared list are reported as ``backend_error`` so free text never leaves the proxy.
-_is_proxy_reason_code, _BACKEND_ERROR_CODE = _load_reason_codes()
+_is_proxy_reason_code, _BACKEND_ERROR_CODE, _load_feishu_mail_codec = _load_reason_codes()
+_FEISHU_MAIL_CODEC = _load_feishu_mail_codec()
+_MAX_ATTACHMENT_BYTES: int = _FEISHU_MAIL_CODEC.FEISHU_MAIL_MAX_ATTACHMENT_BYTES
+_BoundedAttachmentCollector = _FEISHU_MAIL_CODEC.BoundedAttachmentCollector
 _TRANSPORT_ERROR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 

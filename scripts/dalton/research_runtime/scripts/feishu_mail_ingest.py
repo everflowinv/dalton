@@ -21,7 +21,6 @@ from datetime import datetime, timedelta, timezone
 from email import utils as email_utils
 import hashlib
 import html as html_mod
-import importlib.util
 import json
 import logging
 import os
@@ -34,29 +33,10 @@ import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from feishu_mail_proxy_codes import is_proxy_reason_code as _is_proxy_reason_code
-
-
-def _load_feishu_mail_codec() -> Any:
-    """Load shared pure-stdlib Feishu Mail codec from ``src/dalton/integrations/feishu_mail_codec.py``."""
-    try:
-        from src.dalton.integrations import feishu_mail_codec as mod
-
-        return mod
-    except ImportError:
-        path = (
-            Path(__file__).resolve().parents[4]
-            / "src"
-            / "dalton"
-            / "integrations"
-            / "feishu_mail_codec.py"
-        )
-        spec = importlib.util.spec_from_file_location("_dalton_feishu_mail_codec", path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
+from feishu_mail_proxy_codes import (
+    is_proxy_reason_code as _is_proxy_reason_code,
+    load_feishu_mail_codec as _load_feishu_mail_codec,
+)
 
 _FEISHU_MAIL_CODEC = _load_feishu_mail_codec()
 _pad_b64url = _FEISHU_MAIL_CODEC.pad_b64url
