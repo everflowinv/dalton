@@ -27,6 +27,7 @@ from __future__ import annotations
 from typing import Any, Required, TypedDict
 
 from harness.agent.tools.plan import PLAN_ARTIFACT_TYPE
+from src.dalton import legacy_widget_replay  # DALTON-HOOK(channel-deep-links)
 from src.server.database.replay_facts import LEGACY_KEY
 from src.server.services.history.projector import todo_plan_payload
 from src.server.services.history.replay import facts as replay_facts
@@ -279,9 +280,7 @@ def apply(
     upgraded = _upgrade_widgets(turn_items, stored_widgets)
     for k, idx in upgraded.items():
         index["widget", k] = idx
-        stored_id = stored_widgets[k][0]
-        if stored_id is not None and ("artifact", stored_id) not in index:
-            index["artifact", stored_id] = idx
+        legacy_widget_replay.index_stored_widget_artifact(index, stored_widgets, k, idx)  # DALTON-HOOK(channel-deep-links)
 
     results = merge.get("results") or {}
     if results:
@@ -359,78 +358,21 @@ def apply(
     return merged
 
 
-def _widget_payload_id(data: dict[str, Any]) -> str | None:
-    payload = data.get("payload")
-    if not isinstance(payload, dict):
-        return None
-    widget_id = payload.get("widget_id")
-    return widget_id if isinstance(widget_id, str) and widget_id else None
-
-
 def _upgrade_widgets(
     turn_items: list[dict[str, Any]], stored_widgets: list[list[Any]]
 ) -> dict[int, int]:
     """Give each projected widget its stored payload; the position of each
     payload taken.
 
-    A payload goes to the projected widget it names — matching either the
-    projected ``artifact_id`` (tool call id) or, for archives recorded before
-    widget artifacts switched to call ids, ``payload.widget_id`` (while
-    preserving the projected call id). One that named none (the projection did
-    not emit its widget when the facts were resolved) takes the first widget no
-    payload names between the widgets its stored neighbours took: both streams
-    order widgets by tool execution, and the live artifact id is random.
+    A payload goes to the projected widget it names. One that named none
+    (the projection did not emit its widget when the facts were resolved)
+    takes the first widget no payload names between the widgets its stored
+    neighbours took: both streams order widgets by tool execution, and the
+    live artifact id is random.
     """
     projected = [
         idx
         for idx, item in enumerate(turn_items)
         if widgets._is_widget(item["event"], item["data"])
     ]
-    named = {
-        artifact_id: k
-        for k, (artifact_id, _data) in enumerate(stored_widgets)
-        if artifact_id is not None
-    }
-    by_widget_id: dict[str, int] = {}
-    for k, (artifact_id, data) in enumerate(stored_widgets):
-        if artifact_id is None or not isinstance(data, dict):
-            continue
-        wid = _widget_payload_id(data)
-        if wid is not None and wid not in by_widget_id:
-            by_widget_id[wid] = k
-    taken: dict[int, int] = {}  # stored payload -> projected position
-    keep_projected_id: set[int] = set()
-    unnamed: list[int] = []
-    for idx in projected:
-        data = turn_items[idx]["data"]
-        k = named.get(data.get("artifact_id"))
-        matched_by_widget_id = False
-        if k is None:
-            wid = _widget_payload_id(data)
-            if wid is not None:
-                k = named.get(wid)
-                if k is None:
-                    k = by_widget_id.get(wid)
-                matched_by_widget_id = k is not None
-        if k is None:
-            unnamed.append(idx)
-        elif k not in taken:
-            taken[k] = idx
-            if matched_by_widget_id:
-                keep_projected_id.add(k)
-    for k, (artifact_id, _data) in enumerate(stored_widgets):
-        if artifact_id is not None:
-            continue
-        after = max((idx for j, idx in taken.items() if j < k), default=-1)
-        before = min((idx for j, idx in taken.items() if j > k), default=len(turn_items))
-        idx = next((idx for idx in unnamed if after < idx < before), None)
-        if idx is not None:
-            unnamed.remove(idx)
-            taken[k] = idx
-    for k, idx in taken.items():
-        projected_id = turn_items[idx]["data"].get("artifact_id")
-        upgraded = dict(stored_widgets[k][1])
-        if k in keep_projected_id and projected_id is not None:
-            upgraded["artifact_id"] = projected_id
-        turn_items[idx]["data"] = upgraded
-    return taken
+    return legacy_widget_replay.upgrade_widgets_with_legacy_ids(turn_items, stored_widgets, projected)  # DALTON-HOOK(channel-deep-links)

@@ -23,7 +23,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit, urlunsplit
 
 import boto3
 from botocore.config import Config
@@ -37,12 +36,16 @@ try:
     from src.dalton.storage_bucket_rules import (
         BucketRuleError,
         BucketRuleVerificationError,
+        CORE_ALLOWED_STORAGE_PROVIDERS as CORE_ALLOWED_PROVIDERS,
+        CORE_DEFAULT_ENDPOINT_URL as BUILTIN_MINIO_ENDPOINT,
+        CORE_DEFAULT_MAIN_BUCKET,
         ROLE_MAIN,
         ROLE_SECONDARY,
         RULE_ID_TRANSCRIPTION_AUDIO_EXPIRE,
         apply_bucket_rules,
         merge_lifecycle_rules,
         normalize_key_prefix,
+        normalize_storage_endpoint_url as _normalize_endpoint,
         normalize_storage_key_prefix,
         verify_lifecycle_rules,
     )
@@ -50,19 +53,19 @@ except ImportError:
     from dalton.storage_bucket_rules import (  # type: ignore[no-redef]
         BucketRuleError,
         BucketRuleVerificationError,
+        CORE_ALLOWED_STORAGE_PROVIDERS as CORE_ALLOWED_PROVIDERS,
+        CORE_DEFAULT_ENDPOINT_URL as BUILTIN_MINIO_ENDPOINT,
+        CORE_DEFAULT_MAIN_BUCKET,
         ROLE_MAIN,
         ROLE_SECONDARY,
         RULE_ID_TRANSCRIPTION_AUDIO_EXPIRE,
         apply_bucket_rules,
         merge_lifecycle_rules,
         normalize_key_prefix,
+        normalize_storage_endpoint_url as _normalize_endpoint,
         normalize_storage_key_prefix,
         verify_lifecycle_rules,
     )
-
-BUILTIN_MINIO_ENDPOINT = "http://minio:9000"
-CORE_DEFAULT_MAIN_BUCKET = "dalton-storage"
-CORE_ALLOWED_PROVIDERS = frozenset({"s3", "none"})
 
 
 def _env(primary: str, *fallbacks: str, default: str = "") -> str:
@@ -97,28 +100,6 @@ def _resolve_builtin_minio_credentials(*, allow_storage_fallback: bool) -> tuple
         if ak and sk:
             return ak, sk
     return "", ""
-
-
-def _normalize_endpoint(url: str | None) -> str:
-    raw = (url or "").strip().rstrip("/")
-    if not raw:
-        return ""
-    try:
-        has_scheme = "://" in raw
-        parts = urlsplit(raw if has_scheme else f"//{raw}")
-        if parts.hostname is not None:
-            host = parts.hostname.lower()
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            port = parts.port
-            netloc = f"{host}:{port}" if port is not None else host
-            path = parts.path.rstrip("/") if not (parts.query or parts.fragment) else parts.path
-            if has_scheme:
-                return urlunsplit((parts.scheme.lower(), netloc, path, parts.query, parts.fragment))
-            return urlunsplit(("", netloc, path, parts.query, parts.fragment)).lstrip("/")
-    except Exception:
-        pass
-    return raw.lower()
 
 
 def _format_sdk_error(exc: BaseException, *, operation: str) -> str:

@@ -9,6 +9,13 @@ brand:
   # Name of the chat bot (Feishu / Discord) in UI copy; empty follows the brand name.
   bot_name: "Dalton"
 
+# Pre-login SPA behavioral flags served by /api/v1/dalton/public-config.
+public_config:
+  # Only Everflow starts the onboarding interview on its own; Core waits for a click.
+  onboarding_auto_start: true
+  # Everflow members get setup models only from the curated list; Core brings own keys.
+  curated_empty_means_no_models: true
+
 colleague_dispatch:
   enabled: false
 

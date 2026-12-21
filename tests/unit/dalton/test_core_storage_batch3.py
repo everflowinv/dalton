@@ -2121,3 +2121,47 @@ def test_restore_asr_jobs_detects_transcription_without_pipefail_sigpipe(
     )
     assert "run:transcription" in events
     assert "up:-d" in events
+
+
+def test_storage_bucket_and_endpoint_rules_share_single_source() -> None:
+    from scripts.standalone import minio_init, storage_config as standalone_sc
+    from src.dalton import storage_bucket_rules as sbr, storage_config as backend_sc
+
+    assert standalone_sc.resolve_storage_bucket_name is sbr.resolve_storage_bucket_name
+    assert backend_sc.resolve_storage_bucket_name is sbr.resolve_storage_bucket_name
+    assert standalone_sc._norm_ep is sbr.normalize_storage_endpoint_url
+    assert minio_init._normalize_endpoint is sbr.normalize_storage_endpoint_url
+
+    # Backend honors legacy S3_BUCKET_NAME; standalone rejects it separately and skips legacy fallback.
+    assert (
+        sbr.resolve_storage_bucket_name("s3", env={"S3_BUCKET_NAME": "legacy-b"}, apply_core_defaults=True)
+        == "legacy-b"
+    )
+    assert (
+        sbr.resolve_storage_bucket_name(
+            "s3",
+            env={"S3_BUCKET_NAME": "legacy-b"},
+            apply_core_defaults=True,
+            allow_legacy_bucket=False,
+        )
+        == "dalton-storage"
+    )
+    # Explicit empty STORAGE_BUCKET_NAME never falls back to legacy or default.
+    assert (
+        sbr.resolve_storage_bucket_name(
+            "s3",
+            env={"STORAGE_BUCKET_NAME": "", "S3_BUCKET_NAME": "legacy-b"},
+            apply_core_defaults=True,
+        )
+        == ""
+    )
+    assert backend_sc.resolve_storage_bucket(
+        "s3", env={"APP_ENV": "core"}, apply_core_defaults=True
+    ) == "dalton-storage"
+    assert backend_sc.resolve_storage_bucket(
+        "s3", env={"APP_ENV": "core"}, apply_core_defaults=False
+    ) == ""
+    assert (
+        minio_init._normalize_endpoint("HTTPS://MINIO.EXAMPLE.COM:9000/")
+        == "https://minio.example.com:9000"
+    )
