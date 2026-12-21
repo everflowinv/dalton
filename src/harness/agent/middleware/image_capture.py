@@ -165,6 +165,9 @@ def _iter_text_segments(messages: list[Any]):
                     yield block
                 elif isinstance(block, dict) and block.get("type") == "text":
                     yield block.get("text") or ""
+    # DALTON-HOOK(send-message-images): scan untargeted main-lane send_message text
+    from src.dalton.send_message_images import iter_send_message_text_segments
+    yield from iter_send_message_text_segments(messages)
 
 
 class ImageCaptureMiddleware(AgentMiddleware):
