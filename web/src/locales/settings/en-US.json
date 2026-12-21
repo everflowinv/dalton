@@ -590,6 +590,7 @@
       "scopeDataRead": "Search research & market data",
       "scopeAgentRun": "Submit background research & models",
       "scopeWorkspaceWrite": "Create workspaces & write files",
+      "scopeAutomationWrite": "Manage personal automations",
       "expiryLabel": "Expiration",
       "expiry30Days": "30 days",
       "expiry90Days": "90 days",

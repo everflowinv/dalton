@@ -139,6 +139,7 @@
     "scopeDescDataRead": "Search authorized research documents, real-time quotes, financial statements, filings, and macro data.",
     "scopeDescAgentRun": "Dispatch background research, company modeling, or personal automation tasks in your workspaces.",
     "scopeDescWorkspaceWrite": "Create personal workspaces and create or update files inside your workspaces.",
+    "scopeDescAutomationWrite": "Create, pause, and resume your personal scheduled automations. Tasks run automatically on schedule.",
     "scopeDescOfflineAccess": "Active sessions renew automatically and can be disconnected anytime in Settings.",
     "scopeRequired": "Keep at least one access scope selected.",
     "scopeRequiredNotice": "Select at least one access scope before allowing the connection.",

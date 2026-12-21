@@ -74,6 +74,7 @@ MCP_RESOURCE_SCOPES: tuple[str, ...] = (
     "data:read",
     "agent:run",
     "workspace:write",
+    "automation:write",
 )
 MCP_SUPPORTED_SCOPES: tuple[str, ...] = (
     *MCP_RESOURCE_SCOPES,
@@ -98,6 +99,10 @@ SCOPE_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "workspace:write": {
         "label": "创建工作区与写入文件",
         "description": "新建个人工作区及在您的工作区内创建或更新文档文件。",
+    },
+    "automation:write": {
+        "label": "管理个人定时任务",
+        "description": "创建、暂停、恢复你的个人定时任务，任务会按计划自动运行。",
     },
     "offline_access": {
         "label": "保持长期授权连接",

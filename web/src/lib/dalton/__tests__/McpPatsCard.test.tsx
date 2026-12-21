@@ -137,11 +137,12 @@ describe('DaltonMcpPatsCard', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('settings:dalton.mcpPats.newToken') }));
     const form = screen.getByTestId('mcp-pat-create-form');
     expect(form).toBeInTheDocument();
-    expect(form.querySelectorAll('[data-slot="checkbox"]').length).toBe(4);
+    expect(form.querySelectorAll('[data-slot="checkbox"]').length).toBe(5);
     expect(screen.getByRole('checkbox', { name: /agent:read/ })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /data:read/ })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /agent:run/ })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: /workspace:write/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /automation:write/ })).not.toBeChecked();
 
     // Fill token name.
     const nameInput = screen.getByLabelText(i18n.t('settings:dalton.mcpPats.nameLabel'));

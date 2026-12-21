@@ -28,7 +28,13 @@ const LoginPage = React.lazy(() => import('@/pages/Login/LoginPage'));
 
 const MCP_GRANTS_QUERY_KEY = ['dalton', 'mcp-grants'] as const;
 const MCP_PATS_QUERY_KEY = ['dalton', 'mcp-pats'] as const;
-const PAT_RESOURCE_SCOPES = ['agent:read', 'data:read', 'agent:run', 'workspace:write'] as const;
+const PAT_RESOURCE_SCOPES = [
+  'agent:read',
+  'data:read',
+  'agent:run',
+  'workspace:write',
+  'automation:write',
+] as const;
 const DEFAULT_PAT_SCOPES = ['agent:read', 'data:read'] as const;
 const RESOURCE_SCOPES = new Set<string>(PAT_RESOURCE_SCOPES);
 
@@ -104,6 +110,7 @@ const CONSENT_SCOPE_DESC_KEYS: Record<string, { descKey: string }> = {
   'data:read': { descKey: 'daltonIntegrations:mcpConsent.scopeDescDataRead' },
   'agent:run': { descKey: 'daltonIntegrations:mcpConsent.scopeDescAgentRun' },
   'workspace:write': { descKey: 'daltonIntegrations:mcpConsent.scopeDescWorkspaceWrite' },
+  'automation:write': { descKey: 'daltonIntegrations:mcpConsent.scopeDescAutomationWrite' },
   offline_access: { descKey: 'daltonIntegrations:mcpConsent.scopeDescOfflineAccess' },
 };
 
@@ -725,6 +732,7 @@ const PAT_SCOPE_I18N_KEYS: Record<string, string> = {
   'data:read': 'settings:dalton.mcpPats.scopeDataRead',
   'agent:run': 'settings:dalton.mcpPats.scopeAgentRun',
   'workspace:write': 'settings:dalton.mcpPats.scopeWorkspaceWrite',
+  'automation:write': 'settings:dalton.mcpPats.scopeAutomationWrite',
 };
 
 const GRANT_SCOPE_I18N_KEYS: Record<string, string> = {
