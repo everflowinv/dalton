@@ -113,7 +113,8 @@ def normalize_notional_card(
     """Normalize a nominal pricing card while preserving tiered/matrix structures.
 
     Flat cards normalize to `{"input": float, "output": float, "cached_input": float}`
-    (converting `cache_read` to `cached_input`). Tiered or matrix cards retain their
+    (converting `cache_read` to `cached_input`) and retain `cache_5m` / `cache_1h` as
+    floats only when present and not ``None``. Tiered or matrix cards retain their
     full structure (`input_tiers`, `output_tiers`, `tier_matrix`, `input_pricing_mode`,
     `output_pricing_mode`, `unit`, `source`, `verified_at`) so `calculate_total_cost`
     evaluates exact per-call thresholds. When ``include_source_meta=True``, read-only
@@ -167,6 +168,9 @@ def normalize_notional_card(
     )
     cache_f = float(cache_val or 0.0)
     out: dict[str, Any] = {"input": in_f, "output": out_f, "cached_input": cache_f}
+    for write_key in ("cache_5m", "cache_1h"):
+        if card.get(write_key) is not None:
+            out[write_key] = float(card[write_key])
     if include_source_meta:
         _copy_source_meta(card, out)
     return out
