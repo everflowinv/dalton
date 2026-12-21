@@ -35,6 +35,20 @@ MODEL_REPORT_BASENAMES: frozenset[str] = frozenset(
 )
 
 
+def parse_model_check_meta_comment(text: str) -> dict[str, object] | None:
+    """Parse the structured ``<!-- model-check-meta: {...} -->`` JSON comment dict if valid."""
+    if not text:
+        return None
+    m_meta = _MODEL_CHECK_META_RE.search(text)
+    if not m_meta:
+        return None
+    try:
+        parsed = json.loads(m_meta.group(1))
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def extract_report_candidate_sha(rel_path: str, text: str) -> str | None:
     """Strictly parse the candidate/model SHA-256 metadata field from a model report Markdown file.
 
@@ -46,16 +60,11 @@ def extract_report_candidate_sha(rel_path: str, text: str) -> str | None:
     base = Path(str(rel_path or "")).name.lower()
 
     # 1. model-check.md structured HTML comment meta (takes precedence; excludes baseline_sha256)
-    m_meta = _MODEL_CHECK_META_RE.search(text)
-    if m_meta:
-        try:
-            parsed = json.loads(m_meta.group(1))
-            if isinstance(parsed, dict):
-                csha = str(parsed.get("candidate_sha256") or "").strip().lower()
-                if re.fullmatch(r"[0-9a-f]{12,64}", csha):
-                    return csha
-        except Exception:
-            pass
+    parsed = parse_model_check_meta_comment(text)
+    if parsed is not None:
+        csha = str(parsed.get("candidate_sha256") or "").strip().lower()
+        if re.fullmatch(r"[0-9a-f]{12,64}", csha):
+            return csha
 
     # 2. Explicit candidate/model SHA header field (`- **model_sha256**: ...` or `- **candidate_sha256**: ...`)
     m_field = _CANDIDATE_SHA_FIELD_RE.search(text)

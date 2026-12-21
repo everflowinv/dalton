@@ -65,16 +65,19 @@ DALTON_SKILLS_DIR: Path = (
 # Written into the Core release package (`TRIMMED_SKILLS_FILE` in
 # scripts/standalone/release_exclusions.py): one name per line for each
 # built-in skill the package trims. Absent from a full checkout.
-RELEASE_TRIMMED_FILE: Path = DALTON_SKILLS_DIR / ".release_trimmed"
-_RELEASE_TRIMMED_SKILLS: frozenset[str] = frozenset(
-    line.strip()
-    for line in (
-        RELEASE_TRIMMED_FILE.read_text(encoding="utf-8").splitlines()
-        if RELEASE_TRIMMED_FILE.is_file()
-        else ()
+def _read_release_trimmed_skills(skills_dir: Path) -> frozenset[str]:
+    trimmed_file = skills_dir / ".release_trimmed"
+    if not trimmed_file.is_file():
+        return frozenset()
+    return frozenset(
+        line.strip()
+        for line in trimmed_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
     )
-    if line.strip()
-)
+
+
+RELEASE_TRIMMED_FILE: Path = DALTON_SKILLS_DIR / ".release_trimmed"
+_RELEASE_TRIMMED_SKILLS: frozenset[str] = _read_release_trimmed_skills(DALTON_SKILLS_DIR)
 
 # DALTON-HOOK(skills-registry): per-profile skill overrides shipped by deployment plugins.
 _SKILL_OVERRIDE_FILES: tuple[Path, ...] = tuple(
@@ -324,20 +327,15 @@ def withheld_dalton_skills_for_turn() -> frozenset[str]:
     return frozenset(out)
 
 
-def is_dalton_skill_enabled(
+def _is_skill_meta_enabled(
     name: str,
-    *,
-    capabilities: frozenset[CapabilityId] | None = None,
+    meta: Mapping,
+    capabilities: frozenset[CapabilityId] | None,
 ) -> bool:
-    """Return True iff Dalton skill *name* is permitted by the active capabilities.
-
-    Evaluated dynamically on every lookup (no import-time freeze) so runtime
-    profile/capability changes take effect immediately across registry accessors.
-    """
-    declared = _for_profile(name, _DECLARED.get(name) or {})
+    declared = _for_profile(name, meta)
     required = (
         _capabilities(declared.get("requires_capabilities"))
-        if DALTON_SKILL_CAPABILITY_MAP.get(name) is not None
+        if _capabilities(meta.get("requires_capabilities"))
         else ()
     )
     any_caps = _capabilities(declared.get("any_capabilities"))
@@ -349,6 +347,19 @@ def is_dalton_skill_enabled(
     if any_caps and not is_capability_requirement_satisfied(any_caps, active):
         return False
     return True
+
+
+def is_dalton_skill_enabled(
+    name: str,
+    *,
+    capabilities: frozenset[CapabilityId] | None = None,
+) -> bool:
+    """Return True iff Dalton skill *name* is permitted by the active capabilities.
+
+    Evaluated dynamically on every lookup (no import-time freeze) so runtime
+    profile/capability changes take effect immediately across registry accessors.
+    """
+    return _is_skill_meta_enabled(name, _DECLARED.get(name) or {}, capabilities)
 
 
 def _resolve_hidden(name: str, meta: Mapping, default_hidden: bool) -> bool:
@@ -367,10 +378,18 @@ def is_dalton_skill_hidden(name: str, default_hidden: bool = False) -> bool:
 def disabled_dalton_skills(
     *,
     capabilities: frozenset[CapabilityId] | None = None,
+    skills_dir: Path | None = None,
 ) -> frozenset[str]:
     """Return built-in Dalton skill names currently disabled by capabilities,
     plus those the release package trimmed (a restored backup may still hold them)."""
     active = effective_capabilities() if capabilities is None else capabilities
+    if skills_dir is not None and skills_dir.resolve() != DALTON_SKILLS_DIR.resolve():
+        declared = loaded_dalton_skill_frontmatter(skills_dir)
+        return _read_release_trimmed_skills(skills_dir) | frozenset(
+            name
+            for name, meta in declared.items()
+            if not _is_skill_meta_enabled(name, meta, active)
+        )
     return _RELEASE_TRIMMED_SKILLS | frozenset(
         name
         for name in DALTON_SKILL_CAPABILITY_MAP
