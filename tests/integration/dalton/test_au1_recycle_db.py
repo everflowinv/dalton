@@ -342,7 +342,7 @@ async def test_data_task_delete_restore_and_purge_leaves_it(
             raise HTTPException(status_code=403, detail="Forbidden")
 
     monkeypatch.setattr(
-        "src.dalton.services.company_script_writes.require_company_scope_read_access",
+        "src.dalton.services.company_automations.require_company_scope_read_access",
         _allow_read,
     )
     monkeypatch.setattr(

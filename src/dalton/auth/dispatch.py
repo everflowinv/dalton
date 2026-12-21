@@ -194,8 +194,10 @@ def _read_local_session_from_request(request: Request | None) -> str | None:
 
 
 def is_cli_auth_required(*, host_mode: str) -> bool:
-    """Return ``auth_required`` for ``GET /api/v1/auth/cli`` (True in ``local`` mode)."""
-    if is_dalton_local_auth_enabled():
+    """Return ``auth_required`` for ``GET /api/v1/auth/cli`` (True when Dalton auth is enabled)."""
+    from src.dalton.settings import is_dalton_auth_enabled
+
+    if is_dalton_auth_enabled():
         return True
     return host_mode != "oss"
 

@@ -337,7 +337,8 @@ export function OAuthMcpConsentPage() {
   };
 
   const isCimd = details?.registration_source === 'cimd';
-  const isSelfAssertedName = details?.client_name_self_asserted ?? !isCimd;
+  const isBuiltin = details?.registration_source === 'builtin';
+  const isSelfAssertedName = details?.client_name_self_asserted ?? (!isCimd && !isBuiltin);
 
   return (
     <div className="login-page owns-its-edge" style={CONSENT_PAGE_SCROLL_STYLE}>
@@ -396,16 +397,20 @@ export function OAuthMcpConsentPage() {
                   {t('daltonIntegrations:mcpConsent.clientHeading')}
                 </span>
                 <DaltonStatusBadge
-                  tone={isCimd ? 'accent' : 'warning'}
+                  tone={isBuiltin ? 'neutral' : isCimd ? 'accent' : 'warning'}
                   label={
-                    isCimd
-                      ? t('daltonIntegrations:mcpConsent.badgeCimd')
-                      : t('daltonIntegrations:mcpConsent.badgeDcr')
+                    isBuiltin
+                      ? t('daltonIntegrations:mcpConsent.badgeBuiltin')
+                      : isCimd
+                        ? t('daltonIntegrations:mcpConsent.badgeCimd')
+                        : t('daltonIntegrations:mcpConsent.badgeDcr')
                   }
                 />
               </div>
               <div className="text-base font-semibold" style={{ color: 'var(--color-text-primary)' }}>
-                {details.client_name}
+                {isBuiltin
+                  ? t('daltonIntegrations:mcpConsent.builtinClientName')
+                  : details.client_name}
               </div>
               {isSelfAssertedName && (
                 <p className="text-xs" style={{ color: 'var(--color-warning)' }}>

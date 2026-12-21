@@ -42,7 +42,7 @@ from src.dalton.services.company_automations import (
     AutomationVersionConflictError,
     apply_company_notify_representation,
     automation_history_context,
-    require_company_scope_read_access,
+    require_company_write_access,
     validate_expected_config_version,
 )
 from src.dalton.services.company_task_read import (
@@ -363,9 +363,7 @@ async def _company_write_allowed(principal: Principal, automation_id: str) -> bo
     identity = await company_data_db.get_automation_owner_identity(automation_id)
     if not is_shared_company_agent(identity):
         return False
-    await require_company_scope_read_access(principal)
-    if is_company_system_user(principal.user_id):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    await require_company_write_access(principal)
     if identity is not None and identity.get("deleted_at") is not None:
         raise_not_found("Automation")
     return True

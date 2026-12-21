@@ -304,7 +304,10 @@ async def test_external_company_reader_is_forbidden(monkeypatch) -> None:
         "get_automation_owner_identity",
         _identity,
     )
-    monkeypatch.setattr(recycle, "require_company_scope_read_access", _deny)
+    monkeypatch.setattr(
+        "src.dalton.services.company_automations.require_company_scope_read_access",
+        _deny,
+    )
     with pytest.raises(HTTPException) as exc:
         await recycle.delete_task(_principal("external-user"), AUTO_ID, 1)
     assert exc.value.status_code == 403
@@ -316,7 +319,7 @@ async def test_company_service_account_cannot_delete_a_script(monkeypatch) -> No
         return None
 
     monkeypatch.setattr(
-        "src.dalton.services.company_script_writes.require_company_scope_read_access",
+        "src.dalton.services.company_automations.require_company_scope_read_access",
         _allow,
     )
     with pytest.raises(HTTPException) as exc:

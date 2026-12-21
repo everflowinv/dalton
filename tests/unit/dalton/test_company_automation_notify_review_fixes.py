@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import create_autospec, AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -643,7 +643,7 @@ async def test_legacy_script_two_route_updates_then_rollback_restores_target_and
         AsyncMock(),
     )
 
-    admin_principal = Principal(user_id=USER_ID, auth="jwt", computer_id=None)
+    admin_principal = Principal(user_id=USER_ID, auth="session", computer_id=None)
 
     # Update 1: A -> B (notify_enabled stays True)
     u1 = await company_svc.update_company_automation_notify(
@@ -1296,10 +1296,12 @@ async def test_legacy_script_schedule_edit_then_notify_off_then_rollback_preserv
         "src.dalton.database.company_data_tasks.cancel_queued_script_runs",
         AsyncMock(return_value=0),
     )
+    from src.dalton.services import company_automations as company_auto_svc
+
     monkeypatch.setattr(
-        script_writes,
+        company_auto_svc,
         "require_company_scope_read_access",
-        AsyncMock(),
+        create_autospec(company_auto_svc.require_company_scope_read_access, return_value=None),
     )
     monkeypatch.setattr(
         script_writes,
@@ -1311,7 +1313,7 @@ async def test_legacy_script_schedule_edit_then_notify_off_then_rollback_preserv
         AsyncMock(),
     )
 
-    admin_principal = Principal(user_id=USER_ID, auth="jwt", computer_id=None)
+    admin_principal = Principal(user_id=USER_ID, auth="session", computer_id=None)
 
     # Step 1: Schedule change (v1 -> v2) writes notify_routes=None, notify_enabled=True
     await script_writes.update_company_script(

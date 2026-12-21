@@ -143,6 +143,9 @@ class CliAuthResponse(BaseModel):
 async def get_cli_auth():
     """How the ``la`` CLI signs in to this server. Public: the CLI asks before
     it holds any credential."""
+    from src.dalton.mcp_gateway.cli_client import dalton_cli_auth_discovery  # DALTON-HOOK(cli-login): serve Dalton CLI discovery when no upstream issuer is configured
+    if (found := dalton_cli_auth_discovery()) is not None:  # DALTON-HOOK(cli-login)
+        return found
     from src.config.env import PLATFORM_SERVICE_URL, OAUTH_CLI_CLIENT_ID, OAUTH_RESOURCE_ISSUER
     from src.config.settings import HOST_MODE
     from src.server.auth.oauth_resource import oauth_resource_enabled
