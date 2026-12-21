@@ -4142,6 +4142,11 @@ def test_r6_item3_host_direct_yaml_capabilities_with_and_without_pyyaml_and_requ
     (fake_repo / "src" / "dalton" / "__init__.py").write_text("", encoding="utf-8")
     for fname in ("profile.py", "capabilities.py", "config_env.py"):
         shutil.copy2(REPO_ROOT / "src" / "dalton" / fname, fake_repo / "src" / "dalton" / fname)
+    shutil.copytree(
+        REPO_ROOT / "src" / "dalton" / "capability_parts",
+        fake_repo / "src" / "dalton" / "capability_parts",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     shutil.copy2(
         REPO_ROOT / "src" / "dalton" / "dalton.core.yaml",
         fake_repo / "src" / "dalton" / "dalton.core.yaml",

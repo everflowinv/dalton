@@ -304,7 +304,7 @@ def generate_batch2_contract_fixtures(
         ),
     )
     monkeypatch.setattr(
-        "src.dalton.capabilities.require_capability",
+        "src.dalton.capability_parts.guards.require_capability",
         lambda *_caps: None,
     )
     monkeypatch.setattr(

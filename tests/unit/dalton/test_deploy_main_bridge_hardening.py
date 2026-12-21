@@ -1547,6 +1547,11 @@ def test_research_host_and_bridge_self_test_cli_offline_no_writes_and_no_pycache
         stage_repo / "scripts/dalton/research_runtime",
         ignore=ignore_pyc,
     )
+    shutil.copytree(
+        _REPO_ROOT / "src/dalton/capability_parts",
+        stage_repo / "src/dalton/capability_parts",
+        ignore=ignore_pyc,
+    )
     for fname in ("__init__.py", "capabilities.py", "config_env.py", "plugin_loader.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
         src_f = _REPO_ROOT / "src/dalton" / fname
         if src_f.is_file():
@@ -1736,6 +1741,11 @@ def test_launchagent_relative_paths_tilde_home_and_bridge_literal_dollar_secret_
     shutil.copytree(
         _REPO_ROOT / "scripts/dalton/research_runtime",
         stage_repo / "scripts/dalton/research_runtime",
+        ignore=ignore_pyc,
+    )
+    shutil.copytree(
+        _REPO_ROOT / "src/dalton/capability_parts",
+        stage_repo / "src/dalton/capability_parts",
         ignore=ignore_pyc,
     )
     for fname in ("__init__.py", "capabilities.py", "config_env.py", "plugin_loader.py", "profile.py", "sandbox_caller_identity.py", "uvicorn_runtime.py"):
