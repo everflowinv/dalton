@@ -282,6 +282,7 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
 
     # DALTON-HOOK(wakeups): a skill whose feature is off for this user leaves its bundle's card
     from src.dalton.skill_feature_gate import skills_off_for_reader
+    from src.dalton.plugin_page import drop_unopenable_mcp_refs  # DALTON-HOOK(plugin-page-openable)
 
     feature_off = await skills_off_for_reader(user_id, flags=audience.flags)
     bundled_plugins = await filter_bundled_plugins_for_user(
@@ -295,6 +296,7 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
         user_id,
         agent_config=runtime.agent_config,
     )
+    bundled_plugins = drop_unopenable_mcp_refs(bundled_plugins)  # DALTON-HOOK(plugin-page-openable)
     # Bundles ship with the app rather than being installed, so they lead the
     # list and are not counted against the user's slots.
     return PluginListResponse(
