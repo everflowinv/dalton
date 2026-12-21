@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, RefreshCw, Star, Trash2 } from 
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
-import { WatchlistOpenWorkspaceButton } from '@/lib/dalton/WatchlistOpenWorkspaceButton'; // DALTON-HOOK(mobile-web)
+import { WatchlistOpenWorkspaceButton } from '@/packs/finance/dalton/WatchlistOpenWorkspaceButton'; // DALTON-HOOK(mobile-web)
 import { DASH } from '@/lib/format';
 import { formatMoney, quoteCurrency } from '@/lib/bars';
 import { quoteKey, roundQuote2, type MarketStatusInput, type QuoteRow } from '@/lib/quotes';
@@ -12,7 +12,7 @@ import {
   formatExtendedQuotePrice,
   resolveExtendedHoursDisplay,
   type ResolvedExtendedHoursDisplay,
-} from '@/components/dalton/ExtendedHours';
+} from '@/packs/finance/dalton/ExtendedHours';
 import {
   DropdownMenu,
   DropdownMenuContent,

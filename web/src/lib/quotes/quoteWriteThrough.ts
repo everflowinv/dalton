@@ -13,7 +13,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { mergeWsQuoteRow } from '@/lib/dalton/quotes/quoteMerge'; // DALTON-HOOK(watchlist)
+import { mergeWsQuoteRow } from '@/packs/finance/dalton/quoteMerge'; // DALTON-HOOK(watchlist)
 import { stockKey, type QuoteRow } from './quoteBatcher';
 
 /** The live fields a WS aggregate frame contributes. A null change (no

@@ -1,9 +1,9 @@
 import { quoteKey, roundQuote2, type QuoteRow } from '@/lib/quotes';
 import {
-  extractSelectedPriceTradeTsMs,
   parsePriceTimestampMs,
   shouldPreferIncomingPrice,
 } from '@/lib/dalton/quotes/quoteMerge';
+import { extractSelectedPriceTradeTsMs } from './quoteMerge';
 import type { PersonalWatchlistCompany, WatchlistMetricRow } from '@/lib/dalton/watchlist';
 
 /**
