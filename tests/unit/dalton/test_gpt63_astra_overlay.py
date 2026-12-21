@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -70,13 +69,27 @@ def test_gpt63_astra_oauth_notional_pricing_matches_published_rates() -> None:
     assert long_total == pytest.approx(0.3 * 16.0 + 0.1 * 60.0)
 
 
-def test_usage_report_prices_json_includes_gpt63_astra() -> None:
-    prices_path = REPO_ROOT / "scripts/dalton/data_assets/skills/model-usage-cost/references/prices.json"
-    doc = json.loads(prices_path.read_text(encoding="utf-8"))
-    row = next(r for r in doc["prices"] if r.get("provider") == "openai" and r.get("model") == "gpt-6.3-astra")
-    assert row["effective_from"] == "2026-12-11"
-    assert (row["input"], row["cacheRead"], row["output"]) == (8.0, 0.4, 40.0)
-    assert (row["tiers"][1]["from"], row["tiers"][1]["input"], row["tiers"][1]["output"]) == (272001, 16.0, 60.0)
+def test_backend_pricing_export_includes_gpt63_astra() -> None:
+    from src.dalton.services.team_model_catalog.compiled import compile_catalog_from_payload
+    from src.dalton.services.team_model_catalog.constants import empty_catalog_payload
+    from src.dalton.services.team_model_catalog.pricing_export import export_model_pricing_snapshot
+
+    compiled = compile_catalog_from_payload(
+        empty_catalog_payload(),
+        revision=0,
+        oauth_sync_enabled=True,
+        from_db=False,
+    )
+    snap = export_model_pricing_snapshot(compiled, generated_at="2026-12-21T00:00:00Z")
+    row = next(r for r in snap["models"] if r["provider"] == "openai" and r["model_id"] == "gpt-6.3-astra")
+    assert row["input_pricing_mode"] == "input_dependent"
+    assert row["output_pricing_mode"] == "input_dependent"
+    assert row["input_tiers"][0]["max_tokens"] == 272000
+    assert (row["input_tiers"][0]["rate"], row["input_tiers"][0]["cached_input"]) == (8.0, 0.4)
+    assert row["output_tiers"][0]["rate"] == 40.0
+    assert row["input_tiers"][1]["max_tokens"] is None
+    assert (row["input_tiers"][1]["rate"], row["input_tiers"][1]["cached_input"]) == (16.0, 0.8)
+    assert row["output_tiers"][1]["rate"] == 60.0
 
 
 def test_switch_moves_gpt62_astra_oauth_selection_to_gpt63(monkeypatch: pytest.MonkeyPatch) -> None:

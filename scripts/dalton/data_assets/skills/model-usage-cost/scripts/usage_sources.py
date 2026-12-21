@@ -10,6 +10,7 @@ import datetime as dt
 import glob
 import gzip
 import hashlib
+import http.client
 import importlib.util
 import json
 import math
@@ -506,40 +507,173 @@ def load_agy_enum_names(path=None):
     }
 
 
+_VENDOR_PREFIX_RULES = (
+    ('gemini-', 'google'),
+    ('claude-', 'claude-cli-gateway'),
+    ('gpt-', 'openai'),
+    ('o1', 'openai'),
+    ('o3', 'openai'),
+    ('o4', 'openai'),
+    ('codex-', 'openai'),
+    ('deepseek-', 'deepseek'),
+    ('grok-', 'xai'),
+    ('glm-', 'zai'),
+    ('bigmodel', 'zai'),
+    ('muse-', 'muse-cli-gateway'),
+)
+
+_PROVIDER_FAMILY_CANDIDATES = {
+    'anthropic': ('anthropic', 'claude-cli-gateway', 'claude-oauth', 'claude-code'),
+    'claude-cli-gateway': ('claude-cli-gateway', 'anthropic', 'claude-oauth', 'claude-code'),
+    'claude-oauth': ('claude-oauth', 'anthropic', 'claude-code', 'claude-cli-gateway'),
+    'claude-code': ('claude-code', 'anthropic', 'claude-oauth', 'claude-cli-gateway'),
+    'google': ('google', 'gemini', 'antigravity-oauth', 'antigravity-cli-gateway'),
+    'gemini': ('gemini', 'antigravity-oauth', 'google', 'antigravity-cli-gateway'),
+    'antigravity-oauth': ('antigravity-oauth', 'gemini', 'google', 'antigravity-cli-gateway'),
+    'antigravity-cli-gateway': ('antigravity-cli-gateway', 'gemini', 'antigravity-oauth', 'google'),
+    'openai': ('openai', 'codex-oauth'),
+    'codex-oauth': ('codex-oauth', 'openai'),
+    'muse-cli-gateway': ('muse-cli-gateway', 'muse-oauth'),
+    'muse-oauth': ('muse-oauth', 'muse-cli-gateway'),
+    'xai': ('xai', 'xai-oauth'),
+    'xai-oauth': ('xai-oauth', 'xai'),
+    'deepseek': ('deepseek',),
+    'zai': ('zai', 'z-ai'),
+    'z-ai': ('z-ai',),
+    'z-ai-cn': ('z-ai-cn',),
+    'z-ai-cn-coding': ('z-ai-cn-coding',),
+}
+
+
+KNOWN_BIGMODEL_CODING_PLAN_PROVIDERS = frozenset({
+    'builtin:bigmodel-coding-plan',
+    'account:bigmodel-individual-coding-plan',
+})
+
+DALTON_REQUEST_ERRORS = (
+    http.client.HTTPException,
+    urllib.error.HTTPError,
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    ValueError,
+    json.JSONDecodeError,
+)
+
+
+def read_dalton_backend_config():
+    base_url = (os.environ.get('DALTON_BACKEND_URL') or '').strip().rstrip('/')
+    token = (os.environ.get('INTERNAL_SERVICE_TOKEN') or '').strip()
+    return base_url, token
+
+
+def is_bigmodel_coding_plan(provider):
+    if not isinstance(provider, str):
+        return False
+    return provider.strip().lower() in KNOWN_BIGMODEL_CODING_PLAN_PROVIDERS
+
+
 def infer_dalton_provider(model):
     m = (model or '').strip().lower()
-    if m.startswith('gemini-'):
-        return 'google'
-    if m.startswith('claude-'):
-        return 'claude-cli-gateway'
-    if m.startswith(('gpt-', 'o1', 'o3', 'o4', 'codex-')):
-        return 'openai'
-    if m.startswith('deepseek-'):
-        return 'deepseek'
-    if m.startswith('grok-'):
-        return 'xai'
-    if m.startswith(('glm-', 'bigmodel')):
-        return 'zai'
-    if m.startswith('muse-'):
-        return 'muse-cli-gateway'
+    for prefix, prov in _VENDOR_PREFIX_RULES:
+        if m.startswith(prefix):
+            return prov
     return 'dalton-prod'
 
 
-def fetch_dalton_prod_by_model(base_url, token, *, from_iso, to_iso, bucket='day', timeout=15.0):
-    query = {'from': from_iso, 'to': to_iso}
-    if bucket:
-        query['bucket'] = bucket
-    params = urllib.parse.urlencode(query)
-    url = f"{base_url.rstrip('/')}/api/v1/dalton/internal/usage/by-model?{params}"
+def provider_price_candidates(provider, model=None):
+    """Return ordered provider keys to try when matching a price catalog entry."""
+    if not isinstance(provider, str) or not provider.strip():
+        return []
+    prov = provider.strip()
+    candidates = []
+
+    def add(value):
+        if value and value not in candidates:
+            candidates.append(value)
+
+    add(prov)
+    if is_bigmodel_coding_plan(prov):
+        # Coding Plan endpoints map only to z-ai-cn-coding (plus legacy zai supplement key).
+        add('z-ai-cn-coding')
+        add('zai')
+        return candidates
+
+    # Gateway providers map models to their vendor's backend card without crossing
+    # into another local gateway key (e.g. Claude on Antigravity -> Anthropic card,
+    # keeping claude-cli-gateway isolated).
+    if prov == 'antigravity-cli-gateway' and isinstance(model, str):
+        inferred = infer_dalton_provider(model)
+        if inferred == 'claude-cli-gateway':
+            add('anthropic')
+            add('claude-oauth')
+            add('claude-code')
+            return candidates
+        if inferred != 'dalton-prod':
+            for item in _PROVIDER_FAMILY_CANDIDATES.get(inferred, (inferred,)):
+                add(item)
+            return candidates
+
+    for item in _PROVIDER_FAMILY_CANDIDATES.get(prov, ()):
+        add(item)
+    return candidates
+
+
+def format_dalton_request_error(exc, token=''):
+    if isinstance(exc, urllib.error.HTTPError):
+        detail = f'HTTP {exc.code}: {exc.reason}'
+    else:
+        detail = str(getattr(exc, 'reason', None) or exc)
+    if token:
+        detail = detail.replace(token, '[REDACTED]')
+    return detail
+
+
+def _dalton_internal_get_json(base_url, token, path, *, query=None, timeout=15.0):
+    rel = path if str(path).startswith('/') else f'/{path}'
+    url = f"{base_url.rstrip('/')}{rel}"
+    if query:
+        url = f"{url}?{urllib.parse.urlencode(query)}"
     req = urllib.request.Request(
         url,
         headers={'X-Service-Token': token, 'Accept': 'application/json'},
         method='GET',
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode('utf-8'))
+        return json.loads(resp.read().decode('utf-8'))
+
+
+def fetch_dalton_prod_by_model(base_url, token, *, from_iso, to_iso, bucket='day', timeout=15.0):
+    query = {'from': from_iso, 'to': to_iso}
+    if bucket:
+        query['bucket'] = bucket
+    data = _dalton_internal_get_json(
+        base_url,
+        token,
+        '/api/v1/dalton/internal/usage/by-model',
+        query=query,
+        timeout=timeout,
+    )
     if not isinstance(data, dict) or not isinstance(data.get('models'), list):
         raise ValueError('invalid dalton usage payload')
+    return data
+
+
+def fetch_dalton_model_pricing(base_url, token, *, timeout=15.0):
+    data = _dalton_internal_get_json(
+        base_url,
+        token,
+        '/api/v1/dalton/internal/model-pricing',
+        timeout=timeout,
+    )
+    sv = data.get('schema_version') if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or isinstance(sv, bool)
+        or sv != 1
+        or not isinstance(data.get('models'), list)
+    ):
+        raise ValueError('invalid dalton model pricing payload: expected schema_version=1 and models list')
     return data
 
 
@@ -562,8 +696,7 @@ def _dalton_bucket_timestamp(date_str, since_ts, until_ts):
 
 
 def scan_dalton_prod(e, *, window_days=None, window_since=None, window_until=None):
-    base_url = (os.environ.get('DALTON_BACKEND_URL') or '').strip().rstrip('/')
-    token = (os.environ.get('INTERNAL_SERVICE_TOKEN') or '').strip()
+    base_url, token = read_dalton_backend_config()
     since_ts = e.since if window_since is None else window_since
     until_ts = e.until if window_until is None else window_until
     if not base_url or not token:
@@ -576,19 +709,10 @@ def scan_dalton_prod(e, *, window_days=None, window_since=None, window_until=Non
     to_iso = dt.datetime.fromtimestamp(until_ts, UTC).isoformat().replace('+00:00', 'Z')
     try:
         payload = fetch_dalton_prod_by_model(base_url, token, from_iso=from_iso, to_iso=to_iso, bucket='day')
-    except urllib.error.HTTPError as exc:
-        reason = f'HTTP {exc.code}: {exc.reason}'
-        if token:
-            reason = reason.replace(token, '[REDACTED]')
+    except DALTON_REQUEST_ERRORS as exc:
+        reason = format_dalton_request_error(exc, token)
         e.dalton_prod = {'ok': False, 'error': reason, 'models': 0, 'runs': 0, 'calls': 0}
         e.issue('dalton_prod_fetch_failed', reason)
-        return False
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
-        detail = str(getattr(exc, 'reason', None) or exc)
-        if token:
-            detail = detail.replace(token, '[REDACTED]')
-        e.dalton_prod = {'ok': False, 'error': detail, 'models': 0, 'runs': 0, 'calls': 0}
-        e.issue('dalton_prod_fetch_failed', detail)
         return False
 
     window_tag = 'all' if window_days is None else str(window_days)

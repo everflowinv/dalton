@@ -36,7 +36,7 @@ internal_model_pricing_router = APIRouter(
 
 # Project only the JSON fields needed for per-call / legacy aggregation rather than
 # transferring the full `token_usage` column. Bucket dates are evaluated in UTC so
-# daily aggregates align with prices.json `effective_from` and weekly report buckets.
+# daily aggregates align with supplement `effective_from` and weekly report buckets.
 BY_MODEL_RAW_ROWS_SQL = """
 SELECT
     u.conversation_usage_id::text AS conversation_usage_id,

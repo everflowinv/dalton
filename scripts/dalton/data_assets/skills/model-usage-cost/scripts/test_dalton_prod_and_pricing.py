@@ -25,7 +25,16 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_effective_from_date_selects_argon_price_by_record_timestamp(self):
+        # Argon reads the shipped supplement (its 2026-12-01 record must stay); Carbon left it, so a tmp fixture.
         prices = cli.load_prices()
+        fixture = self._write_supplement_file(
+            [
+                {"provider": "antigravity-cli-gateway", "model": "gemini-4-carbon", "effective_from": None, "input": 2.0, "cacheWrite": 0.0, "cacheRead": 0.1, "output": 10.0},
+                {"provider": "antigravity-cli-gateway", "model": "gemini-4-carbon", "effective_from": "2026-12-01", "input": 4.0, "cacheWrite": 0.0, "cacheRead": 0.2, "output": 20.0},
+            ],
+            name="effective_from_fixture.json",
+        )
+        carbon_prices = cli.load_prices(fixture)
         ts_nov30 = dt.datetime(2026, 11, 30, 23, 59, tzinfo=s.UTC).timestamp()
         ts_dec01 = dt.datetime(2026, 12, 1, 0, 0, tzinfo=s.UTC).timestamp()
 
@@ -37,16 +46,23 @@ class TestDaltonProdAndPricing(unittest.TestCase):
 
         out_v = (0, 0, 0, 1_000_000)
         self.assertAlmostEqual(
-            cli.resolve_record_cost(None, prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_nov30)[0],
+            cli.resolve_record_cost(None, carbon_prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_nov30)[0],
             10.0,
         )
         self.assertAlmostEqual(
-            cli.resolve_record_cost(None, prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_dec01)[0],
+            cli.resolve_record_cost(None, carbon_prices, "antigravity-cli-gateway", "gemini-4-carbon", out_v, {"unit": "model-response"}, ts=ts_dec01)[0],
             20.0,
         )
 
     def test_oauth_and_thinking_suffix_matching(self):
-        prices = cli.load_prices()
+        fixture = self._write_supplement_file(
+            [
+                {"provider": "google", "model": "gemini-4-argon", "effective_from": None, "input": 2.0, "cacheWrite": 0.0, "cacheRead": 0.1, "output": 10.0},
+                {"provider": "claude-cli-gateway", "model": "claude-opus-5-5", "effective_from": None, "input": 4.0, "cacheWrite": 8.0, "cacheRead": 0.2, "output": 20.0},
+            ],
+            name="oauth_suffix_fixture.json",
+        )
+        prices = cli.load_prices(fixture)
         ts_nov30 = dt.datetime(2026, 11, 25, 12, 0, tzinfo=s.UTC).timestamp()
 
         self.assertEqual(
@@ -89,7 +105,23 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         self.assertAlmostEqual(cost, 2.0)
 
     def test_no_public_price_excluded_from_total_cost_with_reference_only(self):
-        prices = cli.load_prices()
+        fixture = self._write_supplement_file(
+            [
+                {
+                    "provider": "muse-cli-gateway",
+                    "model": "muse-wonder-full-1.0",
+                    "effective_from": None,
+                    "input": None,
+                    "cacheRead": None,
+                    "cacheWrite": 0.0,
+                    "output": None,
+                    "reference_only": {"model": "muse-wonder-1.0", "input": 4.0, "cacheRead": 0.2, "output": 20.0},
+                },
+                {"provider": "openai", "model": "gpt-6-luna", "effective_from": None, "input": 0.1, "cacheWrite": 0.125, "cacheRead": 0.01, "output": 0.5},
+            ],
+            name="no_public_fixture.json",
+        )
+        prices = cli.load_prices(fixture)
         now = dt.datetime(2026, 11, 20, 12, 0, tzinfo=s.UTC).timestamp()
         e = s.Evidence(now - 86400, now)
         e.put("muse", "r1", now - 100, "muse-cli-gateway", "muse-wonder-full-1.0", "muse-cli(手动)", (500_000, 0, 500_000, 100_000), unit="model-response")
@@ -672,7 +704,11 @@ class TestDaltonProdAndPricing(unittest.TestCase):
             s.scan_agy(e)
         records, held = s.reconcile(e)
         self.assertEqual(held, [])
-        w = cli.window_result(records, now, 1, cli.load_prices(), by_model=True)
+        neon_fixture = self._write_supplement_file(
+            [{"provider": "antigravity-cli-gateway", "model": "gemini-4-neon", "effective_from": None, "input": 3.0, "cacheWrite": 0.0, "cacheRead": 0.15, "output": 15.0}],
+            name="neon_fixture.json",
+        )
+        w = cli.window_result(records, now, 1, cli.load_prices(neon_fixture), by_model=True)
         self.assertEqual(len(w["rows"]), 1)
         row = w["rows"][0]
         self.assertAlmostEqual(row["cost_usd"], 0.01500045, delta=1e-12)
@@ -925,12 +961,15 @@ class TestDaltonProdAndPricing(unittest.TestCase):
     def test_four_layer_precedence_app_cost_unpriced_and_not_provider_reported(self):
         import price_catalog_schema as schema
 
-        prices = cli.load_prices()
-        # Bundled catalog retains deepseek-flash, glm-5.3, and glm-5.3-flash for local tools
-        # and fallback when app_cost_usd is unavailable.
-        self.assertIn(("deepseek", "deepseek-flash"), prices)
-        self.assertIn(("zai", "glm-5.3"), prices)
-        self.assertIn(("zai", "glm-5.3-flash"), prices)
+        fixture = self._write_supplement_file(
+            [
+                {"provider": "deepseek", "model": "deepseek-flash", "effective_from": None, "input": 0.15, "cacheWrite": 0.0, "cacheRead": 0.003, "output": 0.6},
+                {"provider": "zai", "model": "glm-5.3", "effective_from": None, "input": 1.4, "cacheWrite": 0.0, "cacheRead": 0.26, "output": 4.4},
+                {"provider": "zai", "model": "glm-5.3-flash", "effective_from": None, "input": 0.15, "cacheWrite": 0.0, "cacheRead": 0.03, "output": 0.5},
+            ],
+            name="four_layer_fixture.json",
+        )
+        prices = cli.load_prices(fixture)
 
         now = dt.datetime(2026, 12, 10, 12, 0, tzinfo=s.UTC).timestamp()
         ws = self.tmp / "ws-four-layer"
@@ -1169,7 +1208,13 @@ class TestDaltonProdAndPricing(unittest.TestCase):
     def test_cache_write_billed_at_cache_write_rate_and_fallback_when_omitted(self):
         import price_catalog_schema as schema
 
-        prices = cli.load_prices()
+        fixture = self._write_supplement_file(
+            [
+                {"provider": "claude-cli-gateway", "model": "claude-opus-5-5", "effective_from": None, "input": 4.0, "cacheWrite": 8.0, "cacheRead": 0.2, "output": 20.0},
+            ],
+            name="cache_write_fixture.json",
+        )
+        prices = cli.load_prices(fixture)
         now = dt.datetime(2026, 12, 10, 12, 0, tzinfo=s.UTC).timestamp()
 
         # claude-opus-5-5 in bundled catalog: input=4.0, cacheWrite=8.0, cacheRead=0.2, output=20.0
@@ -1235,6 +1280,646 @@ class TestDaltonProdAndPricing(unittest.TestCase):
         self.assertEqual(unpriced_no_cw, 0)
         # 500k*4 + 300k*0 + 200k*0.4 + 100k*10 = 2.0 + 0 + 0.08 + 1.0 = 3.08
         self.assertAlmostEqual(usd_no_cw, 3.08, delta=1e-9)
+
+    def _write_supplement_file(self, prices_list, name="supplement_prices.json"):
+        p = self.tmp / name
+        p.write_text(
+            json.dumps({"schema_version": 1, "currency": "USD", "unit": "per_1m_tokens", "prices": prices_list}),
+            encoding="utf-8",
+        )
+        return p
+
+    def test_backend_card_conversion_rules_cover_all_categories(self):
+        now = dt.datetime(2026, 12, 20, 12, 0, tzinfo=s.UTC).timestamp()
+        payload = {
+            "schema_version": 1,
+            "catalog_revision": 7,
+            "generated_at": "2026-12-20T08:00:00Z",
+            "currency": "USD",
+            "unit": "per_1m_tokens",
+            "models": [
+                # 1. Whole-request input-threshold tiered card (with dual cache write on tiers)
+                {
+                    "model_key": "tiered-model",
+                    "provider": "openai",
+                    "model_id": "tiered-model",
+                    "aliases": ["tiered-alias"],
+                    "billing": "cash",
+                    "input_pricing_mode": "input_dependent",
+                    "output_pricing_mode": "input_dependent",
+                    "input_tiers": [
+                        {"max_tokens": 100000, "rate": 1.0, "cached_input": 0.1, "cache_5m": 1.25, "cache_1h": 2.0},
+                        {"max_tokens": None, "rate": 3.0, "cached_input": 0.3, "cache_5m": 3.75, "cache_1h": 6.0},
+                    ],
+                    "output_tiers": [
+                        {"max_tokens": 100000, "rate": 4.0},
+                        {"max_tokens": None, "rate": 12.0},
+                    ],
+                },
+                # 2. Dual cache write flat card (must pick 1h tier)
+                {
+                    "model_key": "claude-dual-cw-model",
+                    "provider": "anthropic",
+                    "model_id": "claude-dual-cw-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 4.0,
+                    "cached_input": 0.2,
+                    "cache_5m": 5.0,
+                    "cache_1h": 8.0,
+                    "output": 20.0,
+                },
+                # 3. Peak / off-peak card (must use peak rates and carry peak_estimate flag)
+                {
+                    "model_key": "peak-model",
+                    "provider": "deepseek",
+                    "model_id": "peak-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 0.3,
+                    "cached_input": 0.006,
+                    "output": 1.2,
+                    "peak_utc": [[1, 4]],
+                    "off_peak": {"input": 0.15, "cached_input": 0.003, "output": 0.6},
+                },
+                # 4. Unsupported cards (progressive, output-independent, 2d_matrix, unknown mode)
+                {
+                    "model_key": "prog-model",
+                    "provider": "dashscope",
+                    "model_id": "prog-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input_tiers": [
+                        {"max_tokens": 100000, "rate": 1.0},
+                        {"max_tokens": 500000, "rate": 2.0},
+                    ],
+                    "output_tiers": [
+                        {"max_tokens": 100000, "rate": 4.0},
+                        {"max_tokens": 500000, "rate": 8.0},
+                    ],
+                    "output_pricing_mode": "input_dependent",
+                },
+                {
+                    "model_key": "out-indep-model",
+                    "provider": "openai",
+                    "model_id": "out-indep-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 1.0,
+                    "output_tiers": [{"max_tokens": 10000, "rate": 2.0}, {"max_tokens": None, "rate": 4.0}],
+                },
+                {
+                    "model_key": "matrix-model",
+                    "provider": "z-ai",
+                    "model_id": "matrix-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "pricing_mode": "2d_matrix",
+                    "matrix": [{"input_max": None, "output_max": None, "input": 1.0, "output": 2.0}],
+                },
+                {
+                    "model_key": "mystery-mode-model",
+                    "provider": "xai",
+                    "model_id": "mystery-mode-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "pricing_mode": "quantum_tier",
+                    "input": 1.0,
+                    "output": 2.0,
+                },
+                # 5. Estimated / notional / reference cards
+                {
+                    "model_key": "est-model-oauth",
+                    "provider": "muse-oauth",
+                    "model_id": "est-model",
+                    "aliases": [],
+                    "billing": "subscription",
+                    "input": 2.0,
+                    "cached_input": 0.5,
+                    "output": 6.0,
+                    "estimated": True,
+                },
+                {
+                    "model_key": "ref-model-oauth",
+                    "provider": "xai-oauth",
+                    "model_id": "ref-model",
+                    "aliases": [],
+                    "billing": "subscription",
+                    "input": 2.0,
+                    "cached_input": 0.5,
+                    "output": 6.0,
+                    "notional_ref": "grok-4.7",
+                },
+                {
+                    "model_key": "sk-est-model",
+                    "provider": "xai",
+                    "model_id": "sk-est-model",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 1.5,
+                    "output": 4.5,
+                    "source_kind": "estimated",
+                },
+            ],
+        }
+        backend_prices, backend_meta = cli.convert_backend_pricing_snapshot(payload)
+        self.assertEqual(backend_meta["unsupported_count"], 4)
+
+        # (1) Tiered card: tier-0 at top level, tier-1 from = 100001, all 4 rates populated
+        t_entry = cli.match_price_entry(backend_prices, "openai", "tiered-alias", ts=now)
+        self.assertIsNotNone(t_entry)
+        self.assertEqual(t_entry["input"], 1.0)
+        self.assertEqual(t_entry["cacheWrite"], 2.0)
+        self.assertEqual(t_entry["cacheRead"], 0.1)
+        self.assertEqual(t_entry["output"], 4.0)
+        self.assertEqual(t_entry["tiers"], [{"from": 100001, "input": 3.0, "cacheWrite": 6.0, "cacheRead": 0.3, "output": 12.0}])
+        # Boundary check: 100000 stays in tier 0, 100001 switches whole request to tier 1
+        c_low = cli._compute_entry_usd(t_entry, (100_000, 0, 0, 10_000), {"unit": "model-response"})
+        c_high = cli._compute_entry_usd(t_entry, (100_001, 0, 0, 10_000), {"unit": "model-response"})
+        self.assertAlmostEqual(c_low, (100_000 * 1.0 + 10_000 * 4.0) / 1e6, delta=1e-12)
+        self.assertAlmostEqual(c_high, (100_001 * 3.0 + 10_000 * 12.0) / 1e6, delta=1e-12)
+
+        # (2) Dual cache write picks 1h tier ($8.0/M, not $5.0/M) and Antigravity gateway maps Claude -> Anthropic
+        cw_entry = cli.match_price_entry(backend_prices, "antigravity-cli-gateway", "claude-dual-cw-model", ts=now)
+        self.assertIsNotNone(cw_entry)
+        self.assertEqual(cw_entry["cacheWrite"], 8.0)
+        self.assertEqual(cw_entry["cache_write_basis"], "1h")
+
+        # (3) Peak/off-peak picks peak rates and sets peak_estimate marker
+        pk_entry = cli.match_price_entry(backend_prices, "deepseek", "peak-model", ts=now)
+        self.assertIsNotNone(pk_entry)
+        self.assertEqual(pk_entry["input"], 0.3)
+        self.assertEqual(pk_entry["cacheRead"], 0.006)
+        self.assertEqual(pk_entry["output"], 1.2)
+        self.assertTrue(pk_entry["peak_estimate"])
+
+        # (4) Unsupported cards block stale supplement entries (never fall back!)
+        supplement = {
+            ("dashscope", "prog-model"): [{"input": 9.9, "cacheWrite": 0.0, "cacheRead": 0.0, "output": 9.9, "effective_from": None, "public_price": True}],
+            ("openai", "out-indep-model"): [{"input": 9.9, "cacheWrite": 0.0, "cacheRead": 0.0, "output": 9.9, "effective_from": None, "public_price": True}],
+            ("z-ai", "matrix-model"): [{"input": 9.9, "cacheWrite": 0.0, "cacheRead": 0.0, "output": 9.9, "effective_from": None, "public_price": True}],
+            ("xai", "mystery-mode-model"): [{"input": 9.9, "cacheWrite": 0.0, "cacheRead": 0.0, "output": 9.9, "effective_from": None, "public_price": True}],
+        }
+        merged = cli.merge_price_catalogs(backend_prices, supplement)
+        e = s.Evidence(now - 86400, now)
+        for prov, mod in supplement:
+            e.put("test", f"{prov}:{mod}", now - 60, prov, mod, "test", (100_000, 0, 0, 10_000), unit="model-response")
+        w = cli.window_result(list(e.records.values()), now, 1, merged, by_model=True)
+        for row in w["rows"]:
+            self.assertIsNone(row["cost_usd"])
+            self.assertEqual(row["unpriced_tokens"], 110_000)
+            self.assertTrue(row["no_public_price"])
+        self.assertEqual(
+            set(w["totals"]["unsupported_backend_models"]),
+            {"prog-model", "out-indep-model", "matrix-model", "mystery-mode-model"},
+        )
+
+        # (5) Estimated / notional_ref / source_kind="estimated" carry estimated marker & note
+        for prov, mod in (("muse-oauth", "est-model-oauth"), ("xai-oauth", "ref-model-oauth"), ("xai", "sk-est-model")):
+            est_entry = cli.match_price_entry(backend_prices, prov, mod, ts=now)
+            self.assertIsNotNone(est_entry)
+            self.assertTrue(est_entry["estimated"])
+            self.assertIn("估算", est_entry["note"])
+
+    def test_backend_priority_over_supplement_and_coding_plan_isolation(self):
+        supplement_file = self._write_supplement_file(
+            [
+                {
+                    "provider": "antigravity-cli-gateway",
+                    "model": "claude-prio-test",
+                    "effective_from": None,
+                    "input": 99.0,
+                    "cacheWrite": 0.0,
+                    "cacheRead": 0.0,
+                    "output": 99.0,
+                },
+                {
+                    "provider": "google",
+                    "model": "supplement-only-model",
+                    "effective_from": None,
+                    "input": 5.0,
+                    "cacheWrite": 0.0,
+                    "cacheRead": 0.5,
+                    "output": 10.0,
+                },
+            ]
+        )
+        backend_payload = {
+            "schema_version": 1,
+            "catalog_revision": 42,
+            "generated_at": "2026-12-21T01:02:03Z",
+            "currency": "USD",
+            "unit": "per_1m_tokens",
+            "models": [
+                {
+                    "model_key": "claude-prio-test",
+                    "provider": "anthropic",
+                    "model_id": "claude-prio-test",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 4.0,
+                    "cached_input": 0.2,
+                    "output": 20.0,
+                },
+                {
+                    "model_key": "glm-coding-only",
+                    "provider": "z-ai",
+                    "model_id": "glm-coding-only",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 1.4,
+                    "cached_input": 0.26,
+                    "output": 4.4,
+                },
+                {
+                    "model_key": "glm-coding-present",
+                    "provider": "z-ai-cn-coding",
+                    "model_id": "glm-coding-present",
+                    "aliases": [],
+                    "billing": "cash",
+                    "input": 1.14,
+                    "cached_input": 0.29,
+                    "output": 4.0,
+                },
+            ],
+        }
+        mock_fetch = create_autospec(s.fetch_dalton_model_pricing, return_value=backend_payload)
+        with patch.dict(
+            os.environ,
+            {
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": "tok-prio-secret",
+                "DALTON_PRICES_FILE": str(supplement_file),
+            },
+        ), patch.object(s, "fetch_dalton_model_pricing", mock_fetch):
+            issues = []
+            prices, meta = cli.load_effective_price_catalog(issue_fn=lambda c, d: issues.append((c, d)))
+
+        self.assertEqual(issues, [])
+        self.assertEqual(meta["source"], "backend")
+        self.assertTrue(meta["backend_ok"])
+        self.assertIsNone(meta["backend_error"])
+        self.assertEqual(meta["catalog_revision"], 42)
+        self.assertEqual(meta["generated_at"], "2026-12-21T01:02:03Z")
+        self.assertEqual(meta["supplement_entry_count"], 2)
+
+        # Backend Anthropic card shadows supplement antigravity-cli-gateway entry ($4.0, NOT $99.0)
+        prio = cli.match_price_entry(prices, "antigravity-cli-gateway", "claude-prio-test")
+        self.assertEqual(prio["input"], 4.0)
+        self.assertNotIn(("antigravity-cli-gateway", "claude-prio-test"), prices)
+
+        # Supplement-only entry remains available
+        supp = cli.match_price_entry(prices, "google", "supplement-only-model")
+        self.assertEqual(supp["input"], 5.0)
+
+        # ZCode Coding Plan matches z-ai-cn-coding only; missing card stays unpriced (never uses z-ai)
+        self.assertEqual(
+            cli.match_price_entry(prices, "builtin:bigmodel-coding-plan", "GLM-coding-present")["input"],
+            1.14,
+        )
+        self.assertIsNone(
+            cli.match_price_entry(prices, "builtin:bigmodel-coding-plan", "GLM-coding-only")
+        )
+
+    def test_backend_pricing_fetch_failures_disclose_source_and_redact_token(self):
+        secret = "super-secret-token-xyz-999"
+        empty_supp = self._write_supplement_file([], name="empty_supp.json")
+
+        def run_case(env_extra, side_effect=None):
+            fake_home = self.tmp / "fail-home"
+            fake_home.mkdir(exist_ok=True)
+            env = {
+                "HOME": str(fake_home),
+                "DALTON_PRICES_FILE": str(empty_supp),
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": secret,
+            }
+            env.update(env_extra)
+            mock_get = create_autospec(s._dalton_internal_get_json, side_effect=side_effect)
+            with patch.dict(os.environ, env), patch.object(s, "_dalton_internal_get_json", mock_get):
+                out_buf = io.StringIO()
+                with patch("sys.argv", ["model_usage_cost_cli.py", "--json", "summary", "--days", "1", "--no-ledger"]), \
+                     patch("sys.stdout", out_buf):
+                    rc = cli.main()
+            self.assertEqual(rc, 0)
+            return json.loads(out_buf.getvalue()), mock_get
+
+        # 1. Missing env var
+        p_missing, m_missing = run_case({"DALTON_BACKEND_URL": ""})
+        m_missing.assert_not_called()
+        self.assertEqual(p_missing["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(p_missing["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_unavailable", p_missing["coverage"]["issues"])
+        self.assertNotIn(secret, str(p_missing["price_catalog"]["backend_error"]))
+
+        # 2. HTTP 503 with token leaked in reason
+        http_503 = urllib.error.HTTPError(
+            "http://127.0.0.1:8000/api/v1/dalton/internal/model-pricing",
+            503,
+            f"Service Unavailable tok={secret}",
+            {},
+            None,
+        )
+        p_503, _ = run_case({}, side_effect=http_503)
+        self.assertEqual(p_503["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(p_503["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_fetch_failed", p_503["coverage"]["issues"])
+        self.assertIn("503", p_503["price_catalog"]["backend_error"])
+        self.assertNotIn(secret, p_503["price_catalog"]["backend_error"])
+        self.assertIn("[REDACTED]", p_503["price_catalog"]["backend_error"])
+
+        # 3. Timeout with token leaked in message
+        p_timeout, _ = run_case({}, side_effect=TimeoutError(f"timed out {secret}"))
+        self.assertEqual(p_timeout["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(p_timeout["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_fetch_failed", p_timeout["coverage"]["issues"])
+        self.assertNotIn(secret, p_timeout["price_catalog"]["backend_error"])
+        self.assertIn("[REDACTED]", p_timeout["price_catalog"]["backend_error"])
+
+        # 4. Invalid JSON
+        p_json, _ = run_case({}, side_effect=json.JSONDecodeError(f"Expecting value {secret}", "{bad", 1))
+        self.assertEqual(p_json["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(p_json["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_fetch_failed", p_json["coverage"]["issues"])
+        self.assertNotIn(secret, p_json["price_catalog"]["backend_error"])
+        self.assertIn("[REDACTED]", p_json["price_catalog"]["backend_error"])
+
+        # 5. Unsupported schema_version (real fetch_dalton_model_pricing validation runs!)
+        mock_bad_ver = create_autospec(
+            s._dalton_internal_get_json,
+            return_value={"schema_version": 2, "models": []},
+        )
+        fake_home = self.tmp / "fail-home"
+        with patch.dict(
+            os.environ,
+            {
+                "HOME": str(fake_home),
+                "DALTON_PRICES_FILE": str(empty_supp),
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": secret,
+            },
+        ), patch.object(s, "_dalton_internal_get_json", mock_bad_ver):
+            out_buf = io.StringIO()
+            with patch("sys.argv", ["model_usage_cost_cli.py", "--json", "prices"]), \
+                 patch("sys.stdout", out_buf):
+                rc = cli.main()
+        self.assertEqual(rc, 0)
+        p_ver = json.loads(out_buf.getvalue())
+        self.assertEqual(p_ver["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(p_ver["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_fetch_failed", p_ver["issues"])
+        self.assertIn("schema_version=1", p_ver["price_catalog"]["backend_error"])
+
+    def test_explicit_prices_flag_skips_backend_for_prices_and_summary(self):
+        explicit = self._write_supplement_file(
+            [
+                {
+                    "provider": "openai",
+                    "model": "hist-model",
+                    "effective_from": None,
+                    "input": 2.5,
+                    "cacheWrite": 0.0,
+                    "cacheRead": 0.25,
+                    "output": 7.5,
+                }
+            ],
+            name="explicit.json",
+        )
+        fake_home = self.tmp / "hist-home"
+        fake_home.mkdir()
+        mock_fetch = create_autospec(s.fetch_dalton_model_pricing, side_effect=AssertionError("must not call backend"))
+        with patch.dict(
+            os.environ,
+            {
+                "HOME": str(fake_home),
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": "tok",
+            },
+        ), patch.object(s, "fetch_dalton_model_pricing", mock_fetch):
+            for argv in (
+                ["model_usage_cost_cli.py", "--prices", str(explicit), "--json", "prices"],
+                ["model_usage_cost_cli.py", "--prices", str(explicit), "--json", "summary", "--days", "1", "--no-ledger"],
+            ):
+                out_buf = io.StringIO()
+                with patch("sys.argv", argv), patch("sys.stdout", out_buf):
+                    rc = cli.main()
+                self.assertEqual(rc, 0)
+                payload = json.loads(out_buf.getvalue())
+                self.assertEqual(payload["price_catalog"]["source"], "explicit_file")
+                self.assertIsNone(payload["price_catalog"]["backend_ok"])
+        mock_fetch.assert_not_called()
+
+    def test_incomplete_read_falls_back_and_discloses_for_pricing_and_usage(self):
+        import http.client
+
+        secret = "tok-incomplete-secret-888"
+        empty_supp = self._write_supplement_file([], name="empty_incomplete.json")
+        fake_home = self.tmp / "incomplete-home"
+        fake_home.mkdir()
+        err = http.client.IncompleteRead(b'{"schema', 10)
+        # Usage fetch falls back cleanly with dalton_prod_fetch_failed
+        now = dt.datetime(2026, 12, 20, 12, 0, tzinfo=s.UTC).timestamp()
+        e = s.Evidence(now - 86400, now)
+        mock_usage_get = create_autospec(s._dalton_internal_get_json, side_effect=err)
+        with patch.dict(
+            os.environ,
+            {"DALTON_BACKEND_URL": "http://127.0.0.1:8000", "INTERNAL_SERVICE_TOKEN": secret},
+        ), patch.object(s, "_dalton_internal_get_json", mock_usage_get):
+            ok = s.scan_dalton_prod(e, window_days=1.0, window_since=now - 86400, window_until=now)
+        self.assertFalse(ok)
+        self.assertIn("dalton_prod_fetch_failed", e.issues)
+        self.assertIn("IncompleteRead", e.dalton_prod["error"])
+
+        # Pricing fetch falls back to supplement and discloses dalton_pricing_fetch_failed
+        mock_price_get = create_autospec(s._dalton_internal_get_json, side_effect=err)
+        with patch.dict(
+            os.environ,
+            {
+                "HOME": str(fake_home),
+                "DALTON_PRICES_FILE": str(empty_supp),
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": secret,
+            },
+        ), patch.object(s, "_dalton_internal_get_json", mock_price_get):
+            out_buf = io.StringIO()
+            with patch("sys.argv", ["model_usage_cost_cli.py", "--json", "summary", "--days", "1", "--no-ledger"]), \
+                 patch("sys.stdout", out_buf):
+                rc = cli.main()
+        self.assertEqual(rc, 0)
+        payload = json.loads(out_buf.getvalue())
+        self.assertEqual(payload["price_catalog"]["source"], "supplement_only")
+        self.assertFalse(payload["price_catalog"]["backend_ok"])
+        self.assertIn("dalton_pricing_fetch_failed", payload["coverage"]["issues"])
+        self.assertNotIn(secret, payload["price_catalog"]["backend_error"])
+
+    def test_window_rows_carry_estimated_price_flag(self):
+        now = dt.datetime(2026, 11, 20, 12, 0, tzinfo=s.UTC).timestamp()
+        prices = {("openai", "gpt-6-luna"): [{"input": 1.0, "cacheWrite": 0.0, "cacheRead": 0.1, "output": 4.0, "effective_from": None, "public_price": True, "note": "估算", "estimated": True}]}
+        e = s.Evidence(now - 86400, now)
+        e.put("openclaw", "r1", now - 100, "openai", "gpt-6-luna", "openclaw", (1000, 0, 0, 100), unit="model-response")
+        w = cli.window_result(list(e.records.values()), now, 1, prices)
+        self.assertTrue(w["rows"][0]["price_estimated"])
+
+    def test_single_request_unit_selects_tier_at_100001_input(self):
+        pr = {
+            "input": 1.0,
+            "cacheWrite": 0.0,
+            "cacheRead": 0.1,
+            "output": 4.0,
+            "tiers": [{"from": 100001, "input": 3.0, "cacheWrite": 0.0, "cacheRead": 0.3, "output": 12.0}],
+        }
+        v_hi = (100_001, 0, 0, 10_000)
+        expected_hi = (100_001 * 3.0 + 10_000 * 12.0) / 1e6
+        expected_lo = (100_001 * 1.0 + 10_000 * 4.0) / 1e6
+        self.assertAlmostEqual(
+            cli._compute_entry_usd(pr, v_hi, {"unit": "gateway-request"}),
+            expected_lo,
+            delta=1e-12,
+        )
+        self.assertAlmostEqual(
+            cli._compute_entry_usd(pr, v_hi, {"unit": "model-invocation", "calls": 1}),
+            expected_hi,
+            delta=1e-12,
+        )
+        # Aggregate daily dalton-prod bucket must stay on base tier
+        self.assertAlmostEqual(
+            cli._compute_entry_usd(pr, v_hi, {"unit": "model-invocation", "dalton_prod": True, "calls": 5}),
+            expected_lo,
+            delta=1e-12,
+        )
+
+    def test_unsupported_backend_card_blocks_suffixed_supplement_entry(self):
+        backend_payload = {
+            "schema_version": 1,
+            "catalog_revision": 1,
+            "generated_at": "2026-12-21T00:00:00Z",
+            "models": [
+                {
+                    "model_key": "glm-5.3",
+                    "provider": "z-ai-cn-coding",
+                    "model_id": "glm-5.3",
+                    "aliases": [],
+                    "billing": "cash",
+                    "pricing_mode": "2d_matrix",
+                    "matrix": [{"input_max": None, "output_max": None, "input": 1.0, "output": 2.0}],
+                }
+            ],
+        }
+        backend_prices, _ = cli.convert_backend_pricing_snapshot(backend_payload)
+        supplement = {
+            ("zai", "glm-5.3-high"): [
+                {"input": 9.9, "cacheWrite": 0.0, "cacheRead": 0.0, "output": 9.9, "effective_from": None, "public_price": True}
+            ]
+        }
+        merged = cli.merge_price_catalogs(backend_prices, supplement)
+        self.assertNotIn(("zai", "glm-5.3-high"), merged)
+        self.assertIsNone(cli.match_price_entry(merged, "zai", "glm-5.3-high"))
+
+    def test_unknown_bigmodel_coding_endpoint_stays_unpriced(self):
+        backend_prices = {
+            ("z-ai-cn-coding", "glm-5.3"): [{"input": 1.14, "cacheWrite": 0.0, "cacheRead": 0.29, "output": 4.0, "effective_from": None, "public_price": True}],
+            ("zai", "glm-5.3"): [{"input": 1.4, "cacheWrite": 0.0, "cacheRead": 0.26, "output": 4.4, "effective_from": None, "public_price": True}],
+        }
+        self.assertIsNotNone(cli.match_price_entry(backend_prices, "builtin:bigmodel-coding-plan", "GLM-5.3"))
+        self.assertIsNotNone(cli.match_price_entry(backend_prices, "account:bigmodel-individual-coding-plan", "GLM-5.3"))
+        self.assertIsNone(cli.match_price_entry(backend_prices, "account:bigmodel-unknown-coding", "GLM-5.3"))
+
+    def test_subscription_card_always_marked_estimated_even_when_official(self):
+        entry = cli.convert_backend_pricing_card(
+            {
+                "model_key": "sub-official-oauth",
+                "provider": "antigravity-oauth",
+                "model_id": "sub-official",
+                "aliases": [],
+                "billing": "subscription",
+                "input": 3.0,
+                "cached_input": 0.15,
+                "output": 15.0,
+                "source_kind": "official",
+                "estimated": False,
+            }
+        )
+        self.assertTrue(entry["estimated"])
+        self.assertIn("估算", entry["note"])
+
+    def test_unsupported_card_issue_deduplicated_across_windows(self):
+        fake_home = self.tmp / "multi-win-home"
+        fake_home.mkdir()
+        empty_supp = self._write_supplement_file([], name="empty_multi_win.json")
+        now_dt = dt.datetime(2026, 12, 20, 12, 0, tzinfo=s.UTC)
+        now_iso = now_dt.isoformat()
+        backend_pricing = {
+            "schema_version": 1,
+            "catalog_revision": 3,
+            "generated_at": now_iso,
+            "currency": "USD",
+            "unit": "per_1m_tokens",
+            "models": [
+                {
+                    "model_key": "qwen-matrix",
+                    "provider": "dashscope",
+                    "model_id": "qwen-matrix",
+                    "aliases": [],
+                    "billing": "cash",
+                    "pricing_mode": "2d_matrix",
+                    "matrix": [{"input_max": None, "output_max": None, "input": 1.0, "output": 2.0}],
+                }
+            ],
+        }
+        usage_payload = {
+            "models": [
+                {
+                    "date": "2026-12-20",
+                    "model": "qwen-matrix",
+                    "calls": 1,
+                    "fresh_input": 1000,
+                    "cache_write": 0,
+                    "cache_read": 0,
+                    "output": 100,
+                    "total_tokens": 1100,
+                    "runs": 1,
+                }
+            ],
+            "totals": {"calls": 1, "runs": 1, "fresh_input": 1000, "cache_write": 0, "cache_read": 0, "output": 100, "total_tokens": 1100},
+        }
+        mock_pricing = create_autospec(s.fetch_dalton_model_pricing, return_value=backend_pricing)
+        mock_usage = create_autospec(s.fetch_dalton_prod_by_model, return_value=usage_payload)
+        with patch.dict(
+            os.environ,
+            {
+                "HOME": str(fake_home),
+                "DALTON_PRICES_FILE": str(empty_supp),
+                "DALTON_BACKEND_URL": "http://127.0.0.1:8000",
+                "INTERNAL_SERVICE_TOKEN": "tok-win",
+            },
+        ), patch.object(s, "fetch_dalton_model_pricing", mock_pricing), \
+             patch.object(s, "fetch_dalton_prod_by_model", mock_usage), \
+             patch.object(s, "infer_dalton_provider", create_autospec(s.infer_dalton_provider, return_value="dashscope")):
+            out_buf = io.StringIO()
+            with patch(
+                "sys.argv",
+                ["model_usage_cost_cli.py", "--json", "summary", "--windows", "1,7,30", "--as-of", now_iso, "--no-ledger"],
+            ), patch("sys.stdout", out_buf):
+                rc = cli.main()
+        self.assertEqual(rc, 0)
+        payload = json.loads(out_buf.getvalue())
+        self.assertEqual(payload["coverage"]["issues"].get("backend_pricing_unsupported_card"), 1)
+
+    def test_backend_config_reader_strips_and_validation_lives_in_fetch(self):
+        with patch.dict(
+            os.environ,
+            {"DALTON_BACKEND_URL": "  http://127.0.0.1:8000///  ", "INTERNAL_SERVICE_TOKEN": "  tok-abc  "},
+        ):
+            self.assertEqual(s.read_dalton_backend_config(), ("http://127.0.0.1:8000", "tok-abc"))
+
+        # Validation lives in fetch_dalton_model_pricing only (not duplicated in converter)
+        mock_get = create_autospec(s._dalton_internal_get_json, return_value={"schema_version": 2, "models": []})
+        with patch.object(s, "_dalton_internal_get_json", mock_get):
+            with self.assertRaises(ValueError):
+                s.fetch_dalton_model_pricing("http://127.0.0.1:8000", "tok-abc")
+        prices, meta = cli.convert_backend_pricing_snapshot({"schema_version": 2, "models": []})
+        self.assertEqual(prices, {})
+        self.assertEqual(meta["backend_entry_count"], 0)
 
 
 if __name__ == "__main__":

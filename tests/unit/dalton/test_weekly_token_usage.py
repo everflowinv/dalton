@@ -1913,6 +1913,29 @@ def test_r4_card_series_and_effort_breakdown_usd_are_strictly_self_consistent(
 
     # Case A1: 5,000 fresh + 2 cr (high, $0.0150003) + 1 cr (medium, $0.00000015) ->
     # unrounded total $0.01500045 -> renders $0.02 (high $0.02, medium $0.00)
+    neon_prices = tmp_path / "neon_prices.json"
+    neon_prices.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "currency": "USD",
+                "unit": "per_1m_tokens",
+                "prices": [
+                    {
+                        "provider": "antigravity-cli-gateway",
+                        "model": "gemini-4-neon",
+                        "effective_from": None,
+                        "input": 3.0,
+                        "cacheWrite": 0.0,
+                        "cacheRead": 0.15,
+                        "output": 15.0,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DALTON_PRICES_FILE", str(neon_prices))
     e_a1 = usage_sources.Evidence(since_ts, until_ts)
     roots_a1 = {k: [] for k in usage_sources.ROOTS}
     roots_a1["agy-db"] = [
@@ -2405,3 +2428,523 @@ def test_unrounded_cli_json_to_tracker_renders_two_0024998_prod_records_as_zero_
     overview = card["body"]["elements"][0]["content"]
     assert "已定价参考成本 **$0.00**" in overview
     assert "$0.01" not in overview
+
+
+def test_card_footer_shows_backend_price_source_revision_and_supplement_count() -> None:
+    tracker = _load_tracker()
+    snap = {
+        "ok": True,
+        "version": "3.1.0",
+        "price_catalog": {
+            "source": "backend",
+            "backend_ok": True,
+            "backend_error": None,
+            "schema_version": 1,
+            "catalog_revision": 17,
+            "generated_at": "2026-12-21T08:00:00Z",
+            "supplement_entry_count": 5,
+            "supplement_path": "/opt/openclaw/skills/model-usage-cost/references/prices.json",
+            "effective_notes": [],
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 10, "calls": 20, "models": 1},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": "openclaw",
+                        "provider": "openai",
+                        "model": "syn-model-a",
+                        "records": 2,
+                        "calls": 2,
+                        "fresh": 1000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 100,
+                        "cost_usd": 1.5,
+                    }
+                ],
+                "totals": {
+                    "tokens": 1100,
+                    "records": 2,
+                    "calls": 2,
+                    "priced_cost_usd": 1.5,
+                    "unpriced_tokens": 0,
+                },
+            }
+        ],
+    }
+    card = tracker.build_card(tracker.process_usage_stats(snap))
+    card_text = json.dumps(card, ensure_ascii=False)
+    assert "后端价格目录估算" in card["header"]["subtitle"]["content"]
+    assert "后端价格目录（修订版 r17，导出时间 2026-12-21T08:00:00Z）" in card_text
+    assert "补充表 `references/prices.json`（5 条）" in card_text
+    assert "未能读取后端价格" not in card_text
+
+
+def test_card_backend_pricing_unreachable_preserves_cost_and_separates_unpriced() -> None:
+    tracker = _load_tracker()
+    snap = {
+        "ok": True,
+        "version": "3.1.0",
+        "price_catalog": {
+            "source": "supplement_only",
+            "backend_ok": False,
+            "backend_error": "HTTP 503: Service Unavailable",
+            "schema_version": None,
+            "catalog_revision": None,
+            "generated_at": None,
+            "supplement_entry_count": 0,
+            "effective_notes": [],
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 3, "calls": 6, "models": 2},
+        "collector_status": {"ok": True, "fresh": True},
+        "coverage": {
+            "issues": {
+                "dalton_pricing_unavailable": 1,
+                "dalton_pricing_fetch_failed": 1,
+                "backend_pricing_unsupported_card": 2,
+            }
+        },
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": tracker.DALTON_PROD_SOURCE,
+                        "provider": "openai",
+                        "model": "syn-app-priced",
+                        "dalton_prod": True,
+                        "records": 1,
+                        "calls": 4,
+                        "runs": 2,
+                        "fresh": 10000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 2000,
+                        "cost_usd": 1.25,
+                        "unpriced_tokens": 0,
+                    },
+                    {
+                        "source": "openclaw",
+                        "provider": "xai",
+                        "model": "syn-unreachable-model",
+                        "records": 2,
+                        "calls": 2,
+                        "fresh": 40000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 10000,
+                        "cost_usd": None,
+                        "unpriced_tokens": 50000,
+                    },
+                ],
+                "totals": {
+                    "tokens": 62000,
+                    "records": 3,
+                    "calls": 6,
+                    "priced_cost_usd": 1.25,
+                    "unpriced_tokens": 50000,
+                },
+            }
+        ],
+    }
+    stats = tracker.process_usage_stats(snap)
+    assert stats["total_cost"] == pytest.approx(1.25)
+    assert stats["unpriced_tokens"] == 50000
+    card = tracker.build_card(stats)
+    card_text = json.dumps(card, ensure_ascii=False)
+    assert "后端价格不可达（仅补充表）" in card["header"]["subtitle"]["content"]
+    assert "未能读取后端价格，目录估价取自补充表" in card_text
+    assert "已定价参考成本 **$1.25**" in card_text
+    assert "因后端价格不可达暂未定价模型" in card_text
+    assert "因后端价格不可达暂未定价" in card_text
+    assert "无公开价" not in card_text
+    assert "后端价格未配置 1 项" in card_text
+    assert "后端价格读取失败 1 项" in card_text
+    assert "后端价格卡暂不支持转换 2 项" in card_text
+
+
+def test_card_marks_estimated_entries_in_top10_and_tail() -> None:
+    tracker = _load_tracker()
+    rows = [
+        {
+            "source": "openclaw",
+            "provider": "openai",
+            "model": f"syn-top-{i}",
+            "records": 1,
+            "calls": 1,
+            "fresh": 100000 - i * 1000,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 1000,
+            "cost_usd": 1.0,
+            "price_estimated": (i == 0),
+        }
+        for i in range(10)
+    ]
+    rows.append(
+        {
+            "source": "openclaw",
+            "provider": "muse-cli-gateway",
+            "model": "syn-tail-est",
+            "records": 1,
+            "calls": 1,
+            "fresh": 500,
+            "cache_write": 0,
+            "cache_read": 0,
+            "output": 100,
+            "cost_usd": 0.25,
+            "price_estimated": True,
+        }
+    )
+    snap = {
+        "ok": True,
+        "version": "3.1.0",
+        "price_catalog": {
+            "source": "backend",
+            "backend_ok": True,
+            "catalog_revision": 2,
+            "generated_at": "2026-12-21T08:00:00Z",
+            "supplement_entry_count": 0,
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 0, "calls": 0, "models": 0},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": rows,
+            }
+        ],
+    }
+    card_text = json.dumps(tracker.build_card(tracker.process_usage_stats(snap)), ensure_ascii=False)
+    assert "syn-top-0" in card_text
+    assert "$1.00 [估算]" in card_text
+    assert "syn-tail-est" in card_text
+    assert "$0.25 [估算]" in card_text
+
+
+def test_card_legacy_snapshot_without_price_catalog_stays_compatible(tmp_path: Path) -> None:
+    tracker = _load_tracker()
+    snap = {
+        "ok": True,
+        "version": "3.0.0",
+        "dalton_prod": {"ok": True, "error": None, "runs": 1, "calls": 1, "models": 1},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-11-07T00:00:00+00:00",
+                "to": "2026-11-14T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": "openclaw",
+                        "provider": "openai",
+                        "model": "syn-legacy",
+                        "records": 1,
+                        "calls": 1,
+                        "fresh": 1000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 100,
+                        "cost_usd": 0.5,
+                    }
+                ],
+            }
+        ],
+    }
+    input_file = tmp_path / "legacy_snap.json"
+    outbox_file = tmp_path / "outbox.json"
+    input_file.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+
+    mock_write = create_autospec(tracker.write_outbox_card, wraps=tracker.write_outbox_card)
+    with patch.object(tracker, "write_outbox_card", mock_write), patch(
+        "sys.argv",
+        ["token_weekly_usage_tracker.py", "--input-json", str(input_file), "--outbox-file", str(outbox_file)],
+    ):
+        rc = tracker.main()
+    assert rc == 0
+    mock_write.assert_called_once()
+    card = mock_write.call_args.args[1]
+    card_text = json.dumps(card, ensure_ascii=False)
+    assert "历史价格快照估算" in card["header"]["subtitle"]["content"]
+    assert "历史快照，不含后端价格目录状态" in card_text
+    assert "未能读取后端价格" not in card_text
+    assert "因后端价格不可达暂未定价" not in card_text
+    assert "gemini-4-argon / gemini-4-carbon" not in card_text
+
+
+def test_card_preserves_unpriced_reason_per_record() -> None:
+    tracker = _load_tracker()
+
+    # Case A: backend_ok=True -> unsupported card shows "后端价格卡暂不支持换算" (not "无公开价"),
+    # while app_unpriced_tokens keeps "无公开价".
+    snap_ok = {
+        "ok": True,
+        "version": "3.1.0",
+        "price_catalog": {
+            "source": "backend",
+            "backend_ok": True,
+            "catalog_revision": 9,
+            "generated_at": "2026-12-21T08:00:00Z",
+            "supplement_entry_count": 0,
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 2, "calls": 2, "models": 2},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": "openclaw",
+                        "provider": "dashscope",
+                        "model": "syn-unsupported",
+                        "records": 1,
+                        "calls": 1,
+                        "fresh": 20000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 5000,
+                        "cost_usd": None,
+                        "unpriced_tokens": 25000,
+                        "price_sources": ["catalog"],
+                        "no_public_price": True,
+                        "unsupported_reason": "unsupported pricing_mode: 2d_matrix",
+                    },
+                    {
+                        "source": tracker.DALTON_PROD_SOURCE,
+                        "provider": "openai",
+                        "model": "syn-app-miss",
+                        "dalton_prod": True,
+                        "records": 1,
+                        "calls": 1,
+                        "runs": 1,
+                        "fresh": 10000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 1000,
+                        "cost_usd": 0.4,
+                        "unpriced_tokens": 2000,
+                        "app_unpriced_tokens": 2000,
+                        "price_sources": ["app_cost"],
+                    },
+                ],
+                "totals": {
+                    "tokens": 36000,
+                    "records": 2,
+                    "calls": 2,
+                    "priced_cost_usd": 0.4,
+                    "unpriced_tokens": 27000,
+                    "unsupported_backend_models": ["syn-unsupported"],
+                },
+            }
+        ],
+    }
+    stats_ok = tracker.process_usage_stats(snap_ok)
+    by_m_ok = {it["model"]: it["unpriced_label"] for it in stats_ok["unpriced_models"]}
+    assert by_m_ok["syn-unsupported"] == "后端价格卡暂不支持换算"
+    assert by_m_ok["syn-app-miss"] == "无公开价"
+    card_ok_text = json.dumps(tracker.build_card(stats_ok), ensure_ascii=False)
+    assert "syn-unsupported" in card_ok_text
+    assert "后端价格卡暂不支持换算" in card_ok_text
+    assert "syn-unsupported** (dashscope): **25.0K** Tokens · 成本：后端价格卡暂不支持换算" in card_ok_text
+    assert "syn-app-miss** (OpenAI): **2.0K** Tokens · 成本：无公开价" in card_ok_text
+
+    # Case B: backend_ok=False -> only unreachable rows enter degraded column;
+    # app_unpriced_tokens stays under "无公开价模型".
+    snap_down = {
+        "ok": True,
+        "version": "3.1.0",
+        "price_catalog": {
+            "source": "supplement_only",
+            "backend_ok": False,
+            "backend_error": "timeout",
+            "supplement_entry_count": 0,
+        },
+        "dalton_prod": {"ok": True, "error": None, "runs": 1, "calls": 1, "models": 1},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": [
+                    {
+                        "source": tracker.DALTON_PROD_SOURCE,
+                        "provider": "openai",
+                        "model": "syn-app-miss-down",
+                        "dalton_prod": True,
+                        "records": 1,
+                        "calls": 1,
+                        "runs": 1,
+                        "fresh": 10000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 1000,
+                        "cost_usd": 0.5,
+                        "unpriced_tokens": 3000,
+                        "app_unpriced_tokens": 3000,
+                        "price_sources": ["app_cost"],
+                    },
+                    {
+                        "source": "openclaw",
+                        "provider": "xai",
+                        "model": "syn-backend-miss",
+                        "records": 1,
+                        "calls": 1,
+                        "fresh": 5000,
+                        "cache_write": 0,
+                        "cache_read": 0,
+                        "output": 500,
+                        "cost_usd": None,
+                        "unpriced_tokens": 5500,
+                        "price_sources": ["unpriced"],
+                    },
+                ],
+                "totals": {
+                    "tokens": 16500,
+                    "records": 2,
+                    "calls": 2,
+                    "priced_cost_usd": 0.5,
+                    "unpriced_tokens": 8500,
+                },
+            }
+        ],
+    }
+    stats_down = tracker.process_usage_stats(snap_down)
+    by_m_down = {it["model"]: it["unpriced_label"] for it in stats_down["unpriced_models"]}
+    assert by_m_down["syn-app-miss-down"] == "无公开价"
+    assert by_m_down["syn-backend-miss"] == "因后端价格不可达暂未定价"
+    card_down_text = json.dumps(tracker.build_card(stats_down), ensure_ascii=False)
+    assert "**因后端价格不可达暂未定价模型**" in card_down_text
+    assert "**无公开价模型**" in card_down_text
+    degraded_pos = card_down_text.index("**因后端价格不可达暂未定价模型**")
+    regular_pos = card_down_text.index("**无公开价模型**")
+    assert degraded_pos < card_down_text.index("syn-backend-miss", degraded_pos) < regular_pos
+    assert card_down_text.index("syn-app-miss-down", regular_pos) > regular_pos
+
+
+def test_skill_propagates_price_estimated_for_peak_and_supplement_note() -> None:
+    import model_usage_cost_cli as cli
+    import usage_sources as s
+
+    tracker = _load_tracker()
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc).timestamp()
+
+    # 1. Peak/off-peak backend card -> price_estimated=True + footer peak note
+    peak_entry = cli.convert_backend_pricing_card(
+        {
+            "model_key": "syn-peak-m",
+            "provider": "deepseek",
+            "model_id": "syn-peak-m",
+            "aliases": [],
+            "billing": "cash",
+            "input": 0.3,
+            "cached_input": 0.006,
+            "output": 1.2,
+            "peak_utc": [[1, 4]],
+            "off_peak": {"input": 0.15, "cached_input": 0.003, "output": 0.6},
+        }
+    )
+    # 2. Supplement entry with note containing "估算" -> price_estimated=True, no peak note
+    supp_note_entry = {
+        "input": 2.0,
+        "cacheWrite": 0.0,
+        "cacheRead": 0.2,
+        "output": 8.0,
+        "effective_from": None,
+        "public_price": True,
+        "note": "按参考估算",
+    }
+
+    e_peak = s.Evidence(now - 86400, now)
+    e_peak.put("openclaw", "p1", now - 60, "deepseek", "syn-peak-m", "openclaw", (1_000_000, 0, 0, 0), unit="model-response")
+    win_peak = cli.window_result(list(e_peak.records.values()), now, 7, {("deepseek", "syn-peak-m"): [peak_entry]}, by_model=True)
+    assert win_peak["rows"][0]["price_estimated"] is True
+    assert win_peak["totals"]["peak_pricing_models"] == ["syn-peak-m"]
+    card_peak_text = json.dumps(
+        tracker.build_card(
+            tracker.process_usage_stats(
+                {
+                    "ok": True,
+                    "version": cli.VERSION,
+                    "price_catalog": {"source": "backend", "backend_ok": True, "catalog_revision": 1, "generated_at": "2026-12-20T00:00:00Z", "supplement_entry_count": 0},
+                    "dalton_prod": {"ok": True, "error": None, "runs": 0, "calls": 0, "models": 0},
+                    "collector_status": {"ok": True, "fresh": True},
+                    "windows": [win_peak],
+                }
+            )
+        ),
+        ensure_ascii=False,
+    )
+    assert "[估算]" in card_peak_text
+    assert "峰谷分时价按峰时价估算" in card_peak_text
+
+    e_supp = s.Evidence(now - 86400, now)
+    e_supp.put("openclaw", "s1", now - 60, "openai", "syn-supp-est", "openclaw", (1_000_000, 0, 0, 0), unit="model-response")
+    win_supp = cli.window_result(list(e_supp.records.values()), now, 7, {("openai", "syn-supp-est"): [supp_note_entry]}, by_model=True)
+    assert win_supp["rows"][0]["price_estimated"] is True
+    assert win_supp["totals"]["peak_pricing_models"] == []
+    card_supp_text = json.dumps(
+        tracker.build_card(
+            tracker.process_usage_stats(
+                {
+                    "ok": True,
+                    "version": cli.VERSION,
+                    "price_catalog": {"source": "backend", "backend_ok": True, "catalog_revision": 1, "generated_at": "2026-12-20T00:00:00Z", "supplement_entry_count": 1},
+                    "dalton_prod": {"ok": True, "error": None, "runs": 0, "calls": 0, "models": 0},
+                    "collector_status": {"ok": True, "fresh": True},
+                    "windows": [win_supp],
+                }
+            )
+        ),
+        ensure_ascii=False,
+    )
+    assert "[估算]" in card_supp_text
+    assert "峰谷分时价按峰时价估算" not in card_supp_text
+
+
+def test_card_footer_uses_actual_supplement_path_filename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import model_usage_cost_cli as cli
+    import usage_sources as s
+
+    tracker = _load_tracker()
+    custom_file = tmp_path / "custom_supp_table.json"
+    custom_file.write_text(json.dumps({"schema_version": 1, "currency": "USD", "unit": "per_1m_tokens", "prices": []}), encoding="utf-8")
+    monkeypatch.setenv("DALTON_PRICES_FILE", str(custom_file))
+    monkeypatch.setenv("DALTON_BACKEND_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "tok-path")
+    mock_fetch = create_autospec(
+        s.fetch_dalton_model_pricing,
+        return_value={"schema_version": 1, "catalog_revision": 4, "generated_at": "2026-12-21T08:00:00Z", "models": []},
+    )
+    with patch.object(s, "fetch_dalton_model_pricing", mock_fetch):
+        _, meta = cli.load_effective_price_catalog()
+
+    snap = {
+        "ok": True,
+        "version": cli.VERSION,
+        "price_catalog": meta,
+        "dalton_prod": {"ok": True, "error": None, "runs": 0, "calls": 0, "models": 0},
+        "collector_status": {"ok": True, "fresh": True},
+        "windows": [
+            {
+                "days": 7.0,
+                "from": "2026-12-14T00:00:00+00:00",
+                "to": "2026-12-21T00:00:00+00:00",
+                "rows": [],
+            }
+        ],
+    }
+    card_text = json.dumps(tracker.build_card(tracker.process_usage_stats(snap)), ensure_ascii=False)
+    assert "`custom_supp_table.json`" in card_text
+    assert "references/prices.json" not in card_text
