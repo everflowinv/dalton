@@ -891,6 +891,55 @@
       "url": "http://127.0.0.1:7782/mcp"
     },
     {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_company_wiki",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/company-wiki"
+    },
+    {
+      "args": [
+        "run",
+        "python",
+        "plugins/dalton_macro/dalton_macro_mcp_server.py"
+      ],
+      "call_timeout_s": null,
+      "command": "uv",
+      "enabled": true,
+      "env_keys": [
+        "FRED_API_KEY"
+      ],
+      "header_keys": [],
+      "name": "dalton_macro",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "stdio",
+      "url": null
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_research_all",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/federated"
+    },
+    {
       "args": [
         "run",
         "python",
@@ -900,6 +949,7 @@
       "command": "uv",
       "enabled": true,
       "env_keys": [
+        "DALTON_SEC_EXTENDED_TOOLS",
         "EDGAR_IDENTITY",
         "SEC_USER_AGENT"
       ],
@@ -1073,6 +1123,186 @@
       "tool_exposure_mode": "summary",
       "transport": "stdio",
       "url": null
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_alphaengine",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/alphaengine"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_bbg",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/bbg"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_cnhk",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/cnhk"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_community",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/community"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_estimates",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/estimates"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_funda_ai",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/funda-ai"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_guidepoint",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/guidepoint"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_market_regime",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/market-regime"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_office",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/office"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_sales_notes",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/sales-notes"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_tmtb",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/tmtb"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
+      "name": "dalton_wechat_mp",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/wechat-mp"
     }
   ],
   "subagent_tools_analyst": {

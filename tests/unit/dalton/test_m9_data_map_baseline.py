@@ -41,6 +41,7 @@ from src.tools.web import manifest as web_manifest
 from tests.unit.dalton.unit_fixtures import (
     assert_or_update_json as shared_assert_or_update_json,
     offline_data_map_token_estimate,
+    LOOPBACK_RESEARCH_HOST_URL,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -50,14 +51,12 @@ WITH_EXTRAS_SNAPSHOT = SNAPSHOT_DIR / "m9_data_map_baseline_with_extras.json"
 WITHOUT_EXTRAS_SNAPSHOT = SNAPSHOT_DIR / "m9_data_map_baseline_without_extras.json"
 
 FIXED_DATE = date(2026, 11, 20)
-LOOPBACK_RESEARCH_HOST_URL = "http://127.0.0.1:8951"
 LOOPBACK_DISCORD_MCP_URL = "http://127.0.0.1:8952/mcp"
 
 _ORIG_GET_AGENT_CONFIG_DICT = tool_settings._get_agent_config_dict
 _ORIG_PROBE_TODAY = data_map_health._probe_today
 _ORIG_TODAY_CACHE_DATE = data_map_builder.today_cache_date
 _ORIG_ESTIMATE_DATA_MAP_TOKENS = data_map_builder.estimate_data_map_tokens
-_ORIG_EXECUTE_PROBES = data_map_health._execute_probes
 _ORIG_GET_FRED_SERIES = macro_mod.get_fred_series
 _ORIG_GET_TREASURY_DATA = macro_mod.get_treasury_data
 _ORIG_CHECK_DATA_TASK_RUNS_HEALTH = data_map_health.check_data_task_runs_health
@@ -247,49 +246,26 @@ def _capture_map_views(
         "capabilities": active_caps,
         "excluded_sources": excluded_sources,
     }
-    dynamic_catalog = [
-        {"id": "company-wiki", "category": "research", "title": "公司资料库"},
-        {"id": "discord-history", "category": "research", "title": "Discord 频道历史"},
-        {"id": "custom-dynamic-feed", "category": "research", "title": "Custom Dynamic Feed", "rules": "limit<=5"},
-        {"id": "web-news", "category": "web", "title": "filtered handoff"},
-        {"id": "skill-only-route", "category": "research", "kind": "skill", "title": "filtered skill"},
-    ]
-
     full_md = data_map_builder.render_data_map_markdown(
-        catalog_routes=None,
         max_tokens=10000,
         **common_kwargs,
     )
     budget_1500 = data_map_builder.render_data_map_markdown(
-        catalog_routes=None,
         max_tokens=1500,
         **common_kwargs,
     )
     budget_1200 = data_map_builder.render_data_map_markdown(
-        catalog_routes=None,
         max_tokens=1200,
         **common_kwargs,
     )
     budget_900 = data_map_builder.render_data_map_markdown(
-        catalog_routes=None,
         max_tokens=900,
-        **common_kwargs,
-    )
-    empty_catalog_md = data_map_builder.render_data_map_markdown(
-        catalog_routes=[],
-        max_tokens=10000,
-        **common_kwargs,
-    )
-    dynamic_catalog_md = data_map_builder.render_data_map_markdown(
-        catalog_routes=dynamic_catalog,
-        max_tokens=10000,
         **common_kwargs,
     )
 
     # Cache row stores the unfiltered, x_search-enabled render so replay truly
     # exercises excluded_sources / x_search / team_memory filtering on read.
     unfiltered_cached_md = data_map_builder.render_data_map_markdown(
-        catalog_routes=None,
         health_map=_FIXED_HEALTH_MAP,
         conversation_stats=_FIXED_CONVERSATION_STATS,
         x_search_enabled=True,
@@ -350,10 +326,6 @@ def _capture_map_views(
             "900": budget_900,
         },
         "cache_replay": cache_replay,
-        "catalog_variants": {
-            "dynamic": dynamic_catalog_md,
-            "empty": empty_catalog_md,
-        },
         "enabled_capabilities": sorted(cap.value for cap in active_caps),
         "static_unprobed": static_md,
     }
@@ -574,20 +546,6 @@ def _capture_health_scenario(
         ),
     )
 
-    captured_meta: dict[str, Any] = {}
-
-    async def _spy_execute_probes(*args: Any, **kwargs: Any) -> Any:
-        res_tuple = await _ORIG_EXECUTE_PROBES(*args, **kwargs)
-        _probe_results, catalog_routes = res_tuple
-        captured_meta["catalog_routes"] = catalog_routes
-        return res_tuple
-
-    monkeypatch.setattr(
-        data_map_health,
-        "_execute_probes",
-        create_autospec(_ORIG_EXECUTE_PROBES, side_effect=_spy_execute_probes),
-    )
-
     rh_double = create_autospec(
         data_map_health.default_call_research_host_connector,
         side_effect=_fake_research_host,
@@ -653,7 +611,6 @@ def _capture_health_scenario(
 
     return {
         "available_count": summary["available_count"],
-        "catalog_routes": captured_meta.get("catalog_routes"),
         "checked_count": summary["checked_count"],
         "outbound_macro_calls": macro_calls,
         "outbound_research_host_calls": rh_calls,

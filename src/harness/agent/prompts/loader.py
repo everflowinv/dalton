@@ -358,12 +358,6 @@ class PromptLoader:
             context["dalton_data_map"] = resolve_prompt_data_map(
                 team_memory_enabled=conversation_search_available
             )
-        elif (
-            isinstance(context.get("dalton_data_map"), str)
-            and context["dalton_data_map"]
-        ):
-            from src.dalton.data_map.builder import filter_prompt_data_map  # DALTON-HOOK(bot-profiles)
-            context["dalton_data_map"] = filter_prompt_data_map(context["dalton_data_map"], team_memory_enabled=conversation_search_available)  # DALTON-HOOK(bot-profiles)
         return template.render(**context)
 
     def get_system_prompt(self, **kwargs: Any) -> str:

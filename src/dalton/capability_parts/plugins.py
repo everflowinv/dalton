@@ -348,26 +348,6 @@ def extra_research_connector_specs(
     )
 
 
-def extra_data_map_specs(
-    *,
-    capabilities: frozenset[CapabilityId] | None = None,
-    profile: DeploymentProfile | None = None,
-    environ: Mapping[str, str] | None = None,
-    index: Any = None,
-) -> tuple[Any, ...]:
-    """Return enabled extra plugin declarations that declare one or more ``data_map`` entries."""
-    return tuple(
-        decl
-        for decl in enabled_extra_plugin_dalton_specs(
-            capabilities=capabilities,
-            profile=profile,
-            environ=environ,
-            index=index,
-        )
-        if decl.data_map
-    )
-
-
 def enabled_image_source_ids(
     *,
     capabilities: frozenset[CapabilityId] | None = None,

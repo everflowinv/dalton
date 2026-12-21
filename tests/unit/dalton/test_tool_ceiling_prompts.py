@@ -42,25 +42,13 @@ def _enable_all_dalton_bundles():
         harness_plugins._accepted.cache_clear()
 
 
-def _builtin_catalog_routes() -> list[dict[str, object]]:
-    return [
-        {"id": "all", "category": "research", "title": "跨库初筛"},
-        {"id": "company-wiki", "category": "research", "title": "公司资料库"},
-        {"id": "sec", "category": "finance", "title": "美股SEC"},
-        {"id": "fred", "category": "macro", "title": "FRED宏观"},
-        {"id": "treasury", "category": "macro", "title": "TGA与联邦债务"},
-    ]
-
-
 @finance
 def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
     deploy("finance")
-    routes = _builtin_catalog_routes()
 
     with _enable_all_dalton_bundles():
         with parts.scope(None, ceiling=None):
             full_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -81,7 +69,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
         # Only `web` off: WebSearch and x_search are omitted; everything else stays.
         with parts.scope(None, ceiling=ToolCeiling.of(["web"], None)):
             no_web_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -102,7 +89,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
         # unworded connectors stay regardless of category.
         with parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)):
             no_market_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -134,7 +120,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
             parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)),
         ):
             unworded_macro_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -145,7 +130,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
         # Only `code` off: Section 2 is omitted and `alt_data` uses `fallback_note`.
         with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
             no_code_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -164,7 +148,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
         # Empty sections omit their headings; all three empty returns "".
         with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
             empty_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 spec={"direct_tools": {}, "unavailable_sources": []},
             )
@@ -173,7 +156,6 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
         # When only `market_data` is off and spec only has market_data entries, all three sections empty -> "".
         with parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)):
             only_sec2_md = map_builder.render_data_map_markdown(
-                catalog_routes=[{"id": "company-wiki", "category": "research", "title": "公司资料库"}],
                 health_map={},
                 spec={
                     "direct_tools": {
@@ -205,11 +187,9 @@ def test_data_map_respects_web_market_data_and_code_ceilings(deploy) -> None:
 @pytest.mark.asyncio
 async def test_cached_and_turn_data_map_filter_under_ceiling(deploy) -> None:
     deploy("finance")
-    routes = _builtin_catalog_routes()
     with _enable_all_dalton_bundles():
         with parts.scope(None, ceiling=None):
             cached_md = map_builder.render_data_map_markdown(
-                catalog_routes=routes,
                 health_map={},
                 x_search_enabled=True,
             )
@@ -262,13 +242,22 @@ async def test_cached_and_turn_data_map_filter_under_ceiling(deploy) -> None:
             assert "### 2. 已启用" not in md_no_code
             assert "高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。" in md_no_code
 
-            map_builder.set_turn_data_map(cached_md)
-            with parts.scope(None, ceiling=ToolCeiling.of(["web"], None)):
-                resolved_no_web = map_builder.resolve_prompt_data_map(team_memory_enabled=False)
-            assert "`WebSearch`" not in resolved_no_web
-            assert "`x_search`" not in resolved_no_web
+            map_builder.set_turn_data_map(md_no_web)
             with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
-                resolved_no_code = map_builder.resolve_prompt_data_map(team_memory_enabled=False)
+                # Pre-warmed map is returned verbatim; no second-pass regex filtering runs.
+                resolved_passthrough = map_builder.resolve_prompt_data_map(team_memory_enabled=False)
+            assert resolved_passthrough == md_no_web
+
+            map_builder.set_turn_data_map("")
+            with parts.scope(None, ceiling=None):
+                assert map_builder.resolve_prompt_data_map(team_memory_enabled=True) == ""
+
+            with patch.object(db_data_map, "get_cached_data_map", fake_get_cached):
+                with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
+                    resolved_no_code = await map_builder.get_or_build_data_map_markdown(
+                        x_search_enabled=True,
+                        team_memory_enabled=False,
+                    )
             assert "ExecuteCode" not in resolved_no_code
             assert "### 2. 已启用" not in resolved_no_code
             assert "高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。" in resolved_no_code
@@ -338,22 +327,19 @@ def test_dalton_market_watch_follows_market_data_ceiling(deploy) -> None:
 
 
 @finance
-def test_ceiling_filter_keeps_caller_narrowed_alt_data_note(deploy) -> None:
-    """The prompt-entry filter only narrows: a warmed note that already drops
-    sources the caller cannot see stays as it was while code is on."""
+def test_alt_data_note_respects_code_ceiling_and_allowed_connectors(deploy) -> None:
+    """The single structured render drops disallowed alt-data secondary sources and falls back when code is off."""
     deploy("finance")
     title = "高频另类数据(信用卡/SensorTower/卫星/海关)"
-    md = "\n".join(
-        [
-            "## Dalton 数据地图",
-            "### 1. 直接工具",
-            "- `WebSearch`(全网新闻):公开媒体报道。",
-            "",
-            "### 2. 明确没有的数据（切勿以为查过）",
-            f"- {title}:未接直连，切勿以为已核查。",
-        ]
-    )
-    with parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)):
-        assert f"- {title}:未接直连，切勿以为已核查。" in map_builder._apply_tool_ceiling_filter(md)
-    with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
-        assert f"- {title}:未接直连，切勿以为已核查。" in map_builder._apply_tool_ceiling_filter(md)
+    with _enable_all_dalton_bundles():
+        with parts.scope(None, ceiling=ToolCeiling.of(["market_data"], None)):
+            md_no_market = map_builder.render_data_map_markdown(
+                health_map={},
+                allowed_connectors=frozenset(),
+            )
+        with parts.scope(None, ceiling=ToolCeiling.of(["code"], None)):
+            md_no_code = map_builder.render_data_map_markdown(
+                health_map={},
+            )
+    assert f"- {title}:未接直连，切勿以为已核查。" in md_no_market
+    assert f"- {title}:未接直连，切勿以为已核查。" in md_no_code

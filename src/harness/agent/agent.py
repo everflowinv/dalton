@@ -1518,6 +1518,8 @@ class AgentBuilder:
             langalpha_doc_enabled=langalpha_doc,
             part_build=part_build_prompt,
         )
+        from src.dalton.data_map import freeze_turn_data_map_for_render  # DALTON-HOOK(data-map)
+        render_prompt = freeze_turn_data_map_for_render(render_prompt, team_memory_enabled=conversation_search_available)  # DALTON-HOOK(data-map)
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).
         files_mounted = sandbox.livefs is not None

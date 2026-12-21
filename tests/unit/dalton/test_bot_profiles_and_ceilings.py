@@ -601,7 +601,7 @@ def test_general_profile_withholds_finance_skills_and_market_data_off_drops_pric
 def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
     from harness.agent.prompts.loader import PromptLoader
     from src.dalton.data_map.builder import (
-        _apply_tool_ceiling_filter,
+        render_data_map_markdown,
         render_static_data_map_markdown,
         resolve_prompt_data_map,
         set_turn_data_map,
@@ -663,15 +663,16 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
             role="chief_of_staff",
             research_writing_enabled=True,
         )
-        set_turn_data_map(full_map)
-        try:
-            cached_pruned = resolve_prompt_data_map(team_memory_enabled=True)
-        finally:
-            set_turn_data_map(None)
+        cached_pruned = render_data_map_markdown(x_search_enabled=True)
         static_pruned = render_static_data_map_markdown(
             x_search_enabled=True, team_memory_enabled=True
         )
-        direct_pruned = _apply_tool_ceiling_filter(full_map)
+        set_turn_data_map(full_map)
+        try:
+            # Pre-warmed non-empty maps are returned verbatim without second-pass regex filtering.
+            assert resolve_prompt_data_map(team_memory_enabled=True) == full_map
+        finally:
+            set_turn_data_map(None)
 
     assert "investment research agent specializing in financial analysis" not in analyst_prompt
     assert "general-purpose AI assistant" in analyst_prompt
@@ -738,7 +739,7 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
     assert "Not a company view, model assumption, or event judgment." in analyst_default_prompt
     assert "A company view belongs in that company's knowledge layer" in cos_default_prompt
 
-    for dm in (cached_pruned, static_pruned, direct_pruned):
+    for dm in (cached_pruned, static_pruned):
         for forbidden in (
             "dalton_macro",
             "dalton_sec",

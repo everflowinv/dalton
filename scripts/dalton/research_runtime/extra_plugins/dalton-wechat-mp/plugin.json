@@ -43,7 +43,8 @@
         "title": "公众号文章库",
         "rules": "先search再read;同doc_id与AE计同源",
         "description": "已配置投研公众号每日归档全文与向量检索，查产业拆解与买方随笔",
-        "include_in_all": true
+        "include_in_all": true,
+        "order": 65
       }
     }
   }

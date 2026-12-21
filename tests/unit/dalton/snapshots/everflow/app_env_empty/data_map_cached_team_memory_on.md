@@ -8,20 +8,22 @@
 - `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。
 
 ### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）
-- `all`[research/跨库初筛|未体检|`dalton_research_all`]:卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/FUNDA AI联搜，不确定资料在哪时初筛。
+- `all`[research/跨库初筛|未体检|`dalton_research_all`]:卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/公众号文章库/FUNDA AI联搜，不确定资料在哪时初筛。
 - `alphaengine`[research/卖方研报|可用|`dalton_alphaengine`]:文档、机构/个人会议、录制状态、词典。
 - `guidepoint`[research/专家访谈|可用|`dalton_guidepoint`]:供应链/渠道/竞品专家访谈，查产业景气与格局。
 - `transcript`[research/业绩会转写|未体检|`dalton_alphaengine`]:财报电话会与回访，清单定位后另读正文，核对管理层原话、指引与Q&A。
 - `company-wiki`[research/公司资料库|未体检|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。
 - `sales-notes`[research/销售邮件|未体检|`dalton_sales_notes`]:交易台反馈、bogey/whisper与早报，查催化与资金。
 - `tmtb`[research/TMT总结|未体检|`dalton_tmtb`]:TMT收盘总结与盘前盘后复盘，查科技股涨跌原因。
+- `wechat-mp`[research/公众号文章库|未体检|`dalton_wechat_mp`]:已配置投研公众号每日归档全文与向量检索，查产业拆解与买方随笔
 - `funda-ai`[research/FUNDA AI|未体检|`dalton_funda_ai`]:FUNDA AI拆解与高频图，查AI算力与科技跟踪。
-- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。(10-K/10-Q/8-K/20-F/6-K)
-- `estimates`[finance/一致预期|未体检|`dalton_estimates`]:营收/EPS等一致预期快照，用于Beat/Miss对比。(operation=consensus)
-- `cn-hk`[finance/港A股财务公告|未体检|`dalton_cnhk`]:`filings` 覆盖 A 股和港股的法定公告（巨潮转载），港股约有 5% 的缺口，主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`；港 A 股财务、估值、资金面（`ask`，公司和日期写进问题）；`quote` 仅作 `get_quote` 的备用报价。(operation=ask|filings|quote)
-- `fred`[macro/FRED宏观|未体检|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)
-- `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)
+- `sec`[finance/美股SEC|可用|`dalton_sec`]:美股SEC公告原文与报表，核实法定披露与附注。
+- `estimates`[finance/一致预期|未体检|`dalton_estimates`]:营收/EPS等一致预期快照，用于Beat/Miss对比。
+- `cn-hk`[finance/港A股财务公告|未体检|`dalton_cnhk`]:`filings` 覆盖 A 股和港股的法定公告，港股约有 5% 的缺口，主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`；港 A 股财务、估值、资金面；`quote` 仅作 `get_quote` 的备用报价。
+- `fred`[macro/FRED宏观|未体检|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。
+- `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。
 - `market-regime`[macro/市场状态与拥挤度|未体检|`dalton_market_regime`]:大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读(operation=snapshot|us_topbottom|crowding|cn_leverage)
+- `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读
 - `xueqiu`[community/雪球讨论|未体检|`dalton_community`]:港A股与中概散户及KOL观点。(posts/post/comments/search/user,pages≤3)
 - `employee`[community/员工评论|未体检|`dalton_community`]:员工侧情绪与组织变化。(blind/summary免费;付费须allow_paid=True)
 - `last30days`[community/跨平台社区情绪|未体检|`dalton_community`]:跨平台与StockTwits/Polymarket情绪。(query+days≤30)
