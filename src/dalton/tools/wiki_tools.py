@@ -705,7 +705,7 @@ def build_ingest_company_wiki_tool(
                     "ok": False,
                     "status": "bridge_unreachable",
                     "request_id": request_id,
-                    "error": f"Failed calling researchdata bridge /wiki/ingest: {type(exc).__name__}",
+                    "error": f"Failed calling research host /wiki/ingest: {type(exc).__name__}",
                 },
                 ensure_ascii=False,
             )

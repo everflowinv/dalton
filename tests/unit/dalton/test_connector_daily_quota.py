@@ -92,20 +92,17 @@ def _make_connector(
     now_fn: Callable[[], float] | None = None,
 ) -> tuple[AlphaEngineConnector, Any]:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    own = tmp_path / "ownership.json"
-    own.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
     ae = AlphaEngineConnector(
         cache_db=tmp_path / "ae_cache.sqlite",
         usage_file=tmp_path / "bridge_usage.json",
         alphaengine_usage_file=tmp_path / "ae_usage.jsonl",
         query_log_dir=tmp_path / "qlog",
-        ownership_file=own,
         company_name_resolver=lambda ticker: "NVIDIA" if ticker.upper() == "NVDA" else ticker,
         quota_resolver=quota_resolver,
     )
     if now_fn is not None:
         ae.cache._now_fn = now_fn
-    ae.initialize_from_ownership()
+    ae.initialize()
 
     async def _default_upstream(
         operation: str,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Manage launchd switch/rerender for host research services
-# (alphaengine-mcp, alphaengine-desktop-watchdog, guidepoint-mcp-proxy)
+# (alphaengine-mcp, alphaengine-desktop-watchdog)
 # using the unified DALTON_RESEARCH_HOME mode configured in the research-host env file.
 # Default mode is --plan (read-only). Compatible with macOS Bash 3.2.
 set -euo pipefail
@@ -12,7 +12,7 @@ HOST_ENV_FILE="${DALTON_RESEARCH_HOST_ENV_FILE:-${HOME}/.config/dalton/research-
 LAUNCH_AGENTS_DIR="${DALTON_LAUNCH_AGENTS_DIR:-${HOME}/Library/LaunchAgents}"
 LOGS_DIR="${DALTON_LOGS_DIR:-${HOME}/Library/Logs}"
 NODE_BIN="${DALTON_NODE_BIN:-/opt/homebrew/bin/node}"
-PYTHON_BIN="${GUIDEPOINT_PYTHON:-/opt/homebrew/bin/python3.12}"
+PYTHON_BIN="${DALTON_PYTHON_BIN:-/opt/homebrew/bin/python3.12}"
 
 LAUNCHCTL_CMD="${LAUNCHCTL_BIN:-launchctl}"
 LSOF_CMD="${LSOF_BIN:-lsof}"
@@ -24,7 +24,6 @@ HEALTH_TIMEOUT_S="${HOST_SERVICES_HEALTH_TIMEOUT_S:-60}"
 HEALTH_INTERVAL_S="${HOST_SERVICES_HEALTH_INTERVAL_S:-1}"
 
 ALPHAENGINE_PORT="${ALPHAENGINE_MCP_PORT:-8950}"
-GUIDEPOINT_PORT="${GUIDEPOINT_PROXY_PORT:-8943}"
 
 MODE="plan"
 RERENDER_ONLY=0
@@ -91,7 +90,6 @@ fi
 SERVICES=(
   "alphaengine-mcp|ai.openclaw.alphaengine-mcp|com.dalton.alphaengine-mcp|${ALPHAENGINE_PORT}"
   "alphaengine-desktop-watchdog|ai.openclaw.alphaengine-desktop-watchdog|com.dalton.alphaengine-desktop-watchdog|-"
-  "guidepoint-mcp-proxy|ai.openclaw.guidepoint-mcp-proxy|com.dalton.guidepoint-mcp-proxy|${GUIDEPOINT_PORT}"
 )
 
 resolve_helper_python() {
@@ -170,9 +168,6 @@ PY
 
 resolve_runtime_context
 
-GUIDEPOINT_ENV_PATH="${GUIDEPOINT_ENV_FILE:-${DATA_ROOT}/config/guidepoint_mcp.env}"
-GUIDEPOINT_TOKENS_PATH="${GUIDEPOINT_TOKENS_FILE:-${DATA_ROOT}/config/guidepoint_mcp_tokens.json}"
-GUIDEPOINT_OWNERSHIP_PATH="${DALTON_GUIDEPOINT_OWNERSHIP_FILE:-${REPO_ROOT}/var/dalton/cutover-snapshots/research-host/handoff-journal.json}"
 WATCHDOG_STATE_FILE="${ALPHAENGINE_WATCHDOG_STATE_FILE:-${DATA_ROOT}/state/alphaengine-desktop-watchdog.json}"
 ALPHAENGINE_DOWNLOADS_DIR="${DATA_ROOT}/temp/alphaengine-mcp-downloads"
 
@@ -266,10 +261,7 @@ render_plist_template() {
     --runtime-env-key "${RUNTIME_ENV_KEY}" \
     --runtime-env-val "${RUNTIME_ENV_VAL}" \
     --node-bin "${NODE_BIN}" \
-    --python-bin "${PYTHON_BIN}" \
-    --guidepoint-env "${GUIDEPOINT_ENV_PATH}" \
-    --tokens-file "${GUIDEPOINT_TOKENS_PATH}" \
-    --ownership-file "${GUIDEPOINT_OWNERSHIP_PATH}" >/dev/null
+    --python-bin "${PYTHON_BIN}" >/dev/null
   then
     echo "[error] rendering ${template_path} failed" >&2
     return 1
@@ -349,13 +341,6 @@ check_service_health() {
   case "${name}" in
     alphaengine-mcp)
       if ! "${CURL_CMD}" -fsS --max-time 3 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-        return 1
-      fi
-      ;;
-    guidepoint-mcp-proxy)
-      local rc=0 code=""
-      code="$("${CURL_CMD}" -s --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/mcp" 2>/dev/null)" || rc=$?
-      if [[ "${rc}" -ne 0 ]] || [[ -n "${code}" && "${code}" != "200" && "${code}" != "405" ]]; then
         return 1
       fi
       ;;
@@ -669,10 +654,6 @@ run_plan() {
   echo "  - alphaengine-desktop-watchdog (StartInterval 120s):"
   echo "      ${RUNTIME_ENV_KEY}=${RUNTIME_ENV_VAL}"
   echo "      state_file=${WATCHDOG_STATE_FILE} ($(file_size_bytes "${WATCHDOG_STATE_FILE}"))"
-  echo "  - guidepoint-mcp-proxy (port ${GUIDEPOINT_PORT}):"
-  echo "      ${RUNTIME_ENV_KEY}=${RUNTIME_ENV_VAL}"
-  echo "      GUIDEPOINT_ENV_FILE=${GUIDEPOINT_ENV_PATH} ($(file_size_bytes "${GUIDEPOINT_ENV_PATH}"))"
-  echo "      GUIDEPOINT_TOKENS_FILE=${GUIDEPOINT_TOKENS_PATH} ($(file_size_bytes "${GUIDEPOINT_TOKENS_PATH}"))"
   echo ""
   echo "Step 1: Render launchd plist templates and run plutil -lint:"
   local entry name old_label new_label port tpl_path dst_plist old_plist

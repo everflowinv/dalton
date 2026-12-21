@@ -52,8 +52,6 @@ FanoutProvider = Callable[
     Awaitable[dict[str, Any]],
 ]
 ReadHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
-LockHandoffHandler = Callable[[dict[str, Any]], Awaitable[tuple[int, dict[str, Any]] | dict[str, Any]] | tuple[int, dict[str, Any]] | dict[str, Any]]
-LockPrepareHandoffHandler = Callable[..., Awaitable[tuple[int, dict[str, Any]] | dict[str, Any]] | tuple[int, dict[str, Any]] | dict[str, Any]]
 InternalRouteHandler = Callable[..., Awaitable[tuple[int, dict[str, Any]] | dict[str, Any]] | tuple[int, dict[str, Any]] | dict[str, Any]]
 HealthFieldProvider = Callable[[frozenset[CapabilityId]], Any]
 WikiPostIngestHook = Callable[[dict[str, Any]], Any]
@@ -170,7 +168,7 @@ class FederatedSourceSpec:
 
 @dataclass
 class ConnectorRegistry:
-    """In-memory registry of MCP connectors, ingest handlers, lock handoffs, and federated legs."""
+    """In-memory registry of MCP connectors, ingest handlers, and federated legs."""
 
     connectors: dict[str, ResearchConnector] = field(default_factory=dict)
     ingest_handlers: dict[str, tuple[CapabilityId, IngestHandler]] = field(default_factory=dict)
@@ -187,12 +185,6 @@ class ConnectorRegistry:
     # Optional health probes and extra top-level health fields contributed by extra modules
     health_probes: dict[str, Callable[[], dict[str, Any]]] = field(default_factory=dict)
     health_fields: dict[str, tuple[CapabilityId | None, HealthFieldProvider]] = field(default_factory=dict)
-    # Generic admin lock-handoff handlers for `POST /admin/{connector_id}/acquire-lock`
-    lock_handoff_handlers: dict[str, tuple[CapabilityId | None, LockHandoffHandler]] = field(default_factory=dict)
-    # Generic admin lock prepare-handoff handlers for `GET/POST /admin/{connector_id}/prepare-handoff`
-    lock_prepare_handoff_handlers: dict[str, tuple[CapabilityId | None, LockPrepareHandoffHandler]] = field(
-        default_factory=dict
-    )
     # Generic admin-authenticated internal HTTP routes mounted at `/internal/{subpath}`
     internal_routes: dict[tuple[str, str], tuple[CapabilityId | None, InternalRouteHandler]] = field(
         default_factory=dict
@@ -307,25 +299,6 @@ class ConnectorRegistry:
         capability: CapabilityId | None = None,
     ) -> None:
         self.health_fields[field_name] = (capability, provider)
-
-    def register_lock_handoff(
-        self,
-        connector_id: str,
-        acquire_fn: LockHandoffHandler,
-        *,
-        capability: CapabilityId | None = None,
-    ) -> None:
-        """Register an admin lock-acquisition callback for ``POST /admin/{connector_id}/acquire-lock``."""
-        self.lock_handoff_handlers[str(connector_id).strip()] = (capability, acquire_fn)
-
-    def register_lock_prepare_handoff(
-        self,
-        connector_id: str,
-        capability: CapabilityId | None,
-        prepare_fn: LockPrepareHandoffHandler,
-    ) -> None:
-        """Register an admin prepare-handoff callback for ``GET/POST /admin/{connector_id}/prepare-handoff``."""
-        self.lock_prepare_handoff_handlers[str(connector_id).strip()] = (capability, prepare_fn)
 
     def register_internal_route(
         self,
@@ -496,8 +469,6 @@ def _find_registry_conflicts(
         ("federated_aliases", "federated_alias"),
         ("health_probes", "health_probe"),
         ("health_fields", "health_field"),
-        ("lock_handoff_handlers", "lock_handoff"),
-        ("lock_prepare_handoff_handlers", "lock_prepare_handoff"),
         ("internal_routes", "internal_route"),
     ):
         target_map = getattr(target, attr)
@@ -526,8 +497,6 @@ def _commit_staged_registry(target: ConnectorRegistry, staged: ConnectorRegistry
         target.prefix_to_source[pref] = str(src_id).strip().lower()
     target.health_probes.update(staged.health_probes)
     target.health_fields.update(staged.health_fields)
-    target.lock_handoff_handlers.update(staged.lock_handoff_handlers)
-    target.lock_prepare_handoff_handlers.update(staged.lock_prepare_handoff_handlers)
     target.internal_routes.update(staged.internal_routes)
     target.shutdown_hooks.extend(staged.shutdown_hooks)
     target.wiki_post_ingest_hooks.extend(staged.wiki_post_ingest_hooks)

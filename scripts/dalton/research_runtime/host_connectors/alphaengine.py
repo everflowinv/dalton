@@ -1,13 +1,12 @@
 """Commercial AlphaEngine host connector (`/mcp/alphaengine`, macOS host-only, excluded from Core).
 
-Implements full parity with `researchdata_bridge.py` for AlphaEngine (9 operations + `transcript`):
-- Exclusive ownership lock (`.alphaengine.owner.lock`) & `handoff-journal.json` awareness
+Runs on `dalton-research-host` (`:8951`) for AlphaEngine (9 operations + `transcript`):
+- Exclusive process lock (`.alphaengine.owner.lock`) across restarts
 - SQLite WAL v4 search cache (`AlphaEngineSearchCache`), singleflight dedup, 7-day stale fallback
 - Fair concurrency limiter, search circuit breaker (`AlphaEngineSearchCircuitBreaker`)
 - Session soft reminder (`AlphaEngineCompanySearchTracker`) & daily team query log
 - Single-lock 5-field `get_document` usage sync (`ae_daily_usage` + `bridge-usage.json`)
 - Per-call JSONL usage ledger (`alphaengine_usage.jsonl`, 32 MiB rotation + fsync)
-- In-process prepare-handoff (`GET/POST /admin/alphaengine/prepare-handoff`) sealing SQLite & WAL checkpoint
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ import re
 import sys
 import threading
 import time
-import uuid
 from typing import Any
 
 import httpx
@@ -52,18 +50,8 @@ from alphaengine_lock import (  # noqa: E402
     AlphaEngineLockBusyError,
     AlphaEngineOwnerLock,
     AlphaEngineStandbyError,
-    OWNER_RESEARCH_HOST,
-    active_receipt_write_threads,
-    consume_handoff_receipt_atomic,
     drain_and_release_alphaengine_owner_lock,
-    is_handoff_receipt_valid,
-    read_alphaengine_target_owner,
-    read_handoff_receipt,
-    read_ownership_journal,
     resolve_alphaengine_asset_paths,
-    resolve_ownership_file,
-    run_thread_uninterruptible,
-    write_handoff_receipt_atomic,
 )
 
 logger = logging.getLogger("dalton-research-host.alphaengine")
@@ -692,9 +680,7 @@ class AlphaEngineConnector:
         usage_file: Path | str | None = None,
         alphaengine_usage_file: Path | str | None = None,
         query_log_dir: Path | str | None = None,
-        ownership_file: Path | str | None = None,
         upstream_url: str = DEFAULT_ALPHAENGINE_UPSTREAM_URL,
-        service_owner_id: str = OWNER_RESEARCH_HOST,
         http_client_factory: Callable[..., httpx.AsyncClient] | None = None,
         company_name_resolver: Callable[[str], str | None] | None = None,
         code_root: Path | str | None = None,
@@ -720,12 +706,6 @@ class AlphaEngineConnector:
         self.query_log_dir = (
             Path(query_log_dir).expanduser().resolve() if query_log_dir else assets["query_log_dir"]
         )
-        self.ownership_file = (
-            resolve_ownership_file(ownership_file=ownership_file, environ=environ)
-            if ownership_file is not None
-            else None
-        )
-        self.service_owner_id = str(service_owner_id or OWNER_RESEARCH_HOST).strip()
         self.upstream_url = str(upstream_url or DEFAULT_ALPHAENGINE_UPSTREAM_URL).strip()
         self._http_client_factory = http_client_factory or httpx.AsyncClient
         self._company_name_resolver = company_name_resolver
@@ -752,9 +732,6 @@ class AlphaEngineConnector:
         self._recovery_failed: bool = False
         self._recovery_error: str | None = None
         self._draining: bool = False
-        self._handoff_ready: bool = False
-        self._handoff_in_progress: bool = False
-        self._last_handoff_receipt: dict[str, Any] | None = None
         self._handoff_mgmt_lock = asyncio.Lock()
         self._handoff_op_lock = threading.Lock()
         self._inflight: int = 0
@@ -779,10 +756,6 @@ class AlphaEngineConnector:
         return self._draining
 
     @property
-    def handoff_ready(self) -> bool:
-        return self._handoff_ready
-
-    @property
     def bg_tasks_count(self) -> int:
         live_sf = sum(1 for t in list(self._singleflight_runners) if not t.done())
         live_inf = sum(1 for t in list(self._inflight_searches.values()) if not t.done())
@@ -796,80 +769,34 @@ class AlphaEngineConnector:
             self.cache.active_write_threads
             + self.query_logger.active_write_threads
             + jsonl_wt
-            + active_receipt_write_threads(self.cache_db)
-        )
-
-    def current_target_owner(self) -> str:
-        return read_alphaengine_target_owner(
-            ownership_file=self.ownership_file,
-            environ=self._environ,
         )
 
     def _startup_initialize_owned(self) -> None:
         if not self.lock_held:
             raise AlphaEngineStandbyError("Cannot initialize owned AlphaEngine assets without lock")
-        journal = read_ownership_journal(
-            ownership_file=self.ownership_file,
-            environ=self._environ,
-        )
-        # Always validate receipt against the persisted handoff journal's `operation_id`;
-        # request body parameters MUST NOT override the journal value.
-        eff_op_id = str(journal.get("operation_id") or "").strip()
-        receipt = read_handoff_receipt(self.cache_db)
-        valid_receipt = is_handoff_receipt_valid(receipt, expected_operation_id=eff_op_id)
-        if valid_receipt:
-            # Atomically consume receipt BEFORE opening/writing SQLite so any crash during
-            # initial startup forces WAL recovery on the next restart.
-            consumed = consume_handoff_receipt_atomic(
-                self.cache_db,
-                consumed_by=self.service_owner_id,
-                operation_id=eff_op_id,
+        rec = self.cache.wal_recover_and_check_sync()
+        if not isinstance(rec, dict) or not rec.get("ok"):
+            err_detail = (
+                f"quick_check={rec.get('quick_check')!r}, "
+                f"wal_checkpoint_busy={rec.get('wal_checkpoint_busy')!r}"
+                if isinstance(rec, dict)
+                else "wal_recover_returned_invalid"
             )
-            if consumed is None:
-                self._recovery_failed = True
-                self._recovery_error = "consume_handoff_receipt_failed"
-                raise RuntimeError("Failed to atomically consume AlphaEngine handoff receipt")
-            self._last_handoff_receipt = consumed
-            self.cache._sealed = False
-            if not self.cache.initialize_sync():
-                self._recovery_failed = True
-                self._recovery_error = "initialize_sync_failed"
-                raise RuntimeError("AlphaEngine cache initialize_sync failed on valid receipt")
-        else:
-            # Missing, mismatched, already-consumed, or incomplete receipt -> run WAL recovery & quick_check
-            rec = self.cache.wal_recover_and_check_sync()
-            if not isinstance(rec, dict) or not rec.get("ok"):
-                err_detail = (
-                    f"quick_check={rec.get('quick_check')!r}, "
-                    f"wal_checkpoint_busy={rec.get('wal_checkpoint_busy')!r}"
-                    if isinstance(rec, dict)
-                    else "wal_recover_returned_invalid"
-                )
-                self._recovery_failed = True
-                self._recovery_error = err_detail
-                logger.error(
-                    "ALERT: AlphaEngineConnector WAL recovery failed (%s); refusing to open requests",
-                    err_detail,
-                )
-                raise RuntimeError(f"AlphaEngine WAL recovery failed: {err_detail}")
+            self._recovery_failed = True
+            self._recovery_error = err_detail
+            logger.error(
+                "ALERT: AlphaEngineConnector WAL recovery failed (%s); refusing to open requests",
+                err_detail,
+            )
+            raise RuntimeError(f"AlphaEngine WAL recovery failed: {err_detail}")
         self.cache.sync_usage_ledger_on_startup_sync(self.usage_file)
         self._recovery_failed = False
         self._recovery_error = None
         self._draining = False
-        self._handoff_ready = False
 
-    def initialize_from_ownership(self, *, timeout_s: float = 2.0) -> bool:
-        """Read `alphaengine_target_owner` first; acquire lock & open SQLite ONLY when owner matches."""
+    def initialize(self, *, timeout_s: float = 2.0) -> bool:
+        """Acquire exclusive lock and initialize owned SQLite/usage assets."""
         with self._handoff_op_lock:
-            target_owner = self.current_target_owner()
-            if target_owner != self.service_owner_id:
-                self._standby = True
-                logger.info(
-                    "AlphaEngineConnector starting in standby (alphaengine_target_owner=%s != %s)",
-                    target_owner,
-                    self.service_owner_id,
-                )
-                return False
             if self.lock_held:
                 return not self._standby
             self._owner_lock.acquire(timeout_s=timeout_s)
@@ -882,97 +809,6 @@ class AlphaEngineConnector:
                 raise
             self._standby = False
             return True
-
-    def acquire_lock_for_handoff(self, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        """Admin handoff hook (sync core) for `POST /admin/alphaengine/acquire-lock`.
-
-        When already holding `.alphaengine.owner.lock`, retries are idempotent: they return
-        current state without re-running startup initialization and without clearing `draining`.
-        """
-        with self._handoff_op_lock:
-            target_owner = self.current_target_owner()
-            if target_owner != self.service_owner_id:
-                return 409, {
-                    "ok": False,
-                    "status": "ownership_mismatch",
-                    "error_code": "target_owner_mismatch",
-                    "error": (
-                        f"Cannot acquire AlphaEngine lock while alphaengine_target_owner={target_owner!r} "
-                        f"(expected {self.service_owner_id!r})."
-                    ),
-                    "target_owner": target_owner,
-                    "owner_lock_held": self.lock_held,
-                    "standby": self._standby,
-                    "draining": self._draining,
-                    "handoff_ready": self._handoff_ready,
-                }
-            if self.lock_held or self._handoff_in_progress:
-                return 200, {
-                    "ok": True,
-                    "status": "already_held",
-                    "already_held": True,
-                    "target_owner": target_owner,
-                    "owner_lock_held": self.lock_held,
-                    "standby": self._standby,
-                    "draining": self._draining,
-                    "handoff_ready": self._handoff_ready,
-                }
-            req = body if isinstance(body, dict) else {}
-            raw_timeout = req.get("timeout_s", 5.0)
-            try:
-                timeout_s = max(0.1, min(30.0, float(raw_timeout)))
-            except (TypeError, ValueError):
-                timeout_s = 5.0
-            self._owner_lock.acquire(timeout_s=timeout_s)
-            try:
-                self._startup_initialize_owned()
-            except Exception as exc:
-                self._owner_lock.release()
-                self._standby = True
-                self._recovery_failed = True
-                os_detail = _format_os_error_detail(exc, fallback_path=self.cache_db) if isinstance(exc, OSError) else ""
-                if os_detail:
-                    logger.error(
-                        "ALERT: AlphaEngine acquire-lock WAL recovery failed (%s %s)",
-                        type(exc).__name__,
-                        os_detail,
-                    )
-                else:
-                    logger.error(
-                        "ALERT: AlphaEngine acquire-lock WAL recovery failed (%s)",
-                        type(exc).__name__,
-                    )
-                return 503, {
-                    "ok": False,
-                    "status": "wal_recovery_failed",
-                    "error_code": "wal_recovery_failed",
-                    "error": "AlphaEngine WAL recovery check failed; connector remains unavailable.",
-                    "target_owner": target_owner,
-                    "owner_lock_held": self.lock_held,
-                    "standby": self._standby,
-                    "draining": self._draining,
-                    "handoff_ready": self._handoff_ready,
-                }
-            self._standby = False
-            return 200, {
-                "ok": True,
-                "status": "lock_acquired",
-                "already_held": False,
-                "target_owner": target_owner,
-                "owner_lock_held": self.lock_held,
-                "standby": self._standby,
-                "draining": self._draining,
-                "handoff_ready": self._handoff_ready,
-            }
-
-    async def handle_acquire_lock(self, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        """Serialized async admin endpoint for `POST /admin/alphaengine/acquire-lock`.
-
-        Shares `_handoff_mgmt_lock` with `handle_prepare_handoff` so acquire and prepare-handoff
-        run strictly one at a time on the same management state machine.
-        """
-        async with self._handoff_mgmt_lock:
-            return await run_thread_uninterruptible(self.acquire_lock_for_handoff, body)
 
     def release_owner_lock(self) -> None:
         with self._handoff_op_lock:
@@ -1010,187 +846,6 @@ class AlphaEngineConnector:
             bg_tasks_fn=lambda: self.bg_tasks_count,
             release_lock=self.release_owner_lock,
         )
-
-    def _fsync_usage_jsonl_sync(self) -> None:
-        with self._usage_jsonl_lock:
-            if self.alphaengine_usage_file.is_file():
-                try:
-                    fd = os.open(str(self.alphaengine_usage_file), os.O_RDONLY)
-                    try:
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
-                except OSError:
-                    pass
-            if self.alphaengine_usage_file.parent.is_dir():
-                try:
-                    dfd = os.open(str(self.alphaengine_usage_file.parent), os.O_RDONLY)
-                    try:
-                        os.fsync(dfd)
-                    finally:
-                        os.close(dfd)
-                except OSError:
-                    pass
-
-    def _count_tmp_files(self) -> int:
-        total = 0
-        for folder in {self.cache_db.parent, self.usage_file.parent}:
-            if folder.is_dir():
-                try:
-                    total += sum(1 for c in folder.iterdir() if c.name.endswith(".tmp"))
-                except OSError:
-                    pass
-        return total
-
-    async def handle_prepare_handoff(
-        self,
-        method: str = "POST",
-        body: dict[str, Any] | None = None,
-    ) -> tuple[int, dict[str, Any]]:
-        """In-process controlled handoff preparation (`GET/POST /admin/alphaengine/prepare-handoff`, §6.5 (3) #3)."""
-        if str(method).upper() == "GET":
-            receipt = self._last_handoff_receipt or read_handoff_receipt(self.cache_db)
-            return 200, {
-                "ok": True,
-                "handoff_ready": self._handoff_ready,
-                "draining": self._draining,
-                "owner_lock_held": self.lock_held,
-                "standby": self._standby,
-                "inflight": self._inflight,
-                "alphaengine_bg_tasks": self.bg_tasks_count,
-                "alphaengine_active_write_threads": self.active_write_threads,
-                "sealed": self.cache.sealed,
-                "tmp_files_count": self._count_tmp_files(),
-                "receipt": receipt,
-            }
-
-        async with self._handoff_mgmt_lock:
-            with self._handoff_op_lock:
-                if not self.lock_held:
-                    return 409, {
-                        "ok": False,
-                        "handoff_ready": False,
-                        "status": "lock_not_held",
-                        "error_code": "lock_not_acquired",
-                        "draining": self._draining,
-                        "owner_lock_held": False,
-                        "standby": self._standby,
-                        "error": "Cannot execute prepare-handoff without holding .alphaengine.owner.lock.",
-                    }
-                self._handoff_in_progress = True
-                # Step 1: stop admitting new requests immediately
-                self._draining = True
-            try:
-                req = body if isinstance(body, dict) else {}
-                operation_id = str(req.get("operation_id") or uuid.uuid4().hex).strip()
-                try:
-                    wait_timeout_s = max(0.05, min(120.0, float(req.get("timeout_s", 30.0))))
-                except (TypeError, ValueError):
-                    wait_timeout_s = 30.0
-
-                # Step 2: wait for inflight, bg_tasks, and active_write_threads to reach 0
-                deadline = time.monotonic() + wait_timeout_s
-                while (
-                    self._inflight > 0
-                    or self.bg_tasks_count > 0
-                    or self.active_write_threads > 0
-                ):
-                    if time.monotonic() >= deadline:
-                        self._handoff_ready = False
-                        return 503, {
-                            "ok": False,
-                            "handoff_ready": False,
-                            "status": "drain_timeout",
-                            "error_code": "prepare_handoff_drain_timeout",
-                            "draining": self._draining,
-                            "inflight": self._inflight,
-                            "alphaengine_bg_tasks": self.bg_tasks_count,
-                            "alphaengine_active_write_threads": self.active_write_threads,
-                            "owner_lock_held": self.lock_held,
-                        }
-                    await asyncio.sleep(0.02)
-
-                if not self.lock_held:
-                    self._handoff_ready = False
-                    return 409, {
-                        "ok": False,
-                        "handoff_ready": False,
-                        "status": "lock_not_held",
-                        "error_code": "lock_not_acquired",
-                        "draining": self._draining,
-                        "owner_lock_held": False,
-                        "standby": self._standby,
-                        "error": "Lost .alphaengine.owner.lock before sealing cache.",
-                    }
-
-                # Step 3: verify 5-field usage sync under _usage_sync_lock, fsync logs, seal & WAL checkpoint(TRUNCATE)
-                sync_res = await run_thread_uninterruptible(
-                    self.cache.verify_and_sync_usage_sync, self.usage_file
-                )
-                await run_thread_uninterruptible(self._fsync_usage_jsonl_sync)
-                await run_thread_uninterruptible(self.query_logger.fsync_all_sync)
-                ckpt_res = await run_thread_uninterruptible(self.cache.seal_and_checkpoint_sync)
-
-                busy = int(ckpt_res.get("wal_checkpoint_busy", 1))
-                if not ckpt_res.get("ok") or busy != 0:
-                    self._handoff_ready = False
-                    return 409, {
-                        "ok": False,
-                        "handoff_ready": False,
-                        "status": "wal_checkpoint_busy",
-                        "error_code": "wal_checkpoint_busy",
-                        "draining": self._draining,
-                        "inflight": self._inflight,
-                        "alphaengine_bg_tasks": self.bg_tasks_count,
-                        "alphaengine_active_write_threads": self.active_write_threads,
-                        "sealed": bool(ckpt_res.get("sealed", True)),
-                        "wal_checkpoint_busy": busy,
-                        "wal_checkpoint_log": ckpt_res.get("wal_checkpoint_log", 0),
-                        "wal_checkpoint_checkpointed": ckpt_res.get("wal_checkpoint_checkpointed", 0),
-                        "usage_synced": bool(sync_res.get("usage_synced", False)),
-                    }
-
-                if not self.lock_held:
-                    self._handoff_ready = False
-                    return 409, {
-                        "ok": False,
-                        "handoff_ready": False,
-                        "status": "lock_not_held",
-                        "error_code": "lock_not_acquired",
-                        "draining": self._draining,
-                        "owner_lock_held": False,
-                        "error": "Lost .alphaengine.owner.lock before writing handoff receipt.",
-                    }
-
-                # Step 4: persist handoff completion receipt atomically (wait for thread exit even on cancel)
-                receipt = {
-                    "operation_id": operation_id,
-                    "holder": self.service_owner_id,
-                    "holder_pid": os.getpid(),
-                    "sealed": True,
-                    "consumed": False,
-                    "wal_checkpoint_busy": 0,
-                    "usage_synced": bool(sync_res.get("usage_synced", True)),
-                    "sealed_at": datetime.now(timezone.utc).isoformat(),
-                }
-                await run_thread_uninterruptible(write_handoff_receipt_atomic, self.cache_db, receipt)
-                self._last_handoff_receipt = receipt
-                self._handoff_ready = True
-                return 200, {
-                    "ok": True,
-                    "handoff_ready": True,
-                    "status": "handoff_ready",
-                    "draining": self._draining,
-                    "owner_lock_held": self.lock_held,
-                    "inflight": self._inflight,
-                    "alphaengine_bg_tasks": self.bg_tasks_count,
-                    "alphaengine_active_write_threads": self.active_write_threads,
-                    "tmp_files_count": self._count_tmp_files(),
-                    **receipt,
-                }
-            finally:
-                with self._handoff_op_lock:
-                    self._handoff_in_progress = False
 
     def _append_usage_jsonl_sync(self, entry: dict[str, Any]) -> None:
         with self._usage_jsonl_write_lock:
@@ -1255,9 +910,7 @@ class AlphaEngineConnector:
             "owner_lock_held": self.lock_held,
             "standby": self._standby,
             "recovery_failed": self._recovery_failed,
-            "target_owner": self.current_target_owner(),
             "draining": self._draining,
-            "handoff_ready": self._handoff_ready,
             "inflight": self._inflight,
             "alphaengine_bg_tasks": self.bg_tasks_count,
             "alphaengine_active_write_threads": self.active_write_threads,
@@ -2530,7 +2183,7 @@ class AlphaEngineConnector:
                 "status": "draining",
                 "error_code": "service_draining",
                 "http_status": 503,
-                "error": "AlphaEngine connector is draining for handoff.",
+                "error": "AlphaEngine connector is draining for shutdown.",
             }
         if self._recovery_failed:
             return {

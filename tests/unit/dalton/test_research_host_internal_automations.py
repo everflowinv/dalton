@@ -130,8 +130,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_BRIDGE_USAGE_FILE",
             "DALTON_BRIDGE_SUBPROCESS_PROXY",
             "DALTON_BACKEND_INTERNAL_URL",
-            "DALTON_ALPHAENGINE_OWNERSHIP_FILE",
-            "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
             "DALTON_MARKET_DIGEST_STATE_ROOT",
             "DALTON_MARKET_DIGEST_PREPARE_CONFIG",
             "DALTON_MARKET_DIGEST_OUTPUT_CONFIG",
@@ -145,6 +143,17 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
         ):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("APP_ENV", app_env)
+
+
+_CREATED_APPS: list[Any] = []
+
+
+@pytest.fixture(autouse=True)
+def _shutdown_created_apps() -> Any:
+    yield
+    while _CREATED_APPS:
+        app = _CREATED_APPS.pop()
+        asyncio.run(app.state.runtime.shutdown())
 
 
 def _make_host_app(
@@ -161,17 +170,23 @@ def _make_host_app(
     monkeypatch.setenv("DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH", str(RESEARCH_RUNTIME_DIR))
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(RESEARCH_RUNTIME_DIR / "extra_plugins"))
     monkeypatch.setenv("DALTON_RESEARCH_HOME", str(tmp_path / "research-home"))
-    monkeypatch.setenv("DALTON_ALPHAENGINE_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(tmp_path / "handoff-journal.json"))
+    monkeypatch.setenv("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_cache.sqlite3"))
+    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_usage.jsonl"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_query_logs"))
+    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "guidepoint_tokens.json"))
     if extra_env:
         for k, v in extra_env.items():
             monkeypatch.setenv(k, v)
     cfg = ResearchHostConfig.from_env()
-    return create_app(
+    app = create_app(
         cfg,
         capabilities_provider=capabilities_provider,
         external_access_loader=external_access_loader,
     )
+    _CREATED_APPS.append(app)
+    return app
 
 
 def _admin_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -323,8 +338,6 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
                     f"DALTON_RESEARCH_ADMIN_TOKEN={ADMIN_TOKEN}",
                     f"DALTON_EXTRA_PLUGINS_DIR={RESEARCH_RUNTIME_DIR / 'extra_plugins'}",
                     f"DALTON_RESEARCH_HOST_EXTRA_PYTHONPATH={RESEARCH_RUNTIME_DIR}",
-                    f"DALTON_ALPHAENGINE_OWNERSHIP_FILE={tmp_path / 'handoff.json'}",
-                    f"DALTON_GUIDEPOINT_OWNERSHIP_FILE={tmp_path / 'handoff.json'}",
                     f"DALTON_MARKET_DIGEST_STATE_ROOT={md_root}",
                     f"DALTON_MARKET_DIGEST_PREPARE_CONFIG={prepare_cfg_path}",
                     f"DALTON_MARKET_DIGEST_OUTPUT_CONFIG={output_cfg_path}",
@@ -346,8 +359,13 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
         # Pre-seed conflicting DALTON_RESEARCH_HOST_ENV_FILE; leave GEMINI_API_KEY unset so
         # shared `.env`'s empty `GEMINI_API_KEY=` loads into os.environ while host file's value does NOT.
         os.environ["DALTON_RESEARCH_HOST_ENV_FILE"] = str(wrong_host_env)
+        from tests.unit.dalton.conftest import isolated_research_host_disk_env
+
+        disk_env = isolated_research_host_disk_env(tmp_path / "startup_disk")
+        os.environ.update(disk_env)
 
         cfg = build_config_from_env(env_file=str(host_env), repo_env_file=str(repo_env))
+        cfg.environ.update(disk_env)
 
         # 1. GEMINI_API_KEY from host file MUST NOT enter os.environ (keeps `/ingest/wiki` OCR unchanged)
         assert os.environ.get("GEMINI_API_KEY", "") != "host-file-gemini-key"
@@ -432,49 +450,53 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
             ),
         )
 
-        client = TestClient(create_app(cfg))
+        app = create_app(cfg)
+        try:
+            client = TestClient(app)
 
-        fin_resp = client.post(
-            "/internal/market-digest/output/finalize",
-            json={"period": "AM", "automation_execution_id": EXECUTION_ID, "body_sha256": BODY_HASH},
-            headers=_admin_headers(),
-        )
-        assert fin_resp.status_code == 200, fin_resp.text
+            fin_resp = client.post(
+                "/internal/market-digest/output/finalize",
+                json={"period": "AM", "automation_execution_id": EXECUTION_ID, "body_sha256": BODY_HASH},
+                headers=_admin_headers(),
+            )
+            assert fin_resp.status_code == 200, fin_resp.text
 
-        sig_resp = client.post(
-            "/internal/ai-finance/signals",
-            json={"action": "stats"},
-            headers=_admin_headers(),
-        )
-        assert sig_resp.status_code == 200, sig_resp.text
+            sig_resp = client.post(
+                "/internal/ai-finance/signals",
+                json={"action": "stats"},
+                headers=_admin_headers(),
+            )
+            assert sig_resp.status_code == 200, sig_resp.text
 
-        for child_env in (captured_embed_env[0], captured_signal_env[0]):
-            assert child_env["GEMINI_API_KEY"] == "host-file-gemini-key"
-            assert child_env["DALTON_RESEARCH_HOME"] == expected_home
-            assert child_env["DALTON_RESEARCH_CODE"] == expected_code
-            assert child_env["HTTP_PROXY"] == "http://127.0.0.1:7891"
-            assert child_env["HTTPS_PROXY"] == "http://127.0.0.1:7891"
-            no_proxy_hosts = {h.strip() for h in child_env.get("NO_PROXY", "").split(",") if h.strip()}
-            assert {"127.0.0.1", "localhost"} <= no_proxy_hosts
-            assert child_env.get("no_proxy") == child_env.get("NO_PROXY")
+            for child_env in (captured_embed_env[0], captured_signal_env[0]):
+                assert child_env["GEMINI_API_KEY"] == "host-file-gemini-key"
+                assert child_env["DALTON_RESEARCH_HOME"] == expected_home
+                assert child_env["DALTON_RESEARCH_CODE"] == expected_code
+                assert child_env["HTTP_PROXY"] == "http://127.0.0.1:7891"
+                assert child_env["HTTPS_PROXY"] == "http://127.0.0.1:7891"
+                no_proxy_hosts = {h.strip() for h in child_env.get("NO_PROXY", "").split(",") if h.strip()}
+                assert {"127.0.0.1", "localhost"} <= no_proxy_hosts
+                assert child_env.get("no_proxy") == child_env.get("NO_PROXY")
 
-        # Unmodified market_digest_inputs reads data root dir from os.environ
-        assert md_inputs_mod._research_data_root_for_config(prep_stub) == Path(expected_home)
+            # Unmodified market_digest_inputs reads the data root dir from os.environ
+            assert md_inputs_mod._research_data_root_for_config(prep_stub) == Path(expected_home)
 
-        # Unmodified ai_finance_access.read_ai_finance_page reads owner from os.environ
-        read_resp = client.post(
-            "/internal/ai-finance/read",
-            json={
-                "automation_execution_id": EXECUTION_ID,
-                "profile": "ai-finance-daily",
-                "owner_user_id": OWNER_ID,
-                "batch_id": "2026-12-07",
-                "resource": "manifest",
-            },
-            headers=_admin_headers(),
-        )
-        assert read_resp.status_code == 409, read_resp.text
-        assert read_resp.json()["code"] == "not_found"
+            # Unmodified ai_finance_access.read_ai_finance_page reads owner from os.environ
+            read_resp = client.post(
+                "/internal/ai-finance/read",
+                json={
+                    "automation_execution_id": EXECUTION_ID,
+                    "profile": "ai-finance-daily",
+                    "owner_user_id": OWNER_ID,
+                    "batch_id": "2026-12-07",
+                    "resource": "manifest",
+                },
+                headers=_admin_headers(),
+            )
+            assert read_resp.status_code == 409, read_resp.text
+            assert read_resp.json()["code"] == "not_found"
+        finally:
+            asyncio.run(app.state.runtime.shutdown())
 
         # When host env file omits GEMINI_API_KEY -> `503 embedding_not_configured`
         host_env_no_key = tmp_path / "research-host-no-key.env"
@@ -483,14 +505,18 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
             encoding="utf-8",
         )
         cfg.host_env_file = host_env_no_key.resolve()
-        client_no_key = TestClient(create_app(cfg))
-        fin_no_key = client_no_key.post(
-            "/internal/market-digest/output/finalize",
-            json={"period": "AM", "automation_execution_id": EXECUTION_ID, "body_sha256": BODY_HASH},
-            headers=_admin_headers(),
-        )
-        assert fin_no_key.status_code == 503, fin_no_key.text
-        assert fin_no_key.json()["code"] == "embedding_not_configured"
+        app_no_key = create_app(cfg)
+        try:
+            client_no_key = TestClient(app_no_key)
+            fin_no_key = client_no_key.post(
+                "/internal/market-digest/output/finalize",
+                json={"period": "AM", "automation_execution_id": EXECUTION_ID, "body_sha256": BODY_HASH},
+                headers=_admin_headers(),
+            )
+            assert fin_no_key.status_code == 503, fin_no_key.text
+            assert fin_no_key.json()["code"] == "embedding_not_configured"
+        finally:
+            asyncio.run(app_no_key.state.runtime.shutdown())
     finally:
         os.chdir(orig_cwd)
         os.environ.clear()

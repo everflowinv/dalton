@@ -24,7 +24,6 @@ Covers Round-2 review items:
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import plistlib
@@ -549,7 +548,7 @@ case "$url" in
     exit 0
     ;;
   *":8951/admin/health"*|*":8951/healthz"*)
-    printf '{{"ok": true, "draining": false, "guidepoint": {{"owner_lock_held": false, "standby": true}}}}'
+    printf '{{"ok": true, "draining": false, "probes": {{"guidepoint": {{"owner_lock_held": true, "standby": false}}, "alphaengine": {{"owner_lock_held": true, "standby": false}}}}}}'
     exit 0
     ;;
   *":8950/mcp"*)
@@ -977,9 +976,6 @@ async def test_research_host_alphaengine_call_tool_error_logging_rules(
        chars of long hash filenames while redacting tokens, emails, and query strings).
     2) Non-OSError exceptions containing user query text log ONLY exc_type (never the message/query).
     3) AlphaEngineSearchCache._warn_degraded and AlphaEngineTeamQueryLogger.log_sync log sanitized paths."""
-    own = tmp_path / "ownership.json"
-    own.write_text(json.dumps({"alphaengine_target_owner": "research_host_8951"}), encoding="utf-8")
-
     long_sha = "abcdef1234567890abcdef1234567890abcdef12"
     missing_path = f"/Users/testuser/dalton/cache/analyst@example.com/{long_sha}.sqlite3?api_key=leak999"
     user_query_in_exc = "SECRET_USER_QUERY_NVDA_GUIDANCE_2026"
@@ -1002,10 +998,9 @@ async def test_research_host_alphaengine_call_tool_error_logging_rules(
         usage_file=tmp_path / "usage.json",
         alphaengine_usage_file=tmp_path / "usage.jsonl",
         query_log_dir=tmp_path / "qlog",
-        ownership_file=own,
         http_client_factory=lambda **kw: mock_client,
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     # Internal-member behaviour: unsigned calls are treated as external and refused earlier.
     from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY, CallerIdentity
 

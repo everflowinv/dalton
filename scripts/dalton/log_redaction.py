@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Shared secret redaction and log-field hygiene for Dalton (P0 fix1, 2026-10-28).
 
-One pure-standard-library module, imported by both the researchdata bridge
-(``scripts/dalton/researchdata_bridge.py``), the host-side HTTP bridges, and
-the review-window export script — never ``src.*``, never ``.env``.
+One pure-standard-library module, imported by the research host, host-side
+services, and the review-window export script — never ``src.*``, never ``.env``.
 
-The secret patterns were lifted verbatim from the researchdata bridge's
-muse-verified stack (``_STDERR_SECRET_PATTERNS`` + the D-r2 failure-log
-layer); the export extras (``/mcp/<token>`` paths, AWS key ids, Slack tokens)
-layer on top. Fail-closed: a line that cannot be processed still goes out
-redacted, never raw.
+The secret patterns are shared across host services (``_STDERR_SECRET_PATTERNS``
++ the D-r2 failure-log layer); the export extras (``/mcp/<token>`` paths, AWS
+key ids, Slack tokens) layer on top. Fail-closed: a line that cannot be
+processed still goes out redacted, never raw.
 
 CLI (used by ``scripts/dalton/export_review_window.sh``):
 
@@ -36,7 +34,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 # ============================================================================
-# Secret patterns — the researchdata bridge's muse-verified stack, verbatim
+# Secret patterns — shared host redaction stack
 # ============================================================================
 
 # D-r2 failure-log layer: URL query values, leftover query pairs, whole

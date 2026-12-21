@@ -1,7 +1,7 @@
 """Commercial CN/HK host connector (`/mcp/cnhk`: `filings`, `ask`, `quote`).
 
-Excluded from Standalone Core releases. Migrates `finance(route="cn-hk")` from
-`researchdata_bridge.py` / `data_gateway.py` preserving ticker normalization,
+Excluded from Standalone Core releases. Serves `finance(route="cn-hk")` via `data_gateway.py`
+preserving ticker normalization,
 `deadline_at`/`deadline_s` bounding, and pagination metadata.
 """
 

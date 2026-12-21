@@ -1,6 +1,6 @@
 """Per-call caller identity for sandbox code jobs (B5).
 
-The researchdata bridge stamps every AlphaEngine call it serves into a usage
+The research host stamps every AlphaEngine call it serves into a usage
 ledger and enforces per-caller concurrency / automation priority, keyed by who
 asked for it. The only hop that knows the caller is the tool call itself (its
 ``RunnableConfig``); the job's environment is composed deep inside the sandbox

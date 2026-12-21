@@ -886,7 +886,6 @@ async def test_r2_item6_alphaengine_host_workspace_bucket_rate_limit_and_timeout
         usage_file=tmp_path / "bridge-usage.json",
         alphaengine_usage_file=tmp_path / "usage.jsonl",
         query_log_dir=tmp_path / "queries",
-        ownership_file=tmp_path / "ownership.json",
         max_inflight=4,
         max_inflight_per_caller=1,
         automation_reserved=1,

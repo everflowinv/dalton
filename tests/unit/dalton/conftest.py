@@ -86,6 +86,18 @@ def inline_heavy_compute(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     yield
 
 
+def isolated_research_host_disk_env(root: Path) -> dict[str, str]:
+    """Return isolated disk-path env vars so research-host tests never touch real host state."""
+    return {
+        "DALTON_BRIDGE_CACHE_DIR": str(root / "bridge_cache"),
+        "DALTON_ALPHAENGINE_CACHE_DB": str(root / "ae_cache.sqlite3"),
+        "DALTON_BRIDGE_USAGE_FILE": str(root / "bridge-usage.json"),
+        "DALTON_ALPHAENGINE_USAGE_FILE": str(root / "ae_usage.jsonl"),
+        "DALTON_ALPHAENGINE_QUERY_LOG_DIR": str(root / "ae_query_logs"),
+        "GUIDEPOINT_TOKENS_FILE": str(root / "guidepoint_tokens.json"),
+    }
+
+
 @pytest.fixture(autouse=True)
 def _isolated_alphaengine_ledger_and_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

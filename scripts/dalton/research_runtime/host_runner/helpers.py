@@ -1,9 +1,8 @@
-"""Shared host data-task execution helpers extracted from ``scripts/dalton/researchdata_bridge.py``.
+"""Shared host data-task execution helpers for ``host_task_daemon.py``.
 
-Pure Python standard library (plus sibling ``bridge_subprocess_env.py``) so both
-``scripts/dalton/researchdata_bridge.py`` and ``scripts/dalton/ops/prod/host_task_daemon.py``
-share the exact same command allowlist, secret redaction, outbox staging, ``ps``/``pgid``+``lstart``
-verification, BBG mirror sync, and ``--dalton-host-task-gate`` wrapper implementation without
+Pure Python standard library (plus sibling ``bridge_subprocess_env.py``) implementing
+the command allowlist, secret redaction, outbox staging, ``ps``/``pgid``+``lstart``
+verification, BBG mirror sync, and ``--dalton-host-task-gate`` wrapper without
 requiring backend ``src`` imports.
 """
 

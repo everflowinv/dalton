@@ -1,6 +1,6 @@
 """Market-digest internal admin routes for `dalton-research-host` (Everflow-only, excluded from Core).
 
-Migrates the 6 `/internal/market-digest/*` admin routes from `researchdata_bridge.py`
+Serves the 6 `/internal/market-digest/*` admin routes on `dalton-research-host`
 with identical request validation, 1 MiB / 256 KiB request body caps, error codes,
 response sanitization, and payload size bounds, reusing `scripts/dalton/market_digest_*`.
 """

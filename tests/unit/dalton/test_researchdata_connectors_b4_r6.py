@@ -38,7 +38,6 @@ for _p in (
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import alphaengine_lock as ae_lock_mod  # noqa: E402
 import alphaengine_search_cache as ae_cache_mod  # noqa: E402
 import data_gateway as dg_mod  # noqa: E402
 from host_connectors.alphaengine import AlphaEngineConnector  # noqa: E402
@@ -65,9 +64,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
         "DALTON_RESEARCH_HOST_BASE_URL",
         "DALTON_RESEARCH_HOST_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
-        "DALTON_ALPHAENGINE_OWNERSHIP_FILE",
-        "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-        "DALTON_HOST_OWNERSHIP_FILE",
         "DALTON_PUBLIC_STDIO_METRICS_FILE",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -182,20 +178,14 @@ async def test_r6_item4_legacy_page2_business_failure_host_transport_error_and_s
     assert leg_out["coverage"]["continuation_params"]["cursor"] == "cur_legacy_p2_retry"
 
     # --- Part B & C: Host `AlphaEngineConnector` ---
-    own_file = tmp_path / "host_own_r6.json"
-    own_file.write_text(
-        json.dumps({"alphaengine_target_owner": ae_lock_mod.OWNER_RESEARCH_HOST}),
-        encoding="utf-8",
-    )
     ae = AlphaEngineConnector(
         cache_db=tmp_path / "ae_r6.sqlite3",
         usage_file=tmp_path / "ae_usage.json",
         alphaengine_usage_file=tmp_path / "ae_usage.jsonl",
         query_log_dir=tmp_path / "ae_qlog",
-        ownership_file=own_file,
         company_name_resolver=lambda _t: "NVIDIA",
     )
-    ae.initialize_from_ownership()
+    ae.initialize()
     orig_call_upstream = ae._call_upstream_mcp
     try:
         # Part B: Non-timeout transport exception on page 2 (`httpx.RemoteProtocolError` & `ConnectionResetError`)

@@ -11,7 +11,7 @@ this module without third-party dependencies.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping
 import json
 import os
 from pathlib import Path
@@ -82,7 +82,6 @@ STRIPPED_CREDENTIAL_ENV_PREFIXES: tuple[str, ...] = (
 
 BRIDGE_TOKEN_ENV_KEYS: frozenset[str] = frozenset(
     {
-        "DALTON_BRIDGE_TOKEN",
         "DALTON_HOST_TASK_ADMIN_TOKEN",
         "DALTON_RESEARCH_ADMIN_TOKEN",
         "DALTON_RESEARCH_HOST_TOKEN",
@@ -169,8 +168,6 @@ RESEARCH_RUNTIME_ENV_KEYS: frozenset[str] = frozenset(
         "DALTON_EMBED_PYTHON",
         "DALTON_HOST_PLATFORM",
         "EDGAR_IDENTITY",
-        "DALTON_BRIDGE_ENV_FILE",
-        "DALTON_GUIDEPOINT_MCP_URL",
         "DALTON_BRIDGE_INTERNAL_CALL",
         "DALTON_REQUEST_DEADLINE_EPOCH_MS",
         "DALTON_ENABLED_LIBRARY_SOURCES",
@@ -369,7 +366,7 @@ def build_nonarchive_subprocess_env(
 
     Strips all ASR/TOS, Feishu (`FEISHU_*`, `LARK_*`, `OPENCLAW_FEISHU_*`, `DALTON_FEISHU_*`),
     gateway/broker tokens, shell startup injection variables (`BASH_ENV`, `ENV`, `ZDOTDIR`,
-    `PROMPT_COMMAND`, `PYTHONSTARTUP`, etc.), `DALTON_BRIDGE_TOKEN`, and all unrelated
+    `PROMPT_COMMAND`, `PYTHONSTARTUP`, etc.), and all unrelated
     LLM/search/market/DB/encryption secrets unless explicitly listed in `allow_keys`.
     """
     merged: dict[str, str] = {}
@@ -493,7 +490,7 @@ def build_research_runtime_subprocess_env(
 
 
 def parse_env_file_dict(path: Path) -> dict[str, str]:
-    """Parse `KEY=VALUE` lines using the same unquoting rule as `researchdata_bridge.py`."""
+    """Parse `KEY=VALUE` lines with matching outer quote stripping."""
     out: dict[str, str] = {}
     if not path.is_file():
         return out
@@ -754,7 +751,6 @@ def scrub_post_dotenv_import_env(
         if (
             _is_stripped_credential_key(key)
             or _is_shell_injection_key(key)
-            or key == "DALTON_BRIDGE_TOKEN"
         ):
             target_env.pop(key, None)
             continue
@@ -765,7 +761,6 @@ def scrub_post_dotenv_import_env(
         if (
             _is_stripped_credential_key(key)
             or _is_shell_injection_key(key)
-            or key == "DALTON_BRIDGE_TOKEN"
         ):
             continue
         pre_val = str(pre_raw or "").strip()
@@ -969,9 +964,6 @@ def parse_env_file_strict(
 
 
 _PLIST_PLACEHOLDER_RE = re.compile(r"__[A-Z][A-Z0-9_]*__")
-_DEFAULT_OWNERSHIP_REL_PATH = Path(
-    "var/dalton/cutover-snapshots/research-host/handoff-journal.json"
-)
 
 
 def _validate_rendered_plist(rendered: str, *, template_path: Path) -> None:
@@ -1005,661 +997,6 @@ def _resolve_abs_without_symlink_deref(path: Path) -> Path:
     return Path(os.path.abspath(str(path.expanduser())))
 
 
-_SHELL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SHELL_ASSIGN_LINE_RE = re.compile(r"^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
-_SHELL_UNQUOTED_META_CHARS: frozenset[str] = frozenset({";", "|", "&", "<", ">", "(", ")", "`"})
-_KNOWN_PROXY_OPTIONAL_ENV_KEYS: frozenset[str] = frozenset(
-    {
-        "DALTON_RESEARCH_HOME",
-        "DALTON_OCW_ROOT",
-        "GUIDEPOINT_ENV_FILE",
-        "GUIDEPOINT_PYTHON",
-        "GUIDEPOINT_PROXY_PORT",
-        "GUIDEPOINT_TOKENS_FILE",
-        "DALTON_GUIDEPOINT_TOKENS_FILE",
-        "DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-        "DALTON_HOST_OWNERSHIP_FILE",
-        "GUIDEPOINT_PROXY_ADMIN_TOKEN",
-        "GUIDEPOINT_UPSTREAM_URL",
-        "GUIDEPOINT_TOKEN_URL",
-    }
-)
-
-
-def _expand_shell_dollar(
-    raw: str,
-    idx: int,
-    env: Mapping[str, str],
-    *,
-    path: Path,
-    lineno: int,
-    key: str,
-) -> tuple[str, int]:
-    """Expand `$VAR`, `${VAR}`, `${VAR:-default}`, or `${VAR-default}` at `raw[idx] == '$'`.
-
-    Rejects command substitution `$(...)`, arithmetic `$((...))`, unsupported parameter
-    operators, special shell parameters, and any undefined/indeterminate variable reference
-    so unparseable or runtime-dependent shell syntax fails closed.
-    """
-    n = len(raw)
-    if idx + 1 >= n:
-        return "$", idx + 1
-    nxt = raw[idx + 1]
-    if nxt == "(":
-        raise EnvFileValidationError(
-            path=path,
-            key=key,
-            reason=f"line {lineno}: command/arithmetic substitution '$(' is not reliably parseable",
-        )
-    if nxt == "{":
-        # Find matching '}' respecting nested single/double quotes and nested ${...}
-        depth = 1
-        pos = idx + 2
-        in_sq = False
-        in_dq = False
-        while pos < n and depth > 0:
-            ch = raw[pos]
-            if in_sq:
-                if ch == "'":
-                    in_sq = False
-                pos += 1
-                continue
-            if in_dq:
-                if ch == "\\" and pos + 1 < n:
-                    pos += 2
-                    continue
-                if ch == '"':
-                    in_dq = False
-                pos += 1
-                continue
-            if ch == "\\" and pos + 1 < n:
-                pos += 2
-                continue
-            if ch == "'":
-                in_sq = True
-                pos += 1
-                continue
-            if ch == '"':
-                in_dq = True
-                pos += 1
-                continue
-            if ch == "$" and pos + 1 < n and raw[pos + 1] == "{":
-                depth += 1
-                pos += 2
-                continue
-            if ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-                pos += 1
-                continue
-            pos += 1
-        if depth != 0:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: unclosed '${{...}}' parameter expansion",
-            )
-        inner = raw[idx + 2 : pos]
-        if not inner:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: empty '${{}}' parameter expansion",
-            )
-        if _SHELL_IDENT_RE.fullmatch(inner):
-            if inner not in env:
-                raise EnvFileValidationError(
-                    path=path,
-                    key=key,
-                    reason=(
-                        f"line {lineno}: cannot deterministically resolve undefined/runtime "
-                        f"variable '${{{inner}}}' in sourced env file"
-                    ),
-                )
-            return str(env[inner]), pos + 1
-        m_def = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(:-|-)([\s\S]*)$", inner)
-        if not m_def:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: unsupported parameter expansion syntax in '${{...}}'",
-            )
-        var_name, op, default_expr = m_def.group(1), m_def.group(2), m_def.group(3)
-        if op == ":-":
-            if var_name in env and env[var_name] != "":
-                return str(env[var_name]), pos + 1
-        else:
-            if var_name in env:
-                return str(env[var_name]), pos + 1
-        if var_name not in env and var_name not in _KNOWN_PROXY_OPTIONAL_ENV_KEYS:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=(
-                    f"line {lineno}: cannot deterministically resolve unknown variable "
-                    f"'${{{var_name}{op}...}}' in sourced env file"
-                ),
-            )
-        expanded_default = _parse_shell_rhs_value(
-            default_expr,
-            env,
-            path=path,
-            lineno=lineno,
-            key=key,
-            allow_inline_comment=False,
-        )
-        return expanded_default, pos + 1
-
-    if nxt.isalpha() or nxt == "_":
-        end = idx + 2
-        while end < n and (raw[end].isalnum() or raw[end] == "_"):
-            end += 1
-        var_name = raw[idx + 1 : end]
-        if var_name not in env:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=(
-                    f"line {lineno}: cannot deterministically resolve undefined/runtime "
-                    f"variable '${var_name}' in sourced env file"
-                ),
-            )
-        return str(env[var_name]), end
-
-    if nxt in ("'", '"', " ", "\t"):
-        return "$", idx + 1
-
-    raise EnvFileValidationError(
-        path=path,
-        key=key,
-        reason=f"line {lineno}: unsupported shell parameter expansion '${nxt}'",
-    )
-
-
-def _parse_shell_rhs_value(
-    rhs: str,
-    env: Mapping[str, str],
-    *,
-    path: Path,
-    lineno: int,
-    key: str,
-    allow_inline_comment: bool = True,
-) -> str:
-    """Parse a single bash `source` assignment RHS with quotes, `$VAR`/`${VAR}`, and inline `#` comments."""
-    out: list[str] = []
-    n = len(rhs)
-    i = 0
-
-    # Leading unquoted tilde expansion (`~` or `~/...`)
-    if rhs == "~" or rhs.startswith("~/"):
-        home_val = str(env.get("HOME") or "")
-        if not home_val:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: cannot expand '~' without HOME",
-            )
-        out.append(home_val)
-        i = 1
-    elif rhs.startswith("~"):
-        raise EnvFileValidationError(
-            path=path,
-            key=key,
-            reason=f"line {lineno}: unsupported user-specific tilde expansion",
-        )
-
-    while i < n:
-        ch = rhs[i]
-        if ch == "'":
-            end = rhs.find("'", i + 1)
-            if end < 0:
-                raise EnvFileValidationError(
-                    path=path,
-                    key=key,
-                    reason=f"line {lineno}: unclosed single quote",
-                )
-            out.append(rhs[i + 1 : end])
-            i = end + 1
-            continue
-
-        if ch == '"':
-            i += 1
-            closed = False
-            while i < n:
-                c = rhs[i]
-                if c == '"':
-                    closed = True
-                    i += 1
-                    break
-                if c == "\\":
-                    if i + 1 >= n:
-                        raise EnvFileValidationError(
-                            path=path,
-                            key=key,
-                            reason=f"line {lineno}: trailing backslash inside double quote",
-                        )
-                    nxt = rhs[i + 1]
-                    if nxt in ('"', "\\", "$", "`"):
-                        out.append(nxt)
-                    else:
-                        out.append("\\" + nxt)
-                    i += 2
-                    continue
-                if c == "`":
-                    raise EnvFileValidationError(
-                        path=path,
-                        key=key,
-                        reason=f"line {lineno}: backtick command substitution is not reliably parseable",
-                    )
-                if c == "$":
-                    val, i = _expand_shell_dollar(rhs, i, env, path=path, lineno=lineno, key=key)
-                    out.append(val)
-                    continue
-                out.append(c)
-                i += 1
-            if not closed:
-                raise EnvFileValidationError(
-                    path=path,
-                    key=key,
-                    reason=f"line {lineno}: unclosed double quote",
-                )
-            continue
-
-        if ch in (" ", "\t"):
-            rest = rhs[i:].lstrip(" \t")
-            if not rest:
-                break
-            if allow_inline_comment and rest.startswith("#"):
-                break
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: unquoted whitespace / trailing tokens in sourced shell assignment",
-            )
-
-        if ch == "\\":
-            if i + 1 >= n:
-                raise EnvFileValidationError(
-                    path=path,
-                    key=key,
-                    reason=f"line {lineno}: multiline line continuation is not reliably parseable",
-                )
-            out.append(rhs[i + 1])
-            i += 2
-            continue
-
-        if ch in _SHELL_UNQUOTED_META_CHARS:
-            raise EnvFileValidationError(
-                path=path,
-                key=key,
-                reason=f"line {lineno}: unsupported shell metacharacter '{ch}' in sourced env file",
-            )
-
-        if ch == "$":
-            val, i = _expand_shell_dollar(rhs, i, env, path=path, lineno=lineno, key=key)
-            out.append(val)
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)
-
-
-def parse_sourced_shell_env_strict(
-    path: Path,
-    *,
-    base_env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Strictly parse a bash-sourced env file (e.g. `guidepoint_mcp.env`) in real `source` order.
-
-    Supports `KEY=VALUE` / `export KEY=VALUE`, single/double quotes, `$VAR` / `${VAR}` /
-    `${VAR:-default}` / `${VAR-default}` expansion using inherited + previously assigned
-    variables, `~/` expansion, and inline `#` comments preceded by unquoted whitespace.
-    Rejects any shell construct that cannot be reliably evaluated statically (command
-    substitution, conditionals, `source`, multiline continuations, unclosed quotes, etc.).
-    """
-    validate_safe_regular_file_target(path, allow_missing=False)
-    try:
-        raw_text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise EnvFileValidationError(
-            path=path,
-            reason=f"failed reading sourced shell env file ({type(exc).__name__})",
-        ) from exc
-
-    env: dict[str, str] = {str(k): str(v) for k, v in (base_env or {}).items()}
-    assigned: dict[str, str] = {}
-
-    for lineno, raw_line in enumerate(raw_text.splitlines(), start=1):
-        line = raw_line.rstrip("\r")
-        stripped = line.lstrip(" \t")
-        if not stripped or stripped.startswith("#"):
-            continue
-        m = _SHELL_ASSIGN_LINE_RE.match(stripped)
-        if not m:
-            raise EnvFileValidationError(
-                path=path,
-                reason=f"line {lineno}: unsupported non-assignment shell syntax in sourced env file",
-            )
-        key, rhs = m.group(1), m.group(2)
-        val = _parse_shell_rhs_value(
-            rhs,
-            env,
-            path=path,
-            lineno=lineno,
-            key=key,
-            allow_inline_comment=True,
-        )
-        env[key] = val
-        assigned[key] = val
-
-    return assigned
-
-
-def _read_plist_launch_spec_strict(plist_path: Path) -> tuple[dict[str, str], list[str]]:
-    """Strictly read `EnvironmentVariables` and `ProgramArguments` from a launchd plist."""
-    validate_safe_regular_file_target(plist_path, allow_missing=False)
-    try:
-        parsed = plistlib.loads(plist_path.read_bytes())
-    except Exception as exc:
-        raise EnvFileValidationError(
-            path=plist_path,
-            reason=f"failed parsing plist ({type(exc).__name__})",
-        ) from exc
-    if not isinstance(parsed, Mapping):
-        raise EnvFileValidationError(path=plist_path, reason="plist root is not a dict")
-    env_map = parsed.get("EnvironmentVariables")
-    if env_map is None:
-        env_vars: dict[str, str] = {}
-    elif not isinstance(env_map, Mapping):
-        raise EnvFileValidationError(
-            path=plist_path,
-            key="EnvironmentVariables",
-            reason="EnvironmentVariables is not a dict",
-        )
-    else:
-        env_vars = {str(k): str(v) for k, v in env_map.items() if isinstance(k, str) and v is not None}
-
-    raw_args = parsed.get("ProgramArguments")
-    if raw_args is None:
-        prog_args: list[str] = []
-    elif not isinstance(raw_args, list) or not all(isinstance(item, str) for item in raw_args):
-        raise EnvFileValidationError(
-            path=plist_path,
-            key="ProgramArguments",
-            reason="ProgramArguments is not a list of strings",
-        )
-    else:
-        prog_args = list(raw_args)
-    return env_vars, prog_args
-
-
-def _read_plist_env_vars_strict(plist_path: Path) -> dict[str, str]:
-    """Strictly read `EnvironmentVariables` from an existing launchd plist (fail closed on corruption)."""
-    env_vars, _ = _read_plist_launch_spec_strict(plist_path)
-    return env_vars
-
-
-def _extract_launcher_script_dir(
-    program_args: Sequence[str],
-    *,
-    existing_plist_found: bool,
-    repo_abs: Path,
-) -> str | None:
-    """Resolve `SCRIPT_DIR` matching `guidepoint_mcp_proxy_run.sh` (`dirname ${BASH_SOURCE[0]}`)."""
-    if not existing_plist_found:
-        return str(repo_abs / "scripts" / "dalton" / "research_runtime" / "scripts")
-    if not program_args:
-        return None
-    idx = 0
-    if Path(program_args[0]).name == "env":
-        idx = 1
-        while idx < len(program_args):
-            tok = program_args[idx]
-            if tok == "--":
-                idx += 1
-                break
-            if tok.startswith("-") or ("=" in tok and not tok.startswith("/")):
-                idx += 1
-                continue
-            break
-    if idx >= len(program_args):
-        return None
-    cmd = program_args[idx]
-    script_arg: str | None = None
-    if Path(cmd).name in ("bash", "sh", "zsh"):
-        j = idx + 1
-        while j < len(program_args):
-            tok = program_args[j]
-            if tok == "--":
-                j += 1
-                break
-            if tok == "-c" or tok.startswith("-c"):
-                return None
-            if tok in ("-o", "+o"):
-                j += 2
-                continue
-            if tok.startswith("-") or tok.startswith("+"):
-                j += 1
-                continue
-            break
-        if j < len(program_args):
-            script_arg = program_args[j]
-    else:
-        script_arg = cmd
-    if not script_arg:
-        return None
-    sp = Path(script_arg)
-    if not sp.is_absolute():
-        return None
-    return str(Path(os.path.abspath(str(sp))).parent)
-
-
-def _require_abs_proxy_path(raw: str, *, path: Path, key: str) -> Path:
-    p = Path(raw)
-    if not p.is_absolute():
-        raise EnvFileValidationError(
-            path=path,
-            key=key,
-            reason=f"resolved path {raw!r} is not absolute and cannot be deterministically resolved",
-        )
-    return Path(os.path.abspath(str(p)))
-
-
-def resolve_legacy_proxy_effective_paths(
-    *,
-    repo_root: Path,
-    home_dir: Path,
-    existing_proxy_plist_path: Path | None = None,
-    bridge_env_vals: Mapping[str, str] | None = None,
-    guidepoint_env_path: Path | None = None,
-) -> dict[str, Any]:
-    """Resolve legacy `com.dalton.guidepoint-mcp-proxy` effective paths in real runtime order.
-
-    Single source of truth shared by Stage A rendering, post-render verification, and `preflight.py`.
-    Actual launcher order (`guidepoint_mcp_proxy_run.sh` + `guidepoint_lock.py`):
-      1. Inherit `EnvironmentVariables` from `com.dalton.guidepoint-mcp-proxy.plist`.
-      2. Initialize launcher shell variables before `source "$ENV_FILE"`:
-         - `SCRIPT_DIR` (directory of the launcher script)
-         - `RESEARCH_HOME` (`DALTON_RESEARCH_HOME` > `$HOME/Library/Application Support/Everflow/research`)
-         - `ENV_FILE` (`GUIDEPOINT_ENV_FILE` > `$RESEARCH_HOME/config/guidepoint_mcp.env`)
-         - `PYTHON_BIN` (`GUIDEPOINT_PYTHON` > `/opt/homebrew/bin/python3.12`)
-      3. `source "$ENV_FILE"` (overrides any keys inherited from the plist, with variable
-         expansion against plist + launcher variables and fail-closed on undefined/unknown vars).
-      4. Resolve paths via `guidepoint_lock.py` priority:
-         - tokens: `GUIDEPOINT_TOKENS_FILE` > `DALTON_GUIDEPOINT_TOKENS_FILE` > `$RESEARCH_HOME/config/guidepoint_mcp_tokens.json`
-         - ownership: `DALTON_GUIDEPOINT_OWNERSHIP_FILE` > `DALTON_HOST_OWNERSHIP_FILE` > canonical repo journal.
-    """
-    repo_abs = repo_root.expanduser().resolve()
-    home_abs = home_dir.expanduser().resolve()
-    bvals = dict(bridge_env_vals or {})
-
-    plist_env: dict[str, str] = {}
-    plist_prog_args: list[str] = []
-    existing_plist_found = False
-    plist_src_path = existing_proxy_plist_path.expanduser() if existing_proxy_plist_path is not None else repo_abs
-    if existing_proxy_plist_path is not None:
-        p = existing_proxy_plist_path.expanduser()
-        if p.exists() or p.is_symlink():
-            existing_plist_found = True
-            plist_env, plist_prog_args = _read_plist_launch_spec_strict(p)
-
-    eff_env: dict[str, str] = {"HOME": str(home_abs)}
-    eff_env.update(plist_env)
-    launcher_home = _require_abs_proxy_path(
-        str(eff_env.get("HOME") or str(home_abs)),
-        path=plist_src_path,
-        key="HOME",
-    )
-
-    # Match `guidepoint_mcp_proxy_run.sh`: when an existing plist is present, launcher only reads
-    # plist env (`DALTON_RESEARCH_HOME` > default); bridge_env_vals is only a
-    # fallback default when rendering fresh without an existing plist.
-    if existing_plist_found:
-        raw_rh = str(eff_env.get("DALTON_RESEARCH_HOME") or "").strip()
-    else:
-        raw_rh = (
-            str(eff_env.get("DALTON_RESEARCH_HOME") or "").strip()
-            or str(bvals.get("DALTON_RESEARCH_HOME") or "").strip()
-        )
-    research_home_abs = (
-        _require_abs_proxy_path(raw_rh, path=plist_src_path, key="DALTON_RESEARCH_HOME")
-        if raw_rh
-        else (launcher_home / "Library" / "Application Support" / "Everflow" / "research")
-    )
-
-    if guidepoint_env_path is not None:
-        gp_env_abs = _resolve_abs_without_symlink_deref(guidepoint_env_path)
-    elif str(eff_env.get("GUIDEPOINT_ENV_FILE") or "").strip():
-        gp_env_abs = _require_abs_proxy_path(
-            str(eff_env["GUIDEPOINT_ENV_FILE"]).strip(),
-            path=plist_src_path,
-            key="GUIDEPOINT_ENV_FILE",
-        )
-    else:
-        gp_env_abs = research_home_abs / "config" / "guidepoint_mcp.env"
-
-    python_bin_val = str(eff_env.get("GUIDEPOINT_PYTHON") or "").strip() or "/opt/homebrew/bin/python3.12"
-    script_dir_val = _extract_launcher_script_dir(
-        plist_prog_args,
-        existing_plist_found=existing_plist_found,
-        repo_abs=repo_abs,
-    )
-
-    # Launcher shell variables set in `guidepoint_mcp_proxy_run.sh` before `set -a; source "$ENV_FILE"`.
-    source_base_env = dict(eff_env)
-    source_base_env["RESEARCH_HOME"] = str(research_home_abs)
-    source_base_env["ENV_FILE"] = str(gp_env_abs)
-    source_base_env["PYTHON_BIN"] = python_bin_val
-    if script_dir_val is not None:
-        source_base_env["SCRIPT_DIR"] = script_dir_val
-
-    sourced_vals: dict[str, str] = {}
-    if gp_env_abs.exists() or gp_env_abs.is_symlink():
-        sourced_vals = parse_sourced_shell_env_strict(gp_env_abs, base_env=source_base_env)
-        # `source "$ENV_FILE"` overwrites same-named plist variables!
-        eff_env.update(sourced_vals)
-
-    if not eff_env.get("DALTON_RESEARCH_HOME"):
-        eff_env["DALTON_RESEARCH_HOME"] = str(research_home_abs)
-
-    # Effective tokens path follows exact `guidepoint_lock.resolve_guidepoint_tokens_file()` priority:
-    # primary `GUIDEPOINT_TOKENS_FILE` ALWAYS beats alias `DALTON_GUIDEPOINT_TOKENS_FILE`, even if
-    # primary came from plist and alias came from sourced `guidepoint_mcp.env`.
-    final_tokens_raw = (
-        str(eff_env.get("GUIDEPOINT_TOKENS_FILE") or "").strip()
-        or str(eff_env.get("DALTON_GUIDEPOINT_TOKENS_FILE") or "").strip()
-    )
-    if final_tokens_raw:
-        tokens_abs = _require_abs_proxy_path(
-            final_tokens_raw,
-            path=gp_env_abs if gp_env_abs.exists() else plist_src_path,
-            key="GUIDEPOINT_TOKENS_FILE",
-        )
-    else:
-        final_rh_raw = str(eff_env.get("DALTON_RESEARCH_HOME") or "").strip()
-        final_rh = (
-            _require_abs_proxy_path(
-                final_rh_raw,
-                path=gp_env_abs if gp_env_abs.exists() else plist_src_path,
-                key="DALTON_RESEARCH_HOME",
-            )
-            if final_rh_raw
-            else research_home_abs
-        )
-        tokens_abs = final_rh / "config" / "guidepoint_mcp_tokens.json"
-
-    final_own_raw = (
-        str(eff_env.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-        or str(eff_env.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-    )
-    ownership_abs = (
-        _require_abs_proxy_path(
-            final_own_raw,
-            path=gp_env_abs if gp_env_abs.exists() else plist_src_path,
-            key="DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-        )
-        if final_own_raw
-        else (repo_abs / _DEFAULT_OWNERSHIP_REL_PATH)
-    )
-
-    sourced_primary_tokens = str(sourced_vals.get("GUIDEPOINT_TOKENS_FILE") or "").strip()
-    sourced_alias_tokens = str(sourced_vals.get("DALTON_GUIDEPOINT_TOKENS_FILE") or "").strip()
-    sourced_primary_own = str(sourced_vals.get("DALTON_GUIDEPOINT_OWNERSHIP_FILE") or "").strip()
-    sourced_alias_own = str(sourced_vals.get("DALTON_HOST_OWNERSHIP_FILE") or "").strip()
-    sourced_tokens_raw = sourced_primary_tokens or sourced_alias_tokens
-    sourced_ownership_raw = sourced_primary_own or sourced_alias_own
-
-    return {
-        "existing_plist_found": existing_plist_found,
-        "env_file_exists": gp_env_abs.is_file(),
-        "research_home": str(research_home_abs),
-        "guidepoint_env_file": str(gp_env_abs),
-        "tokens_file": str(tokens_abs),
-        "ownership_file": str(ownership_abs),
-        "effective_env": eff_env,
-        "sourced_vals": sourced_vals,
-        "env_file_primary_tokens_override": (
-            str(_require_abs_proxy_path(sourced_primary_tokens, path=gp_env_abs, key="GUIDEPOINT_TOKENS_FILE"))
-            if sourced_primary_tokens
-            else ""
-        ),
-        "env_file_tokens_override": (
-            str(_require_abs_proxy_path(sourced_tokens_raw, path=gp_env_abs, key="GUIDEPOINT_TOKENS_FILE"))
-            if sourced_tokens_raw
-            else ""
-        ),
-        "env_file_ownership_override": (
-            str(
-                _require_abs_proxy_path(
-                    sourced_ownership_raw,
-                    path=gp_env_abs,
-                    key="DALTON_GUIDEPOINT_OWNERSHIP_FILE",
-                )
-            )
-            if sourced_ownership_raw
-            else ""
-        ),
-        "plist_tokens_override": (
-            str(
-                _require_abs_proxy_path(
-                    str(plist_env.get("GUIDEPOINT_TOKENS_FILE") or "").strip()
-                    or str(plist_env.get("DALTON_GUIDEPOINT_TOKENS_FILE") or "").strip(),
-                    path=plist_src_path,
-                    key="GUIDEPOINT_TOKENS_FILE",
-                )
-            )
-            if (
-                str(plist_env.get("GUIDEPOINT_TOKENS_FILE") or "").strip()
-                or str(plist_env.get("DALTON_GUIDEPOINT_TOKENS_FILE") or "").strip()
-            )
-            else ""
-        ),
-    }
-
-
 def _build_research_host_plist_xml(
     *,
     template_path: Path,
@@ -1670,7 +1007,6 @@ def _build_research_host_plist_xml(
     logs_dir: Path | None = None,
     research_code: Path | str | None = None,
     research_home: Path | str | None = None,
-    ownership_file_path: Path | None = None,
     tokens_file_path: Path | None = None,
 ) -> tuple[str, dict[str, str], Path]:
     validate_safe_regular_file_target(template_path, allow_missing=False)
@@ -1710,11 +1046,6 @@ def _build_research_host_plist_xml(
             else (home_abs / "Library" / "Application Support" / "Everflow" / "research")
         )
     )
-    ownership_abs = (
-        _resolve_abs_without_symlink_deref(ownership_file_path)
-        if ownership_file_path is not None
-        else (repo_abs / _DEFAULT_OWNERSHIP_REL_PATH)
-    )
     raw_tokens = (
         str(tokens_file_path)
         if tokens_file_path is not None and str(tokens_file_path).strip()
@@ -1744,7 +1075,6 @@ def _build_research_host_plist_xml(
         .replace("__HOME__", xml_escape(str(home_abs)))
         .replace("__RESEARCH_CODE__", xml_escape(eff_research_code))
         .replace("__RESEARCH_HOME__", xml_escape(eff_research_home))
-        .replace("__GUIDEPOINT_OWNERSHIP_FILE__", xml_escape(str(ownership_abs)))
         .replace("__GUIDEPOINT_TOKENS_FILE__", xml_escape(str(tokens_abs)))
         .replace("__LOG_DIR__", xml_escape(str(eff_logs)))
     )
@@ -1752,7 +1082,6 @@ def _build_research_host_plist_xml(
     _validate_rendered_plist(rendered, template_path=template_path)
     meta = {
         "python_bin": python_bin,
-        "ownership_file": str(ownership_abs),
         "tokens_file": str(tokens_abs),
     }
     return rendered, meta, eff_logs
@@ -1769,7 +1098,6 @@ def render_research_host_plist_atomic(
     logs_dir: Path | None = None,
     research_code: Path | str | None = None,
     research_home: Path | str | None = None,
-    ownership_file_path: Path | None = None,
     tokens_file_path: Path | None = None,
     create_logs_dir: bool = False,
 ) -> dict[str, str]:
@@ -1784,7 +1112,6 @@ def render_research_host_plist_atomic(
         logs_dir=logs_dir,
         research_code=research_code,
         research_home=research_home,
-        ownership_file_path=ownership_file_path,
         tokens_file_path=tokens_file_path,
     )
     if create_logs_dir:
@@ -1808,13 +1135,10 @@ def _build_launchd_service_plist_xml(
     runtime_env_val: str | None = None,
     node_bin: str | None = None,
     python_bin: Path | str | None = None,
-    guidepoint_env_path: Path | None = None,
-    tokens_file_path: Path | None = None,
-    ownership_file_path: Path | None = None,
     bridge_env_path: Path | None = None,
     research_home: Path | str | None = None,
 ) -> tuple[str, dict[str, str], Path]:
-    """Unified LaunchAgent plist template renderer for host services (including guidepoint-mcp-proxy)."""
+    """Unified LaunchAgent plist template renderer for host services."""
     validate_safe_regular_file_target(template_path, allow_missing=False)
 
     repo_abs = repo_root.expanduser().resolve()
@@ -1835,21 +1159,6 @@ def _build_launchd_service_plist_xml(
     else:
         eff_research_home = str(home_abs / "Library" / "Application Support" / "Everflow" / "research")
 
-    gp_env_abs = (
-        _resolve_abs_without_symlink_deref(guidepoint_env_path)
-        if guidepoint_env_path is not None
-        else (Path(eff_research_home) / "config" / "guidepoint_mcp.env")
-    )
-    tokens_abs = (
-        _resolve_abs_without_symlink_deref(tokens_file_path)
-        if tokens_file_path is not None
-        else (Path(eff_research_home) / "config" / "guidepoint_mcp_tokens.json")
-    )
-    ownership_abs = (
-        _resolve_abs_without_symlink_deref(ownership_file_path)
-        if ownership_file_path is not None
-        else (repo_abs / _DEFAULT_OWNERSHIP_REL_PATH)
-    )
     eff_logs = (
         _resolve_abs_without_symlink_deref(logs_dir)
         if logs_dir is not None
@@ -1876,22 +1185,16 @@ def _build_launchd_service_plist_xml(
         .replace("__RUNTIME_ENV_VAL__", xml_escape(eff_research_home))
         .replace("__NODE_BIN__", xml_escape(eff_node))
         .replace("__PYTHON_BIN__", xml_escape(eff_py))
-        .replace("__GUIDEPOINT_ENV_FILE__", xml_escape(str(gp_env_abs)))
-        .replace("__GUIDEPOINT_TOKENS_FILE__", xml_escape(str(tokens_abs)))
-        .replace("__GUIDEPOINT_OWNERSHIP_FILE__", xml_escape(str(ownership_abs)))
     )
 
     _validate_rendered_plist(rendered, template_path=template_path)
     meta = {
         "python_bin": eff_py,
-        "ownership_file": str(ownership_abs),
-        "tokens_file": str(tokens_abs),
-        "guidepoint_env_file": str(gp_env_abs),
     }
     return rendered, meta, eff_logs
 
 
-def render_guidepoint_proxy_plist_atomic(
+def render_host_service_plist_atomic(
     *,
     template_path: Path,
     dest_path: Path,
@@ -1900,16 +1203,13 @@ def render_guidepoint_proxy_plist_atomic(
     bridge_env_path: Path | None = None,
     logs_dir: Path | None = None,
     research_home: Path | str | None = None,
-    guidepoint_env_path: Path | None = None,
-    tokens_file_path: Path | None = None,
-    ownership_file_path: Path | None = None,
     python_bin: Path | str | None = None,
     runtime_env_key: str = "DALTON_RESEARCH_HOME",
     runtime_env_val: str | None = None,
     node_bin: str | None = None,
     create_logs_dir: bool = False,
 ) -> dict[str, str]:
-    """Render a host-service LaunchAgent plist (e.g. `guidepoint-mcp-proxy`) atomically (`0644` + fsync)."""
+    """Render a host-service LaunchAgent plist atomically (`0644` + fsync)."""
     validate_safe_regular_file_target(dest_path, allow_missing=True)
     rendered, meta, eff_logs = _build_launchd_service_plist_xml(
         template_path=template_path,
@@ -1920,9 +1220,6 @@ def render_guidepoint_proxy_plist_atomic(
         runtime_env_val=runtime_env_val,
         node_bin=node_bin,
         python_bin=python_bin,
-        guidepoint_env_path=guidepoint_env_path,
-        tokens_file_path=tokens_file_path,
-        ownership_file_path=ownership_file_path,
         bridge_env_path=bridge_env_path,
         research_home=research_home,
     )
@@ -1978,7 +1275,6 @@ def _cmd_render_research_host_plist(args: argparse.Namespace) -> int:
             research_host_env_path=Path(args.research_host_env).expanduser() if args.research_host_env else None,
             repo_env_path=Path(args.repo_env).expanduser() if args.repo_env else None,
             logs_dir=Path(args.logs_dir).expanduser() if args.logs_dir else None,
-            ownership_file_path=Path(args.ownership_file).expanduser() if args.ownership_file else None,
             tokens_file_path=Path(args.tokens_file).expanduser() if args.tokens_file else None,
         )
     except EnvFileValidationError as exc:
@@ -1996,7 +1292,7 @@ def _cmd_render_research_host_plist(args: argparse.Namespace) -> int:
 
 def _cmd_render_host_service_plist(args: argparse.Namespace) -> int:
     try:
-        meta = render_guidepoint_proxy_plist_atomic(
+        meta = render_host_service_plist_atomic(
             template_path=Path(args.template).expanduser(),
             dest_path=Path(args.dest).expanduser(),
             repo_root=Path(args.repo_root).expanduser(),
@@ -2007,9 +1303,6 @@ def _cmd_render_host_service_plist(args: argparse.Namespace) -> int:
             runtime_env_val=args.runtime_env_val,
             node_bin=args.node_bin,
             python_bin=args.python_bin,
-            guidepoint_env_path=Path(args.guidepoint_env).expanduser() if args.guidepoint_env else None,
-            tokens_file_path=Path(args.tokens_file).expanduser() if args.tokens_file else None,
-            ownership_file_path=Path(args.ownership_file).expanduser() if args.ownership_file else None,
             create_logs_dir=False,
         )
     except EnvFileValidationError as exc:
@@ -2055,12 +1348,11 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_rh.add_argument("--research-host-env", default=None)
     p_rh.add_argument("--repo-env", default=None)
     p_rh.add_argument("--logs-dir", default=None)
-    p_rh.add_argument("--ownership-file", default=None)
     p_rh.add_argument("--tokens-file", default=None)
 
     p_hs = sub.add_parser(
         "render-host-service-plist",
-        help="Atomically render a host-service LaunchAgent plist (e.g. guidepoint-mcp-proxy) with fsync",
+        help="Atomically render a host-service LaunchAgent plist with fsync",
     )
     p_hs.add_argument("--template", required=True)
     p_hs.add_argument("--dest", required=True)
@@ -2072,9 +1364,6 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_hs.add_argument("--runtime-env-val", default=None)
     p_hs.add_argument("--node-bin", default=None)
     p_hs.add_argument("--python-bin", default=None)
-    p_hs.add_argument("--guidepoint-env", default=None)
-    p_hs.add_argument("--tokens-file", default=None)
-    p_hs.add_argument("--ownership-file", default=None)
 
     p_ck = sub.add_parser("check-env-keys", help="Output boolean presence map for named keys")
     p_ck.add_argument("keys", nargs="+")

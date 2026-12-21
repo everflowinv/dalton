@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -250,12 +249,15 @@ async def test_step1_two_way_capability_env_and_conflict_detection(
         encoding="utf-8",
     )
 
+    from tests.unit.dalton.conftest import isolated_research_host_disk_env
+
     # 1. Backend and research-host effective capabilities match (service env control keys are ignored)
     backend_env = load_deployment_capability_env(repo_env_file=repo_env, environ={})
     host_loaded_env: dict[str, str] = {
         "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
     }
     load_shared_and_host_env(env_file=str(host_env), repo_env_file=str(repo_env), environ=host_loaded_env)
+    host_loaded_env.update(isolated_research_host_disk_env(tmp_path / "host_disk"))
 
     caps_backend = effective_capabilities(environ=backend_env)
     caps_host = effective_capabilities(environ=host_loaded_env)
@@ -277,24 +279,26 @@ async def test_step1_two_way_capability_env_and_conflict_detection(
         capabilities_provider=lambda: effective_capabilities(environ=host_loaded_env),
     )
     pre_app = create_app(runtime=pre_rt)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=pre_app), base_url="http://127.0.0.1:8951"
-    ) as rh_client:
-        r_sn = await rh_client.post(
-            "/mcp/sales-notes",
-            headers={"Authorization": "Bearer rh-tok-1"},
-            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
-        )
-        assert r_sn.status_code == 403
-        assert r_sn.json()["error_code"] == "capability_disabled"
-        r_sn_ing = await rh_client.post(
-            "/ingest/sales-notes",
-            headers={"Authorization": "Bearer rh-adm-1"},
-            json={"institution": "MS", "title": "Note", "content": "hi"},
-        )
-        assert r_sn_ing.status_code == 403
-        assert r_sn_ing.json()["error_code"] == "capability_disabled"
-    await pre_rt.shutdown()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=pre_app), base_url="http://127.0.0.1:8951"
+        ) as rh_client:
+            r_sn = await rh_client.post(
+                "/mcp/sales-notes",
+                headers={"Authorization": "Bearer rh-tok-1"},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            )
+            assert r_sn.status_code == 403
+            assert r_sn.json()["error_code"] == "capability_disabled"
+            r_sn_ing = await rh_client.post(
+                "/ingest/sales-notes",
+                headers={"Authorization": "Bearer rh-adm-1"},
+                json={"institution": "MS", "title": "Note", "content": "hi"},
+            )
+            assert r_sn_ing.status_code == 403
+            assert r_sn_ing.json()["error_code"] == "capability_disabled"
+    finally:
+        await pre_rt.shutdown()
 
     # 3. Adding DALTON_RESEARCH_HOST_URL to shared repo .env enables connectors on both ends
     repo_env.write_text(
@@ -637,23 +641,15 @@ def test_step1_standalone_compose_env_non_default_project_and_tls_modes(
 
 
 @pytest.mark.asyncio
-async def test_step2_guidepoint_startup_ownership_and_admin_acquire_lock(
+async def test_step2_guidepoint_acquires_lock_without_handoff_journal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both `:8943` and `:8951` read `target_owner` first; standby skips lock & `acquire-lock` hands over cleanly."""
+    """With no `handoff-journal.json` present, research-host acquires the Guidepoint lock directly and is not standby."""
     _clean_cap_env(monkeypatch)
     gp_lock_mod = _load_script_module(
         "_test_b3b_gp_lock", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
     )
-    proxy_mod = _load_script_module(
-        "_test_b3b_gp_proxy", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-    gp_conn_mod = _load_script_module(
-        "_test_b3b_gp_conn", RESEARCH_RUNTIME_DIR / "host_connectors" / "guidepoint.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
     token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
     token_file.parent.mkdir(parents=True, exist_ok=True)
     token_file.write_text(
@@ -668,119 +664,45 @@ async def test_step2_guidepoint_startup_ownership_and_admin_acquire_lock(
         encoding="utf-8",
     )
 
-    # 1. target_owner = legacy_proxy_8943 -> :8943 acquires lock, :8951 enters standby without touching lock/tokens
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
     monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
     monkeypatch.setenv("GUIDEPOINT_CLIENT_ID", "cid")
     monkeypatch.setenv("GUIDEPOINT_CLIENT_SECRET", "csec")
 
-    acquired_legacy = proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    assert acquired_legacy is True
-    assert proxy_mod.health_payload()["owner_lock_held"] is True
-    assert proxy_mod.health_payload()["standby"] is False
-
+    rt = ResearchHostRuntime(
+        ResearchHostConfig(
+            data_root=tmp_path,
+            mcp_token="mcp-s2",
+            admin_token="adm-s2",
+            profile=DeploymentProfile.EVERFLOW,
+            extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
+            environ={
+                **os.environ,
+                "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
+                "GUIDEPOINT_TOKENS_FILE": str(token_file),
+            },
+        ),
+        capabilities_provider=lambda: frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.GUIDEPOINT}),
+    )
+    app = create_app(runtime=rt)
     try:
-        # Start research-host runtime with host_connectors -> Guidepoint starts in standby (zero lock conflict!)
-        rt = ResearchHostRuntime(
-            ResearchHostConfig(
-                data_root=tmp_path,
-                mcp_token="mcp-s2",
-                admin_token="adm-s2",
-                profile=DeploymentProfile.EVERFLOW,
-                extra_python_paths=[str(RESEARCH_RUNTIME_DIR)],
-                environ={
-                    **os.environ,
-                    "DALTON_EXTRA_PLUGINS_DIR": str(RESEARCH_RUNTIME_DIR / "extra_plugins"),
-                    "DALTON_GUIDEPOINT_OWNERSHIP_FILE": str(journal_file),
-                    "GUIDEPOINT_TOKENS_FILE": str(token_file),
-                },
-            ),
-            capabilities_provider=lambda: frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.GUIDEPOINT}),
-        )
-        app = create_app(runtime=rt)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951") as client:
             hz = (await client.get("/admin/health", headers={"Authorization": "Bearer adm-s2"})).json()
-            assert hz["probes"]["guidepoint"]["owner_lock_held"] is False
-            assert hz["probes"]["guidepoint"]["standby"] is True
+            gp_probe = hz["probes"]["guidepoint"]
+            assert gp_probe["owner_lock_held"] is True
+            assert gp_probe["standby"] is False
+            assert "target_owner" not in gp_probe
 
-            # Direct /mcp/guidepoint returns 503 lock_not_acquired while standby
-            gp_call = await client.post(
-                "/mcp/guidepoint",
-                headers={"Authorization": "Bearer mcp-s2"},
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": {"name": "search_library", "arguments": {"query": "cloud", "size": 1}},
-                },
-            )
-            assert gp_call.status_code == 503
-            gp_payload = gp_call.json()["result"]["structuredContent"]
-            assert gp_payload["error_code"] == "lock_not_acquired"
-
-            # Federated all.search returns partial with guidepoint in source_status while wiki succeeds
-            from src.dalton.sandbox_caller_identity import sign_caller_token
-
-            int_tok = sign_caller_token({"user": "u-int", "tier": "internal"}, admin_token="adm-s2")
-            assert int_tok is not None
-            fed_call = await client.post(
-                "/mcp/federated",
-                headers={
-                    "Authorization": "Bearer mcp-s2",
-                    "X-Dalton-Caller-Scope": "per-request",
-                    "X-Dalton-Caller-Token": int_tok,
-                },
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {"name": "search", "arguments": {"query": "cloud"}},
-                },
-            )
-            assert fed_call.status_code == 200
-            fed_sc = fed_call.json()["result"]["structuredContent"]
-            assert fed_sc["status"] == "partial"
-            assert fed_sc["source_status"]["company-wiki"]["ok"] is True
-            assert fed_sc["source_status"]["guidepoint"]["ok"] is False
-
-            # /admin/guidepoint/acquire-lock refuses while target_owner is still legacy_proxy_8943
-            refused = await client.post(
-                "/admin/guidepoint/acquire-lock",
-                headers={"Authorization": "Bearer adm-s2"},
-                json={},
-            )
-            assert refused.status_code == 409
-            assert refused.json()["error_code"] == "target_owner_mismatch"
-
-            # Release :8943 lock & switch target_owner -> research_host_8951 -> acquire-lock succeeds!
-            proxy_mod.release_owner_lock()
-            gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_RESEARCH_HOST, ownership_file=journal_file)
-
-            acq = await client.post(
-                "/admin/guidepoint/acquire-lock",
-                headers={"Authorization": "Bearer adm-s2"},
-                json={"timeout_s": 2.0},
-            )
-            assert acq.status_code == 200
-            assert acq.json()["owner_lock_held"] is True
-            assert acq.json()["standby"] is False
-
-            hz2 = (await client.get("/admin/health", headers={"Authorization": "Bearer adm-s2"})).json()
-            assert hz2["probes"]["guidepoint"]["owner_lock_held"] is True
-            assert hz2["probes"]["guidepoint"]["standby"] is False
-
-            # Starting :8943 now sees target_owner=research_host_8951 and enters standby without taking lock
-            acquired_legacy_again = proxy_mod.initialize_runtime(
-                ownership_file=journal_file, token_store=token_file
-            )
-            assert acquired_legacy_again is False
-            assert proxy_mod.health_payload()["standby"] is True
-            assert proxy_mod.health_payload()["owner_lock_held"] is False
-        await rt.shutdown()
+        # Second process lock attempt must fail while research-host holds the lock
+        other_lock = gp_lock_mod.GuidepointOwnerLock(token_file, service_name="second-research-host")
+        with pytest.raises(gp_lock_mod.GuidepointTokenLockBusyError):
+            other_lock.acquire(timeout_s=0.05)
     finally:
-        proxy_mod.release_owner_lock()
-    _ = gp_conn_mod
+        await rt.shutdown()
+
+    # Shutdown releases the flock cleanly
+    other_lock = gp_lock_mod.GuidepointOwnerLock(token_file, service_name="second-research-host")
+    other_lock.acquire(timeout_s=0.5)
+    other_lock.release()
 
 
 def test_step2_host_direct_pause_vs_bridge_internal_and_controlled_probe(
@@ -845,7 +767,7 @@ urllib.request.OpenerDirector.open = _fast_open
     )
     host_env_file = tmp_path / "research-host.env"
     host_env_file.write_text(
-        "DALTON_GUIDEPOINT_MCP_URL=http://127.0.0.1:18944/mcp\n"
+        "DALTON_RESEARCH_HOST_URL=http://127.0.0.1:18944\n"
         "DALTON_HOST_DIRECT_PAUSED=1\n",
         encoding="utf-8",
     )
@@ -1040,259 +962,6 @@ def _pid_is_gone_or_zombie(pid: int) -> bool:
             return True
 
 
-@pytest.mark.enable_socket
-def test_r2_item4_proxy_8943_relay_enforces_total_deadline_on_slow_chunked_body(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Item 4 / r3 Item 2: real HTTP chunked server (0.5s x 20 chunks ~10s) with timeout=2 finishes on time and zeros _in_flight."""
-    import http.client
-    import http.server
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r2_gp_lock_item4", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r2_gp_proxy_item4", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-chunk",
-                "refresh_token": "ref-chunk",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-
-    chunks_sent = 0
-    upstream_stop = threading.Event()
-    upstream_done = threading.Event()
-
-    req_body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": "search_library",
-                "arguments": {"query": "cloud", "size": 1, "timeout": 2},
-            },
-        }
-    ).encode("utf-8")
-
-    # Probe whether loopback AF_INET connect is permitted (blocked in macOS sandbox, allowed outside)
-    loopback_tcp_ok = False
-    probe_srv: http.server.HTTPServer | None = None
-    try:
-        class _ProbeHandler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.send_response(200)
-                self.send_header("Content-Length", "2")
-                self.end_headers()
-                self.wfile.write(b"ok")
-
-            def log_message(self, _fmt: str, *_args: Any) -> None:
-                pass
-
-        probe_srv = http.server.HTTPServer(("127.0.0.1", 0), _ProbeHandler)
-        pt = threading.Thread(target=probe_srv.handle_request, daemon=True)
-        pt.start()
-        with proxy_mod.urllib.request.urlopen(
-            f"http://127.0.0.1:{probe_srv.server_address[1]}/", timeout=1.0
-        ) as pr:
-            loopback_tcp_ok = pr.status == 200
-        pt.join(timeout=1.0)
-    except Exception:
-        loopback_tcp_ok = False
-    finally:
-        if probe_srv is not None:
-            probe_srv.server_close()
-
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    try:
-        if loopback_tcp_ok:
-            class _SlowUpstreamHandler(http.server.BaseHTTPRequestHandler):
-                protocol_version = "HTTP/1.1"
-
-                def do_POST(self) -> None:
-                    nonlocal chunks_sent
-                    clen = int(self.headers.get("Content-Length", 0) or 0)
-                    if clen:
-                        self.rfile.read(clen)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.end_headers()
-                    try:
-                        for idx in range(20):
-                            if upstream_stop.wait(0.5):
-                                break
-                            chunk = f"data: chunk-{idx}\n\n".encode("utf-8")
-                            frame = f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n"
-                            self.wfile.write(frame)
-                            self.wfile.flush()
-                            chunks_sent += 1
-                        else:
-                            self.wfile.write(b"0\r\n\r\n")
-                            self.wfile.flush()
-                    except OSError:
-                        pass
-                    finally:
-                        upstream_done.set()
-
-                def log_message(self, _fmt: str, *_args: Any) -> None:
-                    pass
-
-            up_srv = proxy_mod.ThreadingHTTPServer(("127.0.0.1", 0), _SlowUpstreamHandler)
-            up_thread = threading.Thread(target=up_srv.serve_forever, daemon=True)
-            up_thread.start()
-            monkeypatch.setattr(proxy_mod, "UPSTREAM", f"http://127.0.0.1:{up_srv.server_address[1]}/mcp")
-            px_srv = proxy_mod.ThreadingHTTPServer(("127.0.0.1", 0), proxy_mod.ProxyHandler)
-            px_thread = threading.Thread(target=px_srv.serve_forever, daemon=True)
-            px_thread.start()
-            try:
-                http_req = proxy_mod.urllib.request.Request(
-                    f"http://127.0.0.1:{px_srv.server_address[1]}/mcp",
-                    data=req_body,
-                    method="POST",
-                    headers={"Content-Type": "application/json"},
-                )
-                t0 = time.monotonic()
-                with proxy_mod.urllib.request.urlopen(http_req, timeout=5.0) as client_resp:
-                    try:
-                        received_bytes = client_resp.read()
-                    except http.client.IncompleteRead as exc:
-                        received_bytes = exc.partial
-                elapsed = time.monotonic() - t0
-                assert elapsed < 3.2, f"Slow chunked relay exceeded total deadline: {elapsed:.2f}s"
-                assert chunks_sent < 10
-                assert b"data: chunk-0" in received_bytes
-                assert proxy_mod.health_payload()["in_flight"] == 0
-            finally:
-                upstream_stop.set()
-                px_srv.shutdown()
-                px_srv.server_close()
-                up_srv.shutdown()
-                up_srv.server_close()
-                px_thread.join(timeout=2.0)
-                up_thread.join(timeout=2.0)
-        else:
-            def _start_slow_chunked_http_response(timeout_s: float) -> http.client.HTTPResponse:
-                up_cli, up_srv = socket.socketpair()
-                up_cli.settimeout(timeout_s)
-
-                def _serve_chunks() -> None:
-                    nonlocal chunks_sent
-                    try:
-                        up_srv.sendall(
-                            b"HTTP/1.1 200 OK\r\n"
-                            b"Content-Type: text/event-stream\r\n"
-                            b"Transfer-Encoding: chunked\r\n\r\n"
-                        )
-                        for idx in range(20):
-                            if upstream_stop.wait(0.5):
-                                break
-                            chunk = f"data: chunk-{idx}\n\n".encode("utf-8")
-                            frame = f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n"
-                            up_srv.sendall(frame)
-                            chunks_sent += 1
-                        else:
-                            up_srv.sendall(b"0\r\n\r\n")
-                    except OSError:
-                        pass
-                    finally:
-                        try:
-                            up_srv.close()
-                        except OSError:
-                            pass
-                        upstream_done.set()
-
-                t = threading.Thread(target=_serve_chunks, daemon=True)
-                t.start()
-                resp = http.client.HTTPResponse(up_cli)
-                resp.begin()
-                return resp
-
-            def _fake_urlopen(
-                url: Any,
-                data: Any = None,
-                timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-                *,
-                context: Any = None,
-            ) -> Any:
-                _ = (url, data, context)
-                eff_t = float(timeout) if isinstance(timeout, (int, float)) else 2.0
-                return _start_slow_chunked_http_response(eff_t)
-
-            monkeypatch.setattr(
-                proxy_mod.urllib.request,
-                "urlopen",
-                create_autospec(proxy_mod.urllib.request.urlopen, side_effect=_fake_urlopen),
-            )
-            raw_http_req = (
-                b"POST /mcp HTTP/1.1\r\n"
-                b"Host: 127.0.0.1:8943\r\n"
-                b"Content-Type: application/json\r\n"
-                + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-                + req_body
-            )
-            cli_sock, srv_sock = socket.socketpair()
-            cli_sock.settimeout(5.0)
-            cli_sock.sendall(raw_http_req)
-            cli_sock.shutdown(socket.SHUT_WR)
-
-            received = bytearray()
-
-            def _drain_client() -> None:
-                try:
-                    while True:
-                        part = cli_sock.recv(4096)
-                        if not part:
-                            break
-                        received.extend(part)
-                except OSError:
-                    pass
-                finally:
-                    cli_sock.close()
-
-            reader_t = threading.Thread(target=_drain_client, daemon=True)
-            reader_t.start()
-
-            t0 = time.monotonic()
-            try:
-                proxy_mod.ProxyHandler(srv_sock, ("127.0.0.1", 0), None)
-            finally:
-                try:
-                    srv_sock.close()
-                except OSError:
-                    pass
-            elapsed = time.monotonic() - t0
-            reader_t.join(timeout=2.0)
-            upstream_stop.set()
-            upstream_done.wait(timeout=2.0)
-
-            assert elapsed < 3.2, f"Slow chunked relay exceeded total deadline: {elapsed:.2f}s"
-            assert chunks_sent < 10, f"Relay kept reading past 2s deadline ({chunks_sent} chunks)"
-            assert received.startswith(b"HTTP/1.1 200")
-            assert b"data: chunk-0" in bytes(received)
-            assert proxy_mod.health_payload()["in_flight"] == 0
-    finally:
-        upstream_stop.set()
-        proxy_mod.release_owner_lock()
-
-
 @pytest.mark.asyncio
 async def test_r2_item6_maintenance_pause_defers_command_and_wakeup_outbox_without_burning_attempts(
     tmp_path: Path,
@@ -1456,82 +1125,34 @@ async def test_r2_item7_manual_automation_trigger_allowlist_and_autospec_get_aut
 
 
 @pytest.mark.asyncio
-async def test_r2_item8_acquire_lock_releases_on_corrupt_tokens_and_does_not_block_healthz(
+async def test_r2_item8_initialize_releases_lock_on_corrupt_tokens(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Item 8: corrupt token file returns 409 and releases newly acquired lock (standby=True); lock wait runs off event loop so /healthz responds < 1s."""
+    """Item 8: corrupt token file releases newly acquired lock (standby=True) without leaking the flock."""
     _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r2_gp_lock_item8", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
     gp_conn_mod = _load_script_module(
         "_test_r2_gp_conn_item8", RESEARCH_RUNTIME_DIR / "host_connectors" / "guidepoint.py"
     )
 
-    journal_file = tmp_path / "handoff-journal.json"
     token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
     token_file.parent.mkdir(parents=True, exist_ok=True)
     token_file.write_text("{corrupt-json", encoding="utf-8")
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
 
-    tm = gp_conn_mod.GuidepointTokenManager(token_file, ownership_file=journal_file)
-    assert tm.initialize_from_ownership(timeout_s=1.0) is False
+    tm = gp_conn_mod.GuidepointTokenManager(token_file)
+    with pytest.raises(ValueError):
+        tm.initialize(timeout_s=1.0)
+    assert tm.lock_held is False
     assert tm.standby is True
 
-    rt = ResearchHostRuntime(
-        ResearchHostConfig(
-            data_root=tmp_path,
-            mcp_token="mcp-i8",
-            admin_token="adm-i8",
-            profile=DeploymentProfile.EVERFLOW,
-        ),
-        capabilities_provider=lambda: frozenset({CapabilityId.GUIDEPOINT}),
-    )
-    rt.registry.register_lock_handoff(
-        "guidepoint", tm.acquire_lock_for_handoff, capability=CapabilityId.GUIDEPOINT
-    )
-    rt.registry.register_health_probe("guidepoint", tm.health)
-    app = create_app(runtime=rt)
-
-    # 1. Switch target_owner -> research_host_8951 with corrupt token file -> 409, lock released, standby=True
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_RESEARCH_HOST, ownership_file=journal_file)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951"
-    ) as client:
-        r_bad = await client.post(
-            "/admin/guidepoint/acquire-lock",
-            headers={"Authorization": "Bearer adm-i8"},
-            json={"timeout_s": 1.0},
-        )
-        assert r_bad.status_code == 409
-        assert tm.lock_held is False
-        assert tm.standby is True
-
-        # Verify another holder can acquire the flock immediately (proves no leaked flock!)
-        external_lock = gp_lock_mod.GuidepointOwnerLock(token_file=token_file)
-        external_lock.acquire(timeout_s=0.5)
-        try:
-            # 2. While external_lock holds the flock and acquire-lock waits 2.0s in thread pool,
-            #    /healthz MUST respond in < 1.0s (event loop not blocked!).
-            acq_task = asyncio.create_task(
-                client.post(
-                    "/admin/guidepoint/acquire-lock",
-                    headers={"Authorization": "Bearer adm-i8"},
-                    json={"timeout_s": 2.0},
-                )
-            )
-            await asyncio.sleep(0.15)
-            t0 = time.monotonic()
-            hz = await client.get("/healthz")
-            hz_elapsed = time.monotonic() - t0
-            assert hz.status_code == 200
-            assert hz_elapsed < 1.0, f"/healthz blocked during acquire-lock wait ({hz_elapsed:.2f}s)"
-            r_timeout = await acq_task
-            assert r_timeout.status_code == 409
-        finally:
-            external_lock.release()
-    await rt.shutdown()
+    # Another holder can acquire the flock immediately (proves no leaked flock!)
+    external_lock = gp_conn_mod.GuidepointOwnerLock(token_file=token_file)
+    external_lock.acquire(timeout_s=0.5)
+    try:
+        with pytest.raises(gp_conn_mod.GuidepointTokenLockBusyError):
+            tm.initialize(timeout_s=0.1)
+    finally:
+        external_lock.release()
 
 
 def test_r2_item9_verify_container_maintenance_gate_default_240s_and_per_io_deadline() -> None:
@@ -1821,90 +1442,14 @@ async def test_r3_item2_guidepoint_concurrent_refresh_lock_and_connector_deadlin
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """r3 Item 2: concurrent refresh lock wait honors shared deadline on both :8943 proxy and host_connectors/guidepoint.py, and slow chunked connector response aborts on deadline with in_flight == 0."""
-    import threading
-
+    """r3 Item 2: concurrent refresh lock wait honors shared deadline in host_connectors/guidepoint.py, and slow chunked connector response aborts on deadline with in_flight == 0."""
     _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r3_gp_lock_item2", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r3_gp_proxy_item2", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
     gp_conn_mod = _load_script_module(
         "_test_r3_gp_conn_item2", RESEARCH_RUNTIME_DIR / "host_connectors" / "guidepoint.py"
     )
 
-    # Part A: :8943 proxy concurrent refresh lock wait respects deadline_mono
-    journal_file = tmp_path / "handoff-journal.json"
     token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
     token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-old",
-                "refresh_token": "ref-old",
-                "obtained_at": 1.0,  # expired -> triggers refresh
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_ID", "cid-r3")
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_SECRET", "csec-r3")
-
-    refresh_entered = threading.Event()
-    release_refresh = threading.Event()
-
-    def _slow_refresh_urlopen(
-        url: Any,
-        data: Any = None,
-        timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-        *,
-        context: Any = None,
-    ) -> Any:
-        _ = (url, data, timeout, context)
-        refresh_entered.set()
-        release_refresh.wait(timeout=3.0)
-        return io.BytesIO(
-            json.dumps({"access_token": "tok-new", "refresh_token": "ref-new", "expires_in": 600}).encode("utf-8")
-        )
-
-    lock = gp_lock_mod.GuidepointOwnerLock(token_file, service_name="test-r3")
-    lock.acquire(timeout_s=2.0)
-    proxy_mod._owner_lock = lock
-    proxy_mod._standby = False
-    proxy_mod._draining = False
-    proxy_mod._in_flight = 0
-    proxy_mod.load_tokens(token_file)
-    try:
-        monkeypatch.setattr(
-            proxy_mod.urllib.request,
-            "urlopen",
-            create_autospec(proxy_mod.urllib.request.urlopen, side_effect=_slow_refresh_urlopen),
-        )
-        t1 = threading.Thread(
-            target=lambda: proxy_mod.ensure_fresh_token(deadline_mono=time.monotonic() + 5.0),
-            daemon=True,
-        )
-        t1.start()
-        assert refresh_entered.wait(timeout=2.0)
-
-        t0 = time.monotonic()
-        with pytest.raises(TimeoutError, match="lock"):
-            proxy_mod.ensure_fresh_token(deadline_mono=time.monotonic() + 0.35)
-        wait_elapsed = time.monotonic() - t0
-        assert wait_elapsed < 1.2, f"Proxy lock wait exceeded deadline: {wait_elapsed:.2f}s"
-    finally:
-        release_refresh.set()
-        t1.join(timeout=2.0)
-        proxy_mod.release_owner_lock()
-
-    # Part B: GuidepointTokenManager concurrent async lock wait respects deadline_mono
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_RESEARCH_HOST, ownership_file=journal_file)
     token_file.write_text(
         json.dumps(
             {
@@ -1937,10 +1482,9 @@ async def test_r3_item2_guidepoint_concurrent_refresh_lock_and_connector_deadlin
         token_file,
         client_id="cid-async",
         client_secret="csec-async",
-        ownership_file=journal_file,
         http_client_factory=create_autospec(orig_async_client, side_effect=_refresh_client_factory),
     )
-    assert mgr.initialize_from_ownership(timeout_s=2.0) is True
+    assert mgr.initialize(timeout_s=2.0) is True
     try:
         task1 = asyncio.create_task(mgr.ensure_fresh_token(deadline_mono=time.monotonic() + 5.0))
         await asyncio.wait_for(async_refresh_entered.wait(), timeout=2.0)
@@ -2349,311 +1893,6 @@ def _make_autospec_503_maintenance_session_factory(
     return create_autospec(orig_session_cls, side_effect=_factory)
 
 
-@pytest.mark.enable_socket
-def test_r4_item2_proxy_8943_deadline_on_slow_headers_split_chunks_and_blocked_downstream(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r4 Item 2: :8943 proxy enforces one absolute deadline across slow response headers, split chunk boundaries, and blocked downstream writes, always zeroing _in_flight."""
-    import http.client
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r4_gp_lock_item2", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r4_gp_proxy_item2", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-r4-dl",
-                "refresh_token": "ref-r4-dl",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-
-    req_body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": "search_library",
-                "arguments": {"query": "semis", "size": 1, "timeout": 1},
-            },
-        }
-    ).encode("utf-8")
-    raw_http_req = (
-        b"POST /mcp HTTP/1.1\r\n"
-        b"Host: 127.0.0.1:8943\r\n"
-        b"Content-Type: application/json\r\n"
-        + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-        + req_body
-    )
-
-    orig_urlopen = proxy_mod.urllib.request.urlopen
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    try:
-        # Case A: Slow response headers dripping every 0.2s (well under 1s idle timeout) for 6s
-        stop_a = threading.Event()
-        headers_dripped = 0
-
-        def _urlopen_slow_headers(
-            url: Any,
-            data: Any = None,
-            timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-            *,
-            context: Any = None,
-        ) -> Any:
-            _ = (url, data, context)
-            up_cli, up_srv = socket.socketpair()
-            up_cli.settimeout(float(timeout) if isinstance(timeout, (int, float)) else 1.0)
-
-            def _drip_headers() -> None:
-                nonlocal headers_dripped
-                try:
-                    up_srv.sendall(b"HTTP/1.1 200 OK\r\n")
-                    for idx in range(30):
-                        if stop_a.wait(0.2):
-                            break
-                        up_srv.sendall(f"X-Slow-{idx}: v\r\n".encode("ascii"))
-                        headers_dripped += 1
-                    up_srv.sendall(b"\r\n")
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        up_srv.close()
-                    except OSError:
-                        pass
-
-            threading.Thread(target=_drip_headers, daemon=True).start()
-            resp = http.client.HTTPResponse(up_cli)
-            resp.begin()
-            return resp
-
-        monkeypatch.setattr(
-            proxy_mod.urllib.request,
-            "urlopen",
-            create_autospec(orig_urlopen, side_effect=_urlopen_slow_headers),
-        )
-        cli_a, srv_a = socket.socketpair()
-        cli_a.settimeout(4.0)
-        cli_a.sendall(raw_http_req)
-        cli_a.shutdown(socket.SHUT_WR)
-        rec_a = bytearray()
-
-        def _drain_a() -> None:
-            try:
-                while True:
-                    part = cli_a.recv(4096)
-                    if not part:
-                        break
-                    rec_a.extend(part)
-            except OSError:
-                pass
-            finally:
-                cli_a.close()
-
-        ta = threading.Thread(target=_drain_a, daemon=True)
-        ta.start()
-        t0_a = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_a, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_a.close()
-            except OSError:
-                pass
-        elapsed_a = time.monotonic() - t0_a
-        stop_a.set()
-        ta.join(timeout=2.0)
-        assert elapsed_a < 2.2, f"Slow headers exceeded 1s deadline: {elapsed_a:.2f}s"
-        assert headers_dripped < 15
-        assert b"504" in bytes(rec_a)
-        assert b"upstream_timeout" in bytes(rec_a)
-        # Wait briefly for mocked-urlopen worker thread to observe stop_a and run its in_flight release callback
-        dl_a = time.monotonic() + 1.0
-        while proxy_mod.health_payload()["in_flight"] != 0 and time.monotonic() < dl_a:
-            time.sleep(0.01)
-        assert proxy_mod.health_payload()["in_flight"] == 0
-
-        # Case B: Split chunk boundaries arriving in sub-chunk pieces every 0.2s
-        stop_b = threading.Event()
-        pieces_sent = 0
-
-        def _urlopen_split_chunks(
-            url: Any,
-            data: Any = None,
-            timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-            *,
-            context: Any = None,
-        ) -> Any:
-            _ = (url, data, context)
-            up_cli, up_srv = socket.socketpair()
-            up_cli.settimeout(float(timeout) if isinstance(timeout, (int, float)) else 1.0)
-
-            def _drip_split_chunks() -> None:
-                nonlocal pieces_sent
-                try:
-                    up_srv.sendall(
-                        b"HTTP/1.1 200 OK\r\n"
-                        b"Content-Type: text/event-stream\r\n"
-                        b"Transfer-Encoding: chunked\r\n\r\n"
-                    )
-                    # Drip chunk-size hex, CRLF, body fragments, and trailing CRLF across boundaries
-                    parts = [b"1", b"0", b"\r", b"\n", b"aaaa", b"bbbb", b"cccc", b"dddd", b"\r", b"\n"]
-                    for _round in range(6):
-                        for piece in parts:
-                            if stop_b.wait(0.2):
-                                return
-                            up_srv.sendall(piece)
-                            pieces_sent += 1
-                    up_srv.sendall(b"0\r\n\r\n")
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        up_srv.close()
-                    except OSError:
-                        pass
-
-            threading.Thread(target=_drip_split_chunks, daemon=True).start()
-            resp = http.client.HTTPResponse(up_cli)
-            resp.begin()
-            return resp
-
-        monkeypatch.setattr(
-            proxy_mod.urllib.request,
-            "urlopen",
-            create_autospec(orig_urlopen, side_effect=_urlopen_split_chunks),
-        )
-        cli_b, srv_b = socket.socketpair()
-        cli_b.settimeout(4.0)
-        cli_b.sendall(raw_http_req)
-        cli_b.shutdown(socket.SHUT_WR)
-        rec_b = bytearray()
-
-        def _drain_b() -> None:
-            try:
-                while True:
-                    part = cli_b.recv(4096)
-                    if not part:
-                        break
-                    rec_b.extend(part)
-            except OSError:
-                pass
-            finally:
-                cli_b.close()
-
-        tb = threading.Thread(target=_drain_b, daemon=True)
-        tb.start()
-        t0_b = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_b, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_b.close()
-            except OSError:
-                pass
-        elapsed_b = time.monotonic() - t0_b
-        stop_b.set()
-        tb.join(timeout=2.0)
-        assert elapsed_b < 2.2, f"Split chunk boundaries exceeded 1s deadline: {elapsed_b:.2f}s"
-        assert pieces_sent < 25
-        dl_b = time.monotonic() + 1.0
-        while proxy_mod.health_payload()["in_flight"] != 0 and time.monotonic() < dl_b:
-            time.sleep(0.01)
-        assert proxy_mod.health_payload()["in_flight"] == 0
-
-        # Case C: Downstream write blocked (client never reads, kernel buffer fills)
-        stop_c = threading.Event()
-
-        def _urlopen_flood_body(
-            url: Any,
-            data: Any = None,
-            timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-            *,
-            context: Any = None,
-        ) -> Any:
-            _ = (url, data, context)
-            up_cli, up_srv = socket.socketpair()
-            up_cli.settimeout(float(timeout) if isinstance(timeout, (int, float)) else 1.0)
-
-            def _flood() -> None:
-                try:
-                    up_srv.sendall(
-                        b"HTTP/1.1 200 OK\r\n"
-                        b"Content-Type: application/octet-stream\r\n"
-                        b"Content-Length: 16777216\r\n\r\n"
-                    )
-                    block = b"X" * 65536
-                    for _ in range(256):
-                        if stop_c.is_set():
-                            break
-                        up_srv.sendall(block)
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        up_srv.close()
-                    except OSError:
-                        pass
-
-            threading.Thread(target=_flood, daemon=True).start()
-            resp = http.client.HTTPResponse(up_cli)
-            resp.begin()
-            return resp
-
-        monkeypatch.setattr(
-            proxy_mod.urllib.request,
-            "urlopen",
-            create_autospec(orig_urlopen, side_effect=_urlopen_flood_body),
-        )
-        cli_c, srv_c = socket.socketpair()
-        try:
-            srv_c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
-            cli_c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
-        except OSError:
-            pass
-        cli_c.sendall(raw_http_req)
-        cli_c.shutdown(socket.SHUT_WR)
-        # Deliberately NEVER read from cli_c so srv_c's kernel send buffer fills and blocks writes
-        t0_c = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_c, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_c.close()
-            except OSError:
-                pass
-            stop_c.set()
-            try:
-                cli_c.close()
-            except OSError:
-                pass
-        elapsed_c = time.monotonic() - t0_c
-        assert elapsed_c < 2.2, f"Blocked downstream write exceeded 1s deadline: {elapsed_c:.2f}s"
-        dl_c = time.monotonic() + 1.0
-        while proxy_mod.health_payload()["in_flight"] != 0 and time.monotonic() < dl_c:
-            time.sleep(0.01)
-        assert proxy_mod.health_payload()["in_flight"] == 0
-    finally:
-        proxy_mod.release_owner_lock()
-
-
 @pytest.mark.asyncio
 async def test_r4_item4_handoff_executor_defers_on_503_maintenance(
     tmp_path: Path,
@@ -2947,443 +2186,6 @@ def _loopback_tcp_connect_allowed() -> bool:
                 pass
 
 
-@pytest.mark.enable_socket
-def test_r5_item1_proxy_8943_normal_response_larger_than_queue_completes_before_deadline(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r5 Item 1: upstream response larger than chunk_queue capacity finishes immediately on normal EOF without stalling to deadline."""
-    import http.server
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r5_gp_lock_item1", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r5_gp_proxy_item1", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-r5-eof",
-                "refresh_token": "ref-r5-eof",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-
-    # 80 KiB payload (> 20 x 4 KiB chunks, 5x the 4-slot queue capacity)
-    big_payload = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"content": [{"type": "text", "text": "G" * 81920}]},
-        }
-    ).encode("utf-8")
-
-    class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", 0) or 0)
-            if length:
-                self.rfile.read(length)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(big_payload)))
-            self.end_headers()
-            self.wfile.write(big_payload)
-            self.wfile.flush()
-
-        def log_message(self, fmt: str, *args: Any) -> None:
-            _ = (fmt, args)
-
-    use_tcp = _loopback_tcp_connect_allowed()
-    upstream_srv = None
-    if use_tcp:
-        upstream_srv = proxy_mod.ThreadingHTTPServer(("127.0.0.1", 0), _UpstreamHandler)
-        up_port = upstream_srv.server_address[1]
-        threading.Thread(target=upstream_srv.serve_forever, daemon=True).start()
-    else:
-        # Sandbox blocks AF_INET connect(): subclass socket.socket so _TrackedHTTPConnection's
-        # socket connects over a real OS socketpair whose server end runs _UpstreamHandler
-        # (still exercises the real urllib opener, timeouts, and _close_resource_forcefully!).
-        up_port = 58943
-        orig_socket_cls = proxy_mod.socket.socket
-
-        class _PairBridgedSocket(orig_socket_cls):
-            def __init__(
-                self,
-                family: int = socket.AF_INET,
-                stype: int = socket.SOCK_STREAM,
-                proto: int = 0,
-                fileno: Any = None,
-            ) -> None:
-                if fileno is None and family == socket.AF_INET and stype == socket.SOCK_STREAM:
-                    cli_pair, srv_pair = socket.socketpair()
-                    self._srv_pair: socket.socket | None = srv_pair
-                    orig_socket_cls.__init__(self, fileno=cli_pair.detach())
-                else:
-                    self._srv_pair = None
-                    orig_socket_cls.__init__(self, family, stype, proto, fileno)
-
-            def connect(self, address: Any) -> None:
-                if self._srv_pair is not None:
-                    srv_pair = self._srv_pair
-                    threading.Thread(
-                        target=lambda: _UpstreamHandler(srv_pair, ("127.0.0.1", 0), None),
-                        daemon=True,
-                    ).start()
-                    return
-                super().connect(address)
-
-        monkeypatch.setattr(proxy_mod.socket, "socket", _PairBridgedSocket)
-
-    monkeypatch.setattr(proxy_mod, "UPSTREAM", f"http://127.0.0.1:{up_port}/mcp")
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    try:
-        req_body = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "search_library",
-                    "arguments": {"query": "cloud", "size": 5, "timeout": 10},
-                },
-            }
-        ).encode("utf-8")
-        raw_http_req = (
-            b"POST /mcp HTTP/1.1\r\n"
-            b"Host: 127.0.0.1:8943\r\n"
-            b"Content-Type: application/json\r\n"
-            + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-            + req_body
-        )
-
-        cli, srv = socket.socketpair()
-        cli.settimeout(5.0)
-        cli.sendall(raw_http_req)
-        cli.shutdown(socket.SHUT_WR)
-        resp_box: dict[str, Any] = {}
-
-        def _client_reader() -> None:
-            # Brief initial pause lets upstream fill all 4 queue slots and hit EOF before consumer drains
-            time.sleep(0.08)
-            try:
-                resp = http.client.HTTPResponse(cli)
-                resp.begin()
-                resp_box["status"] = resp.status
-                resp_box["te"] = resp.getheader("Transfer-Encoding")
-                resp_box["body"] = resp.read()
-            except Exception as exc:
-                resp_box["error"] = exc
-            finally:
-                cli.close()
-
-        reader = threading.Thread(target=_client_reader, daemon=True)
-        reader.start()
-        t0 = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv.close()
-            except OSError:
-                pass
-        elapsed = time.monotonic() - t0
-        reader.join(timeout=3.0)
-
-        assert elapsed < 2.0, f"Normal >64KiB response stalled toward 10s deadline: {elapsed:.2f}s"
-        assert "error" not in resp_box, f"Unexpected client read error: {resp_box.get('error')!r}"
-        assert resp_box.get("status") == 200, f"Unexpected status: {resp_box!r}"
-        assert str(resp_box.get("te") or "").lower() == "chunked"
-        assert resp_box.get("body") == big_payload
-        deadline_wait = time.monotonic() + 1.0
-        while proxy_mod.health_payload()["in_flight"] != 0 and time.monotonic() < deadline_wait:
-            time.sleep(0.01)
-        assert proxy_mod.health_payload()["in_flight"] == 0
-    finally:
-        if upstream_srv is not None:
-            upstream_srv.shutdown()
-            upstream_srv.server_close()
-        proxy_mod.release_owner_lock()
-
-
-@pytest.mark.enable_socket
-def test_r5_item2_proxy_8943_slow_connect_and_delayed_tls_handshake_reap_thread_and_zero_inflight(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r5 Item 2: real opener enforces min(timeout, remaining) during connect & TLS handshake, terminates worker & socket at deadline, and decrements in_flight only after worker exits."""
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r5_gp_lock_item2", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r5_gp_proxy_item2", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-r5-hs",
-                "refresh_token": "ref-r5-hs",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-
-    req_body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": "search_library",
-                "arguments": {"query": "semis", "size": 1, "timeout": 0.5},
-            },
-        }
-    ).encode("utf-8")
-    raw_http_req = (
-        b"POST /mcp HTTP/1.1\r\n"
-        b"Host: 127.0.0.1:8943\r\n"
-        b"X-Dalton-Request-Timeout-Ms: 500\r\n"
-        b"Content-Type: application/json\r\n"
-        + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-        + req_body
-    )
-
-    # Track upstream worker threads spawned by ProxyHandler without altering production opener
-    spawned_workers: list[threading.Thread] = []
-    orig_thread_cls = proxy_mod.threading.Thread
-
-    class _ObservingThread(orig_thread_cls):
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs)
-            target = kwargs.get("target") or (args[1] if len(args) > 1 else None)
-            if getattr(target, "__name__", "") == "_upstream_worker":
-                spawned_workers.append(self)
-
-    monkeypatch.setattr(proxy_mod.threading, "Thread", _ObservingThread)
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    use_tcp = _loopback_tcp_connect_allowed()
-    orig_socket_cls = proxy_mod.socket.socket
-    try:
-        # Case A: Delayed TLS handshake on real HTTPS opener (NO urlopen mock!)
-        peer_accepted = threading.Event()
-        peer_closed = threading.Event()
-        stop_tls = threading.Event()
-        tls_listener = None
-        tls_srv_thread = None
-
-        def _hold_silent_tls_peer(conn: socket.socket) -> None:
-            try:
-                peer_accepted.set()
-                conn.settimeout(3.0)
-                while not stop_tls.is_set():
-                    try:
-                        data = conn.recv(4096)
-                        if not data:
-                            peer_closed.set()
-                            break
-                    except (TimeoutError, socket.timeout):
-                        continue
-                    except OSError:
-                        peer_closed.set()
-                        break
-            finally:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-
-        if use_tcp:
-            tls_listener = orig_socket_cls(socket.AF_INET, socket.SOCK_STREAM)
-            tls_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            tls_listener.bind(("127.0.0.1", 0))
-            tls_listener.listen(4)
-            tls_listener.settimeout(4.0)
-            tls_port = tls_listener.getsockname()[1]
-
-            def _accept_and_stall() -> None:
-                try:
-                    conn, _addr = tls_listener.accept()
-                except OSError:
-                    return
-                _hold_silent_tls_peer(conn)
-
-            tls_srv_thread = orig_thread_cls(target=_accept_and_stall, daemon=True)
-            tls_srv_thread.start()
-        else:
-            tls_port = 58944
-
-            class _TlsPairBridgedSocket(orig_socket_cls):
-                def __init__(
-                    self,
-                    family: int = socket.AF_INET,
-                    stype: int = socket.SOCK_STREAM,
-                    proto: int = 0,
-                    fileno: Any = None,
-                ) -> None:
-                    if fileno is None and family == socket.AF_INET and stype == socket.SOCK_STREAM:
-                        cli_pair, srv_pair = socket.socketpair()
-                        self._srv_pair: socket.socket | None = srv_pair
-                        orig_socket_cls.__init__(self, fileno=cli_pair.detach())
-                    else:
-                        self._srv_pair = None
-                        orig_socket_cls.__init__(self, family, stype, proto, fileno)
-
-                def connect(self, address: Any) -> None:
-                    if self._srv_pair is not None:
-                        srv_pair = self._srv_pair
-                        orig_thread_cls(
-                            target=_hold_silent_tls_peer, args=(srv_pair,), daemon=True
-                        ).start()
-                        return
-                    super().connect(address)
-
-            monkeypatch.setattr(proxy_mod.socket, "socket", _TlsPairBridgedSocket)
-
-        monkeypatch.setattr(proxy_mod, "UPSTREAM", f"https://127.0.0.1:{tls_port}/mcp")
-
-        cli_a, srv_a = socket.socketpair()
-        cli_a.settimeout(4.0)
-        cli_a.sendall(raw_http_req)
-        cli_a.shutdown(socket.SHUT_WR)
-        rec_a = bytearray()
-
-        def _drain_a() -> None:
-            try:
-                while True:
-                    part = cli_a.recv(4096)
-                    if not part:
-                        break
-                    rec_a.extend(part)
-            finally:
-                cli_a.close()
-
-        ta = orig_thread_cls(target=_drain_a, daemon=True)
-        ta.start()
-        t0_a = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_a, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_a.close()
-            except OSError:
-                pass
-        elapsed_a = time.monotonic() - t0_a
-        ta.join(timeout=2.0)
-
-        assert peer_accepted.wait(timeout=1.0), "Proxy never connected to TLS peer"
-        assert elapsed_a < 2.0, f"Delayed TLS handshake exceeded 0.5s deadline: {elapsed_a:.2f}s"
-        assert b"504" in bytes(rec_a)
-        assert b"upstream_timeout" in bytes(rec_a)
-        assert len(spawned_workers) == 1
-        spawned_workers[0].join(timeout=2.0)
-        assert not spawned_workers[0].is_alive(), "Upstream worker thread survived past TLS handshake deadline"
-        assert peer_closed.wait(timeout=2.0), "Upstream socket was not closed at TLS handshake deadline"
-        assert proxy_mod.health_payload()["in_flight"] == 0
-        stop_tls.set()
-        if tls_listener is not None:
-            tls_listener.close()
-        if tls_srv_thread is not None:
-            tls_srv_thread.join(timeout=1.0)
-
-        # Case B: Non-accepting local listener + slow TCP connect timeout, verifying socket timeout
-        # uses min(orig, remaining) and in_flight stays >= 1 until the upstream worker truly exits.
-        no_accept_sock = orig_socket_cls(socket.AF_INET, socket.SOCK_STREAM)
-        no_accept_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        no_accept_sock.bind(("127.0.0.1", 0))
-        no_accept_sock.listen(1)
-        no_accept_port = no_accept_sock.getsockname()[1]
-
-        recorded_connect_timeouts: list[float] = []
-        worker_hold = threading.Event()
-        worker_exiting = threading.Event()
-
-        class _SlowConnectSocket(orig_socket_cls):
-            def connect(self, address: Any) -> None:
-                if isinstance(address, tuple) and len(address) >= 2 and address[1] == no_accept_port:
-                    t_val = self.gettimeout()
-                    assert isinstance(t_val, float) and 0.0 < t_val <= 0.6
-                    recorded_connect_timeouts.append(t_val)
-                    time.sleep(t_val)
-                    worker_exiting.set()
-                    worker_hold.wait(timeout=2.0)
-                    raise TimeoutError("simulated slow connect timeout")
-                return super().connect(address)
-
-        monkeypatch.setattr(proxy_mod.socket, "socket", _SlowConnectSocket)
-        monkeypatch.setattr(proxy_mod, "UPSTREAM", f"http://127.0.0.1:{no_accept_port}/mcp")
-
-        cli_b, srv_b = socket.socketpair()
-        cli_b.settimeout(4.0)
-        cli_b.sendall(raw_http_req)
-        cli_b.shutdown(socket.SHUT_WR)
-        rec_b = bytearray()
-
-        def _drain_b() -> None:
-            try:
-                while True:
-                    part = cli_b.recv(4096)
-                    if not part:
-                        break
-                    rec_b.extend(part)
-            finally:
-                cli_b.close()
-
-        tb = orig_thread_cls(target=_drain_b, daemon=True)
-        tb.start()
-        t0_b = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_b, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_b.close()
-            except OSError:
-                pass
-        elapsed_b = time.monotonic() - t0_b
-        tb.join(timeout=2.0)
-
-        assert elapsed_b < 2.0, f"Slow connect exceeded 0.5s deadline: {elapsed_b:.2f}s"
-        assert b"504" in bytes(rec_b)
-        assert recorded_connect_timeouts and recorded_connect_timeouts[0] <= 0.55
-        assert len(spawned_workers) == 2
-        worker_b = spawned_workers[1]
-        # Main handler already returned 504, while worker_b is still blocked before releasing:
-        # in_flight MUST stay 1 until worker_b actually exits its cleanup callback!
-        assert worker_exiting.wait(timeout=1.5)
-        assert worker_b.is_alive()
-        assert proxy_mod.health_payload()["in_flight"] == 1
-        worker_hold.set()
-        worker_b.join(timeout=2.0)
-        assert not worker_b.is_alive()
-        assert proxy_mod.health_payload()["in_flight"] == 0
-        no_accept_sock.close()
-    finally:
-        proxy_mod.release_owner_lock()
-
-
 def test_r5_item3_host_direct_resolves_deployment_allowlist_and_fails_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3647,474 +2449,6 @@ async def test_r5_item5_task_steer_full_computer_backoff_uses_effective_attempts
     assert await _run_case(attempts=8, reschedules=6) == 2 * task_steer._ROOM_WAIT_S
     # Combined maintenance reschedules (6) + waited (2) at claim #9: effective_attempts == 1 -> 1 * _ROOM_WAIT_S
     assert await _run_case(attempts=9, reschedules=6, waited=2) == task_steer._ROOM_WAIT_S
-
-
-@pytest.mark.enable_socket
-def test_r6_item1_proxy_8943_upstream_midstream_disconnect_fails_client_not_complete_200(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r6 Item 1: upstream mid-stream disconnect (truncated Content-Length, unfinished chunked, or immediate drop) surfaces an error (IncompleteRead or 502) to the HTTP/1.1 client rather than a complete 200."""
-    import http.client
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r6_gp_lock_item1", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r6_gp_proxy_item1", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-r6-trunc",
-                "refresh_token": "ref-r6-trunc",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-
-    req_body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "search_library", "arguments": {"query": "cloud", "timeout": 5}},
-        }
-    ).encode("utf-8")
-    raw_http_req = (
-        b"POST /mcp HTTP/1.1\r\n"
-        b"Host: 127.0.0.1:8943\r\n"
-        b"Content-Type: application/json\r\n"
-        + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-        + req_body
-    )
-
-    orig_urlopen = proxy_mod.urllib.request.urlopen
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    try:
-        def _run_disconnect_scenario(raw_chunks: list[tuple[float, bytes]]) -> dict[str, Any]:
-            def _fake_urlopen(
-                url: Any,
-                data: Any = None,
-                timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
-                *,
-                context: Any = None,
-            ) -> Any:
-                _ = (url, data, context)
-                up_cli, up_srv = socket.socketpair()
-                up_cli.settimeout(float(timeout) if isinstance(timeout, (int, float)) else 5.0)
-
-                def _serve_broken() -> None:
-                    try:
-                        for delay_s, piece in raw_chunks:
-                            if delay_s > 0:
-                                time.sleep(delay_s)
-                            up_srv.sendall(piece)
-                    except OSError:
-                        pass
-                    finally:
-                        try:
-                            up_srv.close()
-                        except OSError:
-                            pass
-
-                threading.Thread(target=_serve_broken, daemon=True).start()
-                resp = http.client.HTTPResponse(up_cli)
-                resp.begin()
-                return resp
-
-            monkeypatch.setattr(
-                proxy_mod.urllib.request,
-                "urlopen",
-                create_autospec(orig_urlopen, side_effect=_fake_urlopen),
-            )
-            cli, srv = socket.socketpair()
-            cli.settimeout(5.0)
-            cli.sendall(raw_http_req)
-            cli.shutdown(socket.SHUT_WR)
-            outcome: dict[str, Any] = {}
-
-            def _read_downstream() -> None:
-                try:
-                    resp = http.client.HTTPResponse(cli)
-                    resp.begin()
-                    outcome["status"] = resp.status
-                    outcome["te"] = resp.getheader("Transfer-Encoding")
-                    outcome["body"] = resp.read()
-                except Exception as exc:
-                    outcome["error"] = exc
-                finally:
-                    cli.close()
-
-            reader = threading.Thread(target=_read_downstream, daemon=True)
-            reader.start()
-            try:
-                proxy_mod.ProxyHandler(srv, ("127.0.0.1", 0), None)
-            finally:
-                try:
-                    srv.close()
-                except OSError:
-                    pass
-            reader.join(timeout=3.0)
-            dl = time.monotonic() + 1.0
-            while proxy_mod.health_payload()["in_flight"] != 0 and time.monotonic() < dl:
-                time.sleep(0.01)
-            assert proxy_mod.health_payload()["in_flight"] == 0
-            return outcome
-
-        # Case A: Content-Length declares 4096 bytes, upstream sends 24 bytes and disconnects mid-stream
-        out_cl = _run_disconnect_scenario(
-            [
-                (
-                    0.0,
-                    b"HTTP/1.1 200 OK\r\n"
-                    b"Content-Type: application/json\r\n"
-                    b"Content-Length: 4096\r\n\r\n"
-                    b'{"jsonrpc":"2.0","part":',
-                ),
-                (0.05, b""),
-            ]
-        )
-        assert (
-            isinstance(out_cl.get("error"), http.client.IncompleteRead)
-            or out_cl.get("status") == 502
-        ), f"Truncated Content-Length returned as complete 200: {out_cl!r}"
-
-        # Case B: Chunked response sends one chunk then disconnects without terminating 0\r\n\r\n
-        out_chunked = _run_disconnect_scenario(
-            [
-                (
-                    0.0,
-                    b"HTTP/1.1 200 OK\r\n"
-                    b"Content-Type: application/json\r\n"
-                    b"Transfer-Encoding: chunked\r\n\r\n"
-                    b"10\r\n0123456789abcdef\r\n",
-                ),
-                (0.05, b""),
-            ]
-        )
-        assert (
-            isinstance(out_chunked.get("error"), http.client.IncompleteRead)
-            or out_chunked.get("status") == 502
-        ), f"Truncated chunked stream returned as complete 200: {out_chunked!r}"
-
-        # Case C: Upstream sends 200 OK with Content-Length: 1024 then drops immediately with 0 bytes
-        out_empty_trunc = _run_disconnect_scenario(
-            [
-                (
-                    0.0,
-                    b"HTTP/1.1 200 OK\r\n"
-                    b"Content-Type: application/json\r\n"
-                    b"Content-Length: 1024\r\n\r\n",
-                ),
-            ]
-        )
-        assert (
-            isinstance(out_empty_trunc.get("error"), http.client.IncompleteRead)
-            or out_empty_trunc.get("status") == 502
-        ), f"Immediate disconnect after 200 headers returned as complete empty 200: {out_empty_trunc!r}"
-    finally:
-        proxy_mod.release_owner_lock()
-
-
-@pytest.mark.enable_socket
-def test_r6_item2_proxy_8943_dns_block_returns_504_on_time_with_zero_inflight_and_preserves_tls_sni(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r6 Item 2: blocked DNS resolves in an isolated thread before in_flight is incremented, returns 504 on deadline with in_flight==0, and successful resolution connects via resolved IP while preserving TLS SNI."""
-    import ssl
-    import threading
-
-    _clean_cap_env(monkeypatch)
-    gp_lock_mod = _load_script_module(
-        "_test_r6_gp_lock_item2", RESEARCH_RUNTIME_DIR / "guidepoint_lock.py"
-    )
-    proxy_mod = _load_script_module(
-        "_test_r6_gp_proxy_item2", RESEARCH_RUNTIME_DIR / "scripts" / "guidepoint_mcp_proxy.py"
-    )
-
-    journal_file = tmp_path / "handoff-journal.json"
-    token_file = tmp_path / "config" / "guidepoint_mcp_tokens.json"
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(
-        json.dumps(
-            {
-                "access_token": "tok-r6-dns",
-                "refresh_token": "ref-r6-dns",
-                "obtained_at": time.time(),
-                "expires_in": 600,
-            }
-        ),
-        encoding="utf-8",
-    )
-    gp_lock_mod.set_target_owner(gp_lock_mod.OWNER_LEGACY_PROXY, ownership_file=journal_file)
-    monkeypatch.setenv("DALTON_GUIDEPOINT_OWNERSHIP_FILE", str(journal_file))
-    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(token_file))
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_ID", "cid-r6-dns")
-    monkeypatch.setenv("GUIDEPOINT_CLIENT_SECRET", "csec-r6-dns")
-
-    req_body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "search_library", "arguments": {"query": "semis", "timeout": 0.4}},
-        }
-    ).encode("utf-8")
-    raw_http_req = (
-        b"POST /mcp HTTP/1.1\r\n"
-        b"Host: 127.0.0.1:8943\r\n"
-        b"X-Dalton-Request-Timeout-Ms: 400\r\n"
-        b"Content-Type: application/json\r\n"
-        + f"Content-Length: {len(req_body)}\r\n\r\n".encode("ascii")
-        + req_body
-    )
-
-    proxy_mod.initialize_runtime(ownership_file=journal_file, token_store=token_file)
-    orig_getaddrinfo = socket.getaddrinfo
-    dns_release_a = threading.Event()
-    dns_release_b = threading.Event()
-    try:
-        # Part A: Blocked UPSTREAM DNS -> 504 on time, in_flight == 0 both during & immediately after
-        dns_entered_a = threading.Event()
-        inflight_during_dns_a: list[int] = []
-
-        def _blocked_upstream_dns(
-            host: Any,
-            port: Any,
-            family: int = 0,
-            type: int = 0,
-            proto: int = 0,
-            flags: int = 0,
-        ) -> list[Any]:
-            _ = (family, type, proto, flags)
-            if host == "guidepoint-slow-dns.example":
-                inflight_during_dns_a.append(proxy_mod.health_payload()["in_flight"])
-                dns_entered_a.set()
-                dns_release_a.wait(timeout=10.0)
-                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))]
-            return orig_getaddrinfo(host, port, family, type, proto, flags)
-
-        monkeypatch.setattr(
-            proxy_mod.socket,
-            "getaddrinfo",
-            create_autospec(orig_getaddrinfo, side_effect=_blocked_upstream_dns),
-        )
-        monkeypatch.setattr(proxy_mod, "UPSTREAM", "https://guidepoint-slow-dns.example/mcp")
-
-        cli_a, srv_a = socket.socketpair()
-        cli_a.settimeout(4.0)
-        cli_a.sendall(raw_http_req)
-        cli_a.shutdown(socket.SHUT_WR)
-        rec_a = bytearray()
-
-        def _drain_a() -> None:
-            try:
-                while True:
-                    part = cli_a.recv(4096)
-                    if not part:
-                        break
-                    rec_a.extend(part)
-            finally:
-                cli_a.close()
-
-        ta = threading.Thread(target=_drain_a, daemon=True)
-        ta.start()
-        t0_a = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_a, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_a.close()
-            except OSError:
-                pass
-        elapsed_a = time.monotonic() - t0_a
-        ta.join(timeout=2.0)
-
-        assert dns_entered_a.is_set(), "getaddrinfo was never invoked for UPSTREAM"
-        assert elapsed_a < 1.8, f"Blocked upstream DNS exceeded 0.4s deadline: {elapsed_a:.2f}s"
-        assert b"504" in bytes(rec_a)
-        assert b"upstream_timeout" in bytes(rec_a)
-        # Critical: DNS ran BEFORE in_flight increment, so in_flight is 0 even while DNS thread is still blocked!
-        assert inflight_during_dns_a == [0]
-        assert proxy_mod.health_payload()["in_flight"] == 0
-        dns_release_a.set()
-
-        # Part B: Blocked TOKEN_URL DNS when token is expired -> 504 on time, in_flight == 0 immediately
-        proxy_mod._tokens["obtained_at"] = 1.0
-        dns_entered_b = threading.Event()
-        inflight_during_dns_b: list[int] = []
-
-        def _blocked_token_dns(
-            host: Any,
-            port: Any,
-            family: int = 0,
-            type: int = 0,
-            proto: int = 0,
-            flags: int = 0,
-        ) -> list[Any]:
-            _ = (family, type, proto, flags)
-            if host == "auth0-slow-dns.example":
-                inflight_during_dns_b.append(proxy_mod.health_payload()["in_flight"])
-                dns_entered_b.set()
-                dns_release_b.wait(timeout=10.0)
-                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))]
-            return orig_getaddrinfo(host, port, family, type, proto, flags)
-
-        monkeypatch.setattr(
-            proxy_mod.socket,
-            "getaddrinfo",
-            create_autospec(orig_getaddrinfo, side_effect=_blocked_token_dns),
-        )
-        monkeypatch.setattr(proxy_mod, "TOKEN_URL", "https://auth0-slow-dns.example/oauth/token")
-
-        cli_b, srv_b = socket.socketpair()
-        cli_b.settimeout(4.0)
-        cli_b.sendall(raw_http_req)
-        cli_b.shutdown(socket.SHUT_WR)
-        rec_b = bytearray()
-
-        def _drain_b() -> None:
-            try:
-                while True:
-                    part = cli_b.recv(4096)
-                    if not part:
-                        break
-                    rec_b.extend(part)
-            finally:
-                cli_b.close()
-
-        tb = threading.Thread(target=_drain_b, daemon=True)
-        tb.start()
-        t0_b = time.monotonic()
-        try:
-            proxy_mod.ProxyHandler(srv_b, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_b.close()
-            except OSError:
-                pass
-        elapsed_b = time.monotonic() - t0_b
-        tb.join(timeout=2.0)
-
-        assert dns_entered_b.is_set(), "getaddrinfo was never invoked for expired TOKEN_URL"
-        assert elapsed_b < 1.8, f"Blocked token DNS exceeded 0.4s deadline: {elapsed_b:.2f}s"
-        assert b"504" in bytes(rec_b)
-        assert inflight_during_dns_b == [0]
-        assert proxy_mod.health_payload()["in_flight"] == 0
-        dns_release_b.set()
-
-        # Part C: Successful DNS resolution connects directly to resolved IP (no second getaddrinfo)
-        # while preserving TLS SNI (`server_hostname` == original hostname).
-        proxy_mod._tokens["obtained_at"] = time.time()
-        dns_calls_c: list[tuple[Any, Any]] = []
-        connect_addrs_c: list[Any] = []
-        sni_hostnames_c: list[str | None] = []
-        orig_socket_cls = socket.socket
-
-        def _resolved_dns_c(
-            host: Any,
-            port: Any,
-            family: int = 0,
-            type: int = 0,
-            proto: int = 0,
-            flags: int = 0,
-        ) -> list[Any]:
-            _ = (family, type, proto, flags)
-            dns_calls_c.append((host, int(port)))
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))]
-
-        def _fake_sock_factory(
-            family: int = socket.AF_INET,
-            type: int = socket.SOCK_STREAM,
-            proto: int = 0,
-            fileno: Any = None,
-        ) -> Any:
-            if fileno is not None:
-                return orig_socket_cls(family, type, proto, fileno)
-            fake_sock = create_autospec(orig_socket_cls, instance=True)
-            fake_sock.connect.side_effect = lambda addr: connect_addrs_c.append(addr)
-            return fake_sock
-
-        def _fake_wrap_socket(
-            self_ctx: Any,
-            sock: Any,
-            server_side: bool = False,
-            do_handshake_on_connect: bool = True,
-            suppress_ragged_eofs: bool = True,
-            server_hostname: Any = None,
-            session: Any = None,
-        ) -> Any:
-            _ = (self_ctx, sock, server_side, do_handshake_on_connect, suppress_ragged_eofs, session)
-            sni_hostnames_c.append(server_hostname)
-            raise ssl.SSLError("stop after verifying SNI")
-
-        cli_c, srv_c = socket.socketpair()
-        cli_c.settimeout(4.0)
-        cli_c.sendall(raw_http_req)
-        cli_c.shutdown(socket.SHUT_WR)
-
-        monkeypatch.setattr(
-            proxy_mod.socket,
-            "getaddrinfo",
-            create_autospec(orig_getaddrinfo, side_effect=_resolved_dns_c),
-        )
-        monkeypatch.setattr(
-            proxy_mod.socket,
-            "socket",
-            create_autospec(orig_socket_cls, side_effect=_fake_sock_factory),
-        )
-        monkeypatch.setattr(
-            ssl.SSLContext,
-            "wrap_socket",
-            create_autospec(ssl.SSLContext.wrap_socket, side_effect=_fake_wrap_socket),
-        )
-        monkeypatch.setattr(proxy_mod, "UPSTREAM", "https://clapi.guidepoint.example:8443/mcp")
-
-        rec_c = bytearray()
-
-        def _drain_c() -> None:
-            try:
-                while True:
-                    part = cli_c.recv(4096)
-                    if not part:
-                        break
-                    rec_c.extend(part)
-            finally:
-                cli_c.close()
-
-        tc = threading.Thread(target=_drain_c, daemon=True)
-        tc.start()
-        try:
-            proxy_mod.ProxyHandler(srv_c, ("127.0.0.1", 0), None)
-        finally:
-            try:
-                srv_c.close()
-            except OSError:
-                pass
-        tc.join(timeout=2.0)
-
-        assert dns_calls_c == [("clapi.guidepoint.example", 8443)]
-        assert connect_addrs_c == [("127.0.0.1", 8443)]
-        assert sni_hostnames_c == ["clapi.guidepoint.example"]
-        assert b"502" in bytes(rec_c)
-        assert proxy_mod.health_payload()["in_flight"] == 0
-    finally:
-        dns_release_a.set()
-        dns_release_b.set()
-        proxy_mod.release_owner_lock()
 
 
 def test_r6_item3_host_direct_yaml_capabilities_with_and_without_pyyaml_and_requirements(

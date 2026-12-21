@@ -1,4 +1,4 @@
-"""CN/HK filings probe: zero-token check for new A-share and HKEX CNINFO filings via researchdata bridge."""
+"""CN/HK filings probe: zero-token check for new A-share and HKEX CNINFO filings via research host."""
 
 from __future__ import annotations
 
@@ -399,7 +399,7 @@ async def _query_bridge_cnhk_filings(
     deadline_s: Optional[float] = None,
     wall_clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
-    """Query CNINFO filings for A-share and HK ``ticker`` via researchdata bridge in a worker thread."""
+    """Query CNINFO filings for A-share and HK ``ticker`` via research host in a worker thread."""
     if not allow_network:
         return {"ok": True, "rows": []}
     mode, resolved_url, bearer_token = _resolve_cnhk_probe_transport()
@@ -1023,7 +1023,7 @@ async def probe_cnhk_filings(
     total_budget_s: float = CNHK_PROBE_TOTAL_BUDGET_S,
     request_deadline_s: float = CNHK_PROBE_REQUEST_DEADLINE_S,
 ) -> tuple[list[ProbeSignal], dict[str, Any]]:
-    """Check CNINFO filings via researchdata bridge (`cn-hk` / `filings`) for A-share and HK tickers."""
+    """Check CNINFO filings via research host (`cn-hk` / `filings`) for A-share and HK tickers."""
     state = dict(watch_state or {})
     kind, cn_code = classify_cnhk_ticker(ticker)
     if kind not in ("cn", "hk") or not cn_code:

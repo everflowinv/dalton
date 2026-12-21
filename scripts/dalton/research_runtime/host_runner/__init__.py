@@ -1,4 +1,4 @@
-"""Shared host data-task runner package used by both ``researchdata_bridge.py`` and ``host_task_daemon.py``."""
+"""Shared host data-task runner package used by ``host_task_daemon.py``."""
 
 from __future__ import annotations
 

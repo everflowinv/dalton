@@ -2360,89 +2360,6 @@ class AlphaEngineSearchCache:
                         pass
         return _normalize_usage_day_entry(None)
 
-    def verify_and_sync_usage_sync(self, usage_file: Path | str | None) -> dict[str, Any]:
-        """Under `_usage_sync_lock`, verify all 5 daily usage fields match SQLite; repair atomically if needed."""
-        self._assert_lock_held("verify_and_sync_usage_sync")
-        if usage_file is None:
-            return {"usage_synced": True, "repaired": False, "days_checked": 0}
-        u_path = Path(usage_file).expanduser()
-        self._begin_write_thread()
-        try:
-            with self._usage_sync_lock:
-                _cleanup_usage_tmp_files(u_path)
-                with self._lock:
-                    conn: sqlite3.Connection | None = None
-                    try:
-                        if not self.db_path.exists():
-                            return {"usage_synced": True, "repaired": False, "days_checked": 0}
-                        conn = self._open_conn()
-                        db_rows = self._load_all_daily_usage_rows(conn)
-                    finally:
-                        if conn is not None:
-                            try:
-                                conn.close()
-                            except sqlite3.Error:
-                                pass
-                json_days = self._read_usage_json_unlocked(u_path)
-                updates: dict[str, tuple[int, dict[str, int]]] = {}
-                repaired = False
-                for day, (seq_val, db_entry, _flag) in db_rows.items():
-                    updates[day] = (seq_val, db_entry)
-                    if json_days.get(day) != db_entry:
-                        repaired = True
-                if repaired and updates:
-                    self._publish_usage_snapshot_locked(u_path, day_updates=updates, force_rewrite=True)
-                return {
-                    "usage_synced": True,
-                    "repaired": repaired,
-                    "days_checked": len(db_rows),
-                }
-        finally:
-            self._end_write_thread()
-
-    def seal_and_checkpoint_sync(self) -> dict[str, Any]:
-        """Seal cache against further writes and run `PRAGMA wal_checkpoint(TRUNCATE)` verifying `busy == 0`."""
-        self._assert_lock_held("seal_and_checkpoint_sync")
-        self._begin_write_thread()
-        try:
-            with self._lock:
-                self._sealed = True
-                if not self.db_path.exists():
-                    return {
-                        "ok": True,
-                        "sealed": True,
-                        "wal_checkpoint_busy": 0,
-                        "wal_checkpoint_log": 0,
-                        "wal_checkpoint_checkpointed": 0,
-                    }
-                conn: sqlite3.Connection | None = None
-                try:
-                    conn = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
-                    conn.execute("PRAGMA busy_timeout=5000;")
-                    row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
-                    busy = int(row[0]) if row and row[0] is not None else 1
-                    log_frames = int(row[1]) if row and len(row) > 1 and row[1] is not None else 0
-                    ckpt_frames = int(row[2]) if row and len(row) > 2 and row[2] is not None else 0
-                    ok = busy == 0 and (log_frames <= 0 or ckpt_frames == log_frames)
-                    return {
-                        "ok": ok,
-                        "sealed": True,
-                        "wal_checkpoint_busy": busy,
-                        "wal_checkpoint_log": log_frames,
-                        "wal_checkpoint_checkpointed": ckpt_frames,
-                    }
-                finally:
-                    if conn is not None:
-                        try:
-                            conn.close()
-                        except sqlite3.Error:
-                            pass
-        finally:
-            self._end_write_thread()
-
-    async def seal_and_checkpoint(self) -> dict[str, Any]:
-        return await asyncio.to_thread(self.seal_and_checkpoint_sync)
-
     def quick_check_sync(self) -> dict[str, Any]:
         """Run read-only `PRAGMA quick_check(1)` without holding the cache write lock."""
         if not self.db_path.exists():
@@ -3491,24 +3408,6 @@ class AlphaEngineTeamQueryLogger:
     def active_write_threads(self) -> int:
         with self._write_threads_lock:
             return self._active_write_threads
-
-    def fsync_all_sync(self) -> None:
-        """Flush existing daily query log files and directory metadata to disk."""
-        with self._lock:
-            if not self.log_dir.is_dir():
-                return
-            for child in self.log_dir.iterdir():
-                if not _QUERY_LOG_FILENAME_RE.fullmatch(child.name):
-                    continue
-                try:
-                    fd = os.open(str(child), os.O_RDONLY)
-                    try:
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
-                except OSError:
-                    pass
-            _fsync_parent_dir(self.log_dir)
 
     def _cleanup_old_files(self, today_str: str) -> None:
         try:

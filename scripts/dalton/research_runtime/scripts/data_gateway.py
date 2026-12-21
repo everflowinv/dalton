@@ -54,41 +54,17 @@ ROOT, HOME_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)
 REGISTRY = ROOT / "config/data_sources.json"
 NATIVE_SOURCES = {
     "alphaengine": "http://127.0.0.1:8950/mcp",
-    "guidepoint": os.environ.get("DALTON_GUIDEPOINT_MCP_URL", "").strip() or "http://127.0.0.1:8943/mcp",
+    "guidepoint": "",  # resolved per call by _resolve_guidepoint_mcp_url()
 }
 
 
 def _read_research_host_env_fallback(key: str) -> str:
-    env_file = Path(
-        os.environ.get("DALTON_RESEARCH_HOST_ENV_FILE", "").strip()
-        or (Path.home() / ".config" / "dalton" / "research-host.env")
-    ).expanduser()
-    if not env_file.is_file():
-        return ""
-    try:
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            if line.startswith("export "):
-                line = line[len("export ") :].strip()
-            k, v = line.split("=", 1)
-            if k.strip() == key:
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                return v
-    except OSError:
-        return ""
-    return ""
+    return _get_legacy_shared().read_research_host_env_value(key)
 
 
 def _resolve_guidepoint_mcp_url() -> str:
-    return (
-        os.environ.get("DALTON_GUIDEPOINT_MCP_URL", "").strip()
-        or _read_research_host_env_fallback("DALTON_GUIDEPOINT_MCP_URL")
-        or NATIVE_SOURCES["guidepoint"]
-    )
+    """Resolve Guidepoint MCP URL on the research host (`/mcp/guidepoint`)."""
+    return _get_legacy_shared().resolve_guidepoint_mcp_url()
 
 
 def _resolve_research_host_token() -> str:

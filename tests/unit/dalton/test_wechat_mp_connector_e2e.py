@@ -225,6 +225,12 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
+    monkeypatch.setenv("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_cache.sqlite3"))
+    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_usage.jsonl"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_query_logs"))
+    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "guidepoint_tokens.json"))
     # Ensure GEMINI_API_KEY is unset for initial fallback check
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
@@ -626,7 +632,10 @@ def test_wechat_mp_connector_http_federated_sources_datamap_and_health_e2e(
             assert by_id["wechat-mp"]["status"] == "available"
             assert by_id["wechat-mp"]["latest_date"] == "2026-12-01"
 
-    asyncio.run(_exercise())
+    try:
+        asyncio.run(_exercise())
+    finally:
+        asyncio.run(rt.shutdown())
 
 
 def test_wechat_mp_readonly_missing_db_health_unavailable_and_empty_db_returns_empty(
@@ -639,6 +648,12 @@ def test_wechat_mp_readonly_missing_db_health_unavailable_and_empty_db_returns_e
     monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
     monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "1")
+    monkeypatch.setenv("DALTON_BRIDGE_CACHE_DIR", str(tmp_path / "bridge_cache"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_CACHE_DB", str(tmp_path / "ae_cache.sqlite3"))
+    monkeypatch.setenv("DALTON_BRIDGE_USAGE_FILE", str(tmp_path / "bridge-usage.json"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_USAGE_FILE", str(tmp_path / "ae_usage.jsonl"))
+    monkeypatch.setenv("DALTON_ALPHAENGINE_QUERY_LOG_DIR", str(tmp_path / "ae_query_logs"))
+    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "guidepoint_tokens.json"))
 
     empty_root = tmp_path / "empty_research_home"
     cfg = ResearchHostConfig(
@@ -726,27 +741,30 @@ def test_wechat_mp_readonly_missing_db_health_unavailable_and_empty_db_returns_e
             by_id = {row["source_id"]: row for row in summary["results"]}
             assert by_id["wechat-mp"]["status"] == "unavailable"
 
-    asyncio.run(_exercise_missing())
-    assert not (empty_root / "state" / "wechat-mp" / "index.sqlite").exists()
+    try:
+        asyncio.run(_exercise_missing())
+        assert not (empty_root / "state" / "wechat-mp" / "index.sqlite").exists()
 
-    # Once the index DB exists but has 0 matching rows, list returns ok=True, status='empty'
-    store_mod = _load_plugin_module("test_wxmp_empty_db_store", "store.py")
-    with store_mod.Store(root=empty_root, code_root=CODE_ROOT).connect(write=True):
-        pass
-    assert (empty_root / "state" / "wechat-mp" / "index.sqlite").is_file()
+        # Once the index DB exists but has 0 matching rows, list returns ok=True, status='empty'
+        store_mod = _load_plugin_module("test_wxmp_empty_db_store", "store.py")
+        with store_mod.Store(root=empty_root, code_root=CODE_ROOT).connect(write=True):
+            pass
+        assert (empty_root / "state" / "wechat-mp" / "index.sqlite").is_file()
 
-    async def _exercise_initialized_empty() -> None:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://127.0.0.1:8951",
-        ) as client:
-            code, res_list = await _mcp_call(client, "/mcp/wechat-mp", headers, "list", {"limit": 5}, 4)
-            assert code == 200
-            assert res_list["ok"] is True
-            assert res_list["status"] == "empty"
-            assert res_list["results"] == []
+        async def _exercise_initialized_empty() -> None:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8951",
+            ) as client:
+                code, res_list = await _mcp_call(client, "/mcp/wechat-mp", headers, "list", {"limit": 5}, 4)
+                assert code == 200
+                assert res_list["ok"] is True
+                assert res_list["status"] == "empty"
+                assert res_list["results"] == []
 
-    asyncio.run(_exercise_initialized_empty())
+        asyncio.run(_exercise_initialized_empty())
+    finally:
+        asyncio.run(rt.shutdown())
 
 
 def test_unmounted_or_disabled_leaves_core_unchanged(

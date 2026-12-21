@@ -60,7 +60,7 @@ const ALLOWED_TOP_PARAMETERS = new Set<string>([
 ]);
 
 /**
- * Parameter alias mapping aligned with `scripts/dalton/researchdata_bridge.py:PARAM_ALIAS_TABLE`.
+ * Parameter alias mapping for the research-host MCP contract.
  */
 const PARAM_ALIAS_TABLE: Readonly<Record<string, string>> = {
   // Stock / security code aliases -> canonical `ticker`
@@ -912,7 +912,7 @@ export class DiscordHistoryMcpHandler {
       return redacted;
     };
 
-    // 1. Route alias conflict check (researchdata_bridge.py:4050-4073)
+    // 1. Route alias conflict check
     const routeEntries: Array<[string, unknown]> = [];
     for (const key of ROUTE_ALIAS_KEYS) {
       if (
@@ -950,7 +950,7 @@ export class DiscordHistoryMcpHandler {
     const route =
       typeof rawRoute === "string" ? rawRoute.trim() : routeEntries.length > 0 ? "\u0000non-string" : "";
 
-    // 2. Parameter alias normalization & conflict check (researchdata_bridge.py:4112-4155)
+    // 2. Parameter alias normalization & conflict check
     const grouped = new Map<string, Array<[string, unknown]>>();
     const nullKeys = new Set<string>();
     for (const [rawKey, rawVal] of Object.entries(rawArgs)) {
@@ -1041,7 +1041,7 @@ export class DiscordHistoryMcpHandler {
       );
     }
 
-    // 4. Operation validation (researchdata_bridge.py:4425-4452, omits `data`)
+    // 4. Operation validation (omits `data`)
     const operation = resolveOperation(normalized.operation);
     if (operation !== "list_messages") {
       const opsText = formatPyStringList(ACCEPTED_OPERATIONS);
@@ -1060,7 +1060,7 @@ export class DiscordHistoryMcpHandler {
       );
     }
 
-    // 5. Unknown parameters validation (researchdata_bridge.py:4454-4493, omits `data`)
+    // 5. Unknown parameters validation (omits `data`)
     const unknownParams = Object.entries(normalized)
       .filter(
         ([k, v]) =>

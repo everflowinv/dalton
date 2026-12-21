@@ -1,9 +1,8 @@
 """Exclusive advisory owner lock (``.dalton-host-runner.owner.lock``) for host data-task runners.
 
-Both the standalone ``scripts/dalton/ops/prod/host_task_daemon.py`` (``:8952``) and
-(after Batch 5 cutover wiring) ``scripts/dalton/researchdata_bridge.py`` share this
-exact exclusive file lock at ``<data_root>/.dalton-host-runner.owner.lock``.
-接线轮：桥在宿主任务恢复与接单前也获取同一把锁。
+The standalone ``scripts/dalton/ops/prod/host_task_daemon.py`` (``:8952``) acquires
+this exclusive file lock at ``<data_root>/.dalton-host-runner.owner.lock`` before
+recovery and serving.
 
 Design invariants (§6.6, §7.1 item 5):
 - Pure Python standard library only (safe under system Python without backend deps).

@@ -1,4 +1,4 @@
-"""Commercial Guidepoint connector with persistent ownership lock & shared deadline (§6.4b)."""
+"""Commercial Guidepoint connector with exclusive token lock & shared deadline."""
 
 from __future__ import annotations
 
@@ -27,11 +27,8 @@ from guidepoint_lock import (  # noqa: E402
     GuidepointOwnerLock,
     GuidepointStandbyError,
     GuidepointTokenLockBusyError,
-    OWNER_RESEARCH_HOST,
-    read_target_owner,
     resolve_guidepoint_lock_file,
     resolve_guidepoint_tokens_file,
-    resolve_ownership_file,
 )
 
 logger = logging.getLogger("dalton-research-host.guidepoint")
@@ -47,15 +44,13 @@ __all__ = [
     "GuidepointStandbyError",
     "GuidepointTokenLockBusyError",
     "GuidepointTokenManager",
-    "OWNER_RESEARCH_HOST",
     "resolve_guidepoint_lock_file",
     "resolve_guidepoint_tokens_file",
-    "resolve_ownership_file",
 ]
 
 
 class GuidepointTokenManager:
-    """Exclusive owner of `guidepoint_mcp_tokens.json` with startup ownership awareness."""
+    """Exclusive owner of `guidepoint_mcp_tokens.json` for `dalton-research-host`."""
 
     def __init__(
         self,
@@ -64,17 +59,9 @@ class GuidepointTokenManager:
         client_id: str = "",
         client_secret: str = "",
         token_url: str = GUIDEPOINT_TOKEN_URL,
-        ownership_file: Path | str | None = None,
-        service_owner_id: str = OWNER_RESEARCH_HOST,
         http_client_factory: Callable[..., httpx.AsyncClient] | None = None,
     ) -> None:
         self.token_file = Path(token_file).expanduser().resolve()
-        self.ownership_file = (
-            resolve_ownership_file(ownership_file=ownership_file)
-            if ownership_file is not None
-            else None
-        )
-        self.service_owner_id = str(service_owner_id or OWNER_RESEARCH_HOST).strip()
         self._owner_lock = GuidepointOwnerLock(self.token_file, service_name="dalton-research-host")
         self.lock_file = self._owner_lock.lock_file
         self.client_id = str(client_id or "").strip()
@@ -188,27 +175,16 @@ class GuidepointTokenManager:
     def standby(self) -> bool:
         return self._standby
 
-    def current_target_owner(self) -> str:
-        return read_target_owner(ownership_file=self.ownership_file)
-
-    def initialize_from_ownership(self, *, timeout_s: float = 2.0) -> bool:
-        """Read `handoff-journal.json` FIRST; acquire lock & load tokens only when target_owner matches.
-
-        When `target_owner` differs, enters standby (`_standby = True`, `lock_held = False`)
-        without touching `.guidepoint.owner.lock` or reading `guidepoint_mcp_tokens.json`.
-        """
-        target_owner = self.current_target_owner()
-        if target_owner != self.service_owner_id:
-            self._standby = True
-            logger.info(
-                "GuidepointTokenManager starting in standby (target_owner=%s != %s)",
-                target_owner,
-                self.service_owner_id,
-            )
-            return False
+    def initialize(self, *, timeout_s: float = 2.0) -> bool:
+        """Acquire exclusive lock and load tokens if present."""
         self.acquire_owner_lock(timeout_s=timeout_s)
         if self.token_file.is_file():
-            self._load_tokens_unlocked()
+            try:
+                self._tokens = {}
+                self._load_tokens_unlocked()
+            except Exception:
+                self.release_owner_lock()
+                raise
         self._standby = False
         return True
 
@@ -216,48 +192,6 @@ class GuidepointTokenManager:
         """Acquire exclusive flock before reading, refreshing, or writing `guidepoint_mcp_tokens.json`."""
         self._owner_lock.acquire(timeout_s=timeout_s)
         self._standby = False
-
-    def acquire_lock_for_handoff(self, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        """Admin handoff hook for `POST /admin/guidepoint/acquire-lock` (§6.4b (3) step 4)."""
-        target_owner = self.current_target_owner()
-        if target_owner != self.service_owner_id:
-            return 409, {
-                "ok": False,
-                "status": "ownership_mismatch",
-                "error_code": "target_owner_mismatch",
-                "error": (
-                    f"Cannot acquire Guidepoint lock while target_owner={target_owner!r} "
-                    f"(expected {self.service_owner_id!r})."
-                ),
-                "target_owner": target_owner,
-                "owner_lock_held": self.lock_held,
-                "standby": self._standby,
-            }
-        raw_timeout = (body or {}).get("timeout_s", 5.0)
-        try:
-            timeout_s = max(0.1, min(30.0, float(raw_timeout)))
-        except (TypeError, ValueError):
-            timeout_s = 5.0
-        previously_held = self.lock_held
-        if not previously_held:
-            self._owner_lock.acquire(timeout_s=timeout_s)
-        try:
-            self._tokens = {}
-            self._load_tokens_unlocked()
-        except Exception:
-            if not previously_held:
-                self._owner_lock.release()
-                self._standby = True
-            raise
-        self._standby = False
-        return 200, {
-            "ok": True,
-            "status": "lock_acquired",
-            "target_owner": target_owner,
-            "owner_lock_held": self.lock_held,
-            "standby": self._standby,
-            "token_file_exists": self.token_file.is_file(),
-        }
 
     def release_owner_lock(self) -> None:
         self._standby = True
@@ -400,7 +334,6 @@ class GuidepointTokenManager:
         return {
             "owner_lock_held": self.lock_held,
             "standby": self._standby,
-            "target_owner": self.current_target_owner(),
             "token_file_exists": self.token_file.is_file(),
             "refresh_success_count": int(self._refresh_metrics.get("refresh_success_count", 0)),
             "refresh_error_count": int(self._refresh_metrics.get("refresh_error_count", 0)),

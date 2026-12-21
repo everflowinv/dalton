@@ -1915,8 +1915,7 @@ def resolve_fund_automation_internal_target(host: str | None = None) -> tuple[st
 
     Always targets ``dalton-research-host`` with ``DALTON_RESEARCH_ADMIN_TOKEN`` and
     ``X-Dalton-Research-Admin-Token``. Under ``DeploymentProfile.EVERFLOW``, when neither
-    ``DALTON_RESEARCH_HOST_URL`` nor ``DALTON_RESEARCH_HOST_BASE_URL`` is set it returns an empty ``base_url`` so callers fail closed
-    instead of falling back to the legacy ``:8960`` bridge.
+    ``DALTON_RESEARCH_HOST_URL`` nor ``DALTON_RESEARCH_HOST_BASE_URL`` is set it returns an empty ``base_url`` so callers fail closed.
     """
     return (
         get_dalton_research_host_base_url(host=host).strip().rstrip("/"),

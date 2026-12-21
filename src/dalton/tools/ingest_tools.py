@@ -288,7 +288,7 @@ def build_ingest_sales_note_tool(
                     "ok": False,
                     "status": "bridge_unreachable",
                     "request_id": request_id,
-                    "error": f"Failed calling researchdata bridge /sales-notes/ingest: {type(exc).__name__}",
+                    "error": f"Failed calling research host /sales-notes/ingest: {type(exc).__name__}",
                 },
                 ensure_ascii=False,
             )
@@ -602,7 +602,7 @@ def build_ingest_research_tool(
                     logger.warning("Bridge sales-notes preview call failed: %s", type(exc).__name__)
                     return json.dumps(
                         {"ok": False, "status": "bridge_unreachable",
-                         "error": f"Failed calling researchdata bridge: {type(exc).__name__}"},
+                         "error": f"Failed calling research host: {type(exc).__name__}"},
                         ensure_ascii=False,
                     )
                 if _suspected_duplicate(preview_resp):
@@ -613,7 +613,7 @@ def build_ingest_research_tool(
                 logger.warning("Bridge sales-notes ingest call failed: %s", type(exc).__name__)
                 return json.dumps(
                     {"ok": False, "status": "bridge_unreachable",
-                     "error": f"Failed calling researchdata bridge: {type(exc).__name__}"},
+                     "error": f"Failed calling research host: {type(exc).__name__}"},
                     ensure_ascii=False,
                 )
             return _render_ingest_receipt("sales-notes", resp, auto_ingest, effective_confirm)
@@ -685,7 +685,7 @@ def build_ingest_research_tool(
                 logger.warning("Bridge wiki preview call failed: %s", type(exc).__name__)
                 return json.dumps(
                     {"ok": False, "status": "bridge_unreachable",
-                     "error": f"Failed calling researchdata bridge: {type(exc).__name__}"},
+                     "error": f"Failed calling research host: {type(exc).__name__}"},
                     ensure_ascii=False,
                 )
             if _suspected_duplicate(preview_resp):
@@ -696,7 +696,7 @@ def build_ingest_research_tool(
             logger.warning("Bridge wiki ingest call failed: %s", type(exc).__name__)
             return json.dumps(
                 {"ok": False, "status": "bridge_unreachable",
-                 "error": f"Failed calling researchdata bridge: {type(exc).__name__}"},
+                 "error": f"Failed calling research host: {type(exc).__name__}"},
                 ensure_ascii=False,
             )
         # A manual preview that only *resembles* an existing record asks the

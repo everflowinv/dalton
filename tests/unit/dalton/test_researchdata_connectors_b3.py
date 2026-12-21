@@ -1419,7 +1419,7 @@ def test_connector_transport_workflow_js_and_host_scripts(
     assert "researchdata" not in assembled_wiki
     compile_check(assembled_wiki)
 
-    monkeypatch.setenv("DALTON_GUIDEPOINT_MCP_URL", "http://127.0.0.1:8951/mcp/guidepoint")
+    monkeypatch.setenv("DALTON_RESEARCH_HOST_URL", "http://127.0.0.1:8951")
     gp_cli = _load_module_from_path(
         "_test_gp_search_b3",
         REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "skills" / "guidepoint-transcript-search" / "scripts" / "gp_search.py",
@@ -1429,7 +1429,7 @@ def test_connector_transport_workflow_js_and_host_scripts(
         "_test_data_gateway_b3",
         REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts" / "data_gateway.py",
     )
-    assert dg_mod.NATIVE_SOURCES["guidepoint"] == "http://127.0.0.1:8951/mcp/guidepoint"
+    assert dg_mod._resolve_guidepoint_mcp_url() == "http://127.0.0.1:8951/mcp/guidepoint"
 
 
 # ---------------------------------------------------------------------------
@@ -1712,17 +1712,17 @@ async def test_guidepoint_shared_owner_lock_and_caller_propagation(tmp_path: Pat
         encoding="utf-8",
     )
 
-    # Legacy proxy owner lock blocks host_connectors GuidepointTokenManager
-    legacy_lock = gp_mod.GuidepointOwnerLock(token_file, service_name="guidepoint-mcp-proxy")
-    legacy_lock.acquire(timeout_s=0.1)
+    # Another process holding the owner lock blocks host_connectors GuidepointTokenManager
+    other_lock = gp_mod.GuidepointOwnerLock(token_file, service_name="other-research-host")
+    other_lock.acquire(timeout_s=0.1)
     try:
         mgr = gp_mod.GuidepointTokenManager(token_file)
         with pytest.raises(gp_mod.GuidepointTokenLockBusyError):
             mgr.acquire_owner_lock(timeout_s=0.05)
     finally:
-        legacy_lock.release()
+        other_lock.release()
 
-    # Once legacy releases, host_connectors acquires cleanly and propagates caller_key
+    # Once released, host_connectors acquires cleanly and propagates caller_key
     mgr = gp_mod.GuidepointTokenManager(token_file)
     mgr.acquire_owner_lock(timeout_s=0.2)
     seen_headers: list[dict[str, str]] = []
