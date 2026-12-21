@@ -1222,6 +1222,7 @@ def test_sector_collector_dedupes_and_marks_matched_terms(monkeypatch: pytest.Mo
         "dalton_tmtb.search": "tmtb",
         "dalton_funda_ai.search": "funda-ai",
         "dalton_guidepoint.search_library": "guidepoint",
+        "dalton_company_wiki.search": "company-wiki",
     }
 
     def _bridge(tool: str, args: dict[str, Any], timeout: int = 120):
@@ -1258,7 +1259,8 @@ def test_sector_collector_dedupes_and_marks_matched_terms(monkeypatch: pytest.Mo
     new = frag["new"]
     # 同一 doc id 跨检索词/来源只保留一条；guidepoint 归一化 id；image: 前缀跳过
     assert set(new.keys()) == {"doc-1", "doc-2", "guidepoint:gp-9"}
-    assert new["doc-1"]["route"] == "sales-notes"
+    # Follows _base.INTERNAL_ROUTES order: funda-ai precedes sales-notes and tmtb
+    assert new["doc-1"]["route"] == "funda-ai"
     assert new["guidepoint:gp-9"]["qa"] == [{"question": "capex?", "answer": "上行"}]
     # 行业边界：只调用四个独立研究连接器，不发任何证券/一致预期请求
     assert all(_TOOL_TO_ROUTE.get(tool) in mod.SECTOR_ROUTES for tool, _ in calls)
@@ -1287,6 +1289,224 @@ def test_sector_collector_failure_summary_and_skip_list(monkeypatch: pytest.Monk
     skipped = {s["source"]: s["reason"] for s in mod.SKIPPED_SOURCES}
     assert {"sec", "cnhk", "consensus", "price", "alphaengine"} <= set(skipped)
     assert all(skipped.values())
+
+
+def test_sector_collector_queries_company_wiki_only_when_core_allowlist_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import argparse
+
+    mod = _load_sector_collector()
+    cfg_file = tmp_path / "mcp_client_config.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "servers": {
+                    "dalton_company_wiki": {"enabled": True, "tools": ["list", "search", "read"]},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(cfg_file))
+    monkeypatch.setattr(
+        mod._base,
+        "_load_skill_default_thresholds",
+        create_autospec(
+            mod._base._load_skill_default_thresholds,
+            return_value={"_enabled_internal_routes": ["company-wiki"]},
+        ),
+    )
+
+    enabled_routes, disabled_entries, err = mod.resolve_enabled_sector_routes()
+    assert err == ""
+    assert enabled_routes == ["company-wiki"]
+    assert disabled_entries == []
+
+    # 1. Search runs per term with indexed_since; matched_terms reflects actual hits;
+    #    irrelevant docs not returned by search are absent.
+    calls: list[tuple[str, dict[str, Any]]] = []
+    hits_by_query = {
+        "AI Infrastructure": [
+            {
+                "document_id": "wiki:doc-1",
+                "title": "AI Infra Notes",
+                "date": "2026-10-29",
+                "snippet": "company wiki finding",
+            }
+        ],
+        "Semiconductors": [
+            {
+                "document_id": "wiki:doc-1",
+                "title": "AI Infra Notes",
+                "date": "2026-10-29",
+                "snippet": "company wiki finding",
+            },
+            {
+                "document_id": "wiki:doc-2",
+                "title": "Wafer Fab Notes",
+                "date": "2026-10-30",
+                "snippet": "semiconductor finding",
+            },
+        ],
+    }
+
+    def _bridge(tool: str, args: dict[str, Any], timeout: int = 120):
+        del timeout
+        calls.append((tool, dict(args)))
+        assert tool == "dalton_company_wiki.search"
+        assert args["params"] == {"indexed_since": "2026-10-23", "media": "text"}
+        assert args["limit"] == 50
+        return {
+            "ok": True,
+            "status": "ok",
+            "data": {"results": hits_by_query.get(args["query"], [])},
+        }
+
+    orig_bridge = mod.call_bridge_jsonrpc
+    monkeypatch.setattr(
+        mod, "call_bridge_jsonrpc", create_autospec(orig_bridge, side_effect=_bridge)
+    )
+
+    frag, _ = mod.collect_sector_sources(
+        ["AI Infrastructure", "Semiconductors"], "2026-10-23", "2026-10-30", seen=set()
+    )
+    assert [(tool, args["query"]) for tool, args in calls] == [
+        ("dalton_company_wiki.search", "AI Infrastructure"),
+        ("dalton_company_wiki.search", "Semiconductors"),
+    ]
+    assert set(frag["new"].keys()) == {"wiki:doc-1", "wiki:doc-2"}
+    assert frag["new"]["wiki:doc-1"]["route"] == "company-wiki"
+    assert frag["new"]["wiki:doc-1"]["matched_terms"] == ["AI Infrastructure", "Semiconductors"]
+    assert frag["new"]["wiki:doc-2"]["matched_terms"] == ["Semiconductors"]
+    assert mod.summarize_sector_failures(frag["status"]) == []
+
+    # 2. Wiki truncation warning marks the run incomplete and prevents commit from advancing until.
+    ws = tmp_path / "sector_ws"
+    (ws / "data").mkdir(parents=True)
+    (ws / "data" / "sector.json").write_text(
+        json.dumps(
+            {
+                "name": "AI Infrastructure",
+                "name_zh": "AI 基础设施",
+                "unit_id": "u-wiki-trunc",
+                "members": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    tr = ws / "research" / "tracker"
+    tr.mkdir(parents=True)
+    (tr / "last_run.json").write_text(
+        json.dumps({"until": "2026-10-24"}),
+        encoding="utf-8",
+    )
+
+    def _truncated_bridge(tool: str, args: dict[str, Any], timeout: int = 120):
+        del tool, args, timeout
+        return {
+            "ok": True,
+            "status": "ok",
+            "warnings": ["列表有更多文档，请缩小筛选或提高 limit"],
+            "data": {"results": []},
+        }
+
+    monkeypatch.setattr(
+        mod,
+        "call_bridge_jsonrpc",
+        create_autospec(orig_bridge, side_effect=_truncated_bridge),
+    )
+    assert (
+        mod.cmd_collect(
+            argparse.Namespace(
+                workspace_dir=str(ws),
+                since="2026-10-23",
+                run_id="r-wiki-trunc",
+                max_terms=6,
+                terms=None,
+            )
+        )
+        == 0
+    )
+    pkt = json.loads((tr / "r-wiki-trunc" / "packet.json").read_text(encoding="utf-8"))
+    assert pkt["all_sources_ok"] is False
+    assert pkt["short_circuit_eligible"] is False
+    assert [f["source"] for f in pkt["failed_sources"]] == ["company-wiki"]
+
+    assert (
+        mod.cmd_commit(
+            argparse.Namespace(
+                workspace_dir=str(ws),
+                run_id="r-wiki-trunc",
+                material="no",
+                summary="wiki 截断",
+            )
+        )
+        == 0
+    )
+    last_run = json.loads((tr / "last_run.json").read_text(encoding="utf-8"))
+    assert last_run["window_advanced"] is False
+    assert last_run["until"] == "2026-10-24"
+    assert last_run["incomplete_run_id"] == "r-wiki-trunc"
+
+    # 3. Real wiki search shape hitting limit (len(results) == limit, status="ok", no warnings)
+    #    is treated as truncated and prevents advancing the cursor.
+    def _full_limit_bridge(tool: str, args: dict[str, Any], timeout: int = 120):
+        del tool, timeout
+        lim = int(args["limit"])
+        return {
+            "ok": True,
+            "status": "ok",
+            "data": {
+                "results": [
+                    {
+                        "document_id": f"wiki:full-{i}",
+                        "title": f"Note {i}",
+                        "date": "2026-10-29",
+                        "snippet": "full page hit",
+                    }
+                    for i in range(lim)
+                ]
+            },
+        }
+
+    monkeypatch.setattr(
+        mod,
+        "call_bridge_jsonrpc",
+        create_autospec(orig_bridge, side_effect=_full_limit_bridge),
+    )
+    assert (
+        mod.cmd_collect(
+            argparse.Namespace(
+                workspace_dir=str(ws),
+                since="2026-10-23",
+                run_id="r-wiki-full",
+                max_terms=6,
+                terms=None,
+            )
+        )
+        == 0
+    )
+    pkt_full = json.loads((tr / "r-wiki-full" / "packet.json").read_text(encoding="utf-8"))
+    assert pkt_full["all_sources_ok"] is False
+    assert pkt_full["short_circuit_eligible"] is False
+    assert [f["source"] for f in pkt_full["failed_sources"]] == ["company-wiki"]
+    assert (
+        mod.cmd_commit(
+            argparse.Namespace(
+                workspace_dir=str(ws),
+                run_id="r-wiki-full",
+                material="no",
+                summary="wiki 满额截断",
+            )
+        )
+        == 0
+    )
+    last_run_full = json.loads((tr / "last_run.json").read_text(encoding="utf-8"))
+    assert last_run_full["window_advanced"] is False
+    assert last_run_full["until"] == "2026-10-24"
+    assert last_run_full["incomplete_run_id"] == "r-wiki-full"
 
 
 # ===========================================================================

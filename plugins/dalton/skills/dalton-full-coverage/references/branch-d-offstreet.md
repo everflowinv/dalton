@@ -10,7 +10,7 @@
 ## 产出章节结构（D1–D9，按顺序撰写）
 
 ### D1. X（Twitter）专业投资者与产业一线讨论
-- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（若有 `x_search` 工具则优先调用，否则通过公开检索获取）。
+- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（有 `x_search` 工具时用它，没有时用网页搜索）。
 - **严格筛选**：只采信机构买方、行业资深从业者、独立深度研究员或客户/合作伙伴发布的有具体论据或一线观察的帖子；看线喊单、纯情绪宣泄的内容一律剔除。
 - **逻辑边界**：合成式或公开检索不保证枚举完整，**严禁用“X 上没搜到某负面消息”来证明该风险不存在**。
 
@@ -26,7 +26,7 @@
 - 若第三方职场站点受防爬限制只能获取聚合摘要，如实注明覆盖范围，不在单一站点上耗费过多检索预算。
 
 ### D4. 科技/行业社区与跨平台情绪聚合（<!-- DALTON_CAP:community_sources -->`dalton_community.last30days` / <!-- /DALTON_CAP -->HN / YouTube / StockTwits / Polymarket）
-- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.last30days(query=f"{公司名} {TICKER}", days=30)`（不传 `--search` 以自动启用 StockTwits）聚合 Reddit、X、YouTube、Hacker News、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与 `x_search` 检索近 30 天 Hacker News、YouTube、StockTwits、垂直技术论坛及深度调查报道中的社区讨论焦点与市场情绪（排除公司公关通稿复述）。<!-- /DALTON_CAP -->
+- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.last30days(query=f"{公司名} {TICKER}", days=30)`（不传 `--search` 以自动启用 StockTwits）聚合 Reddit、X、YouTube、Hacker News、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 检索近 30 天 Hacker News、YouTube、StockTwits、垂直技术论坛及深度调查报道中的社区讨论焦点与市场情绪（排除公司公关通稿复述）；检索 X 讨论时有 `x_search` 就用它，没有时用网页搜索。<!-- /DALTON_CAP -->
 - 关注：公司内部战略转向、核心高管/技术骨干离职内幕、上下游合作伙伴关系变化、产品重大故障或客户维权事件。
 
 ### D5. 招聘与组织扩张/收缩先行信号

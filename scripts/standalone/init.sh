@@ -1504,7 +1504,8 @@ main() {
       or loopback http://localhost / http://127.0.0.1.)
 
   4. Optional: run \`make config\` for additional data/search keys, or set
-     SEC_USER_AGENT="Dalton <your-email@example.com>" in .env and apply with \`${compose_start_cmd}\`.
+     SEC_USER_AGENT="Your Org you@example.com" (replace with your organization name and
+     real email; example.com is rejected) in .env and apply with \`${compose_start_cmd}\`.
 EOF
     else
       cat <<EOF

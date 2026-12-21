@@ -28,7 +28,7 @@
 
 ### C5：牛熊观点 + 卖方研究（Bull/Bear Views & Sell-Side Research）
 - **核心问题**：当前买方与卖方的主流叙事是什么？多头最依赖的 2–3 个核心假设是什么？空头最犀利的证伪点是什么？市场分歧集中在哪个具体的经营驱动变量（Driver）上？
-- **优先信源**：<!-- DALTON_CAP:alphaengine|sales_notes|community_sources --><!-- DALTON_CAP:alphaengine -->`dalton_alphaengine`（近 6 个月大行深度报告与评级变更）、<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes.search`（买方路演反馈）、<!-- /DALTON_CAP --><!-- DALTON_CAP:community_sources -->`dalton_community` 专业投资者深度讨论<!-- /DALTON_CAP --><!-- DALTON_CAP_ELSE -->近 6 个月公开卖方评级与目标价报道（`WebSearch` / `web_fetch`）、一致预期修正数据（`yf_analysis`）及专业投资者公开讨论（`x_search`）<!-- /DALTON_CAP -->。
+- **优先信源**：<!-- DALTON_CAP:alphaengine|sales_notes|community_sources --><!-- DALTON_CAP:alphaengine -->`dalton_alphaengine`（近 6 个月大行深度报告与评级变更）、<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes.search`（买方路演反馈）、<!-- /DALTON_CAP --><!-- DALTON_CAP:community_sources -->`dalton_community` 专业投资者深度讨论<!-- /DALTON_CAP --><!-- DALTON_CAP_ELSE -->近 6 个月公开卖方评级与目标价报道（`WebSearch` / `web_fetch`）、一致预期修正数据（`yf_analysis`）及专业投资者公开讨论（有 `x_search` 时用它，没有时用网页搜索）<!-- /DALTON_CAP -->。
 - **必核指标**：卖方目标价区间与隐含倍数、多空双方对核心 Driver（如次年出货量/毛利率）的具体数字分歧。
 
 ---

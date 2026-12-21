@@ -752,6 +752,7 @@ def assemble_json_text(
             sector_sources_on = any(
                 cap in active_caps
                 for cap in (
+                    CapabilityId.COMPANY_WIKI,
                     CapabilityId.SALES_NOTES,
                     CapabilityId.TMTB,
                     CapabilityId.FUNDA_AI,

@@ -8129,7 +8129,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 ## 产出章节结构（D1–D9，按顺序撰写）
 
 ### D1. X（Twitter）专业投资者与产业一线讨论
-- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（若有 `x_search` 工具则优先调用，否则通过公开检索获取）。
+- 检索关于目标公司代码（`$TICKER`）、核心产品名及高管的讨论（有 `x_search` 工具时用它，没有时用网页搜索）。
 - **严格筛选**：只采信机构买方、行业资深从业者、独立深度研究员或客户/合作伙伴发布的有具体论据或一线观察的帖子；看线喊单、纯情绪宣泄的内容一律剔除。
 - **逻辑边界**：合成式或公开检索不保证枚举完整，**严禁用“X 上没搜到某负面消息”来证明该风险不存在**。
 
@@ -9314,10 +9314,10 @@ python3 .agents/skills/dalton-init-company/scripts/init_company.py \
     "label": {"type": "string", "enum": ["reported","company_guidance","consensus","estimate","assumption","research_judgement"],
               "description": "蓝图 §3.1 第 2 条：估计、假设、公司指引、一致预期分层标注"},
     "sourceTier": {"type": "integer", "minimum": 1, "maximum": 6,
-                   "description": "1 filing(监管财报) > 2 company_release/transcript(公司公告/电话会或业绩会转写，含 AlphaEngine ASR 稿) > 3 broker_report/consensus(署名研报/一致预期) > 4 official_data(官方/协会数据) > 5 expert/internal_note(专家标身份/团队内部对话或纪要) > 6 news(新闻，只作线索)；新增的 model 证据必须引用模型单元格并且不能标 tier 1（默认 2-3）"},
+                   "description": "1 filing(监管财报) > 2 company_release/transcript(公司公告/电话会或业绩会转写，含第三方电话会 ASR 转写稿) > 3 broker_report/consensus(署名研报/一致预期) > 4 official_data(官方/协会数据) > 5 expert/internal_note(专家标身份/团队内部对话或纪要) > 6 news(新闻，只作线索)；新增的 model 证据必须引用模型单元格并且不能标 tier 1（默认 2-3）"},
     "sourceType": {"type": "string",
                    "enum": ["filing","company_release","transcript","broker_report","consensus","official_data","expert","news","model","internal_note","legacy_thesis","market_color"],
-                   "description": "证据来源类型及默认可信度等级（`tier`）：`filing`=1（监管财报）、`company_release`=2（公司公告/新闻稿）、`transcript`=2（电话会/业绩会转写，包括 AlphaEngine ASR 稿；卖方回访记 3）、`broker_report`=3（署名研报）、`consensus`=3（一致预期）、`official_data`=4（官方/协会数据）、`expert`=5（专家访谈，标身份）、`news`=6（新闻，只作线索）、`model`=2-3（本方模型推导；新增的 `model` 证据必须引用模型单元格，并且不能标 `tier` 1）、`internal_note`=3-5（团队内部对话或纪要，默认 5）、`legacy_thesis`=3-5（历史迁移论点）、`market_color`=3-5（市场预期与仓位观察，只能支撑 `market_view` 与 `expectations`；不得绑定 `pillar_ids`、不得支撑 `label` 为 `reported` 或 `company_guidance` 的 `figures`，且不得被 `underwriting` 下的任何字段引用）"},
+                   "description": "证据来源类型及默认可信度等级（`tier`）：`filing`=1（监管财报）、`company_release`=2（公司公告/新闻稿）、`transcript`=2（电话会/业绩会转写，包括第三方电话会 ASR 转写稿；卖方回访记 3）、`broker_report`=3（署名研报）、`consensus`=3（一致预期）、`official_data`=4（官方/协会数据）、`expert`=5（专家访谈，标身份）、`news`=6（新闻，只作线索）、`model`=2-3（本方模型推导；新增的 `model` 证据必须引用模型单元格，并且不能标 `tier` 1）、`internal_note`=3-5（团队内部对话或纪要，默认 5）、`legacy_thesis`=3-5（历史迁移论点）、`market_color`=3-5（市场预期与仓位观察，只能支撑 `market_view` 与 `expectations`；不得绑定 `pillar_ids`、不得支撑 `label` 为 `reported` 或 `company_guidance` 的 `figures`，且不得被 `underwriting` 下的任何字段引用）"},
     "range": {
       "type": "object", "additionalProperties": false,
       "description": "数值区间，必填 `lo` 与 `hi` 且 `lo <= hi`（单点值填 `lo == hi`）",
@@ -13047,7 +13047,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 目标与边界
 
-对行业覆盖单元（sector 单元）每周收一次"资料增量包"：以 `data/sector.json` 的行业名（`name` / `name_zh`）与成员公司名（`members[].name`）为检索词，检索已启用的内部研究来源（`dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `dalton_guidepoint`），判断相对现有行业知识层是否存在**重要变化（material change）**。可按需补充检索公众号文章库（`dalton_wechat_mp`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
+对行业覆盖单元（sector 单元）每周收一次"资料增量包"：以 `data/sector.json` 的行业名（`name` / `name_zh`）与成员公司名（`members[].name`）为检索词，检索已启用的内部研究来源（`dalton_company_wiki` / `dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `dalton_guidepoint`），判断相对现有行业知识层是否存在**重要变化（material change）**。可按需补充检索公众号文章库（`dalton_wechat_mp`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
 
 **行业不采集单公司证券数据**（见行业议程任务说明）：SEC filing、港 A 公告、财报窗口、一致预期与股价都不采集——成员公司的这类事件由**公司侧**的 `dalton-<t>-watch` / `dalton-<t>-delta` 发现一次，再经跨单元联动向本行业产生待复核/更新候选；本技能绝不为成员公司重复采集证券类材料。`alphaengine` 的“覆盖边界”窗口模型按单一公司查询词维护游标，行业多检索词无法复用该状态，暂不扫描（`packet` 的 `skipped` 有说明）。
 
@@ -13673,8 +13673,8 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 
 ### 第 3 步：社媒与社区讨论（最后辅助）
 
-1. **X（推特）讨论检索（`x_search` 及 PTC `x-timeline`，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
-   调用直连工具 `x_search`（定义见 `src/dalton/web_search/x_search_direct.py`）：
+1. **X（推特）讨论检索（有 `x_search` 工具时用它 及 PTC `x-timeline`，没有时用网页搜索，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
+   有 `x_search` 工具时用它，没有时用网页搜索：
    ```python
    x_search(
        query=f"{TICKER} OR {COMPANY_NAME}",
@@ -13696,12 +13696,12 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
    - 只保留有实质内容的帖子（管理层/官方账号表态、具体业务数据拆解、行业上下游交叉验证、知名机构/基本面投资人分析、突发事件一线反应），过滤纯情绪宣泄与 meme。
    - 附上作者 handle、帖子链接（及发帖时间，如有），明确区分**有信息量的专业观点（informed opinion）**与**散户情绪**。
    - 若目标公司为港股、A 股或中概股，同步调用 `dalton_community.xueqiu(operation="posts", ticker=CODE, pages=2)`（港股传 5 位代码如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`；如需全文或评论可追加 `operation="post"` / `"comments"`）拉取异动日前后的讨论流，区分中文 KOL 深度拆解与散户情绪，且只引用带原帖链接（`url`）和发帖时间（`created_at`）的帖子。
-2. **社媒纪律**：社媒与社区讨论只能作辅助线索，必须在报告中明确标为“市场传闻 / 未经证实”，不得与一手公告、权威新闻、卖方研报等硬证据混为一谈；`x_search` 的综合摘要可能编造事实（例：把未发布的财报说成已发布），只能当线索，结论只引用有链接的具体帖子，并用公告、新闻或研究库核实。
+2. **社媒纪律**：社媒与社区讨论只能作辅助线索，必须在报告中明确标为“市场传闻 / 未经证实”，不得与一手公告、权威新闻、卖方研报等硬证据混为一谈；有 `x_search` 时其综合摘要可能编造事实（例：把未发布的财报说成已发布），没有时用网页搜索；无论哪种渠道都只能当线索，结论只引用有链接的具体帖子，并用公告、新闻或研究库核实。
 
 ### 第 4 步：跨资产时间线、去 Beta 持续性检验与历史窗口补检
 
 1. **跨资产时间线与去 Beta 持续性检验**：当需要进一步拆解盘内拐点或多周持续性时，按上文“盘前 / 盘后 / 盘中异动的取证方法与去 Beta 方法”第 1、2、5 点完成盘外分钟线对比、隔夜宏观 30 分钟时间线对齐及去市场基准后的 `4w`、`13w` 持续性检验。
-2. **历史单日与多日窗口的新闻/X 补检**：若分析对象为历史单日（“昨天”或指定某一天 `YYYY-MM-DD`，事件窗口 `NEWS_START = end - 1d` 至 `NEWS_END = end`）或多日区间（如 `1w`、`1m`，事件窗口 `NEWS_START` 至 `NEWS_END` 为区间起点前 1 天至终点），核对第 2、3 步的检索确实按事件窗口（而非检索当日）执行；有遗漏时必须用 `WebSearch(query=f"{TICKER} {COMPANY_NAME} news", start_date=NEWS_START, end_date=NEWS_END, topic="news")` 与 `x_search(query=f"{TICKER} OR {COMPANY_NAME}", from_date=NEWS_START, to_date=NEWS_END, handles=HANDLES)` 按事件窗口补搜新闻与 X。
+2. **历史单日与多日窗口的新闻/X 补检**：若分析对象为历史单日（“昨天”或指定某一天 `YYYY-MM-DD`，事件窗口 `NEWS_START = end - 1d` 至 `NEWS_END = end`）或多日区间（如 `1w`、`1m`，事件窗口 `NEWS_START` 至 `NEWS_END` 为区间起点前 1 天至终点），核对第 2、3 步的检索确实按事件窗口（而非检索当日）执行；有遗漏时必须用 `WebSearch(query=f"{TICKER} {COMPANY_NAME} news", start_date=NEWS_START, end_date=NEWS_END, topic="news")` 补搜新闻，并按事件窗口补搜 X（有 `x_search` 时用它，参数 `query=f"{TICKER} OR {COMPANY_NAME}", from_date=NEWS_START, to_date=NEWS_END, handles=HANDLES`，没有时用网页搜索）。
 
 ### 第 5 步：并行组织原则
 
@@ -15154,7 +15154,7 @@ $$w(t) = \text{clamp}\left(\frac{\text{本财年结束日} - t}{365}, \; 0.0, \;
   - 针对 `flags` 中标出的异常交易日，调用 `WebSearch`（带 `start_date`/`end_date`）检索 `"{公司名/TICKER} stock {异常日} why"`，结合 `dalton_sec` 核查美股新公告，定位业绩、指引或大行评级动作。
   - 若命中的 Watch 公司为**港股或 A 股标的**，同步调用 `dalton_cnhk.filings(ticker=code_5_or_6, start=base_minus_1d, end=min(end_plus_1d, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`）检索巨潮法定公告（查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`），并按单一意图、带具体异常交易日分别调用 `dalton_cnhk.ask(...)` 核查异动日资金流（如 `query="宁德时代 300750 2026-10-21 主力资金净流入和成交额"`）、龙虎榜（`query=f"{code_or_name} {异常日} 龙虎榜"`）、两融（`query=f"{code_or_name} {异常日} 两融"`）、回购（`query=f"{code_or_name} 回购"`）或 AH 溢价（`query="AH溢价"`）变化（不把多个意图拼入同一条 `ask`；读取返回 `summary` 与来源，若回退至同花顺即时口径须标明，拿不到历史日数据则写明缺口；平台财务表仅作初值，核心财务数字回公告核实）。
 - **社交媒体 X（按需补充）**：
-  - 若前两步仍未完全解释异动，通过 `x_search` 检索 X 上的基本面讨论线索（必须与价格时间线吻合）。
+  - 若前两步仍未完全解释异动，有 `x_search` 工具时用它检索 X 上的基本面讨论线索，没有时用网页搜索（必须与价格时间线吻合）。
 - **AlphaEngine 卖方研报（严格受控，排在全部 Core 完成之后）**：
   - **先后顺序**：必须在全部 Core 公司的 AlphaEngine 检索完成之后才可调用；
   - **触发条件（仅满足其一时才查，且每家最多 1 次 `search_library`）**：

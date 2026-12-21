@@ -9,6 +9,8 @@ import time. Fields this module reads besides ``description``:
 - ``command``: slash command.
 - ``depends_on_skills``: skills kept on (and synced) whenever this one loads.
 - ``requires_capabilities``: deployment capabilities that must all be on.
+- ``any_capabilities``: deployment capabilities where at least one must be on
+  (mirrors ``src/dalton/tools/__init__.py``).
 - ``feature``: feature flag key (as upstream ``market-watch``).
 - ``tool_set``: switchable tool set whose tools this skill teaches (as upstream ``market-watch``).
 - ``hidden``: activated programmatically only, out of listings.
@@ -21,7 +23,7 @@ import time. Fields this module reads besides ``description``:
 A deployment plugin may change a skill for one profile with a
 ``plugins/<plugin>/skill_overrides.yaml`` file (``profile: <profile>`` plus
 ``skills: {<skill>: {...}}``), applied while ``src.dalton.profile`` resolves to
-that profile. Its fields are ``requires_capabilities`` and
+that profile. Its fields are ``requires_capabilities``, ``any_capabilities`` and
 ``visible_with_capabilities``; an override's
 ``requires_capabilities`` applies only when the skill's own
 ``requires_capabilities`` is non-empty. A release package that strips the
@@ -48,6 +50,7 @@ from src.dalton.capabilities import (
     CapabilityId,
     effective_capabilities,
     has_capability,
+    is_capability_requirement_satisfied,
     runtime_switch_enabled,
 )
 from src.dalton.profile import resolve_profile
@@ -331,11 +334,21 @@ def is_dalton_skill_enabled(
     Evaluated dynamically on every lookup (no import-time freeze) so runtime
     profile/capability changes take effect immediately across registry accessors.
     """
-    if DALTON_SKILL_CAPABILITY_MAP.get(name) is None:
+    declared = _for_profile(name, _DECLARED.get(name) or {})
+    required = (
+        _capabilities(declared.get("requires_capabilities"))
+        if DALTON_SKILL_CAPABILITY_MAP.get(name) is not None
+        else ()
+    )
+    any_caps = _capabilities(declared.get("any_capabilities"))
+    if not required and not any_caps:
         return True
     active = effective_capabilities() if capabilities is None else capabilities
-    required = _capabilities(_for_profile(name, _DECLARED[name]).get("requires_capabilities"))
-    return all(cap in active for cap in required)
+    if required and not all(cap in active for cap in required):
+        return False
+    if any_caps and not is_capability_requirement_satisfied(any_caps, active):
+        return False
+    return True
 
 
 def _resolve_hidden(name: str, meta: Mapping, default_hidden: bool) -> bool:
@@ -382,7 +395,7 @@ def _definitions(declared: Mapping[str, dict]) -> dict[str, SkillDefinition]:
             tool_set=str(meta["tool_set"]).strip() or None if meta.get("tool_set") else None,
             system_gate=(
                 partial(is_dalton_skill_enabled, name)
-                if meta.get("requires_capabilities")
+                if meta.get("requires_capabilities") or meta.get("any_capabilities")
                 else None
             ),
         )
@@ -407,9 +420,12 @@ def is_declared_override_enabled(
     if switches and not all(runtime_switch_enabled(sw) for sw in switches):
         return False
     caps = _capabilities(declared.get("requires_capabilities"))
-    if caps:
+    any_caps = _capabilities(declared.get("any_capabilities"))
+    if caps or any_caps:
         active = effective_capabilities() if capabilities is None else capabilities
-        if not all(cap in active for cap in caps):
+        if caps and not all(cap in active for cap in caps):
+            return False
+        if any_caps and not is_capability_requirement_satisfied(any_caps, active):
             return False
     return True
 
@@ -419,6 +435,7 @@ def _skill_has_override_gate(name: str) -> bool:
         bool(
             _str_tuple(fields.get("requires_switches"))
             or _str_tuple(fields.get("requires_capabilities"))
+            or _str_tuple(fields.get("any_capabilities"))
         )
         for profile_skills in _PROFILE_OVERRIDES.values()
         if (fields := profile_skills.get(name))
