@@ -72,6 +72,7 @@ export interface SubagentDataLike {
   error?: string;
   errorType?: string;
   errorFrame?: Record<string, unknown>; // DALTON-HOOK(subagent-upstream-failure)
+  errorRunId?: string; // DALTON-HOOK(subagent-upstream-failure)
   status?: string;
 }
 

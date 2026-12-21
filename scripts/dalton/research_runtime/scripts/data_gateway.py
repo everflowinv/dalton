@@ -19,35 +19,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 _DEFAULT_CODE_ROOT = Path(__file__).resolve().parent.parent
-_LEGACY_SHARED_MOD = None
-
-
-def _get_legacy_shared():
-    global _LEGACY_SHARED_MOD
-    if _LEGACY_SHARED_MOD is not None:
-        return _LEGACY_SHARED_MOD
-    candidates = [
-        _DEFAULT_CODE_ROOT,
-        Path(os.environ["DALTON_RESEARCH_CODE"]).expanduser().resolve()
-        if os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-        else None,
-        Path.cwd() / "scripts" / "dalton" / "research_runtime",
-    ]
-    for cand in candidates:
-        if cand is not None and (cand / "legacy_shared.py").is_file():
-            if str(cand) not in sys.path:
-                sys.path.insert(0, str(cand))
-            break
-    try:
-        from scripts.dalton.research_runtime import legacy_shared as mod
-    except ImportError:
-        import legacy_shared as mod  # type: ignore[no-redef]
-    _LEGACY_SHARED_MOD = mod
-    return mod
-
-
 if str(_DEFAULT_CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(_DEFAULT_CODE_ROOT))
+from legacy_shared_loader import get_legacy_shared as _get_legacy_shared  # noqa: E402
 from research_roots import resolve_research_roots  # noqa: E402
 
 ROOT, HOME_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)

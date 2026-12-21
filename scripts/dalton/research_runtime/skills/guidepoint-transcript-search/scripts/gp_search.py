@@ -15,30 +15,9 @@ import urllib.error
 import urllib.request
 
 _RUNTIME_DIR = Path(__file__).resolve().parents[3]
-_LEGACY_SHARED_MOD = None
-
-
-def _get_legacy_shared():
-    global _LEGACY_SHARED_MOD
-    if _LEGACY_SHARED_MOD is not None:
-        return _LEGACY_SHARED_MOD
-    for cand in (
-        _RUNTIME_DIR,
-        Path(os.environ["DALTON_RESEARCH_CODE"]).expanduser().resolve()
-        if os.environ.get("DALTON_RESEARCH_CODE", "").strip()
-        else None,
-        Path.cwd() / "scripts" / "dalton" / "research_runtime",
-    ):
-        if cand is not None and (cand / "legacy_shared.py").is_file():
-            if str(cand) not in sys.path:
-                sys.path.insert(0, str(cand))
-            break
-    try:
-        from scripts.dalton.research_runtime import legacy_shared as mod
-    except ImportError:
-        import legacy_shared as mod  # type: ignore[no-redef]
-    _LEGACY_SHARED_MOD = mod
-    return mod
+if str(_RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(_RUNTIME_DIR))
+from legacy_shared_loader import get_legacy_shared as _get_legacy_shared  # noqa: E402
 
 
 def _read_research_host_env_fallback(key: str) -> str:

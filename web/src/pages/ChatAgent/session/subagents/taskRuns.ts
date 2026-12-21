@@ -73,7 +73,6 @@ const sameModel = (a: RunModel | undefined, b: RunModel | undefined): boolean =>
 export function putTaskRun(index: TaskRunIndex, runId: string, patch: TaskRun): TaskRunIndex {
   const prev = index.get(runId);
   let next: TaskRun = prev ?? { taskId: patch.taskId, ...(runId ? { runId } : {}) }; // DALTON-HOOK(subagent-upstream-failure)
-  if (runId && next.runId !== runId) next = { ...next, runId }; // DALTON-HOOK(subagent-upstream-failure)
   for (const key of FACT_KEYS) {
     const value = patch[key];
     if (value === undefined) continue;
