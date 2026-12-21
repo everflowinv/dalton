@@ -3,7 +3,7 @@
 Shared by:
 - ``src/utils/storage/__init__.py`` and ``src/utils/storage/s3_client.py`` (via ``# DALTON-HOOK(standalone-core)``)
 - ``src/dalton/auth/bootstrap.py`` (startup provider check for Standalone Core)
-- ``src/dalton/wsfiles_write_mode.py`` and ``src/server/services/persistence/transfer.py``
+- ``src/server/services/persistence/transfer.py``
 - ``python -m src.dalton.storage_config show`` operator probe (and Batch 3 standalone scripts)
 
 Keep this module free of ``src.utils.storage``, ``boto3``, database, and FastAPI imports so
@@ -29,7 +29,6 @@ from src.dalton.profile import (
     DaltonStartupConfigError,
     DeploymentProfile,
     apply_core_yaml_overrides,
-    parse_env_bool,
     resolve_profile,
     resolve_yaml_overlay_env,
 )
@@ -47,9 +46,6 @@ CORE_STORAGE_PROVIDER_ERROR = (
     "核心安装的主存储请用 S3 兼容服务（内置 MinIO 或外部 S3）"
 )
 
-_FALSY = frozenset({"0", "false", "no", "off"})
-
-
 @dataclass(frozen=True)
 class ResolvedStorageConfig:
     """Effective main-storage configuration resolved from YAML + environment."""
@@ -59,7 +55,6 @@ class ResolvedStorageConfig:
     bucket_name: str
     endpoint_url: str
     is_storage_enabled: bool
-    write_inline_only: bool
     exclude_dir_names: tuple[str, ...]
     exclude_rel_dirs: tuple[str, ...]
     exclude_rel_globs: tuple[str, ...]
@@ -71,7 +66,6 @@ class ResolvedStorageConfig:
             "provider": self.provider,
             "bucket_name": self.bucket_name,
             "endpoint_url": self.endpoint_url,
-            "write_inline_only": self.write_inline_only,
             "exclude_rel_globs": list(self.exclude_rel_globs),
         }
 
@@ -354,50 +348,6 @@ def resolve_storage_endpoint_url(
     return ""
 
 
-def is_wsfiles_write_inline_only(
-    *,
-    env: Mapping[str, str] | None = None,
-) -> bool:
-    """Return whether Level-1 write-inline-only fallback is active.
-
-    Read live on every call (never cached at import time):
-    1. ``DALTON_WSFILES_WRITE_INLINE_ONLY`` env var (``1/true/yes/on`` -> True,
-       ``0/false/no/off`` -> False; unrecognized non-empty values log a WARNING
-       and evaluate as False).
-    2. ``workspace_files.write_inline_only`` in merged Dalton YAML (default False).
-
-    Changing ``.env`` requires recreating the backend container (重建后端容器) for
-    Docker Compose to reload ``env_file``.
-    """
-    em = _env_map(env)
-    raw_env = em.get("DALTON_WSFILES_WRITE_INLINE_ONLY")
-    if raw_env is not None:
-        cleaned = raw_env.strip().lower()
-        if cleaned:
-            if parse_env_bool(cleaned):
-                return True
-            if cleaned in _FALSY:
-                return False
-            logger.warning(
-                "Invalid DALTON_WSFILES_WRITE_INLINE_ONLY=%r; treating as False "
-                "(expected 1/true/yes/on or 0/false/no/off)",
-                raw_env,
-            )
-            return False
-
-    section = _load_dalton_workspace_files_raw(_active_profile(em))
-    yaml_val = section.get("write_inline_only", False)
-    if isinstance(yaml_val, bool):
-        return yaml_val
-    if isinstance(yaml_val, str):
-        norm = yaml_val.strip().lower()
-        if parse_env_bool(norm):
-            return True
-        if norm in _FALSY:
-            return False
-    return bool(yaml_val)
-
-
 def _clean_string_list(raw: Any) -> list[str]:
     if not isinstance(raw, (list, tuple)):
         return []
@@ -527,7 +477,6 @@ def resolve(
         bucket_name=bucket_name,
         endpoint_url=endpoint_url,
         is_storage_enabled=effective_provider != "none",
-        write_inline_only=is_wsfiles_write_inline_only(env=em),
         exclude_dir_names=tuple(exclusions["exclude_dir_names"]),
         exclude_rel_dirs=tuple(exclusions["exclude_rel_dirs"]),
         exclude_rel_globs=tuple(exclusions["exclude_rel_globs"]),

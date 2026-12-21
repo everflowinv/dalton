@@ -63,7 +63,6 @@ channels:
   quota_fallback_enabled: false
 
 workspace_files:
-  write_inline_only: false
   exclude_dir_names: []
   exclude_rel_dirs: []
   exclude_rel_globs: []

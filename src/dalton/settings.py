@@ -2474,21 +2474,6 @@ def resolve_default_model_template_path() -> Path:
     return REPO_ROOT / BUNDLED_DEFAULT_MODEL_TEMPLATE_RELPATH
 
 
-def is_automation_capacity_retry_enabled() -> bool:
-    """Switch for DB-backed automation capacity backoff retry (``DALTON_AUTOMATION_CAPACITY_RETRY``).
-
-    Defaults to ``True`` (production fix for writer-pool / quota burst exhaustion);
-    disable via ``DALTON_AUTOMATION_CAPACITY_RETRY=0`` or YAML
-    ``autonomy.capacity_retry_enabled: false``.
-    """
-    return _parse_bool_env_or_section_yaml(
-        "DALTON_AUTOMATION_CAPACITY_RETRY",
-        "autonomy",
-        "capacity_retry_enabled",
-        default=True,
-    )
-
-
 def get_redis_diag_ops_dir() -> Path:
     """Return directory for per-worker/server Redis diagnostics JSON files (default ``var/dalton/ops``)."""
     raw = os.getenv("DALTON_REDIS_DIAG_DIR", "").strip()
@@ -2763,12 +2748,6 @@ def get_ops_status_max_age_seconds() -> int:
             DEFAULT_OPS_STATUS_MAX_AGE_SECONDS,
         )
     return DEFAULT_OPS_STATUS_MAX_AGE_SECONDS
-
-
-def is_transcription_reconcile_env_enabled() -> bool:
-    """``DALTON_TRANSCRIPTION_RECONCILE_ENABLED`` (default on; ``0/false/no/off`` turns it off)."""
-    env_flag = os.getenv("DALTON_TRANSCRIPTION_RECONCILE_ENABLED", "1").strip().lower()
-    return env_flag not in ("0", "false", "no", "off")
 
 
 def is_health_on_startup_enabled() -> bool:

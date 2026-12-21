@@ -23,12 +23,7 @@ Key invariants:
    settlement transaction, locking the thread row ``FOR UPDATE`` first and then
    checking ``conversation_responses`` on a fresh statement snapshot so a
    concurrent ``START`` is never clobbered.
-4. **Clean switch-off draining**: when ``DALTON_AUTOMATION_CAPACITY_RETRY`` is
-   disabled, new capacity failures are not parked and existing
-   ``capacity_limit`` rows in ``waiting``/``pending`` are drained to
-   ``Outcome.FAILED_OURS`` through the shared failure-delivery initialization
-   path.
-5. **Winner-only delivery reconciliation**: expiry and switch-off settlements
+4. **Winner-only delivery reconciliation**: expiry settlements
    initialize/reconcile delivery only on the single worker that wins
    ``settle_execution``; recipient edits or clears during capacity wait
    re-resolve or revoke unstarted registrations so removed targets receive zero
@@ -49,7 +44,6 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from src.dalton.capabilities import CapabilityId, has_capability
-from src.dalton.settings import is_automation_capacity_retry_enabled
 from src.dalton.timeparse import parse_iso_utc
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
@@ -699,14 +693,12 @@ async def try_park_for_capacity(
     execution_id: str,
     thread_id: Optional[str] = None,
 ) -> bool:
-    """Park ``execution_id`` on a capacity failure when the feature switch is enabled.
+    """Park ``execution_id`` on a capacity failure.
 
     Returns True when parked (caller should return without settling).
-    Returns False when disabled, not a capacity error, budget exhausted, or
+    Returns False when not a capacity error, budget exhausted, or
     parking failed (caller falls through to normal settlement).
     """
-    if not is_automation_capacity_retry_enabled():
-        return False
     if not is_capacity_retryable_error(exc):
         return False
     error_message = format_capacity_error(exc)
@@ -769,14 +761,9 @@ async def touch_capacity_parked_executions(
 async def list_capacity_parked_executions(
     limit: int = 50,
     *,
-    drain_all: bool = False,
     max_wait_seconds: int = DEFAULT_MAX_WAIT_SECONDS,
 ) -> list[dict[str, Any]]:
-    """List actionable capacity-parked executions (waiting or orphaned pending).
-
-    When ``drain_all=True`` (feature switch turned OFF), selects every remaining
-    ``capacity_limit`` row in ``('waiting', 'pending')`` so none stays stranded.
-    """
+    """List actionable capacity-parked executions (waiting or orphaned pending)."""
     due_expr = (
         "CASE "
         "WHEN e.status = 'waiting' THEN "
@@ -790,9 +777,7 @@ async def list_capacity_parked_executions(
         "AND a.status IS DISTINCT FROM COALESCE(e.parked_status, a.status))"
     )
     actionable_filter = (
-        ""
-        if drain_all
-        else f"AND ({_CAPACITY_EXPIRED_SQL} OR ({due_expr}) OR {stopped_expr})"
+        f"AND ({_CAPACITY_EXPIRED_SQL} OR ({due_expr}) OR {stopped_expr})"
     )
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -1428,13 +1413,12 @@ async def _settle_capacity_failure(
     workspace_id: Optional[str],
     error: str,
     expected_claim_token: Optional[str] = None,
-    require_capacity_expired: bool = False,
 ) -> bool:
-    """Settle an expired or switch-drained capacity-parked row as FAILED_OURS.
+    """Settle an expired capacity-parked row as FAILED_OURS.
 
     Under FOR UPDATE, re-verifies ``wait_reason == 'capacity_limit'``, the
-    observed ``claim_token``, and (for expiry) the capacity deadline. Thread
-    reset, pre-START signal release, and durable retryable failure-notification
+    observed ``claim_token``, and the capacity deadline. Thread reset,
+    pre-START signal release, and durable retryable failure-notification
     enqueuing all commit in the exact same settlement transaction.
     """
     return await settle(
@@ -1447,7 +1431,7 @@ async def _settle_capacity_failure(
         from_statuses=("waiting", "pending"),
         expected_wait_reason=CAPACITY_WAIT_REASON,
         expected_claim_token=expected_claim_token,
-        require_capacity_expired=require_capacity_expired,
+        require_capacity_expired=True,
         release_pre_start_signals=True,
         reset_prestart_thread_status=True,
         enqueue_failure_notify=True,
@@ -1459,7 +1443,6 @@ async def sweep_one_capacity_parked(
     dispatch: Dispatch,
     *,
     stopping: Callable[[], bool],
-    force_fail: bool = False,
 ) -> None:
     """Process one actionable capacity-parked execution row."""
     execution_id = str(row["automation_execution_id"])
@@ -1491,7 +1474,7 @@ async def sweep_one_capacity_parked(
         else "WriterGuardUnavailable: capacity retry budget exhausted"
     )
 
-    if force_fail or row.get("expired"):
+    if row.get("expired"):
         await _settle_capacity_failure(
             automation,
             execution_id,
@@ -1499,7 +1482,6 @@ async def sweep_one_capacity_parked(
             workspace_id=workspace_id,
             error=last_error,
             expected_claim_token=row_claim_token,
-            require_capacity_expired=not force_fail,
         )
         return
 
@@ -1553,21 +1535,12 @@ async def sweep_capacity_parked(
     *,
     stopping: Callable[[], bool],
 ) -> None:
-    """Refresh heartbeats, release/expire/drain capacity-parked executions, and
+    """Refresh heartbeats, release/expire capacity-parked executions, and
     drain pending durable failure notifications.
-
-    When ``DALTON_AUTOMATION_CAPACITY_RETRY`` is disabled, stops dispatching
-    retries and drains every already-parked ``capacity_limit`` execution to
-    ``Outcome.FAILED_OURS`` through the durable failure-notification path so no
-    execution stays permanently stuck in ``waiting``.
     """
-    enabled = is_automation_capacity_retry_enabled()
     try:
-        if enabled:
-            await touch_capacity_parked_executions()
-            rows = await list_capacity_parked_executions(drain_all=False)
-        else:
-            rows = await list_capacity_parked_executions(drain_all=True)
+        await touch_capacity_parked_executions()
+        rows = await list_capacity_parked_executions()
     except RuntimeError as exc:
         if "pool" in str(exc).lower():
             logger.debug(
@@ -1587,7 +1560,6 @@ async def sweep_capacity_parked(
                 row,
                 dispatch,
                 stopping=stopping,
-                force_fail=not enabled,
             )
         except Exception as exc:
             logger.error(

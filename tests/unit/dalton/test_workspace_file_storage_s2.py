@@ -438,7 +438,6 @@ class TestStorageConfig:
             "provider",
             "bucket_name",
             "endpoint_url",
-            "write_inline_only",
             "exclude_rel_globs",
         }
         assert parsed["is_storage_enabled"] is True
@@ -448,53 +447,7 @@ class TestStorageConfig:
 
 
 # ---------------------------------------------------------------------------
-# 2. Write-inline-only switch tests
-# ---------------------------------------------------------------------------
-
-
-class TestWriteInlineOnlySwitch:
-    @pytest.mark.parametrize("raw", ["1", "true", "TRUE", "yes", "on", " Yes "])
-    def test_env_truthy_values(self, raw: str) -> None:
-        assert storage_config.is_wsfiles_write_inline_only(
-            env={"DALTON_WSFILES_WRITE_INLINE_ONLY": raw}
-        ) is True
-
-    @pytest.mark.parametrize("raw", ["0", "false", "FALSE", "no", "off", " No "])
-    def test_env_falsy_values(self, raw: str) -> None:
-        assert storage_config.is_wsfiles_write_inline_only(
-            env={"DALTON_WSFILES_WRITE_INLINE_ONLY": raw}
-        ) is False
-
-    def test_invalid_env_logs_warning_and_returns_false(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        with caplog.at_level(logging.WARNING, logger="src.dalton.storage_config"):
-            val = storage_config.is_wsfiles_write_inline_only(
-                env={"DALTON_WSFILES_WRITE_INLINE_ONLY": "maybe"}
-            )
-        assert val is False
-        assert any("DALTON_WSFILES_WRITE_INLINE_ONLY" in rec.message for rec in caplog.records)
-
-    def test_yaml_fallback_and_live_re_read(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delenv("DALTON_WSFILES_WRITE_INLINE_ONLY", raising=False)
-        assert storage_config.is_wsfiles_write_inline_only() is False
-
-        with patch.object(
-            storage_config,
-            "_load_dalton_workspace_files_raw",
-            return_value={"write_inline_only": True},
-        ):
-            assert storage_config.is_wsfiles_write_inline_only() is True
-            monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "0")
-            assert storage_config.is_wsfiles_write_inline_only() is False
-            monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "1")
-            assert storage_config.is_wsfiles_write_inline_only() is True
-
-
-# ---------------------------------------------------------------------------
-# 3. Write routing + cold restore (§7 Acceptance 3 ②) + Upload fallback
+# 2. Write routing + Upload fallback
 # ---------------------------------------------------------------------------
 
 
@@ -511,158 +464,8 @@ class TestWriteRoutingAndFallback:
         yield NoDbConn()
 
     @pytest.mark.asyncio
-    async def test_write_inline_only_routing_and_packed_member_transition(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Switch ON: 10 MiB & <=256 KiB non-git -> inline; 150 MiB & .git -> object storage;
-        unchanged packed member stays packed, changed packed member moves inline clearing pack pointers.
-        """
-        small_unchanged = b"unchanged-small"
-        small_changed_old = b"old-small"
-        small_changed_new = b"new-small-content"
-        git_head = b"ref: refs/heads/main\n"
-        ten_mib = b"\x00\xff" + b"A" * ((10 << 20) - 2)
-        one_fifty_mib = b"\x00\xff" + b"B" * ((150 << 20) - 2)
-
-        old_chunk = _sha(small_unchanged + small_changed_old + git_head)
-        existing = {
-            "unchanged.txt": {
-                "kind": "file",
-                "file_size": len(small_unchanged),
-                "content_hash": _sha(small_unchanged),
-                "mtime_ns": 1_700_000_000_000_000_000,
-                "permissions": "0644",
-                "pack_sha256": old_chunk,
-                "pack_offset": 0,
-                "blob_sha256": None,
-                "is_binary": False,
-            },
-            "changed.txt": {
-                "kind": "file",
-                "file_size": len(small_changed_old),
-                "content_hash": _sha(small_changed_old),
-                "mtime_ns": 1_700_000_000_000_000_000,
-                "permissions": "0644",
-                "pack_sha256": old_chunk,
-                "pack_offset": len(small_unchanged),
-                "blob_sha256": None,
-                "is_binary": False,
-            },
-            ".git/HEAD": {
-                "kind": "file",
-                "file_size": len(git_head),
-                "content_hash": _sha(git_head),
-                "mtime_ns": 1_700_000_000_000_000_000,
-                "permissions": "0644",
-                "pack_sha256": old_chunk,
-                "pack_offset": len(small_unchanged) + len(small_changed_old),
-                "blob_sha256": None,
-                "is_binary": False,
-            },
-        }
-        sandbox_files = {
-            "unchanged.txt": small_unchanged,
-            "changed.txt": small_changed_new,
-            ".git/HEAD": git_head,
-            "ten.bin": ten_mib,
-            "huge.bin": one_fifty_mib,
-        }
-        sandbox = _FakeSandbox(sandbox_files, working_dir=self.ROOT, dir_name=self.DIR_NAME)
-        scan_result = _scan(
-            _entry("unchanged.txt", small_unchanged),
-            _entry("changed.txt", small_changed_new),
-            _entry(".git/HEAD", git_head),
-            _entry("ten.bin", ten_mib, is_binary=True),
-            _entry("huge.bin", one_fifty_mib, is_binary=True),
-        )
-
-        stored_rows: dict[str, dict[str, Any]] = {}
-        stored_blobs: dict[str, bytes] = {}
-
-        async def _fake_upsert(_ws: str, rows: list[dict[str, Any]], *, conn: Any = None) -> int:
-            for r in rows:
-                stored_rows[r["file_path"]] = dict(r)
-            return len(rows)
-
-        async def _fake_store_blob(_uid: str, sha: str, content: bytes) -> None:
-            stored_blobs[sha] = content
-
-        async def _fake_pack_direct(
-            _sb: Any, members: list[dict[str, Any]], *, layout: Any, release: list[str] | None = None
-        ) -> dict[str, Any]:
-            # Only .git/HEAD should reach pack_direct
-            payload = b"".join(sandbox_files[m["path"]] for m in members)
-            chunk_sha = _sha(payload)
-            chunk_path = f"_internal/packs/chunk-{chunk_sha}"
-            sandbox.files[chunk_path] = payload
-            out_members = []
-            offset = 0
-            for m in members:
-                raw = sandbox_files[m["path"]]
-                out_members.append(
-                    {"path": m["path"], "offset": offset, "size": len(raw), "sha256": m["sha256"]}
-                )
-                offset += len(raw)
-            return {
-                "chunks": [
-                    {
-                        "path": chunk_path,
-                        "sha256": chunk_sha,
-                        "size": len(payload),
-                        "members": out_members,
-                    }
-                ],
-                "changed": [],
-            }
-
-        monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "1")
-        with (
-            patch("src.utils.storage.BLOB_TRANSFER_MODE", "relay"),
-            patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
-            patch.object(backup, "workspace_sync_lock", self._fake_lock),
-            patch.object(backup, "manifest_clock", create_autospec(backup.manifest_clock, return_value=self.CLOCK)),
-            patch.object(backup, "get_file_metadata_for_sync", create_autospec(backup.get_file_metadata_for_sync, return_value=existing)),
-            patch.object(backup, "files_restore_incomplete", create_autospec(backup.files_restore_incomplete, return_value=False)),
-            patch.object(backup, "delete_removed_files", create_autospec(backup.delete_removed_files, return_value=0)),
-            patch.object(backup, "get_workspace_total_size", create_autospec(backup.get_workspace_total_size, return_value=0)),
-            patch.object(backup, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)),
-            patch.object(blobs, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)),
-            patch.object(backup, "bulk_update_file_stamps", create_autospec(backup.bulk_update_file_stamps, return_value=None)),
-            patch.object(backup, "is_storage_enabled", return_value=True),
-            patch.object(backup, "workspace_owner", create_autospec(backup.workspace_owner, return_value=self.USER)),
-            patch.object(blobs, "registered_blobs", create_autospec(blobs.registered_blobs, return_value=set())),
-            patch.object(blobs, "store_blob", create_autospec(blobs.store_blob, side_effect=_fake_store_blob)),
-            patch.object(blobs, "pack_direct", create_autospec(blobs.pack_direct, side_effect=_fake_pack_direct)) as mock_pack,
-            patch.object(blobs, "unlink_direct", create_autospec(blobs.unlink_direct, return_value=1)),
-            patch.object(backup, "scan_workspace", create_autospec(backup.scan_workspace, return_value=scan_result)),
-        ):
-            res = await backup.sync_to_db(self.WS, sandbox, layout=self.LAYOUT)
-
-        assert res.unsaved == []
-        # Unchanged packed member stays untouched (not overwritten in stored_rows)
-        assert "unchanged.txt" not in stored_rows
-        # Changed small non-git file moved inline and cleared pack pointers
-        assert stored_rows["changed.txt"]["content_text"] == small_changed_new.decode()
-        assert stored_rows["changed.txt"]["pack_sha256"] is None
-        assert stored_rows["changed.txt"]["pack_offset"] is None
-        assert stored_rows["changed.txt"]["blob_sha256"] is None
-        # 10 MiB non-git file written inline
-        assert stored_rows["ten.bin"]["content_binary"] == ten_mib
-        assert stored_rows["ten.bin"]["blob_sha256"] is None
-        assert stored_rows["ten.bin"]["pack_sha256"] is None
-        # 150 MiB file written to main bucket as blob pointer
-        assert stored_rows["huge.bin"]["blob_sha256"] == _sha(one_fifty_mib)
-        assert stored_rows["huge.bin"]["content_binary"] is None
-        assert _sha(one_fifty_mib) in stored_blobs
-        # .git/HEAD stayed in pack_members and packed to main bucket
-        assert stored_rows[".git/HEAD"]["pack_sha256"] is not None
-        assert stored_rows[".git/HEAD"]["content_text"] is None
-        packed_paths = [m["path"] for m in mock_pack.await_args.args[1]]
-        assert packed_paths == [".git/HEAD"]
-
-    @pytest.mark.asyncio
-    async def test_write_inline_only_off_keeps_existing_behavior(
-        self, monkeypatch: pytest.MonkeyPatch
+    async def test_default_routing_packs_small_and_stores_medium_as_blob(
+        self,
     ) -> None:
         small_data = b"hello-pack"
         ten_mib = b"Z" * (10 << 20)
@@ -705,7 +508,6 @@ class TestWriteRoutingAndFallback:
                 "changed": [],
             }
 
-        monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "0")
         with (
             patch("src.utils.storage.BLOB_TRANSFER_MODE", "relay"),
             patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
@@ -732,134 +534,6 @@ class TestWriteRoutingAndFallback:
         assert stored_rows["small.txt"]["pack_sha256"] is not None
         assert stored_rows["ten.bin"]["blob_sha256"] == _sha(ten_mib)
         assert stored_rows["ten.bin"]["content_binary"] is None
-
-    @pytest.mark.asyncio
-    async def test_acceptance_3_2_rewrite_150m_and_10m_inline_only_then_cold_restore(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """§7 Acceptance 3 ②: with DALTON_WSFILES_WRITE_INLINE_ONLY=1, overwrite 150 MiB
-        and 10 MiB files, sync, then cold-restore: both restore with new contents,
-        150 MiB is a pointer row and 10 MiB is an inline row.
-        """
-        old_150_sha = _sha(b"old-150")
-        old_10_sha = _sha(b"old-10")
-        new_150 = b"\x00\xff\x02" + b"\x02" * ((150 << 20) - 3)
-        new_10 = b"\x00\xff\x03" + b"\x03" * ((10 << 20) - 3)
-
-        existing = {
-            "big150.bin": {
-                "kind": "file",
-                "file_size": 150 << 20,
-                "content_hash": old_150_sha,
-                "mtime_ns": 1_600_000_000_000_000_000,
-                "permissions": "0644",
-                "blob_sha256": old_150_sha,
-                "pack_sha256": None,
-                "pack_offset": None,
-                "is_binary": True,
-            },
-            "mid10.bin": {
-                "kind": "file",
-                "file_size": 10 << 20,
-                "content_hash": old_10_sha,
-                "mtime_ns": 1_600_000_000_000_000_000,
-                "permissions": "0644",
-                "blob_sha256": old_10_sha,
-                "pack_sha256": None,
-                "pack_offset": None,
-                "is_binary": True,
-            },
-        }
-        sandbox_files = {"big150.bin": new_150, "mid10.bin": new_10}
-        sync_sandbox = _FakeSandbox(sandbox_files, working_dir=self.ROOT, dir_name=self.DIR_NAME)
-        scan_result = _scan(
-            _entry("big150.bin", new_150, is_binary=True),
-            _entry("mid10.bin", new_10, is_binary=True),
-        )
-        manifest_rows: dict[str, dict[str, Any]] = {}
-        blob_store: dict[str, bytes] = {}
-
-        async def _fake_upsert(_ws: str, rows: list[dict[str, Any]], *, conn: Any = None) -> int:
-            for r in rows:
-                manifest_rows[r["file_path"]] = dict(r)
-            return len(rows)
-
-        async def _fake_store_blob(_uid: str, sha: str, content: bytes) -> None:
-            blob_store[sha] = content
-
-        monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "1")
-        with (
-            patch("src.utils.storage.BLOB_TRANSFER_MODE", "relay"),
-            patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
-            patch.object(backup, "workspace_sync_lock", self._fake_lock),
-            patch.object(backup, "manifest_clock", create_autospec(backup.manifest_clock, return_value=self.CLOCK)),
-            patch.object(backup, "get_file_metadata_for_sync", create_autospec(backup.get_file_metadata_for_sync, return_value=existing)),
-            patch.object(backup, "files_restore_incomplete", create_autospec(backup.files_restore_incomplete, return_value=False)),
-            patch.object(backup, "delete_removed_files", create_autospec(backup.delete_removed_files, return_value=0)),
-            patch.object(backup, "get_workspace_total_size", create_autospec(backup.get_workspace_total_size, return_value=0)),
-            patch.object(backup, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)),
-            patch.object(blobs, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)),
-            patch.object(backup, "bulk_update_file_stamps", create_autospec(backup.bulk_update_file_stamps, return_value=None)),
-            patch.object(backup, "is_storage_enabled", return_value=True),
-            patch.object(backup, "workspace_owner", create_autospec(backup.workspace_owner, return_value=self.USER)),
-            patch.object(blobs, "registered_blobs", create_autospec(blobs.registered_blobs, return_value=set())),
-            patch.object(blobs, "store_blob", create_autospec(blobs.store_blob, side_effect=_fake_store_blob)),
-            patch.object(backup, "scan_workspace", create_autospec(backup.scan_workspace, return_value=scan_result)),
-        ):
-            sync_res = await backup.sync_to_db(self.WS, sync_sandbox, layout=self.LAYOUT)
-
-        assert sync_res.unsaved == []
-        # Verify storage shapes: 150 MiB is pointer row, 10 MiB is inline row (pointers cleared)
-        assert manifest_rows["big150.bin"]["blob_sha256"] == _sha(new_150)
-        assert manifest_rows["big150.bin"]["content_binary"] is None
-        assert manifest_rows["mid10.bin"]["blob_sha256"] is None
-        assert manifest_rows["mid10.bin"]["pack_sha256"] is None
-        assert manifest_rows["mid10.bin"]["content_binary"] == new_10
-
-        # Cold restore into a brand new sandbox
-        restore_sandbox = _FakeSandbox({}, working_dir=self.ROOT, dir_name=self.DIR_NAME)
-
-        async def _fake_pull_direct(sb: _FakeSandbox, items: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
-            out: dict[str, Any] = {}
-            for item in items:
-                staged_rel = item["file"]
-                staged_abs = f"{self.LAYOUT.workspace}/{staged_rel}"
-                sb.restored_files[item["path"]] = sb.uploaded_staged[staged_abs]
-                out[item["path"]] = {"status": "ok"}
-            return out
-
-        async def _fake_get_files(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            return [dict(v) for v in manifest_rows.values()]
-
-        async def _fake_fetch_blob(_uid: str, sha: str) -> bytes | None:
-            return blob_store.get(sha)
-
-        @asynccontextmanager
-        async def _noop_lock(*_a: Any, **_kw: Any):
-            yield NoDbConn()
-
-        from src.server.services.persistence import resolve as persist_resolve
-
-        with (
-            patch("src.utils.storage.BLOB_TRANSFER_MODE", "relay"),
-            patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
-            patch.object(restore, "workspace_sync_lock", _noop_lock),
-            patch.object(restore, "hold_workspace_skill_sync", _noop_lock),
-            patch.object(restore, "set_files_restore_incomplete", create_autospec(restore.set_files_restore_incomplete, return_value=True)),
-            patch.object(restore, "workspace_owner", create_autospec(restore.workspace_owner, return_value=self.USER)),
-            patch.object(restore, "get_files_for_workspace", create_autospec(wf_db.get_files_for_workspace, side_effect=_fake_get_files)),
-            patch.object(restore, "pull_direct", create_autospec(restore.pull_direct, side_effect=_fake_pull_direct)),
-            patch.object(persist_resolve, "fetch_blob", create_autospec(persist_resolve.fetch_blob, side_effect=_fake_fetch_blob)),
-        ):
-            restored_res = await restore.restore_to_sandbox(
-                self.WS, restore_sandbox, layout=self.LAYOUT
-            )
-
-        assert restored_res == {"restored": 2, "errors": 0}
-        assert _sha(restore_sandbox.restored_files["big150.bin"]) == _sha(new_150)
-        assert len(restore_sandbox.restored_files["big150.bin"]) == 150 << 20
-        assert _sha(restore_sandbox.restored_files["mid10.bin"]) == _sha(new_10)
-        assert len(restore_sandbox.restored_files["mid10.bin"]) == 10 << 20
 
     @pytest.mark.asyncio
     async def test_upload_failure_bounded_64m_inline_fallback_and_git_hold(
@@ -928,7 +602,6 @@ class TestWriteRoutingAndFallback:
         ) -> tuple[list[dict[str, Any]], list[UnsavedFile], int]:
             return [], [UnsavedFile(m.path, "failed", m.size) for m in members], 0
 
-        monkeypatch.setenv("DALTON_WSFILES_WRITE_INLINE_ONLY", "0")
         with (
             caplog.at_level(logging.WARNING, logger="src.dalton.wsfiles_write_mode"),
             patch("src.utils.storage.BLOB_TRANSFER_MODE", "relay"),
@@ -1660,13 +1333,11 @@ class TestExclusionGlobs:
         assert "workspace_files" in raw_everflow
         assert "workspace_files" in raw_core
         assert raw_everflow["workspace_files"] == {
-            "write_inline_only": False,
             "exclude_dir_names": [],
             "exclude_rel_dirs": [],
             "exclude_rel_globs": [],
         }
         assert raw_core["workspace_files"] == {
-            "write_inline_only": False,
             "exclude_dir_names": [],
             "exclude_rel_dirs": [],
             "exclude_rel_globs": [],
@@ -2029,42 +1700,24 @@ class TestStep2Round2Fixes:
         assert res_fb.synced == 0
         assert res_fb.unsaved == [UnsavedFile("grow.txt", "changed", 1)]
 
-        # Entry point 2: persist_needs_bytes_for_blobs_on (write_inline_only=True)
-        res_io = backup.SyncResult(max_file_bytes=100 << 20)
-        mock_blobs = create_autospec(blobs._persist_blobs, return_value=([], []))
-        with patch.object(blobs, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)):
-            await wsfiles_write_mode.persist_needs_bytes_for_blobs_on(
-                user_id="u-1",
-                workspace_id="ws-cap",
-                sandbox=sandbox,
-                needs_bytes=[scanned_entry],
-                write_inline_only=True,
-                layout=layout,
-                conn=NoDbConn(),
-                rows=[],
-                result=res_io,
-                persist_blobs_fn=mock_blobs,
-            )
-        assert upserted == []
-        assert res_io.synced == 0
-        assert res_io.unsaved == [UnsavedFile("grow.txt", "changed", 1)]
-
         # Same-size (1 byte) but mutated digest is also rejected as 'changed'
         sandbox_mut = _FakeSandbox({"grow.txt": b"z"}, working_dir="/workspace", dir_name="ws-cap")
         res_mut = backup.SyncResult(max_file_bytes=100 << 20)
+        res_mut.unsaved.append(UnsavedFile("grow.txt", "failed", 1))
         with patch.object(blobs, "bulk_upsert_files", create_autospec(wf_db.bulk_upsert_files, side_effect=_fake_upsert)):
-            await wsfiles_write_mode.persist_needs_bytes_for_blobs_on(
-                user_id="u-1",
+            out_mut = await wsfiles_write_mode.fallback_failed_uploads_inline(
+                blobs_on=True,
                 workspace_id="ws-cap",
                 sandbox=sandbox_mut,
-                needs_bytes=[scanned_entry],
-                write_inline_only=True,
-                layout=layout,
-                conn=NoDbConn(),
+                scan_entries=[scanned_entry],
                 rows=[],
                 result=res_mut,
-                persist_blobs_fn=mock_blobs,
+                scanned_unsaved=0,
+                layout=layout,
+                conn=NoDbConn(),
+                budget_bytes=1,
             )
+        assert out_mut == []
         assert upserted == []
         assert res_mut.synced == 0
         assert res_mut.unsaved == [UnsavedFile("grow.txt", "changed", 1)]

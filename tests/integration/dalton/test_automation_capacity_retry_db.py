@@ -134,7 +134,6 @@ async def _insert_execution(
 async def test_concurrent_two_workers_claim_only_one_dispatches_pg(
     seed_user, seed_workspace, patched_get_db_connection, monkeypatch
 ) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(user_id, ws_id)
@@ -214,7 +213,6 @@ async def test_concurrent_two_workers_claim_only_one_dispatches_pg(
 async def test_claim_then_worker_exit_reclaimed_by_second_worker_pg(
     seed_user, seed_workspace, patched_get_db_connection, monkeypatch
 ) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(user_id, ws_id)
@@ -295,7 +293,6 @@ async def test_claim_then_worker_exit_reclaimed_by_second_worker_pg(
 async def test_retry_succeeds_reaches_completed_and_delivers_once_pg(
     seed_user, seed_workspace, seed_response, patched_get_db_connection, monkeypatch
 ) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(
@@ -427,7 +424,6 @@ async def test_retry_succeeds_reaches_completed_and_delivers_once_pg(
 async def test_computer_park_then_capacity_fail_expires_in_15m_and_reverse_pg(
     seed_user, seed_workspace, patched_get_db_connection, monkeypatch
 ) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(user_id, ws_id)
@@ -539,44 +535,6 @@ async def test_computer_park_then_capacity_fail_expires_in_15m_and_reverse_pg(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_switch_off_drains_and_settles_waiting_executions_as_failed_ours_pg(
-    seed_user, seed_workspace, patched_get_db_connection, monkeypatch
-) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
-    user_id = seed_user["user_id"]
-    ws_id = str(seed_workspace["workspace_id"])
-    auto = await _create_automation(user_id, ws_id)
-    tid = await _create_thread(ws_id, user_id, status="in_progress")
-    eid = await _insert_execution(str(auto["automation_id"]), status="running", thread_id=tid)
-
-    parked, _ = await cr.park_execution_for_capacity(
-        eid, parked_status="active", error_message="WriterGuardUnavailable: full", thread_id=tid
-    )
-    assert parked is True
-
-    # Turn switch OFF while execution is waiting (not yet expired, not yet due)
-    monkeypatch.setenv("DALTON_AUTOMATION_CAPACITY_RETRY", "0")
-    disp = _make_dispatch_mock()
-    webhook_client = create_autospec(WebhookClient, instance=True)
-    webhook_client.fire_event.return_value = None
-    with (
-        patch.object(cr, "WebhookClient", new=create_autospec(WebhookClient, return_value=webhook_client)),
-        patch.object(settle_mod, "WebhookClient", new=create_autospec(WebhookClient, return_value=webhook_client)),
-        patch.object(settle_mod, "publish_automation_wait", new=create_autospec(publish_automation_wait, return_value=None)),
-    ):
-        await cr.sweep_capacity_parked(disp, stopping=lambda: False)
-        await settle_mod.drain_tails()
-
-    row = await _fetch_one(
-        "SELECT status, failure_reason FROM automation_executions WHERE automation_execution_id = %s::uuid",
-        (eid,),
-    )
-    assert row["status"] == "failed"
-    assert row["failure_reason"] == "server_error"
-    disp.assert_not_called()
-
-
 # ---------------------------------------------------------------------------
 # 6. Pause & manual skip release pre-START claimed signals
 # ---------------------------------------------------------------------------
@@ -586,7 +544,6 @@ async def test_switch_off_drains_and_settles_waiting_executions_as_failed_ours_p
 async def test_pause_and_manual_skip_release_pre_start_claimed_signals_pg(
     seed_user, seed_workspace, patched_get_db_connection, monkeypatch
 ) -> None:
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(user_id, ws_id, name="dalton-nvda-delta")
@@ -1072,7 +1029,6 @@ async def test_durable_failure_notify_threadless_survives_crash_and_delivers_on_
     """Real PG: expiry settlement of a threadless execution writes delivery.failure_notify
     inside the settlement transaction; even if _after_settling crashes before sending,
     drain_pending_failure_notifications delivers it once and marks it done."""
-    monkeypatch.delenv("DALTON_AUTOMATION_CAPACITY_RETRY", raising=False)
     user_id = seed_user["user_id"]
     ws_id = str(seed_workspace["workspace_id"])
     auto = await _create_automation(
@@ -1111,7 +1067,6 @@ async def test_durable_failure_notify_threadless_survives_crash_and_delivers_on_
             workspace_id=ws_id,
             error="HTTPException: Credit gate 503",
             expected_claim_token=None,
-            require_capacity_expired=True,
         )
         await settle_mod.drain_tails()
     assert settled is True

@@ -5,7 +5,7 @@
 > - **Batch 2（Everflow 生产存量迁出）**：已于 2026-12-01 完成，存量 **21.7 GB** 内联工作区文件已迁入本机 MinIO 主桶 `dalton-main`（失败 `0`）。
 > - **Batch 3（独立核心安装默认启用对象存储、混合主桶拓扑与备份恢复对齐）**：已完成开工前代码复核与配置收敛，可直接按 §7.1 四步计划开发（零数据库迁移，当前迁移链头 `d069`）。
 
-本文档给出工作区文件镜像从 PostgreSQL（开源关系型数据库）内联列迁入 S3（Simple Storage Service，通用对象存储接口协议）兼容服务 MinIO（开源对象存储服务）的实施方案。内容涵盖上游读写机制、字节级流式脱敏下载、公司系统属主键映射、磁盘预检与存量迁出、两级回滚、`VACUUM`（死元组清理与空间回收命令）窗口、「先快照、后列版本」成套备份及 Standalone Core（独立核心安装形态）默认启用规则。
+本文档给出工作区文件镜像从 PostgreSQL（开源关系型数据库）内联列迁入 S3（Simple Storage Service，通用对象存储接口协议）兼容服务 MinIO（开源对象存储服务）的实施方案。内容涵盖上游读写机制、字节级流式脱敏下载、公司系统属主键映射、磁盘预检与存量迁出、停写回迁与停桶核验、`VACUUM`（死元组清理与空间回收命令）窗口、「先快照、后列版本」成套备份及 Standalone Core（独立核心安装形态）默认启用规则。
 
 ---
 
@@ -27,15 +27,15 @@
 
 ## 1. 上游对象存储机制与生产启用方案
 
-### 1.1 启用开关、同源解析与写入回退
+### 1.1 启用开关、同源解析与上传失败兜底
 
 1. **单一配置解析模块（`src/dalton/storage_config.py`，供 `src/utils/storage/__init__.py:52-60`、`src/utils/storage/s3_client.py:75-91` 与双形态运维脚本共用）**：
    - 纯标准库（可选用 PyYAML 解析 YAML〔数据序列化配置格式〕）模块 `src/dalton/storage_config.py` 已上线。运行时代码经 `# DALTON-HOOK(standalone-core)`（上游源码差异挂载点注释）导入该模块：
      1. **`STORAGE_PROVIDER` 优先级与形态边界**：环境变量 `STORAGE_PROVIDER` 去空白转小写为 `"none"` 时直接关闭主存储；`agent_config.core.yaml` 写入 `storage: { provider: "" }` 覆盖根 `agent_config.yaml:208` 的 `"s3"` 并交由环境变量决定（`src/dalton/storage_config.py:271-275` 已支持空串回退环境）。核心安装的 `STORAGE_PROVIDER` 只接受 `"s3"` 和 `"none"`；`init.sh`、`scripts/standalone/storage_config.py` 与后端启动检查（`src/dalton/auth/bootstrap.py:181`）遇到 `"oss"` 等其余值时直接退出并提示：「核心安装的主存储请用 S3 兼容服务（内置 MinIO 或外部 S3）」。
      2. **核心安装统一使用标准 `STORAGE_*` 变量**：核心安装编排与运维脚本统一读取 `STORAGE_PROVIDER`、`STORAGE_ENDPOINT_URL`（默认 `"http://minio:9000"`）、`STORAGE_BUCKET_NAME`（默认 `"dalton-storage"`）、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_REGION` 与 `STORAGE_ADDRESSING_STYLE`；关闭主存储统一写 `STORAGE_PROVIDER=none`。核心安装 `.env` 若出现旧别名 `S3_BUCKET_NAME`、`S3_ENDPOINT_URL` 或空串 `STORAGE_BUCKET_NAME=""`，`init.sh` 与 `scripts/standalone/storage_config.py` 在入口直接退出并提示改写为标准 `STORAGE_*` 或 `STORAGE_PROVIDER=none`（运行时 `src/dalton/storage_config.py` 保留上游旧别名兼容）。
 2. **传输模式（`src/utils/storage/__init__.py:79-108`、`src/server/services/persistence/transfer.py:249-284`）**：`STORAGE_BLOB_TRANSFER` 保持默认 `"auto"`，本地 Docker 沙箱自动解析为 `"relay"`（中继模式，由后端进程在沙箱与对象存储间流转字节，隔离沙箱与存储内网）。
-3. **写入回退开关与上传失败兜底（`src/server/services/persistence/backup.py:456, 594, 627`、`blobs.py:160-180, 614-756`）**：
-   - **只改写入去向，保持扫描与历史上限**：`backup.py:456` 的 `blobs_on` 仍只等于 `is_storage_enabled()`，扫描上限 `scan_cap_bytes`、Git（分布式版本控制系统）历史上限 `history_cap_bytes`（`transfer.py:269-290`）、上传上限（`crud.py:1592-1595`）与扫描指纹全部保持不变。在 `backup.py:594, 627` 挂载 `# DALTON-HOOK(workspace-file-write-mode)` 读取 `DALTON_WSFILES_WRITE_INLINE_ONLY`（或 `workspace_files.write_inline_only`，默认 `false`）：置为 `1` 时，`<= INLINE_MAX_BYTES`（`100 MiB`）的普通文件（含原本会打包的小文件）写进数据库内联列；`> 100 MiB` 的文件与 `.git` 历史继续写主桶，既有指针行与其余消费者照常从主桶读取。
+3. **上传失败兜底（`src/server/services/persistence/backup.py`、`src/dalton/wsfiles_write_mode.py`、`blobs.py:160-180, 614-756`）**：
+   - **固定写入主桶**：`backup.py` 的 `blobs_on` 直接等于 `is_storage_enabled()`；启用主桶时，普通文件与 `.git` 历史统一写入主桶（`<= 256 KiB` 小文件打包成 Pack 块，其余存为独立对象），扫描上限 `scan_cap_bytes`、Git 历史上限 `history_cap_bytes`（`transfer.py:269-290`）与上传上限（`crud.py:1592-1595`）保持一致。
    - **上传瞬时失败兜底**：主桶写入期间若对象上传瞬时失败，`.git` 路径维持 `hold_repos()` 整仓保护留待下轮重试；常规文件 `<= INLINE_MAX_BYTES` 在单轮 `64 MiB` 预算内回退写入内联列并打 `WARNING`（后续同步或增量回填再迁入主桶）；`> 100 MiB` 或超出当轮预算的文件留入 `result.unsaved`，下轮同步自动重传。
 
 ### 1.2 关键阈值与容量边界
@@ -44,7 +44,7 @@
 |---|---|---|---|
 | `PACK_CUTOFF` / `PACK_MAX_BYTES` | `persistence/transfer.py:208, 213` | `256 KiB` / `32 MiB` | `<= 256 KiB` 小文件拼入 `<= 32 MiB` 的 Pack（打包分块）写 `pack_sha256`；`> 256 KiB` 存独立对象写 `blob_sha256` |
 | `PACK_STAGE_MAX_BYTES` | `persistence/transfer.py:218` | `64 MiB` | `_pack_runs()` 单轮在沙箱 `_internal/packs` 暂存上限（每轮最多 2 个 32 MiB 块，跨轮自动释放） |
-| `INLINE_MAX_BYTES` / `RELAY_MAX_BYTES` | `database/blob_keys.py:43, 48` | `100 MiB` / `256 MiB` | 内联列同步上限 `100 MiB`；`relay` 模式单文件同步、流式下载与第 2 级回迁上限 `256 MiB` |
+| `INLINE_MAX_BYTES` / `RELAY_MAX_BYTES` | `database/blob_keys.py:43, 48` | `100 MiB` / `256 MiB` | 内联列同步上限 `100 MiB`；`relay` 模式单文件同步、流式下载与全量回迁上限 `256 MiB` |
 | `INPROCESS_MAX_INFLIGHT_BYTES` | `persistence/transfer.py:226` | `512 MiB` | 单次同步或恢复在后端进程内存中的最大在途字节预算 |
 | `INFLIGHT_MAX_BYTES` | `scripts/ops/backfill_workspace_file_blobs.py:75` | `64 MiB` | 回填脚本单批待传字节上限（超 64 MiB 单文件独占一批） |
 | `MULTIPART_THRESHOLD_BYTES` | `persistence/transfer.py:234` | `100 MiB` | 直传模式启用 Multipart Upload（分片上传）的起始阈值 |
@@ -94,7 +94,7 @@
 
 ---
 
-## 2. Everflow 生产迁出、两级回滚与表空间回收
+## 2. Everflow 生产迁出、回迁内联与表空间回收
 
 ### 2.1 六步前置与迁出顺序（预检先行）
 
@@ -109,7 +109,7 @@
 4. **第 3 步：无桶统计与属主键全集预检**：
    - 运行 `backfill_workspace_file_blobs.py --stats-only --include-legacy-owners`（只读统计模式，跳过 `is_storage_enabled()` 检查，输出内联总字节、去重字节、非 UUID 属主与 `skipped_lossy` 清单），校验全部消费者表属主经 `storage_user_id()` 转换 100% 合法且零碰撞。
 5. **第 4 步：初始化 `dalton-main`、重建后端核验配置与金丝雀演练**：
-   - 运行 `configure_minio.sh` 初始化 `dalton-main`；写入 §1.5 `.env` 配置，执行 **`deploy_main.sh --recreate`** 重建后端容器（`scripts/dalton/ops/prod/deploy_main.sh:1102-1112`），在容器内运行探针打印 `(is_storage_enabled(), bucket_name, is_wsfiles_write_inline_only())` 确认生效；
+   - 运行 `configure_minio.sh` 初始化 `dalton-main`；写入 §1.5 `.env` 配置，执行 **`deploy_main.sh --recreate`** 重建后端容器（`scripts/dalton/ops/prod/deploy_main.sh:1102-1112`），在容器内运行 `python -m src.dalton.storage_config show` 确认生效；
    - 对测试工作区执行 `--workspace <canary_uuid> --include-legacy-owners --apply`，验证文件同步、备忘录上传与停机 150 MiB 下载，随即执行本机与异地备份并在隔离容器完成恢复核验。
 6. **第 5 步：活跃工作区灰度与全表 `--include-legacy-owners --apply` 迁出**：
    - 先对 1 个含缓存目录的活跃工作区执行迁出并验证冷重建，再执行全表 `backfill_workspace_file_blobs.py --include-legacy-owners --sleep-ms 30 --apply`（携带 `--include-legacy-owners` 一并迁出 `system:dalton-company` 工作区文件，`scripts/ops/backfill_workspace_file_blobs.py:297-310`）。
@@ -129,16 +129,14 @@
     WHERE content_text IS NOT NULL OR content_binary IS NOT NULL;
    ```
 
-### 2.3 两级安全回滚与容器重建生效规程
+### 2.3 回迁内联与停桶切换顺序
 
-主桶有数据后保持开启（关闭前须先完成回迁并运行 `python -m src.dalton.storage_refs check --strict` 确认零对象引用，见 §6.1），日常只保留以下两级回滚；每次修改 `.env` 均通过**重建后端容器**加载新环境并打印有效配置确认：
+主桶有数据后保持开启；每次修改 `.env` 均通过**重建后端容器**加载新环境并打印有效配置确认。如需将 `workspace_files` 全量迁回内联（以及后续关闭主桶），严格按 `scripts/dalton/ops/README.md` 的顺序执行，核验完成前保持后端停写：
 
-1. **第 1 级（新文件写回内联，保留主桶读取与大文件容量）**：
-   - 在 `.env` 设 `DALTON_WSFILES_WRITE_INLINE_ONLY=1`；Everflow 在空闲窗口执行 `deploy_main.sh --recreate`（核心安装执行 `docker compose -f docker-compose.yml -f docker-compose.core.yml up -d --no-deps backend`），运行容器内探针确认 `is_storage_enabled() == True` 且 `is_wsfiles_write_inline_only() == True`。按 §1.1 第 3 点规则，`<= 100 MiB` 普通文件写进内联列，`> 100 MiB` 文件与 `.git` 历史继续写主桶。
-2. **第 2 级（`workspace_files` 全量迁回内联，保留主桶服务其余消费者）**：
-   - **空间准备**：先执行在线 `VACUUM (VERBOSE, ANALYZE, TRUNCATE FALSE) public.workspace_files;` 让死页进入 FSM（Free Space Map，空闲空间映射表）供原地复用，或确认 Colima 内可用空间 `>= 35 GB`；
-   - **停写回迁**：运行 `wait_backend_idle.sh` -> 暂停看门狗，在 `.env` 设 `DALTON_WSFILES_WRITE_INLINE_ONLY=1` 与 `DALTON_WORKSPACE_FILE_GC_DISABLED=1` -> 执行 `docker compose -f docker-compose.yml -f docker-compose.dalton.yml stop backend` -> 在一次性维护容器运行 `backfill_workspace_file_blobs.py --reverse --apply`（`(100 MiB, 256 MiB]` 文件完整写回 `content_binary` 并保留原 `is_binary` 标记，由 §1.3 `resolve_stored_byte_range` 按 `8 MiB` 流式读取）；
-   - **验证与重建恢复**：确认退出码为 `0` 且 `workspace_files` 指针行数为 `0`，抽样核验常规文件与 `> 100 MiB` 大文件流式读取摘要一致后，执行 `docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps backend` 重建启动后端、打印有效配置确认生效并恢复看门狗。
+- **空间准备**：先执行在线 `VACUUM (VERBOSE, ANALYZE, TRUNCATE FALSE) public.workspace_files;` 让死页进入 FSM（Free Space Map，空闲空间映射表）供原地复用，或确认 Colima 内可用空间 `>= 35 GB`；
+- **保持停写并完成回迁**：运行 `wait_backend_idle.sh` -> 暂停看门狗，在 `.env` 设 `DALTON_WORKSPACE_FILE_GC_DISABLED=1` -> 执行 `docker compose -f docker-compose.yml -f docker-compose.dalton.yml stop backend` -> 在一次性维护容器运行 `backfill_workspace_file_blobs.py --reverse --apply`（`(100 MiB, 256 MiB]` 文件完整写回 `content_binary` 并保留原 `is_binary` 标记，由 §1.3 `resolve_stored_byte_range` 按 `8 MiB` 流式读取），确认退出码为 `0`、`workspace_files` 指针行数为 `0`，并抽样核验常规文件与 `> 100 MiB` 大文件流式读取摘要一致；
+- **核验零引用后切换配置**：如要关闭主桶，继续保持后端停写，运行 `python -m src.dalton.storage_refs check --strict` 确认退出码为 `0`，并人工复核日志里的头像疑似告警、确认没有主桶头像后，再将 `STORAGE_PROVIDER` 设为 `none`（仅回迁 `workspace_files`、保留主桶服务其余消费者时跳过切换）；
+- **恢复服务与看门狗**：配置确定后执行 `docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps backend` 重建启动后端，运行 `python -m src.dalton.storage_config show` 确认生效，最后恢复看门狗。
 
 ### 2.4 `VACUUM` 与表空间物理回收
 
@@ -244,7 +242,7 @@ flowchart LR
 | `data/research_cache` | 2.7 GB | 可能含已消耗付费配额拉取的研报切片 | 首批保留，逐脚本核实后再评估 |
 | `cn_screening_*/data`、`hkus_shr_*/data` | 4.6 GB | 命名宽泛，可能混有手工股票池与因子权重 | 首批保留，后续引导写入 `*/data/cache/` 后按通配符排除 |
 
-在 `src/harness/core/sandbox/wsfiles_transfer_runtime.py:288` 的 `_Exclusions` 新增 Glob（通配符路径匹配）字段 `exclude_rel_globs`（硬编码保护 `.git` 与 `work/uploads`），经 `# DALTON-HOOK(workspace-file-exclusions)` 注入 `transfer.py:515` 的 `exclusion_spec()`；在 `dalton.yaml` 与 `dalton.core.yaml` 配置空列表 `workspace_files: { write_inline_only: false, exclude_dir_names: [], exclude_rel_dirs: [], exclude_rel_globs: [] }`（支持 `DALTON_WSFILES_EXCLUDE_REL_DIRS` / `DALTON_WSFILES_EXCLUDE_REL_GLOBS` 覆盖）。
+在 `src/harness/core/sandbox/wsfiles_transfer_runtime.py:288` 的 `_Exclusions` 新增 Glob（通配符路径匹配）字段 `exclude_rel_globs`（硬编码保护 `.git` 与 `work/uploads`），经 `# DALTON-HOOK(workspace-file-exclusions)` 注入 `transfer.py:515` 的 `exclusion_spec()`；在 `dalton.yaml` 与 `dalton.core.yaml` 配置空列表 `workspace_files: { exclude_dir_names: [], exclude_rel_dirs: [], exclude_rel_globs: [] }`（支持 `DALTON_WSFILES_EXCLUDE_REL_DIRS` / `DALTON_WSFILES_EXCLUDE_REL_GLOBS` 覆盖）。
 
 ---
 
@@ -272,7 +270,7 @@ flowchart LR
    - **分桶规则复用与外部主桶跳过**：`scripts/standalone/minio_init.py` 复用 `src/dalton/storage_bucket_rules.py:apply_bucket_rules`：对内置端点上的 `chat-uploads`（及同端点转写桶）执行 `ROLE_SECONDARY`，对内置端点上的启用态 `dalton-storage` 执行 `ROLE_MAIN`；主桶指向外部端点时打印提示并跳过建桶与规则下发，由客户在外部平台管理桶策略与生命周期（边缘网关 `deploy/standalone/Caddyfile:194-216` 已上线头像只读反代与 `dl_token` 脱敏）。
    - **入口直接拒绝与留待排期**：遇到 `STORAGE_PROVIDER=oss`、辅桶外置到非内置端点、主辅共用同一桶名、`.env` 填写 `S3_BUCKET_NAME`/`S3_ENDPOINT_URL` 旧别名或 `STORAGE_BUCKET_NAME=""` 空串、以及外部主桶缺少显式访问密钥时，`init.sh`、`scripts/standalone/storage_config.py` 与备份恢复入口直接报错退出。阿里云 OSS 原生 `oss2` 协议适配、辅桶独立外置及多外部端点布局列入「留待排期」。
 2. **启动期引用告警与关桶前严格核验（复用已上线的 `src/dalton/storage_refs.py:1067-1120`）**：
-   - 后端启动阶段已由 `src/dalton/auth/bootstrap.py:184` 调用 `warn_main_bucket_references_on_startup()`：当 `is_storage_enabled()` 为 `False` 且库内存在任一主桶对象引用（`chat_attachments` 仅统计 `object_key IS NOT NULL` 行）时输出 `WARNING` 告警并保持服务正常启动。运维如需关闭已有数据的主桶，先按 §2.3 完成第 2 级回迁，再执行 `python -m src.dalton.storage_refs check --strict` 确认退出码为 `0`。
+   - 后端启动阶段已由 `src/dalton/auth/bootstrap.py:184` 调用 `warn_main_bucket_references_on_startup()`：当 `is_storage_enabled()` 为 `False` 且库内存在任一主桶对象引用（`chat_attachments` 仅统计 `object_key IS NOT NULL` 行）时输出 `WARNING` 告警并保持服务正常启动。运维如需关闭已有数据的主桶，按 `scripts/dalton/ops/README.md` 与 §2.3 顺序操作：保持停写 → 完成全量回迁并运行 `python -m src.dalton.storage_refs check --strict` → 确认退出码为 `0` 并人工复核头像疑似告警、确认没有主桶引用后再切换配置 → 最后恢复后端服务与看门狗。
 3. **备份、恢复与平滑升级对齐（`consistent_backup.py`、`storage_config.py`、`restore.sh`、`upgrade.sh`）**：
    - `scripts/standalone/backup.sh` 已接入 `consistent_backup.py` 切面、终态 `dalton-asr-jobs` 归档与 17 类消费者对账；在 `src/dalton/consistent_backup.py` 与 `scripts/standalone/{consistent_backup.py,storage_config.py}` 为核心安装放行「外部 S3 兼容主桶 + 内置 `http://minio:9000` 辅桶（桶名不同）」布局（外部主桶无版本控制时打 `WARNING` 并在持锁期完成拉取）。
    - `scripts/standalone/storage_config.py` 兼容「旧版无 `general` 主桶的全内联备份 → 恢复至新版默认启用 `dalton-storage` 的核心栈」；`scripts/standalone/restore.sh` 空目标预检对内置 MinIO 检查空实例，对外部主桶要求桶已存在且 `<STORAGE_KEY_PREFIX>` 下无对象，按桶角色选用对应 S3 客户端写回对象并校验摘要，在 `pg_restore` 与 `reconcile-restored-inflight-states`（已接入 `restore.sh:1656`）后调用 `python -m src.dalton.storage_refs reconcile --manifest ... --verify-target-buckets` 完成全消费者核验。
@@ -362,4 +360,4 @@ Batch 1/2 原有两项决策（`skipped_lossy` 保留原内联行、Google Drive
 | **2. 打包对账、溯源可变键与内联附件豁免** | `workspace_files` 分别校验整包与成员切片边界，溯源 `provenance/{sha}` 标为可变键仅核对存在，`chat_attachments` 仅对 `object_key IS NOT NULL` 做对账与引用告警；见 §3.1、§6.1、§7。 |
 | **3. 转写快照终态归档与在途作业收敛** | 备份只打包快照终态转写目录与 `asr_usage.jsonl` 并核对 `state.json`/`result.json`/`raw_response.json`，恢复将 `queued`..`assembling` 置 `failed`；见 §3.1、§3.2、§6.1、§7。 |
 | **4. 分桶三条受管生命周期、流式脱敏与分享响应头** | 主桶配 `uploads/` 2 天过期，辅桶配 `transcriptions/` 7 天过期，两桶均配非当前版本 30 天过期与清理孤立删除标记；公开分享流式分支全量脱敏且降权返 `403` + `Clear-Site-Data: "cache"`；见 §1.3、§1.5、§6.1、§7。 |
-| **5. 第 1 级回退、缩表窗口与核心安装两类拓扑** | 第 1 级回退保持 `blobs_on` 与大文件上限；`VACUUM FULL` 定于工作日 `01:30–02:30` 动态读容器库名并设 `45min` 超时；核心安装统一走 `STORAGE_*`，聚焦内置 MinIO 与「外部 S3 主桶 + 内置辅桶」两类拓扑；见 §1.1、§2.3、§2.4、§6.1、§7.1。 |
+| **5. 固定主桶写入、停写回迁、缩表窗口与核心安装两类拓扑** | 启用主桶时固定写入主桶（上传瞬时失败走单轮 `64 MiB` 有界内联兜底）；停桶按「保持停写 → 回迁与 `check --strict` 核验 → 确认零引用后切换配置 → 恢复服务与看门狗」执行；`VACUUM FULL` 定于工作日 `01:30–02:30` 动态读容器库名并设 `45min` 超时；核心安装统一走 `STORAGE_*`，聚焦内置 MinIO 与「外部 S3 主桶 + 内置辅桶」两类拓扑；见 §1.1、§2.3、§2.4、§6.1、§7.1。 |

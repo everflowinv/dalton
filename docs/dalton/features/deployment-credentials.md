@@ -224,7 +224,6 @@
 | `DALTON_TRANSCRIPTION_SERVICE_URL` | `.env.core.example`, `src/dalton/settings.py` | 独立语音转写容器内部服务地址 | `src/dalton/settings.py`, `src/dalton/services/transcriptions.py` | 每次发起转写时读取 | 重建 `backend` 容器 | 选填（核心编排默认 `http://transcription:8965`） |
 | `DALTON_TRANSCRIPTION_HOST` | `src/dalton/transcription_service/app.py` | 语音转写服务监听网卡地址 | `src/dalton/transcription_service/app.py` | 容器启动一次 | 重建 `transcription` 容器 | 选填 |
 | `DALTON_TRANSCRIPTION_PORT` | `src/dalton/settings.py`, `transcription_service/app.py` | 语音转写服务监听端口 | `src/dalton/settings.py`, `transcription_service/app.py` | 容器启动一次 | 重建 `transcription` 容器 | 选填（核心编排为 `8965`） |
-| `DALTON_TRANSCRIPTION_RECONCILE_ENABLED` | `src/dalton/services/transcriptions.py` | 是否启用转写任务后台状态对账协程 | `src/dalton/services/transcriptions.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `DALTON_TRANSCRIPTION_SHUTDOWN_GRACE_S` | `src/dalton/transcription_service/app.py` | 转写容器优雅停机等待秒数 | `src/dalton/transcription_service/app.py` | 容器启动一次 | 重建 `transcription` 容器 | 选填 |
 | `DALTON_ASR_WORKER_MODE` | `src/dalton/transcription_service/app.py` | 转写工作器驱动选择（核心版为 `whisper`，Everflow 可选 `seed`） | `src/dalton/transcription_service/app.py` | 容器启动一次 | 重建 `transcription` 容器 | 选填（核心版默认 `whisper`） |
 | `BUILD_GIT_SHA` | `.env.core.example`, `docker-compose.core.yml` | 构建镜像时注入的代码提交哈希标识 | `docker-compose.core.yml`, `scripts/standalone/` | 镜像构建期 / 容器启动 | 重新构建镜像并重建容器 | 是（`init.sh` / 打包脚本自动写入） |

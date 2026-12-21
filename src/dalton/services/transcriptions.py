@@ -41,7 +41,6 @@ from src.dalton.settings import (
     get_dalton_transcription_service_url,
     get_dalton_transcription_ticket_hmac_key,
     get_dalton_transcription_token,
-    is_transcription_reconcile_env_enabled,
 )
 from src.dalton.transcription_storage import (
     abort_multipart_upload,
@@ -2933,14 +2932,8 @@ def is_transcription_enabled() -> bool:
 
 
 def is_transcription_reconciliation_enabled() -> bool:
-    """Return True when transcription is enabled and background reconciliation is not switched off.
-
-    `DALTON_TRANSCRIPTION_RECONCILE_ENABLED` keeps its own default-on kill
-    switch; the transcription master switch gates it from above.
-    """
-    if not is_transcription_enabled():
-        return False
-    return is_transcription_reconcile_env_enabled()
+    """Return True when the transcription capability is enabled."""
+    return is_transcription_enabled()
 
 
 async def reconcile_active_transcription_jobs_once(
