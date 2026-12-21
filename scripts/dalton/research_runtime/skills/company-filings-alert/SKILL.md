@@ -166,7 +166,7 @@ X 家公司有新动态。
 
 ## Cron 设置
 
-定时公告日报已由 Dalton 技能 `dalton-daily-filing-alert` 负责。
+定时公告日报在 Richard 的个人技能 `dalton-daily-filing-alert` 可用时由该技能负责；否则可按本技能流程手动执行检查。
 
 ## State
 

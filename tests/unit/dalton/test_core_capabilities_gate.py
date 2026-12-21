@@ -2773,7 +2773,6 @@ class TestBatch3BackendTextAndSkillGates:
         )
         assert expected_core_skills
         assert core_skills == expected_core_skills
-        assert "dalton-13f-tracker" not in core_skills
         assert "dalton-bullbear-tracker" not in core_skills
 
         for sk in core_skills:

@@ -366,11 +366,11 @@ def test_connector_transport_dedicated_highest_priority_and_fail_closed(
     assert "dalton_alphaengine" in t_missing["error"]
 
 
-def test_wiki_tmeet_and_cnhk_skill_scripts_use_dedicated_connectors(
+def test_cnhk_skill_script_uses_dedicated_connector(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`wiki_ingest.py`, `tmeet_minutes.py`, `cn_price_fallback.py` use Batch 4 connectors."""
+    """`cn_price_fallback.py` uses the dedicated `dalton_cnhk` connector."""
     calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def _record(server: str, tool: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -382,16 +382,6 @@ def test_wiki_tmeet_and_cnhk_skill_scripts_use_dedicated_connectors(
         json.dumps(
             {
                 "servers": {
-                    "dalton_discord_history": {
-                        "enabled": True,
-                        "tools": {"research": {"parameters": ["route", "operation", "channel_id", "limit"]}},
-                    },
-                    "dalton_office": {
-                        "enabled": True,
-                        "tools": {
-                            "tmeet": {"parameters": ["operation"]},
-                        },
-                    },
                     "dalton_cnhk": {
                         "enabled": True,
                         "tools": {"quote": {"parameters": ["ticker"]}},
@@ -407,34 +397,6 @@ def test_wiki_tmeet_and_cnhk_skill_scripts_use_dedicated_connectors(
     fake_mcp = type(sys)("mcp_client")
     fake_mcp.call_mcp_tool_with_error_flag = _record  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "mcp_client", fake_mcp)
-
-    # Create fake `tools.dalton_discord_history` & `tools.dalton_office`
-    fake_tools = type(sys)("tools")
-    fake_disc = type(sys)("tools.dalton_discord_history")
-    fake_disc.research = lambda **kw: (_record("dalton_discord_history", "research", kw)[1])  # type: ignore[attr-defined]
-    fake_office = type(sys)("tools.dalton_office")
-    fake_office.tmeet = lambda **kw: (_record("dalton_office", "tmeet", kw)[1])  # type: ignore[attr-defined]
-    fake_tools.dalton_discord_history = fake_disc  # type: ignore[attr-defined]
-    fake_tools.dalton_office = fake_office  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "tools", fake_tools)
-    monkeypatch.setitem(sys.modules, "tools.dalton_discord_history", fake_disc)
-    monkeypatch.setitem(sys.modules, "tools.dalton_office", fake_office)
-
-    wiki_mod = _load_module(
-        "_test_wiki_ingest_b4",
-        REPO_ROOT / "plugins/dalton/skills/dalton-wiki-auto-ingest/scripts/wiki_ingest.py",
-    )
-    res_wiki = wiki_mod.call_research(route="discord-history", operation="list_messages", channel_id="c1", limit=10)
-    assert res_wiki["ok"] is True
-    assert calls[-1][0] == "dalton_discord_history" and calls[-1][1] == "research"
-
-    tmeet_mod = _load_module(
-        "_test_tmeet_b4",
-        REPO_ROOT / "plugins/dalton/skills/dalton-tmeet-weekly-minutes/scripts/tmeet_minutes.py",
-    )
-    res_tm = tmeet_mod.call_research(route="tmeet", operation="auth_status")
-    assert res_tm["ok"] is True
-    assert calls[-1][0] == "dalton_office" and calls[-1][1] == "tmeet"
 
     cn_mod = _load_module(
         "_test_cn_price_b4",
@@ -726,8 +688,6 @@ def test_r2_item1_content_assembly_python_examples_compile_and_match_mounted_too
 
     target_skills = (
         REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/SKILL.md",
-        REPO_ROOT / "plugins/dalton/skills/dalton-ai-app-weekly-monitor/SKILL.md",
-        REPO_ROOT / "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md",
     )
     py_block_re = re.compile(r"```python\n(.*?)```", re.DOTALL)
     known_mcp_servers = {
@@ -787,29 +747,11 @@ def test_r2_item1_content_assembly_python_examples_compile_and_match_mounted_too
 def test_r2_item2_weekly_plan_scripts_output_profile_aware_json(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Item 2: Weekly plan scripts emit dedicated connector JSON when mounted in Everflow
-    and mark unavailable when unmounted or in Core."""
-    import argparse
+    """Item 2: `mark_weekly.py` emits dedicated connector JSON when mounted in Everflow
+    and marks unavailable when unmounted or in Core (including missing workspace MCP config)."""
     import datetime as dt
 
-    ccw = _load_module(
-        "_r2_ccw",
-        REPO_ROOT / "plugins/dalton/skills/dalton-china-consumer-weekly/scripts/china_consumer_weekly.py",
-    )
-    gcw = _load_module(
-        "_r2_gcw",
-        REPO_ROOT / "plugins/dalton/skills/dalton-global-consumer-weekly/scripts/global_consumer_weekly.py",
-    )
-    hrw = _load_module(
-        "_r2_hrw",
-        REPO_ROOT / "plugins/dalton/skills/dalton-humanoid-robot-weekly/scripts/humanoid_robot_weekly.py",
-    )
-    tob = _load_module(
-        "_r2_tob",
-        REPO_ROOT / "plugins/dalton/skills/dalton-tob-industry-weekly/scripts/tob_industry_weekly.py",
-    )
     mw_scripts = str(REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts")
     if mw_scripts not in sys.path:
         sys.path.insert(0, mw_scripts)
@@ -818,66 +760,23 @@ def test_r2_item2_weekly_plan_scripts_output_profile_aware_json(
         REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py",
     )
 
-    # Create two workspace MCP config files: legacy-only (unmounted) vs dedicated mounted
     b3b_cfg = tmp_path / "mcp_legacy.json"
     b3b_cfg.write_text(json.dumps({"servers": {"researchdata": {"enabled": True}}}), encoding="utf-8")
     b4_cfg = tmp_path / "mcp_b4.json"
     b4_cfg.write_text(
-        json.dumps(
-            {
-                "servers": {
-                    "dalton_alphaengine": {"enabled": True},
-                    "dalton_cnhk": {"enabled": True},
-                    "dalton_community": {"enabled": True},
-                    "dalton_sec": {"enabled": True},
-                }
-            }
-        ),
+        json.dumps({"servers": {"dalton_alphaengine": {"enabled": True}}}),
         encoding="utf-8",
     )
-
-    # Stub lightweight workspace lookups for china_consumer_weekly & global_consumer_weekly
-    monkeypatch.setattr(ccw, "load_prices", lambda _sym: [])
-    monkeypatch.setattr(ccw, "latest_common_date", lambda _syms: "2026-11-27")
-    monkeypatch.setattr(
-        gcw,
-        "build_index",
-        lambda _as_of: {
-            "subsectors": [],
-            "as_of_anchor": "2026-11-27",
-            "requested_as_of": "2026-11-27",
-            "price_as_of": "2026-11-27",
-            "holiday_note": "",
-            "missing_count": 0,
-            "market_as_of": {},
-        },
-    )
-    monkeypatch.setattr(gcw, "read_checkpoints", lambda: [])
 
     for profile_name, cfg_path, expect_b4 in (
         ("everflow", b3b_cfg, False),
         ("everflow", b4_cfg, True),
-        # Also test profile fallback with NO workspace MCP config on disk
         ("core", tmp_path / "missing.json", False),
         ("everflow", tmp_path / "missing.json", True),
     ):
         _set_profile_env(monkeypatch, profile_name)
         monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(cfg_path))
 
-        # 1. china_consumer_weekly cmd_plan
-        ccw.cmd_plan(argparse.Namespace(as_of="2026-11-27", json=True))
-        ccw_out = json.loads(capsys.readouterr().out)
-        lanes = {row["lane"]: row for row in ccw_out["lanes"]}
-        if expect_b4:
-            assert lanes["AlphaEngine 卖方点评与路演纪要"]["tool"] == "dalton_alphaengine.search_library"
-            assert lanes["公司公告与业绩"]["tool"] == "dalton_cnhk.filings"
-            assert lanes["社区与渠道"]["tool"] == "dalton_community.xueqiu"
-        else:
-            assert lanes["AlphaEngine 卖方点评与路演纪要"].get("unavailable") is True
-            assert lanes["公司公告与业绩"].get("unavailable") is True
-            assert lanes["社区与渠道"].get("unavailable") is True
-
-        # 2. mark_weekly build_plan (both get_document AND all 81 alphaengine search items)
         mw_plan = mw.build_plan(dt.date(2026, 11, 27))
         gd = mw_plan["get_document"]
         first_ae = mw_plan["alphaengine"][0]["call"]
@@ -895,42 +794,74 @@ def test_r2_item2_weekly_plan_scripts_output_profile_aware_json(
             assert first_ae.get("unavailable") is True
             assert "route" not in first_ae
 
-        # 3. global_consumer_weekly cmd_plan
-        gcw.cmd_plan(argparse.Namespace(as_of="2026-11-27", focus=3))
-        gcw_out = json.loads(capsys.readouterr().out)
-        next_joined = "\n".join(gcw_out["next"])
-        if expect_b4:
-            assert "dalton_alphaengine.search_library(" in next_joined
-            assert "dalton_community.last30days(" in next_joined
-            assert "dalton_sec.list_filings(" in next_joined
-        else:
-            assert "当前未挂载 dalton_alphaengine" in next_joined
-            assert "当前未挂载 dalton_community" in next_joined
-            if profile_name == "core" and not cfg_path.exists():
-                assert "dalton_sec.list_filings(" in next_joined
-            else:
-                assert "当前未挂载 dalton_sec" in next_joined
-            assert 'research(route="alphaengine"' not in next_joined
-            assert 'community(route="last30days"' not in next_joined
-            assert 'finance(route="sec"' not in next_joined
 
-        # 4. humanoid_robot_weekly build_plan
-        hrw_plan = hrw.build_plan("2026-11-27", 7)
-        first_x = hrw_plan["tool_calls"]["x_timeline"][0]
-        if expect_b4:
-            assert first_x["connector"] == "dalton_community"
-            assert first_x["tool"] == "x_timeline"
-            assert "route" not in first_x
-        else:
-            assert first_x.get("unavailable") is True
-            assert "route" not in first_x
+def test_r3_weekly_plan_cutover_config_precedence_sec_independent_and_both_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Codex R2 L7 & Grok R2 L16/L19: Profile and workspace MCP config determine connector
+    availability for `connector_transport` and `mark_weekly`, with `dalton_sec` independent."""
+    import datetime as dt
 
-        # 5. tob_industry_weekly _network_probe
-        probe_detail = tob._network_probe()["detail"]
-        if expect_b4:
-            assert "dalton_cnhk" in probe_detail and "当前未挂载" not in probe_detail
-        else:
-            assert "当前未挂载 dalton_cnhk" in probe_detail and "由 finance 取数" not in probe_detail
+    ct = _load_module(
+        "_r3_ct",
+        REPO_ROOT / "plugins/dalton/skills/dalton-conventions/scripts/connector_transport.py",
+    )
+    mw_scripts = str(REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts")
+    if mw_scripts not in sys.path:
+        sys.path.insert(0, mw_scripts)
+    mw = _load_module(
+        "_r3_mw",
+        REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py",
+    )
+
+    # 1. Core profile with a config listing Everflow commercial servers -> MUST NOT output Everflow B4!
+    stale_b4_cfg = tmp_path / "stale_b4.json"
+    stale_b4_cfg.write_text(
+        json.dumps(
+            {
+                "dalton_profile": "core",
+                "servers": {
+                    "dalton_alphaengine": {"enabled": True},
+                    "dalton_community": {"enabled": True},
+                    "dalton_sec": {"enabled": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    _set_profile_env(monkeypatch, "core")
+    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(stale_b4_cfg))
+    assert ct.is_batch4_server_active("dalton_alphaengine") is False
+    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
+    assert ct.resolve_batch4_plan_entry("dalton_sec") == "dedicated"
+    mw_core = mw.build_plan(dt.date(2026, 11, 27))
+    assert mw_core["alphaengine"][0]["call"]["unavailable"] is True
+    assert "route" not in mw_core["alphaengine"][0]["call"]
+
+    # 2. Everflow with ONLY dalton_sec mounted -> SEC dedicated, AlphaEngine unavailable
+    sec_only_cfg = tmp_path / "sec_only.json"
+    sec_only_cfg.write_text(
+        json.dumps({"servers": {"dalton_sec": {"enabled": True}}}),
+        encoding="utf-8",
+    )
+    _set_profile_env(monkeypatch, "everflow")
+    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(sec_only_cfg))
+    assert ct.resolve_batch4_plan_entry("dalton_sec") == "dedicated"
+    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
+    assert ct.is_batch4_server_active("dalton_alphaengine") is False
+
+    # 3. Both entries unavailable (empty servers config under Everflow) -> SEC, AE, mark_weekly handle cleanly
+    empty_cfg = tmp_path / "empty.json"
+    empty_cfg.write_text(json.dumps({"servers": {}}), encoding="utf-8")
+    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(empty_cfg))
+    assert ct.resolve_batch4_plan_entry("dalton_sec") == "unavailable"
+    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
+    mw_unavail = mw.build_plan(dt.date(2026, 11, 27))
+    assert mw_unavail["alphaengine"][0]["call"]["unavailable"] is True
+    assert mw_unavail["get_document"]["unavailable"] is True
+    res_unavail = mw._call_research(mw_unavail["alphaengine"][0]["call"])
+    assert res_unavail["ok"] is False and res_unavail["error"] == "alphaengine_connector_unavailable"
 
 
 @pytest.mark.asyncio
@@ -1050,57 +981,6 @@ async def test_r2_item6_alphaengine_host_workspace_bucket_rate_limit_and_timeout
     finally:
         release_all.set()
         ae._owner_lock.release()
-
-
-def test_r2_item9_daily_filing_alert_core_capability_gate_and_package_export(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Item 9: `dalton-daily-filing-alert/SKILL.md` gates `dalton_cnhk` behind `DALTON_CAP:cn_hk`,
-    provides a public CNINFO/HKEXnews path in Core, and stays clean in both runtime assembly and
-    `package_release.sh` Core export."""
-    import subprocess
-
-    skill_path = REPO_ROOT / "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md"
-    raw = skill_path.read_text(encoding="utf-8")
-
-    # 1. Standalone Core runtime assembly
-    _set_profile_env(monkeypatch, "core")
-    core_caps = effective_capabilities()
-    core_rendered = ca_mod.assemble_text(raw, path=skill_path, capabilities=core_caps)
-    assert "dalton_cnhk" not in core_rendered
-    assert "researchdata" not in core_rendered
-    assert "DALTON_CAP" not in core_rendered
-    assert "cninfo.com.cn" in core_rendered and "hkexnews.hk" in core_rendered
-
-    # 2. Everflow -> `from tools import dalton_cnhk`
-    _set_profile_env(monkeypatch, "everflow")
-    ev_caps = effective_capabilities()
-    b4_rendered = ca_mod.assemble_text(raw, path=skill_path, capabilities=ev_caps)
-    assert "from tools import dalton_cnhk" in b4_rendered
-    assert "dalton_cnhk.filings(" in b4_rendered
-    assert "tools.researchdata" not in b4_rendered
-
-    # 4. Verify package_release.sh's embedded Everflow-block stripper cleans the exported file
-    pkg_sh = (REPO_ROOT / "scripts/standalone/package_release.sh").read_text(encoding="utf-8")
-    m = re.search(r'python3 - "\$\{EXPORT_ROOT\}/plugins" <<\'PY\'\n(.*?)\nPY', pkg_sh, re.DOTALL)
-    assert m is not None, "package_release.sh plugin stripper snippet not found"
-    fake_plugins = tmp_path / "plugins" / "dalton" / "skills" / "dalton-daily-filing-alert"
-    fake_plugins.mkdir(parents=True)
-    exported_md = fake_plugins / "SKILL.md"
-    exported_md.write_text(raw, encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, "-c", m.group(1), str(tmp_path / "plugins")],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert proc.returncode == 0
-    exported_text = exported_md.read_text(encoding="utf-8")
-    assert "dalton_cnhk" not in exported_text
-    assert "researchdata" not in exported_text
-    assert "DALTON_CAP" not in exported_text
-    assert "cninfo.com.cn" in exported_text and "hkexnews.hk" in exported_text
 
 
 def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_strips_b4(
@@ -1245,15 +1125,19 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
     # 2. Everflow partial discovery (alphaengine mounted, cnhk NOT mounted) -> trims `cn_hk` per connector
     _set_profile_env(monkeypatch, "everflow")
     ev_caps = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
-    dfa_path = REPO_ROOT / "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md"
-    dfa_partial = ca_mod.assemble_text(
-        dfa_path.read_text(encoding="utf-8"),
-        path=dfa_path,
+    synthetic_path = tmp_path / "synthetic_filing_gate.md"
+    synthetic_path.write_text(
+        "<!-- DALTON_CAP:cn_hk -->dalton_cnhk<!-- DALTON_CAP_ELSE -->cninfo.com.cn<!-- /DALTON_CAP -->",
+        encoding="utf-8",
+    )
+    partial_out = ca_mod.assemble_text(
+        synthetic_path.read_text(encoding="utf-8"),
+        path=synthetic_path,
         capabilities=ev_caps,
         discovered_servers={"dalton_alphaengine": {"enabled": True, "tools": ["search_library"]}},
     )
-    assert "dalton_cnhk" not in dfa_partial
-    assert "cninfo.com.cn" in dfa_partial
+    assert "dalton_cnhk" not in partial_out
+    assert "cninfo.com.cn" in partial_out
 
     # 3. package_release.sh embedded stripper removes Everflow-only capability blocks across ALL Core-kept skills & workflows
     pkg_sh = (REPO_ROOT / "scripts/standalone/package_release.sh").read_text(encoding="utf-8")
@@ -1285,169 +1169,6 @@ def test_r3_core_profile_discord_history_does_not_enable_b4_and_package_export_s
         for tok in everflow_only_connectors:
             assert tok not in txt, f"Core export {rel} still mentions {tok}"
         assert "`x-timeline`" not in txt, f"Core export {rel} still mentions `x-timeline`"
-
-
-def test_r3_weekly_plan_cutover_config_precedence_sec_independent_and_both_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Codex R2 L7 & Grok R2 L16/L19: Cutover state restricts allowable entries (rollback ignores
-    stale B4 config), workspace config confirms specific server availability (missing server is NOT
-    marked active by cutover state), SEC checks `dalton_sec` independently, and both-unavailable is handled."""
-    import argparse
-    import datetime as dt
-
-    ct = _load_module(
-        "_r3_ct",
-        REPO_ROOT / "plugins/dalton/skills/dalton-conventions/scripts/connector_transport.py",
-    )
-    gcw = _load_module(
-        "_r3_gcw",
-        REPO_ROOT / "plugins/dalton/skills/dalton-global-consumer-weekly/scripts/global_consumer_weekly.py",
-    )
-    mw_scripts = str(REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts")
-    if mw_scripts not in sys.path:
-        sys.path.insert(0, mw_scripts)
-    mw = _load_module(
-        "_r3_mw",
-        REPO_ROOT / "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py",
-    )
-    monkeypatch.setattr(
-        gcw,
-        "build_index",
-        lambda _as_of: {
-            "subsectors": [],
-            "as_of_anchor": "2026-11-27",
-            "requested_as_of": "2026-11-27",
-            "price_as_of": "2026-11-27",
-            "holiday_note": "",
-            "missing_count": 0,
-            "market_as_of": {},
-        },
-    )
-    monkeypatch.setattr(gcw, "read_checkpoints", lambda: [])
-
-    # 1. Core profile with a config listing Everflow commercial servers -> MUST NOT output Everflow B4!
-    stale_b4_cfg = tmp_path / "stale_b4.json"
-    stale_b4_cfg.write_text(
-        json.dumps(
-            {
-                "dalton_profile": "core",
-                "servers": {
-                    "dalton_alphaengine": {"enabled": True},
-                    "dalton_community": {"enabled": True},
-                    "dalton_sec": {"enabled": True},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    _set_profile_env(monkeypatch, "core")
-    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(stale_b4_cfg))
-    assert ct.is_batch4_server_active("dalton_alphaengine") is False
-    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
-    assert ct.resolve_batch4_plan_entry("dalton_sec") == "dedicated"
-    mw_core = mw.build_plan(dt.date(2026, 11, 27))
-    assert mw_core["alphaengine"][0]["call"]["unavailable"] is True
-    assert "route" not in mw_core["alphaengine"][0]["call"]
-
-    # 2. Everflow with ONLY dalton_sec mounted (missing alphaengine & community) ->
-    #    SEC emits dalton_sec.list_filings, while AlphaEngine & Community are unavailable (never legacy)!
-    sec_only_cfg = tmp_path / "sec_only.json"
-    sec_only_cfg.write_text(
-        json.dumps({"servers": {"dalton_sec": {"enabled": True}}}),
-        encoding="utf-8",
-    )
-    _set_profile_env(monkeypatch, "everflow")
-    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(sec_only_cfg))
-    assert ct.resolve_batch4_plan_entry("dalton_sec") == "dedicated"
-    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
-    assert ct.is_batch4_server_active("dalton_alphaengine") is False
-
-    gcw.cmd_plan(argparse.Namespace(as_of="2026-11-27", focus=3))
-    gcw_out = json.loads(capsys.readouterr().out)
-    next_joined = "\n".join(gcw_out["next"])
-    assert "dalton_sec.list_filings(" in next_joined
-    assert 'finance(route="sec"' not in next_joined
-    assert "dalton_alphaengine.search_library(" not in next_joined
-    assert 'research(route="alphaengine"' not in next_joined
-    assert "跳过卖方库检索" in next_joined
-    assert "跳过 last30days" in next_joined
-
-    # 3. Both entries unavailable (empty servers config under Everflow) -> SEC, AE, mark_weekly handle cleanly
-    empty_cfg = tmp_path / "empty.json"
-    empty_cfg.write_text(json.dumps({"servers": {}}), encoding="utf-8")
-    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(empty_cfg))
-    assert ct.resolve_batch4_plan_entry("dalton_sec") == "unavailable"
-    assert ct.resolve_batch4_plan_entry("dalton_alphaengine") == "unavailable"
-    gcw.cmd_plan(argparse.Namespace(as_of="2026-11-27", focus=3))
-    gcw_empty = "\n".join(json.loads(capsys.readouterr().out)["next"])
-    assert "dalton_sec.list_filings(" not in gcw_empty
-    assert 'finance(route="sec"' not in gcw_empty
-    assert "改用公开 SEC EDGAR" in gcw_empty
-
-    mw_unavail = mw.build_plan(dt.date(2026, 11, 27))
-    assert mw_unavail["alphaengine"][0]["call"]["unavailable"] is True
-    assert mw_unavail["get_document"]["unavailable"] is True
-    res_unavail = mw._call_research(mw_unavail["alphaengine"][0]["call"])
-    assert res_unavail["ok"] is False and res_unavail["error"] == "alphaengine_connector_unavailable"
-
-
-def test_r3_daily_filing_alert_and_humanoid_robot_prose_cutover_and_core_clean(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Grok R2 L15 & L17: Prose (intro, window, retry, failure, scope) switches alongside code blocks."""
-    from src.dalton.profile import DeploymentProfile
-
-    dfa_path = REPO_ROOT / "plugins/dalton/skills/dalton-daily-filing-alert/SKILL.md"
-    hrw_path = REPO_ROOT / "plugins/dalton/skills/dalton-humanoid-robot-weekly/SKILL.md"
-    dfa_raw = dfa_path.read_text(encoding="utf-8")
-    hrw_raw = hrw_path.read_text(encoding="utf-8")
-
-    # 1. Everflow: prose matches dedicated connectors with zero `finance` / `community`
-    _set_profile_env(monkeypatch, "everflow")
-    ev_caps = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
-    dfa_b4 = ca_mod.assemble_text(dfa_raw, path=dfa_path, capabilities=ev_caps)
-    assert "`finance`" not in dfa_b4
-    assert "`cn-hk`" not in dfa_b4
-    assert "用同样的 `route`、`operation`" not in dfa_b4
-    assert "用同样的 `ticker`、`limit` 再调用 `dalton_cnhk.filings`" in dfa_b4
-    assert "A 股和港股列表来自 `dalton_cnhk.filings`" in dfa_b4
-    assert "A 股与港股的 `dalton_cnhk.filings` 一次都没有写成 raw JSON" in dfa_b4
-
-    hrw_b4 = ca_mod.assemble_text(hrw_raw, path=hrw_path, capabilities=ev_caps)
-    assert "时间线用 `dalton_community.x_timeline`" in hrw_b4
-    assert "时间线用 `community`" not in hrw_b4
-
-    # 2. Core profile: daily-filing-alert has zero `finance` / `dalton_cnhk` / `cn-hk` even in failure & scope sections
-    _set_profile_env(monkeypatch, "core")
-    core_caps = effective_capabilities(profile=DeploymentProfile.CORE)
-    dfa_core = ca_mod.assemble_text(dfa_raw, path=dfa_path, capabilities=core_caps)
-    assert "`finance`" not in dfa_core
-    assert "dalton_cnhk" not in dfa_core
-    assert "`cn-hk`" not in dfa_core
-    assert "公开公告通道" in dfa_core
-    assert "公开公告检索" in dfa_core
-
-    # 3. Post-retirement: humanoid-robot never emits legacy bridge calls;
-    #    connector capability selects `dalton_community.x_timeline` vs gap notice.
-    _set_profile_env(monkeypatch, "everflow")
-    ev_caps = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
-    hrw_with_comm = ca_mod.assemble_text(hrw_raw, path=hrw_path, capabilities=ev_caps)
-    assert "researchdata." not in hrw_with_comm
-    assert "community(route=" not in hrw_with_comm
-    assert "时间线用 `dalton_community.x_timeline`" in hrw_with_comm
-
-    hrw_without_comm = ca_mod.assemble_text(
-        hrw_raw,
-        path=hrw_path,
-        capabilities=ev_caps - {CapabilityId.COMMUNITY_SOURCES},
-    )
-    assert "researchdata." not in hrw_without_comm
-    assert "community(route=" not in hrw_without_comm
-    assert "dalton_community.x_timeline" not in hrw_without_comm
-    assert "当前工作区未挂载 `dalton_community`，跳过 `x_timeline`" in hrw_without_comm
 
 
 # ---------------------------------------------------------------------------
@@ -1613,18 +1334,9 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
         assert proc.returncode == 0, f"{script_rel} failed: {proc.stdout}\n{proc.stderr}"
         return json.loads(proc.stdout)
 
-    hrw_rel = "plugins/dalton/skills/dalton-humanoid-robot-weekly/scripts/humanoid_robot_weekly.py"
     mw_rel = "plugins/dalton/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py"
 
     # (a) Unstamped workspace config with ONLY retired `researchdata` -> unavailable (never legacy!)
-    hrw_unstamped = _run_sandbox_plan(
-        hrw_rel,
-        ["--json", "plan", "--as-of", "2026-11-29"],
-        {"schema_version": 1, "servers": {"researchdata": {"enabled": True}}},
-    )
-    assert hrw_unstamped["tool_calls"]["x_timeline"][0].get("unavailable") is True
-    assert "route" not in hrw_unstamped["tool_calls"]["x_timeline"][0]
-
     mw_unstamped = _run_sandbox_plan(
         mw_rel,
         ["--workspace-dir", str(tmp_path), "--json", "plan", "--end", "2026-11-29"],
@@ -1637,14 +1349,6 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
 
     # (b) Unstamped config without importable src.dalton fails closed to `core`:
     #     Everflow commercial connectors stay unavailable while public `dalton_sec` remains allowed.
-    hrw_unstamped_b4 = _run_sandbox_plan(
-        hrw_rel,
-        ["--json", "plan", "--as-of", "2026-11-29"],
-        {"schema_version": 1, "servers": {"dalton_community": {"enabled": True}, "dalton_sec": {"enabled": True}}},
-    )
-    assert hrw_unstamped_b4["tool_calls"]["x_timeline"][0].get("unavailable") is True
-    assert "route" not in hrw_unstamped_b4["tool_calls"]["x_timeline"][0]
-
     ct_script = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/scripts/connector_transport.py"
     unstamped_cfg_path = tmp_path / ".agents" / "tools" / "mcp_client_config.json"
     unstamped_cfg_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1691,9 +1395,9 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
     }
 
     # (c) Stamped everflow with only retired `researchdata` -> unavailable (never legacy!)
-    hrw_rollback = _run_sandbox_plan(
-        hrw_rel,
-        ["--json", "plan", "--as-of", "2026-11-29"],
+    mw_rollback = _run_sandbox_plan(
+        mw_rel,
+        ["--workspace-dir", str(tmp_path), "--json", "plan", "--end", "2026-11-29"],
         {
             "schema_version": 1,
             "dalton_profile": "everflow",
@@ -1702,23 +1406,10 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
             },
         },
     )
-    assert hrw_rollback["tool_calls"]["x_timeline"][0].get("unavailable") is True
-    assert "route" not in hrw_rollback["tool_calls"]["x_timeline"][0]
+    assert mw_rollback["alphaengine"][0]["call"].get("unavailable") is True
+    assert "route" not in mw_rollback["alphaengine"][0]["call"]
 
     # (d) Stamped everflow (without dalton_cutover_state) with dedicated servers -> dedicated calls!
-    hrw_b4 = _run_sandbox_plan(
-        hrw_rel,
-        ["--json", "plan", "--as-of", "2026-11-29"],
-        {
-            "schema_version": 1,
-            "dalton_profile": "everflow",
-            "servers": {"dalton_community": {"enabled": True}},
-        },
-    )
-    assert hrw_b4["tool_calls"]["x_timeline"][0].get("connector") == "dalton_community"
-    assert hrw_b4["tool_calls"]["x_timeline"][0].get("tool") == "x_timeline"
-    assert hrw_b4["tool_calls"]["x_timeline"][0].get("unavailable") is not True
-
     mw_b4 = _run_sandbox_plan(
         mw_rel,
         ["--workspace-dir", str(tmp_path), "--json", "plan", "--end", "2026-11-29"],
@@ -1734,16 +1425,16 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
     assert mw_b4["get_document"]["tool"] == "get_document"
 
     # (e) Stamped core (without dalton_cutover_state) -> unavailable (never legacy, never Everflow)
-    hrw_core = _run_sandbox_plan(
-        hrw_rel,
-        ["--json", "plan", "--as-of", "2026-11-29"],
+    mw_core = _run_sandbox_plan(
+        mw_rel,
+        ["--workspace-dir", str(tmp_path), "--json", "plan", "--end", "2026-11-29"],
         {
             "schema_version": 1,
             "dalton_profile": "core",
             "servers": {"dalton_sec": {"enabled": True}},
         },
     )
-    assert hrw_core["tool_calls"]["x_timeline"][0].get("unavailable") is True
+    assert mw_core["alphaengine"][0]["call"].get("unavailable") is True
 
 
 def test_r4_core_discord_history_gating_and_package_export(
@@ -1814,55 +1505,16 @@ def test_r4_content_assembly_b4_partial_and_zero_commercial_discovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Codex R3 Row 10 (Medium):
-    Individual connector capabilities gate each tool's instructions:
-    - Partial mount (only `dalton_alphaengine` discovered): humanoid-robot-weekly keeps
-      `dalton_alphaengine.get_document`, hides unmounted `dalton_community.x_timeline` behind a
-      gap notice, and NEVER emits retired legacy calls.
-    - Zero commercial connectors discovered (only public `dalton_sec` + `dalton_discord_history`):
-      humanoid-robot-weekly emits gap notices for both AlphaEngine and Community and NEVER falls
-      back to retired legacy `research(route="alphaengine", ...)` or `community(route="x-timeline", ...)`.
+    Individual connector capabilities gate kept skills and configs via `discovered_servers`:
+    - `dalton-thesis-delta/SKILL.md` and `config/default-thresholds.json` toggle sellside library steps.
+    - `dalton-bullbear-tracker/config/{META,ANT}.json` prune `alphaengine`, `x`, and `sec` by discovery.
     """
     from src.dalton.profile import DeploymentProfile
-
-    hrw_path = REPO_ROOT / "plugins/dalton/skills/dalton-humanoid-robot-weekly/SKILL.md"
-    hrw_raw = hrw_path.read_text(encoding="utf-8")
 
     _set_profile_env(monkeypatch, "everflow")
     ev_caps = effective_capabilities(profile=DeploymentProfile.EVERFLOW)
 
-    # 1. Partial discovery: ONLY dalton_alphaengine mounted (dalton_community absent)
-    partial = ca_mod.assemble_text(
-        hrw_raw,
-        path=hrw_path,
-        capabilities=ev_caps,
-        discovered_servers={
-            "dalton_alphaengine": {"enabled": True, "tools": ["search_library", "get_document"]},
-        },
-    )
-    assert "dalton_alphaengine.get_document" in partial
-    assert "dalton_community.x_timeline" not in partial
-    assert "未挂载 `dalton_community`" in partial
-    assert 'route="x-timeline"' not in partial
-    assert 'route="alphaengine"' not in partial
-
-    # 2. Zero commercial connectors (only dalton_sec + dalton_discord_history)
-    zero_comm = ca_mod.assemble_text(
-        hrw_raw,
-        path=hrw_path,
-        capabilities=ev_caps,
-        discovered_servers={
-            "dalton_sec": {"enabled": True, "tools": ["list_filings"]},
-            "dalton_discord_history": {"enabled": True, "tools": ["research"]},
-        },
-    )
-    assert "dalton_alphaengine.get_document" not in zero_comm
-    assert "dalton_community.x_timeline" not in zero_comm
-    assert "未挂载 `dalton_alphaengine`" in zero_comm
-    assert "未挂载 `dalton_community`" in zero_comm
-    assert 'route="x-timeline"' not in zero_comm
-    assert 'route="alphaengine"' not in zero_comm
-
-    # 2b. `dalton-thesis-delta` follows discovered independent connectors (no legacy bridge required)
+    # `dalton-thesis-delta` follows discovered independent connectors (no legacy bridge required)
     td_skill_path = REPO_ROOT / "plugins/dalton/skills/dalton-thesis-delta/SKILL.md"
     td_raw = td_skill_path.read_text(encoding="utf-8")
     td_thr_path = REPO_ROOT / "plugins/dalton/skills/dalton-thesis-delta/config/default-thresholds.json"
@@ -1903,9 +1555,8 @@ def test_r4_content_assembly_b4_partial_and_zero_commercial_discovery(
     assert "collect.py commit" not in td_zero
     assert "公开新闻与公开披露" in td_zero
 
-    # 2c. `dalton-bullbear-tracker/config/*.json` prunes `alphaengine` and `x` from the
-    #     discovery-filtered capability set (`sec` keeps its config value):
-    #     `sources.x` is False when `dalton_community` is not discovered and True when it is discovered.
+    # `dalton-bullbear-tracker/config/*.json` prunes `alphaengine` and `x` from the
+    # discovery-filtered capability set (`sec` keeps its config value).
     for cfg_name, explicit_x in (("META.json", False), ("ANT.json", True)):
         bbt_cfg_path = REPO_ROOT / "plugins/dalton/skills/dalton-bullbear-tracker/config" / cfg_name
         bbt_cfg_raw = bbt_cfg_path.read_text(encoding="utf-8")
@@ -1946,22 +1597,11 @@ def test_r4_content_assembly_b4_partial_and_zero_commercial_discovery(
         assert "_dalton_cap_alphaengine" not in bbt_cfg_with_comm
         assert bbt_cfg_with_comm["sources"].get("sec", True) is True
 
-        # No dedicated connector discovered: `sec` is off too, so collect does not stop on a missing transport.
         bbt_cfg_none = json.loads(
             ca_mod.assemble_text(bbt_cfg_raw, path=bbt_cfg_path, capabilities=ev_caps, discovered_servers={})
         )
         assert bbt_cfg_none["sources"]["sec"] is False
         assert bbt_cfg_none["sources"]["x"] is False
-
-    # 3. Legacy `researchdata` alone in discovered_servers never re-enables legacy bridge calls
-    steady = ca_mod.assemble_text(
-        hrw_raw,
-        path=hrw_path,
-        capabilities=ev_caps,
-        discovered_servers={"researchdata": {"enabled": True, "tools": ["research", "community"]}},
-    )
-    assert 'research(route="alphaengine"' not in steady
-    assert 'route="x-timeline"' not in steady
 
 
 def test_r5_short_screen_four_dimensions_public_fallback(

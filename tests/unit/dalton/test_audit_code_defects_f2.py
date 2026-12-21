@@ -39,13 +39,11 @@ WS_ID = "22222222-2222-4222-8222-222222222222"
 USER_ID = "user-1"
 _MOVE_QUANT = REPO_ROOT / "plugins/dalton/skills/dalton-stock-move/scripts/move_quant.py"
 _CARD_IO = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/scripts/card_io.py"
-_X_SCRIPT = REPO_ROOT / "plugins/dalton/skills/dalton-x-accounts-daily/scripts/x_accounts_daily.py"
 _STOCK_SKILL = REPO_ROOT / "plugins/dalton/skills/dalton-stock-move/SKILL.md"
 _CONV_SKILL = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/SKILL.md"
 _EVENT_VERDICTS = (
     REPO_ROOT / "plugins/dalton/skills/dalton-conventions/references/event-verdicts.md"
 )
-_X_SKILL = REPO_ROOT / "plugins/dalton/skills/dalton-x-accounts-daily/SKILL.md"
 _VERDICT_SCHEMA = REPO_ROOT / "src/dalton/knowledge/schemas/verdict.schema.json"
 
 
@@ -618,30 +616,6 @@ def test_card_conflict_names_recovery_and_has_no_delete_entry() -> None:
     assert "def delete_card" not in source
     assert "版本流程" not in source
     assert "report_conflict" not in source
-
-    x_source = _X_SCRIPT.read_text(encoding="utf-8")
-    assert "def delete_card" not in x_source
-    assert "版本流程" not in x_source
-    assert "report_conflict" not in x_source
-    assert "summary.md" in x_source
-    assert "card.json" in x_source
-    assert "start_iso" in x_source
-    assert "x-accounts-daily-<summary_date>" in x_source
-
-    text = _X_SKILL.read_text(encoding="utf-8")
-    assert "card_conflict" in text
-    assert "summary.md" in text
-    assert "card.json" in text
-    assert "start_iso" in text
-    assert "end_iso" in text
-    assert "report_run_id" in text
-    assert 'automation_report(action="status", report_run_id=RUN_ID)' in text
-    assert 'automation_report(action="submit"' in text
-    assert "禁止删除或覆盖已有卡片文件" in text
-    assert "unlink" in text
-    assert "content_conflict" in text
-    assert "版本流程" not in text
-    assert "report_conflict" not in text
 
 
 # ── 6. 转写说话人与上传者 ───────────────────────────────────────────

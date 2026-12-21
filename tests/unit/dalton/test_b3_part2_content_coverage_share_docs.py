@@ -95,7 +95,7 @@ class TestContentAssembly:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _set_profile(monkeypatch, "core")
-        content = load_skill_content("dalton-bdc-analyst", [str(DALTON_SKILLS_DIR)])
+        content = load_skill_content("dalton-conventions", [str(DALTON_SKILLS_DIR)])
         assert content is not None
         assert "everflowinv.com" not in content.lower()
         assert "feishu_create_doc" not in content
@@ -107,7 +107,7 @@ class TestContentAssembly:
         assert "researchdata" not in topic.lower()
 
         _set_profile(monkeypatch, "everflow")
-        ef_content = load_skill_content("dalton-bdc-analyst", [str(DALTON_SKILLS_DIR)])
+        ef_content = load_skill_content("dalton-conventions", [str(DALTON_SKILLS_DIR)])
         assert ef_content is not None
         assert "feishu_create_doc" in ef_content
 
@@ -212,7 +212,7 @@ class TestContentAssembly:
 
         for profile in ("everflow", "core"):
             _set_profile(monkeypatch, profile)
-            folder = DiskFolder(DALTON_SKILLS_DIR / "dalton-bdc-analyst", assemble=True)
+            folder = DiskFolder(DALTON_SKILLS_DIR / "dalton-conventions", assemble=True)
             files = dict(folder.files)
             raw_bytes = folder.read("SKILL.md")
             assert raw_bytes is not None

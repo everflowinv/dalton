@@ -1,0 +1,7455 @@
+{
+  "companies": [
+    {
+      "id": "000333.SZ",
+      "tickers": [
+        "000333.SZ",
+        "000333"
+      ],
+      "aliases": [
+        "美的集团"
+      ]
+    },
+    {
+      "id": "000430.SZ",
+      "tickers": [
+        "000430.SZ",
+        "000430"
+      ],
+      "aliases": [
+        "张家界"
+      ]
+    },
+    {
+      "id": "000524.SZ",
+      "tickers": [
+        "000524.SZ",
+        "000524"
+      ],
+      "aliases": [
+        "岭南控股"
+      ]
+    },
+    {
+      "id": "000526.SZ",
+      "tickers": [
+        "000526.SZ",
+        "000526"
+      ],
+      "aliases": [
+        "学大教育"
+      ]
+    },
+    {
+      "id": "000555.SZ",
+      "tickers": [
+        "000555.SZ",
+        "000555"
+      ],
+      "aliases": [
+        "神州信息",
+        "Digital China Info"
+      ]
+    },
+    {
+      "id": "000568.SZ",
+      "tickers": [
+        "000568.SZ",
+        "000568"
+      ],
+      "aliases": [
+        "泸州老窖"
+      ]
+    },
+    {
+      "id": "000596.SZ",
+      "tickers": [
+        "000596.SZ",
+        "000596"
+      ],
+      "aliases": [
+        "古井贡酒"
+      ]
+    },
+    {
+      "id": "000651.SZ",
+      "tickers": [
+        "000651.SZ",
+        "000651"
+      ],
+      "aliases": [
+        "格力电器"
+      ]
+    },
+    {
+      "id": "000729.SZ",
+      "tickers": [
+        "000729.SZ",
+        "000729"
+      ],
+      "aliases": [
+        "燕京啤酒"
+      ]
+    },
+    {
+      "id": "000799.SZ",
+      "tickers": [
+        "000799.SZ",
+        "000799"
+      ],
+      "aliases": [
+        "酒鬼酒"
+      ]
+    },
+    {
+      "id": "000858.SZ",
+      "tickers": [
+        "000858.SZ",
+        "000858"
+      ],
+      "aliases": [
+        "五粮液"
+      ]
+    },
+    {
+      "id": "000888.SZ",
+      "tickers": [
+        "000888.SZ",
+        "000888"
+      ],
+      "aliases": [
+        "峨眉山A"
+      ]
+    },
+    {
+      "id": "000910.SZ",
+      "tickers": [
+        "000910.SZ",
+        "000910"
+      ],
+      "aliases": [
+        "大亚圣象"
+      ]
+    },
+    {
+      "id": "000921.SZ",
+      "tickers": [
+        "000921.SZ",
+        "000921"
+      ],
+      "aliases": [
+        "海信家电"
+      ]
+    },
+    {
+      "id": "000938.SZ",
+      "tickers": [
+        "000938.SZ",
+        "000938"
+      ],
+      "aliases": [
+        "紫光股份",
+        "Unisplendour"
+      ]
+    },
+    {
+      "id": "000963.SZ",
+      "tickers": [
+        "000963.SZ",
+        "000963"
+      ],
+      "aliases": [
+        "华东医药"
+      ]
+    },
+    {
+      "id": "001206.SZ",
+      "tickers": [
+        "001206.SZ",
+        "001206"
+      ],
+      "aliases": [
+        "依依股份"
+      ]
+    },
+    {
+      "id": "001215.SZ",
+      "tickers": [
+        "001215.SZ",
+        "001215"
+      ],
+      "aliases": [
+        "千味央厨"
+      ]
+    },
+    {
+      "id": "001323.SZ",
+      "tickers": [
+        "001323.SZ",
+        "001323"
+      ],
+      "aliases": [
+        "慕思股份"
+      ]
+    },
+    {
+      "id": "001328.SZ",
+      "tickers": [
+        "001328.SZ",
+        "001328"
+      ],
+      "aliases": [
+        "登康口腔"
+      ]
+    },
+    {
+      "id": "0020.HK",
+      "tickers": [
+        "0020.HK",
+        "00020"
+      ],
+      "aliases": [
+        "商汤",
+        "SenseTime"
+      ]
+    },
+    {
+      "id": "002032.SZ",
+      "tickers": [
+        "002032.SZ",
+        "002032"
+      ],
+      "aliases": [
+        "苏泊尔"
+      ]
+    },
+    {
+      "id": "002033.SZ",
+      "tickers": [
+        "002033.SZ",
+        "002033"
+      ],
+      "aliases": [
+        "丽江股份"
+      ]
+    },
+    {
+      "id": "002035.SZ",
+      "tickers": [
+        "002035.SZ",
+        "002035"
+      ],
+      "aliases": [
+        "华帝股份"
+      ]
+    },
+    {
+      "id": "002063.SZ",
+      "tickers": [
+        "002063.SZ",
+        "002063"
+      ],
+      "aliases": [
+        "远光软件",
+        "YGSoft"
+      ]
+    },
+    {
+      "id": "002065.SZ",
+      "tickers": [
+        "002065.SZ",
+        "002065"
+      ],
+      "aliases": [
+        "东华软件",
+        "DCITS"
+      ]
+    },
+    {
+      "id": "002153.SZ",
+      "tickers": [
+        "002153.SZ",
+        "002153"
+      ],
+      "aliases": [
+        "石基信息",
+        "Shiji Group",
+        "Shiji"
+      ]
+    },
+    {
+      "id": "002154.SZ",
+      "tickers": [
+        "002154.SZ",
+        "002154"
+      ],
+      "aliases": [
+        "报喜鸟"
+      ]
+    },
+    {
+      "id": "002186.SZ",
+      "tickers": [
+        "002186.SZ",
+        "002186"
+      ],
+      "aliases": [
+        "全聚德"
+      ]
+    },
+    {
+      "id": "002212.SZ",
+      "tickers": [
+        "002212.SZ",
+        "002212"
+      ],
+      "aliases": [
+        "天融信",
+        "Topsec"
+      ]
+    },
+    {
+      "id": "002216.SZ",
+      "tickers": [
+        "002216.SZ",
+        "002216"
+      ],
+      "aliases": [
+        "三全食品"
+      ]
+    },
+    {
+      "id": "002230.SZ",
+      "tickers": [
+        "002230.SZ",
+        "002230"
+      ],
+      "aliases": [
+        "科大讯飞",
+        "iFlytek"
+      ]
+    },
+    {
+      "id": "002242.SZ",
+      "tickers": [
+        "002242.SZ",
+        "002242"
+      ],
+      "aliases": [
+        "九阳股份"
+      ]
+    },
+    {
+      "id": "002268.SZ",
+      "tickers": [
+        "002268.SZ",
+        "002268"
+      ],
+      "aliases": [
+        "电科网安",
+        "CETC Cyber"
+      ]
+    },
+    {
+      "id": "002292.SZ",
+      "tickers": [
+        "002292.SZ",
+        "002292"
+      ],
+      "aliases": [
+        "奥飞娱乐"
+      ]
+    },
+    {
+      "id": "002304.SZ",
+      "tickers": [
+        "002304.SZ",
+        "002304"
+      ],
+      "aliases": [
+        "洋河股份"
+      ]
+    },
+    {
+      "id": "002315.SZ",
+      "tickers": [
+        "002315.SZ",
+        "002315"
+      ],
+      "aliases": [
+        "焦点科技",
+        "Focus Technology"
+      ]
+    },
+    {
+      "id": "002345.SZ",
+      "tickers": [
+        "002345.SZ",
+        "002345"
+      ],
+      "aliases": [
+        "潮宏基"
+      ]
+    },
+    {
+      "id": "002368.SZ",
+      "tickers": [
+        "002368.SZ",
+        "002368"
+      ],
+      "aliases": [
+        "太极股份",
+        "Taiji Computer",
+        "Taiji"
+      ]
+    },
+    {
+      "id": "002410.SZ",
+      "tickers": [
+        "002410.SZ",
+        "002410"
+      ],
+      "aliases": [
+        "广联达",
+        "Glodon"
+      ]
+    },
+    {
+      "id": "002419.SZ",
+      "tickers": [
+        "002419.SZ",
+        "002419"
+      ],
+      "aliases": [
+        "天虹股份"
+      ]
+    },
+    {
+      "id": "002439.SZ",
+      "tickers": [
+        "002439.SZ",
+        "002439"
+      ],
+      "aliases": [
+        "启明星辰",
+        "Venustech"
+      ]
+    },
+    {
+      "id": "002461.SZ",
+      "tickers": [
+        "002461.SZ",
+        "002461"
+      ],
+      "aliases": [
+        "珠江啤酒"
+      ]
+    },
+    {
+      "id": "002507.SZ",
+      "tickers": [
+        "002507.SZ",
+        "002507"
+      ],
+      "aliases": [
+        "涪陵榨菜"
+      ]
+    },
+    {
+      "id": "002508.SZ",
+      "tickers": [
+        "002508.SZ",
+        "002508"
+      ],
+      "aliases": [
+        "老板电器"
+      ]
+    },
+    {
+      "id": "002511.SZ",
+      "tickers": [
+        "002511.SZ",
+        "002511"
+      ],
+      "aliases": [
+        "中顺洁柔"
+      ]
+    },
+    {
+      "id": "002557.SZ",
+      "tickers": [
+        "002557.SZ",
+        "002557"
+      ],
+      "aliases": [
+        "洽洽食品"
+      ]
+    },
+    {
+      "id": "002563.SZ",
+      "tickers": [
+        "002563.SZ",
+        "002563"
+      ],
+      "aliases": [
+        "森马服饰"
+      ]
+    },
+    {
+      "id": "002568.SZ",
+      "tickers": [
+        "002568.SZ",
+        "002568"
+      ],
+      "aliases": [
+        "百润股份"
+      ]
+    },
+    {
+      "id": "002570.SZ",
+      "tickers": [
+        "002570.SZ",
+        "002570"
+      ],
+      "aliases": [
+        "贝因美"
+      ]
+    },
+    {
+      "id": "002572.SZ",
+      "tickers": [
+        "002572.SZ",
+        "002572"
+      ],
+      "aliases": [
+        "索菲亚"
+      ]
+    },
+    {
+      "id": "002602.SZ",
+      "tickers": [
+        "002602.SZ",
+        "002602"
+      ],
+      "aliases": [
+        "世纪华通",
+        "Century Huatong"
+      ]
+    },
+    {
+      "id": "002612.SZ",
+      "tickers": [
+        "002612.SZ",
+        "002612"
+      ],
+      "aliases": [
+        "朗姿股份"
+      ]
+    },
+    {
+      "id": "002695.SZ",
+      "tickers": [
+        "002695.SZ",
+        "002695"
+      ],
+      "aliases": [
+        "煌上煌"
+      ]
+    },
+    {
+      "id": "002701.SZ",
+      "tickers": [
+        "002701.SZ",
+        "002701"
+      ],
+      "aliases": [
+        "奥瑞金"
+      ]
+    },
+    {
+      "id": "002707.SZ",
+      "tickers": [
+        "002707.SZ",
+        "002707"
+      ],
+      "aliases": [
+        "众信旅游"
+      ]
+    },
+    {
+      "id": "002732.SZ",
+      "tickers": [
+        "002732.SZ",
+        "002732"
+      ],
+      "aliases": [
+        "燕塘乳业"
+      ]
+    },
+    {
+      "id": "002762.SZ",
+      "tickers": [
+        "002762.SZ",
+        "002762"
+      ],
+      "aliases": [
+        "金发拉比"
+      ]
+    },
+    {
+      "id": "002777.SZ",
+      "tickers": [
+        "002777.SZ",
+        "002777"
+      ],
+      "aliases": [
+        "久远银海",
+        "Yinhai"
+      ]
+    },
+    {
+      "id": "002831.SZ",
+      "tickers": [
+        "002831.SZ",
+        "002831"
+      ],
+      "aliases": [
+        "裕同科技"
+      ]
+    },
+    {
+      "id": "002832.SZ",
+      "tickers": [
+        "002832.SZ",
+        "002832"
+      ],
+      "aliases": [
+        "比音勒芬"
+      ]
+    },
+    {
+      "id": "002847.SZ",
+      "tickers": [
+        "002847.SZ",
+        "002847"
+      ],
+      "aliases": [
+        "盐津铺子"
+      ]
+    },
+    {
+      "id": "002862.SZ",
+      "tickers": [
+        "002862.SZ",
+        "002862"
+      ],
+      "aliases": [
+        "实丰文化"
+      ]
+    },
+    {
+      "id": "002867.SZ",
+      "tickers": [
+        "002867.SZ",
+        "002867"
+      ],
+      "aliases": [
+        "周大生"
+      ]
+    },
+    {
+      "id": "002891.SZ",
+      "tickers": [
+        "002891.SZ",
+        "002891"
+      ],
+      "aliases": [
+        "中宠股份"
+      ]
+    },
+    {
+      "id": "002946.SZ",
+      "tickers": [
+        "002946.SZ",
+        "002946"
+      ],
+      "aliases": [
+        "新乳业"
+      ]
+    },
+    {
+      "id": "002959.SZ",
+      "tickers": [
+        "002959.SZ",
+        "002959"
+      ],
+      "aliases": [
+        "小熊电器"
+      ]
+    },
+    {
+      "id": "002987.SZ",
+      "tickers": [
+        "002987.SZ",
+        "002987"
+      ],
+      "aliases": [
+        "京北方",
+        "Northking"
+      ]
+    },
+    {
+      "id": "002991.SZ",
+      "tickers": [
+        "002991.SZ",
+        "002991"
+      ],
+      "aliases": [
+        "甘源食品"
+      ]
+    },
+    {
+      "id": "003000.SZ",
+      "tickers": [
+        "003000.SZ",
+        "003000"
+      ],
+      "aliases": [
+        "劲仔食品"
+      ]
+    },
+    {
+      "id": "003010.SZ",
+      "tickers": [
+        "003010.SZ",
+        "003010"
+      ],
+      "aliases": [
+        "若羽臣"
+      ]
+    },
+    {
+      "id": "0100.HK",
+      "tickers": [
+        "0100.HK",
+        "00100"
+      ],
+      "aliases": [
+        "MiniMax"
+      ]
+    },
+    {
+      "id": "0116.HK",
+      "tickers": [
+        "0116.HK",
+        "00116"
+      ],
+      "aliases": [
+        "周生生"
+      ]
+    },
+    {
+      "id": "0151.HK",
+      "tickers": [
+        "0151.HK",
+        "00151"
+      ],
+      "aliases": [
+        "中国旺旺"
+      ]
+    },
+    {
+      "id": "0168.HK",
+      "tickers": [
+        "0168.HK",
+        "00168"
+      ],
+      "aliases": [
+        "青岛啤酒股份"
+      ]
+    },
+    {
+      "id": "0220.HK",
+      "tickers": [
+        "0220.HK",
+        "00220"
+      ],
+      "aliases": [
+        "统一企业中国"
+      ]
+    },
+    {
+      "id": "0241.HK",
+      "tickers": [
+        "0241.HK",
+        "00241"
+      ],
+      "aliases": [
+        "阿里健康",
+        "Alibaba Health"
+      ]
+    },
+    {
+      "id": "0268.HK",
+      "tickers": [
+        "0268.HK",
+        "00268"
+      ],
+      "aliases": [
+        "金蝶国际",
+        "Kingdee",
+        "金蝶"
+      ]
+    },
+    {
+      "id": "0288.HK",
+      "tickers": [
+        "0288.HK",
+        "00288"
+      ],
+      "aliases": [
+        "万洲国际"
+      ]
+    },
+    {
+      "id": "0291.HK",
+      "tickers": [
+        "0291.HK",
+        "00291"
+      ],
+      "aliases": [
+        "华润啤酒"
+      ]
+    },
+    {
+      "id": "0322.HK",
+      "tickers": [
+        "0322.HK",
+        "00322"
+      ],
+      "aliases": [
+        "康师傅控股"
+      ]
+    },
+    {
+      "id": "0325.HK",
+      "tickers": [
+        "0325.HK",
+        "00325"
+      ],
+      "aliases": [
+        "布鲁可"
+      ]
+    },
+    {
+      "id": "0345.HK",
+      "tickers": [
+        "0345.HK",
+        "00345"
+      ],
+      "aliases": [
+        "维他奶国际"
+      ]
+    },
+    {
+      "id": "0354.HK",
+      "tickers": [
+        "0354.HK",
+        "00354"
+      ],
+      "aliases": [
+        "中软国际",
+        "Chinasoft International",
+        "中国软件国际",
+        "Chinasoft"
+      ]
+    },
+    {
+      "id": "0506.HK",
+      "tickers": [
+        "0506.HK",
+        "00506"
+      ],
+      "aliases": [
+        "中国食品"
+      ]
+    },
+    {
+      "id": "0520.HK",
+      "tickers": [
+        "0520.HK",
+        "00520"
+      ],
+      "aliases": [
+        "呷哺呷哺"
+      ]
+    },
+    {
+      "id": "0551.HK",
+      "tickers": [
+        "0551.HK",
+        "00551"
+      ],
+      "aliases": [
+        "裕元集团"
+      ]
+    },
+    {
+      "id": "0590.HK",
+      "tickers": [
+        "0590.HK",
+        "00590"
+      ],
+      "aliases": [
+        "六福集团"
+      ]
+    },
+    {
+      "id": "0669.HK",
+      "tickers": [
+        "0669.HK",
+        "00669"
+      ],
+      "aliases": [
+        "创科实业"
+      ]
+    },
+    {
+      "id": "0700.HK",
+      "tickers": [
+        "00700"
+      ]
+    },
+    {
+      "id": "0772.HK",
+      "tickers": [
+        "0772.HK",
+        "00772"
+      ],
+      "aliases": [
+        "阅文集团",
+        "China Literature"
+      ]
+    },
+    {
+      "id": "0777.HK",
+      "tickers": [
+        "0777.HK",
+        "00777"
+      ],
+      "aliases": [
+        "网龙",
+        "NetDragon"
+      ]
+    },
+    {
+      "id": "0780.HK",
+      "tickers": [
+        "0780.HK",
+        "00780"
+      ],
+      "aliases": [
+        "同程旅行",
+        "Tongcheng Travel"
+      ]
+    },
+    {
+      "id": "0788.HK",
+      "tickers": [
+        "00788"
+      ]
+    },
+    {
+      "id": "0839.HK",
+      "tickers": [
+        "0839.HK",
+        "00839"
+      ],
+      "aliases": [
+        "中教控股"
+      ]
+    },
+    {
+      "id": "0861.HK",
+      "tickers": [
+        "0861.HK",
+        "00861"
+      ],
+      "aliases": [
+        "神州控股",
+        "Digital China Holdings",
+        "Digital China"
+      ]
+    },
+    {
+      "id": "0909.HK",
+      "tickers": [
+        "0909.HK",
+        "00909"
+      ],
+      "aliases": [
+        "明源云",
+        "Mingyuan Cloud"
+      ]
+    },
+    {
+      "id": "1024.HK",
+      "tickers": [
+        "1024.HK",
+        "01024"
+      ],
+      "aliases": [
+        "快手",
+        "Kuaishou",
+        "快手-W"
+      ]
+    },
+    {
+      "id": "1044.HK",
+      "tickers": [
+        "1044.HK",
+        "01044"
+      ],
+      "aliases": [
+        "恒安国际"
+      ]
+    },
+    {
+      "id": "1070.HK",
+      "tickers": [
+        "1070.HK",
+        "01070"
+      ],
+      "aliases": [
+        "TCL电子"
+      ]
+    },
+    {
+      "id": "1086.HK",
+      "tickers": [
+        "1086.HK",
+        "01086"
+      ],
+      "aliases": [
+        "好孩子国际"
+      ]
+    },
+    {
+      "id": "1112.HK",
+      "tickers": [
+        "1112.HK",
+        "01112"
+      ],
+      "aliases": [
+        "H&H国际控股"
+      ]
+    },
+    {
+      "id": "1117.HK",
+      "tickers": [
+        "1117.HK",
+        "01117"
+      ],
+      "aliases": [
+        "现代牧业"
+      ]
+    },
+    {
+      "id": "1179.HK",
+      "tickers": [
+        "1179.HK",
+        "01179"
+      ],
+      "aliases": [
+        "华住集团-S"
+      ]
+    },
+    {
+      "id": "1234.HK",
+      "tickers": [
+        "1234.HK",
+        "01234"
+      ],
+      "aliases": [
+        "中国利郎"
+      ]
+    },
+    {
+      "id": "1318.HK",
+      "tickers": [
+        "1318.HK",
+        "01318"
+      ],
+      "aliases": [
+        "毛戈平"
+      ]
+    },
+    {
+      "id": "1357.HK",
+      "tickers": [
+        "1357.HK",
+        "01357"
+      ],
+      "aliases": [
+        "美图公司",
+        "Meitu"
+      ]
+    },
+    {
+      "id": "1361.HK",
+      "tickers": [
+        "1361.HK",
+        "01361"
+      ],
+      "aliases": [
+        "361度"
+      ]
+    },
+    {
+      "id": "1364.HK",
+      "tickers": [
+        "1364.HK",
+        "01364"
+      ],
+      "aliases": [
+        "古茗"
+      ]
+    },
+    {
+      "id": "1368.HK",
+      "tickers": [
+        "1368.HK",
+        "01368"
+      ],
+      "aliases": [
+        "特步国际"
+      ]
+    },
+    {
+      "id": "1384.HK",
+      "tickers": [
+        "1384.HK",
+        "01384"
+      ],
+      "aliases": [
+        "滴普科技",
+        "Deepexi"
+      ]
+    },
+    {
+      "id": "1405.HK",
+      "tickers": [
+        "1405.HK",
+        "01405"
+      ],
+      "aliases": [
+        "达势股份"
+      ]
+    },
+    {
+      "id": "1458.HK",
+      "tickers": [
+        "1458.HK",
+        "01458"
+      ],
+      "aliases": [
+        "周黑鸭"
+      ]
+    },
+    {
+      "id": "1675.HK",
+      "tickers": [
+        "1675.HK",
+        "01675"
+      ],
+      "aliases": [
+        "亚信科技",
+        "AsiaInfo"
+      ]
+    },
+    {
+      "id": "1717.HK",
+      "tickers": [
+        "1717.HK",
+        "01717"
+      ],
+      "aliases": [
+        "澳优"
+      ]
+    },
+    {
+      "id": "1769.HK",
+      "tickers": [
+        "1769.HK",
+        "01769"
+      ],
+      "aliases": [
+        "思考乐教育"
+      ]
+    },
+    {
+      "id": "1797.HK",
+      "tickers": [
+        "1797.HK",
+        "01797"
+      ],
+      "aliases": [
+        "东方甄选"
+      ]
+    },
+    {
+      "id": "1810.HK",
+      "tickers": [
+        "1810.HK",
+        "01810"
+      ],
+      "aliases": [
+        "小米",
+        "Xiaomi"
+      ]
+    },
+    {
+      "id": "1833.HK",
+      "tickers": [
+        "1833.HK",
+        "01833"
+      ],
+      "aliases": [
+        "平安好医生",
+        "Ping An Healthcare"
+      ]
+    },
+    {
+      "id": "1860.HK",
+      "tickers": [
+        "1860.HK",
+        "01860"
+      ],
+      "aliases": [
+        "汇量科技",
+        "Mobvista"
+      ]
+    },
+    {
+      "id": "1876.HK",
+      "tickers": [
+        "1876.HK",
+        "01876"
+      ],
+      "aliases": [
+        "百威亚太"
+      ]
+    },
+    {
+      "id": "1880.HK",
+      "tickers": [
+        "1880.HK",
+        "01880"
+      ]
+    },
+    {
+      "id": "1910.HK",
+      "tickers": [
+        "1910.HK",
+        "01910"
+      ],
+      "aliases": [
+        "新秀丽"
+      ]
+    },
+    {
+      "id": "1929.HK",
+      "tickers": [
+        "1929.HK",
+        "01929"
+      ],
+      "aliases": [
+        "周大福"
+      ]
+    },
+    {
+      "id": "2013.HK",
+      "tickers": [
+        "2013.HK",
+        "02013"
+      ],
+      "aliases": [
+        "微盟集团",
+        "Weimob",
+        "微盟"
+      ]
+    },
+    {
+      "id": "2020.HK",
+      "tickers": [
+        "2020.HK",
+        "02020"
+      ],
+      "aliases": [
+        "安踏体育"
+      ]
+    },
+    {
+      "id": "2097.HK",
+      "tickers": [
+        "2097.HK",
+        "02097"
+      ],
+      "aliases": [
+        "蜜雪集团"
+      ]
+    },
+    {
+      "id": "2121.HK",
+      "tickers": [
+        "2121.HK",
+        "02121"
+      ],
+      "aliases": [
+        "创新奇智",
+        "AInnovation"
+      ]
+    },
+    {
+      "id": "2145.HK",
+      "tickers": [
+        "2145.HK",
+        "02145"
+      ],
+      "aliases": [
+        "上美股份"
+      ]
+    },
+    {
+      "id": "2150.HK",
+      "tickers": [
+        "2150.HK",
+        "02150"
+      ],
+      "aliases": [
+        "奈雪的茶"
+      ]
+    },
+    {
+      "id": "2158.HK",
+      "tickers": [
+        "2158.HK",
+        "02158"
+      ],
+      "aliases": [
+        "医渡科技",
+        "Yidu Tech"
+      ]
+    },
+    {
+      "id": "2201.T",
+      "tickers": [
+        "2201.T"
+      ],
+      "aliases": [
+        "Morinaga&Co., Ltd.",
+        "Morinaga&Co.,",
+        "森永制果"
+      ]
+    },
+    {
+      "id": "2206.T",
+      "tickers": [
+        "2206.T"
+      ],
+      "aliases": [
+        "Ezaki Glico Co., Ltd.",
+        "Ezaki Glico",
+        "江崎格力高"
+      ]
+    },
+    {
+      "id": "2212.T",
+      "tickers": [
+        "2212.T"
+      ],
+      "aliases": [
+        "Yamazaki Baking Co., Ltd.",
+        "Yamazaki Baking",
+        "山崎面包"
+      ]
+    },
+    {
+      "id": "2228.HK",
+      "tickers": [
+        "2228.HK",
+        "02228"
+      ],
+      "aliases": [
+        "晶泰科技",
+        "XtalPi"
+      ]
+    },
+    {
+      "id": "2229.T",
+      "tickers": [
+        "2229.T"
+      ],
+      "aliases": [
+        "Calbee, Inc.",
+        "Calbee,",
+        "卡乐比"
+      ]
+    },
+    {
+      "id": "2251.HK",
+      "tickers": [
+        "2251.HK",
+        "02251"
+      ],
+      "aliases": [
+        "鹰瞳科技",
+        "Airdoc"
+      ]
+    },
+    {
+      "id": "2264.T",
+      "tickers": [
+        "2264.T"
+      ],
+      "aliases": [
+        "Morinaga Milk Industry Co., Ltd.",
+        "Morinaga Milk Industry",
+        "森永乳业"
+      ]
+    },
+    {
+      "id": "2266.T",
+      "tickers": [
+        "2266.T"
+      ],
+      "aliases": [
+        "Rokko Butter Co., Ltd.",
+        "Rokko Butter"
+      ]
+    },
+    {
+      "id": "2267.T",
+      "tickers": [
+        "2267.T"
+      ],
+      "aliases": [
+        "Yakult Honsha Co.,Ltd.",
+        "Yakult Honsha",
+        "养乐多"
+      ]
+    },
+    {
+      "id": "2269.HK",
+      "tickers": [
+        "2269.HK",
+        "02269"
+      ],
+      "aliases": [
+        "药明生物",
+        "WuXi Biologics"
+      ]
+    },
+    {
+      "id": "2269.T",
+      "tickers": [
+        "2269.T"
+      ],
+      "aliases": [
+        "Meiji Holdings Co., Ltd.",
+        "Meiji Holdings",
+        "明治控股"
+      ]
+    },
+    {
+      "id": "2270.T",
+      "tickers": [
+        "2270.T"
+      ],
+      "aliases": [
+        "MEGMILK SNOW BRAND Co.,Ltd.",
+        "MEGMILK SNOW BRAND",
+        "雪印梅高乳业"
+      ]
+    },
+    {
+      "id": "2313.HK",
+      "tickers": [
+        "2313.HK",
+        "02313"
+      ],
+      "aliases": [
+        "申洲国际"
+      ]
+    },
+    {
+      "id": "2319.HK",
+      "tickers": [
+        "2319.HK",
+        "02319"
+      ],
+      "aliases": [
+        "蒙牛乳业"
+      ]
+    },
+    {
+      "id": "2331.HK",
+      "tickers": [
+        "2331.HK",
+        "02331"
+      ],
+      "aliases": [
+        "李宁"
+      ]
+    },
+    {
+      "id": "2367.HK",
+      "tickers": [
+        "2367.HK",
+        "02367"
+      ],
+      "aliases": [
+        "巨子生物"
+      ]
+    },
+    {
+      "id": "2392.HK",
+      "tickers": [
+        "2392.HK",
+        "02392"
+      ],
+      "aliases": [
+        "玄武云",
+        "Xuanwu Cloud"
+      ]
+    },
+    {
+      "id": "2400.HK",
+      "tickers": [
+        "2400.HK",
+        "02400"
+      ],
+      "aliases": [
+        "心动公司",
+        "XD Inc",
+        "XD"
+      ]
+    },
+    {
+      "id": "2460.HK",
+      "tickers": [
+        "2460.HK",
+        "02460"
+      ],
+      "aliases": [
+        "华润饮料"
+      ]
+    },
+    {
+      "id": "2501.T",
+      "tickers": [
+        "2501.T"
+      ],
+      "aliases": [
+        "Sapporo Breweries Limited",
+        "Sapporo Breweries",
+        "札幌啤酒"
+      ]
+    },
+    {
+      "id": "2502.T",
+      "tickers": [
+        "2502.T"
+      ],
+      "aliases": [
+        "Asahi Group Holdings, Ltd.",
+        "Asahi Group Holdings,",
+        "朝日集团"
+      ]
+    },
+    {
+      "id": "2503.T",
+      "tickers": [
+        "2503.T"
+      ],
+      "aliases": [
+        "Kirin Holdings Company, Limited",
+        "Kirin Holdings Company,",
+        "麒麟控股"
+      ]
+    },
+    {
+      "id": "2506.HK",
+      "tickers": [
+        "2506.HK",
+        "02506"
+      ],
+      "aliases": [
+        "讯飞医疗",
+        "iFlytek Healthcare"
+      ]
+    },
+    {
+      "id": "2513.HK",
+      "tickers": [
+        "2513.HK",
+        "02513"
+      ],
+      "aliases": [
+        "智谱",
+        "Zhipu AI"
+      ]
+    },
+    {
+      "id": "2517.HK",
+      "tickers": [
+        "2517.HK",
+        "02517"
+      ],
+      "aliases": [
+        "锅圈"
+      ]
+    },
+    {
+      "id": "2531.T",
+      "tickers": [
+        "2531.T"
+      ],
+      "aliases": [
+        "Takara Holdings Inc.",
+        "Takara Holdings"
+      ]
+    },
+    {
+      "id": "2555.HK",
+      "tickers": [
+        "2555.HK",
+        "02555"
+      ],
+      "aliases": [
+        "茶百道"
+      ]
+    },
+    {
+      "id": "2556.HK",
+      "tickers": [
+        "2556.HK",
+        "02556"
+      ],
+      "aliases": [
+        "迈富时",
+        "Marketingforce"
+      ]
+    },
+    {
+      "id": "2579.T",
+      "tickers": [
+        "2579.T"
+      ],
+      "aliases": [
+        "Coca-Cola Bottlers Japan Holdings Inc.",
+        "Coca-Cola Bottlers Japan Holdings",
+        "日本可口可乐瓶装"
+      ]
+    },
+    {
+      "id": "2586.HK",
+      "tickers": [
+        "2586.HK",
+        "02586"
+      ],
+      "aliases": [
+        "多点数智",
+        "DPC Dash"
+      ]
+    },
+    {
+      "id": "2587.T",
+      "tickers": [
+        "2587.T"
+      ],
+      "aliases": [
+        "Suntory Beverage & Food Limited",
+        "Suntory Beverage & Food",
+        "三得利饮料食品"
+      ]
+    },
+    {
+      "id": "2589.HK",
+      "tickers": [
+        "2589.HK",
+        "02589"
+      ],
+      "aliases": [
+        "沪上阿姨"
+      ]
+    },
+    {
+      "id": "2593.T",
+      "tickers": [
+        "2593.T"
+      ],
+      "aliases": [
+        "Ito En, Ltd.",
+        "Ito En,",
+        "伊藤园"
+      ]
+    },
+    {
+      "id": "2695.T",
+      "tickers": [
+        "2695.T"
+      ],
+      "aliases": [
+        "Kura Sushi, Inc.",
+        "Kura Sushi,",
+        "藏寿司"
+      ]
+    },
+    {
+      "id": "2702.T",
+      "tickers": [
+        "2702.T"
+      ],
+      "aliases": [
+        "McDonald's Holdings Company (Japan), Ltd.",
+        "McDonald's Holdings Company (Japan),",
+        "日本麦当劳"
+      ]
+    },
+    {
+      "id": "2706.HK",
+      "tickers": [
+        "2706.HK",
+        "02706"
+      ],
+      "aliases": [
+        "海致科技",
+        "Haizhi"
+      ]
+    },
+    {
+      "id": "2801.T",
+      "tickers": [
+        "2801.T"
+      ],
+      "aliases": [
+        "Kikkoman Corporation",
+        "Kikkoman",
+        "龟甲万"
+      ]
+    },
+    {
+      "id": "2802.T",
+      "tickers": [
+        "2802.T"
+      ],
+      "aliases": [
+        "Ajinomoto Co., Inc.",
+        "Ajinomoto Co.,",
+        "味之素"
+      ]
+    },
+    {
+      "id": "2809.T",
+      "tickers": [
+        "2809.T"
+      ],
+      "aliases": [
+        "Kewpie Corporation",
+        "Kewpie",
+        "丘比"
+      ]
+    },
+    {
+      "id": "2871.T",
+      "tickers": [
+        "2871.T"
+      ],
+      "aliases": [
+        "Nichirei Corporation",
+        "Nichirei",
+        "日冷"
+      ]
+    },
+    {
+      "id": "2875.T",
+      "tickers": [
+        "2875.T"
+      ],
+      "aliases": [
+        "Toyo Suisan Kaisha, Ltd.",
+        "Toyo Suisan Kaisha,",
+        "东洋水产"
+      ]
+    },
+    {
+      "id": "2897.T",
+      "tickers": [
+        "2897.T"
+      ],
+      "aliases": [
+        "Nissin Foods Holdings Co.,Ltd.",
+        "Nissin Foods Holdings",
+        "日清食品"
+      ]
+    },
+    {
+      "id": "2914.T",
+      "tickers": [
+        "2914.T"
+      ],
+      "aliases": [
+        "Japan Tobacco Inc.",
+        "Japan Tobacco",
+        "日本烟草"
+      ]
+    },
+    {
+      "id": "300002.SZ",
+      "tickers": [
+        "300002.SZ",
+        "300002"
+      ],
+      "aliases": [
+        "神州泰岳",
+        "Ultrapower"
+      ]
+    },
+    {
+      "id": "300033.SZ",
+      "tickers": [
+        "300033.SZ",
+        "300033"
+      ],
+      "aliases": [
+        "同花顺",
+        "Hithink Flush"
+      ]
+    },
+    {
+      "id": "300058.SZ",
+      "tickers": [
+        "300058.SZ",
+        "300058"
+      ],
+      "aliases": [
+        "蓝色光标",
+        "BlueFocus"
+      ]
+    },
+    {
+      "id": "300075.SZ",
+      "tickers": [
+        "300075.SZ",
+        "300075"
+      ],
+      "aliases": [
+        "数字政通",
+        "e-Gov"
+      ]
+    },
+    {
+      "id": "300170.SZ",
+      "tickers": [
+        "300170.SZ",
+        "300170"
+      ],
+      "aliases": [
+        "汉得信息",
+        "Hand Enterprise"
+      ]
+    },
+    {
+      "id": "300229.SZ",
+      "tickers": [
+        "300229.SZ",
+        "300229"
+      ],
+      "aliases": [
+        "拓尔思",
+        "TRS"
+      ]
+    },
+    {
+      "id": "300253.SZ",
+      "tickers": [
+        "300253.SZ",
+        "300253"
+      ],
+      "aliases": [
+        "卫宁健康",
+        "Winning Health"
+      ]
+    },
+    {
+      "id": "300339.SZ",
+      "tickers": [
+        "300339.SZ",
+        "300339"
+      ],
+      "aliases": [
+        "润和软件",
+        "Hoperun"
+      ]
+    },
+    {
+      "id": "300347.SZ",
+      "tickers": [
+        "300347.SZ",
+        "300347"
+      ],
+      "aliases": [
+        "泰格医药",
+        "Tigermed"
+      ]
+    },
+    {
+      "id": "300348.SZ",
+      "tickers": [
+        "300348.SZ",
+        "300348"
+      ],
+      "aliases": [
+        "长亮科技",
+        "Sunline"
+      ]
+    },
+    {
+      "id": "300369.SZ",
+      "tickers": [
+        "300369.SZ",
+        "300369"
+      ],
+      "aliases": [
+        "绿盟科技",
+        "NSFOCUS"
+      ]
+    },
+    {
+      "id": "300378.SZ",
+      "tickers": [
+        "300378.SZ",
+        "300378"
+      ],
+      "aliases": [
+        "鼎捷数智",
+        "Digiwin",
+        "鼎捷"
+      ]
+    },
+    {
+      "id": "300418.SZ",
+      "tickers": [
+        "300418.SZ",
+        "300418"
+      ],
+      "aliases": [
+        "昆仑万维",
+        "Kunlun Tech"
+      ]
+    },
+    {
+      "id": "300451.SZ",
+      "tickers": [
+        "300451.SZ",
+        "300451"
+      ],
+      "aliases": [
+        "创业慧康",
+        "B-Soft"
+      ]
+    },
+    {
+      "id": "300454.SZ",
+      "tickers": [
+        "300454.SZ",
+        "300454"
+      ],
+      "aliases": [
+        "深信服",
+        "Sangfor"
+      ]
+    },
+    {
+      "id": "300465.SZ",
+      "tickers": [
+        "300465.SZ",
+        "300465"
+      ],
+      "aliases": [
+        "高伟达",
+        "Gowin"
+      ]
+    },
+    {
+      "id": "300468.SZ",
+      "tickers": [
+        "300468.SZ",
+        "300468"
+      ],
+      "aliases": [
+        "四方精创",
+        "Sifang Jinchuang"
+      ]
+    },
+    {
+      "id": "300496.SZ",
+      "tickers": [
+        "300496.SZ",
+        "300496"
+      ],
+      "aliases": [
+        "中科创达",
+        "Thundersoft"
+      ]
+    },
+    {
+      "id": "300525.SZ",
+      "tickers": [
+        "300525.SZ",
+        "300525"
+      ],
+      "aliases": [
+        "博思软件",
+        "Boss Software"
+      ]
+    },
+    {
+      "id": "300541.SZ",
+      "tickers": [
+        "300541.SZ",
+        "300541"
+      ],
+      "aliases": [
+        "先进数通",
+        "Advanced Digital"
+      ]
+    },
+    {
+      "id": "300624.SZ",
+      "tickers": [
+        "300624.SZ",
+        "300624"
+      ],
+      "aliases": [
+        "万兴科技",
+        "Wondershare"
+      ]
+    },
+    {
+      "id": "300663.SZ",
+      "tickers": [
+        "300663.SZ",
+        "300663"
+      ],
+      "aliases": [
+        "科蓝软件",
+        "Cansoft",
+        "Colasoft Software"
+      ]
+    },
+    {
+      "id": "300673.SZ",
+      "tickers": [
+        "300673.SZ",
+        "300673"
+      ],
+      "aliases": [
+        "佩蒂股份"
+      ]
+    },
+    {
+      "id": "300674.SZ",
+      "tickers": [
+        "300674.SZ",
+        "300674"
+      ],
+      "aliases": [
+        "宇信科技",
+        "Yusys"
+      ]
+    },
+    {
+      "id": "300676.SZ",
+      "tickers": [
+        "300676.SZ",
+        "300676"
+      ],
+      "aliases": [
+        "华大基因",
+        "BGI Genomics"
+      ]
+    },
+    {
+      "id": "300687.SZ",
+      "tickers": [
+        "300687.SZ",
+        "300687"
+      ],
+      "aliases": [
+        "赛意信息",
+        "SIE Consulting",
+        "Sieyuan Info"
+      ]
+    },
+    {
+      "id": "300740.SZ",
+      "tickers": [
+        "300740.SZ",
+        "300740"
+      ],
+      "aliases": [
+        "水羊股份"
+      ]
+    },
+    {
+      "id": "300783.SZ",
+      "tickers": [
+        "300783.SZ",
+        "300783"
+      ],
+      "aliases": [
+        "三只松鼠"
+      ]
+    },
+    {
+      "id": "300785.SZ",
+      "tickers": [
+        "300785.SZ",
+        "300785"
+      ],
+      "aliases": [
+        "值得买",
+        "Smzdm"
+      ]
+    },
+    {
+      "id": "300859.SZ",
+      "tickers": [
+        "300859.SZ",
+        "300859"
+      ],
+      "aliases": [
+        "西域旅游"
+      ]
+    },
+    {
+      "id": "300872.SZ",
+      "tickers": [
+        "300872.SZ",
+        "300872"
+      ],
+      "aliases": [
+        "天阳科技",
+        "Tansun"
+      ]
+    },
+    {
+      "id": "300888.SZ",
+      "tickers": [
+        "300888.SZ",
+        "300888"
+      ],
+      "aliases": [
+        "稳健医疗"
+      ]
+    },
+    {
+      "id": "300896.SZ",
+      "tickers": [
+        "300896.SZ",
+        "300896"
+      ],
+      "aliases": [
+        "爱美客"
+      ]
+    },
+    {
+      "id": "300957.SZ",
+      "tickers": [
+        "300957.SZ",
+        "300957"
+      ],
+      "aliases": [
+        "贝泰妮"
+      ]
+    },
+    {
+      "id": "300979.SZ",
+      "tickers": [
+        "300979.SZ",
+        "300979"
+      ],
+      "aliases": [
+        "华利集团"
+      ]
+    },
+    {
+      "id": "300996.SZ",
+      "tickers": [
+        "300996.SZ",
+        "300996"
+      ],
+      "aliases": [
+        "普联软件",
+        "Pulian",
+        "Pulink"
+      ]
+    },
+    {
+      "id": "300999.SZ",
+      "tickers": [
+        "300999.SZ",
+        "300999"
+      ],
+      "aliases": [
+        "金龙鱼"
+      ]
+    },
+    {
+      "id": "301004.SZ",
+      "tickers": [
+        "301004.SZ",
+        "301004"
+      ],
+      "aliases": [
+        "嘉益股份"
+      ]
+    },
+    {
+      "id": "301078.SZ",
+      "tickers": [
+        "301078.SZ",
+        "301078"
+      ],
+      "aliases": [
+        "孩子王"
+      ]
+    },
+    {
+      "id": "301236.SZ",
+      "tickers": [
+        "301236.SZ",
+        "301236"
+      ],
+      "aliases": [
+        "软通动力",
+        "iSoftStone"
+      ]
+    },
+    {
+      "id": "301269.SZ",
+      "tickers": [
+        "301269.SZ",
+        "301269"
+      ],
+      "aliases": [
+        "华大九天",
+        "Empyrean"
+      ]
+    },
+    {
+      "id": "301335.SZ",
+      "tickers": [
+        "301335.SZ",
+        "301335"
+      ],
+      "aliases": [
+        "天元宠物"
+      ]
+    },
+    {
+      "id": "301498.SZ",
+      "tickers": [
+        "301498.SZ",
+        "301498"
+      ],
+      "aliases": [
+        "乖宝宠物"
+      ]
+    },
+    {
+      "id": "3050.T",
+      "tickers": [
+        "3050.T"
+      ],
+      "aliases": [
+        "DCM Holdings Co., Ltd.",
+        "DCM Holdings"
+      ]
+    },
+    {
+      "id": "3053.T",
+      "tickers": [
+        "3053.T"
+      ],
+      "aliases": [
+        "Pepper Food Service Co., Ltd.",
+        "Pepper Food Service"
+      ]
+    },
+    {
+      "id": "3087.T",
+      "tickers": [
+        "3087.T"
+      ],
+      "aliases": [
+        "DOUTOR NICHIRES Holdings Co., Ltd.",
+        "DOUTOR NICHIRES Holdings"
+      ]
+    },
+    {
+      "id": "3088.T",
+      "tickers": [
+        "3088.T"
+      ],
+      "aliases": [
+        "MatsukiyoCocokara & Co.",
+        "松本清"
+      ]
+    },
+    {
+      "id": "3092.T",
+      "tickers": [
+        "3092.T"
+      ],
+      "aliases": [
+        "ZOZO, Inc.",
+        "ZOZO,"
+      ]
+    },
+    {
+      "id": "3148.T",
+      "tickers": [
+        "3148.T"
+      ],
+      "aliases": [
+        "Create SD Holdings Co., Ltd.",
+        "Create SD Holdings"
+      ]
+    },
+    {
+      "id": "3197.T",
+      "tickers": [
+        "3197.T"
+      ],
+      "aliases": [
+        "Skylark Holdings Co., Ltd.",
+        "Skylark Holdings"
+      ]
+    },
+    {
+      "id": "3306.HK",
+      "tickers": [
+        "3306.HK",
+        "03306"
+      ],
+      "aliases": [
+        "江南布衣"
+      ]
+    },
+    {
+      "id": "3317.HK",
+      "tickers": [
+        "3317.HK",
+        "03317"
+      ],
+      "aliases": [
+        "迅策科技",
+        "Sunrise Tech"
+      ]
+    },
+    {
+      "id": "3349.T",
+      "tickers": [
+        "3349.T"
+      ],
+      "aliases": [
+        "COSMOS Pharmaceutical Corporation",
+        "COSMOS Pharmaceutical"
+      ]
+    },
+    {
+      "id": "3382.T",
+      "tickers": [
+        "3382.T"
+      ],
+      "aliases": [
+        "Seven & i Holdings Co., Ltd.",
+        "Seven & i Holdings",
+        "7&i控股"
+      ]
+    },
+    {
+      "id": "3391.T",
+      "tickers": [
+        "3391.T"
+      ],
+      "aliases": [
+        "Tsuruha Holdings Inc.",
+        "Tsuruha Holdings",
+        "鹤羽控股"
+      ]
+    },
+    {
+      "id": "3397.T",
+      "tickers": [
+        "3397.T"
+      ],
+      "aliases": [
+        "TORIDOLL Holdings Corporation",
+        "TORIDOLL Holdings"
+      ]
+    },
+    {
+      "id": "3549.T",
+      "tickers": [
+        "3549.T"
+      ],
+      "aliases": [
+        "Kusuri No Aoki Holdings Co., Ltd.",
+        "Kusuri No Aoki Holdings"
+      ]
+    },
+    {
+      "id": "3690.HK",
+      "tickers": [
+        "03690"
+      ],
+      "aliases": [
+        "美团-W"
+      ]
+    },
+    {
+      "id": "3696.HK",
+      "tickers": [
+        "3696.HK",
+        "03696"
+      ],
+      "aliases": [
+        "英矽智能",
+        "Insilico Medicine"
+      ]
+    },
+    {
+      "id": "3738.HK",
+      "tickers": [
+        "3738.HK",
+        "03738"
+      ],
+      "aliases": [
+        "阜博集团",
+        "Vobile"
+      ]
+    },
+    {
+      "id": "3888.HK",
+      "tickers": [
+        "3888.HK",
+        "03888"
+      ],
+      "aliases": [
+        "金山软件",
+        "Kingsoft"
+      ]
+    },
+    {
+      "id": "3896.HK",
+      "tickers": [
+        "3896.HK",
+        "03896"
+      ],
+      "aliases": [
+        "金山云",
+        "Kingsoft Cloud"
+      ]
+    },
+    {
+      "id": "3998.HK",
+      "tickers": [
+        "3998.HK",
+        "03998"
+      ],
+      "aliases": [
+        "波司登"
+      ]
+    },
+    {
+      "id": "4385.T",
+      "tickers": [
+        "4385.T"
+      ],
+      "aliases": [
+        "Mercari, Inc.",
+        "Mercari,"
+      ]
+    },
+    {
+      "id": "4452.T",
+      "tickers": [
+        "4452.T"
+      ],
+      "aliases": [
+        "Kao Corporation",
+        "Kao",
+        "花王"
+      ]
+    },
+    {
+      "id": "4661.T",
+      "tickers": [
+        "4661.T"
+      ],
+      "aliases": [
+        "Oriental Land Co., Ltd.",
+        "Oriental Land",
+        "东方乐园"
+      ]
+    },
+    {
+      "id": "4680.T",
+      "tickers": [
+        "4680.T"
+      ],
+      "aliases": [
+        "Round One Corporation",
+        "Round One"
+      ]
+    },
+    {
+      "id": "4681.T",
+      "tickers": [
+        "4681.T"
+      ],
+      "aliases": [
+        "Resorttrust, Inc.",
+        "Resorttrust,"
+      ]
+    },
+    {
+      "id": "4755.T",
+      "tickers": [
+        "4755.T"
+      ],
+      "aliases": [
+        "Rakuten Group, Inc.",
+        "Rakuten Group,",
+        "乐天集团"
+      ]
+    },
+    {
+      "id": "4816.T",
+      "tickers": [
+        "4816.T"
+      ],
+      "aliases": [
+        "Toei Animation Co.,Ltd.",
+        "Toei Animation",
+        "东映动画"
+      ]
+    },
+    {
+      "id": "4911.T",
+      "tickers": [
+        "4911.T"
+      ],
+      "aliases": [
+        "Shiseido Company, Limited",
+        "Shiseido Company,",
+        "资生堂"
+      ]
+    },
+    {
+      "id": "4912.T",
+      "tickers": [
+        "4912.T"
+      ],
+      "aliases": [
+        "Lion Corporation",
+        "Lion",
+        "狮王"
+      ]
+    },
+    {
+      "id": "4922.T",
+      "tickers": [
+        "4922.T"
+      ],
+      "aliases": [
+        "KOSE Holdings Corporation",
+        "KOSE Holdings",
+        "高丝"
+      ]
+    },
+    {
+      "id": "4927.T",
+      "tickers": [
+        "4927.T"
+      ],
+      "aliases": [
+        "Pola Orbis Holdings Inc.",
+        "Pola Orbis Holdings",
+        "宝丽奥蜜思"
+      ]
+    },
+    {
+      "id": "4928.T",
+      "tickers": [
+        "4928.T"
+      ],
+      "aliases": [
+        "Noevir Holdings Co., Ltd.",
+        "Noevir Holdings"
+      ]
+    },
+    {
+      "id": "4967.T",
+      "tickers": [
+        "4967.T"
+      ],
+      "aliases": [
+        "Kobayashi Pharmaceutical Co., Ltd.",
+        "Kobayashi Pharmaceutical",
+        "小林制药"
+      ]
+    },
+    {
+      "id": "5947.T",
+      "tickers": [
+        "5947.T"
+      ],
+      "aliases": [
+        "Rinnai Corporation",
+        "Rinnai",
+        "林内"
+      ]
+    },
+    {
+      "id": "600059.SH",
+      "tickers": [
+        "600059.SH",
+        "600059"
+      ],
+      "aliases": [
+        "古越龙山"
+      ]
+    },
+    {
+      "id": "600060.SH",
+      "tickers": [
+        "600060.SH",
+        "600060"
+      ],
+      "aliases": [
+        "海信视像"
+      ]
+    },
+    {
+      "id": "600132.SH",
+      "tickers": [
+        "600132.SH",
+        "600132"
+      ],
+      "aliases": [
+        "重庆啤酒"
+      ]
+    },
+    {
+      "id": "600138.SH",
+      "tickers": [
+        "600138.SH",
+        "600138"
+      ],
+      "aliases": [
+        "中青旅"
+      ]
+    },
+    {
+      "id": "600197.SH",
+      "tickers": [
+        "600197.SH",
+        "600197"
+      ],
+      "aliases": [
+        "伊力特"
+      ]
+    },
+    {
+      "id": "600249.SH",
+      "tickers": [
+        "600249.SH",
+        "600249"
+      ],
+      "aliases": [
+        "两面针"
+      ]
+    },
+    {
+      "id": "600258.SH",
+      "tickers": [
+        "600258.SH",
+        "600258"
+      ],
+      "aliases": [
+        "首旅酒店"
+      ]
+    },
+    {
+      "id": "600298.SH",
+      "tickers": [
+        "600298.SH",
+        "600298"
+      ],
+      "aliases": [
+        "安琪酵母"
+      ]
+    },
+    {
+      "id": "600315.SH",
+      "tickers": [
+        "600315.SH",
+        "600315"
+      ],
+      "aliases": [
+        "上海家化"
+      ]
+    },
+    {
+      "id": "600398.SH",
+      "tickers": [
+        "600398.SH",
+        "600398"
+      ],
+      "aliases": [
+        "海澜之家"
+      ]
+    },
+    {
+      "id": "600429.SH",
+      "tickers": [
+        "600429.SH",
+        "600429"
+      ],
+      "aliases": [
+        "三元股份"
+      ]
+    },
+    {
+      "id": "600446.SH",
+      "tickers": [
+        "600446.SH",
+        "600446"
+      ],
+      "aliases": [
+        "金证股份",
+        "Kingdom"
+      ]
+    },
+    {
+      "id": "600519.SH",
+      "tickers": [
+        "600519.SH",
+        "600519"
+      ],
+      "aliases": [
+        "贵州茅台"
+      ]
+    },
+    {
+      "id": "600559.SH",
+      "tickers": [
+        "600559.SH",
+        "600559"
+      ],
+      "aliases": [
+        "老白干酒"
+      ]
+    },
+    {
+      "id": "600570.SH",
+      "tickers": [
+        "600570.SH",
+        "600570"
+      ]
+    },
+    {
+      "id": "600570.SS",
+      "tickers": [
+        "600570.SS"
+      ],
+      "aliases": [
+        "恒生电子",
+        "Hundsun"
+      ]
+    },
+    {
+      "id": "600571.SH",
+      "tickers": [
+        "600571.SH",
+        "600571"
+      ],
+      "aliases": [
+        "信雅达",
+        "Sunyard"
+      ]
+    },
+    {
+      "id": "600588.SH",
+      "tickers": [
+        "600588.SH",
+        "600588"
+      ],
+      "aliases": [
+        "用友"
+      ]
+    },
+    {
+      "id": "600588.SS",
+      "tickers": [
+        "600588.SS"
+      ],
+      "aliases": [
+        "用友网络",
+        "Yonyou"
+      ]
+    },
+    {
+      "id": "600597.SH",
+      "tickers": [
+        "600597.SH",
+        "600597"
+      ],
+      "aliases": [
+        "光明乳业"
+      ]
+    },
+    {
+      "id": "600600.SH",
+      "tickers": [
+        "600600.SH",
+        "600600"
+      ],
+      "aliases": [
+        "青岛啤酒"
+      ]
+    },
+    {
+      "id": "600612.SH",
+      "tickers": [
+        "600612.SH",
+        "600612"
+      ],
+      "aliases": [
+        "老凤祥"
+      ]
+    },
+    {
+      "id": "600690.SH",
+      "tickers": [
+        "600690.SH",
+        "600690"
+      ],
+      "aliases": [
+        "海尔智家"
+      ]
+    },
+    {
+      "id": "600702.SH",
+      "tickers": [
+        "600702.SH",
+        "600702"
+      ],
+      "aliases": [
+        "舍得酒业"
+      ]
+    },
+    {
+      "id": "600718.SH",
+      "tickers": [
+        "600718.SH",
+        "600718"
+      ],
+      "aliases": [
+        "东软集团",
+        "Neusoft"
+      ]
+    },
+    {
+      "id": "600729.SH",
+      "tickers": [
+        "600729.SH",
+        "600729"
+      ],
+      "aliases": [
+        "重百集团"
+      ]
+    },
+    {
+      "id": "600754.SH",
+      "tickers": [
+        "600754.SH",
+        "600754"
+      ],
+      "aliases": [
+        "锦江酒店"
+      ]
+    },
+    {
+      "id": "600779.SH",
+      "tickers": [
+        "600779.SH",
+        "600779"
+      ],
+      "aliases": [
+        "水井坊"
+      ]
+    },
+    {
+      "id": "600809.SH",
+      "tickers": [
+        "600809.SH",
+        "600809"
+      ],
+      "aliases": [
+        "山西汾酒"
+      ]
+    },
+    {
+      "id": "600827.SH",
+      "tickers": [
+        "600827.SH",
+        "600827"
+      ],
+      "aliases": [
+        "百联股份"
+      ]
+    },
+    {
+      "id": "600845.SH",
+      "tickers": [
+        "600845.SH",
+        "600845"
+      ]
+    },
+    {
+      "id": "600845.SS",
+      "tickers": [
+        "600845.SS"
+      ],
+      "aliases": [
+        "宝信软件",
+        "Baosight"
+      ]
+    },
+    {
+      "id": "600859.SH",
+      "tickers": [
+        "600859.SH",
+        "600859"
+      ],
+      "aliases": [
+        "王府井"
+      ]
+    },
+    {
+      "id": "600872.SH",
+      "tickers": [
+        "600872.SH",
+        "600872"
+      ],
+      "aliases": [
+        "中炬高新"
+      ]
+    },
+    {
+      "id": "600887.SH",
+      "tickers": [
+        "600887.SH",
+        "600887"
+      ],
+      "aliases": [
+        "伊利股份"
+      ]
+    },
+    {
+      "id": "600916.SH",
+      "tickers": [
+        "600916.SH",
+        "600916"
+      ],
+      "aliases": [
+        "中国黄金"
+      ]
+    },
+    {
+      "id": "601360.SS",
+      "tickers": [
+        "601360.SS"
+      ],
+      "aliases": [
+        "三六零",
+        "360 Security"
+      ]
+    },
+    {
+      "id": "601566.SH",
+      "tickers": [
+        "601566.SH",
+        "601566"
+      ],
+      "aliases": [
+        "九牧王"
+      ]
+    },
+    {
+      "id": "601888.SH",
+      "tickers": [
+        "601888.SH",
+        "601888"
+      ],
+      "aliases": [
+        "中国中免"
+      ]
+    },
+    {
+      "id": "601933.SH",
+      "tickers": [
+        "601933.SH",
+        "601933"
+      ],
+      "aliases": [
+        "永辉超市"
+      ]
+    },
+    {
+      "id": "603008.SH",
+      "tickers": [
+        "603008.SH",
+        "603008"
+      ],
+      "aliases": [
+        "ST喜临门"
+      ]
+    },
+    {
+      "id": "603027.SH",
+      "tickers": [
+        "603027.SH",
+        "603027"
+      ],
+      "aliases": [
+        "千禾味业"
+      ]
+    },
+    {
+      "id": "603039.SH",
+      "tickers": [
+        "603039.SH",
+        "603039"
+      ],
+      "aliases": [
+        "Weaver",
+        "泛微"
+      ]
+    },
+    {
+      "id": "603039.SS",
+      "tickers": [
+        "603039.SS"
+      ],
+      "aliases": [
+        "泛微网络",
+        "Weaver Network"
+      ]
+    },
+    {
+      "id": "603043.SH",
+      "tickers": [
+        "603043.SH",
+        "603043"
+      ],
+      "aliases": [
+        "广州酒家"
+      ]
+    },
+    {
+      "id": "603136.SH",
+      "tickers": [
+        "603136.SH",
+        "603136"
+      ],
+      "aliases": [
+        "天目湖"
+      ]
+    },
+    {
+      "id": "603171.SH",
+      "tickers": [
+        "603171.SH",
+        "603171"
+      ],
+      "aliases": [
+        "税友"
+      ]
+    },
+    {
+      "id": "603171.SS",
+      "tickers": [
+        "603171.SS"
+      ],
+      "aliases": [
+        "税友股份",
+        "Servyou"
+      ]
+    },
+    {
+      "id": "603198.SH",
+      "tickers": [
+        "603198.SH",
+        "603198"
+      ],
+      "aliases": [
+        "迎驾贡酒"
+      ]
+    },
+    {
+      "id": "603208.SH",
+      "tickers": [
+        "603208.SH",
+        "603208"
+      ],
+      "aliases": [
+        "江山欧派"
+      ]
+    },
+    {
+      "id": "603214.SH",
+      "tickers": [
+        "603214.SH",
+        "603214"
+      ],
+      "aliases": [
+        "爱婴室"
+      ]
+    },
+    {
+      "id": "603259.SS",
+      "tickers": [
+        "603259.SS"
+      ],
+      "aliases": [
+        "药明康德",
+        "WuXi AppTec"
+      ]
+    },
+    {
+      "id": "603288.SH",
+      "tickers": [
+        "603288.SH",
+        "603288"
+      ],
+      "aliases": [
+        "海天味业"
+      ]
+    },
+    {
+      "id": "603317.SH",
+      "tickers": [
+        "603317.SH",
+        "603317"
+      ],
+      "aliases": [
+        "天味食品"
+      ]
+    },
+    {
+      "id": "603345.SH",
+      "tickers": [
+        "603345.SH",
+        "603345"
+      ],
+      "aliases": [
+        "安井食品"
+      ]
+    },
+    {
+      "id": "603369.SH",
+      "tickers": [
+        "603369.SH",
+        "603369"
+      ],
+      "aliases": [
+        "今世缘"
+      ]
+    },
+    {
+      "id": "603383.SH",
+      "tickers": [
+        "603383.SH",
+        "603383"
+      ],
+      "aliases": [
+        "Apex Software"
+      ]
+    },
+    {
+      "id": "603383.SS",
+      "tickers": [
+        "603383.SS"
+      ],
+      "aliases": [
+        "顶点软件",
+        "Apexsoft"
+      ]
+    },
+    {
+      "id": "603486.SH",
+      "tickers": [
+        "603486.SH",
+        "603486"
+      ],
+      "aliases": [
+        "科沃斯"
+      ]
+    },
+    {
+      "id": "603517.SH",
+      "tickers": [
+        "603517.SH",
+        "603517"
+      ],
+      "aliases": [
+        "ST绝味"
+      ]
+    },
+    {
+      "id": "603579.SH",
+      "tickers": [
+        "603579.SH",
+        "603579"
+      ],
+      "aliases": [
+        "荣泰健康"
+      ]
+    },
+    {
+      "id": "603589.SH",
+      "tickers": [
+        "603589.SH",
+        "603589"
+      ],
+      "aliases": [
+        "口子窖"
+      ]
+    },
+    {
+      "id": "603605.SH",
+      "tickers": [
+        "603605.SH",
+        "603605"
+      ],
+      "aliases": [
+        "珀莱雅"
+      ]
+    },
+    {
+      "id": "603708.SH",
+      "tickers": [
+        "603708.SH",
+        "603708"
+      ],
+      "aliases": [
+        "家家悦"
+      ]
+    },
+    {
+      "id": "603711.SH",
+      "tickers": [
+        "603711.SH",
+        "603711"
+      ],
+      "aliases": [
+        "香飘飘"
+      ]
+    },
+    {
+      "id": "603719.SH",
+      "tickers": [
+        "603719.SH",
+        "603719"
+      ],
+      "aliases": [
+        "良品铺子"
+      ]
+    },
+    {
+      "id": "603755.SH",
+      "tickers": [
+        "603755.SH",
+        "603755"
+      ],
+      "aliases": [
+        "日辰股份"
+      ]
+    },
+    {
+      "id": "603801.SH",
+      "tickers": [
+        "603801.SH",
+        "603801"
+      ],
+      "aliases": [
+        "志邦家居"
+      ]
+    },
+    {
+      "id": "603808.SH",
+      "tickers": [
+        "603808.SH",
+        "603808"
+      ],
+      "aliases": [
+        "歌力思"
+      ]
+    },
+    {
+      "id": "603816.SH",
+      "tickers": [
+        "603816.SH",
+        "603816"
+      ],
+      "aliases": [
+        "顾家家居"
+      ]
+    },
+    {
+      "id": "603833.SH",
+      "tickers": [
+        "603833.SH",
+        "603833"
+      ],
+      "aliases": [
+        "欧派家居"
+      ]
+    },
+    {
+      "id": "603859.SH",
+      "tickers": [
+        "603859.SH",
+        "603859"
+      ],
+      "aliases": [
+        "能科科技",
+        "Nancal"
+      ]
+    },
+    {
+      "id": "603866.SH",
+      "tickers": [
+        "603866.SH",
+        "603866"
+      ],
+      "aliases": [
+        "桃李面包"
+      ]
+    },
+    {
+      "id": "603877.SH",
+      "tickers": [
+        "603877.SH",
+        "603877"
+      ],
+      "aliases": [
+        "太平鸟"
+      ]
+    },
+    {
+      "id": "603886.SH",
+      "tickers": [
+        "603886.SH",
+        "603886"
+      ],
+      "aliases": [
+        "元祖股份"
+      ]
+    },
+    {
+      "id": "603899.SH",
+      "tickers": [
+        "603899.SH",
+        "603899"
+      ],
+      "aliases": [
+        "晨光股份"
+      ]
+    },
+    {
+      "id": "603919.SH",
+      "tickers": [
+        "603919.SH",
+        "603919"
+      ],
+      "aliases": [
+        "金徽酒"
+      ]
+    },
+    {
+      "id": "603927.SH",
+      "tickers": [
+        "603927.SH",
+        "603927"
+      ],
+      "aliases": [
+        "中科软",
+        "Sinosoft"
+      ]
+    },
+    {
+      "id": "603983.SH",
+      "tickers": [
+        "603983.SH",
+        "603983"
+      ],
+      "aliases": [
+        "丸美生物"
+      ]
+    },
+    {
+      "id": "605089.SH",
+      "tickers": [
+        "605089.SH",
+        "605089"
+      ],
+      "aliases": [
+        "味知香"
+      ]
+    },
+    {
+      "id": "605098.SH",
+      "tickers": [
+        "605098.SH",
+        "605098"
+      ],
+      "aliases": [
+        "行动教育"
+      ]
+    },
+    {
+      "id": "6051.HK",
+      "tickers": [
+        "6051.HK",
+        "06051"
+      ],
+      "aliases": [
+        "有赞",
+        "Youzan"
+      ]
+    },
+    {
+      "id": "605108.SH",
+      "tickers": [
+        "605108.SH",
+        "605108"
+      ],
+      "aliases": [
+        "同庆楼"
+      ]
+    },
+    {
+      "id": "605337.SH",
+      "tickers": [
+        "605337.SH",
+        "605337"
+      ],
+      "aliases": [
+        "李子园"
+      ]
+    },
+    {
+      "id": "605499.SH",
+      "tickers": [
+        "605499.SH",
+        "605499"
+      ],
+      "aliases": [
+        "东鹏饮料"
+      ]
+    },
+    {
+      "id": "6055.HK",
+      "tickers": [
+        "6055.HK",
+        "06055"
+      ],
+      "aliases": [
+        "中烟香港"
+      ]
+    },
+    {
+      "id": "605555.SH",
+      "tickers": [
+        "605555.SH",
+        "605555"
+      ],
+      "aliases": [
+        "德昌股份"
+      ]
+    },
+    {
+      "id": "605599.SH",
+      "tickers": [
+        "605599.SH",
+        "605599"
+      ],
+      "aliases": [
+        "菜百股份"
+      ]
+    },
+    {
+      "id": "6060.HK",
+      "tickers": [
+        "6060.HK",
+        "06060"
+      ],
+      "aliases": [
+        "众安在线",
+        "ZhongAn Online"
+      ]
+    },
+    {
+      "id": "6110.HK",
+      "tickers": [
+        "6110.HK",
+        "06110"
+      ],
+      "aliases": [
+        "滔搏"
+      ]
+    },
+    {
+      "id": "6181.HK",
+      "tickers": [
+        "6181.HK",
+        "06181"
+      ],
+      "aliases": [
+        "老铺黄金"
+      ]
+    },
+    {
+      "id": "6186.HK",
+      "tickers": [
+        "6186.HK",
+        "06186"
+      ],
+      "aliases": [
+        "中国飞鹤"
+      ]
+    },
+    {
+      "id": "6460.T",
+      "tickers": [
+        "6460.T"
+      ],
+      "aliases": [
+        "Sega Sammy Holdings Inc.",
+        "Sega Sammy Holdings",
+        "世嘉飒美"
+      ]
+    },
+    {
+      "id": "6608.HK",
+      "tickers": [
+        "6608.HK",
+        "06608"
+      ],
+      "aliases": [
+        "百融云创",
+        "Bairong",
+        "百融云"
+      ]
+    },
+    {
+      "id": "6618.HK",
+      "tickers": [
+        "6618.HK",
+        "06618"
+      ],
+      "aliases": [
+        "京东健康",
+        "JD Health"
+      ]
+    },
+    {
+      "id": "6682.HK",
+      "tickers": [
+        "6682.HK",
+        "06682"
+      ],
+      "aliases": [
+        "第四范式",
+        "4Paradigm"
+      ]
+    },
+    {
+      "id": "6690.HK",
+      "tickers": [
+        "6690.HK",
+        "06690"
+      ]
+    },
+    {
+      "id": "6699.HK",
+      "tickers": [
+        "6699.HK",
+        "06699"
+      ],
+      "aliases": [
+        "时代天使"
+      ]
+    },
+    {
+      "id": "6808.HK",
+      "tickers": [
+        "6808.HK",
+        "06808"
+      ],
+      "aliases": [
+        "高鑫零售"
+      ]
+    },
+    {
+      "id": "6862.HK",
+      "tickers": [
+        "6862.HK",
+        "06862"
+      ],
+      "aliases": [
+        "海底捞"
+      ]
+    },
+    {
+      "id": "688023.SH",
+      "tickers": [
+        "688023.SH",
+        "688023"
+      ]
+    },
+    {
+      "id": "688023.SS",
+      "tickers": [
+        "688023.SS"
+      ],
+      "aliases": [
+        "安恒信息",
+        "DBAPPSecurity"
+      ]
+    },
+    {
+      "id": "688031.SS",
+      "tickers": [
+        "688031.SS"
+      ],
+      "aliases": [
+        "星环科技",
+        "Transwarp"
+      ]
+    },
+    {
+      "id": "688083.SH",
+      "tickers": [
+        "688083.SH",
+        "688083"
+      ],
+      "aliases": [
+        "ZWCAD"
+      ]
+    },
+    {
+      "id": "688083.SS",
+      "tickers": [
+        "688083.SS"
+      ],
+      "aliases": [
+        "中望软件",
+        "ZWSOFT"
+      ]
+    },
+    {
+      "id": "688088.SS",
+      "tickers": [
+        "688088.SS"
+      ],
+      "aliases": [
+        "虹软科技",
+        "ArcSoft"
+      ]
+    },
+    {
+      "id": "688095.SS",
+      "tickers": [
+        "688095.SS"
+      ],
+      "aliases": [
+        "福昕软件",
+        "Foxit"
+      ]
+    },
+    {
+      "id": "688109.SH",
+      "tickers": [
+        "688109.SH",
+        "688109"
+      ],
+      "aliases": [
+        "品茗科技",
+        "Pinming",
+        "品茗"
+      ]
+    },
+    {
+      "id": "688111.SH",
+      "tickers": [
+        "688111.SH",
+        "688111"
+      ]
+    },
+    {
+      "id": "688111.SS",
+      "tickers": [
+        "688111.SS"
+      ],
+      "aliases": [
+        "金山办公",
+        "Kingsoft Office"
+      ]
+    },
+    {
+      "id": "688114.SS",
+      "tickers": [
+        "688114.SS"
+      ],
+      "aliases": [
+        "华大智造",
+        "MGI Tech"
+      ]
+    },
+    {
+      "id": "688131.SS",
+      "tickers": [
+        "688131.SS"
+      ],
+      "aliases": [
+        "皓元医药",
+        "Haoyuan ChemExpress"
+      ]
+    },
+    {
+      "id": "688158.SH",
+      "tickers": [
+        "688158.SH",
+        "688158"
+      ],
+      "aliases": [
+        "优刻得",
+        "UCloud"
+      ]
+    },
+    {
+      "id": "688169.SH",
+      "tickers": [
+        "688169.SH",
+        "688169"
+      ],
+      "aliases": [
+        "石头科技"
+      ]
+    },
+    {
+      "id": "688188.SH",
+      "tickers": [
+        "688188.SH",
+        "688188"
+      ],
+      "aliases": [
+        "柏楚电子",
+        "Friendess"
+      ]
+    },
+    {
+      "id": "688206.SS",
+      "tickers": [
+        "688206.SS"
+      ],
+      "aliases": [
+        "概伦电子",
+        "Primarius"
+      ]
+    },
+    {
+      "id": "688222.SS",
+      "tickers": [
+        "688222.SS"
+      ],
+      "aliases": [
+        "成都先导",
+        "HitGen"
+      ]
+    },
+    {
+      "id": "688232.SH",
+      "tickers": [
+        "688232.SH",
+        "688232"
+      ],
+      "aliases": [
+        "新点软件",
+        "Newpoint"
+      ]
+    },
+    {
+      "id": "688271.SS",
+      "tickers": [
+        "688271.SS"
+      ],
+      "aliases": [
+        "联影医疗",
+        "United Imaging"
+      ]
+    },
+    {
+      "id": "688318.SS",
+      "tickers": [
+        "688318.SS"
+      ],
+      "aliases": [
+        "财富趋势",
+        "Wealth Trend"
+      ]
+    },
+    {
+      "id": "688327.SS",
+      "tickers": [
+        "688327.SS"
+      ],
+      "aliases": [
+        "云从科技",
+        "CloudWalk"
+      ]
+    },
+    {
+      "id": "688363.SH",
+      "tickers": [
+        "688363.SH",
+        "688363"
+      ],
+      "aliases": [
+        "华熙生物"
+      ]
+    },
+    {
+      "id": "688369.SH",
+      "tickers": [
+        "688369.SH",
+        "688369"
+      ]
+    },
+    {
+      "id": "688369.SS",
+      "tickers": [
+        "688369.SS"
+      ],
+      "aliases": [
+        "致远互联",
+        "Seeyon"
+      ]
+    },
+    {
+      "id": "688507.SH",
+      "tickers": [
+        "688507.SH",
+        "688507"
+      ],
+      "aliases": [
+        "索辰科技",
+        "S2C"
+      ]
+    },
+    {
+      "id": "688561.SH",
+      "tickers": [
+        "688561.SH",
+        "688561"
+      ],
+      "aliases": [
+        "Qi-Anxin"
+      ]
+    },
+    {
+      "id": "688561.SS",
+      "tickers": [
+        "688561.SS"
+      ],
+      "aliases": [
+        "奇安信",
+        "QAX"
+      ]
+    },
+    {
+      "id": "688568.SS",
+      "tickers": [
+        "688568.SS"
+      ],
+      "aliases": [
+        "中科星图",
+        "GEOVIS"
+      ]
+    },
+    {
+      "id": "688579.SH",
+      "tickers": [
+        "688579.SH",
+        "688579"
+      ],
+      "aliases": [
+        "山大地纬",
+        "Dareway"
+      ]
+    },
+    {
+      "id": "688588.SH",
+      "tickers": [
+        "688588.SH",
+        "688588"
+      ],
+      "aliases": [
+        "凌志软件",
+        "Linkage Software"
+      ]
+    },
+    {
+      "id": "688590.SH",
+      "tickers": [
+        "688590.SH",
+        "688590"
+      ],
+      "aliases": [
+        "新致软件",
+        "Newtouch"
+      ]
+    },
+    {
+      "id": "688777.SH",
+      "tickers": [
+        "688777.SH",
+        "688777"
+      ]
+    },
+    {
+      "id": "688777.SS",
+      "tickers": [
+        "688777.SS"
+      ],
+      "aliases": [
+        "中控技术",
+        "Supcon"
+      ]
+    },
+    {
+      "id": "688787.SS",
+      "tickers": [
+        "688787.SS"
+      ],
+      "aliases": [
+        "海天瑞声",
+        "Haitian Ruisheng"
+      ]
+    },
+    {
+      "id": "6969.HK",
+      "tickers": [
+        "6969.HK",
+        "06969"
+      ],
+      "aliases": [
+        "思摩尔国际"
+      ]
+    },
+    {
+      "id": "6979.HK",
+      "tickers": [
+        "6979.HK",
+        "06979"
+      ],
+      "aliases": [
+        "珍酒李渡"
+      ]
+    },
+    {
+      "id": "7309.T",
+      "tickers": [
+        "7309.T"
+      ],
+      "aliases": [
+        "Shimano Inc.",
+        "Shimano",
+        "禧玛诺"
+      ]
+    },
+    {
+      "id": "7453.T",
+      "tickers": [
+        "7453.T"
+      ],
+      "aliases": [
+        "Ryohin Keikaku Co., Ltd.",
+        "Ryohin Keikaku",
+        "良品计画"
+      ]
+    },
+    {
+      "id": "7532.T",
+      "tickers": [
+        "7532.T"
+      ],
+      "aliases": [
+        "Pan Pacific International Holdings Corporation",
+        "Pan Pacific International Holdings",
+        "泛太平洋国际控股"
+      ]
+    },
+    {
+      "id": "7550.T",
+      "tickers": [
+        "7550.T"
+      ],
+      "aliases": [
+        "Zensho Holdings Co., Ltd.",
+        "Zensho Holdings"
+      ]
+    },
+    {
+      "id": "7581.T",
+      "tickers": [
+        "7581.T"
+      ],
+      "aliases": [
+        "Saizeriya Co.,Ltd.",
+        "Saizeriya",
+        "萨莉亚"
+      ]
+    },
+    {
+      "id": "7649.T",
+      "tickers": [
+        "7649.T"
+      ],
+      "aliases": [
+        "Sugi Holdings Co.,Ltd.",
+        "Sugi Holdings"
+      ]
+    },
+    {
+      "id": "7832.T",
+      "tickers": [
+        "7832.T"
+      ],
+      "aliases": [
+        "BANDAI NAMCO Holdings Inc.",
+        "BANDAI NAMCO Holdings",
+        "万代南梦宫"
+      ]
+    },
+    {
+      "id": "7936.T",
+      "tickers": [
+        "7936.T"
+      ],
+      "aliases": [
+        "ASICS Corporation",
+        "ASICS",
+        "亚瑟士"
+      ]
+    },
+    {
+      "id": "7956.T",
+      "tickers": [
+        "7956.T"
+      ],
+      "aliases": [
+        "Pigeon Corporation",
+        "Pigeon",
+        "贝亲"
+      ]
+    },
+    {
+      "id": "7965.T",
+      "tickers": [
+        "7965.T"
+      ],
+      "aliases": [
+        "Zojirushi Corporation",
+        "Zojirushi",
+        "象印"
+      ]
+    },
+    {
+      "id": "7974.T",
+      "tickers": [
+        "7974.T"
+      ],
+      "aliases": [
+        "Nintendo Co., Ltd.",
+        "Nintendo",
+        "任天堂"
+      ]
+    },
+    {
+      "id": "8022.T",
+      "tickers": [
+        "8022.T"
+      ],
+      "aliases": [
+        "Mizuno Corporation",
+        "Mizuno",
+        "美津浓"
+      ]
+    },
+    {
+      "id": "8111.T",
+      "tickers": [
+        "8111.T"
+      ],
+      "aliases": [
+        "Goldwin Inc.",
+        "Goldwin"
+      ]
+    },
+    {
+      "id": "8113.T",
+      "tickers": [
+        "8113.T"
+      ],
+      "aliases": [
+        "Unicharm Corporation",
+        "Unicharm",
+        "尤妮佳"
+      ]
+    },
+    {
+      "id": "8136.T",
+      "tickers": [
+        "8136.T"
+      ],
+      "aliases": [
+        "Sanrio Company, Ltd.",
+        "Sanrio Company,",
+        "三丽鸥"
+      ]
+    },
+    {
+      "id": "8227.T",
+      "tickers": [
+        "8227.T"
+      ],
+      "aliases": [
+        "SHIMAMURA Co., Ltd.",
+        "SHIMAMURA",
+        "岛村"
+      ]
+    },
+    {
+      "id": "8267.T",
+      "tickers": [
+        "8267.T"
+      ],
+      "aliases": [
+        "Aeon Co., Ltd.",
+        "Aeon",
+        "永旺"
+      ]
+    },
+    {
+      "id": "9616.T",
+      "tickers": [
+        "9616.T"
+      ],
+      "aliases": [
+        "Kyoritsu Maintenance Co., Ltd.",
+        "Kyoritsu Maintenance"
+      ]
+    },
+    {
+      "id": "9618.HK",
+      "tickers": [
+        "9618.HK",
+        "09618"
+      ],
+      "aliases": [
+        "京东集团-SW"
+      ]
+    },
+    {
+      "id": "9633.HK",
+      "tickers": [
+        "9633.HK",
+        "09633"
+      ],
+      "aliases": [
+        "农夫山泉"
+      ]
+    },
+    {
+      "id": "9658.HK",
+      "tickers": [
+        "9658.HK",
+        "09658"
+      ],
+      "aliases": [
+        "特海国际"
+      ]
+    },
+    {
+      "id": "9669.HK",
+      "tickers": [
+        "9669.HK",
+        "09669"
+      ],
+      "aliases": [
+        "北森控股",
+        "Beisen",
+        "北森"
+      ]
+    },
+    {
+      "id": "9678.HK",
+      "tickers": [
+        "9678.HK",
+        "09678"
+      ],
+      "aliases": [
+        "云知声",
+        "Unisound"
+      ]
+    },
+    {
+      "id": "9699.HK",
+      "tickers": [
+        "9699.HK",
+        "09699"
+      ],
+      "aliases": [
+        "顺丰同城"
+      ]
+    },
+    {
+      "id": "9766.T",
+      "tickers": [
+        "9766.T"
+      ],
+      "aliases": [
+        "Konami Group Corporation",
+        "Konami Group",
+        "科乐美"
+      ]
+    },
+    {
+      "id": "9843.T",
+      "tickers": [
+        "9843.T"
+      ],
+      "aliases": [
+        "Nitori Holdings Co., Ltd.",
+        "Nitori Holdings",
+        "宜得利"
+      ]
+    },
+    {
+      "id": "9861.T",
+      "tickers": [
+        "9861.T"
+      ],
+      "aliases": [
+        "Yoshinoya Holdings Co., Ltd.",
+        "Yoshinoya Holdings",
+        "吉野家"
+      ]
+    },
+    {
+      "id": "9880.HK",
+      "tickers": [
+        "9880.HK",
+        "09880"
+      ],
+      "aliases": [
+        "优必选",
+        "UBTECH"
+      ]
+    },
+    {
+      "id": "9896.HK",
+      "tickers": [
+        "9896.HK",
+        "09896"
+      ],
+      "aliases": [
+        "名创优品"
+      ]
+    },
+    {
+      "id": "9901.HK",
+      "tickers": [
+        "9901.HK",
+        "09901"
+      ],
+      "aliases": [
+        "新东方-S"
+      ]
+    },
+    {
+      "id": "9922.HK",
+      "tickers": [
+        "9922.HK",
+        "09922"
+      ],
+      "aliases": [
+        "九毛九"
+      ]
+    },
+    {
+      "id": "9936.T",
+      "tickers": [
+        "9936.T"
+      ],
+      "aliases": [
+        "Ohsho Food Service Corp.",
+        "Ohsho Food Service"
+      ]
+    },
+    {
+      "id": "9983.T",
+      "tickers": [
+        "9983.T"
+      ],
+      "aliases": [
+        "Fast Retailing Co., Ltd.",
+        "Fast Retailing",
+        "迅销"
+      ]
+    },
+    {
+      "id": "9985.HK",
+      "tickers": [
+        "9985.HK",
+        "09985"
+      ],
+      "aliases": [
+        "卫龙美味"
+      ]
+    },
+    {
+      "id": "9987.HK",
+      "tickers": [
+        "9987.HK",
+        "09987"
+      ],
+      "aliases": [
+        "百胜中国"
+      ]
+    },
+    {
+      "id": "9989.T",
+      "tickers": [
+        "9989.T"
+      ],
+      "aliases": [
+        "Sundrug Co.,Ltd.",
+        "Sundrug"
+      ]
+    },
+    {
+      "id": "9992.HK",
+      "tickers": [
+        "09992"
+      ]
+    },
+    {
+      "id": "A",
+      "tickers": [
+        "A"
+      ],
+      "aliases": [
+        "安捷伦",
+        "Agilent Technologies"
+      ]
+    },
+    {
+      "id": "AAPL",
+      "tickers": [
+        "AAPL"
+      ],
+      "aliases": [
+        "苹果",
+        "Apple"
+      ]
+    },
+    {
+      "id": "ABNB",
+      "tickers": [
+        "ABNB"
+      ],
+      "aliases": [
+        "Airbnb",
+        "Airbnb, Inc.",
+        "Airbnb,",
+        "爱彼迎"
+      ]
+    },
+    {
+      "id": "ABSI",
+      "tickers": [
+        "ABSI"
+      ],
+      "aliases": [
+        "Absci"
+      ]
+    },
+    {
+      "id": "ACI",
+      "tickers": [
+        "ACI"
+      ],
+      "aliases": [
+        "Albertsons Companies, Inc.",
+        "Albertsons Companies,"
+      ]
+    },
+    {
+      "id": "ACIW",
+      "tickers": [
+        "ACIW"
+      ],
+      "aliases": [
+        "ACI Worldwide"
+      ]
+    },
+    {
+      "id": "ACN",
+      "tickers": [
+        "ACN"
+      ],
+      "aliases": [
+        "埃森哲",
+        "Accenture"
+      ]
+    },
+    {
+      "id": "ADBE",
+      "tickers": [
+        "ADBE"
+      ],
+      "aliases": [
+        "Adobe"
+      ]
+    },
+    {
+      "id": "ADP",
+      "tickers": [
+        "ADP"
+      ],
+      "aliases": [
+        "ADP"
+      ]
+    },
+    {
+      "id": "ADSK",
+      "tickers": [
+        "ADSK"
+      ],
+      "aliases": [
+        "Autodesk"
+      ]
+    },
+    {
+      "id": "AEO",
+      "tickers": [
+        "AEO"
+      ],
+      "aliases": [
+        "American Eagle Outfitters, Inc.",
+        "American Eagle Outfitters,"
+      ]
+    },
+    {
+      "id": "AGYS",
+      "tickers": [
+        "AGYS"
+      ],
+      "aliases": [
+        "Agilysys"
+      ]
+    },
+    {
+      "id": "AI",
+      "tickers": [
+        "AI"
+      ],
+      "aliases": [
+        "C3.ai"
+      ]
+    },
+    {
+      "id": "AKAM",
+      "tickers": [
+        "AKAM"
+      ],
+      "aliases": [
+        "Akamai",
+        "Akamai Technologies"
+      ]
+    },
+    {
+      "id": "AMZN",
+      "aliases": [
+        "Amazon.com, Inc.",
+        "Amazon.com,"
+      ]
+    },
+    {
+      "id": "ANF",
+      "tickers": [
+        "ANF"
+      ],
+      "aliases": [
+        "Abercrombie & Fitch Co."
+      ]
+    },
+    {
+      "id": "ANT",
+      "tickers": [
+        "ANT"
+      ],
+      "aliases": [
+        "Anthropic"
+      ]
+    },
+    {
+      "id": "API",
+      "tickers": [
+        "API"
+      ],
+      "aliases": [
+        "声网",
+        "Agora"
+      ]
+    },
+    {
+      "id": "APPF",
+      "tickers": [
+        "APPF"
+      ],
+      "aliases": [
+        "AppFolio"
+      ]
+    },
+    {
+      "id": "APPN",
+      "tickers": [
+        "APPN"
+      ],
+      "aliases": [
+        "Appian"
+      ]
+    },
+    {
+      "id": "ARHS",
+      "tickers": [
+        "ARHS"
+      ],
+      "aliases": [
+        "Arhaus, Inc.",
+        "Arhaus,"
+      ]
+    },
+    {
+      "id": "ASAN",
+      "tickers": [
+        "ASAN"
+      ],
+      "aliases": [
+        "Asana"
+      ]
+    },
+    {
+      "id": "ASO",
+      "tickers": [
+        "ASO"
+      ],
+      "aliases": [
+        "Academy Sports and Outdoors, Inc.",
+        "Academy Sports and Outdoors,"
+      ]
+    },
+    {
+      "id": "ATHM",
+      "tickers": [
+        "ATHM"
+      ],
+      "aliases": [
+        "汽车之家",
+        "Autohome"
+      ]
+    },
+    {
+      "id": "BABA",
+      "tickers": [
+        "09988"
+      ],
+      "aliases": [
+        "阿里巴巴-W"
+      ]
+    },
+    {
+      "id": "BBAI",
+      "tickers": [
+        "BBAI"
+      ],
+      "aliases": [
+        "BigBear.ai"
+      ]
+    },
+    {
+      "id": "BBWI",
+      "tickers": [
+        "BBWI"
+      ],
+      "aliases": [
+        "Bath & Body Works, Inc.",
+        "Bath & Body Works,"
+      ]
+    },
+    {
+      "id": "BBY",
+      "tickers": [
+        "BBY"
+      ],
+      "aliases": [
+        "Best Buy Co., Inc.",
+        "Best Buy Co.,",
+        "百思买"
+      ]
+    },
+    {
+      "id": "BEKE",
+      "tickers": [
+        "BEKE"
+      ],
+      "aliases": [
+        "贝壳",
+        "KE Holdings",
+        "KE"
+      ]
+    },
+    {
+      "id": "BF-B",
+      "tickers": [
+        "BF-B"
+      ],
+      "aliases": [
+        "Brown-Forman Corporation",
+        "Brown-Forman",
+        "百富门"
+      ]
+    },
+    {
+      "id": "BIDU",
+      "tickers": [
+        "BIDU"
+      ],
+      "aliases": [
+        "百度",
+        "Baidu"
+      ]
+    },
+    {
+      "id": "BILI",
+      "tickers": [
+        "BILI"
+      ],
+      "aliases": [
+        "哔哩哔哩",
+        "Bilibili"
+      ]
+    },
+    {
+      "id": "BILL",
+      "tickers": [
+        "BILL"
+      ],
+      "aliases": [
+        "BILL Holdings"
+      ]
+    },
+    {
+      "id": "BIRK",
+      "tickers": [
+        "BIRK"
+      ],
+      "aliases": [
+        "Birkenstock Holding plc",
+        "Birkenstock Holding",
+        "勃肯"
+      ]
+    },
+    {
+      "id": "BJ",
+      "tickers": [
+        "BJ"
+      ],
+      "aliases": [
+        "BJ's Wholesale Club Holdings, Inc.",
+        "BJ's Wholesale Club Holdings,"
+      ]
+    },
+    {
+      "id": "BKNG",
+      "aliases": [
+        "Booking Holdings Inc."
+      ]
+    },
+    {
+      "id": "BLMN",
+      "tickers": [
+        "BLMN"
+      ],
+      "aliases": [
+        "Bloomin' Brands, Inc.",
+        "Bloomin' Brands,"
+      ]
+    },
+    {
+      "id": "BMBL",
+      "tickers": [
+        "BMBL"
+      ],
+      "aliases": [
+        "Bumble"
+      ]
+    },
+    {
+      "id": "BOX",
+      "tickers": [
+        "BOX"
+      ]
+    },
+    {
+      "id": "BRBR",
+      "tickers": [
+        "BRBR"
+      ],
+      "aliases": [
+        "BellRing Brands, Inc.",
+        "BellRing Brands,"
+      ]
+    },
+    {
+      "id": "BRKR",
+      "tickers": [
+        "BRKR"
+      ],
+      "aliases": [
+        "Bruker"
+      ]
+    },
+    {
+      "id": "BRZE",
+      "tickers": [
+        "BRZE"
+      ],
+      "aliases": [
+        "Braze"
+      ]
+    },
+    {
+      "id": "BSY",
+      "tickers": [
+        "BSY"
+      ],
+      "aliases": [
+        "Bentley Systems"
+      ]
+    },
+    {
+      "id": "BURL",
+      "tickers": [
+        "BURL"
+      ],
+      "aliases": [
+        "Burlington Stores, Inc.",
+        "Burlington Stores,"
+      ]
+    },
+    {
+      "id": "BZ",
+      "tickers": [
+        "BZ"
+      ],
+      "aliases": [
+        "BOSS直聘",
+        "Kanzhun"
+      ]
+    },
+    {
+      "id": "CAG",
+      "tickers": [
+        "CAG"
+      ],
+      "aliases": [
+        "ConAgra Brands, Inc.",
+        "ConAgra Brands,",
+        "康尼格拉"
+      ]
+    },
+    {
+      "id": "CASY",
+      "tickers": [
+        "CASY"
+      ],
+      "aliases": [
+        "Casey's General Stores, Inc.",
+        "Casey's General Stores,"
+      ]
+    },
+    {
+      "id": "CAVA",
+      "tickers": [
+        "CAVA"
+      ],
+      "aliases": [
+        "CAVA Group, Inc.",
+        "CAVA Group,"
+      ]
+    },
+    {
+      "id": "CBRL",
+      "tickers": [
+        "CBRL"
+      ],
+      "aliases": [
+        "Cracker Barrel Old Country Store, Inc.",
+        "Cracker Barrel Old Country Store,"
+      ]
+    },
+    {
+      "id": "CCC",
+      "tickers": [
+        "CCC"
+      ],
+      "aliases": [
+        "CCC Intelligent",
+        "CCC Intelligent Solutions"
+      ]
+    },
+    {
+      "id": "CCL",
+      "tickers": [
+        "CCL"
+      ],
+      "aliases": [
+        "Carnival Corporation Ltd.",
+        "Carnival Corporation",
+        "嘉年华邮轮"
+      ]
+    },
+    {
+      "id": "CDNS",
+      "aliases": [
+        "Cadence Design Systems"
+      ]
+    },
+    {
+      "id": "CDXS",
+      "tickers": [
+        "CDXS"
+      ],
+      "aliases": [
+        "Codexis"
+      ]
+    },
+    {
+      "id": "CELH",
+      "tickers": [
+        "CELH"
+      ],
+      "aliases": [
+        "Celsius Holdings, Inc.",
+        "Celsius Holdings,"
+      ]
+    },
+    {
+      "id": "CENT",
+      "tickers": [
+        "CENT"
+      ],
+      "aliases": [
+        "Central Garden & Pet Company"
+      ]
+    },
+    {
+      "id": "CERT",
+      "tickers": [
+        "CERT"
+      ],
+      "aliases": [
+        "Certara"
+      ]
+    },
+    {
+      "id": "CFLT",
+      "tickers": [
+        "CFLT"
+      ],
+      "aliases": [
+        "Confluent"
+      ]
+    },
+    {
+      "id": "CGNX",
+      "tickers": [
+        "CGNX"
+      ],
+      "aliases": [
+        "Cognex"
+      ]
+    },
+    {
+      "id": "CHD",
+      "tickers": [
+        "CHD"
+      ],
+      "aliases": [
+        "Church & Dwight Company, Inc.",
+        "Church & Dwight Company,"
+      ]
+    },
+    {
+      "id": "CHGG",
+      "tickers": [
+        "CHGG"
+      ],
+      "aliases": [
+        "Chegg"
+      ]
+    },
+    {
+      "id": "CHH",
+      "tickers": [
+        "CHH"
+      ],
+      "aliases": [
+        "Choice Hotels International, Inc.",
+        "Choice Hotels International,"
+      ]
+    },
+    {
+      "id": "CHWY",
+      "tickers": [
+        "CHWY"
+      ],
+      "aliases": [
+        "Chewy, Inc.",
+        "Chewy,"
+      ]
+    },
+    {
+      "id": "CL",
+      "tickers": [
+        "CL"
+      ],
+      "aliases": [
+        "Colgate-Palmolive Company",
+        "高露洁棕榈"
+      ]
+    },
+    {
+      "id": "CLX",
+      "tickers": [
+        "CLX"
+      ],
+      "aliases": [
+        "Clorox Company (The)",
+        "高乐氏"
+      ]
+    },
+    {
+      "id": "CMG",
+      "tickers": [
+        "CMG"
+      ],
+      "aliases": [
+        "Chipotle Mexican Grill, Inc.",
+        "Chipotle Mexican Grill,"
+      ]
+    },
+    {
+      "id": "CNXC",
+      "tickers": [
+        "CNXC"
+      ],
+      "aliases": [
+        "Concentrix"
+      ]
+    },
+    {
+      "id": "COST",
+      "aliases": [
+        "Costco Wholesale Corporation",
+        "Costco Wholesale",
+        "好市多"
+      ]
+    },
+    {
+      "id": "COTY",
+      "tickers": [
+        "COTY"
+      ],
+      "aliases": [
+        "Coty Inc.",
+        "Coty",
+        "科蒂"
+      ]
+    },
+    {
+      "id": "COUR",
+      "tickers": [
+        "COUR"
+      ],
+      "aliases": [
+        "Coursera"
+      ]
+    },
+    {
+      "id": "CPB",
+      "tickers": [
+        "CPB"
+      ],
+      "aliases": [
+        "The Campbell's Company",
+        "金宝汤"
+      ]
+    },
+    {
+      "id": "CPNG",
+      "tickers": [
+        "CPNG"
+      ],
+      "aliases": [
+        "Coupang"
+      ]
+    },
+    {
+      "id": "CPRI",
+      "tickers": [
+        "CPRI"
+      ],
+      "aliases": [
+        "Capri Holdings Limited",
+        "Capri Holdings",
+        "卡普里控股"
+      ]
+    },
+    {
+      "id": "CRL",
+      "tickers": [
+        "CRL"
+      ],
+      "aliases": [
+        "Charles River",
+        "Charles River Laboratories"
+      ]
+    },
+    {
+      "id": "CRM",
+      "tickers": [
+        "CRM"
+      ],
+      "aliases": [
+        "Salesforce"
+      ]
+    },
+    {
+      "id": "CRNC",
+      "tickers": [
+        "CRNC"
+      ],
+      "aliases": [
+        "Cerence"
+      ]
+    },
+    {
+      "id": "CROX",
+      "tickers": [
+        "CROX"
+      ],
+      "aliases": [
+        "Crocs, Inc.",
+        "Crocs,",
+        "卡骆驰"
+      ]
+    },
+    {
+      "id": "CRWD",
+      "tickers": [
+        "CRWD"
+      ],
+      "aliases": [
+        "CrowdStrike",
+        "CrowdStrike Holdings"
+      ]
+    },
+    {
+      "id": "CTSH",
+      "tickers": [
+        "CTSH"
+      ],
+      "aliases": [
+        "Cognizant",
+        "高知特"
+      ]
+    },
+    {
+      "id": "CVLT",
+      "tickers": [
+        "CVLT"
+      ],
+      "aliases": [
+        "Commvault",
+        "Commvault Systems"
+      ]
+    },
+    {
+      "id": "CVNA",
+      "tickers": [
+        "CVNA"
+      ],
+      "aliases": [
+        "Carvana"
+      ]
+    },
+    {
+      "id": "CXM",
+      "tickers": [
+        "CXM"
+      ],
+      "aliases": [
+        "Sprinklr"
+      ]
+    },
+    {
+      "id": "CZR",
+      "tickers": [
+        "CZR"
+      ],
+      "aliases": [
+        "Caesars Entertainment, Inc.",
+        "Caesars Entertainment,",
+        "凯撒娱乐"
+      ]
+    },
+    {
+      "id": "DAO",
+      "tickers": [
+        "DAO"
+      ],
+      "aliases": [
+        "有道",
+        "Youdao"
+      ]
+    },
+    {
+      "id": "DASH",
+      "aliases": [
+        "DoorDash, Inc.",
+        "DoorDash,"
+      ]
+    },
+    {
+      "id": "DASTY",
+      "tickers": [
+        "DASTY"
+      ],
+      "aliases": [
+        "Dassault Systemes",
+        "Dassault Systemes ADR"
+      ]
+    },
+    {
+      "id": "DAVA",
+      "tickers": [
+        "DAVA"
+      ],
+      "aliases": [
+        "Endava"
+      ]
+    },
+    {
+      "id": "DBX",
+      "tickers": [
+        "DBX"
+      ],
+      "aliases": [
+        "Dropbox"
+      ]
+    },
+    {
+      "id": "DDOG",
+      "tickers": [
+        "DDOG"
+      ],
+      "aliases": [
+        "Datadog"
+      ]
+    },
+    {
+      "id": "DECK",
+      "tickers": [
+        "DECK"
+      ],
+      "aliases": [
+        "Deckers Outdoor Corporation",
+        "Deckers Outdoor",
+        "德克斯户外"
+      ]
+    },
+    {
+      "id": "DG",
+      "tickers": [
+        "DG"
+      ],
+      "aliases": [
+        "Dollar General Corporation",
+        "Dollar General"
+      ]
+    },
+    {
+      "id": "DKNG",
+      "tickers": [
+        "DKNG"
+      ],
+      "aliases": [
+        "DraftKings Inc.",
+        "DraftKings"
+      ]
+    },
+    {
+      "id": "DKS",
+      "tickers": [
+        "DKS"
+      ],
+      "aliases": [
+        "DICK'S Sporting Goods, Inc.",
+        "DICK'S Sporting Goods,"
+      ]
+    },
+    {
+      "id": "DLTR",
+      "tickers": [
+        "DLTR"
+      ],
+      "aliases": [
+        "Dollar Tree, Inc.",
+        "Dollar Tree,",
+        "美元树"
+      ]
+    },
+    {
+      "id": "DNA",
+      "tickers": [
+        "DNA"
+      ],
+      "aliases": [
+        "Ginkgo Bioworks"
+      ]
+    },
+    {
+      "id": "DNUT",
+      "tickers": [
+        "DNUT"
+      ],
+      "aliases": [
+        "Krispy Kreme, Inc.",
+        "Krispy Kreme,"
+      ]
+    },
+    {
+      "id": "DOCS",
+      "tickers": [
+        "DOCS"
+      ],
+      "aliases": [
+        "Doximity"
+      ]
+    },
+    {
+      "id": "DOCU",
+      "tickers": [
+        "DOCU"
+      ],
+      "aliases": [
+        "DocuSign"
+      ]
+    },
+    {
+      "id": "DPZ",
+      "tickers": [
+        "DPZ"
+      ],
+      "aliases": [
+        "Domino's Pizza Inc",
+        "Domino's Pizza",
+        "达美乐"
+      ]
+    },
+    {
+      "id": "DRI",
+      "tickers": [
+        "DRI"
+      ],
+      "aliases": [
+        "Darden Restaurants, Inc.",
+        "Darden Restaurants,",
+        "达登餐饮"
+      ]
+    },
+    {
+      "id": "DSGX",
+      "tickers": [
+        "DSGX"
+      ],
+      "aliases": [
+        "Descartes",
+        "Descartes Systems Group",
+        "Descartes Systems"
+      ]
+    },
+    {
+      "id": "DT",
+      "tickers": [
+        "DT"
+      ],
+      "aliases": [
+        "Dynatrace"
+      ]
+    },
+    {
+      "id": "DUOL",
+      "tickers": [
+        "DUOL"
+      ],
+      "aliases": [
+        "Duolingo"
+      ]
+    },
+    {
+      "id": "DV",
+      "tickers": [
+        "DV"
+      ],
+      "aliases": [
+        "DoubleVerify"
+      ]
+    },
+    {
+      "id": "EAT",
+      "tickers": [
+        "EAT"
+      ],
+      "aliases": [
+        "Brinker International, Inc.",
+        "Brinker International,"
+      ]
+    },
+    {
+      "id": "EBAY",
+      "tickers": [
+        "EBAY"
+      ],
+      "aliases": [
+        "eBay",
+        "eBay Inc."
+      ]
+    },
+    {
+      "id": "EL",
+      "tickers": [
+        "EL"
+      ],
+      "aliases": [
+        "Estee Lauder Companies, Inc. (T",
+        "雅诗兰黛"
+      ]
+    },
+    {
+      "id": "ELF",
+      "tickers": [
+        "ELF"
+      ],
+      "aliases": [
+        "e.l.f. Beauty, Inc.",
+        "e.l.f. Beauty,"
+      ]
+    },
+    {
+      "id": "ENR",
+      "tickers": [
+        "ENR"
+      ],
+      "aliases": [
+        "Energizer Holdings, Inc.",
+        "Energizer Holdings,",
+        "劲量"
+      ]
+    },
+    {
+      "id": "EPAM",
+      "tickers": [
+        "EPAM"
+      ],
+      "aliases": [
+        "EPAM",
+        "EPAM Systems"
+      ]
+    },
+    {
+      "id": "ESTC",
+      "tickers": [
+        "ESTC"
+      ],
+      "aliases": [
+        "Elastic"
+      ]
+    },
+    {
+      "id": "ETSY",
+      "tickers": [
+        "ETSY"
+      ],
+      "aliases": [
+        "Etsy",
+        "Etsy, Inc.",
+        "Etsy,"
+      ]
+    },
+    {
+      "id": "EXPE",
+      "tickers": [
+        "EXPE"
+      ],
+      "aliases": [
+        "Expedia",
+        "Expedia Group",
+        "Expedia Group, Inc.",
+        "Expedia Group,"
+      ]
+    },
+    {
+      "id": "FICO",
+      "tickers": [
+        "FICO"
+      ],
+      "aliases": [
+        "FICO",
+        "Fair Isaac"
+      ]
+    },
+    {
+      "id": "FIG",
+      "tickers": [
+        "FIG"
+      ],
+      "aliases": [
+        "Figma"
+      ]
+    },
+    {
+      "id": "FINV",
+      "tickers": [
+        "FINV"
+      ],
+      "aliases": [
+        "信也科技",
+        "FinVolution"
+      ]
+    },
+    {
+      "id": "FIVN",
+      "tickers": [
+        "FIVN"
+      ],
+      "aliases": [
+        "Five9"
+      ]
+    },
+    {
+      "id": "FNKO",
+      "tickers": [
+        "FNKO"
+      ],
+      "aliases": [
+        "Funko, Inc.",
+        "Funko,"
+      ]
+    },
+    {
+      "id": "FRPT",
+      "tickers": [
+        "FRPT"
+      ],
+      "aliases": [
+        "Freshpet, Inc.",
+        "Freshpet,"
+      ]
+    },
+    {
+      "id": "FRSH",
+      "tickers": [
+        "FRSH"
+      ],
+      "aliases": [
+        "Freshworks"
+      ]
+    },
+    {
+      "id": "FSLY",
+      "tickers": [
+        "FSLY"
+      ],
+      "aliases": [
+        "Fastly"
+      ]
+    },
+    {
+      "id": "FTNT",
+      "tickers": [
+        "FTNT"
+      ],
+      "aliases": [
+        "Fortinet"
+      ]
+    },
+    {
+      "id": "FUTU",
+      "aliases": [
+        "Futu Holdings"
+      ]
+    },
+    {
+      "id": "GAP",
+      "tickers": [
+        "GAP"
+      ],
+      "aliases": [
+        "Gap, Inc. (The)",
+        "盖璞"
+      ]
+    },
+    {
+      "id": "GDDY",
+      "tickers": [
+        "GDDY"
+      ],
+      "aliases": [
+        "GoDaddy"
+      ]
+    },
+    {
+      "id": "GEN",
+      "tickers": [
+        "GEN"
+      ],
+      "aliases": [
+        "Gen Digital"
+      ]
+    },
+    {
+      "id": "GH",
+      "tickers": [
+        "GH"
+      ],
+      "aliases": [
+        "Guardant Health"
+      ]
+    },
+    {
+      "id": "GIS",
+      "tickers": [
+        "GIS"
+      ],
+      "aliases": [
+        "General Mills, Inc.",
+        "General Mills,",
+        "通用磨坊"
+      ]
+    },
+    {
+      "id": "GLOB",
+      "tickers": [
+        "GLOB"
+      ],
+      "aliases": [
+        "Globant"
+      ]
+    },
+    {
+      "id": "GOTU",
+      "tickers": [
+        "GOTU"
+      ],
+      "aliases": [
+        "高途",
+        "Gaotu Techedu"
+      ]
+    },
+    {
+      "id": "GRAB",
+      "tickers": [
+        "GRAB"
+      ],
+      "aliases": [
+        "Grab",
+        "Grab Holdings"
+      ]
+    },
+    {
+      "id": "GTLB",
+      "tickers": [
+        "GTLB"
+      ],
+      "aliases": [
+        "GitLab"
+      ]
+    },
+    {
+      "id": "GWRE",
+      "tickers": [
+        "GWRE"
+      ],
+      "aliases": [
+        "Guidewire",
+        "Guidewire Software"
+      ]
+    },
+    {
+      "id": "H",
+      "tickers": [
+        "H"
+      ],
+      "aliases": [
+        "Hyatt Hotels Corporation",
+        "Hyatt Hotels",
+        "凯悦酒店"
+      ]
+    },
+    {
+      "id": "HAS",
+      "tickers": [
+        "HAS"
+      ],
+      "aliases": [
+        "Hasbro, Inc.",
+        "Hasbro,",
+        "孩之宝"
+      ]
+    },
+    {
+      "id": "HCAT",
+      "tickers": [
+        "HCAT"
+      ],
+      "aliases": [
+        "Health Catalyst"
+      ]
+    },
+    {
+      "id": "HD",
+      "tickers": [
+        "HD"
+      ],
+      "aliases": [
+        "Home Depot, Inc. (The)",
+        "家得宝"
+      ]
+    },
+    {
+      "id": "HELE",
+      "tickers": [
+        "HELE"
+      ],
+      "aliases": [
+        "Helen of Troy Limited",
+        "Helen of Troy"
+      ]
+    },
+    {
+      "id": "HIMS",
+      "tickers": [
+        "HIMS"
+      ],
+      "aliases": [
+        "Hims & Hers",
+        "Hims & Hers Health"
+      ]
+    },
+    {
+      "id": "HLT",
+      "tickers": [
+        "HLT"
+      ],
+      "aliases": [
+        "Hilton Worldwide Holdings Inc.",
+        "Hilton Worldwide Holdings",
+        "希尔顿"
+      ]
+    },
+    {
+      "id": "HRL",
+      "tickers": [
+        "HRL"
+      ],
+      "aliases": [
+        "Hormel Foods Corporation",
+        "Hormel Foods",
+        "荷美尔"
+      ]
+    },
+    {
+      "id": "HSY",
+      "tickers": [
+        "HSY"
+      ],
+      "aliases": [
+        "The Hershey Company",
+        "好时"
+      ]
+    },
+    {
+      "id": "HUBS",
+      "tickers": [
+        "HUBS"
+      ],
+      "aliases": [
+        "HubSpot"
+      ]
+    },
+    {
+      "id": "HUYA",
+      "tickers": [
+        "HUYA"
+      ],
+      "aliases": [
+        "虎牙",
+        "HUYA"
+      ]
+    },
+    {
+      "id": "IBEX",
+      "tickers": [
+        "IBEX"
+      ],
+      "aliases": [
+        "IBEX",
+        "IBEX Limited"
+      ]
+    },
+    {
+      "id": "IBM",
+      "tickers": [
+        "IBM"
+      ],
+      "aliases": [
+        "IBM"
+      ]
+    },
+    {
+      "id": "ILMN",
+      "tickers": [
+        "ILMN"
+      ],
+      "aliases": [
+        "Illumina"
+      ]
+    },
+    {
+      "id": "INFY",
+      "tickers": [
+        "INFY"
+      ],
+      "aliases": [
+        "Infosys"
+      ]
+    },
+    {
+      "id": "INOD",
+      "tickers": [
+        "INOD"
+      ],
+      "aliases": [
+        "Innodata"
+      ]
+    },
+    {
+      "id": "INTA",
+      "tickers": [
+        "INTA"
+      ],
+      "aliases": [
+        "Intapp"
+      ]
+    },
+    {
+      "id": "INTU",
+      "tickers": [
+        "INTU"
+      ],
+      "aliases": [
+        "Intuit"
+      ]
+    },
+    {
+      "id": "IOT",
+      "tickers": [
+        "IOT"
+      ],
+      "aliases": [
+        "Samsara"
+      ]
+    },
+    {
+      "id": "IPAR",
+      "tickers": [
+        "IPAR"
+      ],
+      "aliases": [
+        "Interparfums, Inc.",
+        "Interparfums,"
+      ]
+    },
+    {
+      "id": "IQV",
+      "tickers": [
+        "IQV"
+      ],
+      "aliases": [
+        "IQVIA",
+        "IQVIA Holdings"
+      ]
+    },
+    {
+      "id": "IT",
+      "tickers": [
+        "IT"
+      ],
+      "aliases": [
+        "Gartner"
+      ]
+    },
+    {
+      "id": "JACK",
+      "tickers": [
+        "JACK"
+      ],
+      "aliases": [
+        "Jack in the Box Inc.",
+        "Jack in the Box"
+      ]
+    },
+    {
+      "id": "JD",
+      "tickers": [
+        "JD"
+      ],
+      "aliases": [
+        "京东",
+        "JD.com"
+      ]
+    },
+    {
+      "id": "JJSF",
+      "tickers": [
+        "JJSF"
+      ],
+      "aliases": [
+        "J&J Snack Foods Corp.",
+        "J&J Snack Foods"
+      ]
+    },
+    {
+      "id": "KDP",
+      "tickers": [
+        "KDP"
+      ],
+      "aliases": [
+        "Keurig Dr Pepper Inc.",
+        "Keurig Dr Pepper"
+      ]
+    },
+    {
+      "id": "KHC",
+      "tickers": [
+        "KHC"
+      ],
+      "aliases": [
+        "The Kraft Heinz Company",
+        "卡夫亨氏"
+      ]
+    },
+    {
+      "id": "KMB",
+      "tickers": [
+        "KMB"
+      ],
+      "aliases": [
+        "Kimberly-Clark Corporation",
+        "Kimberly-Clark",
+        "金佰利"
+      ]
+    },
+    {
+      "id": "KO",
+      "tickers": [
+        "KO"
+      ],
+      "aliases": [
+        "Coca-Cola Company (The)",
+        "可口可乐"
+      ]
+    },
+    {
+      "id": "KR",
+      "tickers": [
+        "KR"
+      ],
+      "aliases": [
+        "Kroger Company (The)",
+        "克罗格"
+      ]
+    },
+    {
+      "id": "KVYO",
+      "tickers": [
+        "KVYO"
+      ],
+      "aliases": [
+        "Klaviyo"
+      ]
+    },
+    {
+      "id": "LEVI",
+      "tickers": [
+        "LEVI"
+      ],
+      "aliases": [
+        "Levi Strauss & Co.",
+        "李维斯"
+      ]
+    },
+    {
+      "id": "LMND",
+      "tickers": [
+        "LMND"
+      ],
+      "aliases": [
+        "Lemonade"
+      ]
+    },
+    {
+      "id": "LOW",
+      "tickers": [
+        "LOW"
+      ],
+      "aliases": [
+        "Lowe's Companies, Inc.",
+        "Lowe's Companies,",
+        "劳氏"
+      ]
+    },
+    {
+      "id": "LTIM",
+      "tickers": [
+        "LTIM"
+      ],
+      "aliases": [
+        "LTIMindtree"
+      ]
+    },
+    {
+      "id": "LULU",
+      "tickers": [
+        "LULU"
+      ],
+      "aliases": [
+        "lululemon athletica inc.",
+        "lululemon athletica",
+        "露露乐檬"
+      ]
+    },
+    {
+      "id": "LVS",
+      "tickers": [
+        "LVS"
+      ],
+      "aliases": [
+        "Las Vegas Sands Corp.",
+        "Las Vegas Sands",
+        "拉斯维加斯金沙"
+      ]
+    },
+    {
+      "id": "LW",
+      "tickers": [
+        "LW"
+      ],
+      "aliases": [
+        "Lamb Weston Holdings, Inc.",
+        "Lamb Weston Holdings,"
+      ]
+    },
+    {
+      "id": "LWAY",
+      "tickers": [
+        "LWAY"
+      ],
+      "aliases": [
+        "Lifeway Foods, Inc.",
+        "Lifeway Foods,"
+      ]
+    },
+    {
+      "id": "LX",
+      "tickers": [
+        "LX"
+      ],
+      "aliases": [
+        "乐信",
+        "LexinFintech"
+      ]
+    },
+    {
+      "id": "LYFT",
+      "tickers": [
+        "LYFT"
+      ],
+      "aliases": [
+        "Lyft"
+      ]
+    },
+    {
+      "id": "LZB",
+      "tickers": [
+        "LZB"
+      ],
+      "aliases": [
+        "La-Z-Boy Incorporated"
+      ]
+    },
+    {
+      "id": "MANH",
+      "tickers": [
+        "MANH"
+      ],
+      "aliases": [
+        "Manhattan Associates"
+      ]
+    },
+    {
+      "id": "MAR",
+      "tickers": [
+        "MAR"
+      ],
+      "aliases": [
+        "Marriott International, Inc.",
+        "Marriott International,",
+        "万豪国际"
+      ]
+    },
+    {
+      "id": "MAT",
+      "tickers": [
+        "MAT"
+      ],
+      "aliases": [
+        "Mattel, Inc.",
+        "Mattel,",
+        "美泰"
+      ]
+    },
+    {
+      "id": "MCD",
+      "tickers": [
+        "MCD"
+      ],
+      "aliases": [
+        "McDonald's Corporation",
+        "McDonald's",
+        "麦当劳"
+      ]
+    },
+    {
+      "id": "MCO",
+      "tickers": [
+        "MCO"
+      ]
+    },
+    {
+      "id": "MDB",
+      "tickers": [
+        "MDB"
+      ],
+      "aliases": [
+        "MongoDB"
+      ]
+    },
+    {
+      "id": "MDLZ",
+      "tickers": [
+        "MDLZ"
+      ],
+      "aliases": [
+        "Mondelez International, Inc.",
+        "Mondelez International,",
+        "亿滋国际"
+      ]
+    },
+    {
+      "id": "MELI",
+      "tickers": [
+        "MELI"
+      ],
+      "aliases": [
+        "MercadoLibre"
+      ]
+    },
+    {
+      "id": "MGM",
+      "tickers": [
+        "MGM"
+      ],
+      "aliases": [
+        "MGM Resorts International",
+        "美高梅"
+      ]
+    },
+    {
+      "id": "MKC",
+      "tickers": [
+        "MKC"
+      ],
+      "aliases": [
+        "McCormick & Company, Incorporated",
+        "味好美"
+      ]
+    },
+    {
+      "id": "MNDY",
+      "tickers": [
+        "MNDY"
+      ],
+      "aliases": [
+        "monday.com"
+      ]
+    },
+    {
+      "id": "MNST",
+      "aliases": [
+        "Monster Beverage Corporation",
+        "怪物饮料"
+      ]
+    },
+    {
+      "id": "MO",
+      "tickers": [
+        "MO"
+      ],
+      "aliases": [
+        "Altria Group, Inc.",
+        "Altria Group,",
+        "奥驰亚"
+      ]
+    },
+    {
+      "id": "MTCH",
+      "tickers": [
+        "MTCH"
+      ],
+      "aliases": [
+        "Match Group",
+        "Match"
+      ]
+    },
+    {
+      "id": "MUSA",
+      "tickers": [
+        "MUSA"
+      ],
+      "aliases": [
+        "Murphy USA Inc.",
+        "Murphy USA"
+      ]
+    },
+    {
+      "id": "MYGN",
+      "tickers": [
+        "MYGN"
+      ],
+      "aliases": [
+        "Myriad Genetics"
+      ]
+    },
+    {
+      "id": "NCLH",
+      "tickers": [
+        "NCLH"
+      ],
+      "aliases": [
+        "Norwegian Cruise Line Holdings Ltd.",
+        "Norwegian Cruise Line Holdings",
+        "挪威邮轮"
+      ]
+    },
+    {
+      "id": "NCNO",
+      "tickers": [
+        "NCNO"
+      ],
+      "aliases": [
+        "nCino"
+      ]
+    },
+    {
+      "id": "NDAQ",
+      "tickers": [
+        "NDAQ"
+      ]
+    },
+    {
+      "id": "NET",
+      "tickers": [
+        "NET"
+      ],
+      "aliases": [
+        "Cloudflare"
+      ]
+    },
+    {
+      "id": "NICE",
+      "tickers": [
+        "NICE"
+      ],
+      "aliases": [
+        "NICE Ltd"
+      ]
+    },
+    {
+      "id": "NKE",
+      "tickers": [
+        "NKE"
+      ],
+      "aliases": [
+        "NIKE, Inc.",
+        "NIKE,",
+        "耐克"
+      ]
+    },
+    {
+      "id": "NOW",
+      "tickers": [
+        "NOW"
+      ],
+      "aliases": [
+        "ServiceNow"
+      ]
+    },
+    {
+      "id": "NTES",
+      "tickers": [
+        "NTES"
+      ],
+      "aliases": [
+        "网易",
+        "NetEase"
+      ]
+    },
+    {
+      "id": "NTNX",
+      "tickers": [
+        "NTNX"
+      ],
+      "aliases": [
+        "Nutanix"
+      ]
+    },
+    {
+      "id": "NTRA",
+      "tickers": [
+        "NTRA"
+      ],
+      "aliases": [
+        "Natera"
+      ]
+    },
+    {
+      "id": "OKTA",
+      "tickers": [
+        "OKTA"
+      ],
+      "aliases": [
+        "Okta"
+      ]
+    },
+    {
+      "id": "ONON",
+      "tickers": [
+        "ONON"
+      ],
+      "aliases": [
+        "On Holding AG",
+        "昂跑"
+      ]
+    },
+    {
+      "id": "ORCL",
+      "tickers": [
+        "ORCL"
+      ],
+      "aliases": [
+        "甲骨文",
+        "Oracle"
+      ]
+    },
+    {
+      "id": "OTEX",
+      "tickers": [
+        "OTEX"
+      ],
+      "aliases": [
+        "OpenText",
+        "Open Text"
+      ]
+    },
+    {
+      "id": "PACB",
+      "tickers": [
+        "PACB"
+      ],
+      "aliases": [
+        "PacBio",
+        "Pacific Biosciences"
+      ]
+    },
+    {
+      "id": "PANW",
+      "tickers": [
+        "PANW"
+      ],
+      "aliases": [
+        "Palo Alto Networks",
+        "Palo Alto"
+      ]
+    },
+    {
+      "id": "PATH",
+      "tickers": [
+        "PATH"
+      ],
+      "aliases": [
+        "UiPath"
+      ]
+    },
+    {
+      "id": "PAYX",
+      "tickers": [
+        "PAYX"
+      ],
+      "aliases": [
+        "Paychex"
+      ]
+    },
+    {
+      "id": "PCOR",
+      "tickers": [
+        "PCOR"
+      ],
+      "aliases": [
+        "Procore",
+        "Procore Technologies"
+      ]
+    },
+    {
+      "id": "PD",
+      "tickers": [
+        "PD"
+      ],
+      "aliases": [
+        "PagerDuty"
+      ]
+    },
+    {
+      "id": "PDD",
+      "aliases": [
+        "PDD"
+      ]
+    },
+    {
+      "id": "PEGA",
+      "tickers": [
+        "PEGA"
+      ],
+      "aliases": [
+        "Pegasystems"
+      ]
+    },
+    {
+      "id": "PENN",
+      "tickers": [
+        "PENN"
+      ],
+      "aliases": [
+        "PENN Entertainment, Inc.",
+        "PENN Entertainment,"
+      ]
+    },
+    {
+      "id": "PEP",
+      "tickers": [
+        "PEP"
+      ],
+      "aliases": [
+        "PepsiCo, Inc.",
+        "PepsiCo,",
+        "百事"
+      ]
+    },
+    {
+      "id": "PG",
+      "tickers": [
+        "PG"
+      ],
+      "aliases": [
+        "Procter & Gamble Company (The)",
+        "宝洁"
+      ]
+    },
+    {
+      "id": "PGY",
+      "tickers": [
+        "PGY"
+      ],
+      "aliases": [
+        "Pagaya",
+        "Pagaya Technologies"
+      ]
+    },
+    {
+      "id": "PINS",
+      "tickers": [
+        "PINS"
+      ],
+      "aliases": [
+        "Pinterest"
+      ]
+    },
+    {
+      "id": "PLNT",
+      "tickers": [
+        "PLNT"
+      ],
+      "aliases": [
+        "Planet Fitness, Inc.",
+        "Planet Fitness,"
+      ]
+    },
+    {
+      "id": "PLTR",
+      "tickers": [
+        "PLTR"
+      ],
+      "aliases": [
+        "Palantir"
+      ]
+    },
+    {
+      "id": "PM",
+      "tickers": [
+        "PM"
+      ],
+      "aliases": [
+        "Philip Morris International Inc",
+        "Philip Morris International",
+        "菲莫国际"
+      ]
+    },
+    {
+      "id": "POST",
+      "tickers": [
+        "POST"
+      ],
+      "aliases": [
+        "Post Holdings, Inc.",
+        "Post Holdings,"
+      ]
+    },
+    {
+      "id": "PTC",
+      "tickers": [
+        "PTC"
+      ],
+      "aliases": [
+        "PTC"
+      ]
+    },
+    {
+      "id": "PTON",
+      "tickers": [
+        "PTON"
+      ],
+      "aliases": [
+        "Peloton",
+        "Peloton Interactive",
+        "Peloton Interactive, Inc.",
+        "Peloton Interactive,"
+      ]
+    },
+    {
+      "id": "PVH",
+      "tickers": [
+        "PVH"
+      ],
+      "aliases": [
+        "PVH Corp.",
+        "PVH"
+      ]
+    },
+    {
+      "id": "PZZA",
+      "tickers": [
+        "PZZA"
+      ],
+      "aliases": [
+        "Papa John's International, Inc.",
+        "Papa John's International,",
+        "棒约翰"
+      ]
+    },
+    {
+      "id": "QFIN",
+      "tickers": [
+        "QFIN"
+      ],
+      "aliases": [
+        "奇富科技",
+        "Qifu Technology"
+      ]
+    },
+    {
+      "id": "QLYS",
+      "tickers": [
+        "QLYS"
+      ],
+      "aliases": [
+        "Qualys"
+      ]
+    },
+    {
+      "id": "QSR",
+      "tickers": [
+        "QSR"
+      ],
+      "aliases": [
+        "Restaurant Brands International",
+        "餐饮品牌国际"
+      ]
+    },
+    {
+      "id": "QTWO",
+      "tickers": [
+        "QTWO"
+      ],
+      "aliases": [
+        "Q2 Holdings",
+        "Q2"
+      ]
+    },
+    {
+      "id": "RBC",
+      "tickers": [
+        "RBC"
+      ]
+    },
+    {
+      "id": "RBRK",
+      "tickers": [
+        "RBRK"
+      ],
+      "aliases": [
+        "Rubrik"
+      ]
+    },
+    {
+      "id": "RCL",
+      "tickers": [
+        "RCL"
+      ],
+      "aliases": [
+        "Royal Caribbean Cruises Ltd.",
+        "Royal Caribbean Cruises",
+        "皇家加勒比"
+      ]
+    },
+    {
+      "id": "REYN",
+      "tickers": [
+        "REYN"
+      ],
+      "aliases": [
+        "Reynolds Consumer Products Inc.",
+        "Reynolds Consumer Products"
+      ]
+    },
+    {
+      "id": "RH",
+      "tickers": [
+        "RH"
+      ]
+    },
+    {
+      "id": "RL",
+      "tickers": [
+        "RL"
+      ],
+      "aliases": [
+        "Ralph Lauren Corporation",
+        "Ralph Lauren",
+        "拉夫劳伦"
+      ]
+    },
+    {
+      "id": "RLAY",
+      "tickers": [
+        "RLAY"
+      ],
+      "aliases": [
+        "Relay Therapeutics"
+      ]
+    },
+    {
+      "id": "RNG",
+      "tickers": [
+        "RNG"
+      ],
+      "aliases": [
+        "RingCentral"
+      ]
+    },
+    {
+      "id": "ROP",
+      "tickers": [
+        "ROP"
+      ],
+      "aliases": [
+        "Roper",
+        "Roper Technologies"
+      ]
+    },
+    {
+      "id": "ROST",
+      "tickers": [
+        "ROST"
+      ],
+      "aliases": [
+        "Ross Stores, Inc.",
+        "Ross Stores,"
+      ]
+    },
+    {
+      "id": "RPD",
+      "tickers": [
+        "RPD"
+      ],
+      "aliases": [
+        "Rapid7"
+      ]
+    },
+    {
+      "id": "RVTY",
+      "tickers": [
+        "RVTY"
+      ],
+      "aliases": [
+        "Revvity"
+      ]
+    },
+    {
+      "id": "RXRX",
+      "tickers": [
+        "RXRX"
+      ],
+      "aliases": [
+        "Recursion",
+        "Recursion Pharmaceuticals"
+      ]
+    },
+    {
+      "id": "S",
+      "tickers": [
+        "S"
+      ],
+      "aliases": [
+        "SentinelOne"
+      ]
+    },
+    {
+      "id": "SAM",
+      "tickers": [
+        "SAM"
+      ],
+      "aliases": [
+        "The Boston Beer Company, Inc.",
+        "The Boston Beer Company,",
+        "波士顿啤酒"
+      ]
+    },
+    {
+      "id": "SAP",
+      "aliases": [
+        "SAP SE"
+      ]
+    },
+    {
+      "id": "SBUX",
+      "tickers": [
+        "SBUX"
+      ],
+      "aliases": [
+        "Starbucks Corporation",
+        "Starbucks",
+        "星巴克"
+      ]
+    },
+    {
+      "id": "SDGR",
+      "tickers": [
+        "SDGR"
+      ],
+      "aliases": [
+        "Schrodinger"
+      ]
+    },
+    {
+      "id": "SE",
+      "tickers": [
+        "SE"
+      ],
+      "aliases": [
+        "Sea Limited",
+        "Sea"
+      ]
+    },
+    {
+      "id": "SGI",
+      "tickers": [
+        "SGI"
+      ],
+      "aliases": [
+        "Somnigroup International Inc.",
+        "Somnigroup International"
+      ]
+    },
+    {
+      "id": "SHAK",
+      "tickers": [
+        "SHAK"
+      ],
+      "aliases": [
+        "Shake Shack Inc.",
+        "Shake Shack"
+      ]
+    },
+    {
+      "id": "SJM",
+      "tickers": [
+        "SJM"
+      ],
+      "aliases": [
+        "The J. M. Smucker Company"
+      ]
+    },
+    {
+      "id": "SLP",
+      "tickers": [
+        "SLP"
+      ],
+      "aliases": [
+        "Simulations Plus"
+      ]
+    },
+    {
+      "id": "SNAP",
+      "tickers": [
+        "SNAP"
+      ],
+      "aliases": [
+        "Snap"
+      ]
+    },
+    {
+      "id": "SNOW",
+      "tickers": [
+        "SNOW"
+      ],
+      "aliases": [
+        "Snowflake"
+      ]
+    },
+    {
+      "id": "SNPS",
+      "tickers": [
+        "SNPS"
+      ],
+      "aliases": [
+        "Synopsys"
+      ]
+    },
+    {
+      "id": "SOUN",
+      "tickers": [
+        "SOUN"
+      ],
+      "aliases": [
+        "SoundHound AI"
+      ]
+    },
+    {
+      "id": "SPCX",
+      "tickers": [
+        "SPCX"
+      ]
+    },
+    {
+      "id": "SPGI",
+      "tickers": [
+        "SPGI"
+      ]
+    },
+    {
+      "id": "STZ",
+      "tickers": [
+        "STZ"
+      ],
+      "aliases": [
+        "Constellation Brands, Inc.",
+        "Constellation Brands,",
+        "星座品牌"
+      ]
+    },
+    {
+      "id": "TAP",
+      "tickers": [
+        "TAP"
+      ],
+      "aliases": [
+        "Molson Coors Beverage Company",
+        "莫尔森康胜"
+      ]
+    },
+    {
+      "id": "TASK",
+      "tickers": [
+        "TASK"
+      ],
+      "aliases": [
+        "TaskUs"
+      ]
+    },
+    {
+      "id": "TCOM",
+      "tickers": [
+        "09961"
+      ],
+      "aliases": [
+        "携程集团-S"
+      ]
+    },
+    {
+      "id": "TDC",
+      "tickers": [
+        "TDC"
+      ],
+      "aliases": [
+        "Teradata"
+      ]
+    },
+    {
+      "id": "TEAM",
+      "tickers": [
+        "TEAM"
+      ],
+      "aliases": [
+        "Atlassian"
+      ]
+    },
+    {
+      "id": "TEM",
+      "tickers": [
+        "TEM"
+      ],
+      "aliases": [
+        "Tempus AI"
+      ]
+    },
+    {
+      "id": "TENB",
+      "tickers": [
+        "TENB"
+      ],
+      "aliases": [
+        "Tenable",
+        "Tenable Holdings"
+      ]
+    },
+    {
+      "id": "TGT",
+      "tickers": [
+        "TGT"
+      ],
+      "aliases": [
+        "Target Corporation",
+        "Target",
+        "塔吉特"
+      ]
+    },
+    {
+      "id": "TIGR",
+      "tickers": [
+        "TIGR"
+      ],
+      "aliases": [
+        "老虎证券",
+        "UP Fintech"
+      ]
+    },
+    {
+      "id": "TJX",
+      "tickers": [
+        "TJX"
+      ],
+      "aliases": [
+        "The TJX Companies, Inc.",
+        "The TJX Companies,"
+      ]
+    },
+    {
+      "id": "TME",
+      "tickers": [
+        "TME"
+      ],
+      "aliases": [
+        "腾讯音乐",
+        "Tencent Music"
+      ]
+    },
+    {
+      "id": "TMO",
+      "tickers": [
+        "TMO"
+      ],
+      "aliases": [
+        "赛默飞",
+        "Thermo Fisher Scientific"
+      ]
+    },
+    {
+      "id": "TPB",
+      "tickers": [
+        "TPB"
+      ],
+      "aliases": [
+        "Turning Point Brands, Inc.",
+        "Turning Point Brands,"
+      ]
+    },
+    {
+      "id": "TPR",
+      "tickers": [
+        "TPR"
+      ],
+      "aliases": [
+        "Tapestry, Inc.",
+        "Tapestry,",
+        "泰佩思琦"
+      ]
+    },
+    {
+      "id": "TRIP",
+      "tickers": [
+        "TRIP"
+      ],
+      "aliases": [
+        "TripAdvisor"
+      ]
+    },
+    {
+      "id": "TRMB",
+      "tickers": [
+        "TRMB"
+      ],
+      "aliases": [
+        "Trimble"
+      ]
+    },
+    {
+      "id": "TSCO",
+      "tickers": [
+        "TSCO"
+      ],
+      "aliases": [
+        "Tractor Supply Company"
+      ]
+    },
+    {
+      "id": "TSN",
+      "tickers": [
+        "TSN"
+      ],
+      "aliases": [
+        "Tyson Foods, Inc.",
+        "Tyson Foods,",
+        "泰森食品"
+      ]
+    },
+    {
+      "id": "TTAN",
+      "tickers": [
+        "TTAN"
+      ],
+      "aliases": [
+        "ServiceTitan"
+      ]
+    },
+    {
+      "id": "TTD",
+      "tickers": [
+        "TTD"
+      ],
+      "aliases": [
+        "The Trade Desk"
+      ]
+    },
+    {
+      "id": "TTEC",
+      "tickers": [
+        "TTEC"
+      ],
+      "aliases": [
+        "TTEC",
+        "TTEC Holdings"
+      ]
+    },
+    {
+      "id": "TTWO",
+      "tickers": [
+        "TTWO"
+      ],
+      "aliases": [
+        "Take-Two",
+        "Take-Two Interactive"
+      ]
+    },
+    {
+      "id": "TUYA",
+      "tickers": [
+        "TUYA"
+      ],
+      "aliases": [
+        "涂鸦智能",
+        "Tuya"
+      ]
+    },
+    {
+      "id": "TWLO",
+      "tickers": [
+        "TWLO"
+      ],
+      "aliases": [
+        "Twilio"
+      ]
+    },
+    {
+      "id": "TWST",
+      "tickers": [
+        "TWST"
+      ],
+      "aliases": [
+        "Twist Bioscience"
+      ]
+    },
+    {
+      "id": "TXG",
+      "tickers": [
+        "TXG"
+      ],
+      "aliases": [
+        "10x Genomics"
+      ]
+    },
+    {
+      "id": "TXRH",
+      "tickers": [
+        "TXRH"
+      ],
+      "aliases": [
+        "Texas Roadhouse, Inc.",
+        "Texas Roadhouse,"
+      ]
+    },
+    {
+      "id": "TYL",
+      "tickers": [
+        "TYL"
+      ],
+      "aliases": [
+        "Tyler Technologies"
+      ]
+    },
+    {
+      "id": "U",
+      "tickers": [
+        "U"
+      ],
+      "aliases": [
+        "Unity"
+      ]
+    },
+    {
+      "id": "UAA",
+      "tickers": [
+        "UAA"
+      ],
+      "aliases": [
+        "Under Armour, Inc.",
+        "Under Armour,",
+        "安德玛"
+      ]
+    },
+    {
+      "id": "ULTA",
+      "tickers": [
+        "ULTA"
+      ],
+      "aliases": [
+        "Ulta Beauty, Inc.",
+        "Ulta Beauty,"
+      ]
+    },
+    {
+      "id": "UPST",
+      "tickers": [
+        "UPST"
+      ],
+      "aliases": [
+        "Upstart",
+        "Upstart Holdings"
+      ]
+    },
+    {
+      "id": "URBN",
+      "tickers": [
+        "URBN"
+      ],
+      "aliases": [
+        "Urban Outfitters, Inc.",
+        "Urban Outfitters,"
+      ]
+    },
+    {
+      "id": "UTZ",
+      "tickers": [
+        "UTZ"
+      ],
+      "aliases": [
+        "Utz Brands, Inc.",
+        "Utz Brands,"
+      ]
+    },
+    {
+      "id": "VEEV",
+      "tickers": [
+        "VEEV"
+      ],
+      "aliases": [
+        "Veeva",
+        "Veeva Systems"
+      ]
+    },
+    {
+      "id": "VERX",
+      "tickers": [
+        "VERX"
+      ],
+      "aliases": [
+        "Vertex",
+        "Vertex Inc"
+      ]
+    },
+    {
+      "id": "VFC",
+      "tickers": [
+        "VFC"
+      ],
+      "aliases": [
+        "V.F. Corporation",
+        "V.F.",
+        "威富集团"
+      ]
+    },
+    {
+      "id": "VIPS",
+      "tickers": [
+        "VIPS"
+      ],
+      "aliases": [
+        "唯品会",
+        "Vipshop"
+      ]
+    },
+    {
+      "id": "VRNS",
+      "tickers": [
+        "VRNS"
+      ],
+      "aliases": [
+        "Varonis",
+        "Varonis Systems"
+      ]
+    },
+    {
+      "id": "W",
+      "tickers": [
+        "W"
+      ],
+      "aliases": [
+        "Wayfair Inc.",
+        "Wayfair"
+      ]
+    },
+    {
+      "id": "WB",
+      "tickers": [
+        "WB"
+      ],
+      "aliases": [
+        "微博",
+        "Weibo"
+      ]
+    },
+    {
+      "id": "WDAY",
+      "tickers": [
+        "WDAY"
+      ],
+      "aliases": [
+        "Workday"
+      ]
+    },
+    {
+      "id": "WEN",
+      "tickers": [
+        "WEN"
+      ],
+      "aliases": [
+        "Wendy's Company (The)",
+        "温迪"
+      ]
+    },
+    {
+      "id": "WH",
+      "tickers": [
+        "WH"
+      ],
+      "aliases": [
+        "Wyndham Hotels & Resorts, Inc.",
+        "Wyndham Hotels & Resorts,",
+        "温德姆酒店"
+      ]
+    },
+    {
+      "id": "WHR",
+      "tickers": [
+        "WHR"
+      ],
+      "aliases": [
+        "Whirlpool Corporation",
+        "Whirlpool",
+        "惠而浦"
+      ]
+    },
+    {
+      "id": "WING",
+      "tickers": [
+        "WING"
+      ],
+      "aliases": [
+        "Wingstop Inc.",
+        "Wingstop"
+      ]
+    },
+    {
+      "id": "WIT",
+      "tickers": [
+        "WIT"
+      ],
+      "aliases": [
+        "Wipro"
+      ]
+    },
+    {
+      "id": "WIX",
+      "tickers": [
+        "WIX"
+      ],
+      "aliases": [
+        "Wix",
+        "Wix.com"
+      ]
+    },
+    {
+      "id": "WK",
+      "tickers": [
+        "WK"
+      ],
+      "aliases": [
+        "Workiva"
+      ]
+    },
+    {
+      "id": "WMT",
+      "tickers": [
+        "WMT"
+      ],
+      "aliases": [
+        "Walmart Inc.",
+        "Walmart",
+        "沃尔玛"
+      ]
+    },
+    {
+      "id": "WOOF",
+      "tickers": [
+        "WOOF"
+      ],
+      "aliases": [
+        "Petco Health and Wellness Company, Inc.",
+        "Petco Health and Wellness Company,"
+      ]
+    },
+    {
+      "id": "WSM",
+      "tickers": [
+        "WSM"
+      ],
+      "aliases": [
+        "Williams-Sonoma, Inc.",
+        "Williams-Sonoma,"
+      ]
+    },
+    {
+      "id": "WYNN",
+      "tickers": [
+        "WYNN"
+      ],
+      "aliases": [
+        "Wynn Resorts, Limited",
+        "Wynn Resorts,",
+        "永利度假村"
+      ]
+    },
+    {
+      "id": "YELP",
+      "tickers": [
+        "YELP"
+      ],
+      "aliases": [
+        "Yelp"
+      ]
+    },
+    {
+      "id": "YMM",
+      "tickers": [
+        "YMM"
+      ],
+      "aliases": [
+        "满帮",
+        "Full Truck Alliance"
+      ]
+    },
+    {
+      "id": "YUM",
+      "tickers": [
+        "YUM"
+      ],
+      "aliases": [
+        "Yum! Brands, Inc.",
+        "Yum! Brands,",
+        "百胜餐饮"
+      ]
+    },
+    {
+      "id": "ZETA",
+      "tickers": [
+        "ZETA"
+      ],
+      "aliases": [
+        "Zeta Global"
+      ]
+    },
+    {
+      "id": "ZG",
+      "tickers": [
+        "ZG"
+      ],
+      "aliases": [
+        "Zillow",
+        "Zillow Group"
+      ]
+    },
+    {
+      "id": "ZH",
+      "tickers": [
+        "ZH"
+      ],
+      "aliases": [
+        "知乎",
+        "Zhihu"
+      ]
+    },
+    {
+      "id": "ZM",
+      "tickers": [
+        "ZM"
+      ],
+      "aliases": [
+        "Zoom",
+        "Zoom Communications"
+      ]
+    },
+    {
+      "id": "ZS",
+      "tickers": [
+        "ZS"
+      ],
+      "aliases": [
+        "Zscaler"
+      ]
+    }
+  ]
+}

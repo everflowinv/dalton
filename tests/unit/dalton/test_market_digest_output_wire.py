@@ -10,7 +10,6 @@ import asyncio
 import inspect
 import json
 import logging
-import re
 import sys
 import threading
 from pathlib import Path
@@ -44,8 +43,6 @@ HOST = "abcdef66-6666-4666-8666-666666666666"
 BODY_HASH = "ab" * 32
 MARKER = "MARKDOWN-BODY-勿截断"
 SECRET_PATH = "/tmp/digest-output-secret-path"
-SKILL = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-market-digest" / "SKILL.md"
-RULES = SKILL.parent / "references" / "report-rules.md"
 
 
 class _Host:
@@ -254,22 +251,6 @@ def test_output_budgets_stay_narrow() -> None:
     signature = inspect.signature(rb._embed_texts)
     assert signature.parameters["runner"].default is None
     assert signature.parameters["child_timeout_seconds"].default == 75.0
-
-
-def test_skill_states_the_final_procedure() -> None:
-    text = SKILL.read_text(encoding="utf-8")
-    rules = RULES.read_text(encoding="utf-8")
-    match = re.search(r'^description:\s*"(.*)"\s*$', text, re.M)
-    assert match is not None
-    assert len(match.group(1)) <= 120
-    assert "name: dalton-market-digest" in text
-    assert "SKIP: no new emails for <authoritative_date> <period>" in text
-    assert "market_digest_output(action=\"submit\"" in text
-    assert "report_delivery_confirmed" in text
-    assert "run.sh" not in text and "feishu_send_card.py" not in text
-    assert "# 📊 市场晨报 — <authoritative_date>" in rules
-    assert "## 📝 来源" in rules
-    assert "只保留该节标题和原来的栏目顺序" in rules
 
 
 def test_wrappers_call_the_integrated_host(monkeypatch: pytest.MonkeyPatch) -> None:

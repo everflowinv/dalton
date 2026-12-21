@@ -87,6 +87,20 @@ jobs:
           prep_elapsed=$(( $(date +%s) - prep_start ))
           echo "[ci] PASS free runner disk space (elapsed=${prep_elapsed}s, log=$(basename "${DISK_LOG}"))"
 
+      - name: Provide PyYAML for release packaging
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/standalone-artifacts
+          PYYAML_LOG="/tmp/standalone-artifacts/pyyaml-setup.txt"
+          {
+            if ! python3 -c "import yaml"; then
+              python3 -m venv "${RUNNER_TEMP}/dalton-pkg-venv"
+              "${RUNNER_TEMP}/dalton-pkg-venv/bin/pip" install --only-binary=:all: "pyyaml==6.0.3"
+              echo "${RUNNER_TEMP}/dalton-pkg-venv/bin" >> "${GITHUB_PATH}"
+            fi
+          } > "${PYYAML_LOG}" 2>&1
+          echo "[ci] PASS PyYAML for release packaging (log=$(basename "${PYYAML_LOG}"))"
+
       - name: Package, verify, build, and start-check customer release tarball
         env:
           INSTALL_BROWSER_CRAWLER: "false"

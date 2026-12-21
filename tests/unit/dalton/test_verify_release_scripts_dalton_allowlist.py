@@ -256,6 +256,49 @@ def test_core_source_scan_reads_backend_modules_from_git_ref(tmp_path: Path) -> 
     ]
 
 
+def test_core_source_skill_name_terms_includes_plugin_report_skills_yaml(tmp_path: Path) -> None:
+    """Skills migrated out of plugins/dalton/skills/ stay in leak-scan terms via report_skills.yaml."""
+    exclusions = _load("_dalton_release_exclusions", EXCLUSIONS)
+    decl_dir = tmp_path / "plugins" / "sample_plugin"
+    decl_dir.mkdir(parents=True)
+    (decl_dir / "report_skills.yaml").write_text(
+        "skills:\n"
+        "  dalton-personal-sample:\n"
+        "    report_profiles: [sample-am, sample-pm]\n"
+        "    helper_report_profiles: [sample-helper]\n",
+        encoding="utf-8",
+    )
+
+    terms = exclusions.core_source_skill_name_terms((), tmp_path)
+    for expected in (
+        "personal-sample",
+        "personal_sample",
+        "sample-am",
+        "sample_am",
+        "sample-pm",
+        "sample_pm",
+        "sample-helper",
+        "sample_helper",
+    ):
+        assert expected in terms
+
+    # Against the real repo, migrated skills declared in plugins/dalton_data/report_skills.yaml
+    # remain covered even after their built-in directories are removed.
+    repo_terms = exclusions.core_source_skill_name_terms(exclusions.trimmed_skill_names(REPO_ROOT), REPO_ROOT)
+    for expected in (
+        "ai-app-weekly-monitor",
+        "ai_app_weekly_monitor",
+        "ai-app-weekly",
+        "market-digest",
+        "market-digest-am",
+        "market_digest_pm",
+        "daily-filing-alert",
+        "13f-tracker",
+        "13f_tracker",
+    ):
+        assert expected in repo_terms
+
+
 def test_packaging_reads_the_exported_tree(tmp_path: Path) -> None:
     """The deny list and `.release_trimmed` come from the exported tree's own SKILL.md
     files, and the tarball gate rejects what the package's list names."""

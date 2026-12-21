@@ -794,6 +794,10 @@ async def test_core_profile_without_channel_gateway_allows_web_delivery_but_keep
     )
 
     # 3. Existing report_profile + delivery_config.methods mutex is STILL enforced
+    # (a profile declared by a built-in skill, so the core profile still knows it).
+    from tests.unit.dalton._skill_inventory import disk_report_profiles
+
+    builtin_profile = sorted(disk_report_profiles())[0]
     with pytest.raises(lifecycle_mod.AutomationRefusal) as report_exc:
         await assert_no_automation_delivery_notify_conflict(
             user_id="user-alice",
@@ -802,7 +806,7 @@ async def test_core_profile_without_channel_gateway_allows_web_delivery_but_keep
                 "name": "Report Task",
                 "metadata": {
                     "report_profile": {
-                        "profile": "market-digest-am",
+                        "profile": builtin_profile,
                         "report_targets": ["feishu:chat:oc_group_1"],
                         "failure_targets": [],
                     }

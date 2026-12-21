@@ -994,13 +994,6 @@ def test_content_assembly_wechat_mp_runtime_switch_enabled_and_disabled(
     evidence_path = (
         REPO_ROOT / "plugins/dalton/skills/dalton-conventions/references/evidence-and-sources.md"
     )
-    richard_skill_path = (
-        REPO_ROOT / "plugins/dalton/skills/dalton-richard-coverage-weekly/SKILL.md"
-    )
-    richard_auto_path = (
-        REPO_ROOT
-        / "plugins/dalton/skills/dalton-richard-coverage-weekly/references/automation_instruction.md"
-    )
     everflow_caps = frozenset(CapabilityId) - {CapabilityId.TRANSCRIPTION}
 
     # 1. Enabled in Everflow with research host active
@@ -1018,19 +1011,6 @@ def test_content_assembly_wechat_mp_runtime_switch_enabled_and_disabled(
     )
     assert "`dalton_wechat_mp`" in rendered_ev
     assert "`wxmp:<id>`" in rendered_ev
-    rendered_skill = assemble_markdown_text(
-        richard_skill_path.read_text(encoding="utf-8"),
-        path=richard_skill_path,
-        capabilities=everflow_caps,
-    )
-    assert "`dalton_wechat_mp` 公众号文章库" in rendered_skill
-    assert "`wxmp:<id>`" in rendered_skill
-    rendered_auto = assemble_markdown_text(
-        richard_auto_path.read_text(encoding="utf-8"),
-        path=richard_auto_path,
-        capabilities=everflow_caps,
-    )
-    assert "`dalton_wechat_mp` 公众号文章库" in rendered_auto
 
     # 2. Explicitly disabled in Everflow
     monkeypatch.setenv("DALTON_PLUGIN_WECHAT_MP_ENABLED", "false")
@@ -1042,19 +1022,6 @@ def test_content_assembly_wechat_mp_runtime_switch_enabled_and_disabled(
     )
     assert "dalton_wechat_mp" not in rendered_ev_off
     assert "wxmp:<id>" not in rendered_ev_off
-    rendered_skill_off = assemble_markdown_text(
-        richard_skill_path.read_text(encoding="utf-8"),
-        path=richard_skill_path,
-        capabilities=everflow_caps,
-    )
-    assert "dalton_wechat_mp" not in rendered_skill_off
-    assert "wxmp:<id>" not in rendered_skill_off
-    rendered_auto_off = assemble_markdown_text(
-        richard_auto_path.read_text(encoding="utf-8"),
-        path=richard_auto_path,
-        capabilities=everflow_caps,
-    )
-    assert "dalton_wechat_mp" not in rendered_auto_off
 
     # 3. Core profile default (off)
     _reset_env(monkeypatch)

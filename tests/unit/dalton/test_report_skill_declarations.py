@@ -51,7 +51,17 @@ def _write_skill(skills_dir: Path, name: str, frontmatter: dict) -> Path:
 
 
 def _declared_report_expectations() -> dict[str, object]:
-    fm = disk_skill_frontmatter(dalton_registry.DALTON_SKILLS_DIR)
+    from src.dalton.capabilities import effective_capabilities, has_capability
+    from src.dalton.report_skills import _load_plugin_report_skills
+
+    fm = dict(disk_skill_frontmatter(dalton_registry.DALTON_SKILLS_DIR))
+    active_caps = effective_capabilities()
+    for name, meta in _load_plugin_report_skills(dalton_registry.DALTON_SKILLS_DIR.parents[1]).items():
+        if name in fm:
+            continue
+        reqs = tuple(str(c).strip() for c in (meta.get("requires_capabilities") or ()) if str(c).strip())
+        if all(has_capability(cap, capabilities=active_caps) for cap in reqs):
+            fm[name] = meta
     exact_skill_to_profile: dict[str, str] = {}
     multi_skills: set[str] = set()
     static_profiles: set[str] = set()
@@ -1069,6 +1079,8 @@ def test_repo_dalton_data_report_skills_yaml_matches_skill_frontmatter() -> None
         "requires_capabilities",
     )
     for skill_name, declared in skills.items():
+        if not (dalton_registry.DALTON_SKILLS_DIR / skill_name).is_dir():
+            continue
         skill_meta = dalton_registry.read_skill_frontmatter(skill_name)
         for field in checked_fields:
             assert declared.get(field) == skill_meta.get(field), f"{skill_name}.{field}"

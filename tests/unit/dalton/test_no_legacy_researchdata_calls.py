@@ -154,9 +154,6 @@ _INFRA_EXEMPT_FILES: frozenset[str] = frozenset(
         "plugins/dalton/skills/dalton-thesis-delta/scripts/collect.py",
         # Skill scripts whose internal request helpers dispatch through connector_transport
         "plugins/dalton/skills/dalton-bullbear-tracker/scripts/collect.py",
-        "plugins/dalton/skills/dalton-richard-coverage-weekly/scripts/richard_coverage_weekly_cli.py",
-        "plugins/dalton/skills/dalton-tmeet-weekly-minutes/scripts/tmeet_minutes.py",
-        "plugins/dalton/skills/dalton-wiki-auto-ingest/scripts/wiki_ingest.py",
         # Step C pending root configs carrying transition/rollback env & server declarations
         "agent_config.dalton.yaml",
         "config.dalton.yaml",

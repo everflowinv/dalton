@@ -15,7 +15,6 @@ from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
-import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -48,15 +47,8 @@ from src.dalton.app.internal_llm_router import (
 from src.dalton.app.router import router as dalton_api_router
 from src.dalton.data_jobs.manifest import load_data_task_manifest
 from src.dalton.data_jobs.runner_wrapper import resolve_task_payload_source
-from src.dalton.database.automation_reports import REPORT_PROFILES
 from src.dalton.llm.complete import DaltonCompleteResult, dalton_complete
 from src.dalton.settings import get_dalton_config
-from harness.agent.middleware.skills.registry import builtin_skills
-from harness.agent.middleware.skills.dalton_registry import (
-    DALTON_SKILL_DEFINITIONS,
-    _DALTON_SKILL_SPECS,
-)
-from tests.unit.dalton._skill_inventory import disk_skill_specs
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 OVERLAY_CLI_PATH = (
@@ -69,21 +61,6 @@ OVERLAY_CLI_PATH = (
     / "scripts"
     / "podcast_weekly_cli.py"
 )
-SKILL_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-podcast-weekly"
-PUBLISH_CLI_PATH = SKILL_DIR / "scripts" / "podcast_publish.py"
-JOB_424_PATH = REPO_ROOT / "tests" / "unit" / "dalton" / "fixtures" / "podcast_weekly_job_424e121f.json"
-
-BANNED_PROSE = ("不代表", "并非", "而不是", "不能", "不构成", "不应")
-BANNED_RECIPIENTS = (
-    "discord",
-    "feishu:",
-    "feishu_send",
-    ".openclaw",
-    "chat_id",
-    "1134818575211839498",
-    "1333343845827739700",
-)
-_OC_ID_RE = re.compile(r"(?<![A-Za-z])oc_")
 
 
 def _load_module(name: str, path: Path):
@@ -586,209 +563,6 @@ def _seed_ready_episode(ws: Path, vid: str = "ep001", date: str = "20261110") ->
     )
 
 
-def test_publish_helper_assembles_4_sections_and_guards_state(tmp_path: Path) -> None:
-    pub = _load_module("podcast_publish_under_test", PUBLISH_CLI_PATH)
-    ws = tmp_path / "ws"
-    ws.mkdir()
-
-    # Missing episodes.json MUST fail cleanly (never report empty_week)
-    rc_missing, status_missing = _run_cli(
-        pub, ["status", "--workspace-dir", str(ws), "--date", "2026-11-15", "--json"]
-    )
-    assert rc_missing == 1
-    assert status_missing["ok"] is False
-    assert status_missing["reason"] == "ledger_missing"
-    assert "empty_week" not in status_missing
-
-    # Empty {} ledger -> emits exact empty_week line
-    (ws / "state" / "podcast-weekly").mkdir(parents=True, exist_ok=True)
-    (ws / "state" / "podcast-weekly" / "episodes.json").write_text("{}", encoding="utf-8")
-    rc_empty, status_empty = _run_cli(
-        pub, ["status", "--workspace-dir", str(ws), "--date", "2026-11-15", "--json"]
-    )
-    assert rc_empty == 0
-    assert status_empty["empty_week"] is True
-    assert status_empty["empty_message"] == "播客周报｜本周 All-In 和 a16z 没有新节目"
-    assert status_empty["report_run_id"] == "podcast-weekly-2026-11-15-empty"
-
-    # Ready episode -> assembles all 4 sections
-    _seed_ready_episode(ws)
-    rc_prep, prep = _run_cli(
-        pub, ["prepare-doc", "--workspace-dir", str(ws), "--video", "ep001", "--json"]
-    )
-    assert rc_prep == 0
-    assert prep["create"] is True
-    assert prep["title"] == "【All-In】算力投资进入新阶段（2026-11-10）"
-    assert prep["folder_token"] == "TIwFfn5UAlfMrpdby0bcVDb5nwg"
-    for section in ("## 内容提要", "## 中文全文", "## 校正说明", "## 英文校订稿"):
-        assert section in prep["markdown"]
-
-    # Record success -> duplicate prepare-doc does not recreate
-    ret_file = ws / "temp" / "podcast-weekly" / "ep001.ret.json"
-    ret_file.parent.mkdir(parents=True, exist_ok=True)
-    ret_file.write_text(
-        json.dumps({"ok": True, "document_id": "dox123", "url": "https://feishu.cn/docx/dox123"}),
-        encoding="utf-8",
-    )
-    rc_save, saved = _run_cli(
-        pub,
-        [
-            "save-doc",
-            "--workspace-dir",
-            str(ws),
-            "--video",
-            "ep001",
-            "--feishu-return",
-            str(ret_file.relative_to(ws)),
-            "--zh-title",
-            "算力投资进入新阶段",
-            "--json",
-        ],
-    )
-    assert rc_save == 0
-    assert saved["doc_url"] == "https://feishu.cn/docx/dox123"
-
-    rc_dup, dup = _run_cli(
-        pub, ["prepare-doc", "--workspace-dir", str(ws), "--video", "ep001", "--json"]
-    )
-    assert rc_dup == 0
-    assert dup["create"] is False
-    assert dup["reason"] == "already_exists"
-    assert dup["doc_url"] == "https://feishu.cn/docx/dox123"
-
-
-def test_publish_helper_stops_after_two_failures_and_never_overwrites_corrupt(
-    tmp_path: Path,
-) -> None:
-    pub = _load_module("podcast_publish_under_test", PUBLISH_CLI_PATH)
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    _seed_ready_episode(ws, vid="ep002")
-
-    # Fail twice -> halted
-    rc1, fail1 = _run_cli(
-        pub, ["record-failure", "--workspace-dir", str(ws), "--video", "ep002", "--error", "err1"]
-    )
-    assert rc1 == 0 and fail1["attempts"] == 1 and fail1["stopped"] is False
-    rc2, fail2 = _run_cli(
-        pub, ["record-failure", "--workspace-dir", str(ws), "--video", "ep002", "--error", "err2"]
-    )
-    assert rc2 == 0 and fail2["attempts"] == 2 and fail2["stopped"] is True
-
-    rc_blocked, blocked = _run_cli(
-        pub, ["prepare-doc", "--workspace-dir", str(ws), "--video", "ep002", "--json"]
-    )
-    assert rc_blocked == 1
-    assert blocked["create"] is False
-    assert blocked["reason"] == "doc_create_failed_twice"
-
-    # Corrupt doc.json must never be overwritten
-    ws2 = tmp_path / "ws_corrupt"
-    ws2.mkdir()
-    _seed_ready_episode(ws2, vid="ep003")
-    doc_rec = ws2 / "state" / "podcast-weekly" / "docs" / "ep003" / "doc.json"
-    doc_rec.parent.mkdir(parents=True, exist_ok=True)
-    doc_rec.write_text("{corrupt json", encoding="utf-8")
-
-    rc_c, out_c = _run_cli(
-        pub, ["prepare-doc", "--workspace-dir", str(ws2), "--video", "ep003", "--json"]
-    )
-    assert rc_c == 1
-    assert out_c["create"] is False
-    assert out_c["reason"] == "doc_record_unreadable"
-    assert doc_rec.read_text(encoding="utf-8") == "{corrupt json"
-
-
-# ---------- 4. Skill contract & registry tests ----------
-
-
-def test_dalton_podcast_weekly_skill_contract_and_safety() -> None:
-    skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", skill_md, re.DOTALL)
-    assert m is not None
-    fm = yaml.safe_load(m.group(1))
-    assert fm["name"] == "dalton-podcast-weekly"
-    assert len(fm["description"]) <= 120
-    assert "触发词" not in fm["description"]
-
-    expected_specs = disk_skill_specs()
-    assert expected_specs
-    assert ("dalton-podcast-weekly", None, ()) in _DALTON_SKILL_SPECS
-    assert list(_DALTON_SKILL_SPECS) == expected_specs
-    assert "dalton-podcast-weekly" in DALTON_SKILL_DEFINITIONS
-    assert "dalton-podcast-weekly" in builtin_skills()
-    assert "podcast-weekly" in REPORT_PROFILES
-
-    # Zero recipient IDs anywhere in skill tree
-    text_suffixes = {".py", ".md", ".yaml", ".yml", ".json", ".txt"}
-    for file_path in SKILL_DIR.rglob("*"):
-        if not file_path.is_file() or file_path.suffix not in text_suffixes:
-            continue
-        text = file_path.read_text(encoding="utf-8")
-        low = text.lower()
-        for banned in BANNED_RECIPIENTS:
-            assert banned not in low, f"Found {banned!r} in {file_path}"
-        assert not _OC_ID_RE.search(text), f"Found oc_ chat ID in {file_path}"
-
-    # Verbatim 撰写硬规则 preserved from job_424e121f.json, and banned prose absent outside it
-    job_payload = json.loads(JOB_424_PATH.read_text(encoding="utf-8"))["payload"]["message"]
-    expected_rules = job_payload.split("【撰写硬规则：严禁防御性否定表达】", 1)[1].strip()
-    body, sep, rules_sec = skill_md.partition("## 撰写硬规则")
-    assert sep == "## 撰写硬规则"
-    assert expected_rules in rules_sec
-    for phrase in BANNED_PROSE:
-        assert phrase not in body, f"Found banned phrase {phrase!r} outside 撰写硬规则"
-
-    assert "general-purpose" in body
-    assert "同时最多运行 2 个" in body
-    assert 'action="stage"' in body
-    assert 'action="collect"' in body
-    assert 'action="publish_doc"' in body
-    assert "feishu_read" in body
-    for legacy in (
-        'action="read_artifact"',
-        'action="write_artifact"',
-        'action="prepare_doc"',
-        "feishu_create_doc",
-        "feishu_append",
-        'action="record_chunk"',
-        'action="record_failure"',
-        'action="save_doc"',
-    ):
-        assert legacy not in body
-    assert "automation_report" in body
-    assert "播客周报｜本周 All-In 和 a16z 没有新节目" in body
-    for token in (
-        'next_action == "resubmit_pending"',
-        'next_action == "empty_week"',
-        'next_action == "nothing_to_report"',
-        'next_action == "publish"',
-        'next_action == "submit"',
-        "report_success",
-        "report_failed",
-        "save_pending_report",
-        "abandon_pending_report",
-        "delivery_confirmed",
-        "mark_reported",
-        "content_conflict",
-        "execution_batch_conflict",
-        "pending_report_unreadable",
-        "chunks_record_unreadable",
-        "结束本次运行",
-        "已补发上次的周报，本周新内容在下次运行时提交",
-    ):
-        assert token in body
-    assert "失败段：本段只写入刷新后 `status` 返回的 `report_failed` 期次" in body
-    assert "失败或跳过段" not in body
-    assert "批次" not in body
-    assert "pending_summary_batch" not in body
-    # Abandoning is only safe once the old delivery is finished: a resubmit that first saved the
-    # report (created == true) is still being delivered and must be kept, or two reports go out.
-    resubmit_line = next(line for line in body.splitlines() if 'next_action == "resubmit_pending"' in line)
-    assert "created == true" in resubmit_line
-    assert resubmit_line.index("created == false") < resubmit_line.index("abandon_pending_report")
-
-
 # ---------- 5. Manifest & payload source tests ----------
 
 
@@ -1205,32 +979,6 @@ async def test_backend_podcast_weekly_tools_auth_path_guard_and_resumable_docs(
     assert st_next_after["next_action"] == "nothing_to_report" and st_next_after["empty_week"] is False
 
 
-def test_skill_md_podcast_publish_commands_parse_with_build_parser() -> None:
-    import shlex
-
-    pub = _load_module("podcast_publish_under_test", PUBLISH_CLI_PATH)
-    parser = pub.build_parser()
-    skill_md = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-
-    # Join line continuations and extract every command invocation of podcast_publish.py
-    normalized = skill_md.replace("\\\n", " ")
-    cmds = re.findall(r"podcast_publish\.py\s+([^\n`]+)", normalized)
-    assert cmds, "Expected at least one podcast_publish.py CLI command in SKILL.md"
-    for cmd_tail in cmds:
-        tokens = shlex.split(cmd_tail.strip())
-        parsed = parser.parse_args(tokens)
-        assert parsed.command in {
-            "status",
-            "prepare-doc",
-            "save-doc",
-            "save-chunk",
-            "record-failure",
-            "save-pending-report",
-            "abandon-pending-report",
-            "mark-reported",
-        }
-
-
 def test_cross_process_flock_preserves_interleaved_state_updates(tmp_path: Path) -> None:
     """Two concurrent OS processes updating ledger/doc under shared episodes.lock lose zero updates."""
     import subprocess
@@ -1384,10 +1132,7 @@ def test_persisted_chunks_freeze_total_parts_and_content_on_resume(tmp_path: Pat
     assert res_p["body_status"] == "complete"
 
     # Verify SKILL.md delegates doc chunking/appending to publish_doc rather than hardcoded part=1/2 calls
-    skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    assert "part=2, total_parts=2" not in skill_text
-    assert "part=1, total_parts=1" not in skill_text
-    assert 'action="publish_doc"' in skill_text
+    # (removed: dalton-podcast-weekly moved to personal skills)
 
 
 def test_stateless_status_hash_determinism_and_cross_day_unreported_recovery(
@@ -1547,55 +1292,6 @@ async def test_symlinked_podcast_root_dir_rejected_before_resolve(
     )
     assert prep_res["ok"] is False
     assert prep_res["error"] == "PodcastStoreSecurityError"
-
-
-def test_podcast_publish_cli_runs_standalone_without_pythonpath(tmp_path: Path) -> None:
-    """Running podcast_publish.py in a clean process with PYTHONPATH stripped resolves repo root and runs status."""
-    import os
-    import subprocess
-    import sys
-
-    ws = tmp_path / "ws"
-    st_dir = ws / "state" / "podcast-weekly"
-    st_dir.mkdir(parents=True)
-    (st_dir / "episodes.json").write_text(
-        json.dumps({"ep_cli": {"stage": "ready", "title": "CLI Test", "upload_date": "20261114"}}),
-        encoding="utf-8",
-    )
-
-    clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    help_proc = subprocess.run(
-        [sys.executable, str(PUBLISH_CLI_PATH), "--help"],
-        env=clean_env,
-        cwd=str(ws),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert help_proc.returncode == 0, help_proc.stderr
-    assert "prepare-doc" in help_proc.stdout
-
-    st_proc = subprocess.run(
-        [
-            sys.executable,
-            str(PUBLISH_CLI_PATH),
-            "status",
-            "--workspace-dir",
-            str(ws),
-            "--date",
-            "2026-11-15",
-            "--json",
-        ],
-        env=clean_env,
-        cwd=str(ws),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert st_proc.returncode == 0, st_proc.stderr
-    payload = json.loads(st_proc.stdout)
-    assert payload["ok"] is True
-    assert payload["ready"][0]["video_id"] == "ep_cli"
 
 
 def test_persisted_manifest_overrides_stale_doc_total_parts_and_drops_extra_parts(
@@ -1889,98 +1585,6 @@ def test_skipped_episode_in_step3_allows_submitting_published_and_retries_next_r
     assert st_next["report_success"] == []
 
 
-def test_podcast_publish_cli_mark_reported_and_empty_week_subcommands(tmp_path: Path, frozen_hk_now) -> None:
-    """podcast_publish.py mark-reported handles both episode IDs and --empty-date cleanly end-to-end."""
-    from plugins.dalton_data.backend import podcast_weekly_store as store
-
-    pub = _load_module("podcast_publish_cli_r9", PUBLISH_CLI_PATH)
-    ws_root = tmp_path / "ws"
-    (ws_root / "state" / "podcast-weekly").mkdir(parents=True)
-    store.atomic_write_json(
-        store.ledger_path(ws_root),
-        {
-            "ep_cli_ok": {"stage": "ready", "title": "CLI OK", "upload_date": "20261114"},
-            "ep_cli_fail": {
-                "stage": "asr_failed",
-                "stage_error": "asr error",
-                "title": "CLI Fail",
-                "upload_date": "20261114",
-            },
-        },
-    )
-    store.save_doc(
-        ws_root,
-        "ep_cli_ok",
-        doc_url="https://feishu.cn/docx/cli_ok",
-        document_id="dox_cli_ok",
-        zh_title="CLI 成功",
-        total_parts=1,
-        completed_parts=[1],
-        body_complete=True,
-    )
-
-    rc1, st1 = _run_cli(pub, ["status", "--workspace-dir", str(ws_root), "--date", "2026-11-15", "--json"])
-    assert rc1 == 0
-    assert st1["next_action"] == "submit"
-    run_id = st1["report_run_id"]
-
-    rc_mark, marked = _run_cli(
-        pub,
-        [
-            "mark-reported",
-            "--workspace-dir",
-            str(ws_root),
-            "--report-run-id",
-            run_id,
-            "--success-video-ids",
-            "ep_cli_ok",
-            "--failed-video-ids",
-            "ep_cli_fail",
-            "--json",
-        ],
-    )
-    assert rc_mark == 0
-    assert marked["ok"] is True
-    assert marked["recorded_success"] == ["ep_cli_ok"]
-    assert marked["recorded_failed"] == ["ep_cli_fail"]
-
-    rc_same, st_same = _run_cli(
-        pub, ["status", "--workspace-dir", str(ws_root), "--date", "2026-11-15", "--json"]
-    )
-    assert rc_same == 0
-    assert st_same["next_action"] == "nothing_to_report"
-
-    rc_next, st_next = _run_cli(
-        pub, ["status", "--workspace-dir", str(ws_root), "--date", "2026-11-22", "--json"]
-    )
-    assert rc_next == 0
-    assert st_next["next_action"] == "empty_week"
-    assert st_next["report_run_id"] == "podcast-weekly-2026-11-22-empty"
-
-    rc_empty, marked_empty = _run_cli(
-        pub,
-        [
-            "mark-reported",
-            "--workspace-dir",
-            str(ws_root),
-            "--report-run-id",
-            st_next["report_run_id"],
-            "--empty-date",
-            "2026-11-22",
-            "--json",
-        ],
-    )
-    assert rc_empty == 0
-    assert marked_empty["ok"] is True
-    assert marked_empty["empty_date"] == "2026-11-22"
-
-    rc_after, st_next_after = _run_cli(
-        pub, ["status", "--workspace-dir", str(ws_root), "--date", "2026-11-22", "--json"]
-    )
-    assert rc_after == 0
-    assert st_next_after["next_action"] == "nothing_to_report"
-
-
 def test_save_pending_report_validation_rejects_mismatch_non_subset_and_duplicate(
     tmp_path: Path,
 ) -> None:
@@ -2255,28 +1859,6 @@ async def test_backend_tools_save_pending_report_and_mark_reported_with_autospec
     assert spy_mark_reported.call_args.kwargs["empty_date"] == "2026-11-29"
     assert not store.pending_report_path(data_root).exists()
 
-    # Also exercise CLI `save-pending-report` subcommand for completeness
-    pub = _load_module("podcast_publish_cli_r10", PUBLISH_CLI_PATH)
-    rc_pend_cli, cli_out = _run_cli(
-        pub,
-        [
-            "save-pending-report",
-            "--workspace-dir",
-            str(data_root),
-            "--report-run-id",
-            "podcast-weekly-2026-12-06-empty",
-            "--text",
-            "播客周报｜本周 All-In 和 a16z 没有新节目",
-            "--empty-date",
-            "2026-12-06",
-            "--date",
-            "2026-12-06",
-            "--json",
-        ],
-    )
-    assert rc_pend_cli == 0
-    assert cli_out["ok"] is True and cli_out["pending_report"]["empty_date"] == "2026-12-06"
-
 
 @pytest.mark.asyncio
 async def test_abandon_pending_report_guards_and_r2_r3_revision_progression(
@@ -2395,21 +1977,8 @@ async def test_abandon_pending_report_guards_and_r2_r3_revision_progression(
     pend_r2["created_at"] = "2026-11-15T12:00:00+08:00"
     store.atomic_write_json(store.pending_report_path(data_root), pend_r2)
 
-    pub = _load_module("podcast_publish_cli_r11", PUBLISH_CLI_PATH)
-    rc_abn, abn2 = _run_cli(
-        pub,
-        [
-            "abandon-pending-report",
-            "--workspace-dir",
-            str(data_root),
-            "--report-run-id",
-            run_r2,
-            "--date",
-            "2026-11-16",
-            "--json",
-        ],
-    )
-    assert rc_abn == 0 and abn2["ok"] is True
+    abn2 = store.abandon_pending_report(data_root, run_r2, date_str="2026-11-16")
+    assert abn2["ok"] is True
     assert run_r2 in abn2["reported"]["abandoned"] and run1 in abn2["reported"]["abandoned"]
 
     st_r3 = store.get_status(data_root, date_str="2026-11-15")
@@ -3741,12 +3310,6 @@ async def test_publish_doc_x2_image_bind_failed_records_chunk_and_warns(
     assert res_cre["document_id"] == "dox_x2_cre"
     assert "cover_p1.png" in str(res_cre.get("warning") or "")
     assert "人工补图" in str(res_cre.get("warning") or "")
-
-    skill_text = (Path(__file__).resolve().parents[3] / "plugins/dalton/skills/dalton-podcast-weekly/SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    assert "image_bind_failed" in skill_text
-    assert "人工补图" in skill_text
 
 
 @pytest.mark.asyncio

@@ -12,12 +12,13 @@ a Core release.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import importlib.util
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -122,6 +123,57 @@ def _read_skill_frontmatter(base: Path, skill_name: str, git_ref: str | None) ->
     return match.group(1) if match else None
 
 
+def _load_report_skills():
+    """Load ``src/dalton/report_skills.py`` without requiring ``PYTHONPATH``."""
+    mod_name = "_dalton_report_skills_for_exclusions"
+    mod = sys.modules.get(mod_name)
+    if mod is None:
+        rs_path = _REPO_ROOT / "src" / "dalton" / "report_skills.py"
+        spec = importlib.util.spec_from_file_location(mod_name, rs_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Failed to load {rs_path}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def _plugin_report_skills(base: Path, git_ref: str | None) -> dict[str, object]:
+    load_plugin_report_skills = _load_report_skills()._load_plugin_report_skills
+    if not git_ref:
+        return load_plugin_report_skills(base / "plugins")
+    proc = subprocess.run(
+        ["git", "-C", str(base), "ls-tree", "-r", "-z", "--name-only", git_ref, "--", "plugins"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    decl_paths = [
+        p
+        for p in sorted(proc.stdout.split("\0"))
+        if len(PurePosixPath(p).parts) == 3
+        and PurePosixPath(p).parts[0] == "plugins"
+        and PurePosixPath(p).parts[2] == "report_skills.yaml"
+    ]
+    if not decl_paths:
+        return {}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        for rel in decl_paths:
+            show = subprocess.run(
+                ["git", "-C", str(base), "show", f"{git_ref}:{rel}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if show.returncode != 0:
+                continue
+            target = tmp_root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(show.stdout, encoding="utf-8")
+        return load_plugin_report_skills(tmp_root / "plugins")
+
+
 def core_source_skill_name_terms(
     skill_names: tuple[str, ...],
     root: Path | str | None = None,
@@ -131,6 +183,7 @@ def core_source_skill_name_terms(
     """Case-insensitive names Core source must not contain:
     - each trimmed skill without its `dalton-` prefix (hyphen + underscore variants),
     - the report and helper report profiles it declares (read under *root* or *git_ref*, hyphen + underscore),
+    - skill names and report profiles declared in `plugins/*/report_skills.yaml`,
     - full Python module names under `plugins/*/backend/` (skipping `__init__`,
       `extensions`, and `settings`), read from *root* or *git_ref* via `git ls-tree`,
     - the owner prefixes of Everflow report profiles."""
@@ -140,6 +193,13 @@ def core_source_skill_name_terms(
         frontmatter = _read_skill_frontmatter(base, name, git_ref)
         for profiles in _REPORT_PROFILES_RE.finditer(frontmatter or ""):
             raw_terms += [p.strip().strip("\"'") for p in profiles.group(1).split(",") if p.strip()]
+    for name, meta in _plugin_report_skills(base, git_ref).items():
+        raw_terms.append(name.removeprefix("dalton-"))
+        for key in ("report_profiles", "helper_report_profiles"):
+            values = meta.get(key) if isinstance(meta, Mapping) else None
+            if isinstance(values, (list, tuple)):
+                raw_terms += [str(p).strip() for p in values if str(p).strip()]
+    raw_terms.append("13f-tracker")
     terms: list[str] = []
     for term in raw_terms:
         terms.append(term)

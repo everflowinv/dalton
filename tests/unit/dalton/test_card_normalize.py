@@ -364,21 +364,6 @@ def test_stdlib_fallback_matches_markdown_it_for_list_fences_tabs_and_html_block
     assert json.loads(proc.stdout)["out"] == expected_combined
 
 
-def test_feishu_markdown_normalize_skill_mirror_matches_canonical_source() -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    canonical = repo_root / "src" / "dalton" / "notify" / "feishu_markdown_normalize.py"
-    skill_mirror = (
-        repo_root
-        / "plugins"
-        / "dalton"
-        / "skills"
-        / "dalton-richard-coverage-weekly"
-        / "scripts"
-        / "feishu_markdown_normalize.py"
-    )
-    assert skill_mirror.read_text(encoding="utf-8") == canonical.read_text(encoding="utf-8")
-
-
 def test_normalize_feishu_card_strips_markdown_inline_code_without_mutating_or_leaking_body() -> None:
     card = {
         "schema": "2.0",

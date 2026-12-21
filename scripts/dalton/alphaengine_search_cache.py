@@ -2613,7 +2613,8 @@ MAX_PREVIOUS_DOCS = 10
 COMPANY_SEARCH_MAX_ENTRIES = 5000
 QUERY_LOG_RETENTION_DAYS = 7
 
-# Core aliases for `watchlist.txt` / `watchlist_cn_hk.txt` plus dual-listed links.
+# Core aliases plus dual-listed links; connector-managed entries live in
+# `scripts/dalton/research_runtime/config/alphaengine_company_aliases.json`.
 _CORE_WATCHLIST_ALIASES: dict[str, tuple[str, ...]] = {
     "AFRM": ("AFRM", "Affirm"),
     "ECHO": ("ECHO", "EchoStar"),
@@ -2823,16 +2824,12 @@ _AMBIGUOUS_BARE_TICKERS: frozenset[str] = frozenset(
 
 _COMPANY_INDEX_LOCK = threading.Lock()
 _CACHED_COMPANY_INDEX: list[tuple[str, str, re.Pattern[str] | None]] | None = None
-
-
-def _strip_corp_suffix(name: str) -> str:
-    cleaned = re.sub(
-        r"\s+(?:Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|Co\.?,?\s*Ltd\.?|Holdings|Group|PLC|N\.V\.|S\.A\.)$",
-        "",
-        name.strip(),
-        flags=re.IGNORECASE,
-    ).strip()
-    return cleaned
+_COMPANY_ALIASES_PATH = (
+    Path(__file__).resolve().parent
+    / "research_runtime"
+    / "config"
+    / "alphaengine_company_aliases.json"
+)
 
 
 def _add_alias(
@@ -2859,7 +2856,7 @@ def _add_alias(
 
 
 def _load_company_index() -> list[tuple[str, str, re.Pattern[str] | None]]:
-    """Build sorted `(alias_display, canonical_id, compiled_regex_or_none)` from watchlists & universe JSONs."""
+    """Build sorted `(alias_display, canonical_id, compiled_regex_or_none)` from core aliases and the connector table."""
     global _CACHED_COMPANY_INDEX
     with _COMPANY_INDEX_LOCK:
         if _CACHED_COMPANY_INDEX is not None:
@@ -2871,74 +2868,27 @@ def _load_company_index() -> list[tuple[str, str, re.Pattern[str] | None]]:
                 is_t = idx == 0 or bool(_HK_TICKER_RE.fullmatch(a) or _CN_TICKER_RE.fullmatch(a))
                 _add_alias(alias_to_canon, canon, a, is_ticker=is_t)
 
-        skills_dir = Path(__file__).resolve().parents[2] / "plugins" / "dalton" / "skills"
-        wl_us = skills_dir / "dalton-daily-filing-alert" / "watchlist.txt"
-        if wl_us.is_file():
-            for line in wl_us.read_text(encoding="utf-8", errors="ignore").splitlines():
-                tok = line.strip()
-                if not tok or tok.startswith("#"):
-                    continue
-                _add_alias(alias_to_canon, tok.upper(), tok.upper(), is_ticker=True)
-
-        wl_cn_hk = skills_dir / "dalton-daily-filing-alert" / "watchlist_cn_hk.txt"
-        if wl_cn_hk.is_file():
-            for line in wl_cn_hk.read_text(encoding="utf-8", errors="ignore").splitlines():
-                tok = line.strip()
-                if not tok or tok.startswith("#"):
-                    continue
-                parts = tok.split(None, 1)
-                code = parts[0].strip().upper()
-                if not code:
-                    continue
-                canon = code
-                _add_alias(alias_to_canon, canon, code, is_ticker=True)
-                hk_m = _HK_TICKER_RE.fullmatch(code)
-                if hk_m:
-                    _add_alias(alias_to_canon, canon, hk_m.group(1).zfill(5), is_ticker=True)
-                if len(parts) > 1 and parts[1].strip():
-                    _add_alias(alias_to_canon, canon, parts[1].strip(), is_ticker=False)
-
-        if skills_dir.is_dir():
-            for uni_path in sorted(skills_dir.glob("*/references/universe*.json")):
-                try:
-                    data = json.loads(uni_path.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                items = (
-                    data.get("universe")
-                    if isinstance(data, dict) and isinstance(data.get("universe"), list)
-                    else (
-                        data.get("companies")
-                        if isinstance(data, dict) and isinstance(data.get("companies"), list)
-                        else []
-                    )
-                )
-                for item in items:
+        if _COMPANY_ALIASES_PATH.is_file():
+            try:
+                data = json.loads(_COMPANY_ALIASES_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                data = None
+            companies = data.get("companies") if isinstance(data, dict) else None
+            if isinstance(companies, list):
+                for item in companies:
                     if not isinstance(item, dict):
                         continue
-                    raw_ticker = str(item.get("ticker") or "").strip().upper()
-                    if not raw_ticker:
+                    canon = str(item.get("id") or "").strip().upper()
+                    if not canon:
                         continue
-                    canon = raw_ticker
-                    # Map dual-listed tickers to existing canonical ticker if already registered
-                    t_key = f"T:{raw_ticker}"
-                    if t_key in alias_to_canon:
-                        canon = alias_to_canon[t_key][0]
-                    _add_alias(alias_to_canon, canon, raw_ticker, is_ticker=True)
-                    cn_m = _CN_TICKER_RE.fullmatch(raw_ticker)
-                    if cn_m:
-                        _add_alias(alias_to_canon, canon, cn_m.group(1), is_ticker=True)
-                    hk_m = _HK_TICKER_RE.fullmatch(raw_ticker)
-                    if hk_m:
-                        _add_alias(alias_to_canon, canon, hk_m.group(1).zfill(5), is_ticker=True)
-                    for fld in ("name", "name_en", "name_zh", "ae_query"):
-                        val = str(item.get(fld) or "").strip()
-                        if not val or len(val) < 2:
-                            continue
-                        _add_alias(alias_to_canon, canon, val, is_ticker=False)
-                        stripped = _strip_corp_suffix(val)
-                        if stripped and len(stripped) >= 2 and stripped != val:
-                            _add_alias(alias_to_canon, canon, stripped, is_ticker=False)
+                    for ticker in item.get("tickers") or ():
+                        tok = str(ticker or "").strip()
+                        if tok:
+                            _add_alias(alias_to_canon, canon, tok, is_ticker=True)
+                    for alias in item.get("aliases") or ():
+                        val = str(alias or "").strip()
+                        if val:
+                            _add_alias(alias_to_canon, canon, val, is_ticker=False)
 
         compiled: list[tuple[str, str, re.Pattern[str] | None]] = []
         # Sort non-ambiguous / longest aliases first so specific company names match before short tickers.

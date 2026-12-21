@@ -73,9 +73,11 @@ def _profile(
 
 def test_profile_accepts_only_named_profiles() -> None:
     from src.dalton.database.automation_reports import GENERAL_CARD_REPORT_PROFILE
-    from tests.unit.dalton._skill_inventory import disk_report_profiles
+    from tests.unit.dalton._skill_inventory import disk_report_profiles, plugin_report_profiles
 
-    expected_profiles = disk_report_profiles() | {GENERAL_CARD_REPORT_PROFILE}
+    expected_profiles = (
+        disk_report_profiles() | plugin_report_profiles() | {GENERAL_CARD_REPORT_PROFILE}
+    )
     assert expected_profiles
     for profile_id in sorted(expected_profiles):
         parsed, err = parse_report_profile(_profile(profile_id))
