@@ -23,6 +23,7 @@ from urllib.parse import unquote
 
 from psycopg.rows import dict_row
 
+from src.dalton.share_media import strip_configured_storage_urls_from_text
 from src.dalton.share_redaction import extract_main_turn_confirmed_posts
 from src.server.app.workspace_files._shared import previous_roots_of
 from src.server.app.workspace_files.file_refs import clean_path
@@ -330,7 +331,8 @@ def _parse_relevant_replay_line(ln: Any) -> tuple[str, Mapping[str, Any]] | None
 def extract_message_texts_from_events(events: Iterable[tuple[str, Mapping[str, Any]]]) -> list[str]:
     """Assemble message texts from replay ``(event, data)`` pairs.
 
-    User messages and steering deliveries are preserved unchanged. For the
+    User messages are kept as sent; steering messages are read as the shared
+    replay shows them (private media links removed). For the
     assistant portion of each turn, when confirmed untargeted ``send_message``
     conversation bubbles exist, only those bubble texts (in call order) are
     returned so hidden closing ``message_chunk`` prose cannot authorize
@@ -356,6 +358,12 @@ def extract_message_texts_from_events(events: Iterable[tuple[str, Mapping[str, A
                 content = data.get("content")
                 if isinstance(content, str) and content:
                     texts.append(content)
+                # Main-lane steering carries each message under ``messages``;
+                # read it as the shared replay shows it.
+                for entry in data.get("messages") or ():
+                    entry_text = entry.get("content") if isinstance(entry, Mapping) else None
+                    if isinstance(entry_text, str) and entry_text:
+                        texts.append(strip_configured_storage_urls_from_text(entry_text))
 
         posted = extract_main_turn_confirmed_posts(turn_events)
         if posted:

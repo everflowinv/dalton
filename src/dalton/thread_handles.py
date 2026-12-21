@@ -206,6 +206,15 @@ def forked_from_line(kept: int, source: str, upstream_line: str) -> str:
     )
 
 
+def group_chats_access_line(upstream_line: str) -> str:
+    """Group-chat access wording without ``la groups`` when la CLI is off."""
+    from src.dalton.settings import is_computer_cli_tokens_enabled
+
+    if is_computer_cli_tokens_enabled():
+        return upstream_line
+    return "You can post in every chat listed."
+
+
 def should_quote_side_chat_attachment(is_shared_access: bool) -> bool:
     """Return True when side-chat incremental sharing must inline Quote text instead of a CLI Reference."""
     from src.dalton.settings import is_computer_cli_tokens_enabled

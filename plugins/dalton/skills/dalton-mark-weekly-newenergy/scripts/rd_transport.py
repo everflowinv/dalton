@@ -16,9 +16,9 @@ import os
 from datetime import date, datetime
 from typing import Any
 
-# If no dedicated connector is callable, collect reports researchdata_transport_unconfigured
+# If no dedicated connector is callable, collect reports research_connectors_unconfigured
 # once at startup.
-RESEARCHDATA_TRANSPORT_UNCONFIGURED = "researchdata_transport_unconfigured"
+RESEARCH_CONNECTORS_UNCONFIGURED = "research_connectors_unconfigured"
 _ITEM_KEYS = ("results", "items", "documents", "rows")
 
 
@@ -130,7 +130,7 @@ def call_bridge_jsonrpc(tool_name: str, arguments: dict[str, Any], timeout: int 
             return ct.call_dedicated_connector(server, mcp_tool, arguments)
         return {
             "ok": False,
-            "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+            "status": RESEARCH_CONNECTORS_UNCONFIGURED,
             "error": f"缺少 connector_transport，无法直接调用 {server}.{mcp_tool}",
         }
     if ct is not None:
@@ -143,14 +143,14 @@ def call_bridge_jsonrpc(tool_name: str, arguments: dict[str, Any], timeout: int 
             if tr.get("error"):
                 return {
                     "ok": False,
-                    "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+                    "status": RESEARCH_CONNECTORS_UNCONFIGURED,
                     "error": tr["error"],
                 }
 
     transport = resolve_researchdata_transport()
     return {
         "ok": False,
-        "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+        "status": RESEARCH_CONNECTORS_UNCONFIGURED,
         "error": transport["error"] or f"无可用专用连接器处理 {tool_name}",
     }
 

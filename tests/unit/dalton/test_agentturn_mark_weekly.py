@@ -1229,13 +1229,13 @@ def test_collect_raw_retries_budget_and_transport(tmp_path: Path, monkeypatch: p
     _resolve, fake_call = _install_research(monkeypatch, module, mode=None, responder=_refuse)
     code, blocked = _collect(module, blocked_ws)
     assert code == 1 and blocked["ok"] is False
-    assert blocked["error"] == "researchdata_transport_unconfigured"
+    assert blocked["error"] == "research_connectors_unconfigured"
     assert blocked["remaining_keys"] == 117
     assert blocked["exhausted_keys"] == 0
     assert blocked["failed"] == 0
     assert fake_call.call_count == 0
     assert _resolve.call_count == 1
-    assert json.dumps(blocked).count("researchdata_transport_unconfigured") == 1
+    assert json.dumps(blocked).count("research_connectors_unconfigured") == 1
     assert not (blocked_ws / f"state/mark-weekly-news/runs/{END}/raw.json").exists()
     _no_leak(blocked, blocked_ws)
 

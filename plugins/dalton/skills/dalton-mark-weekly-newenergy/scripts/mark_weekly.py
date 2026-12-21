@@ -2414,7 +2414,7 @@ def collect_raw(workspace: Path, end: dt.date, budget_seconds: float) -> dict[st
         detail = str(transport.get("error") or "")
         if any(marker in detail for marker in ("/Users/", "/private/", "/home/")):
             detail = ""
-        return _collect_stopped(end, relative, keys, _rd().RESEARCHDATA_TRANSPORT_UNCONFIGURED, detail)
+        return _collect_stopped(end, relative, keys, _rd().RESEARCH_CONNECTORS_UNCONFIGURED, detail)
     raw = _load_raw_dict(workspace, end)
     if raw is None:
         return _collect_stopped(end, relative, keys, "raw_unreadable")

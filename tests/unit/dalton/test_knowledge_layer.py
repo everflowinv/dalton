@@ -3705,7 +3705,7 @@ def test_b4b_skill_prompts_field_paths_and_enums_match_schemas() -> None:
         "no_period_info": "collect.py period_alignment value",
         "prev_key": "collect.py consensus delta field",
         "delta_note": "dalton_check_done parameter for dalton-thesis-delta",
-        "researchdata_transport_unconfigured": "collect.py transport error status token",
+        "research_connectors_unconfigured": "collect.py transport error status token",
         "colleague_sharing": "deployment capability ID (CapabilityId.COLLEAGUE_SHARING)",
     }
 

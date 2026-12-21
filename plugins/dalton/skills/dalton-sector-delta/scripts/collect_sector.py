@@ -97,7 +97,7 @@ _base = _load_base_module()
 
 call_bridge_jsonrpc = _base.call_bridge_jsonrpc
 resolve_researchdata_transport = _base.resolve_researchdata_transport
-RESEARCHDATA_TRANSPORT_UNCONFIGURED = _base.RESEARCHDATA_TRANSPORT_UNCONFIGURED
+RESEARCH_CONNECTORS_UNCONFIGURED = _base.RESEARCH_CONNECTORS_UNCONFIGURED
 load_json = _base.load_json
 dump_json = _base.dump_json
 build_internal_route_request = _base.build_internal_route_request
@@ -567,7 +567,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
             json.dumps(
                 {
                     "ok": False,
-                    "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+                    "status": RESEARCH_CONNECTORS_UNCONFIGURED,
                     "subject_kind": "sector",
                     "error": transport_err,
                     "hint": (

@@ -809,7 +809,7 @@ def test_sector_delta_collect_zero_core_fails_and_appends_wechat_mp_last(
     assert rc == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
-    assert payload["status"] == mod.RESEARCHDATA_TRANSPORT_UNCONFIGURED
+    assert payload["status"] == mod.RESEARCH_CONNECTORS_UNCONFIGURED
 
     # 2. Core + wechat-mp mounted -> core routes run in original order across all terms, then wechat-mp appended last
     cfg_on = _write_mcp_cfg(

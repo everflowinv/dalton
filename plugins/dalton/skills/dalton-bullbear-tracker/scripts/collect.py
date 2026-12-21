@@ -3990,8 +3990,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
             transport = resolve_researchdata_transport()
             if transport.get("mode") is None:
                 return fail(
-                    _g.RESEARCHDATA_TRANSPORT_UNCONFIGURED,
-                    str(transport.get("error") or _g.RESEARCHDATA_TRANSPORT_UNCONFIGURED),
+                    _g.RESEARCH_CONNECTORS_UNCONFIGURED,
+                    str(transport.get("error") or _g.RESEARCH_CONNECTORS_UNCONFIGURED),
                     hint="本轮未采集任何来源",
                 )
         bb_last_run_path = _bullbear_last_run_path(paths)

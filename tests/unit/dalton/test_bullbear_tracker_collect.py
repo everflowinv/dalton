@@ -1063,7 +1063,7 @@ def test_offline_collect_leaves_seen_and_recovers_packet(
     before = (seen_path.read_bytes(), last_path.read_bytes(), log_path.read_bytes())
 
     code, payload = _run(capsys, ["collect", "--workspace-dir", str(ws), "--run-id", "run-offline"])
-    assert code == 2 and payload["status"] == "researchdata_transport_unconfigured"
+    assert code == 2 and payload["status"] == "research_connectors_unconfigured"
     assert not (tracker / "run-offline" / "packet.json").exists()
     assert (seen_path.read_bytes(), last_path.read_bytes(), log_path.read_bytes()) == before
 
@@ -5821,7 +5821,7 @@ def test_ae_disabled_commit_preserves_covered_until_and_resumes_when_reenabled(
     _patch_clock(monkeypatch, clock)
     _patch_transport(
         monkeypatch,
-        {"mode": None, "error": "researchdata_transport_unconfigured"} if disabled_mode == "bridge_off" else {"mode": "bridge"},
+        {"mode": None, "error": "research_connectors_unconfigured"} if disabled_mode == "bridge_off" else {"mode": "bridge"},
     )
     _patch_consensus(monkeypatch, _consensus_ok)
 
@@ -6383,7 +6383,7 @@ def test_bridge_disabled_two_days_preserves_internal_sec_x_and_ae_resume_positio
     clock = {"now": datetime(2026, 11, 11, 22, 50, tzinfo=ET)}
     _patch_bridge(monkeypatch, _forbid_bridge)
     _patch_clock(monkeypatch, clock)
-    _patch_transport(monkeypatch, {"mode": None, "error": "researchdata_transport_unconfigured"})
+    _patch_transport(monkeypatch, {"mode": None, "error": "research_connectors_unconfigured"})
     _patch_consensus(monkeypatch, _consensus_ok)
 
     # 第 1 天关桥（11-11）和第 2 天关桥（11-12）均正常采集并提交
@@ -6725,7 +6725,7 @@ def test_bridge_reopen_sec_x_timeout_preserves_resume_and_fresh_bridge_off_no_fa
     clock = {"now": datetime(2026, 11, 16, 22, 50, tzinfo=ET)}
     _patch_clock(monkeypatch, clock)
     _patch_consensus(monkeypatch, _consensus_ok)
-    _patch_transport(monkeypatch, {"mode": None, "error": "researchdata_transport_unconfigured"})
+    _patch_transport(monkeypatch, {"mode": None, "error": "research_connectors_unconfigured"})
     _patch_bridge(monkeypatch, lambda *a, **kw: (_ for _ in ()).throw(AssertionError("bridge off")))
 
     code_c, _ = _run(capsys, ["collect", "--workspace-dir", str(ws), "--run-id", "20261116-2250"])
@@ -6808,7 +6808,7 @@ def test_bridge_reopen_sec_x_timeout_preserves_resume_and_fresh_bridge_off_no_fa
     # 2) 新工作区首轮即桥关闭，连续两轮关桥提交：不把未采集的 until 写成实际采集日，
     #    而是记下首轮的起点，重新开启后从那一天补采（codex r5 中 2 / grok r5 高）
     (fake_skill / "config" / "MSFT.json").write_text(assembled_off, encoding="utf-8")
-    _patch_transport(monkeypatch, {"mode": None, "error": "researchdata_transport_unconfigured"})
+    _patch_transport(monkeypatch, {"mode": None, "error": "research_connectors_unconfigured"})
     _patch_bridge(monkeypatch, lambda *a, **kw: (_ for _ in ()).throw(AssertionError("bridge off")))
     fresh_ws = _workspace(tmp_path / "ws-fresh-bridge-off")
     fresh_tracker = fresh_ws / "research" / "tracker"
@@ -8533,7 +8533,7 @@ def test_dedicated_connector_absent_returns_explicit_error_without_legacy_bridge
         {"route": "alphaengine", "operation": "search_library", "query": "MSFT"},
     )
     assert ae_res["ok"] is False
-    assert ae_res["status"] == collect_mod._g.RESEARCHDATA_TRANSPORT_UNCONFIGURED
+    assert ae_res["status"] == collect_mod._g.RESEARCH_CONNECTORS_UNCONFIGURED
     assert "dalton_alphaengine" in str(ae_res.get("error") or "")
 
     x_res = collect_mod.call_connector(
@@ -8541,7 +8541,7 @@ def test_dedicated_connector_absent_returns_explicit_error_without_legacy_bridge
         {"route": "x-timeline", "operation": "search", "query": "$MSFT"},
     )
     assert x_res["ok"] is False
-    assert x_res["status"] == collect_mod._g.RESEARCHDATA_TRANSPORT_UNCONFIGURED
+    assert x_res["status"] == collect_mod._g.RESEARCH_CONNECTORS_UNCONFIGURED
     assert "dalton_community" in str(x_res.get("error") or "")
 
     assert call_double.call_count == 0
