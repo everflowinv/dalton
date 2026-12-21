@@ -4,7 +4,7 @@
 基于 skills/model-usage-cost 统计过去 7 天本机命令行工具 + Dalton 生产 LLM 用量：
 1. 总量与成本拆分为「本机命令行工具」与「Dalton 生产」两部分并给出合计；
 2. 无公开价模型单列（带 reference_only 的附参考价估算并标明仅供参考），不计入总成本；
-3. 页脚展示价格表日期及生效说明（如 Argon/Carbon 12-01 起调价）；
+3. 页脚展示价格来源（后端目录修订版、导出时间与补充表条数）及生效说明；
 4. 构造飞书 Card Schema 2.0 互动卡片并写入 $DALTON_OUTBOX_FILE（或 --dry-run 打印卡片 JSON）。
 """
 from __future__ import annotations
@@ -41,6 +41,9 @@ _ISSUE_LABELS: dict[str, str] = {
     "muse_gateway_sum_mismatch": "Muse 网关汇总冲突",
     "dalton_prod_unavailable": "Dalton 生产未配置",
     "dalton_prod_fetch_failed": "Dalton 生产读取失败",
+    "dalton_pricing_unavailable": "后端价格未配置",
+    "dalton_pricing_fetch_failed": "后端价格读取失败",
+    "backend_pricing_unsupported_card": "后端价格卡暂不支持转换",
 }
 
 
@@ -522,13 +525,17 @@ def merge_rows_by_model(
                 "cost_usd": None,
                 "_cost_values": [],
                 "unpriced_tokens": 0,
+                "app_unpriced_tokens": 0,
                 "estimated_split_records": 0,
                 "units": {},
+                "price_sources": [],
                 "no_public_price": False,
+                "unsupported_reason": None,
                 "reference_cost_usd": None,
                 "_ref_cost_values": [],
                 "reference_model": None,
                 "price_note": None,
+                "price_estimated": False,
             }
             if series_info is not None:
                 m["series_id"] = series_info["series_id"]
@@ -562,16 +569,24 @@ def merge_rows_by_model(
         m["prompt_tokens"] += prompt_tokens
         m["estimated_split_records"] += int(r.get("estimated_split_records") or 0)
         m["unpriced_tokens"] += unpriced_tokens
+        m["app_unpriced_tokens"] += int(r.get("app_unpriced_tokens") or 0)
+        for ps in r.get("price_sources") or []:
+            if ps and ps not in m["price_sources"]:
+                m["price_sources"].append(ps)
         if r.get("cost_usd") is not None:
             m["_cost_values"].append(float(r["cost_usd"]))
         if r.get("no_public_price"):
             m["no_public_price"] = True
+        if r.get("unsupported_reason") and not m["unsupported_reason"]:
+            m["unsupported_reason"] = r["unsupported_reason"]
         if r.get("reference_cost_usd") is not None:
             m["_ref_cost_values"].append(float(r["reference_cost_usd"]))
         if r.get("reference_model") and not m["reference_model"]:
             m["reference_model"] = r["reference_model"]
         if r.get("price_note") and not m["price_note"]:
             m["price_note"] = r["price_note"]
+        if r.get("price_estimated"):
+            m["price_estimated"] = True
         for unit, count in (r.get("units") or {}).items():
             m["units"][unit] = m["units"].get(unit, 0) + count
 
@@ -749,17 +764,38 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
     rows = merge_rows_by_model(raw_rows, series_index)
     rows_by_tokens = sorted(rows, key=lambda x: -x["total_tokens"])
 
+    price_catalog = dict(raw_data.get("price_catalog") or {})
+    pricing_unavailable = price_catalog.get("backend_ok") is False
+    raw_unsupported_models = expected.get("unsupported_backend_models") if expected else None
+    unsupported_models = (
+        {str(m).strip() for m in raw_unsupported_models if str(m).strip()}
+        if isinstance(raw_unsupported_models, list)
+        else set()
+    )
+    for r in rows:
+        r["unpriced_label"] = _row_unpriced_label(
+            r,
+            pricing_unavailable=pricing_unavailable,
+            unsupported_models=unsupported_models,
+        )
+
     prov_rollup: dict[str, dict[str, Any]] = {}
     for r in rows:
         p_name = r["norm_provider"]
-        entry = prov_rollup.setdefault(p_name, {"cost": 0.0, "tokens": 0, "calls": 0, "unpriced_tokens": 0})
+        entry = prov_rollup.setdefault(
+            p_name,
+            {"cost": 0.0, "tokens": 0, "calls": 0, "unpriced_tokens": 0, "unpriced_labels": set()},
+        )
         entry["cost"] += r["cost_usd"] or 0.0
         entry["tokens"] += r["total_tokens"]
         entry["calls"] += r["calls"]
         entry["unpriced_tokens"] += r["unpriced_tokens"]
+        if r["unpriced_tokens"] > 0 or r["cost_usd"] is None:
+            entry["unpriced_labels"].add(r["unpriced_label"])
 
     prov_list = []
     for p_name, p_data in prov_rollup.items():
+        labels = sorted(p_data["unpriced_labels"])
         prov_list.append({
             "provider": p_name,
             "cost": p_data["cost"],
@@ -768,6 +804,7 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
             "tokens_pct": (p_data["tokens"] / total_tokens * 100) if total_tokens > 0 else 0.0,
             "calls": p_data["calls"],
             "unpriced_tokens": p_data["unpriced_tokens"],
+            "unpriced_label": labels[0] if len(labels) == 1 else (" / ".join(labels) if labels else "无公开价"),
         })
     prov_list.sort(key=lambda x: -x["cost"])
 
@@ -791,6 +828,7 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
             "tokens": r["total_tokens"],
             "unpriced_tokens": r["unpriced_tokens"],
             "cost_usd": r["cost_usd"],
+            "unpriced_label": r["unpriced_label"],
             "reference_cost_usd": r.get("reference_cost_usd"),
             "reference_model": r.get("reference_model"),
             "price_note": r.get("price_note"),
@@ -799,7 +837,6 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
         if r["unpriced_tokens"] > 0 or r["cost_usd"] is None
     ]
 
-    price_catalog = dict(raw_data.get("price_catalog") or {})
     raw_override_models = expected.get("override_models") if expected else None
     override_models = (
         sorted({str(m).strip() for m in raw_override_models if str(m).strip()})
@@ -810,6 +847,12 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
     app_cost_models = (
         sorted({str(m).strip() for m in raw_app_cost_models if str(m).strip()})
         if isinstance(raw_app_cost_models, list)
+        else []
+    )
+    raw_peak_models = expected.get("peak_pricing_models") if expected else None
+    peak_pricing_models = (
+        sorted({str(m).strip() for m in raw_peak_models if str(m).strip()})
+        if isinstance(raw_peak_models, list)
         else []
     )
     override_warning = str(price_catalog.get("override_warning") or "").strip() or None
@@ -836,6 +879,7 @@ def process_usage_stats(raw_data: dict[str, Any]) -> dict[str, Any]:
         "price_catalog": price_catalog,
         "override_models": override_models,
         "app_cost_models": app_cost_models,
+        "peak_pricing_models": peak_pricing_models,
         "override_warning": override_warning,
         "estimated_split_records": estimated_split_records,
         "time_estimated_records": expected.get("request_start_time_records", 0) if expected else 0,
@@ -981,15 +1025,52 @@ def _format_coverage_issues(coverage: dict[str, Any]) -> str | None:
     return "· 覆盖异常（coverage.issues）：" + "；".join(shown) + extra + "。"
 
 
+def _row_unpriced_label(
+    row: dict[str, Any],
+    *,
+    pricing_unavailable: bool,
+    unsupported_models: set[str],
+) -> str:
+    if row.get("unsupported_reason") or str(row.get("model") or "") in unsupported_models:
+        return "后端价格卡暂不支持换算"
+    price_sources = row.get("price_sources") or []
+    if int(row.get("app_unpriced_tokens") or 0) > 0 or (
+        price_sources == ["app_cost"] and int(row.get("unpriced_tokens") or 0) > 0
+    ):
+        return "无公开价"
+    if pricing_unavailable and ("unpriced" in price_sources or (not price_sources and not row.get("no_public_price"))):
+        return "因后端价格不可达暂未定价"
+    return "无公开价"
+
+
+def _supplement_display_name(price_catalog: dict[str, Any]) -> str:
+    raw = str(price_catalog.get("supplement_path") or price_catalog.get("path") or "").strip()
+    if not raw:
+        return ""
+    norm = raw.replace("\\", "/")
+    if norm.endswith("/references/prices.json"):
+        return "`references/prices.json`"
+    return f"`{Path(raw).name}`"
+
+
 def _format_effective_notes(price_catalog: dict[str, Any]) -> list[str]:
     notes: list[str] = []
     for raw in price_catalog.get("effective_notes") or []:
         text = str(raw).strip()
         if text:
             notes.append(text)
-    if not notes:
-        notes.append("gemini-4-argon / gemini-4-carbon：2026-11-30 前适用推出价，2026-12-01 起按翻倍正式价估算。")
     return notes
+
+
+def _price_catalog_subtitle(price_catalog: dict[str, Any]) -> str:
+    backend_ok = price_catalog.get("backend_ok")
+    if backend_ok is True:
+        return "后端价格目录估算"
+    if backend_ok is False:
+        return "后端价格不可达（仅补充表）"
+    if price_catalog.get("source") == "explicit_file":
+        return "指定价格快照估算"
+    return "历史价格快照估算"
 
 
 def _displayed_cents(val: float) -> int:
@@ -1048,6 +1129,7 @@ def _format_effort_breakdown_line(
     *,
     series_cost_usd: float | None = None,
     series_reference_cost_usd: float | None = None,
+    unpriced_label: str = "无公开价",
 ) -> str | None:
     """Format per-effort breakdown for Antigravity series rows on the Feishu card."""
     if not isinstance(effort_breakdown, dict) or not effort_breakdown:
@@ -1105,15 +1187,15 @@ def _format_effort_breakdown_line(
             else:
                 cost_part = format_usd(float(cost_val))
             if unpriced > 0:
-                cost_part += f"，另 {format_tokens(unpriced)} 无公开价"
+                cost_part += f"，另 {format_tokens(unpriced)} {unpriced_label}"
         elif ref_cost is not None:
             if bk in allocated_ref_cents:
                 ref_part = f"${Decimal(allocated_ref_cents[bk]) / Decimal(100):,.2f}"
             else:
                 ref_part = format_usd(float(ref_cost))
-            cost_part = f"无公开价，参考 {ref_part}"
+            cost_part = f"{unpriced_label}，参考 {ref_part}"
         else:
-            cost_part = "无公开价"
+            cost_part = unpriced_label
         parts.append(f"{label} {tok_str} ({calls:,} 次, {cost_part})")
     if not parts:
         return None
@@ -1132,6 +1214,9 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
     total_tokens_str = format_tokens(stats["total_tokens"])
     total_cost_str = format_usd(stats["total_cost"])
     hit_rate_str = f"{stats['cache_hit_rate']:.1f}%"
+    price_catalog = stats.get("price_catalog") or {}
+    pricing_unavailable = price_catalog.get("backend_ok") is False
+    unpriced_label = "因后端价格不可达暂未定价" if pricing_unavailable else "无公开价"
 
     header = {
         "title": {
@@ -1140,7 +1225,7 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         },
         "subtitle": {
             "tag": "plain_text",
-            "content": f"{date_range_str} · {stats['days']:g}D · Dalton 自有价格表估算",
+            "content": f"{date_range_str} · {stats['days']:g}D · {_price_catalog_subtitle(price_catalog)}",
         },
         "template": "indigo",
         "text_tag_list": [
@@ -1172,10 +1257,28 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
             "content": collector_status["warning"],
         })
 
+    if pricing_unavailable:
+        pricing_err = str(price_catalog.get("backend_error") or "未知原因")
+        elements.append({
+            "tag": "markdown",
+            "content": (
+                f"⚠️ **未能读取后端价格，目录估价取自补充表**（{pricing_err}）。"
+                "已保留应用已记成本与有效覆盖；其余未命中补充表的用量因后端价格不可达暂未定价，不计入总成本。"
+            ),
+        })
+
     # 1. 核心看板区：拆分「本机命令行工具」与「Dalton 生产」后再给合计
     local_s = stats["local_stats"]
     dalton_s = stats["dalton_stats"]
     dalton_prod = stats.get("dalton_prod") or {"ok": True}
+
+    def _bucket_unpriced_label(is_dalton: bool) -> str:
+        labels = {
+            str(it.get("unpriced_label") or unpriced_label)
+            for it in (stats.get("unpriced_models") or [])
+            if (DALTON_PROD_SOURCE in str(it.get("source") or "")) == is_dalton
+        }
+        return next(iter(labels)) if len(labels) == 1 else "未定价"
 
     if dalton_prod.get("ok") is False:
         err_reason = str(dalton_prod.get("error") or "未知错误")
@@ -1185,7 +1288,7 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         )
     else:
         dalton_unpriced_note = (
-            f"，含 {format_tokens(dalton_s['unpriced_tokens'])} 无公开价"
+            f"，含 {format_tokens(dalton_s['unpriced_tokens'])} {_bucket_unpriced_label(True)}"
             if dalton_s["unpriced_tokens"]
             else ""
         )
@@ -1196,7 +1299,7 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         )
 
     local_unpriced_note = (
-        f"，含 {format_tokens(local_s['unpriced_tokens'])} 无公开价"
+        f"，含 {format_tokens(local_s['unpriced_tokens'])} {_bucket_unpriced_label(False)}"
         if local_s["unpriced_tokens"]
         else ""
     )
@@ -1223,7 +1326,12 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         f"· **输出（含正文与推理）**: **{format_tokens(stats['total_out'])}**"
     )
     if stats["unpriced_tokens"]:
-        overview_text += f"\n· **无公开价用量**: **{format_tokens(stats['unpriced_tokens'])}** Tokens，已计入总用量，不计入总成本。"
+        unpriced_labels = {
+            str(item.get("unpriced_label") or unpriced_label)
+            for item in (stats.get("unpriced_models") or [])
+        }
+        unpriced_heading = f"{next(iter(unpriced_labels))}用量" if len(unpriced_labels) == 1 else "未定价用量"
+        overview_text += f"\n· **{unpriced_heading}**: **{format_tokens(stats['unpriced_tokens'])}** Tokens，已计入总用量，不计入总成本。"
     elements.append({"tag": "markdown", "content": overview_text})
     elements.append({"tag": "hr"})
 
@@ -1231,10 +1339,11 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
     prov_lines = []
     for p in stats["prov_list"]:
         cost_str = format_usd(p["cost"])
+        p_unpriced_label = str(p.get("unpriced_label") or unpriced_label)
         if p["unpriced_tokens"] == p["tokens"]:
-            cost_str = "无公开价"
+            cost_str = p_unpriced_label
         elif p["unpriced_tokens"]:
-            cost_str += f"（另有 {format_tokens(p['unpriced_tokens'])} Tokens 无公开价）"
+            cost_str += f"（另有 {format_tokens(p['unpriced_tokens'])} Tokens {p_unpriced_label}）"
         tok_str = format_tokens(p["tokens"])
         cost_share = f" ({p['cost_pct']:.1f}%)" if p["unpriced_tokens"] == 0 else ""
         prov_lines.append(
@@ -1265,12 +1374,14 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
         cr_str = format_tokens(r["cache_read"])
         out_str = format_tokens(r["output"])
 
+        est_tag = " [估算]" if r.get("price_estimated") else ""
+        row_unpriced_label = str(r.get("unpriced_label") or unpriced_label)
         if cost_val is not None:
-            cost_disp = f"{format_usd(cost_val)} ({cost_pct:.1f}%)"
+            cost_disp = f"{format_usd(cost_val)}{est_tag} ({cost_pct:.1f}%)"
             if r["unpriced_tokens"]:
-                cost_disp += f"，另有 {format_tokens(r['unpriced_tokens'])} Tokens 无公开价"
+                cost_disp += f"，另有 {format_tokens(r['unpriced_tokens'])} Tokens {row_unpriced_label}"
         else:
-            cost_disp = "无公开价"
+            cost_disp = row_unpriced_label
             if r.get("reference_cost_usd") is not None:
                 ref_m = r.get("reference_model") or "参考模型"
                 cost_disp += f"（参考价估算 {format_usd(r['reference_cost_usd'])}，按 {ref_m}，仅供参考）"
@@ -1284,6 +1395,7 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
             r.get("effort_breakdown"),
             series_cost_usd=cost_val,
             series_reference_cost_usd=r.get("reference_cost_usd"),
+            unpriced_label=row_unpriced_label,
         )
         if effort_line:
             item_text += f"\n<font color='grey'>{effort_line}</font>"
@@ -1297,9 +1409,14 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
             model = r["model"]
             prov = r["norm_provider"]
             tok_str = format_tokens(r["total_tokens"])
-            cost_str = format_usd(r["cost_usd"])
-            if r["cost_usd"] is None and r.get("reference_cost_usd") is not None:
-                cost_str = f"无公开价（参考 {format_usd(r['reference_cost_usd'])}）"
+            est_tag = " [估算]" if r.get("price_estimated") else ""
+            row_unpriced_label = str(r.get("unpriced_label") or unpriced_label)
+            if r["cost_usd"] is None:
+                cost_str = row_unpriced_label
+                if r.get("reference_cost_usd") is not None:
+                    cost_str = f"{row_unpriced_label}（参考 {format_usd(r['reference_cost_usd'])}）"
+            else:
+                cost_str = f"{format_usd(r['cost_usd'])}{est_tag}"
             tail_line = (
                 f"**{idx}. {model}** <font color='grey'>({prov})</font>: {tok_str} Tokens ｜ {cost_str} ｜ {r['calls']:,} 次调用"
             )
@@ -1307,6 +1424,7 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
                 r.get("effort_breakdown"),
                 series_cost_usd=r["cost_usd"],
                 series_reference_cost_usd=r.get("reference_cost_usd"),
+                unpriced_label=row_unpriced_label,
             )
             if effort_line:
                 tail_line += f"\n<font color='grey'>  {effort_line}</font>"
@@ -1337,31 +1455,80 @@ def build_card(stats: dict[str, Any]) -> dict[str, Any]:
             "elements": [{"tag": "markdown", "content": "\n".join(tail_lines)}],
         })
 
-    # 5. 无公开价模型专栏
+    # 5. 未定价 / 无公开价模型专栏（按原因分开）
     unpriced_models = stats.get("unpriced_models") or []
-    elements.append({"tag": "hr"})
-    if unpriced_models:
-        u_lines = ["**无公开价模型** <font color='grey'>（以下用量已计入总 Tokens，不计入总成本）</font>"]
-        for item in unpriced_models:
-            line = f"· **{item['model']}** ({item['norm_provider']}): **{format_tokens(item['unpriced_tokens'])}** Tokens · 成本：无公开价"
+    unreachable_models = [
+        item for item in unpriced_models
+        if item.get("unpriced_label") == "因后端价格不可达暂未定价"
+    ]
+    other_unpriced_models = [
+        item for item in unpriced_models
+        if item.get("unpriced_label") != "因后端价格不可达暂未定价"
+    ]
+
+    def _render_unpriced_section(title: str, items: list[dict[str, Any]]) -> str:
+        u_lines = [f"**{title}** <font color='grey'>（以下用量已计入总 Tokens，不计入总成本）</font>"]
+        for item in items:
+            lbl = str(item.get("unpriced_label") or unpriced_label)
+            line = f"· **{item['model']}** ({item['norm_provider']}): **{format_tokens(item['unpriced_tokens'])}** Tokens · 成本：{lbl}"
             if item.get("reference_cost_usd") is not None:
                 ref_m = item.get("reference_model") or "相近模型"
                 line += f" ｜ 参考价估算：**{format_usd(item['reference_cost_usd'])}**（按 {ref_m}，仅供参考，不计入总成本）"
             u_lines.append(line)
-        elements.append({"tag": "markdown", "content": "\n".join(u_lines)})
+        return "\n".join(u_lines)
+
+    elements.append({"tag": "hr"})
+    section_blocks: list[str] = []
+    if unreachable_models:
+        section_blocks.append(_render_unpriced_section("因后端价格不可达暂未定价模型", unreachable_models))
+    if other_unpriced_models:
+        other_labels = {str(it.get("unpriced_label") or "无公开价") for it in other_unpriced_models}
+        if other_labels == {"后端价格卡暂不支持换算"}:
+            other_title = "后端价格卡暂不支持换算模型"
+        elif other_labels == {"无公开价"}:
+            other_title = "无公开价模型"
+        else:
+            other_title = "未定价模型"
+        section_blocks.append(_render_unpriced_section(other_title, other_unpriced_models))
+    if section_blocks:
+        elements.append({"tag": "markdown", "content": "\n\n".join(section_blocks)})
     else:
-        elements.append({"tag": "markdown", "content": "**无公开价模型**：本期无"})
+        empty_title = "因后端价格不可达暂未定价模型" if pricing_unavailable else "无公开价模型"
+        elements.append({"tag": "markdown", "content": f"**{empty_title}**：本期无"})
 
     # 6. 页脚覆盖与价格表说明
     coverage = stats.get("coverage", {})
-    price_catalog = stats.get("price_catalog") or {}
-    catalog_date = price_catalog.get("generated") or "未知"
     eff_notes = _format_effective_notes(price_catalog)
+    backend_ok = price_catalog.get("backend_ok")
+    supp_count = price_catalog.get("supplement_entry_count")
+    supp_name = _supplement_display_name(price_catalog)
+    supp_ref = f"补充表 {supp_name}" if supp_name else "补充表"
+    if backend_ok is True:
+        rev = price_catalog.get("catalog_revision")
+        rev_str = f"r{rev}" if rev is not None else "未知"
+        gen_at = price_catalog.get("generated_at") or "未知"
+        supp_part = f"，{supp_ref}（{int(supp_count)} 条）" if supp_count is not None else f"，{supp_ref}"
+        price_source_line = f"· 价格来源：后端价格目录（修订版 {rev_str}，导出时间 {gen_at}）{supp_part}。"
+    elif backend_ok is False:
+        supp_part = f"（{int(supp_count)} 条）" if supp_count is not None else ""
+        err = str(price_catalog.get("backend_error") or "未知原因")
+        price_source_line = (
+            f"· 价格来源：未能读取后端价格，目录估价取自{supp_ref}{supp_part}（失败原因：{err}）。"
+        )
+    elif price_catalog.get("source") == "explicit_file":
+        count_part = f"（{int(supp_count)} 条）" if supp_count is not None else ""
+        path_note = price_catalog.get("path") or price_catalog.get("supplement_path") or "指定价格文件"
+        price_source_line = f"· 价格来源：显式指定价格文件 `{path_note}`{count_part}（未查询后端）。"
+    else:
+        catalog_date = price_catalog.get("generated") or "未知"
+        price_source_line = f"· 价格表日期：{catalog_date}（历史快照，不含后端价格目录状态）。"
 
     notes = [
         "**覆盖与价格表说明**",
-        f"· 价格表日期：{catalog_date}（来源：`references/prices.json`）；成本按每条记录的时间选择生效价格估算。",
+        price_source_line,
     ]
+    if stats.get("peak_pricing_models"):
+        notes.append("· 峰谷分时价按峰时价估算。")
     override_models = stats.get("override_models") or []
     if override_models:
         override_rel = str(price_catalog.get("override_rel_path") or "").strip()

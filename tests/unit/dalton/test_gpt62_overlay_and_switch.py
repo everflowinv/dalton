@@ -154,46 +154,29 @@ def test_notional_overlay_takes_priority_over_fallback_table(
     }
 
 
-def test_usage_report_prices_json_includes_gpt62_with_effective_from() -> None:
-    prices_path = (
-        REPO_ROOT
-        / "scripts"
-        / "dalton"
-        / "data_assets"
-        / "skills"
-        / "model-usage-cost"
-        / "references"
-        / "prices.json"
-    )
-    doc = json.loads(prices_path.read_text(encoding="utf-8"))
-    by_model = {
-        (row["provider"], row["model"]): row
-        for row in doc["prices"]
-        if isinstance(row, dict)
-    }
-    astra = by_model[("openai", "gpt-6.2-astra")]
-    sol = by_model[("openai", "gpt-6.2-sol")]
-    assert astra["effective_from"] == "2026-11-17"
-    assert (astra["input"], astra["cacheWrite"], astra["cacheRead"], astra["output"]) == (
-        8.0,
-        10.0,
-        0.4,
-        40.0,
-    )
-    assert astra["tiers"][1]["from"] == 272001
-    assert astra["tiers"][1]["input"] == 16.0
-    assert astra["tiers"][1]["output"] == 60.0
+def test_backend_pricing_export_includes_gpt62_sol_and_excludes_retired_astra() -> None:
+    from src.dalton.services.team_model_catalog.compiled import compile_catalog_from_payload
+    from src.dalton.services.team_model_catalog.constants import empty_catalog_payload
+    from src.dalton.services.team_model_catalog.pricing_export import export_model_pricing_snapshot
 
-    assert sol["effective_from"] == "2026-11-17"
-    assert (sol["input"], sol["cacheWrite"], sol["cacheRead"], sol["output"]) == (
-        2.0,
-        2.5,
-        0.1,
-        10.0,
+    compiled = compile_catalog_from_payload(
+        empty_catalog_payload(),
+        revision=0,
+        oauth_sync_enabled=True,
+        from_db=False,
     )
-    assert sol["tiers"][1]["from"] == 272001
-    assert sol["tiers"][1]["input"] == 4.0
-    assert sol["tiers"][1]["output"] == 15.0
+    snap = export_model_pricing_snapshot(compiled, generated_at="2026-12-21T00:00:00Z")
+    by_model = {(row["provider"], row["model_id"]): row for row in snap["models"]}
+    assert ("openai", "gpt-6.2-astra") not in by_model
+    sol = by_model[("openai", "gpt-6.2-sol")]
+    assert sol["input_pricing_mode"] == "input_dependent"
+    assert sol["output_pricing_mode"] == "input_dependent"
+    assert sol["input_tiers"][0]["max_tokens"] == 272000
+    assert (sol["input_tiers"][0]["rate"], sol["input_tiers"][0]["cached_input"], sol["input_tiers"][0]["cache_5m"]) == (2.0, 0.1, 2.5)
+    assert sol["output_tiers"][0]["rate"] == 10.0
+    assert sol["input_tiers"][1]["max_tokens"] is None
+    assert (sol["input_tiers"][1]["rate"], sol["input_tiers"][1]["cached_input"], sol["input_tiers"][1]["cache_5m"]) == (4.0, 0.2, 5.0)
+    assert sol["output_tiers"][1]["rate"] == 15.0
 
 
 def _make_fake_conn(

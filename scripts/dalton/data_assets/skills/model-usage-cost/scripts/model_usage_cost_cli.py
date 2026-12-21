@@ -56,14 +56,454 @@ def default_prices_path():
 DEFAULT_LEDGER = default_ledger_path()
 
 
-def load_price_catalog(path=None):
+def load_price_catalog(path=None, *, allow_empty=True):
     target = default_prices_path() if path is None else Path(os.path.expanduser(str(path)))
     prices, meta = price_schema.parse_price_catalog_bytes(
         target.read_bytes(),
-        allow_empty=False,
+        allow_empty=allow_empty,
     )
     meta['path'] = str(target)
     return prices, meta
+
+
+def _as_non_neg_float(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        num = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num < 0:
+        return None
+    return num
+
+
+def _pick_rate(sources_seq, keys):
+    """Return ``(value, found, invalid_key)`` from the first matching non-None key."""
+    for key in keys:
+        for obj in sources_seq:
+            if isinstance(obj, dict) and key in obj and obj[key] is not None:
+                val = _as_non_neg_float(obj[key])
+                if val is None:
+                    return None, True, key
+                return val, True, None
+    return 0.0, False, None
+
+
+def _has_non_none_key(sources_seq, key):
+    return any(isinstance(obj, dict) and obj.get(key) is not None for obj in sources_seq)
+
+
+def _backend_unsupported_entry(reason, *, model_key=None, billing='cash'):
+    entry = {
+        'input': None,
+        'cacheWrite': None,
+        'cacheRead': None,
+        'output': None,
+        'effective_from': None,
+        'public_price': False,
+        'note': reason,
+        'reference_only': None,
+        'source': 'backend_catalog',
+        'billing': billing,
+        'unsupported_reason': reason,
+    }
+    if billing == 'subscription':
+        entry['estimated'] = True
+    if model_key:
+        entry['model_key'] = model_key
+    return entry
+
+
+def convert_backend_pricing_card(card):
+    """Convert one exported backend pricing card into the existing prices.json entry format.
+
+    Only flat cards and whole-request input-threshold cards (``input_pricing_mode`` and
+    matching ``output_pricing_mode`` both ``input_dependent`` with identical ``max_tokens``
+    boundaries) are converted. Progressive tiers, output-independent tiers, ``2d_matrix``,
+    and unknown modes emit an unpriced blocking entry (``input: None`` + reason) so
+    supplement entries cannot silently take over.
+    """
+    if not isinstance(card, dict):
+        return _backend_unsupported_entry('invalid backend pricing card')
+
+    model_key = str(card.get('model_key') or '').strip() or None
+    billing = 'subscription' if str(card.get('billing') or '').strip().lower() == 'subscription' else 'cash'
+
+    pricing_mode = card.get('pricing_mode')
+    if pricing_mode is not None and pricing_mode != 'standard':
+        return _backend_unsupported_entry(
+            f'unsupported pricing_mode: {pricing_mode}',
+            model_key=model_key,
+            billing=billing,
+        )
+
+    input_tiers = card.get('input_tiers')
+    output_tiers = card.get('output_tiers')
+    has_in_tiers = input_tiers is not None
+    has_out_tiers = output_tiers is not None
+
+    dual_cw = False
+    converted_tiers = []
+    if has_in_tiers:
+        if not isinstance(input_tiers, list) or not input_tiers or not all(isinstance(t, dict) for t in input_tiers):
+            return _backend_unsupported_entry('invalid input_tiers', model_key=model_key, billing=billing)
+        in_mode = card.get('input_pricing_mode')
+        if in_mode != 'input_dependent':
+            return _backend_unsupported_entry(
+                f"unsupported input_pricing_mode: {in_mode or 'progressive'}",
+                model_key=model_key,
+                billing=billing,
+            )
+        if has_out_tiers:
+            if not isinstance(output_tiers, list) or not output_tiers or not all(isinstance(t, dict) for t in output_tiers):
+                return _backend_unsupported_entry('invalid output_tiers', model_key=model_key, billing=billing)
+            out_mode = card.get('output_pricing_mode')
+            if out_mode != 'input_dependent':
+                return _backend_unsupported_entry(
+                    f"unsupported output_pricing_mode: {out_mode or 'progressive'}",
+                    model_key=model_key,
+                    billing=billing,
+                )
+            if len(output_tiers) != len(input_tiers):
+                return _backend_unsupported_entry(
+                    'mismatched input/output tier lengths',
+                    model_key=model_key,
+                    billing=billing,
+                )
+            if any(t_in.get('max_tokens') != t_out.get('max_tokens') for t_in, t_out in zip(input_tiers, output_tiers)):
+                return _backend_unsupported_entry(
+                    'mismatched input/output tier boundaries',
+                    model_key=model_key,
+                    billing=billing,
+                )
+        else:
+            flat_out = _as_non_neg_float(card.get('output'))
+            if flat_out is None:
+                return _backend_unsupported_entry(
+                    'missing output rate for tiered card',
+                    model_key=model_key,
+                    billing=billing,
+                )
+
+        prev_max = None
+        for idx, t_in in enumerate(input_tiers):
+            max_tok = t_in.get('max_tokens')
+            if idx > 0:
+                if isinstance(prev_max, bool) or not isinstance(prev_max, int) or prev_max < 0:
+                    return _backend_unsupported_entry(
+                        'invalid non-terminal tier max_tokens',
+                        model_key=model_key,
+                        billing=billing,
+                    )
+            if max_tok is not None:
+                if isinstance(max_tok, bool) or not isinstance(max_tok, int) or max_tok < 0:
+                    return _backend_unsupported_entry(
+                        'invalid tier max_tokens',
+                        model_key=model_key,
+                        billing=billing,
+                    )
+                if prev_max is not None and max_tok <= prev_max:
+                    return _backend_unsupported_entry(
+                        'non-increasing tier max_tokens',
+                        model_key=model_key,
+                        billing=billing,
+                    )
+
+            in_rate = _as_non_neg_float(t_in.get('rate'))
+            if in_rate is None:
+                return _backend_unsupported_entry('invalid input tier rate', model_key=model_key, billing=billing)
+            out_rate = (
+                _as_non_neg_float(output_tiers[idx].get('rate'))
+                if has_out_tiers
+                else _as_non_neg_float(card.get('output'))
+            )
+            if out_rate is None:
+                return _backend_unsupported_entry('invalid output tier rate', model_key=model_key, billing=billing)
+
+            cr_rate, _, cr_bad = _pick_rate((card, t_in), ('cache_hit', 'cached_input', 'cache_read'))
+            if cr_bad:
+                return _backend_unsupported_entry(f'invalid {cr_bad} rate', model_key=model_key, billing=billing)
+            has_1h = _has_non_none_key((t_in, card), 'cache_1h')
+            has_5m = _has_non_none_key((t_in, card), 'cache_5m')
+            if has_1h and has_5m:
+                dual_cw = True
+            cw_rate, _, cw_bad = _pick_rate((t_in, card), ('cache_1h', 'cache_5m'))
+            if cw_bad:
+                return _backend_unsupported_entry(f'invalid {cw_bad} rate', model_key=model_key, billing=billing)
+
+            tier_item = {
+                'input': in_rate,
+                'cacheWrite': cw_rate,
+                'cacheRead': cr_rate,
+                'output': out_rate,
+            }
+            if idx == 0:
+                base_rates = tier_item
+            else:
+                tier_item['from'] = prev_max + 1
+                converted_tiers.append(tier_item)
+            prev_max = max_tok
+    else:
+        if has_out_tiers and output_tiers:
+            return _backend_unsupported_entry(
+                'output_tiers without matching input_tiers',
+                model_key=model_key,
+                billing=billing,
+            )
+        in_rate = _as_non_neg_float(card.get('input'))
+        out_rate = _as_non_neg_float(card.get('output'))
+        if in_rate is None or out_rate is None:
+            return _backend_unsupported_entry(
+                'missing flat input/output rates',
+                model_key=model_key,
+                billing=billing,
+            )
+        cr_rate, _, cr_bad = _pick_rate((card,), ('cache_hit', 'cached_input', 'cache_read'))
+        if cr_bad:
+            return _backend_unsupported_entry(f'invalid {cr_bad} rate', model_key=model_key, billing=billing)
+        has_1h = _has_non_none_key((card,), 'cache_1h')
+        has_5m = _has_non_none_key((card,), 'cache_5m')
+        if has_1h and has_5m:
+            dual_cw = True
+        cw_rate, _, cw_bad = _pick_rate((card,), ('cache_1h', 'cache_5m'))
+        if cw_bad:
+            return _backend_unsupported_entry(f'invalid {cw_bad} rate', model_key=model_key, billing=billing)
+        base_rates = {
+            'input': in_rate,
+            'cacheWrite': cw_rate,
+            'cacheRead': cr_rate,
+            'output': out_rate,
+        }
+
+    is_peak = bool(card.get('peak_utc') or card.get('off_peak'))
+    source_kind = card.get('source_kind') if isinstance(card.get('source_kind'), str) else None
+    notional_ref = card.get('notional_ref') if isinstance(card.get('notional_ref'), str) else None
+    is_estimated = bool(
+        billing == 'subscription'
+        or card.get('estimated') is True
+        or notional_ref
+        or source_kind == 'estimated'
+    )
+
+    notes = []
+    if is_estimated:
+        notes.append('估算')
+    if is_peak:
+        notes.append('峰谷分时卡，按峰价估算')
+
+    entry = {
+        **base_rates,
+        'effective_from': None,
+        'public_price': True,
+        'note': '；'.join(notes) if notes else None,
+        'source': 'backend_catalog',
+        'billing': billing,
+    }
+    if converted_tiers:
+        entry['tiers'] = converted_tiers
+    if model_key:
+        entry['model_key'] = model_key
+    if is_peak:
+        entry['peak_estimate'] = True
+    if is_estimated:
+        entry['estimated'] = True
+    if source_kind:
+        entry['source_kind'] = source_kind
+    if notional_ref:
+        entry['notional_ref'] = notional_ref
+    if dual_cw:
+        entry['cache_write_basis'] = '1h'
+    return entry
+
+
+def _entry_rate_signature(entry):
+    tiers = tuple(
+        (t.get('from'), t.get('input'), t.get('cacheWrite'), t.get('cacheRead'), t.get('output'))
+        for t in (entry.get('tiers') or ())
+    )
+    return (
+        entry.get('public_price'),
+        entry.get('input'),
+        entry.get('cacheWrite'),
+        entry.get('cacheRead'),
+        entry.get('output'),
+        tiers,
+    )
+
+
+def convert_backend_pricing_snapshot(payload):
+    """Convert a validated backend ``/api/v1/dalton/internal/model-pricing`` payload to catalog dict."""
+    prices = {}
+    exact_key_owners = set()
+    unsupported_models = []
+    seen_unsupported = set()
+
+    for card in payload['models']:
+        if not isinstance(card, dict):
+            continue
+        provider = str(card.get('provider') or '').strip()
+        if not provider:
+            continue
+        entry = convert_backend_pricing_card(card)
+        model_key = str(card.get('model_key') or '').strip()
+        name_keys = []
+        for raw_name in (model_key, card.get('model_id'), *(card.get('aliases') or [])):
+            if isinstance(raw_name, str):
+                cleaned = raw_name.strip()
+                if cleaned and cleaned not in name_keys:
+                    name_keys.append(cleaned)
+        if entry.get('unsupported_reason'):
+            label = model_key or (name_keys[0] if name_keys else provider)
+            if label not in seen_unsupported:
+                seen_unsupported.add(label)
+                unsupported_models.append(label)
+
+        for name in name_keys:
+            key = (provider, name)
+            is_exact = bool(model_key and name == model_key)
+            if key not in prices:
+                prices[key] = [entry]
+                if is_exact:
+                    exact_key_owners.add(key)
+            elif is_exact and key not in exact_key_owners:
+                prices[key] = [entry]
+                exact_key_owners.add(key)
+            elif key in exact_key_owners and not is_exact:
+                continue
+            elif _entry_rate_signature(prices[key][0]) != _entry_rate_signature(entry):
+                reason = f'ambiguous backend pricing for {provider}/{name}'
+                prices[key] = [_backend_unsupported_entry(reason, model_key=name)]
+                if name not in seen_unsupported:
+                    seen_unsupported.add(name)
+                    unsupported_models.append(name)
+
+    meta = {
+        'schema_version': payload.get('schema_version'),
+        'catalog_revision': payload.get('catalog_revision'),
+        'generated_at': payload.get('generated_at'),
+        'currency': str(payload.get('currency') or 'USD'),
+        'unit': str(payload.get('unit') or 'per_1m_tokens'),
+        'backend_entry_count': len(payload['models']),
+        'unsupported_count': len(unsupported_models),
+        'unsupported_models': unsupported_models,
+    }
+    return prices, meta
+
+
+def merge_price_catalogs(backend_prices, supplement_prices):
+    """Merge backend and supplement catalogs with backend entries strictly taking priority.
+
+    Any supplement entry whose ``(provider, model)`` already resolves to a backend entry
+    (including across provider aliases), or whose ``model_price_candidates`` hit an
+    unsupported backend card's base name, is omitted so stale supplement rates can never
+    override or bypass the backend catalog.
+    """
+    merged = {k: list(v) for k, v in (backend_prices or {}).items()}
+    unsupported_backend_names = {
+        mod
+        for (_prov, mod), entries in (backend_prices or {}).items()
+        if entries and entries[0].get('unsupported_reason')
+    }
+    for key, entries in (supplement_prices or {}).items():
+        if key in merged:
+            continue
+        prov, mod = key
+        if backend_prices and match_price_entry(backend_prices, prov, mod, strip_oauth=True) is not None:
+            continue
+        if unsupported_backend_names and any(
+            cand in unsupported_backend_names
+            for cand in model_price_candidates(mod, strip_oauth=True)
+        ):
+            continue
+        merged[key] = list(entries)
+    return merged
+
+
+def load_effective_price_catalog(path=None, *, issue_fn=None):
+    """Shared default price loader for ``prices`` and ``summary`` commands.
+
+    - Explicit ``path`` (``--prices``): reads that file directly and skips the backend.
+    - Default (``path is None``): fetches backend pricing when ``DALTON_BACKEND_URL`` and
+      ``INTERNAL_SERVICE_TOKEN`` are set, placing converted backend entries ahead of the
+      supplement catalog. On missing credentials or fetch failure, uses the supplement
+      catalog only and records the issue visibly.
+    """
+    if path is not None:
+        supplement_prices, supplement_meta = load_price_catalog(path, allow_empty=True)
+        meta = dict(supplement_meta)
+        meta.update({
+            'source': 'explicit_file',
+            'backend_ok': None,
+            'backend_error': None,
+            'catalog_revision': None,
+            'generated_at': None,
+            'supplement_entry_count': supplement_meta['entry_count'],
+            'supplement_path': supplement_meta['path'],
+        })
+        return supplement_prices, meta
+
+    supplement_prices, supplement_meta = load_price_catalog(None, allow_empty=True)
+    base_url, token = sources.read_dalton_backend_config()
+
+    if not base_url or not token:
+        reason = '缺少 DALTON_BACKEND_URL 或 INTERNAL_SERVICE_TOKEN'
+        if issue_fn is not None:
+            issue_fn('dalton_pricing_unavailable', reason)
+        meta = dict(supplement_meta)
+        meta.update({
+            'source': 'supplement_only',
+            'backend_ok': False,
+            'backend_error': reason,
+            'schema_version': None,
+            'catalog_revision': None,
+            'generated_at': None,
+            'supplement_entry_count': supplement_meta['entry_count'],
+            'supplement_path': supplement_meta['path'],
+            'pricing_issue': 'dalton_pricing_unavailable',
+        })
+        return supplement_prices, meta
+
+    try:
+        payload = sources.fetch_dalton_model_pricing(base_url, token)
+        backend_prices, backend_meta = convert_backend_pricing_snapshot(payload)
+    except sources.DALTON_REQUEST_ERRORS as exc:
+        reason = sources.format_dalton_request_error(exc, token)
+        if issue_fn is not None:
+            issue_fn('dalton_pricing_fetch_failed', reason)
+        meta = dict(supplement_meta)
+        meta.update({
+            'source': 'supplement_only',
+            'backend_ok': False,
+            'backend_error': reason,
+            'schema_version': None,
+            'catalog_revision': None,
+            'generated_at': None,
+            'supplement_entry_count': supplement_meta['entry_count'],
+            'supplement_path': supplement_meta['path'],
+            'pricing_issue': 'dalton_pricing_fetch_failed',
+        })
+        return supplement_prices, meta
+
+    merged = merge_price_catalogs(backend_prices, supplement_prices)
+    meta = dict(supplement_meta)
+    meta.update({
+        'source': 'backend',
+        'backend_ok': True,
+        'backend_error': None,
+        'schema_version': backend_meta['schema_version'],
+        'catalog_revision': backend_meta['catalog_revision'],
+        'generated_at': backend_meta['generated_at'],
+        'currency': backend_meta['currency'],
+        'unit': backend_meta['unit'],
+        'backend_entry_count': backend_meta['backend_entry_count'],
+        'backend_unsupported_count': backend_meta['unsupported_count'],
+        'backend_unsupported_models': backend_meta['unsupported_models'],
+        'supplement_entry_count': supplement_meta['entry_count'],
+        'supplement_path': supplement_meta['path'],
+        'entry_count': len(merged),
+    })
+    return merged, meta
 
 
 def load_prices(path=None):
@@ -129,22 +569,17 @@ def _select_effective_entry(entry_or_list, target_date):
 def match_price_entry(prices, provider, model, *, ts=None, as_date=None, strip_oauth=True):
     """Match the effective price entry for (provider, model) at target date."""
     target_date = _date_for_timestamp(ts=ts, as_date=as_date)
-    provider_candidates = [provider]
-    if provider == 'anthropic':
-        provider_candidates.append('claude-cli-gateway')
-    # ZCode's bigmodel providers call the same Coding Plan endpoint as zai.
-    if isinstance(provider, str) and provider.split(':', 1)[-1].startswith('bigmodel') and isinstance(model, str):
-        provider_candidates.append('zai')
+    provider_candidates = sources.provider_price_candidates(provider, model)
 
     model_candidates = model_price_candidates(model, strip_oauth=strip_oauth)
-    if isinstance(provider, str) and provider.split(':', 1)[-1].startswith('bigmodel') and isinstance(model, str):
+    if sources.is_bigmodel_coding_plan(provider) and isinstance(model, str):
         for cand in list(model_candidates):
             low = cand.lower()
             if low not in model_candidates:
                 model_candidates.append(low)
 
-    for prov in provider_candidates:
-        for mod in model_candidates:
+    for mod in model_candidates:
+        for prov in provider_candidates:
             raw = prices.get((prov, mod))
             picked = _select_effective_entry(raw, target_date)
             if picked is not None:
@@ -161,12 +596,27 @@ def _compute_usd_from_rate(rate, v):
     return sum(v[i] * rate[k] for i, k in enumerate(('input', 'cacheWrite', 'cacheRead', 'output'))) / 1e6
 
 
+# A gateway-request without billing_parts may aggregate several model calls, so it is not one request.
+SINGLE_REQUEST_UNITS = frozenset({'model-response', 'model-request'})
+
+
+def _is_single_request_record(meta):
+    if meta is None:
+        return True
+    unit = meta.get('unit')
+    if unit in SINGLE_REQUEST_UNITS:
+        return True
+    if unit == 'model-invocation' and not meta.get('dalton_prod') and int(meta.get('calls', 1) or 1) <= 1:
+        return True
+    return False
+
+
 def _compute_entry_usd(pr, v, meta=None):
     parts = (meta or {}).get('billing_parts')
     if parts and tuple(sum(p[i] for p in parts) for i in range(4)) == tuple(v):
         return sum(_compute_entry_usd(pr, p, {'unit': 'model-response'}) for p in parts)
     rate = pr
-    if meta is None or meta.get('unit') == 'model-response':
+    if _is_single_request_record(meta):
         for tier in pr.get('tiers', []):
             if sum(v[:3]) >= tier['from']:
                 rate = tier
@@ -247,6 +697,16 @@ def reference_cost_of(
     return usd, ref.get('model'), entry.get('note')
 
 
+def _is_estimated_price_entry(entry):
+    if not entry:
+        return False
+    return bool(
+        entry.get('estimated')
+        or entry.get('peak_estimate')
+        or ('估算' in str(entry.get('note') or ''))
+    )
+
+
 def window_result(records, now, days, prices, top=0, by_model=False, *, override_prices=None):
     cut = now - days * 86400
     groups = {}
@@ -261,6 +721,8 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
     reported = 0
     override_hit_models = set()
     app_cost_hit_models = set()
+    unsupported_backend_models = set()
+    peak_pricing_models = set()
 
     for r in records:
         if r['kind'] == 'dalton-prod' and r['meta'].get('window_days') is not None:
@@ -288,11 +750,15 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
             override_hit_models.add(model)
         elif price_source == 'app_cost':
             app_cost_hit_models.add(model)
+        if matched_entry and matched_entry.get('unsupported_reason'):
+            unsupported_backend_models.add(model)
+        if matched_entry and matched_entry.get('peak_estimate'):
+            peak_pricing_models.add(model)
         if (
             matched_entry
             and not is_no_public
             and matched_entry.get('tiers')
-            and meta.get('unit') != 'model-response'
+            and not _is_single_request_record(meta)
             and not meta.get('billing_parts')
         ):
             tier_unknown += 1
@@ -311,15 +777,18 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
                 v=[0] * 4,
                 cost_usd=0.0,
                 unpriced_tokens=0,
+                app_unpriced_tokens=0,
                 estimated_split_records=0,
                 provider_reported_cost_records=0,
                 units=collections.Counter(),
                 price_sources=set(),
                 no_public_price=False,
+                unsupported_reason=None,
                 reference_cost_usd=0.0,
                 has_reference_cost=False,
                 reference_model=None,
                 price_note=None,
+                price_estimated=False,
                 _efforts={},
             ),
         )
@@ -333,6 +802,12 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
         b['provider_reported_cost_records'] += int(is_reported)
         b['units'][meta.get('unit', 'unknown')] += 1
         b['price_sources'].add(price_source)
+        if _is_estimated_price_entry(matched_entry):
+            b['price_estimated'] = True
+        if matched_entry and matched_entry.get('unsupported_reason') and not b['unsupported_reason']:
+            b['unsupported_reason'] = matched_entry['unsupported_reason']
+        if price_source == 'app_cost' and rec_unpriced:
+            b['app_unpriced_tokens'] += rec_unpriced
         for i in range(4):
             b['v'][i] += v[i]
             total[i] += v[i]
@@ -491,6 +966,8 @@ def window_result(records, now, days, prices, top=0, by_model=False, *, override
             provider_reported_cost_records=reported,
             override_models=sorted(override_hit_models),
             app_cost_models=sorted(app_cost_hit_models),
+            unsupported_backend_models=sorted(unsupported_backend_models),
+            peak_pricing_models=sorted(peak_pricing_models),
         ),
     )
 
@@ -567,6 +1044,9 @@ def render(out):
     dp = out.get('dalton_prod') or {}
     if not dp.get('ok'):
         lines.append('Dalton 生产用量读取失败：%s' % (dp.get('error') or '未知错误'))
+    pc = out.get('price_catalog') or {}
+    if pc.get('backend_ok') is False:
+        lines.append('未能读取后端价格（%s），当前仅使用补充表/覆盖层。' % (pc.get('backend_error') or '未知错误'))
     lines.append('Coverage: %s; %d unresolved aggregate observations excluded (may overlap counted records).' % (out['coverage']['status'], out['coverage']['unresolved_aggregate_records']))
     for k, v in out['coverage'].get('missing_sources', {}).items():
         lines.append('~ %s: %s' % (k, v))
@@ -578,7 +1058,11 @@ def render(out):
 
 def command(args):
     if args.cmd == 'prices':
-        prices, catalog_meta = load_price_catalog(args.prices)
+        pricing_issues = []
+        prices, catalog_meta = load_effective_price_catalog(
+            args.prices,
+            issue_fn=lambda code, detail: pricing_issues.append((code, detail)),
+        )
         out = {
             'ok': True,
             'version': VERSION,
@@ -586,6 +1070,8 @@ def command(args):
             'price_catalog': catalog_meta,
             'prices': {p + '/' + m: c for (p, m), c in sorted(prices.items())},
         }
+        if pricing_issues:
+            out['issues'] = dict(collections.Counter(code for code, _ in pricing_issues))
     elif args.cmd == 'self-test':
         suite = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern='test*.py')
         import io
@@ -610,7 +1096,7 @@ def command(args):
                 'missing_sources': dict(sorted(e.missing_sources.items())),
             }
         else:
-            prices, catalog_meta = load_price_catalog(args.prices)
+            prices, catalog_meta = load_effective_price_catalog(args.prices, issue_fn=e.issue)
             override_prices, override_meta = load_price_override()
             catalog_meta = dict(catalog_meta)
             catalog_meta['override_applied'] = override_meta['override_applied']
@@ -631,6 +1117,24 @@ def command(args):
                 if isinstance(e.antigravity_series, list) and e.antigravity_series
                 else sources.load_antigravity_series_catalog()
             )
+            windows_out = [
+                window_result(
+                    records,
+                    e.until,
+                    w,
+                    prices,
+                    args.top,
+                    args.by_model,
+                    override_prices=override_prices,
+                )
+                for w in windows
+            ]
+            seen_unsupported = set()
+            for w in windows_out:
+                for model_name in w['totals'].get('unsupported_backend_models') or ():
+                    if model_name not in seen_unsupported:
+                        seen_unsupported.add(model_name)
+                        e.issue('backend_pricing_unsupported_card', model_name)
             out = {
                 'ok': True,
                 'version': VERSION,
@@ -638,18 +1142,7 @@ def command(args):
                 'price_catalog': catalog_meta,
                 'antigravity_series': antigravity_series,
                 'dalton_prod': e.dalton_prod or {'ok': False, 'error': 'not queried', 'models': 0, 'runs': 0, 'calls': 0},
-                'windows': [
-                    window_result(
-                        records,
-                        e.until,
-                        w,
-                        prices,
-                        args.top,
-                        args.by_model,
-                        override_prices=override_prices,
-                    )
-                    for w in windows
-                ],
+                'windows': windows_out,
                 'coverage': {
                     'status': 'partial' if e.issues or held or any(v == 0 for v in e.inventory.values()) else 'local-observations-only',
                     'complete': False,
