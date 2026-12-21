@@ -302,7 +302,13 @@ def test_cash_bills_official_rates_and_oauth_cash_stays_zero():
     assert byok["total_cost"] == pytest.approx(27.04)
 
     card = resolve_notional_card(OAUTH, index=build_notional_price_index())
-    assert card == {"input": 8.0, "output": 40.0, "cached_input": 0.2}
+    assert card == {
+        "input": 8.0,
+        "output": 40.0,
+        "cached_input": 0.2,
+        "cache_5m": 10.0,
+        "cache_1h": 16.0,
+    }
     nominal, breakdown = calculate_notional_cost(
         card,
         input_tokens=USAGE["input_tokens"],
@@ -311,19 +317,17 @@ def test_cash_bills_official_rates_and_oauth_cash_stays_zero():
         cache_5m_tokens=USAGE["cache_5m_tokens"],
         cache_1h_tokens=USAGE["cache_1h_tokens"],
     )
-    # Flat nominal cards keep input, output, and cache read. Cache-write rates
-    # are dropped by the existing normalizer, the same way Fable 5.1's are.
-    assert "cache_5m_creation" not in breakdown
-    assert "cache_1h_creation" not in breakdown
-    assert nominal == pytest.approx(26.44)
+    assert breakdown["cache_5m_creation"]["cost"] == pytest.approx(1.0)
+    assert breakdown["cache_1h_creation"]["cost"] == pytest.approx(0.8)
+    assert nominal == pytest.approx(27.04)
 
     assert is_subscription_model(OAUTH, "oauth") is True
     cash, notional = compute_call_costs(OAUTH, "oauth", USAGE)
     assert cash == Decimal("0")
-    assert float(notional) == pytest.approx(26.44)
+    assert float(notional) == pytest.approx(27.04)
 
     oauth_bill = calculate_cost_from_per_call_records(
         [{"model_name": OAUTH, "usage": dict(USAGE), "billing_type": "oauth"}]
     )
     assert oauth_bill["platform_cost"] == 0.0
-    assert oauth_bill["notional_cost"] == pytest.approx(26.44)
+    assert oauth_bill["notional_cost"] == pytest.approx(27.04)
