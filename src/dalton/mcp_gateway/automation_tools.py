@@ -8,35 +8,39 @@ Registers three tools requiring ``automation:write``:
 Calls backend service functions directly (wrapped in ``automation_history_context``),
 restricts mutations strictly to ``scope == "personal"`` rows owned by the caller,
 and requires caller-owned workspaces (colleague-shared writable workspaces are refused
-with ``not_found``). Frequency (at most hourly) and per-user personal task count (50)
-are enforced at ``create_automation`` entry.
+with ``not_found``). Count checking and creation share a single serialized user
+transaction (``acquire_catalog_shared_lock`` -> ``lock_user_automations``).
+Frequency (at most hourly across the next ~year in the task's timezone via
+``AutomationScheduler._calculate_next_run``) is enforced at ``create_automation`` entry.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import quote
 from uuid import UUID
 
-from croniter import croniter
+from croniter import CroniterError, croniter
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from src.dalton.autonomy.sector import resolve_user_timezone_name
-from src.dalton.database.company_automations import list_automations_for_scope_db
+from src.dalton.database.company_automations import (
+    list_automations_for_scope_db,
+    resolve_automation_scope_for_write,
+)
+from src.dalton.database.team_model_catalog import acquire_catalog_shared_lock
+from src.dalton.mcp_gateway.agent_tools import _automation_url, _iso
 from src.dalton.mcp_gateway.guards import (
     McpToolError,
     hash_text_for_audit,
     run_tool,
 )
-from src.dalton.mcp_gateway.oauth import get_mcp_public_base_url
 from src.dalton.mcp_gateway.server import current_mcp_principal
 from src.dalton.services.company_automations import automation_history_context
 from src.dalton.services.report_delivery import build_missing_report_profile_warning
-from src.dalton.settings import get_dalton_public_app_url
 from src.server.database import automation as auto_db
 from src.server.database import workspace as ws_db
 from src.server.database.home_workspace import (
@@ -44,20 +48,28 @@ from src.server.database.home_workspace import (
     is_home_id,
     is_home_stand_in_id,
 )
+from src.server.database.pool import get_db_connection
 from src.server.models.automation import (
     AutomationCreate,
     _ScheduleFields,
     region_zone,
     zone_or_none,
 )
+from src.server.services.automation_scheduler import AutomationScheduler
 from src.server.services.automations import lifecycle as automation_lifecycle
+from src.server.services.llm import user_models
 
 logger = logging.getLogger(__name__)
 
 MAX_PERSONAL_AUTOMATIONS_PER_USER: int = 50
 MIN_AUTOMATION_INTERVAL_SECONDS: int = 3600
-_CRON_INTERVAL_SAMPLE_PAIRS: int = 48
-_MAX_NAME_CHARS: int = 255
+_CRON_HORIZON_DAYS: int = 366
+_CRON_MAX_SAMPLES: int = 10_000
+_MAX_NAME_CHARS: int = next(
+    int(m.max_length)
+    for m in AutomationCreate.model_fields["name"].metadata
+    if getattr(m, "max_length", None) is not None
+)
 
 _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     readOnlyHint=True,
@@ -65,27 +77,6 @@ _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     idempotentHint=True,
     openWorldHint=False,
 )
-
-
-def _public_base_url() -> str:
-    base = get_mcp_public_base_url()
-    if base:
-        return base.rstrip("/")
-    return get_dalton_public_app_url().strip().rstrip("/")
-
-
-def _automation_url(automation_id: str) -> str:
-    base = _public_base_url()
-    path = f"/automations/{quote(str(automation_id), safe='')}"
-    return f"{base}{path}" if base else path
-
-
-def _iso(val: Any) -> str | None:
-    if val is None:
-        return None
-    if isinstance(val, (datetime, date)):
-        return val.isoformat()
-    return str(val)
 
 
 def _parse_uuid_or_none(value: str | None) -> str | None:
@@ -114,8 +105,8 @@ def _not_found_workspace() -> McpToolError:
     )
 
 
-def _validate_five_field_cron_and_interval(raw_cron: str | None) -> str:
-    """Validate a 5-field cron expression using backend rules and enforce >= 1h interval."""
+def _validate_five_field_cron_and_interval(raw_cron: str | None, tz_name: str) -> str:
+    """Validate a 5-field cron expression using backend rules and enforce >= 1h real interval."""
     cleaned = str(raw_cron or "").strip()
     if not cleaned:
         raise McpToolError(
@@ -138,18 +129,41 @@ def _validate_five_field_cron_and_interval(raw_cron: str | None) -> str:
             retryable=False,
         ) from None
 
-    base_utc = datetime.now(timezone.utc)
-    it = croniter(cleaned, base_utc)
-    prev = it.get_next(datetime)
-    for _ in range(_CRON_INTERVAL_SAMPLE_PAIRS):
-        nxt = it.get_next(datetime)
-        if (nxt - prev).total_seconds() < MIN_AUTOMATION_INTERVAL_SECONDS:
-            raise McpToolError(
-                "invalid_argument",
-                "定时任务频率上限为每小时一次（相邻两次触发间隔至少 60 分钟）。",
-                retryable=False,
-            )
-        prev = nxt
+    tz = zone_or_none(tz_name)
+    if tz is None:
+        raise McpToolError(
+            "invalid_argument",
+            f"未知的 IANA 时区：{tz_name}",
+            retryable=False,
+        )
+
+    try:
+        prev_utc = AutomationScheduler._calculate_next_run(cleaned, tz_name)
+        horizon_utc = prev_utc + timedelta(days=_CRON_HORIZON_DAYS)
+        cron = croniter(cleaned, prev_utc.astimezone(tz))
+        sample_count = 1
+        while sample_count < _CRON_MAX_SAMPLES and prev_utc <= horizon_utc:
+            nxt_local = cron.get_next(datetime)
+            if nxt_local.tzinfo is None:
+                nxt_local = nxt_local.replace(tzinfo=tz)
+            nxt_utc = nxt_local.astimezone(timezone.utc)
+            if (nxt_utc - prev_utc).total_seconds() < MIN_AUTOMATION_INTERVAL_SECONDS:
+                raise McpToolError(
+                    "invalid_argument",
+                    "定时任务频率上限为每小时一次（相邻两次触发间隔至少 60 分钟）。",
+                    retryable=False,
+                )
+            prev_utc = nxt_utc
+            sample_count += 1
+    except McpToolError:
+        raise
+    except (CroniterError, ValueError) as exc:
+        raise McpToolError(
+            "invalid_argument",
+            f"cron_expression 无法产生有效的触发时间：{exc}",
+            retryable=False,
+        ) from None
+
     return cleaned
 
 
@@ -196,7 +210,7 @@ async def _resolve_owned_workspace_id(user_id: str, raw_workspace_id: str | None
 
 
 async def _get_owned_personal_automation(user_id: str, raw_automation_id: str | None) -> str:
-    """Verify ``automation_id`` exists, belongs to ``user_id``, and has ``scope == 'personal'``."""
+    """Verify ``automation_id`` exists, belongs to ``user_id``, has ``scope == 'personal'``, and lives in an owned workspace."""
     cleaned = str(raw_automation_id or "").strip()
     if not cleaned or cleaned.startswith("data:"):
         raise _not_found_automation()
@@ -211,6 +225,13 @@ async def _get_owned_personal_automation(user_id: str, raw_automation_id: str | 
     row_scope = str(row.get("scope") or "").strip().lower()
     if row_user != user_id or row_scope != "personal":
         raise _not_found_automation()
+
+    ws_id = str(row.get("workspace_id") or "").strip()
+    if ws_id:
+        try:
+            await _resolve_owned_workspace_id(user_id, ws_id)
+        except McpToolError:
+            raise _not_found_automation() from None
     return aid
 
 
@@ -242,11 +263,11 @@ def register_automation_tools(server: MCPServer) -> None:
         name="create_automation",
         description=(
             "创建当前用户本人的个人定时任务（按计划自动运行，运行按调度器现有规则计费与限额，不计入 MCP 每日提交额度）。"
-            "参数：name（任务名称，1–255 字符）、instruction（执行指令）、cron_expression（五字段 cron，最高每小时一次，如 '0 9 * * 1-5'）、"
+            f"参数：name（任务名称，1–{_MAX_NAME_CHARS} 字符）、instruction（执行指令）、cron_expression（五字段 cron，最高每小时一次，如 '0 9 * * 1-5'）、"
             "timezone（可选 IANA 时区，默认本人时区，为空用部署时区）、workspace_id（可选，默认本人 Home 工作区，须为本人拥有）。"
             "返回：automation_id、name、status、cron_expression、timezone、workspace_id、next_run_at、dalton_url，"
-            "以及report_delivery_warning（若有）。"
-            "限制：本人个人定时任务上限 50 个（超出返回 limit_reached）。"
+            "以及 report_delivery_warning（若有）。"
+            f"限制：本人个人定时任务上限 {MAX_PERSONAL_AUTOMATIONS_PER_USER} 个（超出返回 limit_reached）。"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -282,23 +303,9 @@ def register_automation_tools(server: MCPServer) -> None:
                     retryable=False,
                 )
 
-            valid_cron = _validate_five_field_cron_and_interval(raw_cron)
             resolved_tz = await _resolve_timezone(uid, raw_tz)
+            valid_cron = _validate_five_field_cron_and_interval(raw_cron, resolved_tz)
             target_ws_id = await _resolve_owned_workspace_id(uid, raw_ws)
-
-            _rows, total = await list_automations_for_scope_db(
-                scope="personal",
-                caller_user_id=uid,
-                limit=1,
-                offset=0,
-                include_deleted=False,
-            )
-            if total >= MAX_PERSONAL_AUTOMATIONS_PER_USER:
-                raise McpToolError(
-                    "limit_reached",
-                    f"个人定时任务数量已达上限（最多 {MAX_PERSONAL_AUTOMATIONS_PER_USER} 个），请先删除不再使用的任务后再创建。",
-                    retryable=False,
-                )
 
             try:
                 create_data = AutomationCreate(
@@ -316,12 +323,54 @@ def register_automation_tools(server: MCPServer) -> None:
                     retryable=False,
                 ) from None
 
+            # Pre-read model_pref outside the transaction so create_automation(conn=...) never opens a second pool connection.
+            raw_pref = await user_models.get_model_preference(uid)
+            model_pref = raw_pref if isinstance(raw_pref, dict) else {}
+
             try:
-                with automation_history_context(actor_user_id=uid, action="create"):
-                    created = await automation_lifecycle.create_automation(
-                        user_id=uid,
-                        data=create_data,
+                async with get_db_connection() as tx_conn, tx_conn.transaction():
+                    # Lock order matches team_model_catalog requirement: catalog shared lock before user automation lock.
+                    await acquire_catalog_shared_lock(tx_conn)
+                    await auto_db.lock_user_automations(uid, conn=tx_conn)
+
+                    _rows, total = await list_automations_for_scope_db(
+                        scope="personal",
+                        caller_user_id=uid,
+                        limit=1,
+                        offset=0,
+                        include_deleted=False,
+                        conn=tx_conn,
                     )
+                    if total >= MAX_PERSONAL_AUTOMATIONS_PER_USER:
+                        raise McpToolError(
+                            "limit_reached",
+                            f"个人定时任务数量已达上限（最多 {MAX_PERSONAL_AUTOMATIONS_PER_USER} 个），请先删除不再使用的任务后再创建。",
+                            retryable=False,
+                        )
+
+                    resolved_scope = await resolve_automation_scope_for_write(
+                        uid,
+                        name=clean_name,
+                        workspace_id=target_ws_id,
+                        metadata={},
+                        conn=tx_conn,
+                    )
+                    if resolved_scope != "personal":
+                        raise McpToolError(
+                            "invalid_argument",
+                            "这个名称会被识别为研究跟踪任务，请换一个名称。",
+                            retryable=False,
+                        )
+
+                    with automation_history_context(actor_user_id=uid, action="create"):
+                        created = await automation_lifecycle.create_automation(
+                            user_id=uid,
+                            data=create_data,
+                            conn=tx_conn,
+                            model_pref=model_pref,
+                        )
+            except McpToolError:
+                raise
             except automation_lifecycle.TargetRefused as exc:
                 if exc.field == "workspace_id":
                     raise _not_found_workspace() from None
@@ -330,7 +379,11 @@ def register_automation_tools(server: MCPServer) -> None:
                     str(exc),
                     retryable=False,
                 ) from None
-            except (automation_lifecycle.AutomationRefusal, automation_lifecycle.DeliveryRefused, ValueError) as exc:
+            except (
+                automation_lifecycle.AutomationRefusal,
+                automation_lifecycle.DeliveryRefused,
+                ValueError,
+            ) as exc:
                 raise McpToolError(
                     "invalid_argument",
                     str(exc),
@@ -366,7 +419,8 @@ def register_automation_tools(server: MCPServer) -> None:
     @server.tool(
         name="pause_automation",
         description=(
-            "暂停当前用户本人的一条个人定时任务（仅支持 scope=personal 且属于本人的任务；公司任务、他人任务或不存在统一返回 not_found）。"
+            "暂停当前用户本人的一条个人定时任务（仅支持 scope=personal、任务及所在工作区均属于本人；"
+            "公司任务、他人任务、同事工作区或不存在统一返回 not_found；状态冲突返回 conflict）。"
             "参数：automation_id（来自 list_automations 或 create_automation）。"
             "返回：automation_id、name、status、cron_expression、timezone、workspace_id、next_run_at、dalton_url。"
         ),
@@ -386,6 +440,12 @@ def register_automation_tools(server: MCPServer) -> None:
                     updated = await automation_lifecycle.pause_automation(aid, uid)
             except automation_lifecycle.TargetRefused:
                 raise _not_found_automation() from None
+            except (automation_lifecycle.AutomationRefusal, ValueError) as exc:
+                raise McpToolError(
+                    "conflict",
+                    str(exc),
+                    retryable=False,
+                ) from None
             if not updated:
                 raise _not_found_automation()
             return _format_automation_result(updated)
@@ -402,7 +462,8 @@ def register_automation_tools(server: MCPServer) -> None:
         name="resume_automation",
         description=(
             "恢复当前用户本人的一条已暂停或已停用的个人定时任务（重新计算下次触发时间并重置连续失败计数；"
-            "仅支持 scope=personal 且属于本人的任务；公司任务、他人任务或不存在统一返回 not_found）。"
+            "仅支持 scope=personal、任务及所在工作区均属于本人；公司任务、他人任务、同事工作区或不存在统一返回 not_found；"
+            "状态冲突返回 conflict）。"
             "参数：automation_id（来自 list_automations 或 create_automation）。"
             "返回：automation_id、name、status、cron_expression、timezone、workspace_id、next_run_at、dalton_url。"
         ),
@@ -422,6 +483,12 @@ def register_automation_tools(server: MCPServer) -> None:
                     updated = await automation_lifecycle.resume_automation(aid, uid)
             except automation_lifecycle.TargetRefused:
                 raise _not_found_automation() from None
+            except (automation_lifecycle.AutomationRefusal, ValueError) as exc:
+                raise McpToolError(
+                    "conflict",
+                    str(exc),
+                    retryable=False,
+                ) from None
             if not updated:
                 raise _not_found_automation()
             return _format_automation_result(updated)
