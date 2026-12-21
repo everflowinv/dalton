@@ -560,9 +560,6 @@ async def test_resolve_llm_config_antigravity_dispatch_effort_respects_policy(mo
     async def fake_require_policy(_uid):
         return only_low
 
-    async def fake_get_pref(_uid):
-        return {}
-
     async def fake_gate_plan(_base, _uid, pref, _req, **_kw):
         return pref
 
@@ -579,7 +576,11 @@ async def test_resolve_llm_config_antigravity_dispatch_effort_respects_policy(mo
         resolved_clients_args.append((effective_model, kwargs.get("reasoning_effort")))
 
     monkeypatch.setattr(llm_cfg, "require_policy", fake_require_policy)
-    monkeypatch.setattr(user_models, "get_model_preference", fake_get_pref)
+    monkeypatch.setattr(
+        user_models,
+        "get_model_preference",
+        create_autospec(user_models.get_model_preference, return_value={}),
+    )
     monkeypatch.setattr(llm_cfg, "gate_models_by_plan", fake_gate_plan)
     monkeypatch.setattr(llm_cfg, "load_user_context", fake_load_ctx)
     monkeypatch.setattr(llm_cfg, "gate_capabilities", fake_gate_caps)

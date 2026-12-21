@@ -315,7 +315,7 @@ def test_extra_plugin_uses_single_bundles_on_disk_pass_and_respects_dedup(
     ("app_env", "dalton_profile"),
     [("core", None), (None, "core")],
 )
-def test_core_profile_capabilities_returns_empty_presets_in_full_repo(
+def test_core_profile_capabilities_follows_bots_default_in_full_repo(
     monkeypatch: pytest.MonkeyPatch,
     app_env: str | None,
     dalton_profile: str | None,
@@ -323,8 +323,8 @@ def test_core_profile_capabilities_returns_empty_presets_in_full_repo(
     _clean_env(monkeypatch, app_env=app_env, dalton_profile=dalton_profile)
 
     assert is_bundled_plugin_enabled_by_capability("dalton-presets") is True
-    # In Core profile, bots defaults off so capabilities payload exposes no presets.
-    assert get_capabilities_payload()["bot_presets"] == []
+    # Upstream defaults bots to enabled (OPT_OUT), so Core follows and exposes declared presets in the full repo.
+    assert get_capabilities_payload()["bot_presets"] == load_declared_bot_presets()
 
 
 def test_core_release_allowlist_excludes_dalton_presets(

@@ -55,8 +55,8 @@ features:
   wakeups:
     enabled: true
     gate: opt_in
-  # Bots (user decision 12-14): enabled for everyone in Everflow production
-  # with no opt-in required; standalone core keeps upstream's default (off).
+  # Bots: enabled for everyone in Everflow production with no personal toggle
+  # (gate: none); standalone core follows upstream's default (enabled, opt-out).
   bots:
     enabled: true
     gate: none

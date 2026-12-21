@@ -1028,7 +1028,8 @@ async def test_update_preferences_unrelated_other_preference_keys_untouched(clie
 
 
 @pytest.mark.asyncio
-async def test_update_preferences_refuses_feature_overrides(client):
+@pytest.mark.parametrize("column", ["other_preference", "model_preference"])
+async def test_update_preferences_refuses_feature_overrides(client, column):
     """A grant is the server's to write: through this route a user could grant
     themselves a feature the ``grant`` gate keeps from them."""
     with (
@@ -1037,7 +1038,7 @@ async def test_update_preferences_refuses_feature_overrides(client):
     ):
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={"other_preference": {"feature_overrides": {"claude_oauth": True}}},
+            json={column: {"feature_overrides": {"claude_oauth": True}}},
         )
 
     assert resp.status_code == 422
@@ -1066,14 +1067,13 @@ async def test_delete_preferences(client):
             f"{DB}.db_update_user",
             new_callable=AsyncMock,
         ),
-        patch(f"{DB}.granted_override_keys", return_value=["claude_oauth"]),
     ):
         resp = await client.delete("/api/v1/users/me/preferences")
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["success"] is True
-    assert delete.await_args.kwargs == {"keep_overrides": ["claude_oauth"]}
+    delete.assert_awaited_once_with("test-user-123")
 
 
 @pytest.mark.asyncio
@@ -2663,7 +2663,6 @@ async def test_delete_preferences_preserves_data_task_routes_for_primary_admin_o
     assert resp.status_code == 200
     delete_mock.assert_awaited_once_with(
         "test-user-123",
-        keep_overrides=users_mod.granted_override_keys(),
         preserve_dalton_notify=True,
     )
     upsert_mock.assert_not_awaited()
@@ -2688,9 +2687,7 @@ async def test_delete_preferences_preserves_data_task_routes_for_primary_admin_o
         resp_other = await client.delete("/api/v1/users/me/preferences")
 
     assert resp_other.status_code == 200
-    delete_mock.assert_awaited_once_with(
-        "test-user-123", keep_overrides=users_mod.granted_override_keys()
-    )
+    delete_mock.assert_awaited_once_with("test-user-123")
     upsert_mock.assert_not_awaited()
     audit_mock.assert_not_awaited()
 

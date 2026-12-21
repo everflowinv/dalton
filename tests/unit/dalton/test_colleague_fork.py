@@ -1274,6 +1274,8 @@ async def test_org_shared_workspace_fork_task_resume_succeeds_with_single_connec
                 )
             elif "from shared_workspace_members" in norm:
                 self._one = ("member",)
+            elif "from user_preferences" in norm and "feature_overrides" in norm:
+                self._one = ({},)
             elif "from user_preferences" in norm:
                 self._one = {"other_preference": {}}
             elif "personal_purge_in_progress" in norm or "personal_purge_generation" in norm:

@@ -2533,7 +2533,7 @@ async def test_internal_caller_ignores_byok_base_url_and_uses_server_credentials
     _enable_team_mode(monkeypatch, holder_user_id=None)
     settings_mod.get_dalton_config.cache_clear()
 
-    async def _empty_prefs(_uid: str) -> dict[str, Any]:
+    async def _empty_prefs(_uid: str, *, cached: bool = True) -> dict[str, Any]:
         return {"model_preference": {}}
 
     prefs_stub = create_autospec(
@@ -2771,7 +2771,7 @@ async def test_external_caller_uses_team_shared_credentials_and_own_candidates_o
         create_autospec(ptc_cfg_mod.load_from_files, return_value=fake_cfg),
     )
 
-    async def _empty_prefs(_uid: str) -> dict[str, Any]:
+    async def _empty_prefs(_uid: str, *, cached: bool = True) -> dict[str, Any]:
         return {"model_preference": {}}
 
     prefs_stub = create_autospec(
