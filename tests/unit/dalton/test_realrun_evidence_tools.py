@@ -554,6 +554,45 @@ def test_for_check_env_probe_caller_guard_and_docker_build_sha_drift(
     assert dirty_after_mod is True
 
 
+def test_init_startup_git_info_computes_once_on_concurrent_cold_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent callers entering init_startup_git_info() cold compute git info exactly once."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time
+    from unittest.mock import create_autospec
+
+    calls = 0
+    calls_lock = threading.Lock()
+    barrier = threading.Barrier(4)
+
+    def _slow_compute() -> tuple[str, bool]:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        time.sleep(0.05)
+        return "deadbeef", False
+
+    monkeypatch.setattr(openclaw_admin, "_STARTUP_GIT_SHA", None)
+    monkeypatch.setattr(openclaw_admin, "_STARTUP_GIT_DIRTY", None)
+    monkeypatch.setattr(
+        openclaw_admin,
+        "_compute_startup_git_info",
+        create_autospec(openclaw_admin._compute_startup_git_info, side_effect=_slow_compute),
+    )
+
+    def _worker() -> tuple[str, bool]:
+        barrier.wait()
+        return openclaw_admin.init_startup_git_info()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: _worker(), range(4)))
+
+    assert calls == 1
+    assert results == [("deadbeef", False)] * 4
+
+
 def test_check_report_claims_and_generated_evidence_table_on_sample_files(
     tmp_path: Path,
 ) -> None:

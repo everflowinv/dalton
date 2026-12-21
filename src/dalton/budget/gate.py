@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import logging
@@ -590,7 +591,7 @@ async def verify_local_wiring() -> None:
     """
     from src.dalton.services.openclaw_admin import init_startup_git_info
 
-    init_startup_git_info()
+    await asyncio.to_thread(init_startup_git_info)
     role_policy.enforce_role_policy_on_startup()
 
     try:

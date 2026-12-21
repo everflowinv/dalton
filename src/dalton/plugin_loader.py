@@ -1623,6 +1623,30 @@ def _build_plugin_index_cached(
     )
 
 
+_plugin_index_cache_epoch = 0
+
+
+def extra_plugin_manifest_signature(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[tuple[Path, int, int, int], ...]:
+    """Return mtime-based change signature for extra plugin directories."""
+    extra_dirs = [d.resolve() for d in iter_extra_plugin_dirs(environ)]
+    return tuple(
+        (
+            sub_dir,
+            _stat_mtime_ns(sub_dir / "plugin.json"),
+            _stat_mtime_ns(sub_dir / "mcp.json"),
+            _stat_mtime_ns(sub_dir / "connector.py"),
+        )
+        for sub_dir in extra_dirs
+    )
+
+
+def plugin_index_cache_epoch() -> int:
+    """Return a counter incremented whenever ``clear_plugin_index_cache()`` runs."""
+    return _plugin_index_cache_epoch
+
+
 def load_plugin_index(
     *,
     environ: Mapping[str, str] | None = None,
@@ -1639,16 +1663,7 @@ def load_plugin_index(
         if builtin_roots is not None
         else _resolve_default_builtin_roots()
     )
-    extra_dirs = [d.resolve() for d in iter_extra_plugin_dirs(environ)]
-    extra_sig = tuple(
-        (
-            sub_dir,
-            _stat_mtime_ns(sub_dir / "plugin.json"),
-            _stat_mtime_ns(sub_dir / "mcp.json"),
-            _stat_mtime_ns(sub_dir / "connector.py"),
-        )
-        for sub_dir in extra_dirs
-    )
+    extra_sig = extra_plugin_manifest_signature(environ)
     claimed = (
         agent_config_mcp_server_names()
         if pre_claimed_servers is None
@@ -1659,6 +1674,8 @@ def load_plugin_index(
 
 def clear_plugin_index_cache() -> None:
     """Clear built-in, agent_config, and full ``PluginIndex`` caches."""
+    global _plugin_index_cache_epoch
+    _plugin_index_cache_epoch += 1
     _read_agent_config_mcp_servers_cached.cache_clear()
     _load_builtin_declarations_cached.cache_clear()
     _build_plugin_index_cached.cache_clear()

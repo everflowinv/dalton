@@ -389,6 +389,7 @@ def _snapshot_loop_lag() -> dict[str, Any]:
         "max_60s_ms": 0.0,
         "over_300ms_count_60s": 0,
         "last_heartbeat_age_ms": 0.0,
+        "settle_pause_ms": 0.0,
     }
 
 
