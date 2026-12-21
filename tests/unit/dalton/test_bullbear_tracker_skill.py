@@ -2432,7 +2432,6 @@ async def test_bullbear_card_rejection_e2e_with_real_automation_report_tool_shap
     """
     from unittest.mock import create_autospec
 
-    from src.dalton.access_tiers import is_internal_or_admin
     from src.dalton.database import automation_reports as reports
     from src.dalton.notify.dispatch import dispatch_automation_report
     from src.dalton.tools import automation_report_tools as report_tools
@@ -2585,8 +2584,8 @@ async def test_bullbear_card_rejection_e2e_with_real_automation_report_tool_shap
     )
     monkeypatch.setattr(
         report_tools,
-        "is_internal_or_admin",
-        create_autospec(is_internal_or_admin, return_value=True),
+        "is_automation_execution_account_allowed",
+        create_autospec(report_tools.is_automation_execution_account_allowed, return_value=True),
     )
 
     tool = create_automation_report_tools()[0]

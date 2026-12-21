@@ -15,7 +15,7 @@ from src.dalton.auth import verify_workspace_access
 from src.dalton.automations.report_continuation import (
     extract_automation_turn_identity,
 )
-from src.dalton.database.automation_reports import (
+from src.dalton.database.automation_execution_lock import (
     verify_automation_execution_identity,
 )
 from src.dalton.database import knowledge as db_knowledge

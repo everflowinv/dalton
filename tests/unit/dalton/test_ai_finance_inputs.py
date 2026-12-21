@@ -31,7 +31,7 @@ from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  #
 from plugins.dalton_data.backend.tools import ai_finance_inputs_tools as tools  # noqa: E402
 from scripts.dalton.research_runtime.host_connectors import ai_finance_internal  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database.automation_reports import lock_report_execution  # noqa: E402
+from src.dalton.database.automation_execution_lock import lock_report_execution  # noqa: E402
 from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")

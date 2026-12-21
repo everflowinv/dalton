@@ -55,6 +55,7 @@ _ROLES = ("analyst", "chief_of_staff")
 _EXPECTED_AUTOMATION_ONLY_IDS: frozenset[str] = frozenset(
     {
         "automation_report_tools",
+        "data_gaps_tools",
         "market_digest_tools",
         "market_digest_output_tools",
         "ai_finance_inputs_tools",
@@ -65,6 +66,7 @@ _EXPECTED_AUTOMATION_ONLY_IDS: frozenset[str] = frozenset(
 
 _EXPECTED_AUTOMATION_ONLY_TOOL_NAMES: tuple[str, ...] = (
     "automation_report",
+    "report_data_gaps",
     "market_digest_inputs",
     "market_digest_output",
     "ai_finance_prepare",
@@ -77,7 +79,7 @@ _PTC = "src.server.handlers.chat.agent_run"
 
 
 def test_tool_registry_automation_only_registration_flags() -> None:
-    """Exactly the 6 automation-only groups carry automation_only=True; report_delivery and podcast_weekly stay interactive."""
+    """Exactly the 7 automation-only groups carry automation_only=True; report_delivery and podcast_weekly stay interactive."""
     default_entry = DaltonToolRegistration(
         id="sample",
         module="src.dalton.tools.notify_tools",
@@ -112,7 +114,7 @@ def test_tool_registry_automation_only_registration_flags() -> None:
 def test_tool_registry_hides_automation_only_tools_in_normal_turns(
     role: str, tier: str | None
 ) -> None:
-    """Normal turns omit the 7 automation-only tools while keeping interactive dalton_report_delivery and podcast_weekly_*."""
+    """Normal turns omit the 8 automation-only tools while keeping interactive dalton_report_delivery and podcast_weekly_*."""
     default_names = [t.name for t in build_dalton_tools(role, user_tier=tier)]
     explicit_false_names = [
         t.name for t in build_dalton_tools(role, user_tier=tier, is_automation_turn=False)
@@ -130,7 +132,7 @@ def test_tool_registry_hides_automation_only_tools_in_normal_turns(
 def test_tool_registry_mounts_automation_only_tools_in_canonical_order(
     role: str, tier: str | None
 ) -> None:
-    """Automation turns mount all 7 automation-only tools and preserve exact registry order."""
+    """Automation turns mount all 8 automation-only tools and preserve exact registry order."""
     normal_names = [t.name for t in build_dalton_tools(role, user_tier=tier)]
     auto_names = [
         t.name for t in build_dalton_tools(role, user_tier=tier, is_automation_turn=True)
@@ -141,7 +143,8 @@ def test_tool_registry_mounts_automation_only_tools_in_canonical_order(
     assert [n for n in auto_names if n not in auto_only_set] == normal_names
 
     assert auto_names.index("dalton_notify_settings") < auto_names.index("automation_report")
-    assert auto_names.index("automation_report") < auto_names.index("dalton_report_delivery")
+    assert auto_names.index("automation_report") < auto_names.index("report_data_gaps")
+    assert auto_names.index("report_data_gaps") < auto_names.index("dalton_report_delivery")
     assert auto_names.index("dalton_report_delivery") < auto_names.index("market_digest_inputs")
     assert auto_names.index("ai_finance_report") < auto_names.index("podcast_weekly_read")
     assert auto_names.index("podcast_weekly_write") < auto_names.index("feishu_read")

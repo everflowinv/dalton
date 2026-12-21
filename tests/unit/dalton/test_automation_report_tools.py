@@ -17,6 +17,7 @@ from unittest.mock import create_autospec
 import pytest
 
 from src.dalton.access_tiers import is_internal_or_admin
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.database.automation_reports import (
     read_automation_report_status,
     submit_automation_report,
@@ -36,7 +37,7 @@ _AUTOMATION = "22222222-2222-4222-8222-222222222222"
 _EXECUTION = "11111111-1111-4111-8111-111111111111"
 _EXECUTION_B = "33333333-3333-4333-8333-333333333333"
 _REPORT = "msft-2026-11-10"
-_CALLER_ARGS = {"action", "report_run_id", "material", "cards", "failure_text", "text", "gaps"}
+_CALLER_ARGS = {"action", "report_run_id", "material", "cards", "failure_text", "text"}
 _ROLES = ("analyst", "chief_of_staff")
 
 _CARDS = [
@@ -162,7 +163,7 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(report_tools, "submit_automation_report", submit)
     monkeypatch.setattr(report_tools, "read_automation_report_status", status)
     monkeypatch.setattr(report_tools, "dispatch_automation_report", sender)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
     return SimpleNamespace(
         submit=submit, status=status, sender=sender, allowed=allowed
     )
@@ -193,7 +194,6 @@ def test_schema_takes_only_the_report_arguments() -> None:
         "cards",
         "failure_text",
         "text",
-        "gaps",
         "config",
     ]
     for name, field in tool.args_schema.model_fields.items():

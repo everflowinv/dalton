@@ -1924,13 +1924,13 @@ async def test_shadow_mail_token_exchange_before_and_within_post_completion_grac
     from fastapi import FastAPI
 
     from plugins.dalton_data.backend.app import market_digest_mail_router as md_mail_router
-    from src.dalton.database import automation_reports as reports_db
+    from src.dalton.database import automation_execution_lock as lock_db
     from plugins.dalton_data.backend.database import market_digest as md_db
     from plugins.dalton_data.backend.integrations import market_digest_mail as md_mail
 
     # DB clock drives the grace window in SQL (no worker time.time() comparison)
-    assert "NOW() - completed_at" in reports_db._LOCK_EXECUTION_FOR_SHARE_SQL
-    assert "NOW() - completed_at" in reports_db._LOCK_EXECUTION_FOR_UPDATE_SQL
+    assert "NOW() - completed_at" in lock_db._LOCK_EXECUTION_FOR_SHARE_SQL
+    assert "NOW() - completed_at" in lock_db._LOCK_EXECUTION_FOR_UPDATE_SQL
 
     monkeypatch.setenv("DALTON_RESEARCH_ADMIN_TOKEN", "adm-532-secret")
     monkeypatch.setenv("DALTON_MAIL_INGEST_BACKEND", shadow_backend)

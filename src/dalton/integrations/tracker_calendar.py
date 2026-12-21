@@ -22,7 +22,7 @@ from src.dalton.capabilities import (
 )
 from src.dalton.database import user_integrations as integrations_db
 from src.dalton.database.user_integrations import IntegrationStatus
-from src.dalton.database.automation_reports import (
+from src.dalton.database.automation_execution_lock import (
     _clean_identity,
     _early_identity_code,
     check_execution_identity,

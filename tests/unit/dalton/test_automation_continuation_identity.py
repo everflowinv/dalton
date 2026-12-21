@@ -14,7 +14,7 @@ from psycopg._queries import PostgresQuery
 from psycopg.adapt import Transformer
 
 from plugins.dalton_data.backend.database import ai_finance as ai_finance_db
-from src.dalton.database import automation_reports as reports_db
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.automations.report_continuation import extract_automation_turn_identity
 from src.server.database import automation_executions as exec_db
 from src.server.database.runs import lifecycle as tl_db
@@ -428,7 +428,7 @@ async def test_continuation_turn_inherits_identity_and_passes_delivery_tool_chec
     # Delivery tools (automation_report & ai_finance) read configurable and verify DB row
     tool_ident = extract_automation_turn_identity(graph_config)
     assert tool_ident is not None
-    db_ident = reports_db._clean_identity(
+    db_ident = lock_db._clean_identity(
         user_id=tool_ident["user_id"],
         workspace_id=tool_ident["workspace_id"],
         thread_id=tool_ident["thread_id"],
@@ -436,7 +436,7 @@ async def test_continuation_turn_inherits_identity_and_passes_delivery_tool_chec
         automation_id=tool_ident["turn_origin_automation_id"],
         execution_id=tool_ident["automation_execution_id"],
     )
-    assert reports_db._early_identity_code(db_ident) is None
+    assert lock_db._early_identity_code(db_ident) is None
 
     locked_exec_row = {
         "automation_execution_id": _EXECUTION,
@@ -456,7 +456,7 @@ async def test_continuation_turn_inherits_identity_and_passes_delivery_tool_chec
             }
         },
     }
-    assert reports_db.check_execution_identity(locked_exec_row, db_ident) is None
+    assert lock_db.check_execution_identity(locked_exec_row, db_ident) is None
 
     cur = _CapturingCursor(fetchone_value=locked_exec_row)
     with patch(

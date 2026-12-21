@@ -1634,8 +1634,8 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         # 4) automation_report(action="submit") blocked
         monkeypatch.setattr(
             auto_report_mod,
-            "is_internal_or_admin",
-            create_autospec(auto_report_mod.is_internal_or_admin, return_value=True),
+            "is_automation_execution_account_allowed",
+            create_autospec(auto_report_mod.is_automation_execution_account_allowed, return_value=True),
         )
         ar_tool = auto_report_mod.create_automation_report_tools()[0]
         ar_out = json.loads(
@@ -4686,8 +4686,8 @@ class TestR6SharingAuthGating:
         # 1) automation_report submit skips is_run_outbound_blocked
         monkeypatch.setattr(
             auto_report_mod,
-            "is_internal_or_admin",
-            create_autospec(auto_report_mod.is_internal_or_admin, return_value=True),
+            "is_automation_execution_account_allowed",
+            create_autospec(auto_report_mod.is_automation_execution_account_allowed, return_value=True),
         )
         submit_auto_spy = create_autospec(
             auto_report_mod.submit_automation_report,

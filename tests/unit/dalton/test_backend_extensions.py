@@ -60,6 +60,7 @@ _EXPECTED_EVERFLOW_TOOL_ORDER: dict[tuple[str, bool], list[str]] = {
     ("analyst", True): [
         "dalton_notify_settings",
         "automation_report",
+        "report_data_gaps",
         "dalton_report_delivery",
         "dalton_card_push",
         "market_digest_inputs",
@@ -145,6 +146,7 @@ _EXPECTED_EVERFLOW_TOOL_ORDER: dict[tuple[str, bool], list[str]] = {
     ("chief_of_staff", True): [
         "dalton_notify_settings",
         "automation_report",
+        "report_data_gaps",
         "dalton_report_delivery",
         "dalton_card_push",
         "market_digest_inputs",

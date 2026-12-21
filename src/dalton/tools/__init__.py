@@ -101,6 +101,18 @@ _DALTON_TOOL_REGISTRY_HEAD: tuple[DaltonToolRegistration, ...] = (
         profile_scope="finance",
     ),
     DaltonToolRegistration(
+        id="data_gaps_tools",
+        module="src.dalton.tools.data_gaps_tools",
+        builder_name="create_data_gaps_tools",
+        tool_names=("report_data_gaps",),
+        roles=_ALL_ROLES,
+        min_tier="non_external",
+        capability=CORE_CAPABILITY,
+        description="核心：自动任务运行期数据缺口记录",
+        automation_only=True,
+        profile_scope="platform",
+    ),
+    DaltonToolRegistration(
         id="report_delivery_tools",
         module="src.dalton.tools.report_delivery_tools",
         builder_name="create_report_delivery_tools",

@@ -19,6 +19,8 @@ from httpx import ASGITransport, AsyncClient
 
 from src.dalton.access_tiers import is_internal_or_admin
 from src.dalton.automations.report_continuation import REPORT_CONTINUATION_KEY
+from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.database import automation_reports as reports_db
 from src.dalton.database import execution_data_gaps as gaps_db
 from src.dalton.automations.execution_data_gaps_types import (
@@ -32,7 +34,10 @@ from src.dalton.automations.execution_data_gaps_types import (
 from src.dalton.database.execution_data_gaps import append_automation_execution_data_gaps
 from src.dalton.services import company_task_read
 from src.dalton.tools import automation_report_tools as report_tools
+from src.dalton.tools import build_dalton_tools
+from src.dalton.tools import data_gaps_tools
 from src.dalton.tools.automation_report_tools import create_automation_report_tools
+from src.dalton.tools.data_gaps_tools import create_data_gaps_tools
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.models.automation import (
@@ -351,12 +356,12 @@ async def test_append_data_gaps_refuses_non_running_or_mismatched_execution() ->
 
 
 # ---------------------------------------------------------------------------
-# Tool layer: automation_report(action="gaps")
+# Tool layer: report_data_gaps
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_tool_gaps_action_appends_twice_without_report_run_id(
+async def test_report_data_gaps_appends_twice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _AutospecExecutionGapsDB()
@@ -389,16 +394,17 @@ async def test_tool_gaps_action_appends_twice_without_report_run_id(
         side_effect=_append_via_autospec_conn,
     )
     allowed = create_autospec(is_internal_or_admin, return_value=True)
-    monkeypatch.setattr(report_tools, "append_automation_execution_data_gaps", appender)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(data_gaps_tools, "append_automation_execution_data_gaps", appender)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
 
-    tool = create_automation_report_tools()[0]
-    assert "某个数据源取不到、或某几家公司没取到时，用 gaps 记下来，报告照常发" in tool.description
+    tool = create_data_gaps_tools()[0]
+    assert tool.name == "report_data_gaps"
+    assert set(tool.args) == {"gaps"}
+    assert "某个数据源或其中部分条目没取到时，用本工具记下来，任务照常继续" in tool.description
 
     first = json.loads(
         await tool.ainvoke(
             {
-                "action": "gaps",
                 "gaps": [{"item": "韩国信用余额", "reason": "接口超时", "source": "kr-leverage"}],
             },
             config=_config(),
@@ -407,7 +413,6 @@ async def test_tool_gaps_action_appends_twice_without_report_run_id(
     second = json.loads(
         await tool.ainvoke(
             {
-                "action": "gaps",
                 "gaps": [{"item": "公司 B 财报", "reason": "未发布"}],
             },
             config=_config(),
@@ -429,7 +434,7 @@ async def test_tool_gaps_action_appends_twice_without_report_run_id(
 
 
 @pytest.mark.asyncio
-async def test_tool_gaps_refuses_continuation_pointing_to_failed_execution(
+async def test_report_data_gaps_refuses_continuation_pointing_to_failed_execution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Manual retry / continuation identity pointing to a failed execution must be refused."""
@@ -448,7 +453,7 @@ async def test_tool_gaps_refuses_continuation_pointing_to_failed_execution(
     pool_cm = create_autospec(gaps_db.get_db_connection, side_effect=_yield_conn)
     allowed = create_autospec(is_internal_or_admin, return_value=True)
     monkeypatch.setattr(gaps_db, "get_db_connection", pool_cm)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
 
     retry_config = {
         "configurable": {
@@ -464,10 +469,10 @@ async def test_tool_gaps_refuses_continuation_pointing_to_failed_execution(
         }
     }
 
-    tool = create_automation_report_tools()[0]
+    tool = create_data_gaps_tools()[0]
     res = json.loads(
         await tool.ainvoke(
-            {"action": "gaps", "gaps": [{"item": "重试缺口", "reason": "不应写入"}]},
+            {"gaps": [{"item": "重试缺口", "reason": "不应写入"}]},
             config=retry_config,
         )
     )
@@ -490,22 +495,22 @@ async def test_tool_gaps_refuses_continuation_pointing_to_failed_execution(
         "automation_execution_id",
     ],
 )
-async def test_tool_gaps_refuses_non_server_started_run(
+async def test_report_data_gaps_refuses_non_server_started_run(
     monkeypatch: pytest.MonkeyPatch,
     missing_key: str,
 ) -> None:
     appender = create_autospec(append_automation_execution_data_gaps)
     allowed = create_autospec(is_internal_or_admin, return_value=True)
-    monkeypatch.setattr(report_tools, "append_automation_execution_data_gaps", appender)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(data_gaps_tools, "append_automation_execution_data_gaps", appender)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
 
     cfg = _config()
     del cfg["configurable"][missing_key]
 
-    tool = create_automation_report_tools()[0]
+    tool = create_data_gaps_tools()[0]
     res = json.loads(
         await tool.ainvoke(
-            {"action": "gaps", "gaps": [{"item": "价格", "reason": "超时"}]},
+            {"gaps": [{"item": "价格", "reason": "超时"}]},
             config=cfg,
         )
     )
@@ -517,13 +522,113 @@ async def test_tool_gaps_refuses_non_server_started_run(
 
 
 @pytest.mark.asyncio
+async def test_report_data_gaps_refuses_external_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    appender = create_autospec(append_automation_execution_data_gaps)
+    allowed = create_autospec(is_internal_or_admin, return_value=False)
+    monkeypatch.setattr(data_gaps_tools, "append_automation_execution_data_gaps", appender)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
+
+    tool = create_data_gaps_tools()[0]
+    res = json.loads(
+        await tool.ainvoke(
+            {"gaps": [{"item": "价格", "reason": "超时"}]},
+            config=_config(),
+        )
+    )
+    assert res["ok"] is False
+    assert res["action"] == "gaps"
+    assert res["code"] == "not_allowed"
+    appender.assert_not_awaited()
+    allowed.assert_awaited_once_with(_USER)
+
+
+@pytest.mark.asyncio
+async def test_report_data_gaps_allows_company_system_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = {
+        "ok": True,
+        "action": "gaps",
+        "execution_id": _EXECUTION,
+        "count": 1,
+        "added": 1,
+        "truncated": 0,
+        "data_gaps": [{"item": "价格", "reason": "超时"}],
+    }
+    appender = create_autospec(
+        append_automation_execution_data_gaps,
+        return_value=expected,
+    )
+    allowed = create_autospec(is_internal_or_admin, return_value=False)
+    monkeypatch.setattr(data_gaps_tools, "append_automation_execution_data_gaps", appender)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
+
+    tool = create_data_gaps_tools()[0]
+    res = json.loads(
+        await tool.ainvoke(
+            {"gaps": [{"item": "价格", "reason": "超时"}]},
+            config=_config(user_id=COMPANY_SYSTEM_USER_ID),
+        )
+    )
+    assert res == expected
+    allowed.assert_not_awaited()
+    appender.assert_awaited_once_with(
+        user_id=COMPANY_SYSTEM_USER_ID,
+        workspace_id=_WORKSPACE,
+        thread_id=_THREAD,
+        run_id=_RUN,
+        automation_id=_AUTOMATION,
+        execution_id=_EXECUTION,
+        gaps=[{"item": "价格", "reason": "超时"}],
+    )
+
+
+def test_report_data_gaps_mounts_with_fund_automations_disabled_and_stays_gated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton import capabilities as caps_mod
+    from src.dalton.capabilities import CapabilityId
+
+    monkeypatch.setenv("DALTON_CAP_FUND_AUTOMATIONS", "0")
+    assert CapabilityId.FUND_AUTOMATIONS not in caps_mod.effective_capabilities()
+
+    for role in ("analyst", "chief_of_staff"):
+        auto_names = {
+            t.name
+            for t in build_dalton_tools(role, user_tier="internal", is_automation_turn=True)
+        }
+        assert "report_data_gaps" in auto_names
+        assert "automation_report" not in auto_names
+
+        normal_names = {
+            t.name
+            for t in build_dalton_tools(role, user_tier="internal", is_automation_turn=False)
+        }
+        assert "report_data_gaps" not in normal_names
+
+        external_names = {
+            t.name
+            for t in build_dalton_tools(role, user_tier="external", is_automation_turn=True)
+        }
+        assert "report_data_gaps" not in external_names
+
+
+def test_automation_report_no_longer_exposes_gaps_parameter() -> None:
+    tool = create_automation_report_tools()[0]
+    assert "gaps" not in tool.args
+    assert "gaps" not in tool.description
+
+
+@pytest.mark.asyncio
 async def test_tool_submit_and_status_still_require_report_run_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     allowed = create_autospec(is_internal_or_admin, return_value=True)
     submit = create_autospec(reports_db.submit_automation_report)
     status = create_autospec(reports_db.read_automation_report_status)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
     monkeypatch.setattr(report_tools, "submit_automation_report", submit)
     monkeypatch.setattr(report_tools, "read_automation_report_status", status)
 

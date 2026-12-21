@@ -16,6 +16,7 @@ from src.dalton.automations.report_continuation import (
     carried_report_continuation,
 )
 from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.database import automation_reports as reports_db
 from src.dalton.database import channel_gateway as channel_gateway_db
 from src.dalton.database.automation_reports import (
@@ -137,7 +138,7 @@ def _settled_row(status: str = "failed") -> dict[str, Any]:
 
 
 def _identity(continues: str | None) -> dict[str, str]:
-    return reports_db._clean_identity(
+    return lock_db._clean_identity(
         user_id=_USER,
         workspace_id=_WS,
         thread_id=_THREAD,
@@ -149,17 +150,17 @@ def _identity(continues: str | None) -> dict[str, str]:
 
 
 def test_continuation_reports_for_the_settled_execution_it_continues() -> None:
-    assert reports_db.check_execution_identity(_settled_row(), _identity(_ROOT_RUN)) is None
+    assert lock_db.check_execution_identity(_settled_row(), _identity(_ROOT_RUN)) is None
 
 
 def test_continuation_of_another_run_is_refused() -> None:
-    assert reports_db.check_execution_identity(_settled_row(), _identity(_RETRY_RUN)) == "run_mismatch"
+    assert lock_db.check_execution_identity(_settled_row(), _identity(_RETRY_RUN)) == "run_mismatch"
 
 
 def test_without_continuation_a_settled_execution_is_still_refused() -> None:
     row = _settled_row()
     row["conversation_response_id"] = _RETRY_RUN
-    assert reports_db.check_execution_identity(row, _identity(None)) == "execution_not_running"
+    assert lock_db.check_execution_identity(row, _identity(None)) == "execution_not_running"
 
 
 # --- automation_report tool ------------------------------------------------------
@@ -177,7 +178,7 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(report_tools, "submit_automation_report", submit)
     monkeypatch.setattr(report_tools, "read_automation_report_status", status)
     monkeypatch.setattr(report_tools, "dispatch_automation_report", sender)
-    monkeypatch.setattr(report_tools, "is_internal_or_admin", allowed)
+    monkeypatch.setattr(lock_db, "is_internal_or_admin", allowed)
     return SimpleNamespace(submit=submit, status=status, sender=sender, allowed=allowed)
 
 

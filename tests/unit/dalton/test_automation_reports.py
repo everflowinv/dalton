@@ -10,7 +10,9 @@ from typing import Any
 
 import pytest
 
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.database import automation_reports as reports
+from src.dalton.database.automation_execution_lock import lock_report_execution
 from src.dalton.database.automation_reports import (
     REPORT_PROFILES,
     aggregate_report_delivery,
@@ -18,7 +20,6 @@ from src.dalton.database.automation_reports import (
     automation_report_content_sha256,
     held_delivery_configured,
     is_automation_report_payload,
-    lock_report_execution,
     parse_report_profile,
     prepare_automation_report_content,
     read_automation_report_status,
@@ -236,7 +237,7 @@ def test_lock_api_takes_the_automation_row_before_the_execution() -> None:
     assert source.index("_LOCK_AUTOMATION_FOR_SHARE_SQL") < source.index(
         "_LOCK_EXECUTION_FOR_SHARE_SQL"
     )
-    module_source = inspect.getsource(reports)
+    module_source = inspect.getsource(lock_db)
     assert "FOR UPDATE OF" not in module_source
     assert "FOR SHARE OF" not in module_source
     assert "JOIN automations" not in module_source
