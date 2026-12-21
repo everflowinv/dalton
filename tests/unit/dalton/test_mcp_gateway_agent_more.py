@@ -159,8 +159,8 @@ def mcp_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     cache = _FakeCacheWrapper(fake_redis, enabled=True)
 
     monkeypatch.setenv("DALTON_PUBLIC_URL", "https://dalton.example.com")
-    monkeypatch.setattr(guards, "get_cache_client", lambda: cache)
-    monkeypatch.setattr(shared, "get_cache_client", lambda: cache)
+    monkeypatch.setattr(guards, "get_cache_client", create_autospec(guards.get_cache_client, return_value=cache))
+    monkeypatch.setattr(shared, "get_cache_client", create_autospec(shared.get_cache_client, return_value=cache))
 
     tier_mock = create_autospec(guards.get_user_tier, spec_set=True, return_value="external")
     monkeypatch.setattr(guards, "get_user_tier", tier_mock)

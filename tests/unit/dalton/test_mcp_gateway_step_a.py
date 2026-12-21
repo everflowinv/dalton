@@ -1529,7 +1529,7 @@ class TestPerRunReadTools:
         assert old_rs["status"] == "completed"
         assert old_rs["superseded_by_retry"] is True
         assert old_rs["answer_slice"] == ""
-        assert old_rs["deliverables"] == [{"path": "reports/old.md", "size_bytes": 111}]
+        assert "deliverables" not in old_rs
 
         assert latest_st["run_id"] == new_rid
         assert latest_st["status"] == "interrupted"

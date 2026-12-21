@@ -55,6 +55,7 @@ from src.dalton.mcp_gateway.guards import (
 )
 from src.dalton.mcp_gateway.ownership import require_own_thread
 from src.dalton.mcp_gateway.server import current_mcp_grant_id, current_mcp_principal
+from src.server.utils.pg_sanitize import normalize_uuid
 from src.dalton.mcp_gateway.shared import (
     IDEM_TTL_SECONDS as _IDEM_TTL_SECONDS,
     compute_request_key_uuid5 as _shared_compute_request_key_uuid5,
@@ -553,7 +554,8 @@ async def _is_run_superseded_by_retry(thread_id: str, run: dict[str, Any]) -> bo
     """Return True when a newer run on the same thread shares ``run``'s ``turn_index``."""
     turn_index = run.get("turn_index")
     run_seq = run.get("run_seq")
-    if turn_index is None or run_seq is None:
+    norm_tid = normalize_uuid(thread_id)
+    if turn_index is None or run_seq is None or norm_tid is None:
         return False
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -566,7 +568,7 @@ async def _is_run_superseded_by_retry(thread_id: str, run: dict[str, Any]) -> bo
                   AND run_seq > %s
                 LIMIT 1
                 """,
-                (thread_id, turn_index, run_seq),
+                (norm_tid, turn_index, run_seq),
             )
             return await cur.fetchone() is not None
 
@@ -1115,7 +1117,7 @@ async def read_visible_report_or_card(
 
 
 # ---------------------------------------------------------------------------
-# Tool Registration (13 tools)
+# Tool Registration (14 tools)
 # ---------------------------------------------------------------------------
 
 
@@ -1943,8 +1945,6 @@ def register_agent_tools(server: MCPServer) -> None:
                         "total_chars": 0,
                         "dalton_url": _thread_url(tid),
                     }
-                    if deliverables is not None:
-                        superseded_payload["deliverables"] = deliverables
                     return superseded_payload
                 full_answer = await _read_run_answer_text(tid, target_run)
             else:

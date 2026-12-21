@@ -12,10 +12,10 @@ from src.dalton.mcp_gateway.guards import McpToolError
 from src.dalton.mcp_gateway.shared import is_valid_uuid
 from src.server.contracts.group_chat import is_group_chat
 from src.server.database import conversation as conv_db
+from src.server.database.home_workspace import is_unbound
 from src.server.dependencies.principal import Principal
 from src.server.models.bot import conversation_bot_id
 
-_INACTIVE_WORKSPACE_STATUSES: frozenset[str] = frozenset({"deleted", "unbound"})
 
 
 async def require_own_thread(principal: Principal, thread_id: str) -> dict[str, Any]:
@@ -42,7 +42,8 @@ async def require_own_thread(principal: Principal, thread_id: str) -> dict[str, 
         or str(meta.get("user_id") or "") != uid
         or str(meta.get("workspace_owner_id") or "") != uid
         or not workspace_id
-        or workspace_status in _INACTIVE_WORKSPACE_STATUSES
+        or workspace_status == "deleted"
+        or is_unbound({"status": workspace_status})
         or is_group_chat(meta)
         or conversation_bot_id(meta) is not None
         or bool(meta.get("is_side_chat"))
