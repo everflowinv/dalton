@@ -225,7 +225,7 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
   --output research/tracker/<run_id>/card.json
 ```
 
-脚本只写卡片文件，不联网。正文超过 3,000 字、含图片或表格时会拒绝且不截断。同一运行已有卡片时，只有内容一致才复用；内容不同则保留原字节。已保存或已发送的卡片不要改写。
+脚本只写卡片文件，不联网。正文目标约 3,000 字，硬上限 5,000 字；超过 5,000 字、含图片或表格时会拒绝且不截断。同一运行已有卡片时，只有内容一致才复用；内容不同则保留原字节。已保存或已发送的卡片不要改写。
 
 读出 `card.json`，得到一个对象 `CARD`。直接调用 `automation_report` 工具，不要从 Python 脚本导入，也不要用 Bash 调用这个工具：
 

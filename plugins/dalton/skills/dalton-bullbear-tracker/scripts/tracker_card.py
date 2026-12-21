@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 
-CARD_BODY_MAX_CHARS = 3000
+CARD_BODY_MAX_CHARS = 5000
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
 _TABLE_LINE_RE = re.compile(r"^\s*\|.*\|.*\|\s*$")

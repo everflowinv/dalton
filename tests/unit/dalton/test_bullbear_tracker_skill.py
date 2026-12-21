@@ -130,7 +130,7 @@ def test_skill_matches_report_tool_and_keeps_targets_out() -> None:
         "1.0",
         "0.7",
         "2026-10-15",
-        "3,000",
+        "5,000",
     ):
         assert anchor in rules
     render_src = (SKILL / "scripts/tracker_card.py").read_text(encoding="utf-8")
@@ -374,16 +374,16 @@ def test_fixture_card_gloss_cap_and_reuse(tmp_path: Path) -> None:
         raise AssertionError("different card overwrote the saved bytes")
     assert (root / output).read_text(encoding="utf-8") == rendered
 
-    prepared, glossed = RENDER.prepare_body("测" * 3000, root / "missing.md")
-    assert prepared == "测" * 3000
+    prepared, glossed = RENDER.prepare_body("测" * 5000, root / "missing.md")
+    assert prepared == "测" * 5000
     assert glossed == []
     try:
-        RENDER.prepare_body("测" * 3001, root / "missing.md")
+        RENDER.prepare_body("测" * 5001, root / "missing.md")
     except RENDER.RenderError as exc:
         assert exc.status == "over_cap"
-        assert exc.extra["chars"] == 3001
+        assert exc.extra["chars"] == 5001
     else:
-        raise AssertionError("3001 characters were accepted")
+        raise AssertionError("5001 characters were accepted")
 
     for name, text in (
         ("image", "IMG:/tmp/secret.png\n测试资料。\n"),
