@@ -1563,3 +1563,36 @@ def test_user_daily_search_quota_ledger_beijing_rollover_and_14d_cleanup(tmp_pat
         1,
         "2026-12-18",
     )
+
+
+def test_company_alias_index_is_owned_by_connector_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache_src = (SCRIPTS_DALTON / "alphaengine_search_cache.py").read_text(encoding="utf-8")
+    assert "plugins/dalton/skills" not in cache_src
+    assert "plugins/dalton_data/data" not in cache_src
+    assert '"plugins"' not in cache_src
+    assert ae_cache._COMPANY_ALIASES_PATH == (
+        SCRIPTS_DALTON / "research_runtime" / "config" / "alphaengine_company_aliases.json"
+    )
+    assert ae_cache._COMPANY_ALIASES_PATH.is_file()
+
+    monkeypatch.setattr(ae_cache, "_CACHED_COMPANY_INDEX", None)
+    idx = ae_cache._load_company_index()
+    assert idx
+    assert "300308" in ae_cache.extract_companies_from_search("中际旭创 业绩")
+    assert "000333.SZ" in ae_cache.extract_companies_from_search("美的集团 业绩")
+    assert "AFRM" in ae_cache.extract_companies_from_search("AFRM earnings")
+    assert "NOW" in ae_cache.extract_companies_from_search("$NOW Q4")
+    assert "NOW" not in ae_cache.extract_companies_from_search("buy now pay later")
+
+    # Missing connector alias file still skips cleanly and retains core aliases
+    monkeypatch.setattr(ae_cache, "_COMPANY_ALIASES_PATH", tmp_path / "missing_aliases.json")
+    monkeypatch.setattr(ae_cache, "_CACHED_COMPANY_INDEX", None)
+    fallback_idx = ae_cache._load_company_index()
+    assert len(fallback_idx) > 0
+    assert "NVDA" in ae_cache.extract_companies_from_search("NVDA earnings")
+    assert "000333.SZ" not in ae_cache.extract_companies_from_search("美的集团 业绩")
+    monkeypatch.setattr(ae_cache, "_CACHED_COMPANY_INDEX", None)
+

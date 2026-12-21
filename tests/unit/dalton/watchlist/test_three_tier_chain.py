@@ -46,15 +46,6 @@ SCREEN_MOVERS_PATH = (
     / "scripts"
     / "screen_movers.py"
 )
-TRACKER_13F_PATH = (
-    REPO_ROOT
-    / "plugins"
-    / "dalton"
-    / "skills"
-    / "dalton-13f-tracker"
-    / "scripts"
-    / "13f_skill.py"
-)
 
 
 def _load_script_module(name: str, path: Path) -> Any:
@@ -514,13 +505,3 @@ def test_init_company_and_other_skills_recognize_radar(tmp_path: Path) -> None:
     assert by_t["NET"]["tier"] == "Radar"
     assert "PRIV1" not in by_t
     assert any("PRIV1" in s for s in skipped)
-
-    # 3. 13f_skill recognizes is_radar
-    skill_13f = _load_script_module("test_13f_skill_watchlist", TRACKER_13F_PATH)
-    roster, _, err = skill_13f._load_coverage_roster(None, coverage_path=str(cov_yaml))
-    assert err is None
-    net_13f = next(r for r in roster if r["ticker"] == "NET")
-    assert net_13f["tier"] == "radar"
-    assert net_13f["is_radar"] is True
-    assert net_13f["is_core_coverage"] is False
-    assert net_13f["is_watch"] is False

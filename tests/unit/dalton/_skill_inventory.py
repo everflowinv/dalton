@@ -130,3 +130,20 @@ def disk_report_profiles(skills_dir: Path = DALTON_SKILLS_DIR) -> frozenset[str]
     if not profiles:
         raise AssertionError(f"No report profiles declared in {skills_dir}")
     return frozenset(profiles)
+
+
+def plugin_report_profiles(skills_dir: Path = DALTON_SKILLS_DIR) -> frozenset[str]:
+    """Report profile IDs declared in ``plugins/*/report_skills.yaml`` for skills absent from ``skills_dir``."""
+    from src.dalton.report_skills import _load_plugin_report_skills, _plugins_dir
+
+    plugins_dir = _plugins_dir(skills_dir)
+    if plugins_dir is None:
+        return frozenset()
+    builtin = set(disk_skill_frontmatter(skills_dir))
+    profiles: set[str] = set()
+    for name, meta in _load_plugin_report_skills(plugins_dir).items():
+        if name in builtin:
+            continue
+        for field in ("report_profiles", "helper_report_profiles"):
+            profiles.update(_str_tuple(meta.get(field)))
+    return frozenset(profiles)

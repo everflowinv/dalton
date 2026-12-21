@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
@@ -23,21 +21,6 @@ from src.server.dependencies.principal import Principal
 from src.server.models.automation import AutomationUpdate
 from src.server.services.automations import lifecycle
 from src.server.services.automations.lifecycle import PreparedAutomationUpdate
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
-WEEKLY_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-richard-coverage-weekly"
-
-
-def _load_mod(mod_name: str, path: Path) -> Any:
-    cached = sys.modules.get(mod_name)
-    if cached is not None:
-        return cached
-    spec = importlib.util.spec_from_file_location(mod_name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class _MemoryBackend:
@@ -622,58 +605,6 @@ async def test_company_agent_write_enforces_admin_and_active_internal_target(
     )
     assert res_bound is not None
     assert committed[-1]["metadata"]["watchlist_owner_user_id"] == "user-new-owner"
-
-
-# ---------------------------------------------------------------------------
-# 3. Richard coverage weekly ignores legacy universe.csv when coverage_file passed
-# ---------------------------------------------------------------------------
-
-
-def test_richard_coverage_weekly_ignores_legacy_universe_csv_when_coverage_file_passed(
-    tmp_path: Path,
-) -> None:
-    sm = _load_mod("dalton_richard_cov_sm_b4_test", WEEKLY_DIR / "scripts" / "screen_movers.py")
-    ws = tmp_path / "ws"
-    legacy_csv = ws / "state" / "richard-coverage-weekly" / "universe.csv"
-    legacy_csv.parent.mkdir(parents=True, exist_ok=True)
-    legacy_csv.write_text(
-        "Header,Col\nSub,Col2\nLegacy,Core,,,,\nApple,Watch,x,x,x,x\n",
-        encoding="utf-8",
-    )
-    cov_path = ws / "state" / "watchlist_input" / "run-123.yaml"
-    cov_path.parent.mkdir(parents=True, exist_ok=True)
-    cov_path.write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": 1,
-                "companies": [
-                    {
-                        "ticker": "AAPL",
-                        "name": "Apple",
-                        "tier": "core",
-                        "peer_group": "megacap",
-                        "sheet_section": "Live Position",
-                    }
-                ],
-            },
-            allow_unicode=True,
-        ),
-        encoding="utf-8",
-    )
-
-    # _resolve_sheet_path MUST return None when coverage_file is given
-    assert sm._resolve_sheet_path(None, str(ws), coverage_file=cov_path) is None
-    assert (
-        sm._resolve_sheet_path(
-            "state/richard-coverage-weekly/universe.csv", str(ws), coverage_file=cov_path
-        )
-        is None
-    )
-
-    # Even if universe.csv path is passed directly to build_universe alongside coverage_file, ignore it!
-    uni, unmapped = sm.build_universe(legacy_csv, coverage_file=cov_path)
-    assert uni["Apple"][3] == "Core"
-    assert unmapped == []
 
 
 # ---------------------------------------------------------------------------

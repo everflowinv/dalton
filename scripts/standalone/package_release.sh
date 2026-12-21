@@ -413,7 +413,19 @@ if [[ -n "$OUT_OF_PKG_CHECKER" ]]; then
   if [[ "$INCLUDE_CI" -eq 1 ]]; then
     CHECKER_ARGS+=(--include-ci)
   fi
-  python3 "$OUT_OF_PKG_CHECKER" "${CHECKER_ARGS[@]}" > "$SCAN_OUTPUT" 2>&1 || CHECKER_RC=$?
+  CHECKER_PYTHON="python3"
+  if ! "$CHECKER_PYTHON" -c "import yaml" >/dev/null 2>&1; then
+    if [[ -x "${TOOL_REPO_ROOT}/.venv/bin/python" ]]; then
+      CHECKER_PYTHON="${TOOL_REPO_ROOT}/.venv/bin/python"
+    elif [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
+      CHECKER_PYTHON="${REPO_ROOT}/.venv/bin/python"
+    fi
+  fi
+  if ! "$CHECKER_PYTHON" -c "import yaml" >/dev/null 2>&1; then
+    echo "ERROR: PyYAML is required to run ${OUT_OF_PKG_CHECKER} (install pyyaml, e.g. pip install pyyaml==6.0.3, or provide .venv)." >&2
+    exit 1
+  fi
+  "$CHECKER_PYTHON" "$OUT_OF_PKG_CHECKER" "${CHECKER_ARGS[@]}" > "$SCAN_OUTPUT" 2>&1 || CHECKER_RC=$?
 else
   {
     echo "=== Standalone Core Release Scan Report (ref=${GIT_REF}, sha=${COMMIT_SHA:0:12}) ==="

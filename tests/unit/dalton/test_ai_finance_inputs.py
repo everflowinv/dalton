@@ -271,6 +271,7 @@ def test_tool_signatures_have_no_path_or_clock() -> None:
         "max_chars",
         "config",
     ]
+    assert read_signature.parameters["config"].kind is inspect.Parameter.KEYWORD_ONLY
     assert "state_root" not in prepare_signature.parameters
     assert "period" not in inspect.signature(ai_finance_db.authorize_ai_finance_execution).parameters
     assert "state_root" not in (prepare_tool.description or "")

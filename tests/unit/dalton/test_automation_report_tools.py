@@ -901,6 +901,8 @@ async def test_submit_valid_cards_omits_warnings_field(
 async def test_submit_preserves_inline_code_backticks_for_digest_stability(
     storage: SimpleNamespace,
 ) -> None:
+    from src.dalton.database.automation_reports import automation_report_content_sha256
+
     cards = [
         {
             "schema": "2.0",
@@ -917,6 +919,17 @@ async def test_submit_preserves_inline_code_backticks_for_digest_stability(
     payload = await _invoke(_submit_args(cards=cards))
     forwarded_cards = storage.submit.await_args.kwargs["cards"]
     assert forwarded_cards == cards
+    assert automation_report_content_sha256(
+        profile="general-card-report",
+        content_kind="cards",
+        cards=forwarded_cards,
+        failure_text=None,
+    ) == automation_report_content_sha256(
+        profile="general-card-report",
+        content_kind="cards",
+        cards=cards,
+        failure_text=None,
+    )
     assert "warnings" not in payload
 
 

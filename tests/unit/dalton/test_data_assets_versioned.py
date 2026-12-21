@@ -1962,11 +1962,12 @@ def test_package_release_real_repo_passes_zero_leak_gate_and_rejects_injected_le
     assert not (out_dir / "scripts" / "standalone" / "package_release.sh").exists()
     assert not (out_dir / "scripts" / "standalone" / "verify_release_tarball.py").exists()
     assert not (out_dir / "plugins" / "dalton_data").exists()
-    bdc_skill = (out_dir / "plugins" / "dalton" / "skills" / "dalton-bdc-analyst" / "SKILL.md").read_text(
+    conv_skill = (out_dir / "plugins" / "dalton" / "skills" / "dalton-conventions" / "SKILL.md").read_text(
         encoding="utf-8"
     )
-    assert "everflowinv" not in bdc_skill.lower()
-    assert "sec-contact@example.com" in bdc_skill
+    assert "everflowinv" not in conv_skill.lower()
+    for everflow_marker in ("DALTON_CAP:alphaengine", "DALTON_CAP:guidepoint", "DALTON_CAP:cn_hk"):
+        assert everflow_marker not in conv_skill
 
     # Inject a forbidden pattern into a minimal git repo and assert packaging FAILS by default (even without --strict-scan)
     leaky_repo = tmp_path / "leaky-repo"

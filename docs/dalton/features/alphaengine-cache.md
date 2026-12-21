@@ -45,7 +45,7 @@
 ### 3.2 会话级 30 分钟软提醒（`AlphaEngineCompanySearchTracker`）
 
 - **内存滑动窗口与条目上限**：状态仅保存在研究宿主单进程内存中，按会话（优先取 `thread`，缺省回退 `workspace`）维护 30 分钟滑动窗口（`COMPANY_SEARCH_WINDOW_S = 1800` 秒），每次调用（含失败与无会话请求）均先按时间清理并受条目上限约束：同公司签名记录、同词历史、文档清单三类各自跨会话最多 `COMPANY_SEARCH_MAX_ENTRIES = 5000` 条（三类合计最多 15,000 条），超出时淘汰最旧条目，不落盘。同一 `(会话, 公司)` 下每个查询签名仅保留最近一次时间戳，每个会话仅保留提示所需的最少信息（时间、返回条数、每家公司最多 10 条文档的 `doc_id` / 标题 / 日期）。提示计算与查询日志写入相互独立异常隔离：提示计算异常仅记 warning 并降级为不附提示；查询日志写入异常仅记 warning，有意保留已算出的 `advice` / `advice_previous_docs` 正常返回，二者均不影响检索结果返回和台账记录。
-- **公司识别口径**：基于 `plugins/dalton/skills/dalton-daily-filing-alert/watchlist*.txt`、各行业 `universe.json` 与核心中英文别名表（`extract_companies_from_search`）匹配 `query` 与 `ticker`：
+- **公司识别口径**：基于核心中英文别名表（`_CORE_WATCHLIST_ALIASES`）与 AlphaEngine 连接器自有对照表 `scripts/dalton/research_runtime/config/alphaengine_company_aliases.json`（由连接器自己维护，与 `data_sources.json` 同目录；文件不存在时跳过）匹配 `query` 与 `ticker`：
   - 纯 ASCII 股票代码严格区分大小写（仅认大写，例如 `NVDA` 命中而 `nvda` 不计入）。
   - 与常见英文词重名的代码（如 `APP`、`AI`、`ON`、`NOW`、`ALL`、`CAN`、`IT`、`META`、`UBER`、`SNOW`、`PATH`、`CARS`、`FAST`、`REAL`、`LOVE`、`OPEN`、`PLAY`、`TEAM`、`BOX`、`LIFE`、`ARM`、`FUN`、`COST`、`SHOP`、`SPOT`、`DASH`、`CART` 等）单独裸写时不触发，仅在查询同时包含该公司其他名称（如 `AppLovin`、`Meta Platforms`）或明确代码写法（`$APP`、`APP US`、`APP.O`）时命中。
   - 未匹配到已知公司的纯主题词跳过公司计数，仅受同词重搜提醒覆盖；调用方未写 `query`（仅传 `ticker`）的请求不参与同词判断，纯 `ticker` 的 `transcript` 请求跳过同公司计数但已返回的团队文档仍记入同公司文档清单。
