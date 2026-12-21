@@ -281,3 +281,26 @@ def test_cancelled_worker_raises_cancelled_for_the_future() -> None:
             "cancel.precheck",
             cancel,
         )
+
+
+def test_own_peak_rss_reads_vmhwm_from_the_process_status(tmp_path, monkeypatch) -> None:
+    from src.dalton import heavy_compute
+
+    status = tmp_path / "status"
+    status.write_text("Name:\tpython\nVmPeak:\t 999999 kB\nVmHWM:\t    8180 kB\nVmRSS:\t 7000 kB\n", encoding="ascii")
+    monkeypatch.setattr(heavy_compute, "_PROC_SELF_STATUS", str(status))
+
+    assert heavy_compute.own_peak_rss_bytes() == 8180 * 1024
+
+
+def test_own_peak_rss_falls_back_to_ru_maxrss_without_proc(tmp_path, monkeypatch) -> None:
+    import resource
+    import sys
+
+    from src.dalton import heavy_compute
+
+    monkeypatch.setattr(heavy_compute, "_PROC_SELF_STATUS", str(tmp_path / "missing"))
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    expected = peak if sys.platform == "darwin" else peak * 1024
+
+    assert heavy_compute.own_peak_rss_bytes() >= expected

@@ -29,22 +29,19 @@ from src.tools.secretary.tools import (
 
 
 @pytest.fixture(autouse=True)
-def _scan_rss_budget_from_now(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The PDF scan's RSS guard reads the process's
-    lifetime peak (ru_maxrss). In production the scan runs in a fresh heavy
-    subprocess; in a full unit run it shares one long-lived process whose peak
-    already exceeds the cap, so every PDF would read as unscannable. Give each
-    test the same budget above the peak it starts at."""
-    import resource
-    import sys
+def _in_process_scan_reads_a_fresh_child_peak(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests that call the scan in this process read the peak a fresh scan
+    child would have, not this long-lived test process's. Copies through
+    ``workspace_file_copy_cos`` still scan in a real spawned child, which
+    this patch does not reach."""
+    from src.dalton import heavy_compute
 
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    peak_bytes = peak if sys.platform == "darwin" else peak * 1024
     monkeypatch.setattr(
-        secretary_tools,
-        "_COS_SCAN_MAX_RSS_BYTES",
-        peak_bytes + secretary_tools._COS_SCAN_MAX_RSS_BYTES,
+        heavy_compute,
+        "own_peak_rss_bytes",
+        create_autospec(heavy_compute.own_peak_rss_bytes, return_value=64 * 1024 * 1024),
     )
+
 
 OWNER_SECRET = "sk-proj-owner-vault-secret-9999"
 
@@ -2130,3 +2127,24 @@ def test_inner_pdf_with_an_unsupported_encryption_is_refused() -> None:
     pdf = _pdf_with_file_attachment("locked.pdf", inner)
     result = secretary_tools._scan_copy_bytes_for_secrets("memo/outer.pdf", pdf, {"k": OWNER_SECRET})
     assert result == secretary_tools._COS_PDF_UNREADABLE_ERROR
+
+
+
+@pytest.mark.parametrize(("own_peak_mib", "refused"), [(64, False), (2048, True)])
+def test_pdf_scan_memory_cap_reads_the_scan_process_own_peak(
+    own_peak_mib: int, refused: bool
+) -> None:
+    """The cap compares the scan process's own peak (the autouse fixture's
+    controlled reading): a clean PDF scans under the cap and is refused over it."""
+    from src.dalton import heavy_compute
+
+    heavy_compute.own_peak_rss_bytes.return_value = own_peak_mib * 1024 * 1024
+
+    err = secretary_tools._scan_copy_bytes_in_child(
+        "memo/summary.pdf", _make_flate_pdf_bytes("Clean executive summary"), None
+    )
+
+    if refused:
+        assert err == secretary_tools._COS_PDF_UNREADABLE_ERROR
+    else:
+        assert err is None

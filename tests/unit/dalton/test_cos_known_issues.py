@@ -2086,15 +2086,14 @@ class TestBinaryCopySecretChecks:
 
         assert sec_tools_mod._scan_copy_bytes_for_secrets("chart.png", _make_minimal_png(), {}) is None
 
-        import resource
-        import sys
+        # This scan runs in the test process, whose own peak is not the
+        # scan child's; read a small peak as a fresh scan child would.
+        from src.dalton import heavy_compute
 
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        peak_bytes = peak if sys.platform == "darwin" else peak * 1024
         monkeypatch.setattr(
-            sec_tools_mod,
-            "_COS_SCAN_MAX_RSS_BYTES",
-            peak_bytes + sec_tools_mod._COS_SCAN_MAX_RSS_BYTES,
+            heavy_compute,
+            "own_peak_rss_bytes",
+            create_autospec(heavy_compute.own_peak_rss_bytes, return_value=64 * 1024 * 1024),
         )
         assert (
             sec_tools_mod._scan_copy_bytes_for_secrets(

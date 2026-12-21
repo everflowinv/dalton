@@ -12,7 +12,6 @@ import os
 import posixpath
 import re
 import shlex
-import sys
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
@@ -2736,13 +2735,11 @@ def _scan_copy_bytes_for_secrets(
     # 已知限制：使用自定义字体编码、没有 ToUnicode 映射的 PDF，pypdf 也提取不出原文，扫描覆盖不到。
     if ext_lower == ".pdf":
         import pypdf
-        import resource
+
+        from src.dalton.heavy_compute import own_peak_rss_bytes
 
         def _rss_exceeded() -> bool:
-            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            # ru_maxrss is KiB on Linux, bytes on macOS.
-            peak_bytes = peak if sys.platform == "darwin" else peak * 1024
-            return peak_bytes > _COS_SCAN_MAX_RSS_BYTES
+            return own_peak_rss_bytes() > _COS_SCAN_MAX_RSS_BYTES
 
         # Every stream object is decoded through pypdf, which applies the
         # object's own filter chain and the document's decryption, so
