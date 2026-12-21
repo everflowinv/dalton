@@ -57,7 +57,7 @@ import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
-import { formatContextBlock, sideChatReferencePrefix } from './chat-input.wire';
+import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
 // DALTON-HOOK(composer-drafts): a send's words are kept until the server takes it (upstream's store keeps the draft)
 import { dispatchSendWithDraft, useComposerDraft as useSendsInFlight, type DraftParts } from '@/lib/dalton/chatDrafts';
 // DALTON-HOOK(automation-effort): draft-content & retry-intent helpers for effort picks and standalone actions
@@ -604,7 +604,7 @@ function ChatInput({
   // numbering its quotes after those already there.
   const fillDraft = useCallback((draft: Pick<ComposerDraft, 'text' | 'mentions' | 'commands'>) => {
     setMessage(draft.text);
-    setMentionedFiles(draft.mentions);
+    setMentionedFiles(draft.mentions.map(restoreSideReference));
     resetSlash();
     restoreSlash(draft.commands);
   }, [setMessage, setMentionedFiles, resetSlash, restoreSlash]);
@@ -803,7 +803,7 @@ function ChatInput({
     },
     giveBack(text, files = [], { mentions = [], commands = [], focus = true } = {}) {
       // DALTON-HOOK(composer-drafts): handed-back draft waits for an open IME composition
-      const preview = readGivenBack(text, mentions, givenBackBesideRef.current);
+      const preview = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
       const previewQuotes = preview.mentions.filter((m): m is QuoteMention => m.kind === 'quote');
       giveBackDraft(preview.text, {
         // DALTON-HOOK(composer-drafts): a send the host took back names its copy by what was sent.
@@ -814,7 +814,7 @@ function ChatInput({
         },
         onSeat: () => {
           // Through a ref, for what else comes back in the same commit to number against.
-          const back = readGivenBack(text, mentions, givenBackBesideRef.current);
+          const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
           givenBackBesideRef.current = [...givenBackBesideRef.current, ...back.mentions];
           const backQuotes = back.mentions.filter((m): m is QuoteMention => m.kind === 'quote');
           if (backQuotes.length > 0 || files.length > 0) {
