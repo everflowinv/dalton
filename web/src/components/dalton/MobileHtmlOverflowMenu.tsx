@@ -3,9 +3,9 @@
  * dashboard pin, versions / update, and file actions. FileHeaderActions renders
  * it on mobile; visibility comes from the same HeaderActionFlags as desktop.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Check, ChevronDown, Code2, Download, Eye, ExternalLink, FileDown, History, House, Link2, Link2Off, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Settings2 } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Code2, Download, Eye, ExternalLink, FileDown, History, Link2, Link2Off, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Settings2 } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,7 +19,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { ALL, refreshArtifactComments } from '@/lib/artifactCache';
-import { usePinPageAsDashboard } from '@/lib/dashboards';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import type { PageMenuActionProps } from '@/lib/dalton/pageMenuAction';
+import type { PageAction } from '@/packs/slots/filePanel';
 import { shortMonthDay } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { sharedSeq, useArtifactComments, useArtifactRecord } from '@/hooks/useArtifact';
@@ -29,6 +31,7 @@ import { openComments } from '@/pages/ChatAgent/components/artifactComments/comm
 import { queuedBatches, refusalReason, sendBatches } from '@/pages/ChatAgent/components/artifactComments/commentSends';
 import { useCommentDestinations } from '@/pages/ChatAgent/components/artifactComments/useCommentDestinations';
 import { useArtifactCrumbsState } from '@/pages/ChatAgent/components/filePanel/ArtifactCrumbs';
+import { pageActionsFor } from '@/pages/ChatAgent/components/filePanel/packActions';
 import type { PanelAccess } from '@/pages/ChatAgent/components/filePanel/types';
 import { OUTCOME_MS, summarizeSendAllOutcome } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
 import { useCommentSurface } from '@/pages/ChatAgent/components/viewers/html/comments/commentSurface';
@@ -40,6 +43,35 @@ import {
 } from '@/pages/ChatAgent/components/FileHeaderActions';
 
 const MOBILE_LIVE_VERSION = 'live';
+
+function renderPageMenuOffers(
+  actions: readonly PageAction[],
+  at: number,
+  page: PageMenuActionProps,
+  items: readonly ReactNode[],
+  draw: (items: readonly ReactNode[]) => ReactNode,
+): ReactNode {
+  if (at === actions.length) return draw(items);
+  const { key, MenuOffer } = actions[at];
+  if (!MenuOffer) return renderPageMenuOffers(actions, at + 1, page, items, draw);
+  return (
+    <MenuOffer page={page}>
+      {(item) => renderPageMenuOffers(actions, at + 1, page, [...items, <Fragment key={key}>{item}</Fragment>], draw)}
+    </MenuOffer>
+  );
+}
+
+function PageMenuOffers({
+  actions,
+  page,
+  children,
+}: {
+  actions: readonly PageAction[];
+  page: PageMenuActionProps;
+  children: (items: readonly ReactNode[]) => ReactNode;
+}): ReactNode {
+  return renderPageMenuOffers(actions, 0, page, [], children);
+}
 
 export function MobileHtmlOverflowMenu({
   workspaceId,
@@ -134,11 +166,7 @@ export function MobileHtmlOverflowMenu({
     return () => window.clearTimeout(timer);
   }, [sendAllNotice]);
 
-  const pin = usePinPageAsDashboard(
-    selectedFile,
-    { workspaceId, threadId: mobileHtmlTools?.threadId ?? null },
-    root,
-  );
+  const pageActions = pageActionsFor(useServerPacks());
 
   // DALTON-HOOK(mobile-web): reuse desktop ArtifactCrumbs state & in-place Update handler verbatim
   const viewingVersion = versionView?.version ?? null;
@@ -219,6 +247,16 @@ export function MobileHtmlOverflowMenu({
   const hasSecondarySection = Boolean(!isLinkedDoc && (actions.showToggleHtmlSource || actions.showOpenUrl || actions.showEdit || actions.showDownload));
 
   return (
+    <PageMenuOffers
+      actions={pageActions}
+      page={{
+        workspaceId,
+        path: selectedFile,
+        threadId: mobileHtmlTools?.threadId ?? null,
+        disabled: isPendingHtmlDoc,
+      }}
+    >
+      {(pageMenuItems) => (
     <>
       {/* DALTON-HOOK(mobile-web): keep ArtifactCrumbs UpdateReview mounted outside DropdownMenuContent so closing the menu on click still finishes in-place publish */}
       {crumbs.reviewNode}
@@ -318,19 +356,7 @@ export function MobileHtmlOverflowMenu({
                   </span>
                 </DropdownMenuItem>
               )}
-              {!isLinkedDoc && actions.showPinDashboard && (
-                <DropdownMenuItem
-                  disabled={pin.pending || isPendingHtmlDoc}
-                  onSelect={pin.pinIt}
-                  data-testid="file-header-mobile-pin-dashboard"
-                >
-                  <House className="h-3.5 w-3.5" style={pin.pinned ? { color: 'var(--color-accent-primary)' } : undefined} />
-                  <span className="flex-1">
-                    {pin.pinned ? t('customDashboard:isDashboard') : t('customDashboard:setAsDashboard')}
-                  </span>
-                  {pin.pinned && <Check className="h-3.5 w-3.5" />}
-                </DropdownMenuItem>
-              )}
+              {!isLinkedDoc && actions.showPinDashboard && pageMenuItems}
               {(hasVersionSection || hasOwnerPublishSection || hasSecondarySection) && <DropdownMenuSeparator />}
             </>
           )}
@@ -577,5 +603,7 @@ export function MobileHtmlOverflowMenu({
         </DropdownMenuContent>
       </DropdownMenu>
     </>
+      )}
+    </PageMenuOffers>
   );
 }

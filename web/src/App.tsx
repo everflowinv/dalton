@@ -97,7 +97,7 @@ import { isDaltonBuild } from './config/brand';
 const DaltonOnboardingRedirect = React.lazy(
   withCopy(
     () => import('./pages/Onboarding/dalton/interview').then((m) => ({ default: m.DaltonOnboardingRedirect })),
-    ['welcome', ...__PACK_COPY_DALTON_ONBOARDING__],
+    ['welcome'],
   ),
 );
 

@@ -4,6 +4,7 @@ import type { ChipProps } from '@/pages/ChatAgent/components/chatView/trayChips'
 import type { FaceOf } from '@/pages/ChatAgent/components/chatView/trayFaces';
 import type { PackChipId, TrayContents } from '@/pages/ChatAgent/components/chatView/useTrayContents';
 import type { PackRequestContext, PackThreadReadings } from '../wire';
+import type { ChatViewDeepLinkProps } from '@/lib/dalton/chatViewDeepLinkProps'; // DALTON-HOOK(channel-deep-links)
 
 /** Where a pack says what each send from the chat carries for it. */
 export interface SendContextSink {
@@ -11,7 +12,7 @@ export interface SendContextSink {
   register(read: () => PackRequestContext): () => void;
 }
 
-export interface ChatViewProviderProps {
+export interface ChatViewProviderProps extends ChatViewDeepLinkProps { // DALTON-HOOK(channel-deep-links)
   /** This thread's composer, which the pack's surfaces hand context to. */
   composer: RefObject<ChatInputHandle | null>;
   sendContext: SendContextSink;

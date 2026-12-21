@@ -5,13 +5,13 @@
  */
 
 import type { Automation } from '@/types/automation';
-import { displaySpelling } from '@/lib/bars/exchanges';
-import type { ManageTask } from '@/pages/Automations/utils/taskKind';
+import { displaySpelling } from '@/lib/dalton/symbolSpelling';
 import {
-  getReportProfileCatalog,
+  extractReportProfileName,
   radarProfiles,
   radarSkills,
   type ReportProfileCatalog,
+  getReportProfileCatalog,
 } from './reportProfileCatalog';
 
 const NON_TICKER_ACRONYMS: ReadonlySet<string> = new Set([
@@ -22,38 +22,6 @@ const NON_TICKER_ACRONYMS: ReadonlySet<string> = new Set([
   'NTM', 'OTC', 'PE', 'PIK', 'PM', 'PR', 'Q1', 'Q2', 'Q3', 'Q4', 'QOQ', 'RMB', 'ROI',
   'RSI', 'SAAS', 'SAM', 'SEC', 'TAM', 'TMT', 'US', 'USD', 'UTC', 'WTD', 'YOY', 'YTD',
 ]);
-
-function extractReportProfileName(metadata: Record<string, unknown> | null | undefined): string {
-  if (!metadata || typeof metadata !== 'object') return '';
-  const rp = metadata.report_profile;
-  if (typeof rp === 'string') return rp.trim().toLowerCase();
-  if (rp && typeof rp === 'object' && 'profile' in rp) {
-    return String((rp as { profile?: unknown }).profile ?? '').trim().toLowerCase();
-  }
-  return '';
-}
-
-/** Return true only for company automations whose report skill reads the owner's personal watchlist
- *  (`radar: owner_watchlist` in the report-profile catalog).
- *  Matches strictly by `metadata.report_profile` or skill name in `instruction` (never by task `name`).
- */
-export function isOwnerWatchlistCompanyTask(
-  automation:
-    | (Pick<Automation, 'name' | 'instruction' | 'metadata'> & { scope?: string | null })
-    | ManageTask
-    | null
-    | undefined,
-  catalog: ReportProfileCatalog = getReportProfileCatalog(),
-): boolean {
-  if (!automation) return false;
-  const scope = 'scope' in automation ? automation.scope : undefined;
-  if (scope !== 'company') return false;
-  const meta = 'metadata' in automation ? automation.metadata : undefined;
-  const profile = extractReportProfileName(meta);
-  if (profile && radarProfiles('owner_watchlist', catalog).has(profile)) return true;
-  const instruction = 'instruction' in automation ? String(automation.instruction ?? '').toLowerCase() : '';
-  return radarSkills('owner_watchlist', catalog).some((skill) => instruction.includes(skill));
-}
 
 /** Return true when `automation` belongs to a skill declared `radar: industry_weekly`. */
 export function isIndustryWeeklyAutomation(

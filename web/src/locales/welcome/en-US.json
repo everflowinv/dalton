@@ -56,6 +56,7 @@
       "description": "Your Chief of Staff will ask about the companies you follow, your investment style, and answer preferences. No message is sent until you start.",
       "startButton": "Start setup",
       "skipButton": "Go straight to workspace"
-    }
+    },
+    "failed": "Failed to set up onboarding. Please try again."
   }
 }

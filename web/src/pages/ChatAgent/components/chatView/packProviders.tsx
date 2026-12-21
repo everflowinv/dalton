@@ -24,9 +24,15 @@ interface PackChatProvidersProps extends Omit<ChatViewProviderProps, 'sendContex
  * The selected packs' providers around the owner's chat view, the first
  * pack's outermost, each handed the send context as its own.
  */
-export function PackChatProviders({ composer, sendContext, children }: PackChatProvidersProps): ReactNode {
+// DALTON-HOOK(channel-deep-links): forward active/workspaceId/onOpenPackTab and settled offered flag to pack chat providers
+export function PackChatProviders({ composer, sendContext, active, workspaceId, onOpenPackTab, children }: PackChatProvidersProps): ReactNode {
+  const offered = useSettledServerPacks();
   return PROVIDERS.reduceRight<ReactNode>(
-    (inner, { pack, Provider }) => <Provider composer={composer} sendContext={sendContext.sinkFor(pack)}>{inner}</Provider>,
+    (inner, { pack, Provider }) => (
+      <Provider composer={composer} sendContext={sendContext.sinkFor(pack)} active={active} workspaceId={workspaceId} offered={offered?.has(pack) === true} onOpenPackTab={onOpenPackTab}>
+        {inner}
+      </Provider>
+    ),
     children,
   );
 }

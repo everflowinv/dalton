@@ -39,7 +39,7 @@ import { triggerView } from '../triggerViews';
 import { ALL_WORKSPACES, type FormPatch, type FormState } from '../utils/form';
 // DALTON-HOOK(watchlist): show the metadata.watchlist_owner_user_id selector only for reports whose skill reads the owner watchlist
 import WatchlistOwnerSelect from '@/components/dalton/WatchlistOwnerSelect';
-import { isOwnerWatchlistCompanyTask } from '@/lib/dalton/industryReportRadar';
+import { isOwnerWatchlistCompanyTask } from '@/lib/dalton/reportProfileCatalog';
 // DALTON-HOOK(report-profiles): Radar kinds come from the skills' report-profile catalog
 import { useReportProfileCatalog } from '@/lib/dalton/useReportProfileCatalog';
 import CountInput from './CountInput';

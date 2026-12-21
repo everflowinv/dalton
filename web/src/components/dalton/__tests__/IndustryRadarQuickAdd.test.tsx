@@ -6,7 +6,6 @@ import i18n from '@/i18n';
 import {
   extractIndustryReportTickers,
   isIndustryWeeklyAutomation,
-  isOwnerWatchlistCompanyTask,
 } from '@/lib/dalton/industryReportRadar';
 import { IndustryRadarQuickAdd } from '../IndustryRadarQuickAdd';
 import {
@@ -15,7 +14,7 @@ import {
   isFormChanged,
 } from '@/pages/Automations/utils/form';
 import type { Automation } from '@/types/automation';
-import { resetReportProfileCatalog, setReportProfileCatalog } from '@/lib/dalton/reportProfileCatalog';
+import { isOwnerWatchlistCompanyTask, resetReportProfileCatalog, setReportProfileCatalog } from '@/lib/dalton/reportProfileCatalog';
 import { EVERFLOW_REPORT_PROFILE_CATALOG } from '@/lib/dalton/__tests__/reportProfileCatalogFixture';
 
 const mocks = vi.hoisted(() => ({

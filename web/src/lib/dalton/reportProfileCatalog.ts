@@ -7,6 +7,8 @@
  * (`industryReportRadar.ts`, the automation form) stay free of the client.
  */
 import i18n from '@/i18n';
+import type { Automation } from '@/types/automation';
+import type { ManageTask } from '@/pages/Automations/utils/taskKind';
 
 export type ReportRadar = 'industry_weekly' | 'owner_watchlist';
 
@@ -69,4 +71,36 @@ export function radarProfiles(radar: ReportRadar, source: ReportProfileCatalog =
 
 export function radarSkills(radar: ReportRadar, source: ReportProfileCatalog = catalog): string[] {
   return source.radar_skills.filter((item) => item.radar === radar).map((item) => item.skill);
+}
+
+export function extractReportProfileName(metadata: Record<string, unknown> | null | undefined): string {
+  if (!metadata || typeof metadata !== 'object') return '';
+  const rp = metadata.report_profile;
+  if (typeof rp === 'string') return rp.trim().toLowerCase();
+  if (rp && typeof rp === 'object' && 'profile' in rp) {
+    return String((rp as { profile?: unknown }).profile ?? '').trim().toLowerCase();
+  }
+  return '';
+}
+
+/** Return true only for company automations whose report skill reads the owner's personal watchlist
+ *  (`radar: owner_watchlist` in the report-profile catalog).
+ *  Matches strictly by `metadata.report_profile` or skill name in `instruction` (never by task `name`).
+ */
+export function isOwnerWatchlistCompanyTask(
+  automation:
+    | (Pick<Automation, 'name' | 'instruction' | 'metadata'> & { scope?: string | null })
+    | ManageTask
+    | null
+    | undefined,
+  catalogSource: ReportProfileCatalog = getReportProfileCatalog(),
+): boolean {
+  if (!automation) return false;
+  const scope = 'scope' in automation ? automation.scope : undefined;
+  if (scope !== 'company') return false;
+  const meta = 'metadata' in automation ? automation.metadata : undefined;
+  const profile = extractReportProfileName(meta);
+  if (profile && radarProfiles('owner_watchlist', catalogSource).has(profile)) return true;
+  const instruction = 'instruction' in automation ? String(automation.instruction ?? '').toLowerCase() : '';
+  return radarSkills('owner_watchlist', catalogSource).some((skill) => instruction.includes(skill));
 }

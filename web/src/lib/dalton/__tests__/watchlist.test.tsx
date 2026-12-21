@@ -9,11 +9,11 @@ import { deriveQuoteDisplay, snapshotToStockPrice, writeQuoteFromWs, type QuoteR
 import { extractSelectedPriceTradeTsMs, mergeRestQuoteRow, mergeWsQuoteRow } from '@/lib/dalton/quotes/quoteMerge';
 import { getExtendedHoursInfo } from '@/lib/dalton/quotes/extendedHoursCore';
 import { resolveExtendedHoursDisplay } from '@/components/dalton/ExtendedHours';
+import { mergeQuotesIntoWatchlistMetrics } from '@/packs/finance/dalton/daltonWatchlistMerge';
 import {
   DEFAULT_WATCHLIST_COLUMNS,
   applyWatchlistTableStateDirective,
   mergeFullWatchlistMetricsResponse,
-  mergeQuotesIntoWatchlistMetrics,
   mergeWatchlistMetricsResponse,
   parseWatchlistToolResultEvent,
   usePersonalWatchlistMetrics,

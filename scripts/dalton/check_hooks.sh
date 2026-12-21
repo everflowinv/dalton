@@ -121,6 +121,9 @@ AUDIT_EXEMPT_FILES = {
     "web/src/packs/finance/locales/dashboard/zh-CN.json",
     "web/src/locales/filePanel/en-US.json",
     "web/src/locales/filePanel/zh-CN.json",
+    # Lane 759: sample pack locale JSON for the mobile menu offer (no inline markers possible).
+    "web/examples/packs/example/locales/example/en-US.json",
+    "web/examples/packs/example/locales/example/zh-CN.json",
     "web/src/packs/finance/locales/marketView/en-US.json",
     "web/src/packs/finance/locales/marketView/zh-CN.json",
     "web/src/locales/plugins/en-US.json",

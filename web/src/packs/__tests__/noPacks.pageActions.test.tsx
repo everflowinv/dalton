@@ -30,6 +30,8 @@ vi.mock('@/api/user', async (importOriginal) => ({
 vi.mock('@/lib/preferencesChannel', () => ({ announcePreferencesChanged: () => calls.push('announce') }));
 
 import { InlinePreviewCard } from '@/pages/ChatAgent/components/charts/InlinePreviewCard';
+import { MobileHtmlOverflowMenu } from '@/components/dalton/MobileHtmlOverflowMenu'; // DALTON-HOOK(mobile-web)
+import { makeMinimalCommentUi } from '@/components/dalton/__tests__/mobileMenuTestKit'; // DALTON-HOOK(mobile-web)
 import { PreviewCrumbs } from '@/pages/ChatAgent/components/filePanel/PreviewCrumbs';
 import { useFileComments, type FileComments } from '@/pages/ChatAgent/components/filePanel/useFileComments';
 import { WorkspaceProvider } from '@/pages/ChatAgent/contexts/WorkspaceContext';
@@ -82,6 +84,60 @@ describe('what a page or an app offers with no pack', () => {
     expect(items.map((item) => item.textContent)).toEqual([
       i18n.t('chatView:chat.turnFiles.open'), i18n.t('filePanel:openInBrowser'), i18n.t('filePanel:copyPrivateLink'),
     ]);
+  });
+
+  // DALTON-HOOK(mobile-web): Dalton's mobile HTML menu offers no pin without the finance pack
+  it('draws the mobile HTML overflow menu with no pin', async () => {
+    render(wrap(createElement(MobileHtmlOverflowMenu, {
+      workspaceId: WS,
+      selectedFile: 'reports/q3.html',
+      linkedDocPath: null,
+      isPendingHtmlDoc: false,
+      onOpenDocAsTab: null,
+      access: { kind: 'owner' },
+      actions: {
+        showToggleHtmlSource: false,
+        showUnshareOnly: false,
+        showPublish: false,
+        showOwnerArtifactMenu: false,
+        showOpenUrl: false,
+        showDownload: true,
+        showEdit: false,
+        showCommentTools: true,
+        showPinDashboard: true,
+        showArtifactCrumbs: false,
+      },
+      openPublish: null,
+      openUnshareOnly: null,
+      htmlSource: false,
+      onToggleHtmlSource: null,
+      openUrl: null,
+      onStartEdit: () => {},
+      download: () => {},
+      downloadPending: false,
+      onExportHtmlPdf: async () => {},
+      pdfBranding: false,
+      onTogglePdfBranding: () => {},
+      pdfPageNumbers: false,
+      onTogglePdfPageNumbers: () => {},
+      pdfScale: 1,
+      onSelectPdfScale: () => {},
+      mobileHtmlTools: {
+        tabId: 'tab-1',
+        ui: makeMinimalCommentUi(), // DALTON-HOOK(mobile-web)
+        threadId: 't1',
+        versionView: null,
+        modeDisabled: false,
+        readAt: null,
+      },
+    })));
+    const trigger = screen.getByTestId('file-header-mobile-more');
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    await screen.findByTestId('file-header-mobile-more-menu');
+    expect(screen.getByTestId('file-header-mobile-comment-list')).toBeInTheDocument();
+    expect(screen.queryByTestId('file-header-mobile-pin-dashboard')).toBeNull();
+    expect(screen.queryByText(PIN)).toBeNull();
   });
 });
 

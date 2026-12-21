@@ -1395,17 +1395,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     return () => clearTimeout(timer);
   }, []);
 
-  // DALTON-HOOK(channel-deep-links): parse ?chart=&layer= (open chart panel & focus layer) and ?widget= (scroll/highlight widget)
-  const handleOpenChartDeepLink = useCallback(
-    (spec: { symbol: string; timeframe: string; workspaceId: string }) => {
-      handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: spec });
-    },
-    [handleOpenPackTab],
-  );
+  // DALTON-HOOK(channel-deep-links): resolve ?widget= deep links in ChatView (?chart=&layer= lives in the finance pack provider)
   useChannelDeepLinks({
     active: isActive,
-    workspaceId,
-    onOpenChart: handleOpenChartDeepLink,
     messagesDeps: messages,
   });
   // The dispatcher's deep-link context for hand-off proposal cards. Memoized:
@@ -2018,8 +2010,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     );
   }
 
+  // DALTON-HOOK(channel-deep-links): pass active/workspaceId/onOpenPackTab so pack providers can consume deep links
   return (
-    <PackChatProviders composer={chatInputRef} sendContext={sendContext}>
+    <PackChatProviders composer={chatInputRef} sendContext={sendContext} active={isActive} workspaceId={workspaceId} onOpenPackTab={handleOpenPackTab}>
     <ThreadStatusContext value={threadStatus}>
     {/* What the packs read live for the tray and the panel. */}
     <PackThreadProviders contents={trayContents} active={isActive}>
