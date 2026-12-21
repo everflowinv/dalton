@@ -87,3 +87,14 @@ def test_build_named_cli_script_syntax_and_usage(tmp_path: Path) -> None:
         check=False,
     )
     assert missing_identity.returncode != 0
+
+
+def test_build_named_cli_rejects_unsafe_file_name(tmp_path: Path) -> None:
+    bad_name = subprocess.run(
+        ["bash", str(BUILD_SCRIPT), str(EVERFLOW_IDENTITY), str(tmp_path / "out"), "HEAD", "../dalton"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_name.returncode == 2
+    assert not (tmp_path / "out").exists()

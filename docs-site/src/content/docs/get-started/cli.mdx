@@ -22,20 +22,21 @@ lastUpdated: 2026-12-21
 node -v
 ```
 
-然后从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton` 和 `dalton.sha256` 到同一个目录，按操作系统完成校验与安装。
+{/* DALTON_DOC:everflow */}
+从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton-everflow` 和 `dalton-everflow.sha256` 到同一个目录，按操作系统完成校验与安装。安装时把文件改名为 `dalton`，之后的命令都以 `dalton` 开头。
 
 ### macOS 与 Linux
 
 ```bash
 # macOS（使用 shasum）
-shasum -a 256 -c dalton.sha256
+shasum -a 256 -c dalton-everflow.sha256
 
 # Linux（使用 sha256sum）
-sha256sum -c dalton.sha256
+sha256sum -c dalton-everflow.sha256
 
-# 赋予执行权限并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
-chmod +x dalton
-sudo mv dalton /usr/local/bin/dalton
+# 赋予执行权限，改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+chmod +x dalton-everflow
+sudo mv dalton-everflow /usr/local/bin/dalton
 
 # 验证安装
 dalton --version
@@ -45,18 +46,59 @@ dalton --version
 
 ### Windows（PowerShell）
 
-先用 `Get-FileHash` 核对校验值，再用 `node dalton` 运行：
+先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
 
 ```powershell
-# 查看文件 SHA256，与 dalton.sha256 中的值对比
-Get-FileHash .\dalton -Algorithm SHA256
-Get-Content .\dalton.sha256
+# 查看文件 SHA256，与 dalton-everflow.sha256 中的值对比
+Get-FileHash .\dalton-everflow -Algorithm SHA256
+Get-Content .\dalton-everflow.sha256
 
-# 运行命令
+# 改名并运行
+Rename-Item .\dalton-everflow dalton
 node .\dalton --version
 ```
 
 可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
+
+{/* DALTON_DOC_ELSE */}
+从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton-core` 和 `dalton-core.sha256` 到同一个目录，按操作系统完成校验与安装。安装时把文件改名为 `dalton`，之后的命令都以 `dalton` 开头。
+
+### macOS 与 Linux
+
+```bash
+# macOS（使用 shasum）
+shasum -a 256 -c dalton-core.sha256
+
+# Linux（使用 sha256sum）
+sha256sum -c dalton-core.sha256
+
+# 赋予执行权限，改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+chmod +x dalton-core
+sudo mv dalton-core /usr/local/bin/dalton
+
+# 验证安装
+dalton --version
+```
+
+如果放到 `~/.local/bin/dalton`，请确保 `~/.local/bin` 已在你的 `PATH` 环境变量中。
+
+### Windows（PowerShell）
+
+先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
+
+```powershell
+# 查看文件 SHA256，与 dalton-core.sha256 中的值对比
+Get-FileHash .\dalton-core -Algorithm SHA256
+Get-Content .\dalton-core.sha256
+
+# 改名并运行
+Rename-Item .\dalton-core dalton
+node .\dalton --version
+```
+
+可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
+
+{/* /DALTON_DOC */}
 
 ## 登录与服务器选择
 

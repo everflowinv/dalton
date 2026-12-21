@@ -3,14 +3,18 @@
 # export, without mutating the working tree.
 #
 # Usage:
-#   scripts/dalton/cli/build_named_cli.sh <identity.json> <output-dir> [git-ref]
+#   scripts/dalton/cli/build_named_cli.sh <identity.json> <output-dir> [git-ref] [file-name]
+#
+# Release assets: dalton-core (scripts/standalone/cli/identity.json) and
+# dalton-everflow (scripts/dalton/cli/identity.everflow.json); users rename the
+# file to `dalton` when installing.
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 <identity.json> <output-dir> [git-ref]" >&2
+  echo "Usage: $0 <identity.json> <output-dir> [git-ref] [file-name]" >&2
 }
 
-if [[ $# -lt 2 || $# -gt 3 ]]; then
+if [[ $# -lt 2 || $# -gt 4 ]]; then
   usage
   exit 2
 fi
@@ -18,6 +22,11 @@ fi
 IDENTITY_INPUT="$1"
 OUTPUT_INPUT="$2"
 GIT_REF="${3:-HEAD}"
+NAME="${4:-dalton}"
+if [[ ! "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "ERROR: invalid file name: ${NAME}" >&2
+  exit 2
+fi
 
 if [[ ! -f "$IDENTITY_INPUT" ]]; then
   echo "ERROR: identity file not found: ${IDENTITY_INPUT}" >&2
@@ -69,13 +78,13 @@ if [[ ! -f "$BUNDLE" ]]; then
   exit 1
 fi
 
-cp "$BUNDLE" "${OUTPUT_DIR}/dalton"
-chmod 755 "${OUTPUT_DIR}/dalton"
+cp "$BUNDLE" "${OUTPUT_DIR}/${NAME}"
+chmod 755 "${OUTPUT_DIR}/${NAME}"
 
 if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$OUTPUT_DIR" && sha256sum dalton > dalton.sha256)
+  (cd "$OUTPUT_DIR" && sha256sum "$NAME" > "${NAME}.sha256")
 else
-  (cd "$OUTPUT_DIR" && shasum -a 256 dalton > dalton.sha256)
+  (cd "$OUTPUT_DIR" && shasum -a 256 "$NAME" > "${NAME}.sha256")
 fi
 
-echo "Built ${OUTPUT_DIR}/dalton and ${OUTPUT_DIR}/dalton.sha256 from ${GIT_REF} (${COMMIT})"
+echo "Built ${OUTPUT_DIR}/${NAME} and ${OUTPUT_DIR}/${NAME}.sha256 from ${GIT_REF} (${COMMIT})"
