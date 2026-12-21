@@ -768,3 +768,100 @@ async def test_closing_message_clears_stale_awaiting_resume_when_quiescent():
     h.close_by_message.assert_awaited_once()
     h.post.assert_not_awaited()
     assert pointer.AWAITING_RESUME_FIELD not in cache.kv[keys.origin_key(ptc)]
+
+
+@pytest.mark.asyncio
+async def test_held_report_back_message_waits_for_quiescence_before_completed_steer():
+    """An active analyst turn that holds a ``report_back=True`` message via
+    ``watch_for_hold`` must not emit a premature ``completed`` report steer
+    while background work is still open on the analyst thread."""
+    from contextlib import asynccontextmanager
+
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.report_back import agent_message as agent_message_rb
+    from src.server.services.report_back import steer
+    from src.server.services.report_back.handoff import executor as handoff_executor
+
+    cache, dispatcher, ptc = _seeded()
+    msg_job = {
+        "hook_outbox_id": "msg-job-1",
+        "hook_type": "agent_message",
+        "conversation_thread_id": ptc,
+        "payload": {
+            "sender_thread_id": dispatcher,
+            "user_id": "u-1",
+            "report_back": "requested",
+        },
+    }
+
+    class _FakeSlot:
+        wired = True
+        dispatch_gen = "gen-hold-1"
+
+        def commit(self):
+            return None
+
+    @asynccontextmanager
+    async def _fake_reservation(_payload, _thread_id, _requested_from=None):
+        yield _FakeSlot()
+
+    with (
+        patch.object(
+            tl_db,
+            "get_run",
+            create_autospec(tl_db.get_run, return_value={"metadata": {}}),
+        ),
+        patch.object(
+            agent_message_rb,
+            "_reservation",
+            create_autospec(agent_message_rb._reservation, side_effect=_fake_reservation),
+        ),
+    ):
+        async with agent_message_rb.watch_for_hold("run-analyst", ptc, [msg_job]) as taking:
+            assert taking.watch is not None
+            assert taking.watch.home == dispatcher
+            await taking.held({"msg-job-1"})
+
+    owed = handoff_executor.OwedAnalystReport(
+        origin=cache.kv[keys.origin_key(ptc)],
+        dispatcher_thread_id=dispatcher,
+        analyst_thread_id=ptc,
+        final_status="completed",
+    )
+    report_job = _job(ptc, final_status="completed")
+    with (
+        patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
+        patch.object(
+            handoff_executor,
+            "analyst_report_verdict",
+            create_autospec(handoff_executor.analyst_report_verdict, return_value=owed),
+        ),
+        patch.object(
+            handoff_executor,
+            "summary_started",
+            create_autospec(handoff_executor.summary_started, return_value=False),
+        ),
+        patch.object(
+            handoff_executor,
+            "overtaking_run",
+            create_autospec(handoff_executor.overtaking_run, return_value=False),
+        ),
+        patch(
+            "src.server.database.runs.steers.has_live_hand_off",
+            create_autospec(
+                __import__(
+                    "src.server.database.runs.steers", fromlist=["has_live_hand_off"]
+                ).has_live_hand_off,
+                return_value=False,
+            ),
+        ),
+        patch.object(
+            handoff_executor,
+            "analyst_thread_quiescent",
+            create_autospec(handoff_executor.analyst_thread_quiescent, return_value=False),
+        ) as q_probe,
+    ):
+        offer = await steer._analyst_offer(report_job, dispatcher)
+
+    assert offer is None
+    q_probe.assert_awaited_once_with(ptc)

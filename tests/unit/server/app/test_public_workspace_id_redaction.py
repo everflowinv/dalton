@@ -156,9 +156,10 @@ async def test_replay_carries_no_account_values_from_the_secretary_tools(client)
 
 
 async def test_replay_blanks_the_report_back_prompt_naming_the_dispatch(client):
+    # DALTON-HOOK(sync-report-back-prompt): upstream wording updated in sync29
     report_back = (
-        "<system>\nThe analysis you dispatched (thread "
-        f"{_DISPATCHED_THREAD} in workspace {_DISPATCHED_WS}) has completed. "
+        "<system>\nThe work you sent to thread "
+        f"{_DISPATCHED_THREAD} in workspace {_DISPATCHED_WS} has completed. "
         "Use agent_output to retrieve and summarize the results for the user.\n"
         "</system>"
     )

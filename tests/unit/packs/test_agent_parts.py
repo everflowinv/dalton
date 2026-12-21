@@ -395,7 +395,7 @@ def _dalton_tool_names() -> frozenset[str]:
     # (manage_workspaces, manage_threads, agent_output) bound under computer-cli-tokens-off.
     return frozenset(
         name for reg in effective_dalton_tool_registry() for name in reg.tool_names
-    ) | frozenset({"manage_workspaces", "manage_threads", "agent_output"})
+    ) | frozenset({"manage_workspaces", "manage_threads", "agent_output", "list_message_agents"})
 
 
 def _dalton_expected_default_tools() -> list[str]:
@@ -1072,9 +1072,11 @@ def test_a_set_at_each_place_binds_beside_the_servers_own(installing):
 
     assert beside("probe_lead") == ["ShowWidget", "probe_lead", "Read"]
     assert beside("probe_before_plan") == ["schedule_wakeup", "probe_before_plan", "UpdatePlan"]
-    assert beside("probe_after_plan")[:2] == ["message_agent", "probe_after_plan"]
     # DALTON-HOOK(sync17-contract): Dalton tools append after LAST; probe_last is last among upstream tools.
+    # Dalton's list_message_agents rides beside message_agent, so neighbours are read among upstream tools.
     upstream_tools = [t for t in build.tools if t not in _dalton_tool_names()]
+    at = upstream_tools.index("probe_after_plan")
+    assert upstream_tools[at - 1 : at + 1] == ["message_agent", "probe_after_plan"]
     assert upstream_tools[-1] == "probe_last"
     exempt = build.exempt
     assert exempt.index("probe_lead") < exempt.index("WebSearch")

@@ -250,6 +250,26 @@ async def analyst_report_verdict(cache, job: dict) -> OwedAnalystReport | NotOwe
     )
 
 
+async def covering_gen(run_id, job_gen: str | None, origin_gen: str | None) -> str | None:
+    """The generation a report on ``run_id`` is consumed under, by its
+    summary turn or a live turn taking it in, and whatever clears its pair:
+    the origin's, when the run took that watch in too, else the one its job
+    carries. A run that took in more than one hand-off from a thread carries
+    one generation on its row but owns them all; the pair's origin holds the
+    newest reserved, and a clear under any other is fenced out of the
+    teardown that frees the thread's watch."""
+    from src.server.database.runs import lifecycle as tl_db
+
+    if (
+        origin_gen
+        and origin_gen != job_gen
+        and run_id
+        and await tl_db.run_has_dispatch_gen(str(run_id), origin_gen)
+    ):
+        return origin_gen
+    return job_gen
+
+
 async def _messages_to_dispatcher(
     analyst_thread_id: str, dispatcher_thread_id: str, run_id: str
 ) -> tuple[tuple[str, ...], bool, bool]:
@@ -292,7 +312,6 @@ async def execute_report_back(job: dict) -> None:
     destructive exit re-verifies the lease fence first — a stale owner must
     not tear down state the reclaiming owner is executing against.
     """
-    from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
     from src.server.ports.outbox import LEASE_SECONDS
     from src.utils.cache.redis_cache import get_cache_client
@@ -321,18 +340,7 @@ async def execute_report_back(job: dict) -> None:
         return
     origin, dispatcher_thread_id = owed.origin, owed.dispatcher_thread_id
     final_status = owed.final_status
-    # A run that took in more than one hand-off from this Home carries one
-    # generation on its row but owns them all; the pair's origin holds the
-    # newest one reserved, and a report under any other is fenced out of the
-    # teardown that frees Home's watch.
-    origin_gen = origin.get("dispatch_gen")
-    if (
-        origin_gen
-        and origin_gen != dispatch_gen
-        and job.get("run_id")
-        and await tl_db.run_has_dispatch_gen(str(job["run_id"]), origin_gen)
-    ):
-        dispatch_gen = origin_gen
+    dispatch_gen = await covering_gen(job.get("run_id"), dispatch_gen, origin.get("dispatch_gen"))
     user_id = origin.get("user_id")
     # DALTON-HOOK(handoff-keep-on-resumable): stamp awaiting_resume on the
     # handoff pair's authoritative ptc_origin state BEFORE any requeue, park,
@@ -1023,7 +1031,7 @@ async def report_message(
         else:
             pending = "未能列出具体条目"
         outcome_line = (
-            f"The analysis you dispatched (thread {thread} in {ws_label}) "
+            f"The work you sent to thread {thread} in {ws_label} "
             f"分析师回合已结束，但后台仍有工作未完成（{pending}），"
             "请勿当作已完成交付。"
         )
@@ -1035,7 +1043,7 @@ async def report_message(
 
             outcome += messaged_before_note(thread, _MESSAGED_BEFORE)
         outcome_line = (
-            f"The analysis you dispatched (thread {thread} in {ws_label}) "
+            f"The work you sent to thread {thread} in {ws_label} "
             f"{outcome}"
         )
     # DALTON-HOOK(handoff-keep-on-resumable): tell Home when a failed analyst
