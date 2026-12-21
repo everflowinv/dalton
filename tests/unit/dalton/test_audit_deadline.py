@@ -269,6 +269,146 @@ async def test_dalton_complete_past_deadline_never_claims_or_fails_journal(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["before_send_timeout_check", "pre_send_model_gate"])
+async def test_dalton_complete_deadline_before_send_settles_journal_without_provider_event(
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    """When the deadline expires after claim but before any upstream send,
+    complete_journal_failed settles the row as failed/deadline while no
+    journal_fail provider error event is recorded."""
+    from src.dalton.llm import complete as complete_mod
+    from src.server.services.llm.service import LLMService
+
+    clock = [1000.0]
+
+    def _monotonic() -> float:
+        return clock[0]
+
+    monkeypatch.setattr(
+        complete_mod.time,
+        "monotonic",
+        create_autospec(complete_mod.time.monotonic, side_effect=_monotonic),
+    )
+    monkeypatch.setattr(
+        complete_mod,
+        "inspect_journal_state",
+        create_autospec(complete_mod.inspect_journal_state, return_value=("proceed", None)),
+    )
+    claim = create_autospec(
+        complete_mod.claim_journal_invocation,
+        return_value=("claimed", {"attempt": 1}),
+    )
+    fail = create_autospec(complete_mod.complete_journal_failed, return_value={"state": "failed"})
+    record_event = create_autospec(complete_mod.record_provider_event, return_value=None)
+    monkeypatch.setattr(complete_mod, "claim_journal_invocation", claim)
+    monkeypatch.setattr(complete_mod, "complete_journal_failed", fail)
+    monkeypatch.setattr(complete_mod, "record_provider_event", record_event)
+    monkeypatch.setattr(
+        complete_mod,
+        "resolve_model_billing_and_provider",
+        create_autospec(
+            complete_mod.resolve_model_billing_and_provider,
+            return_value=("oauth", "claude-oauth"),
+        ),
+    )
+
+    upstream_sent = False
+    llm_service = create_autospec(LLMService, instance=True)
+
+    async def _complete(**_kwargs: Any) -> tuple[str, dict[str, int]]:
+        nonlocal upstream_sent
+        clock[0] = 1000.05
+        await complete_mod.notify_resolved_complete_model("some-oauth-model")
+        upstream_sent = True
+        return "never-sent", {}
+
+    llm_service.complete.side_effect = _complete
+
+    async def _slow_resolve_service(svc: Any) -> Any:
+        if stage == "before_send_timeout_check":
+            clock[0] = 1000.05
+        return svc
+
+    monkeypatch.setattr(
+        complete_mod,
+        "_resolve_llm_service",
+        create_autospec(complete_mod._resolve_llm_service, side_effect=_slow_resolve_service),
+    )
+
+    result = await complete_mod.dalton_complete(
+        llm_service,
+        user_id="u1",
+        user_prompt="ping",
+        model="some-oauth-model",
+        deadline=1000.04,
+    )
+    assert upstream_sent is False
+    assert result.ok is False
+    assert result.status == "failed"
+    assert result.error_kind == "deadline"
+    claim.assert_called_once()
+    fail.assert_called_once()
+    assert fail.call_args.kwargs["state"] == "failed"
+    assert fail.call_args.kwargs["error_kind"] == "deadline"
+    record_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_dalton_complete_sent_failure_still_records_journal_fail_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When an upstream call is actually sent and fails, both the journal row
+    and the journal_fail provider error event are recorded."""
+    from src.dalton.llm import complete as complete_mod
+    from src.server.services.llm.service import LLMService
+
+    monkeypatch.setattr(
+        complete_mod,
+        "inspect_journal_state",
+        create_autospec(complete_mod.inspect_journal_state, return_value=("proceed", None)),
+    )
+    claim = create_autospec(
+        complete_mod.claim_journal_invocation,
+        return_value=("claimed", {"attempt": 1}),
+    )
+    fail = create_autospec(complete_mod.complete_journal_failed, return_value={"state": "indeterminate"})
+    record_event = create_autospec(complete_mod.record_provider_event, return_value=1)
+    monkeypatch.setattr(complete_mod, "claim_journal_invocation", claim)
+    monkeypatch.setattr(complete_mod, "complete_journal_failed", fail)
+    monkeypatch.setattr(complete_mod, "record_provider_event", record_event)
+    monkeypatch.setattr(
+        complete_mod,
+        "resolve_model_billing_and_provider",
+        create_autospec(
+            complete_mod.resolve_model_billing_and_provider,
+            return_value=("oauth", "claude-oauth"),
+        ),
+    )
+
+    llm_service = create_autospec(LLMService, instance=True)
+
+    async def _failing_complete(**_kwargs: Any) -> tuple[str, dict[str, int]]:
+        raise RuntimeError("upstream boom")
+
+    llm_service.complete.side_effect = _failing_complete
+
+    result = await complete_mod.dalton_complete(
+        llm_service,
+        user_id="u1",
+        user_prompt="ping",
+        model="some-oauth-model",
+    )
+    assert result.ok is False
+    assert "upstream boom" in (result.error or "")
+    claim.assert_called_once()
+    fail.assert_called_once()
+    assert "upstream boom" in (fail.call_args.kwargs.get("error_text") or "")
+    record_event.assert_called_once()
+    assert record_event.call_args.args[:2] == ("claude-oauth", "journal_fail")
+
+
+@pytest.mark.asyncio
 async def test_assist_past_deadline_stops_fallback_queries(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

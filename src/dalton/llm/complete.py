@@ -3228,7 +3228,14 @@ async def _dalton_complete_impl(
                         type(exc).__name__,
                         type(journal_exc).__name__,
                     )
-            if provider and record_provider_events:
+            deadline_before_send = (
+                isinstance(exc, DeadlineBeforeSendError)
+                and target_state == "failed"
+                and not llm_call_completed
+                and sent_calls == 0
+                and not has_usage
+            )
+            if provider and record_provider_events and not deadline_before_send:
                 await record_provider_event(
                     provider,
                     "journal_fail",
