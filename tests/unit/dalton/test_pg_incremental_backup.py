@@ -2176,7 +2176,7 @@ def test_shell_entrypoints_help_and_stubbed_end_to_end(tmp_path: Path) -> None:
 
 
 def test_prod_verify_mount_rejects_off_mount_backup_root_and_cross_device_staging(tmp_path: Path) -> None:
-    backup_lib_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "backup_lib.py"
+    backup_lib_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "backup_lib.py"
     backup_lib = _load_module("backup_lib_mount_test", backup_lib_path)
 
     # 1. verify-mount CLI parses multiple paths in one --target-path AND repeated --target-path flags
@@ -2669,12 +2669,12 @@ def test_pg_basebackup_launchd_plist_template_valid_and_staggered(tmp_path: Path
     assert old_sched == {"Weekday": 0, "Hour": 13, "Minute": 0}
 
     data_backup_plist = plistlib.loads(
-        (REPO_ROOT / "scripts/dalton/ops/launchd/com.dalton.data-backup.plist.template").read_bytes()
+        (REPO_ROOT / "scripts/dalton/ops/prod/launchd/com.dalton.data-backup.plist.template").read_bytes()
     )
     assert data_backup_plist["StartCalendarInterval"] == {"Weekday": 0, "Hour": 14, "Minute": 0}
 
     db_offsite_plist = plistlib.loads(
-        (REPO_ROOT / "scripts/dalton/ops/launchd/com.dalton.db-offsite.plist.template").read_bytes()
+        (REPO_ROOT / "scripts/dalton/ops/prod/launchd/com.dalton.db-offsite.plist.template").read_bytes()
     )
     assert db_offsite_plist["StartCalendarInterval"] == {"Weekday": 0, "Hour": 17, "Minute": 30}
 

@@ -18,7 +18,7 @@ _DALTON_LAST_ERR_CMD=""
 export PATH="${PATH:+${PATH}:}/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 OPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT_DEFAULT="$(cd "${OPS_DIR}/../../.." && pwd)"
+REPO_ROOT_DEFAULT="$(cd "${OPS_DIR}/../../../.." && pwd)"
 BACKUP_LIB="${OPS_DIR}/backup_lib.py"
 
 resolve_python_bin() {

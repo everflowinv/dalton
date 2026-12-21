@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from scripts.dalton.research_runtime.host_runner import helpers as rb
-from scripts.dalton.ops import model_availability_watch as watch_cli
+from scripts.dalton.ops.prod import model_availability_watch as watch_cli
 from src.dalton.app.internal_model_availability_router import (
     internal_model_availability_router,
 )
@@ -71,7 +71,7 @@ def test_t87_manifest_entry_and_bridge_acceptance(tmp_path: Path) -> None:
     # Resolve the relative script path from the host runner's configured cwd against REPO_ROOT.
     repo_root = Path(__file__).resolve().parents[3]
     resolved_script = (repo_root / entry.cwd / spec["command_argv"][1]).resolve()
-    assert resolved_script == (repo_root / "scripts/dalton/ops/model_availability_watch.py").resolve()
+    assert resolved_script == (repo_root / "scripts/dalton/ops/prod/model_availability_watch.py").resolve()
     assert resolved_script.is_file()
 
 

@@ -14,7 +14,7 @@ PROD_DIR = OPS_DIR / "prod"
 DATA_BACKUP_SH = PROD_DIR / "data_backup.sh"
 BACKUP_SH = PROD_DIR / "backup.sh"
 DOTENV_SH = PROD_DIR / "_dotenv.sh"
-BACKUP_LIB = OPS_DIR / "backup_lib.py"
+BACKUP_LIB = PROD_DIR / "backup_lib.py"
 
 
 def _make_env_capture_python(tmp_path: Path, capture_file: Path) -> Path:

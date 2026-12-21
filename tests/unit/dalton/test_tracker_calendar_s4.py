@@ -42,7 +42,7 @@ def _load_probe_module() -> Any:
     cached = sys.modules.get(mod_name)
     if cached is not None:
         return cached
-    probe_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "gws_migration_probe.py"
+    probe_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "gws_migration_probe.py"
     spec = importlib.util.spec_from_file_location(mod_name, probe_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

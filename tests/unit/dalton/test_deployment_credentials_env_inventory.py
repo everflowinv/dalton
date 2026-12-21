@@ -299,7 +299,7 @@ def _scan_scripts_python_env_keys() -> dict[str, list[str]]:
     paths = list((REPO_ROOT / "scripts" / "standalone").rglob("*.py"))
     paths.extend(
         [
-            REPO_ROOT / "scripts" / "dalton" / "ops" / "backup_lib.py",
+            REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "backup_lib.py",
             REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "export_ops_status.py",
             REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "local_backup_set.py",
             REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "offsite_sync.py",

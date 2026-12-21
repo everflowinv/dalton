@@ -7,7 +7,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>__REPO_ROOT__/scripts/dalton/ops/dalton_config_git_backup.sh</string>
+        <string>__REPO_ROOT__/scripts/dalton/ops/prod/dalton_config_git_backup.sh</string>
     </array>
     <key>WorkingDirectory</key>
     <string>__REPO_ROOT__</string>

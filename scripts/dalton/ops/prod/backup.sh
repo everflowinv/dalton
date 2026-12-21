@@ -12,9 +12,8 @@ umask 077
 export PATH="/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../../.." && pwd)}"
-BACKUP_LIB="${OPS_DIR}/backup_lib.py"
+BACKUP_LIB="${SCRIPT_DIR}/backup_lib.py"
 LOCAL_BACKUP_SET_PY="${SCRIPT_DIR}/local_backup_set.py"
 # shellcheck source=scripts/dalton/ops/prod/_dotenv.sh
 source "${SCRIPT_DIR}/_dotenv.sh"

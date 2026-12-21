@@ -2,7 +2,7 @@
 """Everflow production offsite weekly baseline + daily delta helper (§3.1 step 4).
 
 Lives under ``scripts/dalton/ops/prod/`` (Everflow-only). Reuses
-``src.dalton.consistent_backup`` for version selection and ``scripts.dalton.ops.backup_lib``
+``src.dalton.consistent_backup`` for version selection and ``scripts.dalton.ops.prod.backup_lib``
 for weekly date-directory pruning.
 """
 
@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from src.dalton.consistent_backup import (
     ArchivedObjectRecord,
     BucketArchiveSpec,

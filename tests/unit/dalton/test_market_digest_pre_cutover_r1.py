@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "scripts" / "dalton"
 RUNTIME_SCRIPTS_DIR = SCRIPTS_DIR / "research_runtime" / "scripts"
 CLI_SCRIPT = SCRIPTS_DIR / "research_runtime" / "skills" / "market-digest" / "scripts" / "market_digest_cli.py"
-PROBE_SCRIPT = SCRIPTS_DIR / "ops" / "gws_migration_probe.py"
+PROBE_SCRIPT = SCRIPTS_DIR / "ops" / "prod" / "gws_migration_probe.py"
 
 
 def _load_module(name: str, path: Path) -> Any:

@@ -32,7 +32,7 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from scripts.dalton.ops.prod import local_backup_set
 from src.dalton import consistent_backup, storage_bucket_rules, storage_refs
 
@@ -210,7 +210,7 @@ def test_backup_sh_exports_allowlisted_dotenv_keys_and_fails_loud_on_parse_error
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
     shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
-    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
+    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/prod/backup_lib.py", prod_dir / "backup_lib.py")
     shutil.copy2(
         REPO_ROOT / "scripts/dalton/ops/prod/offsite_sync.py",
         prod_dir / "offsite_sync.py",
@@ -865,7 +865,7 @@ def test_backup_sh_legacy_mode_and_custom_prune_script_from_dotenv_only(
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
     shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
-    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
+    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/prod/backup_lib.py", prod_dir / "backup_lib.py")
 
     # Sentinel: consistent-mode script must NOT be invoked when .env selects legacy
     consistent_marker = tmp_path / "consistent_invoked.marker"
@@ -1697,7 +1697,7 @@ def test_backup_sh_fails_clearly_without_venv_when_python_lacks_dotenv_including
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
     shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
-    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
+    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/prod/backup_lib.py", prod_dir / "backup_lib.py")
 
     # Isolated Python wrapper guaranteed to fail `import dotenv` regardless of host site-packages
     no_dotenv_py = tmp_path / "python-no-dotenv"
@@ -1803,7 +1803,7 @@ def test_backup_sh_fails_clearly_without_venv_when_python_lacks_dotenv_including
     venv_prod.mkdir(parents=True)
     shutil.copy2(PROD_BACKUP_SH, venv_prod / "backup.sh")
     shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), venv_prod / "_dotenv.sh")
-    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", venv_ops / "backup_lib.py")
+    shutil.copy2(REPO_ROOT / "scripts/dalton/ops/prod/backup_lib.py", venv_prod / "backup_lib.py")
     (venv_bin / "python").symlink_to(Path(sys.executable))
     (repo_with_venv / ".env").write_text(
         "POSTGRES_USER=dalton\nDALTON_BACKUP_SET_MODE=legacy\n", encoding="utf-8"

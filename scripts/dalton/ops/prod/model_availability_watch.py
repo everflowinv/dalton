@@ -24,7 +24,7 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8962"
 OPS_ALERT_CODE = "model_unavailable"

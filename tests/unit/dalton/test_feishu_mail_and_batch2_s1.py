@@ -68,7 +68,7 @@ def _load_probe_module() -> Any:
     cached = sys.modules.get(mod_name)
     if cached is not None:
         return cached
-    probe_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "gws_migration_probe.py"
+    probe_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "gws_migration_probe.py"
     spec = importlib.util.spec_from_file_location(mod_name, probe_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -1156,7 +1156,7 @@ async def test_r3_m5_feishu_mail_callback_and_refresh_reject_send_write_scopes(
 def test_probe_parser_rejects_abbreviated_env_file_option() -> None:
     """D9 merge review: `--env` / `--env-f` must not be accepted as abbreviations of
     `--env-file`, since the pre-scan that aborts on unreadable env files only knows the full name."""
-    from scripts.dalton.ops import gws_migration_probe as probe
+    from scripts.dalton.ops.prod import gws_migration_probe as probe
 
     parser = probe.build_parser()
     for abbreviated in ("--env", "--env-f"):

@@ -6,7 +6,7 @@
 
 SCRIPT_NAME="dalton_config_git_backup"
 OPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=scripts/dalton/ops/_common.sh
+# shellcheck source=scripts/dalton/ops/prod/_common.sh
 source "${OPS_DIR}/_common.sh"
 
 TMP_DIR=""

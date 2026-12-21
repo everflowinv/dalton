@@ -30,7 +30,7 @@ import sys
 import time
 from typing import Any, Literal
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -740,7 +740,7 @@ async def run_mail_shadow_streak_check(
         schedules, outcomes = await _query()
 
     runtime_scripts = str(
-        (Path(__file__).resolve().parents[3] / "scripts" / "dalton" / "research_runtime" / "scripts").resolve()
+        (Path(__file__).resolve().parents[4] / "scripts" / "dalton" / "research_runtime" / "scripts").resolve()
     )
     if runtime_scripts not in sys.path:
         sys.path.insert(0, runtime_scripts)

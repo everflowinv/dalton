@@ -32,7 +32,7 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from scripts.dalton.ops import backup_lib
+from scripts.dalton.ops.prod import backup_lib
 from scripts.dalton.ops.prod import local_backup_set
 from scripts.standalone import consistent_backup as standalone_cb
 from src.dalton import consistent_backup, storage_refs

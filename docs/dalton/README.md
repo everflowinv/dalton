@@ -80,8 +80,8 @@
 ## 其他目录 README
 
 - [config/dalton/README.md](../../config/dalton/README.md)：标准化公司覆盖名单 `coverage.yaml` 的维护与生成说明。
-- [scripts/dalton/ops/README.md](../../scripts/dalton/ops/README.md)：GitHub 配置加密备份和 Google Drive 流式加密备份运维手册。
-- [scripts/dalton/ops/prod/README.md](../../scripts/dalton/ops/prod/README.md)：Everflow 生产部署与专项运维操作手册索引。
+- [scripts/dalton/ops/README.md](../../scripts/dalton/ops/README.md)：两种安装共用的运维工具。
+- [scripts/dalton/ops/prod/README.md](../../scripts/dalton/ops/prod/README.md)：Everflow 生产部署、异地加密备份与专项运维操作手册。
 - [plugins/dalton_sec/README.md](../../plugins/dalton_sec/README.md)：公开美股 SEC EDGAR XBRL 财报 MCP 插件（`dalton_sec` stdio 服务，Apache-2.0）。
 - [plugins/dalton_macro/README.md](../../plugins/dalton_macro/README.md)：公开宏观数据（FRED 与美国财政部）MCP 插件（`dalton_macro` stdio 服务）。
 - [plugins/dalton_company_wiki/README.md](../../plugins/dalton_company_wiki/README.md)：公司 Wiki 检索 MCP 插件（`dalton_company_wiki`，连开源研究宿主）。

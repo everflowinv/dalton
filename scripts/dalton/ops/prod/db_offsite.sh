@@ -11,10 +11,9 @@
 
 SCRIPT_NAME="dalton_db_offsite"
 PROD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPS_DIR="$(cd "${PROD_DIR}/.." && pwd)"
 OFFSITE_SYNC_PY="${PROD_DIR}/offsite_sync.py"
-# shellcheck source=scripts/dalton/ops/_common.sh
-source "${OPS_DIR}/_common.sh"
+# shellcheck source=scripts/dalton/ops/prod/_common.sh
+source "${PROD_DIR}/_common.sh"
 
 RUN_TMP_DIR=""
 CURRENT_PARTIAL_OBJ=""

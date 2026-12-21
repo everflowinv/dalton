@@ -48,7 +48,7 @@
 | 研究宿主转发 | `scripts/dalton/research_runtime/host_connectors/office.py:401-415, 962-1061` | 按人同步直连 `dalton_calendar`；第 4 步删除已无调用方的 `official_mcp` 转发；日历的 `legacy_gws` 转发与 `gcal` 路由于 2026-12-18 切换后一并移除。 |
 | 名单准备 | `src/dalton/watchlist/task_owner.py:110-128, 201-207, 575-760` | 仅在此文件支持个人财报任务（含 `external`），按 `automation.user_id` 查覆盖或按 `tickers` 渲染隔离文件；市场复用 `infer_market` / `infer_ticker_market`；`_is_company_home_workspace` 保持原样。 |
 | 前端与错误码 | `web/src/pages/Settings/panels/dalton/PersonalIntegrationsCard.tsx`、`personalIntegrationsApi.ts`、`feishu_mail_proxy_codes.py:96` | 第 3 步清理单属主专属控件与旧错误码，Google 与飞书统一使用卡片已有个人日历写权限入口。 |
-| 技能、探针与手册 | `plugins/dalton/skills/dalton-richard-earnings/`、`scripts/dalton/ops/gws_migration_probe.py:915-1049, 2840-2854, 2950-2985`、Runbook 与文档 | 抽象为 `dalton-earnings-calendar-sync`；第 4 步删除旧技能目录和探针里的日历子命令，探针只保留邮件排空与影子对账。 |
+| 技能、探针与手册 | `plugins/dalton/skills/dalton-richard-earnings/`、`scripts/dalton/ops/prod/gws_migration_probe.py:915-1049, 2840-2854, 2950-2985`、Runbook 与文档 | 抽象为 `dalton-earnings-calendar-sync`；第 4 步删除旧技能目录和探针里的日历子命令，探针只保留邮件排空与影子对账。 |
 
 ---
 
@@ -180,7 +180,7 @@ flowchart TD
 2. **复用已有规则与通用概念（清单第 16、21 条）**：市场判断复用 `infer_market` / `infer_ticker_market`，代码规范化复用 `normalize_tickers_input`，能力映射复用 `personal_integration_capability(provider, "calendar")`，写权限复用 `is_calendar_write_authorized`，执行校验复用 `lock_report_execution` + `check_execution_identity`；核心只认 `user_id`、`automation_id`、`provider`、`calendar_id`、`tickers` 与 `writes_tracker_calendar: true`，零人名、零公司名、零群 ID。
 3. **声明式插件与能力唯一真源（清单第 20、22 条）**：形态只用 `src.dalton.profile`，能力只用 `src.dalton.capabilities`，前端只用 `useCapabilities()`；技能通过 frontmatter `writes_tracker_calendar: true` 与 `visible_with_capabilities` 声明。
 4. **渠道解耦与最小上游钩子（清单第 21、24 条）**：Google 协议归 `google_calendar.py`，飞书协议归 `feishu_calendar.py`，`tracker_calendar.py` 只做授权、受管标记与分派；上游 `src/server/services/automations/lifecycle.py` 仅留 1 行 `DALTON-HOOK(earnings-calendar-binding)` 调用；零新增数据库迁移。
-5. **运维脚本分层（清单第 26 条）**：生产切换已于 2026-12-18 完成，一次性切换脚本与手册已移除；邮件通道探针位于 `scripts/dalton/ops/gws_migration_probe.py`，独立核心脚本在 `scripts/standalone/`。
+5. **运维脚本分层（清单第 26 条）**：生产切换已于 2026-12-18 完成，一次性切换脚本与手册已移除；邮件通道探针位于 `scripts/dalton/ops/prod/gws_migration_probe.py`，独立核心脚本在 `scripts/standalone/`。
 
 ---
 
@@ -304,7 +304,7 @@ cd web && pnpm exec vitest run \
 4. `src/dalton/integrations/tracker_calendar.py`（删除 `authorize_tracker_calendar_execution`、旧单属主路径与 `DALTON_GCAL_CALENDAR_ID` 兜底）
 5. `src/dalton/app/tracker_calendar_router.py`（已于 2026-12-18 切换到每人独立财报任务后整文件删除，不再保留日历 `legacy_gws` 转发；宿主机 `office.py` 的 `gcal` 与探针日历子命令亦同步移除）
 6. `scripts/dalton/research_runtime/host_connectors/office.py`（删除已无调用方的 `official_mcp` 转发分支）
-7. `scripts/dalton/ops/gws_migration_probe.py`（删除日历相关子命令与 `drain --target calendar`，探针只保留邮件排空 `drain --target mail` 与 `mail-shadow-streak`）
+7. `scripts/dalton/ops/prod/gws_migration_probe.py`（删除日历相关子命令与 `drain --target calendar`，探针只保留邮件排空 `drain --target mail` 与 `mail-shadow-streak`）
 8–10. 删除旧技能目录 `plugins/dalton/skills/dalton-richard-earnings/{SKILL.md,scripts/richard_earnings.py,references/watchlist_universe.json}`（连同删除旧脚本里的事件生成）
 
 **验收测试命令**：

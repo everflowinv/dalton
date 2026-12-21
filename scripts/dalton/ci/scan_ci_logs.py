@@ -2,7 +2,7 @@
 """Scan CI logs and upload artifacts for leaked `.env` secrets and one-time runtime tokens.
 
 Uses the exact same ``python-dotenv`` (``dotenv_values(..., interpolate=True)``) parser as
-``scripts/dalton/ops/backup_lib.py`` so expanded values are included in the scan vocabulary
+``scripts/dalton/ops/prod/backup_lib.py`` so expanded values are included in the scan vocabulary
 and any unparseable credential source blocks upload fail-closed.
 Never prints or returns any secret value — only offending file paths and key names.
 """
@@ -27,7 +27,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.dalton.ops.backup_lib import DotenvParseError, parse_dotenv_file  # noqa: E402
+from scripts.dalton.ops.dotenv_strict import DotenvParseError, parse_dotenv_file  # noqa: E402
 
 KNOWN_SECRET_ENV_KEYS: frozenset[str] = frozenset(
     {
