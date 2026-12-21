@@ -2456,8 +2456,15 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
     ):
         assert candidate in metadata, candidate
         assert metadata[candidate]["plain_language"] == expected_ratings[candidate][2], candidate
-    # Antigravity fallback stays on Opus 5.5 medium and retains its rating.
-    assert metadata["claude-opus-5-5-medium-oauth"]["plain_language"] == 4
+    # The Antigravity Opus 5.5 rows (setup fallback) keep their exact calibrated ratings.
+    for key, (exp_int, exp_spd, exp_pln) in {
+        "claude-opus-5-5-low-oauth": (5, 3, 4),
+        "claude-opus-5-5-medium-oauth": (5, 3, 4),
+        "claude-opus-5-5-high-oauth": (5, 2, 4),
+    }.items():
+        entry = mc.get_model_config(key)
+        assert entry is not None, key
+        assert (entry["intelligence"], entry["speed"], entry["plain_language"]) == (exp_int, exp_spd, exp_pln), key
 
     # Non-five-series models must not carry plain_language.
     for other in ("gemini-4-hydrogen-low-oauth", "claude-sonnet-5-5-oauth", "claude-sonnet-5-6-oauth", "grok-4.7-oauth"):

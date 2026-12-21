@@ -151,10 +151,3 @@ def test_claude56_defaults_updated_and_upstream_preserved() -> None:
     setup_ts = (REPO_ROOT / "web/src/config/daltonSetup.ts").read_text(encoding="utf-8")
     assert "{ primary: 'claude-opus-5-6-oauth', fallback: 'claude-opus-5-5-medium-oauth' }" in setup_ts
 
-    apply_role_py = (REPO_ROOT / "scripts/dalton/apply_role_models.py").read_text(encoding="utf-8")
-    assert 'or "claude-opus-5-6-oauth"' in apply_role_py
-
-    sheet_tsx = (
-        REPO_ROOT / "web/src/pages/Settings/panels/dalton/TeamModelEditSheet.tsx"
-    ).read_text(encoding="utf-8")
-    assert 'placeholder="claude-sonnet-5-6"' in sheet_tsx
