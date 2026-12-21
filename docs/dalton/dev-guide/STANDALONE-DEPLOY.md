@@ -782,6 +782,36 @@ bash scripts/standalone/pg_incremental_restore.sh --work-dir /opt/dalton --targe
 
 ### 6.3 平滑升级与回滚
 
+#### 最常用的升级命令
+
+从首批发行版（`#480`，仍使用 Redis 7.4）升级时，改走下文「从 `#480`（Batch 1）首次升级与 Redis 7.4 → Valkey 8 卷迁移」的专用流程。
+
+先下载并校验新版本发行包（替换为实际版本与地址）：
+
+```bash
+curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz &&
+  curl -fsSLO <发行包下载地址>/dalton-core-<版本>.tar.gz.sha256 &&
+  sha256sum -c dalton-core-<版本>.tar.gz.sha256
+```
+
+看到 `dalton-core-<版本>.tar.gz: OK` 后再继续。发行方只提供 `.tar.gz` 时，确认本次下载成功后，向发行方索取校验值并用 `sha256sum dalton-core-<版本>.tar.gz` 比对一致后继续。
+
+接着解压到新建的临时目录，并在新包目录里运行升级脚本（指向现有部署目录与备份目录）：
+
+```bash
+NEW_DIR="$(mktemp -d)" &&
+  tar -xzf dalton-core-<版本>.tar.gz --strip-components=1 -C "$NEW_DIR" &&
+  cd "$NEW_DIR" &&
+  bash scripts/standalone/upgrade.sh \
+    --work-dir /opt/dalton \
+    --release-dir "$NEW_DIR" \
+    --backup-dir /var/backups/dalton
+# 也可以改为传入原压缩包（与 --release-dir 二选一）：
+#   --release-tar /path/to/dalton-core-<版本>.tar.gz
+# 使用企业自有或私有 CA 签发的 HTTPS 证书时，加上：
+#   --ca-file /etc/dalton/ca.pem
+```
+
 `scripts/standalone/upgrade.sh` 按以下安全顺序执行原地升级：
 
 1. 先在临时目录解压并校验新版本发行包（不修改部署目录）；
