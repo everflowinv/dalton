@@ -776,7 +776,7 @@ async def list_models(response: Response):
         if (cap := spec.capability(CAPABILITY_SEARCH)) is not None
     }
     # DALTON-HOOK(search-providers-configured): only list search providers with a runtime adapter and credentials
-    from src.dalton.web_search_spec import filter_available_search_providers
+    from src.dalton.web_search_spec import filter_available_search_providers, search_provider_display_names
     search_providers = filter_available_search_providers(search_providers)
     # DALTON-HOOK(standalone-core): mark text-only models so core setup excludes non-tool models
     # DALTON-HOOK(team-model-catalog): bind catalog billing metadata and annotate tool-calling & price-source
@@ -815,6 +815,7 @@ async def list_models(response: Response):
         # from the same compiled_catalog as X-Dalton-Catalog-Revision.
         "task_cost_baseline": task_cost_baseline(costs=compiled_catalog.task_costs),
         "search_providers": search_providers,
+        "search_provider_names": search_provider_display_names(),  # DALTON-HOOK(search-providers-configured)
         "provider_catalog": build_provider_catalog(config),
         "key_candidates": build_key_candidates(config),
         # A pick from a gateway's list is tuned as the built-in it matched.

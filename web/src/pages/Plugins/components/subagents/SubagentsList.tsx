@@ -7,6 +7,7 @@ import { ConfirmStrip, HeaderButton } from '@/components/mcp/McpPrimitives';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/use-toast';
 import { useAllModels } from '@/hooks/useAllModels';
+import { searchProviderDisplayName } from '@/lib/dalton/searchProviderDisplayName'; // DALTON-HOOK(search-providers-configured)
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
 import { usePlugins } from '@/hooks/usePlugins';
 import {
@@ -180,7 +181,7 @@ export function SubagentsList() {
     keptKey: 'plugins:bulk.keptBuiltInSubagents',
   });
 
-  const providerName = (name: string) => models.searchProviders?.[name]?.display_name ?? name;
+  const providerName = (name: string) => searchProviderDisplayName(models, name); // DALTON-HOOK(search-providers-configured)
 
   function confirmPending() {
     if (!pending) return;

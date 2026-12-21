@@ -142,6 +142,25 @@ def is_search_provider_available(
     return _provider_has_credentials(spec, environ=environ)
 
 
+def search_provider_display_names() -> dict[str, str]:
+    """Return display names for all declared search providers, regardless of credentials or default engine.
+
+    Reads the base manifest (``web_providers.json``) plus Dalton's ``gemini_grounding``
+    declaration directly, so unconfigured or standby providers still show readable labels.
+    """
+    from src.tools.web.manifest import _load_base_web_providers
+
+    base = _load_base_web_providers()
+    names = {
+        name: spec.display_name
+        for name, spec in base.items()
+        if spec.capability(CAPABILITY_SEARCH) is not None
+    }
+    gemini_spec = _build_gemini_grounding_spec()
+    names.setdefault(gemini_spec.name, gemini_spec.display_name)
+    return names
+
+
 def filter_available_search_providers(
     providers: Mapping[str, Any],
     *,

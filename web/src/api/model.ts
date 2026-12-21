@@ -32,6 +32,8 @@ export interface ModelsResponse {
   system_defaults: SystemDefaults;
   compaction_profiles: CompactionProfileCatalog;
   search_providers: SearchProviderCatalog;
+  // DALTON-HOOK(search-providers-configured): display names for all manifest search providers (including unconfigured)
+  search_provider_names?: Record<string, string>;
   /** Every provider a key, sign-in or local server can be connected for. */
   provider_catalog: ProviderCatalogEntry[];
   /** Where a turn looks for each provider's stored key. */
