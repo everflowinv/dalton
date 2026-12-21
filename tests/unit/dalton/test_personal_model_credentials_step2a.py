@@ -625,12 +625,12 @@ async def test_team_credential_get_endpoints_require_admin_web_session(
     _set_multi_user_mode(monkeypatch, auth_mode="local")
     service_token = "svc-secret-token-for-team-get-test-1234567890"
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", service_token)
-    from src.dalton import capabilities as capabilities_mod
+    from src.dalton.capability_parts import guards as capability_guards
 
     monkeypatch.setattr(
-        capabilities_mod,
+        capability_guards,
         "has_capability",
-        create_autospec(capabilities_mod.has_capability, return_value=True),
+        create_autospec(capability_guards.has_capability, return_value=True),
     )
 
     from src.dalton.app import oauth_native as oauth_native_app
