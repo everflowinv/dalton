@@ -603,7 +603,7 @@ export function DaltonBudgetCard() {
                   onChange={(e) => setSelectedWorkspaceId(e.target.value)}
                   aria-label={t('settings:dalton.budget.workspaceSelectPlaceholder')}
                   data-testid="dalton-budget-workspace-select"
-                  className="w-full md:w-56 h-9 md:h-8 text-xs"
+                  className="w-full md:w-56 md:[&>select]:h-8 text-xs"
                 >
                   <option value="">{t('settings:dalton.budget.workspaceSelectPlaceholder')}</option>
                   {workspaces.map((ws) => (

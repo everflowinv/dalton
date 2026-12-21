@@ -293,6 +293,7 @@ describe('useSubagentTabs — workflow-child transcript hydration', () => {
 
     await waitFor(() => expect(rendered.result.current.runs.get('run-9')).toEqual({
       taskId: 'task:q2Wn8r',
+      runId: 'run-9', // DALTON-HOOK(subagent-upstream-failure)
       startedAtMs: 1_000,
       finishedAtMs: 4_000,
       model: { id: 'glm-5.3-cn', provider: 'z-ai-cn' },

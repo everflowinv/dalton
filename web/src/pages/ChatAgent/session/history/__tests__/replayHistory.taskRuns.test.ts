@@ -59,8 +59,8 @@ describe('history replay: each launch\'s run', () => {
       taskArtifact('launch-2', { action: 'resumed', status: 'running', task_run_id: 'run-2', started_ms: 5_000 }),
     ]);
     expect(runs).toEqual({
-      'run-1': { taskId: 'task:T1', launchToolCallId: 'launch-1', startedAtMs: 1_000, finishedAtMs: 3_000, model: GLM },
-      'run-2': { taskId: 'task:T1', launchToolCallId: 'launch-2', startedAtMs: 5_000 },
+      'run-1': { taskId: 'task:T1', runId: 'run-1', launchToolCallId: 'launch-1', startedAtMs: 1_000, finishedAtMs: 3_000, model: GLM }, // DALTON-HOOK(subagent-upstream-failure)
+      'run-2': { taskId: 'task:T1', runId: 'run-2', launchToolCallId: 'launch-2', startedAtMs: 5_000 }, // DALTON-HOOK(subagent-upstream-failure)
     });
   });
 
@@ -75,7 +75,7 @@ describe('history replay: each launch\'s run', () => {
       }),
     ]);
     expect(runs).toEqual({
-      'run-1': { taskId: 'task:T1', launchToolCallId: 'launch-1', startedAtMs: 5_000, finishedAtMs: 8_000 },
+      'run-1': { taskId: 'task:T1', runId: 'run-1', launchToolCallId: 'launch-1', startedAtMs: 5_000, finishedAtMs: 8_000 }, // DALTON-HOOK(subagent-upstream-failure)
     });
   });
 
@@ -98,7 +98,7 @@ describe('history replay: each launch\'s run', () => {
       { events: [], subagents: new Map(), steeredAgentIds: new Set() },
     );
     expect(rt.subagentHistory.get().runs.get('run-1')).toEqual({
-      taskId: 'task:T1', launchToolCallId: 'launch-1', startedAtMs: 1_000,
+      taskId: 'task:T1', runId: 'run-1', launchToolCallId: 'launch-1', startedAtMs: 1_000, // DALTON-HOOK(subagent-upstream-failure)
     });
   });
 });

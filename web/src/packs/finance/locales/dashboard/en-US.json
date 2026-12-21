@@ -519,6 +519,7 @@
       "tierRadar": "Radar",
       "unlisted": "Unlisted",
       "coverageTruncated": "Showing top {{shown}} of {{total}}",
+      "coverageEmpty": "No symbols in this group",
       "viewAllCoverage": "View all",
       "addToCoverageTier": "Add to Watchlist · {{tier}}",
       "quickAddSuccess": "Added {{symbol}} to personal watchlist ({{tier}})",

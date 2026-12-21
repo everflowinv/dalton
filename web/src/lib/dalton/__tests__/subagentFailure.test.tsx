@@ -946,4 +946,77 @@ describe('subagentFailure — completed guard, non-model errors, and resume clea
     // 12:30 UTC == 20:30 (8:30 PM) in Asia/Shanghai
     expect(text).toMatch(/8:30|20:30/);
   });
+
+  it('attributes a late live SSE error frame to its own earlier run instead of overwriting the newer run card', () => {
+    const subagentHistory = createSubagentHistoryStore();
+    const cardUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const processEvent = makeStreamProcessor(subagentHistory, cardUpdates);
+
+    // Two sequential runs on the same task: run-1 then run-2.
+    subagentHistory.runs.put('run-1', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-1',
+      startedAtMs: 1_000,
+    });
+    subagentHistory.runs.put('run-2', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-2',
+      startedAtMs: 2_000,
+    });
+
+    // runId is stored directly on the TaskRun record.
+    expect(subagentHistory.get().runs.get('run-1')?.runId).toBe('run-1');
+    expect(subagentHistory.get().runs.get('run-2')?.runId).toBe('run-2');
+
+    // Late SSE error frame from run-1 arrives while run-2 is the latest run.
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-1',
+      error: 'Error code: 429 - rate_limit_error: Too many requests',
+      error_frame: RATE_LIMIT_OWN_KEY_FRAME,
+    } as SSEEvent);
+
+    // Shared task card must NOT receive run-1's error / errorFrame.
+    const latestCardPatch = cardUpdates[cardUpdates.length - 1]?.patch ?? {};
+    expect(latestCardPatch.error).toBeUndefined();
+    expect(latestCardPatch.errorFrame).toBeUndefined();
+
+    // Round 1 shows the failure card; round 2 shows none.
+    const runs = runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p');
+    const r1Tel = resolveSubagentTelemetry(latestCardPatch, undefined, runs, 'call-1');
+    const r2Tel = resolveSubagentTelemetry(latestCardPatch, undefined, runs, 'call-2');
+    expect(r1Tel?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
+    expect(r2Tel?.errorFrame).toBeUndefined();
+  });
+
+  it('still stamps the task card when a live SSE error frame belongs to the current latest run', () => {
+    const subagentHistory = createSubagentHistoryStore();
+    const cardUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const processEvent = makeStreamProcessor(subagentHistory, cardUpdates);
+
+    subagentHistory.runs.put('run-1', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-1',
+      startedAtMs: 1_000,
+    });
+    subagentHistory.runs.put('run-2', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-2',
+      startedAtMs: 2_000,
+    });
+
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-2',
+      error: 'Error code: 429 - rate_limit_error: Too many requests',
+      error_frame: RATE_LIMIT_OWN_KEY_FRAME,
+    } as SSEEvent);
+
+    const latestCardPatch = cardUpdates[cardUpdates.length - 1]?.patch ?? {};
+    expect(latestCardPatch.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
+    expect(subagentHistory.get().runs.get('run-2')?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
+    expect(subagentHistory.get().runs.get('run-1')?.errorFrame).toBeUndefined();
+  });
 });

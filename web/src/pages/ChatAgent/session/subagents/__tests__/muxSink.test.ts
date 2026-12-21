@@ -105,6 +105,7 @@ describe('muxSink: when a closed task went quiet', () => {
     expect(runs()).toEqual({
       'run-1': {
         taskId: 'task:Qm3xLp',
+        runId: 'run-1', // DALTON-HOOK(subagent-upstream-failure)
         launchToolCallId: 'launch-1',
         startedAtMs: 1_700_000_100_000,
         finishedAtMs: 1_700_000_200_000,

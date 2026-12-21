@@ -12,13 +12,14 @@
  */
 
 import type { RunModel } from '@/types/chat';
-import { noteTaskRunId, readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { parseFinalModel, parseRunModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
 
 /** One run of a task, as far as it is known. */
 export interface TaskRun {
   /** The task's agent id (`task:<id>`). */
   taskId: string;
+  runId?: string; // DALTON-HOOK(subagent-upstream-failure)
   /** The Task call that launched the run. A continuation after a question,
    *  or an instruction sent from the page, has none. */
   launchToolCallId?: string;
@@ -33,7 +34,7 @@ export interface TaskRun {
 }
 
 /** What a writer learned of a run, its task aside. */
-export type TaskRunFacts = Omit<TaskRun, 'taskId'>;
+export type TaskRunFacts = Omit<TaskRun, 'taskId' | 'runId'>; // DALTON-HOOK(subagent-upstream-failure)
 
 export type TaskRunIndex = ReadonlyMap<string, TaskRun>;
 
@@ -71,7 +72,8 @@ const sameModel = (a: RunModel | undefined, b: RunModel | undefined): boolean =>
  */
 export function putTaskRun(index: TaskRunIndex, runId: string, patch: TaskRun): TaskRunIndex {
   const prev = index.get(runId);
-  let next: TaskRun = prev ?? { taskId: patch.taskId };
+  let next: TaskRun = prev ?? { taskId: patch.taskId, ...(runId ? { runId } : {}) }; // DALTON-HOOK(subagent-upstream-failure)
+  if (runId && next.runId !== runId) next = { ...next, runId }; // DALTON-HOOK(subagent-upstream-failure)
   for (const key of FACT_KEYS) {
     const value = patch[key];
     if (value === undefined) continue;
@@ -84,7 +86,6 @@ export function putTaskRun(index: TaskRunIndex, runId: string, patch: TaskRun): 
     if (!same) next = { ...next, [key]: value };
   }
   if (next === prev || (!prev && FACT_KEYS.every((key) => next[key] === undefined))) return index;
-  noteTaskRunId(next, runId); // DALTON-HOOK(subagent-upstream-failure)
   return new Map(index).set(runId, next);
 }
 
