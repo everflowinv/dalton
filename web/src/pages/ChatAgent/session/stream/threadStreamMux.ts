@@ -405,6 +405,7 @@ export class ThreadStreamMux {
       event: ftype,
       thread_id: this.threadId,
     };
+    if (runId) ev._runId = runId; // DALTON-HOOK(subagent-upstream-failure)
     if (typeof record?.seq === 'number') ev._eventId = record.seq;
     // The writer's capture time (epoch seconds on the record): a tool call
     // is timed by when it happened, not by when this socket delivered it,

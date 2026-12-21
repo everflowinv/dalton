@@ -519,6 +519,7 @@
       "tierRadar": "雷达",
       "unlisted": "未上市",
       "coverageTruncated": "已展示前 {{shown}} / 共 {{total}} 只",
+      "coverageEmpty": "该分组暂无标的",
       "viewAllCoverage": "查看全部",
       "addToCoverageTier": "加入关注列表 · {{tier}}",
       "quickAddSuccess": "已将 {{symbol}} 加入关注列表（{{tier}}）",

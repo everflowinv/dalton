@@ -12,7 +12,7 @@ describe('putTaskRun', () => {
     index = putTaskRun(index, 'run-1', { taskId: TASK, launchToolCallId: 'launch-1', model: GLM });
     index = putTaskRun(index, 'run-1', { taskId: TASK, finishedAtMs: 3_000 });
     expect(index.get('run-1')).toEqual({
-      taskId: TASK, launchToolCallId: 'launch-1', startedAtMs: 1_000, finishedAtMs: 3_000, model: GLM,
+      taskId: TASK, runId: 'run-1', launchToolCallId: 'launch-1', startedAtMs: 1_000, finishedAtMs: 3_000, model: GLM, // DALTON-HOOK(subagent-upstream-failure)
     });
   });
 

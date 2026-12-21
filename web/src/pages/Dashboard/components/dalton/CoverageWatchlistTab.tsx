@@ -3,7 +3,7 @@
  * Keeps upstream `PortfolioWatchlistWidget.tsx` and `_holdingsPrimitives.tsx` to thin hooks.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -185,6 +185,42 @@ export function resolveInitialPortfolioWatchlistTab(
   }
   if (isDaltonBuild && coverageTotalCount > 0) return 'coverage';
   return 'watchlist';
+}
+
+/**
+ * Switch to non-empty `coverage` when no default tab is stored, and separately
+ * persist `defaultTab: 'coverage'` once whenever `activeTab` is `coverage`
+ * (including when initial render already picked it) without a saved default.
+ */
+export function useSyncCoverageDefaultTab({
+  savedDefaultTab,
+  userPickedTabRef,
+  coverage,
+  activeTab,
+  setActiveTab,
+  updateConfig,
+}: {
+  savedDefaultTab: PortfolioWatchlistTabKey | undefined;
+  userPickedTabRef: { readonly current: boolean };
+  coverage: UseCoverageWatchlistDataResult;
+  activeTab: PortfolioWatchlistTabKey;
+  setActiveTab: (tab: PortfolioWatchlistTabKey) => void;
+  updateConfig: (patch: { defaultTab: PortfolioWatchlistTabKey }) => void;
+}): void {
+  const autoSavedRef = useRef(false);
+  useEffect(() => {
+    if (savedDefaultTab || userPickedTabRef.current || !isDaltonBuild) return;
+    if (activeTab === 'coverage') {
+      if (!autoSavedRef.current) {
+        autoSavedRef.current = true;
+        updateConfig({ defaultTab: 'coverage' });
+      }
+      return;
+    }
+    if (coverage.loaded && coverage.totalCount > 0) {
+      setActiveTab('coverage');
+    }
+  }, [savedDefaultTab, userPickedTabRef, coverage.loaded, coverage.totalCount, activeTab, setActiveTab, updateConfig]);
 }
 
 export function getPortfolioWatchlistTabs(
@@ -425,6 +461,16 @@ export function CoverageWatchlistTabPanel({
       <WatchlistTable>
         {showSkeleton ? (
           <HoldingsSkeleton count={skeletonRows} />
+        ) : coverage.loaded && !coverage.loading && filteredRows.length === 0 ? (
+          <tr>
+            <td
+              colSpan={3}
+              className="px-2 py-4 text-center text-xs"
+              style={{ color: 'var(--color-text-tertiary)' }}
+            >
+              {t('dashboard:widgets.portfolioWatchlist.coverageEmpty')}
+            </td>
+          </tr>
         ) : (
           <AnimatePresence initial={false}>
             {filteredRows.map((row) => (

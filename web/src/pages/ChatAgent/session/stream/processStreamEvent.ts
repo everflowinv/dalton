@@ -78,7 +78,8 @@ import { dispatchResultFields } from '../../utils/dispatchResult';
 import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
 import { stampReplyTurn } from './settledTurn';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
-import { buildSubagentErrorCardPatch } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { recordSubagentErrorEvent } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { latestRun, runsOfTask } from '../subagents/taskRuns'; // DALTON-HOOK(subagent-upstream-failure)
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
 
@@ -931,7 +932,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
             taskId,
             rt.t(stopped ? 'chatView:chat.taskStoppedNotification' : 'chatView:chat.taskErrorNotification'),
             errMsg || undefined,
-            buildSubagentErrorCardPatch(errMsg, event.error_type, event.error_frame), // DALTON-HOOK(subagent-upstream-failure)
+            recordSubagentErrorEvent(event, taskId, errMsg || undefined, latestRun(runsOfTask(rt.subagentHistory.get().runs, taskId))?.runId, rt.subagentHistory.runs.put), // DALTON-HOOK(subagent-upstream-failure)
           );
         }
       }

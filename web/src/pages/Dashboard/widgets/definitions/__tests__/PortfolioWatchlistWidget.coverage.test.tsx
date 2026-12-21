@@ -510,4 +510,81 @@ describe('Dashboard PortfolioWatchlistWidget coverage tab & 50-quote cap', () =>
       });
     });
   });
+
+  it('persists defaultTab: coverage once when initial render picks coverage, and skips write when savedDefaultTab exists', () => {
+    mocks.dashboardCtx = {
+      marketStatus: null,
+      coverage: {
+        rows: [makeCoverageRow('NVDA', 'core')],
+        allCompanies: [{ ticker: 'NVDA', name: 'NVIDIA', tier: 'core', is_private: false, is_pinned: false }],
+        quotesBySymbol: {},
+        totalCount: 1,
+        quotedLimit: MAX_DASHBOARD_COVERAGE_QUOTES,
+        counts: { core: 1, watch: 0, radar: 0, total: 1, groups: 0 },
+        loading: false,
+        loaded: true,
+        refetch: vi.fn(),
+      },
+      watchlist: { rows: [], loading: false, loaded: true },
+      watchlistHandlers: { onAdd: vi.fn(), onDelete: vi.fn() },
+      portfolio: { rows: [], loading: false, loaded: true, hasRealHoldings: false },
+      portfolioHandlers: { onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() },
+    };
+
+    const first = renderWidget({ valuesHidden: false });
+    expect(first.updateConfig).toHaveBeenCalledTimes(1);
+    expect(first.updateConfig).toHaveBeenCalledWith({ defaultTab: 'coverage' });
+    cleanup();
+
+    const second = renderWidget({ defaultTab: 'watchlist', valuesHidden: false });
+    expect(second.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('shows empty group hint only when coverage loaded successfully, never on failed read', () => {
+    const baseCtx = {
+      marketStatus: null,
+      watchlist: { rows: [], loading: false, loaded: true },
+      watchlistHandlers: { onAdd: vi.fn(), onDelete: vi.fn() },
+      portfolio: { rows: [], loading: false, loaded: true, hasRealHoldings: false },
+      portfolioHandlers: { onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() },
+    };
+
+    // Failed read: loaded=false, loading=false -> no empty hint
+    mocks.dashboardCtx = {
+      ...baseCtx,
+      coverage: {
+        rows: [],
+        allCompanies: [],
+        quotesBySymbol: {},
+        totalCount: 0,
+        quotedLimit: MAX_DASHBOARD_COVERAGE_QUOTES,
+        counts: { core: 0, watch: 0, radar: 0, total: 0, groups: 0 },
+        loading: false,
+        loaded: false,
+        refetch: vi.fn(),
+      },
+    };
+    renderWidget({ defaultTab: 'coverage', valuesHidden: false });
+    expect(screen.queryByText('No symbols in this group')).toBeNull();
+    expect(screen.queryByText('该分组暂无标的')).toBeNull();
+    cleanup();
+
+    // Successful empty read: loaded=true, loading=false -> shows empty hint
+    mocks.dashboardCtx = {
+      ...baseCtx,
+      coverage: {
+        rows: [],
+        allCompanies: [],
+        quotesBySymbol: {},
+        totalCount: 0,
+        quotedLimit: MAX_DASHBOARD_COVERAGE_QUOTES,
+        counts: { core: 0, watch: 0, radar: 0, total: 0, groups: 0 },
+        loading: false,
+        loaded: true,
+        refetch: vi.fn(),
+      },
+    };
+    renderWidget({ defaultTab: 'coverage', valuesHidden: false });
+    expect(screen.getByText(/No symbols in this group|该分组暂无标的/)).toBeTruthy();
+  });
 });

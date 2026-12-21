@@ -706,7 +706,8 @@ export function settingSearchText(
   ].join(' ');
 }
 
-function asSection(param: string | null): Section | null {
+// DALTON-HOOK(standalone-core): exported so the capability wait reads the same URL candidates
+export function asSection(param: string | null): Section | null {
   if (!param) return null;
   if (Object.hasOwn(LEGACY_SECTIONS, param)) return LEGACY_SECTIONS[param];
   return Object.hasOwn(SECTIONS, param) ? (param as Section) : null;

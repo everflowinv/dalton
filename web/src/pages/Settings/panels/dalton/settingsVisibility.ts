@@ -2,7 +2,11 @@
 // `canShowDalton*` predicate the upstream `sections.ts` gates entries with.
 // Team Memory switch entry (team-memory-toggle) and Personal vs Team Management
 // groups with minTier guards (settings-reorg) read these predicates.
-import { hasRequiredCapability } from '@/hooks/useCapabilities';
+import { CAPABILITY_IDS, hasRequiredCapability, type CapabilityId } from '@/hooks/useCapabilities';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import type { OfferedPacks } from '@/packs/offered';
+// Circular with sections.ts (which re-exports this file); both are only called at render time.
+import { asSection, settingAt, type Section } from '../../sections';
 import {
   canShowDaltonCosSharingCard,
   type DaltonSettingVisibilityContext,
@@ -40,6 +44,42 @@ export function canShowDaltonOpsNotifyTargetsCard(
   ]);
 }
 
+const EMPTY_CAPABILITIES: ReadonlySet<CapabilityId> = new Set<CapabilityId>();
+
+/**
+ * First URL candidate whose visibility depends on capabilities while loading.
+ * Candidates that are always hidden are skipped (matching `readSection` fallback),
+ * and an always-visible candidate stops the scan immediately.
+ */
+export function resolvePendingCapabilitySection<S extends string>(
+  viewKind: 'section' | 'portal' | 'away',
+  candidates: readonly S[],
+  isShown: (section: S, ctx: DaltonSettingVisibilityContext, offered?: OfferedPacks) => boolean,
+  ctx: DaltonSettingVisibilityContext,
+  offered?: OfferedPacks,
+): S | null {
+  if (viewKind !== 'section' || !ctx.capabilitiesLoading) return null;
+  const allKnownCapabilities: ReadonlySet<CapabilityId> = new Set<CapabilityId>(CAPABILITY_IDS);
+  for (const candidate of candidates) {
+    const shownEmpty = isShown(candidate, { ...ctx, capabilities: EMPTY_CAPABILITIES }, offered);
+    const shownAll = isShown(candidate, { ...ctx, capabilities: allKnownCapabilities }, offered);
+    if (shownEmpty !== shownAll) return candidate;
+    if (shownEmpty) return null;
+  }
+  return null;
+}
+
+/** React wrapper so Settings keeps its upstream `useServerPacks()` call intact. */
+export function usePendingCapabilitySection<S extends string>(
+  viewKind: 'section' | 'portal' | 'away',
+  candidates: readonly S[],
+  isShown: (section: S, ctx: DaltonSettingVisibilityContext, offered?: OfferedPacks) => boolean,
+  ctx: DaltonSettingVisibilityContext,
+): S | null {
+  const serverPacks = useServerPacks();
+  return resolvePendingCapabilitySection(viewKind, candidates, isShown, ctx, serverPacks);
+}
+
 /** Artifact inline-comment preferences visibility: hidden when deployment disables artifact publishing. */
 export function canShowDaltonArtifactCommentSettings(
   ctx?: DaltonSettingVisibilityContext | null,
@@ -57,3 +97,11 @@ export {
   canShowDaltonWakeupsSetting,
   type DaltonSettingVisibilityContext,
 };
+
+/** The sections a Settings URL asks for, in the order `readSection` tries them. */
+export function sectionCandidates(params: URLSearchParams, hash: string): Section[] {
+  const cleanHash = hash.replace(/^#/, '');
+  return [settingAt(hash)?.section, asSection(cleanHash), asSection(params.get('tab'))].filter(
+    (s): s is Section => Boolean(s),
+  );
+}

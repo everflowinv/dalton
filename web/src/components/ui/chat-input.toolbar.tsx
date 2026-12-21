@@ -130,7 +130,8 @@ export function useToolbarItems({
             {allSelected ? <Layers className="h-4 w-4 flex-none" /> : <FolderOpen className="h-4 w-4 flex-none" />}
             <span className="min-w-0 max-w-[120px] truncate">{scopeLabel}</span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="max-h-64 overflow-y-auto">
+          {/* DALTON-HOOK(mobile-web): keep MobileFabChat open when tapping inside portaled submenu */}
+          <DropdownMenuSubContent data-click-outside-ignore className="max-h-64 overflow-y-auto">
             <DropdownMenuItem title={t('agents.chiefOfStaffHint')} onSelect={pickAll}>
               <Layers className="h-4 w-4 shrink-0" />
               <span className="truncate">{t('agents.chiefOfStaff')}</span>

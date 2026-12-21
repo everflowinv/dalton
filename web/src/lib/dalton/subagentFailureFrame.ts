@@ -3,13 +3,6 @@
  * structured failure frames (`error_frame`).
  */
 
-const taskRunIds = new WeakMap<object, string>();
-
-/** Record a `TaskRun` object's run id out-of-band without mutating its shape. */
-export function noteTaskRunId(run: object, runId: string): void {
-  if (runId) taskRunIds.set(run, runId);
-}
-
 /** Validate a wire `error_frame` record. */
 export function readSubagentErrorFrame(value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -58,15 +51,38 @@ export function resolveSubagentFailureReason(
 }
 
 /**
+ * File a live subagent `error` SSE event's `error_frame` on its owning run and
+ * return the card patch only when it belongs to the task's latest run (or has
+ * no run id). A late frame from an earlier run never overwrites a newer card.
+ */
+export function recordSubagentErrorEvent(
+  event: { _runId?: unknown; task_run_id?: unknown; run_id?: unknown; error_type?: unknown; error_frame?: unknown },
+  taskId: string,
+  errMsg: string | undefined,
+  currentLatestRunId: string | undefined,
+  putRun: (runId: string, patch: { taskId: string; errorFrame?: Record<string, unknown> }) => void,
+): Record<string, unknown> | undefined {
+  const cardPatch = buildSubagentErrorCardPatch(errMsg, event.error_type, event.error_frame);
+  const eventRunId = [event._runId, event.task_run_id, event.run_id].find(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  );
+  if (!eventRunId) return cardPatch;
+  const errorFrame = readSubagentErrorFrame(event.error_frame);
+  if (errorFrame) putRun(eventRunId, { taskId, errorFrame });
+  if (currentLatestRunId && currentLatestRunId !== eventRunId) return undefined;
+  return cardPatch;
+}
+
+/**
  * Card `errorFrame` patch for a `/status` hydration response.
  * When the task is already on a different (newer) run, omit `errorFrame` so a
  * late `/status` response from an earlier round cannot overwrite it.
  */
 export function subagentStatusErrorFramePatch(
   res: { run_id?: string | null; started_ms?: number | null; error_frame?: unknown },
-  currentRun: { startedAtMs?: number } | undefined,
+  currentRun: { runId?: string; startedAtMs?: number } | undefined,
 ): { errorFrame?: Record<string, unknown> } {
-  const currentRunId = currentRun ? taskRunIds.get(currentRun) : undefined;
+  const currentRunId = currentRun?.runId;
   if (currentRunId) {
     const incomingRunId = typeof res.run_id === 'string' && res.run_id ? res.run_id : undefined;
     const isSameRun = incomingRunId === currentRunId;

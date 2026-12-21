@@ -85,7 +85,7 @@ export function LocalPasswordChangeSection() {
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               placeholder={t('auth.enterPassword')}
-              className="h-9"
+              className="h-9 pr-12"
               disabled={isSubmitting}
               autoComplete="current-password"
               required
@@ -104,7 +104,7 @@ export function LocalPasswordChangeSection() {
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder={t('auth.invite.passwordPlaceholder')}
-              className="h-9"
+              className="h-9 pr-12"
               disabled={isSubmitting}
               autoComplete="new-password"
               minLength={MIN_LOCAL_PASSWORD_LEN}
@@ -124,7 +124,7 @@ export function LocalPasswordChangeSection() {
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder={t('auth.invite.confirmPasswordPlaceholder')}
-              className="h-9"
+              className="h-9 pr-12"
               disabled={isSubmitting}
               autoComplete="new-password"
               minLength={MIN_LOCAL_PASSWORD_LEN}

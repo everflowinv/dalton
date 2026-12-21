@@ -41,7 +41,10 @@ import {
   readSettingsView,
   resolveRequestedSection,
   resolveScrollAnchor,
+  sectionCandidates, // DALTON-HOOK(standalone-core)
   sectionDescKey, // DALTON-HOOK(standalone-core)
+  sectionShown, // DALTON-HOOK(standalone-core)
+  usePendingCapabilitySection, // DALTON-HOOK(standalone-core)
   SECTIONS,
   tierSatisfies,
   type Section,
@@ -209,7 +212,8 @@ function Settings() {
   // DALTON-HOOK(deployment-credentials): allow single-user OSS mode to open static guidance page without redirect
   const allowOssDeploymentCredentials = requestedSection === 'deploymentCredentials' && daltonVisibility.isSingleUserOss === true;
   const awaitingTier = Boolean(view.kind === 'section' && requestedMeta?.minTier && !allowOssDeploymentCredentials && daltonVisibility.callerTierPending);
-  const awaitingCapabilities = Boolean(view.kind === 'section' && daltonVisibility.capabilitiesLoading);
+  const pendingCapabilitySection = usePendingCapabilitySection(view.kind, sectionCandidates(searchParams, hash), sectionShown, daltonVisibility); // DALTON-HOOK(standalone-core)
+  const awaitingCapabilities = pendingCapabilitySection !== null; // DALTON-HOOK(standalone-core)
   const unauthorizedDaltonAuth = Boolean(view.kind === 'section' && requestedMeta?.daltonAuthOnly && !isDaltonAuth);
   const unauthorizedTier = Boolean(
     view.kind === 'section' &&
@@ -221,8 +225,8 @@ function Settings() {
   const accessDenied = unauthorizedTier || unauthorizedDaltonAuth;
 
   const displaySection =
-    section !== null && awaitingTier && requestedSection
-      ? requestedSection
+    section !== null && (awaitingTier || awaitingCapabilities) && requestedSection // DALTON-HOOK(standalone-core)
+      ? (awaitingTier ? requestedSection : (pendingCapabilitySection ?? requestedSection)) // DALTON-HOOK(standalone-core)
       : section;
   // A section the portal's own pages have replaced (a bookmarked `?tab=plan`)
   // opens the page that replaced it.

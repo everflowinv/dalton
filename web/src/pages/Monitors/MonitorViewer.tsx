@@ -393,7 +393,7 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
             {isDataJob && (
               <span
                 data-testid="monitor-data-job-visibility-note"
-                className="shrink-0 text-[0.6875rem]"
+                className="shrink-0 whitespace-nowrap text-[0.6875rem]"
                 style={{ color: 'var(--color-text-tertiary)' }}
               >
                 {t('monitors:visibilityManagedByDataJob')}

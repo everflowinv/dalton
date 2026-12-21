@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react'; // DALTON-HOOK(watchlist)
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(watchlist)
 import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Wallet } from 'lucide-react';
@@ -80,10 +79,8 @@ function PortfolioWatchlistWidget({
   );
   const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
 
-  useEffect(() => {
-    if (savedDefaultTab || userPickedTabRef.current || !isDaltonBuild) return;
-    if (coverage.loaded && coverage.totalCount > 0 && activeTab !== 'coverage') setActiveTab('coverage');
-  }, [savedDefaultTab, coverage.loaded, coverage.totalCount, activeTab]);
+  // DALTON-HOOK(watchlist): auto-switch to non-empty coverage tab and persist defaultTab once
+  daltonCoverage.useSyncCoverageDefaultTab({ savedDefaultTab, userPickedTabRef, coverage, activeTab, setActiveTab, updateConfig });
 
   // Snapshot exporter — full payload reflects whichever tab the user is viewing
   // (the agent should see what the user sees). Per-row attach delegates to the

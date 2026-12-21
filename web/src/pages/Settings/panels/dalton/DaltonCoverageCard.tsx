@@ -168,7 +168,7 @@ function UnitManageActions({
             onChange={(e) => onSelectWs(e.target.value)}
             aria-label={t('dalton.coverage.bindTargetNone')}
             disabled={busy || availableWorkspaces.length === 0}
-            className="w-full md:w-48 h-9 md:h-8 text-xs"
+            className="w-full md:w-48 md:[&>select]:h-8 text-xs"
             data-testid={`dalton-coverage-bind-select-${unitId}`}
           >
             <option value="">{t('dalton.coverage.bindTargetNone')}</option>
