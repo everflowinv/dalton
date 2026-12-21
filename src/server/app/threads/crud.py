@@ -181,49 +181,8 @@ async def list_threads(
                         hide_bot_work_of=hide, **page
                     )
             else:
-                # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-                # DALTON-HOOK(colleague-dispatch): allow caller to list own threads when workspace is hidden.
-                from src.dalton.settings import (
-                    is_colleague_dispatch_enabled,
-                    is_dalton_supabase_auth_enabled,
-                )
-
-                owner_filter: Optional[str] = None
-                if is_dalton_supabase_auth_enabled():
-                    from src.dalton.sharing import require_workspace_access
-                    from src.server.database.conversation import (
-                        user_has_threads_in_workspace,
-                    )
-
-                    try:
-                        await require_workspace_access(
-                            workspace, x_user_id, channel="web", need="read"
-                        )
-                    except HTTPException as exc:
-                        if exc.status_code == 404 and is_colleague_dispatch_enabled():
-                            if workspace is None:
-                                workspace = await db_get_workspace(
-                                    workspace_id, include_deleted=True
-                                )
-                            from src.server.database.home_workspace import is_reserved_row
-
-                            if (
-                                workspace is not None
-                                and not is_reserved_row(workspace)
-                                and not is_holder(workspace.get("user_id"))
-                                and str(workspace.get("user_id") or "") != str(x_user_id)
-                                and await user_has_threads_in_workspace(
-                                    workspace_id, x_user_id
-                                )
-                            ):
-                                owner_filter = x_user_id
-                            else:
-                                raise
-                        else:
-                            raise
-                else:
-                    await workspace_access(workspace, x_user_id)
-                # --- DALTON-HOOK(workspace-sharing-settings): end ---
+                from src.dalton.sharing_hooks import authorize_workspace_read_for_listing  # DALTON-HOOK(workspace-sharing-settings)
+                workspace, owner_filter = await authorize_workspace_read_for_listing(workspace, workspace_id, x_user_id, db_get_workspace=db_get_workspace, workspace_access_fn=workspace_access)  # DALTON-HOOK(workspace-sharing-settings)
                 gen_kwargs = {}
                 if owner_filter is not None:
                     gen_kwargs["owner_user_id"] = owner_filter
@@ -525,26 +484,10 @@ async def mark_thread_seen(
     list rows. In a shared workspace each member has a cursor of their own,
     so one member reading a thread leaves it unread for the others.
     """
-    # DALTON-HOOK(colleague-dispatch): no-op seen stamp when an authorized reader views another user's thread
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-    from src.server.database.shared_workspaces import is_holder
-
-    access = None
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-
-        meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            access = await thread_access(thread_id, x_user_id, meta=meta)
-        else:
-            thread_owner = await require_thread_access(
-                thread_id, x_user_id, channel="web", need="read"
-            )
-            if str(thread_owner or "") != str(x_user_id):
-                return ThreadSeenResponse(last_seen_run_seq=0, latest_run_seq=0)
-    else:
-        meta = await get_thread_auth_meta(thread_id)
-        access = await thread_access(thread_id, x_user_id, meta=meta)
+    from src.dalton.sharing_hooks import authorize_thread_seen  # DALTON-HOOK(colleague-dispatch)
+    meta, access, skip_seen = await authorize_thread_seen(thread_id, x_user_id, meta=await get_thread_auth_meta(thread_id), thread_access_fn=thread_access)  # DALTON-HOOK(colleague-dispatch)
+    if skip_seen is not None:  # DALTON-HOOK(colleague-dispatch)
+        return ThreadSeenResponse(**skip_seen)
     if is_group_chat(meta):
         # A list row names its newest post as ``latest_run_id``, which a
         # client that stamps from the row sends as ``run_id``.
@@ -573,22 +516,8 @@ async def _authorize_thread_write(
     thread_id: str, user_id: str, *, meta: Optional[dict] = None
 ):
     """Bridge Dalton thread ownership checks and upstream shared-workspace access."""
-    # --- DALTON-HOOK(colleague-dispatch): begin ---
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-    from src.server.database.shared_workspaces import is_holder
-    from src.server.services.membership import teams_door_open
-    from src.server.services.shared_workspaces.access import Access
-
-    if not is_dalton_supabase_auth_enabled():
-        return await thread_access(thread_id, user_id, meta=meta)
-    if teams_door_open():
-        if meta is None:
-            meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            return await thread_access(thread_id, user_id, meta=meta)
-    await auth_api.require_thread_owner(thread_id, user_id)
-    return Access(user_id)
-    # --- DALTON-HOOK(colleague-dispatch): end ---
+    from src.dalton.sharing_hooks import authorize_thread_write_or_share  # DALTON-HOOK(colleague-dispatch)
+    return await authorize_thread_write_or_share(thread_id, user_id, meta=meta, thread_access_fn=thread_access)  # DALTON-HOOK(colleague-dispatch)
 
 
 @router.delete("/{thread_id}", response_model=ThreadDeleteResponse)

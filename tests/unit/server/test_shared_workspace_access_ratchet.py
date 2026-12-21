@@ -38,10 +38,9 @@ _PERSONAL = "about the caller's own things, which a shared workspace never serve
 _COMPUTER = "the computer's kind, size and place are fixed for a shared workspace"
 
 OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
-    ("src/server/app/automations.py", "_delivery_workspace", "require_workspace_owner"): _AUTOMATIONS,
+    # DALTON-HOOK(colleague-dispatch): automation delivery and target checks go through authorize_colleague_workspace_write.
     ("src/server/services/automations/lifecycle.py", "_home", "require_workspace_owner"): _AUTOMATIONS,
     ("src/server/services/automations/lifecycle.py", "require_target_ownership", "require_thread_owner"): _AUTOMATIONS,
-    ("src/server/services/automations/lifecycle.py", "require_target_ownership", "require_workspace_owner"): _AUTOMATIONS,
     ("src/server/app/mcp_servers.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     ("src/server/services/mcp_saves.py", "_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     ("src/server/app/skills.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
@@ -66,7 +65,6 @@ OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
     # DALTON-HOOK(colleague-dispatch): Supabase-mode bridge helpers that route
     # shared-workspace holder threads through thread_access and fall back to
     # require_thread_owner only for personal/colleague threads.
-    ("src/server/app/threads/crud.py", "_authorize_thread_write", "require_thread_owner"): _PERSONAL,
     ("src/server/app/threads/sharing.py", "_authorize_thread_share", "require_thread_owner"): _PERSONAL,
 }
 

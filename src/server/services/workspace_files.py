@@ -76,22 +76,15 @@ async def reached_workspace_on_computer(
     if workspace is not None and is_holder(workspace.get("user_id")):
         access = await workspace_access(workspace, user_id)
     elif need is not None:
-        # DALTON-HOOK(workspace-sharing-settings): when `need` is given and Dalton auth is on,
-        # check colleague web access (`read` or `write`) instead of strict owner-only.
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-        from src.dalton.sharing import require_workspace_access
-
-        if is_dalton_supabase_auth_enabled():
-            workspace = await require_workspace_access(
-                workspace_id,
-                user_id,
-                channel="web",
-                need="write" if need == "write" else "read",
-                workspace=workspace,
-            )
-            access = Access(str(workspace["user_id"]))
-        else:
-            access = await workspace_access(workspace, user_id)
+        # DALTON-HOOK(workspace-sharing-settings): delegate workspace computer access check
+        from src.dalton.sharing_hooks import authorize_workspace_on_computer
+        workspace, access = await authorize_workspace_on_computer(
+            workspace,
+            workspace_id,
+            user_id,
+            need=need,
+            workspace_access_fn=workspace_access,
+        )
     else:
         access = await workspace_access(workspace, user_id)
     if is_unbound(workspace):

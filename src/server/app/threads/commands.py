@@ -24,21 +24,8 @@ from ._deps import router
 
 
 async def _authorize_thread_read(thread_id: str, x_user_id: str) -> None:
-    # DALTON-HOOK(colleague-dispatch): allow read access to thread commands/progress for authorized readers
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-        from src.server.database.conversation import get_thread_auth_meta
-        from src.server.database.shared_workspaces import is_holder
-
-        meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            await thread_access(thread_id, x_user_id, meta=meta)
-        else:
-            await require_thread_access(thread_id, x_user_id, channel="web", need="read")
-    else:
-        await thread_access(thread_id, x_user_id)
+    from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(colleague-dispatch)
+    await authorize_thread_read(thread_id, x_user_id, thread_access_fn=thread_access)  # DALTON-HOOK(colleague-dispatch)
 
 
 @router.get("/{thread_id}/commands", response_model=CommandsResponse)

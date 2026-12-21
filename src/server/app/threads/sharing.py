@@ -27,7 +27,6 @@ from src.server.models.conversation import (
 from src.dalton.access_tiers import get_user_tier as _default_get_user_tier
 from src.dalton.settings import (
     is_dalton_multiuser_auth_enabled as _default_is_dalton_multiuser_auth_enabled,
-    is_dalton_supabase_auth_enabled as _default_is_dalton_supabase_auth_enabled,
 )
 from src.server.database.conversation import (
     get_thread_by_id,
@@ -48,7 +47,6 @@ from ._deps import router
 # DALTON-HOOK(external-share-guard): gate thread sharing by internal/external tier (已决 7)
 PUBLIC_THREAD_FILES_FORBIDDEN_DETAIL = "仅内部成员可在内部可见对话分享中开启工作区文件访问"
 get_user_tier = _default_get_user_tier
-is_dalton_supabase_auth_enabled = _default_is_dalton_supabase_auth_enabled
 is_dalton_multiuser_auth_enabled = _default_is_dalton_multiuser_auth_enabled
 _default_offered = offered
 
@@ -68,8 +66,6 @@ def _resolve_tier_fn():
 
 def _is_multiuser_auth_active() -> bool:
     # DALTON-HOOK(colleague-dispatch): enable thread sharing guards across both supabase and local modes
-    if is_dalton_supabase_auth_enabled is not _default_is_dalton_supabase_auth_enabled:
-        return bool(is_dalton_supabase_auth_enabled()) or is_dalton_multiuser_auth_enabled()
     return is_dalton_multiuser_auth_enabled()
 
 

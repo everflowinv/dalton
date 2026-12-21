@@ -141,7 +141,12 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
     followed = [_followed("bg-colleague")]
     kept = {"bg-colleague": [snapshot.Kept(ProgressRecord(done=1, total=4), at=995.0, first=990.0)]}
 
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+    # DALTON-HOOK(colleague-dispatch): patch multiuser auth guard instead of supabase-only flag
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
     monkeypatch.setattr(dalton_sharing, "_multiuser_auth_enabled", lambda: True)
     monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda: True)
     monkeypatch.setattr(
@@ -241,7 +246,12 @@ async def test_unauthorized_user_is_refused_threads_progress_under_dalton_sharin
     }
     jobs_stub = create_autospec(registry.thread_jobs, return_value=[])
 
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+    # DALTON-HOOK(colleague-dispatch): patch multiuser auth guard instead of supabase-only flag
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
     monkeypatch.setattr(dalton_sharing, "_multiuser_auth_enabled", lambda: True)
     monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda: True)
     monkeypatch.setattr(

@@ -37,24 +37,8 @@ async def get_provenance(thread_id: str, x_user_id: CurrentUserId):
     the structured input a post-hoc verification agent consumes.
     """
     try:
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_thread_access
-            from src.server.database.conversation import get_thread_auth_meta
-            from src.server.database.shared_workspaces import is_holder
-
-            meta = await get_thread_auth_meta(thread_id)
-            if meta is not None and is_holder(meta["user_id"]):
-                await shared_access.thread_access(thread_id, x_user_id, meta=meta)
-            else:
-                await require_thread_access(
-                    thread_id, x_user_id, channel="web", need="read"
-                )
-        else:
-            await shared_access.thread_access(thread_id, x_user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
+        from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(workspace-sharing-settings)
+        await authorize_thread_read(thread_id, x_user_id, thread_access_fn=shared_access.thread_access)  # DALTON-HOOK(workspace-sharing-settings)
         rows = await get_provenance_for_thread(thread_id)
 
         turns: dict[int, dict] = {}
@@ -132,24 +116,8 @@ async def get_provenance_bodies(
     one request from materializing tens of MB.
     """
     try:
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_thread_access
-            from src.server.database.conversation import get_thread_auth_meta
-            from src.server.database.shared_workspaces import is_holder
-
-            meta = await get_thread_auth_meta(thread_id)
-            if meta is not None and is_holder(meta["user_id"]):
-                await shared_access.thread_access(thread_id, x_user_id, meta=meta)
-            else:
-                await require_thread_access(
-                    thread_id, x_user_id, channel="web", need="read"
-                )
-        else:
-            await shared_access.thread_access(thread_id, x_user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
+        from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(workspace-sharing-settings)
+        await authorize_thread_read(thread_id, x_user_id, thread_access_fn=shared_access.thread_access)  # DALTON-HOOK(workspace-sharing-settings)
 
         from src.server.database.pool import get_db_connection
         from src.server.database.provenance_bodies import fetch_result_bodies
@@ -221,24 +189,8 @@ async def get_provenance_record_body(
     caller's thread.
     """
     try:
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_thread_access
-            from src.server.database.conversation import get_thread_auth_meta
-            from src.server.database.shared_workspaces import is_holder
-
-            meta = await get_thread_auth_meta(thread_id)
-            if meta is not None and is_holder(meta["user_id"]):
-                await shared_access.thread_access(thread_id, x_user_id, meta=meta)
-            else:
-                await require_thread_access(
-                    thread_id, x_user_id, channel="web", need="read"
-                )
-        else:
-            await shared_access.thread_access(thread_id, x_user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
+        from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(workspace-sharing-settings)
+        await authorize_thread_read(thread_id, x_user_id, thread_access_fn=shared_access.thread_access)  # DALTON-HOOK(workspace-sharing-settings)
         row = await get_provenance_record(thread_id, provenance_record_id)
         if row is None:
             raise HTTPException(status_code=404, detail="Provenance record not found")

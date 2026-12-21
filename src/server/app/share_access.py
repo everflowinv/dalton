@@ -17,7 +17,6 @@ from fastapi import HTTPException
 
 # DALTON-HOOK(monitors): enforce admin-only file sharing for public shared threads
 from src.dalton.access_tiers import get_user_tier as _default_get_user_tier
-from src.dalton.settings import is_dalton_supabase_auth_enabled
 from src.server.app.workspace_files._shared import work_dir_for
 from src.server.database.conversation import get_thread_by_share_token
 from src.server.database.share_codes import is_share_code
@@ -157,17 +156,9 @@ async def shared_thread_allows_files(
         tier_fn = _default_get_user_tier
 
     # DALTON-HOOK(colleague-access): separate multi-user auth check from colleague sharing switch.
-    from src.dalton.settings import (
-        is_dalton_multiuser_auth_enabled,
-        is_dalton_supabase_auth_enabled as _settings_supabase_auth,
-    )
+    from src.dalton.settings import is_dalton_multiuser_auth_enabled
 
-    multiuser_on = (
-        bool(is_dalton_supabase_auth_enabled())
-        if is_dalton_supabase_auth_enabled is not _settings_supabase_auth
-        else is_dalton_multiuser_auth_enabled()
-    )
-    if not multiuser_on and tier_fn is _default_get_user_tier:
+    if not is_dalton_multiuser_auth_enabled() and tier_fn is _default_get_user_tier:
         return True
 
     owner_candidates: list[str] = []

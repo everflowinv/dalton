@@ -317,22 +317,27 @@ async def test_phase1_colleague_executor_web_write_precreate_and_revoked_errors(
         create_autospec(ws_db.get_workspace, return_value=ws_row),
     )
 
-    # G3 / Item 15: auth disabled OR coverage_units disabled -> non-owner fails closed
-    monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: False)
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: False)
-    with pytest.raises(ValueError, match="does not belong to the automation owner"):
-        await exec_mod._stored_workspace(auto)
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+    # DALTON-HOOK(coverage-units): sharing disabled -> non-owner fails closed
+    orig_sharing = dalton_settings.is_dalton_sharing_auth_enabled
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=False),
+    )
     with pytest.raises(ValueError, match="does not belong to the automation owner"):
         await exec_mod._stored_workspace(auto)
     executor = exec_mod.AutomationExecutor()
     with pytest.raises(ValueError, match="does not belong to the automation owner"):
         await executor._resolve_thread(auto, _Place(ws_row, None), _WS)
 
-    # Both coverage_units + auth enabled and colleague web write allowed -> passes, and _precreate_titled_thread passes user_id
-    monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
-    req_mock = create_autospec(dalton_sharing.require_workspace_access, return_value=ws_row)
+    # Sharing enabled and colleague web write allowed -> passes, and _precreate_titled_thread passes user_id
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=True),
+    )
+    orig_rwa = dalton_sharing.require_workspace_access
+    req_mock = create_autospec(orig_rwa, return_value=ws_row)
     monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
     create_thread_mock = create_autospec(conv_db.create_thread, return_value=None)
     monkeypatch.setattr(conv_db, "create_thread", create_thread_mock)
@@ -342,10 +347,28 @@ async def test_phase1_colleague_executor_web_write_precreate_and_revoked_errors(
     assert req_mock.await_args.kwargs["channel"] == "web"
     assert req_mock.await_args.kwargs["need"] == "write"
 
+    # Sharing enabled: read-only / external map to ValueError with original message prefix
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_workspace_access",
+        create_autospec(orig_rwa, side_effect=HTTPException(status_code=403, detail="Forbidden")),
+    )
+    with pytest.raises(ValueError, match="does not belong to the automation owner: Forbidden"):
+        await exec_mod._stored_workspace(auto)
+
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_workspace_access",
+        create_autospec(orig_rwa, side_effect=HTTPException(status_code=404, detail="Workspace not found")),
+    )
+    with pytest.raises(ValueError, match="does not belong to the automation owner: Workspace not found"):
+        await exec_mod._stored_workspace(auto)
+
     await executor._precreate_titled_thread(auto, "thread-new-1", _WS)
     assert create_thread_mock.await_args.kwargs["user_id"] == "colleague-a"
 
-    # G4: ColleagueAccessRevokedError / HTTPException(403/404) -> ValueError
+    # DALTON-HOOK(coverage-units): G4: ColleagueAccessRevokedError / HTTPException(403/404) -> ValueError
+    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
     for exc in (
         dalton_sharing.ColleagueAccessRevokedError("revoked"),
         HTTPException(status_code=403, detail="forbidden"),
@@ -356,6 +379,33 @@ async def test_phase1_colleague_executor_web_write_precreate_and_revoked_errors(
             await exec_mod._stored_workspace(auto)
         with pytest.raises(ValueError, match="does not belong to the automation owner"):
             await executor._resolve_thread(auto, _Place(ws_row, None), _WS)
+
+    # DALTON-HOOK(coverage-units): empty-owner contract through executor entrypoint: sharing off allows; sharing on raises ValueError
+    empty_ws = {**ws_row, "user_id": ""}
+    empty_auto = {**auto, "user_id": ""}
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=False),
+    )
+    await exec_mod._verify_executor_workspace_access(empty_ws, auto, _WS)
+    await exec_mod._verify_executor_workspace_access(ws_row, empty_auto, _WS)
+
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=True),
+    )
+    with pytest.raises(
+        ValueError,
+        match="^The automation's workspace does not belong to the automation owner$",
+    ):
+        await exec_mod._verify_executor_workspace_access(empty_ws, auto, _WS)
+    with pytest.raises(
+        ValueError,
+        match="^The automation's workspace does not belong to the automation owner$",
+    ):
+        await exec_mod._verify_executor_workspace_access(ws_row, empty_auto, _WS)
 
 
 @pytest.mark.asyncio
@@ -384,8 +434,17 @@ async def test_phase1_c3_handed_thread_and_post_wait_reverification_and_run_meta
         user_id="colleague-a",
         conversation_thread_id=None,
     )
-    monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+    # DALTON-HOOK(coverage-units): patch unified sharing auth gate
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_coverage_units_enabled",
+        create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
     orig_get_ws = ws_db.get_workspace
     monkeypatch.setattr(
         ws_db, "get_workspace", create_autospec(orig_get_ws, return_value=ws_row)
@@ -502,8 +561,17 @@ async def test_phase1_handed_thread_execute_refuses_mismatched_thread_and_settle
         user_id="owner-a",
         conversation_thread_id=None,
     )
-    monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-    monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+    # DALTON-HOOK(coverage-units): patch unified sharing auth gate
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_coverage_units_enabled",
+        create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
     orig_get_ws = ws_db.get_workspace
     monkeypatch.setattr(
         ws_db, "get_workspace", create_autospec(orig_get_ws, return_value=ws_row)

@@ -684,9 +684,13 @@ class TestPhase1Row6WebWriteAndDeliveryWorkspace:
             create_autospec(orig_lc_get_ws, return_value=ws_row),
         )
 
-        # G3 / Item 15: auth disabled OR coverage_units disabled -> fails closed with 403
-        monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: False)
-        monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: False)
+        # DALTON-HOOK(coverage-units): sharing disabled -> fails closed with 403
+        orig_sharing = dalton_settings.is_dalton_sharing_auth_enabled
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_dalton_sharing_auth_enabled",
+            create_autospec(orig_sharing, return_value=False),
+        )
         with pytest.raises(TargetRefused) as exc_off:
             await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
         assert (exc_off.value.status_code, exc_off.value.field) == (403, "workspace_id")
@@ -695,18 +699,14 @@ class TestPhase1Row6WebWriteAndDeliveryWorkspace:
             await app_automations._delivery_workspace(OWNER, UUID(WORKSPACE_ID))
         assert exc_del_off.value.status_code == 403
 
-        monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
-        with pytest.raises(TargetRefused) as exc_units_off:
-            await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
-        assert (exc_units_off.value.status_code, exc_units_off.value.field) == (403, "workspace_id")
-        with pytest.raises(HTTPException) as exc_del_units_off:
-            await app_automations._delivery_workspace(OWNER, UUID(WORKSPACE_ID))
-        assert exc_del_units_off.value.status_code == 403
-
-        # Both coverage_units + auth enabled & web write allowed: passes for workspace, still rejects foreign thread
-        monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-        monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
-        req_mock = create_autospec(dalton_sharing.require_workspace_access, return_value=ws_row)
+        # Sharing enabled & web write allowed: passes for workspace, still rejects foreign thread
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_dalton_sharing_auth_enabled",
+            create_autospec(orig_sharing, return_value=True),
+        )
+        orig_rwa = dalton_sharing.require_workspace_access
+        req_mock = create_autospec(orig_rwa, return_value=ws_row)
         monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
 
         await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
@@ -716,7 +716,27 @@ class TestPhase1Row6WebWriteAndDeliveryWorkspace:
         del_ws = await app_automations._delivery_workspace(OWNER, UUID(WORKSPACE_ID))
         assert del_ws == WORKSPACE_ID
 
+        # Sharing enabled: read-only colleague rejected (403), external member gets 404
+        monkeypatch.setattr(
+            dalton_sharing,
+            "require_workspace_access",
+            create_autospec(orig_rwa, side_effect=HTTPException(status_code=403, detail="Forbidden")),
+        )
+        with pytest.raises(TargetRefused) as exc_ro:
+            await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
+        assert (exc_ro.value.status_code, exc_ro.value.field) == (403, "workspace_id")
+
+        monkeypatch.setattr(
+            dalton_sharing,
+            "require_workspace_access",
+            create_autospec(orig_rwa, side_effect=HTTPException(status_code=404, detail="Workspace not found")),
+        )
+        with pytest.raises(TargetRefused) as exc_ext:
+            await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
+        assert (exc_ext.value.status_code, exc_ext.value.field) == (404, "workspace_id")
+
         # Pinned thread ownership remains strictly thread.user_id == caller
+        monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
         monkeypatch.setattr(
             lc_mod,
             "require_thread_owner",
@@ -756,8 +776,17 @@ class TestItem9And17ManagedUnitLockAndLeadInTx:
         from src.dalton.database import coverage_units as cu_db
         from src.server.database import automation_executions as exec_db
 
-        monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-        monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
+        # DALTON-HOOK(coverage-units): patch unified sharing auth gate
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_coverage_units_enabled",
+            create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+        )
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_dalton_sharing_auth_enabled",
+            create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+        )
 
         events: list[str] = []
         inserts: list[str] = []

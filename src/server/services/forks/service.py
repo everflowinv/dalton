@@ -86,29 +86,15 @@ async def check_colleague_workspace_write(
     if not ws_owner or is_holder(ws_owner) or str(ws_owner) == str(caller):
         return
 
-    from fastapi import HTTPException
-
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_supabase_auth_enabled,
+    # DALTON-HOOK(colleague-dispatch): verify colleague write access for fork
+    from src.dalton.sharing_hooks import authorize_colleague_turn_workspace
+    await authorize_colleague_turn_workspace(
+        str(source["workspace_id"]),
+        caller,
+        channel="web",
+        conn=conn,
+        fallback_workspace={"workspace_id": str(source["workspace_id"]), "user_id": ws_owner},
     )
-
-    workspace_id = str(source["workspace_id"])
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_workspace_access
-
-        if not is_colleague_dispatch_enabled():
-            await require_workspace_access(
-                workspace_id, caller, channel="web", need="read", conn=conn
-            )
-            raise HTTPException(status_code=403, detail="该功能尚未开放")
-        await require_workspace_access(
-            workspace_id, caller, channel="web", need="write", conn=conn
-        )
-    else:
-        from src.server.services.shared_workspaces.access import workspace_access
-
-        await workspace_access({"workspace_id": workspace_id, "user_id": ws_owner}, caller)
 
 
 async def fork_thread(req: ForkRequest) -> ForkResult:

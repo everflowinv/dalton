@@ -146,23 +146,8 @@ async def follow_up_feedback(
 async def get_feedback(thread_id: str, x_user_id: CurrentUserId):
     """Get all feedback for a thread by the current user."""
     try:
-        # DALTON-HOOK(colleague-dispatch): allow read access to thread feedback for authorized readers
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_thread_access
-            from src.server.database.conversation import get_thread_auth_meta
-            from src.server.database.shared_workspaces import is_holder
-
-            meta = await get_thread_auth_meta(thread_id)
-            if meta is not None and is_holder(meta["user_id"]):
-                await shared_access.thread_access(thread_id, x_user_id, meta=meta)
-            else:
-                await require_thread_access(
-                    thread_id, x_user_id, channel="web", need="read"
-                )
-        else:
-            await shared_access.thread_access(thread_id, x_user_id)
+        from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(colleague-dispatch)
+        await authorize_thread_read(thread_id, x_user_id, thread_access_fn=shared_access.thread_access)  # DALTON-HOOK(colleague-dispatch)
         rows = await ratings.for_thread(thread_id, x_user_id)
         return [_response(row, row["turn_index"]) for row in rows]
     except HTTPException:
