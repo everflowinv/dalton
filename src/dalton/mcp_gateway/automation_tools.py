@@ -17,6 +17,7 @@ Frequency (at most hourly across the next ~year in the task's timezone via
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -58,6 +59,7 @@ from src.server.models.automation import (
 from src.server.services.automation_scheduler import AutomationScheduler
 from src.server.services.automations import lifecycle as automation_lifecycle
 from src.server.services.llm import user_models
+from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,12 @@ MAX_PERSONAL_AUTOMATIONS_PER_USER: int = 50
 MIN_AUTOMATION_INTERVAL_SECONDS: int = 3600
 _CRON_HORIZON_DAYS: int = 366
 _CRON_MAX_SAMPLES: int = 10_000
+_RANDOM_CRON_TOKEN_RE = re.compile(r"(?<![A-Za-z])[RH](?![A-Za-z])", re.IGNORECASE)
+_MIN_NAME_CHARS: int = next(
+    int(m.min_length)
+    for m in AutomationCreate.model_fields["name"].metadata
+    if getattr(m, "min_length", None) is not None
+)
 _MAX_NAME_CHARS: int = next(
     int(m.max_length)
     for m in AutomationCreate.model_fields["name"].metadata
@@ -77,16 +85,6 @@ _READ_ONLY_ANNOTATIONS = ToolAnnotations(
     idempotentHint=True,
     openWorldHint=False,
 )
-
-
-def _parse_uuid_or_none(value: str | None) -> str | None:
-    cleaned = str(value or "").strip()
-    if not cleaned:
-        return None
-    try:
-        return str(UUID(cleaned))
-    except ValueError:
-        return None
 
 
 def _not_found_automation() -> McpToolError:
@@ -118,6 +116,12 @@ def _validate_five_field_cron_and_interval(raw_cron: str | None, tz_name: str) -
         raise McpToolError(
             "invalid_argument",
             "cron_expression 必须是五字段表达式（分 时 日 月 周），不支持秒字段或 @ 简写。",
+            retryable=False,
+        )
+    if _RANDOM_CRON_TOKEN_RE.search(cleaned):
+        raise McpToolError(
+            "invalid_argument",
+            "cron_expression 不支持随机或散列写法（R / H），请使用固定时间表达式。",
             retryable=False,
         )
     try:
@@ -196,7 +200,7 @@ async def _resolve_owned_workspace_id(user_id: str, raw_workspace_id: str | None
     if not cleaned:
         return get_home_workspace_id(user_id)
 
-    ws_id = _parse_uuid_or_none(cleaned)
+    ws_id = normalize_uuid(cleaned)
     if ws_id is None or is_home_stand_in_id(user_id, ws_id):
         raise _not_found_workspace()
 
@@ -214,7 +218,7 @@ async def _get_owned_personal_automation(user_id: str, raw_automation_id: str | 
     cleaned = str(raw_automation_id or "").strip()
     if not cleaned or cleaned.startswith("data:"):
         raise _not_found_automation()
-    aid = _parse_uuid_or_none(cleaned)
+    aid = normalize_uuid(cleaned)
     if aid is None:
         raise _not_found_automation()
 
@@ -263,7 +267,7 @@ def register_automation_tools(server: MCPServer) -> None:
         name="create_automation",
         description=(
             "创建当前用户本人的个人定时任务（按计划自动运行，运行按调度器现有规则计费与限额，不计入 MCP 每日提交额度）。"
-            f"参数：name（任务名称，1–{_MAX_NAME_CHARS} 字符）、instruction（执行指令）、cron_expression（五字段 cron，最高每小时一次，如 '0 9 * * 1-5'）、"
+            f"参数：name（任务名称，{_MIN_NAME_CHARS}–{_MAX_NAME_CHARS} 字符）、instruction（执行指令）、cron_expression（五字段 cron，最高每小时一次，如 '0 9 * * 1-5'）、"
             "timezone（可选 IANA 时区，默认本人时区，为空用部署时区）、workspace_id（可选，默认本人 Home 工作区，须为本人拥有）。"
             "返回：automation_id、name、status、cron_expression、timezone、workspace_id、next_run_at、dalton_url，"
             "以及 report_delivery_warning（若有）。"
@@ -290,10 +294,10 @@ def register_automation_tools(server: MCPServer) -> None:
             assert principal is not None
             uid = principal.user_id
 
-            if not clean_name or len(clean_name) > _MAX_NAME_CHARS:
+            if len(clean_name) < _MIN_NAME_CHARS or len(clean_name) > _MAX_NAME_CHARS:
                 raise McpToolError(
                     "invalid_argument",
-                    f"name 长度须为 1–{_MAX_NAME_CHARS} 个字符。",
+                    f"name 长度须为 {_MIN_NAME_CHARS}–{_MAX_NAME_CHARS} 个字符。",
                     retryable=False,
                 )
             if not clean_instruction:
@@ -368,6 +372,13 @@ def register_automation_tools(server: MCPServer) -> None:
                             data=create_data,
                             conn=tx_conn,
                             model_pref=model_pref,
+                        )
+                    persisted_scope = str(created.get("scope") or "").strip().lower()
+                    if persisted_scope != "personal":
+                        raise McpToolError(
+                            "invalid_argument",
+                            "这个名称会被识别为研究跟踪任务，请换一个名称。",
+                            retryable=False,
                         )
             except McpToolError:
                 raise

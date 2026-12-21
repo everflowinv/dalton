@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from mcp.types import CallToolResult
 
@@ -21,6 +22,7 @@ from src.dalton.mcp_gateway import server as mcp_server_mod
 from src.dalton.services import report_delivery
 from src.dalton.services.company_automations import get_current_history_context
 from src.server.database import automation as auto_db
+from src.server.database import pool as pool_mod
 from src.server.database import workspace as ws_db
 from src.server.database.home_workspace import get_home_stand_in_id, get_home_workspace_id
 from src.server.dependencies.principal import Principal
@@ -104,14 +106,6 @@ def _make_automation_row(
     return row
 
 
-class _FakeTxConn:
-    """Minimal async connection stand-in exposing ``transaction()`` for unit tests."""
-
-    @contextlib.asynccontextmanager
-    async def transaction(self):
-        yield self
-
-
 def _patch_common(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -149,18 +143,35 @@ def _patch_common(
 def _patch_create_tx(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    tx_conn: Any | None = None,
     events: list[str] | None = None,
     scope_result: str = "personal",
     pref_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    conn = tx_conn if tx_conn is not None else _FakeTxConn()
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
 
     @contextlib.asynccontextmanager
-    async def _fake_get_db_conn():
+    async def _tx_cm():
+        if events is not None:
+            events.append("tx_enter")
+        try:
+            yield conn
+        except BaseException:
+            if events is not None:
+                events.append("tx_rollback")
+            raise
+        else:
+            if events is not None:
+                events.append("tx_commit")
+
+    conn.transaction.side_effect = _tx_cm
+
+    @contextlib.asynccontextmanager
+    async def _conn_cm(*_a: Any, **_kw: Any):
         if events is not None:
             events.append("open_tx")
         yield conn
+
+    get_db_spy = create_autospec(pool_mod.get_db_connection, side_effect=_conn_cm)
 
     async def _fake_catalog_lock(c: Any) -> None:
         assert c is conn
@@ -200,13 +211,14 @@ def _patch_create_tx(
         company_auto_db.resolve_automation_scope_for_write,
         side_effect=_fake_resolve_scope,
     )
-    monkeypatch.setattr(automation_tools, "get_db_connection", _fake_get_db_conn)
+    monkeypatch.setattr(automation_tools, "get_db_connection", get_db_spy)
     monkeypatch.setattr(automation_tools, "acquire_catalog_shared_lock", catalog_spy)
     monkeypatch.setattr(auto_db, "lock_user_automations", user_lock_spy)
     monkeypatch.setattr(user_models, "get_model_preference", pref_spy)
     monkeypatch.setattr(automation_tools, "resolve_automation_scope_for_write", scope_spy)
     return {
         "conn": conn,
+        "get_db_spy": get_db_spy,
         "catalog_spy": catalog_spy,
         "user_lock_spy": user_lock_spy,
         "pref_spy": pref_spy,
@@ -226,12 +238,18 @@ def test_automation_write_scope_catalog_and_cli_exclusion() -> None:
     assert "automation:write" not in cli_client.cli_scopes()
 
 
-def test_name_length_limit_derived_from_automation_create_model() -> None:
+def test_name_length_limits_derived_from_automation_create_model() -> None:
+    model_min = next(
+        int(m.min_length)
+        for m in AutomationCreate.model_fields["name"].metadata
+        if getattr(m, "min_length", None) is not None
+    )
     model_max = next(
         int(m.max_length)
         for m in AutomationCreate.model_fields["name"].metadata
         if getattr(m, "max_length", None) is not None
     )
+    assert automation_tools._MIN_NAME_CHARS == model_min
     assert automation_tools._MAX_NAME_CHARS == model_max
 
 
@@ -299,6 +317,8 @@ async def test_missing_scope_rejected(
         ("", "UTC"),
         ("0 0 31 2 *", "UTC"),
         ("30 1,2 * * *", "Australia/Lord_Howe"),
+        ("R * * * *", "UTC"),
+        ("H * * * *", "UTC"),
     ],
 )
 async def test_create_automation_rejects_sub_hourly_dst_and_invalid_cron(
@@ -338,6 +358,8 @@ async def test_create_automation_rejects_sub_hourly_dst_and_invalid_cron(
         ("*/60 * * * *", None, "Asia/Shanghai"),
         ("0 9,10 * * *", None, "Asia/Shanghai"),
         ("0 9 * * 1-5", None, "Asia/Shanghai"),
+        ("0 9 * * FRI", "UTC", "UTC"),
+        ("0 9 1 MAR *", "UTC", "UTC"),
     ],
 )
 async def test_create_automation_accepts_hourly_or_slower_cron_with_lock_order(
@@ -423,12 +445,16 @@ async def test_create_automation_accepts_hourly_or_slower_cron_with_lock_order(
     assert events == [
         "read_model_pref",
         "open_tx",
+        "tx_enter",
         "catalog_shared_lock",
         "user_lock:user-1",
         "count_personal",
         "resolve_scope",
         "create",
+        "tx_commit",
     ]
+    tx_mocks["conn"].transaction.assert_called_once()
+    tx_mocks["get_db_spy"].assert_called_once()
     if tz_override is None:
         tz_spy.assert_awaited_once_with("user-1")
     else:
@@ -494,8 +520,9 @@ async def test_create_automation_recounts_under_lock_and_rejects_second_at_50(
 async def test_create_automation_rejects_non_personal_classified_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    events: list[str] = []
     _patch_common(monkeypatch)
-    _patch_create_tx(monkeypatch, scope_result="research_tracking")
+    tx_mocks = _patch_create_tx(monkeypatch, events=events, scope_result="research_tracking")
     monkeypatch.setattr(
         automation_tools,
         "resolve_user_timezone_name",
@@ -526,7 +553,56 @@ async def test_create_automation_rejects_non_personal_classified_scope(
     err = _parse_error(res)
     assert err["error"] == "invalid_argument"
     assert "研究跟踪任务" in err["message"]
+    assert "tx_rollback" in events
+    assert "tx_commit" not in events
+    tx_mocks["conn"].transaction.assert_called_once()
     create_spy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_automation_rolls_back_when_persisted_row_scope_is_not_personal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    _patch_common(monkeypatch)
+    tx_mocks = _patch_create_tx(monkeypatch, events=events, scope_result="personal")
+    monkeypatch.setattr(
+        automation_tools,
+        "resolve_user_timezone_name",
+        create_autospec(sector_mod.resolve_user_timezone_name, return_value=("UTC", "default")),
+    )
+    monkeypatch.setattr(
+        automation_tools,
+        "list_automations_for_scope_db",
+        create_autospec(company_auto_db.list_automations_for_scope_db, return_value=([], 0)),
+    )
+    create_spy = create_autospec(
+        automation_lifecycle.create_automation,
+        return_value=_make_automation_row(user_id="user-1", scope="research_tracking", tz="UTC"),
+    )
+    monkeypatch.setattr(automation_lifecycle, "create_automation", create_spy)
+
+    server = mcp_server_mod.create_mcp_server()
+    tokens = _bind_principal(user_id="user-1", scopes=("automation:write",))
+    try:
+        res = await server.call_tool(
+            "create_automation",
+            {
+                "name": "Looks Personal Until Write",
+                "instruction": "Watch earnings",
+                "cron_expression": "0 9 * * *",
+            },
+        )
+    finally:
+        _reset_principal(tokens)
+
+    err = _parse_error(res)
+    assert err["error"] == "invalid_argument"
+    assert "研究跟踪任务" in err["message"]
+    create_spy.assert_awaited_once()
+    tx_mocks["conn"].transaction.assert_called_once()
+    assert "tx_rollback" in events
+    assert "tx_commit" not in events
 
 
 @pytest.mark.asyncio
