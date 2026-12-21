@@ -13,6 +13,7 @@ import { CompactSelect, EffortSelect } from '@/components/model/EffortSelect';
 import { ModelSelector } from '@/components/model/ModelSelector';
 import { Select } from '@/components/ui/select';
 import type { useAllModels } from '@/hooks/useAllModels';
+import { searchProviderDisplayName } from '@/lib/dalton/searchProviderDisplayName'; // DALTON-HOOK(search-providers-configured)
 // DALTON-HOOK(antigravity-series): collapse Antigravity in ModelBlock & switch variant key directly in EffortBlock
 import {
   buildSelectableAntigravitySeries,
@@ -340,7 +341,7 @@ function SearchSettings({ view, data, models, write }: AsideProps) {
   const { t } = useTranslation();
   const tierAllows = useSearchTierAllows();
   const catalog = models.searchProviders ?? {};
-  const providerName = (name: string) => catalog[name]?.display_name ?? name;
+  const providerName = (name: string) => searchProviderDisplayName(models, name); // DALTON-HOOK(search-providers-configured)
   const levelName = (provider: string | null, level: string) => {
     const info = provider ? catalog[provider]?.depths.find((d) => d.name === level) : undefined;
     return t(`settings:searchDepthLevel.${level}`, info?.display_name ?? level);
@@ -360,7 +361,7 @@ function SearchSettings({ view, data, models, write }: AsideProps) {
   if (view.search_provider && !catalog[view.search_provider]) {
     providerOptions.push({
       value: view.search_provider,
-      label: t('plugins:subagents.unavailableOption', { name: view.search_provider }),
+      label: t('plugins:subagents.unavailableOption', { name: providerName(view.search_provider) }), // DALTON-HOOK(search-providers-configured)
       disabled: true,
     });
   }

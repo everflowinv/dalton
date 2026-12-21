@@ -81,6 +81,7 @@ export function SegmentedControl<T extends string>({
             className={cn(
               'flex items-center gap-1.5 font-medium transition-colors disabled:cursor-default',
               compact ? 'px-2 py-0.5 text-[0.6875rem]' : 'px-2.5 py-1 text-[0.8125rem]',
+              'max-md:min-h-9', // DALTON-HOOK(mobile-web): 36px touch height on narrow screens; desktop unchanged
               option.disabled
                 ? 'text-(--color-text-quaternary)'
                 : selected

@@ -24,6 +24,7 @@ from src.dalton.web_search_spec import (
     filter_available_search_providers,
     is_search_provider_available,
     resolve_available_search_provider,
+    search_provider_display_names,
 )
 from src.llms import llm as llm_mod
 from src.llms.llm import LLM
@@ -147,6 +148,34 @@ async def test_models_endpoint_filters_unconfigured_search_providers(
     assert search_providers["serper"]["display_name"] == "Serper"
     assert search_providers["serper"]["default_depth"] == "standard"
     assert len(search_providers["serper"]["depths"]) >= 1
+    provider_names = resp.json()["search_provider_names"]
+    assert provider_names["serper"] == "Serper"
+    assert provider_names["tavily"] == "Tavily"
+    assert provider_names["bocha"] == "Bocha"
+    assert provider_names["gemini_grounding"] == "Gemini Grounding"
+
+
+@pytest.mark.parametrize("default_engine", ["", "tavily", "serper", "gemini_grounding", "unknown"])
+@pytest.mark.parametrize("app_env", ["dalton", "core"])
+def test_search_provider_display_names_independent_of_keys_and_default_engine(
+    monkeypatch: pytest.MonkeyPatch,
+    default_engine: str,
+    app_env: str,
+) -> None:
+    _clear_search_env(monkeypatch, app_env=app_env)
+    with patch("src.config.tool_settings.get_search_api", autospec=True, return_value=default_engine):
+        names = search_provider_display_names()
+
+    assert names["tavily"] == "Tavily"
+    assert names["serper"] == "Serper"
+    assert names["bocha"] == "Bocha"
+    assert names["gemini_grounding"] == "Gemini Grounding"
+    # Fetch-only providers without search capability are excluded.
+    assert "firecrawl" not in names
+    assert "inhouse" not in names
+    # Result is identical regardless of default engine when no keys are set.
+    with patch("src.config.tool_settings.get_search_api", autospec=True, return_value="bocha"):
+        assert names == search_provider_display_names()
 
 
 @pytest.mark.asyncio

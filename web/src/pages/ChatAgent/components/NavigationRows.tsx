@@ -219,7 +219,7 @@ function WorkspaceTreeRowImpl({
   // A closed shared workspace says it holds something unread; open, its
   // threads say which.
   const unreadMark = !!shared?.hasUnread && !isExpanded;
-  const draftMark = useWaitingDraft(!isExpanded && onNewThread ? draftKeys.newThread(wsId) : null) !== null;
+  const draftMark = useWaitingDraft(!isExpanded && effectiveNewThread ? draftKeys.newThread(wsId) : null) !== null; // DALTON-HOOK(colleague-dispatch)
   const trailingMark = unreadMark || draftMark;
   const onRenameRow = (menu: 'dropdown' | 'context') => (
     menu === 'context' ? requestRename : canRename ? () => rename.onStart(wsId, ws.name || '') : undefined
@@ -397,7 +397,7 @@ function WorkspaceTreeRowImpl({
           <NewThreadDraftRow
             workspaceId={wsId}
             current={isCurrent && (!currentThreadId || currentThreadId === '__default__')}
-            onNewThread={onNewThread}
+            onNewThread={effectiveNewThread} // DALTON-HOOK(colleague-dispatch)
             empty={!threadsLoading && threads.length === 0 && groupChats.length === 0 && pendingForks.length === 0}
           />
           {groupChats.length > 0 && (
