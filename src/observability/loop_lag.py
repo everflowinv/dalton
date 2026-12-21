@@ -235,12 +235,13 @@ class EventLoopLagMonitor:
                 await asyncio.sleep(interval_s)
             except asyncio.CancelledError:
                 return
+            actual_wake = time.monotonic()  # DALTON-HOOK(loop-stall-stack)
             self._touch_heartbeat()  # DALTON-HOOK(loop-stall-stack)
-            lag_ms = (time.monotonic() - before - interval_s) * 1000.0
+            lag_ms = (actual_wake - before - interval_s) * 1000.0  # DALTON-HOOK(loop-stall-stack)
             if lag_ms < 0:
                 lag_ms = 0.0
             self.max_lag_ms = max(self.max_lag_ms, lag_ms)
-            self._lag_window.record(lag_ms)  # DALTON-HOOK(loop-stall-stack)
+            settle_ms = self._lag_window.record(lag_ms, expected_wake=before + interval_s, actual_wake=actual_wake)  # DALTON-HOOK(loop-stall-stack)
             try:
                 event_loop_lag_ms.record(lag_ms)
             except Exception:
@@ -249,17 +250,8 @@ class EventLoopLagMonitor:
                 now = time.monotonic()
                 if now - self._last_warn >= _WARN_COOLDOWN_S:
                     self._last_warn = now
-                    # DALTON-HOOK(loop-stall-stack): say why this line carries
-                    # no thread stacks — below the stall threshold the
-                    # watchdog never samples, and a disabled watchdog samples
-                    # nothing at any duration.
-                    stall_threshold_s = self._effective_stall_threshold_s()
-                    if not _is_watchdog_enabled():
-                        stack_note = "；看门狗未启用，未采集栈"
-                    elif lag_ms < stall_threshold_s * 1000.0:
-                        stack_note = f"；低于栈阈值 {stall_threshold_s:.1f} s，未采集"
-                    else:
-                        stack_note = "；达到栈阈值，全线程栈由看门狗线程另行输出"
+                    from src.dalton.observability.loop_lag_window import stall_note  # DALTON-HOOK(loop-stall-stack)
+                    stack_note = stall_note(lag_ms, stall_threshold_s=self._effective_stall_threshold_s(), watchdog_enabled=_is_watchdog_enabled(), settle_ms=settle_ms)  # DALTON-HOOK(loop-stall-stack)
                     logger.warning(
                         "[loop-lag] event loop stalled %.0f ms "
                         "(sample interval %.0f ms) — Redis/SSE timeouts in this "

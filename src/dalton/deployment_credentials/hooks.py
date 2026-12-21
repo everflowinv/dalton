@@ -220,6 +220,7 @@ def apply_dalton_effective_overrides(
         FIRECRAWL_WEB_POOL_KEYS,
         LlmProviderOwner,
         catalog_dependent_llm_env_names,
+        catalog_eval_scope,
         embedding_shared_llm_env_keys,
         get_field_specs,
         is_field_owner_enabled,
@@ -228,109 +229,110 @@ def apply_dalton_effective_overrides(
     )
     from src.dalton.profile import resolve_profile
 
-    _apply_group_env_locks(values, rows, at_start)
+    with catalog_eval_scope():
+        _apply_group_env_locks(values, rows, at_start)
 
-    # 4b. When the team model catalog failed to load on a cold worker, keep
-    #     existing process/startup env values for catalog-dependent Class d LLM
-    #     keys (never exporting unverified DB rows for potentially delisted
-    #     providers) while Batches 1–3 and all non-LLM Batch 4 fields apply normally.
-    if _snapshot_catalog_unavailable:
-        for llm_key in catalog_dependent_llm_env_names():
-            if llm_key in values:
-                existing_val = os.environ.get(llm_key)
-                if isinstance(existing_val, str) and existing_val.strip():
-                    values[llm_key] = existing_val
-                else:
-                    raw_start = at_start.get(llm_key)
-                    values[llm_key] = (
-                        raw_start
-                        if (isinstance(raw_start, str) and raw_start.strip())
-                        else None
-                    )
+        # 4b. When the team model catalog failed to load on a cold worker, keep
+        #     existing process/startup env values for catalog-dependent Class d LLM
+        #     keys (never exporting unverified DB rows for potentially delisted
+        #     providers) while Batches 1–3 and all non-LLM Batch 4 fields apply normally.
+        if _snapshot_catalog_unavailable:
+            for llm_key in catalog_dependent_llm_env_names():
+                if llm_key in values:
+                    existing_val = os.environ.get(llm_key)
+                    if isinstance(existing_val, str) and existing_val.strip():
+                        values[llm_key] = existing_val
+                    else:
+                        raw_start = at_start.get(llm_key)
+                        values[llm_key] = (
+                            raw_start
+                            if (isinstance(raw_start, str) and raw_start.strip())
+                            else None
+                        )
 
-    # 5. Owner-enablement filtering (§2.1): pause runtime export of active
-    #    owner-filtered fields (and their compat env-lock aliases such as
-    #    GOOGLE_API_KEY) whose owning capability or LLM provider is currently
-    #    disabled, while keeping persisted DB rows, startup snapshot, and
-    #    sandbox/log redaction intact. Personal-connector credentials
-    #    (google_oauth, feishu_event) and fields with owning capabilities
-    #    managed outside this page (such as feishu_app via FEISHU_DOCS) stay
-    #    unfiltered so admins can maintain credentials independently of personal
-    #    capability toggles, and shared keys still needed by active embeddings
-    #    (GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY) are preserved while
-    #    archive uses them.
-    active_profile = resolve_profile()
-    env_view = dict(os.environ)
-    for k, v in at_start.items():
-        if isinstance(v, str) and v.strip():
-            env_view[k] = v
-    for k, v in values.items():
-        if v is None:
-            env_view.pop(k, None)
-        else:
-            env_view[k] = v
+        # 5. Owner-enablement filtering (§2.1): pause runtime export of active
+        #    owner-filtered fields (and their compat env-lock aliases such as
+        #    GOOGLE_API_KEY) whose owning capability or LLM provider is currently
+        #    disabled, while keeping persisted DB rows, startup snapshot, and
+        #    sandbox/log redaction intact. Personal-connector credentials
+        #    (google_oauth, feishu_event) and fields with owning capabilities
+        #    managed outside this page (such as feishu_app via FEISHU_DOCS) stay
+        #    unfiltered so admins can maintain credentials independently of personal
+        #    capability toggles, and shared keys still needed by active embeddings
+        #    (GEMINI_API_KEY / GOOGLE_API_KEY / OPENAI_API_KEY) are preserved while
+        #    archive uses them.
+        active_profile = resolve_profile()
+        env_view = dict(os.environ)
+        for k, v in at_start.items():
+            if isinstance(v, str) and v.strip():
+                env_view[k] = v
+        for k, v in values.items():
+            if v is None:
+                env_view.pop(k, None)
+            else:
+                env_view[k] = v
 
-    shared_embedding_keys = embedding_shared_llm_env_keys(
-        env_view, profile=active_profile
-    )
-    groups_by_name = iter_credential_group_specs()
-    for field_spec in get_field_specs(include_inactive_llm=True):
-        if _snapshot_catalog_unavailable and isinstance(
-            field_spec.owner, LlmProviderOwner
-        ):
-            continue
-        if not is_owner_filter_active(field_spec, profile=active_profile):
-            continue
-        owner_enabled = is_field_owner_enabled(
-            field_spec.owner,
-            env_view,
-            profile=active_profile,
-            check_mcp_config=False,
+        shared_embedding_keys = embedding_shared_llm_env_keys(
+            env_view, profile=active_profile
         )
-        alias_keys: tuple[str, ...] = ()
-        if field_spec.credential_group:
-            grp_spec = groups_by_name.get(field_spec.credential_group)
-            if grp_spec is not None:
-                alias_keys = tuple(
-                    k for k in grp_spec.lock_keys if k not in grp_spec.keys
-                )
-        if owner_enabled:
-            for alias_key in alias_keys:
-                raw_alias = at_start.get(alias_key)
-                if isinstance(raw_alias, str) and raw_alias.strip():
-                    values[alias_key] = raw_alias
-            continue
-        if (
-            isinstance(field_spec.owner, LlmProviderOwner)
-            and field_spec.name in shared_embedding_keys
-        ):
-            for alias_key in alias_keys:
-                if alias_key in shared_embedding_keys:
+        groups_by_name = iter_credential_group_specs()
+        for field_spec in get_field_specs(include_inactive_llm=True):
+            if _snapshot_catalog_unavailable and isinstance(
+                field_spec.owner, LlmProviderOwner
+            ):
+                continue
+            if not is_owner_filter_active(field_spec, profile=active_profile):
+                continue
+            owner_enabled = is_field_owner_enabled(
+                field_spec.owner,
+                env_view,
+                profile=active_profile,
+                check_mcp_config=False,
+            )
+            alias_keys: tuple[str, ...] = ()
+            if field_spec.credential_group:
+                grp_spec = groups_by_name.get(field_spec.credential_group)
+                if grp_spec is not None:
+                    alias_keys = tuple(
+                        k for k in grp_spec.lock_keys if k not in grp_spec.keys
+                    )
+            if owner_enabled:
+                for alias_key in alias_keys:
                     raw_alias = at_start.get(alias_key)
                     if isinstance(raw_alias, str) and raw_alias.strip():
                         values[alias_key] = raw_alias
-            continue
-        if (
-            field_spec.input_kind == "secret_list"
-            and field_spec.credential_group == "firecrawl_keys"
-        ):
-            for slot_key in FIRECRAWL_WEB_POOL_KEYS:
-                if slot_key in values:
-                    values[slot_key] = None
-        elif field_spec.name in values:
-            values[field_spec.name] = None
-        for alias_key in alias_keys:
-            if alias_key in shared_embedding_keys:
                 continue
             if (
-                alias_key in values
-                or alias_key in os.environ
-                or (
-                    isinstance(at_start.get(alias_key), str)
-                    and at_start[alias_key].strip()
-                )
+                isinstance(field_spec.owner, LlmProviderOwner)
+                and field_spec.name in shared_embedding_keys
             ):
-                values[alias_key] = None
+                for alias_key in alias_keys:
+                    if alias_key in shared_embedding_keys:
+                        raw_alias = at_start.get(alias_key)
+                        if isinstance(raw_alias, str) and raw_alias.strip():
+                            values[alias_key] = raw_alias
+                continue
+            if (
+                field_spec.input_kind == "secret_list"
+                and field_spec.credential_group == "firecrawl_keys"
+            ):
+                for slot_key in FIRECRAWL_WEB_POOL_KEYS:
+                    if slot_key in values:
+                        values[slot_key] = None
+            elif field_spec.name in values:
+                values[field_spec.name] = None
+            for alias_key in alias_keys:
+                if alias_key in shared_embedding_keys:
+                    continue
+                if (
+                    alias_key in values
+                    or alias_key in os.environ
+                    or (
+                        isinstance(at_start.get(alias_key), str)
+                        and at_start[alias_key].strip()
+                    )
+                ):
+                    values[alias_key] = None
 
     return values
 
@@ -462,6 +464,10 @@ async def notify_dalton_refreshed(
     rows: Mapping[str, str],
 ) -> None:
     """Invoke the post-refresh hook before ``_unapplied`` is cleared when Dalton mode is active."""
+    if changed:
+        # Names only: a refresh that applies changes rebuilds MCP config, so a
+        # name that shows up every minute points at a value that never settles.
+        logger.info("[SETUP] refresh applied changed settings: %s", ", ".join(sorted(changed)))
     if state is None:
         return
     await on_deployment_settings_refreshed(changed, rows, state.revision)

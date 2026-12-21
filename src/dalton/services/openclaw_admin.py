@@ -9,10 +9,12 @@ longer calls the broker.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -229,6 +231,7 @@ def _compute_startup_git_info(
     return git_sha, git_dirty
 
 
+_STARTUP_GIT_LOCK = threading.Lock()
 _STARTUP_GIT_SHA: str | None = None
 _STARTUP_GIT_DIRTY: bool | None = None
 _DEPLOYMENT_MODE = "docker" if _IN_DOCKER else "host"
@@ -237,8 +240,16 @@ _DEPLOYMENT_MODE = "docker" if _IN_DOCKER else "host"
 def init_startup_git_info() -> tuple[str, bool]:
     """Initialize and cache (git_sha, git_dirty) during application startup lifespan."""
     global _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY
-    _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY = _compute_startup_git_info()
-    return _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY
+    sha, dirty = _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY
+    if sha is not None and dirty is not None:
+        return sha, dirty
+    with _STARTUP_GIT_LOCK:
+        sha, dirty = _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY
+        if sha is not None and dirty is not None:
+            return sha, dirty
+        sha, dirty = _compute_startup_git_info()
+        _STARTUP_GIT_SHA, _STARTUP_GIT_DIRTY = sha, dirty
+        return sha, dirty
 
 
 def get_startup_git_info() -> tuple[str, bool]:
@@ -259,7 +270,10 @@ async def probe_health(user_id: str | None = None) -> dict[str, Any]:
     from src.dalton.access_tiers import is_admin_user
     from src.dalton.plugin_loader import load_plugin_index
 
-    git_sha, git_dirty = get_startup_git_info()
+    if _STARTUP_GIT_SHA is None or _STARTUP_GIT_DIRTY is None:
+        git_sha, git_dirty = await asyncio.to_thread(init_startup_git_info)
+    else:
+        git_sha, git_dirty = get_startup_git_info()
     caller_is_pm = bool(
         user_id and await is_admin_user(user_id, include_config_defaults=True)
     )

@@ -26,6 +26,7 @@ import gc
 import logging
 import time
 
+from src.dalton.observability.loop_lag_window import heap_settle_window  # DALTON-HOOK(heap-settle-window)
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.server.services.runs.executor import LocalRunExecutor
 
@@ -54,9 +55,10 @@ async def run() -> None:
             continue
         before = gc.get_freeze_count()
         started = time.perf_counter()
-        gc.unfreeze()
-        gc.collect()
-        gc.freeze()
+        with heap_settle_window():  # DALTON-HOOK(heap-settle-window)
+            gc.unfreeze()
+            gc.collect()
+            gc.freeze()
         frozen_at_runs, frozen_at = executor.runs_started, time.monotonic()
         logger.info(
             f"Froze {gc.get_freeze_count()} objects out of the GC, {before} before, "

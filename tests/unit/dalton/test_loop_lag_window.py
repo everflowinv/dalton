@@ -8,10 +8,13 @@ import time
 
 import pytest
 
+from src.dalton.observability import loop_lag_window
 from src.dalton.observability.loop_lag_window import (
     STALL_THRESHOLD_ENV,
     LoopLagRingWindow,
+    heap_settle_window,
     resolve_stall_threshold_s,
+    stall_note,
 )
 from src.observability.heavy_tasks import heavy_task
 from src.observability.loop_lag import (
@@ -111,4 +114,118 @@ async def test_default_1_5s_stall_captures_stack_and_main_process_heavy_task(
     assert "redis.cache.serialize" in msg
     assert snap["max_5s_ms"] >= 1500.0
     assert snap["over_300ms_count_60s"] >= 1
+
+
+def test_heap_settle_overlap_case_a_blocks_before_short_settle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """(a) Expected wake 0.50s, blocked by sync work, settle 2.10–2.20s, wake 2.21s:
+    only 100ms is deducted and residual 1610ms enters max_5s_ms / max_60s_ms."""
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((2.10, 2.20),))
+    win = LoopLagRingWindow()
+    deducted = win.record(1710.0, expected_wake=0.50, actual_wake=2.21)
+    assert deducted == pytest.approx(100.0, abs=0.1)
+
+    snap = win.snapshot(last_heartbeat=2.21, now=2.50)
+    assert snap["max_5s_ms"] == pytest.approx(1610.0, abs=0.1)
+    assert snap["max_60s_ms"] == pytest.approx(1610.0, abs=0.1)
+    assert snap["over_300ms_count_60s"] == 1
+    assert snap["settle_pause_ms"] == pytest.approx(100.0, abs=0.1)
+
+
+def test_heap_settle_overlap_case_b_long_settle_then_550ms_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """(b) Settle 0.40–2.40s followed by a 550ms callback (wake 2.95s, expected 0.50s):
+    1900ms is deducted and only 550ms remains, well below the 1500ms P2 threshold."""
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((0.40, 2.40),))
+    win = LoopLagRingWindow()
+    deducted = win.record(2450.0, expected_wake=0.50, actual_wake=2.95)
+    assert deducted == pytest.approx(1900.0, abs=0.1)
+
+    snap = win.snapshot(last_heartbeat=2.95, now=3.00)
+    assert snap["max_5s_ms"] == pytest.approx(550.0, abs=0.1)
+    assert snap["max_60s_ms"] == pytest.approx(550.0, abs=0.1)
+    assert snap["max_5s_ms"] < 1500.0
+    assert snap["over_300ms_count_60s"] == 1
+    assert snap["settle_pause_ms"] == pytest.approx(1900.0, abs=0.1)
+
+
+def test_heap_settle_heartbeat_age_deducts_only_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Heartbeat age subtracts only the settle overlap instead of resetting to 0."""
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((10.2, 11.2),))
+    win = LoopLagRingWindow()
+    # Raw age = 12.0 - 10.0 = 2000ms; overlap with [10.2, 11.2] = 1000ms -> 1000ms remains.
+    snap = win.snapshot(last_heartbeat=10.0, now=12.0)
+    assert snap["last_heartbeat_age_ms"] == pytest.approx(1000.0, abs=0.1)
+    assert snap["settle_pause_ms"] == pytest.approx(1000.0, abs=0.1)
+
+    # Overlapping settle windows are merged so overlap is not double-deducted.
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((10.2, 11.0), (10.5, 11.2)))
+    snap_merged = win.snapshot(last_heartbeat=10.0, now=12.0)
+    assert snap_merged["last_heartbeat_age_ms"] == pytest.approx(1000.0, abs=0.1)
+    assert snap_merged["settle_pause_ms"] == pytest.approx(1000.0, abs=0.1)
+
+
+def test_heap_settle_window_context_manager_closes_on_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ())
+    with pytest.raises(RuntimeError, match="boom"):
+        with heap_settle_window():
+            assert len(loop_lag_window._settle_windows) == 1
+            assert loop_lag_window._settle_windows[0][1] is None
+            raise RuntimeError("boom")
+    assert len(loop_lag_window._settle_windows) == 1
+    start, end = loop_lag_window._settle_windows[0]
+    assert end is not None and end >= start
+
+
+def test_stall_note_variants() -> None:
+    assert stall_note(
+        500.0, stall_threshold_s=1.5, watchdog_enabled=False
+    ) == "；看门狗未启用，未采集栈"
+    assert stall_note(
+        500.0, stall_threshold_s=1.5, watchdog_enabled=True
+    ) == "；低于栈阈值 1.5 s，未采集"
+    assert stall_note(
+        2000.0, stall_threshold_s=1.5, watchdog_enabled=True
+    ) == "；达到栈阈值，全线程栈由看门狗线程另行输出"
+    assert stall_note(
+        500.0, stall_threshold_s=1.5, watchdog_enabled=True, settle_ms=350.0
+    ) == "；内存整理；低于栈阈值 1.5 s，未采集"
+
+
+@pytest.mark.asyncio
+async def test_loop_lag_log_marks_heap_settle_pause(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """EventLoopLagMonitor still logs stalled warnings during heap settle, annotated with 内存整理."""
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ())
+    monitor = EventLoopLagMonitor(stall_cooldown_s=60.0, interval_s=0.05)
+    try:
+        with caplog.at_level(logging.WARNING, logger="src.observability.loop_lag"):
+            monitor.start()
+            await asyncio.sleep(0.06)
+            with heap_settle_window():
+                time.sleep(0.4)
+            await asyncio.sleep(0.1)
+            snap = monitor.snapshot_recent_lag()
+    finally:
+        await monitor.stop()
+
+    stalled_msgs = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "[loop-lag] event loop stalled" in r.getMessage()
+    ]
+    assert len(stalled_msgs) == 1
+    assert "内存整理" in stalled_msgs[0]
+    assert snap["max_5s_ms"] < 300.0
+    assert snap["max_60s_ms"] < 300.0
+    assert snap["over_300ms_count_60s"] == 0
+    assert snap["settle_pause_ms"] >= 300.0
 

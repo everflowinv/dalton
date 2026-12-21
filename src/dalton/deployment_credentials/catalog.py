@@ -1554,13 +1554,45 @@ def catalog_eval_scope() -> Iterator[_CatalogEvalScope]:
         _catalog_eval_scope_var.reset(token)
 
 
+_plugin_blueprints_cache: tuple[tuple[Any, ...], tuple[Any, ...]] | None = None
+
+
+def _plugin_blueprints_cache_key(loader_fn: Any) -> tuple[Any, ...]:
+    """Build a cache key covering every input that can alter bundled deployment blueprints."""
+    from harness.config import plugins as harness_plugins
+    from src.dalton import plugin_loader
+
+    try:
+        folders = tuple(str(p.resolve()) for p in harness_plugins.bundle_folders())
+    except Exception:
+        folders = ()
+    try:
+        bundles_dir = str(harness_plugins.BUNDLES_DIR.resolve())
+    except Exception:
+        bundles_dir = str(harness_plugins.BUNDLES_DIR)
+    return (
+        loader_fn,
+        bundles_dir,
+        folders,
+        plugin_loader.plugin_index_cache_epoch(),
+        plugin_loader.extra_plugin_manifest_signature(),
+    )
+
+
 def _scoped_plugin_blueprints() -> tuple[Any, ...]:
+    global _plugin_blueprints_cache
     scope = _catalog_eval_scope_var.get()
     if scope is not None and scope.plugin_blueprints is not None:
         return scope.plugin_blueprints
     from harness.config.plugins import bundled_deployment_blueprints
 
-    loaded = tuple(bundled_deployment_blueprints(include_disabled=True))
+    key = _plugin_blueprints_cache_key(bundled_deployment_blueprints)
+    cached = _plugin_blueprints_cache
+    if cached is not None and cached[0] == key:
+        loaded = cached[1]
+    else:
+        loaded = tuple(bundled_deployment_blueprints(include_disabled=True))
+        _plugin_blueprints_cache = (key, loaded)
     if scope is not None:
         scope.plugin_blueprints = loaded
     return loaded

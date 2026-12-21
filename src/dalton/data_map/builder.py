@@ -942,7 +942,8 @@ async def get_or_build_data_map_markdown(
                     payload = raw_payload if isinstance(raw_payload, Mapping) else {}
                     raw_health = payload.get("health_map")
                     raw_conv = payload.get("conversation_stats")
-                    return render_data_map_markdown(
+                    return await asyncio.to_thread(
+                        render_data_map_markdown,
                         health_map=raw_health if isinstance(raw_health, Mapping) else {},
                         conversation_stats=raw_conv if isinstance(raw_conv, Mapping) else None,
                         search_api=search_api,
@@ -951,7 +952,8 @@ async def get_or_build_data_map_markdown(
                         excluded_sources=excluded,
                         allowed_connectors=allowed_connectors,
                     )
-                return render_static_data_map_markdown(
+                return await asyncio.to_thread(
+                    render_static_data_map_markdown,
                     search_api=search_api,
                     x_search_enabled=x_search_enabled,
                     team_memory_enabled=team_memory_enabled,
@@ -962,7 +964,8 @@ async def get_or_build_data_map_markdown(
                 str(cached["rendered_markdown"]), search_api, x_search_enabled
             )
             return _apply_team_memory_filter(md, team_memory_enabled)
-        return render_static_data_map_markdown(
+        return await asyncio.to_thread(
+            render_static_data_map_markdown,
             search_api=search_api,
             x_search_enabled=x_search_enabled,
             team_memory_enabled=team_memory_enabled,
@@ -976,7 +979,8 @@ async def get_or_build_data_map_markdown(
             "Data map Postgres cache read failed or timed out (%s); falling back to static unprobed data map",
             type(exc).__name__,
         )
-        return render_static_data_map_markdown(
+        return await asyncio.to_thread(
+            render_static_data_map_markdown,
             search_api=search_api,
             x_search_enabled=x_search_enabled,
             team_memory_enabled=team_memory_enabled,

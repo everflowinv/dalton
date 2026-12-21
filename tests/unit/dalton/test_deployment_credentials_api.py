@@ -8805,3 +8805,73 @@ def test_allowed_db_setting_names_retains_empty_install_groups(
     effective = setup_env.effective_values(rows)
     assert effective[INSTALL_GROUPS_SETTING] == ""
 
+
+def test_plugin_blueprints_cache_tracks_mounted_plugin_manifest_updates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Rewriting a mounted plugin's plugin.json invalidates _scoped_plugin_blueprints() via plugin_loader."""
+    import json
+    import os
+
+    from src.dalton import plugin_loader
+
+    extra_root = tmp_path / "extra_plugins"
+    bundle_dir = extra_root / "mounted_demo"
+    bundle_dir.mkdir(parents=True)
+    mcp_path = bundle_dir / "mcp.json"
+    mcp_path.write_text(
+        json.dumps({"mcpServers": {"demo_srv": {"command": "echo", "args": []}}}),
+        encoding="utf-8",
+    )
+    manifest_path = bundle_dir / "plugin.json"
+
+    def _write_manifest(bp_names: list[str], *, mtime_ns: int) -> None:
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "name": "mounted-demo",
+                    "extensions": {
+                        "ai.langalpha": {
+                            "servers": {
+                                "demo_srv": {
+                                    "deployment_blueprints": [
+                                        {
+                                            "name": bp_name,
+                                            "label": bp_name,
+                                            "description": f"Key for {bp_name}",
+                                        }
+                                        for bp_name in bp_names
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.utime(manifest_path, ns=(mtime_ns, mtime_ns))
+
+    base_ns = manifest_path.stat().st_mtime_ns if manifest_path.exists() else 1_700_000_000_000_000_000
+    monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(extra_root))
+    monkeypatch.setattr(dc_catalog, "_plugin_blueprints_cache", None)
+    plugin_loader.clear_plugin_index_cache()
+
+    _write_manifest(["DEMO_ALPHA_KEY"], mtime_ns=base_ns)
+    first = dc_catalog._scoped_plugin_blueprints()
+    first_names = {entry.blueprint.name for entry in first if entry.plugin_name == "mounted-demo"}
+    assert first_names == {"DEMO_ALPHA_KEY"}
+
+    # Rewriting plugin.json with a newer mtime exposes the new field on the next read.
+    _write_manifest(["DEMO_ALPHA_KEY", "DEMO_BETA_KEY"], mtime_ns=base_ns + 1_000_000_000)
+    second = dc_catalog._scoped_plugin_blueprints()
+    second_names = {entry.blueprint.name for entry in second if entry.plugin_name == "mounted-demo"}
+    assert second_names == {"DEMO_ALPHA_KEY", "DEMO_BETA_KEY"}
+
+    # Clearing plugin index cache also invalidates the blueprint cache key even without mtime change.
+    prev_cache = dc_catalog._plugin_blueprints_cache
+    plugin_loader.clear_plugin_index_cache()
+    dc_catalog._scoped_plugin_blueprints()
+    assert dc_catalog._plugin_blueprints_cache is not prev_cache
+
