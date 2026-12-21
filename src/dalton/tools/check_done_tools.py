@@ -2161,6 +2161,88 @@ def _allow_terminated_manual(
     )
 
 
+async def _read_resume_marker(backend: Any, run_dir: str) -> dict[str, Any] | None:
+    """Read and parse ``<run_dir>/resume.json``, returning None when absent or invalid."""
+    resume_raw = await _read_text(backend, f"{run_dir}/resume.json")
+    if not resume_raw:
+        return None
+    try:
+        resume_doc = json.loads(resume_raw)
+    except ValueError:
+        return None
+    return resume_doc if isinstance(resume_doc, dict) else None
+
+
+async def _read_resumed_from(backend: Any, run_dir: str) -> str | None:
+    """Return normalized ``resumed_from`` dir from ``<run_dir>/resume.json``, or None."""
+    resume_doc = await _read_resume_marker(backend, run_dir)
+    prior_dir = resume_doc.get("resumed_from") if resume_doc else None
+    if not isinstance(prior_dir, str) or not prior_dir.strip():
+        return None
+    return prior_dir.strip().rstrip("/")
+
+
+async def _find_latest_resumed_run_dir(
+    backend: Any, run_dir: str
+) -> str | None:
+    """Traverse the ``resume.json`` ``resumed_from`` tree reachable from ``run_dir``
+    within the same ``short_thread_id`` workflows directory and return the run dir
+    with the latest ``claimed_at`` timestamp."""
+    start_thread, start_run_id = _parse_run_dir_identity(run_dir)
+    if not start_thread or not start_run_id:
+        return None
+    norm_start = run_dir.rstrip("/")
+    wf_root = posixpath.dirname(norm_start)
+    resume_paths = await _glob(backend, f"{wf_root}/*/resume.json")
+    if not resume_paths:
+        return None
+
+    children: dict[str, list[str]] = {}
+    nodes: dict[str, tuple[str, float]] = {}
+    for path in resume_paths:
+        candidate = path.rsplit("/resume.json", 1)[0].rstrip("/")
+        cand_thread, cand_run_id = _parse_run_dir_identity(candidate)
+        if not cand_thread or not cand_run_id or cand_thread != start_thread:
+            continue
+        marker = await _read_resume_marker(backend, candidate)
+        if not marker:
+            continue
+        prior_raw = marker.get("resumed_from")
+        if not isinstance(prior_raw, str) or not prior_raw.strip():
+            continue
+        prior_thread, prior_run_id = _parse_run_dir_identity(prior_raw)
+        if not prior_thread or not prior_run_id or prior_thread != start_thread:
+            continue
+        raw_claimed = marker.get("claimed_at")
+        claimed_at = (
+            float(raw_claimed)
+            if isinstance(raw_claimed, (int, float)) and not isinstance(raw_claimed, bool)
+            else -1.0
+        )
+        siblings = children.setdefault(prior_run_id, [])
+        if cand_run_id not in siblings:
+            siblings.append(cand_run_id)
+        nodes[cand_run_id] = (candidate, claimed_at)
+
+    visited = {start_run_id}
+    queue = [start_run_id]
+    best_key: tuple[float, str] | None = None
+    best_dir: str | None = None
+    while queue:
+        cur_rid = queue.pop(0)
+        for child_rid in children.get(cur_rid, ()):
+            if child_rid in visited:
+                continue
+            visited.add(child_rid)
+            queue.append(child_rid)
+            child_dir, claimed_at = nodes[child_rid]
+            key = (claimed_at, child_rid)
+            if best_key is None or key > best_key:
+                best_key = key
+                best_dir = child_dir
+    return best_dir
+
+
 async def _verify_explicit_run_dir(
     backend: Any,
     workflow: str,
@@ -2168,20 +2250,27 @@ async def _verify_explicit_run_dir(
     thread_id: str | None,
     *,
     allow_terminated_manual: bool = False,
+    _follow_resume: bool = True,
+    _direct_run_dir: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Locate an explicitly named ``run_id`` on this thread and verify its terminal ``status.json``.
 
     Returns ``(run_dir, None)`` when the named run exists, belongs to ``workflow``,
     and finished with a terminal completed status (or any terminal ended status when
     ``allow_terminated_manual=True`` for explicit manual continuation); otherwise
-    ``(None, error_message)``. Never falls back to the manual window.
+    ``(None, error_message)``. When a named run ended ``cancelled`` or ``failed``,
+    follows ``resume.json`` ``resumed_from`` links forward within the same thread
+    to the latest run and verifies that run instead. Never falls back to the manual window.
     """
     rid = run_id.strip()
     if not rid or "/" in rid or "\\" in rid or ".." in rid:
         return None, f"指定 run_id（{run_id!r}）格式非法，无法定位本线程运行目录。"
 
     prefix = _thread_prefix(thread_id)
-    if thread_id:
+    if _direct_run_dir is not None:
+        run_dir = _direct_run_dir.rstrip("/")
+        status_path = f"{run_dir}/status.json"
+    elif thread_id:
         run_dir = f"{prefix}{rid}"
         status_path = f"{run_dir}/status.json"
     else:
@@ -2206,6 +2295,12 @@ async def _verify_explicit_run_dir(
     if status == "error":
         return None, f"无法读取指定 run_id（{rid}）的状态文件（{status_path}），请重试。"
     if status == "missing" or text is None:
+        if _direct_run_dir is not None:
+            return (
+                None,
+                f"指定 run_id（{rid}）还没有最终状态文件（status.json），"
+                "可能仍在运行，也可能在启动前被取消，无法通过核对。",
+            )
         return (
             None,
             f"本线程找不到指定 run_id（{rid}）的运行目录或最终状态文件（{status_path}）；"
@@ -2233,11 +2328,52 @@ async def _verify_explicit_run_dir(
                 "运行尚未终止，无法按手动续做通过核对。",
             )
     elif rec_status not in ("completed", "finished", "ok"):
-        return (
-            None,
+        if _direct_run_dir is not None and rec_status not in _TERMINATED_MANUAL_STATUSES:
+            return (
+                None,
+                f"指定 run_id（{rid}）的状态为 {rec_status or '未知'!r}（非已结束终态），"
+                "运行尚未终止，无法通过核对。",
+            )
+        if _follow_resume and rec_status in ("cancelled", "failed"):
+            resumed_dir = await _find_latest_resumed_run_dir(backend, run_dir)
+            if resumed_dir is not None:
+                resumed_rid = posixpath.basename(resumed_dir)
+                verified_dir, resumed_err = await _verify_explicit_run_dir(
+                    backend,
+                    workflow,
+                    resumed_rid,
+                    thread_id,
+                    allow_terminated_manual=False,
+                    _follow_resume=False,
+                    _direct_run_dir=resumed_dir,
+                )
+                if resumed_err is None:
+                    return verified_dir, None
+                return (
+                    None,
+                    f"指定 run_id（{rid}）的最终状态为 {rec_status!r}（非 completed），"
+                    f"沿续跑链找到最新运行 {resumed_rid}，但未通过核对：{resumed_err}",
+                )
+        msg = (
             f"指定 run_id（{rid}）的最终状态为 {rec_status or '未知'!r}（非 completed），"
-            "无法作为已完成的运行通过核对。",
+            "无法作为已完成的运行通过核对。"
         )
+        if _follow_resume and rec_status in ("cancelled", "failed"):
+            hint_tid = thread_id
+            if not hint_tid:
+                wf_root = posixpath.dirname(run_dir.rstrip("/"))
+                if posixpath.basename(wf_root) == "workflows":
+                    hint_tid = posixpath.basename(posixpath.dirname(wf_root))
+            if hint_tid:
+                try:
+                    latest_dir = await _latest_run_dir(backend, workflow, hint_tid)
+                except _CannotVerify:
+                    latest_dir = None
+                if latest_dir is not None:
+                    latest_rid = posixpath.basename(latest_dir)
+                    if latest_rid != rid:
+                        msg += f"（本线程已知较新的 {workflow} run_id：{latest_rid}）"
+        return None, msg
     return run_dir, None
 
 
@@ -2257,18 +2393,18 @@ async def _resolve_model_ledger_run_context(
             if run_ctx.run_dir_error:
                 return rid, False, [run_ctx.run_dir_error]
             if run_ctx.run_dir is not None:
-                return rid, False, []
+                return posixpath.basename(run_ctx.run_dir), False, []
         allow_term = (
             run_ctx.allow_terminated_manual
             if run_ctx is not None
             else _allow_terminated_manual(workflow, params, rid)
         )
-        _run_dir, err = await _verify_explicit_run_dir(
+        resolved_dir, err = await _verify_explicit_run_dir(
             backend, workflow, rid, thread_id, allow_terminated_manual=allow_term
         )
         if err:
             return rid, False, [err]
-        return rid, False, []
+        return (posixpath.basename(resolved_dir) if resolved_dir else rid), False, []
 
     manual = _is_manual(params)
     if thread_id:
@@ -3243,20 +3379,8 @@ async def _collect_run_dispatch_files(
     cur_run_dir = posixpath.dirname(posixpath.dirname(journals[0]))
     visited_dirs = {cur_run_dir}
     for _ in range(20):
-        resume_raw = await _read_text(backend, f"{cur_run_dir}/resume.json")
-        if not resume_raw:
-            break
-        try:
-            resume_doc = json.loads(resume_raw)
-        except ValueError:
-            break
-        prior_dir = (
-            resume_doc.get("resumed_from") if isinstance(resume_doc, dict) else None
-        )
-        if not isinstance(prior_dir, str) or not prior_dir.strip():
-            break
-        prior_dir = prior_dir.strip().rstrip("/")
-        if prior_dir in visited_dirs:
+        prior_dir = await _read_resumed_from(backend, cur_run_dir)
+        if not prior_dir or prior_dir in visited_dirs:
             break
         visited_dirs.add(prior_dir)
         prior_journals = await _glob(backend, f"{prior_dir}/journal/*.json")
@@ -4755,33 +4879,18 @@ async def run_check_done(
             workflow,
             discovered_servers=resolve_discovered_servers_for_assembly(mcp_registry),
         )
-        signed_run_args, resolved_run_dir = (
-            await _load_run_args_with_dir(backend, workflow, run_id, thread_id)
-            if backend is not None
-            else (None, None)
-        )
-        # Honor ONLY a verified server-signed internal-memory decision bound to
-        # this run's `(short_thread_id, run_id)` in `args.json`, so skipping
-        # internal-memory retrieval when no workspace connector was discovered
-        # passes check_done while forged/tampered decisions are rejected.
-        contract = _apply_run_internal_memory_decision(
-            contract,
-            signed_run_args,
-            run_dir=resolved_run_dir,
-            run_id=run_id,
-            thread_id=thread_id,
-        )
-        # The launch path resolves ``as_of`` to a concrete trading day before
-        # the script runs; the closing check inherits that effective date from
-        # the run's own ``args.json`` so the caller's original params (which
-        # may omit as_of or say "latest") still find the run's artifacts —
-        # never recomputed here, the run's record is the truth.
+        # First resolve the authoritative run directory (following any resume
+        # chain from a cancelled/failed run) so contract trimming, launch-args
+        # checks, journals, and artifacts all come from the actually verified run.
         shared_run_ctx: _VerifiedRunContext | None = None
+        located_run_dir: str | None = None
+        run_dir_err: str | None = None
+        run_args: dict[str, Any] | None = None
+        args_err: str | None = None
+        signed_run_args: dict[str, Any] | None = None
+        resolved_run_dir: str | None = None
+        effective_run_id: str | None = run_id
         if backend is not None and isinstance(params, dict):
-            located_run_dir: str | None = None
-            run_dir_err: str | None = None
-            run_args: dict[str, Any] | None = None
-            args_err: str | None = None
             allow_term = _allow_terminated_manual(workflow, params, run_id)
             try:
                 located_run_dir, run_dir_err = await _resolve_located_run_dir(
@@ -4802,13 +4911,48 @@ async def run_check_done(
                 run_dir_error=run_dir_err,
             )
             if located_run_dir is not None:
+                _, dir_run = _parse_run_dir_identity(located_run_dir)
+                effective_run_id = dir_run or run_id
                 run_args, args_err = await _read_run_args_checked(
                     backend, located_run_dir
                 )
+                if run_args is not None and await _verify_run_status_record(
+                    backend,
+                    located_run_dir,
+                    workflow=workflow,
+                    run_id=effective_run_id,
+                    thread_id=thread_id,
+                ):
+                    signed_run_args, resolved_run_dir = run_args, located_run_dir
             elif workflow != "earnings-deep-update":
                 # Non-deep runs whose status.json was not written still inherit
                 # launch args (while a present mismatching status.json stays rejected).
                 run_args = await _load_run_args(backend, workflow, run_id, thread_id)
+                if run_dir_err is None:
+                    signed_run_args, resolved_run_dir = await _load_run_args_with_dir(
+                        backend, workflow, run_id, thread_id
+                    )
+        elif backend is not None:
+            signed_run_args, resolved_run_dir = await _load_run_args_with_dir(
+                backend, workflow, run_id, thread_id
+            )
+        # Honor ONLY a verified server-signed internal-memory decision bound to
+        # the actually verified run's `(short_thread_id, run_id)` in `args.json`,
+        # so skipping internal-memory retrieval when no workspace connector was
+        # discovered passes check_done while forged/tampered decisions are rejected.
+        contract = _apply_run_internal_memory_decision(
+            contract,
+            signed_run_args,
+            run_dir=resolved_run_dir,
+            run_id=effective_run_id,
+            thread_id=thread_id,
+        )
+        # The launch path resolves ``as_of`` to a concrete trading day before
+        # the script runs; the closing check inherits that effective date from
+        # the run's own ``args.json`` so the caller's original params (which
+        # may omit as_of or say "latest") still find the run's artifacts —
+        # never recomputed here, the run's record is the truth.
+        if backend is not None and isinstance(params, dict):
 
             current = params.get("as_of")
             if not (

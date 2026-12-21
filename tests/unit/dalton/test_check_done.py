@@ -8909,3 +8909,393 @@ async def test_build_dalton_tools_check_done_uses_workspace_discovery_view(
     )
     assert cos_res["done"] is False
     assert all("该角色" not in m for m in cos_res["missing"])
+
+
+@pytest.mark.asyncio
+async def test_check_done_follows_resume_chain_forward_from_cancelled_or_failed_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_files = _full_files()
+    run_a = ".agents/threads/short-1/workflows/task-run-a"
+    run_b = ".agents/threads/short-1/workflows/task-run-b"
+    base_files[f"{run_a}/status.json"] = json.dumps(
+        {"run_id": "task-run-a", "name": "initial-coverage", "status": "cancelled", "updated_at": 120.0}
+    )
+    base_files[f"{run_a}/journal/公司背景.json"] = json.dumps(
+        {
+            "label": "公司背景",
+            "dispatches": [
+                {
+                    "label": "公司背景",
+                    "status": "ok",
+                    "seq": 1,
+                    "recorded_at": 100.0,
+                    "result": {"files": ["drafts/2026-10-23-background.md"]},
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    base_files[f"{run_b}/status.json"] = json.dumps(
+        {"run_id": "task-run-b", "name": "initial-coverage", "status": "completed", "updated_at": 260.0}
+    )
+    base_files[f"{run_b}/resume.json"] = json.dumps(
+        {
+            "resumed_from": run_a,
+            "claimed_at": 200.0,
+            "tool_call_id": "call-resume-b",
+            "task_id": "task-run-b",
+        }
+    )
+    base_files[f"{run_b}/journal/审稿.json"] = json.dumps(
+        {
+            "label": "审稿",
+            "dispatches": [
+                {
+                    "label": "审稿",
+                    "status": "ok",
+                    "seq": 7,
+                    "recorded_at": 200.0,
+                    "draft_sha256": _draft_hash(base_files[DRAFT]),
+                    "result": {
+                        "verdict": "pass",
+                        "summary": "通过",
+                        "items": _nine_items(),
+                        "must_fix": [],
+                    },
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    _patch_knowledge(
+        monkeypatch,
+        IC_DOCS,
+        thesis_version_no=1,
+        doc_timestamps={doc: 150.0 for doc in IC_DOCS},
+    )
+    _patch_verdicts(
+        monkeypatch,
+        [
+            {
+                **_verdict_row("NEW_THESIS"),
+                "verdict_at": datetime.fromtimestamp(250.0, tz=timezone.utc),
+            }
+        ],
+    )
+
+    # 1. A cancelled, B resumed A and completed -> check_done(run_id=A) passes and verifies B
+    res_ok = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_backend(base_files),
+        workspace_id=WS,
+        run_id="task-run-a",
+        thread_id="short-1",
+    )
+    assert res_ok["done"] is True, res_ok["missing"]
+
+    # 2. A cancelled, B resumed A and also failed -> still rejected, naming B
+    failed_files = dict(base_files)
+    failed_files[f"{run_b}/status.json"] = json.dumps(
+        {"run_id": "task-run-b", "name": "initial-coverage", "status": "failed", "updated_at": 260.0}
+    )
+    res_failed = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_backend(failed_files),
+        workspace_id=WS,
+        run_id="task-run-a",
+        thread_id="short-1",
+    )
+    assert res_failed["done"] is False
+    assert any("task-run-b" in m and "非 completed" in m for m in res_failed["missing"]), res_failed["missing"]
+
+    # 3. A cancelled, no resume link points to A, newer completed run B exists -> rejected with hint naming B
+    unlinked_files = dict(base_files)
+    del unlinked_files[f"{run_b}/resume.json"]
+    res_hint = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_backend(unlinked_files),
+        workspace_id=WS,
+        run_id="task-run-a",
+        thread_id="short-1",
+    )
+    assert res_hint["done"] is False
+    assert any("非 completed" in m and "task-run-b" in m for m in res_hint["missing"]), res_hint["missing"]
+
+
+def _make_abs_glob_backend(files: dict[str, str], *, ws_root: str = "/workspace") -> Any:
+    """Backend matching production path shapes: ``aglob_paths`` returns absolute
+    paths while callers and ``resume.json`` use workspace-relative paths."""
+    import fnmatch
+
+    from harness.agent.backends.sandbox import SandboxBackend
+
+    base = _make_backend(files)
+    backend = create_autospec(SandboxBackend, instance=True)
+    backend.workspace_dir = ws_root
+
+    def _to_rel(path: str) -> str:
+        norm = path.strip()
+        prefix = ws_root.rstrip("/") + "/"
+        if norm.startswith(prefix):
+            return norm[len(prefix) :]
+        if norm.startswith("./"):
+            return norm[2:]
+        return norm.lstrip("/")
+
+    async def _fake_aread(path: str) -> str | None:
+        return await base.aread_text(_to_rel(path))
+
+    async def _fake_aglob(pattern: str, _root: str = ".") -> list[str]:
+        rel_pat = _to_rel(pattern)
+        matched = sorted(k for k in files if fnmatch.fnmatch(k, rel_pat))
+        return [f"{ws_root.rstrip('/')}/{k}" for k in matched]
+
+    backend.aread_text.side_effect = _fake_aread
+    backend.aglob_paths.side_effect = _fake_aglob
+    backend.aexecute.side_effect = base.aexecute
+    return backend
+
+
+@pytest.mark.asyncio
+async def test_check_done_resume_tree_abs_glob_claimed_at_and_contract_trim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _ic_files() -> dict[str, str]:
+        files = _full_files()
+        files[".agents/threads/short-1/workflows/run-a/status.json"] = json.dumps(
+            {"run_id": "run-a", "name": "initial-coverage", "status": "cancelled", "updated_at": 100.0}
+        )
+        files[".agents/threads/short-1/workflows/run-a/journal/公司背景.json"] = json.dumps(
+            {
+                "label": "公司背景",
+                "dispatches": [
+                    {
+                        "label": "公司背景",
+                        "status": "ok",
+                        "seq": 1,
+                        "recorded_at": 90.0,
+                        "result": {"files": ["drafts/2026-10-23-background.md"]},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        return files
+
+    def _review_journal(draft_text: str, recorded_at: float = 200.0) -> str:
+        return json.dumps(
+            {
+                "label": "审稿",
+                "dispatches": [
+                    {
+                        "label": "审稿",
+                        "status": "ok",
+                        "seq": 7,
+                        "recorded_at": recorded_at,
+                        "draft_sha256": _draft_hash(draft_text),
+                        "result": {
+                            "verdict": "pass",
+                            "summary": "通过",
+                            "items": _nine_items(),
+                            "must_fix": [],
+                        },
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    _patch_knowledge(
+        monkeypatch,
+        IC_DOCS,
+        thesis_version_no=1,
+        doc_timestamps={doc: 150.0 for doc in IC_DOCS},
+    )
+    _patch_verdicts(
+        monkeypatch,
+        [
+            {
+                **_verdict_row("NEW_THESIS"),
+                "verdict_at": datetime.fromtimestamp(250.0, tz=timezone.utc),
+            }
+        ],
+    )
+
+    # 1. A cancelled -> B failed -> C completed (abs glob, relative resumed_from) -> verifies C
+    chain_files = _ic_files()
+    chain_files[".agents/threads/short-1/workflows/run-b/status.json"] = json.dumps(
+        {"run_id": "run-b", "name": "initial-coverage", "status": "failed", "updated_at": 200.0}
+    )
+    chain_files[".agents/threads/short-1/workflows/run-b/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 180.0, "task_id": "run-b"}
+    )
+    chain_files[".agents/threads/short-1/workflows/run-c/status.json"] = json.dumps(
+        {"run_id": "run-c", "name": "initial-coverage", "status": "completed", "updated_at": 300.0}
+    )
+    chain_files[".agents/threads/short-1/workflows/run-c/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-b", "claimed_at": 280.0, "task_id": "run-c"}
+    )
+    chain_files[".agents/threads/short-1/workflows/run-c/journal/审稿.json"] = _review_journal(chain_files[DRAFT])
+
+    res_chain = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_abs_glob_backend(chain_files),
+        workspace_id=WS,
+        run_id="run-a",
+        thread_id="short-1",
+    )
+    assert res_chain["done"] is True, res_chain["missing"]
+
+    # 2. A cancelled, B completed (claimed_at=200), C resumed A (claimed_at=300) still running (no status.json)
+    #    -> selects C and refuses as 未终止, never falling back to B
+    running_files = _ic_files()
+    running_files[".agents/threads/short-1/workflows/run-b/status.json"] = json.dumps(
+        {"run_id": "run-b", "name": "initial-coverage", "status": "completed", "updated_at": 250.0}
+    )
+    running_files[".agents/threads/short-1/workflows/run-b/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 200.0, "task_id": "run-b"}
+    )
+    running_files[".agents/threads/short-1/workflows/run-b/journal/审稿.json"] = _review_journal(running_files[DRAFT])
+    running_files[".agents/threads/short-1/workflows/run-c/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 300.0, "task_id": "run-c"}
+    )
+
+    res_running = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_abs_glob_backend(running_files),
+        workspace_id=WS,
+        run_id="run-a",
+        thread_id="short-1",
+    )
+    assert res_running["done"] is False
+    assert any("run-c" in m and "没有最终状态文件" in m for m in res_running["missing"]), res_running["missing"]
+
+    # 3. Tree: B (claimed_at=200, failed) and C (claimed_at=300, failed) both resumed A;
+    #    D (claimed_at=400, completed) resumed B -> full-tree traversal selects D
+    tree_files = _ic_files()
+    tree_files[".agents/threads/short-1/workflows/run-b/status.json"] = json.dumps(
+        {"run_id": "run-b", "name": "initial-coverage", "status": "failed", "updated_at": 210.0}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-b/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 200.0, "task_id": "run-b"}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-c/status.json"] = json.dumps(
+        {"run_id": "run-c", "name": "initial-coverage", "status": "failed", "updated_at": 999.0}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-c/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 300.0, "task_id": "run-c"}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-d/status.json"] = json.dumps(
+        {"run_id": "run-d", "name": "initial-coverage", "status": "completed", "updated_at": 450.0}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-d/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-b", "claimed_at": 400.0, "task_id": "run-d"}
+    )
+    tree_files[".agents/threads/short-1/workflows/run-d/journal/审稿.json"] = _review_journal(tree_files[DRAFT])
+
+    res_tree = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_abs_glob_backend(tree_files),
+        workspace_id=WS,
+        run_id="run-a",
+        thread_id="short-1",
+    )
+    assert res_tree["done"] is True, res_tree["missing"]
+
+    # 4. Without thread_id, one hop (A cancelled, B resumed A) with absolute glob and relative resumed_from
+    one_hop_files = _ic_files()
+    one_hop_files[".agents/threads/short-1/workflows/run-b/status.json"] = json.dumps(
+        {"run_id": "run-b", "name": "initial-coverage", "status": "completed", "updated_at": 260.0}
+    )
+    one_hop_files[".agents/threads/short-1/workflows/run-b/resume.json"] = json.dumps(
+        {"resumed_from": ".agents/threads/short-1/workflows/run-a", "claimed_at": 200.0, "task_id": "run-b"}
+    )
+    one_hop_files[".agents/threads/short-1/workflows/run-b/journal/审稿.json"] = _review_journal(one_hop_files[DRAFT])
+
+    res_no_tid = await run_check_done(
+        workflow="initial-coverage",
+        params=PARAMS,
+        backend=_make_abs_glob_backend(one_hop_files),
+        workspace_id=WS,
+        run_id="run-a",
+        thread_id=None,
+    )
+    assert res_no_tid["done"] is True, res_no_tid["missing"]
+
+    # 5. topic-research contract trimming uses resumed run B's signed args.json, NOT cancelled run A's
+    from src.dalton.content_assembly import sign_topic_research_internal_memory_decision
+
+    def _topic_files(a_run_mem: bool, b_run_mem: bool) -> dict[str, str]:
+        args_a = sign_topic_research_internal_memory_decision(
+            {
+                "topic": "AI Capex",
+                "slug": "ai",
+                "workspace_dir": ".",
+                "as_of": "2026-11-26",
+                "internal_memory_decision": {"run": a_run_mem, "mode": "federated" if a_run_mem else "none", "discovery_status": "ok"},
+            },
+            short_thread_id="th123456",
+            run_id="wf-a",
+        )
+        args_b = sign_topic_research_internal_memory_decision(
+            {
+                "topic": "AI Capex",
+                "slug": "ai",
+                "workspace_dir": ".",
+                "as_of": "2026-11-26",
+                "internal_memory_decision": {"run": b_run_mem, "mode": "federated" if b_run_mem else "none", "discovery_status": "ok"},
+            },
+            short_thread_id="th123456",
+            run_id="wf-b",
+        )
+        return {
+            ".agents/threads/th123456/workflows/wf-a/status.json": json.dumps(
+                {"run_id": "wf-a", "name": "topic-research", "status": "cancelled", "updated_at": 100.0}
+            ),
+            ".agents/threads/th123456/workflows/wf-a/args.json": json.dumps(args_a, ensure_ascii=False),
+            ".agents/threads/th123456/workflows/wf-b/status.json": json.dumps(
+                {"run_id": "wf-b", "name": "topic-research", "status": "completed", "updated_at": 200.0}
+            ),
+            ".agents/threads/th123456/workflows/wf-b/args.json": json.dumps(args_b, ensure_ascii=False),
+            ".agents/threads/th123456/workflows/wf-b/resume.json": json.dumps(
+                {"resumed_from": ".agents/threads/th123456/workflows/wf-a", "claimed_at": 150.0, "task_id": "wf-b"}
+            ),
+            "research/2026-11-26-topic-ai/plan.md": "p" * 120,
+            "research/2026-11-26-topic-ai/primary.md": "p" * 120,
+            "research/2026-11-26-topic-ai/cluster-a.md": "c" * 120,
+            "research/2026-11-26-topic-ai/cluster-b.md": "c" * 120,
+            "research/2026-11-26-topic-ai/cluster-c.md": "c" * 120,
+            "research/2026-11-26-topic-ai/cross-check.md": ("x" * 120) + "\n盲区检查完成\n",
+            "research/2026-11-26-topic-ai/number-audit.md": "n" * 80,
+            "research/2026-11-26-topic-ai/knowledge-revision.json": json.dumps({"ok": True, "pad": "x" * 50}),
+            "drafts/2026-11-26-topic-ai.md": "d" * 600,
+        }
+
+    # A required internal-memory.md, B skipped it -> contract trimmed by B's args.json (no missing internal-memory.md)
+    res_trim_skip = await run_check_done(
+        workflow="topic-research",
+        params={"topic": "AI Capex", "slug": "ai", "workspace_dir": ".", "as_of": "2026-11-26"},
+        backend=_make_abs_glob_backend(_topic_files(a_run_mem=True, b_run_mem=False)),
+        workspace_id=None,
+        run_id="wf-a",
+        thread_id="th123456-full",
+    )
+    assert not any("internal-memory.md" in m for m in res_trim_skip["missing"]), res_trim_skip["missing"]
+
+    # A skipped internal-memory.md, B required it -> NOT trimmed by A's args.json (reports missing internal-memory.md)
+    res_trim_req = await run_check_done(
+        workflow="topic-research",
+        params={"topic": "AI Capex", "slug": "ai", "workspace_dir": ".", "as_of": "2026-11-26"},
+        backend=_make_abs_glob_backend(_topic_files(a_run_mem=False, b_run_mem=True)),
+        workspace_id=None,
+        run_id="wf-a",
+        thread_id="th123456-full",
+    )
+    assert any("internal-memory.md" in m for m in res_trim_req["missing"]), res_trim_req["missing"]
