@@ -39,9 +39,9 @@ from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # 
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
 from plugins.dalton_data.backend.tools import ai_finance_report_tools as report_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
+from src.dalton.database.automation_execution_lock import lock_report_execution  # noqa: E402
 from src.dalton.database.automation_reports import (  # noqa: E402
     automation_report_content_sha256,
-    lock_report_execution,
 )
 from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 from src.dalton.tools import build_dalton_tools  # noqa: E402
@@ -1180,7 +1180,6 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
 ) -> None:
     from unittest.mock import create_autospec
 
-    from src.dalton.access_tiers import is_internal_or_admin
     from src.dalton.database.automation_reports import (
         automation_report_content_sha256,
         read_automation_report_status,
@@ -1275,8 +1274,8 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
     )
     monkeypatch.setattr(
         auto_tools,
-        "is_internal_or_admin",
-        create_autospec(is_internal_or_admin, return_value=True),
+        "is_automation_execution_account_allowed",
+        create_autospec(auto_tools.is_automation_execution_account_allowed, return_value=True),
     )
 
     out = json.loads(await af_tools._finish("submit", _config(), saved_stub))

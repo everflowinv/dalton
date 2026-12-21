@@ -62,6 +62,7 @@ from src.dalton.services.personal_integration_trace import (
     REDACTED_PERSONAL_INTEGRATION_PLACEHOLDER,
 )
 from src.dalton.services.user_integrations_oauth import FreshAccessToken
+from src.dalton.database import automation_execution_lock as lock_db
 from src.dalton.tools import automation_report_tools as report_tools_mod
 from src.dalton.tools import calendar_tools as cal_tools_mod
 from src.dalton.tools.calendar_tools import (
@@ -313,9 +314,9 @@ async def test_r4_automation_report_cannot_receive_or_submit_calendar_data(
     submit_mock = create_autospec(report_tools_mod.submit_automation_report)
     dispatch_mock = create_autospec(report_tools_mod.dispatch_automation_report)
     monkeypatch.setattr(
-        report_tools_mod,
+        lock_db,
         "is_internal_or_admin",
-        create_autospec(report_tools_mod.is_internal_or_admin, return_value=True),
+        create_autospec(lock_db.is_internal_or_admin, return_value=True),
     )
     monkeypatch.setattr(report_tools_mod, "submit_automation_report", submit_mock)
     monkeypatch.setattr(report_tools_mod, "dispatch_automation_report", dispatch_mock)

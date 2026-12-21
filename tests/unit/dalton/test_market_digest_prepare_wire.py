@@ -44,7 +44,7 @@ from plugins.dalton_data.backend.settings import (  # noqa: E402
 )
 from plugins.dalton_data.backend.tools import market_digest_tools as tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
-from src.dalton.database.automation_reports import lock_report_execution  # noqa: E402
+from src.dalton.database.automation_execution_lock import lock_report_execution  # noqa: E402
 from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 from tests.unit.dalton import test_market_digest_inputs as prep  # noqa: E402
 

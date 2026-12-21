@@ -16,11 +16,13 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from src.dalton.database.automation_reports import (
+from src.dalton.database.automation_execution_lock import (
     _clean_identity,
     _early_identity_code,
     check_execution_identity,
     lock_report_execution,
+)
+from src.dalton.database.automation_reports import (
     parse_report_profile,
 )
 from src.server.database.pool import get_db_connection
