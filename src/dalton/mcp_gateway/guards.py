@@ -396,12 +396,14 @@ async def task_dispatch_admission(
     *,
     user_id: str,
     user_tier: str,
+    precheck: Callable[[], Awaitable[None]] | None = None,
 ) -> AsyncIterator[None]:
     """Serialize per-account task concurrency check, daily quota charge, and dispatch.
 
     Holds a short Redis ``SET NX`` lock (30s TTL) per ``user_id`` across the
-    concurrency check and dispatch call, releasing it once dispatch returns.
-    External accounts fail closed when Redis is unavailable.
+    optional ``precheck``, concurrency check, quota charge, and dispatch call,
+    releasing it once dispatch returns. External accounts fail closed when Redis
+    is unavailable.
     """
     bucket = _limit_bucket(user_tier)
     cache = get_cache_client()
@@ -420,6 +422,8 @@ async def task_dispatch_admission(
             user_id,
             user_tier,
         )
+        if precheck is not None:
+            await precheck()
         await _check_task_concurrency(user_id=user_id, user_tier=user_tier)
         yield
         return
@@ -458,6 +462,8 @@ async def task_dispatch_admission(
             ) from exc
 
     try:
+        if precheck is not None:
+            await precheck()
         await _check_task_concurrency(user_id=user_id, user_tier=user_tier)
         if lock_acquired:
             await _consume_task_daily_quota(
@@ -1370,22 +1376,33 @@ _REFUSED_THREAD_CLEANUP_TIMEOUT_S = 3.0
 
 
 async def refused_dispatch(
-    thread_id: str, *, request_key: str, status_code: int, message: str
+    thread_id: str,
+    *,
+    request_key: str,
+    status_code: int,
+    message: str,
+    cleanup: bool = True,
 ) -> McpToolError:
-    """The send endpoint refused a dispatch whose thread the gateway made first.
+    """The send endpoint refused a dispatch; map the HTTP status to an MCP error.
 
-    Its own admission decides; this only removes the empty thread (upstream
-    ``delete_unused_thread`` keeps it if a copy under the same key was admitted)
-    and says why it was refused.
+    When ``cleanup`` is True (a newly created thread whose dispatch failed),
+    removes the empty thread via upstream ``delete_unused_thread`` (which keeps
+    it if a copy under the same key was admitted). Follow-up dispatches into an
+    existing thread pass ``cleanup=False`` so the conversation is never deleted.
     """
-    try:
-        # Bounded so a slow cleanup cannot turn the refusal into a tool timeout.
-        await asyncio.wait_for(
-            conv_db.delete_unused_thread(thread_id, request_key=request_key),
-            timeout=_REFUSED_THREAD_CLEANUP_TIMEOUT_S,
-        )
-    except Exception:
-        logger.warning("mcp dispatch: failed to remove refused thread %s", thread_id, exc_info=True)
+    if cleanup:
+        try:
+            # Bounded so a slow cleanup cannot turn the refusal into a tool timeout.
+            await asyncio.wait_for(
+                conv_db.delete_unused_thread(thread_id, request_key=request_key),
+                timeout=_REFUSED_THREAD_CLEANUP_TIMEOUT_S,
+            )
+        except Exception:
+            logger.warning(
+                "mcp dispatch: failed to remove refused thread %s",
+                thread_id,
+                exc_info=True,
+            )
     if status_code in (403, 429, 503):
         return _map_http_exception(HTTPException(status_code=status_code))
     return McpToolError(

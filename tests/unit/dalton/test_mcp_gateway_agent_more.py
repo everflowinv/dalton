@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from mcp.types import CallToolResult
 from harness.core.sandbox.sandbox import Sandbox
 
-from src.dalton.mcp_gateway import agent_tools_more, guards, server as mcp_server_mod
+from src.dalton.mcp_gateway import agent_tools_more, guards, server as mcp_server_mod, shared
 from src.dalton.workspace_write_guard import resolved_write_check
 from src.server.auth.oauth_resource import OAuthPrincipal
 from src.server.database.workspace_names import WorkspaceNameTaken
@@ -159,8 +159,8 @@ def mcp_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     cache = _FakeCacheWrapper(fake_redis, enabled=True)
 
     monkeypatch.setenv("DALTON_PUBLIC_URL", "https://dalton.example.com")
-    monkeypatch.setattr(guards, "get_cache_client", lambda: cache)
-    monkeypatch.setattr(agent_tools_more, "get_cache_client", lambda: cache)
+    monkeypatch.setattr(guards, "get_cache_client", create_autospec(guards.get_cache_client, return_value=cache))
+    monkeypatch.setattr(shared, "get_cache_client", create_autospec(shared.get_cache_client, return_value=cache))
 
     tier_mock = create_autospec(guards.get_user_tier, spec_set=True, return_value="external")
     monkeypatch.setattr(guards, "get_user_tier", tier_mock)
@@ -1156,7 +1156,7 @@ class TestRunCompanyModel:
             side_effect=_fake_get_run,
         )
         grant_mock = create_autospec(
-            agent_tools_more._db_get_grant,
+            shared._db_get_grant,
             spec_set=True,
             return_value={"client_name": "Remote Client"},
         )
@@ -1171,6 +1171,7 @@ class TestRunCompanyModel:
             user_id: str,
             prompt: str,
             request_key: str,
+            turn_sender_token: str | None = None,
         ) -> tuple[int, dict[str, Any]]:
             captured_dispatches.append(
                 {
@@ -1199,7 +1200,7 @@ class TestRunCompanyModel:
             agent_tools_more.tl_db, "find_run_by_request_key", find_run_mock
         )
         monkeypatch.setattr(agent_tools_more.tl_db, "get_run", get_run_mock)
-        monkeypatch.setattr(agent_tools_more, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(agent_tools_more.conv_db, "create_thread", create_thread_mock)
         monkeypatch.setattr(
             agent_tools_more, "_dispatch_thread_message_asgi", dispatch_mock
@@ -1307,9 +1308,9 @@ class TestRunCompanyModel:
             ),
         )
         monkeypatch.setattr(
-            agent_tools_more,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools_more._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools_more.conv_db,
@@ -1506,7 +1507,7 @@ class TestRunCompanyModel:
             side_effect=_fake_get_run,
         )
         grant_mock = create_autospec(
-            agent_tools_more._db_get_grant,
+            shared._db_get_grant,
             spec_set=True,
             return_value={"client_name": "Remote Client"},
         )
@@ -1541,6 +1542,7 @@ class TestRunCompanyModel:
             user_id: str,
             prompt: str,
             request_key: str,
+            turn_sender_token: str | None = None,
         ) -> tuple[int, dict[str, Any]]:
             runs_by_id[run_id] = {
                 "conversation_thread_id": thread_id,
@@ -1560,7 +1562,7 @@ class TestRunCompanyModel:
             agent_tools_more.tl_db, "find_run_by_request_key", find_run_mock
         )
         monkeypatch.setattr(agent_tools_more.tl_db, "get_run", get_run_mock)
-        monkeypatch.setattr(agent_tools_more, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(
             agent_tools_more.conv_db, "create_thread", create_thread_mock
         )
@@ -1661,7 +1663,7 @@ class TestRunCompanyModel:
             },
         )
         grant_mock = create_autospec(
-            agent_tools_more._db_get_grant,
+            shared._db_get_grant,
             spec_set=True,
             return_value={"client_name": "Remote Client"},
         )
@@ -1714,6 +1716,7 @@ class TestRunCompanyModel:
             user_id: str,
             prompt: str,
             request_key: str,
+            turn_sender_token: str | None = None,
         ) -> tuple[int, dict[str, Any]]:
             existing = runs_by_key.get(request_key)
             if existing is not None:
@@ -1745,7 +1748,7 @@ class TestRunCompanyModel:
         )
 
         monkeypatch.setattr(agent_tools_more, "require_workspace_access", ws_guard)
-        monkeypatch.setattr(agent_tools_more, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(
             agent_tools_more.conv_db, "create_thread", create_thread_mock
         )
@@ -1838,7 +1841,7 @@ class TestRunCompanyModel:
             },
         )
         grant_mock = create_autospec(
-            agent_tools_more._db_get_grant,
+            shared._db_get_grant,
             spec_set=True,
             return_value={"client_name": "Remote Client"},
         )
@@ -1887,6 +1890,7 @@ class TestRunCompanyModel:
             user_id: str,
             prompt: str,
             request_key: str,
+            turn_sender_token: str | None = None,
         ) -> tuple[int, dict[str, Any]]:
             existing = runs_by_key.get(request_key)
             if existing is not None:
@@ -1918,7 +1922,7 @@ class TestRunCompanyModel:
         )
 
         monkeypatch.setattr(agent_tools_more, "require_workspace_access", ws_guard)
-        monkeypatch.setattr(agent_tools_more, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(
             agent_tools_more.conv_db, "create_thread", create_thread_mock
         )

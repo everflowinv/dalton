@@ -18,12 +18,11 @@ from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException
 from mcp.types import CallToolResult
 
-from src.dalton.mcp_gateway import agent_tools, guards, server as mcp_server_mod
+from src.dalton.mcp_gateway import agent_tools, guards, server as mcp_server_mod, shared
 from src.dalton.monitors.models import MonitorRecord, SharedDocumentRecord
 from src.server.auth.oauth_resource import OAuthPrincipal
 from src.server.dependencies.principal import Principal
 from src.server.models.chat import ChatRequest
-from src.server.services.thread_output import ThreadOutput
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -33,6 +32,7 @@ EXPECTED_STEP2_TOOLS: frozenset[str] = frozenset(
         "list_workspace_files",
         "read_workspace_file",
         "submit_research_task",
+        "cancel_task",
         "get_task_status",
         "get_task_result",
         "list_reports_and_cards",
@@ -230,8 +230,8 @@ def mcp_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     cache = _FakeCacheWrapper(fake_redis, enabled=True)
 
     monkeypatch.setenv("DALTON_PUBLIC_URL", "https://dalton.example.com")
-    monkeypatch.setattr(guards, "get_cache_client", lambda: cache)
-    monkeypatch.setattr(agent_tools, "get_cache_client", lambda: cache)
+    monkeypatch.setattr(guards, "get_cache_client", create_autospec(guards.get_cache_client, return_value=cache))
+    monkeypatch.setattr(shared, "get_cache_client", create_autospec(shared.get_cache_client, return_value=cache))
 
     tier_mock = create_autospec(guards.get_user_tier, spec_set=True, return_value="external")
     monkeypatch.setattr(guards, "get_user_tier", tier_mock)
@@ -689,7 +689,7 @@ class TestSubmitResearchTaskAndIdempotency:
             return_value={"workspace_id": home_ws_id, "user_id": "ext-user-1"},
         )
         grant_mock = create_autospec(
-            agent_tools._db_get_grant,
+            shared._db_get_grant,
             spec_set=True,
             return_value={
                 "id": grant_id,
@@ -758,7 +758,7 @@ class TestSubmitResearchTaskAndIdempotency:
         )
 
         monkeypatch.setattr(agent_tools.ws_db, "get_or_create_home_workspace", home_mock)
-        monkeypatch.setattr(agent_tools, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(agent_tools.tl_db, "find_run_by_request_key", find_run_mock)
         monkeypatch.setattr(agent_tools.conv_db, "create_thread", create_thread_mock)
         monkeypatch.setattr(agent_tools.conv_db, "get_thread_by_id", get_thread_mock)
@@ -830,7 +830,7 @@ class TestSubmitResearchTaskAndIdempotency:
             return_value={"workspace_id": ws_id, "user_id": "ext-user-1"},
         )
         grant_mock = create_autospec(
-            agent_tools._db_get_grant, spec_set=True, return_value=None
+            shared._db_get_grant, spec_set=True, return_value=None
         )
         find_run_mock = create_autospec(
             agent_tools.tl_db.find_run_by_request_key, spec_set=True, return_value=None
@@ -853,7 +853,7 @@ class TestSubmitResearchTaskAndIdempotency:
         )
 
         monkeypatch.setattr(agent_tools, "require_workspace_access", ws_guard)
-        monkeypatch.setattr(agent_tools, "_db_get_grant", grant_mock)
+        monkeypatch.setattr(shared, "_db_get_grant", grant_mock)
         monkeypatch.setattr(agent_tools.tl_db, "find_run_by_request_key", find_run_mock)
         monkeypatch.setattr(agent_tools.conv_db, "create_thread", create_thread_mock)
         monkeypatch.setattr(agent_tools, "_dispatch_thread_message_asgi", dispatch_mock)
@@ -900,9 +900,9 @@ class TestSubmitResearchTaskAndIdempotency:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.tl_db,
@@ -1401,26 +1401,43 @@ class TestAdditionalAgentTools:
             spec_set=True,
             return_value={
                 "conversation_response_id": rid,
+                "conversation_thread_id": tid,
+                "status": "completed",
+                "turn_index": 1,
                 "created_at": datetime(2026, 12, 3, 1, 0, 0, tzinfo=timezone.utc),
                 "completed_at": datetime(2026, 12, 3, 1, 2, 0, tzinfo=timezone.utc),
-                "replay_facts": {"deliverables": [{"path": "reports/nvda.md", "size_bytes": 1024}]},
+                "metadata": {
+                    "turn_deliverables": [
+                        {
+                            "workspace_id": ws_id,
+                            "path": "reports/nvda.md",
+                            "size": 1024,
+                            "sha256": "abc123",
+                            "stamp": {},
+                            "stamp_settled": True,
+                        }
+                    ]
+                },
             },
         )
-        extract_mock = create_autospec(
-            agent_tools.extract_text_from_thread,
+        from src.server.services.automation_excerpt import RunAnswer
+
+        run_answer_mock = create_autospec(
+            agent_tools.read_run_answer,
             spec_set=True,
-            return_value=ThreadOutput(
-                workspace_id=ws_id,
-                status="completed",
-                text="full text",
-                answer="最终研究结论正文。",
-            ),
+            return_value=RunAnswer(text="最终研究结论正文。"),
+        )
+        cap_mock = create_autospec(
+            agent_tools.has_capability,
+            spec_set=True,
+            return_value=True,
         )
         monkeypatch.setattr(agent_tools, "require_thread_access", thread_guard)
         monkeypatch.setattr(agent_tools.conv_db, "get_thread_by_id", get_thread_mock)
         monkeypatch.setattr(agent_tools, "read_thread_runtime_status", runtime_mock)
         monkeypatch.setattr(agent_tools.tl_db, "get_latest_attempt", latest_mock)
-        monkeypatch.setattr(agent_tools, "extract_text_from_thread", extract_mock)
+        monkeypatch.setattr(agent_tools, "read_run_answer", run_answer_mock)
+        monkeypatch.setattr(agent_tools, "has_capability", cap_mock)
 
         tokens = _bind_principal(user_id="ext-user-1")
         try:
@@ -1533,7 +1550,7 @@ class TestReviewRound2Fixes:
                 "workspace_id": body.workspace_id,
             }
 
-        monkeypatch.setattr(agent_tools, "_get_asgi_app", lambda: mini_app)
+        monkeypatch.setattr(shared, "get_asgi_app", create_autospec(shared.get_asgi_app, return_value=mini_app))
         monkeypatch.setattr(
             agent_tools.ws_db,
             "get_or_create_home_workspace",
@@ -1544,9 +1561,9 @@ class TestReviewRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.tl_db,
@@ -1597,6 +1614,8 @@ class TestReviewRound2Fixes:
         assert explicit_res.is_error is False
         assert implicit_res.is_error is False
         assert len(captured_bodies) == 2
+        assert captured_bodies[0].turn_sender_token == "oauth"
+        assert captured_bodies[1].turn_sender_token == "oauth"
 
         explicit_rk = captured_bodies[0].request_key
         implicit_rk = captured_bodies[1].request_key
@@ -1619,8 +1638,8 @@ class TestReviewRound2Fixes:
         """Item 2: pending: lock returns retryable conflict; retries do not burn daily quota."""
         home_ws_id = str(uuid4())
         aid = str(uuid4())
-        monkeypatch.setattr(agent_tools, "_IDEM_WAIT_SECONDS", 0.03)
-        monkeypatch.setattr(agent_tools, "_IDEM_POLL_INTERVAL_SECONDS", 0.01)
+        monkeypatch.setattr(shared, "IDEM_WAIT_SECONDS", 0.03)
+        monkeypatch.setattr(shared, "IDEM_POLL_INTERVAL_SECONDS", 0.01)
 
         monkeypatch.setattr(
             agent_tools.ws_db,
@@ -1725,9 +1744,9 @@ class TestReviewRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.conv_db,
@@ -1908,9 +1927,9 @@ class TestReviewRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.conv_db,
@@ -2032,9 +2051,9 @@ class TestReviewRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.tl_db,
@@ -2292,9 +2311,9 @@ class TestReviewRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.conv_db,
@@ -2840,8 +2859,8 @@ class TestReviewRound3Fixes:
     ) -> None:
         """Item 4: timeout after dispatch preserves idem lock; retries wait then recover via DB/execution_id."""
         home_ws_id = str(uuid4())
-        monkeypatch.setattr(agent_tools, "_IDEM_WAIT_SECONDS", 0.02)
-        monkeypatch.setattr(agent_tools, "_IDEM_POLL_INTERVAL_SECONDS", 0.01)
+        monkeypatch.setattr(shared, "IDEM_WAIT_SECONDS", 0.02)
+        monkeypatch.setattr(shared, "IDEM_POLL_INTERVAL_SECONDS", 0.01)
 
         monkeypatch.setattr(
             agent_tools.ws_db,
@@ -2853,9 +2872,9 @@ class TestReviewRound3Fixes:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.conv_db,
@@ -3513,9 +3532,9 @@ class TestLane266AgentHardening:
 
         cache_double.release_lock.side_effect = _hang_release
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "get_cache_client",
-            create_autospec(agent_tools.get_cache_client, return_value=cache_double),
+            create_autospec(shared.get_cache_client, return_value=cache_double),
         )
 
         t0 = asyncio.get_running_loop().time()
@@ -3595,9 +3614,9 @@ class TestLane266AgentHardening:
             ),
         )
         monkeypatch.setattr(
-            agent_tools,
+            shared,
             "_db_get_grant",
-            create_autospec(agent_tools._db_get_grant, spec_set=True, return_value=None),
+            create_autospec(shared._db_get_grant, spec_set=True, return_value=None),
         )
         monkeypatch.setattr(
             agent_tools.tl_db,

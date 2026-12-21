@@ -1,8 +1,8 @@
-"""Agent-layer MCP gateway tools (Step 2: 13 tools).
+"""Agent-layer MCP gateway tools (14 tools).
 
-Registers 13 tools on the stateless Dalton ``MCPServer``:
+Registers 14 tools on the stateless Dalton ``MCPServer``:
 - Workspaces & files: ``list_workspaces``, ``list_workspace_files``, ``read_workspace_file``
-- Async tasks: ``submit_research_task``, ``get_task_status``, ``get_task_result``
+- Async tasks: ``submit_research_task``, ``cancel_task``, ``get_task_status``, ``get_task_result``
 - Reports & cards: ``list_reports_and_cards``, ``read_report_or_card``
 - Personal automations: ``list_automations``, ``run_automation``, ``get_automation_runs``
 - Watchlist & portfolio: ``get_watchlist``, ``get_portfolio``
@@ -20,13 +20,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import posixpath
 import re
 import time
 from collections.abc import Sequence
-from datetime import date, datetime, timezone
-from decimal import Decimal
+from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -39,6 +37,7 @@ from psycopg.rows import dict_row
 
 from harness.core.paths import USER_DATA_DIRS
 from src.dalton.access_tiers import get_user_tier, is_internal_tier
+from src.dalton.capabilities import CapabilityId, has_capability
 from src.dalton.company_identity import reject_company_system_auth
 from src.dalton.coverage import service as coverage_service
 from src.dalton.database import publications as pub_db
@@ -47,7 +46,6 @@ from src.dalton.maintenance_gate import enforce_maintenance_admission_for_automa
 from src.dalton.mcp_gateway.guards import (
     DEFAULT_SLICE_CHARS,
     McpToolError,
-    _release_redis_lock,
     extract_markdown_toc_and_section,
     hash_text_for_audit,
     refused_dispatch,
@@ -55,17 +53,37 @@ from src.dalton.mcp_gateway.guards import (
     slice_text,
     task_dispatch_admission,
 )
-from src.dalton.mcp_gateway.oauth import _db_get_grant, get_mcp_public_base_url
+from src.dalton.mcp_gateway.ownership import require_own_thread
 from src.dalton.mcp_gateway.server import current_mcp_grant_id, current_mcp_principal
+from src.server.utils.pg_sanitize import normalize_uuid
+from src.dalton.mcp_gateway.shared import (
+    IDEM_TTL_SECONDS as _IDEM_TTL_SECONDS,
+    compute_request_key_uuid5 as _shared_compute_request_key_uuid5,
+    dispatch_thread_message_asgi as _dispatch_thread_message_asgi,
+    get_idem_redis as _get_idem_redis,
+    idem_acquire as _shared_idem_acquire,
+    idem_complete as _shared_idem_complete,
+    idem_release as _idem_release,
+    is_valid_uuid as _is_valid_uuid,
+    iso_str as _iso,
+    public_base_url as _public_base_url,
+    dalton_url as _dalton_url,
+    resolve_client_prefix as _resolve_client_prefix,
+    stamp_origin,
+    thread_url as _thread_url,
+    to_float as _to_float,
+    workspace_url as _workspace_url,
+)
 from src.dalton.monitors import db as monitor_db
 from src.dalton.monitors import service as monitor_service
 from src.dalton.monitors import shared_documents
 from src.dalton.monitors.permissions import can_view_monitor
 from src.dalton.notify.dispatch import build_workspace_file_deep_link
-from src.dalton.settings import get_dalton_public_app_url
 from src.dalton.thread_handles import encode_file_query_param
 from src.dalton.sharing import require_thread_access, require_workspace_access
+from src.dalton.turn_origin import token_origin_of
 from src.server.app.workspace_files import crud as workspace_files_crud
+from src.server.contracts.status import drew_nothing, is_live, to_public
 from src.server.database import artifacts as artifacts_db
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
@@ -77,10 +95,13 @@ from src.server.database.home_workspace import is_home_id
 from src.server.database.pool import get_db_connection
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.shared_workspaces import is_holder
-from src.server.dependencies.principal import Principal
 from src.server.database.workspace_file_blobs import fetch_blob
 from src.server.models.workspace import served_from_mirror
+from src.server.services.automation_excerpt import read_run_answer
 from src.server.services.automations import lifecycle as automation_lifecycle
+from src.server.services.cancel_dispatch import cancel_workflow
+from src.server.services.runs.admission import BUSY_STATES
+from src.server.services.thread_mutation import ThreadMutationRunner
 from src.server.services.thread_output import extract_text_from_thread
 from src.server.services.turn_runtime import turn_route
 from src.server.services.thread_status import read_thread_runtime_status
@@ -94,14 +115,11 @@ from src.server.services.workspace_files import (
     sandbox_if_running,
     to_client_path,
 )
-from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 
-_IDEM_TTL_SECONDS: int = 600
 _IDEM_EXEC_TTL_SECONDS: int = _IDEM_TTL_SECONDS * 2
-_IDEM_WAIT_SECONDS: float = 2.0
-_IDEM_POLL_INTERVAL_SECONDS: float = 0.1
+_MCP_TOKEN_ORIGINS: frozenset[str] = frozenset({"oauth", "pat"})
 _AUTOMATION_PREVIEW_MAX_CHARS: int = 6_000
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -117,10 +135,11 @@ _TOOL_AUDIT_ALLOWED_FIELDS: dict[str, frozenset[str]] = {
         {"workspace_id", "path_summary", "offset_chars", "max_chars"}
     ),
     "submit_research_task": frozenset(
-        {"workspace_id", "ticker", "has_idempotency_key", "prompt_summary"}
+        {"workspace_id", "thread_id", "ticker", "has_idempotency_key", "prompt_summary"}
     ),
-    "get_task_status": frozenset({"task_id"}),
-    "get_task_result": frozenset({"task_id", "offset_chars", "max_chars"}),
+    "cancel_task": frozenset({"task_id", "run_id"}),
+    "get_task_status": frozenset({"task_id", "run_id"}),
+    "get_task_result": frozenset({"task_id", "run_id", "offset_chars", "max_chars"}),
     "list_reports_and_cards": frozenset(
         {"kind", "ticker_summary", "query_summary", "limit", "offset"}
     ),
@@ -149,23 +168,6 @@ _READ_ONLY_ANNOTATIONS = ToolAnnotations(
 # ---------------------------------------------------------------------------
 
 
-def _public_base_url() -> str:
-    base = get_mcp_public_base_url()
-    if base:
-        return base.rstrip("/")
-    return get_dalton_public_app_url().strip().rstrip("/")
-
-
-def _dalton_url(path: str) -> str:
-    base = _public_base_url()
-    clean_path = path if path.startswith("/") else f"/{path}"
-    return f"{base}{clean_path}" if base else clean_path
-
-
-def _workspace_url(workspace_id: str) -> str:
-    return _dalton_url(f"/chat?workspace={quote(str(workspace_id), safe='')}")
-
-
 def _workspace_file_url(workspace_id: str, path: str) -> str:
     clean_path = str(path or "").strip()
     deep = build_workspace_file_deep_link(
@@ -180,43 +182,8 @@ def _workspace_file_url(workspace_id: str, path: str) -> str:
     )
 
 
-def _thread_url(thread_id: str) -> str:
-    return _dalton_url(f"/chat/{quote(str(thread_id), safe='')}")
-
-
 def _automation_url(automation_id: str) -> str:
     return _dalton_url(f"/automations/{quote(str(automation_id), safe='')}")
-
-
-def _iso(val: Any) -> str | None:
-    if val is None:
-        return None
-    if isinstance(val, (datetime, date)):
-        return val.isoformat()
-    return str(val)
-
-
-def _to_float(val: Any) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, Decimal):
-        return float(val)
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None
-
-
-def _is_valid_uuid(value: str | None) -> bool:
-    if not value:
-        return False
-    try:
-        UUID(str(value).strip())
-        return True
-    except (ValueError, TypeError):
-        return False
 
 
 def _normalize_prompt(prompt: str) -> str:
@@ -228,41 +195,6 @@ def _short_title_snippet(prompt: str, max_len: int = 80) -> str:
     if len(cleaned) <= max_len:
         return cleaned or "研究任务"
     return cleaned[: max_len - 1].rstrip() + "…"
-
-
-def stamp_origin(
-    principal: Principal,
-    *,
-    grant_id: str | None = None,
-    client_name: str | None = None,
-) -> dict[str, Any]:
-    """Build thread metadata recording OAuth provenance (``origin_auth`` & ``client_id``)."""
-    meta: dict[str, Any] = {
-        "origin_auth": principal.auth,
-        "client_id": principal.client_id,
-        "origin_client_id": principal.client_id,
-    }
-    if grant_id:
-        meta["grant_id"] = grant_id
-    if client_name:
-        meta["client_name"] = client_name
-    return meta
-
-
-async def _resolve_client_prefix(grant_id: str | None) -> str:
-    """Resolve client display name from the OAuth grant record, falling back to ``MCP``."""
-    if not grant_id:
-        return "MCP"
-    try:
-        grant = await _db_get_grant(grant_id)
-    except Exception as exc:
-        logger.debug("Failed to look up grant client_name for grant_id=%s: %s", grant_id, exc)
-        return "MCP"
-    if not isinstance(grant, dict):
-        return "MCP"
-    raw = str(grant.get("client_name") or "").strip()
-    cleaned = _CONTROL_CHAR_RE.sub("", raw).strip()[:60]
-    return cleaned or "MCP"
 
 
 def _audit_args(tool_name: str, fields: dict[str, Any]) -> dict[str, Any]:
@@ -297,79 +229,28 @@ def _compute_request_key(
     tool_name: str,
     idempotency_key: str | None,
     implicit_parts: tuple[str, ...],
+    thread_id: str | None = None,
 ) -> str:
     """Compute a deterministic UUIDv5 key for idempotency and ``ChatRequest.request_key``.
 
     Explicit ``idempotency_key`` derives a stable UUIDv5 accepted by Postgres
-    ``uq_responses_request_key``; implicit keys omit wall-clock buckets so the
-    10-minute dedup window starts from first acceptance rather than fixed
-    10-minute clock boundaries.
+    ``uq_responses_request_key`` (scoped by ``thread_id`` on follow-ups);
+    implicit keys omit wall-clock buckets so the 10-minute dedup window starts
+    from first acceptance rather than fixed 10-minute clock boundaries.
     """
-    if idempotency_key and idempotency_key.strip():
-        raw = f"{user_id}:{tool_name}:explicit:{idempotency_key.strip()}"
-    else:
-        joined = ":".join(implicit_parts)
-        raw = f"{user_id}:{tool_name}:implicit:{joined}"
-    return str(uuid5(_MCP_REQUEST_KEY_NS, raw))
-
-
-def _get_idem_redis() -> Any | None:
-    cache = get_cache_client()
-    if (
-        cache is None
-        or not getattr(cache, "enabled", False)
-        or getattr(cache, "client", None) is None
-    ):
-        return None
-    return cache.client
+    return _shared_compute_request_key_uuid5(
+        namespace=_MCP_REQUEST_KEY_NS,
+        user_id=user_id,
+        tool_name=tool_name,
+        idempotency_key=idempotency_key,
+        implicit_parts=implicit_parts,
+        bucket_seconds=None,
+        thread_id=thread_id,
+    )
 
 
 async def _idem_acquire(request_key: str) -> tuple[str, dict[str, Any] | None, str | None]:
-    """Try to acquire Redis idempotency lock for ``request_key``.
-
-    Returns:
-        ``("acquired", None, token)`` — caller owns the in-flight lock.
-        ``("hit", cached_dict, None)`` — a completed prior call matched.
-        ``("pending", None, None)`` — a prior call is still in-flight (must not re-execute).
-        ``("unavailable", None, None)`` — Redis unavailable; fall through to DB dedup.
-    """
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return "unavailable", None, None
-
-    idem_key = f"dalton:mcp:idem:{request_key}"
-    lock_token = f"pending:{uuid4().hex}"
-    try:
-        acquired = await redis_client.set(idem_key, lock_token, nx=True, ex=_IDEM_TTL_SECONDS)
-        if acquired:
-            return "acquired", None, lock_token
-
-        deadline = time.monotonic() + _IDEM_WAIT_SECONDS
-        while True:
-            raw = await redis_client.get(idem_key)
-            if raw is None:
-                # Prior owner aborted and released lock; retry acquire once.
-                reacquired = await redis_client.set(
-                    idem_key, lock_token, nx=True, ex=_IDEM_TTL_SECONDS
-                )
-                if reacquired:
-                    return "acquired", None, lock_token
-                if time.monotonic() >= deadline:
-                    return "pending", None, None
-                await asyncio.sleep(_IDEM_POLL_INTERVAL_SECONDS)
-                continue
-            if isinstance(raw, (bytes, bytearray)):
-                raw = raw.decode("utf-8", errors="replace")
-            if isinstance(raw, str) and not raw.startswith("pending:"):
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    return "hit", parsed, None
-            if time.monotonic() >= deadline:
-                return "pending", None, None
-            await asyncio.sleep(_IDEM_POLL_INTERVAL_SECONDS)
-    except Exception as exc:
-        logger.debug("MCP idempotency Redis check failed for key=%s: %s", request_key, exc)
-        return "unavailable", None, None
+    return await _shared_idem_acquire(request_key, on_timeout="pending")
 
 
 async def _idem_complete(
@@ -378,32 +259,10 @@ async def _idem_complete(
     *,
     ttl_seconds: int = _IDEM_TTL_SECONDS,
 ) -> None:
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return
-    try:
-        await redis_client.setex(
-            f"dalton:mcp:idem:{request_key}",
-            max(1, int(ttl_seconds)),
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        )
-    except Exception as exc:
-        logger.debug("MCP idempotency Redis write failed for key=%s: %s", request_key, exc)
-
-
-async def _idem_release(request_key: str, lock_token: str | None) -> None:
-    if not lock_token:
-        return
-    cache = get_cache_client()
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return
-    use_cache = cache if getattr(cache, "client", None) is redis_client else None
-    await _release_redis_lock(
-        redis_client,
-        f"dalton:mcp:idem:{request_key}",
-        lock_token,
-        cache=use_cache,
+    await _shared_idem_complete(
+        request_key,
+        payload,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -601,62 +460,136 @@ async def _resolve_workspace_real_targets(
     return resolved
 
 
-def _get_asgi_app() -> Any:
-    from src.server.app.setup import app
-
-    return app
-
-
-async def _dispatch_thread_message_asgi(
-    *,
-    thread_id: str,
-    workspace_id: str,
-    user_id: str,
-    prompt: str,
-    request_key: str,
-) -> tuple[int, dict[str, Any]]:
-    """Dispatch a background turn via in-process ASGI POST ``/api/v1/threads/{id}/messages``."""
-    service_token = os.environ.get("INTERNAL_SERVICE_TOKEN", "")
-    headers: dict[str, str] = {
-        "X-Dispatch": "background",
-        "X-User-Id": user_id,
-    }
-    if service_token:
-        headers["X-Service-Token"] = service_token
-
-    body: dict[str, Any] = {
-        "messages": [{"role": "user", "content": prompt}],
-        "workspace_id": workspace_id,
-        "request_key": request_key,
-    }
-
-    transport = httpx.ASGITransport(app=_get_asgi_app())
-    async with httpx.AsyncClient(
-        transport=transport,
-        base_url="http://dalton.internal",
-        timeout=httpx.Timeout(15.0),
-    ) as client:
-        resp = await client.post(
-            f"/api/v1/threads/{thread_id}/messages",
-            json=body,
-            headers=headers,
-        )
-    try:
-        data = resp.json()
-    except Exception:
-        data = {}
-    return resp.status_code, data if isinstance(data, dict) else {}
-
-
-def _map_task_status(raw_status: str | None) -> Literal["running", "completed", "failed", "stopped"]:
+def _map_task_status(
+    raw_status: str | None,
+) -> Literal["running", "completed", "failed", "stopped", "interrupted"]:
     val = str(raw_status or "").strip().lower()
     if val in ("running", "stopping", "in_progress", "pending", "queued", "streaming"):
         return "running"
     if val in ("failed", "error"):
         return "failed"
-    if val in ("stopped", "cancelled", "canceled", "interrupted"):
+    if val == "interrupted":
+        return "interrupted"
+    if val in ("stopped", "cancelled", "canceled"):
         return "stopped"
     return "completed"
+
+
+def _compute_elapsed_s(
+    run: dict[str, Any] | None, *, mapped_status: str
+) -> int | None:
+    if not run or not isinstance(run.get("created_at"), datetime):
+        return None
+    created_at = run["created_at"]
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    end_dt = (
+        run.get("completed_at")
+        if mapped_status != "running" and isinstance(run.get("completed_at"), datetime)
+        else datetime.now(timezone.utc)
+    )
+    if end_dt.tzinfo is None:
+        end_dt = end_dt.replace(tzinfo=timezone.utc)
+    return max(0, int((end_dt - created_at).total_seconds()))
+
+
+def _extract_deliverables(run: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    """Read finalized per-turn deliverables from ``metadata.turn_deliverables``.
+
+    Returns ``None`` when ``CHANNEL_GATEWAY`` is disabled (independent core
+    installs do not record ``turn_deliverables``), so callers omit the field.
+    """
+    if not has_capability(CapabilityId.CHANNEL_GATEWAY):
+        return None
+    meta = (run or {}).get("metadata")
+    raw_delivs = meta.get("turn_deliverables") if isinstance(meta, dict) else None
+    if not isinstance(raw_delivs, list):
+        return []
+    deliverables: list[dict[str, Any]] = []
+    for d in raw_delivs[:20]:
+        if isinstance(d, dict) and d.get("path"):
+            deliverables.append(
+                {
+                    "path": str(d["path"]),
+                    "size_bytes": d.get("size"),
+                }
+            )
+    return deliverables
+
+
+async def _is_thread_busy_for_follow_up(thread_id: str) -> bool:
+    """Return True when a thread has an active run, pending confirmation, or mutation."""
+    latest = await tl_db.get_latest_attempt(thread_id)
+    if latest is not None:
+        pub_status = to_public(
+            latest.get("status"),
+            cancel_requested_at=latest.get("cancel_requested_at"),
+        )
+        if pub_status in BUSY_STATES or pub_status == "interrupted":
+            return True
+    return await ThreadMutationRunner.get_instance().is_mutating(thread_id)
+
+
+async def _resolve_target_run(
+    thread_id: str,
+    run_id: str | None,
+) -> dict[str, Any] | None:
+    """Resolve the requested run (verified to belong to ``thread_id``) or the latest attempt."""
+    if run_id is not None:
+        if not _is_valid_uuid(run_id):
+            raise McpToolError("not_found", "任务回合不存在或无权访问。")
+        norm_rid = str(UUID(run_id))
+        norm_tid = str(UUID(thread_id))
+        run = await tl_db.get_run(norm_rid)
+        if (
+            not isinstance(run, dict)
+            or str(run.get("conversation_thread_id") or "").lower() != norm_tid
+        ):
+            raise McpToolError("not_found", "任务回合不存在或无权访问。")
+        return run
+    return await tl_db.get_latest_attempt(thread_id)
+
+
+async def _is_run_superseded_by_retry(thread_id: str, run: dict[str, Any]) -> bool:
+    """Return True when a newer run on the same thread shares ``run``'s ``turn_index``."""
+    turn_index = run.get("turn_index")
+    run_seq = run.get("run_seq")
+    norm_tid = normalize_uuid(thread_id)
+    if turn_index is None or run_seq is None or norm_tid is None:
+        return False
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT 1
+                FROM conversation_responses
+                WHERE conversation_thread_id = %s
+                  AND turn_index = %s
+                  AND run_seq > %s
+                LIMIT 1
+                """,
+                (norm_tid, turn_index, run_seq),
+            )
+            return await cur.fetchone() is not None
+
+
+async def _read_run_answer_text(thread_id: str, run: dict[str, Any]) -> str:
+    if drew_nothing(run):
+        return ""
+    rid = str(run["conversation_response_id"])
+    answer = await read_run_answer(thread_id, rid)
+    return answer.text or ""
+
+
+def _is_mcp_submitted_run(run: dict[str, Any], *, thread_id: str, user_id: str) -> bool:
+    if str(run.get("conversation_thread_id") or "").lower() != thread_id.lower():
+        return False
+    if str(run.get("user_id") or "") != user_id:
+        return False
+    meta = run.get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    return str(meta.get("turn_sender_token") or "").strip().lower() in _MCP_TOKEN_ORIGINS
 
 
 def _schedule_desc(automation: dict[str, Any]) -> str:
@@ -1184,7 +1117,7 @@ async def read_visible_report_or_card(
 
 
 # ---------------------------------------------------------------------------
-# Tool Registration (13 tools)
+# Tool Registration (14 tools)
 # ---------------------------------------------------------------------------
 
 
@@ -1405,8 +1338,9 @@ def register_agent_tools(server: MCPServer) -> None:
     @server.tool(
         name="submit_research_task",
         description=(
-            "异步提交研究分析任务并立即返回 task_id（后台耗时 2–20 分钟）。"
-            "不传 workspace_id 时交给本人 Home（Chief of Staff），传入时交给对应工作区的分析师。"
+            "异步提交研究分析任务并立即返回 task_id 与 run_id（后台耗时 2–20 分钟）。"
+            "不传 thread_id 时新建对话（不传 workspace_id 交给本人 Home，传入时交给对应工作区分析师）；"
+            "传入本人已有对话的 thread_id 可在该对话继续追问，对话正在进行中时会返回 busy，请稍后重试。"
             "重试请传同一 idempotency_key 防止重复执行，提交后请勿在同轮循环轮询状态。"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
@@ -1416,11 +1350,13 @@ def register_agent_tools(server: MCPServer) -> None:
         workspace_id: str | None = None,
         ticker: str | None = None,
         idempotency_key: str | None = None,
+        thread_id: str | None = None,
     ) -> dict[str, Any]:
         cleaned_prompt = str(prompt or "").strip()
         ws_arg = str(workspace_id).strip() if workspace_id else None
         ticker_arg = str(ticker).strip().upper() if ticker else None
         idem_arg = str(idempotency_key).strip() if idempotency_key else None
+        tid_arg = str(thread_id).strip() if thread_id else None
 
         async def _impl() -> dict[str, Any]:
             principal = current_mcp_principal()
@@ -1428,27 +1364,65 @@ def register_agent_tools(server: MCPServer) -> None:
             if not cleaned_prompt:
                 raise McpToolError("invalid_argument", "prompt 不能为空。")
 
-            if ws_arg:
+            is_follow_up = bool(tid_arg)
+            target_tid: str | None = None
+            if is_follow_up:
+                assert tid_arg is not None
+                thread_meta = await require_own_thread(principal, tid_arg)
+                target_tid = str(UUID(tid_arg))
+                thread_ws_id = str(thread_meta.get("workspace_id") or "").strip()
+                if ws_arg:
+                    norm_ws_arg = (
+                        str(UUID(ws_arg)) if _is_valid_uuid(ws_arg) else ws_arg.lower()
+                    )
+                    norm_thread_ws = (
+                        str(UUID(thread_ws_id))
+                        if _is_valid_uuid(thread_ws_id)
+                        else thread_ws_id.lower()
+                    )
+                    if norm_ws_arg != norm_thread_ws:
+                        raise McpToolError(
+                            "invalid_argument",
+                            "传入的 workspace_id 与目标对话所在工作区不一致。",
+                        )
+                target_ws_id = thread_ws_id
+                role: Literal["analyst", "chief_of_staff"] = (
+                    "chief_of_staff"
+                    if is_home_id(principal.user_id, target_ws_id)
+                    else "analyst"
+                )
+            elif ws_arg:
                 ws = await require_workspace_access(
                     ws_arg, principal.user_id, channel="web", need="write"
                 )
                 route = turn_route(principal.user_id, ws)
                 target_ws_id = route.workspace_id
-                role: Literal["analyst", "chief_of_staff"] = route.role
+                role = route.role
             else:
                 home_ws = await ws_db.get_or_create_home_workspace(principal.user_id)
                 target_ws_id = str(home_ws["workspace_id"])
                 role = turn_route(principal.user_id, None).role
 
+            implicit_parts = (
+                (
+                    target_ws_id,
+                    target_tid or "",
+                    ticker_arg or "",
+                    _normalize_prompt(cleaned_prompt),
+                )
+                if is_follow_up
+                else (
+                    target_ws_id,
+                    ticker_arg or "",
+                    _normalize_prompt(cleaned_prompt),
+                )
+            )
             idem_key = _compute_request_key(
                 user_id=principal.user_id,
                 tool_name="submit_research_task",
                 idempotency_key=idem_arg,
-                implicit_parts=(
-                    target_ws_id,
-                    ticker_arg or "",
-                    _normalize_prompt(cleaned_prompt),
-                ),
+                implicit_parts=implicit_parts,
+                thread_id=target_tid if is_follow_up else None,
             )
             accepted_mono = time.monotonic()
 
@@ -1481,7 +1455,7 @@ def register_agent_tools(server: MCPServer) -> None:
             dispatch_state: Literal["before", "in_flight", "sent"] = "before"
             try:
                 # Layer 2: Database-level dedup via conversation_responses.request_key
-                # BEFORE consuming daily quota or entering the dispatch concurrency lock.
+                # BEFORE checking busy state, consuming daily quota, or entering concurrency lock.
                 if idem_arg:
                     existing_run = await tl_db.find_run_by_request_key(
                         dispatch_request_key
@@ -1495,7 +1469,9 @@ def register_agent_tools(server: MCPServer) -> None:
                             user_id=principal.user_id,
                         )
                         await _idem_complete(
-                            idem_key, payload, ttl_seconds=_remaining_ttl()
+                            idem_key,
+                            payload,
+                            ttl_seconds=_remaining_ttl(),
                         )
                         return payload
 
@@ -1512,35 +1488,48 @@ def register_agent_tools(server: MCPServer) -> None:
                 )
                 origin_meta["role"] = role
 
-                thread_id = str(uuid4())
+                dispatch_thread_id = target_tid if is_follow_up and target_tid else str(uuid4())
                 dispatch_prompt = (
                     f"[{ticker_arg}] {cleaned_prompt}"
                     if ticker_arg and ticker_arg not in cleaned_prompt.upper()
                     else cleaned_prompt
                 )
 
-                # Serialize per-account concurrency check + daily quota + dispatch.
+                async def _follow_up_precheck() -> None:
+                    assert target_tid is not None
+                    if await _is_thread_busy_for_follow_up(target_tid):
+                        raise McpToolError(
+                            "busy",
+                            "这个对话正在进行中或等待网页确认，请稍后再追问。",
+                            retryable=True,
+                            retry_after_s=10,
+                        )
+
+                # Serialize per-account lock -> follow-up busy precheck -> concurrency check -> daily quota -> dispatch.
                 async with task_dispatch_admission(
                     user_id=principal.user_id,
                     user_tier=user_tier,
+                    precheck=_follow_up_precheck if is_follow_up else None,
                 ):
-                    await conv_db.create_thread(
-                        conversation_thread_id=thread_id,
-                        workspace_id=target_ws_id,
-                        current_status="pending",
-                        title=title,
-                        platform="mcp",
-                        metadata=origin_meta,
-                        user_id=principal.user_id,
-                        created_by=principal.user_id,
-                    )
+                    if not is_follow_up:
+                        await conv_db.create_thread(
+                            conversation_thread_id=dispatch_thread_id,
+                            workspace_id=target_ws_id,
+                            current_status="pending",
+                            title=title,
+                            platform="mcp",
+                            metadata=origin_meta,
+                            user_id=principal.user_id,
+                            created_by=principal.user_id,
+                        )
                     dispatch_state = "in_flight"
                     status_code, resp_data = await _dispatch_thread_message_asgi(
-                        thread_id=thread_id,
+                        thread_id=dispatch_thread_id,
                         workspace_id=target_ws_id,
                         user_id=principal.user_id,
                         prompt=dispatch_prompt,
                         request_key=dispatch_request_key,
+                        turn_sender_token=token_origin_of(principal),
                     )
                     if status_code < 400:
                         dispatch_state = "sent"
@@ -1557,10 +1546,25 @@ def register_agent_tools(server: MCPServer) -> None:
                             user_id=principal.user_id,
                         )
                         await _idem_complete(
-                            idem_key, payload, ttl_seconds=_remaining_ttl()
+                            idem_key,
+                            payload,
+                            ttl_seconds=_remaining_ttl(),
                         )
                         return payload
                     dispatch_state = "before"
+                    detail = (
+                        resp_data.get("detail")
+                        if isinstance(resp_data.get("detail"), dict)
+                        else {}
+                    )
+                    conflict_code = str(detail.get("code") or "").strip().lower()
+                    if conflict_code in BUSY_STATES:
+                        raise McpToolError(
+                            "busy",
+                            "这个对话正在进行中，请等当前任务完成后再追问。",
+                            retryable=True,
+                            retry_after_s=10,
+                        )
                     raise McpToolError(
                         "conflict",
                         "目标工作区或线程当前繁忙，请稍后重试。",
@@ -1571,10 +1575,11 @@ def register_agent_tools(server: MCPServer) -> None:
                 if status_code >= 400:
                     dispatch_state = "before"
                     raise await refused_dispatch(
-                        thread_id,
+                        dispatch_thread_id,
                         request_key=dispatch_request_key,
                         status_code=status_code,
                         message="后台任务派发失败，请稍后重试。",
+                        cleanup=not is_follow_up,
                     )
 
                 # Read authoritative run record by request_key so task_id and run_id
@@ -1585,8 +1590,15 @@ def register_agent_tools(server: MCPServer) -> None:
                     and str(actual_run.get("user_id") or "") == principal.user_id
                 ):
                     resolved_tid = str(actual_run["conversation_thread_id"])
-                    was_dedup = resolved_tid != thread_id
+                    was_dedup = resolved_tid.lower() != dispatch_thread_id.lower()
                     if was_dedup:
+                        if is_follow_up:
+                            dispatch_state = "before"
+                            raise McpToolError(
+                                "conflict",
+                                "该 idempotency_key 已绑定其他对话，请更换新的 idempotency_key。",
+                                retryable=False,
+                            )
                         dispatch_state = "before"
                         result_payload = await _resolve_existing_research_receipt(
                             actual_run,
@@ -1607,7 +1619,7 @@ def register_agent_tools(server: MCPServer) -> None:
                             "dalton_url": _thread_url(resolved_tid),
                         }
                 else:
-                    resolved_tid = str(resp_data.get("thread_id") or thread_id)
+                    resolved_tid = str(resp_data.get("thread_id") or dispatch_thread_id)
                     resolved_rid = (
                         str(resp_data["run_id"])
                         if resp_data.get("run_id") is not None
@@ -1624,7 +1636,9 @@ def register_agent_tools(server: MCPServer) -> None:
                         "dalton_url": _thread_url(resolved_tid),
                     }
                 await _idem_complete(
-                    idem_key, result_payload, ttl_seconds=_remaining_ttl()
+                    idem_key,
+                    result_payload,
+                    ttl_seconds=_remaining_ttl(),
                 )
                 return result_payload
             except BaseException as exc:
@@ -1647,6 +1661,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 "submit_research_task",
                 {
                     "workspace_id": ws_arg,
+                    "thread_id": tid_arg,
                     "ticker": ticker_arg,
                     "has_idempotency_key": bool(idem_arg),
                     "prompt_summary": hash_text_for_audit(cleaned_prompt),
@@ -1656,14 +1671,110 @@ def register_agent_tools(server: MCPServer) -> None:
             defer_task_admission=True,
         )
 
+    # 4b. cancel_task
+    @server.tool(
+        name="cancel_task",
+        description=(
+            "取消当前用户通过 MCP 提交、仍在运行中的研究任务回合。"
+            "task_id 与提交时返回的 run_id 均为必填，只会停止指定回合，不影响其他回合或网页端排队消息。"
+            "返回 cancelled、nothing_running 或 another_run_active。"
+        ),
+        annotations=_READ_ONLY_ANNOTATIONS,
+    )
+    async def cancel_task(task_id: str, run_id: str) -> dict[str, Any]:
+        tid = str(task_id or "").strip()
+        rid = str(run_id or "").strip()
+
+        async def _impl() -> dict[str, Any]:
+            principal = current_mcp_principal()
+            assert principal is not None
+            if not tid or not rid:
+                raise McpToolError("invalid_argument", "task_id 与 run_id 均为必填。")
+            await require_own_thread(principal, tid)
+            if not _is_valid_uuid(rid):
+                raise McpToolError("not_found", "任务回合不存在或无权访问。")
+
+            norm_tid = str(UUID(tid))
+            norm_rid = str(UUID(rid))
+            run = await tl_db.get_run(norm_rid)
+            if not isinstance(run, dict) or not _is_mcp_submitted_run(
+                run, thread_id=norm_tid, user_id=principal.user_id
+            ):
+                raise McpToolError("not_found", "任务回合不存在或无权访问。")
+
+            if not is_live(run.get("status")):
+                active = await tl_db.get_active_run(norm_tid)
+                if (
+                    active is not None
+                    and str(active.get("conversation_response_id") or "").lower()
+                    != norm_rid.lower()
+                ):
+                    cancel_status = "another_run_active"
+                    message = "该对话已有其他回合在运行，指定的回合已不在运行中，未取消任何任务。"
+                else:
+                    cancel_status = "nothing_running"
+                    message = "该回合当前未在运行，无需取消。"
+                return {
+                    "task_id": norm_tid,
+                    "run_id": norm_rid,
+                    "status": cancel_status,
+                    "cancelled": False,
+                    "message": message,
+                    "dalton_url": _thread_url(norm_tid),
+                }
+
+            outcome = await cancel_workflow(norm_tid, norm_rid, by="agent")
+            if outcome.get("cancelled"):
+                cancel_status = "cancelled"
+                message = "已请求停止该任务，后台将在当前步骤结束后停止。"
+            else:
+                active = await tl_db.get_active_run(norm_tid)
+                if (
+                    active is not None
+                    and str(active.get("conversation_response_id") or "").lower()
+                    != norm_rid.lower()
+                ):
+                    cancel_status = "another_run_active"
+                    message = "该对话已有其他回合在运行，指定的回合已不在运行中，未取消任何任务。"
+                else:
+                    cancel_status = "nothing_running"
+                    message = "该回合当前未在运行，无需取消。"
+
+            return {
+                "task_id": norm_tid,
+                "run_id": norm_rid,
+                "status": cancel_status,
+                "cancelled": bool(outcome.get("cancelled")),
+                "message": message,
+                "dalton_url": _thread_url(norm_tid),
+            }
+
+        return await run_tool(
+            "cancel_task",
+            scope="agent:run",
+            kind="read",
+            args_summary=_audit_args(
+                "cancel_task",
+                {"task_id": tid, "run_id": rid},
+            ),
+            fn=_impl,
+        )
+
     # 5. get_task_status
     @server.tool(
         name="get_task_status",
-        description="查询异步研究任务的当前状态（running / completed / failed / stopped）、耗时与活跃子任务。",
+        description=(
+            "查询异步研究任务的状态（running / interrupted / completed / failed / stopped）、耗时与活跃子任务。"
+            "省略 run_id 时查看最新回合，传入 run_id 时只查询该回合；interrupted 表示等待用户在网页端确认。"
+        ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    async def get_task_status(task_id: str) -> dict[str, Any]:
+    async def get_task_status(
+        task_id: str,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
         tid = str(task_id or "").strip()
+        rid_arg = str(run_id).strip() if run_id else None
 
         async def _impl() -> dict[str, Any]:
             principal = current_mcp_principal()
@@ -1674,61 +1785,81 @@ def register_agent_tools(server: MCPServer) -> None:
                 tid, principal.user_id, channel="web", need="read"
             )
             thread = await conv_db.get_thread_by_id(tid)
-            runtime = await read_thread_runtime_status(tid, user_id=principal.user_id)
-            latest = await tl_db.get_latest_attempt(tid)
+            workspace_id = (
+                str(thread["workspace_id"])
+                if thread and thread.get("workspace_id")
+                else None
+            )
 
-            mapped = _map_task_status(runtime.get("status"))
-            elapsed_s: int | None = None
-            if latest and isinstance(latest.get("created_at"), datetime):
-                created_at = latest["created_at"]
-                if created_at.tzinfo is None:
-                    created_at = created_at.replace(tzinfo=timezone.utc)
-                end_dt = (
-                    latest.get("completed_at")
-                    if mapped != "running" and isinstance(latest.get("completed_at"), datetime)
-                    else datetime.now(timezone.utc)
+            runtime: dict[str, Any] = {}
+            if rid_arg is not None:
+                target_run = await _resolve_target_run(tid, rid_arg)
+                assert target_run is not None
+                target_rid: str | None = str(target_run["conversation_response_id"])
+                raw_status = to_public(
+                    target_run.get("status"),
+                    cancel_requested_at=target_run.get("cancel_requested_at"),
                 )
-                if end_dt.tzinfo is None:
-                    end_dt = end_dt.replace(tzinfo=timezone.utc)
-                elapsed_s = max(0, int((end_dt - created_at).total_seconds()))
+                mapped = _map_task_status(raw_status)
+                if mapped == "running":
+                    runtime = await read_thread_runtime_status(
+                        tid, user_id=principal.user_id
+                    )
+            else:
+                runtime = await read_thread_runtime_status(
+                    tid, user_id=principal.user_id
+                )
+                target_run = await tl_db.get_latest_attempt(tid)
+                target_rid = (
+                    str(runtime["run_id"])
+                    if runtime.get("run_id")
+                    else (
+                        str(target_run["conversation_response_id"])
+                        if target_run and target_run.get("conversation_response_id")
+                        else None
+                    )
+                )
+                mapped = _map_task_status(runtime.get("status"))
+
+            elapsed_s = _compute_elapsed_s(target_run, mapped_status=mapped)
+            runtime_matches = (
+                bool(runtime)
+                and (
+                    rid_arg is None
+                    or str(runtime.get("run_id") or "").lower()
+                    == (target_rid or "").lower()
+                )
+            )
 
             active_subagents: list[dict[str, str]] = []
-            for sub in runtime.get("active_tasks") or []:
-                if isinstance(sub, dict):
-                    active_subagents.append(
-                        {
-                            "name": str(
-                                sub.get("name")
-                                or sub.get("subagent_type")
-                                or sub.get("task_id")
-                                or "subagent"
-                            ),
-                            "status": str(sub.get("status") or "running"),
-                        }
-                    )
+            if runtime_matches:
+                for sub in runtime.get("active_tasks") or []:
+                    if isinstance(sub, dict):
+                        active_subagents.append(
+                            {
+                                "name": str(
+                                    sub.get("name")
+                                    or sub.get("subagent_type")
+                                    or sub.get("task_id")
+                                    or "subagent"
+                                ),
+                                "status": str(sub.get("status") or "running"),
+                            }
+                        )
 
             progress_stage: str | None = None
-            progress = runtime.get("progress")
+            progress = runtime.get("progress") if runtime_matches else None
             if isinstance(progress, dict) and progress.get("stage"):
                 progress_stage = str(progress["stage"])
-            elif latest and isinstance(latest.get("metadata"), dict):
-                stage = latest["metadata"].get("progress_stage")
+            elif target_run and isinstance(target_run.get("metadata"), dict):
+                stage = target_run["metadata"].get("progress_stage")
                 if stage:
                     progress_stage = str(stage)
 
             return {
                 "task_id": tid,
-                "run_id": runtime.get("run_id")
-                or (
-                    str(latest["conversation_response_id"])
-                    if latest and latest.get("conversation_response_id")
-                    else None
-                ),
-                "workspace_id": (
-                    str(thread["workspace_id"])
-                    if thread and thread.get("workspace_id")
-                    else None
-                ),
+                "run_id": target_rid,
+                "workspace_id": workspace_id,
                 "status": mapped,
                 "elapsed_s": elapsed_s,
                 "active_subagents": active_subagents,
@@ -1740,22 +1871,31 @@ def register_agent_tools(server: MCPServer) -> None:
             "get_task_status",
             scope="agent:read",
             kind="read",
-            args_summary=_audit_args("get_task_status", {"task_id": tid}),
+            args_summary=_audit_args(
+                "get_task_status",
+                {"task_id": tid, "run_id": rid_arg},
+            ),
             fn=_impl,
         )
 
     # 6. get_task_result
     @server.tool(
         name="get_task_result",
-        description="读取已完成异步研究任务的最终答复（支持 offset_chars / max_chars 分段续读）与产出文件清单。",
+        description=(
+            "读取异步研究任务指定回合的正文答复（支持 offset_chars / max_chars 分段续读）。"
+            "省略 run_id 时读取最新回合，传入 run_id 时状态、正文与分页均取自该回合；"
+            "若指定回合已被网页重试取代，只返回状态、空正文并附 superseded_by_retry: true。"
+        ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     async def get_task_result(
         task_id: str,
         offset_chars: int = 0,
         max_chars: int = DEFAULT_SLICE_CHARS,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
         tid = str(task_id or "").strip()
+        rid_arg = str(run_id).strip() if run_id else None
 
         async def _impl() -> dict[str, Any]:
             principal = current_mcp_principal()
@@ -1765,62 +1905,89 @@ def register_agent_tools(server: MCPServer) -> None:
             await require_thread_access(
                 tid, principal.user_id, channel="web", need="read"
             )
-            output = await extract_text_from_thread(tid, turns=1)
-            if output is None:
-                raise McpToolError("not_found", "任务不存在或无权访问。")
 
-            mapped = _map_task_status(output.status)
-            if mapped == "running":
-                return {
-                    "task_id": tid,
-                    "status": "running",
-                    "message": "任务仍在运行中，请勿循环轮询，稍后在下一轮对话再查。",
-                    "answer_slice": "",
-                    "offset_chars": 0,
-                    "next_offset_chars": None,
-                    "truncated": False,
-                    "deliverables": [],
-                    "dalton_url": _thread_url(tid),
-                }
+            target_run = await _resolve_target_run(tid, rid_arg)
+            if target_run is not None:
+                target_rid: str | None = str(target_run["conversation_response_id"])
+                raw_status = to_public(
+                    target_run.get("status"),
+                    cancel_requested_at=target_run.get("cancel_requested_at"),
+                )
+                mapped = _map_task_status(raw_status)
+                if mapped == "running":
+                    running_payload: dict[str, Any] = {
+                        "task_id": tid,
+                        "run_id": target_rid,
+                        "status": "running",
+                        "message": "任务仍在运行中，请勿循环轮询，稍后在下一轮对话再查。",
+                        "answer_slice": "",
+                        "offset_chars": 0,
+                        "next_offset_chars": None,
+                        "truncated": False,
+                        "dalton_url": _thread_url(tid),
+                    }
+                    if has_capability(CapabilityId.CHANNEL_GATEWAY):
+                        running_payload["deliverables"] = []
+                    return running_payload
+                deliverables = _extract_deliverables(target_run)
+                if rid_arg is not None and await _is_run_superseded_by_retry(
+                    tid, target_run
+                ):
+                    superseded_payload: dict[str, Any] = {
+                        "task_id": tid,
+                        "run_id": target_rid,
+                        "status": mapped,
+                        "superseded_by_retry": True,
+                        "answer_slice": "",
+                        "offset_chars": 0,
+                        "next_offset_chars": None,
+                        "truncated": False,
+                        "total_chars": 0,
+                        "dalton_url": _thread_url(tid),
+                    }
+                    return superseded_payload
+                full_answer = await _read_run_answer_text(tid, target_run)
+            else:
+                output = await extract_text_from_thread(tid, turns=1)
+                if output is None:
+                    raise McpToolError("not_found", "任务不存在或无权访问。")
+                target_rid = None
+                mapped = _map_task_status(output.status)
+                if mapped == "running":
+                    running_payload = {
+                        "task_id": tid,
+                        "run_id": target_rid,
+                        "status": "running",
+                        "message": "任务仍在运行中，请勿循环轮询，稍后在下一轮对话再查。",
+                        "answer_slice": "",
+                        "offset_chars": 0,
+                        "next_offset_chars": None,
+                        "truncated": False,
+                        "dalton_url": _thread_url(tid),
+                    }
+                    if has_capability(CapabilityId.CHANNEL_GATEWAY):
+                        running_payload["deliverables"] = []
+                    return running_payload
+                full_answer = output.answer if output.answer else output.text
+                deliverables = [] if has_capability(CapabilityId.CHANNEL_GATEWAY) else None
 
-            full_answer = output.answer if output.answer else output.text
             sliced = slice_text(
                 full_answer, offset_chars=offset_chars, max_chars=max_chars
             )
-
-            deliverables: list[dict[str, Any]] = []
-            try:
-                latest = await tl_db.get_latest_attempt(tid)
-                facts = (latest or {}).get("replay_facts")
-                if isinstance(facts, dict):
-                    raw_delivs = facts.get("deliverables") or facts.get("files") or []
-                    if isinstance(raw_delivs, list):
-                        for d in raw_delivs[:20]:
-                            if isinstance(d, dict) and d.get("path"):
-                                deliverables.append(
-                                    {
-                                        "path": str(d["path"]),
-                                        "size_bytes": d.get("size_bytes")
-                                        if d.get("size_bytes") is not None
-                                        else d.get("size"),
-                                    }
-                                )
-                            elif isinstance(d, str):
-                                deliverables.append({"path": d, "size_bytes": None})
-            except Exception:
-                pass
-
-            return {
+            payload: dict[str, Any] = {
                 "task_id": tid,
+                "run_id": target_rid,
                 "status": mapped,
                 "answer_slice": sliced["slice"],
                 "offset_chars": sliced["offset_chars"],
                 "next_offset_chars": sliced["next_offset_chars"],
                 "truncated": sliced["truncated"],
                 "total_chars": sliced["total_chars"],
-                "deliverables": deliverables,
                 "dalton_url": _thread_url(tid),
             }
+            if deliverables is not None:
+                payload["deliverables"] = deliverables
+            return payload
 
         return await run_tool(
             "get_task_result",
@@ -1830,6 +1997,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 "get_task_result",
                 {
                     "task_id": tid,
+                    "run_id": rid_arg,
                     "offset_chars": offset_chars,
                     "max_chars": max_chars,
                 },
