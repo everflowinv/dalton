@@ -13,6 +13,7 @@ import yaml
 from src.dalton import settings as settings_mod
 from src.dalton.llm import assist as assist_mod
 from src.dalton.llm import model_prefs as mp_mod
+from src.dalton.llm import notional_pricing as notional_mod
 from src.dalton.llm import role_policy as rp_mod
 from src.dalton.settings import DaltonConfig
 
@@ -561,8 +562,11 @@ async def test_restore_probe_models_budget_fallback_and_complete_empty_model_gua
         create_autospec(overlay_mod.load_dalton_meta, return_value={}),
     )
     rates = budget_mod._notional_price_index()
-    assert rates["claude-opus-5-5-oauth"]["input"] == 5.0
-    assert rates["claude-opus-5-5-oauth"]["output"] == 25.0
+    # Fallback cards follow the checked-in catalog card, not a hardcoded copy.
+    fallback_cards = notional_mod.get_fallback_oauth_cards()
+    assert fallback_cards["claude-opus-5-5-oauth"]["input"] > 0
+    assert rates["claude-opus-5-5-oauth"]["input"] == fallback_cards["claude-opus-5-5-oauth"]["input"]
+    assert rates["claude-opus-5-5-oauth"]["output"] == fallback_cards["claude-opus-5-5-oauth"]["output"]
     assert rates["gpt-6.1-sol-oauth"]["input"] == 2.0
     assert rates["gpt-6.1-sol-oauth"]["output"] == 10.0
 

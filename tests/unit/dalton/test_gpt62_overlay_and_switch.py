@@ -128,12 +128,12 @@ def test_gpt62_overlay_pricing_and_notional_1m_in_1m_out(
 def test_notional_overlay_takes_priority_over_fallback_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # With live overlay: tiered notional_ref card wins over flat _FALLBACK_OAUTH_CARDS.
+    # With live overlay: tiered notional_ref card wins over flat fallback cards.
     live_idx = build_notional_price_index()
     assert "input_tiers" in live_idx["gpt-6.3-astra-oauth"]
     assert "input_tiers" in live_idx["gpt-6.2-sol-oauth"]
 
-    # When dalton_meta is empty/unavailable, _FALLBACK_OAUTH_CARDS provides tier-0 rates.
+    # When dalton_meta is empty/unavailable, fallback cards provide catalog-derived tier-0 rates.
     monkeypatch.setattr(
         overlay_mod,
         "load_dalton_meta",
@@ -144,11 +144,13 @@ def test_notional_overlay_takes_priority_over_fallback_table(
         "input": 8.0,
         "output": 40.0,
         "cached_input": 0.4,
+        "cache_5m": 10.0,
     }
     assert fallback_idx["gpt-6.2-sol-oauth"] == {
         "input": 2.0,
         "output": 10.0,
         "cached_input": 0.1,
+        "cache_5m": 2.5,
     }
 
 
