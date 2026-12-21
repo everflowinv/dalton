@@ -209,6 +209,7 @@ def test_backup_sh_exports_allowlisted_dotenv_keys_and_fails_loud_on_parse_error
     prod_dir.mkdir(parents=True)
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
+    shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
     shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
     shutil.copy2(
         REPO_ROOT / "scripts/dalton/ops/prod/offsite_sync.py",
@@ -863,6 +864,7 @@ def test_backup_sh_legacy_mode_and_custom_prune_script_from_dotenv_only(
     prod_dir.mkdir(parents=True)
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
+    shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
     shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
 
     # Sentinel: consistent-mode script must NOT be invoked when .env selects legacy
@@ -1694,6 +1696,7 @@ def test_backup_sh_fails_clearly_without_venv_when_python_lacks_dotenv_including
     prod_dir.mkdir(parents=True)
 
     shutil.copy2(PROD_BACKUP_SH, prod_dir / "backup.sh")
+    shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), prod_dir / "_dotenv.sh")
     shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", ops_dir / "backup_lib.py")
 
     # Isolated Python wrapper guaranteed to fail `import dotenv` regardless of host site-packages
@@ -1799,6 +1802,7 @@ def test_backup_sh_fails_clearly_without_venv_when_python_lacks_dotenv_including
     venv_bin.mkdir(parents=True)
     venv_prod.mkdir(parents=True)
     shutil.copy2(PROD_BACKUP_SH, venv_prod / "backup.sh")
+    shutil.copy2(PROD_BACKUP_SH.with_name("_dotenv.sh"), venv_prod / "_dotenv.sh")
     shutil.copy2(REPO_ROOT / "scripts/dalton/ops/backup_lib.py", venv_ops / "backup_lib.py")
     (venv_bin / "python").symlink_to(Path(sys.executable))
     (repo_with_venv / ".env").write_text(

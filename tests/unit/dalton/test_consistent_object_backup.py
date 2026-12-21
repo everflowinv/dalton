@@ -1981,10 +1981,11 @@ def test_weekly_baseline_immutable_pointer_after_verify_abort_prune_and_default_
     assert res_empty.returncode != 0
     assert "No active MinIO/S3 buckets" in res_empty.stderr
 
-    # 2. Verify data_backup.sh defaults to versioned mode and loads PROD_ENV_FILE
+    # 2. Verify data_backup.sh defaults to versioned mode and loads PROD_ENV_FILE via allowlisted dotenv helper
     data_sh_text = (PROD_DIR / "data_backup.sh").read_text(encoding="utf-8")
     assert 'DALTON_WEEKLY_MINIO_MODE:-versioned' in data_sh_text
-    assert 'source "${PROD_ENV_FILE}"' in data_sh_text
+    assert 'source "${PROD_ENV_FILE}"' not in data_sh_text
+    assert 'load_dotenv_allowlist "${PY_BIN}" "${BACKUP_LIB}" "${PROD_ENV_FILE}" "${DATA_BACKUP_DOTENV_KEYS[@]}"' in data_sh_text
 
     # 3. Subprocess test: when daily LATEST.json cat fails during weekly prune, zero weekly dirs are purged!
     home_dir = tmp_path / "home"

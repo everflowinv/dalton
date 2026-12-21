@@ -16,6 +16,8 @@ OPS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../../.." && pwd)}"
 BACKUP_LIB="${OPS_DIR}/backup_lib.py"
 LOCAL_BACKUP_SET_PY="${SCRIPT_DIR}/local_backup_set.py"
+# shellcheck source=scripts/dalton/ops/prod/_dotenv.sh
+source "${SCRIPT_DIR}/_dotenv.sh"
 
 TAG="${DALTON_BACKUP_TAG:-auto}"
 SKIP_MOUNT_CHECK=0
@@ -122,6 +124,7 @@ cd "${REPO_ROOT}"
 # Parsed with python-dotenv (`dotenv_values(..., interpolate=True)`), never `source .env`,
 # so unquoted values containing spaces never trigger shell execution or exit 127.
 BACKUP_DOTENV_KEYS=(
+    "${DALTON_STORAGE_DOTENV_KEYS[@]}"
     DATABASE_URL
     DB_HOST
     DB_PORT
@@ -133,49 +136,11 @@ BACKUP_DOTENV_KEYS=(
     POSTGRES_DB
     POSTGRES_PASSWORD
     DALTON_BACKUP_PG_DSN
-    STORAGE_PROVIDER
-    STORAGE_ENDPOINT_URL
     STORAGE_BROWSER_ENDPOINT_URL
-    STORAGE_BUCKET_NAME
-    STORAGE_ACCESS_KEY_ID
-    STORAGE_SECRET_ACCESS_KEY
-    STORAGE_REGION
-    STORAGE_ADDRESSING_STYLE
-    STORAGE_KEY_PREFIX
     STORAGE_PUBLIC_URL_BASE
-    DALTON_HOST_STORAGE_ENDPOINT_URL
-    S3_ENDPOINT_URL
-    S3_BUCKET_NAME
-    S3_ACCESS_KEY_ID
-    S3_SECRET_ACCESS_KEY
-    S3_REGION
     S3_PUBLIC_URL_BASE
-    AWS_ACCESS_KEY_ID
-    AWS_SECRET_ACCESS_KEY
-    AWS_SESSION_TOKEN
-    AWS_DEFAULT_REGION
-    AWS_REGION
-    OSS_BUCKET_NAME
     OSS_ENDPOINT
-    MINIO_ROOT_USER
-    MINIO_ROOT_PASSWORD
     PUBLIC_APP_URL
-    DALTON_ASR_STORAGE_ENDPOINT_URL
-    DALTON_ASR_STORAGE_BUCKET_NAME
-    DALTON_ASR_STORAGE_ACCESS_KEY_ID
-    DALTON_ASR_STORAGE_SECRET_ACCESS_KEY
-    DALTON_ASR_STORAGE_REGION
-    DALTON_ASR_STORAGE_ADDRESSING_STYLE
-    DALTON_ASR_STORAGE_KEY_PREFIX
-    DALTON_CHAT_UPLOAD_STORAGE_ENDPOINT_URL
-    DALTON_CHAT_UPLOAD_STORAGE_BUCKET_NAME
-    DALTON_CHAT_UPLOAD_STORAGE_ACCESS_KEY_ID
-    DALTON_CHAT_UPLOAD_STORAGE_SECRET_ACCESS_KEY
-    DALTON_CHAT_UPLOAD_STORAGE_REGION
-    DALTON_CHAT_UPLOAD_STORAGE_ADDRESSING_STYLE
-    DALTON_CHAT_UPLOAD_STORAGE_KEY_PREFIX
-    APP_ENV
-    DALTON_PROFILE
     COMPOSE_PROJECT_NAME
     COMPOSE_PROFILES
     DALTON_BACKUP_MAX_MISSING_REFS
@@ -191,31 +156,13 @@ BACKUP_DOTENV_KEYS=(
 
 # Parse repo `.env` strictly via Python dotenv parser (allowlisted keys only, fail loud on syntax error).
 if [[ "${DALTON_BACKUP_LOAD_ENV:-1}" == "1" ]] && [[ -f "${REPO_ROOT}/.env" ]] && [[ ! -L "${REPO_ROOT}/.env" ]]; then
-    BACKUP_ENV_KEY_ARGS=()
-    for _bk_key in "${BACKUP_DOTENV_KEYS[@]}"; do
-        BACKUP_ENV_KEY_ARGS+=(--allow-key "${_bk_key}")
-    done
-    ENV_ERR_TMP="$(mktemp "/tmp/backup-sh-dotenv-err.XXXXXX")"
-    trap 'rm -f "${ENV_ERR_TMP}" 2>/dev/null || true' EXIT
-    ENV_EXPORTS=""
-    set +e
-    ENV_EXPORTS="$("${PY_BIN}" "${BACKUP_LIB}" export-dotenv \
-        --env-file "${REPO_ROOT}/.env" \
-        "${BACKUP_ENV_KEY_ARGS[@]}" 2>"${ENV_ERR_TMP}")"
-    ENV_RC=$?
-    set -e
-    if [[ "${ENV_RC}" -ne 0 ]]; then
-        ENV_ERR_LINE="$(tr '\n' ' ' < "${ENV_ERR_TMP}" 2>/dev/null | sed -e 's/[[:space:]]*$//' || true)"
-        rm -f "${ENV_ERR_TMP}" 2>/dev/null || true
-        echo "$(date '+%F %T') fail set=${RUN_SET_ID} dotenv_parse: ${ENV_ERR_LINE}" >&2
+    if load_dotenv_allowlist "${PY_BIN}" "${BACKUP_LIB}" "${REPO_ROOT}/.env" "${BACKUP_DOTENV_KEYS[@]}"; then
+        :
+    else
+        ENV_RC=$?
+        echo "$(date '+%F %T') fail set=${RUN_SET_ID} dotenv_parse: ${DOTENV_LOAD_ERROR}" >&2
         exit "${ENV_RC}"
     fi
-    rm -f "${ENV_ERR_TMP}" 2>/dev/null || true
-    trap - EXIT
-    if [[ -n "${ENV_EXPORTS}" ]]; then
-        eval "${ENV_EXPORTS}"
-    fi
-    unset ENV_EXPORTS
 fi
 
 if [[ "${DALTON_BACKUP_SET_MODE:-consistent}" == "legacy" ]]; then
