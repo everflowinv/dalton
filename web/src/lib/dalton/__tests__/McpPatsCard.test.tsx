@@ -716,4 +716,50 @@ describe('DaltonMcpPatsCard', () => {
     ).toBeDisabled();
     view.unmount();
   });
+
+  it('shows neutral badge and hides self-asserted warning for builtin CLI client', async () => {
+    await i18n.changeLanguage('en-US');
+    mocks.get
+      .mockResolvedValueOnce({ status: 200, data: { resource: 'https://dalton.example/mcp' } })
+      .mockResolvedValueOnce({
+        data: {
+          req_id: 'req-builtin-1',
+          client_id: 'dalton-cli',
+          client_name: 'Dalton CLI',
+          client_name_self_asserted: false,
+          registration_source: 'builtin',
+          redirect_uri_origin: 'http://127.0.0.1:43210',
+          resource: 'https://dalton.example/api',
+          scopes: [
+            { scope: 'agent:read', label: 'Read', description: 'Read workspaces' },
+            { scope: 'offline_access', label: 'Offline', description: 'Renew' },
+          ],
+          user: { user_id: 'u1', email: 'member@example.com', tier: 'internal' },
+        },
+      });
+
+    const view = renderConsentPage('/oauth/mcp/consent?req_id=req-builtin-1');
+    expect(
+      await screen.findByText(i18n.t('daltonIntegrations:mcpConsent.badgeBuiltin')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.builtinClientName')),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(i18n.t('daltonIntegrations:mcpConsent.selfAssertedWarning')),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(i18n.t('daltonIntegrations:mcpConsent.badgeDcr'))).not.toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    await act(async () => {
+      await i18n.changeLanguage('zh-CN');
+    });
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.badgeBuiltin')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('daltonIntegrations:mcpConsent.builtinClientName')),
+    ).toBeInTheDocument();
+    view.unmount();
+  });
 });

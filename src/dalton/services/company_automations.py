@@ -811,6 +811,16 @@ async def require_company_scope_read_access(principal: Principal) -> None:
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
+async def require_company_write_access(principal: Principal) -> str:
+    """Allow writing company tasks only for human internal/admin web sessions."""
+    if not principal.unlimited:  # web sessions only: CLI/OAuth, PAT, computer and future token kinds are refused
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await require_company_scope_read_access(principal)
+    if is_company_system_user(principal.user_id):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return str(principal.user_id)
+
+
 def agent_needs_attention(item: Any) -> bool:
     """Mirror frontend ``needsAttention`` for cross-page ``status=attention`` reads."""
     if getattr(item, "status", None) == "paused":
@@ -1061,8 +1071,7 @@ async def update_company_automation_notify(
     from src.server.database.pool import get_db_connection
     from src.server.database.user import invalidate_user_prefs_cache
 
-    if principal.computer_id is not None or is_company_system_user(principal.user_id):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    await require_company_write_access(principal)
     if await get_user_tier(principal.user_id) != "admin":
         raise HTTPException(
             status_code=403,

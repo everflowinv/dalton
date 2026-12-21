@@ -40,13 +40,12 @@ from src.dalton.services.company_automations import (
     build_automation_config_snapshot,
     compute_snapshot_changes,
     get_current_history_context,
-    require_company_scope_read_access,
+    require_company_write_access,
     resolve_desired_status_for_snapshot,
     validate_existing_history_state,
 )
 from src.dalton.services.company_script_writes import (
     _assert_migration_writable,
-    _authorize_script_writer,
     _field_changes,
     _require_manifest_job,
     _script_history_or_refuse,
@@ -1682,7 +1681,7 @@ async def _agent_mode(principal: Principal, automation_id: str) -> str:
         if identity is None or str(identity.get("user_id") or "") != principal.user_id:
             raise_not_found("Automation")
         return "owner"
-    await require_company_scope_read_access(principal)
+    await require_company_write_access(principal)
     return "company"
 
 
@@ -1702,7 +1701,7 @@ async def delete_task(
     """Soft-delete an agent UUID or a ``data:<job_key>``."""
     parsed = _parse_task_id(automation_id)
     if parsed.kind == "script":
-        actor = await _authorize_script_writer(principal)
+        actor = await require_company_write_access(principal)
         await soft_delete_data_task(
             str(parsed.job_key),
             actor_user_id=actor,
@@ -1736,7 +1735,7 @@ async def restore_task(
     """Restore an agent UUID or a ``data:<job_key>`` from the recycle bin."""
     parsed = _parse_task_id(automation_id)
     if parsed.kind == "script":
-        actor = await _authorize_script_writer(principal)
+        actor = await require_company_write_access(principal)
         await restore_data_task(
             str(parsed.job_key),
             actor_user_id=actor,
@@ -1768,7 +1767,7 @@ async def rollback_task(
     """Roll back one step. Data tasks reuse ``rollback_data_task_config``."""
     parsed = _parse_task_id(automation_id)
     if parsed.kind == "script":
-        actor = await _authorize_script_writer(principal)
+        actor = await require_company_write_access(principal)
         from src.dalton.autonomy.system_jobs import rollback_data_task_config
 
         try:

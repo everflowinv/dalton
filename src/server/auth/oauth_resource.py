@@ -94,7 +94,8 @@ _signing_keys = _SigningKeys(_jwks_url, label="OAuth JWKS")
 
 
 def oauth_resource_enabled() -> bool:
-    return bool(OAUTH_RESOURCE_ISSUER and OAUTH_RESOURCE_JWKS_URL and OAUTH_RESOURCE_AUDIENCES)
+    from src.dalton.mcp_gateway.cli_client import cli_login_ready  # DALTON-HOOK(cli-login): false whenever any upstream variable is set
+    return bool(OAUTH_RESOURCE_ISSUER and OAUTH_RESOURCE_JWKS_URL and OAUTH_RESOURCE_AUDIENCES) or cli_login_ready()  # DALTON-HOOK(cli-login)
 
 
 def consent_check_enabled() -> bool:
@@ -103,6 +104,9 @@ def consent_check_enabled() -> bool:
 
 async def warm_oauth_resource_keys() -> None:
     """Load the issuer's signing keys at startup so the first app doesn't wait."""
+    from src.dalton.mcp_gateway.cli_client import cli_login_ready  # DALTON-HOOK(cli-login)
+    if cli_login_ready():  # DALTON-HOOK(cli-login): local keys need no HTTP JWKS warmup
+        return
     if oauth_resource_enabled():
         await _signing_keys.refresh()
     elif OAUTH_RESOURCE_ISSUER or OAUTH_RESOURCE_JWKS_URL or OAUTH_RESOURCE_AUDIENCES:
@@ -125,6 +129,9 @@ def from_resource_issuer(token: str) -> bool:
     # them into verify_access_token for explicit 401 refusal instead of falling through
     # to session/OSS fallback.
     if _is_mcp_gateway_token(token):
+        return True
+    from src.dalton.mcp_gateway.cli_client import is_dalton_cli_token  # DALTON-HOOK(cli-login)
+    if is_dalton_cli_token(token):  # DALTON-HOOK(cli-login): route Dalton CLI /api tokens
         return True
     if not oauth_resource_enabled():
         return False
@@ -197,6 +204,9 @@ async def verify_access_token(token: str) -> OAuthPrincipal:
     # scoped to /mcp and must never authenticate global REST endpoints.
     if _is_mcp_gateway_token(token):
         raise _unauthorized("MCP gateway tokens are only valid on /mcp")
+    from src.dalton.mcp_gateway.cli_client import dalton_cli_principal_or_none  # DALTON-HOOK(cli-login)
+    if (dalton_cli := await dalton_cli_principal_or_none(token)) is not None:  # DALTON-HOOK(cli-login)
+        return dalton_cli
     claims = await _verified_claims(token)
     mcp_aud = _mcp_gateway_audience()
     if mcp_aud and _claims_contain_audience(claims, mcp_aud):

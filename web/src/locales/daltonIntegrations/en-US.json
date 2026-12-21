@@ -122,6 +122,8 @@
     "missingReqId": "Missing authorization request ID (req_id). Please start the connection again from your external client.",
     "loadingDetails": "Loading authorization request…",
     "clientHeading": "Requesting client",
+    "badgeBuiltin": "Built-in client",
+    "builtinClientName": "{{brand}} CLI",
     "badgeCimd": "CIMD verified client",
     "badgeDcr": "DCR self-asserted name",
     "selfAssertedWarning": "Note: This client name was self-asserted during dynamic registration. Verify the callback destination below before authorizing.",

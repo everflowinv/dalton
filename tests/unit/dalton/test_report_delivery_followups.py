@@ -557,7 +557,14 @@ async def test_company_notify_update_checks_report_group_authorization(
         ),
     )
 
-    principal = SimpleNamespace(user_id="admin-1", computer_id=None)
+    from src.server.dependencies.principal import Principal
+
+    monkeypatch.setattr(
+        company_svc,
+        "is_internal_or_admin",
+        create_autospec(company_svc.is_internal_or_admin, return_value=True),
+    )
+    principal = Principal(user_id="admin-1", auth="session", computer_id=None)
 
     with pytest.raises(HTTPException) as exc_info:
         await company_svc.update_company_automation_notify(

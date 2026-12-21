@@ -2007,17 +2007,29 @@ async def verify_mcp_grant_active(
     return True, None, eff_scopes
 
 
-async def _is_authorization_revoked(authorization_id: str) -> bool:
+async def _is_authorization_revoked(
+    authorization_id: str,
+    *,
+    fail_closed: bool = False,
+) -> bool:
     """Return True if Redis holds an authorization-level revocation marker for ``authorization_id``.
 
-    Treats Redis unavailability / read errors as not revoked (with a warning log),
-    matching the fail-through behavior of grant tombstone reads.
+    When ``fail_closed`` is True, raises ``GrantCheckUnavailableError`` on Redis
+    unavailability / read errors so callers return 503. Otherwise treats read
+    errors as not revoked (with a warning log), matching grant tombstone reads.
     """
     try:
         client = _require_redis_client()
         revoked = await client.get(_authz_revoked_cache_key(authorization_id))
         return revoked is not None
     except Exception as exc:
+        if fail_closed:
+            logger.warning(
+                "MCP authz revocation check failed for authorization_id=%s (%s); failing closed (503)",
+                authorization_id,
+                type(exc).__name__,
+            )
+            raise GrantCheckUnavailableError("Authorization revocation check unavailable") from exc
         logger.warning(
             "MCP authz revocation check failed for authorization_id=%s (%s); treating as not revoked",
             authorization_id,
@@ -2026,15 +2038,15 @@ async def _is_authorization_revoked(authorization_id: str) -> bool:
         return False
 
 
-async def verify_mcp_access_token(token: str) -> OAuthPrincipal:
-    """Verify an access token exclusively for ``/mcp`` using local gateway keys and grant checks.
+async def _check_local_grant(
+    claims: dict[str, Any],
+    *,
+    expected_audience: str,
+    expected_client_id: str | None = None,
+    fail_closed_on_unknown_revocation: bool = False,
+) -> OAuthPrincipal:
+    """Validate single-audience binding, aid/sid liveness, and scope intersection."""
 
-    - Never reads or mutates upstream ``oauth_resource._signing_keys`` or ``OAUTH_RESOURCE_*``.
-    - Enforces exact ``iss == https://<host>`` and exact ``aud == https://<host>/mcp``.
-    - Always runs local ``sid`` grant liveness + scope-subset + active-member checks.
-    - When ``PLATFORM_SERVICE_URL`` is also configured, applies platform consent check
-      strictly as an *additional* tightening check (never replacing local ``sid`` checks).
-    """
     def _unauth(msg: str) -> HTTPException:
         return HTTPException(
             status_code=401,
@@ -2042,40 +2054,7 @@ async def verify_mcp_access_token(token: str) -> OAuthPrincipal:
             headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
         )
 
-    expected_issuer = get_mcp_public_base_url()
-    expected_audience = get_mcp_resource_url()
-    if not expected_issuer or not expected_audience:
-        raise HTTPException(status_code=503, detail="MCP gateway HTTPS public URL not configured")
-
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError:
-        raise _unauth("Invalid token")
-    kid = header.get("kid")
-    if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
-        raise _unauth("Invalid token")
-
-    local_keys = get_local_verification_keys()
-    signing_key = local_keys.get(kid)
-    if signing_key is None:
-        raise _unauth("Invalid token")
-
-    try:
-        claims = jwt.decode(
-            token,
-            signing_key,
-            algorithms=["RS256"],
-            issuer=expected_issuer,
-            audience=expected_audience,
-            leeway=_LEEWAY_SECONDS,
-            options={"require": ["iss", "aud", "sub", "exp", "iat", "sid"]},
-        )
-    except jwt.ExpiredSignatureError:
-        raise _unauth("Token expired")
-    except jwt.InvalidTokenError:
-        raise _unauth("Invalid token")
-
-    # Enforce strict single-audience binding to the exact MCP resource URL.
+    # Enforce strict single-audience binding to the exact target resource URL.
     raw_aud = claims.get("aud")
     if isinstance(raw_aud, str):
         if raw_aud != expected_audience:
@@ -2094,12 +2073,20 @@ async def verify_mcp_access_token(token: str) -> OAuthPrincipal:
     if not isinstance(sid, str) or not sid:
         raise _unauth("Token missing sid claim")
     client_id_str = client_id if isinstance(client_id, str) and client_id else None
+    if expected_client_id is not None and client_id_str != expected_client_id:
+        raise _unauth("Invalid token client_id")
 
     raw_aid = claims.get("aid")
     if raw_aid is not None:
         if not isinstance(raw_aid, str) or not raw_aid:
             raise _unauth("Invalid token")
-        if await _is_authorization_revoked(raw_aid):
+        try:
+            aid_revoked = await _is_authorization_revoked(
+                raw_aid, fail_closed=fail_closed_on_unknown_revocation
+            )
+        except GrantCheckUnavailableError:
+            raise oauth_resource._consent_unavailable()
+        if aid_revoked:
             raise _unauth("authorization_revoked")
 
     raw_scope = claims.get("scope")
@@ -2136,6 +2123,75 @@ async def verify_mcp_access_token(token: str) -> OAuthPrincipal:
     )
 
 
+async def verify_local_access_token(
+    token: str,
+    *,
+    expected_audience: str,
+    expected_client_id: str | None = None,
+    fail_closed_on_unknown_revocation: bool = False,
+) -> OAuthPrincipal:
+    """Verify a locally signed RS256 access token and its backing grant state."""
+
+    def _unauth(msg: str) -> HTTPException:
+        return HTTPException(
+            status_code=401,
+            detail=msg,
+            headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+        )
+
+    expected_issuer = get_mcp_public_base_url()
+    if not expected_issuer or not expected_audience:
+        raise HTTPException(status_code=503, detail="MCP gateway HTTPS public URL not configured")
+
+    try:
+        header = jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError:
+        raise _unauth("Invalid token")
+    kid = header.get("kid")
+    if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
+        raise _unauth("Invalid token")
+
+    signing_key = get_local_verification_keys().get(kid)
+    if signing_key is None:
+        raise _unauth("Invalid token")
+
+    try:
+        claims = jwt.decode(
+            token,
+            signing_key,
+            algorithms=["RS256"],
+            issuer=expected_issuer,
+            audience=expected_audience,
+            leeway=_LEEWAY_SECONDS,
+            options={"require": ["iss", "aud", "sub", "exp", "iat", "sid"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise _unauth("Token expired")
+    except jwt.InvalidTokenError:
+        raise _unauth("Invalid token")
+
+    return await _check_local_grant(
+        claims,
+        expected_audience=expected_audience,
+        expected_client_id=expected_client_id,
+        fail_closed_on_unknown_revocation=fail_closed_on_unknown_revocation,
+    )
+
+
+async def verify_mcp_access_token(token: str) -> OAuthPrincipal:
+    """Verify an access token exclusively for ``/mcp`` using local gateway keys and grant checks.
+
+    - Never reads or mutates upstream ``oauth_resource._signing_keys`` or ``OAUTH_RESOURCE_*``.
+    - Enforces exact ``iss == https://<host>`` and exact ``aud == https://<host>/mcp``.
+    - Always runs local ``sid`` grant liveness + scope-subset + active-member checks.
+    - When ``PLATFORM_SERVICE_URL`` is also configured, applies platform consent check
+      strictly as an *additional* tightening check (never replacing local ``sid`` checks).
+    """
+    return await verify_local_access_token(
+        token, expected_audience=get_mcp_resource_url()
+    )
+
+
 # ---------------------------------------------------------------------------
 # Client Resolution, Client Authentication & DCR Rate Limits
 # ---------------------------------------------------------------------------
@@ -2146,10 +2202,15 @@ async def _resolve_client(
     *,
     caller_ip: str | None = None,
 ) -> dict[str, Any]:
-    """Resolve an OAuth client via CIMD (``https://``) or DCR DB lookup."""
+    """Resolve an OAuth client via built-in definition, CIMD (``https://``), or DCR DB lookup."""
+    from src.dalton.mcp_gateway.cli_client import builtin_client
+
     cid = (client_id or "").strip()
     if not cid:
         raise ValueError("Missing client_id")
+    builtin = builtin_client(cid)
+    if builtin is not None:
+        return builtin
     if cid.startswith(("https://", "http://")):
         return await fetch_cimd_metadata(cid, caller_ip=caller_ip)
     row = await _db_get_client(cid)
@@ -2180,9 +2241,14 @@ async def _authenticate_client_for_token_or_revoke(
     caller_ip: str | None = None,
 ) -> dict[str, Any]:
     """Resolve and verify client credentials according to registered ``token_endpoint_auth_method``."""
+    from src.dalton.mcp_gateway.cli_client import builtin_client
+
     cid = (client_id or "").strip()
     if not cid:
         raise HTTPException(status_code=401, detail="Missing client_id")
+    builtin = builtin_client(cid)
+    if builtin is not None:
+        return builtin
     if cid.startswith(("https://", "http://")):
         try:
             return await fetch_cimd_metadata(cid, caller_ip=caller_ip)
@@ -2573,14 +2639,28 @@ def build_oauth_router() -> APIRouter:
         code_challenge_method: str = Query(default=""),
         resource: str | None = Query(default=None),
     ) -> Response:
+        from src.dalton.mcp_gateway.cli_client import (
+            cli_login_ready,
+            is_cli_client,
+            is_valid_cli_redirect_uri,
+            normalize_cli_scopes,
+            resource_for_client,
+        )
+
         _ensure_gateway_enabled()
-        base = _require_https_public_base_url()
-        expected_resource = f"{base}/mcp"
+        _require_https_public_base_url()
 
         # Step 0: Cheap, zero-I/O input validation BEFORE any CIMD network fetch or DB query.
         cid = (client_id or "").strip()
         if not cid:
             return _oauth_error_response("invalid_client", "Missing client_id")
+        is_cli = is_cli_client(cid)
+        if is_cli and not cli_login_ready():
+            return _oauth_error_response(
+                "invalid_client",
+                "CLI sign-in is not enabled on this server",
+            )
+        expected_resource = resource_for_client(cid)
         if cid.startswith(("https://", "http://")):
             try:
                 validate_cimd_url_syntax(cid)
@@ -2607,9 +2687,16 @@ def build_oauth_router() -> APIRouter:
         if resource is not None and resource.strip() != expected_resource:
             return _oauth_error_response(
                 "invalid_target",
-                "resource must match the MCP endpoint URL",
+                "resource must match the API audience URL"
+                if is_cli
+                else "resource must match the MCP endpoint URL",
             )
-        if scope is not None and scope.strip():
+        if is_cli:
+            try:
+                requested_scopes = normalize_cli_scopes(scope)
+            except ValueError as exc:
+                return _oauth_error_response("invalid_scope", str(exc))
+        elif scope is not None and scope.strip():
             requested_scopes = list(dict.fromkeys(scope.strip().split()))
             invalid = [s for s in requested_scopes if s not in _SUPPORTED_SCOPE_SET]
             if invalid:
@@ -2634,7 +2721,13 @@ def build_oauth_router() -> APIRouter:
             return _oauth_error_response("invalid_client", str(exc))
 
         allow_loopback_port = client.get("token_endpoint_auth_method") == "none"
-        if not redirect_uri_matches_registered(
+        if is_cli:
+            if not is_valid_cli_redirect_uri(redirect_uri):
+                return _oauth_error_response(
+                    "invalid_redirect_uri",
+                    "redirect_uri must match http://127.0.0.1:<port>/callback",
+                )
+        elif not redirect_uri_matches_registered(
             redirect_uri,
             client["redirect_uris"],
             allow_loopback_dynamic_port=allow_loopback_port,
@@ -2644,7 +2737,11 @@ def build_oauth_router() -> APIRouter:
                 "redirect_uri does not match registered client",
             )
 
-        optional_allowlist = get_mcp_allowed_redirect_uris()
+        optional_allowlist = (
+            None
+            if client.get("registration_source") == "builtin"
+            else get_mcp_allowed_redirect_uris()
+        )
         if optional_allowlist is not None and not redirect_uri_matches_registered(
             redirect_uri,
             optional_allowlist,
@@ -2733,7 +2830,7 @@ def build_oauth_router() -> APIRouter:
                 "req_id": req_id,
                 "client_id": auth_req["client_id"],
                 "client_name": auth_req["client_name"],
-                "client_name_self_asserted": reg_source != "cimd",
+                "client_name_self_asserted": reg_source not in ("cimd", "builtin"),
                 "client_uri": auth_req.get("client_uri"),
                 "logo_uri": auth_req.get("logo_uri"),
                 "registration_source": reg_source,
@@ -2856,9 +2953,14 @@ def build_oauth_router() -> APIRouter:
     # 8. Token Endpoint (authorization_code + rotating refresh_token)
     @router.post("/api/v1/oauth/mcp/token")
     async def token_endpoint(request: Request) -> JSONResponse:
+        from src.dalton.mcp_gateway.cli_client import (
+            cli_login_ready,
+            is_cli_client,
+            resource_for_client,
+        )
+
         _ensure_gateway_enabled()
         base = _require_https_public_base_url()
-        expected_resource = f"{base}/mcp"
 
         try:
             params = await _read_bounded_oauth_params(request, max_bytes=TOKEN_MAX_BODY_BYTES)
@@ -2880,10 +2982,21 @@ def build_oauth_router() -> APIRouter:
         if not client_id:
             return _oauth_error_response("invalid_request", "Missing client_id")
 
+        is_cli = is_cli_client(client_id)
+        if is_cli and not cli_login_ready():
+            return _oauth_error_response(
+                "invalid_client",
+                "CLI sign-in is not enabled on this server",
+                status_code=401,
+            )
+        expected_resource = resource_for_client(client_id)
+
         if resource_param and resource_param != expected_resource:
             return _oauth_error_response(
                 "invalid_target",
-                "resource must match the MCP endpoint URL",
+                "resource must match the API audience URL"
+                if is_cli
+                else "resource must match the MCP endpoint URL",
             )
 
         # Authenticate DCR client credentials before touching codes/refresh tokens.
@@ -3382,6 +3495,7 @@ __all__ = [
     "validate_cimd_url_syntax",
     "validate_mcp_public_base_url",
     "validate_redirect_uri_syntax",
+    "verify_local_access_token",
     "verify_mcp_access_token",
     "verify_mcp_grant_active",
 ]

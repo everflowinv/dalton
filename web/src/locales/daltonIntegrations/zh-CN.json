@@ -122,6 +122,8 @@
     "missingReqId": "缺少授权请求标识（req_id），请从外部客户端重新发起连接。",
     "loadingDetails": "正在读取授权请求详情…",
     "clientHeading": "请求授权的客户端",
+    "badgeBuiltin": "内置客户端",
+    "builtinClientName": "{{brand}} 命令行工具",
     "badgeCimd": "CIMD 验证客户端",
     "badgeDcr": "DCR 自报名称",
     "selfAssertedWarning": "提示：该客户端名称由对方动态注册时自报，请核对下方回调地址后再决定是否授权。",

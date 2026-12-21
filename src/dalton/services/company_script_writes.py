@@ -15,9 +15,8 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 
-from src.dalton.company_identity import is_company_system_user
 from src.dalton.database import company_data_tasks as company_data_db
-from src.dalton.services.company_automations import require_company_scope_read_access
+from src.dalton.services.company_automations import require_company_write_access
 from src.dalton.services.company_task_read import (
     ALLOWED_SCRIPT_SNAPSHOT_FIELDS,
     CompanyDataTaskReadError,
@@ -43,7 +42,7 @@ async def update_company_script(
     conn: Any = None,
 ) -> ScriptAutomationResponse:
     """Change cron and timezone on one manifest script. Returns the filtered detail."""
-    actor_user_id = await _authorize_script_writer(principal)
+    actor_user_id = await require_company_write_access(principal)
     _require_manifest_job(job_key)
     version = _positive_version(request.expected_config_version)
     await _apply_script_change(
@@ -69,7 +68,7 @@ async def pause_company_script(
     conn: Any = None,
 ) -> ScriptAutomationResponse:
     """Set ``enabled`` false and ``paused_by_user`` true. Cancel queued runs only."""
-    actor_user_id = await _authorize_script_writer(principal)
+    actor_user_id = await require_company_write_access(principal)
     _require_manifest_job(job_key)
     version = _positive_version(expected_config_version)
     await _apply_script_change(
@@ -95,7 +94,7 @@ async def resume_company_script(
     conn: Any = None,
 ) -> ScriptAutomationResponse:
     """Set ``enabled`` true and ``paused_by_user`` false when no manual trial is active."""
-    actor_user_id = await _authorize_script_writer(principal)
+    actor_user_id = await require_company_write_access(principal)
     _require_manifest_job(job_key)
     version = _positive_version(expected_config_version)
     await _apply_script_change(
@@ -112,13 +111,6 @@ async def resume_company_script(
     )
     return await get_script_automation(principal, job_key)
 
-
-async def _authorize_script_writer(principal: Principal) -> str:
-    """Internal or admin human. Computer tokens and the company system user are refused."""
-    await require_company_scope_read_access(principal)
-    if is_company_system_user(principal.user_id):
-        raise HTTPException(status_code=403, detail="Forbidden")
-    return str(principal.user_id)
 
 
 def _require_manifest_job(job_key: str) -> None:
