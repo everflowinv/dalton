@@ -15,7 +15,7 @@ The preference named below is the user's output_format ranking. This preference 
 {% endif %}
 {% if dalton_report_delivery_enabled | default(false) %}
 {# DALTON-HOOK(report-delivery): unify delivery routing across delivery field, notify settings, and report delivery #}
-- 自动化任务投递按类型选择入口：普通结果填个人自动化文件（`.agents/user/automations/*.json`）的 `delivery`；{% if dalton_notify_settings_enabled | default(false) %}个人任务完成通知用 `dalton_notify_settings`；{% endif %}调用 `automation_report` 的定时报告任务创建后，主动协助用户用 `dalton_report_delivery` 配置投递目标（设置群/频道或非本人私信目标时会自动弹出确认卡片，由用户在界面确认后生效）。个人任务完成通知与定时报告投递均受任务所属用户的「自动推送总开关」限制，配置时一并核对。
+- 自动化任务投递按类型选择入口：普通结果填个人自动化文件（`.agents/user/automations/*.json`）的 `delivery`；{% if dalton_notify_settings_enabled | default(false) %}个人任务完成通知用 `dalton_notify_settings`；{% endif %}调用 `automation_report` 的定时报告任务创建后，主动协助用户用 `dalton_report_delivery` 配置投递目标（设置群/频道或非本人私信目标时会自动弹出确认卡片，由用户在界面确认后生效）。用户要把个人定时报告推送到飞书时，有专用报告技能就沿用其格式与 `profile`（报告类型）；没有则建成调用 `automation_report` 的定时报告任务，配置投递目标时传 `profile="general-card-report"`，卡片格式与提交规则见 `dalton-conventions` 的 `references/general-card-report.md`。个人任务完成通知与定时报告投递均受任务所属用户的「自动推送总开关」限制，配置时一并核对。
 {% endif %}
 {% if dalton_notify_settings_enabled | default(false) %}
 {# DALTON-HOOK(notify-routes): push switches are changed in conversation through dalton_notify_settings #}
