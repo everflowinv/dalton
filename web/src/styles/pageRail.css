@@ -41,6 +41,7 @@
   gap: 9px;
   min-width: 0;
   height: 30px;
+  flex-shrink: 0; /* DALTON-HOOK(rail-no-shrink): a long rail scrolls instead of squeezing its rows */
   padding: 0 8px;
   border-radius: 6px;
   background-color: transparent;
