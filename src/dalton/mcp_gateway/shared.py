@@ -132,10 +132,14 @@ def compute_request_key_uuid5(
     idempotency_key: str | None,
     implicit_parts: tuple[str, ...],
     bucket_seconds: int | None = None,
+    thread_id: str | None = None,
 ) -> str:
     """Compute a deterministic UUID5 ``request_key`` accepted by ``ChatRequest``."""
     if idempotency_key and idempotency_key.strip():
-        material = f"{user_id}:{tool_name}:explicit:{idempotency_key.strip()}"
+        if thread_id:
+            material = f"{user_id}:{tool_name}:explicit:{thread_id}:{idempotency_key.strip()}"
+        else:
+            material = f"{user_id}:{tool_name}:explicit:{idempotency_key.strip()}"
     elif bucket_seconds is not None and bucket_seconds > 0:
         bucket = int(time.time() // bucket_seconds)
         joined = ":".join(implicit_parts)

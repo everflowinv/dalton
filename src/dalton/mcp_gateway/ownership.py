@@ -18,17 +18,6 @@ from src.server.models.bot import conversation_bot_id
 _INACTIVE_WORKSPACE_STATUSES: frozenset[str] = frozenset({"deleted", "unbound"})
 
 
-def _is_side_chat(meta: dict[str, Any]) -> bool:
-    if bool(meta.get("is_side_chat")):
-        return True
-    raw_meta = meta.get("metadata")
-    if isinstance(raw_meta, dict):
-        fork = raw_meta.get("fork")
-        if isinstance(fork, dict) and str(fork.get("kind") or "").strip().lower() == "side_chat":
-            return True
-    return False
-
-
 async def require_own_thread(principal: Principal, thread_id: str) -> dict[str, Any]:
     """Allow only the caller's own active-workspace direct conversation thread.
 
@@ -56,7 +45,7 @@ async def require_own_thread(principal: Principal, thread_id: str) -> dict[str, 
         or workspace_status in _INACTIVE_WORKSPACE_STATUSES
         or is_group_chat(meta)
         or conversation_bot_id(meta) is not None
-        or _is_side_chat(meta)
+        or bool(meta.get("is_side_chat"))
     ):
         raise McpToolError("not_found", "任务不存在或无权访问。")
 

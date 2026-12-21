@@ -23,7 +23,6 @@ from src.dalton.monitors.models import MonitorRecord, SharedDocumentRecord
 from src.server.auth.oauth_resource import OAuthPrincipal
 from src.server.dependencies.principal import Principal
 from src.server.models.chat import ChatRequest
-from src.server.services.thread_output import ThreadOutput
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -1407,27 +1406,38 @@ class TestAdditionalAgentTools:
                 "turn_index": 1,
                 "created_at": datetime(2026, 12, 3, 1, 0, 0, tzinfo=timezone.utc),
                 "completed_at": datetime(2026, 12, 3, 1, 2, 0, tzinfo=timezone.utc),
-                "replay_facts": {"deliverables": [{"path": "reports/nvda.md", "size_bytes": 1024}]},
+                "metadata": {
+                    "turn_deliverables": [
+                        {
+                            "workspace_id": ws_id,
+                            "path": "reports/nvda.md",
+                            "size": 1024,
+                            "sha256": "abc123",
+                            "stamp": {},
+                            "stamp_settled": True,
+                        }
+                    ]
+                },
             },
         )
-        from src.server.services.history.committed import CommittedTexts
+        from src.server.services.automation_excerpt import RunAnswer
 
-        committed_mock = create_autospec(
-            agent_tools.read_committed_texts,
+        run_answer_mock = create_autospec(
+            agent_tools.read_run_answer,
             spec_set=True,
-            return_value=CommittedTexts(replies={rid: "最终研究结论正文。"}, unread=frozenset()),
+            return_value=RunAnswer(text="最终研究结论正文。"),
         )
-        placement_mock = create_autospec(
-            agent_tools._thread_placement,
+        cap_mock = create_autospec(
+            agent_tools.has_capability,
             spec_set=True,
-            return_value=(None, (), None, ()),
+            return_value=True,
         )
         monkeypatch.setattr(agent_tools, "require_thread_access", thread_guard)
         monkeypatch.setattr(agent_tools.conv_db, "get_thread_by_id", get_thread_mock)
         monkeypatch.setattr(agent_tools, "read_thread_runtime_status", runtime_mock)
         monkeypatch.setattr(agent_tools.tl_db, "get_latest_attempt", latest_mock)
-        monkeypatch.setattr(agent_tools, "read_committed_texts", committed_mock)
-        monkeypatch.setattr(agent_tools, "_thread_placement", placement_mock)
+        monkeypatch.setattr(agent_tools, "read_run_answer", run_answer_mock)
+        monkeypatch.setattr(agent_tools, "has_capability", cap_mock)
 
         tokens = _bind_principal(user_id="ext-user-1")
         try:

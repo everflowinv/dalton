@@ -37,6 +37,7 @@ from psycopg.rows import dict_row
 
 from harness.core.paths import USER_DATA_DIRS
 from src.dalton.access_tiers import get_user_tier, is_internal_tier
+from src.dalton.capabilities import CapabilityId, has_capability
 from src.dalton.company_identity import reject_company_system_auth
 from src.dalton.coverage import service as coverage_service
 from src.dalton.database import publications as pub_db
@@ -95,16 +96,12 @@ from src.server.database.runs import lifecycle as tl_db
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_file_blobs import fetch_blob
 from src.server.models.workspace import served_from_mirror
+from src.server.services.automation_excerpt import read_run_answer
 from src.server.services.automations import lifecycle as automation_lifecycle
 from src.server.services.cancel_dispatch import cancel_workflow
-from src.server.services.history.committed import read_committed_texts
 from src.server.services.runs.admission import BUSY_STATES
-from src.server.services.thread_mutation import mutation_op_key
-from src.server.services.thread_output import (
-    _placement as _thread_placement,
-    _qualify_file_paths as _qualify_file_paths,
-    extract_text_from_thread,
-)
+from src.server.services.thread_mutation import ThreadMutationRunner
+from src.server.services.thread_output import extract_text_from_thread
 from src.server.services.turn_runtime import turn_route
 from src.server.services.thread_status import read_thread_runtime_status
 from src.server.services.workspace_file_containment import (
@@ -121,7 +118,6 @@ from src.server.services.workspace_files import (
 logger = logging.getLogger(__name__)
 
 _IDEM_EXEC_TTL_SECONDS: int = _IDEM_TTL_SECONDS * 2
-_IDEM_TARGET_THREAD_KEY: str = "_idem_target_thread_id"
 _MCP_TOKEN_ORIGINS: frozenset[str] = frozenset({"oauth", "pat"})
 _AUTOMATION_PREVIEW_MAX_CHARS: int = 6_000
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -232,13 +228,14 @@ def _compute_request_key(
     tool_name: str,
     idempotency_key: str | None,
     implicit_parts: tuple[str, ...],
+    thread_id: str | None = None,
 ) -> str:
     """Compute a deterministic UUIDv5 key for idempotency and ``ChatRequest.request_key``.
 
     Explicit ``idempotency_key`` derives a stable UUIDv5 accepted by Postgres
-    ``uq_responses_request_key``; implicit keys omit wall-clock buckets so the
-    10-minute dedup window starts from first acceptance rather than fixed
-    10-minute clock boundaries.
+    ``uq_responses_request_key`` (scoped by ``thread_id`` on follow-ups);
+    implicit keys omit wall-clock buckets so the 10-minute dedup window starts
+    from first acceptance rather than fixed 10-minute clock boundaries.
     """
     return _shared_compute_request_key_uuid5(
         namespace=_MCP_REQUEST_KEY_NS,
@@ -247,6 +244,7 @@ def _compute_request_key(
         idempotency_key=idempotency_key,
         implicit_parts=implicit_parts,
         bucket_seconds=None,
+        thread_id=thread_id,
     )
 
 
@@ -259,23 +257,12 @@ async def _idem_complete(
     payload: dict[str, Any],
     *,
     ttl_seconds: int = _IDEM_TTL_SECONDS,
-    target_thread_id: str | None = None,
 ) -> None:
-    extra = (
-        {_IDEM_TARGET_THREAD_KEY: target_thread_id}
-        if target_thread_id is not None
-        else None
-    )
     await _shared_idem_complete(
         request_key,
         payload,
         ttl_seconds=ttl_seconds,
-        extra_fields=extra,
     )
-
-
-def _strip_idem_internal(cached: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in cached.items() if k != _IDEM_TARGET_THREAD_KEY}
 
 
 async def _resolve_existing_research_receipt(
@@ -505,26 +492,27 @@ def _compute_elapsed_s(
     return max(0, int((end_dt - created_at).total_seconds()))
 
 
-def _extract_deliverables(run: dict[str, Any] | None) -> list[dict[str, Any]]:
-    deliverables: list[dict[str, Any]] = []
-    facts = (run or {}).get("replay_facts")
-    if not isinstance(facts, dict):
-        return deliverables
-    raw_delivs = facts.get("deliverables") or facts.get("files") or []
+def _extract_deliverables(run: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    """Read finalized per-turn deliverables from ``metadata.turn_deliverables``.
+
+    Returns ``None`` when ``CHANNEL_GATEWAY`` is disabled (independent core
+    installs do not record ``turn_deliverables``), so callers omit the field.
+    """
+    if not has_capability(CapabilityId.CHANNEL_GATEWAY):
+        return None
+    meta = (run or {}).get("metadata")
+    raw_delivs = meta.get("turn_deliverables") if isinstance(meta, dict) else None
     if not isinstance(raw_delivs, list):
-        return deliverables
+        return []
+    deliverables: list[dict[str, Any]] = []
     for d in raw_delivs[:20]:
         if isinstance(d, dict) and d.get("path"):
             deliverables.append(
                 {
                     "path": str(d["path"]),
-                    "size_bytes": d.get("size_bytes")
-                    if d.get("size_bytes") is not None
-                    else d.get("size"),
+                    "size_bytes": d.get("size"),
                 }
             )
-        elif isinstance(d, str):
-            deliverables.append({"path": d, "size_bytes": None})
     return deliverables
 
 
@@ -538,18 +526,7 @@ async def _is_thread_busy_for_follow_up(thread_id: str) -> bool:
         )
         if pub_status in BUSY_STATES or pub_status == "interrupted":
             return True
-    redis_client = _get_idem_redis()
-    if redis_client is not None:
-        try:
-            if await redis_client.get(mutation_op_key(thread_id)):
-                return True
-        except Exception as exc:
-            logger.debug(
-                "MCP follow-up mutation check failed for thread_id=%s: %s",
-                thread_id,
-                exc,
-            )
-    return False
+    return await ThreadMutationRunner.get_instance().is_mutating(thread_id)
 
 
 async def _resolve_target_run(
@@ -576,22 +553,8 @@ async def _read_run_answer_text(thread_id: str, run: dict[str, Any]) -> str:
     if drew_nothing(run):
         return ""
     rid = str(run["conversation_response_id"])
-    texts = (
-        await read_committed_texts(thread_id, {rid: run.get("turn_index")})
-    ).replies
-    raw_text = texts.get(rid, "")
-    if not raw_text:
-        return ""
-    thread = await conv_db.get_thread_by_id(thread_id)
-    workspace_id = (
-        str(thread["workspace_id"]).strip()
-        if isinstance(thread, dict) and thread.get("workspace_id")
-        else ""
-    )
-    if not workspace_id:
-        return raw_text
-    where = await _thread_placement(workspace_id)
-    return _qualify_file_paths(raw_text, workspace_id, *where)
+    answer = await read_run_answer(thread_id, rid)
+    return answer.text or ""
 
 
 def _is_mcp_submitted_run(run: dict[str, Any], *, thread_id: str, user_id: str) -> bool:
@@ -1435,6 +1398,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 tool_name="submit_research_task",
                 idempotency_key=idem_arg,
                 implicit_parts=implicit_parts,
+                thread_id=target_tid if is_follow_up else None,
             )
             accepted_mono = time.monotonic()
 
@@ -1444,21 +1408,7 @@ def register_agent_tools(server: MCPServer) -> None:
             # Layer 1: Redis 10-minute idempotency window (from first acceptance) + in-flight lock.
             idem_state, cached, lock_token = await _idem_acquire(idem_key)
             if idem_state == "hit" and cached is not None:
-                if idem_arg:
-                    cached_target = str(cached.get(_IDEM_TARGET_THREAD_KEY) or "")
-                    if is_follow_up and str(cached.get("task_id") or "").lower() != (target_tid or "").lower():
-                        raise McpToolError(
-                            "conflict",
-                            "该 idempotency_key 已绑定其他对话，请更换新的 idempotency_key。",
-                            retryable=False,
-                        )
-                    if not is_follow_up and cached_target:
-                        raise McpToolError(
-                            "conflict",
-                            "该 idempotency_key 已绑定已有对话追问，请更换新的 idempotency_key。",
-                            retryable=False,
-                        )
-                return {**_strip_idem_internal(cached), "deduplicated": True}
+                return {**cached, "deduplicated": True}
             if idem_state == "pending":
                 raise McpToolError(
                     "conflict",
@@ -1478,7 +1428,6 @@ def register_agent_tools(server: MCPServer) -> None:
                     )
                 )
 
-            idem_target_marker = target_tid if is_follow_up else ""
             dispatch_state: Literal["before", "in_flight", "sent"] = "before"
             try:
                 # Layer 2: Database-level dedup via conversation_responses.request_key
@@ -1491,15 +1440,6 @@ def register_agent_tools(server: MCPServer) -> None:
                         existing_run is not None
                         and str(existing_run.get("user_id") or "") == principal.user_id
                     ):
-                        if is_follow_up and (
-                            str(existing_run.get("conversation_thread_id") or "").lower()
-                            != (target_tid or "").lower()
-                        ):
-                            raise McpToolError(
-                                "conflict",
-                                "该 idempotency_key 已绑定其他对话，请更换新的 idempotency_key。",
-                                retryable=False,
-                            )
                         payload = await _resolve_existing_research_receipt(
                             existing_run,
                             user_id=principal.user_id,
@@ -1508,19 +1448,8 @@ def register_agent_tools(server: MCPServer) -> None:
                             idem_key,
                             payload,
                             ttl_seconds=_remaining_ttl(),
-                            target_thread_id=idem_target_marker,
                         )
                         return payload
-
-                # For follow-ups, reject busy conversations BEFORE quota/concurrency admission.
-                if is_follow_up and target_tid is not None:
-                    if await _is_thread_busy_for_follow_up(target_tid):
-                        raise McpToolError(
-                            "busy",
-                            "这个对话正在进行中或等待网页确认，请稍后再追问。",
-                            retryable=True,
-                            retry_after_s=10,
-                        )
 
                 try:
                     user_tier = await get_user_tier(principal.user_id)
@@ -1542,10 +1471,21 @@ def register_agent_tools(server: MCPServer) -> None:
                     else cleaned_prompt
                 )
 
-                # Serialize per-account concurrency check + daily quota + dispatch.
+                async def _follow_up_precheck() -> None:
+                    assert target_tid is not None
+                    if await _is_thread_busy_for_follow_up(target_tid):
+                        raise McpToolError(
+                            "busy",
+                            "这个对话正在进行中或等待网页确认，请稍后再追问。",
+                            retryable=True,
+                            retry_after_s=10,
+                        )
+
+                # Serialize per-account lock -> follow-up busy precheck -> concurrency check -> daily quota -> dispatch.
                 async with task_dispatch_admission(
                     user_id=principal.user_id,
                     user_tier=user_tier,
+                    precheck=_follow_up_precheck if is_follow_up else None,
                 ):
                     if not is_follow_up:
                         await conv_db.create_thread(
@@ -1576,16 +1516,6 @@ def register_agent_tools(server: MCPServer) -> None:
                         dup_run is not None
                         and str(dup_run.get("user_id") or "") == principal.user_id
                     ):
-                        if is_follow_up and (
-                            str(dup_run.get("conversation_thread_id") or "").lower()
-                            != (target_tid or "").lower()
-                        ):
-                            dispatch_state = "before"
-                            raise McpToolError(
-                                "conflict",
-                                "该 idempotency_key 已绑定其他对话，请更换新的 idempotency_key。",
-                                retryable=False,
-                            )
                         dispatch_state = "before"
                         payload = await _resolve_existing_research_receipt(
                             dup_run,
@@ -1595,7 +1525,6 @@ def register_agent_tools(server: MCPServer) -> None:
                             idem_key,
                             payload,
                             ttl_seconds=_remaining_ttl(),
-                            target_thread_id=idem_target_marker,
                         )
                         return payload
                     dispatch_state = "before"
@@ -1686,7 +1615,6 @@ def register_agent_tools(server: MCPServer) -> None:
                     idem_key,
                     result_payload,
                     ttl_seconds=_remaining_ttl(),
-                    target_thread_id=idem_target_marker,
                 )
                 return result_payload
             except BaseException as exc:
@@ -1750,16 +1678,43 @@ def register_agent_tools(server: MCPServer) -> None:
             ):
                 raise McpToolError("not_found", "任务回合不存在或无权访问。")
 
+            if str(run.get("status") or "").strip().lower() != "in_progress":
+                active = await tl_db.get_active_run(norm_tid)
+                if (
+                    active is not None
+                    and str(active.get("conversation_response_id") or "").lower()
+                    != norm_rid.lower()
+                ):
+                    cancel_status = "another_run_active"
+                    message = "该对话已有其他回合在运行，指定的回合已不在运行中，未取消任何任务。"
+                else:
+                    cancel_status = "nothing_running"
+                    message = "该回合当前未在运行，无需取消。"
+                return {
+                    "task_id": norm_tid,
+                    "run_id": norm_rid,
+                    "status": cancel_status,
+                    "cancelled": False,
+                    "message": message,
+                    "dalton_url": _thread_url(norm_tid),
+                }
+
             outcome = await cancel_workflow(norm_tid, norm_rid, by="agent")
             if outcome.get("cancelled"):
                 cancel_status = "cancelled"
                 message = "已请求停止该任务，后台将在当前步骤结束后停止。"
-            elif outcome.get("state") == "another_run_active":
-                cancel_status = "another_run_active"
-                message = "该对话已有其他回合在运行，指定的回合已不在运行中，未取消任何任务。"
             else:
-                cancel_status = "nothing_running"
-                message = "该回合当前未在运行，无需取消。"
+                active = await tl_db.get_active_run(norm_tid)
+                if (
+                    active is not None
+                    and str(active.get("conversation_response_id") or "").lower()
+                    != norm_rid.lower()
+                ):
+                    cancel_status = "another_run_active"
+                    message = "该对话已有其他回合在运行，指定的回合已不在运行中，未取消任何任务。"
+                else:
+                    cancel_status = "nothing_running"
+                    message = "该回合当前未在运行，无需取消。"
 
             return {
                 "task_id": norm_tid,
@@ -1903,8 +1858,8 @@ def register_agent_tools(server: MCPServer) -> None:
     @server.tool(
         name="get_task_result",
         description=(
-            "读取异步研究任务指定回合的正文答复（支持 offset_chars / max_chars 分段续读）与产出文件清单。"
-            "省略 run_id 时读取最新回合，传入 run_id 时状态、正文、文件与分页均取自该回合。"
+            "读取异步研究任务指定回合的正文答复（支持 offset_chars / max_chars 分段续读）。"
+            "省略 run_id 时读取最新回合，传入 run_id 时状态、正文与分页均取自该回合。"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -1935,7 +1890,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 )
                 mapped = _map_task_status(raw_status)
                 if mapped == "running":
-                    return {
+                    running_payload: dict[str, Any] = {
                         "task_id": tid,
                         "run_id": target_rid,
                         "status": "running",
@@ -1944,9 +1899,11 @@ def register_agent_tools(server: MCPServer) -> None:
                         "offset_chars": 0,
                         "next_offset_chars": None,
                         "truncated": False,
-                        "deliverables": [],
                         "dalton_url": _thread_url(tid),
                     }
+                    if has_capability(CapabilityId.CHANNEL_GATEWAY):
+                        running_payload["deliverables"] = []
+                    return running_payload
                 full_answer = await _read_run_answer_text(tid, target_run)
                 deliverables = _extract_deliverables(target_run)
             else:
@@ -1956,7 +1913,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 target_rid = None
                 mapped = _map_task_status(output.status)
                 if mapped == "running":
-                    return {
+                    running_payload = {
                         "task_id": tid,
                         "run_id": target_rid,
                         "status": "running",
@@ -1965,16 +1922,18 @@ def register_agent_tools(server: MCPServer) -> None:
                         "offset_chars": 0,
                         "next_offset_chars": None,
                         "truncated": False,
-                        "deliverables": [],
                         "dalton_url": _thread_url(tid),
                     }
+                    if has_capability(CapabilityId.CHANNEL_GATEWAY):
+                        running_payload["deliverables"] = []
+                    return running_payload
                 full_answer = output.answer if output.answer else output.text
-                deliverables = []
+                deliverables = [] if has_capability(CapabilityId.CHANNEL_GATEWAY) else None
 
             sliced = slice_text(
                 full_answer, offset_chars=offset_chars, max_chars=max_chars
             )
-            return {
+            payload: dict[str, Any] = {
                 "task_id": tid,
                 "run_id": target_rid,
                 "status": mapped,
@@ -1983,9 +1942,11 @@ def register_agent_tools(server: MCPServer) -> None:
                 "next_offset_chars": sliced["next_offset_chars"],
                 "truncated": sliced["truncated"],
                 "total_chars": sliced["total_chars"],
-                "deliverables": deliverables,
                 "dalton_url": _thread_url(tid),
             }
+            if deliverables is not None:
+                payload["deliverables"] = deliverables
+            return payload
 
         return await run_tool(
             "get_task_result",

@@ -396,12 +396,14 @@ async def task_dispatch_admission(
     *,
     user_id: str,
     user_tier: str,
+    precheck: Callable[[], Awaitable[None]] | None = None,
 ) -> AsyncIterator[None]:
     """Serialize per-account task concurrency check, daily quota charge, and dispatch.
 
     Holds a short Redis ``SET NX`` lock (30s TTL) per ``user_id`` across the
-    concurrency check and dispatch call, releasing it once dispatch returns.
-    External accounts fail closed when Redis is unavailable.
+    optional ``precheck``, concurrency check, quota charge, and dispatch call,
+    releasing it once dispatch returns. External accounts fail closed when Redis
+    is unavailable.
     """
     bucket = _limit_bucket(user_tier)
     cache = get_cache_client()
@@ -420,6 +422,8 @@ async def task_dispatch_admission(
             user_id,
             user_tier,
         )
+        if precheck is not None:
+            await precheck()
         await _check_task_concurrency(user_id=user_id, user_tier=user_tier)
         yield
         return
@@ -458,6 +462,8 @@ async def task_dispatch_admission(
             ) from exc
 
     try:
+        if precheck is not None:
+            await precheck()
         await _check_task_concurrency(user_id=user_id, user_tier=user_tier)
         if lock_acquired:
             await _consume_task_daily_quota(
