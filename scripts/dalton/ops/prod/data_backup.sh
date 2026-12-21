@@ -11,6 +11,8 @@ OPS_DIR="$(cd "${PROD_DIR}/.." && pwd)"
 OFFSITE_SYNC_PY="${PROD_DIR}/offsite_sync.py"
 # shellcheck source=scripts/dalton/ops/_common.sh
 source "${OPS_DIR}/_common.sh"
+# shellcheck source=scripts/dalton/ops/prod/_dotenv.sh
+source "${PROD_DIR}/_dotenv.sh"
 
 RUN_TMP_DIR=""
 VAR_SQLITE_STAGING=""
@@ -71,13 +73,25 @@ PROD_VAR_DIR="${DALTON_PROD_VAR_DIR:-${PROD_CHECKOUT_DIR}/var/dalton}"
 DATA_VAR_EXCLUDES="${DALTON_DATA_VAR_EXCLUDES:-venv,.venv,__pycache__,*.pyc,node_modules,.DS_Store,pr_baseline,tmp,openclaw-data/temp,openclaw-data/skills/*/temp,run-secrets,.dalton-outbox-*}"
 WEEKLY_MINIO_MODE="${DALTON_WEEKLY_MINIO_MODE:-versioned}"
 
-# Load production .env storage variables (matching prod/backup.sh) while preserving
-# offsite-backup.env overrides (re-loaded right after).
+PY_BIN="$(resolve_python_bin)"
+
+# Explicit allowlist of keys read from production `.env` by data_backup.sh and its
+# Python helpers (offsite_sync.py -> resolve_runtime_bucket_specs -> storage_config.resolve).
+# Parsed strictly via python-dotenv (`export-dotenv`), never `source .env`.
+DATA_BACKUP_DOTENV_KEYS=(
+    "${DALTON_STORAGE_DOTENV_KEYS[@]}"
+    # data_backup.sh Redis RDB snapshot
+    REDIS_PASSWORD
+)
+
+# Load production .env allowlisted keys via python-dotenv while preserving
+# offsite-backup.env overrides (re-loaded right after). Symlinked .env is skipped.
 if [[ "${DALTON_DATA_BACKUP_LOAD_PROD_ENV:-1}" == "1" ]] && [[ -f "${PROD_ENV_FILE}" ]] && [[ ! -L "${PROD_ENV_FILE}" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "${PROD_ENV_FILE}" 2>/dev/null || true
-    set +a
+    if load_dotenv_allowlist "${PY_BIN}" "${BACKUP_LIB}" "${PROD_ENV_FILE}" "${DATA_BACKUP_DOTENV_KEYS[@]}"; then
+        :
+    else
+        fail_with_alert "ENV_LOAD_FAILED" "Failed to parse prod .env (${PROD_ENV_FILE}): ${DOTENV_LOAD_ERROR}"
+    fi
     load_offsite_backup_env
     PROD_ENV_FILE="${DALTON_PROD_ENV_FILE:-${HOME}/Projects/dalton-langalpha/.env}"
     PROD_CHECKOUT_DIR="${DALTON_PROD_CHECKOUT_DIR:-${HOME}/Projects/dalton-langalpha}"
@@ -90,8 +104,6 @@ RCLONE_DRIVE_DIR="${DALTON_RCLONE_DRIVE_DIR:-DaltonBackup}"
 DRIVE_RETAIN_WEEKS="${DALTON_DRIVE_RETAIN_WEEKS:-4}"
 RCLONE_CACHE_DIR="${DALTON_RCLONE_CACHE_DIR:-${BACKUP_ROOT}/.rclone-cache}"
 RCLONE_LOG_DIR="${DALTON_RCLONE_LOG_DIR:-${BACKUP_ROOT}/.rclone-logs}"
-
-PY_BIN="$(resolve_python_bin)"
 
 # Hard check: external drive must be mounted and EVERY writable dir must live inside it.
 if ! MOUNT_ERR="$("${PY_BIN}" "${BACKUP_LIB}" verify-mount \
@@ -367,17 +379,7 @@ if ! docker inspect "${REDIS_CONTAINER}" >/dev/null 2>&1; then
     fi
 fi
 
-REDIS_PASS="redis"
-if [[ -f "${PROD_ENV_FILE}" ]] && [[ ! -L "${PROD_ENV_FILE}" ]]; then
-    RAW_REDIS_PASS="$(grep -E '^[[:space:]]*(export[[:space:]]+)?REDIS_PASSWORD=' "${PROD_ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
-    RAW_REDIS_PASS="${RAW_REDIS_PASS#\"}"
-    RAW_REDIS_PASS="${RAW_REDIS_PASS%\"}"
-    RAW_REDIS_PASS="${RAW_REDIS_PASS#\'}"
-    RAW_REDIS_PASS="${RAW_REDIS_PASS%\'}"
-    if [[ -n "${RAW_REDIS_PASS}" ]]; then
-        REDIS_PASS="${RAW_REDIS_PASS}"
-    fi
-fi
+REDIS_PASS="${REDIS_PASSWORD:-redis}"
 
 RAND_REDIS="$(openssl rand -hex 6)"
 REDIS_FINAL_NAME="redis-${DATE_STAMP}-${RUN_ID}.rdb.enc"
