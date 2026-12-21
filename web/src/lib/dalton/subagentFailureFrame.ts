@@ -25,20 +25,32 @@ export function buildSubagentErrorCardPatch(
 }
 
 /**
- * Pick one failure-reason source once (card when it has `error` or `errorFrame`,
- * otherwise history) so `stopReason`, `stopReasonType`, and `errorFrame` never
- * mix across sources.
+ * Whether a shared task card's stamped failure fields belong to `run`.
+ * Unstamped legacy cards or runs without a runId stay eligible.
+ */
+export function cardMatchesTaskRun(
+  card: { errorRunId?: string } | undefined,
+  run: { runId?: string } | undefined,
+): boolean {
+  return !card?.errorRunId || !run?.runId || card.errorRunId === run.runId;
+}
+
+/**
+ * Pick one failure-reason source once (card when it matches the run and has
+ * `error` or `errorFrame`, otherwise history) so `stopReason`, `stopReasonType`,
+ * and `errorFrame` never mix across sources or leak across runs.
  */
 export function resolveSubagentFailureReason(
-  subagentData: { error?: string; errorType?: string; errorFrame?: Record<string, unknown> } | undefined,
+  subagentData: { error?: string; errorType?: string; errorFrame?: Record<string, unknown>; errorRunId?: string } | undefined,
   history: { error?: string; errorType?: string; errorFrame?: Record<string, unknown> } | undefined,
-  run: { errorFrame?: Record<string, unknown> } | undefined,
+  run: { runId?: string; errorFrame?: Record<string, unknown> } | undefined,
   owned: { to: number },
 ): { stopReason?: string; stopReasonType?: string; errorFrame?: Record<string, unknown> } {
   // An earlier run with its own ledger frame reads only that frame: the card
   // and history describe the task's latest run, not this one.
   if (owned.to !== Infinity && run?.errorFrame) return { errorFrame: run.errorFrame };
-  const source = subagentData?.error || subagentData?.errorFrame ? subagentData : history;
+  const scopedCard = cardMatchesTaskRun(subagentData, run) ? subagentData : undefined;
+  const source = scopedCard?.error || scopedCard?.errorFrame ? scopedCard : history;
   const error = source?.error;
   const errorFrame = owned.to === Infinity ? (run?.errorFrame ?? source?.errorFrame) : undefined;
   if (!error && !errorFrame) return {};
@@ -53,7 +65,8 @@ export function resolveSubagentFailureReason(
 /**
  * File a live subagent `error` SSE event's `error_frame` on its owning run and
  * return the card patch only when it belongs to the task's latest run (or has
- * no run id). A late frame from an earlier run never overwrites a newer card.
+ * no run id). A late frame from an earlier run never overwrites a newer card,
+ * and `errorRunId` lets readers drop it if a newer run opens right after.
  */
 export function recordSubagentErrorEvent(
   event: { _runId?: unknown; task_run_id?: unknown; run_id?: unknown; error_type?: unknown; error_frame?: unknown },
@@ -70,7 +83,7 @@ export function recordSubagentErrorEvent(
   const errorFrame = readSubagentErrorFrame(event.error_frame);
   if (errorFrame) putRun(eventRunId, { taskId, errorFrame });
   if (currentLatestRunId && currentLatestRunId !== eventRunId) return undefined;
-  return cardPatch;
+  return cardPatch ? { ...cardPatch, errorRunId: eventRunId } : undefined;
 }
 
 /**
@@ -81,10 +94,10 @@ export function recordSubagentErrorEvent(
 export function subagentStatusErrorFramePatch(
   res: { run_id?: string | null; started_ms?: number | null; error_frame?: unknown },
   currentRun: { runId?: string; startedAtMs?: number } | undefined,
-): { errorFrame?: Record<string, unknown> } {
+): { errorFrame?: Record<string, unknown>; errorRunId?: string } {
+  const incomingRunId = typeof res.run_id === 'string' && res.run_id ? res.run_id : undefined;
   const currentRunId = currentRun?.runId;
   if (currentRunId) {
-    const incomingRunId = typeof res.run_id === 'string' && res.run_id ? res.run_id : undefined;
     const isSameRun = incomingRunId === currentRunId;
     const isNewerRun =
       typeof res.started_ms === 'number'
@@ -92,5 +105,8 @@ export function subagentStatusErrorFramePatch(
       && res.started_ms > currentRun.startedAtMs;
     if (!isSameRun && !isNewerRun) return {};
   }
-  return { errorFrame: readSubagentErrorFrame(res.error_frame) };
+  return {
+    errorFrame: readSubagentErrorFrame(res.error_frame),
+    ...(incomingRunId ? { errorRunId: incomingRunId } : {}),
+  };
 }

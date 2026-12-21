@@ -1019,4 +1019,78 @@ describe('subagentFailure — completed guard, non-model errors, and resume clea
     expect(subagentHistory.get().runs.get('run-2')?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
     expect(subagentHistory.get().runs.get('run-1')?.errorFrame).toBeUndefined();
   });
+
+  it('drops round-1 late 429 from the shared task card once round-2 chan_open arrives after resume', () => {
+    const subagentHistory = createSubagentHistoryStore();
+    const cardUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const processEvent = makeStreamProcessor(subagentHistory, cardUpdates);
+
+    // Round 1 is registered.
+    subagentHistory.runs.put('run-1', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-1',
+      startedAtMs: 1_000,
+    });
+
+    // 1. Round 2 resume arrives first (clears prior error/errorFrame/errorRunId on card & history).
+    processEvent({
+      event: 'artifact',
+      artifact_type: 'task',
+      payload: {
+        task_id: 'k7Xm2p',
+        action: 'resume',
+        type: 'research',
+        prompt: 'Continue',
+      },
+    } as SSEEvent);
+
+    // 2. Round 1 429 arrives late while run-2 chan_open has not arrived yet.
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-1',
+      error: 'Error code: 429 - rate_limit_error: Too many requests',
+      error_frame: RATE_LIMIT_OWN_KEY_FRAME,
+    } as SSEEvent);
+
+    // Merge card patches as useCardState does.
+    const card = cardUpdates.reduce<Record<string, unknown>>(
+      (acc, u) => ({ ...acc, ...u.patch }),
+      {},
+    );
+    expect(card.errorRunId).toBe('run-1');
+
+    // 3. Round 2 chan_open arrives last.
+    subagentHistory.runs.put('run-2', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-2',
+      startedAtMs: 2_000,
+    });
+
+    const runs = runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p');
+    const r1Tel = resolveSubagentTelemetry(card, undefined, runs, 'call-1');
+    const r2Tel = resolveSubagentTelemetry(card, undefined, runs, 'call-2');
+
+    // Round 1 keeps its own 429 frame; round 2 shows no failure reason at all.
+    expect(r1Tel?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
+    expect(r2Tel?.errorFrame).toBeUndefined();
+    expect(r2Tel?.stopReason).toBeUndefined();
+
+    // When round 2 later emits its own error, round 2 shows round 2's reason.
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-2',
+      error: 'plan limit reached',
+      error_frame: PLAN_LIMIT_WITH_UNTIL_FRAME,
+    } as SSEEvent);
+    const cardAfterR2Error = cardUpdates.reduce<Record<string, unknown>>(
+      (acc, u) => ({ ...acc, ...u.patch }),
+      {},
+    );
+    expect(cardAfterR2Error.errorRunId).toBe('run-2');
+    const r2FailedTel = resolveSubagentTelemetry(cardAfterR2Error, undefined, runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p'), 'call-2');
+    expect(r2FailedTel?.errorFrame).toEqual(PLAN_LIMIT_WITH_UNTIL_FRAME);
+    expect(r2FailedTel?.stopReason).toBe('plan limit reached');
+  });
 });
