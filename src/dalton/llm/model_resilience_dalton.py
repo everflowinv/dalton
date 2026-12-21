@@ -78,7 +78,19 @@ def _is_cancellation_or_turn_timeout(exc: BaseException) -> bool:
 
 
 _QUOTA_EXHAUSTED_REDIS_PREFIX = "dalton:quota_exhausted"
-_HKT = ZoneInfo("Asia/Hong_Kong")
+
+
+def _format_deployment_recovery_time(value: float | int | datetime) -> str:
+    """Format a recovery timestamp in the deployment timezone, labelled with ``zone_label``."""
+    from src.dalton.settings import get_deployment_timezone
+    from src.dalton.timeparse import ensure_utc, zone_label
+
+    if isinstance(value, datetime):
+        dt_utc = ensure_utc(value)
+    else:
+        dt_utc = datetime.fromtimestamp(float(value), tz=timezone.utc)
+    local_dt = dt_utc.astimezone(ZoneInfo(get_deployment_timezone()))
+    return f"{local_dt.strftime('%Y-%m-%d %H:%M')} {zone_label(local_dt)}"
 
 # Severity rank and atomic non-shortening / non-downgrading upsert for shared
 # cooldown records so concurrent late responses never shorten or downgrade an
@@ -523,14 +535,13 @@ def format_quota_cooldown_message(
     model_name: str,
     expires_at: float | int | None,
 ) -> str:
-    """Format an actionable pre-dispatch quota exhaustion message with HKT recovery time."""
+    """Format an actionable pre-dispatch quota exhaustion message in the deployment timezone."""
     ts = (
         float(expires_at)
         if isinstance(expires_at, (int, float))
         else time.time() + DEFAULT_QUOTA_EXHAUSTION_TTL_SECONDS
     )
-    dt_hkt = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(_HKT)
-    when = dt_hkt.strftime("%Y-%m-%d %H:%M") + " HKT"
+    when = _format_deployment_recovery_time(ts)
     label = model_name or "当前模型"
     return (
         f"{label} 的订阅额度已用完，预计 {when} 恢复；"
@@ -557,16 +568,14 @@ def format_cooldown_refusal_message(
         tail_topup = "可以换用其他模型派发，或充值后再派"
     if reason == "rate_limited":
         if isinstance(expires_at, (int, float)):
-            dt_hkt = datetime.fromtimestamp(float(expires_at), tz=timezone.utc).astimezone(_HKT)
-            when = dt_hkt.strftime("%Y-%m-%d %H:%M") + " HKT"
+            when = _format_deployment_recovery_time(expires_at)
             return f"{label} 当前触发请求频率限制，预计 {when} 恢复；{tail_later}"
         return f"{label} 当前触发请求频率限制；{tail_later}"
     if reason == "out_of_credit":
         return f"{label} 的账户余额已用完；{tail_topup}"
     if reason == "quota_exceeded":
         if isinstance(expires_at, (int, float)):
-            dt_hkt = datetime.fromtimestamp(float(expires_at), tz=timezone.utc).astimezone(_HKT)
-            when = dt_hkt.strftime("%Y-%m-%d %H:%M") + " HKT"
+            when = _format_deployment_recovery_time(expires_at)
             return f"{label} 的配额已用完，预计 {when} 恢复；{tail_wait}"
         return f"{label} 的配额已用完；{tail_wait}"
     if reason == "plan_limit" and not isinstance(expires_at, (int, float)):
@@ -577,8 +586,7 @@ def format_cooldown_refusal_message(
             if isinstance(expires_at, (int, float))
             else time.time() + DEFAULT_QUOTA_EXHAUSTION_TTL_SECONDS
         )
-        dt_hkt = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(_HKT)
-        when = dt_hkt.strftime("%Y-%m-%d %H:%M") + " HKT"
+        when = _format_deployment_recovery_time(ts)
         return f"{label} 的订阅额度已用完，预计 {when} 恢复；{tail_wait}"
     return format_quota_cooldown_message(label, expires_at)
 

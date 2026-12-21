@@ -14,7 +14,7 @@ import shutil
 from typing import Any, Mapping, Sequence
 import uuid
 
-from src.dalton.data_jobs.evaluators import extract_t5_pipeline_steps
+from src.dalton.data_jobs import evaluators as evaluators_mod
 from src.dalton.data_jobs.manifest import load_data_task_manifest
 
 logger = logging.getLogger(__name__)
@@ -157,38 +157,24 @@ def extract_core_metrics(
 ) -> dict[str, Any]:
     """Extract deterministic core metrics summary from frozen artifacts in ``slot_dir``."""
     metrics: dict[str, Any] = {}
+    plugin = evaluators_mod.DEPLOYMENT_EVALUATORS
+    artifact_extractors = getattr(plugin, "ARTIFACT_METRIC_EXTRACTORS", None)
+    csv_extractors = getattr(plugin, "CSV_METRIC_EXTRACTORS", None)
 
     for rel in matched_rel_paths:
         file_path = slot_dir / rel
         if not file_path.is_file():
             continue
-        if rel == "state/cn-leverage/pipeline_status.json":
+        extractor = (
+            artifact_extractors.get(rel)
+            if isinstance(artifact_extractors, Mapping)
+            else None
+        )
+        if callable(extractor):
             try:
                 raw = json.loads(file_path.read_text(encoding="utf-8"))
                 if isinstance(raw, Mapping):
-                    metrics["pipeline_steps"] = extract_t5_pipeline_steps(raw)
-                    if "trade_date" in raw:
-                        metrics["trade_date"] = raw.get("trade_date")
-            except Exception:
-                pass
-        elif rel == "temp/megacap-relative-signal-monitor/latest.json":
-            try:
-                raw = json.loads(file_path.read_text(encoding="utf-8"))
-                if isinstance(raw, Mapping):
-                    metrics["date"] = raw.get("date")
-                    rows = raw.get("rows")
-                    if isinstance(rows, list):
-                        metrics["row_count"] = len(rows)
-                        signals: dict[str, Any] = {}
-                        for idx, row_item in enumerate(rows):
-                            if isinstance(row_item, Mapping):
-                                key = str(
-                                    row_item.get("ticker")
-                                    or row_item.get("symbol")
-                                    or idx
-                                )
-                                signals[key] = _strip_volatile_fields(row_item)
-                        metrics["signals"] = signals
+                    metrics.update(extractor(raw))
             except Exception:
                 pass
         elif rel.lower().endswith(".json"):
@@ -199,10 +185,11 @@ def extract_core_metrics(
             except Exception:
                 pass
 
-    if "state/cn-leverage/quant_unwind_signals.csv" in csv_summary:
-        unwind_meta = csv_summary["state/cn-leverage/quant_unwind_signals.csv"]
-        metrics["quant_unwind_row_count"] = unwind_meta.get("row_count")
-        metrics["quant_unwind_latest_date"] = unwind_meta.get("latest_date")
+    if isinstance(csv_extractors, Mapping):
+        for rel, meta in csv_summary.items():
+            csv_extractor = csv_extractors.get(rel)
+            if callable(csv_extractor):
+                metrics.update(csv_extractor(meta))
 
     return metrics
 

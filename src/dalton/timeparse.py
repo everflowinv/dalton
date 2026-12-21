@@ -45,3 +45,19 @@ def parse_iso_utc(raw: Any) -> datetime | None:
     else:
         return None
     return ensure_utc(dt)
+
+
+# Abbreviations that name more than one venue's zone: CST is China, Taiwan and
+# US Central, IST India and Israel, BST British Summer and Bangladesh.
+_AMBIGUOUS_ZONES = frozenset({"CST", "IST", "BST"})
+
+
+def zone_label(local: datetime) -> str:
+    """The zone of an aware time as tool text prints it: ``HKT``, or ``UTC+8``
+    where the abbreviation is ambiguous, numeric (``+08``) or missing."""
+    abbrev = local.strftime("%Z")
+    if abbrev and abbrev[0] not in "+-" and abbrev not in _AMBIGUOUS_ZONES:
+        return abbrev
+    minutes = int(local.utcoffset().total_seconds() // 60)
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{'-' if minutes < 0 else '+'}{hours}{f':{rest:02d}' if rest else ''}"

@@ -11,6 +11,7 @@ read by file presence, not by profile, so this holds under both profiles.
 from __future__ import annotations
 
 import dataclasses
+import json
 import sys
 from pathlib import Path
 from unittest.mock import create_autospec
@@ -529,21 +530,35 @@ def load_evaluators_with_data_jobs_dir(monkeypatch: pytest.MonkeyPatch):
     return load
 
 
-def test_bloomberg_evaluator_comes_from_the_data_plugin() -> None:
-    from src.dalton.data_jobs.evaluators import DEPLOYMENT_EVALUATORS, EVALUATOR_REGISTRY
+def test_everflow_evaluators_come_from_the_data_plugin() -> None:
+    from src.dalton.data_jobs.evaluators import (
+        DEPLOYMENT_EVALUATORS,
+        EVALUATOR_REGISTRY,
+        get_evaluator,
+    )
 
     assert DEPLOYMENT_EVALUATORS is not None
-    assert EVALUATOR_REGISTRY["bbg_data_pull"].__module__ == DEPLOYMENT_EVALUATORS.__name__
+    expected = {
+        "bbg_data_pull": ("T1", "evaluate_t1_t29_bbg_data_pull"),
+        "cn_leverage": ("T5", "evaluate_t5_cn_leverage_daily"),
+        "megacap_relative_signal": ("T18", "evaluate_t18_megacap_relative_signal_monitor"),
+        "sentiment_dashboard": ("sentiment-dashboard-refresh", "evaluate_sentiment_dashboard_refresh"),
+    }
+    for name, (job_key, fn_name) in expected.items():
+        fn = EVALUATOR_REGISTRY[name]
+        assert fn.__module__ == DEPLOYMENT_EVALUATORS.__name__
+        assert fn.__name__ == fn_name
+        assert get_evaluator(job_key) is fn
     assert {t.task_code for t in load_data_task_manifest().tasks if t.exit_failure_markers} == {"T1", "T29"}
 
 
-def test_core_without_data_plugin_has_only_core_evaluators(load_evaluators_with_data_jobs_dir, tmp_path: Path) -> None:
+def test_core_without_data_plugin_has_no_deployment_evaluators(load_evaluators_with_data_jobs_dir, tmp_path: Path) -> None:
     fresh = load_evaluators_with_data_jobs_dir(tmp_path / "no-plugin")
     assert fresh.DEPLOYMENT_EVALUATORS is None
-    assert set(fresh.EVALUATOR_REGISTRY) == {"cn_leverage", "megacap_relative_signal", "sentiment_dashboard"}
+    assert set(fresh.EVALUATOR_REGISTRY) == set()
 
 
-def test_broken_evaluators_file_is_logged_and_core_evaluators_still_work(
+def test_broken_evaluators_file_is_logged_and_core_framework_still_works(
     load_evaluators_with_data_jobs_dir, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     broken = tmp_path / "broken"
@@ -552,8 +567,136 @@ def test_broken_evaluators_file_is_logged_and_core_evaluators_still_work(
     fresh = load_evaluators_with_data_jobs_dir(broken)
     assert any("failed to load" in r.message and "evaluators.py" in r.message for r in caplog.records)
     assert fresh.DEPLOYMENT_EVALUATORS is None
-    assert "bbg_data_pull" not in fresh.EVALUATOR_REGISTRY
-    assert "cn_leverage" in fresh.EVALUATOR_REGISTRY
+    assert set(fresh.EVALUATOR_REGISTRY) == set()
+    plain = fresh.evaluate_task_run(
+        fresh.TaskEvaluationContext(job_key="jp-leverage-daily", exit_code=0, stdout="")
+    )
+    assert plain.ok is True
+
+
+def _write_everflow_freeze_sample(slot_dir: Path) -> tuple[list[str], dict[str, dict[str, object]]]:
+    """Write synthetic T5/T18 artifacts and matching csv_summary under ``slot_dir``."""
+    pipeline_path = slot_dir / "state" / "cn-leverage" / "pipeline_status.json"
+    pipeline_path.parent.mkdir(parents=True, exist_ok=True)
+    pipeline_path.write_text(
+        json.dumps(
+            {
+                "trade_date": "2026-11-06",
+                "updated_at": "2026-11-06T09:48:00Z",
+                "两融核心": {"status": "completed"},
+                "股指期货基差": {"status": "completed"},
+                "宽基ETF份额": {"status": "completed"},
+                "量化中性拥挤/Unwind": {"status": "completed"},
+                "北向资金": {"status": "skipped"},
+                "微盘股相对强弱": {"status": "completed"},
+                "可转债估值": {"status": "failed"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    megacap_path = slot_dir / "temp" / "megacap-relative-signal-monitor" / "latest.json"
+    megacap_path.parent.mkdir(parents=True, exist_ok=True)
+    megacap_path.write_text(
+        json.dumps(
+            {
+                "date": "2026-11-06",
+                "generated_at": "2026-11-06T12:00:00Z",
+                "rows": [
+                    {"ticker": "AAPL", "score": 1.2, "updated_at": "ignored"},
+                    {"symbol": "MSFT", "score": -0.5, "run_id": "r1"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    generic_path = slot_dir / "generic" / "summary.json"
+    generic_path.parent.mkdir(parents=True, exist_ok=True)
+    generic_path.write_text(
+        json.dumps({"ok": True, "timestamp": "2026-11-06T12:00:00Z", "count": 3}),
+        encoding="utf-8",
+    )
+    matched = [
+        "state/cn-leverage/pipeline_status.json",
+        "temp/megacap-relative-signal-monitor/latest.json",
+        "generic/summary.json",
+    ]
+    csv_summary = {
+        "state/cn-leverage/quant_unwind_signals.csv": {
+            "row_count": 2,
+            "latest_date": "2026-11-06",
+        }
+    }
+    return matched, csv_summary
+
+
+def test_extract_core_metrics_uses_plugin_artifact_and_csv_extractors(tmp_path: Path) -> None:
+    from src.dalton.data_jobs.freeze import extract_core_metrics
+
+    matched, csv_summary = _write_everflow_freeze_sample(tmp_path)
+    metrics = extract_core_metrics(
+        job_key="T5",
+        slot_dir=tmp_path,
+        matched_rel_paths=matched,
+        csv_summary=csv_summary,
+    )
+    assert metrics == {
+        "pipeline_steps": {
+            "两融核心": "completed",
+            "股指期货基差": "completed",
+            "宽基ETF份额": "completed",
+            "量化中性拥挤/Unwind": "completed",
+            "北向资金": "skipped",
+            "微盘股相对强弱": "completed",
+            "可转债估值": "failed",
+        },
+        "trade_date": "2026-11-06",
+        "date": "2026-11-06",
+        "row_count": 2,
+        "signals": {
+            "AAPL": {"score": 1.2, "ticker": "AAPL"},
+            "MSFT": {"score": -0.5, "symbol": "MSFT"},
+        },
+        "generic/summary.json": {"count": 3, "ok": True},
+        "quant_unwind_row_count": 2,
+        "quant_unwind_latest_date": "2026-11-06",
+    }
+
+
+def test_extract_core_metrics_without_plugin_falls_back_to_generic_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.dalton.data_jobs import evaluators as evaluators_mod
+    from src.dalton.data_jobs.freeze import extract_core_metrics
+
+    monkeypatch.setattr(evaluators_mod, "DEPLOYMENT_EVALUATORS", None)
+    matched, csv_summary = _write_everflow_freeze_sample(tmp_path)
+    metrics = extract_core_metrics(
+        job_key="T5",
+        slot_dir=tmp_path,
+        matched_rel_paths=matched,
+        csv_summary=csv_summary,
+    )
+    assert metrics == {
+        "state/cn-leverage/pipeline_status.json": {
+            "trade_date": "2026-11-06",
+            "两融核心": {"status": "completed"},
+            "股指期货基差": {"status": "completed"},
+            "宽基ETF份额": {"status": "completed"},
+            "量化中性拥挤/Unwind": {"status": "completed"},
+            "北向资金": {"status": "skipped"},
+            "微盘股相对强弱": {"status": "completed"},
+            "可转债估值": {"status": "failed"},
+        },
+        "temp/megacap-relative-signal-monitor/latest.json": {
+            "date": "2026-11-06",
+            "rows": [
+                {"score": 1.2, "ticker": "AAPL"},
+                {"score": -0.5, "symbol": "MSFT"},
+            ],
+        },
+        "generic/summary.json": {"count": 3, "ok": True},
+    }
 
 
 def test_etf_mirror_writeback_comes_from_the_data_plugin() -> None:

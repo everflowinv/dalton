@@ -907,10 +907,10 @@ async def test_subscription_reset_time_frozen_synthetic_none_and_extension_invar
         now_epoch=t0_dt.timestamp(),
     )
 
+    from src.dalton.llm.model_resilience_dalton import _format_deployment_recovery_time
+
     exp_2h = t0_dt + timedelta(hours=2)
-    exp_2h_hkt = (
-        exp_2h.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") + " HKT"
-    )
+    exp_2h_label = _format_deployment_recovery_time(exp_2h)
     ext_key = "dalton:quota_exhausted:u-ext:antigravity-oauth:vendor:google:cred-ext"
     assert store[ext_key]["expires_at"] == pytest.approx(exp_2h.timestamp())
     assert store[ext_key]["refusal"]["until"] == exp_2h.isoformat()
@@ -918,7 +918,7 @@ async def test_subscription_reset_time_frozen_synthetic_none_and_extension_invar
     # Pre-dispatch refusal copy shows the synced refusal.until (+2h).
     pre_msg = await check_oauth_quota_cooldown(ag_high)
     assert pre_msg is not None
-    assert exp_2h_hkt in pre_msg
+    assert exp_2h_label in pre_msg
 
     # Move clock past 10m (to +20m, well inside 2h cooldown).
     clock["dt"] = t0_dt + timedelta(minutes=20)

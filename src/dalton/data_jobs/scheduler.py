@@ -409,7 +409,7 @@ def is_source_lag_monitor_publish_failure(
     detail: Mapping[str, Any] | None,
 ) -> bool:
     """True strictly when every failed panel in ``detail`` carries structured ``source_lag_only=True``
-    (computed from the full un-truncated collector error set, Shenwan daily/valuation only,
+    (computed from the full un-truncated collector error set, upstream daily/valuation lag only,
     excluding lease-timeout exhaustion)."""
     if not isinstance(detail, Mapping):
         return False

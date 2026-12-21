@@ -663,8 +663,8 @@ def _prewarm_yfinance_cache() -> None:
     Every task runs in a fresh container, so the caches under
     ``~/.cache/py-yfinance`` do not exist yet; ``yf.download(threads=True)``
     then creates them from several threads at once and the losers fail with
-    ``database is locked`` (T18's first production trial, 11-08). Creating
-    them here, single-threaded, removes the race. Best effort: a task that
+    ``database is locked``. Creating them here, single-threaded, removes the
+    race. Best effort: a task that
     does not use yfinance is unaffected, and a failure here only means the
     task meets the original behaviour.
     """
