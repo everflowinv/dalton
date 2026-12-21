@@ -2,6 +2,7 @@ import { withCopy } from '@/i18n';
 import type { OnboardingPart, PackIntro, PackIntroStep, PackTask, PackWelcome } from '@/packs/slots/onboarding';
 import type { AnnouncementDef, PageIntroStepDef } from '@/pages/Onboarding/registry/types';
 import { WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
+import { matchDaltonMarketIntroRoute } from '../dalton/marketIntroRoute'; // DALTON-HOOK(onboarding-market)
 import type { FinanceIntroVisualId } from '../introScenes/visuals';
 import { shouldAutoOpenWelcome } from '../welcome/autoOpen';
 
@@ -36,7 +37,7 @@ const FINANCE_INTROS: readonly PackIntro[] = [
   },
   {
     id: 'market',
-    matchRoute: (p) => p === '/market',
+    matchRoute: matchDaltonMarketIntroRoute, // DALTON-HOOK(onboarding-market)
     steps: [
       { id: 'ask', visual: 'marketAsk' },
       { id: 'draw', visual: 'marketDraw' },
