@@ -357,6 +357,7 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("internal_llm_router.py", "internal_llm_complete"): CapabilityId.DATA_JOBS,
         ("internal_model_availability_router.py", "internal_model_availability_check"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("internal_usage_router.py", "get_usage_by_model_endpoint"): CORE_CAPABILITY,
+        ("internal_usage_router.py", "get_model_pricing_endpoint"): CORE_CAPABILITY,
         # --- chat_uploads.py (core large-file multipart upload) ---
         ("chat_uploads.py", "create_chat_upload_endpoint"): CORE_CAPABILITY,
         ("chat_uploads.py", "upload_chat_part_endpoint"): CORE_CAPABILITY,

@@ -176,6 +176,7 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/dalton/channels/internal/weixin/accounts/{account_id}"),
     ("GET", "/api/v1/dalton/channels/internal/weixin/login-sessions/{session_key}"),
     ("GET", "/api/v1/dalton/internal/usage/by-model"),
+    ("GET", "/api/v1/dalton/internal/model-pricing"),
     ("PATCH", "/api/v1/dalton/channels/internal/weixin/login-sessions/{session_key}"),
     ("POST", "/api/v1/dalton/channels/internal/action-tokens/bind-card"),
     ("POST", "/api/v1/dalton/channels/internal/action-tokens/consume"),

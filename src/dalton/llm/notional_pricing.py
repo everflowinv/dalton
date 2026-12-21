@@ -20,17 +20,10 @@ _DEFAULT_LOAD_DALTON_META = _overlay_mod.load_dalton_meta
 
 logger = logging.getLogger(__name__)
 
-_FALLBACK_OAUTH_CARDS: dict[str, dict[str, float]] = {
-    "claude-opus-5-5-oauth": {"input": 5.0, "output": 25.0, "cached_input": 0.5},
-    "claude-opus-5-5-high-oauth": {"input": 5.0, "output": 25.0, "cached_input": 0.5},
+# Retained for subscription keys no longer declared in the checked-in overlay.
+_FALLBACK_OAUTH_LEGACY_CARDS: dict[str, dict[str, float]] = {
     "gpt-6-astra-oauth": {"input": 10.0, "output": 50.0, "cached_input": 1.0},
     "gpt-6.1-sol-oauth": {"input": 2.0, "output": 10.0, "cached_input": 0.1},
-    "gpt-6.3-astra-oauth": {"input": 8.0, "output": 40.0, "cached_input": 0.4},
-    "gpt-6.2-sol-oauth": {"input": 2.0, "output": 10.0, "cached_input": 0.1},
-    "gemini-4-neon-low-oauth": {"input": 3.0, "output": 15.0, "cached_input": 0.15},
-    "gemini-4-neon-medium-oauth": {"input": 3.0, "output": 15.0, "cached_input": 0.15},
-    "gemini-4-neon-high-oauth": {"input": 3.0, "output": 15.0, "cached_input": 0.15},
-    "gemini-4-neon-xhigh-oauth": {"input": 3.0, "output": 15.0, "cached_input": 0.15},
 }
 
 
@@ -59,6 +52,119 @@ def extract_flat_rates_from_card(np: dict[str, Any]) -> dict[str, float]:
         if isinstance(tier0_out, dict):
             out_rate = float(tier0_out.get("rate", 0.0) or 0.0)
     return {"input": in_rate, "output": out_rate, "cached_input": cache_rate}
+
+
+def _extract_fallback_rates_from_card(card: Mapping[str, Any]) -> dict[str, float]:
+    """Extract flat or tier-0 fallback rates, preserving ``cache_5m`` / ``cache_1h`` when present."""
+    rates = extract_flat_rates_from_card(dict(card))
+    tier0: Mapping[str, Any] = {}
+    input_tiers = card.get("input_tiers")
+    if isinstance(input_tiers, list) and input_tiers and isinstance(input_tiers[0], Mapping):
+        tier0 = input_tiers[0]
+    for write_key in ("cache_5m", "cache_1h"):
+        raw_val = card.get(write_key)
+        if raw_val is None:
+            raw_val = tier0.get(write_key)
+        if raw_val is not None:
+            rates[write_key] = float(raw_val)
+    return rates
+
+
+_FALLBACK_OAUTH_CARDS_CACHE: dict[str, dict[str, float]] | None = None
+
+
+def _derive_fallback_oauth_cards() -> dict[str, dict[str, float]] | None:
+    """Derive fallback nominal cards from checked-in manifest + overlay without DB or recursion.
+
+    Returns ``None`` on failure so the caller logs a warning, skips caching, and uses
+    ``_FALLBACK_OAUTH_LEGACY_CARDS`` for that call.
+    """
+    try:
+        from src.dalton.services.team_model_catalog.compiled import (
+            _MODELS_JSON_PATH,
+            _PROVIDERS_JSON_PATH,
+            _load_json_dict,
+        )
+        from src.llms.llm import ModelConfig
+
+        llm_cfg = _load_json_dict(_MODELS_JSON_PATH)
+        manifest = _load_json_dict(_PROVIDERS_JSON_PATH)
+        _overlay_mod.apply_model_overlay(
+            llm_cfg, manifest, path=_overlay_mod.NATIVE_OVERLAY_PATH
+        )
+        mc = ModelConfig.from_compiled(llm_config=llm_cfg, manifest=manifest)
+        native_overlay = _overlay_mod.load_overlay_data(_overlay_mod.NATIVE_OVERLAY_PATH) or {}
+        if not isinstance(native_overlay, Mapping) or not native_overlay:
+            raise ValueError("native overlay is empty or invalid")
+        raw_meta = native_overlay.get("dalton_meta")
+        dalton_meta = raw_meta if isinstance(raw_meta, Mapping) else {}
+    except Exception as exc:
+        logger.warning(
+            "[DaltonNotional] failed to derive fallback OAuth cards; using legacy fallback: %s",
+            exc,
+        )
+        return None
+
+    # Candidates come from the overlay's own subscription declarations plus the retired keys.
+    candidates = sorted(
+        {
+            key
+            for key, entry in dalton_meta.items()
+            if str(key).endswith("-oauth")
+            and isinstance(entry, Mapping)
+            and (entry.get("notional_pricing") or entry.get("notional_ref"))
+        }
+        | set(_FALLBACK_OAUTH_LEGACY_CARDS)
+    )
+    try:
+        return _fallback_cards_for(candidates, dalton_meta, mc)
+    except Exception as exc:
+        logger.warning(
+            "[DaltonNotional] failed to derive fallback OAuth cards; using legacy fallback: %s",
+            exc,
+        )
+        return None
+
+
+def _fallback_cards_for(
+    candidates: list[str], dalton_meta: Mapping[str, Any], mc: Any
+) -> dict[str, dict[str, float]]:
+    cards: dict[str, dict[str, float]] = {}
+    resolved_so_far: dict[str, dict[str, Any]] = {}
+    for key in candidates:
+        raw_card: Mapping[str, Any] | None = None
+        meta_entry = dalton_meta.get(key)
+        if isinstance(meta_entry, Mapping):
+            hit = _resolve_meta_entry_notional_card(
+                key,
+                dict(meta_entry),
+                resolved_so_far=resolved_so_far,
+                model_config=mc,
+            )
+            if isinstance(hit, Mapping):
+                raw_card = hit
+                resolved_so_far[key] = dict(hit)
+        if raw_card is None:
+            hit = _lookup_pricing_in_model_config(mc, key)
+            if isinstance(hit, Mapping):
+                raw_card = hit
+        if raw_card is not None:
+            cards[key] = _extract_fallback_rates_from_card(raw_card)
+        elif key in _FALLBACK_OAUTH_LEGACY_CARDS:
+            cards[key] = dict(_FALLBACK_OAUTH_LEGACY_CARDS[key])
+    return cards
+
+
+def get_fallback_oauth_cards() -> dict[str, dict[str, float]]:
+    """Return lazily derived fallback OAuth nominal cards, caching the first successful result."""
+    global _FALLBACK_OAUTH_CARDS_CACHE
+    if _FALLBACK_OAUTH_CARDS_CACHE is not None:
+        return _FALLBACK_OAUTH_CARDS_CACHE
+    derived = _derive_fallback_oauth_cards()
+    if derived is not None:
+        _FALLBACK_OAUTH_CARDS_CACHE = derived
+        return derived
+    return {k: dict(v) for k, v in _FALLBACK_OAUTH_LEGACY_CARDS.items()}
 
 
 _VALID_PRICE_SOURCE_KINDS = frozenset({"official", "estimated", "third_party"})
@@ -523,7 +629,7 @@ def _build_notional_index_and_meta(
                 _record_bare_mid(mid, stored_card, smeta, origin)
 
     if oauth_sync_enabled:
-        for k, fallback_card in _FALLBACK_OAUTH_CARDS.items():
+        for k, fallback_card in get_fallback_oauth_cards().items():
             already_present = k in out
             fb_card = dict(fallback_card)
             if k not in out:
@@ -753,7 +859,7 @@ def build_notional_price_index(
             for exact_mid, _, card in rows:
                 out.setdefault(exact_mid, card)
 
-    for k, fallback_card in _FALLBACK_OAUTH_CARDS.items():
+    for k, fallback_card in get_fallback_oauth_cards().items():
         out.setdefault(k, dict(fallback_card))
     return out
 

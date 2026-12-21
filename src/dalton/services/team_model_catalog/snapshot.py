@@ -598,12 +598,12 @@ def _snapshot_provider_info_subset(
     return out
 
 
-def _extract_cash_pricing_card(
+def _find_manifest_card(
     mc: Any,
     provider: str,
     model_id: str,
-) -> dict[str, Any] | None:
-    """Resolve the cash pricing card for ``(provider, model_id)`` from ``mc.manifest``.
+) -> Mapping[str, Any] | None:
+    """Locate the manifest card for ``(provider, model_id)`` in ``mc.manifest``.
 
     Uses the unified provider-before-parent order matching ``pricing_utils.find_model_pricing``:
     within each provider (own provider first, then parent), exact case-insensitive ID/alias
@@ -630,37 +630,38 @@ def _extract_cash_pricing_card(
                 continue
             cid = str(card.get("id") or "")
             if cid.lower() == target_lower:
-                pricing = card.get("pricing")
-                return normalize_cash_pricing_card(pricing) if isinstance(pricing, Mapping) else None
+                return card
             aliases = card.get("alias") or []
             if isinstance(aliases, list):
                 for alias in aliases:
                     if str(alias).lower() == target_lower:
-                        pricing = card.get("pricing")
-                        return (
-                            normalize_cash_pricing_card(pricing)
-                            if isinstance(pricing, Mapping)
-                            else None
-                        )
+                        return card
         # Pass 2 within provider: normalized ID and normalized alias
         for card in cards:
             if not isinstance(card, Mapping):
                 continue
             cid = str(card.get("id") or "")
             if norm_id(cid) == target_norm:
-                pricing = card.get("pricing")
-                return normalize_cash_pricing_card(pricing) if isinstance(pricing, Mapping) else None
+                return card
             aliases = card.get("alias") or []
             if isinstance(aliases, list):
                 for alias in aliases:
                     if norm_id(str(alias)) == target_norm:
-                        pricing = card.get("pricing")
-                        return (
-                            normalize_cash_pricing_card(pricing)
-                            if isinstance(pricing, Mapping)
-                            else None
-                        )
+                        return card
     return None
+
+
+def _extract_cash_pricing_card(
+    mc: Any,
+    provider: str,
+    model_id: str,
+) -> dict[str, Any] | None:
+    """Resolve the normalized cash pricing card for ``(provider, model_id)`` from ``mc.manifest``."""
+    card = _find_manifest_card(mc, provider, model_id)
+    if card is None:
+        return None
+    pricing = card.get("pricing")
+    return normalize_cash_pricing_card(pricing) if isinstance(pricing, Mapping) else None
 
 
 def build_effective_catalog_snapshot(

@@ -38,6 +38,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "current_catalog": ("src.dalton.services.team_model_catalog.compiled", "current_catalog"),
     "invalidate_compiled_catalog_cache": ("src.dalton.services.team_model_catalog.compiled", "invalidate_compiled_catalog_cache"),
     "prewarm_compiled_catalog": ("src.dalton.services.team_model_catalog.compiled", "prewarm_compiled_catalog"),
+    "export_model_pricing_snapshot": ("src.dalton.services.team_model_catalog.pricing_export", "export_model_pricing_snapshot"),
     "invalidate_catalog_redis_caches": ("src.dalton.services.team_model_catalog.follow", "invalidate_catalog_redis_caches"),
     "publish_catalog_changed": ("src.dalton.services.team_model_catalog.follow", "publish_catalog_changed"),
     "run_catalog_follow_loop": ("src.dalton.services.team_model_catalog.follow", "run_catalog_follow_loop"),

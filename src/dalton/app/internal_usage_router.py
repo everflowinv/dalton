@@ -15,6 +15,8 @@ from src.dalton.app.channels_router import require_channel_service_token
 from src.dalton.budget.service import call_pricing_failed, is_by_model_pricing_failed
 from src.dalton.llm.antigravity_series import build_antigravity_usage_series_catalog
 from src.dalton.llm.client_identity import is_unpriced_call_marker
+from src.dalton.services.team_model_catalog.compiled import confirmed_catalog
+from src.dalton.services.team_model_catalog.pricing_export import export_model_pricing_snapshot
 from src.dalton.timeparse import parse_iso_utc
 from src.llms.llm import LLM
 from src.server.database import pool
@@ -24,6 +26,11 @@ USAGE_BUCKET_TIMEZONE = "UTC"
 
 internal_usage_router = APIRouter(
     prefix="/internal/usage",
+    tags=["Dalton Internal Usage"],
+)
+
+internal_model_pricing_router = APIRouter(
+    prefix="/internal",
     tags=["Dalton Internal Usage"],
 )
 
@@ -382,3 +389,12 @@ async def get_usage_by_model_endpoint(
 
     async with pool.get_db_connection() as conn:
         return await fetch_usage_by_model(conn, from_dt=from_dt, to_dt=to_dt, bucket=bucket)
+
+
+@internal_model_pricing_router.get("/model-pricing")
+async def get_model_pricing_endpoint(
+    _: None = Depends(require_channel_service_token),
+) -> dict[str, Any]:
+    """Return read-only active model pricing exported from the compiled team catalog."""
+    compiled = await confirmed_catalog()
+    return export_model_pricing_snapshot(compiled)
