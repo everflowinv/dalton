@@ -3,7 +3,7 @@
 2. FEISHU_MAIL capability & route registration.
 3. Batch 1 leftovers:
    - Google OAuth callback rejection of unrequested write scopes (include_granted_scopes=true)
-   - gws_migration_probe.py: drain pending/waiting/running, deployment .env loading, UTC 400-day DST window
+   - feishu_mail_codec helpers: non-ASCII and unpadded base64url decoding
 
 All test doubles strictly use ``create_autospec``.
 """
@@ -15,11 +15,7 @@ import email.utils
 from contextlib import asynccontextmanager
 from dataclasses import replace as dc_replace
 from datetime import UTC, datetime, timedelta
-import importlib.util
-import json
-import os
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import create_autospec, patch
@@ -63,18 +59,6 @@ from src.dalton.services import user_integrations_oauth as oauth_mod
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _load_probe_module() -> Any:
-    mod_name = "gws_migration_probe_b2s1"
-    cached = sys.modules.get(mod_name)
-    if cached is not None:
-        return cached
-    probe_path = REPO_ROOT / "scripts" / "dalton" / "ops" / "prod" / "gws_migration_probe.py"
-    spec = importlib.util.spec_from_file_location(mod_name, probe_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _json_response(status_code: int, payload: dict[str, Any]) -> httpx.Response:
@@ -552,134 +536,8 @@ async def test_google_callback_rejects_unrequested_write_scopes_merged_by_includ
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_probe_drain_counts_pending_waiting_and_running_and_loads_deployment_env(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    probe = _load_probe_module()
-    env_file = tmp_path / "deploy.env"
-    env_file.write_text(
-        "DB_NAME=prod_db\n"
-        "DALTON_MARKET_DIGEST_AM_AUTOMATION_ID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n",
-        encoding="utf-8",
-    )
-    fake_env: dict[str, str] = {"DB_NAME": "existing-wins"}
-    applied = probe.load_deployment_env(env_file=env_file, environ=fake_env)
-    assert fake_env["DB_NAME"] == "existing-wins"
-    assert fake_env["DALTON_MARKET_DIGEST_AM_AUTOMATION_ID"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    assert "DALTON_MARKET_DIGEST_AM_AUTOMATION_ID" in applied
-    assert "DB_NAME" not in applied
-
-    # Verify _count_running_executions SQL queries pending, waiting, and running statuses
-    seen_sql: list[tuple[str, Any]] = []
-
-    class _Cur:
-        async def __aenter__(self) -> _Cur:
-            return self
-
-        async def __aexit__(self, *args: Any) -> None:
-            return None
-
-        async def execute(self, sql: str, params: Any = None) -> None:
-            seen_sql.append((sql, params))
-
-        async def fetchone(self) -> dict[str, Any]:
-            return {"running_count": 2}
-
-    class _Conn:
-        def cursor(self, **_kwargs: Any) -> _Cur:
-            return _Cur()
-
-    count = await probe._count_running_executions(
-        ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"], conn=_Conn()
-    )
-    assert count == 2
-    assert seen_sql[0][1][1] == ["pending", "waiting", "running"]
 
 
-def test_probe_explicit_env_file_read_or_parse_failure_aborts_before_db_or_bridge(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    probe = _load_probe_module()
-
-    # Pre-populate process env with another environment's settings to prove the probe
-    # NEVER silently falls back to current process env when explicit --env-file fails.
-    monkeypatch.setenv("DB_NAME", "other_env_db")
-    monkeypatch.setenv("DALTON_BRIDGE_URL", "http://127.0.0.1:8960")
-    monkeypatch.delenv("DALTON_ENV_FILE", raising=False)
-
-    drain_spy = create_autospec(probe.run_drain)
-    streak_spy = create_autospec(probe.run_mail_shadow_streak_check)
-    db_pool_spy = create_autospec(probe.open_probe_db_pool)
-    monkeypatch.setattr(probe, "run_drain", drain_spy)
-    monkeypatch.setattr(probe, "run_mail_shadow_streak_check", streak_spy)
-    monkeypatch.setattr(probe, "open_probe_db_pool", db_pool_spy)
-
-    missing_env = tmp_path / "does_not_exist.env"
-    dir_env = tmp_path / "dir.env"
-    dir_env.mkdir()
-    real_env = tmp_path / "real.env"
-    real_env.write_text("DB_NAME=target_db\n", encoding="utf-8")
-    symlink_env = tmp_path / "sym.env"
-    symlink_env.symlink_to(real_env)
-    bad_utf8_env = tmp_path / "bad_utf8.env"
-    bad_utf8_env.write_bytes(b"\xff\xfeDB_NAME=bad\n")
-    no_eq_env = tmp_path / "no_eq.env"
-    no_eq_env.write_text("DB_NAME=ok\nMALFORMED_LINE_WITHOUT_EQUALS\n", encoding="utf-8")
-    unclosed_quote_env = tmp_path / "unclosed.env"
-    unclosed_quote_env.write_text('DB_NAME="unterminated\n', encoding="utf-8")
-    bad_key_env = tmp_path / "bad_key.env"
-    bad_key_env.write_text("123BAD=value\n", encoding="utf-8")
-
-    failing_argvs: list[list[str]] = [
-        ["--env-file", str(missing_env), "drain", "--target", "mail"],
-        [f"--env-file={missing_env}", "mail-shadow-streak"],
-        ["--env-file", str(dir_env), "drain", "--target", "mail"],
-        ["--env-file", str(symlink_env), "drain", "--target", "mail"],
-        ["--env-file", str(bad_utf8_env), "drain", "--target", "mail"],
-        ["--env-file", str(no_eq_env), "drain", "--target", "mail"],
-        ["--env-file", str(unclosed_quote_env), "mail-shadow-streak"],
-        ["--env-file", str(bad_key_env), "drain", "--target", "mail"],
-        ["--env-file=", "drain", "--target", "mail"],
-    ]
-
-    unreadable_env = tmp_path / "unreadable.env"
-    unreadable_env.write_text("DB_NAME=secret_db\n", encoding="utf-8")
-    chmod_tested = False
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
-        unreadable_env.chmod(0o000)
-        chmod_tested = True
-        failing_argvs.append(["--env-file", str(unreadable_env), "drain", "--target", "mail"])
-
-    try:
-        for argv in failing_argvs:
-            rc = probe.main(argv)
-            captured = capsys.readouterr()
-            assert rc == 1, f"expected exit 1 for {argv}, got {rc}"
-            payload = json.loads(captured.out)
-            assert payload["ok"] is False
-            assert payload["error_code"] == "env_file_load_failed"
-            assert captured.err.strip()
-            drain_spy.assert_not_called()
-            streak_spy.assert_not_called()
-            db_pool_spy.assert_not_called()
-    finally:
-        if chmod_tested:
-            unreadable_env.chmod(0o600)
-
-    # Explicit DALTON_ENV_FILE pointing to missing/corrupt file also raises without mutating environ
-    fake_env = {"DALTON_ENV_FILE": str(missing_env), "DB_NAME": "other_env_db"}
-    with pytest.raises(probe.DeploymentEnvFileError):
-        probe.load_deployment_env(environ=fake_env)
-    assert fake_env == {"DALTON_ENV_FILE": str(missing_env), "DB_NAME": "other_env_db"}
-
-    # Implicit default REPO_ROOT/.env missing remains non-fatal when no explicit env file is given
-    monkeypatch.setattr(probe, "REPO_ROOT", tmp_path / "empty_repo")
-    default_env: dict[str, str] = {}
-    assert probe.load_deployment_env(environ=default_env) == {}
 
 
 
@@ -1153,15 +1011,6 @@ async def test_r3_m5_feishu_mail_callback_and_refresh_reject_send_write_scopes(
 
 
 
-def test_probe_parser_rejects_abbreviated_env_file_option() -> None:
-    """D9 merge review: `--env` / `--env-f` must not be accepted as abbreviations of
-    `--env-file`, since the pre-scan that aborts on unreadable env files only knows the full name."""
-    from scripts.dalton.ops.prod import gws_migration_probe as probe
-
-    parser = probe.build_parser()
-    for abbreviated in ("--env", "--env-f"):
-        with pytest.raises(SystemExit):
-            parser.parse_args([abbreviated, "/nonexistent.env", "drain"])
 
 
 def test_feishu_mail_codec_helpers_non_ascii_and_unpadded_b64url() -> None:

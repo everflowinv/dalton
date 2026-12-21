@@ -1,14 +1,7 @@
-"""Feishu dual-mailbox ingest, physical shadow/prod ledgers, dedupe, and 3-stage commit (§3.2(3), §7.4).
+"""Feishu dual-mailbox ingest, production ledger, dedupe, and 3-stage commit.
 
-Used by ``market_digest_cli.py`` to support all 7 ``DALTON_MAIL_INGEST_BACKEND`` modes:
-- ``legacy_gws`` (default)
-- ``shadow_compare`` (prod=legacy_gws, shadow=dual_feishu -> feishu_shadow_ledger.sqlite)
-- ``shadow_compare_user_only`` (prod=legacy_gws, shadow=user_only -> feishu_shadow_ledger.sqlite)
-- ``feishu_user_only`` (prod=feishu_user_only -> feishu_ledger.sqlite)
-- ``feishu_user_prod_plus_public_shadow`` (prod=feishu_user_only -> feishu_ledger.sqlite,
-                                           shadow=public_only -> feishu_shadow_ledger.sqlite)
-- ``feishu_mail`` (prod=dual_feishu -> feishu_ledger.sqlite)
-- ``legacy_gws_plus_feishu_public`` (prod=legacy_gws sales + feishu public funda-ai -> feishu_ledger.sqlite)
+Used by ``market_digest_cli.py`` for Feishu dual-mailbox ingest (``feishu_mail``)
+(both personal and public Feishu mailboxes -> ``feishu_ledger.sqlite``).
 
 Never logs access tokens, refresh tokens, signed URLs, or mail bodies.
 """
@@ -17,7 +10,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email import utils as email_utils
 import hashlib
 import html as html_mod
@@ -31,7 +24,6 @@ import socket
 import sqlite3
 import time
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from feishu_mail_proxy_codes import (
     is_proxy_reason_code as _is_proxy_reason_code,
@@ -58,11 +50,8 @@ SHADOW_ONLY_LOOKBACK_1H_MS = 1 * 3600 * 1000
 TOP_JUNCTION_OVERLAP_10M_MS = 10 * 60 * 1000
 DEFAULT_MAX_TOP_PAGES = 25
 DEFAULT_MAX_BACKFILL_PAGES = 25
-DEFAULT_SHADOW_SCAN_TIMEOUT_SECONDS = 120.0
-DEFAULT_SHADOW_READ_FAIL_FAST_LIMIT = 5
-MAX_SHADOW_READ_ERROR_CODES = 10
+_MAX_READ_ERROR_CODES = 10
 DEFAULT_MAX_EXPIRED_PAGE_TOKEN_RETRIES = 3
-SHADOW_COMPARE_RULES_VERSION = 2
 
 # Feishu cursor/page_token expiration codes (plus generic invalid page_token detection)
 _EXPIRED_PAGE_TOKEN_CODES: frozenset[int] = frozenset({1230005, 1230010, 99992402})
@@ -138,20 +127,20 @@ class ProxyCallError(RuntimeError):
         )
 
 
-_SHADOW_READ_PARSER_CODES: frozenset[str] = frozenset(
+_MAIL_READ_PARSER_CODES: frozenset[str] = frozenset(
     {
         "missing_internal_date",
         "empty_body",
     }
 )
-_SHADOW_READ_ALLOWED_EXTRA_CODES: frozenset[str] = _SHADOW_READ_PARSER_CODES | frozenset(
+_MAIL_READ_ALLOWED_EXTRA_CODES: frozenset[str] = _MAIL_READ_PARSER_CODES | frozenset(
     {"get_message_failed", "read_failed"}
 )
 
 
 def _is_allowed_read_error_code(code: Any) -> bool:
     return isinstance(code, str) and (
-        _is_proxy_reason_code(code) or code in _SHADOW_READ_ALLOWED_EXTRA_CODES
+        _is_proxy_reason_code(code) or code in _MAIL_READ_ALLOWED_EXTRA_CODES
     )
 
 
@@ -171,21 +160,6 @@ class RetryableMessageError(RuntimeError):
         )
         self.diagnostic: dict[str, Any] | None = (
             dict(diagnostic) if isinstance(diagnostic, Mapping) else None
-        )
-
-
-class ShadowReadFailFastError(RuntimeError):
-    """Raised when consecutive shadow message reads in a mailbox all fail."""
-
-    def __init__(
-        self,
-        message: str = "shadow_read_failed",
-        *,
-        progress: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.progress: dict[str, Any] | None = (
-            dict(progress) if isinstance(progress, Mapping) else None
         )
 
 
@@ -218,7 +192,7 @@ def read_error_code_for_exception(exc: BaseException) -> str:
 def top_read_error_codes(
     counts: Any,
     *,
-    limit: int = MAX_SHADOW_READ_ERROR_CODES,
+    limit: int = _MAX_READ_ERROR_CODES,
 ) -> dict[str, int]:
     """Sanitize a ``{code: count}`` map to at most ``limit`` allowlisted reason codes ordered by count."""
     if not isinstance(counts, Mapping):
@@ -308,21 +282,6 @@ def summarize_empty_body_detail(
     diag["attachment_count"] = len(att_list)
     diag["attachment_types"] = att_types
     return diag
-
-
-class ShadowScanTimeoutError(TimeoutError):
-    """Raised when a shadow compare scan exceeds its overall deadline."""
-
-    def __init__(
-        self,
-        message: str = "shadow_scan_timeout",
-        *,
-        progress: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.progress: dict[str, Any] | None = (
-            dict(progress) if isinstance(progress, Mapping) else None
-        )
 
 
 def utc_now_iso() -> str:
@@ -693,313 +652,8 @@ def record_ingested_dedupe(
         )
     if commit:
         conn.commit()
-
-
-def rollback_candidate_gmail_dedupe(
-    conn: sqlite3.Connection,
-    *,
-    batch_id: str = "",
-    gmail_email_ids: Sequence[str] = (),
-    keep_email_ids: Sequence[str] | set[str] | frozenset[str] = (),
-    commit: bool = True,
-) -> int:
-    """Remove Gmail dedupe rows belonging strictly to a rejected candidate batch.
-
-    When ``batch_id`` is provided, ONLY rows tagged with that exact ``batch_id``
-    are removed (preserving any ID in ``keep_email_ids``) — never issuing an
-    unscoped second delete by email ID that could erase another published batch's
-    dedupe records. Legacy rows without ``batch_id`` are only touched when no
-    ``batch_id`` is available, and strictly scoped to ``COALESCE(batch_id, '') = ''``.
-    """
-    ensure_dedupe_table(conn)
-    keep = {str(eid).strip() for eid in keep_email_ids if str(eid).strip()}
-    deleted = 0
-    bid = str(batch_id or "").strip()
-    if bid:
-        rows = conn.execute(
-            "SELECT dedupe_key, gmail_email_id, source_msg_id FROM ingested_mail_dedupe "
-            "WHERE source_channel = 'legacy_gws' AND batch_id = ?",
-            (bid,),
-        ).fetchall()
-        for row in rows:
-            dkey = str(row[0] or "")
-            gid = str(row[1] or "").strip()
-            smid = str(row[2] or "").strip()
-            if (gid and gid in keep) or (smid and smid in keep):
-                continue
-            cur = conn.execute(
-                "DELETE FROM ingested_mail_dedupe WHERE dedupe_key = ? AND batch_id = ?",
-                (dkey, bid),
-            )
-            deleted += int(cur.rowcount or 0)
-    else:
-        for raw_gid in gmail_email_ids:
-            gid = str(raw_gid or "").strip()
-            if not gid or gid in keep:
-                continue
-            cur = conn.execute(
-                "DELETE FROM ingested_mail_dedupe "
-                "WHERE source_channel = 'legacy_gws' AND COALESCE(batch_id, '') = '' "
-                "AND (gmail_email_id = ? OR source_msg_id = ?)",
-                (gid, gid),
-            )
-            deleted += int(cur.rowcount or 0)
-    if commit and deleted > 0:
-        conn.commit()
-    return deleted
-
-
-def _is_structured_gmail_404_payload(obj: Any) -> bool:
-    """Return True iff ``obj`` is a structured Google/Gmail API 404 NOT_FOUND error payload."""
-    if not isinstance(obj, Mapping):
-        return False
-    err = obj.get("error") if isinstance(obj.get("error"), Mapping) else obj
-    if not isinstance(err, Mapping):
-        return False
-    code = err.get("code")
-    if isinstance(code, bool) or code != 404:
-        return False
-    status = str(err.get("status") or "").strip().upper()
-    if status == "NOT_FOUND":
-        return True
-    errors_list = err.get("errors")
-    if isinstance(errors_list, list):
-        for item in errors_list:
-            if not isinstance(item, Mapping):
-                continue
-            reason = str(item.get("reason") or "").strip()
-            domain = str(item.get("domain") or "").strip().lower()
-            if reason == "notFound" and domain in ("", "global", "gmail"):
-                return True
-    return False
-
-
-def _is_gmail_message_not_found_error(exc: BaseException) -> bool:
-    """Return True ONLY for a structured Gmail message 404 error.
-
-    Unstructured error text containing ``not found`` or ``404`` (e.g. missing local binary or
-    dependency), OS/filesystem errors, and transient API errors (429/timeout/401/403/5xx)
-    MUST return False so they stay retryable rather than silently degrading to a hash key.
-    """
-    if isinstance(exc, OSError):
-        return False
-    for attr in ("error_payload", "response_json", "body", "payload"):
-        val = getattr(exc, attr, None)
-        if _is_structured_gmail_404_payload(val):
-            return True
-
-    status_code = getattr(exc, "status_code", None)
-    if status_code is None:
-        status_code = getattr(exc, "code", None)
-    if not isinstance(status_code, bool) and isinstance(status_code, int):
-        if status_code != 404:
-            return False
-        # Structured 404 on a non-OSError exception: if reason/status present, verify notFound/NOT_FOUND
-        reason = getattr(exc, "reason", None)
-        api_status = getattr(exc, "status", None)
-        if reason is not None and str(reason).strip() not in ("", "notFound", "NOT_FOUND"):
-            return False
-        if api_status is not None and str(api_status).strip().upper() not in ("", "NOT_FOUND"):
-            return False
-        return True
-
-    # Check if the exception message embeds a structured Google API JSON error object (e.g. from gws CLI)
-    text = str(exc or "")
-    decoder = json.JSONDecoder()
-    idx = text.find("{")
-    while idx != -1:
-        try:
-            parsed, _end = decoder.raw_decode(text, idx)
-            if _is_structured_gmail_404_payload(parsed):
-                return True
-        except Exception:
-            pass
-        idx = text.find("{", idx + 1)
-    return False
-
-
-def extract_valid_gmail_headers(meta: Any) -> list[Mapping[str, Any]] | None:
-    """Return validated Gmail metadata headers list, or None if response is incomplete/malformed."""
-    if not isinstance(meta, Mapping):
-        return None
-    payload = meta.get("payload")
-    if not isinstance(payload, Mapping):
-        return None
-    raw_headers = payload.get("headers")
-    if not isinstance(raw_headers, list) or not raw_headers:
-        return None
-    valid: list[Mapping[str, Any]] = []
-    for h in raw_headers:
-        if not isinstance(h, Mapping):
-            return None
-        name = h.get("name")
-        if not isinstance(name, str) or not name.strip():
-            return None
-        value = h.get("value")
-        if not isinstance(value, str):
-            return None
-        valid.append(h)
-    return valid
-
-
-_extract_valid_gmail_headers = extract_valid_gmail_headers
-
-
-def backfill_dedupe_keys(
-    conn: sqlite3.Connection,
-    *,
-    gws_get_metadata_fn: Callable[[str], Mapping[str, Any]],
-) -> dict[str, Any]:
-    """Idempotent two-level backfill of ``ingested_mail_dedupe`` from existing ``email_chunks`` (§3.2(3) item 2).
-
-    Level 1: fetch RFC ``Message-ID`` via ``gws`` metadata get for each distinct ``email_id``,
-             backfill ``email_chunks.message_id``, and insert ``rfc:<normalized_id>``.
-             Existing hash-fallback rows (``sha256:...`` without ``rfc_message_id``) remain
-             eligible for Level 1 upgrade to a standard RFC key.
-    Level 2: ONLY when Gmail confirms the message does not exist (404) or valid metadata
-             genuinely has no ``Message-ID`` header, reconstruct full body by stripping
-             ``chunk_email``'s ``From:/Subject:`` prefix and insert ``sha256:<canonical_body_sha256>``.
-             Transient failures (rate limit, timeout, temporary auth failure) are left retryable
-             and NEVER downgraded to a hash fallback key.
-    """
-    ensure_dedupe_table(conn)
-    rows = conn.execute(
-        """
-        SELECT DISTINCT email_id
-        FROM email_chunks
-        WHERE email_id IS NOT NULL AND TRIM(email_id) <> ''
-        ORDER BY email_id
-        """
-    ).fetchall()
-    total = len(rows)
-    already_present = 0
-    backfilled_rfc = 0
-    upgraded_rfc = 0
-    backfilled_sha256 = 0
-    retryable_errors = 0
-    errors = 0
-
-    for (email_id,) in rows:
-        eid = str(email_id).strip()
-        # Skip manual sales-notes doc_keys (not Gmail message IDs)
-        if eid.startswith("note:") or eid.startswith("feishu:") or eid.startswith("mbox-"):
-            continue
-        existing_rows = conn.execute(
-            "SELECT dedupe_key, rfc_message_id FROM ingested_mail_dedupe WHERE gmail_email_id = ? OR source_msg_id = ?",
-            (eid, eid),
-        ).fetchall()
-        has_rfc_key = any(
-            str(r[0] or "").startswith("rfc:") or bool(str(r[1] or "").strip())
-            for r in existing_rows
-        )
-        if has_rfc_key:
-            already_present += 1
-            continue
-        has_existing_sha = any(str(r[0] or "").startswith("sha256:") for r in existing_rows)
-
-        # Check if email_chunks already has a normalized RFC Message-ID stored
-        chunk_rows = conn.execute(
-            "SELECT message_id, content FROM email_chunks WHERE email_id = ? ORDER BY chunk_index ASC, id ASC",
-            (eid,),
-        ).fetchall()
-        existing_mid = ""
-        body_parts: list[str] = []
-        for mid_val, content_val in chunk_rows:
-            if not existing_mid and mid_val:
-                existing_mid = normalize_rfc_message_id(str(mid_val))
-            body_parts.append(strip_chunk_email_prefix(str(content_val or "")))
-        reconstructed_body = "\n\n".join(p for p in body_parts if p)
-        body_sha = canonical_body_sha256(reconstructed_body)
-
-        norm_rfc = existing_mid
-        confirmed_missing_or_no_header = False
-        if not norm_rfc:
-            try:
-                meta = gws_get_metadata_fn(eid)
-            except Exception as exc:
-                if _is_gmail_message_not_found_error(exc):
-                    confirmed_missing_or_no_header = True
-                else:
-                    # Transient failure (rate limit, timeout, temporary auth failure, etc.):
-                    # keep retryable; never downgrade to a hash key.
-                    retryable_errors += 1
-                    errors += 1
-                    continue
-            else:
-                valid_headers = _extract_valid_gmail_headers(meta)
-                if valid_headers is not None:
-                    for h in valid_headers:
-                        if str(h.get("name") or "").lower() == "message-id":
-                            norm_rfc = normalize_rfc_message_id(str(h.get("value") or ""))
-                            break
-                    if not norm_rfc:
-                        confirmed_missing_or_no_header = True
-                else:
-                    retryable_errors += 1
-                    errors += 1
-                    continue
-
-        if norm_rfc:
-            conn.execute(
-                "UPDATE email_chunks SET message_id = ? WHERE email_id = ? AND (message_id IS NULL OR TRIM(message_id) = '')",
-                (norm_rfc, eid),
-            )
-            record_ingested_dedupe(
-                conn,
-                dedupe_key=f"rfc:{norm_rfc}",
-                gmail_email_id=eid,
-                rfc_message_id=norm_rfc,
-                body_sha256=body_sha,
-                source_channel="legacy_gws_backfill",
-                source_msg_id=eid,
-            )
-            if has_existing_sha:
-                conn.execute(
-                    """
-                    UPDATE ingested_mail_dedupe
-                    SET rfc_message_id = ?
-                    WHERE (gmail_email_id = ? OR source_msg_id = ?)
-                      AND dedupe_key LIKE 'sha256:%'
-                    """,
-                    (norm_rfc, eid, eid),
-                )
-                conn.commit()
-                upgraded_rfc += 1
-            backfilled_rfc += 1
-        elif confirmed_missing_or_no_header:
-            if has_existing_sha:
-                already_present += 1
-            elif reconstructed_body:
-                record_ingested_dedupe(
-                    conn,
-                    dedupe_key=f"sha256:{body_sha}",
-                    gmail_email_id=eid,
-                    rfc_message_id="",
-                    body_sha256=body_sha,
-                    source_channel="legacy_gws_backfill",
-                    source_msg_id=eid,
-                )
-                backfilled_sha256 += 1
-            else:
-                errors += 1
-        else:
-            retryable_errors += 1
-            errors += 1
-
-    return {
-        "ok": retryable_errors == 0 and errors == 0,
-        "total_email_ids": total,
-        "already_present": already_present,
-        "backfilled_rfc": backfilled_rfc,
-        "upgraded_rfc": upgraded_rfc,
-        "backfilled_sha256": backfilled_sha256,
-        "retryable_errors": retryable_errors,
-        "errors": errors,
-    }
-
-
 # ---------------------------------------------------------------------------
-# Physically separated Production vs Shadow Ledgers (§3.2(3) item 1)
+# Feishu Production Ledger
 # ---------------------------------------------------------------------------
 
 
@@ -1016,7 +670,7 @@ def shadow_ledger_path(data_root: Path) -> Path:
 
 
 class FeishuLedger:
-    """SQLite ledger for either production (``feishu_ledger.sqlite``) or shadow (``feishu_shadow_ledger.sqlite``)."""
+    """SQLite ledger for Feishu production ingest (``feishu_ledger.sqlite``)."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
@@ -1315,222 +969,6 @@ class FeishuLedger:
         return None
 
 
-def load_latest_shadow_scan_state(
-    data_root: Path,
-    *,
-    ingest_backend: str,
-) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, set[str]]]:
-    """Restore shadow pagination cursors & seen message IDs from the latest successfully
-    written shadow compare report for ``ingest_backend``.
-
-    Failed reports (``shadow_failed is True`` or ``failed_reads > 0``) and incomplete
-    reports (``shift_succeeded is not True``) are ignored so a partial/failed scan or
-    failed report write NEVER advances the next shift's starting cursor.
-    """
-    rep_dir = mail_ingest_state_dir(data_root) / "shadow_reports"
-    if not rep_dir.is_dir():
-        return {}, {}
-    period_order = {"AM": 0, "PM": 1}
-    best_key: tuple[str, int, str, str] | None = None
-    best_state: Mapping[str, Any] | None = None
-    target_backend = str(ingest_backend or "").strip()
-    try:
-        paths = sorted(rep_dir.glob("shadow_*.json"))
-    except OSError:
-        return {}, {}
-    for p in paths:
-        try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if not isinstance(doc, Mapping):
-            continue
-        if target_backend and str(doc.get("ingest_backend") or "").strip() != target_backend:
-            continue
-        if doc.get("shift_succeeded") is not True:
-            continue
-        if doc.get("shadow_failed") is True or int(doc.get("failed_reads") or 0) > 0:
-            continue
-        state = doc.get("shadow_scan_state")
-        if not isinstance(state, Mapping):
-            continue
-        d_str = str(doc.get("date") or "").strip()
-        per = str(doc.get("period") or "").strip().upper()
-        gen_at = str(doc.get("generated_at") or "").strip()
-        rank = (d_str, period_order.get(per, -1), gen_at, p.name)
-        if best_key is None or rank > best_key:
-            best_key = rank
-            best_state = state
-
-    if best_state is None:
-        return {}, {}
-
-    cursors: dict[tuple[str, str], dict[str, Any]] = {}
-    raw_cursors = best_state.get("cursors")
-    if isinstance(raw_cursors, Mapping):
-        for _k, cur in raw_cursors.items():
-            if not isinstance(cur, Mapping):
-                continue
-            mb = str(cur.get("mailbox_key") or "").strip()
-            fid = str(cur.get("folder_id") or "").strip()
-            if not mb or not fid:
-                continue
-            try:
-                wm = int(cur["watermark_internal_date_ms"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            cursors[(mb, fid)] = {
-                "mailbox_key": mb,
-                "folder_id": fid,
-                "watermark_internal_date_ms": wm,
-                "top_resume_page_token": cur.get("top_resume_page_token") or None,
-                "top_target_floor_ms": (
-                    int(cur["top_target_floor_ms"])
-                    if cur.get("top_target_floor_ms") is not None
-                    else None
-                ),
-                "backfill_page_token": cur.get("backfill_page_token") or None,
-                "backfill_target_floor_ms": (
-                    int(cur["backfill_target_floor_ms"])
-                    if cur.get("backfill_target_floor_ms") is not None
-                    else None
-                ),
-                "candidate_new_watermark_ms": (
-                    int(cur["candidate_new_watermark_ms"])
-                    if cur.get("candidate_new_watermark_ms") is not None
-                    else None
-                ),
-                "updated_at": str(cur.get("updated_at") or ""),
-            }
-
-    committed_ids: dict[str, set[str]] = {}
-    raw_committed = best_state.get("committed_ids")
-    if isinstance(raw_committed, Mapping):
-        for mb, ids in raw_committed.items():
-            mb_s = str(mb or "").strip()
-            if mb_s and isinstance(ids, list):
-                committed_ids[mb_s] = {str(x).strip() for x in ids if str(x).strip()}
-    return cursors, committed_ids
-
-
-class InMemoryShadowLedger:
-    """In-memory shadow scan ledger (zero SQLite writes).
-
-    Holds per-shift shadow messages and pagination cursors strictly in memory so a
-    mid-scan failure, timeout, epoch revocation, or report write failure NEVER mutates
-    on-disk state. Cross-shift pagination progress is serialized into the shadow compare
-    report via ``export_state()`` and restored ONLY from successfully written reports via
-    ``from_latest_report()``.
-    """
-
-    def __init__(
-        self,
-        *,
-        cursors: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
-        committed_ids: Mapping[str, set[str]] | None = None,
-    ) -> None:
-        self._cursors: dict[tuple[str, str], dict[str, Any]] = {
-            (str(k[0]), str(k[1])): dict(v) for k, v in (cursors or {}).items()
-        }
-        self._committed_ids: dict[str, set[str]] = {
-            str(mb): set(ids) for mb, ids in (committed_ids or {}).items()
-        }
-        self._messages: dict[tuple[str, str], dict[str, Any]] = {}
-
-    @classmethod
-    def from_latest_report(
-        cls,
-        data_root: Path,
-        *,
-        ingest_backend: str,
-    ) -> InMemoryShadowLedger:
-        cursors, committed_ids = load_latest_shadow_scan_state(
-            data_root, ingest_backend=ingest_backend
-        )
-        return cls(cursors=cursors, committed_ids=committed_ids)
-
-    def get_cursor(self, mailbox_key: str, folder_id: str) -> dict[str, Any] | None:
-        cur = self._cursors.get((mailbox_key, folder_id))
-        return dict(cur) if cur is not None else None
-
-    def upsert_cursor(
-        self,
-        mailbox_key: str,
-        folder_id: str,
-        *,
-        watermark_internal_date_ms: int,
-        top_resume_page_token: str | None = None,
-        top_target_floor_ms: int | None = None,
-        backfill_page_token: str | None = None,
-        backfill_target_floor_ms: int | None = None,
-        candidate_new_watermark_ms: int | None = None,
-    ) -> dict[str, Any]:
-        rec = {
-            "mailbox_key": mailbox_key,
-            "folder_id": folder_id,
-            "watermark_internal_date_ms": int(watermark_internal_date_ms),
-            "top_resume_page_token": top_resume_page_token,
-            "top_target_floor_ms": int(top_target_floor_ms) if top_target_floor_ms is not None else None,
-            "backfill_page_token": backfill_page_token,
-            "backfill_target_floor_ms": (
-                int(backfill_target_floor_ms) if backfill_target_floor_ms is not None else None
-            ),
-            "candidate_new_watermark_ms": (
-                int(candidate_new_watermark_ms) if candidate_new_watermark_ms is not None else None
-            ),
-            "updated_at": utc_now_iso(),
-        }
-        self._cursors[(mailbox_key, folder_id)] = rec
-        return dict(rec)
-
-    def is_committed(self, mailbox_key: str, feishu_message_id: str) -> bool:
-        return feishu_message_id in self._committed_ids.get(mailbox_key, set())
-
-    def upsert_message(
-        self,
-        *,
-        mailbox_key: str,
-        feishu_message_id: str,
-        source_type: str,
-        dedupe_key: str,
-        rfc_message_id: str = "",
-        internal_date_ms: int = 0,
-        body_sha256: str = "",
-        image_count: int = 0,
-        stage_mask: int = 0,
-        status: str = "shadow_recorded",
-        batch_id: str = "",
-        committed_at: str = "",
-        **_extra: Any,
-    ) -> None:
-        self._messages[(mailbox_key, feishu_message_id)] = {
-            "mailbox_key": mailbox_key,
-            "feishu_message_id": feishu_message_id,
-            "source_type": source_type,
-            "dedupe_key": dedupe_key,
-            "rfc_message_id": rfc_message_id,
-            "internal_date_ms": int(internal_date_ms),
-            "body_sha256": body_sha256,
-            "image_count": int(image_count),
-            "stage_mask": int(stage_mask),
-            "status": status,
-            "batch_id": batch_id,
-            "committed_at": committed_at,
-        }
-        self._committed_ids.setdefault(mailbox_key, set()).add(feishu_message_id)
-
-    def export_state(self) -> dict[str, Any]:
-        return {
-            "cursors": {
-                f"{mb}:{fid}": dict(cur)
-                for (mb, fid), cur in sorted(self._cursors.items())
-            },
-            "committed_ids": {
-                mb: sorted(ids)[-2000:]
-                for mb, ids in sorted(self._committed_ids.items())
-            },
-        }
-
 
 def _iso_or_date_to_ms(raw: Any) -> int | None:
     if raw is None:
@@ -1688,7 +1126,6 @@ class FeishuMailProxyClient:
         except (TypeError, ValueError):
             self.bound_auth_epoch = 0
         self.bound_provider_account_id = str(descriptor.get("bound_provider_account_id") or "").strip()
-        self._deadline_monotonic: float | None = None
 
     def call(
         self,
@@ -1698,13 +1135,6 @@ class FeishuMailProxyClient:
         params: Mapping[str, Any] | None = None,
         timeout: float = 35.0,
     ) -> dict[str, Any]:
-        effective_timeout = float(timeout)
-        deadline = getattr(self, "_deadline_monotonic", None)
-        if deadline is not None:
-            remaining = float(deadline) - time.monotonic()
-            if remaining <= 0.0:
-                raise ShadowScanTimeoutError("shadow_scan_timeout")
-            effective_timeout = min(effective_timeout, remaining)
         req = {
             "session_secret": self.session_secret,
             "action": action,
@@ -1713,27 +1143,18 @@ class FeishuMailProxyClient:
         }
         raw_req = (json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8")
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(effective_timeout)
+        sock.settimeout(float(timeout))
         try:
             sock.connect(self.socket_path)
             sock.sendall(raw_req)
             buf = bytearray()
             while True:
-                if deadline is not None:
-                    rem = float(deadline) - time.monotonic()
-                    if rem <= 0.0:
-                        raise ShadowScanTimeoutError("shadow_scan_timeout")
-                    sock.settimeout(min(effective_timeout, rem))
                 chunk = sock.recv(65536)
                 if not chunk:
                     break
                 buf.extend(chunk)
                 if b"\n" in chunk:
                     break
-        except TimeoutError as exc:
-            if deadline is not None and time.monotonic() >= float(deadline):
-                raise ShadowScanTimeoutError("shadow_scan_timeout") from exc
-            raise
         finally:
             sock.close()
         raw_line = bytes(buf).split(b"\n", 1)[0]
@@ -2111,24 +1532,17 @@ def scan_mailbox_folder(
     initial_watermark_ms: int,
     initial_floor_ms: int | None = None,
     should_continue_past_floor: Callable[[], bool] | None = None,
-    stateless_cursors: bool = False,
     max_top_pages: int = DEFAULT_MAX_TOP_PAGES,
     max_backfill_pages: int = DEFAULT_MAX_BACKFILL_PAGES,
     on_message_id: Callable[[str], int | None],
-    deadline_monotonic: float | None = None,
     max_expired_token_retries: int = DEFAULT_MAX_EXPIRED_PAGE_TOKEN_RETRIES,
 ) -> dict[str, Any]:
     """Run Segment 1 (top new mail) and Segment 2 (deep backfill) with independent page budgets.
 
     ``on_message_id(feishu_message_id)`` processes one message and returns its authoritative
     ``internal_date_ms`` (or ``None`` if fetch failed/retryable).
-    When ``deadline_monotonic`` is set, every list page, expired page-token retry, and message
-    callback counts against the overall deadline and raises ``ShadowScanTimeoutError`` on expiry.
-    When ``stateless_cursors`` is ``True`` (shadow paths), scans always cold-start from
-    ``initial_floor_ms`` (or ``initial_watermark_ms - OVERLAP_48H_MS``) without reading or
-    writing top/backfill cursors in ``ledger``.
     When ``should_continue_past_floor`` is provided and returns ``True`` after ``floor_ms`` is
-    crossed, scanning continues past ``floor_ms`` (within existing page & deadline budgets) until
+    crossed, scanning continues past ``floor_ms`` (within existing page budgets) until
     it returns ``False`` or pages run out.
     """
     expired_token_limit = max(1, int(max_expired_token_retries))
@@ -2163,10 +1577,6 @@ def scan_mailbox_folder(
         _attach_progress(exc, more_unfetched_flag=True)
         raise exc
 
-    def _check_deadline() -> None:
-        if deadline_monotonic is not None and time.monotonic() >= float(deadline_monotonic):
-            raise ShadowScanTimeoutError("shadow_scan_timeout", progress=_timeout_progress())
-
     def _list_page(tok: str | None) -> dict[str, Any]:
         try:
             return proxy.list_messages(
@@ -2185,10 +1595,9 @@ def scan_mailbox_folder(
         has_more_pages: bool,
         page_incomplete_flag: bool,
         check_match_continuation: bool = False,
-        has_remaining_on_page: bool = False,
     ) -> bool:
-        """Single end-of-listing decision shared by normal page completion and fail-fast exit."""
-        if page_incomplete_flag or has_remaining_on_page:
+        """Single end-of-listing decision for a finished page."""
+        if page_incomplete_flag:
             return False
         need_more_for_match = (
             check_match_continuation
@@ -2206,18 +1615,14 @@ def scan_mailbox_folder(
             and not top_incomplete
         )
 
-    def _handle_mid(mid: str, *, fail_fast_more_unfetched: Callable[[], bool]) -> int | None:
+    def _handle_mid(mid: str) -> int | None:
         try:
             return on_message_id(mid)
-        except ShadowReadFailFastError as exc:
-            _attach_progress(exc, more_unfetched_flag=fail_fast_more_unfetched())
-            raise
         except Exception as exc:
             _attach_progress(exc, more_unfetched_flag=True)
             raise
 
-    _check_deadline()
-    cursor = None if stateless_cursors else ledger.get_cursor(mailbox_key, folder_id)
+    cursor = ledger.get_cursor(mailbox_key, folder_id)
     has_restored_cursor = cursor is not None
     if cursor is None:
         watermark_ms = int(initial_watermark_ms)
@@ -2264,9 +1669,7 @@ def scan_mailbox_folder(
         expired_retries = 0
 
         while top_pages_used < max_top_pages:
-            _check_deadline()
             page = _list_page(page_tok)
-            _check_deadline()
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 expired_retries += 1
                 if expired_retries > expired_token_limit:
@@ -2279,26 +1682,12 @@ def scan_mailbox_folder(
             last_next_tok = next_tok
             last_has_more = has_more
 
-            for idx, mid in enumerate(msg_ids):
-                _check_deadline()
+            for mid in msg_ids:
                 if mid in seen_ids:
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(
-                    mid,
-                    fail_fast_more_unfetched=lambda _idx=idx: bool(
-                        more_unfetched
-                        or not _page_finishes_listing(
-                            reached=reached_floor,
-                            has_more_pages=has_more,
-                            page_incomplete_flag=page_incomplete,
-                            check_match_continuation=True,
-                            has_remaining_on_page=any(rem not in seen_ids for rem in msg_ids[_idx + 1 :]),
-                        )
-                    ),
-                )
-                _check_deadline()
+                msg_ts = _handle_mid(mid)
                 if msg_ts is not None:
                     if candidate_wm_ms is None or msg_ts > candidate_wm_ms:
                         candidate_wm_ms = msg_ts
@@ -2326,17 +1715,16 @@ def scan_mailbox_folder(
             candidate_wm_ms = None
             top_resume_tok = None
             top_floor_ms = None
-            if not stateless_cursors:
-                ledger.upsert_cursor(
-                    mailbox_key,
-                    folder_id,
-                    watermark_internal_date_ms=watermark_ms,
-                    top_resume_page_token=None,
-                    top_target_floor_ms=None,
-                    backfill_page_token=None,
-                    backfill_target_floor_ms=None,
-                    candidate_new_watermark_ms=None,
-                )
+            ledger.upsert_cursor(
+                mailbox_key,
+                folder_id,
+                watermark_internal_date_ms=watermark_ms,
+                top_resume_page_token=None,
+                top_target_floor_ms=None,
+                backfill_page_token=None,
+                backfill_target_floor_ms=None,
+                candidate_new_watermark_ms=None,
+            )
         else:
             # Exhausted max_top_pages before completing scan -> initialize deep backfill!
             backfill_tok = last_next_tok if last_has_more else None
@@ -2344,17 +1732,16 @@ def scan_mailbox_folder(
             top_resume_tok = None
             top_floor_ms = None
             more_unfetched = more_unfetched or bool(backfill_tok)
-            if not stateless_cursors:
-                ledger.upsert_cursor(
-                    mailbox_key,
-                    folder_id,
-                    watermark_internal_date_ms=watermark_ms,
-                    top_resume_page_token=None,
-                    top_target_floor_ms=None,
-                    backfill_page_token=backfill_tok,
-                    backfill_target_floor_ms=backfill_floor_ms,
-                    candidate_new_watermark_ms=candidate_wm_ms,
-                )
+            ledger.upsert_cursor(
+                mailbox_key,
+                folder_id,
+                watermark_internal_date_ms=watermark_ms,
+                top_resume_page_token=None,
+                top_target_floor_ms=None,
+                backfill_page_token=backfill_tok,
+                backfill_target_floor_ms=backfill_floor_ms,
+                candidate_new_watermark_ms=candidate_wm_ms,
+            )
     else:
         # Case B: Active deep backfill cursor OR unfinished top-resume debt exists.
         # Persist & preserve a FIXED junction lower bound (`top_target_floor_ms`) for the
@@ -2373,9 +1760,7 @@ def scan_mailbox_folder(
         expired_retries = 0
 
         while top_pages_used < max_top_pages:
-            _check_deadline()
             page = _list_page(page_tok)
-            _check_deadline()
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 expired_retries += 1
                 if expired_retries > expired_token_limit:
@@ -2390,8 +1775,7 @@ def scan_mailbox_folder(
             last_next_tok = next_tok
             last_has_more = has_more
 
-            for idx, mid in enumerate(msg_ids):
-                _check_deadline()
+            for mid in msg_ids:
                 if mid in seen_ids:
                     known_ts = seen_ts.get(mid)
                     if known_ts is not None and known_ts < top_floor_ms:
@@ -2399,21 +1783,7 @@ def scan_mailbox_folder(
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(
-                    mid,
-                    fail_fast_more_unfetched=lambda _idx=idx: bool(
-                        more_unfetched
-                        or backfill_tok is not None
-                        or (started_from_resume and not sweeping_from_page_one)
-                        or not _page_finishes_listing(
-                            reached=top_reached_junction,
-                            has_more_pages=has_more,
-                            page_incomplete_flag=page_incomplete,
-                            has_remaining_on_page=any(rem not in seen_ids for rem in msg_ids[_idx + 1 :]),
-                        )
-                    ),
-                )
-                _check_deadline()
+                msg_ts = _handle_mid(mid)
                 if msg_ts is not None:
                     seen_ts[mid] = msg_ts
                     # Only raise candidate ceiling from page-1 sweeps; resuming an older
@@ -2461,9 +1831,7 @@ def scan_mailbox_folder(
                     fresh_has_more = False
                     fresh_expired_retries = 0
                     while top_pages_used < max_top_pages:
-                        _check_deadline()
                         fpage = _list_page(fresh_tok)
-                        _check_deadline()
                         if isinstance(fpage, Mapping) and fpage.get("_expired_page_token"):
                             fresh_expired_retries += 1
                             if fresh_expired_retries > expired_token_limit:
@@ -2475,8 +1843,7 @@ def scan_mailbox_folder(
                         f_ids, f_next, f_more, f_incomplete = _extract_list_items(fpage)
                         fresh_last_tok = f_next
                         fresh_has_more = f_more
-                        for idx, mid in enumerate(f_ids):
-                            _check_deadline()
+                        for mid in f_ids:
                             if mid in seen_ids:
                                 known_ts = seen_ts.get(mid)
                                 if known_ts is not None:
@@ -2487,20 +1854,7 @@ def scan_mailbox_folder(
                                 continue
                             seen_ids.add(mid)
                             listed_count += 1
-                            msg_ts = _handle_mid(
-                                mid,
-                                fail_fast_more_unfetched=lambda _idx=idx: bool(
-                                    more_unfetched
-                                    or backfill_tok is not None
-                                    or not _page_finishes_listing(
-                                        reached=fresh_reached,
-                                        has_more_pages=f_more,
-                                        page_incomplete_flag=f_incomplete,
-                                        has_remaining_on_page=any(rem not in seen_ids for rem in f_ids[_idx + 1 :]),
-                                    )
-                                ),
-                            )
-                            _check_deadline()
+                            msg_ts = _handle_mid(mid)
                             if msg_ts is not None:
                                 seen_ts[mid] = msg_ts
                                 if msg_ts > fresh_max:
@@ -2574,11 +1928,9 @@ def scan_mailbox_folder(
         bf_expired_retries = 0
 
         while backfill_pages_used < max_backfill_pages and page_tok is not None:
-            _check_deadline()
             page = _list_page(
                 None if (fast_forward_mode and page_tok == "__FAST_FORWARD_START__") else page_tok
             )
-            _check_deadline()
             if isinstance(page, Mapping) and page.get("_expired_page_token"):
                 bf_expired_retries += 1
                 if bf_expired_retries > expired_token_limit:
@@ -2593,31 +1945,14 @@ def scan_mailbox_folder(
             backfill_pages_used += 1
             msg_ids, next_tok, has_more, page_incomplete = _extract_list_items(page)
 
-            for idx, mid in enumerate(msg_ids):
-                _check_deadline()
+            for mid in msg_ids:
                 if mid in seen_ids:
                     continue
                 if fast_forward_mode and ledger.is_committed(mailbox_key, mid):
                     continue
                 seen_ids.add(mid)
                 listed_count += 1
-                msg_ts = _handle_mid(
-                    mid,
-                    fail_fast_more_unfetched=lambda _idx=idx: _backfill_more_unfetched(
-                        _page_finishes_listing(
-                            reached=bf_reached_floor,
-                            has_more_pages=has_more,
-                            page_incomplete_flag=page_incomplete,
-                            check_match_continuation=True,
-                            has_remaining_on_page=any(
-                                (rem not in seen_ids)
-                                and not (fast_forward_mode and ledger.is_committed(mailbox_key, rem))
-                                for rem in msg_ids[_idx + 1 :]
-                            ),
-                        )
-                    ),
-                )
-                _check_deadline()
+                msg_ts = _handle_mid(mid)
                 if msg_ts is not None and msg_ts < effective_floor:
                     bf_reached_floor = True
                 if (
@@ -2648,34 +1983,32 @@ def scan_mailbox_folder(
             page_tok = next_tok
             backfill_tok = next_tok
             # Persist backfill cursor after each durably processed page
-            if not stateless_cursors:
-                ledger.upsert_cursor(
-                    mailbox_key,
-                    folder_id,
-                    watermark_internal_date_ms=watermark_ms,
-                    top_resume_page_token=top_resume_tok,
-                    top_target_floor_ms=top_floor_ms,
-                    backfill_page_token=backfill_tok,
-                    backfill_target_floor_ms=effective_floor,
-                    candidate_new_watermark_ms=candidate_wm_ms,
-                )
+            ledger.upsert_cursor(
+                mailbox_key,
+                folder_id,
+                watermark_internal_date_ms=watermark_ms,
+                top_resume_page_token=top_resume_tok,
+                top_target_floor_ms=top_floor_ms,
+                backfill_page_token=backfill_tok,
+                backfill_target_floor_ms=effective_floor,
+                candidate_new_watermark_ms=candidate_wm_ms,
+            )
 
         if bf_done:
             more_unfetched = _backfill_more_unfetched(True)
             if top_resume_tok is None and not needs_fresh_page1_sweep:
                 if candidate_wm_ms is not None and candidate_wm_ms > watermark_ms:
                     watermark_ms = candidate_wm_ms
-                if not stateless_cursors:
-                    ledger.upsert_cursor(
-                        mailbox_key,
-                        folder_id,
-                        watermark_internal_date_ms=watermark_ms,
-                        top_resume_page_token=None,
-                        top_target_floor_ms=None,
-                        backfill_page_token=None,
-                        backfill_target_floor_ms=None,
-                        candidate_new_watermark_ms=None,
-                    )
+                ledger.upsert_cursor(
+                    mailbox_key,
+                    folder_id,
+                    watermark_internal_date_ms=watermark_ms,
+                    top_resume_page_token=None,
+                    top_target_floor_ms=None,
+                    backfill_page_token=None,
+                    backfill_target_floor_ms=None,
+                    candidate_new_watermark_ms=None,
+                )
             elif needs_fresh_page1_sweep:
                 # Deep backfill finished in the same shift as an old mid-wave top resume,
                 # but this shift never swept from page 1! Advance watermark ONLY to the covered
@@ -2716,7 +2049,7 @@ def scan_mailbox_folder(
         "pages": top_pages_used + backfill_pages_used,
         "listed": listed_count,
         "more_unfetched": more_unfetched,
-        "cursor": None if stateless_cursors else ledger.get_cursor(mailbox_key, folder_id),
+        "cursor": ledger.get_cursor(mailbox_key, folder_id),
     }
 
 
@@ -2926,706 +2259,6 @@ def commit_staged_message(
     return {"ok": True, "stage_mask": cur_mask, "primary_meta": primary_meta}
 
 
-# ---------------------------------------------------------------------------
-# Shadow compare report (§3.2(3) items 1-2, §7.1(2) item 4)
-# ---------------------------------------------------------------------------
-
-
-def build_shadow_compare_report(
-    *,
-    shadow_items: Sequence[Mapping[str, Any]],
-    prod_items: Sequence[Mapping[str, Any]],
-    date_str: str,
-    period: str,
-    ingest_backend: str,
-    shadow_coverage: Mapping[str, Any] | None = None,
-    prod_coverage: Mapping[str, Any] | None = None,
-    shadow_failed_reads: int = 0,
-    prod_failed_reads: int = 0,
-    shift_succeeded: bool = False,
-    execution_id: str | None = None,
-) -> dict[str, Any]:
-    """Compare shadow-scanned Feishu messages against production messages without logging bodies.
-
-    ``all_green`` requires ALL of:
-      1. Both shadow and production scans completed without pagination truncation;
-      2. Zero detail fetch failures on both shadow and production paths;
-      3. Strict 1-to-1 pairing on unique IDs with zero duplicate conflicts, zero production-only
-         messages, zero feishu-only messages, zero body-hash diffs, zero image-count diffs,
-         and zero source-type routing diffs.
-    """
-    prod_list = list(prod_items)
-    prod_by_rfc: dict[str, list[int]] = {}
-    prod_no_rfc_by_sha: dict[str, list[int]] = {}
-    for idx, item in enumerate(prod_list):
-        rfc = normalize_rfc_message_id(str(item.get("rfc_message_id") or ""))
-        bsha = str(item.get("body_sha256") or "")
-        if rfc:
-            prod_by_rfc.setdefault(rfc, []).append(idx)
-        elif bsha:
-            prod_no_rfc_by_sha.setdefault(bsha, []).append(idx)
-
-    # Fold duplicate shadow items by (mailbox_key, feishu_message_id) ONLY when all 4 comparison
-    # fields match identically; any field conflict records `shadow_duplicate_message_conflict` and
-    # fails the shift. Each unique ID participates at most once in pairing.
-    deduped_shadow_items: list[Mapping[str, Any]] = []
-    seen_shadow_fps: dict[tuple[str, str], tuple[str, str, str, int]] = {}
-    shadow_duplicate_conflicts: list[dict[str, Any]] = []
-    shadow_missing_message_id = False
-    for s in shadow_items:
-        s_mb = str(s.get("mailbox_key") or "").strip()
-        s_mid = str(s.get("feishu_message_id") or "").strip()
-        if not s_mid:
-            shadow_missing_message_id = True
-        else:
-            skey = (s_mb, s_mid)
-            fp = (
-                str(s.get("body_sha256") or ""),
-                normalize_rfc_message_id(str(s.get("rfc_message_id") or "")),
-                str(s.get("source_type") or "").strip(),
-                int(s.get("image_count") or 0),
-            )
-            prev_fp = seen_shadow_fps.get(skey)
-            if prev_fp is not None:
-                if fp != prev_fp:
-                    _fp_dict = lambda t: {"body_sha256": t[0], "rfc_message_id": t[1], "source_type": t[2], "image_count": t[3]}
-                    shadow_duplicate_conflicts.append(
-                        {"mailbox_key": s_mb, "feishu_message_id": s_mid, "first": _fp_dict(prev_fp), "conflict": _fp_dict(fp)}
-                    )
-                continue
-            seen_shadow_fps[skey] = fp
-        deduped_shadow_items.append(s)
-
-    matched_by_rfc = 0
-    matched_by_sha256 = 0
-    hash_only_samples: list[dict[str, Any]] = []
-    body_hash_diff_samples: list[dict[str, Any]] = []
-    image_count_diffs: list[dict[str, Any]] = []
-    source_type_diffs: list[dict[str, Any]] = []
-    feishu_only: list[dict[str, Any]] = []
-    # Track matched production items 1-to-1 by entry index (each Gmail message ID is distinct),
-    # so one Feishu message can never offset two Gmail messages and vice versa.
-    matched_prod_indices: set[int] = set()
-    pending_no_rfc_by_sha: dict[str, list[Mapping[str, Any]]] = {}
-
-    for s in deduped_shadow_items:
-        s_rfc = normalize_rfc_message_id(str(s.get("rfc_message_id") or ""))
-        s_sha = str(s.get("body_sha256") or "")
-        s_img = int(s.get("image_count") or 0)
-        s_mid = str(s.get("feishu_message_id") or "")
-        s_mb = str(s.get("mailbox_key") or "")
-        s_src = str(s.get("source_type") or "").strip()
-
-        if s_rfc and s_rfc in prod_by_rfc:
-            rfc_candidates = prod_by_rfc[s_rfc]
-            unmatched_rfc = [idx for idx in rfc_candidates if idx not in matched_prod_indices]
-            if not unmatched_rfc:
-                feishu_only.append(
-                    {
-                        "mailbox_key": s_mb,
-                        "feishu_message_id": s_mid,
-                        "source_type": s_src,
-                        "dedupe_key": str(s.get("dedupe_key") or ""),
-                        "rfc_message_id": s_rfc,
-                        "internal_date_ms": int(s.get("internal_date_ms") or 0),
-                        "image_count": s_img,
-                        "reason": "rfc_candidates_exhausted",
-                    }
-                )
-                continue
-            matched_idx = unmatched_rfc[0]
-            p = prod_list[matched_idx]
-            matched_by_rfc += 1
-            matched_prod_indices.add(matched_idx)
-            p_src = str(p.get("source_type") or "").strip()
-            if s_src != p_src:
-                source_type_diffs.append(
-                    {
-                        "mailbox_key": s_mb,
-                        "feishu_message_id": s_mid,
-                        "prod_id": str(p.get("id") or ""),
-                        "rfc_message_id": s_rfc,
-                        "feishu_source_type": s_src,
-                        "prod_source_type": p_src,
-                    }
-                )
-            p_sha = str(p.get("body_sha256") or "")
-            if p_sha and s_sha and p_sha != s_sha:
-                body_hash_diff_samples.append(
-                    {
-                        "mailbox_key": s_mb,
-                        "feishu_message_id": s_mid,
-                        "rfc_message_id": s_rfc,
-                        "feishu_body_sha256": s_sha,
-                        "prod_body_sha256": p_sha,
-                    }
-                )
-            p_img = int(p.get("image_count") or 0)
-            if p_img != s_img:
-                image_count_diffs.append(
-                    {
-                        "mailbox_key": s_mb,
-                        "feishu_message_id": s_mid,
-                        "rfc_message_id": s_rfc,
-                        "feishu_images": s_img,
-                        "prod_images": p_img,
-                    }
-                )
-        elif s_sha and s_sha in prod_no_rfc_by_sha:
-            pending_no_rfc_by_sha.setdefault(s_sha, []).append(s)
-        else:
-            feishu_only.append(
-                {
-                    "mailbox_key": s_mb,
-                    "feishu_message_id": s_mid,
-                    "source_type": s_src,
-                    "dedupe_key": str(s.get("dedupe_key") or ""),
-                    "rfc_message_id": s_rfc,
-                    "internal_date_ms": int(s.get("internal_date_ms") or 0),
-                    "image_count": s_img,
-                }
-            )
-
-    def _record_no_rfc_pair(s: Mapping[str, Any], matched_idx: int) -> None:
-        nonlocal matched_by_sha256
-        p = prod_list[matched_idx]
-        matched_by_sha256 += 1
-        matched_prod_indices.add(matched_idx)
-        s_sha = str(s.get("body_sha256") or "")
-        s_img = int(s.get("image_count") or 0)
-        s_mid = str(s.get("feishu_message_id") or "")
-        s_mb = str(s.get("mailbox_key") or "")
-        s_src = str(s.get("source_type") or "").strip()
-        p_src = str(p.get("source_type") or "").strip()
-        if s_src != p_src:
-            source_type_diffs.append(
-                {
-                    "mailbox_key": s_mb,
-                    "feishu_message_id": s_mid,
-                    "prod_id": str(p.get("id") or ""),
-                    "body_sha256": s_sha,
-                    "feishu_source_type": s_src,
-                    "prod_source_type": p_src,
-                }
-            )
-        hash_only_samples.append(
-            {
-                "mailbox_key": s_mb,
-                "feishu_message_id": s_mid,
-                "prod_id": str(p.get("id") or ""),
-                "body_sha256": s_sha,
-                "reason": "no_rfc_message_id_matched_by_hash",
-            }
-        )
-        p_img = int(p.get("image_count") or 0)
-        if p_img != s_img:
-            image_count_diffs.append(
-                {
-                    "mailbox_key": s_mb,
-                    "feishu_message_id": s_mid,
-                    "body_sha256": s_sha,
-                    "feishu_images": s_img,
-                    "prod_images": p_img,
-                }
-            )
-
-    # Order-independent 1-to-1 pairing for no-RFC candidates within each body_sha256 bucket:
-    #   Pass 1: exact (body_sha256, source_type, image_count)
-    #   Pass 2: (body_sha256, source_type)
-    #   Pass 3: remaining body_sha256 (preferring matching image_count before fallback)
-    for bsha in sorted(pending_no_rfc_by_sha.keys()):
-        rem_shadow = sorted(
-            pending_no_rfc_by_sha[bsha],
-            key=lambda s: (
-                str(s.get("source_type") or "").strip(),
-                int(s.get("image_count") or 0),
-                str(s.get("mailbox_key") or "").strip(),
-                str(s.get("feishu_message_id") or "").strip(),
-            ),
-        )
-        rem_prod = sorted(
-            (idx for idx in prod_no_rfc_by_sha[bsha] if idx not in matched_prod_indices),
-            key=lambda idx: (
-                str(prod_list[idx].get("source_type") or "").strip(),
-                int(prod_list[idx].get("image_count") or 0),
-                str(prod_list[idx].get("id") or "").strip(),
-            ),
-        )
-        used_s: set[int] = set()
-        used_p: set[int] = set()
-
-        # Pass 1: exact source_type + image_count
-        for s_i, s in enumerate(rem_shadow):
-            s_src = str(s.get("source_type") or "").strip()
-            s_img = int(s.get("image_count") or 0)
-            match_p = next(
-                (
-                    idx
-                    for idx in rem_prod
-                    if idx not in used_p
-                    and str(prod_list[idx].get("source_type") or "").strip() == s_src
-                    and int(prod_list[idx].get("image_count") or 0) == s_img
-                ),
-                None,
-            )
-            if match_p is not None:
-                used_s.add(s_i)
-                used_p.add(match_p)
-                _record_no_rfc_pair(s, match_p)
-
-        # Pass 2: same source_type
-        for s_i, s in enumerate(rem_shadow):
-            if s_i in used_s:
-                continue
-            s_src = str(s.get("source_type") or "").strip()
-            match_p = next(
-                (
-                    idx
-                    for idx in rem_prod
-                    if idx not in used_p
-                    and str(prod_list[idx].get("source_type") or "").strip() == s_src
-                ),
-                None,
-            )
-            if match_p is not None:
-                used_s.add(s_i)
-                used_p.add(match_p)
-                _record_no_rfc_pair(s, match_p)
-
-        # Pass 3a: remaining with same image_count
-        for s_i, s in enumerate(rem_shadow):
-            if s_i in used_s:
-                continue
-            s_img = int(s.get("image_count") or 0)
-            match_p = next(
-                (
-                    idx
-                    for idx in rem_prod
-                    if idx not in used_p and int(prod_list[idx].get("image_count") or 0) == s_img
-                ),
-                None,
-            )
-            if match_p is not None:
-                used_s.add(s_i)
-                used_p.add(match_p)
-                _record_no_rfc_pair(s, match_p)
-
-        # Pass 3b: any remaining prod item with same body_sha256
-        for s_i, s in enumerate(rem_shadow):
-            if s_i in used_s:
-                continue
-            match_p = next((idx for idx in rem_prod if idx not in used_p), None)
-            if match_p is not None:
-                used_s.add(s_i)
-                used_p.add(match_p)
-                _record_no_rfc_pair(s, match_p)
-            else:
-                feishu_only.append(
-                    {
-                        "mailbox_key": str(s.get("mailbox_key") or ""),
-                        "feishu_message_id": str(s.get("feishu_message_id") or ""),
-                        "source_type": str(s.get("source_type") or "").strip(),
-                        "dedupe_key": str(s.get("dedupe_key") or ""),
-                        "rfc_message_id": normalize_rfc_message_id(str(s.get("rfc_message_id") or "")),
-                        "internal_date_ms": int(s.get("internal_date_ms") or 0),
-                        "image_count": int(s.get("image_count") or 0),
-                    }
-                )
-
-    prod_only: list[dict[str, Any]] = []
-    for idx, p in enumerate(prod_list):
-        if idx not in matched_prod_indices:
-            p_rfc = normalize_rfc_message_id(str(p.get("rfc_message_id") or ""))
-            p_sha = str(p.get("body_sha256") or "")
-            prod_only.append(
-                {
-                    "id": str(p.get("id") or ""),
-                    "source_type": str(p.get("source_type") or ""),
-                    "rfc_message_id": p_rfc,
-                    "body_sha256": p_sha,
-                }
-            )
-
-    def _parse_coverage_explicit(cov: Mapping[str, Any] | None) -> tuple[bool, bool, int]:
-        """Return ``(explicitly_present, more_unfetched, failed_reads)``; missing/malformed data is NOT complete."""
-        if not isinstance(cov, Mapping) or "more_unfetched" not in cov:
-            return False, True, 0
-        raw_more = cov.get("more_unfetched")
-        if not isinstance(raw_more, bool):
-            return False, True, 0
-        if "failed_reads" not in cov:
-            return False, True, 0
-        raw_failed = cov.get("failed_reads")
-        if isinstance(raw_failed, bool) or not isinstance(raw_failed, int) or raw_failed < 0:
-            return False, True, 0
-        more_flag = bool(
-            raw_more
-            or cov.get("truncated")
-            or cov.get("incomplete")
-            or (cov.get("complete") is False)
-        )
-        return True, more_flag, raw_failed
-
-    s_cov = dict(shadow_coverage) if isinstance(shadow_coverage, Mapping) else {}
-    p_cov = dict(prod_coverage) if isinstance(prod_coverage, Mapping) else {}
-    shadow_cov_present, shadow_more_unfetched, s_cov_failed = _parse_coverage_explicit(shadow_coverage)
-    prod_cov_present, prod_more_unfetched, p_cov_failed = _parse_coverage_explicit(prod_coverage)
-    eff_shadow_failed = max(int(shadow_failed_reads or 0), s_cov_failed)
-    eff_prod_failed = max(int(prod_failed_reads or 0), p_cov_failed)
-    shadow_scan_complete = shadow_cov_present and (not shadow_more_unfetched) and (eff_shadow_failed == 0)
-    prod_scan_complete = prod_cov_present and (not prod_more_unfetched) and (eff_prod_failed == 0)
-
-    raw_mailboxes = s_cov.get("mailboxes")
-    sanitized_mailboxes: dict[str, Any] = {}
-    agg_from_mailboxes: dict[str, int] = {}
-    if isinstance(raw_mailboxes, Mapping):
-        for mb_name, mb_val in raw_mailboxes.items():
-            if isinstance(mb_val, Mapping):
-                mb_copy = dict(mb_val)
-                if "read_error_codes" in mb_copy:
-                    clean_mb_codes = top_read_error_codes(mb_copy.get("read_error_codes"))
-                    if clean_mb_codes:
-                        mb_copy["read_error_codes"] = clean_mb_codes
-                        for code, cnt in clean_mb_codes.items():
-                            agg_from_mailboxes[code] = agg_from_mailboxes.get(code, 0) + cnt
-                    else:
-                        mb_copy.pop("read_error_codes", None)
-                sanitized_mailboxes[str(mb_name)] = mb_copy
-            else:
-                sanitized_mailboxes[str(mb_name)] = mb_val
-    agg_read_error_codes = top_read_error_codes(s_cov.get("read_error_codes"))
-    if not agg_read_error_codes and agg_from_mailboxes:
-        agg_read_error_codes = top_read_error_codes(agg_from_mailboxes)
-
-    failure_reasons: list[str] = []
-    if shadow_missing_message_id:
-        failure_reasons.append("shadow_item_missing_message_id")
-    if shadow_duplicate_conflicts:
-        failure_reasons.append("shadow_duplicate_message_conflict")
-    if not shadow_cov_present:
-        failure_reasons.append("shadow_coverage_missing")
-    elif shadow_more_unfetched:
-        failure_reasons.append("shadow_coverage_incomplete")
-    if not prod_cov_present:
-        failure_reasons.append("prod_coverage_missing")
-    elif prod_more_unfetched:
-        failure_reasons.append("prod_coverage_incomplete")
-    if eff_shadow_failed > 0:
-        failure_reasons.append("shadow_read_failed")
-        if agg_read_error_codes:
-            first_read_code = next(iter(agg_read_error_codes))
-            failure_reasons.append(f"shadow_read_failed:{first_read_code}")
-    if eff_prod_failed > 0:
-        failure_reasons.append("prod_read_failed")
-    if prod_only:
-        failure_reasons.append("prod_only_messages")
-    if feishu_only:
-        failure_reasons.append("feishu_only_messages")
-    if body_hash_diff_samples:
-        failure_reasons.append("body_hash_diff")
-    if image_count_diffs:
-        failure_reasons.append("image_count_diff")
-    if source_type_diffs:
-        failure_reasons.append("source_type_mismatch")
-
-    out_shadow_cov: dict[str, Any] = {
-        "explicit": shadow_cov_present,
-        "pages": int(s_cov.get("pages") or 0),
-        "listed": int(s_cov.get("listed") or 0),
-        "more_unfetched": shadow_more_unfetched,
-        "failed_reads": eff_shadow_failed,
-        "mailboxes": sanitized_mailboxes,
-    }
-    if agg_read_error_codes:
-        out_shadow_cov["read_error_codes"] = agg_read_error_codes
-    raw_empty_diags = s_cov.get("empty_body_diagnostics")
-    if isinstance(raw_empty_diags, list):
-        empty_body_diags = [d for d in raw_empty_diags if isinstance(d, dict)][:MAX_SHADOW_READ_ERROR_CODES]
-        if empty_body_diags:
-            out_shadow_cov["empty_body_diagnostics"] = empty_body_diags
-
-    all_green = not failure_reasons
-    return {
-        "schema": 2,
-        "rules_version": SHADOW_COMPARE_RULES_VERSION,
-        "date": date_str,
-        "period": period,
-        "ingest_backend": ingest_backend,
-        "generated_at": utc_now_iso(),
-        "shadow_total": len(deduped_shadow_items),
-        "prod_total": len(prod_items),
-        "matched_by_rfc": matched_by_rfc,
-        "matched_by_sha256": matched_by_sha256,
-        "hash_only_samples": hash_only_samples,
-        "body_hash_diff_samples": body_hash_diff_samples,
-        "image_count_diffs": image_count_diffs,
-        "source_type_diffs": source_type_diffs,
-        "shadow_duplicate_conflicts": shadow_duplicate_conflicts,
-        "feishu_only_messages": feishu_only,
-        "prod_only_messages": prod_only,
-        "shadow_coverage": out_shadow_cov,
-        "prod_coverage": {
-            "explicit": prod_cov_present,
-            "pages": int(p_cov.get("pages") or 0),
-            "listed": int(p_cov.get("listed") or 0),
-            "more_unfetched": prod_more_unfetched,
-            "failed_reads": eff_prod_failed,
-        },
-        "shadow_scan_complete": shadow_scan_complete,
-        "prod_scan_complete": prod_scan_complete,
-        "failed_reads": eff_shadow_failed,
-        "prod_failed_reads": eff_prod_failed,
-        "all_green_reasons": failure_reasons,
-        "all_green": all_green,
-        "shift_succeeded": bool(shift_succeeded),
-        "execution_id": str(execution_id or "").strip(),
-    }
-
-
-def is_shadow_report_eligible_green(
-    report: Mapping[str, Any],
-    *,
-    required_rules_version: int = SHADOW_COMPARE_RULES_VERSION,
-) -> bool:
-    """Return True iff a persisted shadow report represents a finalized, complete, all-green shift.
-
-    Requires BOTH coverage paths to carry ``explicit is True``, ``shift_succeeded is True``,
-    zero unmatched items on either side, zero duplicate conflicts, AND
-    ``rules_version >= required_rules_version``.
-    """
-    rv = report.get("rules_version")
-    if isinstance(rv, bool) or not isinstance(rv, int) or rv < int(required_rules_version):
-        return False
-    if report.get("all_green") is not True:
-        return False
-    if report.get("shift_succeeded") is not True:
-        return False
-    if report.get("shadow_scan_complete") is not True or report.get("prod_scan_complete") is not True:
-        return False
-    if int(report.get("failed_reads") or 0) > 0 or int(report.get("prod_failed_reads") or 0) > 0:
-        return False
-    s_cov = report.get("shadow_coverage")
-    p_cov = report.get("prod_coverage")
-    if not isinstance(s_cov, Mapping) or s_cov.get("more_unfetched") is not False:
-        return False
-    if s_cov.get("explicit") is not True or s_cov.get("truncated") or s_cov.get("incomplete"):
-        return False
-    if not isinstance(p_cov, Mapping) or p_cov.get("more_unfetched") is not False:
-        return False
-    if p_cov.get("explicit") is not True or p_cov.get("truncated") or p_cov.get("incomplete"):
-        return False
-    if (
-        report.get("prod_only_messages")
-        or report.get("feishu_only_messages")
-        or report.get("body_hash_diff_samples")
-        or report.get("shadow_duplicate_conflicts")
-    ):
-        return False
-    if report.get("image_count_diffs") or report.get("source_type_diffs"):
-        return False
-    return True
-
-
-def _enumerate_scheduled_shifts(
-    start_shift: tuple[str, str],
-    end_shift: tuple[str, str],
-) -> list[tuple[str, str]]:
-    """Enumerate every scheduled AM/PM shift from ``start_shift`` through ``end_shift`` inclusive."""
-    order = {"AM": 0, "PM": 1}
-    start_d = datetime.strptime(start_shift[0], "%Y-%m-%d").date()
-    end_d = datetime.strptime(end_shift[0], "%Y-%m-%d").date()
-    out: list[tuple[str, str]] = []
-    cur = start_d
-    while cur <= end_d:
-        ds = cur.isoformat()
-        for per in ("AM", "PM"):
-            if (ds, order[per]) < (start_shift[0], order[start_shift[1]]):
-                continue
-            if (ds, order[per]) > (end_shift[0], order[end_shift[1]]):
-                continue
-            out.append((ds, per))
-        cur += timedelta(days=1)
-    return out
-
-
-def _parse_utc_datetime(raw: Any) -> datetime | None:
-    if isinstance(raw, datetime):
-        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    if isinstance(raw, str) and raw.strip():
-        try:
-            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    return None
-
-
-def enumerate_cron_shift_occurrences(
-    schedules: Sequence[Mapping[str, Any]],
-    *,
-    start_dt: datetime,
-    as_of: datetime,
-    holiday_dates: set[str] | frozenset[str] | Sequence[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Enumerate every individual scheduled cron shift occurrence from ``start_dt`` through ``as_of`` inclusive.
-
-    Preserves exact ``scheduled_at`` (UTC) and ``automation_id`` for each cron fire time
-    without collapsing multiple scheduled fires on the same ``(date, period)``.
-    Non-scheduled days (e.g. weekends on ``1-5`` crons) and explicit ``holiday_dates`` are
-    omitted so off-days never count as missing reports.
-    """
-    from croniter import croniter
-
-    start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-    as_of_utc = as_of.astimezone(timezone.utc) if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)
-    if as_of_utc < start_utc:
-        return []
-    holidays = {str(d).strip() for d in (holiday_dates or ()) if str(d).strip()}
-    order = {"AM": 0, "PM": 1}
-    raw_occurrences: list[tuple[datetime, int, str, dict[str, Any]]] = []
-    for sched in schedules:
-        if not isinstance(sched, Mapping):
-            continue
-        per = str(sched.get("period") or "").strip().upper()
-        cron_expr = str(sched.get("cron_expression") or "").strip()
-        tz_name = str(sched.get("timezone") or "Asia/Hong_Kong").strip() or "Asia/Hong_Kong"
-        aid = str(sched.get("automation_id") or "").strip()
-        if per not in order or not cron_expr:
-            continue
-        tz = ZoneInfo(tz_name)
-        base_local = (start_utc - timedelta(seconds=1)).astimezone(tz)
-        it = croniter(cron_expr, base_local)
-        while True:
-            nxt = it.get_next(datetime)
-            nxt_local = nxt if nxt.tzinfo is not None else nxt.replace(tzinfo=tz)
-            nxt_utc = nxt_local.astimezone(timezone.utc)
-            if nxt_utc > as_of_utc:
-                break
-            if nxt_utc < start_utc:
-                continue
-            d_str = nxt_local.strftime("%Y-%m-%d")
-            if d_str in holidays:
-                continue
-            raw_occurrences.append(
-                (
-                    nxt_utc,
-                    order[per],
-                    aid,
-                    {
-                        "date": d_str,
-                        "period": per,
-                        "scheduled_at": nxt_utc,
-                        "automation_id": aid,
-                    },
-                )
-            )
-
-    raw_occurrences.sort(key=lambda item: (item[0], item[1], item[2]))
-    seen: set[tuple[str, datetime, str]] = set()
-    out: list[dict[str, Any]] = []
-    for fire_utc, _per_ord, aid, occ in raw_occurrences:
-        dedupe = (aid, fire_utc, occ["period"])
-        if dedupe not in seen:
-            seen.add(dedupe)
-            out.append(occ)
-    return out
-
-
-def enumerate_cron_shifts(
-    schedules: Sequence[Mapping[str, Any]],
-    *,
-    start_dt: datetime,
-    as_of: datetime,
-    holiday_dates: set[str] | frozenset[str] | Sequence[str] | None = None,
-) -> list[tuple[str, str]]:
-    """Enumerate actual scheduled AM/PM shift ``(date, period)`` entries for each cron occurrence."""
-    occs = enumerate_cron_shift_occurrences(
-        schedules,
-        start_dt=start_dt,
-        as_of=as_of,
-        holiday_dates=holiday_dates,
-    )
-    return [(o["date"], o["period"]) for o in occs]
-
-
-def _normalize_execution_outcomes(
-    execution_outcomes: Mapping[tuple[str, str], Any] | Sequence[Mapping[str, Any]] | None,
-) -> tuple[
-    dict[tuple[str, str], list[dict[str, Any]]] | None,
-    dict[str, dict[str, Any]] | None,
-    list[dict[str, Any]],
-    bool,
-]:
-    if execution_outcomes is None:
-        return None, None, [], False
-    by_shift: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    by_exec_id: dict[str, dict[str, Any]] = {}
-    all_records: list[dict[str, Any]] = []
-    has_structured = False
-    if isinstance(execution_outcomes, Mapping):
-        for k, v in execution_outcomes.items():
-            if not isinstance(k, tuple) or len(k) != 2:
-                continue
-            key = (str(k[0]).strip(), str(k[1]).strip().upper())
-            if isinstance(v, Mapping):
-                sched_dt = _parse_utc_datetime(v.get("scheduled_at"))
-                eid = str(v.get("execution_id") or v.get("automation_execution_id") or "").strip()
-                aid = str(v.get("automation_id") or "").strip()
-                if eid or sched_dt is not None or aid:
-                    has_structured = True
-                rec = {
-                    "date": key[0],
-                    "period": key[1],
-                    "status": str(v.get("status") or "").strip().lower(),
-                    "execution_id": eid,
-                    "automation_id": aid,
-                    "scheduled_at": sched_dt,
-                }
-            else:
-                rec = {
-                    "date": key[0],
-                    "period": key[1],
-                    "status": str(v or "").strip().lower(),
-                    "execution_id": "",
-                    "automation_id": "",
-                    "scheduled_at": None,
-                }
-            by_shift.setdefault(key, []).append(rec)
-            all_records.append(rec)
-            if rec["execution_id"]:
-                by_exec_id[rec["execution_id"]] = rec
-        return by_shift, by_exec_id, all_records, has_structured
-
-    has_structured = True
-    for item in execution_outcomes:
-        if not isinstance(item, Mapping):
-            continue
-        per = str(item.get("period") or "").strip().upper()
-        d_str = str(item.get("date") or "").strip()
-        sched_dt = _parse_utc_datetime(item.get("scheduled_at"))
-        if not d_str and sched_dt is not None:
-            tz_name = str(item.get("timezone") or "Asia/Hong_Kong").strip() or "Asia/Hong_Kong"
-            d_str = sched_dt.astimezone(ZoneInfo(tz_name)).strftime("%Y-%m-%d")
-        if not d_str or per not in ("AM", "PM"):
-            continue
-        rec = {
-            "date": d_str,
-            "period": per,
-            "status": str(item.get("status") or "").strip().lower(),
-            "execution_id": str(item.get("execution_id") or item.get("automation_execution_id") or "").strip(),
-            "automation_id": str(item.get("automation_id") or "").strip(),
-            "scheduled_at": sched_dt,
-        }
-        by_shift.setdefault((d_str, per), []).append(rec)
-        all_records.append(rec)
-        if rec["execution_id"]:
-            by_exec_id[rec["execution_id"]] = rec
-    return by_shift, by_exec_id, all_records, has_structured
-
-
 def candidate_emails_covered_by_formal(
     cand_doc: Mapping[str, Any] | None,
     formal_doc: Mapping[str, Any] | None,
@@ -3721,609 +2354,3 @@ def merge_missing_emails_into_formal(
         "priority_count": sum(1 for e in merged_emails if isinstance(e, Mapping) and e.get("is_priority")),
     }
     return merged, True
-
-
-def shadow_verdicts_dir(data_root: Path) -> Path:
-    return mail_ingest_state_dir(data_root) / "shadow_verdicts"
-
-
-def write_shadow_execution_verdict_to_dir(
-    verdict_dir: Path,
-    *,
-    execution_id: str,
-    verdict: str,
-    ok: bool,
-    all_green: bool,
-    report_written: bool,
-    reason: str | None = None,
-    all_green_reasons: Sequence[str] = (),
-    period: str = "",
-    date_str: str = "",
-    ingest_backend: str = "",
-    report_sha256: str = "",
-    rules_version: int = SHADOW_COMPARE_RULES_VERSION,
-) -> Path:
-    eid = str(execution_id or "").strip()
-    if not eid:
-        raise ValueError("execution_id is required to write shadow verdict")
-    safe_eid = re.sub(r"[^A-Za-z0-9_.-]+", "_", eid)[:64]
-    verdict_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(verdict_dir, 0o700)
-    out = verdict_dir / f"verdict_{safe_eid}.json"
-    clean_reasons = list(dict.fromkeys(str(r or "").strip()[:200] for r in (all_green_reasons or ()) if str(r or "").strip()))
-    clean_reason = str(reason or "").strip()[:200] or None
-    if clean_reason and clean_reason not in clean_reasons:
-        clean_reasons.insert(0, clean_reason)
-    payload = {
-        "schema": 1,
-        "rules_version": int(rules_version),
-        "execution_id": eid,
-        "period": str(period or "").strip().upper(),
-        "date": str(date_str or "").strip(),
-        "ingest_backend": str(ingest_backend or "").strip(),
-        "verdict": str(verdict or "unconfirmed").strip(),
-        "ok": bool(ok),
-        "all_green": bool(all_green),
-        "report_written": bool(report_written),
-        "reason": clean_reason,
-        "all_green_reasons": clean_reasons,
-        "report_sha256": str(report_sha256 or "").strip(),
-        "recorded_at": utc_now_iso(),
-    }
-    tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, out)
-    return out
-
-
-def write_shadow_execution_verdict(data_root: Path, **kwargs: Any) -> Path:
-    return write_shadow_execution_verdict_to_dir(shadow_verdicts_dir(data_root), **kwargs)
-
-
-def read_shadow_verdict_from_dir(verdict_dir: Path, execution_id: str) -> tuple[dict[str, Any] | None, str]:
-    eid = str(execution_id or "").strip()
-    if not eid:
-        return None, "missing"
-    path = verdict_dir / f"verdict_{re.sub(r'[^A-Za-z0-9_.-]+', '_', eid)[:64]}.json"
-    try:
-        if path.is_symlink():
-            return None, "corrupt"
-        if not path.exists():
-            return None, "missing"
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return None, "corrupt"
-    return (doc, "ok") if isinstance(doc, dict) else (None, "corrupt")
-
-
-def _verify_execution_verdict(
-    execution_id: str,
-    *,
-    verdict_dir: Path,
-    report_sha256: str,
-    min_rules_version: int,
-) -> list[str]:
-    """Verify the single authoritative verdict in ``verdict_dir`` matches ``report_sha256``."""
-    eid = str(execution_id or "").strip()
-    if not eid:
-        return []
-    reasons: list[str] = []
-    add = lambda r: reasons.append(s) if (s := str(r or "").strip()) and s not in reasons else None
-    vdoc, vstatus = read_shadow_verdict_from_dir(verdict_dir, eid)
-    if vstatus == "missing":
-        add("shadow_verdict_missing")
-        return reasons
-    if vstatus != "ok" or vdoc is None:
-        add("shadow_verdict_corrupt")
-        return reasons
-    if str(vdoc.get("execution_id") or "").strip() != eid:
-        add("shadow_verdict_execution_id_mismatch")
-    rv = vdoc.get("rules_version")
-    if isinstance(rv, bool) or not isinstance(rv, int) or rv < int(min_rules_version):
-        add("shadow_rules_version_outdated")
-    v_verdict = str(vdoc.get("verdict") or "").strip().lower()
-    if v_verdict != "green" or vdoc.get("ok") is not True or vdoc.get("all_green") is not True or vdoc.get("report_written") is not True:
-        add(str(vdoc.get("reason") or "").strip() or f"shadow_verdict_{v_verdict or 'unconfirmed'}")
-        for item in (vdoc.get("all_green_reasons") if isinstance(vdoc.get("all_green_reasons"), list) else ()):
-            add(item)
-    else:
-        v_sha = str(vdoc.get("report_sha256") or "").strip()
-        if not v_sha or not report_sha256 or v_sha != report_sha256:
-            add("shadow_verdict_report_mismatch")
-    return reasons
-
-
-def count_consecutive_green_shadow_shifts(
-    data_root: Path,
-    *,
-    required: int = 6,
-    expected_shifts: Sequence[tuple[str, str]] | None = None,
-    schedules: Sequence[Mapping[str, Any]] | None = None,
-    as_of: datetime | None = None,
-    holiday_dates: set[str] | frozenset[str] | Sequence[str] | None = None,
-    execution_outcomes: Mapping[tuple[str, str], Any] | Sequence[Mapping[str, Any]] | None = None,
-    ingest_backend: str | None = None,
-    min_rules_version: int = SHADOW_COMPARE_RULES_VERSION,
-) -> dict[str, Any]:
-    """Count trailing consecutive finalized all-green shifts in ``shadow_reports/`` (§7.2(3)).
-
-    Evaluates continuity against each exact scheduled cron occurrence (``automation_id`` +
-    ``scheduled_at`` fire timestamp from cron expression + IANA timezone via ``schedules`` +
-    ``as_of``, or explicit ``expected_shifts``), verifies each report's terminal execution
-    status and latest shadow execution verdict by ``execution_id``, and counts ONLY reports
-    produced under ``rules_version >= min_rules_version``.
-    """
-    rep_dir = mail_ingest_state_dir(data_root) / "shadow_reports"
-    verdict_dir = shadow_verdicts_dir(data_root)
-    period_order = {"AM": 0, "PM": 1}
-    reports_by_shift: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    reports_by_exec_id: dict[str, dict[str, Any]] = {}
-    report_sha_by_doc_id: dict[int, str] = {}
-    valid_keys: list[tuple[str, str]] = []
-    corrupt_count = 0
-
-    if rep_dir.is_dir():
-        for path in sorted(rep_dir.glob("shadow_*.json")):
-            try:
-                raw_bytes = path.read_bytes()
-                doc = json.loads(raw_bytes.decode("utf-8"))
-            except Exception:
-                corrupt_count += 1
-                continue
-            if not isinstance(doc, dict):
-                corrupt_count += 1
-                continue
-            d_str = str(doc.get("date") or "").strip()
-            p_str = str(doc.get("period") or "").strip().upper()
-            if len(d_str) != 10 or p_str not in period_order:
-                corrupt_count += 1
-                continue
-            try:
-                datetime.strptime(d_str, "%Y-%m-%d")
-            except ValueError:
-                corrupt_count += 1
-                continue
-            key = (d_str, p_str)
-            report_sha_by_doc_id[id(doc)] = hashlib.sha256(raw_bytes).hexdigest()
-            reports_by_shift.setdefault(key, []).append(doc)
-            doc_eid = str(doc.get("execution_id") or "").strip()
-            if doc_eid:
-                reports_by_exec_id[doc_eid] = doc
-            valid_keys.append(key)
-
-    valid_keys = sorted(set(valid_keys), key=lambda k: (k[0], period_order[k[1]]))
-    occurrences: list[dict[str, Any]]
-    if expected_shifts is not None:
-        occurrences = [
-            {
-                "date": str(d).strip(),
-                "period": str(p).strip().upper(),
-                "scheduled_at": None,
-                "automation_id": "",
-            }
-            for d, p in expected_shifts
-        ]
-    elif schedules is not None:
-        eff_as_of = as_of if as_of is not None else datetime.now(timezone.utc)
-        if eff_as_of.tzinfo is None:
-            eff_as_of = eff_as_of.replace(tzinfo=timezone.utc)
-        lookback_start = eff_as_of - timedelta(days=max(21, int(required) * 4))
-        if valid_keys:
-            earliest_dt = datetime.strptime(valid_keys[0][0], "%Y-%m-%d").replace(tzinfo=timezone.utc) - timedelta(days=1)
-            start_dt = min(earliest_dt, lookback_start)
-        else:
-            start_dt = lookback_start
-        occurrences = enumerate_cron_shift_occurrences(
-            schedules,
-            start_dt=start_dt,
-            as_of=eff_as_of,
-            holiday_dates=holiday_dates,
-        )
-    elif valid_keys:
-        occurrences = [
-            {
-                "date": d,
-                "period": p,
-                "scheduled_at": None,
-                "automation_id": "",
-            }
-            for d, p in _enumerate_scheduled_shifts(valid_keys[0], valid_keys[-1])
-        ]
-    else:
-        return {
-            "consecutive_green": 0,
-            "required": int(required),
-            "rules_version": int(min_rules_version),
-            "ingest_backend": str(ingest_backend or "").strip(),
-            "corrupt_reports": corrupt_count,
-            "ready_for_cutover": False,
-            "shifts": [],
-        }
-
-    outcomes_by_shift, outcomes_by_exec_id, all_outcome_recs, has_structured_outcomes = (
-        _normalize_execution_outcomes(execution_outcomes)
-    )
-    target_backend = str(ingest_backend or "").strip()
-    if not target_backend and valid_keys:
-        latest_docs = reports_by_shift.get(valid_keys[-1]) or []
-        latest_doc = latest_docs[-1] if latest_docs else {}
-        target_backend = str(latest_doc.get("ingest_backend") or "").strip()
-
-    streak = 0
-    shifts_summary: list[dict[str, Any]] = []
-
-    def _entry_base(occ_item: Mapping[str, Any]) -> dict[str, Any]:
-        entry: dict[str, Any] = {
-            "date": occ_item["date"],
-            "period": occ_item["period"],
-        }
-        if occ_item.get("scheduled_at") is not None:
-            entry["scheduled_at"] = occ_item["scheduled_at"].isoformat()
-        if occ_item.get("automation_id"):
-            entry["automation_id"] = occ_item["automation_id"]
-        return entry
-
-    for occ in occurrences:
-        d_str = occ["date"]
-        p_str = occ["period"]
-        occ_sched: datetime | None = occ["scheduled_at"]
-        occ_aid: str = occ["automation_id"]
-        shift_docs = reports_by_shift.get((d_str, p_str)) or []
-        doc: dict[str, Any] | None = None
-
-        if outcomes_by_shift is not None and has_structured_outcomes:
-            assert outcomes_by_exec_id is not None
-            if occ_sched is not None:
-                matching_sched_execs = [
-                    r
-                    for r in all_outcome_recs
-                    if r["period"] == p_str
-                    and (not occ_aid or r["automation_id"] == occ_aid)
-                    and r["scheduled_at"] is not None
-                    and r["scheduled_at"] == occ_sched
-                ]
-                if not matching_sched_execs:
-                    streak = 0
-                    if shift_docs:
-                        any_known = any(
-                            str(sd.get("execution_id") or "").strip() in outcomes_by_exec_id
-                            for sd in shift_docs
-                        )
-                        any_eid = any(str(sd.get("execution_id") or "").strip() for sd in shift_docs)
-                        if any_known:
-                            fail_reasons = ["execution_schedule_mismatch"]
-                        elif any_eid:
-                            fail_reasons = ["execution_id_mismatch"]
-                        else:
-                            fail_reasons = ["missing_report_execution_id"]
-                        all_g = bool(shift_docs[-1].get("all_green"))
-                    else:
-                        fail_reasons = ["missing_execution", "missing_shadow_report"]
-                        all_g = False
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": all_g,
-                            "reasons": fail_reasons,
-                        }
-                    )
-                    continue
-
-                matched_exec: dict[str, Any] | None = None
-                for cand in reversed(matching_sched_execs):
-                    cid = cand["execution_id"]
-                    if cid and cid in reports_by_exec_id:
-                        matched_exec = cand
-                        doc = reports_by_exec_id[cid]
-                        break
-                if matched_exec is None:
-                    matched_exec = matching_sched_execs[-1]
-                exec_status = str(matched_exec.get("status") or "").strip().lower()
-                if exec_status != "completed":
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")) if doc is not None else False,
-                            "reasons": [f"execution_{exec_status or 'incomplete'}"],
-                        }
-                    )
-                    continue
-                if doc is None:
-                    streak = 0
-                    if shift_docs:
-                        has_eid = any(str(sd.get("execution_id") or "").strip() for sd in shift_docs)
-                        miss_r = ["execution_id_mismatch"] if has_eid else ["missing_report_execution_id"]
-                        all_g = bool(shift_docs[-1].get("all_green"))
-                    else:
-                        miss_r = ["missing_shadow_report"]
-                        all_g = False
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": all_g,
-                            "reasons": miss_r,
-                        }
-                    )
-                    continue
-            else:
-                doc = shift_docs[-1] if shift_docs else None
-                if doc is None:
-                    streak = 0
-                    miss_reasons = ["missing_shadow_report"]
-                    if not outcomes_by_shift.get((d_str, p_str)):
-                        miss_reasons = ["missing_execution", "missing_shadow_report"]
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": False,
-                            "reasons": miss_reasons,
-                        }
-                    )
-                    continue
-                doc_eid = str(doc.get("execution_id") or "").strip()
-                if not doc_eid:
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": ["missing_report_execution_id"],
-                        }
-                    )
-                    continue
-                matched_exec = outcomes_by_exec_id.get(doc_eid)
-                if matched_exec is None:
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": ["execution_id_mismatch"],
-                        }
-                    )
-                    continue
-                if (
-                    matched_exec.get("date")
-                    and matched_exec.get("period")
-                    and (matched_exec["date"], matched_exec["period"]) != (d_str, p_str)
-                ):
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": ["execution_shift_mismatch"],
-                        }
-                    )
-                    continue
-                exec_status = str(matched_exec.get("status") or "").strip().lower()
-                if exec_status != "completed":
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": [f"execution_{exec_status or 'incomplete'}"],
-                        }
-                    )
-                    continue
-        else:
-            doc = shift_docs[-1] if shift_docs else None
-            if doc is None:
-                streak = 0
-                miss_reasons = ["missing_shadow_report"]
-                if outcomes_by_shift is not None and not outcomes_by_shift.get((d_str, p_str)):
-                    miss_reasons = ["missing_execution", "missing_shadow_report"]
-                shifts_summary.append(
-                    {
-                        **_entry_base(occ),
-                        "eligible_green": False,
-                        "all_green": False,
-                        "reasons": miss_reasons,
-                    }
-                )
-                continue
-            if outcomes_by_shift is not None:
-                shift_recs = outcomes_by_shift.get((d_str, p_str)) or []
-                if not shift_recs:
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": ["missing_execution"],
-                        }
-                    )
-                    continue
-                latest_status = str(shift_recs[-1].get("status") or "").strip().lower()
-                if latest_status != "completed":
-                    streak = 0
-                    shifts_summary.append(
-                        {
-                            **_entry_base(occ),
-                            "eligible_green": False,
-                            "all_green": bool(doc.get("all_green")),
-                            "reasons": [f"execution_{latest_status or 'incomplete'}"],
-                        }
-                    )
-                    continue
-
-        doc_backend = str(doc.get("ingest_backend") or "").strip()
-        if target_backend and doc_backend != target_backend:
-            streak = 0
-            shifts_summary.append(
-                {
-                    **_entry_base(occ),
-                    "eligible_green": False,
-                    "all_green": bool(doc.get("all_green")),
-                    "reasons": ["backend_mode_mismatch"],
-                }
-            )
-            continue
-        doc_eid_for_verdict = str(doc.get("execution_id") or "").strip()
-        verdict_reasons = _verify_execution_verdict(
-            doc_eid_for_verdict,
-            verdict_dir=verdict_dir,
-            report_sha256=report_sha_by_doc_id.get(id(doc), ""),
-            min_rules_version=min_rules_version,
-        )
-        rv = doc.get("rules_version")
-        rules_outdated = isinstance(rv, bool) or not isinstance(rv, int) or rv < int(min_rules_version)
-        eligible = (
-            (not verdict_reasons)
-            and (not rules_outdated)
-            and is_shadow_report_eligible_green(doc, required_rules_version=min_rules_version)
-        )
-        if eligible:
-            streak += 1
-        else:
-            streak = 0
-        reasons = list(doc.get("all_green_reasons") or [])
-        if rules_outdated and "shadow_rules_version_outdated" not in reasons:
-            reasons.insert(0, "shadow_rules_version_outdated")
-        for vr in verdict_reasons:
-            if vr not in reasons:
-                reasons.insert(0, vr)
-        if not eligible and not reasons:
-            if doc.get("shift_succeeded") is not True:
-                reasons.append("shift_not_succeeded")
-            else:
-                reasons.append("shadow_report_not_eligible")
-        shifts_summary.append(
-            {
-                **_entry_base(occ),
-                "eligible_green": eligible,
-                "all_green": bool(doc.get("all_green")) and not verdict_reasons and not rules_outdated,
-                "reasons": reasons,
-            }
-        )
-    return {
-        "consecutive_green": streak,
-        "required": int(required),
-        "rules_version": int(min_rules_version),
-        "ingest_backend": target_backend,
-        "corrupt_reports": corrupt_count,
-        "ready_for_cutover": streak >= int(required),
-        "shifts": shifts_summary,
-    }
-
-
-def build_failed_shadow_compare_report(
-    *,
-    date_str: str,
-    period: str,
-    ingest_backend: str,
-    reason: str,
-    prod_items: Sequence[Mapping[str, Any]] = (),
-    prod_coverage: Mapping[str, Any] | None = None,
-    shadow_coverage: Mapping[str, Any] | None = None,
-    shadow_failed_reads: int | None = None,
-    execution_id: str = "",
-    shift_succeeded: bool = True,
-) -> dict[str, Any]:
-    """Build a failed shadow-compare report while Gmail production finishes normally."""
-    clean_reason = str(reason or "shadow_failed").strip()[:200] or "shadow_failed"
-    if isinstance(shadow_coverage, Mapping):
-        raw_failed = (
-            shadow_failed_reads
-            if shadow_failed_reads is not None
-            else shadow_coverage.get("failed_reads", 0)
-        )
-        eff_failed = (
-            max(0, int(raw_failed))
-            if raw_failed is not None and not isinstance(raw_failed, bool)
-            else 0
-        )
-        eff_shadow_cov: dict[str, Any] = {
-            "pages": max(0, int(shadow_coverage.get("pages") or 0)),
-            "listed": max(0, int(shadow_coverage.get("listed") or 0)),
-            "more_unfetched": True,
-            "failed_reads": eff_failed,
-            "mailboxes": (
-                dict(shadow_coverage.get("mailboxes") or {})
-                if isinstance(shadow_coverage.get("mailboxes"), Mapping)
-                else {}
-            ),
-            "error": clean_reason,
-        }
-        raw_err_codes = top_read_error_codes(shadow_coverage.get("read_error_codes"))
-        if raw_err_codes:
-            eff_shadow_cov["read_error_codes"] = raw_err_codes
-        if shadow_coverage.get("empty_body_diagnostics"):
-            eff_shadow_cov["empty_body_diagnostics"] = shadow_coverage["empty_body_diagnostics"]
-    else:
-        eff_failed = (
-            max(0, int(shadow_failed_reads))
-            if shadow_failed_reads is not None and not isinstance(shadow_failed_reads, bool)
-            else 1
-        )
-        eff_shadow_cov = {
-            "pages": 0,
-            "listed": 0,
-            "more_unfetched": True,
-            "failed_reads": eff_failed,
-            "error": clean_reason,
-        }
-    report = build_shadow_compare_report(
-        shadow_items=[],
-        prod_items=prod_items,
-        date_str=date_str,
-        period=period,
-        ingest_backend=ingest_backend,
-        shadow_coverage=eff_shadow_cov,
-        prod_coverage=prod_coverage,
-        shadow_failed_reads=eff_failed,
-        shift_succeeded=shift_succeeded,
-        execution_id=execution_id,
-    )
-    reasons = [clean_reason] + [r for r in report.get("all_green_reasons", []) if r != clean_reason]
-    report["shadow_failed"] = True
-    report["shadow_error"] = clean_reason
-    report["shadow_scan_complete"] = False
-    report["all_green"] = False
-    report["all_green_reasons"] = reasons
-    return report
-
-
-def write_shadow_compare_report(
-    data_root: Path,
-    report: Mapping[str, Any],
-    *,
-    shift_succeeded: bool | None = None,
-) -> Path:
-    rep_dir = mail_ingest_state_dir(data_root) / "shadow_reports"
-    rep_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(rep_dir, 0o700)
-    payload = dict(report)
-    if shift_succeeded is not None:
-        payload["shift_succeeded"] = bool(shift_succeeded)
-    date_str = str(payload.get("date") or "unknown")
-    period = str(payload.get("period") or "AM")
-    exec_id = str(payload.get("execution_id") or "").strip()
-    if exec_id:
-        safe_eid = re.sub(r"[^A-Za-z0-9_.-]+", "_", exec_id)[:64]
-        out = rep_dir / f"shadow_{date_str}_{period}_{safe_eid}.json"
-    else:
-        out = rep_dir / f"shadow_{date_str}_{period}.json"
-    tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, ensure_ascii=False, indent=2)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, out)
-    return out

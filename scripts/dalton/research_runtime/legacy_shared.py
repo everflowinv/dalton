@@ -49,7 +49,7 @@ except ImportError:
 
 
 # ---------------------------------------------------------------------------
-# 1. Node CLI executable path resolution (`tmeet`, `gws`, `xreach`)
+# 1. Node CLI executable path resolution (`tmeet`, `xreach`)
 # ---------------------------------------------------------------------------
 
 
@@ -58,7 +58,7 @@ def default_node_tool_bin(
     *,
     research_home: Path,
 ) -> Path:
-    """Resolve default path for Node CLI tools (`xreach`, `tmeet`, `gws`).
+    """Resolve default path for Node CLI tools (`xreach`, `tmeet`).
 
     Search order matches legacy bridge:
     1. `<research_home>/tools/node/bin/<tool_name>`

@@ -76,9 +76,8 @@ THREAD_ID = "44444444-4444-4444-8444-444444444444"
 EXECUTION_ID = "55555555-5555-4555-8555-555555555555"
 BODY_HASH = "ab" * 32
 
-ALL_11_ROUTES: tuple[str, ...] = (
+ALL_10_ROUTES: tuple[str, ...] = (
     "/internal/market-digest/prepare",
-    "/internal/market-digest/shadow-compare",
     "/internal/market-digest/read",
     "/internal/market-digest/output/get",
     "/internal/market-digest/output/save",
@@ -91,7 +90,7 @@ ALL_11_ROUTES: tuple[str, ...] = (
 )
 
 STRICT_JSON_ROUTES: tuple[str, ...] = tuple(
-    p for p in ALL_11_ROUTES if p != "/internal/ai-finance/prepare-probe"
+    p for p in ALL_10_ROUTES if p != "/internal/ai-finance/prepare-probe"
 )
 
 ONE_MIB_ROUTES: tuple[str, ...] = (
@@ -102,7 +101,6 @@ ONE_MIB_ROUTES: tuple[str, ...] = (
 
 DEFAULT_CAP_ROUTES: tuple[str, ...] = (
     "/internal/market-digest/prepare",
-    "/internal/market-digest/shadow-compare",
     "/internal/market-digest/read",
     "/internal/market-digest/output/get",
     "/internal/market-digest/output/finalize",
@@ -141,7 +139,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, *, app_env: str = "dalton") -> N
             "DALTON_AI_FINANCE_CONFIG",
             "DALTON_AI_FINANCE_OWNER_USER_ID",
             "DALTON_AI_FINANCE_FIRST_REPORT_DATE",
-            "MARKET_DIGEST_SHADOW_SCAN_TIMEOUT_SECONDS",
             "GEMINI_API_KEY",
             "HTTP_PROXY",
             "HTTPS_PROXY",
@@ -336,7 +333,6 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
                     "DALTON_AI_FINANCE_FIRST_REPORT_DATE=2026-11-15",
                     "GEMINI_API_KEY=host-file-gemini-key",
                     "DALTON_BRIDGE_SUBPROCESS_PROXY=http://127.0.0.1:7891",
-                    "MARKET_DIGEST_SHADOW_SCAN_TIMEOUT_SECONDS=45",
                     # Disallowed keys must NOT enter os.environ
                     "DALTON_MARKET_DIGEST_RUN_SH=/tmp/ignored/run.sh",
                     "HTTP_PROXY=http://127.0.0.1:9999",
@@ -360,7 +356,6 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
         assert os.environ["DALTON_AI_FINANCE_OWNER_USER_ID"] == OWNER_ID
         assert os.environ["DALTON_AI_FINANCE_FIRST_REPORT_DATE"] == "2026-11-15"
         assert os.environ["DALTON_BRIDGE_SUBPROCESS_PROXY"] == "http://127.0.0.1:7891"
-        assert os.environ["MARKET_DIGEST_SHADOW_SCAN_TIMEOUT_SECONDS"] == "45"
         # Key absent from host file stays untouched (shared .env fallback preserved)
         assert os.environ["DALTON_BACKEND_INTERNAL_URL"] == "http://127.0.0.1:8123"
         # Disallowed keys never enter os.environ
@@ -463,8 +458,7 @@ def test_official_startup_writes_host_env_to_os_environ_normalizes_dirs_and_resp
             assert {"127.0.0.1", "localhost"} <= no_proxy_hosts
             assert child_env.get("no_proxy") == child_env.get("NO_PROXY")
 
-        # Unmodified market_digest_inputs reads shadow scan timeout & dirs from os.environ
-        assert md_inputs_mod._resolve_shadow_scan_timeout_seconds(prep_stub) == 45.0
+        # Unmodified market_digest_inputs reads data root dir from os.environ
         assert md_inputs_mod._research_data_root_for_config(prep_stub) == Path(expected_home)
 
         # Unmodified ai_finance_access.read_ai_finance_page reads owner from os.environ
@@ -570,7 +564,6 @@ def test_feishu_mail_callback_prefers_research_admin_token_with_bridge_fallback(
     monkeypatch.setattr(md_mod, "_load_market_digest_prepare_config", lambda _p: prep_stub)
 
     recorded_prepare: list[dict[str, Any]] = []
-    recorded_shadow: list[dict[str, Any]] = []
 
     def _capture_prepare(
         _config: Any,
@@ -595,60 +588,26 @@ def test_feishu_mail_callback_prefers_research_admin_token_with_bridge_fallback(
         )
         return {"ok": True, "usable": True, "preparation_status": "ready", "period": period}
 
-    def _capture_shadow(
-        _config: Any,
-        period: str,
-        execution_id: str,
-        *,
-        mail_bundle: dict[str, Any] | None = None,
-        backend_base_url: str = "",
-        admin_token: str = "",
-        shadow_failure: dict[str, Any] | None = None,
-        host_env_file: Path | None = None,
-    ) -> dict[str, Any]:
-        recorded_shadow.append(
-            {
-                "period": period,
-                "execution_id": execution_id,
-                "mail_bundle": mail_bundle,
-                "backend_base_url": backend_base_url,
-                "admin_token": admin_token,
-                "shadow_failure": shadow_failure,
-            }
-        )
-        return {"ok": True, "code": "ok"}
-
     monkeypatch.setattr(md_mod, "_call_prepare_execution_inputs", _capture_prepare)
-    monkeypatch.setattr(md_mod, "_call_run_shadow_compare_inputs", _capture_shadow)
 
     client = TestClient(app)
     feishu_prod_bundle = {
-        "mode": "user_only",
+        "mode": "dual_feishu",
         "run_mode": "production",
-        "production_source": "feishu_user_only",
+        "production_source": "feishu_mail",
         "shadow_source": None,
-        "ingest_backend": "feishu_user_only",
+        "ingest_backend": "feishu_mail",
         "mail_exchange_handle": "handle-123",
         "user_mailbox": {
             "access_token": "u-tok",
             "expires_at": time.time() + 3600,
             "mailbox_id": "me",
         },
-        "public_mailbox": None,
-    }
-    feishu_shadow_bundle = {
-        "mode": "user_only",
-        "run_mode": "shadow",
-        "production_source": "legacy_gws",
-        "shadow_source": "user_only",
-        "ingest_backend": "shadow_compare_user_only",
-        "mail_exchange_handle": "handle-456",
-        "user_mailbox": {
-            "access_token": "u-tok",
+        "public_mailbox": {
+            "tenant_access_token": "p-tok",
             "expires_at": time.time() + 3600,
-            "mailbox_id": "me",
+            "mailbox_id": "pub@example.com",
         },
-        "public_mailbox": None,
     }
 
     # Inbound auth rejects unknown admin token
@@ -679,19 +638,33 @@ def test_feishu_mail_callback_prefers_research_admin_token_with_bridge_fallback(
     assert len(recorded_prepare) == 1
     assert recorded_prepare[0]["admin_token"] == ADMIN_TOKEN
 
-    resp_shadow = client.post(
-        "/internal/market-digest/shadow-compare",
+    # Retired modes and shadow-compare route are rejected
+    retired_bundle = {
+        **feishu_prod_bundle,
+        "mode": "user_only",
+        "production_source": "retired_mode",
+        "ingest_backend": "retired_mode",
+        "public_mailbox": None,
+    }
+    resp_retired = client.post(
+        "/internal/market-digest/prepare",
         json={
             "schema_version": 2,
             "period": "AM",
             "automation_execution_id": EXECUTION_ID,
-            "mail_bundle": feishu_shadow_bundle,
+            "mail_bundle": retired_bundle,
         },
         headers=_admin_headers(),
     )
-    assert resp_shadow.status_code == 200, resp_shadow.text
-    assert len(recorded_shadow) == 1
-    assert recorded_shadow[0]["admin_token"] == ADMIN_TOKEN
+    assert resp_retired.status_code == 400
+    assert resp_retired.json()["code"] == "invalid_mail_bundle"
+
+    resp_shadow_gone = client.post(
+        "/internal/market-digest/shadow-compare",
+        json={"schema_version": 2, "period": "AM", "automation_execution_id": EXECUTION_ID},
+        headers=_admin_headers(),
+    )
+    assert resp_shadow_gone.status_code == 404
 
     # When DALTON_RESEARCH_ADMIN_TOKEN is unset, callback token is empty (no fallback)
     monkeypatch.delenv("DALTON_RESEARCH_ADMIN_TOKEN", raising=False)
@@ -705,7 +678,7 @@ def test_admin_token_auth_rejects_sandbox_mcp_token_on_all_11_routes(
     app = _make_host_app(tmp_path, monkeypatch)
     client = TestClient(app)
 
-    for path in ALL_11_ROUTES:
+    for path in ALL_10_ROUTES:
         resp_missing = client.post(path, json={})
         assert resp_missing.status_code == 401, (path, resp_missing.status_code, resp_missing.text)
 
@@ -736,7 +709,7 @@ def test_capability_disabled_returns_403_both_at_startup_and_dynamically(
     client = TestClient(app)
 
     enabled["fund_automations"] = False
-    for path in ALL_11_ROUTES:
+    for path in ALL_10_ROUTES:
         resp = client.post(path, json={}, headers=_admin_headers())
         assert resp.status_code == 403, (path, resp.status_code, resp.text)
         data = resp.json()
@@ -749,7 +722,7 @@ def test_capability_disabled_returns_403_both_at_startup_and_dynamically(
         extra_env={"DALTON_CAP_FUND_AUTOMATIONS": "false"},
     )
     client_off = TestClient(app_off)
-    for path in ALL_11_ROUTES:
+    for path in ALL_10_ROUTES:
         resp_off = client_off.post(path, json={}, headers=_admin_headers())
         assert resp_off.status_code == 403, (path, resp_off.status_code, resp_off.text)
         data_off = resp_off.json()
@@ -768,7 +741,7 @@ def test_draining_returns_503_on_all_11_routes(
     assert drain_resp.status_code == 200
     assert drain_resp.json()["draining"] is True
 
-    for path in ALL_11_ROUTES:
+    for path in ALL_10_ROUTES:
         resp = client.post(path, json={}, headers=_admin_headers())
         assert resp.status_code == 503, (path, resp.status_code, resp.text)
         data = resp.json()

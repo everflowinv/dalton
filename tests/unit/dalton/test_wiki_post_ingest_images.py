@@ -560,13 +560,12 @@ def test_wiki_images_hook_enqueues_pdf_and_docx_and_skips_other_suffixes(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date)
+        _ = (seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date)
         drain_calls.append((source, env))
         drain_done.set()
         return {"ok": True, "status": "ok"}
@@ -678,13 +677,12 @@ def test_wiki_images_hook_drain_env_injects_host_gemini_key_without_mutating_os_
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date)
+        _ = (seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date)
         assert source == "company-wiki"
         assert isinstance(env, dict)
         captured_envs.append(dict(env))
@@ -760,13 +758,12 @@ def test_research_host_runtime_pdf_ingest_triggers_wiki_images_hook(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date)
+        _ = (seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date)
         captured.append((source, env))
         drain_done.set()
         return {"ok": True, "status": "ok"}
@@ -831,14 +828,13 @@ def test_wiki_images_hook_reruns_drain_when_ingest_arrives_during_active_drain(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
         nonlocal call_count
-        _ = (source, seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date, env)
+        _ = (source, seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date, env)
         call_count += 1
         if call_count == 1:
             first_started.set()
@@ -901,13 +897,12 @@ def test_wiki_images_hook_retries_pending_drain_up_to_three_times_with_60s_delay
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (source, seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date, env)
+        _ = (source, seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date, env)
         drain_attempts.append(len(drain_attempts) + 1)
         if len(drain_attempts) == 4:
             all_done.set()
@@ -958,13 +953,12 @@ def test_wiki_images_hook_continues_partial_drain_while_it_makes_progress(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (source, seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date, env)
+        _ = (source, seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date, env)
         calls.append(1)
         if len(calls) >= len(results):
             done.set()
@@ -1001,13 +995,12 @@ def test_wiki_images_hook_partial_continuation_is_bounded(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (source, seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date, env)
+        _ = (source, seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date, env)
         calls.append(1)
         # Page cursor moved but this pass found no images.
         return {"ok": True, "status": "partial", "indexed": 0, "skipped": 0, "errors": 0}
@@ -1047,13 +1040,12 @@ def test_wiki_images_hook_logs_warning_with_safe_fields_only_on_drain_failure(
         seconds: int = 120,
         max_images: int = 48,
         proxy_ctx: Any = None,
-        legacy_gmail_only: bool = False,
         max_jobs: Any = None,
         max_discoveries: Any = None,
         usage_date: Any = None,
         env: Any = None,
     ) -> dict[str, Any]:
-        _ = (source, seconds, max_images, proxy_ctx, legacy_gmail_only, max_jobs, max_discoveries, usage_date, env)
+        _ = (source, seconds, max_images, proxy_ctx, max_jobs, max_discoveries, usage_date, env)
         try:
             return {
                 "ok": False,

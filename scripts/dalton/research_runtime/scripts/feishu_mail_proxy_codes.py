@@ -46,8 +46,6 @@ FEISHU_MAIL_PROXY_REASON_CODES = frozenset(
         "invalid_bridge_token",
         "invalid_mail_exchange_handle",
         "mail_exchange_handle_expired",
-        "mode_forbids_tenant_token",
-        "mode_forbids_user_token",
         "not_allowed",
         "public_mailbox_not_configured",
         # execution check

@@ -70,12 +70,16 @@ def mime_payload(msg):
     if msg.is_multipart():
         node['parts'] = [mime_payload(p) for p in msg.iter_parts()]
     else:
-        data = msg.get_payload(decode=True) or b''
-        if msg.get_content_maintype() == 'text':
-            try: data = data.decode(msg.get_content_charset() or 'utf-8', errors='replace').encode()
-            except LookupError: data = data.decode('utf-8', errors='replace').encode()
+        data = part_text(msg).encode() if msg.get_content_maintype() == 'text' else (msg.get_payload(decode=True) or b'')
         node['body']['data'] = base64.urlsafe_b64encode(data).decode()
     return node
+
+
+def part_text(part):
+    """Decode a text MIME part; an unknown declared charset falls back to UTF-8."""
+    data = part.get_payload(decode=True) or b''
+    try: return data.decode(part.get_content_charset() or 'utf-8', errors='replace')
+    except LookupError: return data.decode('utf-8', errors='replace')
 
 
 def article_url(text):
@@ -392,7 +396,19 @@ def main():
                 total += 1
                 msg = BytesParser(policy=policy.default).parsebytes(raw)
                 payload = {'payload': mime_payload(msg)}
-                mail = md.parse_email(payload); mail['_mime_payload'] = payload
+                # get_body skips attachments (Content-Disposition) as the MIME rules say.
+                plain = msg.get_body(preferencelist=('plain',))
+                body = part_text(plain) if plain is not None else ''
+                if not body.strip():
+                    html = msg.get_body(preferencelist=('html',))
+                    body = md._html_to_text(part_text(html)) if html is not None else ''
+                mail = {
+                    'from': str(msg.get('from', '')),
+                    'subject': str(msg.get('subject', '')),
+                    'date': str(msg.get('date', '')),
+                    'body': body,
+                    '_mime_payload': payload,
+                }
                 if not is_funda(mail): raise ValueError('unexpected_sender_in_mbox')
                 category=mail_category(mail);categories[category]=categories.get(category,0)+1
                 if category=='administrative':continue

@@ -397,7 +397,13 @@ def _write_config(layout: prep.Layout, path: Path, **overrides: Any) -> None:
 
 
 def _arm(layout: prep.Layout, runner: prep.RecordingRunner, *, quota_hit: bool) -> None:
-    document = prep._digest_document([prep._mail()], date_value=prep.DATE, period="AM")
+    import sqlite3
+
+    batch_id = f"AM/{prep.DATE}"
+    document = {
+        **prep._digest_document([prep._mail()], date_value=prep.DATE, period="AM"),
+        "mail_commit": {"batch_id": batch_id},
+    }
     tmtb_doc = prep._tmtb_document(
         [{"doc_id": "d1", "title": "Note", "text": "TMTB-FULL-TEXT"}],
         date_value=prep.DATE,
@@ -405,8 +411,21 @@ def _arm(layout: prep.Layout, runner: prep.RecordingRunner, *, quota_hit: bool) 
     )
     digest_path = layout.digest_path(prep.DATE, "AM")
     tmtb_path = layout.tmtb_path(prep.DATE, "AM")
+    vectors_db = digest_path.parent.parent / "vectors.db"
 
     def digest(_argv: list[str]) -> inputs.ChildResult:
+        vectors_db.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(vectors_db) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS email_batch_commits ("
+                "batch_id TEXT PRIMARY KEY, committed_at TEXT, date_str TEXT, period TEXT)"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO email_batch_commits (batch_id, committed_at, date_str, period) "
+                "VALUES (?, ?, ?, ?)",
+                (batch_id, f"{prep.DATE}T00:00:00+00:00", prep.DATE, "AM"),
+            )
+            conn.commit()
         prep._write_json(digest_path, document)
         return prep._child(
             prep._digest_stdout(
@@ -461,8 +480,30 @@ def _assert_no_host_leak(payload: Any, layout: prep.Layout | None = None) -> Non
             assert needle not in text
 
 
-def _prepare_request() -> dict[str, str]:
-    return {"period": "AM", "automation_execution_id": HOST_EXECUTION}
+def _prepare_request(*, automation_execution_id: str = HOST_EXECUTION) -> dict[str, Any]:
+    return {
+        "schema_version": 2,
+        "period": "AM",
+        "automation_execution_id": automation_execution_id,
+        "mail_bundle": {
+            "mode": "dual_feishu",
+            "run_mode": "production",
+            "production_source": "feishu_mail",
+            "shadow_source": None,
+            "ingest_backend": "feishu_mail",
+            "mail_exchange_handle": "h.sig",
+            "user_mailbox": {
+                "access_token": "u-at",
+                "expires_at": 1_900_000_000,
+                "mailbox_id": "me",
+            },
+            "public_mailbox": {
+                "tenant_access_token": "t-at",
+                "expires_at": 1_900_000_000,
+                "mailbox_id": "pub@example.com",
+            },
+        },
+    }
 
 
 async def _drive(
@@ -544,7 +585,12 @@ async def test_tool_uses_real_authorization_and_separate_budgets(
     assert call["timeout"] == 7260.0
     assert call["trust_env"] is False
     assert call["url"] == "http://bridge.invalid/internal/market-digest/prepare"
-    assert call["json"] == {"period": "AM", "automation_execution_id": EXECUTION}
+    assert call["json"] == {
+        "schema_version": 2,
+        "period": "AM",
+        "automation_execution_id": EXECUTION,
+        "reuse_only": True,
+    }
     assert call["headers"]["Authorization"] == f"Bearer {ADMIN_TOKEN}"
     assert call["headers"]["X-Dalton-Bridge-Token"] == ADMIN_TOKEN
     assert prepared["ok"] is True
@@ -765,6 +811,11 @@ async def test_config_mismatch_and_admin_gate(
 
     status, payload = await bridge.state.market_digest_routes.handle_prepare(
         {"period": "AM", "automation_execution_id": HOST_EXECUTION.upper()}
+    )
+    assert status == 400 and payload["code"] == "invalid_request"
+
+    status, payload = await bridge.state.market_digest_routes.handle_prepare(
+        _prepare_request(automation_execution_id=HOST_EXECUTION.upper())
     )
     assert status == 400 and payload["code"] == "invalid_automation_execution"
 

@@ -12,16 +12,16 @@ user-invocable: true
 
 各连接器按文档返回，使用 `document_id` 调对应连接器的 `read(document="...")`（或 `dalton_research_all.read(document="...")`），正文按 `params.offset/max_chars` 分页。邮件/TMTB 读取全部已存分块，但历史导入可能截断；原始邮件完整性不能由缓存推定。详见 workspace 的 `references/data-sources.md`。
 
-旧搜索名称已从模型目录收起，只兼容转发新版文档检索；新调用统一用独立研究连接器（`dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `dalton_research_all`）或宿主机 `data_gateway`；`digest/index/backfill` 和 TMTB 同步脚本及 cron 不变。统一检索不会抓新邮件、打 Gmail 标签、回填或重新生成摘要。
+旧搜索名称已从模型目录收起，只兼容转发新版文档检索；新调用统一用独立研究连接器（`dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai` / `dalton_research_all`）或宿主机 `data_gateway`；`digest/index/backfill` 和 TMTB 同步脚本及 cron 不变。统一检索不会抓新邮件、推进邮箱游标、回填或重新生成摘要。
 
 主会话独立连接器（`dalton_sales_notes` / `dalton_tmtb` / `dalton_funda_ai`）当前提供文本检索与正文分页读取（`read`）；图片检索（`params.media="images"`）、正文关联图片列表（`images`）及图片原件读取通过宿主机本地 `data_gateway` CLI 提供。在宿主机本地 `data_gateway` CLI 中，`params.media="images"` 只搜图，默认 `all` 搜图文，`text` 仅正文，用 `read image:<id>` 获取本地预览、原件路径与原文 ID，读邮件/TMTB 正文时 `images` 列出关联图片。引用图中数字前须核对原图，不从 embedding（向量相似度）分数推导数值。旧名称调用现在同样返回 `document_id/snippet`，通过 `read` 取正文。
 
-`digest` 在打 Gmail 标签前持久保存图片任务，正文结果写好后再处理图片；TMTB 既有同步命令会保存原 HTML/PDF 并索引其中图片。图片失败留队，不抹掉正文；上游额度耗尽时暂停 TMTB 图片抓取。无需新增 cron 或改调用路径；新增耗时有界，检查 `image_ingestion`，不为图片重跑 digest。维护与覆盖边界见 [图片维护说明](../../references/research-images.md)。
+`digest` 在提交批次前持久保存图片任务，正文结果写好后再处理图片；TMTB 既有同步命令会保存原 HTML/PDF 并索引其中图片。图片失败留队，不抹掉正文；上游额度耗尽时暂停 TMTB 图片抓取。无需新增 cron 或改调用路径；新增耗时有界，检查 `image_ingestion`，不为图片重跑 digest。维护与覆盖边界见 [图片维护说明](../../references/research-images.md)。
 
 ## Overview
 
 Automated pipeline for investment bank sales email processing:
-1. **Fetch** — Pull unprocessed sales emails from Gmail (GS, Jefferies, BofA)
+1. **Fetch** — Pull unprocessed sales emails from Feishu dual mailboxes (personal + public) via the host read-only proxy
 2. **Digest** — Output structured email data for AI analysis
 3. **Index** — Embed digest sections into vector DB
 4. **Search** — 统一入口检索原邮件；显式 layer=all 时加入历史日报摘要
@@ -46,22 +46,17 @@ Automated pipeline for investment bank sales email processing:
 ## Commands
 
 ### `digest --period AM|PM`
-Fetch new sales emails since last scan. Returns email bodies + metadata as JSON. Auto-indexes raw emails into Layer 1.
+生产环境的晨报（`AM`）与晚报（`PM`）班次由后端定时任务经研究宿主触发（宿主机通过 `--mail-proxy-stdin` 提供飞书双邮箱只读代理）；无需也不应直接手工运行 `run.sh digest`（查看状态与产出文件见文末「定时运行与结果查看」）。
 
-```bash
-bash skills/market-digest/run.sh digest --period AM
-bash skills/market-digest/run.sh --json digest --period PM
-```
+#### ⚠️ 每次 run 只跑一次 `digest`
 
-#### ⚠️ 抓取会消耗邮件：每次 run 只跑一次
-
-抓取成功后会给这批邮件打上 `📊 Sales/Research` 标签，Gmail 之后不再返回它们。因此：
+`digest` 通过飞书两个邮箱的只读代理读取邮件，并在两阶段提交成功后更新本地台账游标与去重表。因此：
 
 - 调用方（cron agent 或人）在一次任务里**最多执行一次** `digest`。
 - 正文入向量库通常耗时 30–90 秒；sales notes 与 FUNDA AI 图片队列各有 120 秒处理预算，单次网络调用可能稍超预算。**不要因为"看起来没反应"而重发**。
 - 怀疑上一次没成功时，不要重跑命令，直接看 `skills/market-digest/output/digest_<date>_<period>.json` 是否已存在。
 
-命令本身也做了兜底：同一 `date + period` 的输出文件存在时，新抓到的邮件会**并入**该文件（按 Gmail message id 去重，旧的在前），不会覆盖。上一次跑到一半死掉时，那批已被标记的邮件仍然留在文件里。
+命令本身也做了兜底：同一 `date + period` 的输出文件存在时，新抓到的邮件会**并入**该文件（按消息 ID 与跨通道去重表去重，旧的在前），不会覆盖。
 
 #### `digest` 返回的 status
 
@@ -135,18 +130,7 @@ bash skills/market-digest/run.sh backfill --file temp/export.mbox --dry-run  # p
 - `gc.collect()` every 100 messages for memory control
 
 ### `self-test`
-Verify gws CLI, Gmail auth, Gemini API key, embedding connectivity, vector DB.
-
-```bash
-bash skills/market-digest/run.sh self-test
-bash skills/market-digest/run.sh --json self-test
-```
-
-离线校验抓取合并逻辑（不连 Gmail、不发网络请求）：
-
-```bash
-skills/market-digest/venv/bin/python skills/market-digest/scripts/test_digest_idempotency.py
-```
+Verify Feishu dual-mailbox proxy connectivity, Gemini API key, embedding connectivity, vector DB (invoked via host passing `--mail-proxy-stdin`).
 
 ## 晨晚报输出格式
 
@@ -177,21 +161,21 @@ skills/market-digest/venv/bin/python skills/market-digest/scripts/test_digest_id
 `config.json`: email domains, priority senders, output channel, embedding model, section definitions. Copy `config.example.json` to `config.json` and fill in your own values.
 
 ## Dependencies
-- `gws` CLI (npm: `@googleworkspace/cli`)
+- 飞书两个邮箱（个人邮箱 + 公共邮箱，由宿主通过 `--mail-proxy-stdin` 只读代理接入）
 - `GEMINI_API_KEY` environment variable
-- Gmail OAuth scopes (via `gws auth login -s gmail`)
 
-## Cron Integration (Example)
-Schedule cron jobs to run digest automatically:
-- **AM**: Mon-Fri 09:00 → `bash skills/market-digest/run.sh digest --period AM`
-- **PM**: Mon-Fri 21:00 → `bash skills/market-digest/run.sh digest --period PM`
+## 定时运行与结果查看
 
-Cron prompt 里必须写清两件事：`digest` 一次 run 只能跑一次；无论走哪条路径，最后都要输出一行结束状态。空回复会被 runtime 记成任务失败，掩盖掉"邮件已消耗但摘要没写"的情况。
+生产环境的晨报（`AM`）与晚报（`PM`）班次由后端定时任务经研究宿主触发（宿主机通过 `--mail-proxy-stdin` 提供飞书双邮箱只读代理）；无需也不应直接手工运行 `run.sh digest`。
+
+- 查看运行状态：在网页「自动化」面板确认对应班次状态为 `completed`。
+- 查看产出文件：`$RESEARCH_HOME/skills/market-digest/output/digest_<日期>_<AM|PM>.json`（`mail_commit.ingest_backend` 为 `feishu_mail`）与 `$RESEARCH_HOME/state/funda-ai/originals/*.json`。
+- 故障排查见 `docs/dalton/OPERATIONS.md` §9。
 
 ## FUNDA AI 邮件
 
 - `digest` 同时抓取 `fundaai@substack.com` 的新邮件，先保存至独立 `state/funda-ai/index.sqlite` 和原件目录，再处理 embedding；不写入 sales notes 文本表。验证码、订阅和账单等非研究邮件不入研究索引、不进入日报。
-- `mail_fetch.more_unfetched/failed_reads` 标出分页上限或读取失败；未取完不能写成没有更多邮件，后续继续抓未标签邮件。
+- `mail_fetch.more_unfetched/failed_reads` 标出分页上限或读取失败；未取完不能写成没有更多邮件，后续班次继续按台账游标补收。
 - 输出 `emails[].source="funda-ai"`、`document_id` 和 `funda_ingestion`；`research_eligible=false` 的条目跳过。将研究邮件按主题并入既有栏目，引用末尾标「（FUNDA AI）」；来源清单列标题、日期。FUNDA AI 内容有增量就采用，不新设固定栏目，不把历史回填当成当日新稿。
-- 正文和摘要文件保存成功后才打既有 Gmail 标签；embedding 失败保留待处理状态，下一次 digest 自动续跑；图片单独有界处理。日报结束状态分别说明 FUNDA AI 收到数、正文入库与图片队列状态，不把命令 exit 0 当作全部入库完成。
+- 飞书两个邮箱与本地台账、去重表完成提交后更新游标；embedding 失败保留待处理状态，下一次 digest 自动续跑；图片单独有界处理。日报结束状态分别说明 FUNDA AI 收到数、正文入库与图片队列状态，不把命令 exit 0 当作全部入库完成。
 - 历史导入、验收与来源口径见 workspace 的 `references/funda-ai.md`。旧命令和 TMTB 路径保留。

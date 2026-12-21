@@ -982,3 +982,159 @@ def test_legacy_gmail_and_file_eml_queue_reading_unchanged(
     assert json.loads(file_job_path.read_text(encoding="utf-8"))["status"] == "complete"
     assert json.loads(gmail_job_path.read_text(encoding="utf-8"))["status"] == "complete"
 
+
+def test_gmail_attachment_download_removed_is_permanent_error() -> None:
+    assert (
+        research_image_ingest._classify_permanent_item_error(
+            ValueError("gmail_attachment_download_removed")
+        )
+        == "gmail_attachment_download_removed"
+    )
+
+
+def test_funda_ai_import_mbox_dry_run_parses_plain_html_and_admin(
+    tmp_path: Path,
+) -> None:
+    import os
+    import subprocess
+    import sys
+
+    mbox_path = tmp_path / "funda.mbox"
+    mbox_content = (
+        "From fundaai@substack.com Mon Dec 21 08:00:00 2026\n"
+        "From: FUNDA AI <fundaai@substack.com>\n"
+        "To: reader@example.com\n"
+        "Subject: Plain text note\n"
+        "Date: Mon, 21 Dec 2026 08:00:00 +0000\n"
+        "Content-Type: text/plain; charset=utf-8\n"
+        "\n"
+        "Plain body content for funda dry run.\n"
+        "\n"
+        "From fundaai@substack.com Mon Dec 21 09:00:00 2026\n"
+        "From: FUNDA AI <fundaai@substack.com>\n"
+        "To: reader@example.com\n"
+        "Subject: HTML only note\n"
+        "Date: Mon, 21 Dec 2026 09:00:00 +0000\n"
+        "Content-Type: text/html; charset=utf-8\n"
+        "\n"
+        "<html><body><p>HTML body content for funda dry run.</p></body></html>\n"
+        "\n"
+        "From fundaai@substack.com Mon Dec 21 10:00:00 2026\n"
+        "From: FUNDA AI <fundaai@substack.com>\n"
+        "To: reader@example.com\n"
+        "Subject: Your verification code\n"
+        "Date: Mon, 21 Dec 2026 10:00:00 +0000\n"
+        "Content-Type: text/plain; charset=utf-8\n"
+        "\n"
+        "123456\n"
+    )
+    mbox_path.write_text(mbox_content, encoding="utf-8")
+
+    funda_script = (
+        REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts" / "funda_ai.py"
+    )
+    env = {
+        **os.environ,
+        "DALTON_RESEARCH_HOME": str(tmp_path),
+    }
+    proc = subprocess.run(
+        [sys.executable, str(funda_script), "--json", "import-mbox", "--file", str(mbox_path), "--dry-run"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    out = json.loads(proc.stdout)
+    assert out["ok"] is True
+    assert out["dry_run"] is True
+    assert out["parsed_messages"] == 3
+    assert out["accepted"] == 2
+    assert out["body_chars"] > 0
+    assert out["categories"] == {"post": 2, "administrative": 1}
+    assert out["first_date"] == "2026-12-21T08:00:00+00:00"
+    assert out["last_date"] == "2026-12-21T09:00:00+00:00"
+
+
+def test_funda_ai_import_mbox_unknown_charset_falls_back_to_utf8(
+    tmp_path: Path,
+) -> None:
+    import os
+    import subprocess
+    import sys
+
+    mbox_path = tmp_path / "funda_unknown_charset.mbox"
+    mbox_content = (
+        "From fundaai@substack.com Mon Dec 21 08:00:00 2026\n"
+        "From: FUNDA AI <fundaai@substack.com>\n"
+        "To: reader@example.com\n"
+        "Subject: Unknown charset note\n"
+        "Date: Mon, 21 Dec 2026 08:00:00 +0000\n"
+        "Content-Type: text/plain; charset=x-unknown\n"
+        "\n"
+        "Plain body with unknown charset should not raise LookupError.\n"
+    )
+    mbox_path.write_text(mbox_content, encoding="utf-8")
+
+    funda_script = (
+        REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts" / "funda_ai.py"
+    )
+    env = {
+        **os.environ,
+        "DALTON_RESEARCH_HOME": str(tmp_path),
+    }
+    proc = subprocess.run(
+        [sys.executable, str(funda_script), "--json", "import-mbox", "--file", str(mbox_path), "--dry-run"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    out = json.loads(proc.stdout)
+    assert out["ok"] is True
+    assert out["parsed_messages"] == 1
+    assert out["accepted"] == 1
+    assert out["body_chars"] > 0
+
+
+def test_funda_ai_import_mbox_skips_unnamed_attachment_body(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    attachment_text = "ATTACHMENT " * 200
+    mbox_path = tmp_path / "funda_attachment.mbox"
+    mbox_path.write_text(
+        "From fundaai@substack.com Mon Dec 21 08:00:00 2026\n"
+        "From: FUNDA AI <fundaai@substack.com>\n"
+        "To: reader@example.com\n"
+        "Subject: Attachment note\n"
+        "Date: Mon, 21 Dec 2026 08:00:00 +0000\n"
+        "MIME-Version: 1.0\n"
+        'Content-Type: multipart/mixed; boundary="b1"\n'
+        "\n"
+        "--b1\n"
+        "Content-Type: text/html; charset=utf-8\n"
+        "\n"
+        "<p>HTML body is the real note.</p>\n"
+        "--b1\n"
+        "Content-Type: text/plain; charset=utf-8\n"
+        "Content-Disposition: attachment\n"
+        "\n"
+        f"{attachment_text}\n"
+        "--b1--\n",
+        encoding="utf-8",
+    )
+    funda_script = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts" / "funda_ai.py"
+    proc = subprocess.run(
+        [sys.executable, str(funda_script), "--json", "import-mbox", "--file", str(mbox_path), "--dry-run"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "DALTON_RESEARCH_HOME": str(tmp_path)},
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    out = json.loads(proc.stdout)
+    assert out["accepted"] == 1
+    assert 0 < out["body_chars"] < len(attachment_text)

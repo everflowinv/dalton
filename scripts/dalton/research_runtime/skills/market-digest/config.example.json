@@ -15,11 +15,6 @@
       "Sender Name 2"
     ]
   },
-  "gmail": {
-    "label_name": "📊 Sales/Research",
-    "label_id": "",
-    "max_results": 50
-  },
   "output": {
     "discord_channel_id": "",
     "daily_log_dir": "market-memory"

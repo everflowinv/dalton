@@ -346,9 +346,9 @@ async def test_five_tools_send_no_request_when_fund_automations_disabled(
 def _sample_handle_claims() -> dict[str, Any]:
     now_ts = int(datetime.now(UTC).timestamp())
     return {
-        "mode": "public_only",
+        "mode": "dual_feishu",
         "run_mode": "production",
-        "ingest_backend": "legacy_gws_plus_feishu_public",
+        "ingest_backend": "feishu_mail",
         "user_id": str(uuid.uuid4()),
         "workspace_id": str(uuid.uuid4()),
         "thread_id": str(uuid.uuid4()),
@@ -356,8 +356,8 @@ def _sample_handle_claims() -> dict[str, Any]:
         "automation_id": str(uuid.uuid4()),
         "execution_id": str(uuid.uuid4()),
         "period": "AM",
-        "bound_provider_account_id": "",
-        "bound_auth_epoch": 0,
+        "bound_provider_account_id": "ou_owner_test",
+        "bound_auth_epoch": 1,
         "iat": now_ts,
         "exp": now_ts + 3600,
     }
@@ -486,13 +486,17 @@ def test_host_mail_callback_token_priority_and_uds_proxy_headers(
         return 200, {"ok": True}
 
     bundle = {
-        "mode": "public_only",
+        "mode": "dual_feishu",
         "run_mode": "production",
-        "ingest_backend": "legacy_gws_plus_feishu_public",
-        "production_source": "legacy_gws_plus_feishu_public",
+        "ingest_backend": "feishu_mail",
+        "production_source": "feishu_mail",
         "shadow_source": None,
         "mail_exchange_handle": "h.sig",
-        "user_mailbox": None,
+        "user_mailbox": {
+            "access_token": "user-tok",
+            "expires_at": 100.0,
+            "mailbox_id": "me",
+        },
         "public_mailbox": {
             "tenant_access_token": "tenant-tok",
             "expires_at": 100.0,
