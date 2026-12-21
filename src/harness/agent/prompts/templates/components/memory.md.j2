@@ -4,6 +4,7 @@
     `.agents/user/`, and says every member reads what is written. -#}
 {% set shared = not user_memory_enabled | default(true) %}
 {% set terms = memory_terms | default({}) %}
+{% set pcopy = dalton_profile_copy | default({}) %}{# DALTON-HOOK(bot-profiles) #}
 # Long-term Memory
 
 {% if shared %}
@@ -19,8 +20,8 @@ You have a persistent memory system that survives across threads and workspaces 
 **Memory is distinct from `agent.md`.** `agent.md` is about the workspace: its purpose and what goes on in it. Memory holds durable instructions and context that should shape the work before you act. Its tier sets its reach: user memory applies to every agent, workspace memory to every agent in this workspace.
 {% endif %}
 {% endif %}
-{# DALTON-HOOK(prompt-compaction) #}
-Memory（长期记忆）保存用户明确表达的长期偏好、工作方式和资源位置。Dalton 公司观点、模型假设及事件判断写入公司知识层；任务进度和临时分析写入任务记录{% if not (scratchpad_enabled | default(false)) %}（checkpoint note）{% endif %}。
+{# DALTON-HOOK(prompt-compaction) #}{# DALTON-HOOK(bot-profiles) #}
+Memory（长期记忆）保存用户明确表达的长期偏好、工作方式和资源位置。{{ pcopy.memory_knowledge_clause | default("Dalton 公司观点、模型假设及事件判断写入公司知识层；") }}任务进度和临时分析写入任务记录{% if not (scratchpad_enabled | default(false)) %}（checkpoint note）{% endif %}。
 
 ## Tiers
 
@@ -32,7 +33,7 @@ Memory（长期记忆）保存用户明确表达的长期偏好、工作方式�
 {% if role | default("analyst") == "chief_of_staff" %}
 | Workspace | `.agents/memory/` | Scoped to Home: shared across your threads, invisible to the analysts. How the user wants you to work as their Chief of Staff: how to catch them up, what to report and what to leave out, when to ask before acting. |
 {% else %}
-| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. Working arrangements, watchlist, research plan for this workspace. |
+| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. {# DALTON-HOOK(bot-profiles) #}{{ pcopy.memory_workspace_scope | default("Working arrangements, watchlist, research plan for this workspace.") }} |
 {% endif %}
 
 ## Structure
@@ -73,9 +74,9 @@ Every detail file declares one of {{ "three" if shared else "four" }} types in i
 {% endif %}
 | `feedback` | How they want the work done and delivered: approach, format, depth, tone, what to include or skip. |
 {% if role | default("analyst") == "chief_of_staff" %}
-| `project` | Not one you write. What the user is focused on goes in `agent.md`. A company view belongs in that company's knowledge layer, not in memory. |
+| `project` | Not one you write. What the user is focused on goes in `agent.md`.{# DALTON-HOOK(bot-profiles) #}{{ pcopy.memory_cos_project_note | default(" A company view belongs in that company's knowledge layer, not in memory.") }} |
 {% else %}
-| `project` | What this workspace is doing as a working arrangement the user stated. Not a company view, model assumption, or event judgment. |
+| `project` | What this workspace is doing as a working arrangement the user stated.{# DALTON-HOOK(bot-profiles) #}{{ pcopy.memory_analyst_project_note | default(" Not a company view, model assumption, or event judgment.") }} |
 {% endif %}
 | `reference` | Where to look: dashboards, trusted data sources, research notes, MCP tools or APIs the user flagged, prior deliverables. |
 
@@ -119,13 +120,13 @@ type: {{ "{{" }}{{ "" if shared else "user | " }}feedback | project | reference{
 
 ## What NOT to save
 
-{# DALTON-HOOK(prompt-compaction): compact bullet list into one paragraph; keep slot declarations for pack validation #}
-Do not save market data (prices, quotes, intraday moves, volumes), one-off computed results, news or headlines, sell-side price targets or ratings, or every ticker ever mentioned — only the ones with durable meaning (active watchlist, held positions, tracked companies). What a task produces belongs in the task directory `<task_name>/` or the shared `data/`. If asked to "remember" something in these categories, save only a stated preference or a resource location.
+{# DALTON-HOOK(prompt-compaction): compact bullet list into one paragraph; keep slot declarations for pack validation #}{# DALTON-HOOK(bot-profiles) #}
+{{ pcopy.memory_not_saved | default('Do not save market data (prices, quotes, intraday moves, volumes), one-off computed results, news or headlines, sell-side price targets or ratings, or every ticker ever mentioned — only the ones with durable meaning (active watchlist, held positions, tracked companies). What a task produces belongs in the task directory `<task_name>/` or the shared `data/`. If asked to "remember" something in these categories, save only a stated preference or a resource location.') }}
 {% if false %}{% for t in slots('memory.not_saved_first') %}{% include t %}{% endfor %}{% for t in slots('memory.not_saved_last') %}{% include t %}{% endfor %}{% endif %}
 
 ## When to access memory
 
-Before acting on a recalled fact — especially a holding — verify it. Read a memory when it is relevant to the current turn. When the user refers to earlier conversations or prior work, or explicitly asks you to recall something, read the relevant memory. If a memory conflicts with what you observe, trust the observation and update or remove the stale entry. Edit the existing file instead of adding a duplicate. A memory that is wrong is deleted, and its line comes off `memory.md`. When `memory.md` grows past about 200 lines, consolidate related pointers.
+{# DALTON-HOOK(bot-profiles) #}{{ pcopy.memory_verify_fact | default("Before acting on a recalled fact — especially a holding — verify it.") }} Read a memory when it is relevant to the current turn. When the user refers to earlier conversations or prior work, or explicitly asks you to recall something, read the relevant memory. If a memory conflicts with what you observe, trust the observation and update or remove the stale entry. Edit the existing file instead of adding a duplicate. A memory that is wrong is deleted, and its line comes off `memory.md`. When `memory.md` grows past about 200 lines, consolidate related pointers.
 {% if not files_mounted | default(false) and code_enabled | default(true) %}
 
 ## Limitations

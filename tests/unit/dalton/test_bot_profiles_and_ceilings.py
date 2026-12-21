@@ -640,6 +640,11 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
 
     with parts.scope(installed_all, ceiling=None):
         user_profile_default = loader.render("components/user_profile.md.j2", **profile_kwargs)
+        analyst_default_prompt = loader.render(
+            "system.md.j2",
+            role="analyst",
+            research_writing_enabled=True,
+        )
         cos_default_prompt = loader.render(
             "system.md.j2",
             role="chief_of_staff",
@@ -705,6 +710,34 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
     assert "company_workspace_exists" in cos_default_prompt
     assert "受覆盖单元管理的任务" in cos_default_prompt
 
+    # Memory and citation rules follow finance_profile_active
+    for prompt_gen in (analyst_prompt, cos_prompt):
+        assert "Dalton 公司观点、模型假设及事件判断写入公司知识层" not in prompt_gen
+        assert "Do not save market data" not in prompt_gen
+        assert "sell-side price targets" not in prompt_gen
+        assert "随口提及" not in prompt_gen
+        assert "especially a holding" not in prompt_gen
+        assert "Before acting on a recalled fact, verify it." in prompt_gen
+        assert "不要保存一次性计算结果" in prompt_gen
+        assert "没有长期用途的临时信息" in prompt_gen
+        assert "任务进度和临时分析写入任务记录" in prompt_gen
+        assert "Dalton 正式报告使用" not in prompt_gen
+        assert "同一份交付物采用一种引用格式" in prompt_gen
+    assert "watchlist, research plan" not in analyst_prompt
+    assert "Working arrangements and ongoing plans for this workspace." in analyst_prompt
+    assert "Not a company view, model assumption, or event judgment." not in analyst_prompt
+    assert "A company view belongs in that company's knowledge layer" not in cos_prompt
+
+    for prompt_def in (analyst_default_prompt, cos_default_prompt):
+        assert "Dalton 公司观点、模型假设及事件判断写入公司知识层" in prompt_def
+        assert "Do not save market data" in prompt_def
+        assert "especially a holding" in prompt_def
+        assert "resource location.\n\n## When to access memory\n" in prompt_def
+        assert "Dalton 正式报告使用" in prompt_def
+    assert "watchlist, research plan" in analyst_default_prompt
+    assert "Not a company view, model assumption, or event judgment." in analyst_default_prompt
+    assert "A company view belongs in that company's knowledge layer" in cos_default_prompt
+
     for dm in (cached_pruned, static_pruned, direct_pruned):
         for forbidden in (
             "dalton_macro",
@@ -718,6 +751,56 @@ def test_general_profile_prompts_and_data_map_prune_finance_content(deploy):
         ):
             assert forbidden not in dm, forbidden
         assert "未接直连，切勿以为已核查。" in dm
+
+
+@finance
+@pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
+@pytest.mark.parametrize("guidance", ["lean", "detailed"])
+def test_finance_profile_memory_and_citation_render_verbatim_with_runtime_jinja(
+    deploy,
+    role: str,
+    guidance: str,
+):
+    """Finance profile (explicit True or omitted) and fallback defaults match runtime Jinja output verbatim."""
+    from harness.agent.prompts.loader import PromptLoader
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    loader = PromptLoader()
+    rendering = loader._build_rendering(installed_all)
+    # Verify runtime Jinja options match src/harness/agent/prompts/loader.py:131-138.
+    assert rendering.env.trim_blocks is True
+    assert rendering.env.lstrip_blocks is True
+    assert rendering.env.keep_trailing_newline is True
+
+    mem_ctx = {
+        "role": role,
+        "user_memory_enabled": True,
+        "scratchpad_enabled": False,
+        "files_mounted": False,
+        "code_enabled": True,
+    }
+    cit_ctx = {"role": role, "guidance": guidance}
+
+    with parts.scope(installed_all, ceiling=None):
+        mem_true = loader.render("components/memory.md.j2", finance_profile_active=True, **mem_ctx)
+        mem_omitted = loader.render("components/memory.md.j2", **mem_ctx)
+        cit_true = loader.render("components/citation_rules.md.j2", finance_profile_active=True, **cit_ctx)
+        cit_omitted = loader.render("components/citation_rules.md.j2", **cit_ctx)
+
+    # Upstream path without Dalton context (dalton_profile_copy omitted) renders identical default copy.
+    mem_fallback = rendering.env.get_template("components/memory.md.j2").render(
+        **rendering.defaults, **mem_ctx
+    )
+    cit_fallback = rendering.env.get_template("components/citation_rules.md.j2").render(
+        **rendering.defaults, **cit_ctx
+    )
+
+    assert mem_true == mem_omitted == mem_fallback
+    assert cit_true == cit_omitted == cit_fallback
+    # Guard against trim_blocks=True eating the blank line before "## When to access memory".
+    assert "resource location.\n\n## When to access memory\n" in mem_true
+    assert "Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。" in cit_true
 
 
 @finance

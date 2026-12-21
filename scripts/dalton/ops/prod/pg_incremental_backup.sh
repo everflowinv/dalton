@@ -23,6 +23,8 @@ OPS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="${DALTON_REPO_ROOT:-$(cd "${SCRIPT_DIR}/../../../.." && pwd)}"
 BACKUP_LIB="${OPS_DIR}/backup_lib.py"
 INCR_LIB="${REPO_ROOT}/scripts/standalone/pg_incremental_lib.py"
+# shellcheck source=scripts/dalton/ops/prod/_dotenv.sh
+source "${SCRIPT_DIR}/_dotenv.sh"
 
 MODE="auto"
 TAG="scheduled"
@@ -147,35 +149,26 @@ fi
 
 cd "${REPO_ROOT}"
 
+PG_INCR_BACKUP_DOTENV_KEYS=(
+  DB_USER
+  DB_PASSWORD
+  DB_NAME
+  PG_HOST_PORT
+  POSTGRES_USER
+  POSTGRES_PASSWORD
+  POSTGRES_DB
+)
+
 # Load only PostgreSQL connection keys from repo `.env` via python-dotenv when available.
 if [[ "${DALTON_BACKUP_LOAD_ENV:-1}" == "1" ]] && [[ -f "${REPO_ROOT}/.env" ]] && [[ ! -L "${REPO_ROOT}/.env" ]]; then
   if "${PY_BIN}" -c 'import dotenv' >/dev/null 2>&1; then
-    ENV_ERR_TMP="$(mktemp "/tmp/pg-basebackup-dotenv-err.XXXXXX")"
-    trap 'rm -f "${ENV_ERR_TMP}" 2>/dev/null || true' EXIT
-    set +e
-    ENV_EXPORTS="$("${PY_BIN}" "${BACKUP_LIB}" export-dotenv \
-      --env-file "${REPO_ROOT}/.env" \
-      --allow-key DB_USER \
-      --allow-key DB_PASSWORD \
-      --allow-key DB_NAME \
-      --allow-key PG_HOST_PORT \
-      --allow-key POSTGRES_USER \
-      --allow-key POSTGRES_PASSWORD \
-      --allow-key POSTGRES_DB 2>"${ENV_ERR_TMP}")"
-    ENV_RC=$?
-    set -e
-    if [[ "${ENV_RC}" -ne 0 ]]; then
-      ENV_ERR_LINE="$(tr '\n' ' ' < "${ENV_ERR_TMP}" 2>/dev/null | sed -e 's/[[:space:]]*$//' || true)"
-      rm -f "${ENV_ERR_TMP}" 2>/dev/null || true
-      echo "$(date '+%F %T') fail dotenv_parse: ${ENV_ERR_LINE}" >&2
+    if load_dotenv_allowlist "${PY_BIN}" "${BACKUP_LIB}" "${REPO_ROOT}/.env" "${PG_INCR_BACKUP_DOTENV_KEYS[@]}"; then
+      :
+    else
+      ENV_RC=$?
+      echo "$(date '+%F %T') fail dotenv_parse: ${DOTENV_LOAD_ERROR}" >&2
       exit "${ENV_RC}"
     fi
-    rm -f "${ENV_ERR_TMP}" 2>/dev/null || true
-    trap - EXIT
-    if [[ -n "${ENV_EXPORTS}" ]]; then
-      eval "${ENV_EXPORTS}"
-    fi
-    unset ENV_EXPORTS
   fi
 fi
 

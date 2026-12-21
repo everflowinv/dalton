@@ -6,4 +6,4 @@
 例如：`Oil prices surged above $110 ([nypost.com](https://nypost.com/2026/03/27/business/dow-falls-700-points))`。
 {% endif %}
 
-Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。同一份交付物采用一种引用格式。子代理内部交付还须保留可检查的原始来源位置。
+{# DALTON-HOOK(bot-profiles) #}{{ (dalton_profile_copy | default({})).citation_report_rules | default("Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。") }}同一份交付物采用一种引用格式。子代理内部交付还须保留可检查的原始来源位置。
