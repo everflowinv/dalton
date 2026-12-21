@@ -2004,102 +2004,28 @@ async def lock_run_workspace(
     # would still read the move table as it stood before the claim.
     if await workspace_is_moving(workspace["workspace_id"], conn=conn):
         raise WorkspaceMovingError(str(workspace["workspace_id"]))
-    # DALTON-HOOK(colleague-dispatch): verify colleague access atomically under workspace FOR SHARE lock
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if check_colleague_access and is_dalton_supabase_auth_enabled():
-        ws_owner_id = str(workspace.get("user_id") or "")
-        effective_user_id = str(
-            turn_user_id or workspace.get("thread_user_id") or ws_owner_id
-        )
-        if effective_user_id and ws_owner_id and effective_user_id != ws_owner_id:
-            if is_tail_turn:
-                if isinstance(run_metadata, dict):
-                    run_metadata["tail_turn_no_new_work"] = True
-                return True
-            from fastapi import HTTPException
-            from src.dalton.sharing import (
-                ColleagueAccessRevokedError,
-                require_workspace_access,
-                verify_locked_wakeup_notices,
-                verify_server_tail_turn,
-            )
-
-            t_meta = workspace.get("thread_metadata")
-            eff_retry_id = retry_of_run_id or getattr(
-                request, "retry_of_run_id", None
-            )
-            # Only a ledger-verified resumable retry skips the per-notice
-            # check (it is re-admitted below as the run it continues); any
-            # other retry is new work and re-checks every notice's channel.
-            notices = (
-                isinstance(wakeup_notice_ids, (list, tuple)) and bool(wakeup_notice_ids)
-            )
-            resumable_retry = bool(notices and eff_retry_id) and await verify_server_tail_turn(
-                conn=conn,
-                thread_id=thread_id,
-                request=request,
-                is_internal=is_internal,
-                is_dispatch=is_dispatch,
-                is_internal_dispatch=is_internal_dispatch,
-                query_type=query_type,
-                report_source=report_source,
-                report_source_kind=report_source_kind,
-                report_source_id=report_source_id,
-                retry_of_run_id=eff_retry_id,
-            )
-            if notices and not resumable_retry:
-                await verify_locked_wakeup_notices(
-                    conn,
-                    thread_id=thread_id,
-                    turn_user_id=effective_user_id,
-                    workspace=dict(workspace),
-                    wakeup_notice_ids=wakeup_notice_ids,
-                    thread_meta=t_meta if isinstance(t_meta, dict) else None,
-                )
-            else:
-                dispatched_channel = (
-                    (t_meta.get("dispatched_by") or {}).get("channel")
-                    if isinstance(t_meta, dict)
-                    and isinstance(t_meta.get("dispatched_by"), dict)
-                    else None
-                )
-                effective_channel = str(origin_channel or dispatched_channel or "web")
-                revoked = False
-                try:
-                    await require_workspace_access(
-                        dict(workspace),
-                        effective_user_id,
-                        channel=effective_channel,
-                        need="write",
-                        workspace=dict(workspace),
-                        conn=conn,
-                    )
-                except HTTPException as exc:
-                    if exc.status_code in (403, 404):
-                        revoked = True
-                    else:
-                        raise
-                except ColleagueAccessRevokedError:
-                    revoked = True
-                if revoked:
-                    if await verify_server_tail_turn(
-                        conn=conn,
-                        thread_id=thread_id,
-                        request=request,
-                        is_internal=is_internal,
-                        is_dispatch=is_dispatch,
-                        is_internal_dispatch=is_internal_dispatch,
-                        query_type=query_type,
-                        report_source=report_source,
-                        report_source_kind=report_source_kind,
-                        report_source_id=report_source_id,
-                        retry_of_run_id=eff_retry_id,
-                    ):
-                        if isinstance(run_metadata, dict):
-                            run_metadata["tail_turn_no_new_work"] = True
-                        return True
-                    raise ColleagueAccessRevokedError()
+    # DALTON-HOOK(colleague-dispatch): verify colleague access atomically under lock
+    from src.dalton.sharing_hooks import verify_locked_colleague_access
+    if check_colleague_access and await verify_locked_colleague_access(
+        conn=conn,
+        workspace=workspace,
+        thread_id=thread_id,
+        turn_user_id=turn_user_id,
+        is_tail_turn=is_tail_turn,
+        run_metadata=run_metadata,
+        retry_of_run_id=retry_of_run_id,
+        request=request,
+        wakeup_notice_ids=wakeup_notice_ids,
+        is_internal=is_internal,
+        is_dispatch=is_dispatch,
+        is_internal_dispatch=is_internal_dispatch,
+        query_type=query_type,
+        report_source=report_source,
+        report_source_kind=report_source_kind,
+        report_source_id=report_source_id,
+        origin_channel=origin_channel,
+    ):
+        return True
     return False
 
 

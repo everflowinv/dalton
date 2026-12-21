@@ -91,8 +91,8 @@ async def test_fork_refused_after_colleague_sharing_revoked(
     source_meta = _colleague_source_meta()
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -145,8 +145,8 @@ async def test_fork_refused_when_colleague_workspace_downgraded_to_read_only(
     source_meta = _colleague_source_meta()
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -199,8 +199,8 @@ async def test_fork_refused_when_colleague_dispatch_disabled(
     source_meta = _colleague_source_meta()
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -249,8 +249,8 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
     source_meta = _colleague_source_meta()
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -394,8 +394,8 @@ async def test_fork_aborts_if_colleague_sharing_revoked_mid_copy(
     source_meta = _colleague_source_meta()
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -536,8 +536,8 @@ async def test_fork_admit_rejects_revoked_colleague_before_credit_gate(
     monkeypatch.setattr(fork_app, "HOST_MODE", "platform")
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,

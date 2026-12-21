@@ -340,23 +340,9 @@ async def get_threads_for_user(
     extra_params.append(user_id)
 
     try:
-        # DALTON-HOOK(colleague-dispatch): on Chief of Staff ('cos'), filter foreign workspaces in SQL before COUNT/LIMIT/OFFSET.
-        if channel == "cos":
-            from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-            if is_dalton_supabase_auth_enabled():
-                from src.dalton.sharing import list_colleague_cos_workspaces
-
-                cos_items = await list_colleague_cos_workspaces(user_id)
-                cos_ws_ids = [
-                    str(item["workspace_id"])
-                    for item in cos_items
-                    if item.get("workspace_id")
-                ]
-                where_extra += (
-                    " AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))"
-                )
-                extra_params.extend([user_id, cos_ws_ids])
+        from src.dalton.sharing_hooks import cos_visible_workspace_filter  # DALTON-HOOK(colleague-dispatch)
+        cos_sql, cos_params = await cos_visible_workspace_filter(user_id, channel=channel)  # DALTON-HOOK(colleague-dispatch)
+        where_extra, extra_params = where_extra + cos_sql, extra_params + cos_params  # DALTON-HOOK(colleague-dispatch)
 
         async with pool.get_db_connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -430,24 +416,8 @@ async def get_recent_threads_for_user(
     runs before its title is written. Each row carries the latest attempt's
     ``latest_*`` columns for ``project_lifecycle``, read over the page alone.
     """
-    # DALTON-HOOK(colleague-dispatch): restrict Chief of Staff activity recent threads to own workspaces and CoS-accessible colleague workspaces in SQL.
-    cos_where_extra = ""
-    cos_extra_params: List[Any] = []
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import list_colleague_cos_workspaces
-
-        cos_items = await list_colleague_cos_workspaces(user_id)
-        cos_ws_ids = [
-            str(item["workspace_id"])
-            for item in cos_items
-            if item.get("workspace_id")
-        ]
-        cos_where_extra = (
-            " AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))"
-        )
-        cos_extra_params = [user_id, cos_ws_ids]
+    from src.dalton.sharing_hooks import cos_visible_workspace_filter  # DALTON-HOOK(colleague-dispatch)
+    cos_where_extra, cos_extra_params = await cos_visible_workspace_filter(user_id)  # DALTON-HOOK(colleague-dispatch)
 
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:

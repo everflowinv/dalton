@@ -1028,6 +1028,7 @@ async def test_r2_1_thread_share_allow_files_requires_admin_including_historical
 ) -> None:
     from fastapi import Response
     from src.dalton import access_tiers
+    from src.dalton import settings as dalton_settings
     from src.server.app import public as public_app
     from src.server.app import share_access
     from src.server.app.threads import sharing as threads_sharing
@@ -1036,10 +1037,14 @@ async def test_r2_1_thread_share_allow_files_requires_admin_including_historical
 
     tiers = {"int-u": "internal", "adm-u": "admin"}
     monkeypatch.setattr(
-        threads_sharing, "is_dalton_supabase_auth_enabled", lambda: True
+        threads_sharing,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
-        share_access, "is_dalton_supabase_auth_enabled", lambda: True
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         access_tiers,

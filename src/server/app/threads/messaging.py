@@ -105,42 +105,8 @@ async def _authorize_foreign_thread_write(
     if is_holder(owner_id):
         # A shared workspace's member sends into any of its threads, except group chats.
         return await turn_access(thread_id, user_id, meta=thread_meta)
-    # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    # DALTON-HOOK(colleague-dispatch): enforce thread write access and colleague_dispatch feature flag.
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_supabase_auth_enabled,
-    )
-
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-
-        workspace_owner_id_meta = thread_meta.get("workspace_owner_id")
-        if not is_colleague_dispatch_enabled():
-            await require_thread_access(
-                thread_id,
-                user_id,
-                channel="web",
-                need="read",
-                owner_id=str(owner_id),
-                workspace_owner_id=workspace_owner_id_meta,
-                workspace_id=thread_meta.get("workspace_id"),
-                meta=thread_meta,
-            )
-            raise HTTPException(status_code=403, detail="该功能尚未开放")
-        await require_thread_access(
-            thread_id,
-            user_id,
-            channel="web",
-            need="write",
-            owner_id=str(owner_id),
-            workspace_owner_id=workspace_owner_id_meta,
-            workspace_id=thread_meta.get("workspace_id"),
-            meta=thread_meta,
-        )
-        return Access(str(workspace_owner_id_meta or owner_id))
-    # --- DALTON-HOOK(workspace-sharing-settings): end ---
-    raise HTTPException(status_code=403, detail="Forbidden")
+    from src.dalton.sharing_hooks import authorize_foreign_thread_write  # DALTON-HOOK(colleague-dispatch)
+    return await authorize_foreign_thread_write(thread_id, user_id, thread_meta)  # DALTON-HOOK(colleague-dispatch)
 
 
 async def _assert_stream_transport_ready() -> None:

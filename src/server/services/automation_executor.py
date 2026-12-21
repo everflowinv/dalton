@@ -502,45 +502,9 @@ async def _verify_executor_workspace_access(
     workspace_id: str,
 ) -> None:
     """Verify automation owner has web write access to ``workspace`` (fast path for owner; fail-closed otherwise)."""
-    ws_owner = str(workspace.get("user_id") or "").strip()
-    auto_owner = str(automation.get("user_id") or "").strip()
-    if ws_owner and auto_owner and ws_owner == auto_owner:
-        return
-
-    from src.dalton.settings import (
-        is_coverage_units_enabled,
-        is_dalton_supabase_auth_enabled,
-    )
-    from src.dalton.sharing import ColleagueAccessRevokedError, require_workspace_access
-
-    if is_coverage_units_enabled() and is_dalton_supabase_auth_enabled():
-        if not ws_owner or not auto_owner:
-            raise ValueError(
-                "The automation's workspace does not belong to the automation owner"
-            )
-        eff_ws_id = str(workspace.get("workspace_id") or workspace_id or "").strip()
-        try:
-            await require_workspace_access(
-                eff_ws_id,
-                auto_owner,
-                channel="web",
-                need="write",
-                workspace=dict(workspace),
-            )
-        except ColleagueAccessRevokedError as exc:
-            raise ValueError(
-                f"The automation's workspace does not belong to the automation owner: {exc}"
-            ) from exc
-        except HTTPException as exc:
-            if exc.status_code in (403, 404):
-                raise ValueError(
-                    f"The automation's workspace does not belong to the automation owner: {exc.detail}"
-                ) from exc
-            raise
-    elif ws_owner and auto_owner and ws_owner != auto_owner:
-        raise ValueError(
-            "The automation's workspace does not belong to the automation owner"
-        )
+    # DALTON-HOOK(coverage-units): allow colleague write when sharing is enabled; preserve ValueError/empty-owner contract
+    from src.dalton.sharing_hooks import authorize_colleague_workspace_write
+    await authorize_colleague_workspace_write(workspace, workspace_id, str(automation.get("user_id") or ""), wrap_as_value_error=True)
 
 
 async def _verify_thread_matches_automation(

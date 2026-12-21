@@ -31,24 +31,8 @@ async def get_subagent_task_status(
     ``{status, error}`` on demand so the view can hydrate without a full
     thread reload — the same ledger truth replay stamps at load time.
     """
-    # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-        from src.server.database.conversation import get_thread_auth_meta
-        from src.server.database.shared_workspaces import is_holder
-
-        meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            await thread_access(thread_id, x_user_id, meta=meta)
-        else:
-            await require_thread_access(
-                thread_id, x_user_id, channel="web", need="read"
-            )
-    else:
-        await thread_access(thread_id, x_user_id)
-    # --- DALTON-HOOK(workspace-sharing-settings): end ---
+    from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(workspace-sharing-settings)
+    await authorize_thread_read(thread_id, x_user_id, thread_access_fn=thread_access)  # DALTON-HOOK(workspace-sharing-settings)
     from src.server.services.history.task_status import (
         resolve_task_details,
         run_telemetry,
@@ -94,24 +78,8 @@ async def get_subagent_task_history(
     items replay emits (empty for an unknown or still-running task, whose
     transcript belongs to its live stream).
     """
-    # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if is_dalton_supabase_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-        from src.server.database.conversation import get_thread_auth_meta
-        from src.server.database.shared_workspaces import is_holder
-
-        meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            await thread_access(thread_id, x_user_id, meta=meta)
-        else:
-            await require_thread_access(
-                thread_id, x_user_id, channel="web", need="read"
-            )
-    else:
-        await thread_access(thread_id, x_user_id)
-    # --- DALTON-HOOK(workspace-sharing-settings): end ---
+    from src.dalton.sharing_hooks import authorize_thread_read  # DALTON-HOOK(workspace-sharing-settings)
+    await authorize_thread_read(thread_id, x_user_id, thread_access_fn=thread_access)  # DALTON-HOOK(workspace-sharing-settings)
     from src.server.services.history.replay.run_lane import (
         project_task_transcript,
     )

@@ -507,8 +507,17 @@ class TestManagedUnitMetadataProtection:
         from src.dalton.database import coverage_units as cu_db
         from src.server.database import pool as pool_mod
 
-        monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
-        monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: False)
+        # DALTON-HOOK(coverage-units): patch unified sharing auth gate
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_coverage_units_enabled",
+            create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+        )
+        monkeypatch.setattr(
+            dalton_settings,
+            "is_dalton_sharing_auth_enabled",
+            create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=False),
+        )
         monkeypatch.setattr(
             cu_db,
             "get_active_unit_by_workspace",

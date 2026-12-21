@@ -166,36 +166,16 @@ async def requested_workspace(
         and workspace.get("user_id")
         and str(workspace.get("user_id")) != str(user_id)
     ):
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        # DALTON-HOOK(colleague-dispatch): allow colleague web thread creation/messaging when colleague_dispatch is enabled.
-        from src.dalton.settings import (
-            is_colleague_dispatch_enabled,
-            is_dalton_supabase_auth_enabled,
+        # DALTON-HOOK(colleague-dispatch): verify colleague workspace admission
+        from src.dalton.sharing_hooks import authorize_colleague_turn_workspace
+        await authorize_colleague_turn_workspace(
+            workspace,
+            user_id,
+            channel=channel,
+            is_tail_turn=is_tail_turn,
+            is_existing_colleague_thread=is_existing_colleague_thread,
+            workspace_access_fn=workspace_access,
         )
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import (
-                ColleagueAccessRevokedError,
-                require_workspace_access,
-            )
-
-            if not is_colleague_dispatch_enabled():
-                await require_workspace_access(
-                    workspace, user_id, channel=channel, need="read", workspace=workspace
-                )
-                raise HTTPException(status_code=403, detail="该功能尚未开放")
-            if not is_tail_turn:
-                try:
-                    await require_workspace_access(
-                        workspace, user_id, channel=channel, need="write", workspace=workspace
-                    )
-                except HTTPException as exc:
-                    if is_existing_colleague_thread and exc.status_code in (403, 404):
-                        raise ColleagueAccessRevokedError() from exc
-                    raise
-        else:
-            await workspace_access(workspace, user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
     else:
         # A fresh thread id must not run inside another user's workspace, unless
         # it is a shared workspace the sender is a member of. The report-back

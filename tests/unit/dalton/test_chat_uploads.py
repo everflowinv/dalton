@@ -4281,8 +4281,13 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_sharing,
@@ -5939,8 +5944,13 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
     # Enable Dalton Supabase auth while keeping colleague_dispatch disabled!
     monkeypatch.setattr(
         dalton_settings,
-        "is_dalton_supabase_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_sharing,

@@ -244,19 +244,11 @@ async def list_workspace_files(
     if is_shared_ws:
         await workspace_access(workspace, x_user_id)
     else:
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_workspace_access
-
-            workspace = await require_workspace_access(
-                workspace, x_user_id, channel="web", need="read"
-            )
-            is_non_owner_reader = workspace.get("user_id") != x_user_id
-        else:
-            await workspace_access(workspace, x_user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
+        # DALTON-HOOK(workspace-sharing-settings): delegate workspace files read auth
+        from src.dalton.sharing_hooks import authorize_workspace_files_read
+        workspace, is_non_owner_reader = await authorize_workspace_files_read(
+            workspace, x_user_id, workspace_access_fn=workspace_access
+        )
 
     if is_unbound(workspace):
         return {"files": [], "sandbox_ready": False, "reason": HOME_NOT_ON_COMPUTER_REASON}
@@ -470,19 +462,11 @@ async def resolve_workspace_file(
     if is_shared_ws:
         await workspace_access(workspace, x_user_id)
     else:
-        # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-        if is_dalton_supabase_auth_enabled():
-            from src.dalton.sharing import require_workspace_access
-
-            workspace = await require_workspace_access(
-                workspace, x_user_id, channel="web", need="read"
-            )
-            is_non_owner_reader = workspace.get("user_id") != x_user_id
-        else:
-            await workspace_access(workspace, x_user_id)
-        # --- DALTON-HOOK(workspace-sharing-settings): end ---
+        # DALTON-HOOK(workspace-sharing-settings): delegate workspace files read auth
+        from src.dalton.sharing_hooks import authorize_workspace_files_read
+        workspace, is_non_owner_reader = await authorize_workspace_files_read(
+            workspace, x_user_id, workspace_access_fn=workspace_access
+        )
 
     if is_unbound(workspace):
         return {"status": "unavailable", "reason": HOME_NOT_ON_COMPUTER_REASON, "matches": []}
@@ -506,7 +490,7 @@ async def resolve_workspace_file(
         }
 
     name = candidates[0].rsplit("/", 1)[-1]
-    sandbox_owner_id = x_user_id if is_shared_ws else str(workspace.get("user_id") or x_user_id)
+    sandbox_owner_id = x_user_id if is_shared_ws else str(workspace.get("user_id") or x_user_id)  # DALTON-HOOK(workspace-sharing-settings): non-owner readers use the owner's sandbox
     route_paths = RoutePaths.of(workspace, x_user_id)
 
     async def resolved(

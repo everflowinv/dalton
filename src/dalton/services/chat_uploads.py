@@ -680,8 +680,12 @@ async def resolve_and_verify_file_delete_workspace(
     so shared writers (``web_access='rw'``) can delete files even when colleague
     conversation dispatch is disabled, while read-only or no-access users are denied.
     """
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
+    from src.dalton.settings import (
+        is_dalton_multiuser_auth_enabled,
+        is_dalton_sharing_auth_enabled,
+    )
     from src.dalton.sharing import require_team_reader, require_workspace_access
+    from src.dalton.sharing_hooks import refuse_external_foreign_workspace
     from src.server.utils.api import require_workspace_owner
 
     uid = str(user_id or "").strip()
@@ -699,14 +703,14 @@ async def resolve_and_verify_file_delete_workspace(
         ws_row = None
 
     if ws_row is None and is_home_id(uid, target_ws):
-        if is_dalton_supabase_auth_enabled():
+        if is_dalton_multiuser_auth_enabled():
             await require_team_reader(uid)
         return get_home_workspace_id(uid)
 
     if ws_row is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    if is_dalton_supabase_auth_enabled():
+    if is_dalton_sharing_auth_enabled():
         verified_ws = await require_workspace_access(
             target_ws,
             uid,
@@ -715,6 +719,8 @@ async def resolve_and_verify_file_delete_workspace(
             workspace=ws_row,
         )
     else:
+        if is_dalton_multiuser_auth_enabled():
+            await refuse_external_foreign_workspace(ws_row, uid)
         require_workspace_owner(ws_row, user_id=uid)
         verified_ws = ws_row
 

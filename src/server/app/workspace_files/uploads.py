@@ -115,12 +115,10 @@ def _status(row: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _owned_upload(workspace_id: str, upload_id: UUID, user_id: str) -> dict[str, Any]:
-    # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    from src.dalton.settings import is_dalton_supabase_auth_enabled
-
-    if is_dalton_supabase_auth_enabled():
+    # DALTON-HOOK(workspace-sharing-settings): re-check write access under multiuser auth
+    from src.dalton.settings import is_dalton_multiuser_auth_enabled
+    if is_dalton_multiuser_auth_enabled():
         await reached_workspace_on_computer(workspace_id, user_id, need="write")
-    # --- DALTON-HOOK(workspace-sharing-settings): end ---
     row = await db.get_upload(str(upload_id))
     if row is None or row["user_id"] != user_id or row["workspace_id"] != workspace_id:
         raise HTTPException(status_code=404, detail="Upload not found")

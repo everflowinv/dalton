@@ -542,82 +542,15 @@ async def get_workspace(workspace_id: str, x_user_id: ReadUserId):
         if workspace is not None and is_holder(workspace.get("user_id")):
             await workspace_access(workspace, x_user_id)
         else:
-            # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-            # DALTON-HOOK(colleague-dispatch): compute effective_web_access and support thread_only fallback on hidden workspace.
-            from src.dalton.settings import (
-                is_colleague_dispatch_enabled,
-                is_dalton_supabase_auth_enabled,
+            # DALTON-HOOK(colleague-dispatch): delegate workspace detail auth and metadata
+            from src.dalton.sharing_hooks import authorize_workspace_detail
+            workspace = await authorize_workspace_detail(
+                workspace,
+                workspace_id,
+                x_user_id,
+                db_get_workspace=db_get_workspace,
+                workspace_access_fn=workspace_access,
             )
-
-            if is_dalton_supabase_auth_enabled():
-                from src.dalton.sharing import (
-                    get_workspace_sharing,
-                    require_workspace_access,
-                )
-                from src.server.database.conversation import (
-                    user_has_threads_in_workspace,
-                )
-
-                try:
-                    workspace = await require_workspace_access(
-                        workspace, x_user_id, channel="web", need="read"
-                    )
-                    if str(workspace.get("user_id")) == str(x_user_id):
-                        workspace = {
-                            **workspace,
-                            "effective_web_access": "owner",
-                            "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
-                        }
-                    else:
-                        sh = await get_workspace_sharing(str(workspace["workspace_id"]))
-                        eff = str(sh.get("web_access") or "ro")
-                        if eff not in ("ro", "rw"):
-                            eff = "ro"
-                        workspace = {
-                            **workspace,
-                            "sandbox_id": None,
-                            "computer_id": None,
-                            "effective_web_access": eff,
-                            "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
-                        }
-                except HTTPException as exc:
-                    if exc.status_code == 404 and is_colleague_dispatch_enabled():
-                        if workspace is None:
-                            workspace = await db_get_workspace(
-                                workspace_id, include_deleted=True
-                            )
-                        if (
-                            workspace is not None
-                            and not is_reserved_row(workspace)
-                            and not is_holder(workspace.get("user_id"))
-                            and str(workspace.get("user_id") or "") != str(x_user_id)
-                            and await user_has_threads_in_workspace(workspace_id, x_user_id)
-                        ):
-                            workspace = {
-                                **workspace,
-                                "description": None,
-                                "config": None,
-                                "sandbox_id": None,
-                                "computer_id": None,
-                                "dir_name": None,
-                                "previous_dir_names": [],
-                                "computer_root_dir": None,
-                                "previous_root_dirs": [],
-                                "effective_web_access": "thread_only",
-                                "colleague_dispatch_enabled": True,
-                            }
-                        else:
-                            raise
-                    else:
-                        raise
-            else:
-                await workspace_access(workspace, x_user_id)
-                workspace = {
-                    **workspace,
-                    "effective_web_access": "owner",
-                    "colleague_dispatch_enabled": False,
-                }
-            # --- DALTON-HOOK(workspace-sharing-settings): end ---
 
         return workspace_response(workspace, owner=workspace["user_id"] == x_user_id)
 
