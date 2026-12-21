@@ -19,14 +19,16 @@
 | | `coverage` | **覆盖结构**：各档监控策略（`DaltonTierPolicyCard`，Everflow 与核心安装均常驻，含核心/跟踪/雷达监控节奏与「加入财报日历」开关）、赔率门槛（`DaltonMandateCard`，常驻）与团队覆盖结构管理（`DaltonCoverageCard`，启用 `colleague_sharing` 能力时向内部成员和管理员显示） | 所有登录用户 |
 | **团队管理（Team Management）** | `teamModels` | **模型与供应商**：团队模型目录（`TeamModelCatalogCard`，在线新增/编辑/隐藏/退役/回滚及价格来源管理）、团队共享模型接入（`ModelAccessSection`）、供应商状态（`ProviderStatusCard`）、原生模型目录同步（`NativeModelsCard`，受 `native_oauth_sync` 控制） | `minTier: 'admin'` |
 | | `teamMembers` | **成员与权限**：成员与权限档位（`DaltonMembersCard`，仅 `admin` 可见并在线改档）、成员邀请与外部访问（`DaltonInvitesCard`，管理员可发三档邀请）、团队预算（`DaltonTeamBudgetCard`，仅 `admin` 可见，管理新成员默认日预算与公司自动任务每日现金上限）、飞书文档访问范围（`FeishuReadScopesCard`，仅 `admin` 且开启 `feishu_docs` 时可见） | `minTier: 'internal'` 且 `daltonAuthOnly: true`（`external` 和单人 `oss` 不可见） |
-| | `teamChannels` | **团队渠道与运维**：运维通知接收位置（`DaltonOpsNotifyTargetsCard`，`admin`）、团队微信渠道管理（`DaltonWeixinBotCard`，`admin`）、飞书团队群绑定（`DaltonFeishuGroupsCard`）、Discord 频道（`DaltonDiscordChannelsCard`，`admin`）、自动巡检与团队公共任务只读看板（`DaltonSystemJobsCard`） | `minTier: 'internal'` 且至少开启一项渠道或 `data_jobs` 能力 |
+| | `teamChannels` | **团队渠道与运维**：运维通知接收位置（`DaltonOpsNotifyTargetsCard`，`admin`）、团队微信渠道管理（`DaltonWeixinBotCard`，`admin`）、飞书团队群绑定（`DaltonFeishuGroupsCard`）、Discord 频道（`DaltonDiscordChannelsCard`，`admin`）、自动巡检与团队公共任务只读看板（`DaltonSystemJobsCard`）、用户反馈只读列表（`DaltonFeedbackCard`，`admin`，默认显示「踩」、可切「全部」） | `minTier: 'internal'`；`admin` 在核心安装下仍可见该页以访问用户反馈列表，其余成员需至少开启一项渠道或 `data_jobs` 能力 |
 | | `dataSourceAccess` | **数据源访问**：按已加载研究数据源（含扩展插件）逐项设置是否向外部成员开放（`DaltonDataSourceAccessPanel`）；保存后更新后端策略并尝试通知研究宿主刷新，通知未达时由宿主按缓存过期自动刷新（默认 TTL 10 秒） | `minTier: 'admin'`（非托管平台模式） |
 | | `deploymentCredentials` | **集成凭据**：部署级加密凭据、连接器能力开关（Google 日历/Gmail/飞书日历/飞书邮箱）、搜索/Firecrawl 密钥池、沙箱、品牌与时区、渠道机器人凭据及兜底模型/向量嵌入/Whisper 参数（`DaltonDeploymentCredentialsPanel`） | `minTier: 'admin'`（单人 `oss` 下展示静态提示，非托管平台模式） |
+| | `teamSkills` | **团队技能**：查看内置技能与全部署共享的团队技能（`DaltonTeamSkillsPanel`）；管理员通过网页会话可上传或删除团队技能（迁移 `d091`），随每轮对话只读下发 | 所有登录用户可浏览（`selfHostedOnly: true`）；增删仅限管理员网页会话 |
 
 ## 2. 路由兼容映射与越权回退
 
 - **历史路由与锚点兼容**：`LEGACY_SECTIONS` 和 `LEGACY_ANCHORS`（`web/src/pages/Settings/sections.ts`）把旧版 `?tab=` 参数（如 `appearance`、`desktop`、`agent`、`artifacts`、`plan`、`dalton`、`models`、`team-models`、`team-members`、`team-channels`、`deployment-credentials`、`data-source-access` 等）和 `#hash` 锚点无缝重映射到新分组的对应 section 和子卡片位置，确保老引导链接正常跳转。
 - **越权深链防御**：低权限成员或外部账号直接访问高权限深链（如 `?tab=teamModels`、`?tab=deploymentCredentials` 或未开启能力对应的分组）时，`web/src/pages/Settings/Settings.tsx` 会自动拦住并跳回 `?tab=account`，同时弹出无权限提示条，不渲染受限面板 DOM。
+- **按需等待能力加载**：`settingsVisibility.ts` 仅在打开依赖部署能力的栏目时等待能力列表加载，减少无关设置页切换的等待闪烁。
 
 ## 3. 只读卡片与受限控件清单
 
@@ -35,6 +37,8 @@
 | 卡片 / 组件 | 所在位置 | 约束策略与原因 |
 |---|---|---|
 | `DaltonSystemJobsCard` | `teamChannels`（`DaltonTeamOpsPanel`） | **严格只读**，集中展示系统任务运行态和上次结果摘要；启停与重跑全部收口到 Automations 入口。其中 `host` 和 `ops` 作用域任务仅对 `admin` 展示（前后端双重裁剪）。 |
+| `DaltonFeedbackCard` | `teamChannels`（`DaltonTeamOpsPanel`） | **仅 `admin` 可见且严格只读**，展示最近 100 条成员对回复提交的赞/踩（默认显示「踩」、可切换「全部」）；无权阅读的对话经 `require_thread_reader` 过滤并显示为「无权查看的对话」。 |
+| `DaltonTeamSkillsPanel` | `teamSkills` | 所有登录成员可浏览内置与团队技能；上传和删除接口仅接受管理员交互式网页会话（单人 `oss` 模式下为只读并提示开启登录模式）。 |
 | `TeamModelCatalogCard` / `ProviderStatusCard` / `NativeModelsCard` | `teamModels`（`DaltonTeamModelsPanel`） | **仅 `admin` 可见和操作**；`NativeModelsCard` 仅在 `native_oauth_sync` 开启时显示，同步、下线等按钮在 `!isAdmin` 时强制禁用。 |
 | `DaltonMembersCard` | `teamMembers`（`DaltonTeamMembersPanel`） | **仅 `admin` 可见**，调用 `GET /api/v1/dalton/members` 与 `PATCH /api/v1/dalton/members/{user_id}` 仅认交互式管理员网页会话，调整档位时受末位管理员与凭据持有人保护（409）。 |
 | `DaltonDataSourceAccessPanel` / `DaltonDeploymentCredentialsPanel` | `dataSourceAccess` / `deploymentCredentials` | **仅 `admin` 可见和操作**；服务器 `.env` 已配置的部署凭据在页面自动标为「由服务器环境变量提供（只读）」，不可在网页覆盖。 |

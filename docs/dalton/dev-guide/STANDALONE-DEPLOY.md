@@ -483,9 +483,17 @@ docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core
 >   uv run --no-sync python -m src.dalton.storage_refs check --strict
 > ```
 
-### 5.7 可选消息网关（飞书、Discord、微信与自动任务推送）
+- **默认部署时区**：独立核心安装默认时区为 **`UTC`（协调世界时）**，可在 **「设置 → 团队管理 → 集成凭据」** 或 `.env` 的 `DALTON_TIMEZONE` 中调整（Everflow 部署保持 `Asia/Shanghai`）；额度重置时间按实际时区显示友好标签（如 `UTC`、`UTC+8`、`HKT`、`EST`/`EDT`）。
+- **本地账号模式支持分享**：分享、共享链接与同事工作区读取统一依据 `DALTON_CAP_COLLEAGUE_SHARING` 能力开关判定（取代按登录方式判定）。开启同事共享能力后，独立核心安装在本地账号登录模式下同样支持分享与同事工作区协作。
+- **按能力禁用技能与 SEC 身份校验**：内置技能支持在覆盖文件中声明 `any_capabilities`（任一能力开启即可用），例如未接个人日历连接器时自动隐藏财报日历同步技能；`dalton_sec` 缺少合规 `SEC_USER_AGENT` 时会拒绝调用并给出配置指引。
+- **团队技能与用户反馈**：管理员可在 **「设置 → 团队管理 → 团队技能」** 上传或删除全部署共享的团队技能（迁移 `d091`），并在 **「设置 → 团队管理 → 团队渠道与运维 → 用户反馈」** 查看成员提交的赞/踩反馈（严守私有对话读取权限）。
+- **默认 Bot 状态**：独立核心安装默认开启 **Bot（智能体机器人）**。管理员可通过 `config.core.yaml` 关闭该功能：在 `features.bots` 下设置 `enabled: false`。因为 `config.core.yaml` 会打进后端镜像（见 `scripts/dalton/Dockerfile.dalton`），修改后执行 `docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml --env-file .env build backend` 重建镜像，再用 `up -d --no-deps backend` 重新创建后端容器生效。升级时 `upgrade.sh` 会用新发行包覆盖 `config.core.yaml`：如需持续关闭，请在升级后重新写入并重建后端镜像，或先修改已解压新发行包目录里的 `config.core.yaml`，再用 `--release-dir` 升级。
+- **小额额度提示**：低于 1 美分的额度提示统一显示 `<$0.01`。
+- **初始化脚本帮助说明**：`scripts/standalone/init.sh --help` 如实说明本地登录认证行为。
 
-独立核心安装默认不启动消息网关。需要接入飞书、Discord、微信机器人或将自动任务报告推送到消息渠道时，可启用可选的 `channel-gateway` Compose 配置组：
+### 5.7 可选渠道网关（飞书、Discord、微信与自动任务推送）
+
+独立核心安装默认关闭渠道网关。需要接入飞书、Discord、微信机器人或将自动任务报告推送到消息渠道时，可启用可选的 `channel-gateway` Compose 配置组：
 
 - **开启方式**：在部署目录 `.env` 中取消以下两项注释（若 `.env` 已有 `COMPOSE_PROFILES`，用逗号追加，例如 `COMPOSE_PROFILES=transcription,channel-gateway`），再沿用当前项目的 Compose 参数执行 `docker compose ... up -d --build`：
   ```dotenv

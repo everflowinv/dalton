@@ -164,7 +164,8 @@ Dalton 的研究数据源、嵌入检索、语音转写、宿主机数据任务�
 3. **开源研究宿主与公开插件**：上线 `src/dalton/research_host/`（`:8951`）及公开插件 `dalton_sec`、`dalton_macro`、`dalton_company_wiki`、`dalton_research_all`，在 Everflow 生产接管 Guidepoint 令牌刷新归属与首批研究连接器。
 4. **全量研究连接器切流（历史里程碑）**：AlphaEngine、Office（`tmeet`；旧 `gcal` 与 `/internal/tracker-calendar/*` 已于 2026-12-18 随每人独立财报任务移除）、Estimates、CN/HK、Market Regime、Community 及 AI Finance 内部取数回调全部切至研究宿主 `:8951`。
 5. **宿主任务守护与渠道网关收口**：宿主机数据任务剥离至 `com.dalton.host-task-daemon`（`:8952`），市场摘要/AI Finance 内部管理口迁入 `:8951`，飞书通知/文档与 `discord-history` 归口渠道网关 `:8962`。
-6. **旧桥退役（2026-12-12）**：生产卸载旧桥进程，仓库清理旧桥主程序、旧安装脚本、过渡切换状态机及运维脚本中的旧桥分支。
+6. **旧桥退役（2026-12-12）与残留清理（2026-12-21）**：生产卸载旧桥进程，仓库清理旧桥主程序、旧安装脚本、过渡切换状态机及运维脚本中的旧桥分支；2026-12-21 进一步移除旧 Guidepoint 代理（原 `8943` 端口）、两个连接器的归属交接记录、`acquire-lock` / `prepare-handoff` 管理路由与 `DALTON_BRIDGE_TOKEN`，Guidepoint 与 AlphaEngine 统一由研究宿主（`:8951`）提供，部署检查要求两项探针就绪且持锁。晨晚报、`funda-ai` 与图片入库固定从飞书个人与公共邮箱读取，Gmail / `gws` 邮件入库路径、影子对比、`DALTON_MAIL_INGEST_BACKEND` 与迁移探针已同步退役。
+7. **插件声明与数据地图单一来源（2026-12-21）**：各插件在 `plugin.json`（`extensions["ai.dalton"]`）内自主声明 `research_connector`、`trusted_provenance_servers`、`data_map` 与体检 `probe`；提示词中的数据地图仅展示本轮对话实际可达的服务，并移除过期已保存路由表。
 
 ---
 

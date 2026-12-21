@@ -13,7 +13,12 @@
    - `bots` 表与 `conversation_threads.(bot_id, bot_role)` 关系、`BotCreateIn` / `BotUpdateIn` / `BotSettings` 校验与 `/api/v1/bots` CRUD 接口、自动命名建议（`suggest_bot_names`）与自维护职责笔记（`notes.py`）、前端侧栏 `BotsSection` / `CreateBotDialog` / `BotSettings`。
    - `thread_handles` 表、短名签发与解析（`src/server/services/thread_handles.py`）、`GET /api/v1/threads/by-handle/{handle}` 路由与前端 `ThreadHandleRoute`（`/chat/t/<handle>` 解析跳转）。
 2. **Dalton 业务增强（`src/dalton/`、`plugins/dalton_presets/`）**：
-   - **声明式 Bot 预设**：`plugins/dalton_presets/plugin.json` 通过 `extensions["ai.dalton"]["bot_presets"]` 声明预设卡片（首个预设为 `research-director` / `@director`），经 `load_declared_bot_presets` 与 `GET /api/v1/dalton/capabilities` 下发至前端 `BotPresetCards`。
+   - **声明式 Bot 预设与通用配置（`profile`）**：`plugins/dalton_presets/plugin.json` 通过 `extensions["ai.dalton"]["bot_presets"]` 声明预设项（首个预设为 `research-director` / `@director`），经 `load_declared_bot_presets` 与 `GET /api/v1/dalton/capabilities` 下发至前端 `web/src/lib/dalton/botPresets.ts`（`useDaltonBotPresets`），并入 `CreateBotDialog` 顶部的「从这里开始」预设行（预填描述与初始配置，点「继续」进入命名步再点「创建 Bot」）；上游三个基础预设（通用助理、写作伙伴、研究员）与「通用」配置（`general`）均已开放，插件预设追加在基础预设之后展示。
+   - **工具/插件/技能/子代理配置与工具开关过滤**：`src/dalton/bot_profiles.py` 统一定义 `profile_scope`（默认 `finance`，平台工具与插件显式声明 `platform`）与工具开关判断 `is_tool_word_on`。在 `general` 配置下，隐藏金融工具、插件、子代理、技能与数据地图金融条目，记忆与引用提示词使用中性文案 `dalton_profile_copy`；`offers_coverage_registration()` 在 `general` 配置下跳过公司覆盖登记建议。数据地图（`src/dalton/data_map/builder.py`）、提示词模板与 `dalton_registry.py` 技能清单同步跟随 Bot「工具」设置。
+   - **Bot 外观与反应动效**：同步上游外观定制（形状、配色、眼睛、配饰与照片上传）与标题栏角色交互动效（跟随鼠标、打字、工作中动作、拖动与连拍掉落）。
+   - **回复转发到渠道私聊与跨对话协作**：
+     - `src/dalton/channels/forward_reply.py` 提供 `forward_reply_to_dm`，将已完成运行的正文安全转发至本人已绑定且允许接收的飞书 / Discord / 微信私聊（检查主动消息开关、外发安全规则与微信会话令牌，转义外部图片链接，支持内外部成员），前端历史回复操作栏提供「发送到…」入口。
+     - `message_agent` 支持按 `@handle` 发送给本人 Bot 与任意个人对话并要求回报；命令行关闭时改由 `list_message_agents`（`src/dalton/messaging_targets.py`）列出消息对象且隐藏 `la` 命令提示。`src/dalton/agent_message_cli_cap.py` 在投递时重查目标对话的外部聊天绑定，并为 `la message` 保留每对会话的往返循环上限。
    - **研究总监经确认卡建 Bot**：`manage_threads(action="create_bot")` 由 `src/dalton/tools/bot_tools.py` 的 `threads_create_bot` 实现，经 `hitl_confirm` 与 `confirm_token` 校验后调用 `bots_service.create_bot`。
    - **背景模型调用计费**：Bot 笔记更新、名称推荐与对话标题生成统一经 `complete_user_background`（`src/dalton/llm/complete.py`）接入 Dalton 计费与预算准入。
    - **同事工作区与关闭 CLI 时的短名解析**：`src/dalton/database/thread_handles.py`（同事共享工作区可见性过滤）与 `src/dalton/thread_handles.py`（授权短名查询 `authorized_thread_handle` 及工具入参解析 `resolve_thread_ref`）。
@@ -151,7 +156,7 @@
   - 数据库与服务：`migrations/versions/172_bots.py`、`migrations/versions/173_thread_handles.py`、`src/server/app/bots.py`、`src/server/database/bots.py`、`src/server/models/bot.py`、`src/server/services/bots/{service,profile,notes,suggest}.py`、`src/server/database/thread_handles.py`、`src/server/services/thread_handles.py`、`src/server/app/threads/crud.py`、`src/config/features.py`。
   - 前端：`web/src/api/bots.ts`、`web/src/hooks/useBots.ts`、`web/src/pages/Bots/BotSettings.tsx`、`web/src/pages/ChatAgent/components/bots/*`、`web/src/pages/ChatAgent/ThreadHandleRoute.tsx`、`web/src/pages/ChatAgent/hooks/useThreadHandles.ts`、`web/src/locales/bots/{zh-CN,en-US}.json`。
 - **Dalton 专属模块（无上游侵入）**：
-  - `plugins/dalton_presets/plugin.json`、`src/dalton/plugin_loader.py`、`src/dalton/tools/bot_tools.py`、`src/dalton/thread_handles.py`、`src/dalton/database/thread_handles.py`、`src/dalton/migrations/versions/d085_channel_session_bot.py`、`src/dalton/database/channel_gateway.py`、`src/dalton/app/channels_router.py`、`src/dalton/channels/deliverable_text.py`、`src/dalton/share_redaction.py`、`web/src/pages/ChatAgent/components/dalton/BotPresetCards.tsx`、`integrations/dalton-channel-gateway/`。
+  - `plugins/dalton_presets/plugin.json`、`src/dalton/plugin_loader.py`、`src/dalton/tools/bot_tools.py`、`src/dalton/thread_handles.py`、`src/dalton/database/thread_handles.py`、`src/dalton/migrations/versions/d085_channel_session_bot.py`、`src/dalton/database/channel_gateway.py`、`src/dalton/app/channels_router.py`、`src/dalton/channels/deliverable_text.py`、`src/dalton/share_redaction.py`、`web/src/lib/dalton/botPresets.ts`、`integrations/dalton-channel-gateway/`。
 
 ### 5.2 与 Bot 相关的主要钩子（完整位置以 `rg "DALTON-HOOK\(" src web/src` 为准）
 
@@ -159,7 +164,7 @@
 
 | 钩子名称 | 主要入口文件 | 用途 |
 | :--- | :--- | :--- |
-| `DALTON-HOOK(bot-presets)` | `web/src/hooks/useCapabilities.ts`、`web/src/pages/ChatAgent/components/bots/CreateBotDialog.tsx`、`web/src/pages/ChatAgent/components/bots/createBot/DescribeStep.tsx` | 通过 `useCapabilities()` 暴露 `bot_presets`，在「新建 Bot」弹窗第一步插入 `BotPresetCards` 一键创建卡片并复用创建成功与短名冲突回调 |
+| `DALTON-HOOK(bot-presets)` | `web/src/hooks/useCapabilities.ts`、`web/src/pages/ChatAgent/components/bots/CreateBotDialog.tsx`、`web/src/pages/ChatAgent/components/bots/createBot/DescribeStep.tsx` | 通过 `useCapabilities()` 暴露 `bot_presets`，经 `web/src/lib/dalton/botPresets.ts`（`useDaltonBotPresets`）将插件预设并入 `CreateBotDialog` 顶部「从这里开始」预设行，点击预填描述与初始配置（研究总监预设同时预填 `@director`），点「继续」进入命名步再点「创建 Bot」 |
 | `DALTON-HOOK(cos-bot-create)` | `src/tools/secretary/chief_of_staff.py`、`src/tools/secretary/_commands.py`、`src/server/handlers/checkpoint_handler.py`、`web/src/pages/ChatAgent/session/interrupts/toolApprovalCard.ts` | 为 `manage_threads` 增加 `action="create_bot"` 路由至 `threads_create_bot`，接入确认卡 `confirm_token` 校验与前端审批卡展示 |
 | `DALTON-HOOK(bot-background-billing)` | `src/server/services/bots/notes.py`、`src/server/services/bots/suggest.py`、`src/server/services/thread_title.py`、`src/server/services/llm/service.py` | 让 Bot 笔记更新、名称推荐和对话标题生成经 `complete_user_background` 走 Dalton 计费与预算准入 |
 | `DALTON-HOOK(bot-conversation-delete)` | `src/tools/secretary/tools.py` | 研究总监删除对话前调用 `refuse_bot_conversation_delete` 拦截 Bot 自身持续对话，避免误弹删除确认 |
@@ -177,8 +182,8 @@
 
 | 开关 / 能力 | 决定位置 | Everflow 形态（`APP_ENV=dalton`） | 独立核心安装（`DALTON_PROFILE=core` / `APP_ENV=core`） |
 | :--- | :--- | :--- | :--- |
-| **`bots` 功能开关** | `src/config/features.py` + `config.<env>.yaml` | `config.dalton.yaml` 覆写为 `enabled: true, gate: none`，全员默认启用，无需在实验功能中手动打开 | `config.core.yaml` 不覆写 `bots`，保持上游默认 `enabled: false, gate: opt_in`；所有 `/api/v1/bots/*` 返回 `404`，`capabilities.bot_presets` 返回 `[]`，`manage_threads(action="create_bot")` 返回未开启提示，前端侧栏不渲染 Bot 分区。注意：若仅将 `bots.enabled` 设为 `true` 而不修改 `gate`，会继承 `gate: opt_in`（按人开启，而 Dalton 网页在 `web/src/pages/Settings/sections.ts` 默认隐藏实验功能入口；此时 `bot_presets` 虽已随部署级 `system_flag("bots").enabled` 下发，但未显式开启的账号侧栏与 `/api/v1/bots/*` 仍关闭并返回 `404`）；部署方要让所有用户直接使用，需参照 `config.dalton.yaml` 在 `features.bots` 下同时设置 `enabled: true` 与 `gate: none` |
+| **`bots` 功能开关** | `src/config/features.py` + `config.<env>.yaml` | `config.dalton.yaml` 覆写为 `enabled: true, gate: none`，全员默认启用 | `config.core.yaml` 不覆写 `bots`，跟随上游默认 `enabled: true, gate: opt_out`（默认开启，网页设置不提供个人关闭入口）；管理员如需关闭或统一锁定，可在 `config.core.yaml` 的 `features.bots` 下设置 `enabled: false`（或 `enabled: true, gate: none`） |
 | **`thread_handles` 功能开关** | `src/config/features.py` | 默认 `enabled: true, gate: none`（开启） | 默认 `enabled: true, gate: none`（开启；仅控制新短名签发，已有短名始终可解析） |
-| **Bot 预设插件 `dalton-presets`** | `plugins/dalton_presets/plugin.json`、`src/dalton/capabilities.py`（`"dalton-presets": CORE_CAPABILITY`） | `bots` 开启时通过 `GET /api/v1/dalton/capabilities` 下发 `bot_presets`（含 `research-director`） | 插件本身归为 `CORE_CAPABILITY`（不绑定专有能力）；在 `bots` 默认关闭时 `get_capabilities_payload` 返回空列表 `[]`，部署级开启 `bots` 后自动下发已声明预设 |
-| **渠道 `/bot` 与右键菜单** | `CapabilityId.CHANNEL_GATEWAY` + `CapabilityId.CHANNEL_FEISHU` / `CapabilityId.CHANNEL_DISCORD`（`src/dalton/capabilities.py`） | 默认开启，飞书与 Discord 私聊支持 `/bot` 及 Discord 右键菜单对接当前 Bot | 渠道能力默认全部关闭，所有 `/api/v1/dalton/channels/*` 端点返回 `404`；当核心安装显式开启渠道能力、接入渠道网关并同时开启 `bots` 功能（含 `gate: none`）后，飞书与 Discord 私聊均支持 `/bot`（Discord 同步支持右键菜单） |
+| **Bot 预设插件 `dalton-presets`** | `plugins/dalton_presets/plugin.json`、`src/dalton/capabilities.py`（`"dalton-presets": CORE_CAPABILITY`） | `bots` 开启时通过 `GET /api/v1/dalton/capabilities` 下发 `bot_presets`（含 `research-director`） | 插件本身归为 `CORE_CAPABILITY`（不绑定专有能力）；随 `bots` 默认开启自动下发已声明预设，部署级关闭 `bots` 后 `get_capabilities_payload` 返回空列表 `[]` |
+| **渠道 `/bot` 与右键菜单** | `CapabilityId.CHANNEL_GATEWAY` + `CapabilityId.CHANNEL_FEISHU` / `CapabilityId.CHANNEL_DISCORD`（`src/dalton/capabilities.py`） | 默认开启，飞书与 Discord 私聊支持 `/bot` 及 Discord 右键菜单对接当前 Bot | 渠道能力默认全部关闭，所有 `/api/v1/dalton/channels/*` 端点返回 `404`；当核心安装显式开启渠道能力、接入渠道网关且 `bots` 处于开启状态时，飞书与 Discord 私聊均支持 `/bot`（Discord 同步支持右键菜单） |
 | **同事共享短名解析** | `CapabilityId.COLLEAGUE_SHARING`（经 `src/dalton/sharing.py`） | 默认开启，同事共享工作区对话可通过短名解析 | 默认关闭，`visible_sql_parts` 返回空附加条件并保持上游原样 `LIMIT 2` |

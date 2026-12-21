@@ -4,10 +4,10 @@
 
 ## 核心文档
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md)：讲清 Dalton 双形态（Everflow / 独立核心版）与能力注册表、与上游 LangAlpha 的叠加关系、每个 `src/dalton/*` 子包职责、独立研究宿主与连接器拆分后的请求与数据流、Dalton 数据库表与 `d001`–`d079` 迁移链路、宿主机 `launchd` 服务入口和外部依赖。
+- [ARCHITECTURE.md](./ARCHITECTURE.md)：讲清 Dalton 双形态（Everflow / 独立核心版）与能力注册表、与上游 LangAlpha 的叠加关系、每个 `src/dalton/*` 子包职责、独立研究宿主与连接器拆分后的请求与数据流、Dalton 数据库表与 `d001`–`d091` 迁移链路、宿主机 `launchd` 服务入口和外部依赖。
 - [OPERATIONS.md](./OPERATIONS.md)：讲清容器构建启停、生产部署（`deploy_main.sh`，含远程构建、后端有界排空、前端版本目录原子切换、渠道网关发布与部署前增量物理备份）、`.env` 与 `deployment_settings` 凭据生效规则、宿主机 `launchd` 常驻服务运维、异地备份与增量物理备份、Tailscale Funnel 对外入口及故障排查。
-- [DEVELOPMENT.md](./DEVELOPMENT.md)：讲清上游同步流程、双形态与分离原则、`DALTON-HOOK` 叠加层规则、`pr_baseline.sh` 基线测试、前端首屏体积预算（`520 KiB`）与按需文案命名空间、品牌运行期公开配置、迁移编号规则（当前头节点 `d079`）和代码审查红线。
-- [blueprint.md](./blueprint.md)：2026-10-18 立项产品蓝图，顶部附「现状对照」节，标出各目标的落地、调整和退役状态。
+- [DEVELOPMENT.md](./DEVELOPMENT.md)：讲清上游同步流程、双形态与分离原则、`DALTON-HOOK` 叠加层规则、`pr_baseline.sh` 基线测试、前端首屏体积预算（`557 KiB`）与按需文案命名空间、品牌运行期公开配置、迁移编号规则（当前头节点 `d091`）和代码审查红线。
+- [blueprint.md](./blueprint.md)：2026-10-18 立项产品蓝图（**历史记录**，含早期 Guidepoint 代理端口等初始方案），顶部附「现状对照」节，标出各目标的落地、调整和退役状态。
 
 ## 功能专题（`features/`）
 
@@ -29,6 +29,7 @@
 - [colleague-agent-access.md](./features/colleague-agent-access.md)：同事共享权限对工作区分析师生效——跨工作区读取与安全复制、受限轮次只读保护与自动外发待确认守卫。
 - [google-workspace-official.md](./features/google-workspace-official.md)：个人日历与邮箱接入——个人 OAuth 底座、私密会话门禁、Google Workspace 官方接口迁移与飞书个人日历/邮箱通道。
 - [share-redaction.md](./features/share-redaction.md)：公开分享脱敏与两档分享——公开可见纯文字脱敏、内部可见带文件受控访问与链接预览标题规则。
+- [bots.md](./features/bots.md)：Bot（智能体机器人）与对话短名架构——形象反应、配置（`profile`）/语气/工具、开放「通用」配置与基础预设、`message_agent` 与回复转发到渠道私聊。
 - [workspace-file-storage.md](./features/workspace-file-storage.md)：工作区文件镜像改存对象存储——主桶迁移、一致性备份与浏览器外链收口。
 - [openclaw-retirement.md](./features/openclaw-retirement.md)：OpenClaw 退役现状——已完成的迁移映射、现行唯一运行时路径，以及沿用历史命名的在用组件说明。
 
@@ -74,7 +75,7 @@
 
 ## 版本说明与归档
 
-- [release-notes/2026-12-07.md](./release-notes/2026-12-07.md)：Everflow 1.2 发布说明（历史版本同目录含 `2026-11-22.md`、`2026-11-19.md`、`2026-10-28.md`、`2026-10-26.md`）。
+- [release-notes/2026-12-22.md](./release-notes/2026-12-22.md)：Everflow 1.4 发布说明（核心安装包 1.4.0；精简版见 [2026-12-22-brief.md](./release-notes/2026-12-22-brief.md)；历史版本同目录含 `2026-12-19.md`、`2026-12-07.md`、`2026-11-22.md`、`2026-11-19.md`、`2026-10-28.md`、`2026-10-26.md`）。
 - [archive/README.md](./archive/README.md)：早期开发简报、审查清单、多轮审计和试运行过程文档归档（只读参考，不再更新）。
 
 ## 其他目录 README
@@ -86,5 +87,5 @@
 - [plugins/dalton_macro/README.md](../../plugins/dalton_macro/README.md)：公开宏观数据（FRED 与美国财政部）MCP 插件（`dalton_macro` stdio 服务）。
 - [plugins/dalton_company_wiki/README.md](../../plugins/dalton_company_wiki/README.md)：公司 Wiki 检索 MCP 插件（`dalton_company_wiki`，连开源研究宿主）。
 - [plugins/dalton_research_all/README.md](../../plugins/dalton_research_all/README.md)：跨研究库联合检索 MCP 插件（`dalton_research_all`）。
-- [plugins/dalton_data/README.md](../../plugins/dalton_data/README.md)：历史投研桥接 MCP 插件（`researchdata` HTTP 桥接）。
+- [plugins/dalton_data/README.md](../../plugins/dalton_data/README.md)：Everflow 数据任务清单、消息构建器、判定器与报告技能声明（`report_skills.yaml`）。
 - [integrations/dalton-channel-gateway/README.md](../../integrations/dalton-channel-gateway/README.md)：多渠道接入网关（飞书、Discord、微信）与原生命令菜单注册说明。

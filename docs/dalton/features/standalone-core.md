@@ -343,6 +343,18 @@ flowchart TD
 
 ---
 
+### 3.5 核心安装 1.4.0 增量变更（2026-12-22）
+
+以下变更已在核心安装 **1.4.0** 落地，统一适用于双形态代码库：
+
+1. **可选渠道网关（`channel-gateway`）**：`docker-compose.core.yml` 与发布包新增默认关闭的 `channel-gateway` Compose 配置组，按需在 `.env` 开启 `COMPOSE_PROFILES=channel-gateway` 与 `CHANNEL_GATEWAY_URL=http://channel-gateway:8962` 后于容器内部网络启动；`backup.sh` 归档网关的 `/var/dalton` 数据卷（属主 `1000:1000`），镜像由 `restore.sh` / `upgrade.sh` 另行准备（升级保留升级前镜像标签），未配置任何渠道时网关以空快照就绪。
+2. **默认时区改为 `UTC`**：`src/dalton/settings.py` 与 `src/dalton/dalton.core.yaml` 默认时区为 `UTC`（Everflow 在 `src/dalton/dalton.yaml` 保持 `Asia/Shanghai`），可通过 `DALTON_TIMEZONE` 或网页「集成凭据」覆写；额度重置时间统一使用 `zone_label` 标注真实时区标签。
+3. **分享改看同事共享能力**：分享、共享链接与同事工作区读取统一由 `src/dalton/sharing_hooks.py` 依据 `CapabilityId.COLLEAGUE_SHARING` 判断（取代此前按登录方式判断），独立核心安装在本地账号模式下开启对应能力即可正常分享。
+4. **按能力声明禁用技能与 `dalton_sec` 身份校验**：`plugins/dalton/skill_overrides.yaml` 支持 `any_capabilities`（任一能力开启即可用，例如 `dalton-earnings-calendar-sync` 在个人日历未开启时自动禁用）；`dalton_sec` 未配置合规 `SEC_USER_AGENT` 时明确拒绝并提示配置方法，同时修复 `EDGAR_IDENTITY` 反复变动引发的每分钟配置重建。
+5. **核心数据缺口上报与无金融包前端构建**：数据缺口上报拆为自动化回合专用的核心工具 `report_data_gaps`（`src/dalton/tools/data_gaps_tools.py`）；前端基础层与金融包之间的越界引用已清零，`build:no-packs` 与示例包构建均零违规通过。
+
+---
+
 ## 4. 认证架构与角色、凭据持有人模型（已定采用本地账号）
 
 ### 4.1 三种登录方案复盘与已定结论
