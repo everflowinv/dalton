@@ -165,8 +165,16 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     fake_redis = _FakeRedisClient()
     cache = _FakeCacheWrapper(fake_redis)
     monkeypatch.setenv("DALTON_PUBLIC_URL", "https://dalton.example.com")
-    monkeypatch.setattr(guards, "get_cache_client", lambda: cache)
-    monkeypatch.setattr(shared, "get_cache_client", lambda: cache)
+    monkeypatch.setattr(
+        guards,
+        "get_cache_client",
+        create_autospec(guards.get_cache_client, spec_set=True, return_value=cache),
+    )
+    monkeypatch.setattr(
+        shared,
+        "get_cache_client",
+        create_autospec(shared.get_cache_client, spec_set=True, return_value=cache),
+    )
 
     tier_mock = create_autospec(guards.get_user_tier, spec_set=True, return_value="external")
     monkeypatch.setattr(guards, "get_user_tier", tier_mock)
@@ -240,7 +248,11 @@ class TestTurnSenderTokenProvenance:
             }
 
         monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "s" * 40)
-        monkeypatch.setattr(shared, "get_asgi_app", lambda: mini_app)
+        monkeypatch.setattr(
+            shared,
+            "get_asgi_app",
+            create_autospec(shared.get_asgi_app, spec_set=True, return_value=mini_app),
+        )
         monkeypatch.setattr(
             agent_tools.ws_db,
             "get_or_create_home_workspace",
@@ -290,7 +302,15 @@ class TestTurnSenderTokenProvenance:
             "headers": [(b"x-service-token", ("s" * 40).encode())],
         }
         raw_req = Request(scope)
-        monkeypatch.setattr(threads_messaging, "is_server_request", lambda _r: True)
+        monkeypatch.setattr(
+            threads_messaging,
+            "is_server_request",
+            create_autospec(
+                threads_messaging.is_server_request,
+                spec_set=True,
+                return_value=True,
+            ),
+        )
         preserved = threads_messaging._client_body(chat_req, raw_req, user_id="ext-user-1")
         assert preserved.turn_sender_token == auth_kind
 
@@ -934,6 +954,120 @@ class TestFollowUpSubmission:
         )
         assert len({new_rk, follow_rk_a, follow_rk_b}) == 3
 
+    @pytest.mark.asyncio
+    async def test_new_task_key_t_colon_k_does_not_collide_with_follow_up_key_k(
+        self,
+        env: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        ws_id = str(uuid4())
+        tid = str(uuid4())
+        dispatched_keys: list[tuple[str, str]] = []
+
+        async def _fake_dispatch(
+            *,
+            thread_id: str,
+            workspace_id: str,
+            user_id: str,
+            prompt: str,
+            request_key: str,
+            turn_sender_token: str | None = None,
+        ) -> tuple[int, dict[str, Any]]:
+            dispatched_keys.append((thread_id, request_key))
+            return 200, {"thread_id": thread_id, "run_id": str(uuid4())}
+
+        def _fake_create_thread(
+            *,
+            conversation_thread_id: str,
+            workspace_id: str,
+            current_status: str,
+            title: str,
+            platform: str,
+            metadata: dict[str, Any],
+            user_id: str,
+            created_by: str,
+        ) -> dict[str, Any]:
+            return {
+                "conversation_thread_id": conversation_thread_id,
+                "workspace_id": workspace_id,
+                "user_id": user_id,
+            }
+
+        monkeypatch.setattr(
+            agent_tools.ws_db,
+            "get_or_create_home_workspace",
+            create_autospec(
+                agent_tools.ws_db.get_or_create_home_workspace,
+                spec_set=True,
+                return_value={"workspace_id": ws_id, "user_id": "ext-user-1"},
+            ),
+        )
+        monkeypatch.setattr(
+            agent_tools.conv_db,
+            "create_thread",
+            create_autospec(
+                agent_tools.conv_db.create_thread,
+                spec_set=True,
+                side_effect=_fake_create_thread,
+            ),
+        )
+        monkeypatch.setattr(
+            ownership.conv_db,
+            "get_thread_auth_meta",
+            create_autospec(
+                ownership.conv_db.get_thread_auth_meta,
+                spec_set=True,
+                return_value=_own_thread_meta(workspace_id=ws_id),
+            ),
+        )
+        monkeypatch.setattr(
+            agent_tools.tl_db,
+            "get_latest_attempt",
+            create_autospec(
+                agent_tools.tl_db.get_latest_attempt,
+                spec_set=True,
+                return_value=None,
+            ),
+        )
+        monkeypatch.setattr(
+            agent_tools.tl_db,
+            "find_run_by_request_key",
+            create_autospec(
+                agent_tools.tl_db.find_run_by_request_key,
+                spec_set=True,
+                return_value=None,
+            ),
+        )
+        monkeypatch.setattr(
+            agent_tools,
+            "_dispatch_thread_message_asgi",
+            create_autospec(
+                agent_tools._dispatch_thread_message_asgi,
+                spec_set=True,
+                side_effect=_fake_dispatch,
+            ),
+        )
+
+        tokens = _bind()
+        try:
+            new_res = await env["server"].call_tool(
+                "submit_research_task",
+                {"prompt": "新建任务", "idempotency_key": f"{tid}:k"},
+            )
+            follow_res = await env["server"].call_tool(
+                "submit_research_task",
+                {"prompt": "向 T 追问", "thread_id": tid, "idempotency_key": "k"},
+            )
+        finally:
+            _unbind(tokens)
+
+        assert new_res.is_error is False
+        assert follow_res.is_error is False
+        assert len(dispatched_keys) == 2
+        assert dispatched_keys[0][1] != dispatched_keys[1][1]
+        assert dispatched_keys[1][0] == tid
+        assert _decode(follow_res)["deduplicated"] is False
+
 
 class TestCancelTask:
     @pytest.mark.asyncio
@@ -1235,6 +1369,7 @@ class TestPerRunReadTools:
                 "conversation_thread_id": tid,
                 "status": "completed",
                 "turn_index": 0,
+                "run_seq": 1,
                 "created_at": datetime(2026, 12, 20, 1, 0, 0, tzinfo=timezone.utc),
                 "completed_at": datetime(2026, 12, 20, 1, 1, 30, tzinfo=timezone.utc),
                 "metadata": {
@@ -1251,12 +1386,13 @@ class TestPerRunReadTools:
                 },
                 "replay_facts": {"deliverables": [{"path": "reports/wrong.md", "size_bytes": 999}]},
             },
-            # Retried run sharing the exact same turn_index=0.
+            # Retried run sharing the exact same turn_index=0 with higher run_seq.
             new_rid: {
                 "conversation_response_id": new_rid,
                 "conversation_thread_id": tid,
                 "status": "interrupted",
                 "turn_index": 0,
+                "run_seq": 2,
                 "created_at": datetime(2026, 12, 20, 2, 0, 0, tzinfo=timezone.utc),
                 "completed_at": None,
                 "metadata": {
@@ -1277,12 +1413,31 @@ class TestPerRunReadTools:
                 "conversation_thread_id": other_tid,
                 "status": "completed",
                 "turn_index": 0,
+                "run_seq": 1,
                 "created_at": datetime(2026, 12, 20, 3, 0, 0, tzinfo=timezone.utc),
                 "completed_at": datetime(2026, 12, 20, 3, 1, 0, tzinfo=timezone.utc),
                 "metadata": {},
             },
         }
         answers = {old_rid: "旧回合自己的正文。", new_rid: "新回合等待确认内容。"}
+
+        async def _fake_superseded(thread_id: str, run: dict[str, Any]) -> bool:
+            return any(
+                r["conversation_thread_id"] == thread_id
+                and r["turn_index"] == run["turn_index"]
+                and r["run_seq"] > run["run_seq"]
+                for r in runs.values()
+            )
+
+        monkeypatch.setattr(
+            agent_tools,
+            "_is_run_superseded_by_retry",
+            create_autospec(
+                agent_tools._is_run_superseded_by_retry,
+                spec_set=True,
+                side_effect=_fake_superseded,
+            ),
+        )
 
         monkeypatch.setattr(
             agent_tools,
@@ -1372,15 +1527,18 @@ class TestPerRunReadTools:
 
         assert old_rs["run_id"] == old_rid
         assert old_rs["status"] == "completed"
-        assert old_rs["answer_slice"] == "旧回合自己的正文。"
+        assert old_rs["superseded_by_retry"] is True
+        assert old_rs["answer_slice"] == ""
         assert old_rs["deliverables"] == [{"path": "reports/old.md", "size_bytes": 111}]
 
         assert latest_st["run_id"] == new_rid
         assert latest_st["status"] == "interrupted"
         assert latest_rs["run_id"] == new_rid
         assert latest_rs["status"] == "interrupted"
+        assert latest_rs.get("superseded_by_retry") is None
         assert latest_rs["answer_slice"] == "新回合等待确认内容。"
         assert latest_rs["deliverables"] == [{"path": "reports/new.md", "size_bytes": 222}]
+        run_answer_mock.assert_awaited_once_with(tid, new_rid)
 
         assert wrong_st.is_error is True and _decode(wrong_st)["error"] == "not_found"
         assert wrong_rs.is_error is True and _decode(wrong_rs)["error"] == "not_found"

@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 from datetime import date, datetime
@@ -25,7 +24,7 @@ import httpx
 
 from src.dalton.mcp_gateway.guards import _release_redis_lock
 from src.dalton.mcp_gateway.oauth import _db_get_grant, get_mcp_public_base_url
-from src.dalton.settings import get_dalton_public_app_url
+from src.dalton.settings import get_dalton_public_app_url, get_internal_service_token
 from src.server.dependencies.principal import Principal
 from src.utils.cache.redis_cache import get_cache_client
 
@@ -137,7 +136,7 @@ def compute_request_key_uuid5(
     """Compute a deterministic UUID5 ``request_key`` accepted by ``ChatRequest``."""
     if idempotency_key and idempotency_key.strip():
         if thread_id:
-            material = f"{user_id}:{tool_name}:explicit:{thread_id}:{idempotency_key.strip()}"
+            material = f"{user_id}:{tool_name}:follow_up:{thread_id}:{idempotency_key.strip()}"
         else:
             material = f"{user_id}:{tool_name}:explicit:{idempotency_key.strip()}"
     elif bucket_seconds is not None and bucket_seconds > 0:
@@ -269,7 +268,7 @@ async def dispatch_thread_message_asgi(
     the server-token request preserves token provenance and ``is_user_started_turn``
     evaluates to ``False`` for MCP turns.
     """
-    service_token = os.environ.get("INTERNAL_SERVICE_TOKEN", "")
+    service_token = get_internal_service_token()
     headers: dict[str, str] = {
         "X-Dispatch": "background",
         "X-User-Id": user_id,

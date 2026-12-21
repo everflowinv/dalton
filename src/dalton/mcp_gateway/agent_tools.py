@@ -82,7 +82,7 @@ from src.dalton.thread_handles import encode_file_query_param
 from src.dalton.sharing import require_thread_access, require_workspace_access
 from src.dalton.turn_origin import token_origin_of
 from src.server.app.workspace_files import crud as workspace_files_crud
-from src.server.contracts.status import drew_nothing, to_public
+from src.server.contracts.status import drew_nothing, is_live, to_public
 from src.server.database import artifacts as artifacts_db
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
@@ -547,6 +547,28 @@ async def _resolve_target_run(
             raise McpToolError("not_found", "任务回合不存在或无权访问。")
         return run
     return await tl_db.get_latest_attempt(thread_id)
+
+
+async def _is_run_superseded_by_retry(thread_id: str, run: dict[str, Any]) -> bool:
+    """Return True when a newer run on the same thread shares ``run``'s ``turn_index``."""
+    turn_index = run.get("turn_index")
+    run_seq = run.get("run_seq")
+    if turn_index is None or run_seq is None:
+        return False
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT 1
+                FROM conversation_responses
+                WHERE conversation_thread_id = %s
+                  AND turn_index = %s
+                  AND run_seq > %s
+                LIMIT 1
+                """,
+                (thread_id, turn_index, run_seq),
+            )
+            return await cur.fetchone() is not None
 
 
 async def _read_run_answer_text(thread_id: str, run: dict[str, Any]) -> str:
@@ -1678,7 +1700,7 @@ def register_agent_tools(server: MCPServer) -> None:
             ):
                 raise McpToolError("not_found", "任务回合不存在或无权访问。")
 
-            if str(run.get("status") or "").strip().lower() != "in_progress":
+            if not is_live(run.get("status")):
                 active = await tl_db.get_active_run(norm_tid)
                 if (
                     active is not None
@@ -1859,7 +1881,8 @@ def register_agent_tools(server: MCPServer) -> None:
         name="get_task_result",
         description=(
             "读取异步研究任务指定回合的正文答复（支持 offset_chars / max_chars 分段续读）。"
-            "省略 run_id 时读取最新回合，传入 run_id 时状态、正文与分页均取自该回合。"
+            "省略 run_id 时读取最新回合，传入 run_id 时状态、正文与分页均取自该回合；"
+            "若指定回合已被网页重试取代，只返回状态、空正文并附 superseded_by_retry: true。"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -1904,8 +1927,26 @@ def register_agent_tools(server: MCPServer) -> None:
                     if has_capability(CapabilityId.CHANNEL_GATEWAY):
                         running_payload["deliverables"] = []
                     return running_payload
-                full_answer = await _read_run_answer_text(tid, target_run)
                 deliverables = _extract_deliverables(target_run)
+                if rid_arg is not None and await _is_run_superseded_by_retry(
+                    tid, target_run
+                ):
+                    superseded_payload: dict[str, Any] = {
+                        "task_id": tid,
+                        "run_id": target_rid,
+                        "status": mapped,
+                        "superseded_by_retry": True,
+                        "answer_slice": "",
+                        "offset_chars": 0,
+                        "next_offset_chars": None,
+                        "truncated": False,
+                        "total_chars": 0,
+                        "dalton_url": _thread_url(tid),
+                    }
+                    if deliverables is not None:
+                        superseded_payload["deliverables"] = deliverables
+                    return superseded_payload
+                full_answer = await _read_run_answer_text(tid, target_run)
             else:
                 output = await extract_text_from_thread(tid, turns=1)
                 if output is None:
