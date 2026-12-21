@@ -2019,7 +2019,7 @@ probe_service_health_once() {
   local crawler_port="$2"
   case "$svc" in
     backend)
-      compose_cmd_timeout 10 exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1
+      standalone_wait_backend_healthy 0 0
       ;;
     crawler)
       compose_cmd_timeout 10 exec -T crawler curl -sf "http://127.0.0.1:${crawler_port}/health" >/dev/null 2>&1

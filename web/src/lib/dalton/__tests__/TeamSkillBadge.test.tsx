@@ -68,8 +68,8 @@ describe('TeamSkillBadge in ChatInput slash menu', () => {
     const orgRow = rowFor('/qa-test-skill')!;
     const orgBadge = orgRow.querySelector('[data-testid="slash-team-skill-badge"]');
     expect(orgBadge).not.toBeNull();
-    expect(orgBadge?.textContent).toBe(i18n.t('settings:dalton.teamSkills.builtinReadonlyBadge'));
-    expect(orgBadge?.getAttribute('title')).toBe(i18n.t('settings:dalton.teamSkills.sourceTeam'));
+    expect(orgBadge?.textContent).toBe(i18n.t('chatView:chat.slashCommand.teamSkillReadOnly'));
+    expect(orgBadge?.getAttribute('title')).toBe(i18n.t('chatView:chat.slashCommand.teamSkillReadOnlyTitle'));
 
     for (const other of ['/catalog-skill', '/my-user-skill', '/ws-skill', '/builtin-skill', '/compact']) {
       const row = rowFor(other);

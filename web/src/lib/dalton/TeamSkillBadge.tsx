@@ -9,10 +9,10 @@ export function TeamSkillBadge({ cmd }: { cmd: SlashCommand }) {
   return (
     <span
       data-testid="slash-team-skill-badge"
-      title={t('settings:dalton.teamSkills.sourceTeam')}
+      title={t('chatView:chat.slashCommand.teamSkillReadOnlyTitle')}
       className="shrink-0 whitespace-nowrap text-[length:var(--cs-text-label,0.75rem)] text-(--color-text-quaternary)"
     >
-      {t('settings:dalton.teamSkills.builtinReadonlyBadge')}
+      {t('chatView:chat.slashCommand.teamSkillReadOnly')}
     </span>
   );
 }

@@ -201,20 +201,29 @@ BACKEND_HEALTH_POLL_INTERVAL_S=2
 standalone_wait_backend_healthy() {
   local wait_s="${1:-$BACKEND_HEALTH_WAIT_SECONDS}"
   local sleep_s="${2:-$BACKEND_HEALTH_POLL_INTERVAL_S}"
-  local attempts="$wait_s"
-  if [[ "$sleep_s" -gt 0 ]]; then
-    attempts=$(( (wait_s + sleep_s - 1) / sleep_s ))
-  fi
-  local i
-  for i in $(seq 1 "$attempts"); do
-    if compose_cmd exec -T backend curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+  local start_s now_s remaining_s
+  start_s="$(date +%s)"
+  while true; do
+    if declare -F compose_cmd_timeout >/dev/null 2>&1; then
+      if compose_cmd_timeout 10 exec -T backend curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+        return 0
+      fi
+    elif compose_cmd exec -T backend curl -sf --max-time 5 http://127.0.0.1:8000/health >/dev/null 2>&1; then
       return 0
     fi
-    if [[ "$i" -lt "$attempts" && "$sleep_s" -gt 0 ]]; then
-      sleep "$sleep_s"
+    now_s="$(date +%s)"
+    if (( now_s - start_s >= wait_s )); then
+      return 1
+    fi
+    if [[ "$sleep_s" -gt 0 ]]; then
+      remaining_s=$(( wait_s - (now_s - start_s) ))
+      if (( remaining_s <= sleep_s )); then
+        sleep "$remaining_s"
+      else
+        sleep "$sleep_s"
+      fi
     fi
   done
-  return 1
 }
 
 # Probe channel-gateway readiness from inside the backend container.
