@@ -664,3 +664,16 @@ def test_forked_from_output_line_follows_cli_switch(
     assert expected in line
     for forbidden in absent:
         assert forbidden not in line
+
+
+@pytest.mark.parametrize(("enabled", "has_la_groups"), [("false", False), ("true", True)])
+def test_group_chats_access_line_follows_cli_switch(monkeypatch, enabled, has_la_groups):
+    from src.dalton.thread_handles import group_chats_access_line
+
+    upstream = "You can post in every chat listed, and read one with `la groups` once called."
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", enabled)
+
+    line = group_chats_access_line(upstream)
+
+    assert ("la groups" in line) is has_la_groups
+    assert line.startswith("You can post in every chat listed")

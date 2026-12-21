@@ -97,6 +97,13 @@ async def _named(rows: list[dict]) -> list[Chat]:
     return [Chat(r["thread_id"], r["handle"], r.get("title"), None, r["updated_at"]) for r in rows]
 
 
+@pytest.fixture(autouse=True)
+def _computer_cli_tokens_on(monkeypatch):
+    # DALTON-HOOK(computer-cli-tokens-off): opt into CLI tokens so upstream
+    # GROUP_HEAD assertions stay exact.
+    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+
+
 @pytest.fixture
 def world(monkeypatch) -> _World:
     state = _World()

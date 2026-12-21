@@ -1890,7 +1890,7 @@ def test_callers_mixed_mcp_config_gp_search_new_shape_and_data_map_routing(
     assert calls[-1][0] == "dalton_company_wiki"
     ae_collect_res = collect_mod.call_bridge_jsonrpc("research", {"route": "alphaengine", "operation": "search_library", "query": "NVDA"})
     assert ae_collect_res["ok"] is False
-    assert ae_collect_res["status"] == "researchdata_transport_unconfigured"
+    assert ae_collect_res["status"] == "research_connectors_unconfigured"
     assert calls[-1][0] == "dalton_company_wiki"
 
     # rd_transport.py routes company-wiki -> dalton_company_wiki, missing dalton_alphaengine fails without falling back to researchdata
@@ -1902,7 +1902,7 @@ def test_callers_mixed_mcp_config_gp_search_new_shape_and_data_map_routing(
     assert calls[-1][0] == "dalton_company_wiki"
     ae_rd_res = rd_mod.call_bridge_jsonrpc("research", {"route": "alphaengine", "operation": "search_library", "query": "TSLA"})
     assert ae_rd_res["ok"] is False
-    assert ae_rd_res["status"] == "researchdata_transport_unconfigured"
+    assert ae_rd_res["status"] == "research_connectors_unconfigured"
     assert calls[-1][0] == "dalton_company_wiki"
 
     # gp_search.py parses new research-host nested `data.structuredContent.data` shape
@@ -2009,12 +2009,12 @@ def test_pre_cutover_everflow_mcp_config_preserves_legacy_calls_and_nested_param
     sec_args = {"route": "sec", "operation": "list-filings", "ticker": "NVDA", "form": "8-K", "limit": 5}
     sec_collect_res = collect_mod.call_bridge_jsonrpc("finance", sec_args)
     assert sec_collect_res["ok"] is False
-    assert sec_collect_res["status"] == "researchdata_transport_unconfigured"
+    assert sec_collect_res["status"] == "research_connectors_unconfigured"
 
     fin_args = {"route": "sec", "operation": "financials", "ticker": "NVDA", "form": "10-Q"}
     fin_rd_res = rd_mod.call_bridge_jsonrpc("finance", fin_args)
     assert fin_rd_res["ok"] is False
-    assert fin_rd_res["status"] == "researchdata_transport_unconfigured"
+    assert fin_rd_res["status"] == "research_connectors_unconfigured"
 
     ct_res = ct_mod.call_sec_operation("list-filings", {"ticker": "NVDA", "form": "8-K"})
     assert ct_res["ok"] is False

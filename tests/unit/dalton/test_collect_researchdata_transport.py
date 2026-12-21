@@ -112,7 +112,7 @@ def test_both_transports_unavailable_fails_fast_once(
     )
     assert rc == 2
     out = json.loads(capsys.readouterr().out)
-    assert out["status"] == "researchdata_transport_unconfigured"
+    assert out["status"] == "research_connectors_unconfigured"
     assert out["ok"] is False
     # 未进入任何来源采集：一次性配置错误，而不是 7 个来源各失败一次
     collect_mod.collect_internal_and_ae.assert_not_called()
@@ -120,7 +120,7 @@ def test_both_transports_unavailable_fails_fast_once(
 
     per_call = collect_mod.call_bridge_jsonrpc("research", {"route": "tmtb", "operation": "search"})
     assert per_call["ok"] is False
-    assert per_call["status"] == "researchdata_transport_unconfigured"
+    assert per_call["status"] == "research_connectors_unconfigured"
 
 
 def test_wrapper_rejects_mcp_error_flag_through_the_real_settle_chain(
@@ -209,7 +209,7 @@ def test_missing_or_corrupt_workspace_config_fails_fast(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """PTC_WORKSPACE_CONFIG 指向的文件缺失或 JSON 损坏：启动探测即报
-    researchdata_transport_unconfigured（含原因），不再认为调用路可用。"""
+    research_connectors_unconfigured（含原因），不再认为调用路可用。"""
     collect_mod = _load_collect_module()
     _install_wrapper_modules(monkeypatch, tmp_path)
 
@@ -221,7 +221,7 @@ def test_missing_or_corrupt_workspace_config_fails_fast(
     assert "无法读取工作区 MCP 配置" in transport["error"]
     assert str(missing) in transport["error"]
     assert collect_mod.call_bridge_jsonrpc("research", {"route": "tmtb"})["status"] == (
-        "researchdata_transport_unconfigured"
+        "research_connectors_unconfigured"
     )
 
     # 2. JSON 损坏
@@ -249,7 +249,7 @@ def test_missing_or_corrupt_workspace_config_fails_fast(
     )
     assert rc == 2
     out = json.loads(capsys.readouterr().out)
-    assert out["status"] == "researchdata_transport_unconfigured"
+    assert out["status"] == "research_connectors_unconfigured"
     assert "不可解析" in out["error"]
     collect_mod.collect_internal_and_ae.assert_not_called()
 
@@ -275,7 +275,7 @@ def test_structurally_wrong_config_is_unconfigured_not_an_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """合法 JSON 但结构不对（顶层非对象 / null / servers 非对象）：启动探测报
-    researchdata_transport_unconfigured 并说明结构错误，不抛 AttributeError。"""
+    research_connectors_unconfigured 并说明结构错误，不抛 AttributeError。"""
     collect_mod = _load_collect_module()
     _install_wrapper_modules(monkeypatch, tmp_path)
 
@@ -293,7 +293,7 @@ def test_structurally_wrong_config_is_unconfigured_not_an_error(
         assert "工作区 MCP 配置结构不对" in transport["error"], label
         assert str(config) in transport["error"], label
         per_call = collect_mod.call_bridge_jsonrpc("research", {"route": "tmtb"})
-        assert per_call["status"] == "researchdata_transport_unconfigured", label
+        assert per_call["status"] == "research_connectors_unconfigured", label
 
 
 def test_missing_flag_entry_point_is_a_clear_error_without_wrapper_module(
@@ -357,5 +357,5 @@ def test_legacy_researchdata_only_config_does_not_fallback(
         "research", {"route": "company-wiki", "operation": "list"}
     )
     assert res["ok"] is False
-    assert res["status"] == "researchdata_transport_unconfigured"
+    assert res["status"] == "research_connectors_unconfigured"
     mcp_call.assert_not_called()

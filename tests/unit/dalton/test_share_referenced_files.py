@@ -1650,7 +1650,11 @@ def test_bot_bubbles_extract_user_and_visible_bubble_links_but_exclude_hidden_cl
                     "event": "steering_delivered",
                     "data": {
                         "turn_index": 1,
-                        "content": f"补充看 [插话文件](__wsref__/{WS_ID}/in/user_steer.md)",
+                        "count": 1,
+                        "messages": [
+                            {"content": ""},
+                            {"content": f"补充看 [插话文件](__wsref__/{WS_ID}/in/user_steer.md)"},
+                        ],
                     },
                 }
             ),
@@ -1967,3 +1971,25 @@ async def test_bot_bubbles_allowlist_works_across_sliced_and_unsliced_multi_turn
         }
     )
     assert "secret/t1_closing.md" not in allowed_unsliced
+
+
+def test_steering_message_text_is_read_as_the_shared_replay_shows_it() -> None:
+    events = [
+        (
+            "steering_delivered",
+            {
+                "turn_index": 1,
+                "count": 1,
+                "messages": [
+                    {"content": ""},
+                    {"content": "看 [图](private-media/attachments/u1/a.png) 和 [表](__wsref__/ws-1/in/t.csv)"},
+                ],
+            },
+        )
+    ]
+
+    texts = share_referenced_files.extract_message_texts_from_events(events)
+
+    assert len(texts) == 1
+    assert "private-media/" not in texts[0]
+    assert "__wsref__/ws-1/in/t.csv" in texts[0]

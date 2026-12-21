@@ -2164,7 +2164,7 @@ _RAW_PRIVATE_MEDIA_REF_RE = re.compile(
 )
 
 
-def _strip_configured_storage_urls_from_text(text: str) -> str:
+def strip_configured_storage_urls_from_text(text: str) -> str:
     if not text:
         return text
     out = text
@@ -2213,7 +2213,7 @@ def _strip_raw_storage_urls_from_item(item: dict[str, Any]) -> dict[str, Any]:
 
     content = new_data.get("content")
     if isinstance(content, str):
-        cleaned = _strip_configured_storage_urls_from_text(content)
+        cleaned = strip_configured_storage_urls_from_text(content)
         if cleaned != content:
             new_data["content"] = cleaned
             changed = True
@@ -2242,7 +2242,7 @@ def _strip_raw_storage_urls_from_item(item: dict[str, Any]) -> dict[str, Any]:
             m_changed = False
             mc = msg_copy.get("content")
             if isinstance(mc, str):
-                cleaned_mc = _strip_configured_storage_urls_from_text(mc)
+                cleaned_mc = strip_configured_storage_urls_from_text(mc)
                 if cleaned_mc != mc:
                     msg_copy["content"] = cleaned_mc
                     m_changed = True

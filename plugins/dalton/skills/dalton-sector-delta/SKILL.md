@@ -27,7 +27,7 @@ python3 .agents/skills/dalton-sector-delta/scripts/collect_sector.py collect \
   --workspace-dir .
 ```
 
-脚本读取 `data/sector.json` 生成检索词（行业名 + 成员公司名，默认上限 6 个，`--max-terms` 调整），逐词通过已启用的独立研究连接器检索内部来源，写 `research/tracker/<run_id>/packet.json` 与 `packet.md`（未启用的连接器自动记入 `skipped` 跳过<!-- DALTON_CAP:wechat_mp -->；公众号文章库（`wechat-mp` / `dalton_wechat_mp`）在原有来源之后按需补充扫描，失败记入 `warnings`（警告列表）<!-- /DALTON_CAP -->）。脚本直接调用工作区内的独立连接器模块（`tools.dalton_*`）；<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->返回 `status` 为 `"researchdata_transport_unconfigured"` 时表示当前无可用独立研究连接器，本轮未采集任何来源，此时直接按“所有来源取数失败”如实汇报并停止，区分为取数失败而非“本轮无新文档”。<!-- /DALTON_CAP -->
+脚本读取 `data/sector.json` 生成检索词（行业名 + 成员公司名，默认上限 6 个，`--max-terms` 调整），逐词通过已启用的独立研究连接器检索内部来源，写 `research/tracker/<run_id>/packet.json` 与 `packet.md`（未启用的连接器自动记入 `skipped` 跳过<!-- DALTON_CAP:wechat_mp -->；公众号文章库（`wechat-mp` / `dalton_wechat_mp`）在原有来源之后按需补充扫描，失败记入 `warnings`（警告列表）<!-- /DALTON_CAP -->）。脚本直接调用工作区内的独立连接器模块（`tools.dalton_*`）；<!-- DALTON_CAP:sales_notes|tmtb|funda_ai|guidepoint -->返回 `status` 为 `"research_connectors_unconfigured"` 时表示当前无可用独立研究连接器，本轮未采集任何来源，此时直接按“所有来源取数失败”如实汇报并停止，区分为取数失败而非“本轮无新文档”。<!-- /DALTON_CAP -->
 
 ### 第 2 步：短路判断（要求全部来源 ok 且 0 新增）
 

@@ -683,8 +683,8 @@ def compute_consensus_deltas(
 # 调用路：工作区已挂载的专用连接器（dalton_*），经沙箱 mcp_client 运行时调用
 # （Bash 工具在运行本脚本前会 export PYTHONPATH 与 PTC_WORKSPACE_CONFIG，所以这里
 # 的 import 与代码单元里一样成立）。无可用调用路是配置错误，collect 启动时应报
-# 一次 researchdata_transport_unconfigured，而不是让每个来源各失败一次。
-RESEARCHDATA_TRANSPORT_UNCONFIGURED = "researchdata_transport_unconfigured"
+# 一次 research_connectors_unconfigured，而不是让每个来源各失败一次。
+RESEARCH_CONNECTORS_UNCONFIGURED = "research_connectors_unconfigured"
 
 
 def resolve_researchdata_transport() -> dict[str, Any]:
@@ -952,14 +952,14 @@ def _call_dedicated_connector(
     except Exception as exc:  # noqa: BLE001
         return {
             "ok": False,
-            "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+            "status": RESEARCH_CONNECTORS_UNCONFIGURED,
             "error": f"沙箱缺少 mcp_client 运行时（{str(exc)[:200]}）",
         }
     call_fn = getattr(mcp_client_module, "call_mcp_tool_with_error_flag", None)
     if not callable(call_fn):
         return {
             "ok": False,
-            "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+            "status": RESEARCH_CONNECTORS_UNCONFIGURED,
             "error": f"mcp_client 缺少 call_mcp_tool_with_error_flag，无法调用 {server_name}.{mcp_tool}",
         }
     try:
@@ -1007,13 +1007,13 @@ def call_bridge_jsonrpc(tool_name: str, arguments: dict[str, Any], timeout: int 
         if tr.get("error"):
             return {
                 "ok": False,
-                "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+                "status": RESEARCH_CONNECTORS_UNCONFIGURED,
                 "error": tr["error"],
             }
     transport = resolve_researchdata_transport()
     return {
         "ok": False,
-        "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+        "status": RESEARCH_CONNECTORS_UNCONFIGURED,
         "error": transport["error"] or f"无可用专用连接器处理 {tool_name}（route={route or 'unknown'}）",
     }
 
@@ -3047,7 +3047,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
             json.dumps(
                 {
                     "ok": False,
-                    "status": RESEARCHDATA_TRANSPORT_UNCONFIGURED,
+                    "status": RESEARCH_CONNECTORS_UNCONFIGURED,
                     "ticker": ticker,
                     "error": transport["error"],
                     "hint": (

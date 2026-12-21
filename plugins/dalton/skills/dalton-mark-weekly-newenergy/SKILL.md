@@ -111,7 +111,7 @@ python3 .agents/skills/dalton-mark-weekly-newenergy/scripts/mark_weekly.py \
   --end <saturday>
 ```
 
-返回里看 `remaining_keys`、`exhausted_keys` 和 `failed`。`remaining_keys` 是还没完成、并且尝试次数未满 2 次的键。`remaining_keys` 大于 0 时，再跑同一条 `collect`。整次运行最多跑 3 次 `collect`。满 3 次之后，无论 `remaining_keys`、`exhausted_keys` 和 `failed` 是多少，都继续 `prices`、`earnings`、`assemble`。失败的来源由 assemble 写进 `errors`，稿件「未核实与检索失败」照写。`exhausted_keys` 里的键跳过重试。批量采集统一由 `collect` 脚本执行，对话中无需另行调用独立研究连接器；`state/mark-weekly-news/runs/<saturday>/raw.json` 与 `state/mark-weekly-news/runs/<saturday>/collect-state.json` 由脚本维护。传输未配置时会立刻返回 `researchdata_transport_unconfigured`，这时不要按键重试。
+返回里看 `remaining_keys`、`exhausted_keys` 和 `failed`。`remaining_keys` 是还没完成、并且尝试次数未满 2 次的键。`remaining_keys` 大于 0 时，再跑同一条 `collect`。整次运行最多跑 3 次 `collect`。满 3 次之后，无论 `remaining_keys`、`exhausted_keys` 和 `failed` 是多少，都继续 `prices`、`earnings`、`assemble`。失败的来源由 assemble 写进 `errors`，稿件「未核实与检索失败」照写。`exhausted_keys` 里的键跳过重试。批量采集统一由 `collect` 脚本执行，对话中无需另行调用独立研究连接器；`state/mark-weekly-news/runs/<saturday>/raw.json` 与 `state/mark-weekly-news/runs/<saturday>/collect-state.json` 由脚本维护。传输未配置时会立刻返回 `research_connectors_unconfigured`，这时不要按键重试。
 
 内部库（company-wiki 企业维基，以及 sales-notes、tmtb、funda-ai 内部邮件与笔记库）由 `collect` 自动检索并截取摘录，`assemble` 会把摘录和失败信息写进证据与 `state/mark-weekly-news/runs/<saturday>/manifest.json` 的 `errors`。写稿时只用证据里的摘录，不要另编；凡是证据或 `errors` 里标了「内部库检索不完整：…」「company-wiki 新入库列表获取失败：…」或「内部库尚未完成检索（预算用尽或重试已满）」，都在稿件「七、未核实与检索失败」照写，不要写成命中 0 篇。
 

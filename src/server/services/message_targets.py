@@ -270,6 +270,10 @@ def _group_section(bot: BotTurn, workspaces: list[_Workspace]) -> list[str]:
         "You can post in every chat listed, and read one with `la groups` once the user has "
         f"called you there with @{bot.handle}.",
     ]
+    # DALTON-HOOK(computer-cli-tokens-off): omit `la groups` when la CLI is off.
+    from src.dalton.thread_handles import group_chats_access_line
+
+    lines[-1] = group_chats_access_line(lines[-1])
     if any(w.folder for w in workspaces):
         lines.append(
             "Your Bash, ExecuteCode and file tools reach a workspace's folder when you pass "
