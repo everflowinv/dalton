@@ -262,7 +262,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const eligibleIntro = mirrorReady && !isMobile
     ? (deployedIntros.find(
         (intro) =>
-          intro.matchRoute(pathname) &&
+          intro.matchRoute(pathname, search) && // DALTON-HOOK(onboarding-market)
           (!intro.regularThreadOnly || routeThreadKind === 'thread') &&
           prefs.pageIntrosSeen[intro.id] == null &&
           mirror?.pageIntrosSeen?.[intro.id] == null &&
@@ -304,11 +304,11 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   // redirect can change the route under an open intro. Close WITHOUT marking
   // seen — the user didn't finish it, so it re-offers on its own page.
   useEffect(() => {
-    if (phase === 'pageIntro' && activeIntro && !activeIntro.matchRoute(pathname)) {
+    if (phase === 'pageIntro' && activeIntro && !activeIntro.matchRoute(pathname, search)) { // DALTON-HOOK(onboarding-market)
       setActiveIntroId(null);
       setPhase('idle');
     }
-  }, [phase, activeIntro, pathname]);
+  }, [phase, activeIntro, pathname, search]); // DALTON-HOOK(onboarding-market)
 
   // Cross-tab acknowledge: another tab stamping What's-New empties `unseen`
   // while this tab's modal is open. The modal renders null on an empty list

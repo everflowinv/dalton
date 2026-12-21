@@ -1,3 +1,4 @@
+@import '../../lib/dalton/authPageScroll.css'; /* DALTON-HOOK(mobile-web): desktop auth pages scroll when taller than the window */
 /*
  * The auth pages' shared base: the page, the centered card over the edge
  * grain, its status, error and inbox views, and the submit button with the

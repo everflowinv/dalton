@@ -1,0 +1,16 @@
+/* Desktop auth pages (sign-in, sign-up, admin bootstrap, invite, reset) scroll
+   when the form is taller than the window. The page grows with its content and
+   #root scrolls, so the grain canvas and the split layout's frame lines follow
+   the content instead of staying one window tall. Phones keep their own scroll
+   container sized to the visual viewport (mobile-web block in AuthPage.css).
+   `html` raises specificity above AuthPage.css, which this file is imported into. */
+@media (min-width: 768px) {
+  #root:has(.login-page) {
+    overflow-y: auto;
+  }
+
+  html .login-page {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+}

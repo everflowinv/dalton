@@ -17,13 +17,7 @@ interface DaltonMarketLocationState {
   daltonRouteReturnTo?: string | null;
 }
 
-export function shouldShowDaltonWatchlist(searchParams: URLSearchParams): boolean {
-  return (
-    isDaltonBuild
-    && !readMarketViewRoute(searchParams).symbol
-    && !searchParams.get('layout')?.trim()
-  );
-}
+export { shouldShowDaltonWatchlist } from '@/packs/finance/dalton/marketIntroRoute';
 
 export function shouldConsumeMarketRouteParam(key: string): boolean {
   if (key === 'thread' || key === 'symbol' || key === 'ws' || key === 'returnTo') return false;

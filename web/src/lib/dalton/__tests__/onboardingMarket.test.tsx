@@ -1,13 +1,14 @@
 import { queryKeys } from '@/lib/queryKeys';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import { emptyOnboardingPrefs } from '@/pages/Onboarding/onboardingPrefsSchema';
 import type { OnboardingPrefs } from '@/pages/Onboarding/types';
 import type { PersonalWatchlistCompany, PersonalWatchlistSummary } from '@/lib/dalton/watchlist';
 import type { CommentUi } from '@/pages/ChatAgent/components/viewers/html/comments/useCommentUi';
+import { matchDaltonMarketIntroRoute } from '@/packs/finance/dalton/marketIntroRoute';
 import {
   DALTON_DEFAULT_MARKET_SYMBOL,
   resolveDaltonMarketTaskTarget,
@@ -62,13 +63,14 @@ vi.mock('@/lib/dalton/watchlistQuery', async (importOriginal) => {
   };
 });
 
+const markPageIntroSeen = vi.fn();
 const markTaskDone = vi.fn();
 vi.mock('@/pages/Onboarding/useOnboardingPrefs', () => ({
   useOnboardingPrefs: () => ({
     prefs: daltonState.prefs ?? emptyOnboardingPrefs(),
     isLoading: false,
     isLoaded: true,
-    markPageIntroSeen: vi.fn(),
+    markPageIntroSeen,
     markTaskDone,
     dismissGettingStarted: vi.fn(),
     replayGuides: vi.fn(() => true),
@@ -119,6 +121,7 @@ function Probe() {
   const { phase, activeIntro, gettingStarted } = useOnboarding();
   const marketTask = gettingStarted.tasks.find((t) => t.def.id === 'market');
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   return (
     <div>
       <span data-testid="phase">{phase}</span>
@@ -126,6 +129,9 @@ function Probe() {
       <span data-testid="introSteps">{activeIntro?.steps.map((s) => s.id).join(',') ?? ''}</span>
       <span data-testid="marketTo">{marketTask?.def.to ?? ''}</span>
       <span data-testid="location">{pathname + search}</span>
+      <button type="button" onClick={() => navigate('/market')}>
+        go-watchlist
+      </button>
       <GettingStartedLauncher />
     </div>
   );
@@ -188,6 +194,20 @@ describe('Dalton onboarding market task helpers', () => {
     expect(market?.visitRoute?.('/market', '?symbol=MSFT')).toBe(true);
     expect(market?.visitRoute?.('/dashboard', '')).toBe(false);
   });
+
+  it('matches the market intro only when a symbol is present in Dalton builds', () => {
+    daltonState.isDaltonBuild = true;
+    expect(matchDaltonMarketIntroRoute('/market', '')).toBe(false);
+    expect(matchDaltonMarketIntroRoute('/market', '?symbol=')).toBe(false);
+    expect(matchDaltonMarketIntroRoute('/market', '?symbol=AAPL')).toBe(true);
+    expect(matchDaltonMarketIntroRoute('/market', '?layout=two-up')).toBe(true);
+    expect(matchDaltonMarketIntroRoute('/dashboard', '?symbol=AAPL')).toBe(false);
+
+    daltonState.isDaltonBuild = false;
+    expect(matchDaltonMarketIntroRoute('/market', '')).toBe(true);
+    expect(matchDaltonMarketIntroRoute('/market', '?symbol=AAPL')).toBe(true);
+    expect(matchDaltonMarketIntroRoute('/dashboard', '')).toBe(false);
+  });
 });
 
 describe('OnboardingProvider under Dalton build', () => {
@@ -198,6 +218,7 @@ describe('OnboardingProvider under Dalton build', () => {
       ...emptyOnboardingPrefs(),
       firstRunAt: 1,
     };
+    markPageIntroSeen.mockClear();
     markTaskDone.mockClear();
     fetchPersonalWatchlistSpy.mockReset();
   });
@@ -313,6 +334,40 @@ describe('OnboardingProvider under Dalton build', () => {
     expect(screen.getByTestId('phase').textContent).toBe('pageIntro');
     expect(screen.getByTestId('introId').textContent).toBe('thread');
     expect(screen.getByTestId('introSteps').textContent.split(',')).toContain('chart');
+  });
+
+  it('suppresses market intro on the Dalton watchlist route and closes it without marking seen when leaving a chart', () => {
+    const { unmount } = renderOnboarding('/market');
+    expect(screen.getByTestId('phase').textContent).toBe('idle');
+    expect(screen.getByTestId('introId').textContent).toBe('none');
+    unmount();
+
+    const { unmount: unmountEmpty } = renderOnboarding('/market?symbol=');
+    expect(screen.getByTestId('phase').textContent).toBe('idle');
+    expect(screen.getByTestId('introId').textContent).toBe('none');
+    unmountEmpty();
+
+    renderOnboarding('/market?symbol=AAPL');
+    expect(screen.getByTestId('phase').textContent).toBe('pageIntro');
+    expect(screen.getByTestId('introId').textContent).toBe('market');
+
+    fireEvent.click(screen.getByRole('button', { name: 'go-watchlist' }));
+    expect(screen.getByTestId('location').textContent).toBe('/market');
+    expect(screen.getByTestId('phase').textContent).toBe('idle');
+    expect(screen.getByTestId('introId').textContent).toBe('none');
+    expect(markPageIntroSeen).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing market intro on /market without symbol in non-Dalton builds', () => {
+    daltonState.isDaltonBuild = false;
+    const { unmount } = renderOnboarding('/market');
+    expect(screen.getByTestId('phase').textContent).toBe('pageIntro');
+    expect(screen.getByTestId('introId').textContent).toBe('market');
+    unmount();
+
+    renderOnboarding('/market?symbol=AAPL');
+    expect(screen.getByTestId('phase').textContent).toBe('pageIntro');
+    expect(screen.getByTestId('introId').textContent).toBe('market');
   });
 });
 

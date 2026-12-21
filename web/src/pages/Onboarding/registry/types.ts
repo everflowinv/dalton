@@ -71,7 +71,8 @@ export interface PageIntroDef {
   /** Stable id — keys the per-user seen map in prefs. */
   id: string;
   /** Which pages this intro belongs to. */
-  matchRoute: (pathname: string) => boolean;
+  // DALTON-HOOK(onboarding-market): pass optional search so Dalton can match chart vs watchlist views on /market
+  matchRoute: (pathname: string, search?: string) => boolean;
   /** A thread's intro: kept off a group chat, which has none of what it shows. */
   regularThreadOnly?: boolean;
   /**
