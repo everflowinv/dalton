@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -33,6 +34,30 @@ _TASK_CONFIG = _load_task_config_module()
 DEFAULT_WORKSPACE_DIR: str = _TASK_CONFIG.DEFAULT_WORKSPACE_DIR
 WORKSPACE_PLACEHOLDER: str = _TASK_CONFIG.WORKSPACE_PLACEHOLDER
 resolve_default_workspace_dir = _TASK_CONFIG.resolve_default_workspace_dir
+
+
+def _load_channel_targets_module() -> Any:
+    try:
+        from src.dalton import channel_targets
+
+        return channel_targets
+    except ImportError:
+        sibling = Path(__file__).resolve().parent.parent / "channel_targets.py"
+        spec = importlib.util.spec_from_file_location("_dalton_channel_targets", sibling)
+        if spec is None or spec.loader is None:
+            raise
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except Exception:
+            sys.modules.pop(spec.name, None)
+            raise
+        return mod
+
+
+_CHANNEL_TARGETS = _load_channel_targets_module()
+_CHANNEL_PLATFORMS: frozenset[str] = frozenset(_CHANNEL_TARGETS.PLATFORMS)
 
 # Core ships an empty manifest; a deployment's own manifest replaces it when present.
 CORE_MANIFEST_PATH = Path(__file__).resolve().parent / "manifest.yaml"
@@ -80,6 +105,28 @@ class MessageTargetDecl(BaseModel):
 
     channel: Literal["discord", "feishu"]
     env: str
+
+
+class ChannelMirrorDecl(BaseModel):
+    """Cross-channel read-only snapshot follow-up declared on a data task."""
+
+    channel: str = Field(min_length=1)
+    snapshot: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _normalize_fields(self) -> ChannelMirrorDecl:
+        self.channel = self.channel.strip().lower()
+        self.snapshot = self.snapshot.strip()
+        if not self.channel:
+            raise ValueError("channel must not be blank")
+        if self.channel not in _CHANNEL_PLATFORMS:
+            allowed = ", ".join(sorted(_CHANNEL_PLATFORMS))
+            raise ValueError(
+                f"unsupported channel_mirror channel {self.channel!r}; expected one of: {allowed}"
+            )
+        if not self.snapshot:
+            raise ValueError("snapshot must not be blank")
+        return self
 
 
 class OutboxContractDecl(BaseModel):
@@ -172,10 +219,11 @@ class DataTaskManifestEntry(BaseModel):
     # (``src/dalton/data_jobs/batch3_messages.py`` plus the deployment's ``builders.py``).
     message_builder: str | None = None
     message_target: MessageTargetDecl | None = None
-    # Run-relative path of the Discord copy snapshot the plugin's writeback records
-    # (e.g. ``writeback/<name>.json``). When set, that copy also goes to Discord after
-    # the main send, to the targets the snapshot lists; the gateway may fetch its files.
-    discord_mirror: str | None = None
+    # Cross-channel copy snapshot the plugin's writeback records (e.g.
+    # ``channel: "discord"``, ``snapshot: "writeback/<name>.json"``). When set, that copy
+    # also goes to ``channel`` after the main send, to the targets the snapshot lists;
+    # the gateway may fetch its files.
+    channel_mirror: ChannelMirrorDecl | None = None
     # Payload contract checked at delivery-plan build time (reads the deployed manifest;
     # deploys update manifest and code together and restart the process).
     outbox_contract: OutboxContractDecl | None = None
@@ -269,18 +317,6 @@ def final_failure_alert_enabled(job_key: str) -> bool:
     """Return True when ``job_key`` is a manifest task whose ``final_failure_alert`` is on."""
     entry = load_data_task_manifest().by_job_key().get(str(job_key or "").strip())
     return bool(entry is not None and entry.final_failure_alert)
-
-
-def discord_mirror_enabled(job_key: str) -> bool:
-    """Return True when ``job_key`` is a manifest task that declares ``discord_mirror``."""
-    entry = load_data_task_manifest().by_job_key().get(str(job_key or "").strip())
-    return bool(entry is not None and entry.discord_mirror)
-
-
-def discord_mirror_snapshot(job_key: str) -> str | None:
-    """Return the run-relative Discord copy snapshot ``job_key`` declares, or ``None``."""
-    entry = load_data_task_manifest().by_job_key().get(str(job_key or "").strip())
-    return (entry.discord_mirror or None) if entry is not None else None
 
 
 def manifest_required_env_specs() -> tuple[tuple[str, ...], ...]:

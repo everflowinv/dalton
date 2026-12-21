@@ -39,7 +39,7 @@
 | `monitor_failure_state_dir` | 数据目录下的相对路径 \| `null`（默认） | 面板发布失败时，从这个目录的 `index_meta.json`、`status.json` 读出数据日期与失败原因，补进失败提示 |
 | `message_builder` | 拼装器名 \| `null`（默认） | 把运行输出拼成要发的消息。核心提供 `"plain_text"`、`"announce_stdout"`（`src/dalton/data_jobs/batch3_messages.py:MESSAGE_BUILDERS`）；部署在清单旁的 `builders.py` 里登记自己的拼装器和发送后写回（`MESSAGE_BUILDERS`、`DELIVERY_WRITEBACKS`），核心按文件路径加载并合并。留空时按 `payload_source` 取到的内容原样发送 |
 | `message_target` | `{channel: "discord" \| "feishu", env: <设置名>}` \| `null` | 拼好的消息发到哪：`env` 写保存目标编号的设置名，取值依次读环境变量、工作区 `config/data_tasks.env`、部署默认值 `everflow_defaults.yaml` |
-| `discord_mirror` | 运行目录下的相对路径 \| `null`（默认） | 声明供 Discord 投递目标构造投递计划（`build_data_task_delivery_plan`）时读取的快照路径（如 `writeback/<名字>.json`）；仅当本次投递平台为 `discord` 且匹配快照目标条件（`_discord_mirror_applies`）时按该快照构造 Discord 投递计划（写上路径本身仅声明读取位置，副本快照由部署写回 `DELIVERY_WRITEBACKS` 生成并交由 Discord 投递流程发送） |
+| `channel_mirror` | `ChannelMirrorDecl`（`{channel: str, snapshot: str}`，如 `{channel: "discord", snapshot: "writeback/<名字>.json"}`）\| `null`（默认） | 声明跨渠道只读快照补发的渠道（规范为小写）与运行目录下的相对快照路径；仅当本次投递平台等于 `channel` 且目标匹配快照（`_channel_mirror_applies`）时按该快照构造补发投递计划（写上声明本身仅指定渠道与读取位置，副本快照由部署写回 `DELIVERY_WRITEBACKS` 生成并交由对应渠道投递流程发送） |
 | `outbox_contract` | `OutboxContractDecl`（`{format: "feishu_cards" \| "items", item_count?: int, items_need_text_and_media?: bool}`）\| `null`（默认） | 构造投递计划时校验 outbox 载荷格式、条目数量以及是否要求同时具备文本与媒体 |
 | `mail_attachments` | `MailAttachmentsDecl`（`{subject_contains: str, filename_suffix: str, since_days: int}`）\| `null`（默认） | 宿主机任务派发前，调度器在 `CapabilityId.FEISHU_MAIL` 开启时从主管理员飞书个人邮箱只读预取匹配邮件与附件到 `$DALTON_RUN_DIR/mail/<message_id>/`（含 `meta.json` 与原文件名附件），任务结束（成功、失败或取消）时删除该目录；未开启能力、未授权、超时或下载失败均通过 `finalize_task_run` 记失败并走失败提醒 |
 

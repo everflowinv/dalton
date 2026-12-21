@@ -19,11 +19,12 @@ from uuid import UUID
 
 import yaml
 
+from src.dalton.channel_targets import canonical_target_for_platform
 from src.dalton.channels.feishu.cards import _upgrade_card_envelope_if_needed
 from src.dalton.data_jobs.manifest import (
+    ChannelMirrorDecl,
     DataTaskManifestEntry,
     OutboxContractDecl,
-    discord_mirror_snapshot,
     find_manifest_entry,
 )
 from src.dalton.data_jobs.safe_fs import (
@@ -292,6 +293,23 @@ def safe_find_manifest_entry(job_key: str) -> DataTaskManifestEntry | None:
             exc_info=True,
         )
         return None
+
+
+def safe_channel_mirror_decl(job_key: str) -> ChannelMirrorDecl | None:
+    """Return the manifest ``channel_mirror`` declaration for ``job_key``, or ``None``.
+
+    Reads through ``safe_find_manifest_entry`` so a corrupt manifest reads as undeclared
+    instead of raising, and requires an exact ``job_key`` match.
+    """
+    cleaned_job_key = str(job_key or "").strip()
+    if not cleaned_job_key:
+        return None
+    entry = safe_find_manifest_entry(cleaned_job_key)
+    return (
+        entry.channel_mirror
+        if entry is not None and entry.job_key == cleaned_job_key
+        else None
+    )
 
 
 def _outbox_contract(job_key: str) -> OutboxContractDecl | None:
@@ -735,14 +753,14 @@ def _validate_and_register_run_artifact(
     return descriptor, internal_ref
 
 
-def _discord_mirror_route(
+def _channel_mirror_route(
     raw_outbox: Mapping[str, Any],
     run_artifacts_dir: Path,
     snapshot_rel: str,
 ) -> tuple[bool, list[str]]:
-    """Return whether the task's Discord copy is usable, and its targets.
+    """Return whether the task's cross-channel copy is usable, and its targets.
 
-    ``snapshot_rel`` is the snapshot the task's manifest ``discord_mirror`` declares.
+    ``snapshot_rel`` is the snapshot the task's manifest ``channel_mirror`` declares.
     When that snapshot exists, its targets are the only targets (an empty or
     unreadable list means none), and ``skipped`` true makes it unusable. Only
     when there is no snapshot at all do the writeback spec targets stand, so a
@@ -774,82 +792,87 @@ def _discord_mirror_route(
     return (not skipped) and bool(targets), targets
 
 
-def discord_mirror_targets(
+def channel_mirror_targets(
     job_key: str,
     raw_outbox: Mapping[str, Any] | None,
     run_artifacts_dir: Path,
 ) -> list[str]:
-    """Targets of the Discord copy ``job_key`` declares; empty when there is no usable copy."""
-    snapshot_rel = discord_mirror_snapshot(job_key)
-    if not snapshot_rel:
+    """Targets of the cross-channel copy ``job_key`` declares; empty when there is no usable copy."""
+    decl = safe_channel_mirror_decl(job_key)
+    if decl is None:
         return []
     outbox = raw_outbox if isinstance(raw_outbox, Mapping) else {}
-    usable, targets = _discord_mirror_route(outbox, run_artifacts_dir, snapshot_rel)
-    return targets if usable else []
+    usable, targets = _channel_mirror_route(outbox, run_artifacts_dir, decl.snapshot)
+    if not usable:
+        return []
+    return [t for t in targets if canonical_target_for_platform(t, decl.channel) is not None]
 
 
-def discord_mirror_plan_target(
+def channel_mirror_plan_target(
     job_key: str,
     raw_outbox: Mapping[str, Any] | None,
     run_artifacts_dir: Path,
 ) -> str | None:
-    """First snapshotted Discord target, or ``None`` when there is no usable copy."""
+    """First snapshotted mirror target for ``job_key``, or ``None`` when there is no usable copy."""
     if not isinstance(raw_outbox, Mapping):
         return None
-    targets = discord_mirror_targets(job_key, raw_outbox, run_artifacts_dir)
+    targets = channel_mirror_targets(job_key, raw_outbox, run_artifacts_dir)
     return targets[0] if targets else None
 
 
-def _discord_mirror_applies(
-    raw_outbox: Mapping[str, Any],
+def _channel_mirror_applies(
+    raw_outbox: Mapping[str, Any] | None,
     run_artifacts_dir: Path,
-    snapshot_rel: str,
+    decl: ChannelMirrorDecl,
     delivery_target: str | None,
 ) -> bool:
-    """True only when this delivery target is one recorded by the mirror snapshot."""
-    target = str(delivery_target or "").strip()
-    if not target:
+    """True only when this delivery target matches ``decl.channel`` and the mirror snapshot."""
+    canonical = canonical_target_for_platform(delivery_target, decl.channel)
+    if canonical is None:
         return False
-    usable, targets = _discord_mirror_route(raw_outbox, run_artifacts_dir, snapshot_rel)
-    return usable and target in targets
+    outbox = raw_outbox if isinstance(raw_outbox, Mapping) else {}
+    usable, targets = _channel_mirror_route(outbox, run_artifacts_dir, decl.snapshot)
+    if not usable:
+        return False
+    return any(canonical_target_for_platform(t, decl.channel) == canonical for t in targets)
 
 
-def _build_discord_mirror_plan(
+def _build_channel_mirror_plan(
     *,
     run_id: str,
     job_key: str,
     run_artifacts_dir: Path,
     snapshot_rel: str,
 ) -> ResolvedDataTaskPlan:
-    """Discord copy of the main message, using only the snapshotted messages."""
+    """Cross-channel copy of the main message, using only the snapshotted messages."""
     data = _safe_read_contained_regular_file(run_artifacts_dir, snapshot_rel)
     try:
         raw = json.loads(data.decode("utf-8"))
     except ValueError as exc:
-        raise DataTaskNotificationError("Discord mirror snapshot is not JSON") from exc
+        raise DataTaskNotificationError("Channel mirror snapshot is not JSON") from exc
     if not isinstance(raw, dict):
-        raise DataTaskNotificationError("Discord mirror snapshot is not an object")
+        raise DataTaskNotificationError("Channel mirror snapshot is not an object")
     if raw.get("skipped") is True:
         raise DataTaskNotificationError(
-            "Discord mirror was skipped for this run",
+            "Channel mirror was skipped for this run",
             code="mirror_skipped",
         )
     messages = raw.get("messages")
     if not isinstance(messages, list) or not messages:
-        raise DataTaskNotificationError("Discord mirror has no snapshotted messages")
+        raise DataTaskNotificationError("Channel mirror has no snapshotted messages")
     artifacts_by_id: dict[str, InternalArtifactRef] = {}
     plan_items: list[DataTaskDeliveryItem] = []
     for index, text in enumerate(messages):
         if not isinstance(text, str) or not text:
-            raise DataTaskNotificationError(f"Discord mirror message {index} is empty")
+            raise DataTaskNotificationError(f"Channel mirror message {index} is empty")
         plan_items.append(DataTaskDeliveryItem(item_index=index, kind="text", text=text))
     images = raw.get("images") or []
     if not isinstance(images, list):
-        raise DataTaskNotificationError("Discord mirror images must be a list")
+        raise DataTaskNotificationError("Channel mirror images must be a list")
     next_index = len(plan_items)
     for image in images:
         if not isinstance(image, Mapping):
-            raise DataTaskNotificationError("Discord mirror image entry is invalid")
+            raise DataTaskNotificationError("Channel mirror image entry is invalid")
         artifact_id = f"item{next_index}-media0"
         desc, iref = _validate_and_register_run_artifact(
             artifact_id=artifact_id,
@@ -1004,19 +1027,19 @@ def build_data_task_delivery_plan(
     if not isinstance(raw_outbox, Mapping) or not raw_outbox:
         raise DataTaskNotificationError("Run has no persisted notification outbox payload", code="empty_payload")
 
-    mirror_snapshot = (
-        discord_mirror_snapshot(cleaned_job_key)
-        if str(delivery_platform or "").strip().lower() == "discord"
-        else None
-    )
-    if mirror_snapshot and _discord_mirror_applies(
-        raw_outbox, run_artifacts_dir, mirror_snapshot, delivery_target
+    mirror_decl = safe_channel_mirror_decl(cleaned_job_key) if delivery_platform else None
+    if (
+        mirror_decl is not None
+        and str(delivery_platform or "").strip().lower() == mirror_decl.channel
+        and _channel_mirror_applies(
+            raw_outbox, run_artifacts_dir, mirror_decl, delivery_target
+        )
     ):
-        return _build_discord_mirror_plan(
+        return _build_channel_mirror_plan(
             run_id=norm_run_id,
             job_key=cleaned_job_key,
             run_artifacts_dir=run_artifacts_dir,
-            snapshot_rel=mirror_snapshot,
+            snapshot_rel=mirror_decl.snapshot,
         )
 
     outbox_contract = _outbox_contract(cleaned_job_key)

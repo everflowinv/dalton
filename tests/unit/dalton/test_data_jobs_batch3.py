@@ -1735,7 +1735,7 @@ def _etf_outbox(*, chat_id: str = TRACKING) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_etf_discord_mirror_is_sent_only_after_feishu_confirm(tmp_path: Path) -> None:
+async def test_etf_channel_mirror_is_sent_only_after_feishu_confirm(tmp_path: Path) -> None:
     path_map = build_path_map(host_var_dir=tmp_path / "h", backend_var_dir=tmp_path / "b")
     workspace = path_map.backend_data_root
     _write_etf_mirror_helper(workspace)

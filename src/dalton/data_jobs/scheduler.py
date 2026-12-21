@@ -6234,29 +6234,76 @@ async def _complete_confirmed_delivery_writeback(
 ) -> str:
     """Write this run's snapshotted state. Never sends the original notification.
 
-    A Discord mirror is a separate gateway send to the snapshotted targets.
+    A channel mirror is a separate gateway send to the snapshotted targets.
     File failures and mirror failures return ``failed`` so the scan can retry.
     """
+    from src.dalton.channel_targets import canonical_target_for_platform
     from src.dalton.data_jobs.batch3_messages import apply_confirmed_delivery_writeback
+    from src.dalton.data_jobs.notification_payloads import (
+        _channel_mirror_applies,
+        safe_channel_mirror_decl,
+    )
 
     paths = path_map or build_path_map()
     mapped = _coerce_outbox_payload(db_outbox_payload)
+    run_artifacts_dir = paths.backend_run_artifacts_dir(str(run_id))
     try:
         mirror_targets = apply_confirmed_delivery_writeback(
             mapped,
             paths.backend_data_root,
             "dispatched",
-            run_artifacts_dir=paths.backend_run_artifacts_dir(str(run_id)),
+            run_artifacts_dir=run_artifacts_dir,
         )
         if mirror_targets:
-            posted = await post_notify_fn(list(mirror_targets), run_id=str(run_id))
-            if (
-                not isinstance(posted, Mapping)
-                or posted.get("ok") is not True
-                or str(posted.get("status") or "") != "sent"
-            ):
-                detail = posted.get("error") if isinstance(posted, Mapping) else posted
-                raise RuntimeError(f"discord mirror send failed: {detail}")
+            cleaned_job_key = str(job_key or "").strip()
+            decl = safe_channel_mirror_decl(cleaned_job_key)
+            if decl is None:
+                raise RuntimeError(
+                    f"channel mirror declaration missing for job_key={cleaned_job_key}"
+                )
+            valid_targets: list[str] = []
+            seen_targets: set[str] = set()
+            rejected_targets: list[str] = []
+            for raw_target in mirror_targets:
+                canonical = canonical_target_for_platform(raw_target, decl.channel)
+                if canonical is None:
+                    rejected_targets.append(
+                        f"{raw_target!r} (channel mismatch or invalid)"
+                    )
+                    continue
+                if not _channel_mirror_applies(
+                    mapped, run_artifacts_dir, decl, canonical
+                ):
+                    rejected_targets.append(
+                        f"{raw_target!r} (not in mirror snapshot)"
+                    )
+                    continue
+                if canonical not in seen_targets:
+                    seen_targets.add(canonical)
+                    valid_targets.append(canonical)
+            if valid_targets:
+                posted = await post_notify_fn(valid_targets, run_id=str(run_id))
+                if (
+                    not isinstance(posted, Mapping)
+                    or posted.get("ok") is not True
+                    or str(posted.get("status") or "") != "sent"
+                ):
+                    detail = posted.get("error") if isinstance(posted, Mapping) else posted
+                    raise RuntimeError(f"channel mirror send failed: {detail}")
+                skipped_targets = [
+                    f"{target} ({reason})"
+                    for target in valid_targets
+                    if (reason := _extract_target_skip_reason(target, posted))
+                    is not None
+                ]
+                if skipped_targets:
+                    raise RuntimeError(
+                        f"channel mirror skipped targets: {', '.join(skipped_targets)}"
+                    )
+            if rejected_targets:
+                raise RuntimeError(
+                    f"channel mirror rejected targets: {', '.join(rejected_targets)}"
+                )
         return "done"
     except Exception as writeback_exc:
         logger.warning(
