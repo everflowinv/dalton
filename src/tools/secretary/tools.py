@@ -481,7 +481,8 @@ async def workspaces_create(
             and not (requested_coverage and await _ensure_coverage_active())
             and not skip_coverage_suggestion
         ):
-            if await _ensure_coverage_active():
+            from src.dalton.bot_profiles import offers_coverage_registration  # DALTON-HOOK(bot-profiles)
+            if offers_coverage_registration() and await _ensure_coverage_active():  # DALTON-HOOK(bot-profiles)
                 suggestion = dup.suggestion_payload()
                 kind_label = (
                     "公司" if dup.suggestion.coverage_kind == "company" else "行业"

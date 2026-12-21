@@ -807,3 +807,98 @@ async def test_general_profile_excludes_dalton_finance_subagents_and_respects_fr
             ]
         )
     assert [plan.name for _b, plan in kept] == ["helper-plat", "other-gen"]
+
+
+def _make_coverage_suggestion_dup():
+    from src.dalton.coverage.dedup import DedupCoverageSuggestion, DuplicateMatch
+
+    return DuplicateMatch(
+        company="NVDA",
+        message="",
+        matches=(),
+        suggestion=DedupCoverageSuggestion(
+            coverage_kind="company", ticker="NVDA", display_name="NVIDIA"
+        ),
+    )
+
+
+@finance
+@pytest.mark.asyncio
+async def test_workspaces_create_general_profile_skips_coverage_suggestion(
+    deploy,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from src.dalton.coverage import dedup as coverage_dedup
+    from src.dalton.coverage import units as coverage_units
+    from src.tools.secretary import tools as secretary_tools
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+    runtime_only = tuple(p for p in installed_all if p.name != "finance")
+
+    dup_mock = create_autospec(
+        coverage_dedup.find_existing_company_workspace,
+        return_value=_make_coverage_suggestion_dup(),
+    )
+    active_mock = create_autospec(
+        coverage_units.is_workspace_coverage_registration_active,
+        return_value=True,
+    )
+    monkeypatch.setattr(coverage_dedup, "find_existing_company_workspace", dup_mock)
+    monkeypatch.setattr(coverage_units, "is_workspace_coverage_registration_active", active_mock)
+    monkeypatch.setattr(
+        secretary_tools,
+        "duplicate_workspace",
+        create_autospec(secretary_tools.duplicate_workspace, return_value=(None, True)),
+    )
+    hitl_mock = create_autospec(
+        secretary_tools.hitl_confirm,
+        return_value=(False, {}),
+    )
+    monkeypatch.setattr(secretary_tools, "hitl_confirm", hitl_mock)
+
+    with parts.scope(runtime_only, ceiling=None):
+        res = await secretary_tools.workspaces_create(
+            "u-1", "NVDA", "notes", "call-gen-1"
+        )
+
+    hitl_mock.assert_called_once()
+    active_mock.assert_not_awaited()
+    assert "coverage_suggestion" not in json.dumps(
+        res.update["messages"][0].content, ensure_ascii=False
+    )
+
+
+@finance
+@pytest.mark.asyncio
+async def test_workspaces_create_finance_profile_returns_coverage_suggestion(
+    deploy,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from src.dalton.coverage import dedup as coverage_dedup
+    from src.dalton.coverage import units as coverage_units
+    from src.tools.secretary import tools as secretary_tools
+
+    deploy("finance")
+    installed_all = parts.process_parts()[0]
+
+    dup_mock = create_autospec(
+        coverage_dedup.find_existing_company_workspace,
+        return_value=_make_coverage_suggestion_dup(),
+    )
+    active_mock = create_autospec(
+        coverage_units.is_workspace_coverage_registration_active,
+        return_value=True,
+    )
+    monkeypatch.setattr(coverage_dedup, "find_existing_company_workspace", dup_mock)
+    monkeypatch.setattr(coverage_units, "is_workspace_coverage_registration_active", active_mock)
+
+    with parts.scope(installed_all, ceiling=None):
+        res = await secretary_tools.workspaces_create(
+            "u-1", "NVDA", "GPU research", "call-fin-1", preapproved=True
+        )
+
+    payload = json.loads(res.update["messages"][0].content)
+    assert payload["success"] is False
+    assert payload["code"] == "coverage_suggestion"
+    active_mock.assert_awaited_once_with("u-1")
