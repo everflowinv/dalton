@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from psycopg.rows import dict_row
 
 from src.config import env
+from src.dalton.web_push.enqueue import wakeup_web_push_jobs  # DALTON-HOOK(native-clients)
 from src.server.database.pool import get_db_connection
 from src.server.database.runs.hook_jobs import HookJob
 from src.server.database.runs.outbox import enqueue_hooks
@@ -45,6 +46,7 @@ async def enqueue_notices(conn, notices: List[Tuple[Dict[str, Any], Notice, int]
                     "status": "wakeup",
                 },
             ))
+        jobs.extend(wakeup_web_push_jobs(job, row))  # DALTON-HOOK(native-clients)
         await enqueue_hooks(conn, thread_id=str(row["conversation_thread_id"]), jobs=jobs)
 
 

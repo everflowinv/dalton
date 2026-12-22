@@ -361,6 +361,7 @@ _PERSONAL_IDENTITY_AND_CONFIG_TABLES_IN_ORDER: tuple[tuple[str, str], ...] = (
     ("dalton_user_settings", "user_id"),
     ("onboarding_progress", "user_id"),
     ("push_devices", "user_id"),
+    ("dalton_web_push_subscriptions", "user_id"),
     ("trading_permissions", "user_id"),
     ("dalton_plugin_disable_overrides", "user_id"),
     ("dalton_user_sharing", "user_id"),

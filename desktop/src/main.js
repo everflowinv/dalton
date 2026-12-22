@@ -31,7 +31,8 @@ const { alive, appSenderWindow, gatedIpc } = require('./sender')
 const { packAnswer } = require('./packItems')
 const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
 const { createSetupWindow } = require('./setupWindow')
-const { createBrowserHost } = require('./browserHost')
+// DALTON-HOOK(native-clients)
+const { createBrowserHost, BROWSER_HOST_FLAG } = require('./browserHost')
 
 // Before anything can ask where userData lives.
 //
@@ -73,7 +74,13 @@ const remoteControl = createRemoteControl({ onMenuChange: installMenu })
 
 // The agent's browser on this Mac, when it is one of the person's computers.
 // Which platforms host it, and whether this launch is the runtime's, are its own.
-const browserHost = createBrowserHost({ helperDir, getMainWindow: () => mainWindow })
+// DALTON-HOOK(native-clients)
+const browserHost = createBrowserHost({
+  helperDir,
+  getMainWindow: () => mainWindow,
+  enabled: process.platform === 'darwin' && !config.isProfile,
+  hostOnly: !config.isProfile && process.argv.includes(BROWSER_HOST_FLAG),
+})
 
 /**
  * The user's windows that are open: the app, the server picker, the account
@@ -83,7 +90,8 @@ const userWindows = () => [mainWindow, setup.window(), platformWindow].filter(al
 
 // The bundled stack, or null on anything that carries none. Required here and
 // only here, so the hosted edition never loads it; its package does not have it.
-const stack = config.isSaas ? null : require('./stack').createStack()
+// DALTON-HOOK(native-clients)
+const stack = (config.isSaas || config.isProfile) ? null : require('./stack').createStack()
 backend.attach(stack)
 
 // ---------------------------------------------------------------------------
@@ -259,7 +267,8 @@ function attachPolicy(win, { isMainWindow }) {
   // A remote-URL shell shows a blank window when the network does not answer.
   // This is the screen that replaces it.
   outage.attach(win, {
-    onChangeServer: config.isSaas ? null : () => setup.show(),
+    // DALTON-HOOK(native-clients)
+    onChangeServer: (config.isSaas || config.fixedOrigin) ? null : () => setup.show(),
   })
 
   // The Go menu is built once, so its enablement has to be pushed at it.
@@ -780,6 +789,8 @@ function installMenu() {
   Menu.setApplicationMenu(buildMenu({
     isSaas: config.isSaas,
     onChangeServer: () => setup.show(),
+    // DALTON-HOOK(native-clients)
+    hideServerPicker: Boolean(config.fixedOrigin),
     hasBundledStack: backend.hasStack(),
     onRevealStackLogs: backend.wantsStack() ? () => shell.openPath(stack.logsDir) : null,
     onOpenAccount: () => {

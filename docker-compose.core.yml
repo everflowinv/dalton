@@ -418,6 +418,7 @@ services:
         # the frontend build cache automatically (rebuild `edge` after changing auth mode).
         VITE_DALTON_AUTH: ${VITE_DALTON_AUTH:-}
         VITE_DALTON_INVITE_EMAIL_DOMAIN: ${VITE_DALTON_INVITE_EMAIL_DOMAIN:-${DALTON_INVITE_EMAIL_DOMAIN:-}}
+        VITE_DOWNLOAD_URL: ${VITE_DOWNLOAD_URL:-}
         DOCS_SITE_ORIGIN: ${DOCS_SITE_ORIGIN:-${PUBLIC_APP_URL:-}}
     image: ${DALTON_EDGE_IMAGE:-dalton-core-edge:local}
     restart: unless-stopped

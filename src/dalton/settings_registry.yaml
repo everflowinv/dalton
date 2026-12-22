@@ -83,6 +83,12 @@ settings:
     cos: excluded:设备本地标签页恢复偏好，仅保存在当前设备
     profiles: [everflow, core]
 
+  - key: user.web_push_enabled
+    stored_in: 浏览器 localStorage（user:<user_id>:dalton_web_push_enabled，仅限当前设备）+ 服务端 dalton_web_push_subscriptions 表
+    web_entry: 设置 → 通用与外观 → 通知 → 本机推送
+    cos: excluded:设备本地推送开关，由本人在当前设备设置
+    profiles: [everflow, core]
+
   # ===========================================================================
   # 2. 用户偏好 — 投资画像与助手风格（risk / investment / agent_preference）
   # ===========================================================================

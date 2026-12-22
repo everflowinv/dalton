@@ -1,0 +1,12 @@
+{
+  "profile": "everflow",
+  "appName": "Everflow",
+  "appId": "com.everflow.app",
+  "scheme": "everflow",
+  "packageName": "everflow-desktop",
+  "artifactPrefix": "Everflow",
+  "fixedOrigin": null,
+  "fixedOriginRequired": true,
+  "updateFeed": null,
+  "downloadPage": null
+}

@@ -50,6 +50,30 @@
     "verifyFailed": "无法校验该 Discord 频道，请确认机器人可见且为服务器文字频道。",
     "versionConflict": "频道配置刚被其他页面修改，请点击刷新后重试。"
   },
+  "download": {
+    "backTo": "返回 {{brand}}",
+    "checksumLabel": "校验值（SHA-256）",
+    "downloadButton": "下载",
+    "instructions": {
+      "android": "允许浏览器安装应用。",
+      "ios": "用 Safari 打开本站 → 分享 → 添加到主屏幕。",
+      "mac": "拖进「应用程序」；首次打开被拦时，到「系统设置 → 隐私与安全性 → 仍要打开」。",
+      "win": "提示「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」。"
+    },
+    "notPublished": "安装包还没有发布",
+    "platforms": {
+      "android": "安卓",
+      "ios": "iPhone",
+      "macArm64": "Mac（Apple 芯片）",
+      "macX64": "Mac（Intel）",
+      "winArm64": "Windows（ARM64）",
+      "winX64": "Windows"
+    },
+    "subtitle": "下载 {{brand}} 桌面端与移动端客户端。",
+    "thisDevice": "当前设备",
+    "title": "下载 {{brand}}",
+    "version": "版本 {{version}}"
+  },
   "feedback": {
     "description": "查看成员对对话回复提交的赞和踩（只读，最近 100 条）。",
     "empty": "还没有反馈",

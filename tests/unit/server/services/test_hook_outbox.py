@@ -83,7 +83,7 @@ def _jobs(final_status, **kw):
 
 
 #: A settle's news jobs have their own table (``test_hook_jobs_push``).
-_NEWS_HOOKS = frozenset({"user_notification", "push"})
+_NEWS_HOOKS = frozenset({"user_notification", "push", "dalton_web_push"})  # DALTON-HOOK(native-clients)
 
 
 def _types(jobs):
@@ -269,6 +269,7 @@ class TestBuildFinalizeJobs:
             "run-1:burst_release",
             "run-1:user_feed",
             "run-1:user_notification",
+            "run-1:dalton_web_push",  # DALTON-HOOK(native-clients)
             "run-1:report_back",
         }
 

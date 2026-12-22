@@ -1,6 +1,8 @@
 'use strict'
 
 const { net } = require('electron')
+// DALTON-HOOK(native-clients)
+const config = require('./config')
 
 const TIMEOUT_MS = 5000
 
@@ -100,7 +102,10 @@ async function probeWebApp(rawUrl) {
   if (result.ok && /[/+]json\b/i.test(result.contentType || '')) {
     return {
       ok: false,
-      error: 'That address serves data, not a web page, so it is likely LangAlpha\u2019s API rather than its web app. Use the address you open in a browser, such as http://localhost:5173.',
+      // DALTON-HOOK(native-clients)
+      error: config.isProfile
+        ? `That address serves data, not a web page, so it is likely ${config.brandName}\u2019s API rather than its web app. Use the address you open in a browser.`
+        : `That address serves data, not a web page, so it is likely ${config.brandName}\u2019s API rather than its web app. Use the address you open in a browser, such as http://localhost:5173.`,
     }
   }
   return result

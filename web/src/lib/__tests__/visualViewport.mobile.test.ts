@@ -72,6 +72,13 @@ describe('trackVisualViewport mobile overlays and auth pages', () => {
       document.body.appendChild(page);
       return page;
     }],
+    // DALTON-HOOK(native-clients): keep focused setup wizard fields scrolled into view above the keyboard
+    ['the setup wizard (.wizard-shell)', () => {
+      const shell = document.createElement('div');
+      shell.className = 'wizard-shell';
+      document.body.appendChild(shell);
+      return shell;
+    }],
   ])('publishes visual-viewport variables without shrinking .app-layout for %s', (_, makeContainer) => {
     const input = addInput(makeContainer());
     input.focus();

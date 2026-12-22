@@ -3,6 +3,7 @@ import { Copy, Check, ExternalLink, Link2, Lock, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 // DALTON-HOOK(share-redaction): publishing boundary & hidden item count summary
 import { ShareBoundaryNotice } from '@/components/dalton/RedactedSharePlaceholders';
+import { ThreadNativeShareButton } from '@/components/dalton/ThreadNativeShareButton'; // DALTON-HOOK(native-clients)
 import { apiErrorDetail, formatApiErrorDetail, isForbiddenError } from '@/api/errors'; // DALTON-HOOK(external-share-guard)
 import { Loader } from '@/components/ui/loader'; // DALTON-HOOK(external-share-guard)
 import { ToggleSwitch } from '@/components/ui/switch';
@@ -332,12 +333,17 @@ export function ThreadSharePanel({
     return save({ is_shared: shareState?.is_shared === true, permissions: newPerms });
   };
 
-  // DALTON-HOOK(external-share-guard): verify latest identity synchronously before copying thread share link
-  const handleCopy = useCallback(() => {
+  // DALTON-HOOK(external-share-guard): verify latest identity synchronously before reading thread share link
+  const getValidatedShareUrl = useCallback((): string | null => {
     const latest = identity.getLatestIdentity();
-    if (latest.isConfirming || latest.status !== 'ready' || (!latest.canActAsOwner && !latest.isExternal)) return;
-    if (!shareState?.share_url) return;
-    const fullUrl = `${window.location.origin}${shareState.share_url}`;
+    if (latest.isConfirming || latest.status !== 'ready' || (!latest.canActAsOwner && !latest.isExternal)) return null;
+    if (!shareState?.share_url) return null;
+    return `${window.location.origin}${shareState.share_url}`;
+  }, [identity, shareState]);
+
+  const handleCopy = useCallback(() => {
+    const fullUrl = getValidatedShareUrl();
+    if (!fullUrl) return;
     copyText(fullUrl).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -345,7 +351,7 @@ export function ThreadSharePanel({
       console.error('Failed to copy share link:', e);
       toast({ description: t('filePanel:shareLinkFailed'), variant: 'destructive' });
     });
-  }, [identity, shareState, t]);
+  }, [getValidatedShareUrl, t]);
 
 
   if (isPending) {
@@ -518,6 +524,7 @@ export function ThreadSharePanel({
         <>
           {/* Share URL — DALTON-HOOK(external-share-guard): hide URL/copy until identity is ready; disable copy while confirming */}
           {canShowShareUrl && (
+          <>
           <div className="flex items-center gap-2">
             <div
               className="flex-1 flex items-center px-3 py-1.5 rounded-md text-xs truncate"
@@ -540,6 +547,8 @@ export function ThreadSharePanel({
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             </button>
           </div>
+          <ThreadNativeShareButton getShareUrl={getValidatedShareUrl} disabled={isIdentityBlocked} /> {/* DALTON-HOOK(native-clients) */}
+          </>
           )}
           {/* DALTON-HOOK(share-redaction): audience-specific preview link (visitor view for public, member view for organization) */}
           {canShowShareUrl && !paused && shareState.share_url && (() => {

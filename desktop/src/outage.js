@@ -192,6 +192,8 @@ async function show(win, { target, code, description, status }) {
       target: forDisplay(url),
       reason,
       edition: config.edition,
+      // DALTON-HOOK(native-clients)
+      ...(config.isProfile ? { brand: config.brandName, fixed: config.fixedOrigin ? '1' : '0' } : {}),
       theme: theme.isTheme(store.get('theme')) ? store.get('theme') : 'dark',
       detail: [description, code ? `(${code})` : '', status ? `HTTP ${status}` : '']
         .filter(Boolean).join(' ').trim(),

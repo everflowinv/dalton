@@ -364,7 +364,8 @@
     "boundaryListLastMany": "{{head}}, and {{last}}",
     "previewVisitorView": "Preview visitor view",
     "previewMemberView": "Preview member view",
-    "downloadNotPermitted": "Downloads are turned off for this share."
+    "downloadNotPermitted": "Downloads are turned off for this share.",
+    "nativeShare": "Share…"
   },
   "artifact": {
     "publish": "Publish",

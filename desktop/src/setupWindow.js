@@ -4,6 +4,8 @@ const path = require('node:path')
 const { app, BrowserWindow, clipboard, shell } = require('electron')
 
 const backend = require('./backend')
+// DALTON-HOOK(native-clients)
+const config = require('./config')
 const origins = require('./origins')
 const store = require('./store')
 const theme = require('./theme')
@@ -49,7 +51,11 @@ function createSetupWindow({ stack, host }) {
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.on('closed', onClosed)
-    win.loadFile(path.join(SETUP_DIR, 'setup.html'))
+    // DALTON-HOOK(native-clients)
+    win.loadFile(
+      path.join(SETUP_DIR, 'setup.html'),
+      config.isProfile ? { query: { brand: config.brandName } } : undefined,
+    )
     return win
   }
 

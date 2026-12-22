@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/config/brand', () => ({ isDaltonBuild: true }));
+vi.mock('@/config/brand', () => ({ isDaltonBuild: true, isCoreProfileBuild: false }));
 
 import {
   navigateDaltonChartJump,

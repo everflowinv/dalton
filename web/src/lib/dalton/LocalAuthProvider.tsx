@@ -15,6 +15,7 @@ import { setSentryUser } from '@/lib/sentry';
 import { resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
 import { resetNavPanelExpansion } from '@/pages/ChatAgent/components/navExpansionStore';
 import { resetStableNavOrder } from '@/pages/ChatAgent/hooks/navOrderFreeze';
+import { webPushSignedIn, webPushSigningOut } from './webPushSession';
 import {
   bootstrapFirstAdmin,
   fetchBootstrapStatus,
@@ -87,10 +88,12 @@ export function LocalAuthProvider({ children }: { children: React.ReactNode }) {
           setUserId(uid);
           setSentryUser(uid);
           queryClient.invalidateQueries({ queryKey: queryKeys.user.all });
+          webPushSignedIn();
         } else {
           clearAuthToken();
           setUserId(null);
           setSentryUser(null);
+          runAuthResets();
         }
       } catch (err) {
         console.error('[auth] local session bootstrap refresh failed:', err);
@@ -124,12 +127,14 @@ export function LocalAuthProvider({ children }: { children: React.ReactNode }) {
       setUserId(nextUid);
       setSentryUser(nextUid);
       queryClient.invalidateQueries({ queryKey: queryKeys.user.all });
+      webPushSignedIn();
       return { data: { user: null, session: null }, error: null } as unknown as AuthResponse;
     },
     [queryClient, userId],
   );
 
   const logout = useCallback(async () => {
+    await webPushSigningOut();
     try {
       await localLogout(userId);
     } catch (err) {
@@ -171,6 +176,7 @@ export function LocalAuthProvider({ children }: { children: React.ReactNode }) {
       setUserId(nextUid);
       setSentryUser(nextUid);
       queryClient.invalidateQueries({ queryKey: queryKeys.user.all });
+      webPushSignedIn();
     },
     [queryClient],
   );

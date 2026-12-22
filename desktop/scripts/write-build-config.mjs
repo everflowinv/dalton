@@ -21,6 +21,12 @@ import { feedProblem } from './feed-url.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const target = path.join(here, '..', 'config', 'build.json')
 
+// DALTON-HOOK(native-clients)
+if ((process.env.CLIENT_PROFILE || '').trim()) {
+  await (await import('./dalton-build.mjs')).writeProfileBuildConfig({ targetPath: target, feedProblem })
+  process.exit(0)
+}
+
 const EDITIONS = ['saas', 'oss']
 const edition = (process.env.DESKTOP_EDITION || 'oss').trim()
 if (!EDITIONS.includes(edition)) {

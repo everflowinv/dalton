@@ -24,6 +24,7 @@
  */
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { augmentReleaseIndex, hasExtendedArtifact } from '../../scripts/dalton/clients/release_index_ext.mjs' // DALTON-HOOK(native-clients)
 
 const [dir, version] = process.argv.slice(2)
 if (!dir || !version) {
@@ -71,7 +72,8 @@ for (const [key, pattern] of PLATFORMS) {
   if (matches.length === 1) artifacts[key] = matches[0]
 }
 
-if (Object.keys(artifacts).length === 0) {
+// DALTON-HOOK(native-clients): allow android-only extended releases when --extended is passed
+if (Object.keys(artifacts).length === 0 && !hasExtendedArtifact(dir, process.argv)) {
   console.error(`[index] no recognisable artifacts in ${dir}; refusing to publish an empty index`)
   process.exit(1)
 }
@@ -92,6 +94,9 @@ const index = {
   },
   artifacts,
 }
+
+// DALTON-HOOK(native-clients): add file sizes, sha256 hashes, and android entry in --extended mode
+augmentReleaseIndex(index, { dir, argv: process.argv })
 
 const body = `${JSON.stringify(index, null, 2)}\n`
 mkdirSync(path.join(dir, 'versions'), { recursive: true })

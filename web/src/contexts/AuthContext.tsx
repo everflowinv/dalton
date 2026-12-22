@@ -71,6 +71,7 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 const SESSION_REFUSED = new Set(['session_not_found', 'user_not_found', 'user_banned', 'bad_jwt']);
 
 import { isPlatformMode } from '@/config/hostMode';
+import { webPushSignedIn, webPushSigningOut } from '@/lib/dalton/webPushSession'; // DALTON-HOOK(native-clients)
 import { isDaltonAuth, isDaltonLocalAuth, isDaltonSupabaseAuth } from '@/config/daltonAuth'; // DALTON-HOOK(dalton-auth) DALTON-HOOK(standalone-core): enable Supabase or local auth in OSS mode
 // DALTON-HOOK(deployment-credentials): lazy-load LocalAuthProvider behind StaleBuildBoundary + PageLoading
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
@@ -244,6 +245,8 @@ function SupabaseAuthProvider({
           if (data.preferences != null) {
             queryClient.setQueryData(queryKeys.user.preferences(), data.preferences);
           }
+          // DALTON-HOOK(native-clients): re-submit Web Push subscription under signed-in account if opted in
+          if (isDaltonAuth) webPushSignedIn();
         }
       } catch (err) {
         console.error('[auth] syncUser failed:', err);
@@ -447,6 +450,8 @@ function SupabaseAuthProvider({
   }, [sb]);
 
   const logout = useCallback(async () => {
+    // DALTON-HOOK(native-clients): best-effort Web Push unsubscribe (max 2s) before clearing session
+    if (isDaltonAuth) await webPushSigningOut();
     // Taken while the user is still known, whose drafts these are, and run
     // only once they are signed out: a failed sign-out leaves them signed in
     // with their drafts. Only here, on a sign-out the user asked for: a

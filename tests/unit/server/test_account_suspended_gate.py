@@ -79,6 +79,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     # Signing in, and unregistering a device when signing out of it.
     ("POST", "/api/v1/auth/sync"),
     ("DELETE", "/api/v1/users/me/push-devices/{push_device_id}"),
+    ("DELETE", "/api/v1/dalton/web-push/subscriptions"),  # DALTON-HOOK(native-clients)
     # A service on no user's behalf.
     ("GET", "/api/v1/activity"),
     ("GET", "/api/v1/org-library/service"),

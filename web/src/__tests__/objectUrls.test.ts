@@ -11,9 +11,9 @@ const SRC = path.resolve(__dirname, '..');
  * the Drive or an upload get their URL from `lib/inertUrl.ts`; the files below
  * mint one directly, each for bytes the app wrote itself.
  */
+// DALTON-HOOK(mobile-web): MarketView saves its chart through `downloadBlob`, so it mints no URL here
 const DIRECT: Record<string, string> = {
   'lib/inertUrl.ts': 'the one place an untrusted blob becomes a URL',
-  'pages/MarketView/MarketView.tsx': 'a PNG the chart drew',
   'packs/finance/welcome/screenshots.ts': 'decoded into an Image no page shows, never put in the DOM',
   'pages/ChatAgent/components/viewers/html/useHtmlActions.ts': 'the widget shell the app writes, the widget inside it sandboxed',
   'pages/ChatAgent/components/viewers/html/frameScripts/early.js': 'runs inside the widget frame, whose origin is opaque, not the app\'s',

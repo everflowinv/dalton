@@ -5,7 +5,8 @@ import { PRIVACY_URL } from '../../config/supportLinks';
 function Legal() {
   return (
     <main
-      className="h-screen overflow-y-auto py-12 px-4 sm:px-6 lg:px-8"
+      // DALTON-HOOK(native-clients): use dvh and mark standalone safe-area padding target
+      className="legal-page h-dvh overflow-y-auto py-12 px-4 sm:px-6 lg:px-8"
       style={{ backgroundColor: 'var(--color-bg-page)', color: 'var(--color-text-primary)' }}
     >
       <article className="mx-auto max-w-3xl">

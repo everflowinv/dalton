@@ -23,6 +23,7 @@ vi.mock('@/config/brand', () => ({
   BRAND_NAME: 'LangAlpha',
   BRAND_MARK: 'langalpha',
   isDaltonBuild: true,
+  isCoreProfileBuild: false,
   faviconHref: () => '/logo-favicon.svg',
 }));
 

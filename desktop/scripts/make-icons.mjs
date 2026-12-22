@@ -22,7 +22,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const img = path.join(here, '..', '..', 'web', 'src', 'assets', 'img')
 // Matches write-build-config.mjs and build.mjs, which treat an unset edition as oss.
 const edition = (process.env.DESKTOP_EDITION || 'oss').trim()
-const source = path.join(img, edition === 'saas' ? 'logo-favicon.png' : 'logo-favicon-dark.png')
+// DALTON-HOOK(native-clients)
+const clientProfile = (process.env.CLIENT_PROFILE || '').trim()
+const source = clientProfile
+  ? path.join((await import('../src/daltonProfile.js')).default.profileAssetsDir(clientProfile), 'icon-1024.png')
+  : path.join(img, edition === 'saas' ? 'logo-favicon.png' : 'logo-favicon-dark.png')
 const outDir = path.join(here, '..', 'resources')
 const out = path.join(outDir, 'icon.png')
 

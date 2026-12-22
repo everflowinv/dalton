@@ -2038,6 +2038,10 @@
       "refresh": "Refresh",
       "cancel": "Cancel",
       "advanced": "Advanced"
+    },
+    "saveFile": {
+      "ready": "{{name}} is ready to save.",
+      "action": "Save file"
     }
   }
 }

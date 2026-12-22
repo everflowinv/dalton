@@ -41,6 +41,8 @@ import { desktop, isDesktopShell } from './desktop';
 export const SHELL_SEGMENTS: Record<string, string> = {
   langalpha: 'desktop',
   'langalpha-oss': 'desktop-oss',
+  // DALTON-HOOK(native-clients)
+  everflow: 'desktop-everflow',
 };
 
 export const SCHEME_BY_SEGMENT: Record<string, string> = Object.fromEntries(

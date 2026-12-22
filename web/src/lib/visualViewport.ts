@@ -12,6 +12,8 @@
  * a shrunken shell would leave the page too short to pan.
  */
 
+import { isNativeKeyboardUp } from './dalton/nativeKeyboard'; // DALTON-HOOK(native-clients)
+
 /** More than Safari's toolbars can account for, less than any keyboard. */
 const KEYBOARD_MIN_PX = 120;
 
@@ -34,7 +36,7 @@ function keyboardOverlap(): number {
  * A hardware keyboard covers nothing, on a tablet too, so Enter still sends.
  */
 export function onScreenKeyboardUp(): boolean {
-  return keyboardOverlap() > 0;
+  return keyboardOverlap() > 0 || isNativeKeyboardUp(); // DALTON-HOOK(native-clients)
 }
 
 /** Kept clear above the keyboard: Safari's address pill floats right at the visible edge. */
@@ -128,7 +130,8 @@ export function trackVisualViewport(): void {
         overlayKeyboardUp
         && active instanceof Element
         && active !== revealedOverlay
-        && active.closest('.login-page, [data-sheet], .cwm-modal')
+        // DALTON-HOOK(native-clients): also scroll focused fields into view inside the setup wizard (.wizard-shell)
+        && active.closest('.login-page, [data-sheet], .cwm-modal, .wizard-shell')
       ) {
         active.scrollIntoView({ block: 'nearest' });
         revealedOverlay = active;

@@ -43,7 +43,8 @@ const COPY = {
       },
 }
 
-const copy = COPY[reason] || COPY.unreachable
+// DALTON-HOOK(native-clients)
+const copy = globalThis.daltonOutageCopy?.(reason, params) || COPY[reason] || COPY.unreachable
 const $ = (id) => document.getElementById(id)
 
 $('title').textContent = copy.title
@@ -65,7 +66,8 @@ if (detail) {
   $('detail').hidden = false
   $('detail-label').hidden = false
 }
-if (isOss) $('server').hidden = false
+// DALTON-HOOK(native-clients)
+if (isOss && params.get('fixed') !== '1') $('server').hidden = false
 
 // Widening backoff rather than a fixed interval: an outage that lasts an hour
 // should not mean 240 reload attempts, and the app should still recover on its

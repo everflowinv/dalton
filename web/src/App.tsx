@@ -78,6 +78,8 @@ const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWiz
 // `/welcome` is an address no route takes and goes to the opening page.
 const Welcome = WELCOME ? lazyWithMotion(WELCOME.load) : null;
 const Legal = React.lazy(() => import('./pages/Legal/Legal'));
+// DALTON-HOOK(native-clients): lazy public client download page (/download)
+const DownloadPage = React.lazy(withCopy(() => import('./lib/dalton/DownloadPage'), ['dalton', 'models', 'setup']));
 // The desktop shell's menu bar panel, loaded only in that window.
 const DesktopMenubar = React.lazy(withCopy(() => import('./pages/DesktopMenubar/MenubarPage'), [
   'settings', ...__PACK_COPY_MENUBAR__,
@@ -667,6 +669,12 @@ function App() {
           <Legal />
         </Suspense>
       } />
+      {/* DALTON-HOOK(native-clients): public client download route */}
+      {isDaltonBuild && <Route path="/download" element={
+        <Suspense fallback={<PageLoading />}>
+          <DownloadPage />
+        </Suspense>
+      } />}
       {/* DALTON-HOOK(standalone-core): unauthenticated first-admin bootstrap route; permanently redirects once completed */}
       <Route path="/setup/admin" element={
         isDaltonLocalAuth && !isLoggedIn && needsBootstrap ? (

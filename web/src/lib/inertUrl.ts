@@ -1,3 +1,5 @@
+import { shareInsteadOfDownload } from '@/lib/dalton/iosStandaloneShare'; // DALTON-HOOK(native-clients)
+
 /**
  * URLs for bytes the app did not write: a workspace file, a share's file, a
  * Drive file, an upload.
@@ -80,15 +82,22 @@ function savedName(name: string, type: string): string {
   return ext && !/\.[a-z0-9]{1,8}$/i.test(name) ? `${name}.${ext}` : name;
 }
 
+function saveThroughLink(blob: Blob, fileName: string, revokeAfterMs: number): void {
+  const url = inertObjectUrl(blob);
+  clickDownload(url, fileName);
+  if (revokeAfterMs > 0) setTimeout(() => URL.revokeObjectURL(url), revokeAfterMs);
+  else URL.revokeObjectURL(url);
+}
+
 /**
  * Save `blob` as a file named `name`, through an inert object URL revoked
  * `revokeAfterMs` after the click, or at once when that is 0.
  */
 export function downloadBlob(blob: Blob, name: string, revokeAfterMs = 0): void {
-  const url = inertObjectUrl(blob);
-  clickDownload(url, savedName(name, blob.type));
-  if (revokeAfterMs > 0) setTimeout(() => URL.revokeObjectURL(url), revokeAfterMs);
-  else URL.revokeObjectURL(url);
+  const fileName = savedName(name, blob.type);
+  // DALTON-HOOK(native-clients): an iOS home-screen app saves through the share sheet
+  if (shareInsteadOfDownload(blob, fileName, () => saveThroughLink(blob, fileName, revokeAfterMs))) return;
+  saveThroughLink(blob, fileName, revokeAfterMs);
 }
 
 function base64(bytes: Uint8Array): string {

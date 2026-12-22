@@ -118,8 +118,9 @@ function versionChannel(version = app.getVersion()) {
 }
 
 /** Whether this install can move between channels: the open-source edition, with a feed. */
+// DALTON-HOOK(native-clients)
 function canPickChannel() {
-  return !config.isSaas && isConfigured()
+  return !config.isSaas && !config.isProfile && isConfigured()
 }
 
 /**
@@ -254,7 +255,8 @@ async function promptReady(updaterInstance, win, version) {
     buttons: ['Later', 'Restart Now'],
     defaultId: 0,
     title: 'Update ready',
-    message: `LangAlpha ${version} is ready to install.`,
+    // DALTON-HOOK(native-clients)
+    message: `${config.brandName} ${version} is ready to install.`,
     // Automatic updates turned off while it downloaded keep it from installing on quit.
     detail: installsOnQuit()
       ? 'It will be applied the next time you quit, or you can restart now.'
@@ -431,7 +433,8 @@ async function announce(version, win) {
     defaultId: 1,
     cancelId: 0,
     title: 'Update available',
-    message: `LangAlpha ${version} is available.`,
+    // DALTON-HOOK(native-clients)
+    message: `${config.brandName} ${version} is available.`,
     detail: `This build does not update itself. You are on ${app.getVersion()}; download the new version to move over.`,
   })
   // config.downloadPage is guaranteed by src/config.js, which refuses to launch
@@ -464,7 +467,8 @@ async function offerDownload(version, win) {
     defaultId: 1,
     cancelId: 0,
     title: 'Update available',
-    message: `LangAlpha ${version} is available.`,
+    // DALTON-HOOK(native-clients)
+    message: `${config.brandName} ${version} is available.`,
     detail: `Automatic updates are off. You are on ${app.getVersion()}; download it now and it installs when you restart.`,
   })
   if (response !== 1) return true
@@ -642,9 +646,10 @@ async function checkManually(win) {
       dialog.showMessageBox(win, {
         type: 'info',
         title: 'Updates',
+        // DALTON-HOOK(native-clients)
         message: ahead
-          ? `LangAlpha ${app.getVersion()} is newer than the latest stable release.`
-          : `LangAlpha ${app.getVersion()} is the latest version.`,
+          ? `${config.brandName} ${app.getVersion()} is newer than the latest stable release.`
+          : `${config.brandName} ${app.getVersion()} is the latest version.`,
         ...(ahead ? { detail: 'It moves to the next stable release once one newer than it is out. An older version cannot run on the data this one has upgraded.' } : {}),
       })
     } else if (notifyOnly) {
@@ -664,7 +669,8 @@ async function checkManually(win) {
         buttons: ['Later', 'Restart Now'],
         defaultId: 0,
         title: 'Updates',
-        message: `LangAlpha ${update.version} is ready to install.`,
+        // DALTON-HOOK(native-clients)
+        message: `${config.brandName} ${update.version} is ready to install.`,
         // Turning automatic updates off keeps an update downloaded before then
         // from installing on quit, so only a restart installs it.
         detail: installsOnQuit()
@@ -679,7 +685,8 @@ async function checkManually(win) {
       dialog.showMessageBox(win, {
         type: 'info',
         title: 'Updates',
-        message: `LangAlpha ${version} is downloading.`,
+        // DALTON-HOOK(native-clients)
+        message: `${config.brandName} ${version} is downloading.`,
         detail: pageShowsUpdates()
           ? 'Update ready shows in the sidebar once it has downloaded.'
           : 'You will be asked once it is ready to install.',
@@ -724,7 +731,8 @@ function pickChannel(name, win) {
     return dialog.showMessageBox(win, {
       type: 'info',
       title: 'Update Channel',
-      message: `LangAlpha ${staged} installs when you quit.`,
+      // DALTON-HOOK(native-clients)
+      message: `${config.brandName} ${staged} installs when you quit.`,
       detail: `It downloaded before you picked ${label}. Updates after it come from ${label}.`,
     })
   }

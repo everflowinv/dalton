@@ -2,6 +2,8 @@
 
 const fs = require('node:fs')
 const path = require('node:path')
+// DALTON-HOOK(native-clients)
+const daltonProfile = require('./daltonProfile')
 
 // `default.json` is the OSS edition pointing at localhost, and it is the file
 // that ships in this repo. A packaged SaaS build carries `build.json` beside it,
@@ -20,6 +22,8 @@ function readJson(file) {
 }
 
 const packaged = readJson(path.join(CONFIG_DIR, 'build.json')) || {}
+// DALTON-HOOK(native-clients)
+const isProfile = daltonProfile.isProfileConfig(packaged)
 const merged = {
   ...readJson(path.join(CONFIG_DIR, 'default.json')),
   ...packaged,
@@ -151,21 +155,34 @@ const IDENTITY = {
   saas: { appId: 'ai.langalpha.desktop', appName: 'LangAlpha', scheme: 'langalpha', helperLabel: 'ai.langalpha.desktop.helper' },
   oss: { appId: 'ai.langalpha.desktop.oss', appName: 'LangAlpha OSS', scheme: 'langalpha-oss', helperLabel: 'ai.langalpha.desktop.oss.helper' },
 }
+// DALTON-HOOK(native-clients)
+const identity = isProfile
+  ? {
+      appId: packaged.appId,
+      appName: packaged.appName,
+      scheme: packaged.scheme,
+      helperLabel: `${packaged.appId}.helper`,
+    }
+  : IDENTITY[merged.edition]
 
 module.exports = Object.freeze({
   edition: merged.edition,
   isSaas: merged.edition === 'saas',
+  // DALTON-HOOK(native-clients)
+  isProfile,
+  fixedOrigin: isProfile ? normalizeOrigin(merged.fixedOrigin) : null,
+  brandName: isProfile ? identity.appName : 'LangAlpha',
   /**
    * The bundle id electron-builder stamps (`appId`). Windows also files
    * notifications under it, so `app.setAppUserModelId` must say the same.
    */
-  appId: IDENTITY[merged.edition].appId,
+  appId: identity.appId,
   /** Display name, `.app` filename, and the directory userData is derived from. */
-  appName: IDENTITY[merged.edition].appName,
+  appName: identity.appName,
   /** The custom scheme this edition registers, without the `://`. */
-  scheme: IDENTITY[merged.edition].scheme,
+  scheme: identity.scheme,
   /** The remote-control agent's launchd label; its plist is `<label>.plist`. */
-  helperLabel: IDENTITY[merged.edition].helperLabel,
+  helperLabel: identity.helperLabel,
   /** Where the langalpha SPA lives. In the OSS edition the stored server URL wins. */
   appOrigin: normalizeOrigin(merged.appOrigin),
   /** The account console. Null in the OSS edition, which ships without one. */

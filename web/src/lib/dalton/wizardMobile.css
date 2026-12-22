@@ -1,0 +1,10 @@
+/* Fit the setup wizard to visualViewport on touch devices (phones and tablets)
+   so the footer Continue button stays above the soft keyboard. Desktop keeps
+   the default fixed inset-0 layout untouched. */
+@media (any-pointer: coarse) {
+  html .wizard-shell {
+    top: var(--visual-viewport-offset-top, 0px);
+    bottom: auto;
+    height: var(--visual-viewport-height, 100dvh);
+  }
+}

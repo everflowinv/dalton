@@ -142,6 +142,8 @@ dependencies = [
     "opencc-python-reimplemented",
     "curl_cffi>=0.14",
     "openpyxl>=3.1.5",
+    # DALTON-HOOK(native-clients): Web Push (RFC 8030/8291/8292) delivery for browser/iPhone Home Screen apps
+    "pywebpush>=2.0.0",
     # Error tracking, off unless SENTRY_DSN is set. A base dependency rather
     # than part of `observability`, so setting the DSN never meets an image
     # built without the SDK. 2.62 is the first with the httpx2 integration.

@@ -51,7 +51,8 @@ const DEFAULTS = {
    * install a titlebar for one launch, which is what the false default costs
    * every SaaS install today.
    */
-  appChrome: config.isSaas,
+  // DALTON-HOOK(native-clients)
+  appChrome: config.isSaas || Boolean(config.fixedOrigin),
   /**
    * The same question asked of the account console, which is a separate app on
    * its own deploy cadence. Answering it separately is what lets the console

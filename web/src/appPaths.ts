@@ -18,6 +18,7 @@ export const APP_PATH_SEGMENTS = [
   'm', // DALTON-HOOK(monitors)
   'privacy',
   'legal',
+  'download', // DALTON-HOOK(native-clients)
   'setup',
   'desktop',
   'welcome',

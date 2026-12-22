@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">连接你的服务器</string>
+    <string name="setup_subtitle">应用会打开你的服务器提供的网页。请填写平时在浏览器里打开的地址。</string>
+    <string name="setup_label">网页地址</string>
+    <string name="setup_hint">https://app.example.com</string>
+    <string name="setup_continue">连接</string>
+    <string name="setup_error_invalid_url">请输入有效的 https:// 地址（或内网 http:// 地址）。</string>
+    <string name="setup_error_unreachable">连接不上这台服务器，请检查地址和网络。</string>
+
+    <string name="error_title">无法连接服务器</string>
+    <string name="error_message_offline">请检查网络连接，点击重试或等待网络恢复后自动重试。</string>
+    <string name="error_message_server">服务器返回异常（HTTP %1$d），请点击重试。</string>
+    <string name="error_message_ssl">服务器证书校验失败，已阻止连接。</string>
+    <string name="error_retry">重试</string>
+    <string name="error_change_server">更换服务器</string>
+
+    <string name="download_started">正在下载 %1$s…</string>
+    <string name="download_saved">已保存 %1$s</string>
+    <string name="download_failed">下载失败：%1$s</string>
+    <string name="download_blocked">已阻止不安全的下载链接</string>
+    <string name="download_share_title">分享 %1$s</string>
+
+    <string name="update_dialog_title">发现新版本</string>
+    <string name="update_dialog_message">有新版本 %1$s 可用（当前版本：%2$s）。</string>
+    <string name="update_action_install">下载并安装</string>
+    <string name="update_action_later">以后再说</string>
+    <string name="update_downloading">正在下载更新…</string>
+    <string name="update_checksum_failed">更新包校验失败（摘要不一致）。</string>
+    <string name="update_invalid_package">下载的更新文件有误，已删除。</string>
+    <string name="update_failed">更新失败，请稍后再试。</string>
+    <string name="update_permission_title">需要安装权限</string>
+    <string name="update_permission_message">请在系统设置中允许本应用“安装未知应用”，然后重试更新。</string>
+    <string name="update_permission_open_settings">前往设置</string>
+</resources>

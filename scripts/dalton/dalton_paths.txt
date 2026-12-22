@@ -366,6 +366,20 @@ web/src/packs/finance/dalton/
 # Lane 759 (no-packs build): example pack fills the optional mobile menu offer.
 web/examples/packs/example/slots/filePanel.tsx
 web/examples/packs/example/locales/copy.json
+# Lane 821 (native-clients): Dalton client profile helper and tests.
+desktop/src/daltonProfile.js
+desktop/scripts/dalton-build.mjs
+desktop/scripts/dalton-outage.js
+desktop/test/dalton-profile.test.js
+web/src/lib/__tests__/desktopAuthHandoff.dalton.test.ts
+# Lane 822 (native-clients): build-time PWA manifest & icon emitter plugin.
+web/scripts/vite-plugins/daltonPwa.ts
+# Lane 824: Android thin-shell client.
+mobile/android/
+# Lane 825 (native-clients): Core client release workflow.
+.github/workflows/dalton-clients-release.yml
 # Lane 827: optional self-update for release single-file CLI builds (DALTON-HOOK(cli-update)).
 cli/src/dalton/
 cli/test/dalton/
+# Lane 823: Web Push service worker (excluded from upstream default builds by webPushSwPlugin).
+web/public/sw.js

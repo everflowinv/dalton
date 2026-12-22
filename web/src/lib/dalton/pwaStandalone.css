@@ -1,0 +1,54 @@
+/* Standalone home-screen web app (iOS "Add to Home Screen" / installed PWA).
+   Keeps top and bottom content clear of the status bar, notch, and Home indicator
+   without modifying individual upstream top-bar components. Scoped strictly to
+   standalone display mode so normal browser tabs and desktop shells are unaffected. */
+@media (display-mode: standalone) and (max-width: 767px) {
+  html:not(.desktop-mac) .app-layout {
+    padding-top: env(safe-area-inset-top, 0px);
+    background-color: var(--color-bg-page);
+  }
+}
+
+/* Toasts sit at the top edge below 640px, outside `.app-layout`. */
+@media (display-mode: standalone) and (max-width: 639px) {
+  html:not(.desktop-mac) ol[data-above-dialogs] {
+    padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (display-mode: standalone) {
+  /* Full-screen routes rendered outside `.app-layout` with no top padding of their own. */
+  html:not(.desktop-mac) :is(
+    .pf-shell,
+    .wizard-shell,
+    .monitors-page--public,
+    .monitors-viewer--public
+  ) {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  /* `.mobile-panel-overlay` covers the whole of `.pf-shell`, status bar included,
+     and sets `top: 0` inline, so it is padded rather than moved. */
+  html:not(.desktop-mac) .pf-shell > .mobile-panel-overlay {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  /* Share file/app pages keep top and bottom safe areas at all widths (incl. landscape >= 768px). */
+  html:not(.desktop-mac) .share-page {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Routes with their own top padding stack the safe-area inset on top instead of replacing it. */
+  html:not(.desktop-mac) .legal-page {
+    padding-top: calc(3rem + env(safe-area-inset-top, 0px));
+  }
+
+  html:not(.desktop-mac) .login-page {
+    padding-top: calc(1.5rem + env(safe-area-inset-top, 0px));
+  }
+
+  html:not(.desktop-mac) .login-page--split {
+    padding-top: calc(var(--login-frame-gap) + env(safe-area-inset-top, 0px));
+  }
+}
