@@ -27,7 +27,7 @@ async def test_colleague_handle_candidate_query_executes(seed_workspace, patched
             needed=2,
             workspace_id=str(seed_workspace["workspace_id"]),
             shared=[str(uuid.uuid4())],
-            after=(dt.datetime.now(dt.timezone.utc), str(uuid.uuid4())),
+            after=(True, dt.datetime.now(dt.timezone.utc), str(uuid.uuid4())),
         )
     assert first == []
     assert later == []

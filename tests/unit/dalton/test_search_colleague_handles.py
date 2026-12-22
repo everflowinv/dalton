@@ -64,6 +64,7 @@ def _make_row(
         "handle": handle,
         "bot_id": None,
         "bot_role": None,
+        "live": True,
         "_ws_owner": ws_owner,
     }
 
@@ -106,12 +107,22 @@ def _autospec_db_pool(
         if "SET LOCAL statement_timeout" in sql:
             return cur
         filtered = list(rows)
-        if "after0" in p and "after1" in p:
+        if "after0" in p and "after1" in p and "after2" in p:
+            after_key = (bool(p["after0"]), p["after1"], p["after2"])
+            filtered = [
+                r
+                for r in filtered
+                if (bool(r.get("live", True)), r["updated_at"], r["thread_id"]) < after_key
+            ]
+        elif "after0" in p and "after1" in p:
             after_key = (p["after0"], p["after1"])
             filtered = [
                 r for r in filtered if (r["updated_at"], r["thread_id"]) < after_key
             ]
-        filtered.sort(key=lambda r: (r["updated_at"], r["thread_id"]), reverse=True)
+        filtered.sort(
+            key=lambda r: (bool(r.get("live", True)), r["updated_at"], r["thread_id"]),
+            reverse=True,
+        )
         fetch_limit = int(p.get("fetch_limit", len(filtered)))
         last_batch.clear()
         last_batch.extend(filtered[:fetch_limit])
@@ -293,7 +304,7 @@ async def test_search_merges_and_repaginates_when_colleague_hit_exceeds_limit(
     assert merged.next_cursor.threads is not None
     cur = decode_cursor(merged.next_cursor.threads)
     assert cur.kind == "threads"
-    assert cur.key[1] == tid1
+    assert cur.key[2] == tid1
 
 
 @pytest.mark.asyncio
@@ -470,3 +481,64 @@ async def test_search_skips_colleague_merge_when_upstream_threads_failed(
     )
     assert result is failed_resp
     query_spy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_clears_corrected_when_raw_query_hits_colleague_handle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t_col = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+    t_corr = datetime(2026, 12, 22, 11, 0, tzinfo=timezone.utc)
+    tid_col = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10"
+    tid_corr = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb10"
+
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "get_user_tier",
+        create_autospec(dalton_sharing.get_user_tier, return_value="internal"),
+    )
+
+    corrected_resp = SearchResponse(
+        threads=[_make_hit(tid_corr, "nvda-fixed", t_corr, title="Corrected hit")],
+        turns=[],
+        files=[],
+        next_cursor=SearchCursors(threads="cursor-from-corrected", turns=None, files=None),
+        failed=[],
+        corrected="nvda-fixed",
+    )
+
+    # Case 1: raw query matches a colleague handle -> return raw colleague hit and clear `corrected`.
+    candidate_mock = create_autospec(
+        dalton_handles._query_colleague_handle_candidates,
+        return_value=[_make_row(tid_col, "nvda-raw", t_col, title="Raw colleague")],
+    )
+    monkeypatch.setattr(dalton_handles, "_query_colleague_handle_candidates", candidate_mock)
+    hit_result = await dalton_handles.merge_colleague_handle_hits(
+        "u-alice",
+        "nvda-raw",
+        corrected_resp,
+        kinds=["threads"],
+        limit=8,
+    )
+    assert hit_result.corrected is None
+    assert [h.thread_id for h in hit_result.threads] == [tid_col]
+    assert hit_result.turns == []
+    assert hit_result.files == []
+    assert hit_result.next_cursor.threads is None
+
+    # Case 2: raw query matches no colleague handle -> return upstream response unchanged.
+    candidate_mock.return_value = []
+    miss_result = await dalton_handles.merge_colleague_handle_hits(
+        "u-alice",
+        "nvda-miss",
+        corrected_resp,
+        kinds=["threads"],
+        limit=8,
+    )
+    assert miss_result is corrected_resp
+    assert miss_result.corrected == "nvda-fixed"

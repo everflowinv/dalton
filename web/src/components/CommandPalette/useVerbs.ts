@@ -5,105 +5,25 @@ import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { useChatRoute } from '@/components/Sidebar/useChatRoute';
 import { toast } from '@/components/ui/use-toast';
 import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dispatch)
-import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { botsQuery } from '@/hooks/useBots';
-import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
-import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(colleague-dispatch)
-import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { useUser } from '@/hooks/useUser'; // DALTON-HOOK(colleague-dispatch)
 import { useWorkspace } from '@/hooks/useWorkspace'; // DALTON-HOOK(colleague-dispatch)
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { copyText } from '@/lib/clipboard';
 import { relativeTime } from '@/lib/format';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { useArchiveThreadConfirm } from '@/pages/ChatAgent/components/threadArchiveAction';
-import { useTeamWorkspaces } from '@/pages/ChatAgent/components/dalton/TeamSharing'; // DALTON-HOOK(colleague-dispatch)
-import { archiveThreadRow, pinThreadRow, renameThreadRow } from '@/pages/ChatAgent/hooks/threadRowMutations';
+import { archiveThreadRow, pinThreadRow, renameThreadRow, setThreadArchived } from '@/pages/ChatAgent/hooks/threadRowMutations';
 import { useRemoveThread } from '@/pages/ChatAgent/hooks/useRemoveThread';
-// DALTON-HOOK(colleague-dispatch): palette checks workspace permissions before offering new-thread actions
-import {
-  resolveNavWorkspacePermissions,
-  useNavAccessContext,
-} from '@/lib/dalton/navPermissions';
+import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { foundPath } from '@/pages/ChatAgent/utils/findRoute';
+// DALTON-HOOK(colleague-dispatch): shared palette & desktop-menu permission helpers
+import { resolveNavWorkspacePermissions } from '@/lib/dalton/navPermissions';
+import { usePaletteAccess } from '@/lib/dalton/paletteAccess';
 import type { Workspace } from '@/types/api';
-import { fileHref, type Names, type NewWork, type ThreadRef, type Verbs } from './rows';
-
-/**
- * DALTON-HOOK(colleague-dispatch): Subscribe to unified caller identity and team
- * workspaces so palette permissions stay reactive instead of reading a stale cache snapshot.
- */
-export function usePaletteAccess() {
-  const identity = useCallerIdentity();
-  const { hasCapability } = useCapabilities();
-  const colleagueSharingEnabled = hasCapability('colleague_sharing');
-  const { user: currentUser, isLoading: userLoading } = useUser({ enabled: isDaltonAuth });
-  const {
-    data: teamData,
-    isPending: teamPending,
-    isLoading: teamLoading,
-    isFetching: teamFetching,
-  } = useTeamWorkspaces(isDaltonAuth);
-  const currentUserId = isDaltonAuth ? (currentUser?.user_id ?? null) : undefined;
-  // DALTON-HOOK(external-share-guard): source caller tier from useCallerIdentity instead of /workspaces/team
-  const callerTier = identity.isPlatform
-    ? undefined
-    : identity.status === 'ready'
-      ? identity.tier
-      : 'unknown';
-  const access = useNavAccessContext(currentUserId, callerTier);
-  const teamQueryActive =
-    !identity.isPlatform &&
-    (isDaltonAuth || identity.isMultiUserAuth) &&
-    identity.isInternal &&
-    colleagueSharingEnabled;
-  const permissionsLoading =
-    !identity.isPlatform &&
-    Boolean(
-      identity.status === 'loading' ||
-        (isDaltonAuth && userLoading) ||
-        (teamQueryActive && (teamPending || teamLoading || (!teamData && teamFetching))),
-    );
-
-  const teamWorkspaceById = new Map<string, Workspace>();
-  // DALTON-HOOK(external-share-guard): do not surface colleague workspaces while loading, for external/unknown members, or when colleague_sharing is off.
-  if (!permissionsLoading && identity.isInternal && colleagueSharingEnabled) {
-    for (const member of teamData?.members ?? []) {
-      if (currentUser?.user_id && member.user_id === currentUser.user_id) continue;
-      for (const ws of member.workspaces) {
-        if (!teamWorkspaceById.has(ws.workspace_id)) {
-          teamWorkspaceById.set(ws.workspace_id, {
-            workspace_id: ws.workspace_id,
-            user_id: member.user_id,
-            name: ws.name,
-            description: ws.description ?? undefined,
-            status: (ws.status as Workspace['status']) ?? 'stopped',
-            is_home: Boolean(ws.is_home),
-            created_at: ws.created_at ?? '',
-            updated_at: ws.updated_at ?? '',
-            effective_web_access: ws.web_access ?? ws.access ?? 'ro',
-            colleague_dispatch_enabled: teamData?.colleague_dispatch_enabled,
-          } as unknown as Workspace);
-        }
-      }
-    }
-  }
-  return { access, permissionsLoading, teamWorkspaceById };
-}
-
-/** The user's workspaces by id, and Home as its own lookup knows it. */
-function useWorkspaces() {
-  const { data, isPending: homePending } = useQuery(homeWorkspaceQuery(useQueryClient()));
-  const { data: all } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
-  // DALTON-HOOK(colleague-dispatch): include shared colleague workspaces alongside the user's own
-  const { teamWorkspaceById } = usePaletteAccess();
-  const workspaces = all?.workspaces ?? [];
-  const byId = new Map<string, Workspace>();
-  for (const [id, ws] of teamWorkspaceById) byId.set(id, ws);
-  for (const ws of workspaces) byId.set(ws.workspace_id, ws);
-  return { workspaces, byId, home: data, homePending };
-}
+import { useNewThread, usePlace, useWorkspaces } from './newWork';
+import { fileHref, type Names, type ThreadRef, type Verbs } from './rows';
 
 /** How rows (and the preview) name workspaces, agents and times. */
 export function useNames(): Names {
@@ -121,77 +41,6 @@ export function useNames(): Names {
     isHome: (id) => (byId.has(id) ? isHomeWorkspace(byId.get(id)) : id === home?.workspace_id),
     when: (iso) => relativeTime(iso, locale, now),
     botName: (botId) => bots?.find((bot) => bot.bot_id === botId)?.name,
-  };
-}
-
-/**
- * Where new work goes: the workspace on screen, else Home and its Chief of
- * Staff. A thread opened by its link names its workspace only once looked
- * up; until then the place is pending, so Enter waits rather than send new
- * work to Home, and no row names a place yet.
- */
-export function usePlace(): NewWork {
-  const { t } = useTranslation();
-  const label = useWorkspaceLabel();
-  const { currentWorkspaceId, resolvingWorkspace } = useChatRoute();
-  const { workspaces, byId, home, homePending } = useWorkspaces();
-  const { data: currentWsDetail, isPending: currentWsPending, isLoading: currentWsLoading } = useWorkspace(currentWorkspaceId);
-  const workspaceId = currentWorkspaceId ?? home?.workspace_id ?? workspaces.find(isHomeWorkspace)?.workspace_id;
-  // Outside a workspace on a cold load, Home may not be read yet either.
-  const pending = resolvingWorkspace || (!workspaceId && homePending);
-  const cachedWs = workspaceId ? byId.get(workspaceId) : undefined;
-  const workspace =
-    workspaceId && workspaceId === currentWorkspaceId && currentWsDetail
-      ? ({ ...cachedWs, ...currentWsDetail } as Workspace)
-      : cachedWs;
-  // DALTON-HOOK(colleague-dispatch): wait for identity/team permissions and current workspace detail before enabling creation
-  const { access, permissionsLoading } = usePaletteAccess();
-  const detailPending = Boolean(
-    isDaltonAuth &&
-      currentWorkspaceId &&
-      !workspace &&
-      (currentWsPending || currentWsLoading),
-  );
-  const blockedByPermissions = permissionsLoading || detailPending;
-  const placePerms = workspace ? resolveNavWorkspacePermissions(workspace, access) : null;
-  return {
-    workspaceId,
-    pending,
-    // With Home unread for good (its lookup failed), a new thread would open
-    // in whichever workspace was in view last, so rows that start one are
-    // left out. (A thread whose lookup fails is left for the chat home,
-    // where Home is the place.)
-    canStartThread: blockedByPermissions
-      ? false
-      : pending || (!!workspaceId && (placePerms ? placePerms.canCreateThread : !isDaltonAuth)),
-    where: pending
-      ? undefined
-      : (workspace ? isHomeWorkspace(workspace) : !currentWorkspaceId)
-        ? t('agents.chiefOfStaff')
-        : t('palette.analystIn', { workspace: label(workspace) }),
-  };
-}
-
-/**
- * Open a new thread, in `fallbackWorkspaceId` unless told another, carrying
- * the workspace's name and status so the chat draws it before its own lookup
- * lands. The palette and the shell's New Thread menu item both start one here.
- */
-export function useNewThread(fallbackWorkspaceId: string | undefined): Verbs['newThread'] {
-  const navigate = useNavigate();
-  const label = useWorkspaceLabel();
-  const { byId } = useWorkspaces();
-  return (workspaceId = fallbackWorkspaceId, draft = {}) => {
-    const ws = workspaceId ? byId.get(workspaceId) : undefined;
-    navigate('/chat/t/__default__', {
-      state: {
-        workspaceId,
-        workspaceName: label(ws),
-        workspaceStatus: ws?.status ?? null,
-        draftMessage: draft.message,
-        draftCommands: draft.commands,
-      },
-    });
   };
 }
 
@@ -257,8 +106,9 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
       return resolveNavWorkspacePermissions(ws, access).canCreateThread;
     },
     // A thread opens in its workspace without looking it up, as a restored
-    // session does; a match opens it at the turn (ChatView reads `focusTurn`).
-    openThread: (threadId, workspaceId, also = {}) => navigate(`/chat/t/${threadId}`, { state: { workspaceId, ...also } }),
+    // session does; what was found in it is in the address (findRoute).
+    openThread: (threadId, workspaceId, also = {}) => navigate(threadPath(threadId), { state: { workspaceId, ...also } }),
+    openFound: (found, workspaceId) => navigate(foundPath(found), { state: { workspaceId, ...(found.postId ? { groupChat: true } : {}) } }),
     newThread,
     // In the chat on screen when the file is in its workspace, else on the workspace's page.
     openFile: (workspaceId, path) => {
@@ -272,7 +122,7 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
     copy: (text) =>
       void copyText(text).then(
         () => toast({ title: t('common.copied') }),
-        () => toast({ variant: 'destructive', title: t('palette.copyFailed') }),
+        () => toast({ variant: 'destructive', title: t('commandPalette:palette.copyFailed') }),
       ),
     openInNewTab,
     renameThread: (thread, title) => void renameThreadRow(queryClient, thread.workspaceId, thread.threadId, title, thread.savedTitle, t),
@@ -280,10 +130,14 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
       void pinThreadRow(queryClient, thread.workspaceId, thread.threadId, pinned).then((ok) =>
         toast(
           ok
-            ? { title: pinned ? t('palette.pinned') : t('palette.unpinned') }
+            ? { title: pinned ? t('commandPalette:palette.pinned') : t('commandPalette:palette.unpinned') }
             : { variant: 'destructive', title: pinned ? t('thread.failedPinThread') : t('thread.failedUnpinThread') },
         ),
       ),
     archiveThread,
+    unarchiveThread: (thread) =>
+      void setThreadArchived(queryClient, thread.workspaceId, thread.threadId, false).then((ok) =>
+        toast(ok ? { title: t('commandPalette:palette.unarchived') } : { variant: 'destructive', title: t('commandPalette:palette.unarchiveFailed') }),
+      ),
   };
 }

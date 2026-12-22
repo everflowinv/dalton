@@ -683,6 +683,7 @@ def build_guarded_search_rows(
             answer_text="",
             answer_read=True,
             turn_at=s.turn_at,
+            sent_during=(),
         )
         if is_turn_in_purged_ranges(s.turn_index, purged_ranges)
         else search_db.IndexedTurn(
@@ -697,6 +698,10 @@ def build_guarded_search_rows(
             ),
             answer_read=s.response_id not in read.unread,
             turn_at=s.turn_at,
+            sent_during=[
+                search_db.SentMessage(m.id, clean_fn(m.text), m.user_id, m.sent_at)
+                for m in read.sent.get(s.response_id, ())
+            ],
         )
         for s in sources
     ]
@@ -719,6 +724,22 @@ async def write_guarded_search_turns(
     rows, expected_purge_gen = build_guarded_search_rows(
         sources, read, purge_state, clean_fn, notification_query_types, told=told
     )
+    if expected_purge_gen is None:
+        return await write_fn(thread_id, rows, read_at=read_at)
+    return await write_fn(
+        thread_id, rows, read_at=read_at, expected_purge_gen=expected_purge_gen
+    )
+
+
+async def write_guarded_search_tasks(
+    write_fn: Any,
+    thread_id: str,
+    rows: Sequence[Any],
+    purge_state: tuple[bool, int, list[list[int]]] | None,
+    read_at: datetime | None,
+) -> int:
+    """Thin-hook helper for ``search.tasks.index_tasks``: writes task reports through the purge fence."""
+    expected_purge_gen = purge_state[1] if purge_state is not None else None
     if expected_purge_gen is None:
         return await write_fn(thread_id, rows, read_at=read_at)
     return await write_fn(

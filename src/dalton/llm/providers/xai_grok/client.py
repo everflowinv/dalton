@@ -23,7 +23,8 @@ from src.dalton.llm.providers.xai_grok.oauth import (
     XAI_PROXY_BASE_URL,
 )
 from src.dalton.settings import get_xai_grok_client_version
-from src.llms.extension.dashscope import ScopedResponsesStream, _codex_pending_calls
+from src.llms.extension.codex import _ArgumentsSentWhole
+from src.llms.extension.responses_stream import ScopedResponsesStream
 
 _XAI_BILLING_MARKERS: tuple[str, ...] = (
     "used all credits",
@@ -332,8 +333,8 @@ class ChatGrokOpenAI(ScopedResponsesStream):
 
         super().model_post_init(__context)
 
-    def _stream_scope(self):
-        return _codex_pending_calls, {}
+    def _new_rescue(self):
+        return _ArgumentsSentWhole()
 
     def _stream(self, *args: Any, **kwargs: Any):
         chunks_yielded = 0

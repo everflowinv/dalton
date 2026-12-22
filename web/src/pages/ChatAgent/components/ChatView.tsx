@@ -99,6 +99,7 @@ import {
 import { isTaskLive } from '../session/subagents/subagentStatus';
 import { threadPath } from '../utils/chatRoutes';
 import { resolveSubagentDisplayModel } from '../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
+import { withFind } from '../utils/findRoute';
 import { ChatBreadcrumb } from './chatView/ChatBreadcrumb';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useChatTrail } from './chatView/useChatTrail';
@@ -123,6 +124,9 @@ import { useThreadStatusValue } from './chatView/useThreadStatusValue';
 import { ThreadStatusContext } from './chatView/threadStatus';
 import { useHistoryBackfill } from './chatView/useHistoryBackfill';
 import { useFocusTurn } from './chatView/useFocusTurn';
+import { useFoundInPane } from './chatView/useFoundInPane';
+import { useThreadFind } from './chatView/useThreadFind';
+import { FindBar, JumpLoading } from './chatView/FindBar';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { OlderHistorySkeleton } from './chatView/OlderHistorySkeleton';
 import { useThreadCommands } from '../hooks/useCommands';
@@ -867,6 +871,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     handleActiveTabKindChange,
     // DALTON-HOOK(mobile-web): activeTabKind no longer needed for mobile FilePanel drag toggle
     leaveFiles,
+    chatCovered,
+    uncoverChat,
     handleOpenPreview,
     handleBrowserUse,
     browserViewFor,
@@ -930,15 +936,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     openChat: isMobile ? undefined : handleOpenChat,
   });
 
-  // A navigation naming a turn (the command palette's "In conversations" hit)
-  // opens the thread there, once its entry has landed; a quote's press goes
-  // to its original the same way.
+  // A navigation naming a turn (a linked thread's) opens the thread there,
+  // once its entry has landed; a quote's press goes to its original the same
+  // way, and the find bar to each message it found.
   const focusNewest = useCallback(() => pinToBottom('auto'), [pinToBottom]);
-  const openQuoted = useFocusTurn({
+  const turnJump = useFocusTurn({
     isActive,
     ready: entryRestored,
     onMain: activeAgentId === 'main',
-    showMain: showMainTranscript,
+    // A task the address has left is on its way out, and pressing its way back
+    // would drop the find the address brings.
+    showMain: initialTaskId ? showMainTranscript : undefined,
+    uncoverChat,
     messages,
     status: olderHistory.status,
     load: loadOlderHistory,
@@ -946,6 +955,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     reveal: revealMessage,
     toNewest: focusNewest,
     scrollRoot: getMainScrollRoot,
+  });
+  const { openQuoted, openWork } = turnJump;
+  const find = useThreadFind({
+    isActive,
+    threadId: panelThreadId ?? null,
+    onMain: !initialTaskId,
+    turnJump,
+    panel: panelWrapperRef,
+    covered: chatCovered,
   });
 
   // Whether the open subagent's turn is still running. A bubble's own
@@ -961,11 +979,20 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // A tab opened onto a transcript still being fetched loads until its first
   // message, which can land long after the opening's hold has lapsed.
   const subagentShown = activeAgentId === 'main' ? null : subagentPane;
-  const { toTop: subagentToTop } = useStreamFollow(subagentShown?.scroller ?? null, subagentShown?.content ?? null, {
+  const { toTop: subagentToTop, reveal: subagentReveal } = useStreamFollow(subagentShown?.scroller ?? null, subagentShown?.content ?? null, {
     live: subagentTurnLive,
     loading: !!activeAgent && (activeAgent.messages?.length ?? 0) === 0,
     view: activeAgentId,
     openAt: () => takeTabPlace(activeAgentId),
+  });
+  // A search's hit in what this task reported back.
+  useFoundInPane({
+    // Once the pane is this task's, not that of the one the reader came from.
+    taskId: isActive && activeAgentId === `task:${initialTaskId}` ? initialTaskId : undefined,
+    root: subagentShown?.scroller ?? null,
+    ready: (activeAgent?.messages?.length ?? 0) > 0 || activeAgent?.type === WORKFLOW_TASK_TYPE,
+    reveal: subagentReveal,
+    uncoverChat,
   });
 
   // Save chat session on unmount for cross-tab restoration (workspace + thread only).
@@ -1556,7 +1583,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       navigate(
         place
           ? { pathname, search: place.search ?? '', hash: place.hash ?? '' }
-          : { pathname, search: location.search },
+          // It leaves the find the reader was on, which would pull them back.
+          : { pathname, search: withFind(location.search, null) },
         { replace: true, state: { ...(location.state as LocationState | null), ...(focusTurn !== undefined ? { focusTurn } : {}) } },
       );
       return;
@@ -1728,14 +1756,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (ctx.kind === 'chip' && ctx.source === 'side-chat') {
       if (ctx.parentId !== panelThreadId || activeAgentId !== 'main') return;
       // Reveal the draft when the workspace covers it.
-      if (isMobile) {
-        leaveFiles(() => {
-          setRightPanelType(null);
-          popPanelHistory();
-        });
-      } else if (panelExpanded) {
-        handleTogglePanelExpanded();
-      }
+      uncoverChat();
     }
     chatInputRef.current?.addContext(ctx);
   });
@@ -2236,6 +2257,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         )}
 
         {privacy && activeAgentId === 'main' && <ThreadPrivacyRow privacy={privacy} />}
+        {find && activeAgentId === 'main' && <FindBar find={find} agentName={agentName} />}
         {shareDialog}
 
         {/* Content area: Chat Window (+ nav drawer on mobile — desktop nav
@@ -2344,6 +2366,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               forkDivider={forkDivider}
                               emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
                               onCountedRows={setCountedRows}
+                              openWork={openWork}
                             />
                             </BotMotionContext>
                             </TurnEndContext>
@@ -2432,6 +2455,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   pinTargetRef={pinTargetRef}
                 />
               )}
+              <JumpLoading going={!!turnJump.going && !turnJump.going.find} />
               {/* Jump-to-latest pill — coexists with the minimap (centered vs
                   right edge): the pill is the quick way down + new-message
                   count, the minimap is navigation. */}
