@@ -1432,3 +1432,17 @@ async def test_cache_set_timeout_counted_once_in_timeout_errors_5m() -> None:
     assert val is None
     snap3 = rec.build_snapshot()
     assert snap3["counts"]["timeout_errors_5m"] == 3
+
+
+@pytest.mark.parametrize(
+    ("trouble", "codes"),
+    [
+        ({}, []),
+        ({"total_slow_writes_5m": 1}, ["redis_diag_p3"]),
+        ({"total_timeout_errors_5m": 1}, ["redis_diag_p3"]),
+    ],
+)
+def test_a_large_frame_alerts_only_when_writes_suffered(trouble: dict, codes: list[str]) -> None:
+    summary = {"cluster": {"max_payload_bytes_5m": 555_990, **trouble}}
+
+    assert [a["code"] for a in rd.evaluate_cluster_alerts(summary)] == codes

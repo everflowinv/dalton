@@ -24,6 +24,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 import json
 import math
+from collections.abc import Mapping  # DALTON-HOOK(yf-metadata-mapping)
 from typing import Annotated, Any, Optional
 
 import pandas as pd
@@ -152,7 +153,9 @@ def _declared_currency(stock: Any) -> Optional[str]:
     absent. Returns None when nothing usable is found.
     """
     meta = getattr(stock, "history_metadata", None)
-    if isinstance(meta, dict):
+    # DALTON-HOOK(yf-metadata-mapping): yfinance 1.x returns a Mapping here, not a dict;
+    # missing it cost three extra Yahoo requests per symbol.
+    if isinstance(meta, Mapping):
         cur = meta.get("currency")
         if isinstance(cur, str) and cur:
             return cur
