@@ -284,8 +284,8 @@ def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceRespo
         files_restore_incomplete=bool(workspace.get("files_restore_incomplete")),
         files_restore_offered_at=workspace.get("files_restore_offered_at"),
         files_backed_up_at=workspace.get("files_backed_up_at"),
-        # DALTON-HOOK(colleague-sharing): single boolean write permission resolved in Dalton.
-        can_write=__import__("src.dalton.app.router", fromlist=["resolve_workspace_can_write"]).resolve_workspace_can_write(workspace),
+        # DALTON-HOOK(colleague-sharing): whether the caller may write here, set where access is decided.
+        can_write=workspace.get("can_write"),
         # DALTON-HOOK(colleague-access): expose read-only auto-publish pause fields for web UI confirmation.
         auto_publish_paused=auto_publish_paused,
         auto_publish_pause_token=auto_publish_pause_token,

@@ -592,7 +592,7 @@ async def authorize_workspace_detail(
         assert workspace is not None
         return {
             **workspace,
-            "effective_web_access": "owner",
+            "can_write": True,
             "colleague_dispatch_enabled": False,
         }
 
@@ -600,14 +600,14 @@ async def authorize_workspace_detail(
     if str(workspace.get("user_id")) == str(user_id):
         return {
             **workspace,
-            "effective_web_access": "owner",
+            "can_write": True,
             "colleague_dispatch_enabled": True,
         }
     return {
         **workspace,
         "sandbox_id": None,
         "computer_id": None,
-        "effective_web_access": "rw",
+        "can_write": True,
         "colleague_dispatch_enabled": True,
     }
 

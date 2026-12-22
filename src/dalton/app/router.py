@@ -1118,17 +1118,6 @@ async def get_budget_today_endpoint(user_id: CurrentUserId) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def resolve_workspace_can_write(workspace: dict[str, Any]) -> bool | None:
-    """Resolve the single ``can_write`` boolean without exposing legacy access strings."""
-    if "can_write" in workspace:
-        value = workspace["can_write"]
-        return None if value is None else bool(value)
-    if "effective_web_access" in workspace:
-        value = workspace.get("effective_web_access")
-        return None if value is None else value in ("owner", "rw")
-    return None
-
-
 @router.get("/workspaces/team")
 @handle_api_exceptions("list team workspaces", logger)
 async def list_team_workspaces_endpoint(
