@@ -277,7 +277,7 @@ vi.mock('@/hooks/useWorkspace', () => ({
 }));
 
 vi.mock('../../ChatAgent/components/dalton/TeamSharing', () => ({
-  useTeamReadOnly: () => ({ isColleague: mocks.isColleague, isReadOnly: mocks.isColleague }),
+  useColleagueWorkspace: () => ({ isColleague: mocks.isColleague, isUnavailable: mocks.isColleague, accessLost: false }),
 }));
 
 vi.mock('../components/StockHeader', () => ({

@@ -1667,21 +1667,21 @@ async def test_workspace_settings_and_sharing_two_phase_verification(
     # Owner GET /sharing and GET /settings return 200 with all can_edit* flags False
     sh_unk = await dalton_router.get_workspace_sharing_endpoint(WS_ID, user_id="owner-1")
     assert sh_unk["can_edit"] is False
-    assert sh_unk["can_edit_web_access"] is False
-    assert sh_unk["can_edit_cos_access"] is False
     assert sh_unk["can_edit_team_memory"] is False
+    assert "can_edit_web_access" not in sh_unk
+    assert "can_edit_cos_access" not in sh_unk
 
     st_unk = await dalton_router.get_workspace_settings_endpoint(WS_ID, user_id="owner-1")
     assert st_unk["can_edit"] is False
-    assert st_unk["can_edit_web_access"] is False
-    assert st_unk["can_edit_cos_access"] is False
     assert st_unk["can_edit_team_memory"] is False
+    assert "can_edit_web_access" not in st_unk
+    assert "can_edit_cos_access" not in st_unk
 
-    # Owner PUT /sharing (even with only web_access='ro') and PUT /settings return 403 without DB write
+    # Owner PUT /sharing and PUT /settings return 403 without DB write
     with pytest.raises(HTTPException) as exc_put_sh_unk:
         await dalton_router.update_workspace_sharing_endpoint(
             WS_ID,
-            dalton_router.WorkspaceSharingUpdateRequest(web_access="ro"),
+            dalton_router.WorkspaceSharingUpdateRequest(shared=True),
             user_id="owner-1",
         )
     assert exc_put_sh_unk.value.status_code == 403
@@ -1703,15 +1703,15 @@ async def test_workspace_settings_and_sharing_two_phase_verification(
     sh_ext = await dalton_router.get_workspace_sharing_endpoint(WS_ID, user_id="owner-1")
     assert sh_ext["can_edit"] is False
     assert sh_ext["shared"] is False
-    assert sh_ext["can_edit_web_access"] is False
-    assert sh_ext["can_edit_cos_access"] is False
     assert sh_ext["can_edit_team_memory"] is False
     assert sh_ext["owner_external"] is True
+    assert "can_edit_web_access" not in sh_ext
+    assert "can_edit_cos_access" not in sh_ext
 
     with pytest.raises(HTTPException) as exc_put_cos_ext:
         await dalton_router.update_workspace_sharing_endpoint(
             WS_ID,
-            dalton_router.WorkspaceSharingUpdateRequest(cos_access="ro"),
+            dalton_router.WorkspaceSharingUpdateRequest(shared=True),
             user_id="owner-1",
         )
     assert exc_put_cos_ext.value.status_code == 403

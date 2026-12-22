@@ -8,8 +8,9 @@ import {
 } from '@tanstack/react-query';
 import { UNSAFE_LocationContext, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Folder, Lock, Send } from 'lucide-react';
+import { ChevronRight, Folder, Send, Users } from 'lucide-react';
 import { api } from '@/api/client';
+import { isForbiddenError, isNotFoundError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 // Direct module imports: the primitives barrel also re-exports the
@@ -34,8 +35,6 @@ const FALLBACK_QUERY_CLIENT: QueryClientType = new QueryClient({
   },
 });
 
-export type TeamAccessMode = 'owner' | 'rw' | 'ro';
-
 export interface TeamWorkspaceItem {
   workspace_id: string;
   user_id: string;
@@ -45,9 +44,7 @@ export interface TeamWorkspaceItem {
   description?: string | null;
   status?: string;
   is_home?: boolean;
-  web_access?: 'rw' | 'ro' | 'hidden';
-  cos_access?: 'rw' | 'ro' | 'hidden';
-  access?: 'rw' | 'ro' | 'hidden';
+  shared?: boolean;
   updated_at?: string | null;
   last_activity_at?: string | null;
   created_at?: string | null;
@@ -65,7 +62,6 @@ export interface TeamMemberGroup {
 export interface TeamWorkspacesResponse {
   members: TeamMemberGroup[];
   caller_tier?: 'admin' | 'internal' | 'external';
-  colleague_dispatch_enabled?: boolean;
 }
 
 export async function fetchTeamWorkspaces(): Promise<TeamWorkspacesResponse> {
@@ -73,7 +69,6 @@ export async function fetchTeamWorkspaces(): Promise<TeamWorkspacesResponse> {
   return {
     members: Array.isArray(data?.members) ? data.members : [],
     caller_tier: data?.caller_tier,
-    colleague_dispatch_enabled: data?.colleague_dispatch_enabled,
   };
 }
 
@@ -100,46 +95,46 @@ export function useTeamWorkspaces(enabled = true) {
   );
 }
 
-export interface TeamReadOnlyState {
-  access: TeamAccessMode;
+export interface ColleagueWorkspaceState {
+  /** True when the workspace belongs to a colleague, or while ownership is still loading. */
   isColleague: boolean;
-  isReadOnly: boolean;
-  canWriteFiles: boolean;
-  colleagueDispatchEnabled: boolean;
-  callerTier?: 'admin' | 'internal' | 'external' | string | null;
-  isThreadOnly?: boolean;
+  /** True when the caller cannot write (loading ownership/user, or access lost). */
+  isUnavailable: boolean;
+  /** True when the server denied access (403/404 or `can_write === false`). */
+  accessLost: boolean;
   ownerName: string | null;
   ownerEmail: string | null;
+  callerTier?: 'admin' | 'internal' | 'external' | string | null;
 }
 
 /**
- * Resolve the caller's 3-state access (`owner` | `rw` | `ro`) on the active workspace/thread.
+ * Resolve whether the active workspace belongs to a colleague, who owns it,
+ * and whether the caller has lost access (or ownership is still loading).
  * Active only when `isDaltonAuth` is true.
  */
-export function useTeamReadOnly(
+export function useColleagueWorkspace(
   workspaceId: string | null | undefined,
   workspaceRecord?: {
     user_id?: string | null;
     name?: string | null;
-    effective_web_access?: string | null;
-    colleague_dispatch_enabled?: boolean | null;
+    can_write?: boolean | null;
   } | null,
-): TeamReadOnlyState {
+): ColleagueWorkspaceState {
   const { t } = useTranslation();
   const locationCtx = useContext(UNSAFE_LocationContext);
   const location = locationCtx?.location ?? null;
   const contextClient = useContext(QueryClientContext);
   const queryClient = contextClient ?? FALLBACK_QUERY_CLIENT;
-  const teamAccessActive = Boolean(workspaceId) && isDaltonAuth;
-  const identity = useCallerIdentity({ enabled: teamAccessActive });
-  const { user: currentUser } = useUser({ enabled: teamAccessActive });
-  const { data: teamData } = useTeamWorkspaces(teamAccessActive);
+  const active = Boolean(workspaceId) && isDaltonAuth;
+  const identity = useCallerIdentity({ enabled: active });
+  const { user: currentUser } = useUser({ enabled: active });
+  const { data: teamData } = useTeamWorkspaces(active);
   // DALTON-HOOK(team-sharing): subscribe to workspace detail when callers omit workspaceRecord
-  // so an empty detail cache resolves ownership instead of staying stuck in fail-closed read-only.
+  // so an empty detail cache resolves ownership instead of staying stuck unavailable.
   const cachedHome = contextClient ? cachedHomeRow(queryClient, workspaceId) ?? null : null;
   const shouldFetchDetail =
-    teamAccessActive && Boolean(contextClient) && !workspaceRecord && !cachedHome?.user_id;
-  const { data: queriedWorkspaceRecord } = useQuery(
+    active && Boolean(contextClient) && !workspaceRecord && !cachedHome?.user_id;
+  const { data: queriedWorkspaceRecord, error: detailError } = useQuery(
     {
       ...workspaceDetailQuery(workspaceId ?? ''),
       enabled: shouldFetchDetail,
@@ -155,15 +150,12 @@ export function useTeamReadOnly(
 
   if (!isDaltonAuth || !workspaceId) {
     return {
-      access: 'owner',
       isColleague: false,
-      isReadOnly: false,
-      canWriteFiles: true,
-      colleagueDispatchEnabled: false,
-      callerTier,
-      isThreadOnly: false,
+      isUnavailable: false,
+      accessLost: false,
       ownerName: null,
       ownerEmail: null,
+      callerTier,
     };
   }
 
@@ -175,39 +167,22 @@ export function useTeamReadOnly(
       ? queryClient.getQueryData<{
           user_id?: string | null;
           name?: string | null;
-          effective_web_access?: string | null;
-          colleague_dispatch_enabled?: boolean | null;
+          can_write?: boolean | null;
         }>(queryKeys.workspaces.detail(workspaceId)) ?? null
       : null);
 
   const navState = (location?.state ?? null) as {
-    isTeamReadOnly?: boolean;
-    teamAccess?: 'rw' | 'ro';
     teamOwnerName?: string;
     teamOwnerEmail?: string;
   } | null;
 
-  const sharingData = queryClient.getQueryData<{ colleague_dispatch_enabled?: boolean }>(
-    queryKeys.dalton.sharing(workspaceId),
-  );
-  const colleagueDispatchEnabled = Boolean(
-    resolvedWorkspaceRecord?.colleague_dispatch_enabled ??
-      sharingData?.colleague_dispatch_enabled ??
-      teamData?.colleague_dispatch_enabled ??
-      false,
-  );
-
-  const effectiveAccess = resolvedWorkspaceRecord?.effective_web_access ?? null;
-  const isThreadOnly = effectiveAccess === 'thread_only';
-  // DALTON-HOOK(colleague-access): the workspace record's effective access is computed by the
-  // server for this caller; cached team lists and route state grant write access only to a caller
-  // confirmed as an internal member or admin.
-  const confirmedTeamWriter =
-    identity.status === 'ready' && (identity.isInternal || identity.isAdmin);
-  const writeModeFor = (rawAccess: string | null | undefined): TeamAccessMode =>
-    !isThreadOnly && rawAccess === 'rw' && (effectiveAccess === 'rw' || confirmedTeamWriter)
-      ? 'rw'
-      : 'ro';
+  const detailState = contextClient
+    ? queryClient.getQueryState(queryKeys.workspaces.detail(workspaceId))
+    : undefined;
+  const activeError = detailError ?? detailState?.error ?? null;
+  const accessLostByError =
+    activeError !== null && (isNotFoundError(activeError) || isForbiddenError(activeError));
+  const accessLost = accessLostByError || resolvedWorkspaceRecord?.can_write === false;
 
   const members = teamData?.members ?? [];
   for (const member of members) {
@@ -219,23 +194,13 @@ export function useTeamReadOnly(
         member.email ||
         matched.owner_email ||
         t('dalton.sharing.colleagueFallback');
-      const rawAccess =
-        (effectiveAccess === 'rw' || effectiveAccess === 'ro' ? effectiveAccess : null) ||
-        matched.web_access ||
-        matched.access ||
-        navState?.teamAccess ||
-        'ro';
-      const mode: TeamAccessMode = writeModeFor(rawAccess);
       return {
-        access: mode,
         isColleague: true,
-        isReadOnly: mode === 'ro',
-        canWriteFiles: mode === 'rw',
-        colleagueDispatchEnabled,
-        callerTier,
-        isThreadOnly,
+        isUnavailable: accessLost,
+        accessLost,
         ownerName: display,
         ownerEmail: member.email || matched.owner_email || null,
+        callerTier,
       };
     }
   }
@@ -249,65 +214,47 @@ export function useTeamReadOnly(
       matchedMember?.email ||
       navState?.teamOwnerName ||
       wsOwnerId;
-    const rawAccess =
-      (effectiveAccess === 'rw' || effectiveAccess === 'ro' ? effectiveAccess : null) ||
-      navState?.teamAccess ||
-      'ro';
-    const mode: TeamAccessMode = writeModeFor(rawAccess);
     return {
-      access: mode,
       isColleague: true,
-      isReadOnly: mode === 'ro',
-      canWriteFiles: mode === 'rw',
-      colleagueDispatchEnabled,
-      callerTier,
-      isThreadOnly,
+      isUnavailable: accessLost,
+      accessLost,
       ownerName: display,
       ownerEmail: matchedMember?.email || navState?.teamOwnerEmail || null,
+      callerTier,
     };
   }
 
-  if (navState?.isTeamReadOnly) {
-    const mode: TeamAccessMode = writeModeFor(navState.teamAccess);
+  if (accessLost) {
     return {
-      access: mode,
       isColleague: true,
-      isReadOnly: mode === 'ro',
-      canWriteFiles: mode === 'rw',
-      colleagueDispatchEnabled,
-      callerTier,
-      isThreadOnly,
-      ownerName: navState.teamOwnerName || t('dalton.sharing.colleagueFallback'),
-      ownerEmail: navState.teamOwnerEmail || null,
-    };
-  }
-
-  // Default to read-only (fail-closed) until both the workspace row and current
-  // user have loaded and confirmed ownership.
-  if (!wsOwnerId || !currentUserId) {
-    return {
-      access: 'ro',
-      isColleague: true,
-      isReadOnly: true,
-      canWriteFiles: false,
-      colleagueDispatchEnabled,
-      callerTier,
-      isThreadOnly,
+      isUnavailable: true,
+      accessLost: true,
       ownerName: navState?.teamOwnerName || t('dalton.sharing.colleagueFallback'),
       ownerEmail: navState?.teamOwnerEmail || null,
+      callerTier,
+    };
+  }
+
+  // Fail closed until both the workspace row and current user have loaded and
+  // confirmed ownership.
+  if (!wsOwnerId || !currentUserId) {
+    return {
+      isColleague: true,
+      isUnavailable: true,
+      accessLost: false,
+      ownerName: navState?.teamOwnerName || t('dalton.sharing.colleagueFallback'),
+      ownerEmail: navState?.teamOwnerEmail || null,
+      callerTier,
     };
   }
 
   return {
-    access: 'owner',
     isColleague: false,
-    isReadOnly: false,
-    canWriteFiles: true,
-    colleagueDispatchEnabled,
-    callerTier,
-    isThreadOnly: false,
+    isUnavailable: false,
+    accessLost: false,
     ownerName: null,
     ownerEmail: null,
+    callerTier,
   };
 }
 
@@ -452,11 +399,6 @@ export function TeamWorkspacesSection({
                       {member.workspaces.map((ws) => {
                         const active = currentWorkspaceId === ws.workspace_id;
                         const timeLabel = formatShortTime(ws.last_activity_at || ws.updated_at, locale);
-                        const wsAccess = (ws.web_access || ws.access) === 'rw' ? 'rw' : 'ro';
-                        const accessBadge =
-                          wsAccess === 'rw'
-                            ? t('dalton.sharing.levelRw')
-                            : t('dalton.sharing.levelRo');
                         return (
                           <button
                             key={ws.workspace_id}
@@ -467,8 +409,6 @@ export function TeamWorkspacesSection({
                                 state: {
                                   workspaceName: ws.name,
                                   workspaceStatus: 'stopped',
-                                  isTeamReadOnly: true,
-                                  teamAccess: wsAccess,
                                   teamOwnerName: displayLabel,
                                   teamOwnerEmail: member.email,
                                 },
@@ -495,29 +435,14 @@ export function TeamWorkspacesSection({
                             >
                               {ws.name}
                             </span>
-                            <span className="flex items-center gap-1.5 shrink-0 ml-auto">
-                              {/* Left out of the TagBadge unification: McpPrimitives would put
-                                  the mcp copy and framer motion on this lazy chunk's first load. */}
+                            {timeLabel && (
                               <span
-                                data-testid={`team-workspace-access-${ws.workspace_id}`}
-                                data-bracket="chip"
-                                className="text-[10px] px-1.5 py-0.5 rounded-full border"
-                                style={{
-                                  borderColor: 'var(--color-border-muted)',
-                                  color: 'var(--color-text-tertiary)',
-                                }}
+                                className="text-[11px] shrink-0 tabular-nums ml-auto"
+                                style={{ color: 'var(--color-text-tertiary)' }}
                               >
-                                {accessBadge}
+                                {timeLabel}
                               </span>
-                              {timeLabel && (
-                                <span
-                                  className="text-[11px] shrink-0 tabular-nums"
-                                  style={{ color: 'var(--color-text-tertiary)' }}
-                                >
-                                  {timeLabel}
-                                </span>
-                              )}
-                            </span>
+                            )}
                           </button>
                         );
                       })}
@@ -534,27 +459,22 @@ export function TeamWorkspacesSection({
 }
 
 /**
- * Top banner shown when viewing a teammate's workspace or thread.
+ * Top banner shown when viewing a colleague's shared workspace.
  */
-export function TeamReadOnlyBanner({
+export function ColleagueWorkspaceBanner({
   ownerName,
-  access = 'ro',
   compact = false,
 }: {
   ownerName: string | null;
-  access?: TeamAccessMode;
   compact?: boolean;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const modeLabel =
-    access === 'rw' ? t('dalton.sharing.levelRw') : t('dalton.sharing.levelRo');
   const label = t('dalton.sharing.bannerLabel', {
-    mode: modeLabel,
     name: ownerName || t('dalton.sharing.colleagueFallback'),
   });
   return (
     <div
-      data-testid="team-readonly-banner"
+      data-testid="colleague-workspace-banner"
       data-compact={compact ? 'true' : undefined}
       role="status"
       title={label}
@@ -564,47 +484,22 @@ export function TeamReadOnlyBanner({
       )}
       style={toolbarChipStyle('neutral')}
     >
-      <Lock className="h-3 w-3 shrink-0" />
+      <Users className="h-3 w-3 shrink-0" />
       <span className={compact ? 'truncate' : undefined}>{label}</span>
     </div>
   );
 }
 
 /**
- * Disabled composer replacing the writable ChatInput when viewing a teammate's workspace/thread
- * or when viewing a thread dispatched by a colleague.
+ * Disabled composer replacing the writable ChatInput when access to a
+ * workspace has been revoked.
  */
-export function TeamReadOnlyComposer({
-  ownerName,
-  access = 'ro',
-  dispatchedByName,
-  revoked = false,
-  colleagueDispatchEnabled = true,
-}: {
-  ownerName: string | null;
-  access?: TeamAccessMode;
-  dispatchedByName?: string | null;
-  revoked?: boolean;
-  colleagueDispatchEnabled?: boolean;
-}): React.ReactElement {
+export function UnavailableWorkspaceComposer(): React.ReactElement {
   const { t } = useTranslation();
-  const name = ownerName || t('dalton.sharing.colleagueFallback');
-  const label = revoked
-    ? t('dalton.sharing.revokedThreadReadonlyHint')
-    : dispatchedByName
-      ? t('dalton.sharing.dispatchedThreadReadonlyHint', { name: dispatchedByName })
-      : access === 'rw'
-        ? colleagueDispatchEnabled
-          ? t('dalton.sharing.rwDispatchReadonlyHint', { name })
-          : t('dalton.sharing.rwReadonlyHint', { name })
-        : t('dalton.sharing.roReadonlyHint', { name });
-  const buttonTitle =
-    access === 'rw' && !colleagueDispatchEnabled
-      ? t('dalton.sharing.rwSendDisabledTitle')
-      : t('dalton.sharing.readonlySendTitle');
+  const label = t('dalton.sharing.revokedThreadReadonlyHint');
   return (
     <div
-      data-testid="team-readonly-composer"
+      data-testid="unavailable-workspace-composer"
       className="w-full rounded-[var(--cs-composer-radius,var(--radius-xl))] border px-3 py-2.5 flex items-center justify-between gap-2 opacity-75"
       style={{
         borderColor: 'var(--color-border-muted)',
@@ -617,7 +512,7 @@ export function TeamReadOnlyComposer({
         readOnly
         value=""
         placeholder={label}
-        aria-label={t('dalton.sharing.readonlyInputLabel')}
+        aria-label={t('dalton.sharing.unavailableInputLabel')}
         className="flex-1 h-auto bg-transparent text-xs border-0 px-0 py-0 shadow-none focus-visible:ring-0 disabled:opacity-100 cursor-not-allowed"
         style={{ color: 'var(--color-text-tertiary)' }}
       />
@@ -627,7 +522,6 @@ export function TeamReadOnlyComposer({
         size="icon"
         disabled
         aria-label={t('dalton.sharing.sendLabel')}
-        title={buttonTitle}
         className="h-auto w-auto p-1.5 rounded-md cursor-not-allowed opacity-50"
         style={{ color: 'var(--color-text-tertiary)' }}
       >

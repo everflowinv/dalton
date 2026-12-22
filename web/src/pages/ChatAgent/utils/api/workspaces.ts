@@ -477,21 +477,14 @@ export async function updateWorkspaceTracking(
   return data;
 }
 
-// DALTON-HOOK(workspace-sharing-settings): per-workspace sharing settings API contract
-export type WorkspaceAccessLevel = 'rw' | 'ro' | 'hidden';
-
+// DALTON-HOOK(workspace-sharing-settings): per-workspace single-switch sharing API contract
 export interface WorkspaceSharingResponse {
   workspace_id: string;
-  cos_access: WorkspaceAccessLevel;
-  web_access: WorkspaceAccessLevel;
+  shared: boolean;
   is_home?: boolean;
   can_edit: boolean;
-  can_edit_web_access?: boolean;
-  can_edit_cos_access?: boolean;
   can_edit_team_memory?: boolean;
-  colleague_dispatch_enabled?: boolean;
-  /** True when the workspace owner is an external member: sharing settings do
-   *  not apply (admin read-only), so the UI shows a notice instead of options. */
+  /** True when the workspace owner is an external member: sharing does not apply. */
   owner_external?: boolean;
   updated_by?: string | null;
   updated_at?: string | null;
@@ -508,7 +501,7 @@ export async function fetchWorkspaceSharing(
 
 export async function updateWorkspaceSharing(
   workspaceId: string,
-  payload: { cos_access?: WorkspaceAccessLevel; web_access: WorkspaceAccessLevel },
+  payload: { shared: boolean },
 ): Promise<WorkspaceSharingResponse> {
   const { data } = await api.put<WorkspaceSharingResponse>(
     `/api/v1/dalton/workspaces/${encodeURIComponent(workspaceId)}/sharing`,
@@ -523,8 +516,6 @@ export interface WorkspaceSettingsResponse {
   team_memory_enabled: boolean;
   is_home?: boolean;
   can_edit: boolean;
-  can_edit_web_access?: boolean;
-  can_edit_cos_access?: boolean;
   can_edit_team_memory?: boolean;
   owner_external?: boolean;
   updated_by?: string | null;

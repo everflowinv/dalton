@@ -378,6 +378,9 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   failed_steers?: Record<string, unknown>[];
   // The next message predicted for this user after the thread's latest run.
   prompt_suggestion?: PromptSuggestion | null;
+  // DALTON-HOOK(multi-sender): multi-sender turn holding state from /status.
+  can_send?: boolean;
+  active_turn_sender?: { user_id: string; name?: string | null } | null;
   [key: string]: unknown;
 };
 

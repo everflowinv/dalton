@@ -404,23 +404,18 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-dispatch): judge thread-scope Ask from Place ownerUserId and workspace
-  // permissions instead of recent.threads. When ownerUserId is missing on a hit, allow own workspaces
-  // and conservatively hide Ask in colleague or unresolved workspaces.
+  // DALTON-HOOK(colleague-sharing): shared internal colleagues may ask in any thread in a writable workspace
   let threadAskBlocked = false;
   if (place?.kind === 'thread') {
     const ws = workspaceById.get(place.workspaceId);
     const wsPerms = resolveNavWorkspacePermissions(ws ?? { workspace_id: place.workspaceId }, access);
-    if (place.ownerUserId) {
-      const threadPerms = resolveNavThreadPermissions(
-        { thread_id: place.threadId, workspace_id: place.workspaceId, user_id: place.ownerUserId },
-        ws,
-        access,
-      );
-      threadAskBlocked = !threadPerms.canMutateThread;
-    } else if (wsPerms.isColleagueWorkspace || (isDaltonAuth && !ws)) {
-      threadAskBlocked = true;
-    }
+    const threadPerms = resolveNavThreadPermissions(
+      { thread_id: place.threadId, workspace_id: place.workspaceId, user_id: place.ownerUserId },
+      ws,
+      access,
+    );
+    threadAskBlocked =
+      threadPerms.isIsolatedExternal || !wsPerms.canCreateThread || (isDaltonAuth && !ws);
   }
   const ask = lens?.via === 'prefix' || threadAskBlocked ? null : askRow(place, text, v);
   const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;

@@ -326,11 +326,10 @@ vi.mock('@/config/daltonAuth', async (importOriginal) => ({
 
 vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  useTeamReadOnly: () => ({
-    access: team.readOnly ? 'ro' : 'owner',
+  useColleagueWorkspace: () => ({
     isColleague: team.readOnly,
-    isReadOnly: team.readOnly,
-    canWriteFiles: !team.readOnly,
+    isUnavailable: team.readOnly,
+    accessLost: false,
     ownerName: null,
     ownerEmail: null,
   }),
@@ -1438,7 +1437,7 @@ describe('MarketChatPanel', () => {
       agSeriesMock.sharedEnabled = false;
       agSeriesMock.currentUser = { user_id: 'user-owner' };
       team.auth = true;
-      team.readOnly = false; // workspace owner, colleagueDispatchEnabled is falsy (off)
+      team.readOnly = false; // workspace owner
 
       api.getWorkspace.mockResolvedValue({
         workspace_id: 'ws-owner',

@@ -82,8 +82,7 @@ export function usePaletteAccess() {
             is_home: Boolean(ws.is_home),
             created_at: ws.created_at ?? '',
             updated_at: ws.updated_at ?? '',
-            effective_web_access: ws.web_access ?? ws.access ?? 'ro',
-            colleague_dispatch_enabled: teamData?.colleague_dispatch_enabled,
+            can_write: true,
           } as unknown as Workspace);
         }
       }

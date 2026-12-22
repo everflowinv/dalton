@@ -12,7 +12,6 @@ import {
 } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { ModalShell } from '@/components/ui/ModalShell';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ToggleSwitch } from '@/components/ui/switch';
 // Direct module imports: the primitives barrel also re-exports the
 // confirm dialog, which would pull its animation library onto first load.
@@ -27,7 +26,6 @@ import {
   fetchWorkspaceSharing,
   updateWorkspaceSettings,
   updateWorkspaceSharing,
-  type WorkspaceAccessLevel,
   type WorkspaceSettingsResponse,
   type WorkspaceSharingResponse,
 } from '../../utils/api/workspaces';
@@ -37,26 +35,9 @@ export {
   fetchWorkspaceSharing,
   updateWorkspaceSettings,
   updateWorkspaceSharing,
-  type WorkspaceAccessLevel,
   type WorkspaceSettingsResponse,
   type WorkspaceSharingResponse,
 };
-
-export const ACCESS_OPTIONS: Array<{
-  value: WorkspaceAccessLevel;
-  labelZh: string;
-  labelKey: string;
-}> = [
-  { value: 'rw', labelZh: '可读写', labelKey: 'dalton.sharing.levelRw' },
-  { value: 'ro', labelZh: '仅可读', labelKey: 'dalton.sharing.levelRo' },
-  { value: 'hidden', labelZh: '不可见', labelKey: 'dalton:sharing.levelHidden' },
-];
-
-export function formatAccessLevelZh(level: WorkspaceAccessLevel | string | undefined): string {
-  if (level === 'rw') return '可读写';
-  if (level === 'ro') return '仅可读';
-  return '不可见';
-}
 
 export function useWorkspaceSharing(
   workspaceId: string | null | undefined,
@@ -75,10 +56,8 @@ export function useWorkspaceSharing(
 export function useUpdateWorkspaceSharing(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: {
-      cos_access?: WorkspaceAccessLevel;
-      web_access: WorkspaceAccessLevel;
-    }) => updateWorkspaceSharing(workspaceId, payload),
+    mutationFn: (payload: { shared: boolean }) =>
+      updateWorkspaceSharing(workspaceId, payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.dalton.sharing(workspaceId), updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.team() });
@@ -130,8 +109,7 @@ export function WorkspaceSharingModal({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const titleId = useId();
-  const cosLegendId = useId();
-  const webLegendId = useId();
+  const shareTitleId = useId();
   const teamMemoryTitleId = useId();
   const isControlled = controlledOpen !== undefined;
   const [internalOpen, setInternalOpen] = useState(false);
@@ -156,10 +134,8 @@ export function WorkspaceSharingModal({
   const mutation = useUpdateWorkspaceSharing(workspaceId);
   const settingsMutation = useUpdateWorkspaceSettings(workspaceId);
 
-  const [draftCos, setDraftCos] = useState<WorkspaceAccessLevel>('ro');
-  const [draftWeb, setDraftWeb] = useState<WorkspaceAccessLevel>('hidden');
-  const [cosEdited, setCosEdited] = useState(false);
-  const [webEdited, setWebEdited] = useState(false);
+  const [draftShared, setDraftShared] = useState<boolean>(false);
+  const [sharedEdited, setSharedEdited] = useState(false);
   const [draftTeamMemory, setDraftTeamMemory] = useState<boolean | null>(null);
   const [teamMemoryEdited, setTeamMemoryEdited] = useState(false);
   const [sharingWriteNotFound, setSharingWriteNotFound] = useState(false);
@@ -172,8 +148,7 @@ export function WorkspaceSharingModal({
     setLastOpenedKey(openKey);
     if (openKey !== null) {
       setSaveError(null);
-      setCosEdited(false);
-      setWebEdited(false);
+      setSharedEdited(false);
       setTeamMemoryEdited(false);
       setSharingWriteNotFound(false);
       setSettingsWriteNotFound(false);
@@ -204,11 +179,9 @@ export function WorkspaceSharingModal({
     (settingsWriteNotFound || (settingsQuery.isError && isNotFoundError(settingsQuery.error)));
 
   if (open && sharingReady) {
-    if (!cosEdited && draftCos !== data.cos_access) {
-      setDraftCos(data.cos_access);
-    }
-    if (!webEdited && draftWeb !== data.web_access) {
-      setDraftWeb(data.web_access);
+    const serverShared = data.shared === true;
+    if (!sharedEdited && draftShared !== serverShared) {
+      setDraftShared(serverShared);
     }
   }
 
@@ -227,16 +200,8 @@ export function WorkspaceSharingModal({
 
   const ownerExternal = (data?.owner_external ?? settingsData?.owner_external) === true;
 
-  const baseSharingCanEdit = sharingReady ? (data.can_edit ?? !readOnly) : false;
-  const canEditWebByServer =
-    sharingReady && (data.can_edit_web_access ?? baseSharingCanEdit) && !readOnly;
-  const dispatchEnabled = data?.colleague_dispatch_enabled === true;
-  const canEditCosByServer =
-    sharingReady &&
-    !ownerExternal &&
-    identity.isInternal &&
-    (data.can_edit_cos_access ?? (baseSharingCanEdit && !dispatchEnabled)) &&
-    !readOnly;
+  const canEditSharingByServer =
+    sharingReady && !ownerExternal && data.is_home !== true && data.can_edit === true && !readOnly;
 
   const canEditTeamMemoryByServer =
     teamMemoryCapable &&
@@ -246,7 +211,7 @@ export function WorkspaceSharingModal({
     !readOnly &&
     !ownerExternal;
 
-  const showSharingSection = sharingReady;
+  const showSharingSection = sharingReady && !ownerExternal && data.is_home !== true;
   const showSharingError = sharingCapable && sharingQuery.isError && !sharingNotFound;
   const showSharingLoading = open && sharingCapable && sharingQuery.isPending;
   const showTeamMemorySection =
@@ -302,29 +267,24 @@ export function WorkspaceSharingModal({
     return null;
   }
 
-  const cosAccess: WorkspaceAccessLevel | null = sharingReady ? data.cos_access : null;
-  const webAccess: WorkspaceAccessLevel | null = sharingReady ? data.web_access : null;
+  const currentShared: boolean | null = sharingReady ? data.shared === true : null;
   const identityReady = identity.status === 'ready' && !identity.isConfirming;
   const isPending = mutation.isPending || settingsMutation.isPending;
 
-  const canEditWebAccess = canEditWebByServer && identityReady;
-  const canEditCosAccess = canEditCosByServer && identityReady;
+  const canEditSharing = canEditSharingByServer && identityReady;
   const canEditTeamMemory = canEditTeamMemoryByServer && identityReady;
-  const canSaveAny = (canEditWebAccess || canEditCosAccess || canEditTeamMemory) && !isPending;
+  const canSaveAny = (canEditSharing || canEditTeamMemory) && !isPending;
+  const isSharingDisabled = !canEditSharing || isPending;
   const isTeamMemoryDisabled = !canEditTeamMemory || isPending;
 
   const handleOpen = () => {
     setSaveError(null);
-    setCosEdited(false);
-    setWebEdited(false);
+    setSharedEdited(false);
     setTeamMemoryEdited(false);
     setSharingWriteNotFound(false);
     setSettingsWriteNotFound(false);
-    if (cosAccess !== null) {
-      setDraftCos(cosAccess);
-    }
-    if (webAccess !== null) {
-      setDraftWeb(webAccess);
+    if (currentShared !== null) {
+      setDraftShared(currentShared);
     }
     setDraftTeamMemory(
       settingsData !== undefined
@@ -345,14 +305,8 @@ export function WorkspaceSharingModal({
     if (latest.isConfirming || latest.status !== 'ready' || isPending) return;
     setSaveError(null);
 
-    const latestCanEditWeb =
-      sharingReady && (data.can_edit_web_access ?? baseSharingCanEdit) && !readOnly;
-    const latestCanEditCos =
-      sharingReady &&
-      !ownerExternal &&
-      latest.isInternal &&
-      (data.can_edit_cos_access ?? (baseSharingCanEdit && !dispatchEnabled)) &&
-      !readOnly;
+    const latestCanEditSharing =
+      sharingReady && !ownerExternal && data.is_home !== true && data.can_edit === true && !readOnly;
     const latestCanEditTeamMemory =
       teamMemoryCapable &&
       latest.isInternal &&
@@ -361,15 +315,8 @@ export function WorkspaceSharingModal({
       !readOnly &&
       !ownerExternal;
 
-    const webChanged =
-      webEdited && latestCanEditWeb && webAccess !== null && draftWeb !== webAccess;
-    const cosChanged =
-      cosEdited &&
-      latestCanEditCos &&
-      !dispatchEnabled &&
-      cosAccess !== null &&
-      draftCos !== cosAccess;
-    const sharingChanged = webChanged || cosChanged;
+    const sharingChanged =
+      sharedEdited && latestCanEditSharing && currentShared !== null && draftShared !== currentShared;
 
     const teamMemoryChanged =
       teamMemoryEdited &&
@@ -378,7 +325,7 @@ export function WorkspaceSharingModal({
       draftTeamMemory !== (settingsData.team_memory_enabled === true);
 
     if (!sharingChanged && !teamMemoryChanged) {
-      if (!latestCanEditWeb && !latestCanEditCos && !latestCanEditTeamMemory) {
+      if (!latestCanEditSharing && !latestCanEditTeamMemory) {
         return;
       }
       setOpen(false);
@@ -389,11 +336,7 @@ export function WorkspaceSharingModal({
     if (sharingChanged) {
       tasks.push({
         kind: 'sharing',
-        promise: mutation.mutateAsync(
-          latestCanEditCos && !dispatchEnabled
-            ? { cos_access: draftCos, web_access: draftWeb }
-            : { web_access: draftWeb },
-        ),
+        promise: mutation.mutateAsync({ shared: draftShared }),
       });
     }
     if (teamMemoryChanged) {
@@ -423,8 +366,7 @@ export function WorkspaceSharingModal({
         for (const rej of notFoundRejections) {
           if (rej.kind === 'sharing') {
             sharingHiddenBy404 = true;
-            setCosEdited(false);
-            setWebEdited(false);
+            setSharedEdited(false);
             setSharingWriteNotFound(true);
             void queryClient.invalidateQueries({
               queryKey: queryKeys.dalton.sharing(workspaceId),
@@ -570,114 +512,39 @@ export function WorkspaceSharingModal({
               )}
 
               {showSharingSection && (
-                <>
-                  {!ownerExternal && identity.isInternal &&
-                    (dispatchEnabled ? (
-                      <p
-                        className="text-xs"
-                        style={{ color: 'var(--color-text-secondary)' }}
-                        data-testid="sharing-cos-settings-hint"
-                      >
-                        {t('dalton:sharing.cosManagedInSettingsHint')}
-                      </p>
-                    ) : (
-                      <fieldset
-                        className="flex flex-col gap-2"
-                        disabled={!canEditCosAccess || isPending}
-                        data-testid="sharing-cos-fieldset"
-                      >
-                        <legend
-                          id={cosLegendId}
-                          className="text-xs font-medium mb-1"
-                          style={{ color: 'var(--color-text-secondary)' }}
-                        >
-                          {t('dalton:sharing.cosLabel')}
-                        </legend>
-                        <SegmentedControl<WorkspaceAccessLevel>
-                          value={draftCos}
-                          onChange={(value) => {
-                            setCosEdited(true);
-                            setDraftCos(value);
-                          }}
-                          labelledBy={cosLegendId}
-                          disabled={!canEditCosAccess || isPending}
-                          options={ACCESS_OPTIONS.map((opt) => ({
-                            value: opt.value,
-                            label: t(opt.labelKey),
-                            testId: `sharing-cos-${opt.value}`,
-                          }))}
-                        />
-                      </fieldset>
-                    ))}
-
-                  <fieldset
-                    className="flex flex-col gap-2"
-                    disabled={!canEditWebAccess || isPending}
-                    data-testid="sharing-web-fieldset"
-                  >
-                    <legend
-                      id={webLegendId}
-                      className="text-xs font-medium mb-1"
+                <div
+                  data-testid="workspace-sharing-section"
+                  className="flex items-center justify-between gap-3"
+                >
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span
+                      id={shareTitleId}
+                      className="text-xs font-medium"
                       style={{ color: 'var(--color-text-secondary)' }}
                     >
-                      {t('dalton:sharing.webLabel')}
-                    </legend>
-                    <SegmentedControl<WorkspaceAccessLevel>
-                      value={draftWeb}
-                      onChange={(value) => {
-                        setWebEdited(true);
-                        setDraftWeb(value);
-                      }}
-                      labelledBy={webLegendId}
-                      disabled={!canEditWebAccess || isPending}
-                      options={ACCESS_OPTIONS.map((opt) => ({
-                        value: opt.value,
-                        label: t(opt.labelKey),
-                        testId: `sharing-web-${opt.value}`,
-                      }))}
-                    />
-                  </fieldset>
-
-                  {draftWeb === 'rw' && (
-                    <DaltonInlineNotice
-                      tone="warning"
-                      testId="sharing-web-rw-warning"
+                      {t('dalton:sharing.shareWithColleaguesTitle')}
+                    </span>
+                    <span
+                      className="text-xs"
+                      style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      <div className="flex flex-col gap-1.5">
-                        <div
-                          className="flex items-start gap-2 font-medium"
-                          style={{ color: 'var(--color-text-primary)' }}
-                        >
-                          <AlertTriangle
-                            className="h-4 w-4 shrink-0 mt-0.5"
-                            style={{ color: 'var(--color-warning)' }}
-                          />
-                          <span>{t('dalton:sharing.webRwWarningTitle')}</span>
-                        </div>
-                        <p
-                          className="text-xs pl-6"
-                          style={{ color: 'var(--color-text-secondary)' }}
-                        >
-                          {t('dalton:sharing.webDescRw')}
-                        </p>
-                        <p
-                          className="text-xs whitespace-pre-line pl-6"
-                          style={{ color: 'var(--color-text-secondary)' }}
-                        >
-                          {t('dalton:sharing.webRwWarningBody')}
-                        </p>
-                      </div>
-                    </DaltonInlineNotice>
-                  )}
-
-                  <p
-                    className="text-xs"
-                    style={{ color: 'var(--color-text-tertiary)' }}
-                    data-testid="sharing-home-note"
-                  >
-                    {t('dalton:sharing.homeNote')}
-                  </p>
-                </>
+                      {t('dalton:sharing.shareWithColleaguesDesc')}
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    checked={draftShared}
+                    disabled={isSharingDisabled}
+                    ariaBusy={mutation.isPending}
+                    ariaLabel={t('dalton:sharing.shareWithColleaguesTitle')}
+                    ariaDescribedBy={shareTitleId}
+                    testId="workspace-sharing-switch"
+                    onChange={() => {
+                      if (isSharingDisabled) return;
+                      setSharedEdited(true);
+                      setDraftShared((prev) => !prev);
+                    }}
+                  />
+                </div>
               )}
 
               {showTeamMemoryLoading && (

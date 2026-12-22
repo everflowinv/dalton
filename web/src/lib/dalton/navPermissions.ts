@@ -11,13 +11,10 @@ import type { ThreadEntry } from '@/pages/ChatAgent/components/navThreadRow';
 export interface NavAccessContext {
   currentUserId?: string | null;
   callerTier?: 'admin' | 'internal' | 'external' | string | null;
-  colleagueDispatchEnabled?: boolean;
   teamMembers?: Array<{
     user_id: string;
     workspaces: Array<{
       workspace_id: string;
-      web_access?: string | null;
-      access?: string | null;
     }>;
   }>;
 }
@@ -32,7 +29,7 @@ export interface NavWorkspacePermissions {
 export interface NavThreadPermissions {
   isColleagueWorkspace: boolean;
   isForeignThread: boolean;
-  isDispatcherOwnThread: boolean;
+  isCreatorOwnThread: boolean;
   isIsolatedExternal: boolean;
   canMutateThread: boolean;
   canShareThread: boolean;
@@ -53,25 +50,21 @@ export function resolveNavWorkspacePermissions(
   }
   const wsId = ws.workspace_id ?? '';
   const wsOwnerId = ((ws as Record<string, unknown>).user_id as string | null | undefined) ?? null;
+  const canWrite = (ws as Record<string, unknown>).can_write as boolean | null | undefined;
   const currentUserId = ctx?.currentUserId ?? null;
   const callerTier = ctx?.callerTier ?? null;
-  const effectiveAccess =
-    ((ws as Record<string, unknown>).effective_web_access as string | null | undefined) ?? null;
 
-  let matchedTeamWs: { workspace_id: string; web_access?: string | null; access?: string | null } | undefined;
+  let matchedTeamWs = false;
   for (const member of ctx?.teamMembers ?? []) {
     if (currentUserId && member.user_id === currentUserId) continue;
-    const found = member.workspaces.find((item) => item.workspace_id === wsId);
-    if (found) {
-      matchedTeamWs = found;
+    if (member.workspaces.some((item) => item.workspace_id === wsId)) {
+      matchedTeamWs = true;
       break;
     }
   }
 
   const isColleagueWorkspace = Boolean(
-    (effectiveAccess && effectiveAccess !== 'owner') ||
-      (wsOwnerId && currentUserId && wsOwnerId !== currentUserId) ||
-      matchedTeamWs,
+    (wsOwnerId && currentUserId && wsOwnerId !== currentUserId) || matchedTeamWs,
   );
   // Treat unknown caller tier fail-closed alongside external on colleague workspaces
   const isIsolatedExternal = Boolean(
@@ -86,30 +79,18 @@ export function resolveNavWorkspacePermissions(
     };
   }
   if (isColleagueWorkspace) {
-    const rawAccess =
-      (effectiveAccess === 'rw' || effectiveAccess === 'ro' || effectiveAccess === 'thread_only'
-        ? effectiveAccess
-        : null) ??
-      matchedTeamWs?.web_access ??
-      matchedTeamWs?.access ??
-      'ro';
-    const dispatchEnabled = Boolean(
-      ((ws as Record<string, unknown>).colleague_dispatch_enabled as boolean | null | undefined) ??
-        ctx?.colleagueDispatchEnabled ??
-        false,
-    );
     return {
       isColleagueWorkspace: true,
       isIsolatedExternal: false,
       canManageWorkspace: false,
-      canCreateThread: Boolean(dispatchEnabled && rawAccess === 'rw'),
+      canCreateThread: canWrite !== false,
     };
   }
   return {
     isColleagueWorkspace: false,
     isIsolatedExternal: false,
     canManageWorkspace: !isHomeWorkspace(ws as NavWorkspace),
-    canCreateThread: true,
+    canCreateThread: canWrite !== false,
   };
 }
 
@@ -143,6 +124,11 @@ export function resolveNavThreadPermissions(
   const isColleagueWorkspace = Boolean(
     wsPerms.isColleagueWorkspace || (wsOwnerId && currentUserId && wsOwnerId !== currentUserId),
   );
+  const isCreatorOwnThread = Boolean(
+    currentUserId &&
+      ((threadUserId && threadUserId === currentUserId) ||
+        (dispatchedByUserId && dispatchedByUserId === currentUserId)),
+  );
   const isForeignThread = Boolean(
     (effectiveThreadOwnerId && currentUserId && effectiveThreadOwnerId !== currentUserId) ||
       (dispatchedByUserId && (!currentUserId || dispatchedByUserId !== currentUserId)) ||
@@ -163,63 +149,34 @@ export function resolveNavThreadPermissions(
     return {
       isColleagueWorkspace,
       isForeignThread: true,
-      isDispatcherOwnThread: false,
+      isCreatorOwnThread: false,
       isIsolatedExternal: true,
       canMutateThread: false,
       canShareThread: false,
       canCopyOrOpen: false,
     };
   }
-  const effectiveAccess =
-    ((ws as Record<string, unknown> | null | undefined)?.effective_web_access as
-      | string
-      | null
-      | undefined) ?? null;
-  const isColleagueRo = effectiveAccess === 'ro' || effectiveAccess === 'thread_only';
-  const isDispatcherOwnThread = Boolean(
-    isColleagueWorkspace &&
-      !isColleagueRo &&
-      currentUserId &&
-      ((threadUserId && threadUserId === currentUserId) ||
-        (dispatchedByUserId && dispatchedByUserId === currentUserId)),
-  );
+  const canWrite = (ws as Record<string, unknown> | null | undefined)?.can_write as
+    | boolean
+    | null
+    | undefined;
   if (isColleagueWorkspace) {
-    if (isDispatcherOwnThread) {
-      return {
-        isColleagueWorkspace: true,
-        isForeignThread: false,
-        isDispatcherOwnThread: true,
-        isIsolatedExternal: false,
-        canMutateThread: true,
-        canShareThread: false,
-        canCopyOrOpen: true,
-      };
-    }
+    const canMutate = isCreatorOwnThread && canWrite !== false;
     return {
       isColleagueWorkspace: true,
-      isForeignThread: true,
-      isDispatcherOwnThread: false,
+      isForeignThread: !isCreatorOwnThread,
+      isCreatorOwnThread,
       isIsolatedExternal: false,
-      canMutateThread: false,
+      canMutateThread: canMutate,
       canShareThread: false,
       canCopyOrOpen: true,
     };
   }
-  if (isForeignThread) {
-    return {
-      isColleagueWorkspace: false,
-      isForeignThread: true,
-      isDispatcherOwnThread: false,
-      isIsolatedExternal: false,
-      canMutateThread: false,
-      canShareThread: false,
-      canCopyOrOpen: true,
-    };
-  }
+  // Workspace owner may rename, archive, and delete any thread in their own workspace.
   return {
     isColleagueWorkspace: false,
-    isForeignThread: false,
-    isDispatcherOwnThread: false,
+    isForeignThread,
+    isCreatorOwnThread: !isForeignThread,
     isIsolatedExternal: false,
     canMutateThread: true,
     // Unknown-tier callers stay fail-closed unless closing an existing share; external members may publicly share their own threads
@@ -253,7 +210,6 @@ export function useNavAccessContext(
       currentUserIdProp !== undefined ? currentUserIdProp : (resolvedUser?.user_id ?? null),
     callerTier:
       callerTierProp !== undefined ? callerTierProp : resolvedIdentityTier,
-    colleagueDispatchEnabled: cachedTeam?.colleague_dispatch_enabled,
     teamMembers: cachedTeam?.members,
   };
 }
@@ -309,7 +265,7 @@ export function useNavThreadRowActions<
     effectiveRenameThread: threadPerms.canMutateThread ? callbacks.onRenameThread : undefined,
     effectiveShareThread: threadPerms.canShareThread ? callbacks.onShareThread : undefined,
     effectiveDeleteThread: threadPerms.canMutateThread ? callbacks.onDeleteThread : undefined,
-    canOpenMenu: threadPerms.canCopyOrOpen && !threadPerms.isIsolatedExternal,
+    canOpenMenu: !threadPerms.isIsolatedExternal,
     isIsolatedExternal: threadPerms.isIsolatedExternal,
   };
 }

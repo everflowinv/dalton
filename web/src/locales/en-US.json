@@ -1932,21 +1932,13 @@
     },
     "sharing": {
       "menuItem": "Workspace sharing",
-      "levelRw": "Read & Write",
-      "levelRo": "Read Only",
-      "dispatchedThreadReadonlyHint": "Dispatched by {{name}} · Only the creator can send follow-up messages",
-      "revokedThreadReadonlyHint": "The workspace owner has revoked write access · Historical conversation is read-only",
+      "revokedThreadReadonlyHint": "Access to this workspace has been revoked",
       "colleagueFallback": "Colleague",
       "teamSectionTitle": "Team",
       "teamEmpty": "No shared teammate workspaces",
-      "bannerLabel": "{{mode}} · From {{name}}",
-      "rwReadonlyHint": "Read & Write (Files) · From {{name}} (Colleagues can browse and edit workspace files)",
-      "rwDispatchReadonlyHint": "Read & Write (Files) · From {{name}} (Only the creator can ask follow-ups)",
-      "roReadonlyHint": "Read-only · From {{name}} (Cannot send messages or start threads)",
-      "readonlyInputLabel": "Read-only message input",
+      "bannerLabel": "{{name}}'s workspace",
       "sendLabel": "Send",
-      "readonlySendTitle": "Sending disabled in read-only mode",
-      "rwSendDisabledTitle": "File collaboration only; sending messages here is unavailable"
+      "unavailableInputLabel": "Message input unavailable"
     },
     "coverage": {
       "title": "Coverage structure",

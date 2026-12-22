@@ -7,7 +7,7 @@ import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import { useTranslation } from 'react-i18next';
 import { useCanCommentInOwnWorkspace } from '@/lib/dalton/useCanCommentInOwnWorkspace'; // DALTON-HOOK(external-share-guard)
-import { useTeamReadOnly } from '@/pages/ChatAgent/components/dalton/TeamSharing'; // DALTON-HOOK(team-sharing)
+import { useColleagueWorkspace } from '@/pages/ChatAgent/components/dalton/TeamSharing'; // DALTON-HOOK(team-sharing)
 import { ChartComments, type ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { CommentTools } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
 import type { ChartLayerDrawing } from './useChartLayerIntegration';
@@ -43,15 +43,17 @@ export function useChartComments(
     workspace?: {
       user_id?: string | null;
       name?: string | null;
-      effective_web_access?: string | null;
-      colleague_dispatch_enabled?: boolean | null;
+      can_write?: boolean | null;
     } | null;
   },
 ): ChartCommentsWiring {
   const { t } = useTranslation();
-  const teamReadOnly = useTeamReadOnly(workspaceId, workspace); // DALTON-HOOK(team-sharing)
-  // DALTON-HOOK(external-share-guard): single own-workspace comment gate (internal + external own workspace, switch-gated)
-  const canComment = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly.isColleague, requireCommentsSwitch: true });
+  const colleagueWs = useColleagueWorkspace(workspaceId, workspace); // DALTON-HOOK(team-sharing)
+  // DALTON-HOOK(external-share-guard): allow commenting in own or confirmed shared internal colleague workspace
+  const canComment = useCanCommentInOwnWorkspace({
+    isColleague: colleagueWs.isUnavailable || (colleagueWs.isColleague && colleagueWs.callerTier === 'external'),
+    requireCommentsSwitch: true,
+  });
   const comments = canComment ? host : null;
   const mode = isCustom && !!comments && comments.ui.modeTab === comments.tabId;
   const { setMode } = host?.ui ?? {};

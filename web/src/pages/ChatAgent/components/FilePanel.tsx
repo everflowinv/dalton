@@ -401,8 +401,8 @@ function FilePanel({
   const commentUi = useCommentUi(onAddContext ? askAboutWords : null);
   // DALTON-HOOK(artifact-publishing-off): comments read-only (cleanup allowed) and pick mode off while artifact_publishing is off
   const commentSurface = useDaltonCommentSurface(commentUi);
-  // DALTON-HOOK(external-share-guard): single own-workspace comment gate (publish/share/auto-update stay on access.kind === 'owner')
-  const comments = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly, callerTier, readOnly: Boolean(servePrefix || readOnly || threadReadOnly || !workspaceId) }) ? commentUi : undefined;
+  // DALTON-HOOK(external-share-guard): confirmed shared internal colleagues can comment; publish/share/auto-update stay on access.kind === 'owner'
+  const comments = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly && (readOnly || effectiveCallerTier === 'external'), callerTier, readOnly: Boolean(servePrefix || readOnly || threadReadOnly || !workspaceId) }) ? commentUi : undefined;
 
   const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript);
   useEffect(() => {

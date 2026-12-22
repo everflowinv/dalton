@@ -70,7 +70,7 @@ describe('WorkspaceTreeRow new-thread draft permissions', () => {
     name: 'Colleague Workspace',
     is_home: false,
     user_id: 'other-user-2',
-    effective_web_access: 'ro',
+    can_write: false,
   } as NavWorkspace;
 
   beforeEach(() => {
@@ -106,7 +106,7 @@ describe('WorkspaceTreeRow new-thread draft permissions', () => {
     const ownWs = {
       ...colleagueWs,
       user_id: 'viewer-1',
-      effective_web_access: 'owner',
+      can_write: true,
     } as NavWorkspace;
     const onNewThread = vi.fn();
 

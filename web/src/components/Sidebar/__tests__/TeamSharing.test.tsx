@@ -127,6 +127,7 @@ const mockShareLinkResult = vi.hoisted(() => ({
 }));
 const mockShareLink = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/useShareLink', () => ({
+  useSharedLinks: () => ({ data: [] }),
   useShareLink: (wsId: string | null | undefined, target: unknown) => {
     mockShareLink(wsId, target);
     return { data: wsId ? mockShareLinkResult.data : undefined };
@@ -249,6 +250,7 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     feedbackLoading: false,
     threadId: 'th-1',
     isShared: true,
+    activeTurnHold: null,
     threadModels: STABLE_CHAT_HELPERS.threadModels,
     activeTurnModel: null,
     createdThreadId: null,
@@ -360,9 +362,9 @@ vi.mock('@/pages/ChatAgent/hooks/useCardState', () => ({
 
 import {
   TeamWorkspacesSection,
-  TeamReadOnlyBanner,
-  TeamReadOnlyComposer,
-  useTeamReadOnly,
+  ColleagueWorkspaceBanner,
+  UnavailableWorkspaceComposer,
+  useColleagueWorkspace,
   useTeamWorkspaces,
   type TeamWorkspacesResponse,
 } from '@/pages/ChatAgent/components/dalton/TeamSharing';
@@ -538,7 +540,7 @@ describe('Dalton Team Sharing', () => {
     expect(screen.queryByTestId('team-workspaces-section')).toBeNull();
   });
 
-  it('enters read-only mode on colleague workspace and disables write operations', async () => {
+  it('resolves colleague workspace banner and revoked composer in zh-CN', async () => {
     const { default: i18n } = await import('@/i18n');
     await i18n.changeLanguage('zh-CN');
     onTestFinished(async () => {
@@ -555,14 +557,16 @@ describe('Dalton Team Sharing', () => {
 
     const { result } = renderHookWithProviders(
       () =>
-        useTeamReadOnly('ws-richard-1', {
+        useColleagueWorkspace('ws-richard-1', {
           user_id: 'u-richard',
           name: 'NVDA Deep Dive',
+          can_write: true,
         }),
       { queryClient },
     );
 
-    expect(result.current.isReadOnly).toBe(true);
+    expect(result.current.isColleague).toBe(true);
+    expect(result.current.isUnavailable).toBe(false);
     expect(result.current.ownerName).toBe('Richard Lu');
 
     const { result: panelResult } = renderHookWithProviders(
@@ -572,32 +576,34 @@ describe('Dalton Team Sharing', () => {
           workspaceId: 'ws-richard-1',
           workspaceName: 'NVDA Deep Dive',
           includeSystem: false,
-          readOnly: result.current.isReadOnly,
+          readOnly: result.current.isUnavailable,
+          isColleague: result.current.isColleague,
         }),
       { queryClient },
     );
-    expect(panelResult.current.panelAccess.readOnly).toBe(true);
+    expect(panelResult.current.panelAccess.readOnly).toBe(false);
+    expect(panelResult.current.panelAccess.teamReadOnly).toBe(true);
     expect(panelResult.current.panelAccess.canShare).toBe(false);
     expect(panelResult.current.panelAccess.singleFileMode).toBe(false);
 
     renderWithProviders(
       <div>
-        <TeamReadOnlyBanner ownerName={result.current.ownerName} />
-        <TeamReadOnlyComposer ownerName={result.current.ownerName} />
+        <ColleagueWorkspaceBanner ownerName={result.current.ownerName} />
+        <UnavailableWorkspaceComposer />
       </div>,
       { queryClient },
     );
 
-    expect(screen.getByTestId('team-readonly-banner')).toHaveTextContent(
-      '仅可读 · 来自 Richard Lu',
+    expect(screen.getByTestId('colleague-workspace-banner')).toHaveTextContent(
+      'Richard Lu 的工作区',
     );
-    const input = screen.getByLabelText('只读模式输入框') as HTMLInputElement;
+    const input = screen.getByLabelText('当前不可输入') as HTMLInputElement;
     const sendBtn = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
     expect(input.disabled).toBe(true);
     expect(sendBtn.disabled).toBe(true);
   });
 
-  it('defaults useTeamReadOnly to read-only before workspace row returns', () => {
+  it('defaults useColleagueWorkspace to unavailable before workspace row returns', () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.workspaces.team(), { members: [] });
     queryClient.setQueryData(queryKeys.user.me(), {
@@ -606,26 +612,27 @@ describe('Dalton Team Sharing', () => {
       name: 'Chao Yu',
     });
 
-    // Workspace row not loaded yet -> fail-closed as read-only
+    // Workspace row not loaded yet -> fail-closed as unavailable
     const { result: pendingResult } = renderHookWithProviders(
-      () => useTeamReadOnly('ws-unknown-yet', undefined),
+      () => useColleagueWorkspace('ws-unknown-yet', undefined),
       { queryClient },
     );
-    expect(pendingResult.current.isReadOnly).toBe(true);
+    expect(pendingResult.current.isUnavailable).toBe(true);
 
     // Once workspace row loads and belongs to currentUser -> writable
     const { result: ownerResult } = renderHookWithProviders(
       () =>
-        useTeamReadOnly('ws-own', {
+        useColleagueWorkspace('ws-own', {
           user_id: 'u-chao',
           name: 'My Own Workspace',
         }),
       { queryClient },
     );
-    expect(ownerResult.current.isReadOnly).toBe(false);
+    expect(ownerResult.current.isColleague).toBe(false);
+    expect(ownerResult.current.isUnavailable).toBe(false);
   });
 
-  it('localizes colleague fallback ownerName in useTeamReadOnly across en-US and zh-CN', async () => {
+  it('localizes colleague fallback ownerName in useColleagueWorkspace across en-US and zh-CN', async () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.workspaces.team(), {
       members: [
@@ -640,7 +647,7 @@ describe('Dalton Team Sharing', () => {
               owner_name: '',
               owner_email: '',
               name: 'Anonymous Colleague WS',
-              web_access: 'ro',
+              shared: true,
             },
           ],
         },
@@ -655,14 +662,14 @@ describe('Dalton Team Sharing', () => {
     try {
       await i18n.changeLanguage('en-US');
       const { result: enRes } = renderHookWithProviders(
-        () => useTeamReadOnly('ws-anon-colleague', undefined),
+        () => useColleagueWorkspace('ws-anon-colleague', undefined),
         { queryClient },
       );
       expect(enRes.current.ownerName).toBe(i18n.t('dalton.sharing.colleagueFallback'));
 
       await i18n.changeLanguage('zh-CN');
       const { result: zhRes } = renderHookWithProviders(
-        () => useTeamReadOnly('ws-anon-colleague', undefined),
+        () => useColleagueWorkspace('ws-anon-colleague', undefined),
         { queryClient },
       );
       expect(zhRes.current.ownerName).toBe(i18n.t('dalton.sharing.colleagueFallback'));
@@ -1194,6 +1201,7 @@ describe('Dalton Team Sharing', () => {
         name: 'NVDA Deep Dive',
         status: 'running',
         is_home: false,
+        can_write: false,
       });
 
       mockMessages.current = [
@@ -1276,9 +1284,9 @@ describe('Dalton Team Sharing', () => {
       });
       expect(mockSendMessage).not.toHaveBeenCalled();
 
-      // Banner and disabled composer are rendered
-      expect(screen.getByTestId('team-readonly-banner')).toBeInTheDocument();
-      expect(screen.getByTestId('team-readonly-composer')).toBeInTheDocument();
+      // Banner and disabled composer are rendered when access is lost
+      expect(screen.getByTestId('colleague-workspace-banner')).toBeInTheDocument();
+      expect(screen.getByTestId('unavailable-workspace-composer')).toBeInTheDocument();
       // Subagent/workflow stop callback is undefined in read-only mode
       expect(screen.getByTestId('mock-workflow-run-detail')).toBeInTheDocument();
       expect(capturedWorkflowOnStop.current).toBeUndefined();
@@ -1317,43 +1325,27 @@ describe('Dalton Team Sharing', () => {
     }
   });
 
-  // DALTON-HOOK(colleague-access): cached team lists grant write access only to a confirmed internal member.
-  it('keeps a cached rw colleague workspace read-only for an external caller', () => {
+  it('marks colleague workspace unavailable when access is lost (can_write: false)', () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), {
       ...SAMPLE_INTERNAL_CREDS,
       caller_tier: 'external' as const,
     });
-    queryClient.setQueryData(queryKeys.workspaces.team(), {
-      caller_tier: 'internal',
-      members: [
-        {
-          user_id: 'u-richard',
-          email: 'richard.lu@dalton.test',
-          display_name: 'Richard Lu',
-          workspaces: [
-            {
-              workspace_id: 'ws-rw-cached',
-              user_id: 'u-richard',
-              owner_name: 'Richard Lu',
-              owner_email: 'richard.lu@dalton.test',
-              name: 'Cached RW',
-              status: 'running',
-              access: 'rw',
-              web_access: 'rw',
-              cos_access: 'rw',
-            },
-          ],
-        },
-      ],
-    } as TeamWorkspacesResponse);
-    const { result } = renderHookWithProviders(() => useTeamReadOnly('ws-rw-cached'), { queryClient });
+    queryClient.setQueryData(workspaceDetailQuery('ws-revoked').queryKey, {
+      workspace_id: 'ws-revoked',
+      user_id: 'u-richard',
+      name: 'Revoked WS',
+      status: 'running',
+      is_home: false,
+      can_write: false,
+    });
+    const { result } = renderHookWithProviders(() => useColleagueWorkspace('ws-revoked'), { queryClient });
     expect(result.current.isColleague).toBe(true);
-    expect(result.current.access).toBe('ro');
-    expect(result.current.canWriteFiles).toBe(false);
+    expect(result.current.accessLost).toBe(true);
+    expect(result.current.isUnavailable).toBe(true);
   });
 
-  it('supports 3-state useTeamReadOnly (owner / rw / ro) and renders access badges in TeamWorkspacesSection', async () => {
+  it('supports binary useColleagueWorkspace (owner / colleague) and renders clean rows in TeamWorkspacesSection', async () => {
     const { default: i18n } = await import('@/i18n');
     await i18n.changeLanguage('zh-CN');
     onTestFinished(async () => {
@@ -1362,7 +1354,7 @@ describe('Dalton Team Sharing', () => {
 
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), SAMPLE_INTERNAL_CREDS);
-    const teamWithLevels: TeamWorkspacesResponse = {
+    const teamWithShared: TeamWorkspacesResponse = {
       caller_tier: 'internal',
       members: [
         {
@@ -1371,32 +1363,19 @@ describe('Dalton Team Sharing', () => {
           display_name: 'Richard Lu',
           workspaces: [
             {
-              workspace_id: 'ws-ro-1',
+              workspace_id: 'ws-shared-1',
               user_id: 'u-richard',
               owner_name: 'Richard Lu',
               owner_email: 'richard.lu@dalton.test',
-              name: 'NVDA ReadOnly',
+              name: 'TSM Shared',
               status: 'running',
-              access: 'ro',
-              web_access: 'ro',
-              cos_access: 'ro',
-            },
-            {
-              workspace_id: 'ws-rw-1',
-              user_id: 'u-richard',
-              owner_name: 'Richard Lu',
-              owner_email: 'richard.lu@dalton.test',
-              name: 'TSM ReadWrite',
-              status: 'running',
-              access: 'rw',
-              web_access: 'rw',
-              cos_access: 'rw',
+              shared: true,
             },
           ],
         },
       ],
     };
-    queryClient.setQueryData(queryKeys.workspaces.team(), teamWithLevels);
+    queryClient.setQueryData(queryKeys.workspaces.team(), teamWithShared);
     queryClient.setQueryData(queryKeys.user.me(), {
       user_id: 'u-chao',
       email: 'chao.yu@dalton.test',
@@ -1410,65 +1389,48 @@ describe('Dalton Team Sharing', () => {
       is_home: false,
     });
 
-    // 1. Owner state
     const { result: ownerRes } = renderHookWithProviders(
       () =>
-        useTeamReadOnly('ws-own-1', {
+        useColleagueWorkspace('ws-own-1', {
           user_id: 'u-chao',
           name: 'My Own Workspace',
         }),
       { queryClient },
     );
-    expect(ownerRes.current.access).toBe('owner');
     expect(ownerRes.current.isColleague).toBe(false);
-    expect(ownerRes.current.isReadOnly).toBe(false);
-    expect(ownerRes.current.canWriteFiles).toBe(true);
+    expect(ownerRes.current.isUnavailable).toBe(false);
 
-    // 2. Colleague RO state
-    const { result: roRes } = renderHookWithProviders(() => useTeamReadOnly('ws-ro-1'), {
+    const { result: sharedRes } = renderHookWithProviders(() => useColleagueWorkspace('ws-shared-1'), {
       queryClient,
     });
-    expect(roRes.current.access).toBe('ro');
-    expect(roRes.current.isColleague).toBe(true);
-    expect(roRes.current.isReadOnly).toBe(true);
-    expect(roRes.current.canWriteFiles).toBe(false);
+    expect(sharedRes.current.isColleague).toBe(true);
+    expect(sharedRes.current.isUnavailable).toBe(false);
 
-    // 3. Colleague RW state (canWriteFiles=true, isReadOnly=false)
-    const { result: rwRes } = renderHookWithProviders(() => useTeamReadOnly('ws-rw-1'), {
-      queryClient,
-    });
-    expect(rwRes.current.access).toBe('rw');
-    expect(rwRes.current.isColleague).toBe(true);
-    expect(rwRes.current.isReadOnly).toBe(false);
-    expect(rwRes.current.canWriteFiles).toBe(true);
-
-    // 3b. usePanelFiles for rw colleague keeps teamReadOnly=true and canShare=false while readOnly=false
-    const { result: rwPanelRes } = renderHookWithProviders(
+    const { result: sharedPanelRes } = renderHookWithProviders(
       () =>
         usePanelFiles({
           isHome: false,
-          workspaceId: 'ws-rw-1',
-          workspaceName: 'TSM RW',
+          workspaceId: 'ws-shared-1',
+          workspaceName: 'TSM Shared',
           includeSystem: false,
-          readOnly: !rwRes.current.canWriteFiles,
-          isColleague: rwRes.current.isColleague,
+          readOnly: sharedRes.current.isUnavailable,
+          isColleague: sharedRes.current.isColleague,
         }),
       { queryClient },
     );
-    expect(rwPanelRes.current.panelAccess.readOnly).toBe(false);
-    expect(rwPanelRes.current.panelAccess.teamReadOnly).toBe(true);
-    expect(rwPanelRes.current.panelAccess.canShare).toBe(false);
+    expect(sharedPanelRes.current.panelAccess.readOnly).toBe(false);
+    expect(sharedPanelRes.current.panelAccess.teamReadOnly).toBe(true);
+    expect(sharedPanelRes.current.panelAccess.canShare).toBe(false);
 
-    // 4. Sidebar badges for RO and RW (expand member group first)
-    renderWithProviders(<TeamWorkspacesSection currentWorkspaceId="ws-rw-1" />, {
+    renderWithProviders(<TeamWorkspacesSection currentWorkspaceId="ws-shared-1" />, {
       queryClient,
     });
     fireEvent.click(screen.getByTestId('team-member-toggle-u-richard'));
-    expect(screen.getByTestId('team-workspace-access-ws-ro-1')).toHaveTextContent('仅可读');
-    expect(screen.getByTestId('team-workspace-access-ws-rw-1')).toHaveTextContent('可读写');
+    expect(screen.getByTestId('team-workspace-item-ws-shared-1')).toHaveTextContent('TSM Shared');
+    expect(screen.queryByTestId('team-workspace-access-ws-shared-1')).toBeNull();
   });
 
-  it('renders WorkspaceSharingModal via portal under document.body with token overlay, supports Esc/backdrop dismiss, and saves sharing settings', async () => {
+  it('renders WorkspaceSharingModal via portal under document.body with token overlay, supports Esc/backdrop dismiss, and saves { shared }', async () => {
     const { default: i18n } = await import('@/i18n');
     await i18n.changeLanguage('zh-CN');
     onTestFinished(async () => {
@@ -1479,22 +1441,22 @@ describe('Dalton Team Sharing', () => {
     queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), SAMPLE_INTERNAL_CREDS);
     queryClient.setQueryData(queryKeys.dalton.sharing(wsId), {
       workspace_id: wsId,
-      cos_access: 'ro',
-      web_access: 'hidden',
+      shared: false,
       is_home: false,
       can_edit: true,
-      colleague_dispatch_enabled: true,
+      can_edit_team_memory: true,
+      owner_external: false,
       updated_by: 'u-chao',
       updated_at: '2026-04-20T12:00:00Z',
     });
     mockApiPut.mockResolvedValueOnce({
       data: {
         workspace_id: wsId,
-        cos_access: 'rw',
-        web_access: 'ro',
+        shared: true,
         is_home: false,
         can_edit: true,
-        colleague_dispatch_enabled: true,
+        can_edit_team_memory: true,
+        owner_external: false,
         updated_by: 'u-chao',
         updated_at: '2026-04-20T12:05:00Z',
       },
@@ -1512,24 +1474,17 @@ describe('Dalton Team Sharing', () => {
     expect(trigger).toHaveTextContent('共享设置');
     fireEvent.click(trigger);
 
-    // 1. Portaled directly under document.body, outside the transformed parent
     const roleDialog = screen.getByRole('dialog');
     const dialog = screen.getByTestId('workspace-sharing-modal');
     expect(dialog).toBeInTheDocument();
     expect(control.contains(roleDialog)).toBe(false);
     const backdrop = roleDialog.parentElement as HTMLElement;
-    expect(backdrop).not.toBeNull();
     expect(backdrop.parentElement).toBe(document.body);
-
-    // 2. Backdrop uses the design token (--color-bg-overlay-strong) instead of hardcoded bg-black/50
     expect(backdrop.style.backgroundColor).toBe('var(--color-bg-overlay-strong)');
-    expect(backdrop.className).not.toContain('bg-black/50');
 
-    // 3. Escape closes the dialog
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // 4. Backdrop click closes the dialog
     fireEvent.click(trigger);
     const reopenedBackdrop = screen.getByRole('dialog').parentElement as HTMLElement;
     fireEvent.mouseDown(reopenedBackdrop, { button: 0, clientX: 12, clientY: 12 });
@@ -1537,47 +1492,25 @@ describe('Dalton Team Sharing', () => {
     fireEvent.click(reopenedBackdrop, { button: 0, clientX: 12, clientY: 12 });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // 5. Re-open, verify settings hint and 3-option web radio group reflect initial state, edit, and save
     fireEvent.click(trigger);
-    expect(screen.getByTestId('sharing-cos-settings-hint')).toHaveTextContent(
-      '其他人的研究总监访问权限已在「设置」中按账户统一管理',
-    );
-    expect(screen.getByText('别人的网页界面')).toBeInTheDocument();
-    expect(screen.getByTestId('sharing-home-note')).toHaveTextContent(
-      '总控工作区（研究总监）始终不对他人开放',
-    );
-
-    const webRw = screen.getByTestId('sharing-web-rw');
-    const webRo = screen.getByTestId('sharing-web-ro');
-    const webHidden = screen.getByTestId('sharing-web-hidden');
-
+    const toggle = screen.getByTestId('workspace-sharing-switch');
     await waitFor(() => {
-      expect(webRw).not.toBeDisabled();
+      expect(toggle).not.toBeDisabled();
     });
-
-    expect(webHidden).toHaveAttribute('aria-pressed', 'true');
-    expect(webRw).toHaveAttribute('aria-pressed', 'false');
-    expect(webRo).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(webRw);
-    expect(webRw).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('sharing-web-rw-warning')).toHaveTextContent(
-      '同事在这里提问会在你的计算机上运行，等于信任这台计算机',
-    );
-    fireEvent.click(webRo);
-    expect(webRo).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByTestId('sharing-web-rw-warning')).toBeNull();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByTestId('sharing-save-btn'));
 
     await waitFor(() => {
       expect(mockApiPut).toHaveBeenCalledWith(
         `/api/v1/dalton/workspaces/${wsId}/sharing`,
-        { web_access: 'ro' },
+        { shared: true },
       );
     });
   });
 
-  it('renders dispatchedByBadge on ThreadCard and shows read-only hint in ChatView for colleague-dispatched threads', async () => {
+  it('renders dispatchedByBadge on ThreadCard and allows colleague/owner to continue threads in shared workspace', async () => {
     const { default: i18n } = await import('@/i18n');
     await i18n.changeLanguage('zh-CN');
     onTestFinished(async () => {
@@ -1597,21 +1530,8 @@ describe('Dalton Team Sharing', () => {
       name: 'NVDA Deep Dive',
       status: 'running',
       is_home: false,
-      effective_web_access: 'owner',
+      can_write: true,
     });
-    queryClient.setQueryData(queryKeys.threads.detail('th-1'), {
-      thread_id: 'th-1',
-      workspace_id: 'ws-richard-1',
-      title: 'Dispatched NVDA Valuation',
-      thread_user_id: 'u-chao',
-      workspace_owner_id: 'u-richard',
-      dispatched_by: {
-        user_id: 'u-chao',
-        name: 'Chao Yu',
-        channel: 'cos',
-      },
-    });
-
     const { unmount: unmountCard } = renderWithProviders(
       <ThreadCard
         thread={{
@@ -1637,9 +1557,7 @@ describe('Dalton Team Sharing', () => {
       { queryClient },
     );
 
-    const readonlyInput = screen.getByLabelText('只读模式输入框') as HTMLInputElement;
-    expect(readonlyInput.disabled).toBe(true);
-    expect(readonlyInput.placeholder).toContain('由 Chao Yu 派发 · 仅创建者可继续提问');
+    expect(screen.queryByTestId('unavailable-workspace-composer')).toBeNull();
   });
 
   it('does not render team section when caller_tier is external', () => {
@@ -1700,12 +1618,7 @@ describe('Dalton Team Sharing', () => {
     expect(screen.queryByTestId('team-workspaces-section')).toBeNull();
   });
 
-  it('allows external owners to edit web_access while hiding cos sharing options', async () => {
-    const { default: i18n } = await import('@/i18n');
-    await i18n.changeLanguage('zh-CN');
-    onTestFinished(async () => {
-      await i18n.changeLanguage('en-US');
-    });
+  it('hides sharing section for external owner workspaces', async () => {
     const externalCreds = {
       ...SAMPLE_INTERNAL_CREDS,
       caller_tier: 'external' as const,
@@ -1721,94 +1634,38 @@ describe('Dalton Team Sharing', () => {
     queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), externalCreds);
     queryClient.setQueryData(queryKeys.dalton.sharing('ws-ext-1'), {
       workspace_id: 'ws-ext-1',
-      cos_access: 'hidden',
-      web_access: 'hidden',
+      shared: false,
       is_home: false,
-      can_edit: true,
+      can_edit: false,
+      can_edit_team_memory: false,
       owner_external: true,
-      colleague_dispatch_enabled: true,
-      updated_by: 'u-ext',
-      updated_at: '2026-10-26T12:00:00Z',
-    });
-    mockApiPut.mockResolvedValueOnce({
-      data: {
-        workspace_id: 'ws-ext-1',
-        cos_access: 'hidden',
-        web_access: 'ro',
-        is_home: false,
-        can_edit: true,
-        owner_external: true,
-        colleague_dispatch_enabled: true,
-        updated_by: 'u-ext',
-        updated_at: '2026-10-26T12:05:00Z',
-      },
+      updated_by: null,
+      updated_at: null,
     });
 
     renderWithProviders(<WorkspaceSharingModal workspaceId="ws-ext-1" />, {
       queryClient,
     });
 
-    fireEvent.click(screen.getByTestId('workspace-sharing-button'));
-
-    expect(screen.queryByTestId('sharing-cos-fieldset')).toBeNull();
-    expect(screen.queryByTestId('sharing-cos-settings-hint')).toBeNull();
-    expect(screen.getByTestId('sharing-web-fieldset')).toBeInTheDocument();
-
-    const webRo = screen.getByTestId('sharing-web-ro');
-    await waitFor(() => {
-      expect(webRo).not.toBeDisabled();
-    });
-    fireEvent.click(webRo);
-    expect(webRo).toHaveAttribute('aria-pressed', 'true');
-
-    fireEvent.click(screen.getByTestId('sharing-save-btn'));
-    await waitFor(() => {
-      expect(mockApiPut).toHaveBeenCalledWith(
-        '/api/v1/dalton/workspaces/ws-ext-1/sharing',
-        { web_access: 'ro' },
-      );
-    });
+    expect(screen.queryByTestId('workspace-sharing-button')).toBeNull();
+    expect(screen.queryByTestId('workspace-sharing-section')).toBeNull();
   });
 
-  it('shows read-only composer when workspace owner views colleague thread from workspace thread list cache even before useUser resolves', async () => {
-    const { default: i18n } = await import('@/i18n');
-    await i18n.changeLanguage('zh-CN');
-    onTestFinished(async () => {
-      await i18n.changeLanguage('en-US');
-    });
-
-    // Keep user.me() unset to simulate initial render before /users/me resolves
-    mockApiGet.mockReturnValue(new Promise(() => {}));
+  it('keeps composer available when workspace owner views colleague thread in own workspace', async () => {
     const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.user.me(), {
+      user_id: 'u-richard',
+      email: 'richard.lu@dalton.test',
+      name: 'Richard Lu',
+    });
     queryClient.setQueryData(workspaceDetailQuery('ws-richard-1').queryKey, {
       workspace_id: 'ws-richard-1',
       user_id: 'u-richard',
       name: 'NVDA Deep Dive',
       status: 'running',
       is_home: false,
-      effective_web_access: 'owner',
+      can_write: true,
     });
-    // Thread record only in workspace thread list cache (detail query not yet resolved)
-    queryClient.setQueryData(queryKeys.threads.page('ws-richard-1', 20), {
-      threads: [
-        {
-          thread_id: 'th-1',
-          workspace_id: 'ws-richard-1',
-          title: 'Colleague Question in My Workspace',
-          thread_user_id: 'u-chao',
-          workspace_owner_id: 'u-richard',
-          metadata: {
-            dispatched_by: {
-              user_id: 'u-chao',
-              name: 'Chao Yu',
-              channel: 'web',
-            },
-          },
-        },
-      ],
-      total: 1,
-    });
-
     renderWithProviders(
       <ChatView
         workspaceId="ws-richard-1"
@@ -1819,9 +1676,7 @@ describe('Dalton Team Sharing', () => {
       { queryClient },
     );
 
-    const readonlyInput = screen.getByLabelText('只读模式输入框') as HTMLInputElement;
-    expect(readonlyInput.disabled).toBe(true);
-    expect(readonlyInput.placeholder).toContain('由 Chao Yu 派发 · 仅创建者可继续提问');
+    expect(screen.queryByTestId('unavailable-workspace-composer')).toBeNull();
   });
 
   it('does not mark colleague thread as unseen in seedFromListRows when server returns unseen=false / is_read=true', () => {
@@ -1931,24 +1786,15 @@ describe('Dalton Team Sharing', () => {
     expect(colleagueFlags.current.isUnseen).toBe(false);
   });
 
-  it('disables chat composer on web_access=rw colleague workspace when colleague_dispatch_enabled is false, and enables it when true', async () => {
-    const { default: i18n } = await import('@/i18n');
-    await i18n.changeLanguage('zh-CN');
-    onTestFinished(async () => {
-      await i18n.changeLanguage('en-US');
-    });
-
+  it('enables chat composer on a shared colleague workspace and disables it when access is lost', async () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.user.me(), {
       user_id: 'u-chao',
       email: 'chao.yu@dalton.test',
       name: 'Chao Yu',
     });
-
-    // 1. Master switch OFF (colleague_dispatch_enabled: false) -> disabled composer even when web_access='rw'
     queryClient.setQueryData(queryKeys.workspaces.team(), {
       ...SAMPLE_TEAM_RESPONSE,
-      colleague_dispatch_enabled: false,
       members: [
         {
           user_id: 'u-richard',
@@ -1956,87 +1802,75 @@ describe('Dalton Team Sharing', () => {
           display_name: 'Richard Lu',
           workspaces: [
             {
-              workspace_id: 'ws-rw-1',
+              workspace_id: 'ws-shared-1',
               user_id: 'u-richard',
               owner_name: 'Richard Lu',
               owner_email: 'richard.lu@dalton.test',
-              name: 'TSM ReadWrite',
+              name: 'TSM Shared',
               status: 'running',
-              access: 'rw',
-              web_access: 'rw',
-              cos_access: 'rw',
+              shared: true,
             },
           ],
         },
       ],
     });
-    queryClient.setQueryData(workspaceDetailQuery('ws-rw-1').queryKey, {
-      workspace_id: 'ws-rw-1',
+    queryClient.setQueryData(workspaceDetailQuery('ws-shared-1').queryKey, {
+      workspace_id: 'ws-shared-1',
       user_id: 'u-richard',
-      name: 'TSM ReadWrite',
+      name: 'TSM Shared',
       status: 'running',
       is_home: false,
-      effective_web_access: 'rw',
-      colleague_dispatch_enabled: false,
+      can_write: true,
     });
 
-    const { unmount: unmountOff } = renderWithProviders(
+    const { unmount: unmountShared } = renderWithProviders(
       <ChatView
-        workspaceId="ws-rw-1"
+        workspaceId="ws-shared-1"
         threadId="__default__"
         onBack={vi.fn()}
-        workspaceName="TSM ReadWrite"
+        workspaceName="TSM Shared"
       />,
       { queryClient },
     );
+    expect(screen.queryByTestId('unavailable-workspace-composer')).toBeNull();
+    unmountShared();
 
-    expect(screen.getByTestId('team-readonly-composer')).toBeInTheDocument();
-    const disabledInput = screen.getByLabelText('只读模式输入框') as HTMLInputElement;
-    expect(disabledInput.disabled).toBe(true);
-    expect(disabledInput.placeholder).toContain('同事可浏览和修改本工作区文件');
-    unmountOff();
-
-    // 2. Master switch ON (colleague_dispatch_enabled: true) -> writable composer enabled on __default__
-    queryClient.setQueryData(workspaceDetailQuery('ws-rw-1').queryKey, {
-      workspace_id: 'ws-rw-1',
+    queryClient.setQueryData(workspaceDetailQuery('ws-shared-1').queryKey, {
+      workspace_id: 'ws-shared-1',
       user_id: 'u-richard',
-      name: 'TSM ReadWrite',
+      name: 'TSM Shared',
       status: 'running',
       is_home: false,
-      effective_web_access: 'rw',
-      colleague_dispatch_enabled: true,
+      can_write: false,
     });
 
-    const { unmount: unmountOn } = renderWithProviders(
+    const { unmount: unmountRevoked } = renderWithProviders(
       <ChatView
-        workspaceId="ws-rw-1"
+        workspaceId="ws-shared-1"
         threadId="__default__"
         onBack={vi.fn()}
-        workspaceName="TSM ReadWrite"
+        workspaceName="TSM Shared"
       />,
       { queryClient },
     );
-
-    expect(screen.queryByTestId('team-readonly-composer')).toBeNull();
-    unmountOn();
+    expect(screen.getByTestId('unavailable-workspace-composer')).toBeInTheDocument();
+    unmountRevoked();
   });
 
-  it('shows distinct sidebar context-menu items across owner, dispatcher, bystander colleague, and external member identities', () => {
+  it('shows distinct sidebar context-menu items across owner, creator colleague, bystander colleague, and external member identities', () => {
     const ownWs = {
       workspace_id: 'ws-richard-1',
       user_id: 'u-richard',
       name: 'NVDA Deep Dive',
       is_home: false,
-      effective_web_access: 'owner',
-      colleague_dispatch_enabled: true,
+      can_write: true,
     };
-    const colleagueRwWs = {
+    const colleagueSharedWs = {
       workspace_id: 'ws-richard-1',
       user_id: 'u-richard',
       name: 'NVDA Deep Dive',
       is_home: false,
-      effective_web_access: 'rw',
-      colleague_dispatch_enabled: true,
+      can_write: true,
     };
     const ownerOwnThread = {
       thread_id: 'th-owner-own',
@@ -2072,7 +1906,7 @@ describe('Dalton Team Sharing', () => {
       onDeleteThread: vi.fn(),
     };
 
-    // 1. 所有者 (Owner: u-richard) on own thread -> full 7-item menu (including Share, Rename, Archive, Delete, Pin)
+    // 1. Owner on own thread -> full 7-item menu
     const { unmount: unmountOwnerOwn } = renderWithProviders(
       <ThreadTreeRow
         wsId="ws-richard-1"
@@ -2085,16 +1919,14 @@ describe('Dalton Team Sharing', () => {
     );
     fireEvent.contextMenu(screen.getByText('Owner Analysis'));
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /open in new tab|在新标签页中打开/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /pin to top|置顶/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /rename|重命名/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /^share…?$|^分享…?$/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /copy link|复制链接/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /archive|归档/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /delete|删除/i })).toBeInTheDocument();
     unmountOwnerOwn();
 
-    // 1b. 所有者 (Owner: u-richard) on colleague-dispatched thread in owner's workspace -> read-only (Open in new tab + Copy link only)
+    // 1b. Workspace owner on colleague-created thread in owner's workspace -> ALSO full menu (owner can rename/archive/delete)
     const { unmount: unmountOwnerForeign } = renderWithProviders(
       <ThreadTreeRow
         wsId="ws-richard-1"
@@ -2107,20 +1939,16 @@ describe('Dalton Team Sharing', () => {
     );
     fireEvent.contextMenu(screen.getByText('Chao Dispatched Question'));
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /open in new tab|在新标签页中打开/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /copy link|复制链接/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /pin to top|置顶/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /rename|重命名/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /^share…?$|^分享…?$/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /archive|归档/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /delete|删除/i })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /rename|重命名/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /archive|归档/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /delete|删除/i })).toBeInTheDocument();
     unmountOwnerForeign();
 
-    // 2. 派发人 (Dispatcher: u-chao) on own dispatched thread in colleague's rw workspace -> has Pin, Rename, Archive, Delete, but NO Share
+    // 2. Creator colleague (u-chao) on own thread in shared colleague workspace -> mutate allowed, NO Share
     const { unmount: unmountDispatcher } = renderWithProviders(
       <ThreadTreeRow
         wsId="ws-richard-1"
-        ws={colleagueRwWs}
+        ws={colleagueSharedWs}
         thread={colleagueDispatchedThread}
         currentUserId="u-chao"
         callerTier="internal"
@@ -2128,21 +1956,17 @@ describe('Dalton Team Sharing', () => {
       />,
     );
     fireEvent.contextMenu(screen.getByText('Chao Dispatched Question'));
-    expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /open in new tab|在新标签页中打开/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /pin to top|置顶/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /rename|重命名/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /copy link|复制链接/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /archive|归档/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /delete|删除/i })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /^share…?$|^分享…?$/i })).toBeNull();
     unmountDispatcher();
 
-    // 3. 旁观同事 (Bystander colleague: u-rex) on colleague's thread -> read-only (Open in new tab + Copy link only; no Pin, Rename, Share, Archive, Delete)
+    // 3. Bystander colleague (u-rex) on someone else's thread -> read-only menu (Open + Copy link only)
     const { unmount: unmountBystander } = renderWithProviders(
       <ThreadTreeRow
         wsId="ws-richard-1"
-        ws={colleagueRwWs}
+        ws={colleagueSharedWs}
         thread={colleagueDispatchedThread}
         currentUserId="u-rex"
         callerTier="internal"
@@ -2150,22 +1974,17 @@ describe('Dalton Team Sharing', () => {
       />,
     );
     fireEvent.contextMenu(screen.getByText('Chao Dispatched Question'));
-    expect(screen.getByRole('menu')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /open in new tab|在新标签页中打开/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /copy link|复制链接/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /pin to top|置顶/i })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /rename|重命名/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /^share…?$|^分享…?$/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /archive|归档/i })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /delete|删除/i })).toBeNull();
     unmountBystander();
 
-    // 4. 外部成员 (External member: u-ext) on any foreign thread -> strictly isolated (context menu disabled, 0 items, navigation blocked)
+    // 4. External member -> strictly isolated
     const navSpy = vi.fn();
     const { unmount: unmountExternal } = renderWithProviders(
       <ThreadTreeRow
         wsId="ws-richard-1"
-        ws={colleagueRwWs}
+        ws={colleagueSharedWs}
         thread={colleagueDispatchedThread}
         currentUserId="u-ext"
         callerTier="external"
@@ -2179,7 +1998,6 @@ describe('Dalton Team Sharing', () => {
     expect(navSpy).not.toHaveBeenCalled();
     unmountExternal();
 
-    // 5. Workspace row context menu: enabled for owner, disabled for colleague / dispatcher / external
     expect(
       resolveNavWorkspacePermissions(ownWs, { currentUserId: 'u-richard', callerTier: 'internal' }),
     ).toEqual({
@@ -2189,7 +2007,7 @@ describe('Dalton Team Sharing', () => {
       canCreateThread: true,
     });
     expect(
-      resolveNavWorkspacePermissions(colleagueRwWs, { currentUserId: 'u-chao', callerTier: 'internal' }),
+      resolveNavWorkspacePermissions(colleagueSharedWs, { currentUserId: 'u-chao', callerTier: 'internal' }),
     ).toEqual({
       isColleagueWorkspace: true,
       isIsolatedExternal: false,
@@ -2197,7 +2015,7 @@ describe('Dalton Team Sharing', () => {
       canCreateThread: true,
     });
     expect(
-      resolveNavWorkspacePermissions(colleagueRwWs, { currentUserId: 'u-ext', callerTier: 'external' }),
+      resolveNavWorkspacePermissions(colleagueSharedWs, { currentUserId: 'u-ext', callerTier: 'external' }),
     ).toEqual({
       isColleagueWorkspace: true,
       isIsolatedExternal: true,
@@ -2205,25 +2023,25 @@ describe('Dalton Team Sharing', () => {
       canCreateThread: false,
     });
     expect(
-      resolveNavThreadPermissions(ownerOwnThread, ownWs, {
+      resolveNavThreadPermissions(colleagueDispatchedThread, ownWs, {
         currentUserId: 'u-richard',
         callerTier: 'internal',
       }),
     ).toMatchObject({ canMutateThread: true, canShareThread: true, canCopyOrOpen: true });
     expect(
-      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueRwWs, {
+      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueSharedWs, {
         currentUserId: 'u-chao',
         callerTier: 'internal',
       }),
     ).toMatchObject({ canMutateThread: true, canShareThread: false, canCopyOrOpen: true });
     expect(
-      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueRwWs, {
+      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueSharedWs, {
         currentUserId: 'u-rex',
         callerTier: 'internal',
       }),
     ).toMatchObject({ canMutateThread: false, canShareThread: false, canCopyOrOpen: true });
     expect(
-      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueRwWs, {
+      resolveNavThreadPermissions(colleagueDispatchedThread, colleagueSharedWs, {
         currentUserId: 'u-ext',
         callerTier: 'external',
       }),
@@ -2231,7 +2049,7 @@ describe('Dalton Team Sharing', () => {
 
     const { unmount: unmountWsColleague } = renderWithProviders(
       <WorkspaceTreeRow
-        ws={colleagueRwWs}
+        ws={colleagueSharedWs}
         isExpanded={false}
         isCurrent={false}
         isMobile={false}
@@ -2349,15 +2167,16 @@ describe('Dalton Team Sharing', () => {
     pendingView.unmount();
   });
 
-  it('starts no background queries in useTeamReadOnly or useTeamWorkspaces when inactive', () => {
+  it('starts no background queries in useColleagueWorkspace or useTeamWorkspaces when inactive', () => {
     mockApiGet.mockClear();
 
     // 1. workspaceId is null under Dalton auth -> no capabilities, credentials, or team fetches.
     const qcNoWs = createTestQueryClient();
-    const noWsView = renderHookWithProviders(() => useTeamReadOnly(null, null), {
+    const noWsView = renderHookWithProviders(() => useColleagueWorkspace(null, null), {
       queryClient: qcNoWs,
     });
-    expect(noWsView.result.current.access).toBe('owner');
+    expect(noWsView.result.current.isColleague).toBe(false);
+    expect(noWsView.result.current.isUnavailable).toBe(false);
     expect(qcNoWs.isFetching()).toBe(0);
     expect(mockApiGet).not.toHaveBeenCalled();
     noWsView.unmount();
@@ -2365,10 +2184,11 @@ describe('Dalton Team Sharing', () => {
     // 2. isDaltonAuth is false with a workspaceId -> no capabilities, credentials, or team fetches.
     mockDaltonAuth.isDaltonAuth = false;
     const qcNoAuth = createTestQueryClient();
-    const noAuthView = renderHookWithProviders(() => useTeamReadOnly('ws-1', null), {
+    const noAuthView = renderHookWithProviders(() => useColleagueWorkspace('ws-1', null), {
       queryClient: qcNoAuth,
     });
-    expect(noAuthView.result.current.access).toBe('owner');
+    expect(noAuthView.result.current.isColleague).toBe(false);
+    expect(noAuthView.result.current.isUnavailable).toBe(false);
     expect(qcNoAuth.isFetching()).toBe(0);
     expect(mockApiGet).not.toHaveBeenCalled();
     noAuthView.unmount();

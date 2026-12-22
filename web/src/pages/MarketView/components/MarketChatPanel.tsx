@@ -52,7 +52,7 @@ import { DispatchStatusProvider } from '../../ChatAgent/hooks/useAnalystDispatch
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 // DALTON-HOOK(team-sharing): read-only access check for the seen cursor
-import { useTeamReadOnly } from '../../ChatAgent/components/dalton/TeamSharing';
+import { useColleagueWorkspace } from '../../ChatAgent/components/dalton/TeamSharing';
 // DALTON-HOOK(external-share-guard): unified caller identity for publish gating
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
@@ -437,8 +437,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // back on reload. Same gate as ChatAgent: the workspace row must be loaded
   // and confirm the caller is not a read-only teammate.
   const { data: activeWorkspace } = useWorkspace(activeWorkspaceId);
-  const teamReadOnly = useTeamReadOnly(activeWorkspaceId, activeWorkspace);
-  const canMarkSeen = !isDaltonAuth || Boolean(activeWorkspaceId && activeWorkspace && !teamReadOnly.isReadOnly);
+  const colleagueWs = useColleagueWorkspace(activeWorkspaceId, activeWorkspace);
+  const canMarkSeen = !isDaltonAuth || Boolean(activeWorkspaceId && activeWorkspace && !colleagueWs.isUnavailable);
   useActiveThreadPublisher(hidden ? null : threadId, { canMarkSeen });
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
@@ -556,7 +556,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       const send = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.(), commands);
       const { contexts } = send;
       // DALTON-HOOK(watchlist): auto-attach personal watchlist_context in the user's own workspace/Home
-      if (watchlistContext && !teamReadOnly.isColleague && (scope === 'all' || !(activeWorkspace as { is_shared?: boolean } | null)?.is_shared)) {
+      if (watchlistContext && !colleagueWs.isColleague && (scope === 'all' || !(activeWorkspace as { is_shared?: boolean } | null)?.is_shared)) {
         contexts.push({ type: 'watchlist_context', content: watchlistContext });
       }
       const metaItems: AttachmentMeta[] = [];
@@ -610,7 +610,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       });
       return sent;
     },
-    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, readLayout, t, threadModel.sendModel, threadModel.sendModelSeq, watchlistContext, teamReadOnly.isColleague, scope, activeWorkspace, takeQueuedComments],
+    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, readLayout, t, threadModel.sendModel, threadModel.sendModelSeq, watchlistContext, colleagueWs.isColleague, scope, activeWorkspace, takeQueuedComments],
   );
 
   // DALTON-HOOK(chat-attachment-count): reject capturing a new chart screenshot when already at MAX_FILES
@@ -754,12 +754,12 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // (rw or ro) or an external/unknown member gets no entry; the server refuses them.
   const identity = useCallerIdentity();
   const publishAllowed =
-    !teamReadOnly.isColleague && identity.canActAsOwner && !identity.isConfirming;
+    !colleagueWs.isColleague && identity.canActAsOwner && !identity.isConfirming;
   const { othersTurn } = useSharedThreadView(
-    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt,
+    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt, chat.activeTurnHold,
   );
   const threadMessage = useThreadMessageAction({
-    workspaceId: othersTurn || teamReadOnly.isReadOnly || !publishAllowed ? null : activeWorkspaceId, // DALTON-HOOK(team-sharing)
+    workspaceId: othersTurn || colleagueWs.isUnavailable || !publishAllowed ? null : activeWorkspaceId, // DALTON-HOOK(team-sharing)
     chat,
     handleSendMessage,
     readOptions: () => ({ ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
@@ -1019,7 +1019,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         // DALTON-HOOK(automation-effort): scope explicit retry effort picks to the active failed reply
         retryTargetId={retryTargetId}
         onSend={handleSend}
-        disabled={isLoadingHistory || !!pendingInterrupt}
+        disabled={isLoadingHistory || !!pendingInterrupt || colleagueWs.isUnavailable}
         onStop={handleStop}
         onAction={handleAction}
         isLoading={isLoading}

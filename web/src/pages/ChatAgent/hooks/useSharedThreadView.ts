@@ -3,6 +3,7 @@ import type { ChatMessage } from '@/types/chat';
 import { useSharedEntry, useWorkspaceMembers } from '@/hooks/useSharedWorkspaces';
 import { useUser } from '@/hooks/useUser';
 import type { MessageSender } from '@/types/chat';
+import { useDaltonMultiSenderView, type ActiveTurnHold } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { threadTurns, type SharedThreadView } from '../session/sharedThread';
 import type { PendingInterrupt } from '../session/types';
 
@@ -23,12 +24,14 @@ export function useSharedThreadView(
   messages: readonly ChatMessage[],
   streaming: boolean,
   pause: PendingInterrupt | null,
+  activeTurnHold?: ActiveTurnHold | null, // DALTON-HOOK(multi-sender)
 ): { view: SharedThreadView | undefined; othersTurn: (MessageSender & { waiting: boolean }) | null } {
   const waitsOnAnswer = !!pause && pause.type !== 'credit_pause';
   const running = streaming || waitsOnAnswer;
   const entry = useSharedEntry(workspaceId);
   const { user } = useUser();
   const { data: members } = useWorkspaceMembers(workspaceId, !!entry);
+  const dalton = useDaltonMultiSenderView(!entry && !!workspaceId, messages, user, streaming, waitsOnAnswer, activeTurnHold); // DALTON-HOOK(multi-sender)
   const meId = entry && user ? user.user_id : null;
   const turns = useMemo(() => (meId ? threadTurns(messages, meId, running) : null), [messages, meId, running]);
   const lastOthersTurn = turns?.lastOthersTurn ?? -1;
@@ -56,6 +59,7 @@ export function useSharedThreadView(
       ownTurns: new Set(ownKey ? ownKey.split(',').map(Number) : []),
     };
   }, [entry, user, members, lastOthersTurn, ownKey]);
+  if (!entry) return dalton; // DALTON-HOOK(multi-sender)
   const othersTurn = turns?.othersTurn;
   return { view, othersTurn: othersTurn ? { ...othersTurn, waiting: !streaming && waitsOnAnswer } : null };
 }

@@ -42,7 +42,7 @@ const h = vi.hoisted(() => ({
   updateWorkspaceSharing: vi.fn<
     (
       wsId: string,
-      payload: { cos_access?: 'rw' | 'ro' | 'hidden'; web_access: 'rw' | 'ro' | 'hidden' },
+      payload: { shared: boolean },
     ) => Promise<WorkspaceSharingResponse>
   >(),
   fetchWorkspaceSettings: vi.fn<(wsId: string) => Promise<WorkspaceSettingsResponse>>(),
@@ -78,7 +78,7 @@ vi.mock('../../../utils/api/workspaces', async (importOriginal) => {
     fetchWorkspaceSharing: (wsId: string) => h.fetchWorkspaceSharing(wsId),
     updateWorkspaceSharing: (
       wsId: string,
-      payload: { cos_access?: 'rw' | 'ro' | 'hidden'; web_access: 'rw' | 'ro' | 'hidden' },
+      payload: { shared: boolean },
     ) => h.updateWorkspaceSharing(wsId, payload),
     fetchWorkspaceSettings: (wsId: string) => h.fetchWorkspaceSettings(wsId),
     updateWorkspaceSettings: (
@@ -116,12 +116,10 @@ import { WorkspaceCard } from '../../workspaceGallery/WorkspaceCard';
 
 const OWN_SHARING: WorkspaceSharingResponse = {
   workspace_id: WS_OWN,
-  cos_access: 'ro',
-  web_access: 'hidden',
+  shared: false,
   is_home: false,
   can_edit: true,
   owner_external: false,
-  colleague_dispatch_enabled: false,
   updated_by: 'u-own',
   updated_at: '2026-12-03T00:00:00Z',
 };
@@ -199,7 +197,7 @@ beforeEach(() => {
   setInternalIdentity();
   h.fetchWorkspaceSharing.mockResolvedValue(OWN_SHARING);
   h.fetchWorkspaceSettings.mockResolvedValue(OWN_SETTINGS);
-  h.updateWorkspaceSharing.mockResolvedValue({ ...OWN_SHARING, web_access: 'ro' });
+  h.updateWorkspaceSharing.mockResolvedValue({ ...OWN_SHARING, shared: true });
   h.updateWorkspaceSettings.mockResolvedValue({ ...OWN_SETTINGS, team_memory_enabled: true });
 });
 
@@ -213,14 +211,14 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
 
     const shareItem = await screen.findByTestId('workspace-menu-sharing');
     expect(shareItem).toBeInTheDocument();
-    expect(shareItem).toHaveTextContent(/workspace sharing|工作区分享/i);
+    expect(shareItem).toHaveTextContent(/workspace sharing|工作区共享/i);
     await user.click(shareItem);
 
     const modal = await screen.findByTestId('workspace-sharing-modal');
     expect(modal).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /sharing settings|共享设置/i })).toBeInTheDocument();
     expect(screen.queryByTestId('workspace-sharing-button')).toBeNull();
-    expect(await screen.findByTestId('sharing-web-fieldset')).toBeInTheDocument();
+    expect(await screen.findByTestId('workspace-sharing-switch')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('sharing-cancel-btn'));
     await waitFor(() => {
@@ -240,7 +238,7 @@ describe('Sidebar workspace options menu — workspace sharing entry', () => {
     await user.click(shareItem);
 
     expect(await screen.findByTestId('workspace-sharing-modal')).toBeInTheDocument();
-    expect(await screen.findByTestId('sharing-web-fieldset')).toBeInTheDocument();
+    expect(await screen.findByTestId('workspace-sharing-switch')).toBeInTheDocument();
   });
 
   it('hides workspace sharing item when both colleague_sharing and conversation_archive capabilities are off', async () => {

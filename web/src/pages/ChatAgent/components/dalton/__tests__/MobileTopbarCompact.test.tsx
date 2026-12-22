@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import { WorkspaceTrackingToggle } from '../WorkspaceTrackingToggle';
 import { WorkspaceSharingModal } from '../WorkspaceSharingModal';
-import { TeamReadOnlyBanner } from '../TeamSharing';
+import { ColleagueWorkspaceBanner } from '../TeamSharing';
 import type {
   WorkspaceSettingsResponse,
   WorkspaceSharingResponse,
@@ -76,11 +76,9 @@ describe('Mobile topbar compact mode (Dalton collaboration controls)', () => {
     });
     h.fetchWorkspaceSharing.mockResolvedValue({
       workspace_id: WS_ID,
-      cos_access: 'ro',
-      web_access: 'ro',
+      shared: true,
       is_home: false,
       can_edit: true,
-      colleague_dispatch_enabled: true,
       updated_by: null,
       updated_at: null,
     });
@@ -139,16 +137,16 @@ describe('Mobile topbar compact mode (Dalton collaboration controls)', () => {
     });
   });
 
-  it('TeamReadOnlyBanner compact enables truncation and marks data-compact', () => {
+  it('ColleagueWorkspaceBanner compact enables truncation and marks data-compact', () => {
     const { rerender } = renderWithProviders(
-      <TeamReadOnlyBanner ownerName="Alice" access="ro" compact />,
+      <ColleagueWorkspaceBanner ownerName="Alice" compact />,
     );
-    const compactBanner = screen.getByTestId('team-readonly-banner');
+    const compactBanner = screen.getByTestId('colleague-workspace-banner');
     expect(compactBanner).toHaveAttribute('data-compact', 'true');
     expect(compactBanner.querySelector('span')?.className).toContain('truncate');
 
-    rerender(<TeamReadOnlyBanner ownerName="Alice" access="ro" />);
-    const fullBanner = screen.getByTestId('team-readonly-banner');
+    rerender(<ColleagueWorkspaceBanner ownerName="Alice" />);
+    const fullBanner = screen.getByTestId('colleague-workspace-banner');
     expect(fullBanner).not.toHaveAttribute('data-compact');
   });
 

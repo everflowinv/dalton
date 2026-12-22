@@ -77,8 +77,8 @@ export default function HtmlViewer({
 }: HtmlViewerProps) {
   const { theme } = useTheme();
   const isLight = theme === 'light';
-  // Handed only to the owner's panel, which decides that once (`PanelAccess`).
-  const owner = !!artifact;
+  // DALTON-HOOK(team-sharing): keep colleague mirror frame even when comments are enabled
+  const owner = !!artifact && !teamReadOnly;
   const revision = useMemo(() => contentHash(content), [content]);
 
   return (

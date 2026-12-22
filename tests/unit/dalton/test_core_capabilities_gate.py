@@ -1049,7 +1049,6 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_team.json() == {
             "members": [],
             "caller_tier": "internal",
-            "colleague_dispatch_enabled": False,
         }
 
         # 2. GET /workspaces/{id}/sharing -> 200 neutral for own workspace & own Home, 404 for others/missing
@@ -1058,12 +1057,10 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_own.json() == {
             "workspace_id": "ws-own",
             "shared": False,
-            "cos_access": "hidden",
-            "web_access": "hidden",
             "is_home": False,
             "can_edit": False,
+            "can_edit_team_memory": False,
             "owner_external": False,
-            "colleague_dispatch_enabled": False,
             "updated_by": None,
             "updated_at": None,
         }
@@ -1099,13 +1096,12 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_team_sb.json() == {
             "members": [],
             "caller_tier": "external",
-            "colleague_dispatch_enabled": False,
         }
 
         # 4. Write endpoints remain 404 when colleague_sharing is off
         resp_put_ws = client.put(
             "/api/v1/dalton/workspaces/ws-own/sharing",
-            json={"web_access": "ro"},
+            json={"shared": True},
         )
         assert resp_put_ws.status_code == 404
 
@@ -1120,8 +1116,7 @@ class TestDaltonRoutesRegistrationGate:
         async def _fake_get_ws_sharing(ws_id: str) -> dict[str, Any]:
             return {
                 "workspace_id": ws_id,
-                "cos_access": "ro",
-                "web_access": "rw",
+                "shared": True,
                 "updated_by": "test-user-1",
                 "updated_at": None,
             }
@@ -1132,12 +1127,14 @@ class TestDaltonRoutesRegistrationGate:
         resp_team_on = client.get("/api/v1/dalton/workspaces/team")
         assert resp_team_on.status_code == 200
         assert resp_team_on.json()["members"] == [{"user_id": "u-2", "workspaces": []}]
-        assert resp_team_on.json()["colleague_dispatch_enabled"] is True
+        assert "colleague_dispatch_enabled" not in resp_team_on.json()
 
         resp_ws_on = client.get("/api/v1/dalton/workspaces/ws-own/sharing")
         assert resp_ws_on.status_code == 200
-        assert resp_ws_on.json()["web_access"] == "rw"
+        assert resp_ws_on.json()["shared"] is True
         assert resp_ws_on.json()["can_edit"] is True
+        assert "web_access" not in resp_ws_on.json()
+        assert "cos_access" not in resp_ws_on.json()
 
     def test_capabilities_endpoint_in_core_and_everflow(
         self,

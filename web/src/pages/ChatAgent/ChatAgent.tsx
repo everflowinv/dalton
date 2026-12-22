@@ -25,7 +25,7 @@ import { useCloseComputersOnLeave } from './hooks/computerPanelStore';
 // DALTON-HOOK(team-sharing): check workspace ownership before marking thread seen
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { useTeamReadOnly } from './components/dalton/TeamSharing';
+import { useColleagueWorkspace } from './components/dalton/TeamSharing';
 import { ThreadGallery, WorkspaceGallery } from './galleries';
 import { ThreadHandleRoute } from './ThreadHandleRoute';
 import { isThreadHandle } from './utils/threadHandleShape';
@@ -151,8 +151,8 @@ function ChatAgent(): React.ReactElement | null {
   }
   // DALTON-HOOK(team-sharing): only publish active thread / seen cursor when ownership is confirmed
   const { data: activeWorkspace } = useWorkspace(isDaltonAuth ? workspaceId : null);
-  const teamReadOnly = useTeamReadOnly(workspaceId, activeWorkspace);
-  const canMarkSeen = !isDaltonAuth || Boolean(workspaceId && activeWorkspace && !teamReadOnly.isReadOnly);
+  const colleagueWs = useColleagueWorkspace(workspaceId, activeWorkspace);
+  const canMarkSeen = !isDaltonAuth || Boolean(workspaceId && activeWorkspace && !colleagueWs.isUnavailable);
 
   // The route-level threadId is what the user is actually looking at — publish
   // it so a run finishing on the visible thread never gets an unseen dot, and

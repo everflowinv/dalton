@@ -5,7 +5,7 @@ import { featuresQuery, isFeatureEnabled } from '@/hooks/useFeatures';
 import { useSharedWorkspaces } from '@/hooks/useSharedWorkspaces';
 import { useUser } from '@/hooks/useUser';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { useTeamReadOnly } from '@/pages/ChatAgent/components/dalton/TeamSharing';
+import { useColleagueWorkspace } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import type { Thread } from '@/types/api';
 
 export type ThreadWriteStatus = 'writable' | 'shared' | 'unresolved';
@@ -59,7 +59,7 @@ export function useThreadWriteAccess({
   const { data: activeWorkspace, isError: workspaceError } = useWorkspace(
     needDaltonAuth ? workspaceId : null,
   );
-  const teamReadOnly = useTeamReadOnly(
+  const colleagueWs = useColleagueWorkspace(
     needDaltonAuth ? workspaceId : null,
     activeWorkspace,
   );
@@ -79,7 +79,7 @@ export function useThreadWriteAccess({
 
   // Confirmed shared directly from the thread detail (`thread.shared` is present
   // only on shared-workspace threads) — never depends on features/account/list.
-  if (Boolean(thread?.shared)) {
+  if (thread?.shared) {
     return { status: 'shared', isError: false };
   }
 
@@ -108,42 +108,23 @@ export function useThreadWriteAccess({
   let daltonError = false;
   if (needDaltonAuth) {
     const currentUserId = currentUser?.user_id ?? null;
-    const threadUserId = thread?.thread_user_id ?? null;
     const workspaceOwnerId = thread?.workspace_owner_id ?? activeWorkspace?.user_id ?? null;
-    const dispatchedByUserId = thread?.dispatched_by?.user_id ?? null;
 
     const isConfirmedForeign = Boolean(
-      (dispatchedByUserId && (!currentUserId || dispatchedByUserId !== currentUserId))
-      || (threadUserId && currentUserId && threadUserId !== currentUserId)
-      || (thread && !threadUserId && workspaceOwnerId && currentUserId && workspaceOwnerId !== currentUserId)
-      || (teamReadOnly.isColleague && workspaceOwnerId && currentUserId && (teamReadOnly.isReadOnly || !teamReadOnly.colleagueDispatchEnabled)),
+      workspaceOwnerId && currentUserId && workspaceOwnerId !== currentUserId,
     );
 
     if (isConfirmedForeign) {
       daltonStatus = 'shared';
-    } else if (teamReadOnly.isColleague) {
-      // Either fail-closed while workspace/user loads, or an rw colleague
-      // workspace where write permission depends on thread ownership.
-      if (
-        workspaceOwnerId
-        && currentUserId
-        && !teamReadOnly.isReadOnly
-        && teamReadOnly.colleagueDispatchEnabled
-        && liveThreadId
-        && thread
-      ) {
-        daltonStatus = threadUserId === currentUserId ? 'writable' : 'shared';
-      } else {
-        daltonStatus = 'unresolved';
-        daltonError = workspaceError || userError || (Boolean(liveThreadId) && threadError);
-      }
-    } else if (liveThreadId && (!thread || (threadUserId && !currentUserId))) {
-      // Existing thread under Dalton team sharing: never treat workspace
-      // ownership alone as thread write permission before thread detail
-      // confirms thread ownership (a colleague may have started this thread
-      // even if colleague dispatch is currently disabled).
+    } else if (colleagueWs.isColleague) {
+      // Colleague workspace whose owner/user hasn't finished loading, or access was lost.
+      daltonStatus = colleagueWs.accessLost ? 'shared' : 'unresolved';
+      daltonError = !colleagueWs.accessLost && (workspaceError || userError);
+    } else if (liveThreadId && (!thread || !currentUserId)) {
+      // Existing thread under Dalton team sharing: defer PATCH until ownership
+      // is confirmed by workspace + user + thread detail reads.
       daltonStatus = 'unresolved';
-      daltonError = threadError || (Boolean(threadUserId && !currentUserId) && userError);
+      daltonError = threadError || (!currentUserId && userError);
     }
   }
 

@@ -51,6 +51,7 @@ import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
 import { buildRateLimitError, type StructuredError } from '@/utils/rateLimitError';
 import { holdsDraft, readTurnRefusal } from '@/lib/turnRefusal';
+import type { ActiveTurnHold } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { packTurnRefusal, readTurnFailure, type TurnFailure } from '../session/turnFailure';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { standingOf } from '@/lib/accountRules';
@@ -476,6 +477,7 @@ export function useChatMessages(
     nextSummaryOwedRef.current = true;
   };
   const [isShared, setIsShared] = useState(false);
+  const [activeTurnHold, setActiveTurnHold] = useState<ActiveTurnHold | null>(null); // DALTON-HOOK(multi-sender)
 
   // Bridge: handler modules define their own local SetMessages accepting Record<string, unknown>[]
   const setMessagesForHandlers = setMessages as unknown as (
@@ -604,7 +606,10 @@ export function useChatMessages(
   // reload request from a thread change.
   const reloadSeenRef = useRef(0);
 
-  const releaseStreamOwnership = () => releaseOwnership(runtime);
+  const releaseStreamOwnership = () => {
+    setActiveTurnHold(null); // DALTON-HOOK(multi-sender)
+    return releaseOwnership(runtime);
+  };
 
   const { handleThumbUp, handleThumbDown, handleThumbDownFollowUp, feedbackByTurn, feedbackLoading, loadFeedback } = useChatFeedback(threadId);
 
@@ -1654,6 +1659,8 @@ export function useChatMessages(
       if (status.is_shared !== undefined) {
         setIsShared(status.is_shared);
       }
+      // DALTON-HOOK(multi-sender): capture can_send / active_turn_sender before history renders
+      setActiveTurnHold(status.can_send === false ? { canSend: false, sender: status.active_turn_sender ?? null } : null);
 
       // A run that is over settles here, in the commit that reveals the
       // transcript, only when no reconnect, paused interrupt, running subagent
@@ -4933,6 +4940,7 @@ export function useChatMessages(
     nextSummary,
     forThread,
     isShared,
+    activeTurnHold, // DALTON-HOOK(multi-sender)
     insertNotification,
     handleEditMessage,
     handleRegenerate,
