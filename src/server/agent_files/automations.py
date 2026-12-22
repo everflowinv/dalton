@@ -397,12 +397,6 @@ class AutomationsBackend(DbJsonFolderRoute):
         "Automation files cannot be deleted through the file panel. "
         "Manage automations via the Automations page."
     )
-    # DALTON-HOOK(coverage-units): disable cross-user direct automation file writes (use dalton_schedule_automation)
-    # DALTON-HOOK(colleague-access): cross_user_read_only enforcement lives in base DbJsonRoute / DbJsonFolderRoute
-    _CROSS_USER_READ_ONLY_MSG = (
-        "Direct writes to .agents/user/automations/ are disabled in cross-user shared workspaces. "
-        "Use the dalton_schedule_automation tool instead so automations stay under the lead analyst's ownership."
-    )
 
     @classmethod
     def file_named(cls, name: str) -> file.AutomationFile | None:

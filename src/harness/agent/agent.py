@@ -585,11 +585,10 @@ class AgentBuilder:
         # id is what commands and transcripts are found by on its computer.
         workspace_id_for_memory = project.owner_id if project else None
         folder_workspace_id = project.workspace_id if project else None
-        # DALTON-HOOK(colleague-access): never expose owner's personal Drive on cross-user turns
+        # DALTON-HOOK(colleague-access): narrow owner-personal gates on cross-user turns
+        from src.dalton.colleague_gates import is_cross_user_turn as _is_cross_user_turn, narrow_gates_for_colleague
         fs_owner_id = workspace_owner_id or owner_id
-        is_cross_user_turn = bool(
-            user_id and fs_owner_id and str(user_id) != str(fs_owner_id)
-        )
+        is_cross_user_turn = _is_cross_user_turn(user_id, fs_owner_id)
         # A shared workspace's knowledge bases are its holder's, open as its
         # organization grants them, as the Drive reaches them for it: not as
         # the sender set their own Drive.
@@ -605,9 +604,9 @@ class AgentBuilder:
                 self.config.feature_enabled("drive")
                 if own_data
                 else knows_kb(kb_flags) or self.config.holder_drive
-            )
-            and not is_cross_user_turn,
+            ),
         )
+        gates = narrow_gates_for_colleague(gates, is_cross_user=is_cross_user_turn)  # DALTON-HOOK(colleague-access)
         # ``teams`` is on exactly when the user's account has an organization,
         # and with it the Drive's team and organization spaces.
         drive_shared = gates.drive and self.config.feature_enabled("teams")
@@ -654,7 +653,6 @@ class AgentBuilder:
             history_routes = [*history_routes, *thread_history.routes(backend)]
         # DALTON-HOOK(colleague-dispatch): store routes belong to workspace owner
         # DALTON-HOOK(colleague-access): pass caller user_id (A) and workspace_owner_id (B) so cross-user read-only gates engage
-        fs_owner_id = workspace_owner_id or owner_id
         fs_user_id = (str(user_id) if user_id else fs_owner_id) if fs_owner_id is not None else None
         filesystem_backend, baseline_store_sources = build_filesystem_backend(
             backend=backend,
@@ -1483,11 +1481,6 @@ class AgentBuilder:
         colleague_workspace_enabled = any(
             getattr(t, "name", None) == "colleague_workspace" for t in dalton_tools
         )
-        is_cross_user_turn = bool(
-            user_id
-            and (workspace_owner_id or owner_id)
-            and str(user_id) != str(workspace_owner_id or owner_id)
-        )
 
         render_prompt = partial(
             self._build_system_prompt,
@@ -1856,7 +1849,8 @@ class AgentBuilder:
                 short_thread_id=short_thread_id,
                 store=store,
                 # The workflow store the file tools mount (``workflow_fs``).
-                user_id=owner_id,
+                # DALTON-HOOK(colleague-access): skip owner's saved workflows when workflow_fs is closed
+                user_id=owner_id if gates.workflow_fs else None,
                 prebuilt_workflows=get_prebuilt_workflows(),
                 # DALTON-HOOK(workflow-discovered-tools): pass workspace MCP registry
                 # for server-side tool discovery in topic-research when bridge is off.

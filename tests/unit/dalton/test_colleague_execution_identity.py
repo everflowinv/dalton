@@ -811,7 +811,6 @@ async def test_phase1_c3_cross_user_automations_backend_read_only_and_unit_file_
     and direct AutomationFile commits refuse managed tasks by non-lead users."""
     from unittest.mock import create_autospec
     from src.server.agent_files.automations import AutomationsBackend
-    from src.server.agent_files.db_json_route import UserDataValidationError
     from harness.agent.backends.langgraph_store import ReadOnlyStoreError
     from harness.agent.backends.sandbox import SandboxBackend
     from harness.agent.filesystem_routes import IdentityGates, build_filesystem_backend
@@ -824,47 +823,31 @@ async def test_phase1_c3_cross_user_automations_backend_read_only_and_unit_file_
     sb.computer_root = "/ws"
     sb.normalize_path.side_effect = lambda p: p
 
-    # Cross-user colleague session: AutomationsBackend keeps owner _user_id but refuses writes
+    from src.dalton.colleague_gates import narrow_gates_for_colleague
+
+    # Narrowed cross-user colleague session: AutomationsBackend is not mounted at all
     composite, _baseline = build_filesystem_backend(
         backend=sb,
-        gates=IdentityGates(
-            user_memory=False,
-            workspace_memory=False,
-            user_data=True,
-            workflow=False,
-            workflow_fs=False,
-            workflow_tool=False,
-            channels=False,
+        gates=narrow_gates_for_colleague(
+            IdentityGates(
+                user_memory=False,
+                workspace_memory=False,
+                user_data=True,
+                workflow=False,
+                workflow_fs=False,
+                workflow_tool=False,
+                channels=False,
+            ),
+            is_cross_user=True,
         ),
         store=object(),
         user_id="u-caller-a",
         workspace_owner_id="u-owner-b",
         workspace_id="11111111-1111-1111-1111-111111111111",
     )
-    auto_route = next(
-        r for r in getattr(composite, "_routes", []) if isinstance(r, AutomationsBackend)
+    assert not any(
+        isinstance(r, AutomationsBackend) for r in getattr(composite, "_routes", [])
     )
-    assert auto_route._user_id == "u-owner-b"
-    assert auto_route.is_writable("/ws/.agents/user/automations/dalton-nvda-watch.json") is False
-    assert auto_route.is_writable("/ws/.agents/user/automations") is False
-
-    with pytest.raises(UserDataValidationError, match="dalton_schedule_automation"):
-        await auto_route.awrite_text(
-            "/ws/.agents/user/automations/dalton-nvda-watch.json",
-            "{}",
-        )
-
-    with pytest.raises(ReadOnlyStoreError, match="dalton_schedule_automation"):
-        await auto_route.adelete_versioned("/ws/.agents/user/automations/dalton-nvda-watch.json")
-    with pytest.raises(ReadOnlyStoreError, match="dalton_schedule_automation"):
-        await auto_route.arename_versioned(
-            "/ws/.agents/user/automations/a.json",
-            "/ws/.agents/user/automations/b.json",
-        )
-    with pytest.raises(UserDataValidationError, match="dalton_schedule_automation"):
-        await auto_route.awrite_versioned(
-            "/ws/.agents/user/automations/dalton-nvda-watch.json", "{}", None
-        )
 
     # AutomationFile.commit blocks direct file writes for managed unit tasks for ALL users (owner & lead)
     monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)

@@ -258,30 +258,16 @@ class LivefsTree:
         self._context = replace(context or CallContext(), computer_id=identity.computer_id)
         self._layout = SandboxLayout.for_root(identity.root_dir)
         self._built: dict[_Scope, CompositeFilesystemBackend | None] = {}
-        # DALTON-HOOK(colleague-access): fallback cross-user lock when CallContext is missing during an active cross-user run
-        self._force_cross_user_read_only = False
-        self._missing_context_checked = False
+        self._narrowed: bool | None = None  # DALTON-HOOK(colleague-access): unknown until a request asks
 
-    async def _ensure_mutation_guard(self) -> None:
-        """When CallContext lacks caller_user_id, lock user-data routes read-only
-        if this computer currently has any active cross-user run in Postgres."""
-        # DALTON-HOOK(colleague-access): only engage fallback cross-user DB guard when colleague sharing auth is enabled
-        from src.dalton.settings import is_dalton_sharing_auth_enabled
+    # DALTON-HOOK(colleague-access): a call naming no caller is narrowed while a colleague's run is active
+    async def _ensure_access_guard(self) -> None:
+        if self._narrowed is None:
+            from src.dalton.colleague_gates import livefs_needs_narrowing
 
-        if not is_dalton_sharing_auth_enabled():
-            return
-        if self._context.caller_user_id or self._missing_context_checked:
-            return
-        self._missing_context_checked = True
-        from src.dalton.colleague_outbound_guard import (
-            computer_has_active_cross_user_run,
-        )
-
-        if await computer_has_active_cross_user_run(
-            self._identity.computer_id, self._identity.user_id
-        ):
-            self._force_cross_user_read_only = True
-            self._built.clear()
+            self._narrowed = await livefs_needs_narrowing(
+                self._identity.computer_id, self._identity.user_id, self._context.caller_user_id
+            )
 
     def _route_for(self, scope: _Scope, path: str) -> Any:
         # Built on first use, which past threads never make.
@@ -293,24 +279,10 @@ class LivefsTree:
         return found if getattr(found, "mountable", True) else None
 
     def _build(self, scope: _Scope) -> CompositeFilesystemBackend | None:
-        # DALTON-HOOK(colleague-access): enforce cross-user read-only only when colleague sharing auth is enabled
-        from src.dalton.settings import is_dalton_sharing_auth_enabled
-
+        # DALTON-HOOK(colleague-access): resolve cross-user identity and narrow owner-personal gates in Dalton
+        from src.dalton.colleague_gates import narrow_gates_for_colleague, resolve_livefs_identity
         owner_user_id = self._identity.user_id
-        sharing_auth_enabled = is_dalton_sharing_auth_enabled()
-        caller_uid = self._context.caller_user_id if sharing_auth_enabled else None
-        explicit_cross_user = bool(caller_uid and str(caller_uid) != str(owner_user_id))
-        force_ro = sharing_auth_enabled and self._force_cross_user_read_only
-        is_cross_user = explicit_cross_user or force_ro
-        effective_uid = (
-            str(caller_uid)
-            if explicit_cross_user
-            else (
-                "__cross_user_active__"
-                if force_ro
-                else owner_user_id
-            )
-        )
+        is_cross_user, effective_uid = resolve_livefs_identity(owner_user_id, self._context.caller_user_id, bool(self._narrowed))
         gates = resolve_identity_gates(
             store=self._store,
             user_id=owner_user_id,
@@ -318,6 +290,7 @@ class LivefsTree:
             workspace_id=scope.workspace_id,
             disable_subagents=True,
         )
+        gates = narrow_gates_for_colleague(gates, is_cross_user=is_cross_user)  # DALTON-HOOK(colleague-access)
         backend, _ = build_filesystem_backend(
             backend=_PathOnlySandbox(self._layout.root),
             gates=gates,
@@ -453,10 +426,12 @@ class LivefsTree:
         return links
 
     async def list(self, path: str) -> Listing:
+        await self._ensure_access_guard()  # DALTON-HOOK(colleague-access)
         node = await self._node(path)
         if isinstance(node, Directory):
+            from src.dalton.colleague_gates import is_structural_dir_cacheable  # DALTON-HOOK(colleague-access)
             entries = [{"name": name, "type": "dir"} for name in node.names]
-            return Listing(entries, False, True, {})
+            return Listing(entries, False, is_structural_dir_cacheable(_segments(path)), {})  # DALTON-HOOK(colleague-access)
         route = node.route
         with _answering(node.path):
             tree = None
@@ -479,6 +454,7 @@ class LivefsTree:
 
     async def read(self, path: str) -> tuple[str, str, str]:
         """Content, version and the sandbox path the agent knows it by."""
+        await self._ensure_access_guard()  # DALTON-HOOK(colleague-access)
         node = await self._file(path)
         with _answering(node.path):
             served = await node.route.read(node.path)
@@ -498,7 +474,7 @@ class LivefsTree:
         version it read, or that there was none, so a save never lands over
         a change the caller did not see."""
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
-        await self._ensure_mutation_guard()
+        await self._ensure_access_guard()
         node = await self._file(path)
         with _answering(node.path):
             if len(data) > MAX_FILE_BYTES:
@@ -537,7 +513,7 @@ class LivefsTree:
         """The path deleted, and what the delete changed, for a file that
         reports that."""
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
-        await self._ensure_mutation_guard()
+        await self._ensure_access_guard()
         node = await self._file(path)
         with _answering(node.path):
             removed = await node.route.delete(node.path)
@@ -554,7 +530,7 @@ class LivefsTree:
         returns what the move changed, as ``write`` does.
         """
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
-        await self._ensure_mutation_guard()
+        await self._ensure_access_guard()
         source = await self._file(path)
         target = await self._file(to)
         if source.path == target.path:
