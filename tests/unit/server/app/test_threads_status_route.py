@@ -62,7 +62,9 @@ async def test_status_full_path_threads_is_shared(threads_client):
     # DALTON-HOOK(chat-large-upload): the owner status also reads durable failed steers.
     # A fresh conversation pool is created closed, so the real query cannot run here.
     failed = create_autospec(list_failed_steers_for_status, return_value=[])
+    suggestion = AsyncMock(return_value={"run_id": "run-1", "text": "Plot both."})
     with (
+        patch("src.server.services.prompt_suggestion.store.read", suggestion),
         patch("src.server.database.conversation.get_thread_auth_meta", meta),
         patch("src.server.services.thread_status.read_thread_runtime_status", full),
         patch(
@@ -79,6 +81,8 @@ async def test_status_full_path_threads_is_shared(threads_client):
 
     assert resp.status_code == 200
     full.assert_awaited_once_with(TID, is_shared=True, user_id=CALLER)
+    assert resp.json()["prompt_suggestion"] == {"run_id": "run-1", "text": "Plot both."}
+    suggestion.assert_awaited_once_with(TID, CALLER)
 
 
 @pytest.mark.asyncio

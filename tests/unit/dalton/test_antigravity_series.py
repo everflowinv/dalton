@@ -589,6 +589,7 @@ async def test_resolve_llm_config_antigravity_dispatch_effort_respects_policy(mo
 
     class _FakeBaseConfig:
         def __init__(self):
+            self.prompt_suggestions = SimpleNamespace(context=None)
             self.llm = LLMConfig(name="gemini-4-neon-low-oauth")
             self.llm_client = None
             self.compaction = SimpleNamespace(native=True, cold_compact_tokens=None, profile="expansive", token_threshold=100_000)

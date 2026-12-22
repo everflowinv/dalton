@@ -443,6 +443,7 @@ async def astream_agent_workflow(
                 owner_id=route.owner_id,
                 chief_of_staff=route.role == "chief_of_staff",
                 timezone=request.timezone,
+                reply_model=request.llm_model,
             ) as comments:
                 request, user_input = await comments.take(
                     request,
@@ -1376,6 +1377,7 @@ async def astream_agent_workflow(
             user_id=user_id,
             message=user_input,
             timezone=request.timezone,
+            reply_model=config.llm.name if config.llm else None,
         )
 
         # DALTON-HOOK(chat-large-upload): ensure retained chat uploads exist on disk for future turns

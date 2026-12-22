@@ -34,6 +34,7 @@ from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
+from src.server.services.prompt_suggestion import store as prompt_suggestion_store
 # DALTON-HOOK(colleague-dispatch): retain Access, turn_access and thread_access for foreign-thread write authorization
 from src.server.services.shared_workspaces.access import (
     Access,
@@ -2109,6 +2110,8 @@ async def get_thread_status(
         status["pending_steers"] = await steers_db.list_pending_steers(thread_id)
     # DALTON-HOOK(chat-large-upload): expose durable failed steers so open clients reconcile post-run_end parked failures
     status["failed_steers"] = await steers_db.list_failed_steers_for_status(thread_id)
+    # The caller's own: a suggestion is written in one person's voice.
+    status["prompt_suggestion"] = await prompt_suggestion_store.read(thread_id, x_user_id)
     return status
 
 

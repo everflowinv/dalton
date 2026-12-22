@@ -655,7 +655,8 @@ async def test_a_report_naming_another_accounts_tunnel_is_refused_not_taken_over
 
 
 @pytest.mark.asyncio
-async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch):
+@pytest.mark.parametrize("advertise", [False, True])
+async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch, advertise):
     """Else a token someone else saw mints a tunnel per key they make up."""
     monkeypatch.setattr(flow, "tunnels_enabled", lambda: True)
     monkeypatch.setattr(
@@ -675,13 +676,37 @@ async def test_a_tunnel_is_handed_out_for_one_key_per_attempt(redis, monkeypatch
         form = ComputerSSHTunnelRequest(public_key=f"{key} tunnel", hostname="box")
         return flow.issue_tunnel("abc", form)
 
+    monkeypatch.setenv("SSH_GATEWAY_WSS", "1" if advertise else "0")
     first = await ask(_KEY)
+    assert ("gateway_wss=1" in first[1].splitlines()) == advertise
 
     assert first[0] == 200 and f"tunnel_id={_TUNNEL}" in first[1]
     # Asked again, as by a retried request: the same tunnel.
     assert await ask(_KEY) == first
     assert await ask(_SECOND_KEY) == (409, flow._ANOTHER_TUNNEL_KEY)
     assert upsert.await_count == 2
+
+    # A retry can reuse the ID and receive a different offer during rollout.
+    monkeypatch.setenv("SSH_GATEWAY_WSS", "0" if advertise else "1")
+    second = await ask(_KEY)
+    assert ("gateway_wss=1" in second[1].splitlines()) != advertise
+    monkeypatch.setattr(dial, "gateway_public_address", flow.gateway_public_address)
+    pairing = await state.load("abc")
+    # Confirm the first offer, regardless of which worker handed out the second.
+    report = _report(
+        user="ubuntu",
+        tunnel_only="1",
+        tunnel_id=_TUNNEL,
+        gateway_wss="1" if advertise else "",
+    )
+    result = await flow._settle(
+        pairing,
+        dial.parse_report(report, []),
+        None,
+        _missed("not_connected"),
+        tunnel_id=_TUNNEL,
+    )
+    assert ("443" in result.error.message) == advertise
 
 
 @pytest.mark.asyncio
@@ -1107,3 +1132,17 @@ def test_a_pairing_is_reached_by_helper_tunnel_or_dial(fields, tunnel_id, path, 
     state._log_failed(pairing, "unreachable")
 
     assert f" path={path} " in caplog.records[-1].getMessage()
+
+
+@pytest.mark.parametrize("enabled,helper", [(True, True), (False, True), (True, False)])
+def test_pairing_explains_only_available_gateway_routes(monkeypatch, enabled, helper):
+    monkeypatch.setattr(
+        dial, "gateway_public_address", lambda: GatewayAddress("gw.example.org", 2022)
+    )
+    issue = dial.diagnosis(
+        _machine(tunnel_only=helper, gateway_wss=enabled),
+        _missed("not_connected"),
+        tunneled=True,
+    )
+    assert "2022" in issue.message
+    assert ("443" in issue.message) == (enabled and helper)

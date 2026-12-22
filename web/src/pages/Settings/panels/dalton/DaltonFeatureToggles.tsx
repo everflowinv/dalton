@@ -7,6 +7,7 @@ import { useSaveFailureToast } from '../usePreferenceWrite';
 import { settableFeature, type GeneralFeature } from './featureToggles';
 
 const TOGGLES: readonly { feature: GeneralFeature; groupKey: string }[] = [
+  { feature: 'prompt_suggestions', groupKey: 'settings:features.groups.chat.title' },
   { feature: 'wakeups', groupKey: 'settings:dalton.wakeupsGroup' },
   { feature: 'scratchpad', groupKey: 'settings:features.groups.long_threads.title' },
 ];

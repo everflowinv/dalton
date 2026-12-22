@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, useMemo } from 'react'; // DALTON-HOOK(composer-drafts): useLayoutEffect keeps the failure-restore trampoline current
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useImperativeHandle, useMemo } from 'react'; // DALTON-HOOK(composer-drafts): useLayoutEffect keeps the failure-restore trampoline current
+import { flushSync } from 'react-dom';
 import { Plus, ChartCandlestick } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,6 +40,7 @@ import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from '
 import {
   ComposerAttachments, ComposerChips, DraftTokenLayer, DropOverlay, FilesHoldHint, SendStopButton, ToolbarOverflowMenu, VoiceButton, VoiceOverlay,
 } from './chat-input.composerParts';
+import { ComposerSuggestion, suggestionKeyAction } from './chat-input.suggestion';
 import { ChatInputModelMenu, ModelTriggerMeasure } from './chat-input.modelMenu';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { NoticePopover, type ComposerNotices } from './chat-input.notices';
@@ -128,6 +130,10 @@ export interface ChatInputProps {
   isCompacting?: boolean;
   onStop?: () => void;
   placeholder?: string;
+  /** A predicted next message, offered in the empty box in the placeholder's
+   *  place: Tab or Right Arrow writes it there, Escape calls the dismissal. */
+  suggestion?: string | null;
+  onDismissSuggestion?: () => void;
   files?: string[];
   /** Where the send goes. With `onScopeChange` the toolbar offers the scope
    *  picker. */
@@ -263,6 +269,8 @@ function ChatInput({
   isCompacting = false,
   onStop,
   placeholder,
+  suggestion = null,
+  onDismissSuggestion,
   files: workspaceFiles = [],
   // Scope picker
   scope,
@@ -996,6 +1004,19 @@ function ChatInput({
   const filesHold = aside !== '' && (uploadsHold || restoringFiles);
   const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
 
+  // Only over a box with nothing in it at all, and only where a send would
+  // start the turn the suggestion is for.
+  const suggestionId = useId();
+  const offered = suggestion && message === '' && !hasContent && slashCommands.length === 0 && !restoringFiles
+    && !disabled && !sendHeld && !isLoading && !isCompacting && !isListening ? suggestion : null;
+  const acceptSuggestion = useCallback(() => {
+    const field = textareaRef.current;
+    if (!offered || !field) return;
+    flushSync(() => setMessage(offered));
+    focusWithoutRing(field);
+    field.setSelectionRange(offered.length, offered.length);
+  }, [offered, setMessage]); // DALTON-HOOK(composer-drafts)
+
   const takeSend = useCallback((dispatch?: (send: ComposerSend, totalBeforeTake: number) => void): ComposerSend | null => {
     if (!textareaRef.current || !canSend) return null;
     // A bare /btw opens an empty composer. Keep chips, files and widget
@@ -1146,6 +1167,14 @@ function ChatInput({
     if (mentionKeyDown(e)) return;
     if (tokenKeyDown(e)) return;
 
+    const suggestionAction = offered ? suggestionKeyAction(e) : null;
+    if (suggestionAction) {
+      e.preventDefault();
+      if (suggestionAction === 'accept') acceptSuggestion();
+      else onDismissSuggestion?.();
+      return;
+    }
+
     if (e.key === 'Enter' && !mentionsOpen) {
       // Cmd/Ctrl+Enter inserts a newline at the cursor (browsers suppress this by default)
       if (e.metaKey || e.ctrlKey) {
@@ -1169,7 +1198,7 @@ function ChatInput({
       }
     }
   // DALTON-HOOK(composer-drafts): include setMessage from useComposerDraft
-  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, mentionsOpen, handleSend, isListening, stopListening, message, setMessage]);
+  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, offered, acceptSuggestion, onDismissSuggestion, mentionsOpen, handleSend, isListening, stopListening, message, setMessage]);
 
   /* --- Progressive toolbar folding ---
    *
@@ -1451,6 +1480,14 @@ function ChatInput({
               onWheel={(e) => { if (textareaRef.current) textareaRef.current.scrollTop += e.deltaY; }}
               className={`font-content ${isMobile ? 'text-base' : 'text-sm'} leading-relaxed transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
             />
+            {offered && (
+              <ComposerSuggestion
+                id={suggestionId}
+                text={offered}
+                onAccept={acceptSuggestion}
+                className={cn('font-content', isMobile ? 'text-base' : 'text-sm', 'leading-relaxed')}
+              />
+            )}
             <textarea
               ref={textareaRef}
               value={message}
@@ -1472,7 +1509,8 @@ function ChatInput({
               // Named apart from the placeholder, which says what state the
               // thread is in and is empty while listening.
               aria-label={t("chatView:chat.composer.messageLabel")}
-              placeholder={isListening || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
+              aria-describedby={offered ? suggestionId : undefined}
+              placeholder={isListening || offered || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}
               disabled={disabled}

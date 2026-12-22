@@ -2,7 +2,7 @@ import type { FeatureState } from '@/types/api';
 import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
 
 /** The feature switches General carries while Experiments stays hidden. */
-export type GeneralFeature = 'wakeups' | 'scratchpad';
+export type GeneralFeature = 'wakeups' | 'scratchpad' | 'prompt_suggestions';
 
 /** The feature's flag when the person may switch it themselves: listed (on for
  *  the deployment), on a gate a person sets, and not set by the organization. */
@@ -36,5 +36,13 @@ export const DALTON_FEATURE_TOGGLE_SETTINGS = {
     descKey: 'settings:dalton.scratchpadDesc',
     keywords: '草稿本 草稿区 笔记 长对话 scratchpad notes long threads',
     visibleWhen: showsFeatureToggle('scratchpad'),
+  },
+  prompt_suggestions: {
+    section: 'general',
+    anchor: 'prompt-suggestions',
+    labelKey: 'settings:dalton.promptSuggestionsLabel',
+    descKey: 'settings:dalton.promptSuggestionsDesc',
+    keywords: '下一条消息建议 预测下一句 输入框 suggested next message suggestion',
+    visibleWhen: showsFeatureToggle('prompt_suggestions'),
   },
 } as const;

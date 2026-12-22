@@ -18,18 +18,19 @@ Two code paths:
   whenever ``credential_source`` is not OAUTH or BYOK (i.e. the user's own
   credential did NOT pay for the call). This fires for both the eager-PLATFORM
   case (``llm_client`` already set by resolver) and the lazy-NONE case
-  (``llm_client`` is None → ``create_llm`` fallback). It is the seam a future
-  deduction hook will read.
+  (``llm_client`` is None → ``create_llm`` fallback).
 
 Its callers include thread titles, the insight service, and MCP server
 descriptions. The interface accepts both structured
 (``response_schema=Type[BaseModel]``) and free-form (``response_schema=None``)
-modes; ``return_token_usage`` is plumbed through so a single billing hook
-can land here later.
+modes. A caller working for one thread names it (``between_turns``), which
+records the call's usage there; the rest are recorded nowhere yet, since a
+usage row names a thread.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Literal, Type, TypeVar
 
@@ -38,7 +39,9 @@ from pydantic import BaseModel
 from harness.config.agent import CredentialSource
 # DALTON-HOOK(complete-parse-failure-billing): mark collector active before credential/config resolution.
 from src.llms.api_call import make_api_call, mark_api_call_tracking_active
+from src.llms.content_utils import format_llm_content
 from src.llms.llm import create_llm
+from src.server.services.persistence.between_turns import BetweenTurns, recorded
 # DALTON-HOOK(background-effort-low): default system Background-slot calls to low effort.
 from .config import background_default_effort, resolve_llm_config, slot_model
 
@@ -93,11 +96,15 @@ class LLMService:
         return_token_usage: bool = False,
         # DALTON-HOOK(workspace-dedup): opt-in guard to ignore user custom models/providers and use built-in catalog entries only.
         ignore_custom_models: bool = False,
+        between_turns: BetweenTurns | None = None,
     ) -> Any:
         """Run a single-shot LLM call.
 
+        ``between_turns`` names the thread the call is made for, which its
+        usage is then recorded on; without it the call is recorded nowhere.
+
         Returns:
-            - ``response_schema=None`` → raw string content.
+            - ``response_schema=None`` → the answer's text, without its reasoning.
             - ``response_schema=MyModel`` → validated pydantic instance.
             - ``return_token_usage=True`` → ``(response, token_usage_dict)`` tuple.
         """
@@ -175,4 +182,15 @@ class LLMService:
                 disable_tracing=disable_tracing,
             )
 
-        return await call_with_oauth_refresh(llm, _call)
+        async with (
+            recorded(between_turns, user_id, traced=not disable_tracing)
+            if between_turns and user_id else contextlib.nullcontext()
+        ):
+            answer = await call_with_oauth_refresh(llm, _call)
+        if response_schema is not None:
+            return answer
+        # A model that reasons answers in blocks, its reasoning among them.
+        if return_token_usage:
+            content, usage = answer
+            return format_llm_content(content)["text"], usage
+        return format_llm_content(answer)["text"]

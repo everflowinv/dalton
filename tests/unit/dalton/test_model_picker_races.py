@@ -626,6 +626,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
 
     class _BaseCfg:
         def __init__(self):
+            self.prompt_suggestions = SimpleNamespace(context=None)
             self.llm = LLMConfig(name="gpt-6.2-sol")
             self.llm_client = None
             self.compaction = SimpleNamespace(

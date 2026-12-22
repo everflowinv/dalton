@@ -4,6 +4,7 @@
  */
 import { edgeBlockOf } from '@/api/errors';
 import { authSessionCheck } from '@/lib/authResets';
+import type { PromptSuggestion } from '@/lib/promptSuggestions';
 import { api } from '@/api/client';
 import { writePackContext, type PackRequestContext } from '@/packs/wire';
 import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
@@ -375,6 +376,8 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   // DALTON-HOOK(chat-large-upload): durable failed_steers exposed on workflow status response
   // Permanently failed steers (e.g. revoked or deleted attachment on a parked steer).
   failed_steers?: Record<string, unknown>[];
+  // The next message predicted for this user after the thread's latest run.
+  prompt_suggestion?: PromptSuggestion | null;
   [key: string]: unknown;
 };
 
