@@ -2689,7 +2689,7 @@ async def _authorize_grant(grant_token: str) -> tuple[MonitorRecord, str]:
 
     # 应用内 grant（/monitors/g/{grant}/*）对停用所有者保守拒绝。匿名公开入口
     # （/monitors/public/{slug}*）只看 visibility == "public"，不随所有者停用下线；
-    # Dalton 以 OSS 模式运行（teams 关闭），read_standing 不会返回停用。
+    # 多用户认证下已移除的内部/管理员成员会经 src/dalton/org_identity.py 返回停用状态。
     if (
         not is_company_system_user(monitor.owner_user_id)
         and (

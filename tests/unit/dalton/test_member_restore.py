@@ -248,7 +248,7 @@ class RestoreFakeDB:
                 return rows
 
             # Active removal phase lookup by target_user_id
-            if "select phase from dalton_member_removals where target_user_id = %s" in low:
+            if "select phase, previous_tier from dalton_member_removals where target_user_id = %s" in low:
                 db.events.append("sql:check_active_removal")
                 uid = str(params[0])
                 for r in db.removals.values():
@@ -258,7 +258,7 @@ class RestoreFakeDB:
                         "trashed",
                         "purging",
                     ):
-                        return [{"phase": r["phase"]}]
+                        return [{"phase": r["phase"], "previous_tier": r.get("previous_tier")}]
                 return []
 
             # Active removal phase lookup by email_snapshot

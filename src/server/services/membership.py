@@ -41,7 +41,10 @@ MEMBERSHIP_ACCOUNT_KEYS = ("org", "groups", "features", "policy", "connectors", 
 def teams_door_open() -> bool:
     """Whether the account is read for anyone at all, answered without a read,
     so a caller can skip work it would only throw away."""
-    return is_feature_enabled_system("teams") and platform_client.platform_gating_active()
+    # DALTON-HOOK(org-identity): open the org door when Dalton multi-user auth is active
+    from src.dalton.org_identity import is_dalton_org_identity_active
+
+    return (is_feature_enabled_system("teams") and platform_client.platform_gating_active()) or is_dalton_org_identity_active()
 
 
 # With the ``teams`` door open the read declares the account contract, and the

@@ -881,12 +881,18 @@ async def is_internal_or_admin(user_id: str | None, *, conn: Any = None) -> bool
     return tier in ("admin", "internal")
 
 
-async def classify_owner_tier(owner_id: str | None, *, conn: Any = None) -> OwnerTier:
+async def classify_owner_tier(
+    owner_id: str | None,
+    *,
+    conn: Any = None,
+    bypass_cache: bool = False,
+) -> OwnerTier:
     """Strictly classify a resource owner via single-query ``users LEFT JOIN dalton_user_roles``.
 
     - Role row present -> ``r.tier`` (positive hits cached 5s with fence when ``conn is None``).
     - No role row + ``users`` row with non-empty email -> ``'external'`` (not cached).
     - No ``users`` row, empty email, or DB failure -> ``'unknown'`` (not cached).
+    - ``bypass_cache=True`` skips reading the process-local cache while still using the fenced store.
     """
     uid = str(owner_id or "").strip()
     if not uid:
@@ -895,7 +901,7 @@ async def classify_owner_tier(owner_id: str | None, *, conn: Any = None) -> Owne
         return "company"
     if dalton_settings.is_dalton_single_user_oss_mode():
         return "admin"
-    if conn is None:
+    if conn is None and not bypass_cache:
         cached = _get_cached_role(uid)
         if cached is not None:
             return cached

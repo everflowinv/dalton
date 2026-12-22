@@ -471,6 +471,13 @@ class TestPluginToggleThreeWayConsistency:
         conn_factory = store.make_connection_factory()
         monkeypatch.setattr(account_disables_db, "get_db_connection", conn_factory)
         monkeypatch.setattr(pdo_mod, "get_db_connection", conn_factory)
+        from src.dalton.auth import roles as roles_db
+
+        monkeypatch.setattr(
+            roles_db,
+            "get_owner_tier_row",
+            create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "member@example.com", True)),
+        )
 
         async def _record_bump(_cur: Any, uid: str) -> None:
             store.version_bumps.append(uid)

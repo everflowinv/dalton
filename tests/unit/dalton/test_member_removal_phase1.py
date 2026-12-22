@@ -512,7 +512,7 @@ class Phase1FakeDB:
                     return cur
 
                 # --- dalton_member_removals ---
-                if "SELECT phase FROM dalton_member_removals WHERE target_user_id = %s" in sql:
+                if "SELECT phase, previous_tier FROM dalton_member_removals WHERE target_user_id = %s" in sql:
                     uid = str(params[0])
                     allowed = (
                         member_removals_db.UUID_BLOCKING_PHASE_SET
@@ -521,7 +521,7 @@ class Phase1FakeDB:
                     )
                     for r in db.removals:
                         if r["target_user_id"] == uid and r["phase"] in allowed:
-                            cur._rows = [{"phase": r["phase"]}]
+                            cur._rows = [{"phase": r["phase"], "previous_tier": r.get("previous_tier")}]
                             break
                     return cur
                 if "SELECT phase FROM dalton_member_removals WHERE email_snapshot = LOWER(BTRIM(%s))" in sql:

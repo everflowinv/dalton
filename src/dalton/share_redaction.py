@@ -473,7 +473,6 @@ async def resolve_thread_share_audience_policy(
     """
     from src.dalton.auth_guards import raise_external_member_forbidden
     from src.server.app.threads import sharing as sharing_app
-    from src.server.services.membership import teams_door_open
     from src.server.services.share_audience import (
         ORGANIZATION,
         refuse_public_link_of,
@@ -504,7 +503,7 @@ async def resolve_thread_share_audience_policy(
     if chosen == ORGANIZATION:
         if external_caller:
             raise_external_member_forbidden(EXTERNAL_ORG_SHARE_FORBIDDEN_DETAIL)
-        if has_explicit_audience and (not two_tier_active or teams_door_open()):
+        if has_explicit_audience:
             await require_members_audience(owner_id)
         return request_permissions
     if is_shared:

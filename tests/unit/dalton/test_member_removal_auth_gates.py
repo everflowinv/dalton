@@ -1050,19 +1050,19 @@ async def test_member_removal_cache_monotonic_fence_blocks_stale_backfill(
     db_started = asyncio.Event()
     calls = 0
 
-    async def _slow_phase(user_id: str, *, conn: Any = None) -> str | None:
+    async def _slow_phase(user_id: str, *, conn: Any = None) -> tuple[str | None, str | None]:
         nonlocal calls
         calls += 1
         if calls == 1:
             db_started.set()
             await db_gate.wait()
-            return None  # stale snapshot read before removal committed
-        return "trashed"
+            return None, None  # stale snapshot read before removal committed
+        return "trashed", "internal"
 
     monkeypatch.setattr(
         member_removals_db,
-        "get_active_removal_phase",
-        create_autospec(member_removals_db.get_active_removal_phase, side_effect=_slow_phase),
+        "get_active_removal_state",
+        create_autospec(member_removals_db.get_active_removal_state, side_effect=_slow_phase),
     )
 
     # Start read at t=200.0
@@ -1159,7 +1159,7 @@ async def test_redis_publish_and_user_roles_channel_propagation(
     assert published == [(removal_state.MEMBER_REMOVAL_CHANGED_CHANNEL, MEMBER_ID)]
 
     # Populate both caches, then fire access_tiers.handle_user_roles_changed_message
-    removal_state._removal_cache[MEMBER_ID] = (None, 1e12)
+    removal_state._removal_cache[MEMBER_ID] = ((None, None), 1e12)
     invites_mod.record_team_member_cached("member@example.com")
     wake = asyncio.Event()
     removal_state.register_revocation_wake_event(MEMBER_ID, wake)

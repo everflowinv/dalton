@@ -387,7 +387,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     });
   });
 
-  it('states a team audience without offering teams, and sends the link state it showed', async () => {
+  it('sends the link state it was opened on', async () => {
     const record: Artifact = {
       ...ARTIFACT,
       revision: 3,
@@ -404,8 +404,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     renderWithProviders(<PublishDialog open workspaceId="ws-1" path={record.path} onClose={() => {}} />);
     const publish = await screen.findByRole('button', { name: 'Publish' });
     await waitFor(() => expect(publish).toBeEnabled());
-    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).not.toContain('t-1');
-    expect(screen.getByText(/Research/)).toBeInTheDocument();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
     await user.click(publish);
     expect(mockPublishMonitor).toHaveBeenCalledWith(
       expect.objectContaining({ shown: { revision: 3, audience: 'team', team_id: 't-1' } }),

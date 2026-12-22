@@ -2,7 +2,7 @@
 // live caller identity verification, colleague auto-publish pause CAS tokens,
 // and upstream LinkShown optimistic concurrency check.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Check, Copy, ExternalLink, Link2, Lock, Users } from 'lucide-react';
+import { Check, Copy, ExternalLink, Link2, Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -70,7 +70,6 @@ import { isHtmlFile } from '@/pages/ChatAgent/utils/filePaths';
 import type {
   Artifact,
   ArtifactStatus,
-  AudienceChoice,
   ShareFileEntry,
   Workspace,
   WorkspacesResponse,
@@ -85,7 +84,6 @@ import { useAccount } from '@/hooks/useAccount';
 import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { RULE } from '@/lib/accountRules';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
-import { AudiencePicker } from '@/components/organization/AudiencePicker';
 
 /** The server takes a label of 1 to 200 characters. */
 const LABEL_MAX = 200;
@@ -227,7 +225,7 @@ export function WorkspacePublishReview({
   const artifact = owned.record ?? null;
   const latestSeq = artifact?.latest_seq ?? 0;
   const visitorsAt = sharedSeq(artifact);
-  const { unshare, keepUpdated, audience: audienceChange } = useArtifactPublishing();
+  const { unshare, keepUpdated } = useArtifactPublishing();
   const changingList = useFileLeftOutPending(artifact?.artifact_id ?? '');
   const { setterName, orgT } = useAccount();
   const { copy, copiedCode } = useCopyShareLink();
@@ -354,7 +352,7 @@ export function WorkspacePublishReview({
     : null;
   const autoPublishPauseNotice = trackPublishResponsePause ? pauseNotice : null;
 
-  const busy = publishingMonitor || downgradingToOwn || unshare.isPending || keepUpdated.isPending || audienceChange.isPending;
+  const busy = publishingMonitor || downgradingToOwn || unshare.isPending || keepUpdated.isPending;
   useEffect(() => {
     onBusy(busy);
   }, [busy, onBusy]);
@@ -729,14 +727,6 @@ export function WorkspacePublishReview({
     if (artifact) void copy(artifact.code);
   };
 
-  const chooseAudience = (to: AudienceChoice) => {
-    const latest = identity.getLatestIdentity();
-    if (latest.isConfirming || latest.status !== 'ready' || latest.isExternal || !latest.canActAsOwner) return;
-    if (to.audience === 'public' && !latest.canPublishPublic) return;
-    if (!artifact || busy) return;
-    audienceChange.mutate({ artifact, to }, { onError: (err) => changeFailed(artifact, err) });
-  };
-
   const legacyRefused = shared && !!artifact?.legacy_refused;
   const publishStatus = resolvePublishStatus({
     unshareOnly,
@@ -982,27 +972,6 @@ export function WorkspacePublishReview({
               </Button>
             )}
           </div>
-          {!unshareOnly && !isExternal && identity.canActAsOwner && standing.picker && (
-            <div className="px-3 py-2.5" style={{ borderColor: 'var(--color-border-muted)' }}>
-              <AudiencePicker
-                {...standing.picker}
-                publicOffered={artifact?.audiences?.includes('public') !== false}
-                hideMembers={isExternal}
-                disabled={!artifact || busy || isIdentityBlocked}
-                onChange={(audience) => chooseAudience({ audience })}
-              />
-              {artifact?.audience === 'team' && (
-                <p className="mt-1.5 flex items-center gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} />
-                  <span className="min-w-0 wrap-anywhere">
-                    {artifact.team_name
-                      ? t('org:organization.share.audienceTeam', { team: artifact.team_name })
-                      : t('org:organization.share.audienceOtherTeam')}
-                  </span>
-                </p>
-              )}
-            </div>
-          )}
           {!unshareOnly && !isExternal && identity.canActAsOwner && !blocked && (
           <div
             className="flex flex-col gap-1.5 px-3 py-2.5"

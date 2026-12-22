@@ -57,6 +57,13 @@ def workspace_paused(workspace: dict[str, Any], *, workspace_id: str) -> bool:
     return True
 
 
+def artifact_is_public_audience(artifact: Artifact) -> bool:
+    """Return True when an artifact link is publicly reachable (not org-only)."""
+    from src.server.services.share_audience import PUBLIC, link_audience
+
+    return link_audience(artifact.audience) == PUBLIC
+
+
 async def allow_auto_update_artifact(
     artifact: Artifact,
     *,
@@ -88,7 +95,7 @@ async def allow_auto_update_artifact(
                 artifact.artifact_id,
             )
             return False
-    if artifact.shared and artifact.keep_updated:
+    if artifact.shared and artifact.keep_updated and artifact_is_public_audience(artifact):
         from src.dalton import access_tiers as _access_tiers
         from src.dalton.settings import is_dalton_multiuser_auth_enabled
 

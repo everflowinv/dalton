@@ -744,6 +744,10 @@ async def test_non_pm_delete_and_disconnect_forbidden_while_pm_allowed(
     assert cred_mod.is_credential_admin(SECOND_PM_ID) is True
     assert cred_mod.is_credential_admin(MEMBER_ID) is False
 
+    from src.dalton.auth import roles as roles_db
+
+    # Already an autospec double (wire_db_roster_doubles); only its answer changes.
+    roles_db.get_owner_tier_row.side_effect = lambda uid, *, conn=None: ("internal", "member@example.com", True)
     # Personal routes write strictly to caller's own row (owner_user_id=MEMBER_ID);
     # team routes write strictly to TEAM_OWNER_ID.
     monkeypatch.setattr(

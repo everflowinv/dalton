@@ -2193,6 +2193,10 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
             dalton_access_tiers.get_user_tier, side_effect=_tier_of
         ),
     )
+    from src.dalton.auth import roles as roles_db
+
+    # Already an autospec double (wire_db_roster_doubles); only its answer changes.
+    roles_db.get_owner_tier_row.side_effect = lambda uid, *, conn=None: ("external" if uid == external_u else "internal", f"{uid}@example.com", True)
 
     artifact_ext = artifacts_db.Artifact(
         kind="file",
