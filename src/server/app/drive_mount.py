@@ -36,6 +36,7 @@ from harness.core.sandbox.livefs_runtime.drive_protocol import (
 )
 from harness.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
 from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-kill-switch)
+from src.dalton import drive_support  # DALTON-HOOK(drive-no-mount)
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer
@@ -61,7 +62,8 @@ class _DriveMountGateRoute(APIRoute):
         original = super().get_route_handler()
 
         async def handler(request: Request) -> Response:
-            if not is_feature_enabled_system("drive"):
+            # DALTON-HOOK(drive-no-mount): refuse all Drive mount routes while computer mounts are off
+            if not drive_support.DRIVE_COMPUTER_MOUNT_ENABLED or not is_feature_enabled_system("drive"):
                 return JSONResponse(
                     {"code": "not_found", "message": "The Drive is off", "path": ""},
                     status_code=404,
@@ -94,32 +96,6 @@ _Change = Callable[[Space, Actor], Awaitable[tuple[dict[str, Any], Any]]]
 
 
 _caller = caller(DRIVE, "Drive")
-
-
-# DALTON-HOOK(colleague-access): refuse Drive mount endpoints when caller is not the computer owner
-async def _refuse_if_cross_user(
-    request: Request | None,
-    identity: LivefsIdentity,
-    context: CallContext | None = None,
-) -> None:
-    if context is None and request is not None:
-        call_id = outcomes.valid_call_id(request.headers.get(CALL_HEADER))
-        if call_id is not None:
-            context = await outcomes.call_context(identity.computer_id, call_id)
-    caller = getattr(context, "caller_user_id", None)
-    if caller and str(caller) != str(identity.user_id):
-        raise DriveError("not_found", "The Drive is off")
-    from src.dalton.settings import is_dalton_sharing_auth_enabled
-
-    if is_dalton_sharing_auth_enabled():
-        from src.dalton.colleague_outbound_guard import (
-            computer_has_active_cross_user_run,
-        )
-
-        if await computer_has_active_cross_user_run(
-            identity.computer_id, identity.user_id
-        ):
-            raise DriveError("not_found", "The Drive is off")
 
 
 def _error(exc: DriveError, path: str = "") -> JSONResponse:
@@ -222,8 +198,6 @@ async def _mutation(
     shown = drive_notices.shown(identity.root_dir, reach.folder, path)
 
     async def run(call_id: str | None, context: CallContext | None) -> tuple[dict[str, Any], Any]:
-        # DALTON-HOOK(colleague-access): refuse Drive mount mutations on cross-user calls
-        await _refuse_if_cross_user(request, identity, context)
         # Raised here, so the refusal is filed for the command as any is.
         fields, response = await change(reach.space(), _actor(identity, context, call_id, process))
         return {"path": shown, **fields}, response
@@ -283,14 +257,12 @@ async def _reach(identity: LivefsIdentity, space_ref: str) -> _Reach:
 
 
 @router.get("/spaces")
-async def list_spaces(request: Request, identity: LivefsIdentity = Depends(_caller)) -> Any:
+async def list_spaces(identity: LivefsIdentity = Depends(_caller)) -> Any:
     """Every space the user reaches, each by its id, which a team's rename
     leaves as it is, and shown as its folder; a knowledge base marked
     ``read_only``, since every change to it is refused but a publish. A
     shared computer also marks files granted read-only."""
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         found = await drive.open_spaces(identity.user_id, "all")
     except DriveError as exc:
         return _error(exc)
@@ -303,11 +275,9 @@ async def list_spaces(request: Request, identity: LivefsIdentity = Depends(_call
 
 @router.get("/manifest")
 async def manifest(
-    request: Request, space: str = Query(...), identity: LivefsIdentity = Depends(_caller)
+    space: str = Query(...), identity: LivefsIdentity = Depends(_caller)
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         # Read before the rows: a change between the two is in the rows and
         # comes again on the feed, which the daemon applies idempotently.
@@ -338,8 +308,6 @@ async def texts(
     holds in one answer, a page at a time, for a mount starting empty;
     otherwise the ``ids`` asked for, up to about ``TEXTS_MAX_BYTES``."""
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         ids: list[str] | None = None
         if not every:
@@ -372,8 +340,6 @@ async def content(
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         found = await drive.content_by_sha(sp, sha256)
     except DriveError as exc:
@@ -398,14 +364,11 @@ async def content(
 
 @router.get("/entry")
 async def entry(
-    request: Request,
     space: str = Query(...),
     path: str = Query(...),
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount reads on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         found = await drive.stat(sp, path)
     except DriveError as exc:
@@ -415,7 +378,6 @@ async def entry(
 
 @router.get("/changes")
 async def changes(
-    request: Request,
     space: str = Query(...),
     since: int = Query(0),
     wait: float = Query(0),
@@ -425,8 +387,6 @@ async def changes(
     # hand the server its own notices, and the host need not ask the computer.
     await drive_notices.mark_seen(identity.computer_id)
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount feed on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         found = await drive.changes(
             sp, since, wait=min(max(wait, 0.0), FEED_WAIT_S + 5), limit=CHANGES_LIMIT
@@ -450,8 +410,6 @@ async def notices(request: Request, identity: LivefsIdentity = Depends(_caller))
     """The daemon's notices about saves the server never answered
     (``drive_notices``), filed under their calls, each once."""
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount notices on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         if is_holder(identity.user_id):
             if not await drive.open_spaces(identity.user_id):
                 raise DriveError("not_found", "No such space")
@@ -633,7 +591,6 @@ async def _reaches_store(identity: LivefsIdentity) -> bool:
 
 @router.get("/source")
 async def source(
-    request: Request,
     space: str = Query(...),
     sha256: str = Query(...),
     identity: LivefsIdentity = Depends(_caller),
@@ -642,8 +599,6 @@ async def source(
     the store, or this endpoint's ``content``. Addressed by the bytes, so a
     reader keeps its version after the file changes."""
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount source lookup on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         found = await drive.content_by_sha(sp, sha256)
     except DriveError as exc:
@@ -701,8 +656,6 @@ async def begin_upload(
     shown = drive_notices.shown(identity.root_dir, reach.folder, path)
     size = None
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount uploads on cross-user calls
-        await _refuse_if_cross_user(request, identity, context)
         body = _model(UploadIn, await _json_body(request), {
             "path": path,
             "if_match": etag_of(request.headers.get("if-match")),
@@ -767,8 +720,6 @@ async def sign_upload_parts(
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount upload part signing on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         body = _model(UploadSignIn, await _json_body(request))
         sp = await drive.open(identity.user_id, space)
         return await uploads.sign(
@@ -787,8 +738,6 @@ async def send_upload_part(
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount upload part relay on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         return await uploads.relay_part(
             sp,
@@ -803,14 +752,9 @@ async def send_upload_part(
 
 @router.post("/uploads/{upload_id}/complete", status_code=202)
 async def complete_upload(
-    request: Request,
-    upload_id: str,
-    space: str = Query(...),
-    identity: LivefsIdentity = Depends(_caller),
+    upload_id: str, space: str = Query(...), identity: LivefsIdentity = Depends(_caller)
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount upload completion on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         out = await uploads.complete(sp, upload_id)
     except DriveError as exc:
@@ -820,14 +764,9 @@ async def complete_upload(
 
 @router.get("/uploads/{upload_id}")
 async def get_upload(
-    request: Request,
-    upload_id: str,
-    space: str = Query(...),
-    identity: LivefsIdentity = Depends(_caller),
+    upload_id: str, space: str = Query(...), identity: LivefsIdentity = Depends(_caller)
 ) -> Any:
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount upload polling on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         out = await uploads.poll(await uploads.owned(sp, upload_id))
     except DriveError as exc:
@@ -837,17 +776,12 @@ async def get_upload(
 
 @router.delete("/uploads/{upload_id}")
 async def cancel_upload(
-    request: Request,
-    upload_id: str,
-    space: str = Query(...),
-    identity: LivefsIdentity = Depends(_caller),
+    upload_id: str, space: str = Query(...), identity: LivefsIdentity = Depends(_caller)
 ) -> Any:
     """Ends the upload while it is sent or read back, so its version is
     never recorded: the status, ``aborted``. 409 ``upload_ended`` with its
     ``state`` once it has ended (``done``: the save stands)."""
     try:
-        # DALTON-HOOK(colleague-access): refuse Drive mount upload cancel on cross-user calls
-        await _refuse_if_cross_user(request, identity)
         sp = await drive.open(identity.user_id, space)
         out = await uploads.cancel(sp, upload_id, caller=identity.user_id)
     except DriveError as exc:

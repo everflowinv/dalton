@@ -208,7 +208,11 @@ def _dalton_reset_deployment_credential_snapshot(monkeypatch: pytest.MonkeyPatch
     dc_snapshot.reset_active_snapshot_for_test()
 
 
-from tests.unit.dalton.unit_fixtures import _dalton_reset_yahoo_cooldown, clean_search_env  # noqa: F401,E402  DALTON-HOOK(test-isolation)
+from tests.unit.dalton.unit_fixtures import (  # noqa: F401,E402  DALTON-HOOK(test-isolation)
+    _dalton_reset_yahoo_cooldown,
+    _enable_native_drive_mount_for_upstream_tests,
+    clean_search_env,
+)
 
 
 # DALTON-HOOK(wakeups): the skill and plugin listings read the reader's own

@@ -26,11 +26,11 @@ import hashlib
 import importlib.util
 import logging
 import re
-from contextlib import asynccontextmanager
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec
 
 import boto3
 import pytest
@@ -48,7 +48,7 @@ from harness.agent.tools import mount_guard
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox import drive_mount as core_drive_mount
 from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
-from harness.core.sandbox.livefs_mount import CallContext, MountOutcome
+from harness.core.sandbox.livefs_mount import CallContext
 from src.config import features as feature_catalog
 from src.config.features import (
     SystemFlag,
@@ -59,12 +59,17 @@ from src.config.models import FeatureFlagOverride, InfrastructureConfig
 from src.dalton.capabilities import check_drive_startup_guard
 from src.server.app import drive as drive_app
 from src.server.app import drive_mount as drive_mount_app
+from src.server.app import livefs as livefs_app
+from src.server.app import mount_calls
 from src.server.database.drive.records import Content, DriveError, Entry, Space
 from src.server.dependencies.principal import Principal, get_principal
+from src.server.services.computer_manager._livefs import LivefsMixin
+from src.server.services.computer_manager.manager import ComputerManager
 from src.server.services.drive import service as drive_service_mod
 from src.server.services.livefs import drive_mount as livefs_drive_mount
-from src.server.services.livefs import outcomes as livefs_outcomes
+from src.server.services.livefs import tokens as livefs_tokens
 from src.server.services.livefs.tokens import LivefsIdentity
+from src.server.services.livefs.tree import LivefsTree
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 LANGALPHA_DOC_DRIVE = (
@@ -438,151 +443,205 @@ async def test_mount_guard_blocks_colleague_shell_access_to_drive_even_when_on_d
 
 
 @pytest.mark.asyncio
-async def test_drive_mount_due_and_converge_block_and_unmount_on_colleague_turn(monkeypatch):
-    """With Drive enabled for the owner, colleague turns report NotDue.OFF and stop any mount."""
+async def test_unmounted_drive_handle_on_docker_sandbox_never_runs_commands_or_waits(
+    monkeypatch,
+):
+    """With computer Drive mounts disabled, a Docker sandbox whose owner has
+    Drive on runs zero sandbox commands, acquires no folder lock, and answers
+    ``on_disk(wait_s=8.0)`` immediately with ``UNAVAILABLE`` (or ``OFF`` when
+    the owner's Drive is off)."""
+    from src.dalton import drive_support
+
+    assert drive_support.DRIVE_COMPUTER_MOUNT_ENABLED is False
+
     sandbox = SimpleNamespace(
         mounts_livefs=True,
         runtime=object(),
         layout=SandboxLayout.for_root(ROOT),
-        sandbox_id="sb-1",
+        sandbox_id="sb-docker-1",
+        drive=core_drive_mount.NO_DRIVE,
     )
-    monkeypatch.setattr(livefs_drive_mount, "wanted", AsyncMock(return_value="digest"))
+    machine = SimpleNamespace(drive=livefs_drive_mount.DriveRuns())
+    manager = create_autospec(ComputerManager, instance=True)
+    manager._livefs_provider.return_value = "docker"
+    manager._machine.return_value = machine
 
-    assert (
-        await livefs_drive_mount.due(
-            sandbox, OWNER, computer_id=COMPUTER, caller_user_id=COLLEAGUE
-        )
-        is livefs_drive_mount.NotDue.OFF
-    )
+    wanted_mock = create_autospec(livefs_drive_mount.wanted, return_value="digest-owner")
+    lock_mock = create_autospec(livefs_drive_mount.workspace_folders_lock)
+    start_mock = create_autospec(core_drive_mount.start)
+    link_mock = create_autospec(core_drive_mount.link)
+    stop_mock = create_autospec(core_drive_mount.stop)
+    answers_mock = create_autospec(core_drive_mount.answers)
+    settle_mock = create_autospec(core_drive_mount.settle)
+    take_notices_mock = create_autospec(core_drive_mount.take_notices)
 
-    with (
-        patch(
-            "src.dalton.settings.is_dalton_sharing_auth_enabled",
-            return_value=True,
-        ),
-        patch(
-            "src.dalton.colleague_outbound_guard.computer_has_active_cross_user_run",
-            AsyncMock(return_value=True),
-        ),
-    ):
-        assert (
-            await livefs_drive_mount.due(sandbox, OWNER, computer_id=COMPUTER)
-            is livefs_drive_mount.NotDue.OFF
-        )
-
-    store: dict[str, object] = {}
-
-    async def _get(key: str):
-        return store.get(key)
-
-    async def _set(key: str, value: object, ttl: int | None = None):
-        store[key] = value
-
-    async def _delete(*keys: str):
-        for key in keys:
-            store.pop(key, None)
-
-    @asynccontextmanager
-    async def _lock(computer_id: str, *, wait_s: float):
-        yield object()
-
-    stop_mock = create_autospec(
-        core_drive_mount.stop,
-        return_value=MountOutcome(ok=True),
-    )
-    start_mock = create_autospec(
-        core_drive_mount.start,
-        return_value=MountOutcome(ok=True, started=True),
-    )
-
-    monkeypatch.setattr(
-        livefs_drive_mount,
-        "get_cache_client",
-        lambda: SimpleNamespace(get=_get, set=_set, delete=_delete),
-    )
-    monkeypatch.setattr(livefs_drive_mount, "workspace_folders_lock", _lock)
-    monkeypatch.setattr(core_drive_mount, "stop", stop_mock)
+    monkeypatch.setattr(drive_support, "wanted", wanted_mock)
+    monkeypatch.setattr(livefs_drive_mount, "workspace_folders_lock", lock_mock)
     monkeypatch.setattr(core_drive_mount, "start", start_mock)
+    monkeypatch.setattr(core_drive_mount, "link", link_mock)
+    monkeypatch.setattr(core_drive_mount, "stop", stop_mock)
+    monkeypatch.setattr(core_drive_mount, "answers", answers_mock)
+    monkeypatch.setattr(core_drive_mount, "settle", settle_mock)
+    monkeypatch.setattr(core_drive_mount, "take_notices", take_notices_mock)
 
-    result = await livefs_drive_mount.converge(
-        sandbox,
-        computer_id=COMPUTER,
-        user_id=OWNER,
-        provider="docker",
-        caller_user_id=COLLEAGUE,
+    handle = LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox)
+    assert type(handle) is drive_support.UnmountedDriveMount
+    assert isinstance(handle, livefs_drive_mount.DriveMount)
+
+    handle.converge_soon()
+    handle.converge_soon(force=True)
+    assert handle._asked == []
+
+    t0 = time.monotonic()
+    assert await handle.on_disk(wait_s=8.0) is DriveDisk.UNAVAILABLE
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5
+    wanted_mock.assert_awaited_once_with(OWNER)
+
+    # Subsequent calls reuse belief immediately without re-querying or waiting.
+    t1 = time.monotonic()
+    assert await handle.on_disk(wait_s=8.0) is DriveDisk.UNAVAILABLE
+    assert time.monotonic() - t1 < 0.5
+    assert wanted_mock.await_count == 1
+
+    assert await handle.push_saves("ls .agents/drive/personal", "c1") is False
+    assert (
+        await handle.after(
+            f"{ROOT}/.agents/drive/personal: Transport endpoint is not connected",
+            text="ls .agents/drive/personal",
+            call_id="c1",
+        )
+        == ""
     )
-    assert result.done is livefs_drive_mount.Converged.STOPPED
-    stop_mock.assert_awaited_once_with(sandbox)
+
+    lock_mock.assert_not_called()
     start_mock.assert_not_awaited()
+    link_mock.assert_not_awaited()
+    stop_mock.assert_not_awaited()
+    answers_mock.assert_not_awaited()
+    settle_mock.assert_not_awaited()
+    take_notices_mock.assert_not_awaited()
+
+    # Owner with Drive off returns OFF immediately with zero sandbox commands.
+    wanted_mock.reset_mock()
+    wanted_mock.return_value = livefs_drive_mount.NotDue.OFF
+    off_sandbox = SimpleNamespace(
+        mounts_livefs=True,
+        runtime=object(),
+        layout=SandboxLayout.for_root(ROOT),
+        sandbox_id="sb-docker-2",
+        drive=core_drive_mount.NO_DRIVE,
+    )
+    off_handle = LivefsMixin._hand_drive(manager, COMPUTER, OWNER, off_sandbox)
+    assert await off_handle.on_disk(wait_s=8.0) is DriveDisk.OFF
+    wanted_mock.assert_awaited_once_with(OWNER)
+    start_mock.assert_not_awaited()
+    stop_mock.assert_not_awaited()
 
 
-def test_drive_mount_http_endpoints_refuse_colleague_calls_when_drive_enabled(monkeypatch):
-    """Drive mount HTTP routes return 404 when a colleague call or active cross-user run exists."""
+def test_drive_mount_http_returns_404_with_valid_token_and_livefs_works(monkeypatch):
+    """With Drive deployment flag on and computer mounts off, requests carrying
+    a valid mount token get the same pre-auth 404 on ``/api/v1/livefs/drive/*``
+    while ordinary ``/api/v1/livefs/*`` routes keep working."""
+    from src.dalton import drive_support
+    from src.server.services.livefs.tree import Listing
+
+    assert drive_support.DRIVE_COMPUTER_MOUNT_ENABLED is False
+
     app = FastAPI()
+    app.include_router(livefs_app.router)
     app.include_router(drive_mount_app.router)
-    identity = LivefsIdentity(computer_id=COMPUTER, user_id=OWNER, root_dir=ROOT)
-    app.dependency_overrides[drive_mount_app._caller] = lambda: identity
     client = TestClient(app)
 
-    monkeypatch.setattr(drive_service_mod, "enabled", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        drive_service_mod,
-        "spaces",
-        AsyncMock(
-            return_value=[
-                Space(space_id="sp-1", kind="personal", user_id=OWNER, created_at=T0)
-            ]
-        ),
+    identity = LivefsIdentity(computer_id=COMPUTER, user_id=OWNER, root_dir=ROOT)
+    auth_mock = create_autospec(livefs_tokens.authenticate, return_value=identity)
+    admit_mock = create_autospec(mount_calls.admit_caller, return_value=None)
+    list_mock = create_autospec(
+        LivefsTree.list,
+        return_value=Listing(entries=[], writable=False, structural=True, below={}),
     )
-    monkeypatch.setattr(
-        livefs_outcomes,
-        "call_context",
-        AsyncMock(
-            return_value=CallContext(
-                workspace_id="ws-1",
-                thread_id="t-1",
-                caller_user_id=COLLEAGUE,
-            )
+
+    monkeypatch.setattr(livefs_tokens, "authenticate", auth_mock)
+    monkeypatch.setattr(mount_calls, "admit_caller", admit_mock)
+    monkeypatch.setattr(LivefsTree, "list", list_mock)
+
+    headers = {"Authorization": "Bearer valid-mount-token"}
+
+    # Capture the exact 404 payload returned when Drive is off at deployment level.
+    switch = create_autospec(is_feature_enabled_system, return_value=False)
+    monkeypatch.setattr(drive_mount_app, "is_feature_enabled_system", switch)
+    off_resp = client.get("/api/v1/livefs/drive/spaces", headers=headers)
+    assert off_resp.status_code == 404
+    expected_body = off_resp.json()
+
+    # Now enable Drive at deployment level; mount gate must still return the same 404 pre-auth.
+    switch.return_value = True
+    auth_mock.reset_mock()
+    admit_mock.reset_mock()
+
+    for method, url in (
+        ("GET", "/api/v1/livefs/drive/spaces"),
+        ("GET", "/api/v1/livefs/drive/manifest?space=personal"),
+        ("PUT", "/api/v1/livefs/drive/write?space=personal&path=notes/a.md"),
+        (
+            "POST",
+            "/api/v1/livefs/drive/move-between?space=personal&from=a&to=b&to_space=team",
         ),
+        ("POST", "/api/v1/livefs/drive/uploads?space=personal&path=big.bin"),
+    ):
+        resp = client.request(method, url, headers=headers)
+        assert resp.status_code == 404, (method, url)
+        assert resp.json() == expected_body, (method, url)
+
+    auth_mock.assert_not_awaited()
+    admit_mock.assert_not_awaited()
+
+    # Ordinary LiveFS endpoint stays live with the same valid mount token.
+    livefs_resp = client.get("/api/v1/livefs/list", headers=headers)
+    assert livefs_resp.status_code == 200
+    assert livefs_resp.json() == {
+        "entries": [],
+        "writable": False,
+        "structural": True,
+        "below": {},
+    }
+    auth_mock.assert_awaited_once()
+    admit_mock.assert_awaited_once()
+
+
+def test_hand_drive_replaces_handle_when_mount_class_changes(monkeypatch):
+    """``_hand_drive`` caches by exact handle type, not ``isinstance``."""
+    from src.dalton import drive_support
+
+    sandbox = SimpleNamespace(
+        mounts_livefs=True,
+        runtime=object(),
+        layout=SandboxLayout.for_root(ROOT),
+        sandbox_id="sb-swap",
+        drive=core_drive_mount.NO_DRIVE,
     )
-    monkeypatch.setattr(livefs_outcomes, "record", AsyncMock(return_value=True))
+    machine = SimpleNamespace(drive=livefs_drive_mount.DriveRuns())
+    manager = create_autospec(ComputerManager, instance=True)
+    manager._livefs_provider.return_value = "docker"
+    manager._machine.return_value = machine
 
-    headers = {"X-Livefs-Call": "call12345678"}
-    with (
-        patch.object(drive_mount_app, "is_feature_enabled_system", return_value=True),
-        patch("src.dalton.settings.is_dalton_sharing_auth_enabled", return_value=False),
-    ):
-        assert client.get("/api/v1/livefs/drive/spaces", headers=headers).status_code == 404
-        assert (
-            client.get(
-                "/api/v1/livefs/drive/manifest",
-                params={"space": "personal"},
-                headers=headers,
-            ).status_code
-            == 404
-        )
-        assert (
-            client.put(
-                "/api/v1/livefs/drive/write",
-                params={"space": "personal", "path": "notes/secret.md"},
-                content=b"blocked",
-                headers=headers,
-            ).status_code
-            == 404
-        )
+    monkeypatch.setattr(drive_support, "DRIVE_COMPUTER_MOUNT_ENABLED", False)
+    first = LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox)
+    assert type(first) is drive_support.UnmountedDriveMount
+    assert LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox) is first
 
-    # Without X-Livefs-Call, active cross-user run on the computer also fails closed
-    # at the second-layer mount guard even if the deployment switch is forced open.
-    monkeypatch.setattr(livefs_outcomes, "call_context", AsyncMock(return_value=None))
-    with (
-        patch.object(drive_mount_app, "is_feature_enabled_system", return_value=True),
-        patch("src.dalton.settings.is_dalton_sharing_auth_enabled", return_value=True),
-        patch(
-            "src.dalton.colleague_outbound_guard.computer_has_active_cross_user_run",
-            AsyncMock(return_value=True),
-        ),
-    ):
-        assert client.get("/api/v1/livefs/drive/spaces").status_code == 404
+    monkeypatch.setattr(drive_support, "DRIVE_COMPUTER_MOUNT_ENABLED", True)
+    second = LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox)
+    assert type(second) is livefs_drive_mount.DriveMount
+    assert second is not first
+    assert sandbox.drive is second
+
+    monkeypatch.setattr(drive_support, "DRIVE_COMPUTER_MOUNT_ENABLED", False)
+    third = LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox)
+    assert type(third) is drive_support.UnmountedDriveMount
+    assert third is not second
+    assert sandbox.drive is third
+    assert LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox) is third
 
 
 def test_drive_kill_switch_blocks_when_colleague_access_or_cli_tokens_enabled(

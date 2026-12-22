@@ -114,6 +114,34 @@ def clean_search_env(monkeypatch: pytest.MonkeyPatch):
             monkeypatch.delenv(spec.env_key, raising=False)
 
 
+_UPSTREAM_DRIVE_MOUNT_TEST_FILES = frozenset(
+    {
+        "tests/unit/server/services/test_drive_mount_handle.py",
+        "tests/unit/server/app/test_drive_mount_moves.py",
+        "tests/unit/server/services/drive/test_upload_answers.py",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _enable_native_drive_mount_for_upstream_tests(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upstream Drive mount tests exercise the native mount handle and HTTP routes
+    that Dalton turns off via ``DRIVE_COMPUTER_MOUNT_ENABLED = False``."""
+    repo_root = Path(__file__).resolve().parents[3]
+    try:
+        rel = request.path.resolve().relative_to(repo_root).as_posix()
+    except ValueError:
+        return
+    if rel not in _UPSTREAM_DRIVE_MOUNT_TEST_FILES:
+        return
+    from src.dalton import drive_support
+
+    monkeypatch.setattr(drive_support, "DRIVE_COMPUTER_MOUNT_ENABLED", True)
+
+
 def assert_brokerage_pending_refused(resp) -> None:
     """With finance the brokerage refusal answers first; without it the unserved-connector refusal does."""
     assert resp.status_code == 403

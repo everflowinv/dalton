@@ -55,10 +55,11 @@ class LivefsMixin:
         """``sandbox``'s view of the Drive mount, which the tools ask before
         a command or file call names the Drive: kept while the computer and
         owner are the same, made anew for another."""
-        from src.server.services.livefs.drive_mount import DriveMount
+        from src.dalton.drive_support import drive_mount_class
 
+        DriveMount = drive_mount_class()  # DALTON-HOOK(drive-no-mount)
         handle = getattr(sandbox, "drive", None)
-        if isinstance(handle, DriveMount) and handle.owned_by(computer_id, user_id):
+        if type(handle) is DriveMount and handle.owned_by(computer_id, user_id):
             return handle
         handle = DriveMount(
             sandbox,

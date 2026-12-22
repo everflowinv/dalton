@@ -179,33 +179,14 @@ async def wanted(user_id: str | None) -> str | NotDue:
     )
 
 
-async def due(
-    sandbox: Any,
-    user_id: str | None,
-    *,
-    computer_id: str | None = None,
-    caller_user_id: str | None = None,
-) -> str | NotDue:
+async def due(sandbox: Any, user_id: str | None) -> str | NotDue:
     """``wanted``, on ``sandbox``: never where the file mount is not."""
-    # DALTON-HOOK(colleague-access): never mount owner's Drive when caller is not the computer owner
-    if caller_user_id and user_id and str(caller_user_id) != str(user_id):
-        return NotDue.OFF
     if (
         sandbox is None
         or not getattr(sandbox, "mounts_livefs", False)
         or getattr(sandbox, "runtime", None) is None
     ):
         return NotDue.OFF
-    if computer_id and user_id:
-        from src.dalton.settings import is_dalton_sharing_auth_enabled
-
-        if is_dalton_sharing_auth_enabled():
-            from src.dalton.colleague_outbound_guard import (
-                computer_has_active_cross_user_run,
-            )
-
-            if await computer_has_active_cross_user_run(str(computer_id), str(user_id)):
-                return NotDue.OFF
     return await wanted(user_id)
 
 
@@ -232,7 +213,6 @@ async def converge(
     provider: str,
     force: bool = False,
     replacing: Callable[[], None] | None = None,
-    caller_user_id: str | None = None,  # DALTON-HOOK(colleague-access)
 ) -> Convergence:
     """Bring the Drive mount on ``sandbox`` to what is due, and say what was
     done. ``force`` asks the sandbox whatever was remembered; ``replacing``
@@ -240,15 +220,7 @@ async def converge(
     spaces, before the replacement."""
     computer_id = str(computer_id)
     try:
-        return await _converge(
-            sandbox,
-            computer_id,
-            user_id,
-            provider,
-            force,
-            replacing,
-            caller_user_id=caller_user_id,
-        )
+        return await _converge(sandbox, computer_id, user_id, provider, force, replacing)
     except Exception:
         logger.warning(
             "drive mount not brought up on computer %s", computer_id, exc_info=True
@@ -263,16 +235,9 @@ async def _converge(
     provider: str,
     force: bool,
     replacing: Callable[[], None] | None,
-    *,
-    caller_user_id: str | None = None,  # DALTON-HOOK(colleague-access)
 ) -> Convergence:
     memo = get_cache_client()
-    spaces = await due(
-        sandbox,
-        user_id,
-        computer_id=computer_id,
-        caller_user_id=caller_user_id,
-    )
+    spaces = await due(sandbox, user_id)
     if spaces is NotDue.UNREAD:
         logger.info(
             "drive mount left as it is on computer %s: the account is not read",
@@ -476,18 +441,10 @@ class DriveMount:
     def owned_by(self, computer_id: str, user_id: str | None) -> bool:
         return self.computer_id == str(computer_id) and self.user_id == user_id
 
-    def converge_soon(
-        self,
-        *,
-        force: bool = False,
-        caller_user_id: str | None = None,  # DALTON-HOOK(colleague-access)
-    ) -> None:
+    def converge_soon(self, *, force: bool = False) -> None:
         """``converge`` off the caller's path, through the computer's
         ``DriveRuns``."""
-        self._ask(
-            lambda: self._converge_past_busy(force, caller_user_id=caller_user_id),
-            force=force,
-        )
+        self._ask(lambda: self._converge_past_busy(force), force=force)
 
     def _ask(
         self, run: Callable[[], Awaitable[Convergence]], *, force: bool
@@ -516,12 +473,7 @@ class DriveMount:
             if not task.cancelled() and task.exception() is None:
                 self._take(task.result())
 
-    async def _converge(
-        self,
-        force: bool,
-        *,
-        caller_user_id: str | None = None,  # DALTON-HOOK(colleague-access)
-    ) -> Convergence:
+    async def _converge(self, force: bool) -> Convergence:
         return await converge(
             self.sandbox,
             computer_id=self.computer_id,
@@ -529,17 +481,11 @@ class DriveMount:
             provider=self.provider,
             force=force,
             replacing=self._runs.replacing_now,
-            caller_user_id=caller_user_id,
         )
 
-    async def _converge_past_busy(
-        self,
-        force: bool,
-        *,
-        caller_user_id: str | None = None,  # DALTON-HOOK(colleague-access)
-    ) -> Convergence:
+    async def _converge_past_busy(self, force: bool) -> Convergence:
         for _ in range(_BUSY_TRIES):
-            found = await self._converge(force, caller_user_id=caller_user_id)
+            found = await self._converge(force)
             if found.done is not Converged.BUSY:
                 return found
             # A settle or sync is moving folders; the links wait for it.
