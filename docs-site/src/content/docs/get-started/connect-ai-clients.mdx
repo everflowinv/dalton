@@ -1,7 +1,7 @@
 ---
 title: 用 ChatGPT、Claude 等 AI 客户端连接
 description: 使用自己的账号，通过 MCP 协议将 ChatGPT、Claude、Claude Code、Codex、Cursor 及 API / SDK 连接到本系统，开展深度研究、数据查询与后台建模。
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-21
 ---
 
 这页介绍如何通过 **MCP（Model Context Protocol，模型上下文协议）**，把 ChatGPT、Claude、Claude Code、Codex、Cursor 或自研程序接入 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */}，用你自己的账号开展深度研究。
@@ -10,7 +10,7 @@ lastUpdated: 2026-12-07
 
 外部 AI 客户端连接到本系统的 MCP 网关后，会以你自己的账号身份调用投研工具，**数据可见范围与操作权限和你在网页端登录完全一致**。
 
-{/* DALTON_DOC:everflow */}Everflow 生产环境已开启远程 MCP 网关，账号启用后即可直接按本页步骤连接。{/* DALTON_DOC_ELSE */}独立核心安装默认关闭远程 MCP 网关。启用前需先提供客户端可访问的 HTTPS 站点根地址（以 `DALTON_PUBLIC_URL` 或站点公开地址作为 OAuth 根地址，默认本机回环 HTTP 无法完成 OAuth），再在服务器 `.env` 中设置 `DALTON_CAP_MCP_GATEWAY=true`，并沿用当前 Compose 参数执行 `docker compose ... up -d backend` 重建容器使其生效（`restart` 不会载入修改后的容器环境）；启用后即可在网页「设置 → 个人设置 → 消息与渠道」中管理外部授权与个人访问令牌。{/* /DALTON_DOC */}
+{/* DALTON_DOC:everflow */}Everflow 生产环境已开启远程 MCP 网关，账号启用后即可直接按本页步骤连接。{/* DALTON_DOC_ELSE */}独立核心安装默认关闭远程 MCP 网关。启用前需先提供客户端可访问的 HTTPS 站点根地址（以 `DALTON_PUBLIC_URL` 或站点公开地址作为 OAuth 根地址，默认本机回环 HTTP 无法完成 OAuth），再在服务器 `.env` 中设置 `DALTON_CAP_MCP_GATEWAY=true`，并沿用当前 Compose 参数执行 `docker compose ... up -d backend` 重建容器使其生效（`restart` 不会载入修改后的容器环境）；启用后即可在网页 **「设置 → 个人设置 → 消息与渠道」**（`/settings?tab=integrations`）的 **「外部 MCP 客户端授权」** 和 **「个人访问令牌（MCP）」** 卡片中管理外部授权与个人访问令牌。{/* /DALTON_DOC */}
 
 这套连接主要面向**深度研究（Deep Research）**与日常投研协作场景：你可以直接在 ChatGPT、Claude 或代码编辑器里检索授权研究库、查询行情与财报数据、读取自己的工作区与已发布报告，也可以一键提交后台深度研究与财务建模任务，完成后回网页端继续追问和审阅文件。
 
@@ -205,7 +205,10 @@ print(message.content)
 | `data:read` | 检索研究库与市场数据 | 检索授权研究库文档、实时行情、财务报表、SEC（美国证券交易委员会）申报与官方宏观经济数据 |
 | `agent:run` | 提交后台研究与建模任务 | 在你的工作区派发后台研究分析、公司财务建模，或立即触发你的个人自动化任务 |
 | `workspace:write` | 创建工作区与写入文件 | 新建个人工作区，以及在你有写权限的工作区内创建或更新文本文件 |
+| `automation:write` | 管理个人定时任务 | 创建、暂停、恢复你的个人定时任务，任务会按计划自动运行 |
 | `offline_access` | 保持长期授权连接 | 自动保持登录状态（只要 **30 天**内有使用就会自动续期，可随时在设置中断开；底层访问令牌每 **1 小时**自动刷新一次） |
+
+已有 OAuth 授权和已生成的个人访问令牌保留原有权限集合；新增 `automation:write` 权限时，在 AI 客户端里重新发起授权并同意新权限即可，已有连接会更新；使用个人访问令牌时重新生成包含该权限的新令牌。
 
 ## 个人访问令牌（PAT）
 
@@ -214,13 +217,13 @@ print(message.content)
 ### 生成与保存步骤
 
 {/* DALTON_DOC:core */}:::note[独立核心版前提]
-确认管理员已开启远程 MCP 网关（`DALTON_CAP_MCP_GATEWAY`）并重启后端，且已启用任一项个人连接器或消息渠道能力以显示「消息与渠道」设置分区。
+确认管理员已开启远程 MCP 网关（`DALTON_CAP_MCP_GATEWAY`）并沿用部署的 Compose 参数重建后端容器，即可看到「消息与渠道」设置分区。
 :::
 {/* /DALTON_DOC */}
 1. 在网页端打开 **「设置 → 个人设置 → 消息与渠道」**（直达路径 `/settings?tab=integrations`），找到 **「个人访问令牌（MCP）」** 卡片。
 2. 点击右上角 **「生成令牌」**。
 3. 填写 **令牌名称**（例如 `Claude Code 本机`，便于日后识别用途）。
-4. 勾选需要的 **权限范围**（设置页使用简写名称，分别对应上表中的四项权限：默认勾选「读取工作区与任务」`agent:read` 与「检索研究与市场数据」`data:read`，可按需增选「提交后台研究与建模」`agent:run` 或「创建工作区与写文件」`workspace:write`）。
+4. 勾选需要的 **权限范围**（设置页使用简写名称，分别对应上表中的五项资源权限：默认勾选「读取工作区与任务」`agent:read` 与「检索研究与市场数据」`data:read`，可按需增选「提交后台研究与建模」`agent:run`、「创建工作区与写文件」`workspace:write` 或「管理个人定时任务」`automation:write`）。
 5. 选择 **有效期**：提供 **30 天**、**90 天** 与 **长期有效** 三档（默认 **30 天**）。
 6. 点击 **「确认生成」**。
 
@@ -250,10 +253,11 @@ print(message.content)
 
 | 工具名 | 所需权限 | 说明 |
 | :--- | :--- | :--- |
-| `submit_research_task` | `agent:run` | 后台提交研究分析任务并立即返回任务编号（指定工作区时交给对应分析师，留空时交给本人研究总监） |
+| `submit_research_task` | `agent:run` | 后台提交研究分析任务并立即返回 `task_id` 与 `run_id`（留空 `thread_id` 新建对话；传入本人已有对话的 `thread_id` 可继续追问） |
+| `cancel_task` | `agent:run` | 取消当前账号通过 MCP 提交、仍在运行中的指定回合（需同时传入 `task_id` 与 `run_id`） |
 | `run_company_model` | `agent:run` | 向指定工作区的分析师派发后台公司财务建模或模型审计任务，支持 `auto`（自动判断）、`build`（新建模型）、`update`（更新模型）、`audit`（审计模型）四种模式 |
-| `get_task_status` | `agent:read` | 查询后台任务的当前状态（运行中、已完成、已停止或失败）、耗时与活跃子任务 |
-| `get_task_result` | `agent:read` | 读取已完成任务的最终答复与产出文件清单，长答复支持分段续读 |
+| `get_task_status` | `agent:read` | 查询后台任务的状态（`running` / `interrupted` / `completed` / `failed` / `stopped`）、耗时与活跃子任务；可选传 `run_id` 查询指定回合 |
+| `get_task_result` | `agent:read` | 读取后台任务指定回合的答复正文（支持分段续读）；省略 `run_id` 时读取最新回合 |
 
 ### 报告与结论卡
 
@@ -266,7 +270,10 @@ print(message.content)
 
 | 工具名 | 所需权限 | 说明 |
 | :--- | :--- | :--- |
-| `list_automations` | `agent:read` | 列出当前账号名下的个人自动化任务列表 |
+| `list_automations` | `agent:read` | 列出当前账号名下的个人自动化任务列表（含任务编号 `automation_id`） |
+| `create_automation` | `automation:write` | 创建本人的个人定时任务（五字段 cron 表达式，默认使用本人时区与 Home 工作区，须选择本人拥有的工作区） |
+| `pause_automation` | `automation:write` | 暂停本人指定任务编号的个人定时任务 |
+| `resume_automation` | `automation:write` | 恢复本人指定任务编号的个人定时任务，重新计算下次触发时间并重置连续失败计数 |
 | `run_automation` | `agent:run` | 在后台立即触发一条个人自动化任务并返回执行编号与任务编号 |
 | `get_automation_runs` | `agent:read` | 查看指定个人自动化任务的近期执行记录，并可附带最新一次运行的输出摘要 |
 
@@ -310,10 +317,12 @@ print(message.content)
 
 深度研究和财务建模需要多步检索、计算与核验，因此采用**后台提交、稍后取结果**的工作流：
 
-1. **提交任务立即返回**：你在外部客户端提出研究或建模需求后，客户端调用 `submit_research_task` 或 `run_company_model`，网关会立即返回 `task_id`（任务编号）与网页直达链接，随后后台进入执行阶段，通常耗时 **2–20 分钟**。
-2. **等待后再查状态与结果**：客户端拿到任务编号后会先回复确认任务已启动。等待几分钟后，在下一轮对话让客户端查询该任务的状态（`get_task_status`）；状态显示完成后，调用 `get_task_result` 获取完整结论与产出文件清单。
-3. **网络波动重试自动去重**：提交研究、建模或自动化任务时，客户端可附带去重标识（`idempotency_key`，幂等键）；若因网络波动在 **10 分钟**内重试，系统会直接返回原有任务编号，避免重复创建同一任务。
-4. **回网页端继续追问**：每次后台任务都会作为一条正式对话保存在对应的工作区里（提交时留空工作区则保存在本人研究总监 `Home` 中）。点击返回信息里的网页链接，即可直接进入网页端查看执行步骤、打开右侧结果文件，并基于完整上下文继续追问。
+1. **提交任务立即返回**：你在外部客户端提出研究或建模需求后，客户端调用 `submit_research_task` 或 `run_company_model`，网关会立即返回 `task_id`（任务编号）、`run_id`（回合编号）与网页直达链接，随后后台进入执行阶段，通常耗时 **2–20 分钟**。
+2. **在原对话继续追问**：调用 `submit_research_task` 时传入本人已有对话的 `thread_id`，即可在同一对话里追加问题；目标对话正在运行或等待网页确认时，接口会返回 `busy`，等当前回合结束后重试即可。
+3. **按回合查询状态与结果**：等待几分钟后，在下一轮对话让客户端调用 `get_task_status` 查询状态；状态为 `interrupted` 表示当前回合正在等待你在网页端确认。调用 `get_task_result` 读取正文时，传入 `run_id` 可精确定位该回合（状态、正文与分页均取自同一回合），省略时默认读取最新回合。若该回合之后在网页上点了重试，旧回合只返回状态并标记 `superseded_by_retry: true`，正文请按新回合读取。
+4. **取消指定回合**：需要停止自己通过 MCP 提交的在跑任务时，让客户端调用 `cancel_task` 并同时传入 `task_id` 与提交时拿到的 `run_id`。取消动作只作用于该回合，保留你在网页端排队的后续消息，并如实返回 `cancelled`（已请求停止）、`nothing_running`（当前已结束）或 `another_run_active`（已有其他回合在跑）。
+5. **网络波动重试自动去重**：提交研究、建模或自动化任务时，客户端可附带去重标识（`idempotency_key`，幂等键）；若因网络波动在 **10 分钟**内重试，系统会直接返回原有任务编号，避免重复创建同一任务。
+6. **回网页端继续查看与确认**：每次后台任务都会作为一条正式对话保存在对应的工作区里（提交时留空工作区则保存在本人研究总监 `Home` 中）。点击返回信息里的网页链接，即可直接进入网页端查看执行步骤、完成确认卡片或打开右侧结果文件。
 
 ## 限制与额度
 
@@ -322,6 +331,8 @@ print(message.content)
 - **单次调用超时**：**28 秒**。
 - **单次返回长度上限**：**24,000 字符**。支持分段读取的工具单次默认返回 **16,000 字符**（单次最高可请求 **20,000 字符**），长内容可通过翻页参数连续续读。
 - **单文件写入上限**：**512 KB**（`write_workspace_file`）。
+- **个人定时任务上限**（`create_automation`）：执行频率最高为 **每小时一次**（五字段 cron 表达式，相邻两次触发间隔至少 **60 分钟**）；每个账号最多保留 **50 个**个人定时任务，达到上限时返回 `limit_reached`。
+- **定时任务运行计费与额度**：个人定时任务触发运行按调度器现有规则计费和限额，独立于 MCP 每日研究 / 建模 / 自动化提交额度。
 
 | 配额与频率维度 | 外部成员（External） | 内部成员与管理员（Internal / Admin） |
 | :--- | :--- | :--- |
@@ -357,7 +368,7 @@ print(message.content)
 
 - **原因**：授权时或创建个人访问令牌时仅勾选了部分权限范围（例如只勾选了读取权限，但尝试提交后台研究或写入工作区文件），或者目标工作区仅向拥有对应权限的账号开放。
 - **处理方法**：
-  - 使用 OAuth 连接时，先在 **「设置 → 个人设置 → 消息与渠道 → 外部 MCP 客户端授权」** 断开该客户端，重新连接并在同意页勾选所需的 `agent:run` 或 `workspace:write` 权限。
+  - 使用 OAuth 连接时，在 AI 客户端里重新发起授权并同意新权限（`agent:run`、`workspace:write` 或 `automation:write`）即可，已有连接会更新。
   - 使用个人访问令牌时，在 **「个人访问令牌（MCP）」** 卡片中生成包含对应权限范围的新令牌，并替换客户端配置。
   - 也可以让客户端先调用 `get_account_context`，核对当前连接已生效的身份层级与权限范围列表。
 

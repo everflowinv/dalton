@@ -1,6 +1,6 @@
 {
   "404.md": "cc6564d8f365e6c1a8400fcc7f3b3abf7e642e921e03ed6b60428f74f828c9b9",
-  "changelog.mdx": "ce97d221ff5a1b34108efb5322304d9e7bcc2209bc670e26a36d399a7c3294e5",
+  "changelog.mdx": "38202b5a6c710fc248b19ad4a06e728ca7a306e5d6725a53a3ea8c3257d405f3",
   "compare/automation-or-wakeup.mdx": "a770e5661b29de97dfad70b0ec0dc48c6b0a9eac67f2453489d17baf9dec5312",
   "compare/chief-of-staff-or-analyst.mdx": "36d996b7ec1cafbcff378a28f2d2f1f050d61f142d93b777298051eaeb96579c",
   "compare/memory-memo-or-scratchpad.mdx": "015b61bf92be3760f0c7160a98ce2d0deb19554bfeb650550bc4050ce1b51c4a",
@@ -32,11 +32,12 @@
   "explore/valuation-models.mdx": "d2667196d6bb7446ebed61bd19aee70e9b471dcb5bc5269671c358584b18cd6d",
   "faq.mdx": "3d8cf73c7a166aa48179a24756066d7a7fcd30efce2e9c39ed0af22aa8b49343",
   "get-started/admin-integrations.mdx": "fba6c84fe4a807e0191f9860477631a931f32a35c318f98c4ef3dade19dbb20d",
-  "get-started/connect-ai-clients.mdx": "5839e9c21373489123ffd026a6be46b8dda1c4e61f283a55d1b1034abbd209e4",
-  "get-started/first-use.mdx": "9b1ec4b9e114d9cefcc0e7b913d6a2e9511c0186b8f39879fb8ec9636aaf79c0",
+  "get-started/cli.mdx": "e880c9868d0e270301e1da7aab8f4cbc391f82110d31acf19bf099a68d3e6866",
+  "get-started/connect-ai-clients.mdx": "1a0f22030fb36453ec2f55b0ae28cd449dd2d5ffec5cb8bb0a09a3b00f88831d",
+  "get-started/first-use.mdx": "724ab917102556913552fe87b1eb18c5552e048657f20778996855513517d124",
   "get-started/interface-tour.mdx": "e978db20cb3b7ce09e72ffef201c7d4cd5a81a00d0796d36bf5494bb4d21921d",
-  "get-started/standalone-core.mdx": "309a61bb9fdaa454fe4d634500e6eb320b38433f0193d4c1630351c61332eadc",
+  "get-started/standalone-core.mdx": "e6274b16d740f3d48a511cde273444057cfdaa2ff07d7463a14905f3057e539d",
   "get-started/what-is-everflow.mdx": "4754587c9755055c6fd62323fc995bbd1200db52d7fb0ca09b482c1355a50ce8",
-  "index.mdx": "47d4e1a7a335e0cabfa85529e914d5a4aeb6f82604cff03d8aa53aaa021447c4",
-  "whats-new.mdx": "3625071edf2ad1d1f3e0066edaf6e787d6c453eb4207b0b3a7a14f9783e0f5fc"
+  "index.mdx": "b869d844c51d02ca5d4d419b1217b9037cac8c2078c6fc6268896f8061704309",
+  "whats-new.mdx": "9434cc65aa2a5b9ffb5250e874fc45d95178251d4d951b3580489a011752655b"
 }

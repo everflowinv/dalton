@@ -6,7 +6,7 @@ import { countToolCalls } from '../../session/subagents/subagentMetrics';
 import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
 import { resolveSubagentDisplayModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
-import { readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { readSubagentErrorFrame, withCurrentRunError } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { taskIdFromAgentId } from '../../utils/agentId';
 import { ZERO_USAGE } from '../../utils/tokenUsage';
 import type { AgentInfo, SubagentMessage } from './types';
@@ -22,10 +22,11 @@ export function useAgentReader(
   const worker = t('chatView:chat.worker');
   const project = useMemo(() => createAgentProjector(worker), [worker]);
   return useCallback((id: string) => {
-    const card = cards[`subagent-${id}`]?.subagentData;
+    const latest = latestRun(runsOf?.(id) ?? []); // DALTON-HOOK(subagent-upstream-failure)
+    const card = withCurrentRunError(cards[`subagent-${id}`]?.subagentData, latest?.runId); // DALTON-HOOK(subagent-upstream-failure)
     // DALTON-HOOK(subagent-actual-model): prefer confirmed finalModel (or card drill-in fallback) over admission model
     const model = resolveSubagentDisplayModel(
-      latestRun(runsOf?.(id) ?? []),
+      latest, // DALTON-HOOK(subagent-upstream-failure)
       card?.finalModel as AgentInfo['model'] | undefined,
     );
     return project(id, card, history?.[id], model);

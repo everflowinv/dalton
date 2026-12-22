@@ -544,7 +544,7 @@ def test_everflow_oauth_deployment_defaults_are_unaffected(
     merged = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
     ef_cfg = load_from_dict(merged)
     assert ef_cfg.llm is not None
-    assert ef_cfg.llm.name == "claude-opus-5-5-oauth"
+    assert ef_cfg.llm.name == "gemini-4-neon-high-oauth"
     assert ef_cfg.llm.background == "gemini-4-neon-low-oauth"
 
     monkeypatch.setattr(
@@ -553,12 +553,12 @@ def test_everflow_oauth_deployment_defaults_are_unaffected(
         create_autospec(llm_config.deployment_llm, return_value=ef_cfg.llm),
     )
     assert llm_config.system_default_models() == {
-        "default_model": "claude-opus-5-5-oauth",
+        "default_model": "gemini-4-neon-high-oauth",
         "background_model": "gemini-4-neon-low-oauth",
     }
 
     sel = llm_config.select_model(ef_cfg.model_copy(deep=True), {}, "primary", None)
-    assert sel.effective_model == "claude-opus-5-5-oauth"
+    assert sel.effective_model == "gemini-4-neon-high-oauth"
 
 
 # ---------------------------------------------------------------------------

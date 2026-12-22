@@ -1205,6 +1205,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
               error: undefined,
               errorType: undefined,
               errorFrame: undefined, // DALTON-HOOK(subagent-upstream-failure)
+              errorRunId: undefined, // DALTON-HOOK(subagent-upstream-failure)
               ...(historyDesc ? { description: historyDesc } : {}),
               ...(historyPrompt ? { prompt: historyPrompt } : {}),
             });

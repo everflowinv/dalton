@@ -7,7 +7,7 @@ llm:
   # Defaults for anyone without a saved model preference: the owner's own choices, fallback
   # chain included. Model credentials are team-shared (credentials.sharing: team, #66), so
   # the owner's *-oauth connections serve every member.
-  name: "claude-opus-5-5-oauth"
+  name: "gemini-4-neon-high-oauth"
   background: "gemini-4-neon-low-oauth"
   # Assist (auxiliary JSON task) model defaults live in src/dalton/dalton.yaml
   # under models.assist_model / models.assist_fallback_model (not here).
@@ -19,7 +19,7 @@ llm:
   # DeepSeek 按现有 key 规则取用（团队共享或个人 key，均无可用时用服务器 key），放最后。
   fallback:
     - "gemini-4-neon-high-oauth"
-    - "claude-opus-5-5-oauth"
+    - "claude-opus-5-6-oauth"
     - "gpt-6.2-sol-oauth"
     - "grok-4.7-oauth"
     - "deepseek-flash"

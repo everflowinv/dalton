@@ -20,6 +20,7 @@ import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { WidgetContextDeck } from '@/components/chatContext/WidgetContextDeck';
 import { CHIP_PRESENCE, MENU_PRESENCE, getSlashCommandIcon } from './chat-input.helpers';
 import { SUBAGENT_CORE, SUBAGENT_SEATS } from './subagents-rings.geometry';
+import { TeamSkillBadge } from '@/lib/dalton/TeamSkillBadge'; // DALTON-HOOK(team-skills)
 import type { FileAttachment, SlashCommand, TileUpload } from './chat-input.types';
 
 /** A ring of `percent` around nothing, over an uploading image's thumbnail. */
@@ -598,6 +599,7 @@ export function SlashCommandList({
             {getSlashCommandIcon(cmd, 'h-4 w-4 shrink-0 text-(--color-icon-muted)')}
             <span className="slash-cmd-name">/{cmd.name}</span>
             <span className="slash-cmd-desc">{cmd.description}</span>
+            <TeamSkillBadge cmd={cmd} /> {/* DALTON-HOOK(team-skills) */}
           </div>
         ))
       )}

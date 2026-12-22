@@ -17,20 +17,14 @@ All tools:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import json
 import logging
-import os
 import re
-import time
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from harness.core.paths import AGENT_SYSTEM_DIRS, HIDDEN_DIR_NAMES
@@ -40,15 +34,28 @@ from src.dalton.coverage import service as coverage_service
 from src.dalton.coverage.workspace_create import create_workspace_for_web
 from src.dalton.mcp_gateway.guards import (
     McpToolError,
-    _release_redis_lock,
     refused_dispatch,
     run_tool,
 )
-from src.dalton.mcp_gateway.oauth import _db_get_grant, get_mcp_public_base_url
 from src.dalton.mcp_gateway.server import current_mcp_grant_id, current_mcp_principal
-from src.dalton.settings import get_dalton_public_app_url
+from src.dalton.mcp_gateway.shared import (
+    IDEM_TTL_SECONDS as _IDEM_TTL_SECONDS,
+    compute_request_key_uuid5 as _shared_compute_request_key_uuid5,
+    dalton_url as _dalton_url,
+    dispatch_thread_message_asgi as _dispatch_thread_message_asgi,
+    idem_acquire as _shared_idem_acquire,
+    idem_complete as _shared_idem_complete,
+    idem_release as _idem_release,
+    iso_str as _iso,
+    resolve_client_prefix as _resolve_client_prefix,
+    stamp_origin as _stamp_origin,
+    thread_url as _thread_url,
+    to_float as _to_float,
+    workspace_url as _workspace_url,
+)
 from src.dalton.sharing import require_workspace_access
 from src.dalton.thread_handles import encode_file_query_param
+from src.dalton.turn_origin import token_origin_of
 from src.dalton.workspace_write_guard import resolved_write_check
 from src.server.app import calendar as calendar_app
 from src.server.app.workspace_files import crud as workspace_files_crud
@@ -69,7 +76,6 @@ from src.server.database.workspace_names import (
     checked_workspace_name,
     workspace_name_key,
 )
-from src.server.dependencies.principal import Principal
 from src.server.dependencies.usage_limits import (
     enforce_computer_count,
     enforce_computer_limit,
@@ -84,7 +90,6 @@ from src.server.contracts.computer_errors import (
 )
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.workspace_manager import WorkspaceManager
-from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +97,6 @@ logger = logging.getLogger(__name__)
 MCP_REQUEST_KEY_NAMESPACE: UUID = uuid5(NAMESPACE_URL, "dalton:mcp:request-key")
 
 MAX_MCP_WRITE_BYTES: int = 512 * 1024  # 512 KB
-_IDEM_TTL_SECONDS: int = 600
-_IDEM_WAIT_SECONDS: float = 2.0
-_IDEM_POLL_INTERVAL_SECONDS: float = 0.1
 _IDEM_BINDING_KEY: str = "_idem_binding"
 _THREAD_IDEM_BINDING_META_KEY: str = "idempotency_binding"
 _MAX_CALENDAR_DAYS_AHEAD: int = 180
@@ -123,89 +125,14 @@ _READ_ONLY_ANNOTATIONS = ToolAnnotations(
 # ---------------------------------------------------------------------------
 
 
-def _public_base_url() -> str:
-    base = get_mcp_public_base_url()
-    if base:
-        return base.rstrip("/")
-    return get_dalton_public_app_url().strip().rstrip("/")
-
-
-def _dalton_url(path: str) -> str:
-    base = _public_base_url()
-    clean_path = path if path.startswith("/") else f"/{path}"
-    return f"{base}{clean_path}" if base else clean_path
-
-
-def _workspace_url(workspace_id: str) -> str:
-    return _dalton_url(f"/chat?workspace={quote(str(workspace_id), safe='')}")
-
-
 def _workspace_file_url(workspace_id: str, path: str) -> str:
     return _dalton_url(
         f"/chat?workspace={quote(str(workspace_id), safe='')}&file={encode_file_query_param(path)}"
     )
 
 
-def _thread_url(thread_id: str) -> str:
-    return _dalton_url(f"/chat/{quote(str(thread_id), safe='')}")
-
-
-def _iso(val: Any) -> str | None:
-    if val is None:
-        return None
-    if isinstance(val, (datetime, date)):
-        return val.isoformat()
-    return str(val)
-
-
-def _to_float(val: Any) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, Decimal):
-        return float(val)
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None
-
-
 def _normalize_text(value: str) -> str:
     return _WHITESPACE_RE.sub(" ", (value or "").strip()).lower()
-
-
-def _stamp_origin(
-    principal: Principal,
-    *,
-    grant_id: str | None = None,
-    client_name: str | None = None,
-) -> dict[str, Any]:
-    meta: dict[str, Any] = {
-        "origin_auth": principal.auth,
-        "client_id": principal.client_id,
-        "origin_client_id": principal.client_id,
-    }
-    if grant_id:
-        meta["grant_id"] = grant_id
-    if client_name:
-        meta["client_name"] = client_name
-    return meta
-
-
-async def _resolve_client_prefix(grant_id: str | None) -> str:
-    if not grant_id:
-        return "MCP"
-    try:
-        grant = await _db_get_grant(grant_id)
-    except Exception as exc:
-        logger.debug("Failed to look up grant client_name for grant_id=%s: %s", grant_id, exc)
-        return "MCP"
-    if not isinstance(grant, dict):
-        return "MCP"
-    raw = str(grant.get("client_name") or "").strip()
-    cleaned = _CONTROL_CHAR_RE.sub("", raw).strip()[:60]
-    return cleaned or "MCP"
 
 
 def compute_request_key_uuid5(
@@ -216,60 +143,18 @@ def compute_request_key_uuid5(
     implicit_parts: tuple[str, ...],
 ) -> str:
     """Compute a deterministic UUID5 ``request_key`` accepted by ``ChatRequest``."""
-    if idempotency_key and idempotency_key.strip():
-        material = f"{user_id}:{tool_name}:explicit:{idempotency_key.strip()}"
-    else:
-        bucket_10m = int(time.time() // _IDEM_TTL_SECONDS)
-        joined = ":".join(implicit_parts)
-        material = f"{user_id}:{tool_name}:implicit:{bucket_10m}:{joined}"
-    return str(uuid5(MCP_REQUEST_KEY_NAMESPACE, material))
-
-
-def _get_idem_redis() -> Any | None:
-    cache = get_cache_client()
-    if (
-        cache is None
-        or not getattr(cache, "enabled", False)
-        or getattr(cache, "client", None) is None
-    ):
-        return None
-    return cache.client
+    return _shared_compute_request_key_uuid5(
+        namespace=MCP_REQUEST_KEY_NAMESPACE,
+        user_id=user_id,
+        tool_name=tool_name,
+        idempotency_key=idempotency_key,
+        implicit_parts=implicit_parts,
+        bucket_seconds=_IDEM_TTL_SECONDS,
+    )
 
 
 async def _idem_acquire(request_key: str) -> tuple[str, dict[str, Any] | None, str | None]:
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return "unavailable", None, None
-
-    idem_key = f"dalton:mcp:idem:{request_key}"
-    lock_token = f"pending:{uuid4().hex}"
-    try:
-        acquired = await redis_client.set(idem_key, lock_token, nx=True, ex=_IDEM_TTL_SECONDS)
-        if acquired:
-            return "acquired", None, lock_token
-
-        deadline = time.monotonic() + _IDEM_WAIT_SECONDS
-        while True:
-            raw = await redis_client.get(idem_key)
-            if raw is None:
-                reacquired = await redis_client.set(
-                    idem_key, lock_token, nx=True, ex=_IDEM_TTL_SECONDS
-                )
-                if reacquired:
-                    return "acquired", None, lock_token
-                return "unavailable", None, None
-            if isinstance(raw, (bytes, bytearray)):
-                raw = raw.decode("utf-8", errors="replace")
-            if isinstance(raw, str) and not raw.startswith("pending:"):
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    return "hit", parsed, None
-            if time.monotonic() >= deadline:
-                return "unavailable", None, None
-            await asyncio.sleep(_IDEM_POLL_INTERVAL_SECONDS)
-    except Exception as exc:
-        logger.debug("MCP idempotency Redis check failed for key=%s: %s", request_key, exc)
-        return "unavailable", None, None
+    return await _shared_idem_acquire(request_key, on_timeout="unavailable")
 
 
 async def _idem_complete(
@@ -278,20 +163,13 @@ async def _idem_complete(
     *,
     binding: dict[str, str] | None = None,
 ) -> None:
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return
-    stored = dict(payload)
-    if binding is not None:
-        stored[_IDEM_BINDING_KEY] = binding
-    try:
-        await redis_client.setex(
-            f"dalton:mcp:idem:{request_key}",
-            _IDEM_TTL_SECONDS,
-            json.dumps(stored, ensure_ascii=False, separators=(",", ":")),
-        )
-    except Exception as exc:
-        logger.debug("MCP idempotency Redis write failed for key=%s: %s", request_key, exc)
+    extra = {_IDEM_BINDING_KEY: binding} if binding is not None else None
+    await _shared_idem_complete(
+        request_key,
+        payload,
+        ttl_seconds=_IDEM_TTL_SECONDS,
+        extra_fields=extra,
+    )
 
 
 def _extract_public_idem_payload(cached: dict[str, Any]) -> dict[str, Any]:
@@ -403,69 +281,6 @@ async def _resolve_existing_run_hit(
     }
     await _idem_complete(request_key, payload, binding=expected_binding)
     return payload
-
-
-async def _idem_release(request_key: str, lock_token: str | None) -> None:
-    if not lock_token:
-        return
-    cache = get_cache_client()
-    redis_client = _get_idem_redis()
-    if redis_client is None:
-        return
-    use_cache = cache if getattr(cache, "client", None) is redis_client else None
-    await _release_redis_lock(
-        redis_client,
-        f"dalton:mcp:idem:{request_key}",
-        lock_token,
-        cache=use_cache,
-    )
-
-
-def _get_asgi_app() -> Any:
-    from src.server.app.setup import app
-
-    return app
-
-
-async def _dispatch_thread_message_asgi(
-    *,
-    thread_id: str,
-    workspace_id: str,
-    user_id: str,
-    prompt: str,
-    request_key: str,
-) -> tuple[int, dict[str, Any]]:
-    """Dispatch a background turn via in-process ASGI POST ``/api/v1/threads/{id}/messages``."""
-    service_token = os.environ.get("INTERNAL_SERVICE_TOKEN", "")
-    headers: dict[str, str] = {
-        "X-Dispatch": "background",
-        "X-User-Id": user_id,
-    }
-    if service_token:
-        headers["X-Service-Token"] = service_token
-
-    body: dict[str, Any] = {
-        "messages": [{"role": "user", "content": prompt}],
-        "workspace_id": workspace_id,
-        "request_key": request_key,
-    }
-
-    transport = httpx.ASGITransport(app=_get_asgi_app())
-    async with httpx.AsyncClient(
-        transport=transport,
-        base_url="http://dalton.internal",
-        timeout=httpx.Timeout(15.0),
-    ) as client:
-        resp = await client.post(
-            f"/api/v1/threads/{thread_id}/messages",
-            json=body,
-            headers=headers,
-        )
-    try:
-        data = resp.json()
-    except Exception:
-        data = {}
-    return resp.status_code, data if isinstance(data, dict) else {}
 
 
 # ---------------------------------------------------------------------------
@@ -1015,6 +830,7 @@ def register_more_agent_tools(server: MCPServer) -> None:
                     user_id=uid,
                     prompt=dispatch_prompt,
                     request_key=request_key,
+                    turn_sender_token=token_origin_of(principal),
                 )
 
                 if status_code == 409:

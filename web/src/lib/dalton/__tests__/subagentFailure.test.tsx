@@ -30,7 +30,7 @@ import { putTaskRun, runsOfTask, taskRunFromWire, type TaskRun, type TaskRunInde
 import type { SSEEvent, StreamProcessorRefs, SubagentHistoryData, TaskRefs } from '@/pages/ChatAgent/session/types';
 import * as chatApi from '@/pages/ChatAgent/utils/api';
 import { renderSubagentErrorBanner, subagentRowFailureText } from '../subagentFailure';
-import { resolveSubagentFailureReason } from '../subagentFailureFrame';
+import { recordSubagentErrorEvent, resolveSubagentFailureReason, withCurrentRunError } from '../subagentFailureFrame';
 
 vi.mock('@/pages/ChatAgent/components/Markdown', () => ({
   default: ({ content }: { content: string }) => <span>{content}</span>,
@@ -1018,5 +1018,126 @@ describe('subagentFailure — completed guard, non-model errors, and resume clea
     expect(latestCardPatch.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
     expect(subagentHistory.get().runs.get('run-2')?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
     expect(subagentHistory.get().runs.get('run-1')?.errorFrame).toBeUndefined();
+  });
+
+  it('drops round-1 late 429 from the shared task card once round-2 chan_open arrives after resume', () => {
+    const subagentHistory = createSubagentHistoryStore();
+    const cardUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+    const processEvent = makeStreamProcessor(subagentHistory, cardUpdates);
+
+    // Round 1 is registered.
+    subagentHistory.runs.put('run-1', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-1',
+      startedAtMs: 1_000,
+    });
+
+    // 1. Round 2 resume arrives first (clears prior error/errorFrame/errorRunId on card & history).
+    processEvent({
+      event: 'artifact',
+      artifact_type: 'task',
+      payload: {
+        task_id: 'k7Xm2p',
+        action: 'resume',
+        type: 'research',
+        prompt: 'Continue',
+      },
+    } as SSEEvent);
+
+    // 2. Round 1 429 arrives late while run-2 chan_open has not arrived yet.
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-1',
+      error: 'Error code: 429 - rate_limit_error: Too many requests',
+      error_frame: RATE_LIMIT_OWN_KEY_FRAME,
+    } as SSEEvent);
+
+    // Merge card patches as useCardState does.
+    const card = cardUpdates.reduce<Record<string, unknown>>(
+      (acc, u) => ({ ...acc, ...u.patch }),
+      {},
+    );
+    expect(card.errorRunId).toBe('run-1');
+
+    // 3. Round 2 chan_open arrives last.
+    subagentHistory.runs.put('run-2', {
+      taskId: 'task:k7Xm2p',
+      launchToolCallId: 'call-2',
+      startedAtMs: 2_000,
+    });
+
+    const runs = runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p');
+    const r1Tel = resolveSubagentTelemetry(card, undefined, runs, 'call-1');
+    const r2Tel = resolveSubagentTelemetry(card, undefined, runs, 'call-2');
+
+    // Round 1 keeps its own 429 frame; round 2 shows no failure reason at all.
+    expect(r1Tel?.errorFrame).toEqual(RATE_LIMIT_OWN_KEY_FRAME);
+    expect(r2Tel?.errorFrame).toBeUndefined();
+    expect(r2Tel?.stopReason).toBeUndefined();
+
+    // When round 2 later emits its own error, round 2 shows round 2's reason.
+    processEvent({
+      event: 'error',
+      agent: 'task:k7Xm2p',
+      _runId: 'run-2',
+      error: 'plan limit reached',
+      error_frame: PLAN_LIMIT_WITH_UNTIL_FRAME,
+    } as SSEEvent);
+    const cardAfterR2Error = cardUpdates.reduce<Record<string, unknown>>(
+      (acc, u) => ({ ...acc, ...u.patch }),
+      {},
+    );
+    expect(cardAfterR2Error.errorRunId).toBe('run-2');
+    const r2FailedTel = resolveSubagentTelemetry(cardAfterR2Error, undefined, runsOfTask(subagentHistory.get().runs, 'task:k7Xm2p'), 'call-2');
+    expect(r2FailedTel?.errorFrame).toEqual(PLAN_LIMIT_WITH_UNTIL_FRAME);
+    expect(r2FailedTel?.stopReason).toBe('plan limit reached');
+  });
+
+  it('withCurrentRunError returns the same object for the same card and runId and strips stale failure fields', () => {
+    expect(withCurrentRunError(undefined, 'run-2')).toBeUndefined();
+
+    const card = {
+      agentId: 'task:k7Xm2p',
+      status: 'running',
+      error: 'Error code: 429',
+      errorType: 'RateLimitError',
+      errorFrame: RATE_LIMIT_OWN_KEY_FRAME,
+      errorRunId: 'run-1',
+    };
+
+    // Matching runId or absent runId returns the exact same card reference.
+    expect(withCurrentRunError(card, 'run-1')).toBe(card);
+    expect(withCurrentRunError(card, undefined)).toBe(card);
+
+    // Different runId strips the 4 failure fields and caches the copy per (card, runId).
+    const strippedA = withCurrentRunError(card, 'run-2');
+    const strippedB = withCurrentRunError(card, 'run-2');
+    expect(strippedA).toBe(strippedB);
+    expect(strippedA).not.toBe(card);
+    expect(strippedA).toEqual({ agentId: 'task:k7Xm2p', status: 'running' });
+    expect('error' in (strippedA ?? {})).toBe(false);
+    expect('errorType' in (strippedA ?? {})).toBe(false);
+    expect('errorFrame' in (strippedA ?? {})).toBe(false);
+    expect('errorRunId' in (strippedA ?? {})).toBe(false);
+  });
+});
+
+describe('failure fields replace as one group', () => {
+  it('a later failure without a frame clears the earlier frame', () => {
+    const putRun = vi.fn();
+    const first = recordSubagentErrorEvent(
+      { _runId: 'r1', error_type: 'rate_limit', error_frame: { status: 429 } }, 't1', '限流', 'r1', putRun,
+    );
+    const second = recordSubagentErrorEvent({ _runId: 'r2' }, 't1', '普通失败', 'r2', putRun);
+    const card = { ...first, ...second };
+    expect(card).toMatchObject({ error: '普通失败', errorRunId: 'r2' });
+    expect(card.errorFrame).toBeUndefined();
+    expect(card.errorType).toBeUndefined();
+  });
+
+  it('a failure without a run id clears the earlier run stamp', () => {
+    const patch = recordSubagentErrorEvent({}, 't1', '失败', 'r2', vi.fn());
+    expect(patch).toHaveProperty('errorRunId', undefined);
   });
 });

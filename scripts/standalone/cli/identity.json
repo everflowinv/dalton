@@ -1,0 +1,8 @@
+{
+  "packageName": "dalton-cli",
+  "command": "dalton",
+  "aliases": [],
+  "displayName": "Dalton",
+  "namespace": "dalton",
+  "defaultServer": "http://127.0.0.1:8088"
+}

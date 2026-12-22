@@ -143,10 +143,12 @@ def create_mcp_server() -> MCPServer:
 
     from src.dalton.mcp_gateway.agent_tools import register_agent_tools
     from src.dalton.mcp_gateway.agent_tools_more import register_more_agent_tools
+    from src.dalton.mcp_gateway.automation_tools import register_automation_tools
     from src.dalton.mcp_gateway.data_tools import register_data_tools
 
     register_agent_tools(server)
     register_more_agent_tools(server)
+    register_automation_tools(server)
     register_data_tools(server)
 
     return server

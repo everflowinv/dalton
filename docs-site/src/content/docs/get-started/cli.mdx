@@ -1,0 +1,262 @@
+---
+title: 命令行工具
+description: 在自己电脑的终端里登录 Dalton，发起对话、追问、看流式输出、停止，管理工作区与个人定时任务，并在对话里读取行情、新闻等数据。
+lastUpdated: 2026-12-21
+---
+
+`dalton` 是面向个人电脑的命令行工具。安装后，你可以在终端里用自己的账号完成浏览器登录，直接发起研究对话、追问、查看流式输出、停止正在运行的回合，管理个人工作区和个人定时任务，并在对话里让助手读取行情、新闻与财报等数据。
+
+## 能做什么
+
+- **对话与追问**：新建对话、发送追问、实时跟随流式输出、查看历史回复、停止或重试回合，以及答复助手的待确认请求。
+- **数据与研究**：登录后的权限包含行情与数据读取范围，你可以直接在对话里让助手查询行情、新闻和财报数据。
+- **工作区管理**：列出、创建、归档和删除个人工作区（团队级配置仍在网页端管理）。
+- **个人定时任务**：查看、新建、修改、立即运行、暂停和恢复个人定时任务。
+- **脚本集成**：加上 `--json` 即可输出结构化 JSON（流式回合按行输出事件），方便接入本机脚本。
+
+## 安装
+
+先确认电脑已安装 **Node.js 20.19 或以上版本**（推荐 22 或 24）：
+
+```bash
+node -v
+```
+
+{/* DALTON_DOC:everflow */}
+从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton-everflow` 和 `dalton-everflow.sha256` 到同一个目录，按操作系统完成校验与安装。安装时把文件改名为 `dalton`，之后的命令都以 `dalton` 开头。
+
+### macOS 与 Linux
+
+```bash
+# 校验通过后才安装：macOS 用 shasum，Linux 可把 shasum -a 256 换成 sha256sum
+# 安装时改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+shasum -a 256 -c dalton-everflow.sha256 &&
+  chmod +x dalton-everflow &&
+  sudo mv dalton-everflow /usr/local/bin/dalton
+
+# 验证安装
+dalton --version
+```
+
+如果放到 `~/.local/bin/dalton`，请确保 `~/.local/bin` 已在你的 `PATH` 环境变量中。
+
+### Windows（PowerShell）
+
+先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
+
+```powershell
+# 校验值一致时才改名并运行
+$expected = (Get-Content .\dalton-everflow.sha256).Split(' ')[0]
+$actual = (Get-FileHash .\dalton-everflow -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { Rename-Item .\dalton-everflow dalton; node .\dalton --version } else { Write-Error "校验值不一致，请重新下载" }
+```
+
+可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
+
+{/* DALTON_DOC_ELSE */}
+从 Dalton 发行页的附件（或管理员提供的下载地址）下载 `dalton-core` 和 `dalton-core.sha256` 到同一个目录，按操作系统完成校验与安装。安装时把文件改名为 `dalton`，之后的命令都以 `dalton` 开头。
+
+### macOS 与 Linux
+
+```bash
+# 校验通过后才安装：macOS 用 shasum，Linux 可把 shasum -a 256 换成 sha256sum
+# 安装时改名为 dalton 并放入 PATH（可改为 ~/.local/bin 等已在 PATH 中的目录）
+shasum -a 256 -c dalton-core.sha256 &&
+  chmod +x dalton-core &&
+  sudo mv dalton-core /usr/local/bin/dalton
+
+# 验证安装
+dalton --version
+```
+
+如果放到 `~/.local/bin/dalton`，请确保 `~/.local/bin` 已在你的 `PATH` 环境变量中。
+
+### Windows（PowerShell）
+
+先用 `Get-FileHash` 核对校验值，再改名为 `dalton`，用 `node dalton` 运行：
+
+```powershell
+# 校验值一致时才改名并运行
+$expected = (Get-Content .\dalton-core.sha256).Split(' ')[0]
+$actual = (Get-FileHash .\dalton-core -Algorithm SHA256).Hash.ToLower()
+if ($actual -eq $expected) { Rename-Item .\dalton-core dalton; node .\dalton --version } else { Write-Error "校验值不一致，请重新下载" }
+```
+
+可以把 `dalton` 放到固定目录（例如 `C:\Tools\dalton`），之后用 `node C:\Tools\dalton ...` 调用。
+
+{/* /DALTON_DOC */}
+
+## 登录与服务器选择
+
+运行登录命令后会打开浏览器进入登录与授权同意页，页面会显示「**命令行工具**」，核对权限并确认即可完成授权：
+
+```bash
+dalton login
+```
+
+如果当前终端环境适合手动打开浏览器，可以打印授权链接：
+
+```bash
+dalton login --no-browser
+```
+
+登录成功后，查看当前账号与生效权限：
+
+```bash
+dalton whoami
+```
+
+### 连接自托管的核心安装
+
+部署自带预设服务器地址时直接运行 `dalton login` 即可。连接自托管的独立核心安装时，通过 `--server <地址>` 或环境变量 `DALTON_CLI_URL` 指定服务器地址：
+
+```bash
+# 方式一：通过参数指定
+dalton --server https://你的站点域名 login
+
+# 方式二：通过环境变量指定
+export DALTON_CLI_URL=https://你的站点域名
+dalton login
+```
+
+自托管部署启用命令行登录前，需要已开启 AI 工具连接（远程 MCP 网关，`.env` 中 `DALTON_CAP_MCP_GATEWAY=true`）、站点使用 HTTPS 地址，并在 `.env` 中配置签名私钥 `DALTON_MCP_OAUTH_PRIVATE_KEY_PEM`；改完 `.env` 后重建后端容器生效。部署说明见 [独立核心安装与部署](/help/get-started/standalone-core/#五开源研究数据与可选扩展) 与 [用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)。
+
+## 常用命令示例
+
+工作区参数 `--workspace`（简写 `-w`）支持填写工作区编号、完整名称，或 `home`（个人研究总监工作区）。对话参数 `<对话>` 支持填写对话句柄或对话编号。
+
+### 对话与流式输出
+
+```bash
+# 列出最近的对话（可按工作区筛选、分页）
+dalton threads list
+dalton threads list --workspace <工作区> --limit 20
+
+# 新建对话并实时查看流式输出（示例：查询行情与新闻）
+dalton threads new --workspace <工作区> "查询 AAPL 最新行情与近期新闻"
+
+# 完成后只打印最终回复，或启动后立即返回
+dalton threads new --workspace <工作区> --wait "总结 NVDA 最新财报要点"
+dalton threads new --workspace <工作区> --detach "整理本周宏观数据日历"
+
+# 向已有对话继续追问
+dalton threads send <对话> "继续对比去年同期变化"
+
+# 重新跟随正在运行的回合
+dalton threads follow <对话>
+
+# 读取最新回复（可用 --turns 指定最近几轮）
+dalton threads output <对话>
+dalton threads output <对话> --turns 3
+
+# 查看对话详情
+dalton threads show <对话>
+
+# 停止正在运行的回合（可选 --run 精确指定某一轮）
+dalton threads cancel <对话>
+dalton threads cancel <对话> --run <运行编号>
+
+# 重试失败的回合
+dalton threads retry <对话>
+
+# 答复助手发起的待确认请求或提问
+dalton threads approve <对话> --message "按此范围继续"
+dalton threads reject <对话> --message "先跳过这一步"
+
+# 归档或删除对话
+dalton threads archive <对话>
+dalton threads delete <对话>
+```
+
+### 工作区
+
+```bash
+# 列出所有工作区（加 --include-home 一并显示 Home）
+dalton workspaces list
+dalton workspaces list --include-home
+
+# 创建工作区
+dalton workspaces create <名称> --description "<说明>"
+
+# 删除个人工作区
+dalton workspaces delete <工作区>
+
+# 归档：作用于工作区所在的整台电脑，这台电脑上的全部工作区一起归档；
+# 需先停止，且电脑的运行方式支持归档（本机 Docker 电脑用删除即可）
+dalton workspaces archive <工作区>
+```
+
+### 个人定时任务
+
+命令行支持查看、新建、修改、立即运行、暂停与恢复个人定时任务：
+
+```bash
+# 查看个人定时任务（可按状态筛选：active / paused）
+dalton automations list
+dalton automations list --status active
+
+# 按 cron 计划创建定时任务（默认使用本机时区，也可用 --timezone 指定）
+dalton automations create \
+  --name "晨间市场速览" \
+  --prompt "汇总隔夜美股指数、重点异动与今日财报日程" \
+  --workspace <工作区> \
+  --cron "0 8 * * 1-5"
+
+# 创建一次性定时任务
+dalton automations create \
+  --name "盘后复盘" \
+  --prompt "复盘今日收盘与关键新闻" \
+  --workspace <工作区> \
+  --at "2026-12-22T17:00:00Z"
+
+# 修改、立即运行、暂停与恢复
+dalton automations edit <任务编号> --prompt "<新提示词>"
+dalton automations trigger <任务编号>
+dalton automations pause <任务编号>
+dalton automations resume <任务编号>
+```
+
+### 常用辅助命令
+
+```bash
+# 查看当前账号可用的模型（发起或追问时可用 --model <模型> 指定）
+dalton models list
+
+# 查看任意命令组的完整参数说明
+dalton --help
+dalton threads --help
+dalton automations --help
+
+# 以 JSON 格式输出（便于脚本解析）
+dalton --json workspaces list
+```
+
+## 退出与撤销授权
+
+### 退出当前电脑
+
+```bash
+dalton logout
+```
+
+`dalton logout` 会清除当前电脑上为所选服务器保存的登录凭据；登录过多个服务器时，其他服务器的登录保持不变。凭据默认存放在 `~/.config/langalpha/cli/dalton/credentials.json`，文件权限仅本人可读。
+
+### 在网页设置页撤销授权
+
+需要让已颁发的授权立即在服务端失效时（例如更换设备或遗失电脑），请按以下步骤操作：
+
+1. 打开网页端 **「设置 → 个人设置 → 消息与渠道」**（`/settings?tab=integrations`）。
+2. 找到 **「外部 MCP 客户端授权」** 列表中的命令行工具条目。
+3. 点击 **「断开连接」**。
+
+撤销后的生效规则如下：
+
+- **后续请求立即被拒**：撤销完成后，所有新的命令请求和流式重连都会要求重新登录。
+- **多台电脑共用一条授权**：同一账号在多台电脑上的命令行登录共用一条授权，在设置页撤销后会同时退出所有电脑。
+- **正在输出的回合会跑完**：如果在某轮回答流式输出中途撤销授权，这一轮会继续完成，随后的新请求需要重新运行 `dalton login`。
+
+## 下一步
+
+- 在 ChatGPT、Claude 或编辑器里接入同一账号：[用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)
+- 自托管部署与开启 AI 工具连接：[独立核心安装与部署](/help/get-started/standalone-core/)
+- 了解对话、回合与工作区概念：[对话与回合](/help/concepts/threads-and-turns/)

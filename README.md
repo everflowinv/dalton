@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <strong>最新版本：Everflow 1.4</strong>（2026-12-22，核心安装包 1.4.0） ·
-  <a href="docs/dalton/release-notes/2026-12-22.md"><strong>查看发布说明</strong></a>
+  <strong>最新版本：Everflow 1.5</strong>（2026-12-22，核心安装包 1.5.0） ·
+  <a href="docs/dalton/release-notes/2026-12-22-v1.5.md"><strong>查看发布说明</strong></a>
 </p>
 
 <p align="center">
@@ -198,8 +198,14 @@ Dalton 内置标准化财务建模能力（`dalton-model` 技能与 `company-mod
 - **读写飞书文档与归档到公司 Wiki**：
   - 发送飞书文档或知识库链接即可直接读取（Everflow 部署），当你明确要求写成或追加飞书文档时执行写入并自动授权团队群与本人邮箱；外部成员可只读访问管理员在 **成员与权限** 中开放的飞书知识空间。
   - 对研究总监或分析师说“把这份资料归档到公司 Wiki”即可预览并去重入库；独立核心安装也默认内置开源的公司 Wiki 检索与入库服务。
-- **从外部 AI 客户端连接 Dalton（远程 MCP 网关，按需开启）**：
-  - 管理员开启远程 **MCP**（Model Context Protocol，模型上下文协议）网关能力后，成员可在 ChatGPT、Claude、Claude Code、Codex、Cursor 等外部客户端中通过标准 **OAuth 2.1**（开放授权协议 2.1）浏览器登录，或使用个人访问令牌连接 Dalton，按本人账号权限与数据源范围调用数据与研究能力。网页端的授权与令牌管理卡片位于 **设置 → 个人设置 → 消息与渠道**（当前版本下，该分组在已启用渠道网关总开关、任一消息渠道、个人日历/邮箱连接器或存在历史连接时显示）。
+- **从外部 AI 客户端连接 Dalton（AI 工具连接，按需开启）**：
+  - 管理员开启 **AI 工具连接（MCP，模型上下文协议）** 后，成员可在 ChatGPT、Claude、Claude Code、Codex、Cursor 等外部客户端中通过标准 **OAuth 2.1**（开放授权协议 2.1）浏览器登录，或使用个人访问令牌连接 Dalton，按本人账号权限与数据源范围调用数据与研究能力。
+  - 支持在同一对话继续追问、取消指定回合、按回合读取状态与结果；也支持创建、暂停与恢复个人定时任务（需重新同意「管理个人定时任务」权限；经 AI 工具连接创建的个人定时任务，执行频率最高为每小时一次、每人最多 50 个）。
+  - 网页端的授权与令牌管理卡片位于 **设置 → 个人设置 → 消息与渠道**（当前版本下，该分组在已启用渠道网关总开关、任一消息渠道、个人日历/邮箱连接器或存在历史连接时显示）。
+- **命令行工具 `dalton`（CLI，命令行界面）**：
+  - 提供 `dalton-core`（独立核心安装版，默认连本机）与 `dalton-everflow`（Everflow 版，内置 Everflow 站点地址）两份发行附件，安装时改名为 `dalton`，需 **Node.js 20.19+**。
+  - 通过浏览器 **PKCE**（授权码校验扩展）登录，权限涵盖查看对话、发起对话、管理工作区与读取数据四项（公司定时任务修改仅限网页会话）；在设置页断开授权后立即失效，再次使用需重新登录。
+  - 在独立核心安装中启用命令行工具，需开启 AI 工具连接能力，并配置 **HTTPS**（超文本传输安全协议）站点地址与签名私钥。详见帮助页 `/help/get-started/cli/`。
 
 ---
 
@@ -276,8 +282,9 @@ Dalton 内置标准化财务建模能力（`dalton-model` 技能与 `company-mod
 
 1. 使用发行包或仓库脚本 `scripts/standalone/init.sh` 完成初始化（自动生成密钥、写入配置并按需构建代码沙箱镜像；全新安装含回环入口默认启用内置本地多用户账号登录与首位管理员引导）；
 2. 按 [独立核心版部署手册](docs/dalton/dev-guide/STANDALONE-DEPLOY.md) 使用核心 Compose 叠加配置，先执行 `docker compose ... build` 构建后端与边缘网关镜像（前端在 `deploy/standalone/Dockerfile.edge` 内构建并打入镜像），再执行 `docker compose ... up -d` 启动全套服务；
-3. 支持本机回环 HTTP（超文本传输协议）、内网自签证书、公网自动 **HTTPS**（超文本传输安全协议）或自有证书四种入口模式，默认时区为 **`UTC`（协调世界时）**，提供可选渠道网关（`COMPOSE_PROFILES=channel-gateway`），本地账号模式开启同事共享能力后即可使用分享与协作，内置在线备份（`scripts/standalone/backup.sh`）、空机恢复（`scripts/standalone/restore.sh`）与原地平滑升级（`scripts/standalone/upgrade.sh`），工作区文件默认存于内置对象存储（MinIO）；
-4. 只需配置至少一个支持工具调用的模型 API 密钥，即可完整使用研究工作区、知识档案、财务建模、关注列表、公开 SEC 财报与宏观数据、公司 Wiki、报告审校发布与工作区网页监控面板。
+3. 支持本机回环 HTTP（超文本传输协议）、内网自签证书、公网自动 **HTTPS**（超文本传输安全协议）或自有证书四种入口模式，默认时区为 **`UTC`（协调世界时）**，提供可选渠道网关（`COMPOSE_PROFILES=channel-gateway`；开启时后端健康检查宽限 300 秒），本地账号模式开启同事共享能力后即可使用分享与协作，工作区文件默认存于内置对象存储（MinIO）；
+4. 运维工具包含在线备份（`scripts/standalone/backup.sh`，升级默认保留最近 7 份）、空机恢复（`scripts/standalone/restore.sh`）、原地平滑升级（`scripts/standalone/upgrade.sh`，可直接复制执行的升级命令与失败回滚见部署手册与帮助站），以及脚本化密码重置（`reset-password --password-stdin`）；
+5. 只需配置至少一个支持工具调用的模型 API 密钥，即可完整使用研究工作区、知识档案、财务建模、关注列表、公开 SEC 财报与宏观数据、公司 Wiki、报告审校发布与工作区网页监控面板。
 
 完整安装、TLS（传输层安全协议）配置、备份恢复与升级步骤请阅读 [独立核心版部署手册](docs/dalton/dev-guide/STANDALONE-DEPLOY.md)。
 

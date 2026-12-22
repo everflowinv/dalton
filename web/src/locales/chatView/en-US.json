@@ -775,6 +775,8 @@
       "compactDesc": "Compact conversation context to free up token space",
       "offloadDesc": "Trim large tool arguments and stale file reads in older messages",
       "noMatching": "No matching commands",
+      "teamSkillReadOnly": "Read-only",
+      "teamSkillReadOnlyTitle": "Uploaded by a team administrator",
       "comps-analysisDesc": "Comparable company analysis: operating metrics, valuation multiples, peer benchmarking",
       "dcf-modelDesc": "DCF valuation: free cash flow projections, WACC, terminal value, sensitivity analysis",
       "earnings-previewDesc": "Pre-earnings analysis: consensus estimates, key metrics to watch, bull/base/bear scenarios",
