@@ -27,6 +27,7 @@ export interface TeamModelsAvailability {
   daltonProfile?: DaltonDeploymentProfile;
   catalogRevision?: number;
   daltonSetupCandidates?: readonly string[];
+  daltonSetupFallbacks?: Readonly<Record<string, string>>;
   daltonCuratedProviders?: readonly string[];
 }
 
@@ -80,11 +81,13 @@ function useDaltonTeamModelsAvailableImpl(
   const daltonProfile = modelsCatalog.data?.dalton_profile;
   const catalogRevision = modelsCatalog.data?.catalog_revision;
   const daltonSetupCandidates = modelsCatalog.data?.dalton_setup_candidates;
+  const daltonSetupFallbacks = modelsCatalog.data?.dalton_setup_fallbacks;
   const daltonCuratedProviders = modelsCatalog.data?.dalton_curated_providers;
   const catalogFields = {
     ...(daltonProfile ? { daltonProfile } : {}),
     ...(catalogRevision !== undefined ? { catalogRevision } : {}),
     ...(daltonSetupCandidates !== undefined ? { daltonSetupCandidates } : {}),
+    ...(daltonSetupFallbacks !== undefined ? { daltonSetupFallbacks } : {}),
     ...(daltonCuratedProviders !== undefined ? { daltonCuratedProviders } : {}),
   };
   // DALTON-HOOK(standalone-core): do not guess deployment profile while /api/v1/models is pending or failed
@@ -113,6 +116,7 @@ function useDaltonTeamModelsAvailableImpl(
       policy,
       catalogRevision,
       daltonSetupCandidates,
+      daltonSetupFallbacks,
     ],
     queryFn: async () =>
       (await import('./daltonTeamModelsCheck')).checkDaltonTeamModelsAvailable({

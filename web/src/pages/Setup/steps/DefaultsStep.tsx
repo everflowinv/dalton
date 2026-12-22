@@ -113,11 +113,13 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
     profile: rawApiResponse?.dalton_profile,
     metadata,
     serverCandidates: rawApiResponse?.dalton_setup_candidates,
+    serverFallbacks: rawApiResponse?.dalton_setup_fallbacks,
   });
   const curatedSlotModels = filterDaltonCuratedModels(visibleSlotModels, isDaltonBuild, {
     profile: rawApiResponse?.dalton_profile,
     metadata,
     serverCandidates: rawApiResponse?.dalton_setup_candidates,
+    serverFallbacks: rawApiResponse?.dalton_setup_fallbacks,
   });
   const availablePrimary = Object.values(curatedModels).flatMap((p) => p.models ?? []);
   const fillable = Object.values(visibleSlotModels).flatMap((p) => p.models ?? []);

@@ -35,14 +35,15 @@ export function connectedModel(
   connectionOf: ConnectionOf,
   daltonProfile?: string | null,
   daltonSetupCandidates?: readonly string[] | null,
+  daltonSetupFallbacks?: Readonly<Record<string, string>> | null,
 ): string | null {
   const offered = listedFor(provider, models, metadata, customModels, connectionOf);
   if (provider === CLAUDE_CODE) return claudeCodeStartModel(offered, metadata, accountDefault);
   // DALTON-HOOK(dalton-setup): restrict auto-saved connected default to curated candidates
   // DALTON-HOOK(standalone-core): Core profile falls back to connected tool-calling models
-  // DALTON-HOOK(team-model-catalog): pass version-aligned `dalton_setup_candidates`
+  // DALTON-HOOK(team-model-catalog): pass version-aligned `dalton_setup_candidates` and `dalton_setup_fallbacks`
   if (isDaltonBuild) {
-    return pickDaltonConnectedDefault(offered, metadata, daltonProfile, daltonSetupCandidates);
+    return pickDaltonConnectedDefault(offered, metadata, daltonProfile, daltonSetupCandidates, daltonSetupFallbacks);
   }
   return strongestModel(offered, metadata)?.model ?? offered[0] ?? null;
 }
@@ -99,6 +100,7 @@ export function useSaveConnectedDefault() {
           connectionOf,
           rawApiResponse?.dalton_profile,
           rawApiResponse?.dalton_setup_candidates,
+          rawApiResponse?.dalton_setup_fallbacks,
         );
   /** Resolves whether a default was saved. */
   const save = async (model: string): Promise<boolean> => {

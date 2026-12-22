@@ -83,7 +83,7 @@ from src.utils.cache.throttle import throttle
 logger = logging.getLogger(__name__)
 
 def get_default_curated_setup_candidates() -> tuple[str, ...]:
-    """Load default curated setup candidates from ``native_overlay.json`` (aligned with ``daltonSetup.ts``)."""
+    """Load default curated setup candidates from ``native_overlay.json`` (single source of truth)."""
     from src.dalton.llm.overlay import NATIVE_OVERLAY_PATH, load_overlay_data
 
     native = load_overlay_data(NATIVE_OVERLAY_PATH) or {}
@@ -91,6 +91,23 @@ def get_default_curated_setup_candidates() -> tuple[str, ...]:
     if isinstance(raw, list):
         return tuple(str(k).strip() for k in raw if isinstance(k, str) and str(k).strip())
     return ()
+
+
+def get_default_curated_setup_fallbacks() -> dict[str, str]:
+    """Load curated setup fallback pairs (primary -> fallback) from ``native_overlay.json``."""
+    from src.dalton.llm.overlay import NATIVE_OVERLAY_PATH, load_overlay_data
+
+    native = load_overlay_data(NATIVE_OVERLAY_PATH) or {}
+    raw = native.get("curated_setup_fallbacks")
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for primary, fallback in raw.items():
+        if isinstance(primary, str) and isinstance(fallback, str):
+            p, f = primary.strip(), fallback.strip()
+            if p and f:
+                out[p] = f
+    return out
 
 _USER_PREF_SLOT_KEYS = (
     "preferred_model",
@@ -539,7 +556,7 @@ async def collect_classified_model_references(
 
 
 def derive_curated_setup_for_catalog(compiled: CompiledCatalog) -> dict[str, Any]:
-    """Compute ``dalton_setup_candidates`` & ``dalton_curated_providers`` from ``compiled``."""
+    """Compute ``dalton_setup_candidates``, ``dalton_setup_fallbacks`` & ``dalton_curated_providers`` from ``compiled``."""
     from src.dalton.profile import DeploymentProfile, resolve_profile
 
     mc = compiled.model_config
@@ -552,7 +569,9 @@ def derive_curated_setup_for_catalog(compiled: CompiledCatalog) -> dict[str, Any
         if compiled.curated_setup is not None
         else list(get_default_curated_setup_candidates())
     )
+    raw_fallbacks = get_default_curated_setup_fallbacks()
     candidates: list[str] = []
+    fallbacks: dict[str, str] = {}
     providers: list[str] = []
     for key in raw_candidates:
         entry = llm_cfg.get(key)
@@ -568,8 +587,22 @@ def derive_curated_setup_for_catalog(compiled: CompiledCatalog) -> dict[str, Any
         prov = str(entry.get("provider") or "").strip()
         if prov and prov not in providers:
             providers.append(prov)
+        fb_key = raw_fallbacks.get(key)
+        if fb_key:
+            fb_entry = llm_cfg.get(fb_key)
+            fb_meta = meta.get(fb_key) if isinstance(meta.get(fb_key), Mapping) else {}
+            if (
+                isinstance(fb_entry, Mapping)
+                and fb_entry.get("visible") is not False
+                and (not is_core or fb_meta.get("tool_calling") is not False)
+            ):
+                fallbacks[key] = fb_key
+                fb_prov = str(fb_entry.get("provider") or "").strip()
+                if fb_prov and fb_prov not in providers:
+                    providers.append(fb_prov)
     return {
         "dalton_setup_candidates": candidates,
+        "dalton_setup_fallbacks": fallbacks,
         "dalton_curated_providers": providers,
     }
 

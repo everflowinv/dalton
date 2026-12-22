@@ -1,5 +1,6 @@
 // DALTON-HOOK(dalton-setup): unit tests for daltonTeamModelsCheck retry cancellation and forced refresh tracking
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import { QueryClient } from '@tanstack/react-query';
 import type { AvailableModels, ModelsResponse } from '@/api/model';
 import { queryKeys } from '@/lib/queryKeys';
@@ -57,6 +58,7 @@ const MODELS_RESPONSE: ModelsResponse = {
   compaction_profiles: {} as ModelsResponse['compaction_profiles'],
   search_providers: {} as ModelsResponse['search_providers'],
   key_candidates: {},
+  ...CURATED_SETUP_RESPONSE,
 };
 
 const PROVIDERS = [

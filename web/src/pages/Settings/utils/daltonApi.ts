@@ -1484,6 +1484,7 @@ export interface TeamCatalogOverviewResponse {
   supported_variant_sdks: string[];
   curated_setup: string[] | null;
   dalton_setup_candidates: string[];
+  dalton_setup_fallbacks?: Record<string, string>;
   dalton_curated_providers: string[];
 }
 

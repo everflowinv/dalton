@@ -1,5 +1,6 @@
 // DALTON-HOOK(dalton-setup): Vitest coverage for Dalton new-user SetupWizard & admin credential access
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -350,7 +351,11 @@ vi.mock('@/hooks/useAllModels', () => ({
       customModels: [],
       seriesCatalog,
       selectableSeries,
-      rawApiResponse: { model_metadata: metadata, antigravity_series: seriesList },
+      rawApiResponse: {
+        model_metadata: metadata,
+        antigravity_series: seriesList,
+        ...CURATED_SETUP_RESPONSE,
+      },
       systemDefaults: { default_model: 'gemini-4-hydrogen-low-oauth', background_model: 'credits-only-model' },
       cannotRun: () => false,
       isLoading: false,
@@ -693,6 +698,8 @@ describe('Dalton SetupWizard external & internal member flows', () => {
       systemBackground: null,
       preferred: null,
       dalton: true,
+      daltonSetupCandidates: CURATED_SETUP_RESPONSE.dalton_setup_candidates,
+      daltonSetupFallbacks: CURATED_SETUP_RESPONSE.dalton_setup_fallbacks,
     });
 
     expect(result.list).toEqual([

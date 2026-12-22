@@ -14,7 +14,6 @@ import {
 } from '@/config/daltonSetup';
 import { defaultChoices, type DefaultChoicesInput } from '../defaultChoices';
 import {
-  DALTON_CURATED_PROVIDERS,
   isDaltonCuratedEmpty,
   needsModelStep,
   nextSetupStep,
@@ -95,14 +94,27 @@ beforeEach(() => {
 });
 
 describe('team catalog setup alignment (dalton_setup_candidates & dalton_curated_providers)', () => {
-  it('resolveDaltonCuratedProviders uses server list (including empty []) and falls back only when omitted', () => {
+  it('resolveDaltonCuratedProviders uses server list (including empty []) and returns empty set when omitted', () => {
     expect([...resolveDaltonCuratedProviders(['codex-oauth', 'z-ai-cn-coding'])]).toEqual([
       'codex-oauth',
       'z-ai-cn-coding',
     ]);
     expect(resolveDaltonCuratedProviders([]).size).toBe(0);
-    expect(resolveDaltonCuratedProviders(undefined)).toBe(DALTON_CURATED_PROVIDERS);
-    expect(resolveDaltonCuratedProviders(null)).toBe(DALTON_CURATED_PROVIDERS);
+    expect(resolveDaltonCuratedProviders(undefined).size).toBe(0);
+    expect(resolveDaltonCuratedProviders(null).size).toBe(0);
+  });
+
+  it('applies server-provided fallback mapping when primary candidate is unavailable', () => {
+    const available = ['gemini-4-neon-high-oauth', 'claude-opus-5-5-medium-oauth'];
+    expect(
+      resolveDaltonSetupCandidates(
+        available,
+        BASE_META,
+        'everflow',
+        ['gemini-4-neon-high-oauth', 'claude-opus-5-6-oauth'],
+        { 'claude-opus-5-6-oauth': 'claude-opus-5-5-medium-oauth' },
+      ),
+    ).toEqual(['gemini-4-neon-high-oauth', 'claude-opus-5-5-medium-oauth']);
   });
 
   it('drops hidden/retired default curated models when server dalton_setup_candidates excludes them', () => {

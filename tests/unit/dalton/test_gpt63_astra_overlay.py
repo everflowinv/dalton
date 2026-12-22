@@ -49,9 +49,6 @@ def test_gpt63_astra_oauth_visible_and_gpt62_astra_oauth_hidden(monkeypatch: pyt
     curated = get_default_curated_setup_candidates()
     assert "gpt-6.3-astra-oauth" in curated
     assert "gpt-6.2-astra-oauth" not in curated
-    setup_ts = (REPO_ROOT / "web/src/config/daltonSetup.ts").read_text(encoding="utf-8")
-    assert "'gpt-6.3-astra-oauth'" in setup_ts
-    assert "'gpt-6.2-astra-oauth'" not in setup_ts
 
 
 def test_gpt63_astra_oauth_notional_pricing_matches_published_rates() -> None:

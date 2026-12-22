@@ -15,21 +15,16 @@ import type { OnboardingModels, OnboardingProgress, OnboardingProgressPatch, Onb
 import { isDaltonBuild } from '@/config/brand';
 import { curatedEmptyMeansNoModels } from '@/config/publicConfig'; // DALTON-HOOK(team-model-catalog)
 
-/** Providers whose OAuth subscription can supply at least one model in `DALTON_SETUP_CANDIDATES`. */
-export const DALTON_CURATED_PROVIDERS: ReadonlySet<string> = new Set([
-  'antigravity-oauth',
-  'claude-oauth',
-  'codex-oauth',
-]);
+const EMPTY_CURATED_PROVIDERS: ReadonlySet<string> = new Set();
 
-// DALTON-HOOK(team-model-catalog): prefer version-aligned server `dalton_curated_providers` (including empty []) over static fallback
+// DALTON-HOOK(team-model-catalog): use version-aligned server `dalton_curated_providers` (empty set when omitted)
 export function resolveDaltonCuratedProviders(
   serverProviders?: readonly string[] | null,
 ): ReadonlySet<string> {
   if (Array.isArray(serverProviders)) {
     return new Set(serverProviders);
   }
-  return DALTON_CURATED_PROVIDERS;
+  return EMPTY_CURATED_PROVIDERS;
 }
 
 // DALTON-HOOK(team-model-catalog): true when the live catalog revision defines zero curated setup candidates

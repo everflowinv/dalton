@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -190,6 +191,7 @@ vi.mock('@/hooks/useAllModels', () => ({
       rawApiResponse: {
         model_metadata: h.metadata,
         antigravity_series: h.seriesCatalogList,
+        ...CURATED_SETUP_RESPONSE,
       },
       cannotRun: (m: string) => h.cannotRun.includes(m),
       systemDefaults: h.systemDefaults,

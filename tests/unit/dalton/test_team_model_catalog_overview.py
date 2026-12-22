@@ -1952,3 +1952,82 @@ def test_overview_emits_assist_fallback_eligible_excluding_claude_code_and_forbi
     assert by_key["gpt-5"]["assist_fallback_eligible"] is True
     assert by_key["claude-sonnet-code"]["assist_fallback_eligible"] is False
     assert by_key["claude-contributor"]["assist_fallback_eligible"] is False
+
+
+def test_derive_curated_setup_includes_fallbacks_and_fallback_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fallbacks = service_mod.get_default_curated_setup_fallbacks()
+    assert fallbacks["claude-opus-5-6-oauth"] == "claude-opus-5-5-medium-oauth"
+
+    upstream_models = {
+        "claude-opus-5-6-oauth": {
+            "model_id": "claude-opus-5-6",
+            "provider": "claude-oauth",
+            "display_name": "Claude Opus 5.6",
+            "visible": True,
+            "context": 200000,
+            "input_modalities": ["text"],
+        },
+        "claude-opus-5-5-medium-oauth": {
+            "model_id": "claude-opus-5-5-medium",
+            "provider": "antigravity-oauth",
+            "display_name": "Claude Opus 5.5",
+            "visible": True,
+            "context": 200000,
+            "input_modalities": ["text"],
+        },
+    }
+    upstream_providers = {
+        "provider_config": {
+            "claude-oauth": {"display_name": "Claude", "sdk": "anthropic", "access_type": "oauth"},
+            "antigravity-oauth": {"display_name": "Antigravity", "sdk": "google", "access_type": "oauth"},
+        }
+    }
+    compiled = compile_catalog_from_payload(
+        {"schema": CATALOG_SCHEMA, "curated_setup": ["claude-opus-5-6-oauth"]},
+        revision=1,
+        oauth_sync_enabled=True,
+        native_overlay_override={},
+        upstream_models_override=upstream_models,
+        upstream_providers_override=upstream_providers,
+    )
+    derived = service_mod.derive_curated_setup_for_catalog(compiled)
+    assert derived["dalton_setup_candidates"] == ["claude-opus-5-6-oauth"]
+    assert derived["dalton_setup_fallbacks"] == {"claude-opus-5-6-oauth": "claude-opus-5-5-medium-oauth"}
+    assert derived["dalton_curated_providers"] == ["claude-oauth", "antigravity-oauth"]
+
+    # When primary is excluded from curated_setup, its fallback and provider are omitted.
+    compiled_empty = compile_catalog_from_payload(
+        {"schema": CATALOG_SCHEMA, "curated_setup": []},
+        revision=2,
+        oauth_sync_enabled=True,
+        native_overlay_override={},
+        upstream_models_override=upstream_models,
+        upstream_providers_override=upstream_providers,
+    )
+    derived_empty = service_mod.derive_curated_setup_for_catalog(compiled_empty)
+    assert derived_empty == {
+        "dalton_setup_candidates": [],
+        "dalton_setup_fallbacks": {},
+        "dalton_curated_providers": [],
+    }
+
+    # Core profile with native_oauth_sync disabled exposes no oauth fallbacks or providers.
+    compiled_core = compile_catalog_from_payload(
+        {"schema": CATALOG_SCHEMA},
+        revision=3,
+        oauth_sync_enabled=False,
+        native_overlay_override={},
+        upstream_models_override=_sample_upstream_models(),
+        upstream_providers_override=_sample_upstream_providers(),
+    )
+    from src.dalton.profile import DeploymentProfile, resolve_profile
+
+    monkeypatch.setattr(
+        "src.dalton.profile.resolve_profile",
+        create_autospec(resolve_profile, return_value=DeploymentProfile.CORE),
+    )
+    derived_core = service_mod.derive_curated_setup_for_catalog(compiled_core)
+    assert derived_core["dalton_setup_fallbacks"] == {}
+    assert all(not p.endswith("-oauth") for p in derived_core["dalton_curated_providers"])

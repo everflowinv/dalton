@@ -51,6 +51,7 @@ export interface ModelsResponse {
   team_catalog_enabled?: boolean;
   catalog_revision?: number;
   dalton_setup_candidates?: string[];
+  dalton_setup_fallbacks?: Record<string, string>;
   dalton_curated_providers?: string[];
 }
 

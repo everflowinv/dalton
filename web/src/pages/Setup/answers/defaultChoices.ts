@@ -58,8 +58,9 @@ export interface DefaultChoicesInput {
   dalton?: boolean;
   // DALTON-HOOK(standalone-core): active deployment profile (everflow vs core) for setup fallback
   daltonProfile?: string | null;
-  // DALTON-HOOK(team-model-catalog): version-aligned server `dalton_setup_candidates` from `/api/v1/models`
+  // DALTON-HOOK(team-model-catalog): version-aligned server `dalton_setup_candidates` and `dalton_setup_fallbacks` from `/api/v1/models`
   daltonSetupCandidates?: readonly string[] | null;
+  daltonSetupFallbacks?: Readonly<Record<string, string>> | null;
   // DALTON-HOOK(antigravity-series): series catalog & selectable series for collapsing onboarding candidates
   seriesCatalog?: AntigravitySeriesCatalog;
   selectableSeries?: readonly SelectableAntigravitySeries[];
@@ -304,8 +305,13 @@ export function defaultChoices(input: DefaultChoicesInput): DefaultChoices {
 
   // DALTON-HOOK(dalton-setup): Dalton /setup/default shows only curated candidates in order (never falls back to uncurated models in Everflow)
   // DALTON-HOOK(standalone-core): Core profile lists connected non-rejected models (unverified labeled, never auto-selected); default picks come only from confirmed tool-calling models
-  // DALTON-HOOK(team-model-catalog): feed server `dalton_setup_candidates` so hidden/retired curated models are dropped immediately
-  const daltonFilterOpts = { profile: input.daltonProfile, metadata: input.metadata, serverCandidates: input.daltonSetupCandidates };
+  // DALTON-HOOK(team-model-catalog): feed server `dalton_setup_candidates` and `dalton_setup_fallbacks` so hidden/retired curated models are dropped immediately
+  const daltonFilterOpts = {
+    profile: input.daltonProfile,
+    metadata: input.metadata,
+    serverCandidates: input.daltonSetupCandidates,
+    serverFallbacks: input.daltonSetupFallbacks,
+  };
   const curated = input.dalton ? resolveDaltonSetupModels(rawPool, daltonFilterOpts, pool) : null;
   const confirmedCurated = input.dalton ? resolveDaltonConfirmedSetupModels(rawPool, daltonFilterOpts, pool) : null;
 
