@@ -158,7 +158,7 @@ function FileRow({ artifactId, entry, added, leftOut, gutter, locked, identity, 
             {leftOut || entry.optional ? (
               <input
                 type="checkbox"
-                className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-(--color-accent-primary) disabled:cursor-not-allowed"
+                className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-(--color-graphite) disabled:cursor-not-allowed"
                 aria-label={t('publish:includeFile', { file: name })}
                 checked={!out}
                 disabled={locked || toggle.isPending}

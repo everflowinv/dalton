@@ -75,8 +75,6 @@ interface ManageScopesProps {
   activeScope?: ScopePage['scope'] | null;
   /** Ref attached to the inner scrolling container for scroll-position memory. */
   scopesScrollRef?: React.RefObject<HTMLDivElement | null>;
-  /** Optional scroll listener for scroll-reveal styling on the scopes scroller. */
-  onScopesScroll?: React.UIEventHandler<HTMLDivElement>;
 }
 
 const EMPTY_ATTENTION: AutomationRead[] = [];
@@ -91,7 +89,6 @@ export function ManageScopes({
   keyboardNav = false,
   activeScope = null,
   scopesScrollRef,
-  onScopesScroll,
 }: ManageScopesProps) {
   const { t } = useTranslation();
   const navRef = useRef<HTMLDivElement>(null);
@@ -270,7 +267,7 @@ export function ManageScopes({
         )}
       </div>
 
-      <div ref={scopesScrollRef} className="automations-scopes-scroll automations-scroller" onScroll={onScopesScroll}>
+      <div ref={scopesScrollRef} className="automations-scopes-scroll">
         {pages.map((page) => {
           const filteredTasks =
             page.scope === 'personal'

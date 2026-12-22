@@ -223,7 +223,7 @@ class TestListModelsResponse:
     async def test_model_metadata_names_native_compaction(self, client):
         """The settings page offers provider compaction only for a
         model that carries this, and names that provider's trade-off."""
-        mock_models = {"anthropic": [{"name": "claude-opus-5-5", "model_id": "claude-opus-5-5"}]}
+        mock_models = {"anthropic": [{"name": "claude-opus-5-6", "model_id": "claude-opus-5-6"}]}
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.server.runtime.agent_config", _mock_agent_config()),
@@ -236,13 +236,13 @@ class TestListModelsResponse:
             for name, entry in metadata.items()
             if "native_compaction" in entry
         }
-        assert kinds["claude-opus-5-5"] == "anthropic"
+        assert kinds["claude-opus-5-6"] == "anthropic"
         # DALTON-HOOK(native-compaction-lines): the overlay hides the GPT-6.3 Astra API route; check a listed OpenAI key route
         assert kinds["gpt-6.2-sol"] == "openai"
         # The subscription twins serve it as their key routes do.
         # DALTON-HOOK(native-compaction-lines): claude-oauth keeps native compaction off (product decision 6)
-        assert metadata["claude-opus-5-5-oauth"]["provider"] == "claude-oauth"
-        assert kinds.get("claude-opus-5-5-oauth") is None
+        assert metadata["claude-opus-5-6-oauth"]["provider"] == "claude-oauth"
+        assert kinds.get("claude-opus-5-6-oauth") is None
         assert kinds["gpt-6-luna-oauth"] == "openai"
 
 

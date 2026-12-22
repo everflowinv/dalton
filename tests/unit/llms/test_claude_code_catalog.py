@@ -12,10 +12,10 @@ from src.llms.reasoning_lineage import ANTHROPIC_LINEAGE, lineage_for_route
 
 CODE_ROWS = {
     "claude-haiku-5-5-code",
-    "claude-sonnet-5-5-code",
-    "claude-opus-5-5-code",
-    "claude-sonnet-5-6-code",  # DALTON-HOOK(llm-overlay): native_overlay.json registers the 5.6 -code rows
-    "claude-opus-5-6-code",  # DALTON-HOOK(llm-overlay)
+    "claude-sonnet-5-5-code",  # DALTON-HOOK(llm-overlay): native_overlay.json keeps the retired 5.5 -code rows
+    "claude-opus-5-5-code",  # DALTON-HOOK(llm-overlay)
+    "claude-sonnet-5-6-code",
+    "claude-opus-5-6-code",
     "claude-fable-5-2-code",
 }
 
@@ -38,7 +38,7 @@ def test_a_deployment_that_does_not_run_claude_code_lists_none_of_it():
     metadata, grouped, providers = _listed(False)
     assert not CODE_ROWS & metadata and not CODE_ROWS & set().union(*grouped.values())
     assert "claude-code" not in grouped and "claude-code" not in providers
-    assert "claude-sonnet-5-5-oauth" in metadata, "the subscription rows beside them stay listed"
+    assert "claude-sonnet-5-6-oauth" in metadata, "the subscription rows beside them stay listed"
 
 
 def test_a_deployment_that_runs_claude_code_lists_it_as_a_provider_of_its_own():
@@ -52,15 +52,15 @@ def test_a_deployment_that_runs_claude_code_lists_it_as_a_provider_of_its_own():
 def test_claude_code_is_still_priced_and_fitted_as_anthropics_models():
     config = LLM.get_model_config()
     assert config.get_parent_provider("claude-code") == "anthropic"
-    assert image_route({"pricing_provider": "claude-code", "manifest_model": "claude-opus-5-5-code"}) == "anthropic"
-    assert find_model_pricing("claude-opus-5-5", "claude-code") == find_model_pricing("claude-opus-5-5", "anthropic")
+    assert image_route({"pricing_provider": "claude-code", "manifest_model": "claude-opus-5-6-code"}) == "anthropic"
+    assert find_model_pricing("claude-opus-5-6", "claude-code") == find_model_pricing("claude-opus-5-6", "anthropic")
 
 
 def test_an_unlisted_row_still_resolves_so_a_saved_pick_is_never_read_as_removed():
     with patch.object(claude_code, "rows_available", return_value=False):
         assert all(LLM.get_model_config().get_model_config(name) for name in CODE_ROWS)
         assert all(is_claude_code_model(name) for name in CODE_ROWS)
-    assert not is_claude_code_model("claude-sonnet-5-5-oauth") and not is_claude_code_model({"not": "a name"})
+    assert not is_claude_code_model("claude-sonnet-5-6-oauth") and not is_claude_code_model({"not": "a name"})
 
 
 @pytest.mark.parametrize(
@@ -88,11 +88,11 @@ def test_rows_are_listed_with_the_switch_on_the_extra_installed_and_the_key_set_
 
 
 def test_a_claude_code_row_builds_a_target_that_refuses_to_be_called():
-    target = create_llm("claude-sonnet-5-5-code", reasoning_effort="xhigh")
+    target = create_llm("claude-sonnet-5-6-code", reasoning_effort="xhigh")
     assert isinstance(target, ClaudeCodeTarget)
-    assert (target.model, target.effort) == ("claude-sonnet-5-5", "xhigh")
+    assert (target.model, target.effort) == ("claude-sonnet-5-6", "xhigh")
     assert target.metadata["billing_type"] == "oauth"
-    assert target.metadata["manifest_model"] == "claude-sonnet-5-5-code"
+    assert target.metadata["manifest_model"] == "claude-sonnet-5-6-code"
     with pytest.raises(RuntimeError, match="Claude Code runtime"):
         target.invoke("hi")
 

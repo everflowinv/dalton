@@ -4,14 +4,14 @@
       "inhouse"
     ],
     "llm": {
-      "background": "claude-sonnet-5-5",
+      "background": "claude-sonnet-5-6",
       "compaction": null,
       "fallback": [
         "deepseek-flash",
         "glm-5.3"
       ],
       "fetch": null,
-      "name": "claude-opus-5-5"
+      "name": "claude-opus-5-6"
     },
     "sandbox_offered_providers": [],
     "sandbox_provider": "docker",

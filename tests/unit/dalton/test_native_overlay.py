@@ -47,7 +47,7 @@ def test_native_overlay_does_not_collide_with_upstream():
     # added; gemini-3.8-flash-{low,medium,high}-oauth, gemini-3-flash-oauth, grok-4.3-oauth,
     # gemini-4-argon-{low,medium,high}-oauth, and gpt-oss-120b-medium-oauth removed;
     # glm-5.4-plan, glm-5.4, gemini-helium, gemini-helium-{low,medium,high,xhigh}-oauth,
-    # and claude-{opus,sonnet}-5-6{,-oauth,-code} added (36 + 6 = 42).
+    # and claude-{opus,sonnet}-5-5{,-oauth,-code} kept after upstream retired them (36 + 6 = 42).
     assert len(native_models) == 42
     overlap = set(native_models) & set(upstream_models)
     # The Grok subscription keys are Dalton's pinned routes: upstream grew

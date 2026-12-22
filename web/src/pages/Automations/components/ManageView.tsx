@@ -9,7 +9,6 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { cn } from '@/lib/utils'; // DALTON-HOOK(automations-ux)
 import type { AutomationRead } from '@/types/automation'; // DALTON-HOOK(automations-ux)
-import { useScrollReveal } from '../hooks/useScrollReveal';
 import type { TriggerReading } from '@/packs/slots/automations';
 import { PANE_CROSSFADE } from '../utils/motion';
 import { configVersionOf, isCompanyTask, isDeletedTask, isScriptTask, type ManageTask } from '../utils/taskKind';
@@ -88,8 +87,6 @@ export default function ManageView({
 }: ManageViewProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const revealListScroll = useScrollReveal();
-  const revealPaneScroll = useScrollReveal();
   const shown = selection.kind === 'chosen' || selection.kind === 'first' ? selection.task : null;
   const company = shown ? isCompanyTask(shown) : false;
   const deleted = shown ? isDeletedTask(shown) : false;
@@ -176,7 +173,7 @@ export default function ManageView({
   const list = (
     <ManageScopes
       pages={pages}
-      // DALTON-HOOK(automations-ux): pass pinned attention tasks, cap flag, and inner scroller ref/listener
+      // DALTON-HOOK(automations-ux): pass pinned attention tasks, cap flag, and inner scroller ref
       attentionTasks={attentionTasks}
       attentionTruncated={attentionTruncated}
       readings={readings}
@@ -185,7 +182,6 @@ export default function ManageView({
       keyboardNav={!isMobile && !form}
       activeScope={activeScope}
       scopesScrollRef={listRef}
-      onScopesScroll={revealListScroll}
     />
   );
 
@@ -213,7 +209,7 @@ export default function ManageView({
       >
         {list}
       </motion.div>
-      <div ref={paneRef} className="automations-manage-pane automations-scroller" onScroll={revealPaneScroll}>
+      <div ref={paneRef} className="automations-manage-pane">
         {/* DALTON-HOOK(company-automations): the form and the inspector crossfade, so the previous heading stays until its exit ends. */}
         <AnimatePresence initial={false} mode="popLayout">
           {formPane ? (

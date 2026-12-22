@@ -94,7 +94,6 @@
   overflow-x: auto;
   overflow-y: hidden;
   text-overflow: clip;
-  scrollbar-width: thin;
 }
 
 /* The cached half of the bar: what the file stored, and under what format. */

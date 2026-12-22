@@ -385,7 +385,7 @@ class TestCoreAndEverflowOverlayParity:
             "yfinance",
         ]
         assert agent_empty["search_api"] == "tavily"
-        assert agent_empty["llm"]["name"] == "claude-opus-5-5"
+        assert agent_empty["llm"]["name"] == "claude-opus-5-6"
         assert dalton_cfg_empty.model_dump(mode="json") == dalton_cfg_dalton.model_dump(
             mode="json"
         )

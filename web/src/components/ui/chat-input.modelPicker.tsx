@@ -601,7 +601,7 @@ function ModelList({
           <div
             ref={attachRail}
             style={railFade}
-            className="absolute inset-0 overflow-y-auto [scrollbar-width:none]"
+            className="absolute inset-0 overflow-y-auto scrollbar-none"
           >
             <ToggleButtonGroup
               aria-label={t('chatView:chat.modelSelector.groups')}

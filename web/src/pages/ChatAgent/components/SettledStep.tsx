@@ -64,7 +64,7 @@ export function SettledStep({
       >
         <FoldChevron open={!collapsed} />
         {icon ?? (approved ? (
-          <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+          <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
         ) : failed ? (
           <AlertCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-loss)' }} />
         ) : rejected ? (

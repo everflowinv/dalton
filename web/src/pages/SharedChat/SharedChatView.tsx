@@ -1015,7 +1015,7 @@ export default function SharedChatView({
                           i18nKey="publish:sharedChat.poweredBy"
                           components={{
                             brandLink: (
-                              <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }} />
+                              <Link to="/" className="font-medium text-(--color-graphite) hover:underline" />
                             ),
                           }}
                         />
@@ -1024,7 +1024,7 @@ export default function SharedChatView({
                         disabled
                         className="flex items-center justify-center w-8 h-8 rounded-lg"
                         style={{
-                          backgroundColor: 'var(--color-accent-disabled)',
+                          backgroundColor: 'var(--color-graphite-soft)',
                           color: 'var(--color-text-tertiary)',
                           cursor: 'not-allowed',
                         }}

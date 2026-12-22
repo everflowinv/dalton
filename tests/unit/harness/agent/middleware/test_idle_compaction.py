@@ -53,8 +53,8 @@ COLD = 7_000
 CFG = {"configurable": {"thread_id": "t-idle", "user_id": "u-1"}}
 NO_TAIL = summary_prompt("native", False, notes=False)
 KEEPS_TAIL = summary_prompt("native", True, notes=False)
-HOUR = SimpleNamespace(model_name="claude-opus-5-5", cache_ttl="1h")
-FIVE = SimpleNamespace(model_name="claude-opus-5-5")
+HOUR = SimpleNamespace(model_name="claude-opus-5-6", cache_ttl="1h")
+FIVE = SimpleNamespace(model_name="claude-opus-5-6")
 
 
 # -- what an idle thread is summarized as ----------------------------------------
@@ -64,7 +64,7 @@ def _call(call_id: str) -> dict:
     return {"name": "get_data", "args": {}, "id": call_id, "type": "tool_call"}
 
 
-def _answer(model_name: str = "claude-opus-5-5", *, tool_calls=(), **written: int) -> AIMessage:
+def _answer(model_name: str = "claude-opus-5-6", *, tool_calls=(), **written: int) -> AIMessage:
     details = {"cache_read": 0, "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0, **written}
     return AIMessage(
         [{"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "text", "text": "ok"}],
@@ -83,7 +83,7 @@ def _request(*, prompt: str = "Prompt A.", source: str = "an earlier deploy", mo
     return SimpleNamespace(
         model=model,
         system_message=SimpleNamespace(content=prompt),
-        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-5", "content": "Prompt A.", "source_digest": source}},
+        state={STATE_SYSTEM_PIN: {"model": "claude-opus-5-6", "content": "Prompt A.", "source_digest": source}},
     )
 
 
@@ -201,7 +201,7 @@ _MARKER_PATHS = frozenset({"system", "tools", "messages", "content", "source"})
 class _HourAnthropic(ChatAnthropic):
     """Official-host client that writes an hour on every cache marker.
 
-    DALTON-HOOK(native-compaction-lines): claude-opus-5-5-oauth is stamped
+    DALTON-HOOK(native-compaction-lines): claude-opus-5-6-oauth is stamped
     pricing_provider=claude-oauth, and native_kind refuses that relay, so
     the clock cannot arm on ChatAnthropicOAuth. That class is still the only
     production client whose _get_request_payload calls with_ttl
@@ -220,8 +220,8 @@ class _HourAnthropic(ChatAnthropic):
 
 
 def _hour_model():
-    """The catalog client for claude-opus-5-5, sending an hour's cache."""
-    base = anthropic_model("claude-opus-5-5")
+    """The catalog client for claude-opus-5-6, sending an hour's cache."""
+    base = anthropic_model("claude-opus-5-6")
     values = {name: getattr(base, name) for name in type(base).model_fields}
     return _HourAnthropic.model_construct(
         _fields_set=set(base.__pydantic_fields_set__),
@@ -327,7 +327,7 @@ def _compaction(payload: dict) -> AIMessage:
     return AIMessage(
         content=[{"type": "compaction", "content": "The user asked for data.", "signature": "cmp-1"}],
         id="msg_cmp",
-        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": "compaction"},
+        response_metadata={"model_name": "claude-opus-5-6", "stop_reason": "compaction"},
         usage_metadata={"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
     )
 
