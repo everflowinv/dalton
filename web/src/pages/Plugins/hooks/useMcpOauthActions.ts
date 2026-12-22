@@ -5,7 +5,7 @@ import { toast } from '@/components/ui/use-toast';
 import { useBfcacheRestore } from '@/hooks/useBfcacheRestore';
 import {
   useDisconnectMcpOauth,
-  useRefreshMcpOauthSchemas,
+  useRefreshMcpServerTools,
 } from '@/hooks/useMcpServers';
 import { isDesktopShell } from '@/lib/desktop';
 import {
@@ -284,7 +284,7 @@ export function useMcpOauthActions({
 } = {}) {
   const { t } = useTranslation();
   const disconnectMutation = useDisconnectMcpOauth();
-  const refreshMutation = useRefreshMcpOauthSchemas();
+  const refreshMutation = useRefreshMcpServerTools();
   const vendorOf = useVendorOf();
   const [connectingName, setConnectingName] = useState<string | null>(null);
   const [refreshingName, setRefreshingName] = useState<string | null>(null);

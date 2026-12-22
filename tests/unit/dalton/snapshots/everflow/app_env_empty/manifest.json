@@ -995,7 +995,7 @@
       "header_keys": [],
       "name": "price_data",
       "source": "builtin",
-      "tool_exposure_mode": "detailed",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1016,7 +1016,7 @@
       "header_keys": [],
       "name": "fundamentals",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1035,7 +1035,7 @@
       "header_keys": [],
       "name": "macro",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1054,7 +1054,7 @@
       "header_keys": [],
       "name": "options",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1071,7 +1071,7 @@
       "header_keys": [],
       "name": "yf_price",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1088,7 +1088,7 @@
       "header_keys": [],
       "name": "yf_market",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1105,7 +1105,7 @@
       "header_keys": [],
       "name": "yf_fundamentals",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },
@@ -1122,7 +1122,7 @@
       "header_keys": [],
       "name": "yf_analysis",
       "source": "builtin",
-      "tool_exposure_mode": "summary",
+      "tool_exposure_mode": "compact",
       "transport": "stdio",
       "url": null
     },

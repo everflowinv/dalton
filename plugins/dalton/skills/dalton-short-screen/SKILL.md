@@ -122,7 +122,7 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 
 1. **取数入口**：
    - 调用直接工具 `get_company_overview(symbol="{TICKER}")`，在返回的 `### Share Structure` 部分读取最新 `Short Interest`（含 `settlement_date`）、`Short % of Float`、`Days to Cover` 与 `Short Volume Ratio`（含 `date`）。
-   - 如需观察多期历史变化趋势，可在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data`（传 `symbol="{TICKER}"`、`data_type="both"`、`limit=20`），分别获取美股 FINRA 双周报 `short_interest` 序列与每日场外 `short_volume` 序列。
+   - 如需观察多期历史变化趋势，可在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data`（传 `symbol="{TICKER}"`、`data_type="both"`、`limit=20`），分别获取美股 FINRA 双周报 `short_interest` 序列与每日场外 `short_volume` 序列；两个序列都按日期从旧到新排列，`short_volume_fraction` 是小数（0.433 即 43.3%）。
 2. **解读要点**：
    - **拥挤度与逼空风险**：`Short % of Float` 偏高（如 >10%–15%）或 `Days to Cover` 较高时，既说明空头已有共识、借券或已趋紧，也提示存在空头回补（short squeeze）风险；需区分「已被充分定价的共识空头」与「低关注度早期红旗」。
    - **边际变化印证**：结合维度 1–4 判断——若 `Short Interest` 连续多期抬升且伴随基本面/会计质量恶化（如应收账款、资本化率、合同资产背离），可作为空头资金入场的交叉印证；`Short Volume Ratio`（每日场外做空成交占比）短线冲高通常反映事件前后抛压或做市对冲加剧，不能单独替代长期做空逻辑，需在报告中与双周 `Short Interest` 区分口径列示。

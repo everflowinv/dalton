@@ -44,6 +44,9 @@ def builtin_without(registry: Any, hidden: frozenset[str] = frozenset()) -> Any:
 # own on-disk marker.
 _PROJECTS_ATTACHED_CAP = 4096
 _WORKSPACE_TOOL_VIEWS_CAP = 64
+# How long a warm session keeps the servers it resolved before it looks at them
+# again, which is what finds a tool list due (``mcp_discovery.relist_due``).
+_RESOLVE_AFTER_S = 24 * 60 * 60
 
 # The decision key is shared with egress grant sync and platform-secret sweeps,
 # so brief contention is expected.
@@ -194,7 +197,13 @@ class WorkspaceToolView:
     org_digest: str = ""
     # DALTON-HOOK(research-source-access): bind cached tool view to member tier & external policy
     dalton_access_stamp: str = ""
+    #: Which of its servers were last listed long enough ago to be asked again,
+    #: by the side that listed them: one the host cannot reach stays the sandbox's.
+    mcp_relist_on_host: frozenset[str] = frozenset()
+    mcp_relist_in_sandbox: frozenset[str] = frozenset()
     built_at: float = field(default_factory=time.monotonic)
+    #: When its servers were resolved; ``built_at`` also moves on use.
+    resolved_at: float = field(default_factory=time.monotonic)
 
     @classmethod
     def from_session(cls, workspace_id: str, session: Session) -> "WorkspaceToolView":
@@ -211,6 +220,15 @@ class WorkspaceToolView:
                 getattr(session, "mcp_settled_servers", ()) or ()
             ),
             turn_profile=getattr(session, "turn_profile", None) or NOTHING,
+        )
+
+    def outdated(self) -> bool:
+        """Whether this view has to be resolved again though its config version
+        stands: a built-in server came back, or a warm session has held it so
+        long that its servers are due to be listed again."""
+        return (
+            self.builtins_superseded()
+            or time.monotonic() - self.resolved_at >= _RESOLVE_AFTER_S
         )
 
     def builtins_superseded(self) -> bool:

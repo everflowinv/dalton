@@ -44,13 +44,13 @@ Asking after the research is doing the research twice.
 |---|---|
 | Profile, sector, market cap, consensus estimates, price targets, earnings history | `get_company_overview` |
 | Revenue, EBITDA, margins, EPS, FCF across three years | `get_financial_statements` and `get_growth_metrics` from the fundamentals MCP server |
-| Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `numberofanalysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
-| EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterpriseValue`, `marketCap`, and `evToEBITDA` from `key_metrics`, `priceToEarningsRatio` from `ratios`) |
-| EV/Revenue | `get_financial_ratios` (`evToSales` from `key_metrics`) |
-| EV and the multiples for a CN A share | `get_financial_ratios` rows with `source` `"tushare"` carry no price-based field, so EV is `model-derived`: the `get_company_overview` market cap, plus debt (`debtToEquityRatio` in `ratios` times the same period's `totalStockholdersEquity` from `get_financial_statements`), minus that balance sheet's `cashAndCashEquivalents`; EV/EBITDA and EV/Revenue divide it by the statements' `ebitda` and `revenue`, and P/E comes from `get_company_overview`. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt |
-| Share count and float | `get_shares_float` (`outstandingShares`, `floatShares`, `freeFloat`) |
+| Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `number_of_analysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
+| EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterprise_value`, `market_cap`, and `ev_to_ebitda` from `key_metrics`, `price_to_earnings_ratio` from `ratios`) |
+| EV/Revenue | `get_financial_ratios` (`ev_to_sales` from `key_metrics`) |
+| EV and the multiples for a CN A share | `get_financial_ratios` rows with `source` `"tushare"` carry no price-based field, so EV is `model-derived`: the `get_company_overview` market cap, plus debt (`debt_to_equity_ratio` in `ratios` times the same period's `total_stockholders_equity` from `get_financial_statements`), minus that balance sheet's `cash_and_cash_equivalents`; EV/EBITDA and EV/Revenue divide it by the statements' `ebitda` and `revenue`, and P/E comes from `get_company_overview`. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt |
+| Share count and float | `get_shares_float` (`outstanding_shares`, `float_shares`, `free_float_fraction` where 0.998 means 99.8%) |
 | Insider buying and selling | `get_insider_trades` (transactions plus the buy/sell statistics) |
-| Institutional holdings | `yf_analysis` MCP `get_institutional_holders` (`holder`, `shares`, `value`, `pctheld`), labelled with the record's `date_reported`, which is the filing quarter and not today; empty data reads `not obtained / none returned` unless filing coverage confirms no institutional filings exist |
+| Institutional holdings | `yf_analysis` MCP `get_institutional_holders` (`holder`, `shares`, `value`, `pct_held`), labelled with the record's `date_reported`, which is the filing quarter and not today; empty data reads `not obtained / none returned` unless filing coverage confirms no institutional filings exist |
 | Named officers | `get_key_executives` |
 | One year of daily closes for the price chart | `get_stock_data` from the price-data MCP server (`interval="1day"`), called inside `execute_code` so the rows land in Python where the chart step can save them |
 | Business description, segment and geographic mix | `get_sec_filing` (10-K, Item 1 Business and MD&A) |
@@ -150,7 +150,7 @@ If a quadrant still runs short, the facts usually missing are segment percentage
 
 ## Build script
 
-**The chart series comes from Python, not from the direct tool.** `get_daily_prices` answers in Markdown, and past fourteen trading days that answer is a summary rather than the rows, so a year of closes never reaches the build script through it. Pull the series with `get_stock_data` on the price-data MCP server instead: it returns `{symbol, interval, currency, timezone, count, data, source}`, where `data` is a list of `{date, open, high, low, close, volume}` bars, oldest first. The research step keeps the two fields the chart reads and writes them to `research/<ticker>/prices.json`; the axis range then comes from the data, never from a typed bound.
+**The chart series comes from Python, not from the direct tool.** `get_daily_prices` answers in Markdown, and past fourteen trading days that answer is a summary rather than the rows, so a year of closes never reaches the build script through it. Pull the series with `get_stock_data` on the price-data MCP server instead: it returns `{symbol, interval, currency, timezone, count, data, source, units}`, where `data` is a list of `{date, open, high, low, close, volume}` bars, oldest first. The research step keeps the two fields the chart reads and writes them to `research/<ticker>/prices.json`; the axis range then comes from the data, never from a typed bound.
 
 ```python
 import json

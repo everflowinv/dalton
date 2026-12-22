@@ -17,6 +17,7 @@ from .display import (
     resolve_listing,
     resolve_ref,
     venue_local_time,
+    with_price_currency,
 )
 from .quote_format import FRESHNESS_WORDS, build_live_stamp
 from .utils import finite_or_none, format_percentage
@@ -33,7 +34,7 @@ from src.data_client.normalize import (
 )
 from src.data_client.langalpha_data.directory import display_names
 from src.packs.finance.market_hours import interval_seconds  # DALTON-HOOK(stock-move-upgrade)
-from market_protocol import AssetClass, PriceTreatment, market_of  # DALTON-HOOK(stock-move-upgrade)
+from market_protocol import AssetClass, InstrumentRef, PriceTreatment, market_of  # DALTON-HOOK(stock-move-upgrade)
 from market_protocol.calendars import get_calendar  # DALTON-HOOK(stock-move-upgrade)
 from src.observability import stamp_tool_provider
 
@@ -48,7 +49,9 @@ def _price_format(ref) -> Any:
     return fmt_price if ref is not None and ref.asset_class is AssetClass.INDEX else fmt_quote
 
 
-def _format_price_data_as_table(data: List[Dict[str, Any]]) -> str:
+def _format_price_data_as_table(
+    data: List[Dict[str, Any]], ref: Optional[InstrumentRef] = None,
+) -> str:
     """
     Format OHLCV price data as a markdown table.
 
@@ -62,7 +65,7 @@ def _format_price_data_as_table(data: List[Dict[str, Any]]) -> str:
         return "No price data available."
 
     symbol = data[0].get("symbol", "N/A")
-    ref = resolve_ref(symbol)
+    ref = ref or resolve_ref(symbol)
     cur = _symbol_currency(ref)
     price = _price_format(ref)
     num_days = len(data)
@@ -236,7 +239,9 @@ def _calculate_price_statistics(data: List[Dict[str, Any]]) -> Dict[str, Any]:
     return stats
 
 
-def _format_price_summary(stats: Dict[str, Any]) -> str:
+def _format_price_summary(
+    stats: Dict[str, Any], ref: Optional[InstrumentRef] = None,
+) -> str:
     """
     Format price statistics into a human-readable summary report.
 
@@ -249,7 +254,7 @@ def _format_price_summary(stats: Dict[str, Any]) -> str:
     if not stats:
         return "No data available for summary"
 
-    ref = resolve_ref(stats.get("symbol"))
+    ref = ref or resolve_ref(stats.get("symbol"))
     cur = _symbol_currency(ref)
     price = _price_format(ref)
     lines = []
@@ -564,6 +569,9 @@ async def fetch_daily_prices(
 No price data available for the specified period."""
             return content, {"type": "stock_prices", "symbol": symbol}
 
+        price_ref = with_price_currency(ref, raw_bars[0].get("currency"))
+        price_currency = listing_currency(price_ref)
+
         # Generate file-ready header
         num_days = len(results)
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -653,7 +661,10 @@ No price data available for the specified period."""
                     )
                 intraday_bars, _, _ = intraday
                 intraday_source = credited_to(intraday)
-                if intraday_bars and len(intraday_bars) > 5:
+                # One currency labels both series. Keep the daily chart on disagreement.
+                chart_code = intraday_bars[0].get("currency") if intraday_bars else None
+                chart_currency = listing_currency(with_price_currency(ref, chart_code))
+                if intraday_bars and len(intraday_bars) > 5 and chart_currency == price_currency:
                     # Normalize and sort oldest-first for charting
                     intraday_norm = _normalize_market_bars(
                         intraday_bars, symbol, datetime_format=True
@@ -705,7 +716,6 @@ No price data available for the specified period."""
         # always read STALE.
         venue_now = venue_local_time(ref) or datetime.now()
         open_ended = _window_is_open(end_date, venue_now)
-        price_currency = listing_currency(ref)
 
         artifact = {
             "type": "stock_prices",
@@ -745,13 +755,13 @@ No price data available for the specified period."""
             logger.debug(
                 f"Retrieved {num_days} days for {symbol}, returning normalized summary"
             )
-            content = header + _format_price_summary(stats)
+            content = header + _format_price_summary(stats, price_ref)
         else:
             # Return markdown table for short periods
             logger.debug(
                 f"Retrieved {num_days} daily price records for {symbol}, returning markdown table"
             )
-            content = header + _format_price_data_as_table(results)
+            content = header + _format_price_data_as_table(results, price_ref)
 
         # Only for an open-ended window; see ``open_ended`` above.
         if chart_interval != "daily" and open_ended:

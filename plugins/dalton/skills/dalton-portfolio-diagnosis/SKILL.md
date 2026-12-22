@@ -33,7 +33,7 @@ A one-minute read of what the user holds, measured against what they told you th
 
 ```python
 from tools.yf_price import get_multiple_stocks_history   # 1y daily bars, many symbols
-from tools.yf_fundamentals import get_company_info       # sector, country, quoteType, category, currency
+from tools.yf_fundamentals import get_company_info       # sector, country, quote_type, category, currency
 from tools.price_data import get_stock_data, get_asset_data  # fallback bars; crypto and forex
 ```
 
@@ -65,7 +65,7 @@ Rough bands, not rules:
 
 Read drawdown as the larger of the one-year figure and twice the volatility, since one calm year understates a bad one.
 
-Worth a finding: a position over about 20% (a broad index ETF aside); effective N under about 8; one sector over about 40%; more than about 10% outside the stated markets or asset classes; volatility or drawdown past the band; beta far from 1 without the profile asking for it; cash over about 20%. When Investing styles includes `income`, add the weighted dividend yield.
+Worth a finding: a position over about 20% (a broad index ETF aside); effective N under about 8; one sector over about 40%; more than about 10% outside the stated markets or asset classes; volatility or drawdown past the band; beta far from 1 without the profile asking for it; cash over about 20%. When Investing styles includes `income`, add the weighted dividend yield (`dividend_yield` from `get_company_info` is a fraction: 0.02 means 2%).
 
 ## 4. Write it
 

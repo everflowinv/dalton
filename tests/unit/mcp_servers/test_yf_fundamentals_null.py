@@ -23,16 +23,18 @@ def _statement_frame() -> pd.DataFrame:
 
 
 def test_missing_statement_values_serialize_as_null() -> None:
-    out = fundamentals_server._serialize_dataframe(_statement_frame())
-    assert out["Total Revenue"]["2026-09-30"] == 512.0
-    assert out["Diluted EPS"]["2026-06-30"] == 480.0
-    assert out["Diluted EPS"]["2026-09-30"] is None
-    assert out["Total Revenue"]["2026-06-30"] is None
+    rows, total = fundamentals_server._serialize_dataframe(_statement_frame(), limit=10)
+    assert total == 2
+    by_date = {row["date"]: row for row in rows}
+    assert by_date["2026-09-30"]["Total Revenue"] == 512.0
+    assert by_date["2026-06-30"]["Diluted EPS"] == 480.0
+    assert by_date["2026-09-30"]["Diluted EPS"] is None
+    assert by_date["2026-06-30"]["Total Revenue"] is None
 
 
 def test_no_placeholder_string_or_zero_in_serialized_values() -> None:
-    out = fundamentals_server._serialize_dataframe(_statement_frame())
-    values = [v for row in out.values() for v in row.values()]
+    rows, _total = fundamentals_server._serialize_dataframe(_statement_frame(), limit=10)
+    values = [v for row in rows for k, v in row.items() if k != "date"]
     assert "N/A" not in values
     assert 0 not in values
     assert all(v is None or isinstance(v, (int, float)) for v in values)
@@ -41,8 +43,9 @@ def test_no_placeholder_string_or_zero_in_serialized_values() -> None:
 def test_agent_arithmetic_on_a_missing_value_fails_visibly_not_silently() -> None:
     """锁住契约的动机：缺失值以 None 到达调用方，除法抛 TypeError（可见、可
     跳过），而不是 "N/A" 字符串混进算式后的隐蔽崩溃。"""
-    out = fundamentals_server._serialize_dataframe(_statement_frame())
-    missing = out["Diluted EPS"]["2026-09-30"]
+    rows, _total = fundamentals_server._serialize_dataframe(_statement_frame(), limit=10)
+    by_date = {row["date"]: row for row in rows}
+    missing = by_date["2026-09-30"]["Diluted EPS"]
     assert missing is None
     try:
         _ = missing / 1e6  # type: ignore[operator]

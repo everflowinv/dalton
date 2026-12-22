@@ -124,7 +124,7 @@ def _bars_cache_key(
 ) -> str:
     sym = str(symbol or "").strip().upper()
     prov = str(provider_name or "default").strip().lower()
-    base = f"dalton:watchlist:bars:v1:{prov}:adj={int(bool(split_adjusted))}:{sym}"
+    base = f"dalton:watchlist:bars:v2:{prov}:adj={int(bool(split_adjusted))}:{sym}"
     if min_calendar_days > 420:
         return f"{base}:days={int(min_calendar_days)}"
     return base

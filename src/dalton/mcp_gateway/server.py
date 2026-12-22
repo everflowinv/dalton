@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -96,14 +97,18 @@ def current_mcp_caller_ip() -> str | None:
     return _current_caller_ip.get()
 
 
+class McpPermissionError(PermissionError, ToolError):
+    """PermissionError whose message surfaces through mcp 2.4+ tool execution."""
+
+
 def require_mcp_principal(*required_scopes: str) -> Principal:
     """Return the active ``Principal`` and assert it holds all ``required_scopes``."""
     principal = _current_principal.get()
     if principal is None:
-        raise PermissionError("Unauthenticated MCP request")
+        raise McpPermissionError("Unauthenticated MCP request")
     missing = [s for s in required_scopes if s not in principal.scopes]
     if missing:
-        raise PermissionError(f"Insufficient scope: missing {', '.join(missing)}")
+        raise McpPermissionError(f"Insufficient scope: missing {', '.join(missing)}")
     return principal
 
 

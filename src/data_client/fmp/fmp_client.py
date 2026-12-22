@@ -5,19 +5,18 @@ import contextvars  # DALTON-HOOK(deployment-credentials): track actual serving 
 import hashlib  # DALTON-HOOK(deployment-credentials): fingerprint FMP API key for cache/quota isolation
 import json
 import logging
-import math
 import os
 import time  # DALTON-HOOK(market-data-fallback): epoch for the quota-reset header
 import weakref  # DALTON-HOOK(deployment-credentials): track all deployment-key-backed FMPClient instances for rotation retirement
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 from zoneinfo import ZoneInfo
 
 import httpx
 from market_protocol import display_spelling, vendor_spelling
 
+from ..retry import retry_after as _retry_after
 from . import walk
 from .walk import Walk
 
@@ -92,23 +91,6 @@ class FMPRequestError(Exception):
         self.status_code = status_code
         self.reset_epoch = reset_epoch
         self.retry_after = retry_after
-
-
-def _retry_after(value: Optional[str]) -> Optional[float]:
-    """Seconds a ``Retry-After`` header asks for, in either of its forms."""
-    if not value:
-        return None
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            when = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=timezone.utc)
-        seconds = (when - datetime.now(timezone.utc)).total_seconds()
-    return max(seconds, 0.0) if math.isfinite(seconds) else None
 
 
 def _today_utc() -> date:

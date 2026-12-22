@@ -2699,13 +2699,13 @@ Asking after the research is doing the research twice.
 |---|---|
 | Profile, sector, market cap, consensus estimates, price targets, earnings history | `get_company_overview` |
 | Revenue, EBITDA, margins, EPS, FCF across three years | `get_financial_statements` and `get_growth_metrics` from the fundamentals MCP server |
-| Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `numberofanalysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
-| EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterpriseValue`, `marketCap`, and `evToEBITDA` from `key_metrics`, `priceToEarningsRatio` from `ratios`) |
-| EV/Revenue | `get_financial_ratios` (`evToSales` from `key_metrics`) |
-| EV and the multiples for a CN A share | `get_financial_ratios` rows with `source` `"tushare"` carry no price-based field, so EV is `model-derived`: the `get_company_overview` market cap, plus debt (`debtToEquityRatio` in `ratios` times the same period's `totalStockholdersEquity` from `get_financial_statements`), minus that balance sheet's `cashAndCashEquivalents`; EV/EBITDA and EV/Revenue divide it by the statements' `ebitda` and `revenue`, and P/E comes from `get_company_overview`. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt |
-| Share count and float | `get_shares_float` (`outstandingShares`, `floatShares`, `freeFloat`) |
+| Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `number_of_analysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
+| EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterprise_value`, `market_cap`, and `ev_to_ebitda` from `key_metrics`, `price_to_earnings_ratio` from `ratios`) |
+| EV/Revenue | `get_financial_ratios` (`ev_to_sales` from `key_metrics`) |
+| EV and the multiples for a CN A share | `get_financial_ratios` rows with `source` `"tushare"` carry no price-based field, so EV is `model-derived`: the `get_company_overview` market cap, plus debt (`debt_to_equity_ratio` in `ratios` times the same period's `total_stockholders_equity` from `get_financial_statements`), minus that balance sheet's `cash_and_cash_equivalents`; EV/EBITDA and EV/Revenue divide it by the statements' `ebitda` and `revenue`, and P/E comes from `get_company_overview`. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt |
+| Share count and float | `get_shares_float` (`outstanding_shares`, `float_shares`, `free_float_fraction` where 0.998 means 99.8%) |
 | Insider buying and selling | `get_insider_trades` (transactions plus the buy/sell statistics) |
-| Institutional holdings | `yf_analysis` MCP `get_institutional_holders` (`holder`, `shares`, `value`, `pctheld`), labelled with the record's `date_reported`, which is the filing quarter and not today; empty data reads `not obtained / none returned` unless filing coverage confirms no institutional filings exist |
+| Institutional holdings | `yf_analysis` MCP `get_institutional_holders` (`holder`, `shares`, `value`, `pct_held`), labelled with the record's `date_reported`, which is the filing quarter and not today; empty data reads `not obtained / none returned` unless filing coverage confirms no institutional filings exist |
 | Named officers | `get_key_executives` |
 | One year of daily closes for the price chart | `get_stock_data` from the price-data MCP server (`interval="1day"`), called inside `execute_code` so the rows land in Python where the chart step can save them |
 | Business description, segment and geographic mix | `get_sec_filing` (10-K, Item 1 Business and MD&A) |
@@ -2805,7 +2805,7 @@ If a quadrant still runs short, the facts usually missing are segment percentage
 
 ## Build script
 
-**The chart series comes from Python, not from the direct tool.** `get_daily_prices` answers in Markdown, and past fourteen trading days that answer is a summary rather than the rows, so a year of closes never reaches the build script through it. Pull the series with `get_stock_data` on the price-data MCP server instead: it returns `{symbol, interval, currency, timezone, count, data, source}`, where `data` is a list of `{date, open, high, low, close, volume}` bars, oldest first. The research step keeps the two fields the chart reads and writes them to `research/<ticker>/prices.json`; the axis range then comes from the data, never from a typed bound.
+**The chart series comes from Python, not from the direct tool.** `get_daily_prices` answers in Markdown, and past fourteen trading days that answer is a summary rather than the rows, so a year of closes never reaches the build script through it. Pull the series with `get_stock_data` on the price-data MCP server instead: it returns `{symbol, interval, currency, timezone, count, data, source, units}`, where `data` is a list of `{date, open, high, low, close, volume}` bars, oldest first. The research step keeps the two fields the chart reads and writes them to `research/<ticker>/prices.json`; the axis range then comes from the data, never from a typed bound.
 
 ```python
 import json
@@ -3474,7 +3474,7 @@ State the method and the window on the table. A peer whose quarterly detail does
 
 ## Step 4: Pull the data, with an as-of on every row
 
-- fundamentals MCP: `get_financial_statements(symbol, 'all', 'annual', 5)` for the statements, `get_financial_ratios(symbol)` for ratios and the enterprise-value history (`enterpriseValue`, `marketCap`, and the EV multiples `evToEBITDA`, `evToSales` in `key_metrics`), `get_growth_metrics(symbol)` for growth. A CN A share's `get_financial_ratios` rows (`source` `"tushare"`) carry no price-based field: its EV is `model-derived` from the `get_company_overview` market cap, plus debt (`debtToEquityRatio` in `ratios` times the same period's `totalStockholdersEquity`), minus `cashAndCashEquivalents`; its EV multiples divide that EV by the statements' lines, and its EV history is an evidence gap. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt
+- fundamentals MCP: `get_financial_statements(symbol, 'all', 'annual', 5)` for the statements, `get_financial_ratios(symbol)` for ratios and the enterprise-value history (`enterprise_value`, `market_cap`, and the EV multiples `ev_to_ebitda`, `ev_to_sales` in `key_metrics`), `get_growth_metrics(symbol)` for growth. A CN A share's `get_financial_ratios` rows (`source` `"tushare"`) carry no price-based field: its EV is `model-derived` from the `get_company_overview` market cap, plus debt (`debt_to_equity_ratio` in `ratios` times the same period's `total_stockholders_equity`), minus `cash_and_cash_equivalents`; its EV multiples divide that EV by the statements' lines, and its EV history is an evidence gap. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt
 - `get_company_overview` for market cap, consensus, price targets and rating distribution
 - `get_sec_filing` where the tool figure and the filing disagree, and the filing settles it
 - **Subject company in its own workspace**: only when the subject is the current workspace's own company, run `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir .` (passing `--latest-disclosed <period>` when known) and, when a readable model is returned, add a `House model` column for the subject's forward metrics alongside consensus (following `.agents/skills/dalton-conventions/references/model-standards.md` §9 and `.agents/skills/dalton-model/SKILL.md`); keep all peers and any other company on consensus so group statistics stay on one basis, and continue on consensus when no model is available.
@@ -3511,7 +3511,7 @@ Market cap  = price x diluted shares
 Enterprise value = market cap + total debt + preferred + minority interest - cash and equivalents
 ```
 
-Compare the computed market cap against the reference figure from `get_company_overview`, and compare the computed enterprise value against the same-date `key_metrics.enterpriseValue` from `get_financial_ratios`. When no reference enterprise value is available (for example, when `get_financial_ratios` carries no price-based field or no same-date `key_metrics.enterpriseValue`), record the EV reconciliation as an evidence gap. **A gap beyond 2 percent is a finding, not a rounding difference**: it usually means a different share count, a stale price, or a claim (leases, pensions, non-controlling interests) that one side counts and the other does not. Resolve it, or disclose the difference and its cause on the table. Both comparisons are rows on the `Checks` sheet.
+Compare the computed market cap against the reference figure from `get_company_overview`, and compare the computed enterprise value against the same-date `key_metrics.enterprise_value` from `get_financial_ratios`. When no reference enterprise value is available (for example, when `get_financial_ratios` carries no price-based field or no same-date `key_metrics.enterprise_value`), record the EV reconciliation as an evidence gap. **A gap beyond 2 percent is a finding, not a rounding difference**: it usually means a different share count, a stale price, or a claim (leases, pensions, non-controlling interests) that one side counts and the other does not. Resolve it, or disclose the difference and its cause on the table. Both comparisons are rows on the `Checks` sheet.
 
 **Done when** every peer's share count names its method, and the market cap and EV reconciliations are within 2 percent, carry a stated cause, are recorded as an evidence gap when no reference EV is available, or are recorded as not applicable for a peer without an EV.
 
@@ -3661,7 +3661,7 @@ Every comps workbook carries a `Checks` sheet. The four-column layout, the verdi
 | Every peer has an as-of | `=COUNTA(<ticker block>)-COUNT(<as-of block>)`; column C tests `=0` | FAIL |
 | No tier 1 row is stale | `=MAX(<today> - <tier 1 as-of block>)`; column C tests against the four-quarter bound | WARN |
 | Market cap reconciles | For each peer, the largest absolute percentage gap between the computed market cap and the reference market cap; column C tests `<0.02` | WARN |
-| Enterprise value reconciles | Same, for enterprise value against its same-day `key_metrics.enterpriseValue` reference, over the peers that have both an EV and a reference (a peer with no reference is listed as an evidence gap and left out of the gap); column C tests `<0.02` | WARN |
+| Enterprise value reconciles | Same, for enterprise value against its same-day `key_metrics.enterprise_value` reference, over the peers that have both an EV and a reference (a peer with no reference is listed as an evidence gap and left out of the gap); column C tests `<0.02` | WARN |
 | Diluted share count exceeds basic | `=MIN(<diluted block> - <basic block>)`; column C tests `>=0` | FAIL |
 | Multiples equal EV or price over the denominator | For each multiple column, the largest absolute difference across the peer block between the multiple cell and enterprise value (or price) divided by its metric | FAIL |
 | Median and mean rows are formulas over the tier 1 block | Median cell minus `=MEDIAN(<tier 1 block>)`, and mean cell minus `=AVERAGE(<tier 1 block>)`, one row each (mark `N/A` when fewer than three tier 1 peers survive and tier 1 summary stats are not computed) | FAIL / N/A |
@@ -3780,7 +3780,7 @@ supersedes_upstream: [research-conventions]
 - **扩展研究与另类数据连接器**：`dalton_alphaengine`（卖方研报/纪要 9 项操作与 `transcript`）、`dalton_office`（`tmeet`）、`dalton_estimates`（`consensus`）、`dalton_cnhk`（`filings`/`ask`/`quote`）、`dalton_market_regime`（`snapshot`/`us_topbottom`/`crowding`/`cn_leverage`）、`dalton_community`（`xueqiu`/`employee`/`last30days`/`x_timeline`），宏观公开数据使用 `dalton_macro`（`get_fred_series`/`get_treasury_data`）。**首次调用前查看 `<mcp-servers>` 与 `.agents/tools/docs/<server>/` 确认参数说明**；每次返回均带 `normalized_params` 展示实际生效的标准参数；遇到 `ok: false` 必须按 `hint` 处理或如实报告数据源取数失败，与“没有数据”明确区分。
 - **一手 SEC 财报与核验（`dalton_sec`）**：美股使用 `get_company_facts`（提取规范期间与衍生单季值）、`list_filings`（按 accession〔SEC 申报受理号〕列举申报文件并配合脚本核验）。
 - **港股与 A 股公告及数据（`dalton_cnhk`）**：调用 `dalton_cnhk.filings(ticker=..., start=..., end=..., limit=...)` 获取巨潮资讯（cninfo）A 股/港股公告与 PDF 链接（港股传 5 位纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`；查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`）；调用 `dalton_cnhk.ask(query=..., limit=...)` 查询行情、资金流、两融、龙虎榜、股东、分红回购、AH 溢价及财务表初值（平台财务表属二手初值，核心财务数字必须回公告原文核实；回报与估值须核对复权、分红、拆股与交易/报表币种）。
-- **行情与历史估值（默认 `yfinance`）**：股价、复权收益率与相对表现默认使用 `yf_price`（统一基准日规则见 `references/model-standards.md` §8）；历史估值与 EV 倍数使用 `fundamentals.get_financial_ratios`（`key_metrics` 中的 `enterpriseValue`、`marketCap`、`evToEBITDA`、`evToSales`）或 `yf_fundamentals`。A 股（`source` 为 `"tushare"`）缺少价格派生字段，EV 按 `get_company_overview` 市值 + 负债（`ratios` 中的 `debtToEquityRatio` × 同期 `totalStockholdersEquity`）− `cashAndCashEquivalents` 推算并标注 `model-derived`，EV/EBITDA 与 EV/Revenue 以该 EV 分别除以报表 `ebitda` 和 `revenue`，P/E 取 `get_company_overview`；银行、保险、券商的存款与拆借资金属于经营负债，EV 及 EV 倍数记为不适用。
+- **行情与历史估值（默认 `yfinance`）**：股价、复权收益率与相对表现默认使用 `yf_price`（统一基准日规则见 `references/model-standards.md` §8）；历史估值与 EV 倍数使用 `fundamentals.get_financial_ratios`（`key_metrics` 中的 `enterprise_value`、`market_cap`、`ev_to_ebitda`、`ev_to_sales`）或 `yf_fundamentals`。A 股（`source` 为 `"tushare"`）缺少价格派生字段，EV 按 `get_company_overview` 市值 + 负债（`ratios` 中的 `debt_to_equity_ratio` × 同期 `total_stockholders_equity`）− `cash_and_cash_equivalents` 推算并标注 `model-derived`，EV/EBITDA 与 EV/Revenue 以该 EV 分别除以报表 `ebitda` 和 `revenue`，P/E 取 `get_company_overview`；银行、保险、券商的存款与拆借资金属于经营负债，EV 及 EV 倍数记为不适用。
 - **卖方一致预期（`estimates`）**：调用 `dalton_estimates.consensus(ticker=T)`，一律标为 `street_estimate`（按实际调用的接口与返回来源写明数据源，例如 `"Yahoo Finance via yfinance"` 或 `"FMP"`，并附 `fetched_at`、期间键与分析师人数）。公开一致预期接口通常不提供历史 as-of，每次取数必须保存快照到工作区 `data/consensus/<YYYY-MM-DD_HHMM>.json`（附 `_meta{route, fetched_at, source}`）；其中的 `implied_model` 是模型推导（税率默认取最近一季），必须标为 `model-derived`。
 - **用户上传的 Excel 打不开**：`openpyxl` 加载报错（例如 definedNames 损坏）时，先运行 `python .agents/skills/dalton-conventions/scripts/xlsx_repair.py <文件.xlsx>`。它只删除导致 openpyxl 无法加载的名字，另存为 `<文件名>.repaired.xlsx`，原文件不动；之后改读修复后的文件。
 - **飞书文档读写（`feishu_*`）**：读——用户给了飞书/Lark 链接或要求读取时用 `feishu_read`。写——**只有用户在本次对话里明确要求写到飞书时**才用 `feishu_create_doc` / `feishu_append`；交付物默认留在工作区（`published/` 等），不要主动写飞书，也不要因为"可能有用"就顺手同步。Chief of Staff 把任务交给分析师时，如果用户要求写到飞书，要在委派说明里写明，分析师照做。工具：`feishu_read` 读文档（docx/wiki 链接或 token，超长会截断并标注），`feishu_list_wiki` 找知识空间或节点，`feishu_create_doc` 用 markdown 新建文档，`feishu_append` 在文末追加。**身份限制**：管理员和内部成员可读可写；外部成员只能读，且仅限管理员在设置里开放的知识空间（工具会按调用者身份自动放行或拒绝——返回"外部成员只能读取飞书文档"或"知识空间未开放"时，向用户如实转述，不要尝试绕过）。新建文档只做新建与追加，不覆盖、不删除、不改权限。
@@ -3985,6 +3985,8 @@ verdict（上文五词结论）描述的是论点本身的变化，动作要看 
 7. **本方模型推导（知识层 `model`，默认 tier 2–3）**：引用工作区财务模型（必须指向 `source.ref.kind="model_cell"` 的具体 `Sheet!Cell`，且**不能标 tier 1**）。
 
 **绝对禁用来源**：**百度百科**（任何情况下不得作为事实、历史沿革或行业数据的来源）。
+
+**行情与财务工具的单位**：`price_data`、`fundamentals`、`macro`、`options` 和 Yahoo 行情工具的返回里带 `units`（单位说明），按其读数：标为 `fraction`（小数比例）的字段，0.045 表示 4.5%；价格和金额均以主币种计价（例如英镑按整镑计，已由便士换算）。财报与报价合并计算前，先核对 `reported_currency`（财报币种）。`units` 标为 `per_row`（逐行标注）的字段，逐行读取该行的 `unit`（机构持仓看 `sh_prn`：`SH` 为股数，`PRN` 为本金）。出现 `unit_warnings` 时，对应的空值来自字段冲突或换算失败。
 
 ### 1.1 七类证据标签（Evidence Labels）与知识层 `figures.label` 对照
 
@@ -6402,7 +6404,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 1. **Bull / Base / Bear 三情景表**：以“真实预期门槛（bar）”为基准（而非去年同期），列出三情景下的：`收入｜EPS/核心利润｜关键驱动｜管理层会怎么说（Management tell）｜证伪点｜可能的股价反应`，并指出哪类弱业绩可买（weak print buyable）、哪类强业绩易冲高回落（strong print fadeable）。
 2. **历史财报反应**：列出过去 4–8 次财报相对于门槛的结果、次日（T+1）涨跌幅、**后续（T+5 与 T+20 交易日）延续还是反转**及驱动原因（当前股价定价锚统一写在报告开头的核心门槛句，不重复展开）。
 3. **期权隐含波动与交易面**：
-   - 调用 `get_options_chain`（筛选跨过财报日的最近到期日与平值附近行权价，分别取 `call` 和 `put`）与 `get_options_snapshot`；取价时优先采用最新买卖报价的中价，若报价带盘口过期标记则不当作最新成交；报告里注明工具返回的报价时效说明；
+   - 调用 `get_options_chain`（筛选跨过财报日的最近到期日与平值附近行权价，分别取 `call` 和 `put`；若 `truncated` 为 `true`（结果被截断），缩小到期日与行权价范围或调大 `limit`）与 `get_options_snapshot`；取价时优先采用最新买卖报价的中价，若报价带盘口过期标记则不当作最新成交；报告里注明工具返回的报价时效说明；
    - 计算平值跨式组合中价除以现价（`straddle mid / spot`），必须写明**到期日与剩余期限**；
    - 若最近期权到期日远晚于财报日，不放入标题数字，重标为“到期期限波动率背景（expiry-tenor volatility context）”，说明其包含非财报时间价值；结合 Step 1 冻结的流通股与空头数据（空头占流通股比例、回补天数）给出财报前交易面拥挤度。
 
@@ -8698,7 +8700,7 @@ The signal set for each archetype and, in the same entry, the ways that signal i
 
 - `screen_stocks` with filters (market cap, sector, price, volume, beta, dividend) for the initial candidate list.
 - `get_company_overview` for the snapshot: ratios, earnings history, consensus, price targets.
-- Fundamentals MCP: `get_financial_statements(symbol)` for income statement, balance sheet and cash flow; `get_insider_trades(symbol)` for insider transactions and buy/sell statistics; `get_shares_float(symbol)` for float and share count; `get_technical_indicator(symbol, 'rsi')` and `get_technical_indicator(symbol, 'macd')` for the technical overlay.
+- Fundamentals MCP: `get_financial_statements(symbol)` for income statement, balance sheet and cash flow; `get_insider_trades(symbol)` for insider transactions and buy/sell statistics; `get_shares_float(symbol)` for float and share count; `get_technical_indicator(symbol, 'rsi')` for RSI. Compute MACD from the closing prices with `chartkit.ta.macd`.
 - Price-data MCP: `get_short_data(symbol)` for short interest and short volume, US names only.
 - `WebSearch` and `WebFetch` for recent news and catalysts.
 
@@ -9077,8 +9079,8 @@ A second-order claim inherits the uncertainty of the direct claim under it and a
 - `screen_stocks` for the candidate universe by sector, size and geography.
 - `get_sec_filing` for the segment note, the geographic revenue split, the input-cost and hedging notes, the debt maturity schedule, and the risk-factor section, which often names the exposure in the company's own words.
 - `get_financial_statements`, `get_financial_ratios` and `get_growth_metrics` for the line item the channel lands on and its trailing sensitivity.
-- `get_company_overview` for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`priceToEarningsRatio`, `evToEBITDA`).
-- `get_economic_indicator`, `get_treasury_rates` and `get_market_risk_premium` for the macro series behind the shock; `get_economic_calendar` for the releases that will confirm or deny it.
+- `get_company_overview` for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`price_to_earnings_ratio`, `ev_to_ebitda`).
+- `get_economic_indicator`, `get_treasury_rates` and `get_market_risk_premium` for the macro series behind the shock (rates are fractions: multiply a change in `year_10_rate` by 10,000 for basis points); `get_economic_calendar` for the releases that will confirm or deny it.
 - `WebSearch` and `WebFetch` for the primary text: the rule, the tariff schedule, the agency release, the company statement. The text of the instrument beats every summary of it.
 
 | Name | Order | Channel | First line item | Direction | Magnitude | Timing | Confidence | Priced-in | Label | As-of |
@@ -9099,9 +9101,9 @@ Rank by sign first, then magnitude, timing, confidence, directness and priced-in
 For each name in the top rows, pull three readings against the freeze-time as-of and one common base date set at the event:
 
 - **The move since the event**, from `get_daily_prices`, with the same base and end dates for every name in the table.
-- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`gradedate`, `fromgrade`, `tograde`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
+- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`grade_date`, `from_grade`, `to_grade`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
 - **Covered names with a house model**: inside a company workspace, run `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir .` (passing `--latest-disclosed <period>` when known); from the Home workspace across multiple companies, use the coverage board only to check which companies have a model and whether any is lagging, then run the same command with `--workspace-dir <company_workspace>` for each modeled company to read its figures. When the script returns a readable house model with usable figures, add a `House model` impact column alongside consensus, following `.agents/skills/dalton-conventions/references/model-standards.md` (§9) and `.agents/skills/dalton-model/SKILL.md`; leave the `House model` cell blank and use consensus whenever the script returns no usable figures or for unmodeled names.
-- **The multiple against its own range**, from `get_financial_ratios`: `priceToEarningsRatio` in the `ratios` list, `evToEBITDA` in `key_metrics`.
+- **The multiple against its own range**, from `get_financial_ratios`: `price_to_earnings_ratio` in the `ratios` list, `ev_to_ebitda` in `key_metrics`.
 
 Then assess what is priced in per `.agents/skills/dalton-conventions/SKILL.md` (§2) and `.agents/skills/dalton-conventions/references/risk-reward.md` (§2):
 
@@ -9825,7 +9827,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - **时间跨度**：覆盖过去 3 个完整年度至今（上市不足 3 年则取上市以来全部历史）。
 - **核心序列**：
   - **收益率与相对表现**：使用复权股价序列（默认 `yfinance` 的 `yf_price.get_stock_history`，统一基准日）；
-  - **历史时点远期估值倍数序列**：按行业特性选主倍数（盈利稳定/成长股用 **NTM P/E**，高增长未稳态盈利股用 **NTM EV/Sales**，重资产/周期股用 **NTM EV/EBITDA**）；历史时点 P/E 必须用**当时不含分红复权的股价**除以**同口径（同拆股基准）的当时远期 12 个月（NTM）一致预期**（单点取当时拆股口径，§2 跨期分解起止两端统一换到同一拆股基准），严禁拿含分红复权的股价直接除以历史 EPS。`fundamentals.get_financial_ratios`（`key_metrics` 中的 `enterpriseValue`、`marketCap`、`evToEBITDA`、`evToSales`；A 股 `source` 为 `"tushare"` 时缺历史 EV 序列，当期 EV 由概览市值 + 负债〔`debtToEquityRatio` × 同期 `totalStockholdersEquity`〕− `cashAndCashEquivalents` 推算并标 `model-derived`，银行、保险、券商记为不适用）与 `yf_fundamentals.compare_valuations` 仅提供历史报告期/当前估值参考，历史 NTM 远期倍数序列须用各历史时点股价与下方取得的历史 NTM 一致预期自行计算；
+  - **历史时点远期估值倍数序列**：按行业特性选主倍数（盈利稳定/成长股用 **NTM P/E**，高增长未稳态盈利股用 **NTM EV/Sales**，重资产/周期股用 **NTM EV/EBITDA**）；历史时点 P/E 必须用**当时不含分红复权的股价**除以**同口径（同拆股基准）的当时远期 12 个月（NTM）一致预期**（单点取当时拆股口径，§2 跨期分解起止两端统一换到同一拆股基准），严禁拿含分红复权的股价直接除以历史 EPS。`fundamentals.get_financial_ratios`（`key_metrics` 中的 `enterprise_value`、`market_cap`、`ev_to_ebitda`、`ev_to_sales`；A 股 `source` 为 `"tushare"` 时缺历史 EV 序列，当期 EV 由概览市值 + 负债〔`debt_to_equity_ratio` × 同期 `total_stockholders_equity`〕− `cash_and_cash_equivalents` 推算并标 `model-derived`，银行、保险、券商记为不适用）与 `yf_fundamentals.compare_valuations` 仅提供历史报告期/当前估值参考，历史 NTM 远期倍数序列须用各历史时点股价与下方取得的历史 NTM 一致预期自行计算；
   - 远期 12 个月（NTM）EPS（或核心盈利指标）一致预期路径。
 - **历史一致预期缺失时的近似规则**：
   - 首先检查工作区 `data/consensus/` 是否有历史一致预期快照；
@@ -12501,7 +12503,7 @@ tool_set: finance
 
 ## 2. 获取期权链并反算隐含波动率（IV）
 
-1. 用期权工具（`get_options_chain` 筛选到期日与行权价，`get_options_snapshot` 取合约快照与双边报价）定位合约，先核对报价时间、有效双边报价（`0 < bid <= ask`，其中 `bid` 为买一价、`ask` 为卖一价）、同步的标的现股价格和合约交易时段；报告里注明工具返回的报价时效说明；最近成交时间只标为成交时间，不当作报价更新时间，因为盘前或成交稀疏的期权链可能仍是旧数据。仅对有效报价用中间价（mid）按 Black-Scholes 期权定价模型反算参考 IV，并注明短端利率、分红与美式行权近似；评估卖出价格时同时列出买一价（bid）和买卖价差，不把 mid 当作必定能成交的价格，因为估值和可执行价格不同。
+1. 用期权工具（`get_options_chain` 筛选到期日与行权价，若 `truncated` 为 `true`（结果被截断），缩小范围或调大 `limit`；`get_options_snapshot` 取合约快照与双边报价）定位合约，先核对报价时间、有效双边报价（`0 < bid <= ask`，其中 `bid` 为买一价、`ask` 为卖一价）、同步的标的现股价格和合约交易时段；报告里注明工具返回的报价时效说明；最近成交时间只标为成交时间，不当作报价更新时间，因为盘前或成交稀疏的期权链可能仍是旧数据。仅对有效报价用中间价（mid）按 Black-Scholes 期权定价模型反算参考 IV，并注明短端利率、分红与美式行权近似；评估卖出价格时同时列出买一价（bid）和买卖价差，不把 mid 当作必定能成交的价格，因为估值和可执行价格不同。
 2. ETF 成分股和权重按 [ETF 成分股与权重快查](references/etf-holdings.md) 从发行人官网获取带截止日期的持仓数据，因为权重决定组合权利金和赔付。
 3. 组合权利金 = Σ 权重 × 成分股权利金%；同时记录 ETF 的平值（ATM，行权价最接近现价的期权）IV 和成分股加权平值（ATM）IV。
 
@@ -12604,7 +12606,7 @@ tool_set: finance
 
 ## 3. 检查实际可成交报价
 
-1. 用期权工具（`get_options_chain` 筛选到期日与行权价，`get_options_snapshot` 取合约快照与双边报价）按准确的合约代码和行权价定位合约，记录抓取时间、报价时间、同步的标的现股价格、买一价（`bid`）、卖一价（`ask`）、成交量和未平仓合约数，因为不同合约或不同时间的数字不能拼凑成执行价。
+1. 用期权工具（`get_options_chain` 筛选到期日与行权价，若 `truncated` 为 `true`（结果被截断），缩小范围或调大 `limit`；`get_options_snapshot` 取合约快照与双边报价）按准确的合约代码和行权价定位合约，记录抓取时间、报价时间、同步的标的现股价格、买一价（`bid`）、卖一价（`ask`）、成交量和未平仓合约数，因为不同合约或不同时间的数字不能拼凑成执行价。
 2. 将最近成交时间只用作最近一笔成交的时间，不当作 `bid` / `ask` 的报价更新时间，因为旧成交不证明当前报价仍有效。
 3. 要求有效双边报价（`0 < bid <= ask`）并核对报价时效性；报告里注明工具返回的报价时效说明，没有可核验时间的行情只标为延迟／参考报价，因为盘前返回的期权链可能仍是前一交易日的状态。
 4. 卖出时先看 `bid`，再看可尝试的限价和价差比例 `(ask-bid)/mid`（`mid` 为买卖中间价）；将 `mid` 标为估值而非成交保证，因为高 `ask` 或高最新成交价（`last`）并不代表卖方一定能以此价格成交。
@@ -12764,7 +12766,7 @@ A one-minute read of what the user holds, measured against what they told you th
 
 ```python
 from tools.yf_price import get_multiple_stocks_history   # 1y daily bars, many symbols
-from tools.yf_fundamentals import get_company_info       # sector, country, quoteType, category, currency
+from tools.yf_fundamentals import get_company_info       # sector, country, quote_type, category, currency
 from tools.price_data import get_stock_data, get_asset_data  # fallback bars; crypto and forex
 ```
 
@@ -12796,7 +12798,7 @@ Rough bands, not rules:
 
 Read drawdown as the larger of the one-year figure and twice the volatility, since one calm year understates a bad one.
 
-Worth a finding: a position over about 20% (a broad index ETF aside); effective N under about 8; one sector over about 40%; more than about 10% outside the stated markets or asset classes; volatility or drawdown past the band; beta far from 1 without the profile asking for it; cash over about 20%. When Investing styles includes `income`, add the weighted dividend yield.
+Worth a finding: a position over about 20% (a broad index ETF aside); effective N under about 8; one sector over about 40%; more than about 10% outside the stated markets or asset classes; volatility or drawdown past the band; beta far from 1 without the profile asking for it; cash over about 20%. When Investing styles includes `income`, add the weighted dividend yield (`dividend_yield` from `get_company_info` is a fraction: 0.02 means 2%).
 
 ## 4. Write it
 
@@ -13209,7 +13211,7 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 
 1. **取数入口**：
    - 调用直接工具 `get_company_overview(symbol="{TICKER}")`，在返回的 `### Share Structure` 部分读取最新 `Short Interest`（含 `settlement_date`）、`Short % of Float`、`Days to Cover` 与 `Short Volume Ratio`（含 `date`）。
-   - 如需观察多期历史变化趋势，可在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data`（传 `symbol="{TICKER}"`、`data_type="both"`、`limit=20`），分别获取美股 FINRA 双周报 `short_interest` 序列与每日场外 `short_volume` 序列。
+   - 如需观察多期历史变化趋势，可在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data`（传 `symbol="{TICKER}"`、`data_type="both"`、`limit=20`），分别获取美股 FINRA 双周报 `short_interest` 序列与每日场外 `short_volume` 序列；两个序列都按日期从旧到新排列，`short_volume_fraction` 是小数（0.433 即 43.3%）。
 2. **解读要点**：
    - **拥挤度与逼空风险**：`Short % of Float` 偏高（如 >10%–15%）或 `Days to Cover` 较高时，既说明空头已有共识、借券或已趋紧，也提示存在空头回补（short squeeze）风险；需区分「已被充分定价的共识空头」与「低关注度早期红旗」。
    - **边际变化印证**：结合维度 1–4 判断——若 `Short Interest` 连续多期抬升且伴随基本面/会计质量恶化（如应收账款、资本化率、合同资产背离），可作为空头资金入场的交叉印证；`Short Volume Ratio`（每日场外做空成交占比）短线冲高通常反映事件前后抛压或做市对冲加剧，不能单独替代长期做空逻辑，需在报告中与双周 `Short Interest` 区分口径列示。
@@ -13422,7 +13424,7 @@ dalton_guidepoint.search_library(
 get_company_overview(symbol="{TICKER}")
 ```
 - 从返回的 `### Share Structure` 提取最新 `Short Interest`、`Short % of Float`、`Days to Cover`、`Short Volume Ratio` 及对应截至日期。
-- 如需查多期历史变化，在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data` 读取美股 FINRA 双周 `short_interest` 与每日场外 `short_volume` 序列，判断做空拥挤度、逼空风险与近几期空头增减趋势。
+- 如需查多期历史变化，在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data` 读取美股 FINRA 双周 `short_interest` 与每日场外 `short_volume` 序列（按日期从旧到新排列，`short_volume_fraction` 是小数，如 0.433 即 43.3%），判断做空拥挤度、逼空风险与近几期空头增减趋势。
 
 --- FILE: dalton-short-screen/references/output-template.md ---
 # 做空风险初筛输出模板

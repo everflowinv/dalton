@@ -75,8 +75,8 @@ A second-order claim inherits the uncertainty of the direct claim under it and a
 - `screen_stocks` for the candidate universe by sector, size and geography.
 - `get_sec_filing` for the segment note, the geographic revenue split, the input-cost and hedging notes, the debt maturity schedule, and the risk-factor section, which often names the exposure in the company's own words.
 - `get_financial_statements`, `get_financial_ratios` and `get_growth_metrics` for the line item the channel lands on and its trailing sensitivity.
-- `get_company_overview` for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`priceToEarningsRatio`, `evToEBITDA`).
-- `get_economic_indicator`, `get_treasury_rates` and `get_market_risk_premium` for the macro series behind the shock; `get_economic_calendar` for the releases that will confirm or deny it.
+- `get_company_overview` for consensus and the estimate history, `get_daily_prices` for moves since the event, `get_financial_ratios` for the multiple against its own range (`price_to_earnings_ratio`, `ev_to_ebitda`).
+- `get_economic_indicator`, `get_treasury_rates` and `get_market_risk_premium` for the macro series behind the shock (rates are fractions: multiply a change in `year_10_rate` by 10,000 for basis points); `get_economic_calendar` for the releases that will confirm or deny it.
 - `WebSearch` and `WebFetch` for the primary text: the rule, the tariff schedule, the agency release, the company statement. The text of the instrument beats every summary of it.
 
 | Name | Order | Channel | First line item | Direction | Magnitude | Timing | Confidence | Priced-in | Label | As-of |
@@ -97,9 +97,9 @@ Rank by sign first, then magnitude, timing, confidence, directness and priced-in
 For each name in the top rows, pull three readings against the freeze-time as-of and one common base date set at the event:
 
 - **The move since the event**, from `get_daily_prices`, with the same base and end dates for every name in the table.
-- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`gradedate`, `fromgrade`, `tograde`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
+- **The revision direction**, from the dated rating changes since the event in `yf_analysis` MCP `get_upgrades_downgrades` (`grade_date`, `from_grade`, `to_grade`) against the current consensus in `get_earnings_estimates`; no tool carries a consensus time series, so a row that needs the estimate level before the event labels it an evidence gap rather than inferring it.
 - **Covered names with a house model**: inside a company workspace, run `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir .` (passing `--latest-disclosed <period>` when known); from the Home workspace across multiple companies, use the coverage board only to check which companies have a model and whether any is lagging, then run the same command with `--workspace-dir <company_workspace>` for each modeled company to read its figures. When the script returns a readable house model with usable figures, add a `House model` impact column alongside consensus, following `.agents/skills/dalton-conventions/references/model-standards.md` (§9) and `.agents/skills/dalton-model/SKILL.md`; leave the `House model` cell blank and use consensus whenever the script returns no usable figures or for unmodeled names.
-- **The multiple against its own range**, from `get_financial_ratios`: `priceToEarningsRatio` in the `ratios` list, `evToEBITDA` in `key_metrics`.
+- **The multiple against its own range**, from `get_financial_ratios`: `price_to_earnings_ratio` in the `ratios` list, `ev_to_ebitda` in `key_metrics`.
 
 Then assess what is priced in per `.agents/skills/dalton-conventions/SKILL.md` (§2) and `.agents/skills/dalton-conventions/references/risk-reward.md` (§2):
 

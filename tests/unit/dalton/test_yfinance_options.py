@@ -807,11 +807,11 @@ class TestOptionsMcpServerFallback:
         assert "note" not in result
         assert result["count"] == 1
         assert result["data"][0]["ticker"] == "O:NVDA261211P00140000"
-        assert result["data"][0]["session"]["last_updated"] == "2026-12-10 15:15:00"
+        assert result["data"][0]["session"]["last_updated"] == "2026-12-10T15:15:00"
         # Failed contract explicitly reported in `errors`.
         assert len(result["errors"]) == 1
         assert result["errors"][0]["error"] == "upstream_error"
-        assert result["errors"][0]["ticker"] == "O:NVDA261218P00140000"
+        assert result["errors"][0]["symbol"] == "O:NVDA261218P00140000"
 
     @pytest.mark.asyncio
     async def test_mcp_prices_returns_empty_not_synthetic_and_rejects_4hour(self):
@@ -903,3 +903,55 @@ class TestOptionsMcpServerFallback:
             )
         assert prices_http_err["error"] == "upstream_error"
         assert "count" not in prices_http_err
+
+    @pytest.mark.asyncio
+    async def test_mcp_all_three_tools_return_contract_shape_when_primary_unconfigured(self):
+        import data_client.options_fallback as mcp_opt_fb
+        import data_client.yfinance_options as mcp_yf_opts
+        import plugins.langalpha_market_data.options_mcp_server as mod
+
+        bars = pd.DataFrame(
+            {
+                "Open": [4.0, 4.1],
+                "High": [4.3, 4.4],
+                "Low": [3.9, 4.0],
+                "Close": [4.1, 4.2],
+                "Volume": [100, 120],
+            },
+            index=pd.DatetimeIndex(["2026-12-09", "2026-12-10"], tz="America/New_York"),
+        )
+        ok_ticker = _make_ticker_double(
+            expirations=("2026-12-11",),
+            chains={"2026-12-11": _OptionsTuple(_sample_calls_df(), _sample_puts_df(), {})},
+            history_df=bars,
+        )
+        factory = create_autospec(mcp_yf_opts._make_ticker, return_value=ok_ticker)
+        ensure = create_autospec(mod._langalpha_data.ensure, return_value=False)
+
+        with (
+            patch.object(mod._langalpha_data, "ensure", new=ensure),
+            patch.object(
+                mcp_opt_fb, "is_langalpha_data_configured", autospec=True, return_value=False
+            ),
+            patch.object(mcp_yf_opts, "_make_ticker", new=factory),
+        ):
+            chain = await mod.get_options_chain("NVDA", strike_min=130, strike_max=150)
+            prices = await mod.get_options_prices(
+                "O:NVDA261211P00140000", "2026-12-08", "2026-12-11", interval="1day"
+            )
+            snap = await mod.get_options_snapshot(["O:NVDA261211P00140000"])
+
+        assert "error" not in chain and chain["source"] == "yfinance"
+        assert chain["units"] is not None
+        assert chain["count"] >= 1
+        assert all(row["symbol"].startswith("O:NVDA") for row in chain["data"])
+
+        assert "error" not in prices and prices["source"] == "yfinance"
+        assert prices["units"] is not None
+        assert prices["count"] == 2
+        assert [r["date"] for r in prices["data"]] == ["2026-12-09", "2026-12-10"]
+
+        assert "error" not in snap and snap["source"] == "yfinance"
+        assert snap["units"] is not None
+        assert snap["count"] == 1
+        assert snap["data"][0]["symbol"] == "O:NVDA261211P00140000"

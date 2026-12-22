@@ -303,17 +303,17 @@ base_json = json.loads(subprocess.check_output(["git", "show", f"{base_ref}:test
 cur_json = json.loads(open("tests/unit/mcp_servers/agent_docstring_lock.json", encoding="utf-8").read())
 pinned_modified_sha256 = {
     "direct:get_daily_prices": "8ac5caef9f4daf0aaeba4243dd3523871fe4d1b5887004580b510a7d5c026098",
-    "direct:get_quote": "3048022c2ebe1b63286a638dcfb09da38f4510fb24b3006b840c8a1a54ca93cd",
+    "direct:get_quote": "585166d1ecf25d553f92bf83501bf8875aa74bb68e39624429e1c8df37dde0ac",
     # sync4 S4: upstream #694/#698 docstrings plus Dalton extended_hours
-    "mcp:price_data:get_asset_data": "cf937d4670546aecb251949c1ce56bd1b7a284817d57558607fcdd36c5fd70dc",
-    "mcp:price_data:get_stock_data": "21e82fce6d7fc091ec3beb45d9f6eb9cadd5a4be9f30f51e010e0e0722e30f83",
+    "mcp:price_data:get_asset_data": "14482199923a10c008fd5824a9c097a48b2de15a9eeadaeadf6cc37d9b1ff363",
+    "mcp:price_data:get_stock_data": "d274840d9498062c8397665f375dc4eae095a4a09a3803270978e43c0041de55",
     # Prod-fix batch 2 (FMP 402): routes US statements to researchdata SEC
     # first and names the yfinance fallback source. sync4 S6: plus upstream
     # #715 fallback_from in Returns.
-    "mcp:fundamentals:get_financial_statements": "ecbfe36be43cf746cca5061b49e2a4fbcb3752b86cdaac71fb40c2811e2122cc",
+    "mcp:fundamentals:get_financial_statements": "f5f10b8f5d57b0751912f0f05db7cc1e5b6f6f1c1dfd0777c1dca97024fae48d",
     # sync4 S4: upstream #694/#698 docstrings plus Dalton extended_hours
-    "mcp:yf_price:get_multiple_stocks_history": "632c9e810970e3830b4baa77112e19c911625df50a2cc7e0c8c9c6c269d4f87f",
-    "mcp:yf_price:get_stock_history": "969375a1cada68c0c684590a88b330e70b0b4cf55228be7d6ef8d3f6d0b40625",
+    "mcp:yf_price:get_multiple_stocks_history": "3b3fb86f5be5bfeda7e321dc4c096d3bfb768ebd3176231bafab461311cb59d4",
+    "mcp:yf_price:get_stock_history": "9128f534fa4561a05f5cb8f9fe2e8f13ef7f45b1d121d0f68dae10b152a1ca04",
 }
 errors = []
 for k, expected_sha in pinned_modified_sha256.items():
