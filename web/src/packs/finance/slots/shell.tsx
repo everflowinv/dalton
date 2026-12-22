@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import { ChartCandlestick, LayoutDashboard, Receipt } from 'lucide-react';
+import { ChartCandlestick, LayoutDashboard } from 'lucide-react';
 import { withCopy } from '@/i18n';
 // DALTON-HOOK(hide-trading): omit useOrdersVisible/useSettledServerPacks since orders gate is disabled in Dalton
 import { draftKeys } from '@/lib/composerDrafts';
+import { ordersHref } from '../ordersHref';
 import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/savedKey';
 import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPointers';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
@@ -46,8 +47,8 @@ const shell: ShellPart = {
     {
       section: 'orders',
       paths: ['/orders'],
-      load: withCopy(() => import('../../../pages/Orders/Orders'), ['mcp', 'orders', 'plugins', 'toolArtifact']),
-      warm: { after: 'settings' },
+      load: () => import('../../../pages/Orders/OrdersRedirect'),
+      motion: false,
     },
     {
       section: 'news',
@@ -55,7 +56,7 @@ const shell: ShellPart = {
       load: () => import('../../../pages/Detail/NewsDetailPage'),
       // Animates nothing, so it skips the framer download (see lib/lazyWithMotion).
       motion: false,
-      warm: { after: 'orders' },
+      warm: { after: 'settings' },
     },
   ],
   nav: [
@@ -67,14 +68,10 @@ const shell: ShellPart = {
       key: '/market', icon: ChartCandlestick, labelKey: 'sidebar.marketView', match: 'exact-or-sub',
       draftKey: draftKeys.market, place: { after: '/chat' },
     },
-    {
-      key: '/orders', icon: Receipt, labelKey: 'sidebar.orders', match: 'exact-or-sub',
-      gate: 'orders', place: { after: '/automations' },
-    },
   ],
   menuCommands: {
     'go-market': { route: '/market' },
-    'go-orders': { route: '/orders', gate: 'orders' },
+    'go-orders': { route: ordersHref(), gate: 'orders' },
   },
   opening: '/dashboard',
   useGates: useFinanceGates,

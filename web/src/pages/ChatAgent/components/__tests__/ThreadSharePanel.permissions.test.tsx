@@ -214,11 +214,10 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
     // Share URL and copy button ARE shown for the thread's public link
     expect(screen.getByText(/\/s\/thread-code/)).toBeInTheDocument();
     expect(screen.getAllByTitle(/Copy link|复制链接/)).toHaveLength(1);
-    // Audience picker shows ONLY the public radio option (no organization option)
-    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
-    expect(radios).toHaveLength(1);
-    expect(radios[0].value).toBe('public');
-    expect(radios[0].checked).toBe(true);
+    // Only the public audience is left, so it is stated rather than offered as a choice
+    expect(screen.getByText(/^Public \(/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Internal only/)).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
     // No file checkboxes, no org library publish row, and SharedInWorkspace still offers Stop without Copy
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByTestId('library-publish-row')).toBeNull();
@@ -237,9 +236,7 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
     };
 
     renderWithProviders(<ThreadSharePanel threadId="th-1" workspaceId="ws-1" />);
-    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
-    expect(radios).toHaveLength(1);
-    expect(radios[0].value).toBe('public');
+    expect(screen.queryByRole('radio')).toBeNull();
 
     fireEvent.click(screen.getByRole('switch'));
     await waitFor(() => expect(h.saveThreadSharing).toHaveBeenCalledTimes(1));

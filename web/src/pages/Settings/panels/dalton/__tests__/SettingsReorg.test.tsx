@@ -480,7 +480,7 @@ describe('Settings reorganization (groups, minTier guards, legacy links, dropdow
   it('translates known investing profile preference keys while falling back on custom keys', async () => {
     renderSettings('/settings?tab=preferences');
     expect(await screen.findByText('Risk level')).toBeInTheDocument();
-    expect(screen.getByText('Investment horizon')).toBeInTheDocument();
+    expect(screen.getByText('Usual holding time')).toBeInTheDocument();
     expect(screen.getByText('Focus Custom')).toBeInTheDocument();
   });
 

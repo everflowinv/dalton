@@ -72,7 +72,9 @@ vi.mock('@/pages/ChatAgent/utils/api/artifacts', async (importOriginal) => {
     ensureArtifact: vi.fn<typeof actual.ensureArtifact>(),
     getArtifactStatus: vi.fn<typeof actual.getArtifactStatus>(),
     listArtifactVersions: vi.fn<typeof actual.listArtifactVersions>(async () => []),
+    publishArtifact: vi.fn<typeof actual.publishArtifact>(),
     unshareArtifact: vi.fn<typeof actual.unshareArtifact>(),
+    setArtifactAudience: vi.fn<typeof actual.setArtifactAudience>(),
     setArtifactKeepUpdated: vi.fn<typeof actual.setArtifactKeepUpdated>(),
     setArtifactFileLeftOut: vi.fn<typeof actual.setArtifactFileLeftOut>(),
   };
@@ -134,6 +136,8 @@ import {
   patchWorkspaceStatusInCaches,
 } from '@/pages/ChatAgent/utils/warmWorkspace';
 import {
+  setArtifactAudience,
+  setArtifactKeepUpdated,
   ensureArtifact,
   findArtifact,
   getArtifactStatus,
@@ -354,8 +358,8 @@ describe('PublishDialog', () => {
       mockStatus.mockResolvedValue(status([ENTRY_ROW, STYLE_ROW]));
     });
 
-    // DALTON-HOOK(monitors): lock boxes while publishMonitor is pending
-    it('locks the boxes while a publish carries the list', async () => {
+    // DALTON-HOOK(monitors): lock boxes and close while publishMonitor is pending
+    it('locks the boxes and the close while a publish carries the list', async () => {
       const LINKED: ShareFileEntry = { path: 'results/other.html', size: 100, reason: 'link', optional: true };
       mockStatus.mockResolvedValue(status([ENTRY_ROW, LINKED]));
       mockPublishMonitor.mockReturnValue(new Promise(() => {}));
@@ -366,6 +370,8 @@ describe('PublishDialog', () => {
       expect(box).toBeEnabled();
       await userEvent.click(publishButton());
       await waitFor(() => expect(box).toBeDisabled());
+      // On a phone this is also what keeps a swipe from dragging the sheet away.
+      expect(screen.getAllByRole('button', { name: 'Close' }).at(-1)).toBeDisabled();
     });
 
     it('offers a box on what the page does not need now, and none on what it loads', async () => {
@@ -750,6 +756,52 @@ describe('PublishDialog', () => {
     expect(mockEnsure).toHaveBeenCalledTimes(1);
     expect(mockEnsure).toHaveBeenCalledWith(WS, { kind: 'file', path: ENTRY });
     expect(screen.getByText(HREF)).toBeInTheDocument();
+  });
+
+  // DALTON-HOOK(monitors): workspace files publish via publishMonitor; 409 sharing_changed refreshes record & notifies
+  it('shows sharing changed when publish hits 409 sharing_changed', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, audience: 'team', team_id: 't-1', team_name: 'Research', audiences: ['public', 'organization'] }));
+    mockPublishMonitor.mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+    serve(artifact({ revision: 5, audience: 'organization', team_id: null, audiences: ['public', 'organization'] }));
+    await user.click(publishButton());
+
+    expect(mockPublishMonitor).toHaveBeenCalledTimes(1);
+    expect(mockPublishMonitor).toHaveBeenCalledWith(
+      expect.objectContaining({ shown: { revision: 3, audience: 'team', team_id: 't-1' } }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    await waitFor(() => expect(screen.getAllByRole('radio').find((r) => (r as HTMLInputElement).checked)).toHaveAttribute('value', 'organization'));
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps nothing updated for people the link was not shown to open to', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, shared: true, latest_seq: 1, audience: 'public', audiences: ['public', 'organization'] }));
+    vi.mocked(setArtifactKeepUpdated).mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole('switch'));
+
+    expect(setArtifactKeepUpdated).toHaveBeenCalledWith(ID, true, { revision: 3, audience: 'public' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('opens to nobody new on a link someone else changed', async () => {
+    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
+    serve(artifact({ revision: 3, audience: 'team', team_id: 't-1', team_name: 'Research', audiences: ['public', 'organization'] }));
+    vi.mocked(setArtifactAudience).mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click((await screen.findAllByRole('radio')).find((r) => (r as HTMLInputElement).value === 'organization')!);
+
+    expect(setArtifactAudience).toHaveBeenCalledWith(ID, { audience: 'organization' }, { revision: 3, audience: 'team', team_id: 't-1' });
+    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
+    expect(toast).not.toHaveBeenCalled();
   });
 
   // DALTON-HOOK(monitors): 409 files_changed conflict prompts owner review before second publishMonitor submit

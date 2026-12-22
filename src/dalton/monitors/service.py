@@ -194,7 +194,7 @@ async def _abort_if_absent_dependencies(
 ) -> None:
     if prev_seq <= 0 or not snap.absent:
         return
-    prev_hashes = await artifacts_db.get_version_hashes(artifact_id, prev_seq)
+    prev_hashes = await artifacts_db.get_held_files(artifact_id, prev_seq)
     missing = sorted(set(snap.absent) & set(prev_hashes))
     if missing:
         raise RuntimeError(
@@ -673,6 +673,12 @@ async def publish_workspace_monitor(
     artifact = await artifacts_db.ensure_artifact(
         str(workspace["workspace_id"]), rel_path
     )
+    shown = payload.shown
+    if shown is not None:
+        try:
+            shown.check(artifact)
+        except SharingChanged as exc:
+            raise _translate_snapshot_error(exc) from None
     existing = await monitor_db.get_monitor_by_artifact_id(artifact.artifact_id)
     is_downgrade_only = (
         existing is not None
@@ -760,6 +766,7 @@ async def publish_workspace_monitor(
                 title=effective_title,
                 label=payload.label,
                 read_basis=ReadBasis.of(artifact),
+                shown=shown,
                 origin="owner",
                 loaded_files=[e.path for e in snap.entries if e.reason == REASON_LOADED],
                 left_out_files=[e.path for e in snap.left_out],
@@ -802,6 +809,7 @@ async def publish_workspace_monitor(
                 is_update_flow=False,
                 expected_share_revision=staged.share_revision,
                 expected_share_audience=staged.share_audience if staged.share_revision is not None else monitor_db._UNSET,
+                expected_share_audience_team_id=staged.share_audience_team_id if staged.share_revision is not None else monitor_db._UNSET,
                 expected_acl_revision=staged.monitor_acl_revision,
                 expected_left_out_files=staged.left_out_files if staged.share_revision is not None else None,
             )
@@ -825,6 +833,7 @@ async def publish_workspace_monitor(
                 files=snap.files,
                 label=payload.label,
                 read_basis=ReadBasis.of(artifact),
+                shown=shown,
                 origin="owner",
                 loaded_files=[e.path for e in snap.entries if e.reason == REASON_LOADED],
                 left_out_files=[e.path for e in snap.left_out],
@@ -835,7 +844,9 @@ async def publish_workspace_monitor(
     except Exception as exc:
         from src.dalton.colleague_outbound_guard import WorkspaceAutoPublishPaused
 
-        if existing is not None and not isinstance(exc, WorkspaceAutoPublishPaused):
+        if existing is not None and not isinstance(
+            exc, (WorkspaceAutoPublishPaused, SharingChanged)
+        ):
             await monitor_db.record_monitor_publish_failure(
                 existing.monitor_id,
                 error_message=_extract_publish_failure_message(exc),
@@ -1084,6 +1095,7 @@ async def republish_workspace_monitor(
                 is_update_flow=True,
                 expected_share_revision=staged.share_revision,
                 expected_share_audience=staged.share_audience if staged.share_revision is not None else monitor_db._UNSET,
+                expected_share_audience_team_id=staged.share_audience_team_id if staged.share_revision is not None else monitor_db._UNSET,
                 expected_acl_revision=staged.monitor_acl_revision,
                 expected_left_out_files=staged.left_out_files if staged.share_revision is not None else None,
             )
@@ -1288,6 +1300,7 @@ async def republish_workspace_monitors_after_turn(*, workspace_id: str) -> None:
                     is_update_flow=True,
                     expected_share_revision=staged.share_revision,
                     expected_share_audience=staged.share_audience if staged.share_revision is not None else monitor_db._UNSET,
+                    expected_share_audience_team_id=staged.share_audience_team_id if staged.share_revision is not None else monitor_db._UNSET,
                     expected_acl_revision=staged.monitor_acl_revision,
                     expected_left_out_files=staged.left_out_files if staged.share_revision is not None else None,
                 )
@@ -1700,6 +1713,7 @@ async def _prepare_and_verify_single_binding(
         eff_visibility: Any = monitor.visibility if monitor is not None else binding.visibility
         staged_share_revision: int | None = int(artifact.revision)
         staged_share_audience: Any = artifact.audience
+        staged_share_audience_team_id: Any = artifact.audience_team_id
         staged_left_out_files: tuple[str, ...] = tuple(sorted(artifact.left_out_files))
         staged_acl_revision: int | None = (
             int(monitor.acl_revision) if monitor is not None else None
@@ -1754,6 +1768,7 @@ async def _prepare_and_verify_single_binding(
             if staged.share_revision is not None:
                 staged_share_revision = staged.share_revision
                 staged_share_audience = staged.share_audience
+                staged_share_audience_team_id = staged.share_audience_team_id
                 staged_left_out_files = staged.left_out_files
             if staged.monitor_acl_revision is not None:
                 staged_acl_revision = staged.monitor_acl_revision
@@ -1783,6 +1798,7 @@ async def _prepare_and_verify_single_binding(
             "verify_fn": _verify_job_public_in_tx,
             "share_revision": staged_share_revision,
             "share_audience": staged_share_audience,
+            "share_audience_team_id": staged_share_audience_team_id,
             "left_out_files": staged_left_out_files,
             "monitor_acl_revision": staged_acl_revision,
             "migrate_entry_path": entry_path if is_legacy_migrate else None,
@@ -1921,6 +1937,7 @@ async def _promote_prepared_binding(
                 check_superseded=check_superseded,
                 expected_share_revision=prepared.get("share_revision"),
                 expected_share_audience=prepared.get("share_audience", monitor_db._UNSET),
+                expected_share_audience_team_id=prepared.get("share_audience_team_id", monitor_db._UNSET),
                 expected_acl_revision=prepared.get("monitor_acl_revision"),
                 expected_left_out_files=prepared.get("left_out_files"),
                 migrate_entry_path=prepared.get("migrate_entry_path"),
@@ -2239,6 +2256,9 @@ async def republish_data_job_monitor(
                         expected_share_revision=prep.get("share_revision"),
                         expected_share_audience=prep.get(
                             "share_audience", monitor_db._UNSET
+                        ),
+                        expected_share_audience_team_id=prep.get(
+                            "share_audience_team_id", monitor_db._UNSET
                         ),
                         expected_acl_revision=prep.get("monitor_acl_revision"),
                         expected_left_out_files=prep.get("left_out_files"),

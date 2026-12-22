@@ -1090,8 +1090,8 @@ async def test_db_left_out_files_keeps_revision_and_blocks_in_flight_promote(
 
         # Publisher excludes secret_json while Stage 2 is running -> revision MUST NOT advance (keeps open /a/{code} grants valid)!
         updated_art = await artifacts_records_db.set_left_out(
+            art,
             user_id=COMPANY_SYSTEM_USER_ID,
-            artifact_id=art.artifact_id,
             path=secret_json,
             left_out=True,
             cap=50,
@@ -1101,8 +1101,8 @@ async def test_db_left_out_files_keeps_revision_and_blocks_in_flight_promote(
 
         # Repeat exclusion leaves revision unchanged too
         repeat_art = await artifacts_records_db.set_left_out(
+            art,
             user_id=COMPANY_SYSTEM_USER_ID,
-            artifact_id=art.artifact_id,
             path=secret_json,
             left_out=True,
             cap=50,

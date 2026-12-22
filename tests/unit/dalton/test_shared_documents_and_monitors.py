@@ -1174,7 +1174,6 @@ async def test_shared_document_auto_update_after_turn_reuses_permission_and_paus
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.dalton import settings as dalton_settings
-    from src.server.services.artifacts import snapshot as snapshot_svc
 
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
     monkeypatch.setattr(
@@ -1277,13 +1276,15 @@ async def test_shared_document_auto_update_after_turn_reuses_permission_and_paus
         "republish_workspace_monitors_after_turn",
         create_autospec(monitor_service.republish_workspace_monitors_after_turn, return_value=None),
     )
+    from src.server.services.artifacts import following as following_svc
+
     monkeypatch.setattr(
-        snapshot_svc.artifacts_db,
+        following_svc.artifacts_db,
         "list_kept_updated",
-        create_autospec(snapshot_svc.artifacts_db.list_kept_updated, return_value=[]),
+        create_autospec(following_svc.artifacts_db.list_kept_updated, return_value=[]),
     )
 
-    await snapshot_svc.keep_updated_after_turn(workspace_id=WS_ID, user_id="owner-internal")
+    await following_svc.keep_updated_after_turn(workspace_id=WS_ID, user_id="owner-internal")
     assert commit_spy.await_count == 1
     assert commit_spy.await_args_list[0].kwargs["doc_id"] == doc_ok.doc_id
     assert commit_spy.await_args_list[0].kwargs["check_pending_outbound_confirm"] is True
@@ -1549,8 +1550,6 @@ async def test_legacy_public_link_migrated_with_keep_updated_false_stops_turn_en
     from dataclasses import replace
     from psycopg import AsyncCursor
 
-    from src.server.services.artifacts import snapshot as snapshot_svc
-
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
     legacy_public_art = _make_artifact(
         artifact_id="71000000-0000-4000-8000-000000000801",
@@ -1710,22 +1709,24 @@ async def test_legacy_public_link_migrated_with_keep_updated_false_stops_turn_en
             return_value=[],
         ),
     )
+    from src.server.services.artifacts import following as following_svc
+
     monkeypatch.setattr(
-        snapshot_svc.artifacts_db,
+        following_svc.artifacts_db,
         "list_kept_updated",
         create_autospec(
-            snapshot_svc.artifacts_db.list_kept_updated,
+            following_svc.artifacts_db.list_kept_updated,
             side_effect=lambda _ws: [state["artifact"]] if state["artifact"].follows_turns else [],
         ),
     )
-    keep_one_spy = create_autospec(snapshot_svc._keep_one)
-    monkeypatch.setattr(snapshot_svc, "_keep_one", keep_one_spy)
+    keep_one_spy = create_autospec(following_svc.keep_one)
+    monkeypatch.setattr(following_svc, "keep_one", keep_one_spy)
     commit_doc_spy = create_autospec(shared_doc_service.commit_shared_document_version_tx)
     monkeypatch.setattr(
         shared_doc_service, "commit_shared_document_version_tx", commit_doc_spy
     )
 
-    await snapshot_svc.keep_updated_after_turn(workspace_id=WS_ID, user_id="admin-1")
+    await following_svc.keep_updated_after_turn(workspace_id=WS_ID, user_id="admin-1")
     keep_one_spy.assert_not_called()
     commit_doc_spy.assert_not_called()
 
@@ -1768,6 +1769,14 @@ async def test_managed_shared_document_rejects_generic_keep_updated_and_blocks_t
         create_autospec(
             artifact_records_app.reached,
             return_value=(managed_art, Access("admin-1")),
+        ),
+    )
+    monkeypatch.setattr(
+        artifact_records_app,
+        "reached_link",
+        create_autospec(
+            artifact_records_app.reached_link,
+            return_value=(managed_art, Access("admin-1"), None),
         ),
     )
     monkeypatch.setattr(
@@ -2034,3 +2043,129 @@ async def test_superseded_monitor_turn_refresh_skips_without_recording_publish_f
         and "WHERE d.artifact_id = dalton_monitors.artifact_id" in s
         for s in executed_sql
     )
+
+
+@pytest.mark.asyncio
+async def test_publish_monitor_and_share_document_reject_stale_shown_without_new_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a link is unshared after the dialog opens, stale ``shown`` gets 409 sharing_changed and cuts nothing."""
+    from src.dalton.monitors.models import (
+        PublishMonitorRequest,
+        ShareDocumentRequest,
+    )
+
+    monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
+    unshared_html = _make_artifact(
+        path="dash/index.html",
+        shared_at=None,
+        revision=4,
+        latest_seq=1,
+        shared_seq=0,
+    )
+    unshared_md = _make_artifact(
+        path="notes/memo.md",
+        shared_at=None,
+        revision=4,
+        latest_seq=1,
+        shared_seq=0,
+    )
+    stale_shown = {"revision": 3, "audience": "organization"}
+
+    monkeypatch.setattr(
+        monitor_service,
+        "get_user_tier",
+        create_autospec(monitor_service.get_user_tier, return_value="internal"),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_user_tier",
+        create_autospec(shared_doc_service.get_user_tier, return_value="internal"),
+    )
+    monkeypatch.setattr(
+        monitor_service,
+        "validate_publish_permissions",
+        create_autospec(monitor_service.validate_publish_permissions, return_value=[]),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "validate_publish_permissions",
+        create_autospec(shared_doc_service.validate_publish_permissions, return_value=[]),
+    )
+    ws_row = {
+        "workspace_id": WS_ID,
+        "user_id": "owner-internal",
+        "status": "running",
+        "dir_name": "ws-dir",
+        "computer_root_dir": "/workspace",
+    }
+    monkeypatch.setattr(
+        monitor_service,
+        "owned_workspace_on_computer",
+        create_autospec(monitor_service.owned_workspace_on_computer, return_value=ws_row),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "owned_workspace_on_computer",
+        create_autospec(shared_doc_service.owned_workspace_on_computer, return_value=ws_row),
+    )
+    monkeypatch.setattr(
+        monitor_service,
+        "_normalize_workspace_entry_path",
+        create_autospec(monitor_service._normalize_workspace_entry_path, return_value="dash/index.html"),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "_normalize_document_path",
+        create_autospec(shared_doc_service._normalize_document_path, return_value="notes/memo.md"),
+    )
+    capture_spy = create_autospec(monitor_service.artifact_snapshot.capture_workspace_monitor_snapshot)
+    monkeypatch.setattr(
+        monitor_service.artifact_snapshot,
+        "capture_workspace_monitor_snapshot",
+        capture_spy,
+    )
+    stage_spy = create_autospec(monitor_db.stage_monitor_candidate_version_tx)
+    monkeypatch.setattr(monitor_db, "stage_monitor_candidate_version_tx", stage_spy)
+    commit_mon_spy = create_autospec(monitor_db.commit_monitor_publish_tx)
+    monkeypatch.setattr(monitor_db, "commit_monitor_publish_tx", commit_mon_spy)
+    commit_doc_spy = create_autospec(shared_doc_service.commit_shared_document_publish_tx)
+    monkeypatch.setattr(shared_doc_service, "commit_shared_document_publish_tx", commit_doc_spy)
+
+    # 1) Monitor publish with stale shown -> 409 sharing_changed, zero capture/stage/commit
+    ensure_spy = create_autospec(
+        monitor_service.artifacts_db.ensure_artifact, return_value=unshared_html
+    )
+    monkeypatch.setattr(monitor_service.artifacts_db, "ensure_artifact", ensure_spy)
+    with pytest.raises(HTTPException) as exc_mon:
+        await monitor_service.publish_workspace_monitor(
+            PublishMonitorRequest(
+                workspace_id=WS_ID,
+                path="dash/index.html",
+                visibility="own",
+                shown=stale_shown,
+            ),
+            caller_id="owner-internal",
+        )
+    assert exc_mon.value.status_code == 409
+    assert exc_mon.value.detail == {"code": "sharing_changed"}
+    capture_spy.assert_not_called()
+    stage_spy.assert_not_called()
+    commit_mon_spy.assert_not_called()
+
+    # 2) Shared document publish with stale shown -> 409 sharing_changed, zero capture/commit
+    ensure_spy.return_value = unshared_md
+    with pytest.raises(HTTPException) as exc_doc:
+        await shared_doc_service.share_workspace_document(
+            ShareDocumentRequest(
+                workspace_id=WS_ID,
+                path="notes/memo.md",
+                visibility="own",
+                shown=stale_shown,
+            ),
+            caller_id="owner-internal",
+        )
+    assert exc_doc.value.status_code == 409
+    assert exc_doc.value.detail == {"code": "sharing_changed"}
+    capture_spy.assert_not_called()
+    commit_doc_spy.assert_not_called()

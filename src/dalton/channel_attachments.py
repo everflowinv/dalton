@@ -83,7 +83,7 @@ from src.server.database.workspace_file_blobs import (
     store_blob_by_copy,
 )
 from src.server.models.workspace import served_from_mirror
-from src.server.services.artifacts.snapshot import keep_updated_after_change
+from src.server.services.artifacts.following import keep_updated_after_change
 from src.server.services.persistence.transfer import (
     ByteBudget,
     held_bytes_budget,

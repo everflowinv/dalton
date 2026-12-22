@@ -43,6 +43,8 @@ def statement(monkeypatch):
     # DALTON-HOOK(artifact-publishing-off): left-out sits behind the publish switch
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
     monkeypatch.setattr(records, "_changed", AsyncMock(return_value="answer"))
+    # The id is a workspace file's, not a Drive link's.
+    monkeypatch.setattr(records.drive_links, "reached", AsyncMock(return_value=None))
     written = AsyncMock(return_value=_artifact())
     monkeypatch.setattr(records_db, "set_record", written)
     return written

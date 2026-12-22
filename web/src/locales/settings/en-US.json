@@ -1764,21 +1764,6 @@
   "adminRequiredDesc": "This settings section is restricted to team admins. Returning to personal settings.",
   "internalRequired": "Team member permission required",
   "internalRequiredDesc": "This settings section is only available to internal team members. Returning to personal settings.",
-  "investingProfileKeys": {
-    "risk_level": "Risk level",
-    "risk_tolerance": "Risk tolerance",
-    "investor_type": "Investor type",
-    "experience": "Experience",
-    "asset_classes": "Asset classes",
-    "familiar_instruments": "Familiar instruments",
-    "horizon": "Investment horizon",
-    "markets": "Focus markets",
-    "help_with": "How Dalton helps",
-    "approaches": "Research approaches",
-    "styles": "Investment styles",
-    "sectors": "Focus sectors",
-    "brokerages": "Brokerages"
-  },
   "modelAccess": {
     "personalTitle": "Personal model access",
     "personalDesc": "Connect your own subscriptions or API keys to use them first for those providers.",

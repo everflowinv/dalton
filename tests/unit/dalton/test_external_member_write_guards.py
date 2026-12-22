@@ -77,6 +77,16 @@ THREAD_ID = "44444444-4444-4444-4444-444444444444"
 COMMENT_ID = "55555555-5555-5555-5555-555555555555"
 
 
+@pytest.fixture(autouse=True)
+def _no_drive_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These records are workspace files: none is a Drive file's link."""
+    monkeypatch.setattr(
+        artifacts_db,
+        "find_drive_link",
+        create_autospec(artifacts_db.find_drive_link, return_value=None),
+    )
+
+
 def _make_artifact(**overrides: Any) -> Artifact:
     base: dict[str, Any] = {
         "artifact_id": ARTIFACT_ID,
@@ -351,8 +361,8 @@ async def test_platform_mode_artifact_audience_kept_comments_binding_unaffected(
     )
     monkeypatch.setattr(artifact_records_app, "reached", reached_spy)
 
-    async def _fake_changed(owner_id: str, a: Artifact, viewer: str) -> Any:
-        return await artifact_records_app._response(a, owner_id, viewer)
+    async def _fake_changed(owner_id: str, a: Artifact, viewer: str, space: Any = None) -> Any:
+        return await artifact_records_app._response(a, owner_id, viewer, space)
 
     monkeypatch.setattr(
         artifact_records_app,

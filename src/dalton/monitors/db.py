@@ -35,6 +35,7 @@ from src.dalton.monitors.models import (
 )
 from src.dalton.monitors.permissions import can_manage_monitor_fields
 from src.server.database.artifacts import records as artifacts_records_db
+from src.server.database.artifacts.records import Shown
 from src.server.database.artifacts import versions as artifacts_versions_db
 from src.server.database.artifacts.versions import (
     LeftOutChanged,
@@ -928,6 +929,7 @@ async def commit_monitor_publish_tx(
     files: list[VersionFile],
     label: str | None = None,
     read_basis: ReadBasis | None = None,
+    shown: Shown | None = None,
     origin: Origin = "owner",
     loaded_files: list[str] | None = None,
     left_out_files: list[str] | None = None,
@@ -945,6 +947,8 @@ async def commit_monitor_publish_tx(
                 locked = await artifacts_records_db.lock_owned(
                     cur, user_id=workspace_owner_id, artifact_id=artifact_id
                 )
+                if shown is not None:
+                    shown.check(locked)
                 if read_basis is not None:
                     read_basis.check(locked)
                 if reject_if_pending_outbound_confirm:
@@ -1742,6 +1746,7 @@ class StagedMonitorCandidate:
     existing_monitor: MonitorRecord | None = None
     share_revision: int | None = None
     share_audience: str | None = None
+    share_audience_team_id: str | None = None
     monitor_acl_revision: int | None = None
     left_out_files: tuple[str, ...] = ()
 
@@ -1787,6 +1792,7 @@ class PromoteMonitorItem:
     is_update_flow: bool = False
     expected_share_revision: int | None = None
     expected_share_audience: Any = _UNSET
+    expected_share_audience_team_id: Any = _UNSET
     expected_acl_revision: int | None = None
     expected_left_out_files: Collection[str] | None = None
     migrate_entry_path: str | None = None
@@ -2081,6 +2087,7 @@ async def stage_monitor_candidate_version_tx(
     title: str | None,
     label: str | None = None,
     read_basis: ReadBasis | None = None,
+    shown: Shown | None = None,
     origin: Origin = "owner",
     loaded_files: list[str] | None = None,
     left_out_files: list[str] | None = None,
@@ -2114,6 +2121,8 @@ async def stage_monitor_candidate_version_tx(
                 locked = await artifacts_records_db.lock_owned(
                     cur, user_id=workspace_owner_id, artifact_id=artifact_id
                 )
+                if shown is not None:
+                    shown.check(locked)
                 if read_basis is not None:
                     read_basis.check(locked)
 
@@ -2324,6 +2333,7 @@ async def stage_monitor_candidate_version_tx(
                 )
                 staged_share_rev = int(result.artifact.revision)
                 staged_share_audience = result.artifact.audience
+                staged_share_audience_team_id = result.artifact.audience_team_id
                 staged_left_out = tuple(sorted(result.artifact.left_out_files))
                 staged_acl_rev = (
                     int(existing_row["acl_revision"])
@@ -2339,6 +2349,7 @@ async def stage_monitor_candidate_version_tx(
         existing_monitor=existing_mon,
         share_revision=staged_share_rev,
         share_audience=staged_share_audience,
+        share_audience_team_id=staged_share_audience_team_id,
         monitor_acl_revision=staged_acl_rev,
         left_out_files=staged_left_out,
     )
@@ -2374,6 +2385,7 @@ async def _promote_verified_monitor_in_cur(
     is_update_flow: bool = False,
     expected_share_revision: int | None = None,
     expected_share_audience: Any = _UNSET,
+    expected_share_audience_team_id: Any = _UNSET,
     expected_acl_revision: int | None = None,
     expected_left_out_files: Collection[str] | None = None,
     migrate_entry_path: str | None = None,
@@ -2404,6 +2416,14 @@ async def _promote_verified_monitor_in_cur(
     if expected_share_audience is not _UNSET and locked.audience != expected_share_audience:
         raise SharingChanged(
             f"share_links audience changed during verification ({expected_share_audience!r} -> {locked.audience!r})"
+        )
+    if (
+        expected_share_audience_team_id is not _UNSET
+        and locked.audience_team_id != expected_share_audience_team_id
+    ):
+        raise SharingChanged(
+            f"share_links audience_team_id changed during verification "
+            f"({expected_share_audience_team_id!r} -> {locked.audience_team_id!r})"
         )
     locked_left_out = frozenset(getattr(locked, "left_out_files", ()) or ())
     if expected_left_out_files is not None and locked_left_out != frozenset(expected_left_out_files):
@@ -2892,6 +2912,7 @@ async def promote_verified_monitor_version_tx(
     check_superseded: bool = False,
     expected_share_revision: int | None = None,
     expected_share_audience: Any = _UNSET,
+    expected_share_audience_team_id: Any = _UNSET,
     expected_acl_revision: int | None = None,
     expected_left_out_files: Collection[str] | None = None,
     migrate_entry_path: str | None = None,
@@ -2961,6 +2982,7 @@ async def promote_verified_monitor_version_tx(
                     is_update_flow=is_update_flow,
                     expected_share_revision=expected_share_revision,
                     expected_share_audience=expected_share_audience,
+                    expected_share_audience_team_id=expected_share_audience_team_id,
                     expected_acl_revision=expected_acl_revision,
                     expected_left_out_files=expected_left_out_files,
                     migrate_entry_path=migrate_entry_path,
@@ -3044,6 +3066,7 @@ async def promote_verified_monitor_batch_tx(
                             is_update_flow=item.is_update_flow,
                             expected_share_revision=item.expected_share_revision,
                             expected_share_audience=item.expected_share_audience,
+                            expected_share_audience_team_id=item.expected_share_audience_team_id,
                             expected_acl_revision=item.expected_acl_revision,
                             expected_left_out_files=item.expected_left_out_files,
                             migrate_entry_path=item.migrate_entry_path,

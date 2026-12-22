@@ -51,8 +51,9 @@ from src.dalton.services.member_removal_state import is_user_access_revoked
 from src.dalton.settings import is_artifact_publishing_enabled
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import records as artifacts_records_db
+from src.server.database.artifacts.records import Shown
 from src.server.database.artifacts import versions as artifacts_versions_db
-from src.server.database.artifacts.versions import Origin, PublishResult, ReadBasis, VersionFile
+from src.server.database.artifacts.versions import Origin, PublishResult, ReadBasis, SharingChanged, VersionFile
 from src.server.database.pool import get_db_connection
 from src.server.database.share_codes import share_path
 from src.server.database.workspace import get_workspace as db_get_workspace
@@ -609,6 +610,7 @@ async def commit_shared_document_publish_tx(
     files: list[VersionFile],
     label: str | None = None,
     read_basis: ReadBasis | None = None,
+    shown: Shown | None = None,
     origin: Origin = "owner",
     loaded_files: list[str] | None = None,
     left_out_files: list[str] | None = None,
@@ -626,6 +628,8 @@ async def commit_shared_document_publish_tx(
                 locked = await artifacts_records_db.lock_owned(
                     cur, user_id=workspace_owner_id, artifact_id=artifact_id
                 )
+                if shown is not None:
+                    shown.check(locked)
                 if read_basis is not None:
                     read_basis.check(locked)
                 if reject_if_pending_outbound_confirm:
@@ -939,6 +943,12 @@ async def share_workspace_document(
     artifact = await artifacts_db.ensure_artifact(
         str(workspace["workspace_id"]), rel_path
     )
+    shown = payload.shown
+    if shown is not None:
+        try:
+            shown.check(artifact)
+        except SharingChanged as exc:
+            raise monitor_service._translate_snapshot_error(exc) from None
     existing, legacy_mon = await _find_record_or_legacy_monitor(artifact.artifact_id)
 
     is_downgrade_only = (
@@ -1015,6 +1025,7 @@ async def share_workspace_document(
             files=snap.files,
             label=payload.label,
             read_basis=ReadBasis.of(artifact),
+            shown=shown,
             origin="owner",
             loaded_files=[e.path for e in snap.entries if e.reason == REASON_LOADED],
             left_out_files=[e.path for e in snap.left_out],
