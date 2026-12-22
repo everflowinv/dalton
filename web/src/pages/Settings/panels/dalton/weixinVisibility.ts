@@ -1,5 +1,5 @@
 import { hasRequiredCapability } from '@/hooks/useCapabilities';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 import type { DaltonWeixinMemberAccountView } from '@/pages/Settings/utils/daltonApi';
 
 /**

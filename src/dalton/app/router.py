@@ -129,10 +129,6 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     team_memory_enabled: bool
 
 
-class UserSharingUpdateRequest(BaseModel):
-    cos_rw_enabled: bool
-
-
 class UserSettingsUpdateRequest(BaseModel):
     home_team_memory_enabled: bool
 
@@ -1679,100 +1675,6 @@ async def update_workspace_settings_endpoint(
         "can_edit_cos_access": True,
         "can_edit_team_memory": True,
         "owner_external": False,
-    }
-
-
-@router.get("/sharing/user-settings")
-@handle_api_exceptions("get user cos sharing settings", logger)
-async def get_user_sharing_settings_endpoint(
-    user_id: CurrentUserId,
-) -> dict[str, Any]:
-    from src.dalton.access_tiers import get_user_tier
-    from src.dalton.settings import is_dalton_auth_enabled
-    from src.dalton.sharing import get_user_cos_sharing, require_team_reader
-
-    uid = str(user_id or "").strip()
-    if not uid:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    if not has_capability(CapabilityId.COLLEAGUE_SHARING):
-        if is_dalton_auth_enabled():
-            await require_team_reader(uid)
-            caller_tier = await get_user_tier(uid)
-        else:
-            caller_tier = "internal"
-        return {
-            "user_id": uid,
-            "cos_rw_enabled": False,
-            "cos_access": "hidden",
-            "can_edit": False,
-            "caller_tier": caller_tier,
-            "colleague_dispatch_enabled": False,
-            "updated_at": None,
-        }
-
-    if is_dalton_auth_enabled():
-        await require_team_reader(uid)
-        caller_tier = await get_user_tier(uid)
-        if caller_tier == "external":
-            return {
-                "user_id": uid,
-                "cos_rw_enabled": False,
-                "cos_access": "hidden",
-                "can_edit": False,
-                "caller_tier": caller_tier,
-                "colleague_dispatch_enabled": True,
-                "updated_at": None,
-            }
-    else:
-        caller_tier = "internal"
-
-    settings_row = await get_user_cos_sharing(uid)
-    return {
-        **settings_row,
-        "can_edit": True,
-        "caller_tier": caller_tier,
-        "colleague_dispatch_enabled": True,
-    }
-
-
-@router.put(
-    "/sharing/user-settings",
-    dependencies=[Depends(require_capability_dep(CapabilityId.COLLEAGUE_SHARING))],
-)
-@handle_api_exceptions("update user cos sharing settings", logger)
-async def update_user_sharing_settings_endpoint(
-    body: UserSharingUpdateRequest,
-    user_id: CurrentUserId,
-) -> dict[str, Any]:
-    require_capability(CapabilityId.COLLEAGUE_SHARING)
-    from src.dalton.access_tiers import get_user_tier
-    from src.dalton.auth_guards import raise_external_member_forbidden
-    from src.dalton.settings import is_dalton_auth_enabled
-    from src.dalton.sharing import require_team_reader, upsert_user_cos_sharing
-
-    uid = str(user_id or "").strip()
-    if not uid:
-        raise HTTPException(status_code=401, detail="Authentication required")
-
-    if is_dalton_auth_enabled():
-        await require_team_reader(uid)
-        caller_tier = await get_user_tier(uid)
-        if caller_tier == "external":
-            raise_external_member_forbidden(
-                "外部成员的工作区不对其他人的研究总监开放，无需此项设置"
-            )
-    else:
-        caller_tier = "internal"
-
-    saved = await upsert_user_cos_sharing(
-        uid, cos_rw_enabled=body.cos_rw_enabled
-    )
-    return {
-        **saved,
-        "can_edit": True,
-        "caller_tier": caller_tier,
-        "colleague_dispatch_enabled": True,
     }
 
 

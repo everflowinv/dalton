@@ -1,5 +1,5 @@
 import type { FeatureState } from '@/types/api';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 
 /** The feature switches General carries while Experiments stays hidden. */
 export type GeneralFeature = 'wakeups' | 'scratchpad' | 'prompt_suggestions';

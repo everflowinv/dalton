@@ -115,12 +115,6 @@ async def test_demoted_external_member_gets_404_not_thread_only_on_workspace_det
     ws = {"workspace_id": ws_id, "user_id": "owner-b", "name": "Secret", "status": "running", "config": {}}
     wa_stub = _make_wa_stub()
     get_ws_stub = create_autospec(ws_db.get_workspace, return_value=ws)
-    has_threads_stub = create_autospec(
-        sharing_hooks.conv_db.user_has_threads_in_workspace, return_value=True
-    )
-    monkeypatch.setattr(
-        sharing_hooks.conv_db, "user_has_threads_in_workspace", has_threads_stub
-    )
     monkeypatch.setattr(
         dalton_sharing,
         "require_team_reader",
@@ -142,7 +136,6 @@ async def test_demoted_external_member_gets_404_not_thread_only_on_workspace_det
             ws, ws_id, "ext-u", db_get_workspace=get_ws_stub, workspace_access_fn=wa_stub
         )
     assert exc.value.status_code == 404
-    has_threads_stub.assert_not_awaited()
 
 
 @pytest.mark.asyncio

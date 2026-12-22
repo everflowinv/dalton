@@ -353,9 +353,6 @@ class TestCreateWorkspace:
                 "created_at": now - timedelta(seconds=30),
             },
         )
-        has_threads_mock = create_autospec(
-            agent_tools_more.conv_db.user_has_threads_in_workspace, spec_set=True
-        )
         ws_threads_mock = create_autospec(
             agent_tools_more.conv_db.get_workspace_threads, spec_set=True
         )
@@ -367,9 +364,6 @@ class TestCreateWorkspace:
         )
         monkeypatch.setattr(agent_tools_more.ws_db, "find_workspace_by_name_key", find_mock)
         monkeypatch.setattr(agent_tools_more.ws_db, "get_workspace", get_ws_mock)
-        monkeypatch.setattr(
-            agent_tools_more.conv_db, "user_has_threads_in_workspace", has_threads_mock
-        )
         monkeypatch.setattr(
             agent_tools_more.conv_db, "get_workspace_threads", ws_threads_mock
         )
@@ -392,7 +386,6 @@ class TestCreateWorkspace:
         assert body["name"] == "AAPL"
         assert body["created"] is False
         assert body["dalton_url"] == f"https://dalton.example.com/chat?workspace={existing_ws_id}"
-        has_threads_mock.assert_not_called()
         ws_threads_mock.assert_not_called()
         files_mock.assert_not_called()
         create_web_mock.assert_not_called()
@@ -547,9 +540,7 @@ class TestWriteWorkspaceFile:
         assert res.is_error is True
         body = _decode_result(res)
         assert body["error"] == "not_found"
-        ws_guard.assert_awaited_once_with(
-            other_ws_id, "ext-user-1", channel="web", need="write"
-        )
+        ws_guard.assert_awaited_once_with(other_ws_id, "ext-user-1")
         crud_write.assert_not_called()
 
     @pytest.mark.asyncio

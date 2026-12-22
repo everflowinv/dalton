@@ -123,14 +123,6 @@ vi.mock('@/lib/dalton/coverage', () => ({
   useDaltonCoverageUnits: () => ({ data: { units: [], unclassified: [] }, isLoading: false }),
 }));
 
-vi.mock('@/pages/Settings/panels/dalton/DaltonCosSharingCard', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/pages/Settings/panels/dalton/DaltonCosSharingCard')>();
-  return {
-    ...actual,
-    useUserCosSharingQuery: () => ({ data: undefined, error: undefined }),
-  };
-});
-
 vi.mock('@/lib/dalton/deploymentCredentials', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/dalton/deploymentCredentials')>();
   return {

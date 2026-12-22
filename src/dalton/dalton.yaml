@@ -16,9 +16,6 @@ public_config:
   # Everflow members get setup models only from the curated list; Core brings own keys.
   curated_empty_means_no_models: true
 
-colleague_dispatch:
-  enabled: false
-
 # 电脑 CLI token（上游 #656：`la` 在电脑沙箱里调用 API 用的 lac1.* token）。
 # 默认关闭。关闭时三处拦截（hook：computer-cli-tokens-off）：cli_tokens.keep()
 # 不写 token 文件、不写 computer_cli_tokens 行；CliTokenSweeper 不启动、

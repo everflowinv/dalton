@@ -628,7 +628,8 @@ class TestHomeStandInRefusal:
             {"workspace_id": NORMAL_WS_ID, "doc": "thesis"},
             config=cos_cfg,
         )
-        assert json.loads(raw_k_ok.content)["ok"] is True
+        assert "<<<EXTERNAL_UNTRUSTED_CONTENT>>>" in raw_k_ok.content
+        assert "NVDA thesis" in raw_k_ok.content
 
         analyst_k_read = kt_mod.create_knowledge_tools(None, role="analyst")[2]
         with pytest.raises(HTTPException) as exc_ak_standin:

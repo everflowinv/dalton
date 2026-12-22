@@ -738,6 +738,7 @@ class TestUnifiedBackendEntrypoints:
         other_hdr = {"Authorization": f"Bearer {other_token}"}
 
         from src.dalton import sharing as dalton_sharing
+        from src.server.database import workspace as ws_db
         from tests.unit.dalton.conftest import wire_db_roster_doubles
 
         wire_db_roster_doubles(
@@ -747,6 +748,19 @@ class TestUnifiedBackendEntrypoints:
         )
         tier_spy = create_autospec(dalton_sharing.get_user_tier, return_value="internal")
         monkeypatch.setattr(dalton_sharing, "get_user_tier", tier_spy)
+        monkeypatch.setattr(
+            ws_db,
+            "get_workspace",
+            create_autospec(
+                ws_db.get_workspace,
+                return_value={
+                    "workspace_id": "ws1",
+                    "user_id": TEST_USER_ID,
+                    "status": "running",
+                    "config": {},
+                },
+            ),
+        )
 
         mock_meta = create_autospec(
             conv_db.get_thread_auth_meta,

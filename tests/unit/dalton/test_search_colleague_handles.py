@@ -173,9 +173,8 @@ async def test_search_includes_visible_colleague_thread_and_hides_invisible(
         create_autospec(dalton_sharing.get_user_tier, return_value="internal"),
     )
 
-    async def _require_access(thread_id: str, user_id: str, *, channel: str, need: str, conn: Any = None) -> str:
+    async def _require_access(thread_id: str, user_id: str, *, need: str, conn: Any = None) -> str:
         assert user_id == "u-alice"
-        assert channel == "web"
         assert need == "read"
         if thread_id == tid_visible:
             return "u-alice"
@@ -411,7 +410,6 @@ async def test_search_pages_past_20_unreadable_colleague_hits_without_skipping_r
         thread_id: str,
         user_id: str,
         *,
-        channel: str,
         need: str,
         conn: Any = None,
     ) -> str:

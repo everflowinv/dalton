@@ -50,7 +50,6 @@ from src.dalton.deployment_credentials.catalog import (
     DALTON_CAP_GOOGLE_CALENDAR_KEY,
     DALTON_CAP_GOOGLE_GMAIL_KEY,
     DALTON_CAP_TRANSCRIPTION_KEY,
-    DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
     DALTON_DISABLED_PROVIDERS_KEY,
     DALTON_DISCORD_APPLICATION_ID_KEY,
     DALTON_DISCORD_BOT_TOKEN_KEY,
@@ -112,7 +111,7 @@ from src.dalton.deployment_credentials.snapshot import (
     validate_discord_bot_token_value,
 )
 from src.dalton.deployment_credentials.worker_status import aggregate_worker_applied_state
-from src.dalton.profile import DeploymentProfile, parse_env_bool, resolve_profile
+from src.dalton.profile import DeploymentProfile, resolve_profile
 from src.dalton.sec_identity import validate_sec_user_agent_value
 from src.dalton.settings import get_dalton_public_app_url
 from src.dalton.transcription_service.whisper_worker import (
@@ -663,7 +662,6 @@ def _build_merged_env_for_validation(
         DALTON_CAP_FEISHU_CALENDAR_KEY,
         DALTON_CAP_FEISHU_MAIL_KEY,
         DALTON_CAP_COLLEAGUE_SHARING_KEY,
-        DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
         DALTON_CAP_CHANNEL_GATEWAY_KEY,
         DALTON_CAP_CHANNEL_FEISHU_KEY,
         DALTON_CAP_CHANNEL_DISCORD_KEY,
@@ -1223,56 +1221,6 @@ async def write_settings(
                 at_start = setup_env._snapshot()
                 merged_env = _build_merged_env_for_validation(merged_rows, at_start)
 
-                # Restoring colleague sharing to a default that is off also restores a saved
-                # dispatch switch, as switching sharing off from the panel does. The implied
-                # clear is exempt from the owner check below; an env-held dispatch keeps its row.
-                implied_clears: set[str] = set()
-                if (
-                    DALTON_CAP_COLLEAGUE_SHARING_KEY in normalized
-                    and normalized[DALTON_CAP_COLLEAGUE_SHARING_KEY] is None
-                    and DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY not in normalized
-                    and DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY in merged_rows
-                    and not setup_env.set_outside_app(DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY)
-                    and CapabilityId.COLLEAGUE_SHARING
-                    not in effective_capabilities(profile=active_profile, environ=merged_env)
-                ):
-                    normalized[DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY] = None
-                    implied_clears.add(DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY)
-                    merged_rows.pop(DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY, None)
-                    merged_env = _build_merged_env_for_validation(merged_rows, at_start)
-
-                # Colleague dispatch prerequisite capability validation (§2.3):
-                # Keeping DALTON_COLLEAGUE_DISPATCH_ENABLED active while COLLEAGUE_SHARING
-                # is disabled (whether enabling dispatch or disabling sharing alone) returns
-                # 422 prerequisite_capability_disabled.
-                colleague_keys_touched = {
-                    DALTON_CAP_COLLEAGUE_SHARING_KEY,
-                    DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
-                } & set(normalized.keys())
-                if colleague_keys_touched:
-                    raw_dispatch = merged_env.get(DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY)
-                    if raw_dispatch is not None:
-                        dispatch_on = parse_env_bool(raw_dispatch)
-                    else:
-                        from src.dalton.settings import get_profile_dalton_config
-
-                        dispatch_on = get_profile_dalton_config(
-                            active_profile
-                        ).colleague_dispatch.enabled
-                    if dispatch_on:
-                        caps = effective_capabilities(
-                            profile=active_profile, environ=merged_env
-                        )
-                        if CapabilityId.COLLEAGUE_SHARING not in caps:
-                            raise DeploymentSettingValidationError(
-                                [
-                                    {
-                                        "setting_name": DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
-                                        "reason": "prerequisite_capability_disabled",
-                                    }
-                                ]
-                            )
-
                 # Channel sub-capability explicit enable parent-gateway prerequisite check (§2.3):
                 if (
                     normalized.get(DALTON_CAP_CHANNEL_FEISHU_KEY) == "true"
@@ -1342,8 +1290,6 @@ async def write_settings(
                 pre_env = _build_merged_env_for_validation(existing_values, at_start)
                 owner_errors: list[dict[str, str]] = []
                 for name in normalized:
-                    if name in implied_clears:
-                        continue
                     spec = get_field_spec(
                         name, profile=active_profile, include_inactive_llm=True
                     )

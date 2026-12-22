@@ -381,17 +381,9 @@ async def _get_writable_workspace_names(
             if not isinstance(ws, dict):
                 continue
             ws_id = normalize_uuid(ws.get("workspace_id"))
-            if not ws_id or ws_id in names:
+            if not ws_id or ws_id in names or not bool(ws.get("shared")):
                 continue
-            if not bool(ws.get("shared", True)):
-                continue
-            try:
-                checked = await dalton_sharing.require_workspace_access(
-                    ws_id, user_id, workspace=dict(ws)
-                )
-            except (HTTPException, Exception):
-                continue
-            name = (checked if isinstance(checked, dict) else ws).get("name")
+            name = ws.get("name")
             if name is not None:
                 names[ws_id] = str(name)
     return names

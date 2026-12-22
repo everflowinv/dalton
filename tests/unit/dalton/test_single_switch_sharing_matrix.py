@@ -315,6 +315,8 @@ class TestSharingStorageAndDualWrite:
             ({"web_access": "rw"}, True, "rw"),
             ({"web_access": "hidden"}, False, "hidden"),
             ({"web_access": "ro"}, False, "hidden"),
+            ({"cos_access": "rw"}, False, "hidden"),
+            ({"cos_access": "hidden"}, False, "hidden"),
         ],
     )
     async def test_upsert_workspace_sharing_dual_writes_legacy_columns(
@@ -459,3 +461,278 @@ class TestPersonalGuardAndRouter:
                 user_id="u-ext",
             )
         assert exc_put.value.status_code == 403
+
+
+class TestRound4RevocationAndRestrictions:
+    """Round 4: ThreadWatch revoke, list/write revoke, Step-1 mutations, director wrap, sharing-off."""
+
+    @pytest.mark.asyncio
+    async def test_thread_watch_ends_stream_on_revoke_and_skips_thread_reach_rule(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.server.services.shared_workspaces import access as sw_access
+        from src.server.services.shared_workspaces.access import Access, NoAccess, ThreadWatch
+
+        # Owner watching own thread gets no watcher
+        assert ThreadWatch.of("th-1", "u-b", Access("u-b", multi_sender=True)) is None
+
+        # Dalton cross-owner admission creates watcher with check_thread_rule=False
+        watch = ThreadWatch.of("th-1", "u-a", Access("u-b", multi_sender=True))
+        assert watch is not None
+        assert watch.check_thread_rule is False
+
+        hidden_called = False
+
+        async def _fail_hidden(*args: Any, **kwargs: Any) -> set[str]:
+            nonlocal hidden_called
+            hidden_called = True
+            return {"th-1"}
+
+        monkeypatch.setattr(
+            sw_access.thread_reach,
+            "hidden",
+            create_autospec(sw_access.thread_reach.hidden, side_effect=_fail_hidden),
+        )
+
+        # Past THREAD_RECHECK_S, Dalton watcher must NOT call thread_reach.hidden()
+        watch._rule_checked -= sw_access.THREAD_RECHECK_S + 1.0
+        assert await watch.ok() is True
+        assert hidden_called is False
+
+        # While still admitted, force=True returns True
+        orig_ta = sw_access.thread_access
+        monkeypatch.setattr(
+            sw_access,
+            "thread_access",
+            create_autospec(orig_ta, return_value=Access("u-b", multi_sender=True)),
+        )
+        assert await watch.ok(force=True) is True
+
+        # After revoke (NoAccess 404), ok() returns False so stream terminates
+        monkeypatch.setattr(
+            sw_access,
+            "thread_access",
+            create_autospec(
+                orig_ta,
+                side_effect=NoAccess(status_code=404, detail="Thread not found"),
+            ),
+        )
+        assert await watch.ok(force=True) is False
+
+    @pytest.mark.asyncio
+    async def test_revoked_thread_absent_from_lists_and_write_or_share_rejected(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.dalton import sharing_hooks
+        from src.server.database.conversation import threads_read
+        from src.server.utils import api as auth_api
+
+        _enable_sharing(monkeypatch)
+        _wire_tiers(monkeypatch, {"u-a": "internal", "u-b": "internal"}, shared_by_ws={"ws-b": False})
+
+        # Single SQL predicate is shared across list, labels, lifecycle, attention
+        vis_sql, vis_n = sharing_hooks.visible_thread_workspace_sql("w", "%s")
+        assert vis_n == 1
+        assert "dalton_workspace_sharing" in vis_sql
+        assert "dws.shared = TRUE" in vis_sql
+        assert "w.status != 'deleted'" in vis_sql
+
+        sql_lc, params_lc = threads_read._lifecycle_snapshot("u-a", 10)
+        assert "dws.shared = TRUE" in sql_lc
+        assert params_lc == ("u-a", "u-a", 10)
+
+        captured_sqls: list[str] = []
+
+        async def _exec(sql: str, params: Any = None) -> None:
+            captured_sqls.append(sql)
+
+        conn, cur, get_conn = _fake_db_cursor(_exec)
+        cur.fetchall.return_value = []
+        monkeypatch.setattr(threads_read.pool, "get_db_connection", get_conn)
+        await threads_read.get_thread_labels(["11111111-1111-4111-8111-111111111111"], "u-a")
+        assert any("dws.shared = TRUE" in s and "ws.workspace_id" in s for s in captured_sqls)
+
+        # Rename/archive/delete (authorize_thread_write_or_share) refuses creator after revoke
+        meta = {
+            "user_id": "u-a",
+            "thread_user_id": "u-a",
+            "workspace_owner_id": "u-b",
+            "workspace_id": "ws-b",
+            "workspace_status": "running",
+            "workspace_config": {},
+            "is_shareable_thread": True,
+        }
+        monkeypatch.setattr(
+            ws_db,
+            "get_workspace",
+            create_autospec(
+                ws_db.get_workspace,
+                return_value={"workspace_id": "ws-b", "user_id": "u-b", "status": "running", "config": {}},
+            ),
+        )
+        owner_spy = create_autospec(auth_api.require_thread_owner, return_value="u-a")
+        monkeypatch.setattr(auth_api, "require_thread_owner", owner_spy)
+        with pytest.raises(HTTPException) as exc:
+            await sharing_hooks.authorize_thread_write_or_share(
+                "th-1",
+                "u-a",
+                meta=meta,
+                thread_access_fn=create_autospec(sw_access.thread_access),
+            )
+        assert exc.value.status_code == 404
+        owner_spy.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_colleague_cannot_mutate_thread_while_creator_can(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.dalton import sharing_hooks
+        from src.server.services.shared_workspaces.access import Access
+
+        _enable_sharing(monkeypatch)
+        meta_b_thread = {
+            "user_id": "u-b",
+            "thread_user_id": "u-b",
+            "workspace_owner_id": "u-b",
+            "workspace_id": "ws-b",
+            "workspace_status": "running",
+            "workspace_config": {},
+            "is_shareable_thread": True,
+        }
+        monkeypatch.setattr(
+            sharing_hooks.conv_db,
+            "get_thread_auth_meta",
+            create_autospec(sharing_hooks.conv_db.get_thread_auth_meta, return_value=meta_b_thread),
+        )
+        ta = create_autospec(sw_access.thread_access, return_value=Access("u-b", multi_sender=True))
+
+        # Colleague u-a cannot mutate u-b's thread (offload / summarize / cancel wakeup / cancel subtask / cancel turn)
+        with pytest.raises(HTTPException) as exc:
+            await sharing_hooks.authorize_thread_owner_mutation("th-1", "u-a", thread_access_fn=ta)
+        assert exc.value.status_code == 403
+
+        # Thread creator u-b CAN mutate own thread
+        acc = await sharing_hooks.authorize_thread_owner_mutation("th-1", "u-b", thread_access_fn=ta)
+        assert acc.owner_id == "u-b"
+
+    @pytest.mark.asyncio
+    async def test_missing_is_shareable_thread_and_deleted_workspace_return_404(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.dalton import sharing_hooks
+        from src.server.services.shared_workspaces.access import NoAccess
+
+        _enable_sharing(monkeypatch)
+        _wire_tiers(monkeypatch, {"u-a": "internal", "u-b": "internal"}, shared_by_ws={"ws-b": True})
+
+        meta_missing_flag = {
+            "user_id": "u-b",
+            "workspace_owner_id": "u-b",
+            "workspace_id": "ws-b",
+            "workspace_status": "running",
+            "workspace_config": {},
+        }
+        with pytest.raises(NoAccess) as exc_miss:
+            await sharing_hooks.enforce_thread_workspace_access("th-1", meta_missing_flag, "u-a")
+        assert exc_miss.value.status_code == 404
+
+        meta_deleted = {
+            **meta_missing_flag,
+            "workspace_status": "deleted",
+            "is_shareable_thread": True,
+        }
+        with pytest.raises(NoAccess) as exc_del:
+            await sharing_hooks.enforce_thread_workspace_access("th-1", meta_deleted, "u-a")
+        assert exc_del.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_director_knowledge_read_wraps_only_foreign_workspace(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import src.dalton.tools.knowledge_tools as kt_mod
+        from src.dalton.database import knowledge as db_knowledge
+        from src.dalton.database import verdicts as db_verdicts
+
+        tools = kt_mod.create_knowledge_tools(None)
+        read_tool = next(t for t in tools if t.name == "knowledge_read")
+
+        async def _fake_verify(ws_id: str, uid: str, *, owner_only: bool = False) -> dict[str, Any]:
+            owner = "u-b" if ws_id == "ws-b" else uid
+            return {"workspace_id": ws_id, "user_id": owner}
+
+        monkeypatch.setattr(kt_mod, "verify_workspace_access", _fake_verify)
+        monkeypatch.setattr(
+            db_knowledge,
+            "latest_valid_version",
+            create_autospec(db_knowledge.latest_valid_version, return_value={"version_no": 1, "content": {"k": "v"}}),
+        )
+        monkeypatch.setattr(
+            db_knowledge,
+            "latest_version",
+            create_autospec(db_knowledge.latest_version, return_value={"version_no": 1}),
+        )
+        monkeypatch.setattr(
+            db_verdicts,
+            "list_verdicts",
+            create_autospec(db_verdicts.list_verdicts, return_value=[]),
+        )
+        cfg = {"configurable": {"user_id": "u-a", "workspace_id": "ws-a", "agent_role": "chief_of_staff"}}
+        own_out = await read_tool.ainvoke({"workspace_id": "ws-a", "doc": "thesis"}, config=cfg)
+        assert "<<<EXTERNAL_UNTRUSTED_CONTENT>>>" not in own_out
+
+        foreign_out = await read_tool.ainvoke({"workspace_id": "ws-b", "doc": "thesis"}, config=cfg)
+        assert "<<<EXTERNAL_UNTRUSTED_CONTENT>>>" in foreign_out
+
+    @pytest.mark.asyncio
+    async def test_wakeup_notice_revoked_and_verify_thread_owner_when_sharing_off(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.dalton import settings as ds
+        from src.server.database import conversation as conv_db
+        from src.tools.secretary import _commands as sec_cmds
+
+        monkeypatch.setattr(dalton_sharing, "_multiuser_auth_enabled", lambda: True)
+        monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda: False)
+        monkeypatch.setattr(ds, "is_dalton_multiuser_auth_enabled", lambda: True)
+        monkeypatch.setattr(ds, "is_dalton_sharing_auth_enabled", lambda: False)
+        monkeypatch.setattr(
+            conv_db,
+            "get_thread_by_id",
+            create_autospec(conv_db.get_thread_by_id, return_value={"workspace_id": "ws-b", "metadata": {}}),
+        )
+        monkeypatch.setattr(
+            ws_db,
+            "get_workspace",
+            create_autospec(ws_db.get_workspace, return_value={"workspace_id": "ws-b", "user_id": "u-b", "status": "running", "config": {}}),
+        )
+        assert (
+            await dalton_sharing.is_wakeup_notice_revoked(
+                thread_id="th-1", wakeup_id="wk-1", user_id="u-a"
+            )
+            is True
+        )
+
+        # verify_thread_owner also rejects thread creator in colleague workspace when sharing is off
+        from src.server.database.conversation import threads_read
+
+        monkeypatch.setattr(
+            threads_read,
+            "get_thread_owner_id",
+            create_autospec(threads_read.get_thread_owner_id, return_value="u-a"),
+        )
+        monkeypatch.setattr(
+            threads_read,
+            "get_thread_auth_meta",
+            create_autospec(
+                threads_read.get_thread_auth_meta,
+                return_value={"workspace_id": "ws-b", "workspace_owner_id": "u-b"},
+            ),
+        )
+        cmd = await sec_cmds.verify_thread_owner("th-1", "u-a", "tc-1")
+        assert cmd is not None

@@ -1301,10 +1301,10 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
         async with conn.cursor() as cur:
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, web_access, cos_access, updated_by)
-                VALUES (%s::uuid, 'hidden', 'hidden', %s)
+                INSERT INTO dalton_workspace_sharing (workspace_id, web_access, cos_access, shared, updated_by)
+                VALUES (%s::uuid, 'hidden', 'hidden', FALSE, %s)
                 ON CONFLICT (workspace_id) DO UPDATE
-                SET web_access = 'hidden', cos_access = 'hidden', updated_by = EXCLUDED.updated_by
+                SET web_access = 'hidden', cos_access = 'hidden', shared = FALSE, updated_by = EXCLUDED.updated_by
                 """,
                 (ws_b_id, uid_b),
             )

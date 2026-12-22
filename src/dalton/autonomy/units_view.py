@@ -163,7 +163,7 @@ async def _load_colleague_workspace_state(
                 ws_id_c = str(cws.get("workspace_id") or "")
                 if not ws_id_c:
                     continue
-                is_shared = bool(cws.get("shared", True))
+                is_shared = bool(cws.get("shared"))
                 level = "rw" if is_shared else "hidden"
                 colleague_access[ws_id_c] = (is_shared, is_shared)
                 web_levels[ws_id_c] = level
@@ -692,7 +692,7 @@ async def list_bindable_workspaces(user_id: str) -> list[dict[str, Any]]:
     rw_colleague = [
         cws
         for cws in colleague_rows
-        if bool(cws.get("shared", True))
+        if bool(cws.get("shared"))
         and not bool(cws.get("is_historical_duplicate"))
         and str(cws.get("status") or "") not in ("deleted", "unbound")
         and not bool(cws.get("is_home"))

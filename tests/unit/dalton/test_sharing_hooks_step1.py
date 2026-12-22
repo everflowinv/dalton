@@ -236,14 +236,14 @@ async def test_authorize_thread_write_preserves_personal_private_404(
     assert exc.value.status_code == 404
     rto_stub.assert_not_awaited()
 
-    # Non-private foreign thread proceeds to require_thread_owner.
+    # Non-private foreign thread when sharing is off is denied (403) before require_thread_owner.
     public_meta = {**meta, "has_personal_integration_data": False}
-    res = await sharing_hooks.authorize_thread_write_or_share(
-        "th-pub", "caller-b", meta=public_meta, thread_access_fn=ta_stub
-    )
-    assert isinstance(res, Access)
-    assert res.owner_id == "caller-b"
-    rto_stub.assert_awaited_once_with("th-pub", "caller-b")
+    with pytest.raises(HTTPException) as exc_off:
+        await sharing_hooks.authorize_thread_write_or_share(
+            "th-pub", "caller-b", meta=public_meta, thread_access_fn=ta_stub
+        )
+    assert exc_off.value.status_code == 403
+    rto_stub.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -296,19 +296,19 @@ async def test_cos_filter_sharing_off_blocks_without_db_lookup_and_keeps_web_lis
     executed: list[tuple[str, Any]] = []
     monkeypatch.setattr(threads_read.pool, "get_db_connection", _autospec_db_pool(executed))
 
-    # channel="web" must NOT add the CoS workspace filter (§9 item 2).
+    # channel="web" ALSO filters revoked/sharing-off foreign workspaces via visible_thread_workspace_sql.
     await threads_read.get_threads_for_user("caller-a", channel="web")
     web_count_sql, web_count_params = executed[0]
-    assert "AND w.user_id = %s" not in web_count_sql
+    assert "AND w.user_id = %s" in web_count_sql
     assert "ANY(%s::uuid[])" not in web_count_sql
-    assert web_count_params == ("caller-a", "caller-a", "caller-a", "caller-a")
+    assert web_count_params == ("caller-a", "caller-a", "caller-a", "caller-a", "caller-a")
 
     # channel="cos" MUST add AND w.user_id = %s without calling list_colleague_cos_workspaces.
     executed.clear()
     await threads_read.get_threads_for_user("caller-a", channel="cos")
     cos_count_sql, cos_count_params = executed[0]
     assert "AND w.user_id = %s" in cos_count_sql
-    assert cos_count_params == ("caller-a", "caller-a", "caller-a", "caller-a", "caller-a")
+    assert cos_count_params == ("caller-a", "caller-a", "caller-a", "caller-a", "caller-a", "caller-a")
     list_stub.assert_not_awaited()
 
     # get_recent_threads_for_user (CoS-only) MUST also add AND w.user_id = %s.
@@ -316,7 +316,7 @@ async def test_cos_filter_sharing_off_blocks_without_db_lookup_and_keeps_web_lis
     await threads_read.get_recent_threads_for_user("caller-a")
     recent_sql, recent_params = executed[0]
     assert "AND w.user_id = %s" in recent_sql
-    assert recent_params == ("caller-a", None, "caller-a", 5)
+    assert recent_params == ("caller-a", None, "caller-a", "caller-a", 5)
     list_stub.assert_not_awaited()
 
 
@@ -343,16 +343,14 @@ async def test_authorize_workspace_read_for_listing_local_sharing_and_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ws = {"workspace_id": "ws-b", "user_id": "owner-b", "config": {}}
-    db_get_stub = create_autospec(_async_get_ws, return_value=ws)
     wa_stub = create_autospec(_async_wa, return_value=Access("owner-b"))
 
     # Sharing off -> direct workspace_access_fn
     _set_profile_mode(monkeypatch, profile="core", auth_mode="local", colleague_sharing=False)
-    res_ws, owner_filter = await sharing_hooks.authorize_workspace_read_for_listing(
-        ws, "ws-b", "caller-a", db_get_workspace=db_get_stub, workspace_access_fn=wa_stub
+    res_ws = await sharing_hooks.authorize_workspace_read_for_listing(
+        ws, "caller-a", workspace_access_fn=wa_stub
     )
     assert res_ws is ws
-    assert owner_filter is None
     wa_stub.assert_awaited_once_with(ws, "caller-a")
 
     # Sharing on + unshared workspace (404) -> propagates 404 (no creator thread_only listing)
@@ -369,7 +367,7 @@ async def test_authorize_workspace_read_for_listing_local_sharing_and_dispatch(
     )
     with pytest.raises(HTTPException) as exc:
         await sharing_hooks.authorize_workspace_read_for_listing(
-            ws, "ws-b", "caller-a", db_get_workspace=db_get_stub, workspace_access_fn=wa_stub
+            ws, "caller-a", workspace_access_fn=wa_stub
         )
     assert exc.value.status_code == 404
 

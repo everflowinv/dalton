@@ -40,7 +40,7 @@ import {
 } from '@/components/dalton/primitives';
 import { useDaltonBudget, useUpdateDaltonBudget } from '../../hooks/useOpenClaw';
 import type { DaltonBudgetSettings } from '../../utils/daltonApi';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 
 function localizedConnectorLabel(item: ConnectorDailyQuotaItem, isZh: boolean): string {
   return (isZh ? item.label_zh : item.label_en) || item.connector_id;

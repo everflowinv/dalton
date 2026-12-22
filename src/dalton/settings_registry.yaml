@@ -1034,14 +1034,15 @@ settings:
       - cap_usd
 
   - key: dalton.workspace.sharing
-    stored_in: dalton_workspace_sharing（cos_access / web_access）
-    web_entry: 对应工作区对话列表顶部 → 共享设置 → 访问级别
-    cos: excluded:跨成员工作区读写与可见权限边界，由工作区所有者在网页端授权
+    stored_in: dalton_workspace_sharing（shared；保存时双写 cos_access / web_access 以兼容回退）
+    web_entry: 对应工作区对话列表顶部 → 共享设置 → 团队共享开关
+    cos: excluded:跨成员工作区可见与读写权限边界，由工作区所有者在网页端授权
     profiles: [everflow]
     capability: colleague_sharing
     routes:
       - PUT /api/v1/dalton/workspaces/{workspace_id}/sharing
     route_fields:
+      - shared
       - cos_access
       - web_access
 
@@ -1056,17 +1057,6 @@ settings:
     route_fields:
       - team_memory_enabled
     note: manage_workspaces 的 set_team_memory 经用户确认卡片后调用同一接口，修改权限与设置页相同（仅限内部工作区所有者本人修改）；get_settings 查看当前状态
-
-  - key: dalton.sharing.cos_rw_enabled
-    stored_in: dalton_user_sharing.cos_rw_enabled
-    web_entry: 设置 → 对话与助手 → 工作区协同共享
-    cos: excluded:允许同事研究总监向本人工作区派活的安全授权开关，由本人在设置页切换
-    profiles: [everflow]
-    capability: colleague_sharing
-    routes:
-      - PUT /api/v1/dalton/sharing/user-settings
-    route_fields:
-      - cos_rw_enabled
 
   - key: dalton.user.home_team_memory
     stored_in: dalton_user_settings.home_team_memory_enabled

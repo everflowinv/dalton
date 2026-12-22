@@ -137,7 +137,6 @@ async def test_fork_refused_after_colleague_sharing_revoked(
     req_ws_access.assert_awaited_once_with(
         {"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID, "status": "running"},
         COLLEAGUE_ID,
-        workspace={"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID, "status": "running"},
         conn=None,
     )
     take_snap.assert_not_awaited()

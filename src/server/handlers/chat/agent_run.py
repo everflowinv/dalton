@@ -330,7 +330,7 @@ async def astream_agent_workflow(
     # stand-in while the machine Home lives on can't be reached, else the
     # thread's own. The thread, its admission and its records stay Home's.
     runs_in = route.runs_in
-    # DALTON-HOOK(colleague-dispatch): resolve workspace owner B and tail-turn / origin-channel metadata
+    # DALTON-HOOK(colleague-dispatch): resolve workspace owner B and origin-channel metadata
     workspace_owner_id = str(
         (extra_configurable or {}).get("workspace_owner_id")
         or (run_metadata or {}).get("workspace_owner_id")
@@ -1426,7 +1426,6 @@ async def astream_agent_workflow(
             hitl_resume=bool(request.hitl_response),
             latest_attempt=prior.latest,
         ) or bool(report_continuation)  # DALTON-HOOK(report-continuation): a continued report run keeps automation_report
-        # DALTON-HOOK(colleague-dispatch): strip Task/schedule_wakeup on post-revocation tail turn
         with bind_catalog_snapshot(_graph_snap) if _graph_snap is not None else nullcontext():
             agent_graph = await build_agent_graph_with_session(
                 session=session,

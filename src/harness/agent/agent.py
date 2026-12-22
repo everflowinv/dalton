@@ -706,7 +706,6 @@ class AgentBuilder:
         # their wait to the thread, which needs the host's command ledger and a
         # thread, a user and a workspace to record it under; without them a
         # call waits until its command ends, as a subagent's does.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation disable background command hand-off
         away = turn_context.home_away if turn_context else None
         hand_off = (
             HandOff(
@@ -1205,7 +1204,6 @@ class AgentBuilder:
 
         # Recursion gate: no subagents compiled, a <subagents> block that says
         # "No sub-agents configured.", no Task tool below.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation withhold Task/RunWorkflow while keeping TaskOutput
         subagents: list[dict[str, Any]] = []
         compiler: Any = None
         _attach_check_language: Any = None
@@ -1779,7 +1777,6 @@ class AgentBuilder:
                 _attach_check_language(spec)
             return spec
 
-        # DALTON-HOOK(colleague-dispatch): withhold Task/RunWorkflow on tail turns while keeping TaskOutput
         subagent_task_middleware = (
             task_middleware(
                 subagents,

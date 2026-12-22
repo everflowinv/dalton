@@ -26,12 +26,14 @@ from src.dalton.invites import (
     get_team_member_emails,
     is_team_member,
 )
+from src.dalton import settings as dalton_settings
 from src.dalton.settings import (
     is_dalton_local_auth_enabled,
     is_dalton_multiuser_auth_enabled,
-    is_dalton_sharing_auth_enabled,
+    is_dalton_sharing_auth_enabled as _default_is_dalton_sharing_auth_enabled,
     is_dalton_supabase_auth_enabled as _default_is_dalton_supabase_auth_enabled,
 )
+is_dalton_sharing_auth_enabled = _default_is_dalton_sharing_auth_enabled
 from src.server.database import conversation as conv_db
 from src.server.database import user as user_db
 from src.server.database import workspace as ws_db
@@ -63,7 +65,9 @@ def _sharing_auth_enabled() -> bool:
         return False
     if is_dalton_supabase_auth_enabled is not _default_is_dalton_supabase_auth_enabled:
         return bool(is_dalton_supabase_auth_enabled())
-    return is_dalton_sharing_auth_enabled()
+    if is_dalton_sharing_auth_enabled is not _default_is_dalton_sharing_auth_enabled:
+        return bool(is_dalton_sharing_auth_enabled())
+    return bool(dalton_settings.is_dalton_sharing_auth_enabled())
 
 
 logger = logging.getLogger(__name__)
@@ -371,7 +375,7 @@ async def upsert_workspace_sharing(
     elif cleaned_web is not None:
         eff_shared = cleaned_web == "rw"
     else:
-        eff_shared = cleaned_cos == "rw"
+        eff_shared = False
 
     dual_level = "rw" if eff_shared else "hidden"
     cleaned_updated_by = (updated_by or "").strip() or None
@@ -425,130 +429,6 @@ async def upsert_workspace_sharing(
         }
 
     return _sharing_payload_from_row(cleaned_ws, row)
-
-
-async def get_user_cos_sharing(
-    user_id: str,
-    *,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Fetch user-level Chief of Staff sharing setting from ``dalton_user_sharing``.
-
-    Defaults to ``cos_rw_enabled=True`` (``cos_access='rw'``) when no row exists.
-    """
-    cleaned_uid = str(user_id or "").strip()
-    default_row: dict[str, Any] = {
-        "user_id": cleaned_uid,
-        "cos_rw_enabled": True,
-        "cos_access": "rw",
-        "updated_at": None,
-    }
-    if not cleaned_uid:
-        return default_row
-
-    try:
-        async with get_db_connection(conn) as owned_conn:
-            async with owned_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT user_id, cos_rw_enabled, updated_at
-                    FROM dalton_user_sharing
-                    WHERE user_id = %s
-                    """,
-                    (cleaned_uid,),
-                )
-                row = await cur.fetchone()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(
-            "Failed to read dalton_user_sharing for user_id=%s: %s",
-            cleaned_uid,
-            exc,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="User sharing settings unavailable",
-        ) from exc
-
-    if not row:
-        return default_row
-
-    cos_rw = bool(row.get("cos_rw_enabled", True))
-    updated_at = row.get("updated_at")
-    return {
-        "user_id": str(row.get("user_id") or cleaned_uid),
-        "cos_rw_enabled": cos_rw,
-        "cos_access": "rw" if cos_rw else "hidden",
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
-
-
-async def upsert_user_cos_sharing(
-    user_id: str,
-    *,
-    cos_rw_enabled: bool,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Upsert ``dalton_user_sharing`` while locking the user's workspaces ``FOR UPDATE``."""
-    cleaned_uid = str(user_id or "").strip()
-    if not cleaned_uid:
-        raise HTTPException(status_code=400, detail="user_id is required")
-
-    cos_rw = bool(cos_rw_enabled)
-    async with get_db_connection(conn) as owned_conn:
-        async with owned_conn.transaction():
-            async with owned_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT workspace_id
-                    FROM workspaces
-                    WHERE user_id = %s
-                      AND status != 'deleted'
-                    ORDER BY created_at, workspace_id
-                    FOR UPDATE
-                    """,
-                    (cleaned_uid,),
-                )
-                await cur.execute(
-                    """
-                    INSERT INTO dalton_user_sharing (
-                        user_id, cos_rw_enabled, updated_at
-                    )
-                    VALUES (%s, %s, NOW())
-                    ON CONFLICT (user_id) DO UPDATE SET
-                        cos_rw_enabled = EXCLUDED.cos_rw_enabled,
-                        updated_at = NOW()
-                    RETURNING user_id, cos_rw_enabled, updated_at
-                    """,
-                    (cleaned_uid, cos_rw),
-                )
-                row = await cur.fetchone()
-
-    if not row:
-        return {
-            "user_id": cleaned_uid,
-            "cos_rw_enabled": cos_rw,
-            "cos_access": "rw" if cos_rw else "hidden",
-            "updated_at": None,
-        }
-
-    saved_rw = bool(row.get("cos_rw_enabled", cos_rw))
-    updated_at = row.get("updated_at")
-    return {
-        "user_id": str(row.get("user_id") or cleaned_uid),
-        "cos_rw_enabled": saved_rw,
-        "cos_access": "rw" if saved_rw else "hidden",
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
 
 
 def can_edit_workspace_settings(
@@ -1266,11 +1146,14 @@ async def require_workspace_access(
     ):
         raise HTTPException(status_code=404, detail="Workspace not found")
 
+    if ws.get("status") == "deleted":
+        raise HTTPException(status_code=404, detail="Workspace not found")
+
     if (
         is_reserved_row(ws)
         or bool(ws.get("is_home"))
         or is_former_home_row(ws)
-        or ws.get("status") in ("unbound", "deleted")
+        or ws.get("status") == "unbound"
     ):
         raise HTTPException(status_code=403, detail="Forbidden")
 
@@ -1298,9 +1181,6 @@ async def require_workspace_access(
             raise HTTPException(status_code=403, detail="Forbidden")
 
     return ws
-
-
-verify_workspace_access = require_workspace_access
 
 
 async def check_borrowed_thread_readable(
@@ -1516,6 +1396,8 @@ async def require_thread_access(
 
     # Single canonical workspace admission check for all actors (owner, thread
     # creator, and other colleagues alike).
+    if isinstance(meta, Mapping) and meta.get("workspace_status") == "deleted":
+        raise HTTPException(status_code=404, detail="Thread not found")
     try:
         ws = await require_workspace_access(
             resolved_workspace_id,
@@ -1673,7 +1555,7 @@ async def is_wakeup_notice_revoked(
     conn: Any = None,
 ) -> bool:
     """Return True when ``wakeup_id`` belongs to a colleague thread whose workspace sharing is revoked."""
-    if not _sharing_auth_enabled():
+    if not _multiuser_auth_enabled():
         return False
     tid = str(thread_id or "").strip()
     wid = str(wakeup_id or "").strip()

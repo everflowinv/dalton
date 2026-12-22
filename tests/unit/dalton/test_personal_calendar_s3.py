@@ -510,10 +510,9 @@ async def test_require_thread_access_and_thread_access_return_404_for_non_owner_
             }
         ),
     )
-    for ch in ("web", "cos"):
-        with pytest.raises(HTTPException) as exc_ch:
-            await sharing_mod.require_thread_access(tid, "colleague-2", channel=ch, need="read")
-        assert exc_ch.value.status_code == 404
+    with pytest.raises(HTTPException) as exc_ch:
+        await sharing_mod.require_thread_access(tid, "colleague-2", need="read")
+    assert exc_ch.value.status_code == 404
 
 
 # ===========================================================================

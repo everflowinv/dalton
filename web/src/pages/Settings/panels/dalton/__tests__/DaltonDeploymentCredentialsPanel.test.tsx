@@ -1408,24 +1408,6 @@ function makeBatch2Fields(
       effective_value: false,
     },
     {
-      name: 'DALTON_COLLEAGUE_DISPATCH_ENABLED',
-      section: 'general_policy',
-      label_zh: '研究总监向同事工作区派活开关',
-      label_en: 'Colleague Workspace Task Dispatch',
-      secret: false,
-      credential_group: null,
-      pair_with: null,
-      input_kind: 'boolean',
-      requires_restart: 'next_turn',
-      test_kind: null,
-      configured: false,
-      source: 'unset',
-      readonly: false,
-      updated_at: null,
-      value: null,
-      effective_value: false,
-    },
-    {
       name: 'PLUGIN_MARKETPLACE_URL',
       section: 'extensions_push',
       label_zh: '外部插件市场目录地址',
@@ -1831,23 +1813,15 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     renderPanel();
     await screen.findByTestId('general-policy-card');
 
-    // Card D: colleague dispatch row is collapsed when colleague_sharing capability is off,
-    // and expands immediately in draft (without calling PUT) when toggled on.
-    expect(
-      screen.queryByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED'),
-    ).not.toBeInTheDocument();
+    // Card D: toggling colleague_sharing opens a draft notice without calling PUT until saved.
     const sharingSwitch = screen
       .getByTestId('switch-row-DALTON_CAP_COLLEAGUE_SHARING')
       .querySelector('button[role="switch"]');
     expect(sharingSwitch).not.toBeNull();
     fireEvent.click(sharingSwitch!);
-    expect(screen.getByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED')).toBeInTheDocument();
     expect(screen.getByTestId('colleague-sharing-switch-draft-notice')).toBeInTheDocument();
     expect(mocks.updateMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('cancel-cap-DALTON_CAP_COLLEAGUE_SHARING-btn'));
-    expect(
-      screen.queryByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED'),
-    ).not.toBeInTheDocument();
 
     // Card E: APNs is folded under Advanced by default and expands to show env-locked APNS_PRIVATE_KEY_PATH notice
     expect(screen.queryByTestId('apns-section-body')).not.toBeInTheDocument();
@@ -2294,13 +2268,6 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
             value: null,
             effective_value: true,
           },
-          DALTON_COLLEAGUE_DISPATCH_ENABLED: {
-            source: 'saved',
-            readonly: false,
-            configured: true,
-            value: 'true',
-            effective_value: true,
-          },
         }),
       }),
     );
@@ -2318,13 +2285,6 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       .querySelector('button[role="switch"]');
     expect(sharingSwitchEf).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByTestId('reset-switch-DALTON_CAP_COLLEAGUE_SHARING')).not.toBeInTheDocument();
-
-    const dispatchSwitchEf = screen
-      .getByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED')
-      .querySelector('button[role="switch"]');
-    expect(dispatchSwitchEf).toHaveAttribute('aria-checked', 'true');
-    expect(dispatchSwitchEf).not.toBeDisabled();
-    expect(screen.getByTestId('reset-switch-DALTON_COLLEAGUE_DISPATCH_ENABLED')).toBeInTheDocument();
   });
 
   it('keeps pending-apply banner across manual refresh until GET confirms applied_revision reaches target revision', async () => {
@@ -3655,13 +3615,6 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         value: 'true',
         effective_value: true,
       },
-      DALTON_COLLEAGUE_DISPATCH_ENABLED: {
-        source: 'saved',
-        readonly: false,
-        configured: true,
-        value: 'true',
-        effective_value: true,
-      },
     });
 
     mocks.fetchMock.mockResolvedValue(
@@ -3705,17 +3658,14 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         .querySelector('button[role="switch"]'),
     ).toHaveAttribute('aria-checked', 'false');
 
-    // 3. Item 3a: Disabling colleague sharing while dispatch is saved ON sends both false in one PUT
+    // 3. Disabling colleague sharing sends only DALTON_CAP_COLLEAGUE_SHARING=false
     const sharingSwitch = screen
       .getByTestId('switch-row-DALTON_CAP_COLLEAGUE_SHARING')
       .querySelector('button[role="switch"]');
     fireEvent.click(sharingSwitch!);
-    expect(
-      screen.queryByTestId('switch-row-DALTON_COLLEAGUE_DISPATCH_ENABLED'),
-    ).not.toBeInTheDocument();
     mocks.updateMock.mockResolvedValueOnce({
       revision: 81,
-      changed: ['DALTON_CAP_COLLEAGUE_SHARING', 'DALTON_COLLEAGUE_DISPATCH_ENABLED'],
+      changed: ['DALTON_CAP_COLLEAGUE_SHARING'],
       pending_apply: false,
       warnings: [],
     });
@@ -3725,49 +3675,11 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         expected_revision: 80,
         values: {
           DALTON_CAP_COLLEAGUE_SHARING: 'false',
-          DALTON_COLLEAGUE_DISPATCH_ENABLED: 'false',
         },
       });
     });
 
     unmount();
-
-    // 4. Item 3b: When dispatch is env-locked ON, disabling sharing shows explicit env-locked hint & disables save
-    mocks.updateMock.mockClear();
-    mocks.fetchMock.mockResolvedValue(
-      makeResponse({
-        profile: 'everflow',
-        revision: 82,
-        fields: makeBatch2Fields({
-          DALTON_CAP_COLLEAGUE_SHARING: {
-            source: 'saved',
-            readonly: false,
-            configured: true,
-            value: 'true',
-            effective_value: true,
-          },
-          DALTON_COLLEAGUE_DISPATCH_ENABLED: {
-            source: 'env',
-            readonly: true,
-            configured: true,
-            value: 'true',
-            effective_value: true,
-          },
-        }),
-      }),
-    );
-
-    renderPanel();
-    await screen.findByTestId('general-policy-card');
-    const envSharingSwitch = screen
-      .getByTestId('switch-row-DALTON_CAP_COLLEAGUE_SHARING')
-      .querySelector('button[role="switch"]');
-    fireEvent.click(envSharingSwitch!);
-    expect(screen.getByTestId('colleague-dispatch-env-locked-hint')).toHaveTextContent(
-      '环境变量锁定',
-    );
-    expect(screen.getByTestId('save-cap-DALTON_CAP_COLLEAGUE_SHARING-btn')).toBeDisabled();
-    expect(mocks.updateMock).not.toHaveBeenCalled();
   });
 
   // Pins what each save / clear sends and which rows each deployment shows, so the

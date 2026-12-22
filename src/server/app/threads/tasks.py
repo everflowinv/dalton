@@ -143,7 +143,9 @@ async def cancel_subagent_task(
     x_user_id: RunUserId,
 ):
     """Stop one background task (e.g. a workflow run) without touching the turn."""
-    await thread_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-access): Step-1 keeps subagent task cancel owner-only on Dalton threads
+    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
+    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
     from src.server.services.cancel_dispatch import cancel_subagent_task
 
     return await cancel_subagent_task(thread_id, task_id)

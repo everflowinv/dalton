@@ -1,6 +1,6 @@
 import { apiErrorObject } from '@/api/errors';
 import { isDaltonAuth } from '@/config/daltonAuth';
-import type { DaltonSettingVisibilityContext } from '@/pages/Settings/panels/dalton/DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from '@/pages/Settings/panels/dalton/visibilityContext';
 
 const BUDGET_ERROR_CODE_KEYS: Record<string, string> = {
   invalid_budget_value: 'settings:dalton.budget.errors.invalidCap',

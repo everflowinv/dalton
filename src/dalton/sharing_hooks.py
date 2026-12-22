@@ -101,11 +101,13 @@ async def enforce_thread_workspace_access(
 ) -> Access | None:
     """Unified Dalton workspace admission hook for ``thread_access`` (runs before ``if owner == caller:``).
 
-    Returns ``None`` when upstream logic should handle the request (single-user
-    mode, holder workspaces, sharing disabled, or owner viewing own thread).
-    Raises ``NoAccess`` (404/403) when denied, and returns ``Access(ws_owner, multi_sender=...)``
-    for admitted cross-user reads in a Dalton internal workspace so they do not
-    fall through to upstream's ``is_holder(owner)`` refusal.
+    Delegates all cross-user, deleted-workspace, sharing-off, and private-thread
+    checks to :func:`src.dalton.sharing.require_thread_access`. Returns ``None``
+    when upstream logic should handle the request (single-user mode, holder
+    workspaces, or owner viewing own thread in own non-deleted workspace).
+    Raises ``NoAccess`` (404/403) when denied, and returns
+    ``Access(ws_owner, multi_sender=...)`` for admitted cross-user reads so they
+    do not fall through to upstream's ``is_holder(owner)`` refusal.
     """
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         return None
@@ -117,57 +119,32 @@ async def enforce_thread_workspace_access(
     ws_owner_str = str(ws_owner or owner_str).strip()
     caller_str = str(caller or "").strip()
 
-    if not dalton_sharing._sharing_auth_enabled():
-        if owner_str == caller_str and ws_owner_str and ws_owner_str != caller_str:
-            ws_id = meta.get("workspace_id")
-            if ws_id:
-                ws_stub: dict[str, Any] = {"workspace_id": ws_id, "user_id": ws_owner_str}
-                if "workspace_config" in meta:
-                    ws_stub["config"] = meta["workspace_config"]
-                try:
-                    await dalton_sharing.require_workspace_access(
-                        ws_stub, caller_str, workspace=ws_stub, conn=conn
-                    )
-                except HTTPException as exc:
-                    raise NoAccess(
-                        status_code=exc.status_code,
-                        detail="Thread not found" if exc.status_code == 404 else exc.detail,
-                    ) from None
-        return None
+    if meta.get("workspace_status") == "deleted":
+        raise NoAccess(status_code=404, detail="Thread not found")
 
-    # Personal integration private thread guard: owner-only (even workspace owner gets 404).
-    if owner_str != caller_str:
-        try:
-            await pi_guard.enforce_personal_thread_owner_only(
-                thread_id,
-                caller_str,
-                thread_owner=owner_str or None,
-                meta=meta,
-                conn=conn,
-            )
-        except HTTPException as exc:
-            raise NoAccess(
-                status_code=exc.status_code,
-                detail="Thread not found" if exc.status_code == 404 else exc.detail,
-            ) from None
-        if "is_shareable_thread" in meta and meta.get("is_shareable_thread") is not True:
-            raise NoAccess(status_code=404, detail="Thread not found")
-
-    # Owner viewing own thread in own workspace: let upstream owner branch run.
+    # Owner viewing own thread in own non-deleted workspace: let upstream owner branch run.
     if owner_str == caller_str and ws_owner_str == caller_str:
         return None
 
     ws_id = meta.get("workspace_id")
-    if not ws_id:
-        raise NoAccess(status_code=404, detail="Thread not found")
-    ws_stub = {"workspace_id": ws_id, "user_id": ws_owner_str}
-    if "workspace_status" in meta:
-        ws_stub["status"] = meta["workspace_status"]
-    if "workspace_config" in meta:
-        ws_stub["config"] = meta["workspace_config"]
+    ws_ref: dict[str, Any] | str | None = None
+    if ws_id:
+        ws_ref = {"workspace_id": ws_id, "user_id": ws_owner_str}
+        if "workspace_status" in meta:
+            ws_ref["status"] = meta["workspace_status"]
+        if "workspace_config" in meta:
+            ws_ref["config"] = meta["workspace_config"]
+
     try:
-        await dalton_sharing.require_workspace_access(
-            ws_stub, caller_str, workspace=ws_stub, conn=conn
+        await dalton_sharing.require_thread_access(
+            thread_id,
+            caller_str,
+            need="read",
+            owner_id=owner_str or None,
+            workspace_owner_id=ws_owner_str or None,
+            workspace_id=ws_ref,
+            meta=meta,
+            conn=conn,
         )
     except HTTPException as exc:
         raise NoAccess(
@@ -178,6 +155,54 @@ async def enforce_thread_workspace_access(
     return Access(
         ws_owner_str,
         multi_sender=await checks_thread_senders(meta, conn=conn),
+    )
+
+
+async def authorize_thread_owner_mutation(
+    thread_id: str,
+    caller: str,
+    *,
+    thread_access_fn: Callable[..., Awaitable[Access]],
+) -> Access:
+    """Admit ``thread_access_fn`` while keeping Step-1 owner-only control on Dalton threads.
+
+    Used by offload, summarize, cancel wakeup (2 routes), cancel subagent task,
+    and cancel main turn. Background command stop stays on ``thread_access``.
+    """
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return await thread_access_fn(thread_id, caller)
+    meta = await conv_db.get_thread_auth_meta(thread_id)
+    access = await thread_access_fn(thread_id, caller, meta=meta)
+    if not access.is_shared and meta is not None:
+        thread_owner = str(meta.get("thread_user_id") or meta.get("user_id") or "")
+        if thread_owner and thread_owner != str(caller):
+            raise HTTPException(status_code=403, detail="Forbidden")
+    return access
+
+
+def visible_thread_workspace_sql(
+    ws_alias: str = "w",
+    user_param: str = "%s",
+) -> tuple[str, int]:
+    """Single SQL predicate: own non-deleted workspace OR currently shared non-deleted workspace.
+
+    Returns ``(sql_fragment, param_count)``. Empty outside multiuser auth so
+    single-user deployments do not require ``dalton_workspace_sharing``.
+    """
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return "", 0
+    if not dalton_settings.is_dalton_sharing_auth_enabled():
+        return (
+            f" AND {ws_alias}.status != 'deleted' AND {ws_alias}.user_id = {user_param}",
+            1,
+        )
+    return (
+        f" AND {ws_alias}.status != 'deleted' AND ("
+        f"{ws_alias}.user_id = {user_param} OR EXISTS ("
+        f"SELECT 1 FROM dalton_workspace_sharing dws "
+        f"WHERE dws.workspace_id = {ws_alias}.workspace_id AND dws.shared = TRUE"
+        f"))",
+        1,
     )
 
 
@@ -264,6 +289,7 @@ async def authorize_thread_write_or_share(
         if meta is not None and "workspace_config" in meta
         else None
     )
+    deferred_foreign_home = False
     try:
         await dalton_sharing._guard_thread_not_foreign_home_stand_in(
             thread_id, user_id, workspace_id=guard_ws, meta=meta
@@ -273,25 +299,45 @@ async def authorize_thread_write_or_share(
         # external caller 404 (no existence probe) and everyone else 403.
         if exc.status_code != 403:
             raise
+        deferred_foreign_home = True
+    if not deferred_foreign_home and meta is not None:
+        ws_owner = str(meta.get("workspace_owner_id") or "").strip()
+        ws_id = meta.get("workspace_id")
+        if ws_owner and ws_owner != str(user_id):
+            if not ws_id:
+                raise HTTPException(status_code=404, detail="Thread not found")
+            ws_stub: dict[str, Any] = {"workspace_id": ws_id, "user_id": ws_owner}
+            if "workspace_status" in meta:
+                ws_stub["status"] = meta["workspace_status"]
+            if "workspace_config" in meta:
+                ws_stub["config"] = meta["workspace_config"]
+            try:
+                await dalton_sharing.require_workspace_access(
+                    ws_stub, user_id, workspace=ws_stub
+                )
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    raise HTTPException(
+                        status_code=404, detail="Thread not found"
+                    ) from exc
+                raise
     await auth_api.require_thread_owner(thread_id, user_id)
     return Access(user_id)
 
 
 async def authorize_workspace_read_for_listing(
     workspace: dict[str, Any] | None,
-    workspace_id: str,
     user_id: str,
     *,
-    db_get_workspace: Callable[..., Awaitable[dict[str, Any] | None]],
     workspace_access_fn: Callable[..., Awaitable[Access]],
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> dict[str, Any] | None:
     """Authorize listing threads inside a non-holder workspace under the single ``shared`` rule."""
     if not dalton_settings.is_dalton_sharing_auth_enabled():
         await workspace_access_fn(workspace, user_id)
-        return workspace, None
+        return workspace
 
     await dalton_sharing.require_workspace_access(workspace, user_id)
-    return workspace, None
+    return workspace
 
 
 async def cos_visible_workspace_filter(

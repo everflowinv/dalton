@@ -340,7 +340,9 @@ async def get_threads_for_user(
     extra_params.append(user_id)
 
     try:
-        from src.dalton.sharing_hooks import cos_visible_workspace_filter  # DALTON-HOOK(colleague-dispatch)
+        from src.dalton.sharing_hooks import cos_visible_workspace_filter, visible_thread_workspace_sql  # DALTON-HOOK(colleague-dispatch)
+        vis_sql, vis_n = visible_thread_workspace_sql("w", "%s")  # DALTON-HOOK(colleague-dispatch)
+        where_extra, extra_params = where_extra + vis_sql, extra_params + ([user_id] if vis_n else [])  # DALTON-HOOK(colleague-dispatch)
         cos_sql, cos_params = await cos_visible_workspace_filter(user_id, channel=channel)  # DALTON-HOOK(colleague-dispatch)
         where_extra, extra_params = where_extra + cos_sql, extra_params + cos_params  # DALTON-HOOK(colleague-dispatch)
 
@@ -416,8 +418,10 @@ async def get_recent_threads_for_user(
     runs before its title is written. Each row carries the latest attempt's
     ``latest_*`` columns for ``project_lifecycle``, read over the page alone.
     """
-    from src.dalton.sharing_hooks import cos_visible_workspace_filter  # DALTON-HOOK(colleague-dispatch)
+    from src.dalton.sharing_hooks import cos_visible_workspace_filter, visible_thread_workspace_sql  # DALTON-HOOK(colleague-dispatch)
     cos_where_extra, cos_extra_params = await cos_visible_workspace_filter(user_id)  # DALTON-HOOK(colleague-dispatch)
+    vis_sql, vis_n = visible_thread_workspace_sql("w", "%s")  # DALTON-HOOK(colleague-dispatch)
+    cos_where_extra, cos_extra_params = cos_where_extra + vis_sql, cos_extra_params + ([user_id] if vis_n else [])  # DALTON-HOOK(colleague-dispatch)
 
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -462,9 +466,11 @@ async def get_thread_labels(
     normalized = [nid for nid in (normalize_uuid(t) for t in thread_ids) if nid]
     if not normalized:
         return []
+    from src.dalton.sharing_hooks import visible_thread_workspace_sql  # DALTON-HOOK(colleague-dispatch)
+    vis_sql, vis_n = visible_thread_workspace_sql("ws", "%s")  # DALTON-HOOK(colleague-dispatch)
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
-            # DALTON-HOOK(colleague-dispatch): match thread owner via COALESCE(t.user_id, ws.user_id).
+            # DALTON-HOOK(colleague-dispatch): match thread owner via COALESCE(t.user_id, ws.user_id) and require own or shared workspace.
             await cur.execute(
                 f"""
                 SELECT t.conversation_thread_id, t.workspace_id,
@@ -476,14 +482,14 @@ async def get_thread_labels(
                            COALESCE(t.user_id, ws.user_id) AS user_id,
                            ws.status
                     FROM workspaces ws
-                    WHERE ws.workspace_id = t.workspace_id
+                    WHERE ws.workspace_id = t.workspace_id{vis_sql}
                 ) w ON TRUE
                 {_sql.CURRENT_HANDLE_JOIN}
                 WHERE t.conversation_thread_id = ANY(%s)
                   AND w.user_id = %s AND w.status != 'deleted'
                 ORDER BY t.created_at ASC, t.conversation_thread_id ASC
                 """,
-                (normalized, user_id),
+                (*([user_id] if vis_n else []), normalized, user_id),
             )
             return [
                 {
@@ -508,7 +514,7 @@ async def get_thread_labels(
 # attempt seen (GREATEST no-ops on a live one), so their absence is not
 # truncation.
 # DALTON-HOOK(colleague-dispatch): scope live/unseen feed snapshot to thread owner, not workspace owner.
-def owned_threads(user: str) -> str:
+def owned_threads(user: str, *, extra_where: str = "") -> str:
     """The snapshot's ``owned`` set: every latest attempt on the threads of
     the workspaces ``user`` (a placeholder) owns or created."""
     return f"""SELECT ct.conversation_thread_id, ct.workspace_id, ct.archived_at,
@@ -531,7 +537,7 @@ def owned_threads(user: str) -> str:
             ORDER BY cr.run_seq DESC
             LIMIT 1
         ) la ON TRUE
-        WHERE COALESCE(ct.user_id, w.user_id) = {user} AND w.status != 'deleted' AND {_sql.not_side_chat('ct')}"""
+        WHERE COALESCE(ct.user_id, w.user_id) = {user} AND w.status != 'deleted' AND {_sql.not_side_chat('ct')}{extra_where}"""
 
 
 def snapshot_sql(owned: str, cap: str) -> str:
@@ -572,6 +578,20 @@ def snapshot_sql(owned: str, cap: str) -> str:
 _LIFECYCLE_SNAPSHOT_SQL = snapshot_sql(owned_threads("%s"), "%s")
 
 
+def _lifecycle_snapshot(user_id: str, cap: int | None) -> tuple[str, tuple[Any, ...]]:
+    # DALTON-HOOK(colleague-dispatch): restrict foreign threads to currently shared non-deleted workspaces
+    from src.dalton.sharing_hooks import visible_thread_workspace_sql
+
+    vis_sql, vis_n = visible_thread_workspace_sql("w", "%s")
+    if not vis_n:
+        return _LIFECYCLE_SNAPSHOT_SQL, (user_id, cap)
+    return snapshot_sql(owned_threads("%s", extra_where=vis_sql), "%s"), (
+        user_id,
+        user_id,
+        cap,
+    )
+
+
 async def get_thread_lifecycle_rows(
     user_id: str, *, unseen_cap: int = 256
 ) -> Tuple[List[Dict[str, Any]], int]:
@@ -585,7 +605,8 @@ async def get_thread_lifecycle_rows(
     ``ix_responses_thread_run_seq``; threads with no runs are excluded (they
     have no lifecycle to report).
     """
-    return await read_snapshot(_LIFECYCLE_SNAPSHOT_SQL, (user_id, unseen_cap + 1))
+    sql, params = _lifecycle_snapshot(user_id, unseen_cap + 1)
+    return await read_snapshot(sql, params)
 
 
 async def read_snapshot(
@@ -607,7 +628,8 @@ async def count_threads_needing_attention(user_id: str) -> int:
     list badges them: the number an app icon shows. Counted over the
     snapshot with no cap on its unseen branch (``LIMIT NULL``), so a long
     unseen backlog is counted in full, not as the feed's first page."""
-    return await count_attention(_LIFECYCLE_SNAPSHOT_SQL, (user_id, None))
+    sql, params = _lifecycle_snapshot(user_id, None)
+    return await count_attention(sql, params)
 
 
 async def count_attention(snapshot: str, params: Any) -> int:
@@ -947,28 +969,6 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
     except Exception as e:
         logger.error(f"Error getting thread auth meta: {e}")
         raise
-
-
-# DALTON-HOOK(colleague-dispatch): check whether caller owns any thread in a workspace (for hidden fallback).
-async def user_has_threads_in_workspace(
-    workspace_id: str, user_id: str, *, conn=None
-) -> bool:
-    """Return True if ``user_id`` created at least one thread in ``workspace_id``."""
-    ws_id = normalize_uuid(workspace_id)
-    if ws_id is None or not user_id:
-        return False
-    async with pool.get_db_connection(conn) as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT 1
-                FROM conversation_threads
-                WHERE workspace_id = %s AND user_id = %s
-                LIMIT 1
-                """,
-                (ws_id, user_id),
-            )
-            return (await cur.fetchone()) is not None
 
 
 async def read_thread_subagents_allowed(thread_id: str) -> bool | None:

@@ -1568,8 +1568,8 @@ async def test_handoff_liveness_real_sql_owner_colleague_stranger(
             )
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, updated_by, updated_at)
-                VALUES (%s, 'rw', 'rw', %s, NOW())
+                INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, shared, updated_by, updated_at)
+                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW())
                 """,
                 (ws_id, ws_owner),
             )
@@ -2500,9 +2500,9 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
             await cur.execute(
                 """
                 INSERT INTO dalton_workspace_sharing (
-                    workspace_id, cos_access, web_access, updated_by, updated_at
+                    workspace_id, cos_access, web_access, shared, updated_by, updated_at
                 )
-                VALUES (%s, 'rw', 'rw', %s, NOW())
+                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW())
                 """,
                 (ws_shared, user_b),
             )
@@ -2815,7 +2815,7 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
             await cur.execute(
                 """
                 UPDATE dalton_workspace_sharing
-                SET web_access = 'hidden', updated_at = NOW()
+                SET web_access = 'hidden', cos_access = 'hidden', shared = FALSE, updated_at = NOW()
                 WHERE workspace_id = %s
                 """,
                 (ws_shared,),

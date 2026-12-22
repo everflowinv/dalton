@@ -182,18 +182,14 @@ async def list_threads(
                     )
             else:
                 from src.dalton.sharing_hooks import authorize_workspace_read_for_listing  # DALTON-HOOK(workspace-sharing-settings)
-                workspace, owner_filter = await authorize_workspace_read_for_listing(workspace, workspace_id, x_user_id, db_get_workspace=db_get_workspace, workspace_access_fn=workspace_access)  # DALTON-HOOK(workspace-sharing-settings)
-                gen_kwargs = {}
-                if owner_filter is not None:
-                    gen_kwargs["owner_user_id"] = owner_filter
+                workspace = await authorize_workspace_read_for_listing(workspace, x_user_id, workspace_access_fn=workspace_access)  # DALTON-HOOK(workspace-sharing-settings)
                 # DALTON-HOOK(personal-integrations): filter out other users' personal-integration private threads
-                gen_kwargs["viewer_user_id"] = x_user_id
                 threads, total = await get_workspace_threads(
                     workspace_id=workspace_id,
                     archived=archived,
                     hide_bot_work_of=hide,
+                    viewer_user_id=x_user_id,
                     **page,
-                    **gen_kwargs,
                 )
         else:
             # The recent threads across workspaces include the shared ones

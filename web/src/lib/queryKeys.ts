@@ -721,8 +721,6 @@ export const queryKeys = {
     systemJobs:      () => [...queryKeys.dalton.all, 'system-jobs'],
     // DALTON-HOOK(workspace-sharing-settings): per-workspace sharing settings query key
     sharing:         (workspaceId: string) => [...queryKeys.dalton.all, 'sharing', workspaceId],
-    // DALTON-HOOK(colleague-dispatch): user-level Chief of Staff sharing settings query key
-    userSharing:     () => [...queryKeys.dalton.all, 'sharing', 'user-settings'],
     // DALTON-HOOK(notify-routes): the notify bot's own chats for the admin group-push card (server caches 5 min).
     feishuGroups:    () => [...queryKeys.dalton.all, 'notify', 'feishu-groups'],
     // DALTON-HOOK(query-keys): global ops notify targets settings query key

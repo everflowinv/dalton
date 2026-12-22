@@ -404,17 +404,12 @@ describe('Settings reorganization (groups, minTier guards, legacy links, dropdow
     expect(readSection(new URLSearchParams('tab=plan'), '')).toBe('budget');
   });
 
-  it('fails closed in rail and route guard on callerTierError even when userSharing reports admin', async () => {
+  it('fails closed in rail and route guard on callerTierError', async () => {
     h.isDaltonAuth = true;
     h.callerTier = 'internal';
     h.callerTierError = true;
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    qc.setQueryData(['dalton', 'userSharing'], {
-      cos_rw_enabled: true,
-      caller_tier: 'admin',
-      colleague_dispatch_enabled: true,
     });
 
     renderSettings('/settings?tab=teamModels#dalton-providers', qc);

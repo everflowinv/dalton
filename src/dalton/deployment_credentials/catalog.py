@@ -212,7 +212,6 @@ DALTON_ASSIST_FALLBACK_MODEL_KEY = "DALTON_ASSIST_FALLBACK_MODEL"
 DALTON_BUDGET_GATE_KEY = "DALTON_BUDGET_GATE"
 DALTON_ARTIFACT_PUBLISHING_ENABLED_KEY = "DALTON_ARTIFACT_PUBLISHING_ENABLED"
 DALTON_CAP_COLLEAGUE_SHARING_KEY = "DALTON_CAP_COLLEAGUE_SHARING"
-DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY = "DALTON_COLLEAGUE_DISPATCH_ENABLED"
 
 PLUGIN_MARKETPLACE_URL_KEY = "PLUGIN_MARKETPLACE_URL"
 PLUGIN_MARKETPLACE_TOKEN_KEY = "PLUGIN_MARKETPLACE_TOKEN"
@@ -962,21 +961,6 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         secret=False,
         credential_group=None,
         input_kind="boolean",
-        profiles=ALL_PROFILES,
-        requires_restart="next_turn",
-        test_kind=None,
-    ),
-    DaltonDeploymentFieldSpec(
-        name=DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
-        group="general",
-        provider="sharing",
-        section="general_policy",
-        label_zh="研究总监向同事工作区派活开关",
-        label_en="Colleague Workspace Task Dispatch",
-        secret=False,
-        credential_group=None,
-        input_kind="boolean",
-        owner=_COLLEAGUE_SHARING_OWNER,
         profiles=ALL_PROFILES,
         requires_restart="next_turn",
         test_kind=None,

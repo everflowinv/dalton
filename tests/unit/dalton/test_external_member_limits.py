@@ -943,7 +943,9 @@ class TestOrderDoesNotLeakExistence:
         for target in (ws, home_ws):
             with pytest.raises(HTTPException) as exc:
                 await dalton_sharing.require_workspace_access(target, "u-chao")
-            assert exc.value.status_code == 403
+            # Round 4: deleted workspace returns 404; Home/unbound keep 403
+            expected_status = 404 if target is ws and status == "deleted" else 403
+            assert exc.value.status_code == expected_status
 
 
 class TestUnknownOwnerTier:
@@ -1740,8 +1742,8 @@ class TestCosForeignWorkspaceThreadIsolation:
 
         def _filter_rows_by_sql(sql: str, params: Any) -> list[dict[str, Any]]:
             assert "AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))" in sql
-            uid = str(params[4])
-            cos_ids = set(params[5])
+            uid = str(params[5])
+            cos_ids = set(params[6])
             return [
                 r
                 for r in list_rows
@@ -1969,13 +1971,13 @@ class TestCosForeignWorkspaceThreadIsolation:
         def _eval_sql_rows(sql: str, params: Any) -> list[dict[str, Any]]:
             assert "AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))" in sql
             if "IS DISTINCT FROM 'automation'" in sql:
-                # get_recent_threads_for_user: params = (user_id, exclude_tid, user_id, cos_ws_ids, limit)
+                # get_recent_threads_for_user: params = (user_id, exclude_tid, user_id, cos_ws_ids, user_id, limit)
                 uid = str(params[2])
                 cos_ids = set(params[3])
             else:
-                # get_threads_for_user: params = (user_id, user_id, user_id, user_id, user_id, cos_ws_ids, ...)
-                uid = str(params[4])
-                cos_ids = set(params[5])
+                # get_threads_for_user: params = (user_id, user_id, user_id, user_id, user_id, user_id, cos_ws_ids, ...)
+                uid = str(params[5])
+                cos_ids = set(params[6])
             return [
                 r
                 for r in all_rows
@@ -2036,8 +2038,8 @@ class TestCosForeignWorkspaceThreadIsolation:
         assert len(executed_sql) == 2
         for sql, params in executed_sql:
             assert "AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))" in sql
-            assert params[4] == "u-chao"
-            assert params[5] == []
+            assert params[5] == "u-chao"
+            assert params[6] == []
 
         # 2. Colleague B shared=True: B's workspace thread appears on page 1, total == 26
         executed_sql.clear()
@@ -2052,8 +2054,8 @@ class TestCosForeignWorkspaceThreadIsolation:
         assert payload_on["threads"][0]["conversation_thread_id"] == colleague_row["conversation_thread_id"]
         for sql, params in executed_sql:
             assert "AND (w.user_id = %s OR w.workspace_id = ANY(%s::uuid[]))" in sql
-            assert params[4] == "u-chao"
-            assert params[5] == [colleague_ws_id]
+            assert params[5] == "u-chao"
+            assert params[6] == [colleague_ws_id]
 
         # 3. <activity> via read_activity / get_recent_threads_for_user:
         monkeypatch.setattr(

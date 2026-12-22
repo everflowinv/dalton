@@ -710,8 +710,7 @@ class TestPhase1Row6WebWriteAndDeliveryWorkspace:
         monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
 
         await lc_mod.require_target_ownership(OWNER, WORKSPACE_ID, None)
-        assert req_mock.await_args.kwargs["channel"] == "web"
-        assert req_mock.await_args.kwargs["need"] == "write"
+        assert req_mock.await_args.args[:2] == (WORKSPACE_ID, OWNER)
 
         del_ws = await app_automations._delivery_workspace(OWNER, UUID(WORKSPACE_ID))
         assert del_ws == WORKSPACE_ID

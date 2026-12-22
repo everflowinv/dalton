@@ -19,7 +19,6 @@ import type { Preferences } from './types';
 // DALTON-HOOK(settings-reorg): merge Agent, Artifacts, Workspace Sharing, and Team Memory into Chat & Assistant
 import { AgentPanel } from './AgentPanel';
 import { ArtifactsPanel } from './ArtifactsPanel';
-import { DaltonCosSharingCard, isDaltonCosSharingSettingVisible } from './dalton/DaltonCosSharingCard';
 import { DaltonHomeTeamMemoryCard, isDaltonHomeTeamMemorySettingVisible } from './dalton/DaltonHomeTeamMemoryCard';
 import { canShowDaltonArtifactCommentSettings } from './dalton/settingsVisibility'; // DALTON-HOOK(artifact-comments-gate)
 
@@ -102,9 +101,6 @@ export function ChatPanel() {
       <AgentPanel />
       {/* DALTON-HOOK(artifact-comments-gate): hide inline-comment preferences when artifact publishing is disabled */}
       {canShowDaltonArtifactCommentSettings(daltonVisibility) && <ArtifactsPanel />}
-      {isDaltonCosSharingSettingVisible(daltonVisibility) && (
-        <DaltonCosSharingCard ctx={daltonVisibility} />
-      )}
       {isDaltonHomeTeamMemorySettingVisible(daltonVisibility) && (
         <DaltonHomeTeamMemoryCard ctx={daltonVisibility} />
       )}

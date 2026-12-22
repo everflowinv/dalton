@@ -143,11 +143,6 @@ def _enable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
         dalton_sharing.get_workspace_sharing, side_effect=_fake_get_sharing
     )
     monkeypatch.setattr(dalton_sharing, "get_workspace_sharing", get_sharing_mock)
-    monkeypatch.setattr(
-        conv_db,
-        "user_has_threads_in_workspace",
-        create_autospec(conv_db.user_has_threads_in_workspace, return_value=False),
-    )
 
 
 def _disable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,12 +321,12 @@ class TestPermissionPrimitives:
         # Owner can still read their own Home thread
         assert await require_thread_reader(thread_id, "u-richard") == "u-richard"
 
-        # 2. Colleague reading a deleted workspace thread -> 403
+        # 2. Colleague reading a deleted workspace thread -> 404
         deleted_ws = _sample_workspace(user_id="u-richard", status="deleted")
         get_ws_mock.return_value = deleted_ws
         with pytest.raises(HTTPException) as exc_del_th:
             await require_thread_reader(thread_id, "u-chao")
-        assert exc_del_th.value.status_code == 403
+        assert exc_del_th.value.status_code == 404
 
         # 3. Colleague reading a thread owned by a non-allowlisted user -> 404
         #    (external-owned: hidden, no existence leak)

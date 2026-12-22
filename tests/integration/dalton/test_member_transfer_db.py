@@ -343,7 +343,6 @@ async def _replay_gate(thread_id: str, who: str) -> None:
     await require_thread_access(
         thread_id,
         who,
-        channel="web",
         need="read",
         owner_id=rows.owner_id,
         workspace_owner_id=rows.workspace_owner_id,

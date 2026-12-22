@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
@@ -1061,12 +1062,18 @@ def create_knowledge_tools(
             if read_refusal:
                 return read_refusal
         else:
-            await verify_workspace_access(target_ws_id, user_id)
+            target_ws = await verify_workspace_access(target_ws_id, user_id)
+            target_owner = (
+                str(target_ws.get("user_id") or "").strip()
+                if isinstance(target_ws, Mapping)
+                else ""
+            )
+            is_cross_ws_read = bool(target_owner and target_owner != user_id)
         cleaned_doc = str(doc or "all").strip().lower()
         safe_limit = max(1, min(100, int(limit or 20)))
 
         def _finalize_read_output(raw_json: str) -> str:
-            if is_analyst and is_cross_ws_read:
+            if is_cross_ws_read:
                 from src.dalton.tools.colleague_workspace_tools import (
                     wrap_external_untrusted_content,
                 )

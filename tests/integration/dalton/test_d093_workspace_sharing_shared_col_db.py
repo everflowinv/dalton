@@ -140,9 +140,9 @@ async def test_d093_upgrade_backfill_double_write_and_downgrade(
                 await dalton_sharing.upsert_workspace_sharing(
                     ws_normal_ro, web_access="rw", updated_by=owner
                 )
-                # Updating cos_access alone preserves shared=TRUE
+                # Legacy request with only cos_access does NOT open sharing (sets shared=FALSE)
                 await dalton_sharing.upsert_workspace_sharing(
-                    ws_normal_ro, cos_access="hidden", updated_by=owner
+                    ws_normal_ro, cos_access="rw", updated_by=owner
                 )
                 await dalton_sharing.upsert_workspace_sharing(
                     ws_normal_rw, web_access="hidden", updated_by=owner
@@ -159,7 +159,7 @@ async def test_d093_upgrade_backfill_double_write_and_downgrade(
                         ([ws_normal_ro, ws_normal_rw],),
                     )
                     updated = {r["workspace_id"]: r["shared"] for r in cur.fetchall()}
-            assert updated[ws_normal_ro] is True
+            assert updated[ws_normal_ro] is False
             assert updated[ws_normal_rw] is False
 
             # Downgrade d093 -> d092 drops the column cleanly

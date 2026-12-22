@@ -130,6 +130,7 @@ def _install_real_access_chain(
 
     holder: dict[str, Any] = {
         "workspace_id": WS_ID,
+        "shared": cos_access != "hidden",
         "cos_access": cos_access,
         "web_access": "hidden",
         "updated_by": None,
@@ -237,7 +238,8 @@ async def test_check_draft_access_matrix_owner_rw_ro_outsider(
     )
     assert rw_res["ok"] is True, rw_res
 
-    holder["cos_access"] = "ro"
+    holder["shared"] = False
+    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await publish_svc.run_check_draft(
             workspace_id=WS_ID,
@@ -246,7 +248,7 @@ async def test_check_draft_access_matrix_owner_rw_ro_outsider(
             use_llm_judge=False,
             user_id=COLLEAGUE_USER_ID,
         )
-    assert exc_ro.value.status_code == 403
+    assert exc_ro.value.status_code == 404
 
     with pytest.raises(HTTPException) as exc_outsider:
         await publish_svc.run_check_draft(
@@ -299,7 +301,8 @@ async def test_check_language_access_matrix_owner_rw_ro_outsider(
         == sentinel
     )
 
-    holder["cos_access"] = "ro"
+    holder["shared"] = False
+    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await language_mod.run_check_language(
             workspace_id=WS_ID,
@@ -308,7 +311,7 @@ async def test_check_language_access_matrix_owner_rw_ro_outsider(
             backend=backend,
             user_id=COLLEAGUE_USER_ID,
         )
-    assert exc_ro.value.status_code == 403
+    assert exc_ro.value.status_code == 404
 
     with pytest.raises(HTTPException) as exc_outsider:
         await language_mod.run_check_language(
@@ -349,7 +352,8 @@ async def test_run_publish_access_matrix_owner_rw_ro_outsider(
         assert res["ok"] is False
         assert "Draft file not found" in res["message"]
 
-    holder["cos_access"] = "ro"
+    holder["shared"] = False
+    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await publish_svc.run_publish(
             user_id=COLLEAGUE_USER_ID,
@@ -363,7 +367,7 @@ async def test_run_publish_access_matrix_owner_rw_ro_outsider(
             backend=backend,
             author_model="test-model",
         )
-    assert exc_ro.value.status_code == 403
+    assert exc_ro.value.status_code == 404
 
     with pytest.raises(HTTPException) as exc_outsider:
         await publish_svc.run_publish(
@@ -1744,8 +1748,9 @@ async def test_any_owner_ticker_resolution_requires_readable_workspace(
 
     # ro colleague: the candidate IS readable, so it resolves — and the
     # owner-only wording is then the (correct) refusal for enable.
-    holder["cos_access"] = "ro"
-    holder["web_access"] = "ro"
+    holder["shared"] = True
+    holder["cos_access"] = "rw"
+    holder["web_access"] = "rw"
     _fake_ticker_candidate_conn(monkeypatch)
     with pytest.raises(HTTPException) as exc_ro:
         await _invoke_ticker_enable(COLLEAGUE_USER_ID)
@@ -1959,9 +1964,10 @@ def _two_same_ticker_workspaces(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     async def _sharing(workspace_id: str, *, conn: Any = None) -> dict[str, Any]:
-        level = "hidden" if str(workspace_id) == WS_HIDDEN_ID else "ro"
+        level = "hidden" if str(workspace_id) == WS_HIDDEN_ID else "rw"
         return {
             "workspace_id": workspace_id,
+            "shared": level != "hidden",
             "cos_access": level,
             "web_access": level,
             "updated_by": None,

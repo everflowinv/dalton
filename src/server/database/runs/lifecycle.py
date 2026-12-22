@@ -495,38 +495,14 @@ async def start_run(
 
                 from src.server.database.workspace import lock_run_workspace
 
-                # DALTON-HOOK(colleague-dispatch): pass turn user, origin channel, wakeup notice ids, and tail-turn probe to lock_run_workspace
+                # DALTON-HOOK(colleague-dispatch): pass turn user, wakeup notice ids, and run_metadata to lock_run_workspace
                 _meta = metadata if isinstance(metadata, dict) else {}
-                _q_meta = (
-                    query.metadata
-                    if query is not None and isinstance(query.metadata, dict)
-                    else {}
-                )
-                _report_source = _meta.get("report_source") or _q_meta.get(
-                    "report_source"
-                )
-                _query_type = _meta.get("query_type") or (
-                    query.query_type if query is not None else None
-                )
-                _has_explicit_internal = (
-                    "is_internal_dispatch" in _meta
-                    or "is_internal" in _meta
-                    or "is_dispatch" in _meta
-                )
-                _is_internal_dispatch = (
-                    bool(
-                        _meta.get("is_internal_dispatch")
-                        or _meta.get("is_internal")
-                        or _meta.get("is_dispatch")
-                    )
-                    if _has_explicit_internal
-                    else bool(_query_type == "system" and _report_source)
-                )
                 await lock_run_workspace(
                     conn,
                     thread_id,
                     turn_user_id=user_id,
                     wakeup_notice_ids=_meta.get("wakeup_notice_ids"),
+                    run_metadata=_meta,
                 )
 
                 # DALTON-HOOK(personal-integrations): refuse run start inside START txn while personal data purge is active

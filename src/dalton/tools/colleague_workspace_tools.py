@@ -86,7 +86,6 @@ _VALID_ACTIONS = frozenset(
 
 _UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _WORKSPACE_LINK_RE = re.compile(rf"/chat/(?!t/)({_UUID_PATTERN})(?:[/?#]|$)", re.IGNORECASE)
-_READ_ONLY_DENIAL_TOKEN = "只读"
 
 
 def extract_workspace_id(raw: str | None) -> tuple[str | None, str | None]:
@@ -202,10 +201,6 @@ def _json_safe_ts(val: Any) -> str | None:
     return str(val)
 
 
-def _is_readonly_denial_command(cmd: Command) -> bool:
-    return False
-
-
 async def _dual_verify_workspace(
     workspace_id: str,
     identities: list[str],
@@ -271,7 +266,7 @@ async def _list_visible_for_identity(uid: str) -> dict[str, dict[str, Any]]:
         wid = str(row.get("workspace_id") or "").strip()
         if not wid or wid in visible:
             continue
-        if not bool(row.get("shared", True)):
+        if not bool(row.get("shared")):
             continue
         visible[wid] = {
             "workspace_id": wid,

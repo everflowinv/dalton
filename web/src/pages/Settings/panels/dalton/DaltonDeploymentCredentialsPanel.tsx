@@ -100,7 +100,6 @@ const DALTON_INVITE_EMAIL_DOMAIN_KEY = 'DALTON_INVITE_EMAIL_DOMAIN';
 const DALTON_BUDGET_GATE_KEY = 'DALTON_BUDGET_GATE';
 const DALTON_ARTIFACT_PUBLISHING_ENABLED_KEY = 'DALTON_ARTIFACT_PUBLISHING_ENABLED';
 const DALTON_CAP_COLLEAGUE_SHARING_KEY = 'DALTON_CAP_COLLEAGUE_SHARING';
-const DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY = 'DALTON_COLLEAGUE_DISPATCH_ENABLED';
 
 const PLUGIN_MARKETPLACE_URL_KEY = 'PLUGIN_MARKETPLACE_URL';
 const PLUGIN_MARKETPLACE_TOKEN_KEY = 'PLUGIN_MARKETPLACE_TOKEN';
@@ -201,7 +200,6 @@ const GENERAL_POLICY_TOGGLE_KEYS: readonly string[] = [
   DALTON_BUDGET_GATE_KEY,
   DALTON_ARTIFACT_PUBLISHING_ENABLED_KEY,
   DALTON_CAP_COLLEAGUE_SHARING_KEY,
-  DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
 ];
 
 type StaticEditableGroup =
@@ -1643,9 +1641,6 @@ export default function DaltonDeploymentCredentialsPanel() {
 
   // Batch 2 Card D fields
   const colleagueSharingField = findField(fields, DALTON_CAP_COLLEAGUE_SHARING_KEY);
-  const colleagueDispatchField = findField(fields, DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY);
-  const colleagueDispatchServerEnabled = Boolean(colleagueDispatchField?.effective_value);
-  const colleagueDispatchEnvLocked = colleagueDispatchField?.source === 'env';
   const colleagueSharingServerEnabled =
     typeof colleagueSharingField?.effective_value === 'boolean'
       ? colleagueSharingField.effective_value
@@ -1657,11 +1652,6 @@ export default function DaltonDeploymentCredentialsPanel() {
   const colleagueSharingCapDraftDirty =
     DALTON_CAP_COLLEAGUE_SHARING_KEY in capDrafts &&
     capDrafts[DALTON_CAP_COLLEAGUE_SHARING_KEY] !== colleagueSharingServerEnabled;
-  const colleagueSharingDisableBlockedByEnvDispatch =
-    colleagueSharingCapDraftDirty &&
-    !colleagueSharingReady &&
-    colleagueDispatchServerEnabled &&
-    colleagueDispatchEnvLocked;
 
   // Batch 2 Card E fields
   const marketplaceUrlField = findField(fields, PLUGIN_MARKETPLACE_URL_KEY);
@@ -2326,24 +2316,9 @@ export default function DaltonDeploymentCredentialsPanel() {
 
   const handleSaveCapDraft = (capKey: string) => {
     if (!(capKey in capDrafts)) return;
-    if (
-      capKey === DALTON_CAP_COLLEAGUE_SHARING_KEY &&
-      !capDrafts[capKey] &&
-      colleagueDispatchServerEnabled &&
-      colleagueDispatchEnvLocked
-    ) {
-      return;
-    }
     const values: Record<string, string> = {
       [capKey]: capDrafts[capKey] ? 'true' : 'false',
     };
-    if (
-      capKey === DALTON_CAP_COLLEAGUE_SHARING_KEY &&
-      !capDrafts[capKey] &&
-      colleagueDispatchServerEnabled
-    ) {
-      values[DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY] = 'false';
-    }
     saveValues(null, values);
   };
 
@@ -2409,12 +2384,6 @@ export default function DaltonDeploymentCredentialsPanel() {
   // Helper returning any enabling parent capability drafts needed to commit a subordinate key atomically.
   const enablingParentCapsForField = (key: string): Record<string, string> => {
     const extra: Record<string, string> = {};
-    if (key === DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY) {
-      if (colleagueSharingCapDraftDirty && colleagueSharingReady) {
-        extra[DALTON_CAP_COLLEAGUE_SHARING_KEY] = 'true';
-      }
-      return extra;
-    }
     const isChannelKey =
       key === FEISHU_SEND_CARD_TIMEOUT_S_KEY ||
       key === DALTON_WEIXIN_MAX_CONCURRENT_ACCOUNTS_KEY ||
@@ -3685,20 +3654,7 @@ export default function DaltonDeploymentCredentialsPanel() {
             {/* Boolean / boolean_one policy toggles */}
             <div className="divide-y divide-[var(--color-border-muted)]">
               {GENERAL_POLICY_TOGGLE_KEYS.map((key) => {
-                if (key === DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY && !colleagueSharingReady) {
-                  return null;
-                }
-                const field =
-                  key === DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY
-                    ? resolveSubordinateField(
-                        DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
-                        'general_policy',
-                        '启用跨工作区智能体派发',
-                        'Enable Cross-Workspace Agent Dispatch',
-                        'boolean',
-                        'none',
-                      )
-                    : findField(fields, key);
+                const field = findField(fields, key);
                 if (!field) return null;
                 const label = isZh ? field.label_zh : field.label_en;
                 const isSharingSwitch = key === DALTON_CAP_COLLEAGUE_SHARING_KEY;
@@ -3768,31 +3724,18 @@ export default function DaltonDeploymentCredentialsPanel() {
                         className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-elevated)] px-3 py-2"
                         data-testid="colleague-sharing-switch-draft-notice"
                       >
-                        <span
-                          className="text-xs text-[var(--color-text-secondary)]"
-                          data-testid={
-                            colleagueSharingDisableBlockedByEnvDispatch
-                              ? 'colleague-dispatch-env-locked-hint'
-                              : undefined
-                          }
-                        >
-                          {colleagueSharingDisableBlockedByEnvDispatch
-                            ? t(
-                                'settings:dalton.deploymentCredentials.colleagueDispatchEnvLockedDisableHint',
-                              )
-                            : colleagueSharingReady
-                              ? t('settings:dalton.deploymentCredentials.draftSwitchPendingHint')
-                              : t(
-                                  'settings:dalton.deploymentCredentials.draftSwitchCollapsePendingHint',
-                                )}
+                        <span className="text-xs text-[var(--color-text-secondary)]">
+                          {colleagueSharingReady
+                            ? t('settings:dalton.deploymentCredentials.draftSwitchPendingHint')
+                            : t(
+                                'settings:dalton.deploymentCredentials.draftSwitchCollapsePendingHint',
+                              )}
                         </span>
                         <div className="flex items-center gap-2">
                           <Button
                             type="button"
                             size="sm"
-                            disabled={
-                              saveMutation.isPending || colleagueSharingDisableBlockedByEnvDispatch
-                            }
+                            disabled={saveMutation.isPending}
                             onClick={() => handleSaveCapDraft(DALTON_CAP_COLLEAGUE_SHARING_KEY)}
                             data-testid={`save-cap-${DALTON_CAP_COLLEAGUE_SHARING_KEY}-btn`}
                           >

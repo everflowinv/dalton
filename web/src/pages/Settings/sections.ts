@@ -27,7 +27,7 @@ import {
 } from '@/hooks/useCapabilities';
 import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
-import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWeixinBindCard, DALTON_FEATURE_TOGGLE_SETTINGS, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
+import { canShowDaltonArtifactCommentSettings, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWeixinBindCard, DALTON_FEATURE_TOGGLE_SETTINGS, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
 import { DALTON_MEMBERS_SEARCH_ENTRIES, DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
@@ -372,7 +372,6 @@ const BASE_SETTINGS = {
   approveHandoffs: { section: 'chat', anchor: 'approve-handoffs', labelKey: 'settings:autoApproveHandoffs', descKey: 'settings:autoApproveHandoffsDesc' },
   approveWorkspaces: { section: 'chat', anchor: 'approve-workspaces', labelKey: 'settings:autoApproveWorkspaceCreation', descKey: 'settings:autoApproveWorkspaceCreationDesc' },
   searchProvider: { section: 'chat', anchor: 'search-provider', labelKey: 'settings:searchProvider', descKey: 'settings:searchProviderDesc', alsoKeys: ['settings:searchDepth'] },
-  daltonCosSharing: { section: 'chat', anchor: 'dalton-cos-sharing', labelKey: 'settings:dalton.cosSharingLabel', descKey: 'settings:dalton.cosSharingDesc', keywords: '研究总监 工作区协同共享 允许同事的研究总监向我的工作区派活 chief of staff sharing colleague dispatch', capability: 'colleague_sharing', visibleWhen: canShowDaltonCosSharingCard },
   // DALTON-HOOK(team-memory-toggle): Home Team Memory user-level setting entry
   // DALTON-HOOK(standalone-core): gate Home Team Memory on conversation_archive
   daltonHomeTeamMemory: { section: 'chat', anchor: 'dalton-home-team-memory', labelKey: 'settings:dalton.homeTeamMemoryLabel', descKey: 'settings:dalton.homeTeamMemoryDesc', keywords: '团队记忆 团队历史研究记录 对话记录 team memory conversation archive', capability: 'conversation_archive', visibleWhen: canShowDaltonHomeTeamMemoryCard },

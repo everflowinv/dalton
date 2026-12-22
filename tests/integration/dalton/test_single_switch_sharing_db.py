@@ -49,7 +49,7 @@ async def test_single_switch_sharing_roundtrip_and_dual_write(
                         (uid, f"{uid}@dalton.test", uid),
                     )
                     await cur.execute(
-                        "INSERT INTO dalton_user_roles (user_id, role) VALUES (%s, %s)",
+                        "INSERT INTO dalton_user_roles (user_id, tier) VALUES (%s, %s)",
                         (uid, tier),
                     )
                 await cur.execute(

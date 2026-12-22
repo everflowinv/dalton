@@ -1994,10 +1994,10 @@ async def test_in_tx_coverage_unit_rechecks_web_access_for_pm_and_non_owner_lead
         create_autospec(access_tiers.classify_owner_tier, return_value="internal"),
     )
 
-    access_calls: list[tuple[str, str, str]] = []
+    access_calls: list[str] = []
 
-    async def _deny_hidden(ws_arg, actor_id, channel="web", need="read", *, workspace=None, conn=None):
-        access_calls.append((actor_id, channel, need))
+    async def _deny_hidden(ws_arg, actor_id, *, workspace=None, conn=None):
+        access_calls.append(actor_id)
         raise HTTPException(status_code=404, detail="Workspace not found")
 
     monkeypatch.setattr(
@@ -2029,7 +2029,7 @@ async def test_in_tx_coverage_unit_rechecks_web_access_for_pm_and_non_owner_lead
             auth_on=True,
         )
     assert str(exc_pm.value) == "情况已变化，请重新发起"
-    assert access_calls[-1] == (PM, "web", "read")
+    assert access_calls[-1] == PM
 
     # (b) Non-owner lead analyst (non-PM) -> rechecks web/write and refuses when revoked/hidden
     monkeypatch.setattr(
@@ -2053,7 +2053,7 @@ async def test_in_tx_coverage_unit_rechecks_web_access_for_pm_and_non_owner_lead
             auth_on=True,
         )
     assert str(exc_lead.value) == "情况已变化，请重新发起"
-    assert access_calls[-1] == (lead_analyst, "web", "write")
+    assert access_calls[-1] == lead_analyst
 
 
 @pytest.mark.asyncio
@@ -2744,10 +2744,10 @@ async def test_pause_and_resume_recheck_workspace_web_access_in_tx(
     lock_conn_ref = conn
     monkeypatch.setattr(schedule_mod, "_user_automations_lock_for_write", _lock)
 
-    access_calls: list[tuple[str, str, str]] = []
+    access_calls: list[str] = []
 
-    async def _deny_hidden(ws_arg, actor_id, channel="web", need="read", *, workspace=None, conn=None):
-        access_calls.append((actor_id, channel, need))
+    async def _deny_hidden(ws_arg, actor_id, *, workspace=None, conn=None):
+        access_calls.append(actor_id)
         raise HTTPException(status_code=404, detail="Workspace not found")
 
     monkeypatch.setattr(
@@ -2797,7 +2797,7 @@ async def test_pause_and_resume_recheck_workspace_web_access_in_tx(
         assert res_pm["ok"] is False
         assert res_pm["error"] == "workspace_changed"
         assert res_pm["message"] == "情况已变化，请重新发起"
-        assert access_calls[-1] == (PM, "web", "read")
+        assert access_calls[-1] == PM
 
         # (b) Non-owner lead analyst: entry passed web/write, then owner hid/downgraded before lock
         monkeypatch.setattr("src.dalton.autonomy.system_jobs.is_pm_user", lambda _uid: False)
@@ -2811,7 +2811,7 @@ async def test_pause_and_resume_recheck_workspace_web_access_in_tx(
         assert res_lead["ok"] is False
         assert res_lead["error"] == "workspace_changed"
         assert res_lead["message"] == "情况已变化，请重新发起"
-        assert access_calls[-1] == (lead_analyst, "web", "write")
+        assert access_calls[-1] == lead_analyst
 
 
 @pytest.mark.asyncio
@@ -3092,7 +3092,7 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
             __import__(
                 "src.dalton.sharing", fromlist=["resolve_colleague_turn_admission"]
             ).resolve_colleague_turn_admission,
-            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web", False),
+            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web"),
         ),
     )
     route = TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst")
@@ -6897,7 +6897,7 @@ async def test_r10_web_retry_and_explicit_execution_lookup_timeout_fail_closed_5
             __import__(
                 "src.dalton.sharing", fromlist=["resolve_colleague_turn_admission"]
             ).resolve_colleague_turn_admission,
-            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web", False),
+            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web"),
         ),
     )
     route = TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst")
@@ -7601,7 +7601,7 @@ async def test_r11_web_retry_with_known_execution_id_zero_rows_fails_closed_503(
             __import__(
                 "src.dalton.sharing", fromlist=["resolve_colleague_turn_admission"]
             ).resolve_colleague_turn_admission,
-            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web", False),
+            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web"),
         ),
     )
     route = TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst")
@@ -8058,7 +8058,7 @@ async def test_r12_web_retry_with_known_execution_id_on_wakeup_never_borrows_wak
             __import__(
                 "src.dalton.sharing", fromlist=["resolve_colleague_turn_admission"]
             ).resolve_colleague_turn_admission,
-            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web", False),
+            return_value=({"workspace_id": WS, "user_id": OWNER, "computer_id": COMP_1}, "web"),
         ),
     )
     route = TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst")

@@ -820,7 +820,7 @@ async def _handle_send_message(
                 detail="Agent not initialized. Check server startup logs.",
             )
 
-        # DALTON-HOOK(colleague-dispatch): resolve origin channel & server-verified tail turn for colleague threads.
+        # DALTON-HOOK(colleague-dispatch): resolve origin channel for colleague threads.
         is_existing_colleague_thread = bool(
             thread_meta
             and workspace_owner_id_meta
@@ -2303,7 +2303,9 @@ async def cancel_thread(
     (``require_scopes``), whose stop is a person's.
     """
     x_user_id = principal.user_id
-    access = await thread_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-access): Step-1 keeps main-turn cancel owner-only on Dalton threads
+    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
+    access = await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
     from src.server.services.cancel_dispatch import cancel_workflow
 
     target = str(run_id) if run_id else None
@@ -2351,7 +2353,9 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    await turn_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-access): Step-1 keeps summarize owner-only on Dalton threads
+    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
+    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=turn_access)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -2360,7 +2364,9 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    await turn_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-access): Step-1 keeps offload owner-only on Dalton threads
+    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
+    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=turn_access)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)

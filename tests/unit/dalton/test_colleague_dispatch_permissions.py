@@ -17,8 +17,6 @@ from src.dalton import sharing as dalton_sharing
 from src.dalton.sharing import (
     COLLEAGUE_ACCESS_REVOKED_CODE,
     ColleagueAccessRevokedError,
-    get_user_cos_sharing,
-    upsert_user_cos_sharing,
 )
 from src.server.app.threads import messaging as threads_messaging
 from src.server.dependencies.principal import Principal
@@ -155,71 +153,7 @@ def _setup_roles(
 
 
 
-@pytest.mark.asyncio
-async def test_user_cos_sharing_locks_workspaces_for_update(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """upsert_user_cos_sharing locks the user's workspaces FOR UPDATE and upserts inside an explicit transaction."""
-    executed_queries: list[tuple[str, Any]] = []
-    tx_entered: list[bool] = []
 
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed_queries.append((sql, params))
-
-    async def _fake_fetchone() -> dict[str, Any]:
-        return {
-            "user_id": "u-internal-b",
-            "cos_rw_enabled": False,
-            "updated_at": None,
-        }
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    @asynccontextmanager
-    async def _tx_cm(*args: Any, **kwargs: Any):
-        tx_entered.append(True)
-        yield
-
-    conn.cursor.side_effect = _cursor_cm
-    conn.transaction.side_effect = _tx_cm
-
-    @asynccontextmanager
-    async def _fake_get_db_connection(existing_conn: Any = None):
-        yield existing_conn or conn
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_db_connection",
-        create_autospec(
-            dalton_sharing.get_db_connection, side_effect=_fake_get_db_connection
-        ),
-    )
-
-    saved = await upsert_user_cos_sharing(
-        "u-internal-b", cos_rw_enabled=False
-    )
-    assert saved["cos_rw_enabled"] is False
-    assert tx_entered == [True]
-    assert len(executed_queries) == 2
-    lock_sql, lock_params = executed_queries[0]
-    upsert_sql, upsert_params = executed_queries[1]
-    assert "FROM workspaces" in lock_sql
-    assert "FOR UPDATE" in lock_sql
-    assert lock_params == ("u-internal-b",)
-    assert "INSERT INTO dalton_user_sharing" in upsert_sql
-    assert upsert_params == ("u-internal-b", False)
-
-    fetched = await get_user_cos_sharing("u-internal-b", conn=conn)
-    assert fetched["cos_rw_enabled"] is False
 
 
 
@@ -1390,6 +1324,7 @@ async def test_context_menu_backend_guards_across_four_identities(
             "owner_id": "u-internal-b",
             "thread_user_id": "u-internal-b",
             "workspace_owner_id": "u-internal-b",
+            "workspace_config": {},
         },
         dispatched_thread_id: {
             "workspace_id": "ws-b",
@@ -1397,6 +1332,7 @@ async def test_context_menu_backend_guards_across_four_identities(
             "owner_id": "u-internal-a",
             "thread_user_id": "u-internal-a",
             "workspace_owner_id": "u-internal-b",
+            "workspace_config": {},
         },
     }
     row_by_tid = {

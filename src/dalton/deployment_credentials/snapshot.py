@@ -26,7 +26,6 @@ from src.dalton.deployment_credentials.catalog import (
     APNS_PRIVATE_KEY_KEY,
     APNS_PRIVATE_KEY_PATH_KEY,
     APNS_TEAM_ID_KEY,
-    DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
     DALTON_DISCORD_APPLICATION_ID_KEY,
     DALTON_DISCORD_BOT_TOKEN_KEY,
     DALTON_DISCORD_STATUS_FEEDBACK_ENABLED_KEY,
@@ -57,7 +56,6 @@ from src.dalton.services.channel_vault_credentials import DEDICATED_FEISHU_VAULT
 from src.dalton.settings import (
     get_dalton_public_app_url,
     parse_env_bool,
-    resolve_runtime_boolean_setting,
 )
 from src.server.services.setup_settings import environment as setup_env
 
@@ -826,10 +824,7 @@ def build_channel_gateway_runtime_credentials() -> dict[str, Any]:
     )
     web_base_url = web_base_raw.strip().rstrip("/")
 
-    colleague_dispatch_enabled = resolve_runtime_boolean_setting(
-        DALTON_COLLEAGUE_DISPATCH_ENABLED_KEY,
-        environ=eff_env,
-    )
+    colleague_dispatch_enabled = CapabilityId.COLLEAGUE_SHARING in caps
 
     status_feedback = {
         "enabled": _resolve_snapshot_bool(

@@ -278,9 +278,10 @@ async def verify_thread_owner(
         owner_id = await get_thread_owner_id(thread_id)
         if owner_id == user_id:
             # --- DALTON-HOOK(colleague-sharing): verify workspace sharing even for thread creator ---
-            from src.dalton.sharing import _sharing_auth_enabled, require_workspace_access
+            from src.dalton.settings import is_dalton_multiuser_auth_enabled
+            from src.dalton.sharing import require_workspace_access
 
-            if _sharing_auth_enabled():
+            if is_dalton_multiuser_auth_enabled():
                 from fastapi import HTTPException
 
                 meta = await get_thread_auth_meta(thread_id)

@@ -477,7 +477,6 @@ describe("Settings: the user's instructions", () => {
     expect(readSection(new URLSearchParams('tab=preferences'), '#card-style')).toBe('general');
     expect(readSection(new URLSearchParams('tab=preferences'), '#output-format')).toBe('chat');
     expect(readSection(new URLSearchParams(), '#dalton-budget')).toBe('budget');
-    expect(readSection(new URLSearchParams(), '#dalton-cos-sharing')).toBe('chat');
     expect(readSection(new URLSearchParams(), '#dalton-routing')).toBe('model');
     expect(readSection(new URLSearchParams('tab=model'), '#connected-accounts')).toBe('model');
   });
@@ -509,28 +508,12 @@ describe("Settings: the user's instructions", () => {
   it('finds Dalton settings in search by Chinese keywords ("预算", "研究总监")', async () => {
     h.daltonAuth = true;
     h.callerTier = 'internal';
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    client.setQueryData(queryKeys.dalton.userSharing(), {
-      user_id: 'u-int',
-      cos_rw_enabled: true,
-      cos_access: 'rw',
-      can_edit: true,
-      caller_tier: 'internal',
-      colleague_dispatch_enabled: true,
-      updated_at: null,
-    });
-    setupAndRender({}, client);
+    setupAndRender({});
 
     const searchInput = await screen.findByRole('combobox', { name: /Search settings/i });
 
     fireEvent.change(searchInput, { target: { value: '预算' } });
     expect(await screen.findByText('Daily budget & spending limit')).toBeInTheDocument();
-
-    fireEvent.change(searchInput, { target: { value: '研究总监' } });
-    const listbox = await screen.findByRole('listbox');
-    expect(within(listbox).getByText('Workspace collaboration sharing')).toBeInTheDocument();
   });
 
   // DALTON-HOOK(settings-reorg): filter Dalton invite and Feishu scope settings in search by minTier/callerTier
@@ -565,27 +548,11 @@ describe("Settings: the user's instructions", () => {
     unmountAdmin();
   });
 
-  // DALTON-HOOK(settings-section): filter Chief of Staff sharing in search for external members and when dispatch is off
-  it('hides Chief of Staff workspace sharing in search for external members and shows it for internal members when dispatch is enabled', async () => {
+  // DALTON-HOOK(settings-section): external members cannot find Team invitations; internal members can
+  it('hides invite settings in search for external members and shows them for internal members', async () => {
     h.daltonAuth = true;
-    const extClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    extClient.setQueryData(queryKeys.dalton.userSharing(), {
-      user_id: 'u-ext',
-      cos_rw_enabled: false,
-      cos_access: 'hidden',
-      can_edit: false,
-      caller_tier: 'external',
-      colleague_dispatch_enabled: true,
-      updated_at: null,
-    });
-    const { unmount: unmountExt } = setupAndRender({}, extClient);
+    const { unmount: unmountExt } = setupAndRender({});
     const extSearch = await screen.findByRole('combobox', { name: /Search settings/i });
-
-    fireEvent.change(extSearch, { target: { value: '研究总监' } });
-    expect(screen.queryByText('Workspace collaboration sharing')).not.toBeInTheDocument();
-    expect(screen.getByText('No settings match.')).toBeInTheDocument();
 
     fireEvent.change(extSearch, { target: { value: '邀请' } });
     expect(screen.queryByText('Member invitations & access')).not.toBeInTheDocument();
@@ -594,23 +561,8 @@ describe("Settings: the user's instructions", () => {
 
     h.canInvite = true;
     h.callerTier = 'internal';
-    const intClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    intClient.setQueryData(queryKeys.dalton.userSharing(), {
-      user_id: 'u-int',
-      cos_rw_enabled: true,
-      cos_access: 'rw',
-      can_edit: true,
-      caller_tier: 'internal',
-      colleague_dispatch_enabled: true,
-      updated_at: null,
-    });
-    const { unmount: unmountInt } = setupAndRender({}, intClient);
+    const { unmount: unmountInt } = setupAndRender({});
     const intSearch = await screen.findByRole('combobox', { name: /Search settings/i });
-
-    fireEvent.change(intSearch, { target: { value: '研究总监' } });
-    expect(within(await screen.findByRole('listbox')).getByText('Workspace collaboration sharing')).toBeInTheDocument();
 
     // DALTON-HOOK(settings-section): internal employees can find Team invitations in search, while external members cannot
     fireEvent.change(intSearch, { target: { value: '邀请' } });
