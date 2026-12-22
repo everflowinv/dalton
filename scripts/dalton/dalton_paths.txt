@@ -366,3 +366,6 @@ web/src/packs/finance/dalton/
 # Lane 759 (no-packs build): example pack fills the optional mobile menu offer.
 web/examples/packs/example/slots/filePanel.tsx
 web/examples/packs/example/locales/copy.json
+# Lane 827: optional self-update for release single-file CLI builds (DALTON-HOOK(cli-update)).
+cli/src/dalton/
+cli/test/dalton/

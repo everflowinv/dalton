@@ -16,8 +16,10 @@ import { skills } from "./skills.js";
 import { threads } from "./threads.js";
 import { vault } from "./vault.js";
 import { workspaces } from "./workspaces.js";
+// DALTON-HOOK(cli-update): register update command only when identity defines updateUrl
+import { updateCommands } from "../dalton/update.js";
 
-export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...layouts, ...models, ...apps, ...adminCatalog];
+export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...layouts, ...models, ...apps, ...adminCatalog, ...updateCommands];
 
 const DRIVE_COMMANDS = new Set<Command>([...drive, ...knowledge]);
 const DRIVE_MEMO_COMMANDS = new Set<Command>(driveMemo);
