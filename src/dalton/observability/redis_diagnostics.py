@@ -1470,8 +1470,12 @@ def evaluate_cluster_alerts(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
 
+    # Size alone asks nothing of anyone: alert only when writes were slow or timed out too.
     max_payload_bytes = int(cluster.get("max_payload_bytes_5m", 0) or 0)
-    if max_payload_bytes >= LARGE_PAYLOAD_ALERT_BYTES:
+    writes_suffered = int(cluster.get("total_slow_writes_5m", 0) or 0) or int(
+        cluster.get("total_timeout_errors_5m", 0) or 0
+    )
+    if max_payload_bytes >= LARGE_PAYLOAD_ALERT_BYTES and writes_suffered:
         alerts.append(
             {
                 "severity": "P3",
