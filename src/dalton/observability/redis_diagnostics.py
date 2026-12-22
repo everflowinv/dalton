@@ -1456,12 +1456,17 @@ def evaluate_cluster_alerts(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
         )
         p2_reasons.append(f"slowlog_ge_100ms={len(slow_over_100ms)}(max={max_slow_ms}ms)")
     if p2_reasons:
+        p2_label = (
+            "后端处理卡顿："
+            if all(r.startswith("loop_lag_ms=") for r in p2_reasons)
+            else "Redis 写入链路退化："
+        )
         alerts.append(
             {
                 "severity": "P2",
                 "code": "redis_diag_p2",
                 "reason": ",".join(p2_reasons),
-                "detail": "Redis 写入链路退化：" + "，".join(p2_reasons),
+                "detail": p2_label + "，".join(p2_reasons),
             }
         )
 

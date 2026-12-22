@@ -758,6 +758,25 @@ def test_multi_pid_aggregation_stale_cleanup_and_exporter_dedup(tmp_path: Path) 
     assert [a["code"] for a in third] == ["redis_diag_p2", "redis_diag_p3"]
 
 
+@pytest.mark.parametrize(
+    ("extra", "prefix"),
+    [
+        ({}, "后端处理卡顿："),
+        ({"max_pool_utilization": 0.9}, "Redis 写入链路退化："),
+    ],
+)
+def test_p2_detail_names_a_backend_stall_when_loop_lag_is_the_only_reason(
+    extra: dict[str, float], prefix: str
+) -> None:
+    summary = {"cluster": {"active_worker_count": 1, "max_loop_lag_60s_ms": 2506.4, **extra}, "server": None}
+    core = rd.evaluate_cluster_alerts(summary)
+    exported, _ = _load_ops_exporter().evaluate_redis_diag_alerts(summary, state={})
+    for alerts in (core, exported):
+        assert [a["code"] for a in alerts] == ["redis_diag_p2"]
+        assert alerts[0]["detail"].startswith(prefix)
+        assert "loop_lag_ms=2506.4" in alerts[0]["detail"]
+
+
 def test_everflow_default_ops_alert_transport_partial_cooldown_and_p1_p2_dedup(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

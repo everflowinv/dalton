@@ -989,11 +989,14 @@ export function evaluateRedisDiagAlerts(
   if (p2Reasons.length > 0) {
     const prevP2 = Number(state.p2LastSentAtMs ?? 0) || 0;
     if (prevP2 === 0 || nowMs - prevP2 >= REDIS_DIAG_P2_COOLDOWN_MS) {
+      const p2Label = p2Reasons.every((r) => r.startsWith("loop_lag_ms="))
+        ? "后端处理卡顿："
+        : "Redis 写入链路退化：";
       alerts.push({
         severity: "P2",
         code: "redis_diag_p2",
         reason: p2Reasons.join(","),
-        detail: `Redis 写入链路退化：${p2Reasons.join("，")}`,
+        detail: `${p2Label}${p2Reasons.join("，")}`,
       });
       nextState.p2LastSentAtMs = nowMs;
       if (slowEntries.length > 0) {

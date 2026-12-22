@@ -1556,11 +1556,16 @@ def _evaluate_redis_diag_alerts_with_patches(
         prev_p2_ts = float(cur_state.get("p2_last_sent_ts", 0.0) or 0.0)
         if not prev_p2_ts or (now_ts - prev_p2_ts) >= p2_cooldown_seconds:
             p2_patch = {"p2_last_sent_ts": now_ts, **p2_slowlog_patch}
+            p2_label = (
+                "后端处理卡顿："
+                if all(r.startswith("loop_lag_ms=") for r in p2_reasons)
+                else "Redis 写入链路退化："
+            )
             alerts.append(
                 {
                     "severity": "P2",
                     "code": "redis_diag_p2",
-                    "detail": "Redis 写入链路退化：" + "，".join(p2_reasons),
+                    "detail": p2_label + "，".join(p2_reasons),
                     "_state_update": p2_patch,
                 }
             )
