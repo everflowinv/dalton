@@ -8,7 +8,13 @@ function validateServer(value) {
   return value;
 }
 
-export function validateIdentity({ packageName, command, aliases = [], displayName, namespace, defaultServer }) {
+// DALTON-HOOK(cli-update): validate optional HTTPS-only updateUrl for release CLI builds
+function validateUpdateUrl(value) {
+  if (!validateServer(value).startsWith("https://")) throw new Error("Expected an https update URL");
+  return value;
+}
+
+export function validateIdentity({ packageName, command, aliases = [], displayName, namespace, defaultServer, updateUrl }) {
   if (!Array.isArray(aliases)) throw new Error("Expected a list of aliases");
   const names = [command, ...aliases];
   if (new Set(names).size !== names.length ||
@@ -26,7 +32,10 @@ export function validateIdentity({ packageName, command, aliases = [], displayNa
       (!upstream && names.some(name => name === "la" || name === "langalpha"))) {
     throw new Error("Choose a separate package, command names and credential namespace");
   }
-  return { packageName, command, aliases, displayName, namespace, defaultServer: validateServer(defaultServer) };
+  const result = { packageName, command, aliases, displayName, namespace, defaultServer: validateServer(defaultServer) };
+  // DALTON-HOOK(cli-update): include updateUrl only when explicitly declared
+  if (updateUrl !== undefined) result.updateUrl = validateUpdateUrl(updateUrl);
+  return result;
 }
 
 export const identity = validateIdentity(JSON.parse(readFileSync(new URL("../sandbox/identity.json", import.meta.url))));

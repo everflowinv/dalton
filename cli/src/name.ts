@@ -4,6 +4,8 @@ import identity from "../sandbox/identity.json" with { type: "json" };
 // Only the spelling of a hint depends on argv or the shim. Neither can
 // select a different distribution, server default or credential store.
 export const { command, aliases = [], displayName, namespace, defaultServer: sourceServer } = identity;
+// DALTON-HOOK(cli-update): expose optional updateUrl from identity when configured
+export const updateUrl: string | undefined = (identity as { updateUrl?: string }).updateUrl;
 export const programs = [command, ...aliases];
 // Keep the original variables for existing installations. A new namespace
 // must never pick up another tool's generic NAME_TOKEN or NAME_URL.

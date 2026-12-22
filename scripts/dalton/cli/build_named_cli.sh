@@ -7,7 +7,8 @@
 #
 # Release assets: dalton-core (scripts/standalone/cli/identity.json) and
 # dalton-everflow (scripts/dalton/cli/identity.everflow.json); users rename the
-# file to `dalton` when installing.
+# file to `dalton` when installing. A build given a file name updates itself from
+# the asset of that name on the latest Release.
 set -euo pipefail
 
 usage() {
@@ -67,6 +68,12 @@ fi
   cd "$CLI_DIR"
   # The identity file alone decides the default server baked into the build.
   unset DALTON_CLI_DEFAULT_SERVER
+  if [[ -n "${4:-}" ]]; then
+    node -e 'const fs = require("fs"); const [from, to, updateUrl] = process.argv.slice(1);
+      fs.writeFileSync(to, JSON.stringify({ ...JSON.parse(fs.readFileSync(from, "utf8")), updateUrl }));' \
+      "$IDENTITY_FILE" "${TMP_DIR}/identity.json" "https://github.com/everflowinv/dalton/releases/latest/download/${NAME}"
+    IDENTITY_FILE="${TMP_DIR}/identity.json"
+  fi
   node scripts/configure.mjs "$IDENTITY_FILE"
   pnpm install --frozen-lockfile
   pnpm run build
