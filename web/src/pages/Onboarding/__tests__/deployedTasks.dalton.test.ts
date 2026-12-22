@@ -1,6 +1,5 @@
-// DALTON-HOOK(onboarding-tasks): Dalton does not ship the desktop app, so its
-// download task never reaches the getting-started checklist; in a browser the
-// list (and with it the count and the progress ring) is six tasks.
+// DALTON-HOOK(onboarding-tasks): in a browser the getting-started checklist offers
+// the apps' download page when the build has one, and leaves the task out otherwise.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -14,18 +13,7 @@ describe('Dalton getting-started tasks', () => {
     vi.resetModules();
   });
 
-  it('hides the desktop-app download task in DEPLOYED_TASKS even when DESKTOP_DOWNLOAD_URL is /download', async () => {
-    vi.stubEnv('VITE_HOST_MODE', 'oss');
-    vi.stubEnv('VITE_BRAND_MARK', 'everflow');
-    vi.resetModules();
-
-    const { DEPLOYED_TASKS, GETTING_STARTED_TASKS } = await import('../registry');
-    // DALTON-HOOK(native-clients): GETTING_STARTED_TASKS now carries /download; DEPLOYED_TASKS still excludes desktopApp
-    expect(GETTING_STARTED_TASKS.find((t) => t.id === 'desktopApp')?.to).toBe('/download');
-    expect(DEPLOYED_TASKS.some((t) => t.id === 'desktopApp')).toBe(false);
-  });
-
-  it('offers six tasks in a browser in oss mode', async () => {
+  it('offers the download page in a browser, done once it is opened', async () => {
     vi.stubEnv('VITE_HOST_MODE', 'oss');
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
@@ -38,18 +26,29 @@ describe('Dalton getting-started tasks', () => {
       'createWorkspace',
       'firstChat',
       'models',
+      'desktopApp',
     ]);
+    const task = DEPLOYED_TASKS.find((t) => t.id === 'desktopApp');
+    expect(task).toMatchObject({ to: '/download', external: true, titleKey: 'sidebar.downloadApps' });
+    expect(task?.doneWhen).toBeUndefined();
   });
 
-  it('skips rendering null-destination tasks and excludes desktopApp from DEPLOYED_TASKS in Dalton build', async () => {
+  it('leaves the task out of a Core build that names no download page', async () => {
+    vi.stubEnv('VITE_HOST_MODE', 'oss');
+    vi.stubEnv('VITE_DALTON_PROFILE', 'core');
+    vi.stubEnv('VITE_DOWNLOAD_URL', '');
+    vi.resetModules();
+
+    const { DEPLOYED_TASKS } = await import('../registry');
+    expect(DEPLOYED_TASKS.some((t) => t.id === 'desktopApp')).toBe(false);
+  });
+
+  it('skips rendering null-destination tasks', async () => {
     vi.stubEnv('VITE_HOST_MODE', 'oss');
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
-    const { GETTING_STARTED_TASKS: daltonTasks, DEPLOYED_TASKS: daltonDeployed } = await import('../registry');
-    const desktopDef = daltonTasks.find((t) => t.id === 'desktopApp');
-    expect(desktopDef?.to).toBe('/download');
-    expect(daltonDeployed.some((t) => t.id === 'desktopApp')).toBe(false);
+    const { GETTING_STARTED_TASKS: daltonTasks } = await import('../registry');
 
     const { GettingStartedSection } = await import('../engine/GettingStarted');
     const onSelect = vi.fn<(def: GettingStartedTaskDef) => void>();

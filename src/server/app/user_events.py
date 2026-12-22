@@ -102,6 +102,9 @@ async def _read_snapshot(user_id: str, shared: SharedFeed | None = None) -> dict
         }
         (live if r["branch"] == "live" else unseen).append(entry)
 
+    from src.dalton.database.thread_seen import add_run_origin  # DALTON-HOOK(badge-origin)
+    await add_run_origin([*live, *unseen])  # DALTON-HOOK(badge-origin)
+
     # SQL already capped the unseen branch at _UNSEEN_CAP + 1, newest first;
     # re-sort because UNION ALL guarantees no ordering across the branches.
     unseen.sort(key=lambda e: e["run_seq"], reverse=True)

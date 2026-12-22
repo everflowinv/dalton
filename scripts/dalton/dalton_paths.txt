@@ -367,6 +367,7 @@ web/src/packs/finance/dalton/
 web/examples/packs/example/slots/filePanel.tsx
 web/examples/packs/example/locales/copy.json
 # Lane 821 (native-clients): Dalton client profile helper and tests.
+desktop/src/daltonMarkAllRead.js
 desktop/src/daltonProfile.js
 desktop/scripts/dalton-build.mjs
 desktop/scripts/dalton-outage.js

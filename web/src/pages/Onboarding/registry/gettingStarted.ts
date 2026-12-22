@@ -1,5 +1,6 @@
 import packParts from 'virtual:packs/onboarding';
 import { DESKTOP_DOWNLOAD_URL, PLATFORM_URL } from '@/config/supportLinks';
+import { CLIENT_DOWNLOAD_TASK } from '@/lib/dalton/clientDownloadEntry'; // DALTON-HOOK(native-clients)
 import { COMPUTERS_SETTINGS_URL, openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { offeredSlot } from '@/packs/offered';
 import type { GettingStartedTaskDef } from './types';
@@ -41,11 +42,11 @@ const BASE_TASKS = [
     id: 'desktopApp' as const,
     titleKey: 'onboarding.gettingStarted.tasks.desktopApp.title',
     descKey: 'onboarding.gettingStarted.tasks.desktopApp.desc',
-    // DALTON-HOOK(help): null in Dalton builds; filtered out in DEPLOYED_TASKS and GettingStarted
     to: DESKTOP_DOWNLOAD_URL,
     external: true,
     offeredOn: 'browser' as const,
     doneWhen: 'inDesktopApp' as const,
+    ...CLIENT_DOWNLOAD_TASK, // DALTON-HOOK(native-clients)
   }] : []),
   {
     id: 'remoteControl',

@@ -114,7 +114,8 @@
       "unavailableTitle": "公司查重暂不可用"
     },
     "activity": "活动时间",
-    "custom": "自定义"
+    "custom": "自定义",
+    "markAllRead": "全部标为已读"
   },
   "sharedWorkspace": {
     "reviewOthersTurn": "只有发送这一轮的成员可以申请人工复核。请去掉该选项后再提交反馈。",

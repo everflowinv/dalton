@@ -1,6 +1,6 @@
 {
   "404.md": "cc6564d8f365e6c1a8400fcc7f3b3abf7e642e921e03ed6b60428f74f828c9b9",
-  "changelog.mdx": "fcb75ea396b4db406882b94170bc8c4b43fec84bc25ae59ec221f39cfd52fe3a",
+  "changelog.mdx": "5809dcac566b02d98bc3b027c0971473c56438d6f3a0e14609b7cefda81f2c13",
   "compare/automation-or-wakeup.mdx": "a770e5661b29de97dfad70b0ec0dc48c6b0a9eac67f2453489d17baf9dec5312",
   "compare/chief-of-staff-or-analyst.mdx": "36d996b7ec1cafbcff378a28f2d2f1f050d61f142d93b777298051eaeb96579c",
   "compare/memory-memo-or-scratchpad.mdx": "1691dee5d323ea6a6484cd64769eb22636c72834b1b3636231049e2c72dbf26c",
@@ -32,7 +32,7 @@
   "explore/valuation-models.mdx": "d2667196d6bb7446ebed61bd19aee70e9b471dcb5bc5269671c358584b18cd6d",
   "faq.mdx": "f45918d367008a2d97ca53fb57d24afd26c44f03f22868b0c8c4aa4052887003",
   "get-started/admin-integrations.mdx": "fba6c84fe4a807e0191f9860477631a931f32a35c318f98c4ef3dade19dbb20d",
-  "get-started/apps.mdx": "04160fe328ce240577961e870ca4fe5d06961259dc1122f87be1f2553b6d0cb2",
+  "get-started/apps.mdx": "e9e1ba0c24554f47307e052cc38f4361cd3d225cd1a55bf42808adec2707c14d",
   "get-started/cli.mdx": "95a18133adbadff3e52e903c050df29ef6b9d65bf102d94ae88169f84015d2ba",
   "get-started/connect-ai-clients.mdx": "1a0f22030fb36453ec2f55b0ae28cd449dd2d5ffec5cb8bb0a09a3b00f88831d",
   "get-started/first-use.mdx": "40178235f8798ac501b87dc8c8c79e45c652406a6bc4d76ac16af782b4fc5ba9",
@@ -40,5 +40,5 @@
   "get-started/standalone-core.mdx": "3547e31e450632389e6ed108be4ed03872680a2bf158d09ee7a4265df3123721",
   "get-started/what-is-everflow.mdx": "4754587c9755055c6fd62323fc995bbd1200db52d7fb0ca09b482c1355a50ce8",
   "index.mdx": "b869d844c51d02ca5d4d419b1217b9037cac8c2078c6fc6268896f8061704309",
-  "whats-new.mdx": "e3ab4d71ec6ac01f3a80e3a400086731ccbc28e04d19485d922d830ef3c866ef"
+  "whats-new.mdx": "fdffca0e204570af090361659998a18c2dbd1f7735a10a9a58f89ee1f40a52c9"
 }

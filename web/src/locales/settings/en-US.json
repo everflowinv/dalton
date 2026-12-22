@@ -478,6 +478,7 @@
       "title": "Agent",
       "running": "Running",
       "needsInput": "Needs input",
+      "markAllRead": "Mark all read",
       "finished": "Finished",
       "untitled": "Untitled thread",
       "empty": "Nothing running or waiting for you.",

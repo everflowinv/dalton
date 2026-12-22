@@ -246,6 +246,17 @@ describe('the icon\'s menu', () => {
     return { get: () => current, menu, ran }
   }
 
+  // DALTON-HOOK(mark-all-read)
+  test('Mark all read sits under Open while the page offers it', () => {
+    let marked = 0
+    const current = settings.normalize({})
+    const menu = (markAllRead) => trayMenuTemplate(current, { traits: MAC, appName: 'Dalton', markAllRead, actions: { markAllRead: () => { marked += 1 } } })
+    assert.ok(!labels(menu(null)).includes('Mark all read'))
+    assert.equal(menu('Mark all read')[1].label, 'Mark all read')
+    menu('Mark all read')[1].click()
+    assert.equal(marked, 1)
+  })
+
   test('what is in the menu bar, the layout, the panel\'s sections; each click edits the settings', () => {
     const s = editable({ menubar: { items: [{ kind: 'stock', symbol: 'NVDA' }, { kind: 'portfolio' }], style: 'rotate' } })
     const menu = s.menu(MAC)

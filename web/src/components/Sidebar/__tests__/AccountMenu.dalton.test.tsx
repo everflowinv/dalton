@@ -52,6 +52,21 @@ describe('AccountMenu help links in Dalton build', () => {
     }
   });
 
+  it.each([
+    ['everflow', '', '/download'],
+    ['core', 'https://core.example.com/apps', 'https://core.example.com/apps'],
+    ['core', '', null],
+  ])('offers the apps download page under Help (%s, %s)', async (profile, url, expected) => {
+    vi.stubEnv('VITE_DALTON_UI', 'true');
+    vi.stubEnv('VITE_DALTON_PROFILE', profile);
+    vi.stubEnv('VITE_DOWNLOAD_URL', url);
+    vi.resetModules();
+
+    const { default: AccountMenu } = await import('../AccountMenu');
+    renderWithProviders(<AccountMenu />);
+    expect(screen.queryByRole('link', { name: /Download apps/ })?.getAttribute('href') ?? null).toBe(expected);
+  });
+
   it('offers only the runtime contact address under Help and follows a public-config update', async () => {
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     // A build-time address stays out of Help; only the running deployment's address shows.

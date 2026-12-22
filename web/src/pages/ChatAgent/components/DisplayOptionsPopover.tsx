@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { BOTS_FEATURE } from '@/hooks/useBots';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { MarkAllReadButton } from '@/lib/dalton/MarkAllReadButton'; // DALTON-HOOK(mark-all-read)
 import { DisplayOptionsButton } from './DisplayOptionsTrigger';
 import {
   setNavPrefs,
@@ -138,6 +139,8 @@ export function NavDisplayOptionsPopover({ open, onOpenChange }: ControlledPopov
           onSelect={(c) => setNavPrefs({ botThreadsIn: c })}
         />
       )}
+      {/* DALTON-HOOK(mark-all-read) */}
+      <MarkAllReadButton label={t('workspaces:workspace.markAllRead')} />
     </DisplayOptionsPopover>
   );
 }

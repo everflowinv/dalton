@@ -260,10 +260,11 @@ export interface DesktopBridge {
   /** Remove these threads' notifications, once read anywhere. */
   clearNotifications?(ids: string[]): void;
   /** Dock badge and dock menu / jump list. `count` is unread plus needs-input threads. */
-  setAttention?(attention: { count: number; threads: AttentionThread[] }): void;
+  setAttention?(attention: { count: number; threads: AttentionThread[]; markAllRead?: string }): void; // DALTON-HOOK(mark-all-read)
   /** A notification's "Mark as read" button. Opening is handled by the shell. */
   onNotificationAction?(
-    callback: (action: { id: string; action: 'mark-read'; path: string }) => void,
+    // DALTON-HOOK(mark-all-read): the Dock and tray menus' Mark All as Read, which names no thread
+    callback: (action: { id: string; action: 'mark-read' | 'mark-all-read'; path: string }) => void,
   ): () => void;
   /** Declare which menu commands this page handles; the shell enables only those. */
   setMenuCommands?(commands: DesktopMenuCommand[]): void;
@@ -721,12 +722,12 @@ export function clearDesktopNotifications(ids: string[]): void {
   if (ids.length) fire('clearNotifications', ids);
 }
 
-export function desktopSetAttention(attention: { count: number; threads: AttentionThread[] }): void {
+export function desktopSetAttention(attention: { count: number; threads: AttentionThread[]; markAllRead?: string }): void { // DALTON-HOOK(mark-all-read)
   fire('setAttention', attention);
 }
 
 export function onNotificationAction(
-  callback: (action: { id: string; action: 'mark-read'; path: string }) => void,
+  callback: (action: { id: string; action: 'mark-read' | 'mark-all-read'; path: string }) => void, // DALTON-HOOK(mark-all-read)
 ): () => void {
   return listen('onNotificationAction', callback);
 }
