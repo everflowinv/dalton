@@ -429,9 +429,8 @@ class AgentBuilder:
         subagent_switch: SubagentSwitchReader | None = None,
         window_coverage: WindowCoverage | None = None,
         cancel_notices: CancelNotices | None = None,
-        # DALTON-HOOK(colleague-dispatch): workspace owner identity and tail-turn tool trimming
+        # DALTON-HOOK(colleague-dispatch): workspace owner identity
         workspace_owner_id: str | None = None,
-        tail_turn_no_new_work: bool = False,
         computers: ComputerReach | None = None,
         claude_code_launcher: "Callable[..., Launcher] | None" = None,
         thread_history: HistoryFiles | None = None,
@@ -552,11 +551,9 @@ class AgentBuilder:
         # Compute short thread ID for thread-scoped storage
         short_thread_id = thread_id[:8] if thread_id else ""
         # A wakeup belongs to a thread, so a build outside one has none.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation do not bind schedule_wakeup
         wakeups_on = (
             bool(thread_id)
             and self.config.feature_enabled("wakeups")
-            and not tail_turn_no_new_work
         )
 
         preview_owner = project.workspace_id if project else None
@@ -739,7 +736,6 @@ class AgentBuilder:
                 and thread_id
                 and user_id
                 and folder_workspace_id
-                and not tail_turn_no_new_work
             )
             else None
         )
@@ -1216,7 +1212,7 @@ class AgentBuilder:
         subagents: list[dict[str, Any]] = []
         compiler: Any = None
         _attach_check_language: Any = None
-        if not disable_subagents and not tail_turn_no_new_work:
+        if not disable_subagents:
             compiler = subagent_compiler(
                 self.config,
                 sandbox=sandbox,
@@ -1270,8 +1266,7 @@ class AgentBuilder:
         background_middleware = BackgroundSubagentMiddleware(
             timeout=background_timeout,
             subagent_types=frozenset(spec["name"] for spec in subagents),
-            # DALTON-HOOK(colleague-dispatch): disable background subagent spawning on tail turns
-            enabled=not disable_subagents and not tail_turn_no_new_work,
+            enabled=not disable_subagents,
             registry=_bg_registry,
             checkpointer=checkpointer,
             namespace_owner=namespace_owner,
@@ -1808,7 +1803,7 @@ class AgentBuilder:
                 compile_on=compile_on,  # DALTON-HOOK(subagent-quota-fallback)
                 claude_code_on=claude_code_subagent if claude_code_launcher is not None else None,
             )
-            if not disable_subagents and not tail_turn_no_new_work
+            if not disable_subagents
             else None
         )
 

@@ -32,7 +32,6 @@ from src.server.agent_files.db_json_route import (
 from harness.core.sandbox.livefs_mount import CallContext
 # DALTON-HOOK(colleague-dispatch): colleague writable workspace resolution for channel settings
 from src.dalton import sharing as dalton_sharing
-from src.dalton.settings import is_colleague_dispatch_enabled
 from src.server.database import workspace as workspace_db
 from src.server.services.user_data_io import parse_json, serialize_json
 from src.server.utils.pg_sanitize import normalize_uuid
@@ -354,7 +353,7 @@ async def _get_writable_workspace_names(
 ) -> dict[str, str]:
     id_list = list(workspace_ids) if workspace_ids is not None else None
     names = dict(await workspace_db.get_workspace_names(user_id, id_list))
-    if not is_colleague_dispatch_enabled():
+    if not dalton_sharing._sharing_auth_enabled():
         return names
     if id_list is not None:
         seen: set[str] = set()
@@ -364,9 +363,7 @@ async def _get_writable_workspace_names(
                 continue
             seen.add(ws_id)
             try:
-                ws = await dalton_sharing.require_workspace_access(
-                    ws_id, user_id, channel="web", need="write"
-                )
+                ws = await dalton_sharing.require_workspace_access(ws_id, user_id)
             except (HTTPException, Exception):
                 continue
             if isinstance(ws, dict) and ws.get("name") is not None:
@@ -386,11 +383,11 @@ async def _get_writable_workspace_names(
             ws_id = normalize_uuid(ws.get("workspace_id"))
             if not ws_id or ws_id in names:
                 continue
-            if ws.get("web_access") != "rw" and ws.get("access") != "rw":
+            if not bool(ws.get("shared", True)):
                 continue
             try:
                 checked = await dalton_sharing.require_workspace_access(
-                    ws_id, user_id, channel="web", need="write", workspace=dict(ws)
+                    ws_id, user_id, workspace=dict(ws)
                 )
             except (HTTPException, Exception):
                 continue

@@ -315,11 +315,9 @@ def _colleague_workspace_line(ws: dict[str, Any]) -> str:
         or one_line(ws.get("owner_email"), _TITLE_CHARS)
         or "colleague"
     )
-    cos_access = str(ws.get("cos_access") or "ro")
-    access_label = "read-only" if cos_access == "ro" else "read-write"
     facts = [
         f"owner: {owner_label}",
-        f"access: {cos_access} ({access_label})",
+        "access: shared (read-write)",
         f"workspace_id `{ws['workspace_id']}`",
     ]
     return f"- {name}{f': {described}' if described else ''} ({', '.join(facts)})"

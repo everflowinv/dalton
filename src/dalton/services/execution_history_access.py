@@ -27,7 +27,6 @@ from psycopg.rows import dict_row
 
 from src.dalton import sharing as sharing_mod
 from src.server.database import conversation as conv_db
-from src.server.database.home_workspace import is_reserved_row
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
 
@@ -106,8 +105,6 @@ async def _resolve_workspace_for_caller(
         await sharing_mod.require_workspace_access(
             workspace_id,
             user_id,
-            channel="web",
-            need="read",
             workspace=ws,
             conn=conn,
         )
@@ -170,7 +167,6 @@ async def _resolve_thread_access_for_caller(
         await sharing_mod.require_thread_access(
             thread_id,
             uid,
-            channel="web",
             need="read",
             conn=conn,
             owner_id=thread_owner or None,
@@ -180,23 +176,10 @@ async def _resolve_thread_access_for_caller(
     except (HTTPException, PermissionError):
         return False, None
 
-    # Thread is readable on web; independently decide whether workspace_id is
-    # returnable.
+    # Thread is readable; independently decide whether workspace_id is returnable.
     if ws_status in ("deleted", "unbound"):
         return True, None
     if ws_owner == uid:
-        return True, ws_id
-
-    # Live colleague workspace: allow workspace_id when web workspace read is
-    # granted OR when the web thread_only workspace shell rule applies
-    # (colleague_dispatch enabled, caller initiated the thread, non-reserved).
-    if (
-        sharing_mod._sharing_auth_enabled()
-        and sharing_mod.is_colleague_dispatch_enabled()
-        and uid == thread_owner
-        and thread_owner != ws_owner
-        and not is_reserved_row(ws_dict)
-    ):
         return True, ws_id
 
     resolved_ws = await _resolve_workspace_for_caller(

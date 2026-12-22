@@ -226,9 +226,8 @@ async def build_agent_graph_with_session(
     subagent_switch: SubagentSwitchReader | None = None,
     window_coverage: WindowCoverage | None = None,
     cancel_notices: CancelNotices | None = None,
-    # DALTON-HOOK(colleague-dispatch): workspace owner identity and tail-turn tool trimming
+    # DALTON-HOOK(colleague-dispatch): workspace owner identity
     workspace_owner_id: str | None = None,
-    tail_turn_no_new_work: bool = False,
     # DALTON-HOOK(dalton-tools): mount automation-only Dalton tools only on automation turns
     is_automation_turn: bool = False,
     reached_computers: set[str] | None = None,
@@ -462,15 +461,10 @@ async def build_agent_graph_with_session(
             subagent_switch=subagent_switch,
             window_coverage=window_coverage,
             cancel_notices=cancel_notices,
-            # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and tail_turn_no_new_work
+            # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id
             **(
                 {"workspace_owner_id": workspace_owner_id}
                 if workspace_owner_id is not None
-                else {}
-            ),
-            **(
-                {"tail_turn_no_new_work": tail_turn_no_new_work}
-                if tail_turn_no_new_work
                 else {}
             ),
             computers=computers,

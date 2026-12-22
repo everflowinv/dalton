@@ -47,18 +47,17 @@ async def test_owner_fast_path_skips_require_workspace_access(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("auth_mode", ["supabase", "local"])
 @pytest.mark.parametrize(
-    "web_access,caller_tier,expected_status",
+    "shared,caller_tier,expected_status",
     [
-        ("rw", "internal", None),
-        ("ro", "internal", 403),
-        ("hidden", "internal", 404),
-        ("rw", "external", 404),
+        (True, "internal", None),
+        (False, "internal", 404),
+        (True, "external", 404),
     ],
 )
 async def test_sharing_on_colleague_write_matrix(
     monkeypatch: pytest.MonkeyPatch,
     auth_mode: str,
-    web_access: str,
+    shared: bool,
     caller_tier: str,
     expected_status: int | None,
 ) -> None:
@@ -79,12 +78,13 @@ async def test_sharing_on_colleague_write_matrix(
         "classify_owner_tier",
         create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
     )
+    level = "rw" if shared else "hidden"
     monkeypatch.setattr(
         dalton_sharing,
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"web_access": web_access, "cos_access": "hidden"},
+            return_value={"shared": shared, "web_access": level, "cos_access": level},
         ),
     )
 

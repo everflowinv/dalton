@@ -714,8 +714,6 @@ async def resolve_and_verify_file_delete_workspace(
         verified_ws = await require_workspace_access(
             target_ws,
             uid,
-            channel="web",
-            need="write",
             workspace=ws_row,
         )
     else:

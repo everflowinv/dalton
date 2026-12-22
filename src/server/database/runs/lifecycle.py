@@ -522,21 +522,12 @@ async def start_run(
                     if _has_explicit_internal
                     else bool(_query_type == "system" and _report_source)
                 )
-                locked_tail_turn = await lock_run_workspace(
+                await lock_run_workspace(
                     conn,
                     thread_id,
                     turn_user_id=user_id,
-                    origin_channel=_meta.get("origin_channel"),
-                    is_tail_turn=bool(_meta.get("tail_turn_no_new_work")),
                     wakeup_notice_ids=_meta.get("wakeup_notice_ids"),
-                    query_type=_query_type,
-                    report_source=_report_source,
-                    retry_of_run_id=retry_of_run_id or _meta.get("retry_of_run_id"),
-                    is_internal_dispatch=_is_internal_dispatch,
-                    run_metadata=_meta if isinstance(metadata, dict) else None,
                 )
-                if locked_tail_turn and not isinstance(metadata, dict):
-                    metadata = {**(metadata or {}), "tail_turn_no_new_work": True}
 
                 # DALTON-HOOK(personal-integrations): refuse run start inside START txn while personal data purge is active
                 from src.dalton.services.purge_fence import assert_thread_not_purging_tx

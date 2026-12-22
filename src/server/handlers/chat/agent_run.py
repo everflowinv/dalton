@@ -348,7 +348,6 @@ async def astream_agent_workflow(
         user_id=user_id,
         workspace_owner_id=workspace_owner_id,
     )
-    tail_turn_no_new_work = bool((run_metadata or {}).get("tail_turn_no_new_work"))
     origin_channel = str((run_metadata or {}).get("origin_channel") or "web")
     start_time = time.time()
     handler = None
@@ -1098,11 +1097,6 @@ async def astream_agent_workflow(
                     ),
                     runs_in=home.moved_off,
                 )
-                # DALTON-HOOK(colleague-dispatch): promote to tail_turn_no_new_work when START lock re-check admitted a tail turn after revocation
-                if getattr(run_handle, "tail_turn_no_new_work", False):
-                    tail_turn_no_new_work = True
-                    if isinstance(run_metadata, dict):
-                        run_metadata["tail_turn_no_new_work"] = True
                 upload_claims.mark_admitted()
                 await comments.admitted()
         if not is_checkpoint_replay:
@@ -1329,7 +1323,7 @@ async def astream_agent_workflow(
         # agent build mounts the workspace's memory off it, the post-turn
         # reconcile materialises that folder's skills, and the run's own task
         # binds it for the path layer.
-        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and tail_turn_no_new_work to agent build
+        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to agent build
         inputs = await AgentInputs.read(
             session,
             identity=identity,
@@ -1463,11 +1457,6 @@ async def astream_agent_workflow(
                         run_id=run_id,
                         turn_index=run_handle.turn_index,
                     )
-                ),
-                **(
-                    {"tail_turn_no_new_work": True}
-                    if tail_turn_no_new_work
-                    else {}
                 ),
                 is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
                 turn_context=turn_context,
@@ -1752,7 +1741,6 @@ async def astream_agent_workflow(
                 else {}
             ),
             **({"dalton_unattended_turn": True} if _is_unattended_for_subagents else {}),
-            **({"tail_turn_no_new_work": True} if tail_turn_no_new_work else {}),
             **(
                 {"has_personal_integration_data": True}
                 if thread_is_personal_private

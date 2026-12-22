@@ -218,7 +218,7 @@ async def _colleague_workspace_readable(
 
     try:
         await require_workspace_access(
-            str(workspace_id), caller, channel="web", need="read", conn=conn
+            str(workspace_id), caller, conn=conn
         )
     except HTTPException:
         return False

@@ -827,7 +827,6 @@ async def _handle_send_message(
             and str(workspace_owner_id_meta) != str(user_id)
         )
         origin_channel = "web"
-        is_tail_turn = False
         # A turn naming Home's id, or any turn on a thread in Home, runs in
         # Home. The workspace guard comes first: it pairs with the thread
         # guard above. Home is bound once the admission gates below pass.
@@ -839,13 +838,12 @@ async def _handle_send_message(
         )
 
         try:
-            workspace, origin_channel, is_tail_turn = (
+            workspace, origin_channel = (
                 await resolve_colleague_turn_admission(
                     user_id=user_id,
                     workspace_id=workspace_id,
                     thread_id=thread_id,
                     request=request,
-                    thread_meta=thread_meta,
                     is_existing_colleague_thread=is_existing_colleague_thread,
                     is_internal=is_internal,
                     is_dispatch=is_dispatch,
@@ -1233,7 +1231,7 @@ async def _handle_send_message(
         "Content-Location": f"/api/v1/threads/{thread_id}/messages/stream?run_id={run_id}",
     }
 
-    # DALTON-HOOK(colleague-dispatch): pass origin_channel, tail_turn_no_new_work, and workspace_owner_id into run metadata & configurable.
+    # DALTON-HOOK(colleague-dispatch): pass origin_channel and workspace_owner_id into run metadata & configurable.
     # DALTON-HOOK(automation-effort): propagate automation_source_execution_id (not scheduler firing automation_execution_id) and two-state effort to continuation/retry run_meta
     run_meta: dict[str, object] = {}
     if automation_run_ctx:
@@ -1246,21 +1244,15 @@ async def _handle_send_message(
         run_meta["origin_dispatch_gen"] = request.origin_dispatch_gen
     if is_colleague_turn:
         run_meta["origin_channel"] = origin_channel
-        # Retries carry their notices too: START decides from the ledger
-        # whether the retry is a resumable continuation or new work.
         wakeup_notice_ids = extract_wakeup_notice_ids(request)
         if wakeup_notice_ids:
             run_meta["wakeup_notice_ids"] = wakeup_notice_ids
-        if is_tail_turn:
-            run_meta["tail_turn_no_new_work"] = True
 
     extra_cfg = _automation_configurable(request)
     if is_colleague_turn:
         extra_cfg = dict(extra_cfg or {})
         extra_cfg["workspace_owner_id"] = ws_owner_id
         extra_cfg["origin_channel"] = origin_channel
-        if is_tail_turn:
-            extra_cfg["tail_turn_no_new_work"] = True
     # DALTON-HOOK(account-defaults)
     from src.dalton.turn_origin import apply_turn_origin_tags
 
@@ -1815,7 +1807,6 @@ async def replay_thread_messages(
                 await require_thread_access(
                     thread_id,
                     x_user_id,
-                    channel="web",
                     need="read",
                     owner_id=rows.owner_id,
                     workspace_owner_id=rows.workspace_owner_id,

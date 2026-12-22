@@ -119,7 +119,6 @@ async def filter_visible_rows(
                 await sharing.require_thread_access(
                     clean["thread_id"],
                     caller,
-                    channel="web",
                     need="read",
                     conn=conn,
                 )

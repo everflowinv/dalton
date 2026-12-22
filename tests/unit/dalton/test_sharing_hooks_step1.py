@@ -132,7 +132,7 @@ async def test_authorize_thread_read_local_sharing_on_allows_colleague_read(
     await sharing_hooks.authorize_thread_read(
         "th-1", "caller-a", thread_access_fn=ta_stub
     )
-    req_stub.assert_awaited_once_with("th-1", "caller-a", channel="web", need="read")
+    req_stub.assert_awaited_once_with("th-1", "caller-a", need="read")
     ta_stub.assert_not_awaited()
 
 
@@ -355,7 +355,7 @@ async def test_authorize_workspace_read_for_listing_local_sharing_and_dispatch(
     assert owner_filter is None
     wa_stub.assert_awaited_once_with(ws, "caller-a")
 
-    # Sharing on + dispatch on + hidden workspace + caller has threads -> owner_filter=caller-a
+    # Sharing on + unshared workspace (404) -> propagates 404 (no creator thread_only listing)
     _set_profile_mode(
         monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
     )
@@ -366,21 +366,6 @@ async def test_authorize_workspace_read_for_listing_local_sharing_and_dispatch(
             dalton_sharing.require_workspace_access,
             side_effect=HTTPException(status_code=404, detail="Workspace not found"),
         ),
-    )
-    monkeypatch.setattr(
-        sharing_hooks.conv_db,
-        "user_has_threads_in_workspace",
-        create_autospec(sharing_hooks.conv_db.user_has_threads_in_workspace, return_value=True),
-    )
-    res_ws2, owner_filter2 = await sharing_hooks.authorize_workspace_read_for_listing(
-        ws, "ws-b", "caller-a", db_get_workspace=db_get_stub, workspace_access_fn=wa_stub
-    )
-    assert res_ws2 is ws
-    assert owner_filter2 == "caller-a"
-
-    # Sharing on + dispatch off + hidden workspace -> propagates 404
-    _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=False
     )
     with pytest.raises(HTTPException) as exc:
         await sharing_hooks.authorize_workspace_read_for_listing(

@@ -842,8 +842,6 @@ async def verify_workspace_access(
         return await require_workspace_access(
             ws,
             cleaned_user,
-            channel=channel or "cos",
-            need=need or "read",
         )
 
     raise HTTPException(

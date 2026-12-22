@@ -689,15 +689,6 @@ def resolve_runtime_boolean_setting(
     return parse_env_bool(raw)
 
 
-def is_colleague_dispatch_enabled() -> bool:
-    """Whether colleague workspace task dispatch & questioning (d020) is enabled.
-
-    Requires ``CapabilityId.COLLEAGUE_SHARING`` to be active in addition to the
-    dispatch toggle (§2.3, §5.2.4).
-    """
-    return resolve_runtime_boolean_setting("DALTON_COLLEAGUE_DISPATCH_ENABLED")
-
-
 def is_computer_cli_tokens_enabled() -> bool:
     """Whether #656's per-computer CLI tokens (`lac1.*`) are enabled (sync3 B9)."""
     env_flag = os.getenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED")

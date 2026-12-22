@@ -128,8 +128,6 @@ class RunHandle:
     # The ``pending_input`` stamp a failure or a stop before the graph took
     # this attempt's input records on its row; empty when /retry should replay.
     pending_input: Dict[str, Any] = field(default_factory=dict)
-    # DALTON-HOOK(colleague-dispatch): whether START admitted the run as a post-revocation tail turn
-    tail_turn_no_new_work: bool = False
     # Where the run came from (``turn_kinds.RunOrigin``), as START classified it.
     origin: Optional[str] = None
     # DALTON-HOOK(team-model-catalog): persisted turn effective_catalog_snapshot bound for execution & settlement
@@ -285,17 +283,10 @@ class RunCoordinator:
                     before_commit=before_commit,
                     conn=guard.conn if guard is not None else None,
                 )
-            # DALTON-HOOK(colleague-dispatch): propagate tail_turn_no_new_work if lock_run_workspace promoted the turn under START lock
+            # DALTON-HOOK(team-model-catalog): capture persisted effective_catalog_snapshot onto RunHandle
             _row_meta = (
                 row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             )
-            _tail_turn_no_new_work = bool(
-                (_row_meta or {}).get("tail_turn_no_new_work")
-                or metadata.get("tail_turn_no_new_work")
-            )
-            if _tail_turn_no_new_work and isinstance(run_metadata, dict):
-                run_metadata["tail_turn_no_new_work"] = True
-            # DALTON-HOOK(team-model-catalog): capture persisted effective_catalog_snapshot onto RunHandle
             _raw_catalog_snapshot = (
                 (_row_meta or {}).get("effective_catalog_snapshot")
                 or metadata.get("effective_catalog_snapshot")
@@ -312,7 +303,6 @@ class RunCoordinator:
                 started_at=row["created_at"],
                 guard=guard,
                 pending_input=pending_input or {},
-                tail_turn_no_new_work=_tail_turn_no_new_work,
                 origin=origin,
                 catalog_snapshot=(
                     dict(_raw_catalog_snapshot)

@@ -298,7 +298,7 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
             access = await thread_access(thread_id, x_user_id, meta=meta)
         else:
             await require_thread_access(
-                thread_id, x_user_id, channel="web", need="read"
+                thread_id, x_user_id, need="read"
             )
     else:
         access = await thread_access(thread_id, x_user_id)

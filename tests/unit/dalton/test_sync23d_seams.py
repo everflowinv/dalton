@@ -601,7 +601,7 @@ async def test_require_thread_access_denies_side_chat_and_private_context_to_non
     get_meta_mock = create_autospec(conv_db.get_thread_auth_meta, return_value=side_meta)
     monkeypatch.setattr(conv_db, "get_thread_auth_meta", get_meta_mock)
     with pytest.raises(HTTPException) as exc_side:
-        await sharing.require_thread_access(side_id, ws_owner, channel="web", need="read")
+        await sharing.require_thread_access(side_id, ws_owner, need="read")
     assert exc_side.value.status_code == 404
 
     # 2. Regular fork carrying private_context=True (is_shareable_thread=False): workspace owner B gets 404
@@ -630,7 +630,7 @@ async def test_require_thread_access_denies_side_chat_and_private_context_to_non
     }
     get_meta_mock.return_value = fork_meta
     with pytest.raises(HTTPException) as exc_fork:
-        await sharing.require_thread_access(fork_id, ws_owner, channel="web", need="read")
+        await sharing.require_thread_access(fork_id, ws_owner, need="read")
     assert exc_fork.value.status_code == 404
 
     # 3. Fail-closed when metadata is missing/unreadable or DB is unavailable (never allows)
@@ -642,7 +642,7 @@ async def test_require_thread_access_denies_side_chat_and_private_context_to_non
         "has_personal_integration_data": False,
     }
     with pytest.raises(HTTPException) as exc_unreadable:
-        await sharing.require_thread_access(fork_id, ws_owner, channel="web", need="read")
+        await sharing.require_thread_access(fork_id, ws_owner, need="read")
     assert exc_unreadable.value.status_code == 404
 
     get_meta_mock.side_effect = RuntimeError("Conversation database pool is not open")
@@ -650,7 +650,6 @@ async def test_require_thread_access_denies_side_chat_and_private_context_to_non
         await sharing.require_thread_access(
             side_id,
             ws_owner,
-            channel="web",
             need="read",
             owner_id=creator,
             workspace_owner_id=ws_owner,
@@ -679,16 +678,11 @@ async def test_require_thread_access_denies_side_chat_and_private_context_to_non
     )
     monkeypatch.setattr(
         sharing,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing.is_colleague_dispatch_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        sharing,
-        "_guard_thread_not_foreign_home_stand_in",
-        create_autospec(sharing._guard_thread_not_foreign_home_stand_in, return_value=None),
+        "require_workspace_access",
+        create_autospec(sharing.require_workspace_access, return_value={"workspace_id": side_meta["workspace_id"], "user_id": side_meta["workspace_owner_id"]}),
     )
     owner_out = await sharing.require_thread_access(
-        side_id, creator, channel="web", need="read", meta=side_meta
+        side_id, creator, need="read", meta=side_meta
     )
     assert owner_out == creator
 

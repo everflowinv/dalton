@@ -189,7 +189,7 @@ async def test_full_upload_route_rejected_after_sharing_turned_off(
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"web_access": "rw", "cos_access": "hidden"},
+            return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
         ),
     )
 
@@ -266,24 +266,22 @@ async def test_full_upload_route_rejected_after_sharing_turned_off(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "caller_tier,web_access,expected_status",
+    "caller_tier,shared,expected_status",
     [
-        ("internal", "rw", None),
-        ("internal", "ro", 403),
-        ("internal", "hidden", 404),
-        ("external", "rw", 404),
+        ("internal", True, None),
+        ("internal", False, 404),
+        ("external", True, 404),
     ],
 )
-async def test_full_delete_route_local_sharing_on_dispatch_off(
+async def test_full_delete_route_local_sharing_on(
     monkeypatch: pytest.MonkeyPatch,
     caller_tier: str,
-    web_access: str,
+    shared: bool,
     expected_status: int | None,
 ) -> None:
-    """Call real DELETE /{workspace_id}/files route (passing both first and second gates)
-    in Core local mode with sharing on and dispatch off."""
+    """Call real DELETE /{workspace_id}/files route under the single ``shared`` switch."""
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=False
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
     )
     ws_id = "22222222-2222-4222-8222-222222222222"
     ws_row = {
@@ -322,12 +320,13 @@ async def test_full_delete_route_local_sharing_on_dispatch_off(
         "classify_owner_tier",
         create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
     )
+    level = "rw" if shared else "hidden"
     monkeypatch.setattr(
         dalton_sharing,
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"web_access": web_access, "cos_access": "hidden"},
+            return_value={"shared": shared, "web_access": level, "cos_access": level},
         ),
     )
     monkeypatch.setattr(

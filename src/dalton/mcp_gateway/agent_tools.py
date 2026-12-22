@@ -761,7 +761,7 @@ async def read_visible_workspace_file(
     file_path = str(path or "").strip()
     if not ws_id or not file_path:
         raise McpToolError("invalid_argument", "workspace_id 与 path 均不能为空。")
-    ws = await require_workspace_access(ws_id, user_id, channel="web", need="read")
+    ws = await require_workspace_access(ws_id, user_id)
     if _is_agents_system_path(file_path):
         raise McpToolError("not_found", "文件不存在或无权访问。")
     file_targets = await _resolve_workspace_real_targets(ws, user_id, [file_path])
@@ -990,7 +990,7 @@ async def read_visible_report_or_card(
             raise McpToolError("not_found", "报告不存在或无权访问。")
         if pub.get("workspace_id"):
             await require_workspace_access(
-                str(pub["workspace_id"]), user_id, channel="web", need="read"
+                str(pub["workspace_id"]), user_id
             )
         elif str(pub.get("user_id") or "") != user_id:
             raise McpToolError("not_found", "报告不存在或无权访问。")
@@ -1016,7 +1016,7 @@ async def read_visible_report_or_card(
             raise McpToolError("not_found", "结论卡不存在或无权访问。")
         if row.get("workspace_id"):
             await require_workspace_access(
-                str(row["workspace_id"]), user_id, channel="web", need="read"
+                str(row["workspace_id"]), user_id
             )
         elif str(row.get("user_id") or "") != user_id:
             raise McpToolError("not_found", "结论卡不存在或无权访问。")
@@ -1191,7 +1191,7 @@ def register_agent_tools(server: MCPServer) -> None:
             if not ws_id:
                 raise McpToolError("invalid_argument", "workspace_id 不能为空。")
             ws = await require_workspace_access(
-                ws_id, principal.user_id, channel="web", need="read"
+                ws_id, principal.user_id
             )
             if _is_agents_system_path(rel_path):
                 raise McpToolError("not_found", "路径不存在或无权访问。")
@@ -1393,7 +1393,7 @@ def register_agent_tools(server: MCPServer) -> None:
                 )
             elif ws_arg:
                 ws = await require_workspace_access(
-                    ws_arg, principal.user_id, channel="web", need="write"
+                    ws_arg, principal.user_id
                 )
                 route = turn_route(principal.user_id, ws)
                 target_ws_id = route.workspace_id
@@ -1782,7 +1782,7 @@ def register_agent_tools(server: MCPServer) -> None:
             if not _is_valid_uuid(tid):
                 raise McpToolError("not_found", "任务不存在或无权访问。")
             await require_thread_access(
-                tid, principal.user_id, channel="web", need="read"
+                tid, principal.user_id, need="read"
             )
             thread = await conv_db.get_thread_by_id(tid)
             workspace_id = (
@@ -1903,7 +1903,7 @@ def register_agent_tools(server: MCPServer) -> None:
             if not _is_valid_uuid(tid):
                 raise McpToolError("not_found", "任务不存在或无权访问。")
             await require_thread_access(
-                tid, principal.user_id, channel="web", need="read"
+                tid, principal.user_id, need="read"
             )
 
             target_run = await _resolve_target_run(tid, rid_arg)

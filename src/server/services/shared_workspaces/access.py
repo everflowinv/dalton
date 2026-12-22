@@ -450,6 +450,10 @@ async def thread_access(
         else await _dalton_external_outside(meta, caller)
     ):
         raise _not_found("Thread")
+    # DALTON-HOOK(colleague-sharing): unified Dalton workspace admission before owner shortcut
+    from src.dalton.sharing_hooks import enforce_thread_workspace_access
+    if (_dalton_acc := await enforce_thread_workspace_access(thread_id, meta, caller, conn=conn)) is not None:
+        return _dalton_acc
     if owner == caller:
         # DALTON-HOOK(colleague-access): refuse thread-initiator shortcut when the thread lives in another user's Home stand-in
         ws_owner = meta.get("workspace_owner_id")

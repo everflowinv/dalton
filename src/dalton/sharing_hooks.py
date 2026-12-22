@@ -22,11 +22,10 @@ from src.server.database.home_workspace import (
     is_home_id,
     is_home_stand_in_id,
     is_home_stand_in_row,
-    is_reserved_row,
 )
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import membership
-from src.server.services.shared_workspaces.access import Access
+from src.server.services.shared_workspaces.access import Access, NoAccess
 from src.server.utils import api as auth_api
 
 
@@ -93,26 +92,109 @@ async def checks_thread_senders(
     return is_internal_tier(await classify_owner_tier(oid, conn=conn))
 
 
+async def enforce_thread_workspace_access(
+    thread_id: str,
+    meta: Mapping[str, Any],
+    caller: str,
+    *,
+    conn: Any = None,
+) -> Access | None:
+    """Unified Dalton workspace admission hook for ``thread_access`` (runs before ``if owner == caller:``).
+
+    Returns ``None`` when upstream logic should handle the request (single-user
+    mode, holder workspaces, sharing disabled, or owner viewing own thread).
+    Raises ``NoAccess`` (404/403) when denied, and returns ``Access(ws_owner, multi_sender=...)``
+    for admitted cross-user reads in a Dalton internal workspace so they do not
+    fall through to upstream's ``is_holder(owner)`` refusal.
+    """
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return None
+    owner = meta.get("user_id")
+    ws_owner = meta.get("workspace_owner_id")
+    if is_holder(owner) or (ws_owner and is_holder(ws_owner)):
+        return None
+    owner_str = str(owner or "").strip()
+    ws_owner_str = str(ws_owner or owner_str).strip()
+    caller_str = str(caller or "").strip()
+
+    if not dalton_sharing._sharing_auth_enabled():
+        if owner_str == caller_str and ws_owner_str and ws_owner_str != caller_str:
+            ws_id = meta.get("workspace_id")
+            if ws_id:
+                ws_stub: dict[str, Any] = {"workspace_id": ws_id, "user_id": ws_owner_str}
+                if "workspace_config" in meta:
+                    ws_stub["config"] = meta["workspace_config"]
+                try:
+                    await dalton_sharing.require_workspace_access(
+                        ws_stub, caller_str, workspace=ws_stub, conn=conn
+                    )
+                except HTTPException as exc:
+                    raise NoAccess(
+                        status_code=exc.status_code,
+                        detail="Thread not found" if exc.status_code == 404 else exc.detail,
+                    ) from None
+        return None
+
+    # Personal integration private thread guard: owner-only (even workspace owner gets 404).
+    if owner_str != caller_str:
+        try:
+            await pi_guard.enforce_personal_thread_owner_only(
+                thread_id,
+                caller_str,
+                thread_owner=owner_str or None,
+                meta=meta,
+                conn=conn,
+            )
+        except HTTPException as exc:
+            raise NoAccess(
+                status_code=exc.status_code,
+                detail="Thread not found" if exc.status_code == 404 else exc.detail,
+            ) from None
+        if "is_shareable_thread" in meta and meta.get("is_shareable_thread") is not True:
+            raise NoAccess(status_code=404, detail="Thread not found")
+
+    # Owner viewing own thread in own workspace: let upstream owner branch run.
+    if owner_str == caller_str and ws_owner_str == caller_str:
+        return None
+
+    ws_id = meta.get("workspace_id")
+    if not ws_id:
+        raise NoAccess(status_code=404, detail="Thread not found")
+    ws_stub = {"workspace_id": ws_id, "user_id": ws_owner_str}
+    if "workspace_status" in meta:
+        ws_stub["status"] = meta["workspace_status"]
+    if "workspace_config" in meta:
+        ws_stub["config"] = meta["workspace_config"]
+    try:
+        await dalton_sharing.require_workspace_access(
+            ws_stub, caller_str, workspace=ws_stub, conn=conn
+        )
+    except HTTPException as exc:
+        raise NoAccess(
+            status_code=exc.status_code,
+            detail="Thread not found" if exc.status_code == 404 else exc.detail,
+        ) from None
+
+    return Access(
+        ws_owner_str,
+        multi_sender=await checks_thread_senders(meta, conn=conn),
+    )
+
+
 async def authorize_thread_read(
     thread_id: str,
     user_id: str,
     *,
     thread_access_fn: Callable[..., Awaitable[Access]],
 ) -> None:
-    """Authorize read access for thread sub-routes (commands, tasks, provenance, feedback).
-
-    Matches ``get_thread`` / ``replay_thread_messages`` / ``get_thread_status``:
-    under multiuser auth (``supabase`` or ``local``), non-holder threads always go
-    through ``require_thread_access(..., channel="web", need="read")`` so sharing-off
-    isolation, external 404, and personal-integration 404 behave identically across modes.
-    """
+    """Authorize read access for thread sub-routes (commands, tasks, provenance, feedback)."""
     if dalton_settings.is_dalton_multiuser_auth_enabled():
         meta = await conv_db.get_thread_auth_meta(thread_id)
         if meta is not None and is_holder(meta["user_id"]):
             await thread_access_fn(thread_id, user_id, meta=meta)
         else:
             await dalton_sharing.require_thread_access(
-                thread_id, user_id, channel="web", need="read"
+                thread_id, user_id, need="read"
             )
     else:
         await thread_access_fn(thread_id, user_id)
@@ -125,19 +207,13 @@ async def authorize_thread_seen(
     meta: dict[str, Any] | None,
     thread_access_fn: Callable[..., Awaitable[Access]],
 ) -> tuple[dict[str, Any] | None, Access | None, dict[str, int] | None]:
-    """Authorize ``mark_thread_seen`` and indicate whether to skip advancing the cursor.
-
-    Returns ``(meta, access, skip_response)`` where ``meta`` is always preserved for the
-    owner path so upstream ``is_group_chat(meta)`` stays accurate, and ``skip_response``
-    is ``{"last_seen_run_seq": 0, "latest_run_seq": 0}`` when a colleague views another
-    user's thread (otherwise ``None``).
-    """
+    """Authorize ``mark_thread_seen`` and indicate whether to skip advancing the cursor."""
     if dalton_settings.is_dalton_multiuser_auth_enabled():
         if meta is not None and is_holder(meta["user_id"]):
             access = await thread_access_fn(thread_id, user_id, meta=meta)
             return meta, access, None
         thread_owner = await dalton_sharing.require_thread_access(
-            thread_id, user_id, channel="web", need="read"
+            thread_id, user_id, need="read"
         )
         if str(thread_owner or "") != str(user_id):
             return meta, None, {"last_seen_run_seq": 0, "latest_run_seq": 0}
@@ -209,36 +285,13 @@ async def authorize_workspace_read_for_listing(
     db_get_workspace: Callable[..., Awaitable[dict[str, Any] | None]],
     workspace_access_fn: Callable[..., Awaitable[Access]],
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Authorize listing threads inside a non-holder workspace.
-
-    Returns ``(workspace, owner_filter)`` where ``owner_filter`` is set only when
-    colleague sharing and dispatch are enabled and a caller lists their own historical
-    threads inside a hidden colleague workspace.
-    """
+    """Authorize listing threads inside a non-holder workspace under the single ``shared`` rule."""
     if not dalton_settings.is_dalton_sharing_auth_enabled():
         await workspace_access_fn(workspace, user_id)
         return workspace, None
 
-    try:
-        await dalton_sharing.require_workspace_access(
-            workspace, user_id, channel="web", need="read"
-        )
-        return workspace, None
-    except HTTPException as exc:
-        if exc.status_code == 404 and dalton_settings.is_colleague_dispatch_enabled():
-            if workspace is None:
-                workspace = await db_get_workspace(
-                    workspace_id, include_deleted=True
-                )
-            if (
-                workspace is not None
-                and not is_reserved_row(workspace)
-                and not is_holder(workspace.get("user_id"))
-                and str(workspace.get("user_id") or "") != str(user_id)
-                and await conv_db.user_has_threads_in_workspace(workspace_id, user_id)
-            ):
-                return workspace, user_id
-        raise
+    await dalton_sharing.require_workspace_access(workspace, user_id)
+    return workspace, None
 
 
 async def cos_visible_workspace_filter(
@@ -275,25 +328,16 @@ async def authorize_foreign_thread_write(
     user_id: str,
     thread_meta: dict[str, Any],
 ) -> Access:
-    """Authorize writing/retrying an existing thread whose recorded owner differs from caller.
-
-    Outer guard uses ``is_dalton_multiuser_auth_enabled()`` so external members and
-    private threads always get 404 (never 403) even when colleague sharing is off.
-    Calls ``require_thread_access`` exactly once (§9 item 3).
-    """
+    """Authorize writing/retrying an existing thread whose recorded owner differs from caller."""
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         raise HTTPException(status_code=403, detail="Forbidden")
     owner_id = str(thread_meta["user_id"])
     workspace_owner_id = thread_meta.get("workspace_owner_id")
     workspace_id = thread_meta.get("workspace_id")
-    if (
-        dalton_settings.is_dalton_sharing_auth_enabled()
-        and dalton_settings.is_colleague_dispatch_enabled()
-    ):
+    if dalton_sharing._sharing_auth_enabled():
         await dalton_sharing.require_thread_access(
             thread_id,
             user_id,
-            channel="web",
             need="write",
             owner_id=owner_id,
             workspace_owner_id=workspace_owner_id,
@@ -308,7 +352,6 @@ async def authorize_foreign_thread_write(
     await dalton_sharing.require_thread_access(
         thread_id,
         user_id,
-        channel="web",
         need="read",
         owner_id=owner_id,
         workspace_owner_id=workspace_owner_id,
@@ -322,15 +365,13 @@ async def authorize_colleague_turn_workspace(
     workspace_or_id: dict[str, Any] | str,
     user_id: str,
     *,
-    channel: str = "web",
-    is_tail_turn: bool = False,
     is_existing_colleague_thread: bool = False,
     conn: Any = None,
     workspace_access_fn: Callable[..., Awaitable[Access]] | None = None,
     fallback_workspace: dict[str, Any] | None = None,
 ) -> None:
     """Authorize colleague write admission for a turn or fork in a foreign workspace."""
-    if not dalton_settings.is_dalton_sharing_auth_enabled():
+    if not dalton_sharing._sharing_auth_enabled():
         if workspace_access_fn is None:
             from src.server.services.shared_workspaces.access import workspace_access
 
@@ -344,7 +385,7 @@ async def authorize_colleague_turn_workspace(
         await workspace_access_fn(target_ws, user_id)
         return
 
-    req_kwargs: dict[str, Any] = {"channel": channel}
+    req_kwargs: dict[str, Any] = {}
     if isinstance(workspace_or_id, dict):
         req_kwargs["workspace"] = workspace_or_id
         if conn is not None:
@@ -352,21 +393,14 @@ async def authorize_colleague_turn_workspace(
     else:
         req_kwargs["conn"] = conn
 
-    if not dalton_settings.is_colleague_dispatch_enabled():
+    try:
         await dalton_sharing.require_workspace_access(
-            workspace_or_id, user_id, need="read", **req_kwargs
+            workspace_or_id, user_id, **req_kwargs
         )
-        raise HTTPException(status_code=403, detail="该功能尚未开放")
-
-    if not is_tail_turn:
-        try:
-            await dalton_sharing.require_workspace_access(
-                workspace_or_id, user_id, need="write", **req_kwargs
-            )
-        except HTTPException as exc:
-            if is_existing_colleague_thread and exc.status_code in (403, 404):
-                raise dalton_sharing.ColleagueAccessRevokedError() from exc
-            raise
+    except HTTPException as exc:
+        if is_existing_colleague_thread and exc.status_code in (403, 404):
+            raise dalton_sharing.ColleagueAccessRevokedError() from exc
+        raise
 
 
 async def verify_locked_colleague_access(
@@ -375,111 +409,40 @@ async def verify_locked_colleague_access(
     workspace: dict[str, Any],
     thread_id: str,
     turn_user_id: str | None,
-    is_tail_turn: bool,
-    run_metadata: dict[str, Any] | None,
-    retry_of_run_id: str | None,
-    request: Any,
     wakeup_notice_ids: Any,
-    is_internal: bool,
-    is_dispatch: bool,
-    is_internal_dispatch: bool,
-    query_type: Any,
-    report_source: Any,
-    report_source_kind: Any,
-    report_source_id: Any,
-    origin_channel: str | None,
-) -> bool:
-    """Re-verify colleague access atomically under ``lock_run_workspace`` row lock.
-
-    Outer guard uses ``is_dalton_multiuser_auth_enabled()`` so closing colleague
-    sharing still fails closed for pre-existing cross-user threads. Returns ``True``
-    only when a ledger-verified tail turn proceeds with no new work.
-    """
+) -> None:
+    """Re-verify colleague access atomically under ``lock_run_workspace`` row lock."""
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
-        return False
+        return
     ws_owner_id = str(workspace.get("user_id") or "")
     effective_user_id = str(
         turn_user_id or workspace.get("thread_user_id") or ws_owner_id
     )
     if not (effective_user_id and ws_owner_id and effective_user_id != ws_owner_id):
-        return False
-    if is_tail_turn:
-        if isinstance(run_metadata, dict):
-            run_metadata["tail_turn_no_new_work"] = True
-        return True
+        return
 
-    t_meta = workspace.get("thread_metadata")
-    eff_retry_id = retry_of_run_id or getattr(request, "retry_of_run_id", None)
     notices = isinstance(wakeup_notice_ids, (list, tuple)) and bool(wakeup_notice_ids)
-    resumable_retry = bool(
-        notices and eff_retry_id
-    ) and await dalton_sharing.verify_server_tail_turn(
-        conn=conn,
-        thread_id=thread_id,
-        request=request,
-        is_internal=is_internal,
-        is_dispatch=is_dispatch,
-        is_internal_dispatch=is_internal_dispatch,
-        query_type=query_type,
-        report_source=report_source,
-        report_source_kind=report_source_kind,
-        report_source_id=report_source_id,
-        retry_of_run_id=eff_retry_id,
-    )
-    if notices and not resumable_retry:
+    if notices:
         await dalton_sharing.verify_locked_wakeup_notices(
             conn,
             thread_id=thread_id,
             turn_user_id=effective_user_id,
             workspace=dict(workspace),
             wakeup_notice_ids=wakeup_notice_ids,
-            thread_meta=t_meta if isinstance(t_meta, dict) else None,
         )
-        return False
+        return
 
-    dispatched_channel = (
-        (t_meta.get("dispatched_by") or {}).get("channel")
-        if isinstance(t_meta, dict)
-        and isinstance(t_meta.get("dispatched_by"), dict)
-        else None
-    )
-    effective_channel = str(origin_channel or dispatched_channel or "web")
-    revoked = False
     try:
         await dalton_sharing.require_workspace_access(
             dict(workspace),
             effective_user_id,
-            channel=effective_channel,
-            need="write",
             workspace=dict(workspace),
             conn=conn,
         )
     except HTTPException as exc:
         if exc.status_code in (403, 404):
-            revoked = True
-        else:
-            raise
-    except dalton_sharing.ColleagueAccessRevokedError:
-        revoked = True
-    if revoked:
-        if await dalton_sharing.verify_server_tail_turn(
-            conn=conn,
-            thread_id=thread_id,
-            request=request,
-            is_internal=is_internal,
-            is_dispatch=is_dispatch,
-            is_internal_dispatch=is_internal_dispatch,
-            query_type=query_type,
-            report_source=report_source,
-            report_source_kind=report_source_kind,
-            report_source_id=report_source_id,
-            retry_of_run_id=eff_retry_id,
-        ):
-            if isinstance(run_metadata, dict):
-                run_metadata["tail_turn_no_new_work"] = True
-            return True
-        raise dalton_sharing.ColleagueAccessRevokedError()
-    return False
+            raise dalton_sharing.ColleagueAccessRevokedError() from exc
+        raise
 
 
 async def refuse_external_foreign_workspace(
@@ -511,7 +474,8 @@ async def authorize_workspace_detail(
     workspace_access_fn: Callable[..., Awaitable[Access]],
 ) -> dict[str, Any]:
     """Authorize ``GET /workspaces/{workspace_id}`` and attach access metadata."""
-    if not dalton_settings.is_dalton_sharing_auth_enabled():
+    sharing_on = dalton_sharing._sharing_auth_enabled()
+    if not sharing_on:
         await refuse_external_foreign_workspace(workspace, user_id)
         await workspace_access_fn(workspace, user_id)
         assert workspace is not None
@@ -521,54 +485,20 @@ async def authorize_workspace_detail(
             "colleague_dispatch_enabled": False,
         }
 
-    try:
-        workspace = await dalton_sharing.require_workspace_access(
-            workspace, user_id, channel="web", need="read"
-        )
-        if str(workspace.get("user_id")) == str(user_id):
-            return {
-                **workspace,
-                "effective_web_access": "owner",
-                "colleague_dispatch_enabled": dalton_settings.is_colleague_dispatch_enabled(),
-            }
-        sh = await dalton_sharing.get_workspace_sharing(str(workspace["workspace_id"]))
-        eff = str(sh.get("web_access") or "ro")
-        if eff not in ("ro", "rw"):
-            eff = "ro"
+    workspace = await dalton_sharing.require_workspace_access(workspace, user_id)
+    if str(workspace.get("user_id")) == str(user_id):
         return {
             **workspace,
-            "sandbox_id": None,
-            "computer_id": None,
-            "effective_web_access": eff,
-            "colleague_dispatch_enabled": dalton_settings.is_colleague_dispatch_enabled(),
+            "effective_web_access": "owner",
+            "colleague_dispatch_enabled": True,
         }
-    except HTTPException as exc:
-        if exc.status_code == 404 and dalton_settings.is_colleague_dispatch_enabled():
-            if await dalton_sharing.get_user_tier(user_id) == "external":
-                raise
-            if workspace is None:
-                workspace = await db_get_workspace(workspace_id, include_deleted=True)
-            if (
-                workspace is not None
-                and not is_reserved_row(workspace)
-                and not is_holder(workspace.get("user_id"))
-                and str(workspace.get("user_id") or "") != str(user_id)
-                and await conv_db.user_has_threads_in_workspace(workspace_id, user_id)
-            ):
-                return {
-                    **workspace,
-                    "description": None,
-                    "config": None,
-                    "sandbox_id": None,
-                    "computer_id": None,
-                    "dir_name": None,
-                    "previous_dir_names": [],
-                    "computer_root_dir": None,
-                    "previous_root_dirs": [],
-                    "effective_web_access": "thread_only",
-                    "colleague_dispatch_enabled": True,
-                }
-        raise
+    return {
+        **workspace,
+        "sandbox_id": None,
+        "computer_id": None,
+        "effective_web_access": "rw",
+        "colleague_dispatch_enabled": True,
+    }
 
 
 async def authorize_workspace_files_read(
@@ -578,15 +508,13 @@ async def authorize_workspace_files_read(
     workspace_access_fn: Callable[..., Awaitable[Access]],
 ) -> tuple[dict[str, Any], bool]:
     """Authorize read access for workspace file listing/resolution routes."""
-    if not dalton_settings.is_dalton_sharing_auth_enabled():
+    if not dalton_sharing._sharing_auth_enabled():
         await refuse_external_foreign_workspace(workspace, user_id)
         await workspace_access_fn(workspace, user_id)
         assert workspace is not None
         return workspace, False
 
-    ws = await dalton_sharing.require_workspace_access(
-        workspace, user_id, channel="web", need="read"
-    )
+    ws = await dalton_sharing.require_workspace_access(workspace, user_id)
     return ws, ws.get("user_id") != user_id
 
 
@@ -598,8 +526,8 @@ async def authorize_workspace_on_computer(
     need: str,
     workspace_access_fn: Callable[..., Awaitable[Access]],
 ) -> tuple[dict[str, Any], Access]:
-    """Authorize workspace read/write access for ``reached_workspace_on_computer``."""
-    if not dalton_settings.is_dalton_sharing_auth_enabled():
+    """Authorize workspace access for ``reached_workspace_on_computer`` (read == write)."""
+    if not dalton_sharing._sharing_auth_enabled():
         await refuse_external_foreign_workspace(workspace, user_id)
         access = await workspace_access_fn(workspace, user_id)
         assert workspace is not None
@@ -608,8 +536,6 @@ async def authorize_workspace_on_computer(
     ws = await dalton_sharing.require_workspace_access(
         workspace_id,
         user_id,
-        channel="web",
-        need="write" if need == "write" else "read",
         workspace=workspace,
     )
     return ws, Access(str(ws["user_id"]))
@@ -623,12 +549,7 @@ async def authorize_colleague_workspace_write(
     conn: Any = None,
     wrap_as_value_error: bool = False,
 ) -> None:
-    """Verify caller has web write access to ``workspace`` (owner fast path; fail-closed otherwise).
-
-    Replaces the redundant ``is_coverage_units_enabled() and is_dalton_supabase_auth_enabled()``
-    pair with ``is_dalton_sharing_auth_enabled()`` for automation delivery, target validation,
-    and executor re-checks.
-    """
+    """Verify caller has access to ``workspace`` (owner fast path; fail-closed otherwise)."""
     ws_owner = str((workspace or {}).get("user_id") or "").strip()
     caller = str(user_id or "").strip()
     if wrap_as_value_error:
@@ -637,7 +558,7 @@ async def authorize_colleague_workspace_write(
     elif workspace is not None and workspace.get("user_id") == user_id:
         return
 
-    if dalton_settings.is_dalton_sharing_auth_enabled():
+    if dalton_sharing._sharing_auth_enabled():
         if wrap_as_value_error and (not ws_owner or not caller):
             raise ValueError(
                 "The automation's workspace does not belong to the automation owner"
@@ -648,8 +569,6 @@ async def authorize_colleague_workspace_write(
                 await dalton_sharing.require_workspace_access(
                     eff_ws_id,
                     user_id,
-                    channel="web",
-                    need="write",
                     workspace=dict(workspace),
                     **({"conn": conn} if conn is not None else {}),
                 )

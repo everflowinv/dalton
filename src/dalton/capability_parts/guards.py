@@ -252,19 +252,18 @@ def drive_disabled_reasons() -> tuple[str, ...]:
     """Return active Dalton switches that forbid enabling upstream Drive.
 
     Drive remains forced off in Dalton whenever either colleague workspace
-    access (``is_dalton_sharing_auth_enabled`` / ``is_colleague_dispatch_enabled``)
-    or per-computer CLI tokens (``computer_cli_tokens``) is enabled, until
-    cross-user mount unmount-before-handoff, caller-propagated ``converge_soon``,
-    and caller-bound CLI token Drive permissions land in a dedicated batch.
+    access (``is_dalton_sharing_auth_enabled``) or per-computer CLI tokens
+    (``computer_cli_tokens``) is enabled, until cross-user mount
+    unmount-before-handoff, caller-propagated ``converge_soon``, and
+    caller-bound CLI token Drive permissions land in a dedicated batch.
     """
     from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
         is_computer_cli_tokens_enabled,
         is_dalton_sharing_auth_enabled,
     )
 
     reasons: list[str] = []
-    if is_dalton_sharing_auth_enabled() or is_colleague_dispatch_enabled():
+    if is_dalton_sharing_auth_enabled():
         reasons.append("colleague_sharing")
     if is_computer_cli_tokens_enabled():
         reasons.append("computer_cli_tokens")

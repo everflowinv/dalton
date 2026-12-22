@@ -1,0 +1,461 @@
+"""Unit test matrix for the single-switch colleague sharing rule (design doc §3 & §7)."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any
+from unittest.mock import create_autospec
+
+import psycopg
+import pytest
+from fastapi import HTTPException
+
+from src.config import settings as app_settings
+from src.dalton import sharing as dalton_sharing
+from src.dalton.app import router as dalton_router
+from src.dalton.services import personal_integration_guard as pi_guard
+from src.server.database import workspace as ws_db
+from src.server.database.home_workspace import (
+    get_home_stand_in_id,
+    get_home_workspace_id,
+)
+from src.server.services.shared_workspaces import access as sw_access
+from src.server.services.shared_workspaces.access import Access, NoAccess
+
+
+def _enable_sharing(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    auth_mode: str = "local",
+    cap_enabled: bool = True,
+) -> None:
+    monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("APP_ENV", "core")
+    monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
+    monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "1" if cap_enabled else "0")
+
+
+_ORIG_TEAM_READER = dalton_sharing.require_team_reader
+_ORIG_GET_USER_TIER = dalton_sharing.get_user_tier
+_ORIG_CLASSIFY_OWNER = dalton_sharing.classify_owner_tier
+_ORIG_GET_SHARING = dalton_sharing.get_workspace_sharing
+
+
+def _wire_tiers(
+    monkeypatch: pytest.MonkeyPatch,
+    tiers: dict[str, str],
+    *,
+    shared_by_ws: dict[str, bool] | None = None,
+    inactive_users: set[str] | None = None,
+) -> None:
+    inactive = inactive_users or set()
+    shared_map = shared_by_ws or {}
+
+    async def _team_reader(uid: str | None, *, conn: Any = None) -> str:
+        if uid in inactive:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return str(uid or "")
+
+    async def _get_user_tier(uid: str, *, conn: Any = None) -> str:
+        return tiers.get(uid, "internal")
+
+    async def _classify_owner(owner_id: str | None, *, conn: Any = None) -> str:
+        return tiers.get(str(owner_id or ""), "unknown")
+
+    async def _get_sharing(ws_id: str, *, conn: Any = None) -> dict[str, Any]:
+        is_shared = bool(shared_map.get(ws_id, False))
+        level = "rw" if is_shared else "hidden"
+        return {
+            "workspace_id": ws_id,
+            "shared": is_shared,
+            "cos_access": level,
+            "web_access": level,
+            "updated_by": None,
+            "updated_at": None,
+        }
+
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_team_reader",
+        create_autospec(_ORIG_TEAM_READER, side_effect=_team_reader),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "get_user_tier",
+        create_autospec(_ORIG_GET_USER_TIER, side_effect=_get_user_tier),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "classify_owner_tier",
+        create_autospec(_ORIG_CLASSIFY_OWNER, side_effect=_classify_owner),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "get_workspace_sharing",
+        create_autospec(_ORIG_GET_SHARING, side_effect=_get_sharing),
+    )
+
+
+def _fake_db_cursor(execute_fn: Any):
+    cur = create_autospec(psycopg.AsyncCursor, instance=True)
+    cur.__aenter__.return_value = cur
+    cur.__aexit__.return_value = None
+    cur.execute.side_effect = execute_fn
+
+    conn = create_autospec(psycopg.AsyncConnection, instance=True)
+    conn.cursor.return_value = cur
+
+    @asynccontextmanager
+    async def _tx():
+        yield
+
+    conn.transaction.side_effect = _tx
+
+    @asynccontextmanager
+    async def _get_conn(existing: Any = None):
+        yield existing or conn
+
+    return conn, cur, _get_conn
+
+
+class TestSingleSwitchAdmissionMatrix:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "caller,owner,shared,is_home,stand_in,former_home,expected",
+        [
+            # Owner always passes (shared=False, shared=True, Home, former_home, external owner)
+            ("u-owner", "u-owner", False, False, False, False, 200),
+            ("u-owner", "u-owner", True, False, False, False, 200),
+            ("u-owner", "u-owner", False, True, False, False, 200),
+            ("u-owner", "u-owner", False, False, False, True, 200),
+            ("u-ext", "u-ext", False, False, False, False, 200),
+            # Active internal/admin on internal non-Home: shared=True -> 200, shared=False -> 404
+            ("u-int", "u-owner", True, False, False, False, 200),
+            ("u-admin", "u-owner", True, False, False, False, 200),
+            ("u-int", "u-owner", False, False, False, False, 404),
+            ("u-admin", "u-owner", False, False, False, False, 404),
+            # Inactive internal member -> 403
+            ("u-inactive", "u-owner", True, False, False, False, 403),
+            # External caller -> ALWAYS 404
+            ("u-ext", "u-owner", True, False, False, False, 404),
+            ("u-ext", "u-owner", False, False, False, False, 404),
+            ("u-ext", "u-owner", False, True, False, False, 404),
+            # External-owned workspace -> ALWAYS 404 to everyone else (admins included)
+            ("u-int", "u-ext", True, False, False, False, 404),
+            ("u-admin", "u-ext", True, False, False, False, 404),
+            # Unknown owner tier -> 404
+            ("u-int", "u-unknown", True, False, False, False, 404),
+            # Home / former_home -> 403 to internal/admin; stand-in -> 404
+            ("u-int", "u-owner", True, True, False, False, 403),
+            ("u-admin", "u-owner", True, False, False, True, 403),
+            ("u-int", "u-owner", True, False, True, False, 404),
+            ("u-admin", "u-owner", True, False, True, False, 404),
+        ],
+    )
+    async def test_require_workspace_access_matrix(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caller: str,
+        owner: str,
+        shared: bool,
+        is_home: bool,
+        stand_in: bool,
+        former_home: bool,
+        expected: int,
+    ) -> None:
+        _enable_sharing(monkeypatch)
+        _wire_tiers(
+            monkeypatch,
+            {
+                "u-owner": "internal",
+                "u-int": "internal",
+                "u-admin": "admin",
+                "u-ext": "external",
+                "u-inactive": "internal",
+                "u-unknown": "unknown",
+            },
+            shared_by_ws={"ws-target": shared},
+            inactive_users={"u-inactive"},
+        )
+        ws_id = (
+            get_home_workspace_id(owner)
+            if is_home
+            else (get_home_stand_in_id(owner) if stand_in else "ws-target")
+        )
+        ws = {
+            "workspace_id": ws_id,
+            "user_id": owner,
+            "status": "running",
+            "config": {dalton_sharing.FORMER_HOME_KEY: True} if former_home else {},
+        }
+        if expected == 200:
+            res = await dalton_sharing.require_workspace_access(ws, caller, workspace=ws)
+            assert res["workspace_id"] == ws_id
+        else:
+            with pytest.raises(HTTPException) as exc:
+                await dalton_sharing.require_workspace_access(ws, caller, workspace=ws)
+            assert exc.value.status_code == expected
+
+    @pytest.mark.asyncio
+    async def test_thread_access_hook_runs_before_owner_shortcut(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Colleague A opening A's own thread in B's workspace MUST hit the hook before `if owner == caller:`."""
+        _enable_sharing(monkeypatch)
+        _wire_tiers(
+            monkeypatch,
+            {"u-a": "internal", "u-b": "internal", "u-c": "internal", "u-ext": "external"},
+            shared_by_ws={"ws-b": False},
+        )
+        meta_a_in_b = {
+            "user_id": "u-a",
+            "thread_user_id": "u-a",
+            "workspace_owner_id": "u-b",
+            "workspace_id": "ws-b",
+            "workspace_status": "running",
+            "workspace_config": {},
+            "is_shareable_thread": True,
+            "has_personal_integration_data": False,
+        }
+        orig_get_meta = sw_access.conversation_db.get_thread_auth_meta
+        monkeypatch.setattr(
+            sw_access.conversation_db,
+            "get_thread_auth_meta",
+            create_autospec(orig_get_meta, return_value=meta_a_in_b),
+        )
+        # shared=False -> even thread creator A gets 404 (NoAccess)
+        with pytest.raises(NoAccess) as exc_a:
+            await sw_access.thread_access("th-1", "u-a")
+        assert exc_a.value.status_code == 404
+
+        # Workspace owner B can still read A's thread when shared=False
+        acc_b = await sw_access.thread_access("th-1", "u-b")
+        assert isinstance(acc_b, Access)
+        assert acc_b.owner_id == "u-b"
+
+        # Personal integration private thread -> 404 even for workspace owner B
+        private_meta = {
+            **meta_a_in_b,
+            "is_shareable_thread": False,
+            "has_personal_integration_data": True,
+        }
+        monkeypatch.setattr(
+            sw_access.conversation_db,
+            "get_thread_auth_meta",
+            create_autospec(orig_get_meta, return_value=private_meta),
+        )
+        with pytest.raises(NoAccess) as exc_b_priv:
+            await sw_access.thread_access("th-1", "u-b")
+        assert exc_b_priv.value.status_code == 404
+
+        # Flip shared=True -> A, B, and C pass for non-private thread; external still 404
+        _wire_tiers(
+            monkeypatch,
+            {"u-a": "internal", "u-b": "internal", "u-c": "internal", "u-ext": "external"},
+            shared_by_ws={"ws-b": True},
+        )
+        monkeypatch.setattr(
+            sw_access.conversation_db,
+            "get_thread_auth_meta",
+            create_autospec(orig_get_meta, return_value=meta_a_in_b),
+        )
+        acc_a = await sw_access.thread_access("th-1", "u-a")
+        assert acc_a.owner_id == "u-b"
+        acc_c = await sw_access.thread_access("th-1", "u-c")
+        assert acc_c.owner_id == "u-b"
+        with pytest.raises(NoAccess) as exc_ext:
+            await sw_access.thread_access("th-1", "u-ext")
+        assert exc_ext.value.status_code == 404
+
+
+class TestSharingStorageAndDualWrite:
+    @pytest.mark.asyncio
+    async def test_get_workspace_sharing_reads_only_shared_column(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        executed: list[tuple[str, Any]] = []
+
+        async def _exec(sql: str, params: Any = None) -> None:
+            executed.append((sql, params))
+
+        conn, cur, get_conn = _fake_db_cursor(_exec)
+        cur.fetchone.return_value = {
+            "workspace_id": "ws-1",
+            "shared": True,
+            "updated_by": "u-owner",
+            "updated_at": None,
+        }
+        monkeypatch.setattr(dalton_sharing, "get_db_connection", get_conn)
+
+        res = await dalton_sharing.get_workspace_sharing("ws-1")
+        assert res["shared"] is True
+        assert res["web_access"] == "rw"
+        assert res["cos_access"] == "rw"
+        sql = executed[0][0]
+        assert "shared" in sql
+        assert "cos_access" not in sql
+        assert "web_access" not in sql
+
+        # Missing row defaults to shared=False
+        cur.fetchone.return_value = None
+        missing = await dalton_sharing.get_workspace_sharing("ws-missing")
+        assert missing["shared"] is False
+        assert missing["web_access"] == "hidden"
+        assert missing["cos_access"] == "hidden"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kwargs,expected_shared,expected_legacy",
+        [
+            ({"shared": True}, True, "rw"),
+            ({"shared": False}, False, "hidden"),
+            ({"web_access": "rw"}, True, "rw"),
+            ({"web_access": "hidden"}, False, "hidden"),
+            ({"web_access": "ro"}, False, "hidden"),
+        ],
+    )
+    async def test_upsert_workspace_sharing_dual_writes_legacy_columns(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        kwargs: dict[str, Any],
+        expected_shared: bool,
+        expected_legacy: str,
+    ) -> None:
+        executed: list[tuple[str, Any]] = []
+
+        async def _exec(sql: str, params: Any = None) -> None:
+            executed.append((sql, params))
+
+        conn, cur, get_conn = _fake_db_cursor(_exec)
+        cur.fetchone.return_value = {
+            "workspace_id": "ws-1",
+            "shared": expected_shared,
+            "updated_by": "u-owner",
+            "updated_at": None,
+        }
+        monkeypatch.setattr(dalton_sharing, "get_db_connection", get_conn)
+
+        res = await dalton_sharing.upsert_workspace_sharing(
+            "ws-1", updated_by="u-owner", **kwargs
+        )
+        assert res["shared"] is expected_shared
+        assert res["web_access"] == expected_legacy
+        assert res["cos_access"] == expected_legacy
+        _, params = executed[0]
+        # (ws_id, cos_access, web_access, shared, updated_by)
+        assert params == ("ws-1", expected_legacy, expected_legacy, expected_shared, "u-owner")
+
+
+class TestPersonalGuardAndRouter:
+    @pytest.mark.asyncio
+    async def test_personal_guard_reads_only_shared_and_treats_external_private(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_sharing(monkeypatch)
+        executed: list[str] = []
+
+        async def _exec(sql: str, params: Any = None) -> None:
+            executed.append(sql)
+
+        conn, cur, _ = _fake_db_cursor(_exec)
+        monkeypatch.setattr(
+            "src.dalton.access_tiers.classify_owner_tier",
+            create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
+        )
+        # No row -> private=True
+        cur.fetchone.side_effect = [None, None]
+        assert await pi_guard._is_workspace_effectively_private_tx(
+            conn,
+            workspace_id="22222222-2222-4222-8222-222222222222",
+            ws_owner="u-owner",
+            ws_config={},
+            caller_user_id="u-owner",
+        )
+        assert any("SELECT shared" in s for s in executed)
+        assert not any("dalton_user_sharing" in s for s in executed)
+        assert not any("cos_access" in s or "web_access" in s for s in executed)
+
+        # shared=True -> NOT private
+        cur.fetchone.side_effect = [None, {"shared": True}]
+        assert not await pi_guard._is_workspace_effectively_private_tx(
+            conn,
+            workspace_id="22222222-2222-4222-8222-222222222222",
+            ws_owner="u-owner",
+            ws_config={},
+            caller_user_id="u-owner",
+        )
+
+        # External owner -> always private=True
+        monkeypatch.setattr(
+            "src.dalton.access_tiers.classify_owner_tier",
+            create_autospec(dalton_sharing.classify_owner_tier, return_value="external"),
+        )
+        assert await pi_guard._is_workspace_effectively_private_tx(
+            conn,
+            workspace_id="22222222-2222-4222-8222-222222222222",
+            ws_owner="u-ext",
+            ws_config={},
+            caller_user_id="u-ext",
+        )
+
+    @pytest.mark.asyncio
+    async def test_external_owner_has_no_sharing_switch_and_admin_gets_404(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _enable_sharing(monkeypatch)
+        ws_ext = {
+            "workspace_id": "33333333-3333-4333-8333-333333333333",
+            "user_id": "u-ext",
+            "status": "running",
+            "config": {},
+        }
+        monkeypatch.setattr(
+            ws_db, "get_workspace", create_autospec(ws_db.get_workspace, return_value=ws_ext)
+        )
+        orig_gut = dalton_sharing.get_user_tier
+        orig_cot = dalton_sharing.classify_owner_tier
+        _wire_tiers(monkeypatch, {"u-ext": "external", "u-admin": "admin"})
+        monkeypatch.setattr(
+            "src.dalton.access_tiers.is_admin_user",
+            create_autospec(
+                __import__("src.dalton.access_tiers", fromlist=["is_admin_user"]).is_admin_user,
+                side_effect=lambda uid, **_kw: uid == "u-admin",
+            ),
+        )
+        monkeypatch.setattr(
+            "src.dalton.access_tiers.get_user_tier",
+            create_autospec(orig_gut, side_effect=lambda uid, **_kw: "external" if uid == "u-ext" else "admin"),
+        )
+        monkeypatch.setattr(
+            "src.dalton.access_tiers.classify_owner_tier",
+            create_autospec(orig_cot, return_value="external"),
+        )
+
+        # External owner sees shared=False, can_edit=False
+        resp = await dalton_router.get_workspace_sharing_endpoint(
+            ws_ext["workspace_id"], user_id="u-ext"
+        )
+        assert resp["shared"] is False
+        assert resp["can_edit"] is False
+        assert resp["owner_external"] is True
+
+        # Admin gets 404 on external-owned workspace
+        with pytest.raises(HTTPException) as exc_admin:
+            await dalton_router.get_workspace_sharing_endpoint(
+                ws_ext["workspace_id"], user_id="u-admin"
+            )
+        assert exc_admin.value.status_code == 404
+
+        # External owner cannot enable sharing via PUT
+        with pytest.raises(HTTPException) as exc_put:
+            await dalton_router.update_workspace_sharing_endpoint(
+                ws_ext["workspace_id"],
+                dalton_router.WorkspaceSharingUpdateRequest(shared=True),
+                user_id="u-ext",
+            )
+        assert exc_put.value.status_code == 403

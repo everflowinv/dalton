@@ -120,6 +120,7 @@ class WorkspaceTrackingUpdateRequest(BaseModel):
 
 
 class WorkspaceSharingUpdateRequest(BaseModel):
+    shared: bool | None = None
     cos_access: str | None = None
     web_access: str | None = None
 
@@ -1129,10 +1130,7 @@ async def list_team_workspaces_endpoint(
     user_id: CurrentUserId,
 ) -> dict[str, Any]:
     from src.dalton.access_tiers import get_user_tier
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_auth_enabled,
-    )
+    from src.dalton.settings import is_dalton_auth_enabled
 
     if not has_capability(CapabilityId.COLLEAGUE_SHARING):
         uid = str(user_id or "").strip()
@@ -1157,7 +1155,7 @@ async def list_team_workspaces_endpoint(
     return {
         "members": members,
         "caller_tier": caller_tier,
-        "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+        "colleague_dispatch_enabled": True,
     }
 
 
@@ -1169,10 +1167,7 @@ async def get_workspace_sharing_endpoint(
 ) -> dict[str, Any]:
     from src.server.database.home_workspace import is_home_stand_in_row, is_reserved_row
     from src.dalton.access_tiers import classify_owner_tier, get_user_tier, is_admin_user
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_auth_enabled,
-    )
+    from src.dalton.settings import is_dalton_auth_enabled
     from src.dalton.sharing import (
         can_edit_workspace_sharing,
         get_workspace_sharing,
@@ -1204,6 +1199,7 @@ async def get_workspace_sharing_endpoint(
             raise HTTPException(status_code=404, detail="Workspace not found")
         return {
             "workspace_id": str(ws["workspace_id"]),
+            "shared": False,
             "cos_access": "hidden",
             "web_access": "hidden",
             "is_home": is_home,
@@ -1214,20 +1210,13 @@ async def get_workspace_sharing_endpoint(
             "updated_at": None,
         }
 
-    # Classify the owner exactly once per request, before the Home branch and
-    # any can_edit decision, so isolation and the owner_external flag can
-    # never disagree: external callers and non-admins on external-owned (or
-    # unresolvable) workspaces get 404; an external-owned Home is 404 even
-    # for admins (never shown to anyone but its owner).
     owner_tier: str | None = None
     if is_dalton_auth_enabled() and owner_id and owner_id != uid:
         caller_tier = await get_user_tier(uid)
         if caller_tier == "external":
             raise HTTPException(status_code=404, detail="Workspace not found")
         owner_tier = await classify_owner_tier(owner_id)
-        if owner_tier == "unknown":
-            raise HTTPException(status_code=404, detail="Workspace not found")
-        if owner_tier == "external" and is_home:
+        if owner_tier in ("unknown", "external"):
             raise HTTPException(status_code=404, detail="Workspace not found")
 
     if is_home:
@@ -1238,6 +1227,7 @@ async def get_workspace_sharing_endpoint(
             )
         return {
             "workspace_id": str(ws["workspace_id"]),
+            "shared": False,
             "cos_access": "hidden",
             "web_access": "hidden",
             "is_home": True,
@@ -1245,7 +1235,7 @@ async def get_workspace_sharing_endpoint(
             "can_edit_web_access": False,
             "can_edit_cos_access": False,
             "can_edit_team_memory": False,
-            "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+            "colleague_dispatch_enabled": True,
             "updated_by": None,
             "updated_at": None,
         }
@@ -1264,48 +1254,36 @@ async def get_workspace_sharing_endpoint(
         sharing = await get_workspace_sharing(str(ws["workspace_id"]))
         return {
             **sharing,
+            "shared": False,
             "cos_access": "hidden",
+            "web_access": "hidden",
             "is_home": False,
             "can_edit": False,
             "can_edit_web_access": False,
             "can_edit_cos_access": False,
             "can_edit_team_memory": False,
             "owner_external": False,
-            "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+            "colleague_dispatch_enabled": True,
         }
 
     owner_external = effective_owner_tier == "external"
-
     if owner_external:
         if owner_id != uid:
-            if ws.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            await require_team_reader(owner_id)
-            sharing = await get_workspace_sharing(str(ws["workspace_id"]))
-            if sharing.get("web_access") == "hidden":
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            return {
-                **sharing,
-                "cos_access": "hidden",
-                "is_home": False,
-                "can_edit": False,
-                "can_edit_web_access": False,
-                "can_edit_cos_access": False,
-                "can_edit_team_memory": False,
-                "owner_external": True,
-                "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
-            }
-        sharing = await get_workspace_sharing(str(ws["workspace_id"]))
+            raise HTTPException(status_code=404, detail="Workspace not found")
         return {
-            **sharing,
+            "workspace_id": str(ws["workspace_id"]),
+            "shared": False,
             "cos_access": "hidden",
+            "web_access": "hidden",
             "is_home": False,
-            "can_edit": True,
-            "can_edit_web_access": True,
+            "can_edit": False,
+            "can_edit_web_access": False,
             "can_edit_cos_access": False,
             "can_edit_team_memory": False,
             "owner_external": True,
-            "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+            "colleague_dispatch_enabled": True,
+            "updated_by": None,
+            "updated_at": None,
         }
 
     can_edit = can_edit_workspace_sharing(ws, uid)
@@ -1314,8 +1292,6 @@ async def get_workspace_sharing_endpoint(
             await require_workspace_access(
                 ws,
                 uid,
-                channel="web",
-                need="read",
                 workspace=ws,
             )
         else:
@@ -1327,13 +1303,14 @@ async def get_workspace_sharing_endpoint(
     sharing = await get_workspace_sharing(str(ws["workspace_id"]))
     return {
         **sharing,
+        "shared": bool(sharing.get("shared", False)),
         "is_home": False,
         "can_edit": can_edit,
         "can_edit_web_access": can_edit,
         "can_edit_cos_access": can_edit,
         "can_edit_team_memory": can_edit,
         "owner_external": False,
-        "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+        "colleague_dispatch_enabled": True,
     }
 
 
@@ -1350,14 +1327,10 @@ async def update_workspace_sharing_endpoint(
     require_capability(CapabilityId.COLLEAGUE_SHARING)
     from src.dalton.access_tiers import is_admin_user
     from src.dalton.auth_guards import raise_external_member_forbidden
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_auth_enabled,
-    )
+    from src.dalton.settings import is_dalton_auth_enabled
     from src.dalton.sharing import (
         VALID_ACCESS_LEVELS,
         can_edit_workspace_sharing,
-        get_workspace_sharing,
         is_former_home_row,
         require_team_reader,
         upsert_workspace_sharing,
@@ -1382,10 +1355,6 @@ async def update_workspace_sharing_endpoint(
         raise HTTPException(status_code=404, detail="Workspace not found")
     is_home = is_reserved_row(ws) or bool(ws.get("is_home")) or is_former_home_row(ws)
 
-    # Classify the owner exactly once per request and reuse the result below:
-    # a non-owner external caller always gets 404 (Home included); internal
-    # callers get 404 for external-owned and unresolvable workspaces; an
-    # external-owned Home is 404 even for admins (never shown to anyone).
     owner_tier: str | None = None
     if is_dalton_auth_enabled() and owner_id and owner_id != uid:
         from src.dalton.access_tiers import classify_owner_tier, get_user_tier
@@ -1394,9 +1363,7 @@ async def update_workspace_sharing_endpoint(
         if caller_tier == "external":
             raise HTTPException(status_code=404, detail="Workspace not found")
         owner_tier = await classify_owner_tier(owner_id)
-        if owner_tier == "unknown":
-            raise HTTPException(status_code=404, detail="Workspace not found")
-        if owner_tier == "external" and is_home:
+        if owner_tier in ("unknown", "external"):
             raise HTTPException(status_code=404, detail="Workspace not found")
 
     if is_home:
@@ -1428,18 +1395,8 @@ async def update_workspace_sharing_endpoint(
     owner_external = effective_owner_tier == "external"
     if owner_external:
         if owner_id != uid:
-            if ws.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            await require_team_reader(owner_id)
-            sharing = await get_workspace_sharing(str(ws["workspace_id"]))
-            if sharing.get("web_access") == "hidden":
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            raise HTTPException(
-                status_code=403,
-                detail="Only workspace owner may modify sharing settings",
-            )
-        if body.cos_access is not None:
-            raise_external_member_forbidden("外部成员不能开启或修改研究总监访问权限")
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        raise_external_member_forbidden("外部成员的工作区不支持共享")
 
     if not can_edit_workspace_sharing(ws, uid):
         raise HTTPException(
@@ -1447,10 +1404,10 @@ async def update_workspace_sharing_endpoint(
             detail="Only workspace owner or PM may modify sharing settings",
         )
 
-    if body.cos_access is None and body.web_access is None:
+    if body.shared is None and body.cos_access is None and body.web_access is None:
         raise HTTPException(
             status_code=400,
-            detail="At least one of cos_access or web_access must be provided",
+            detail="At least one of shared, web_access, or cos_access must be provided",
         )
 
     cos_val: str | None = None
@@ -1473,20 +1430,21 @@ async def update_workspace_sharing_endpoint(
 
     saved = await upsert_workspace_sharing(
         str(ws["workspace_id"]),
-        cos_access="hidden" if owner_external else cos_val,
+        shared=body.shared,
+        cos_access=cos_val,
         web_access=web_val,
         updated_by=uid,
     )
     return {
         **saved,
-        **({"cos_access": "hidden"} if owner_external else {}),
+        "shared": bool(saved.get("shared", False)),
         "is_home": False,
         "can_edit": True,
         "can_edit_web_access": True,
-        "can_edit_cos_access": not owner_external,
-        "can_edit_team_memory": not owner_external,
-        "owner_external": owner_external,
-        "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+        "can_edit_cos_access": True,
+        "can_edit_team_memory": True,
+        "owner_external": False,
+        "colleague_dispatch_enabled": True,
     }
 
 
@@ -1502,7 +1460,6 @@ async def get_workspace_settings_endpoint(
         can_edit_workspace_settings,
         can_edit_workspace_sharing,
         get_workspace_settings,
-        get_workspace_sharing,
         require_team_reader,
         require_workspace_access,
     )
@@ -1584,21 +1541,13 @@ async def get_workspace_settings_endpoint(
 
     if owner_external:
         if owner_id != uid:
-            if not has_capability(CapabilityId.COLLEAGUE_SHARING):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            if ws.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            await require_team_reader(owner_id)
-            sharing = await get_workspace_sharing(str(ws["workspace_id"]))
-            if sharing.get("web_access") == "hidden":
-                raise HTTPException(status_code=404, detail="Workspace not found")
-        is_owner = owner_id == uid
+            raise HTTPException(status_code=404, detail="Workspace not found")
         return {
             "workspace_id": str(ws["workspace_id"]),
             "team_memory_enabled": False,
             "is_home": False,
             "can_edit": False,
-            "can_edit_web_access": is_owner,
+            "can_edit_web_access": False,
             "can_edit_cos_access": False,
             "can_edit_team_memory": False,
             "owner_external": True,
@@ -1613,8 +1562,6 @@ async def get_workspace_settings_endpoint(
             await require_workspace_access(
                 ws,
                 uid,
-                channel="web",
-                need="read",
                 workspace=ws,
             )
         else:
@@ -1647,7 +1594,6 @@ async def update_workspace_settings_endpoint(
     from src.dalton.settings import is_dalton_auth_enabled
     from src.dalton.sharing import (
         can_edit_workspace_settings,
-        get_workspace_sharing,
         require_team_reader,
         upsert_workspace_settings,
     )
@@ -1709,14 +1655,7 @@ async def update_workspace_settings_endpoint(
     owner_external = effective_owner_tier == "external"
     if owner_external:
         if owner_id != uid:
-            if not has_capability(CapabilityId.COLLEAGUE_SHARING):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            if ws.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=404, detail="Workspace not found")
-            await require_team_reader(owner_id)
-            sharing = await get_workspace_sharing(str(ws["workspace_id"]))
-            if sharing.get("web_access") == "hidden":
-                raise HTTPException(status_code=404, detail="Workspace not found")
+            raise HTTPException(status_code=404, detail="Workspace not found")
         raise_external_member_forbidden(
             "Only internal workspace owner may modify workspace settings"
         )
@@ -1749,10 +1688,7 @@ async def get_user_sharing_settings_endpoint(
     user_id: CurrentUserId,
 ) -> dict[str, Any]:
     from src.dalton.access_tiers import get_user_tier
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_auth_enabled,
-    )
+    from src.dalton.settings import is_dalton_auth_enabled
     from src.dalton.sharing import get_user_cos_sharing, require_team_reader
 
     uid = str(user_id or "").strip()
@@ -1785,7 +1721,7 @@ async def get_user_sharing_settings_endpoint(
                 "cos_access": "hidden",
                 "can_edit": False,
                 "caller_tier": caller_tier,
-                "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+                "colleague_dispatch_enabled": True,
                 "updated_at": None,
             }
     else:
@@ -1796,7 +1732,7 @@ async def get_user_sharing_settings_endpoint(
         **settings_row,
         "can_edit": True,
         "caller_tier": caller_tier,
-        "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+        "colleague_dispatch_enabled": True,
     }
 
 
@@ -1812,10 +1748,7 @@ async def update_user_sharing_settings_endpoint(
     require_capability(CapabilityId.COLLEAGUE_SHARING)
     from src.dalton.access_tiers import get_user_tier
     from src.dalton.auth_guards import raise_external_member_forbidden
-    from src.dalton.settings import (
-        is_colleague_dispatch_enabled,
-        is_dalton_auth_enabled,
-    )
+    from src.dalton.settings import is_dalton_auth_enabled
     from src.dalton.sharing import require_team_reader, upsert_user_cos_sharing
 
     uid = str(user_id or "").strip()
@@ -1839,7 +1772,7 @@ async def update_user_sharing_settings_endpoint(
         **saved,
         "can_edit": True,
         "caller_tier": caller_tier,
-        "colleague_dispatch_enabled": is_colleague_dispatch_enabled(),
+        "colleague_dispatch_enabled": True,
     }
 
 
@@ -2510,8 +2443,6 @@ async def _resolve_tracking_workspace_owner(
                     await require_workspace_access(
                         workspace_id,
                         uid,
-                        channel="web",
-                        need="write",
                         workspace=workspace,
                     )
                     can_edit = True

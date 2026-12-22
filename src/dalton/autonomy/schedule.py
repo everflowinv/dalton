@@ -1045,8 +1045,6 @@ async def _recheck_operator_authorization_in_tx(
                     await require_workspace_access(
                         dict(locked_ws_row),
                         effective_actor_id,
-                        channel="web",
-                        need="read" if actor_is_pm else "write",
                         conn=sql_conn,
                     )
                 except (HTTPException, ColleagueAccessRevokedError):
@@ -1068,8 +1066,6 @@ async def _recheck_operator_authorization_in_tx(
                 await require_workspace_access(
                     dict(locked_ws_row),
                     effective_actor_id,
-                    channel="web",
-                    need="write",
                     conn=sql_conn,
                 )
             except (HTTPException, ColleagueAccessRevokedError):

@@ -217,7 +217,7 @@ async def _verify_tracking_workspace_owner(workspace_id: str, user_id: str) -> s
         if units_on:
             try:
                 ws_row = await require_workspace_access(
-                    workspace_id, uid, channel="web", need="read"
+                    workspace_id, uid
                 )
             except ColleagueAccessRevokedError as exc:
                 raise HTTPException(
@@ -255,7 +255,7 @@ async def _verify_tracking_workspace_owner(workspace_id: str, user_id: str) -> s
                     )
                 try:
                     await require_workspace_access(
-                        workspace_id, uid, channel="web", need="write", workspace=ws_row
+                        workspace_id, uid, workspace=ws_row
                     )
                 except ColleagueAccessRevokedError as exc:
                     raise HTTPException(
@@ -318,7 +318,7 @@ async def _resolve_system_job_owner_ws(
             )
             if is_coverage_units_enabled():
                 await require_workspace_access(
-                    resolved_id, user_id, channel="web", need="read"
+                    resolved_id, user_id
                 )
             from src.dalton.autonomy.tracking import resolve_workspace_tracking_owner
 
@@ -1843,7 +1843,7 @@ def build_director_tools(
 
                 try:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 except HTTPException:
                     return json.dumps(
@@ -1995,7 +1995,7 @@ def build_director_tools(
             units_enabled = is_coverage_units_enabled()
             if units_enabled:
                 await require_workspace_access(
-                    target_ws_id, user_id, channel="web", need="read"
+                    target_ws_id, user_id
                 )
             status_owner = (
                 await resolve_workspace_tracking_owner(target_ws_id, status_ws_row)
@@ -2300,7 +2300,7 @@ def build_director_tools(
 
                 try:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 except HTTPException:
                     return json.dumps(
@@ -2520,7 +2520,7 @@ def build_director_tools(
                 units_enabled = is_coverage_units_enabled()
                 if units_enabled:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 status_owner = (
                     await resolve_workspace_tracking_owner(current_ws, status_ws_row)

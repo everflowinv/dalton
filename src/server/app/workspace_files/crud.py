@@ -1083,7 +1083,7 @@ async def download_workspace_file(
     # (require_workspace_access), the same level a need="write" gate checks:
     # an rw colleague downloads like the owner, so only a colleague without
     # write stays under the read-only rules below.
-    is_non_owner_reader = is_non_owner and workspace.get("_caller_web_access") != "rw"
+    is_non_owner_reader = False  # DALTON-HOOK(workspace-sharing-settings): shared access is read+write (no read-only tier)
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     paths = RoutePaths.of(workspace, x_user_id)
 

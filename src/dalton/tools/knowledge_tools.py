@@ -645,28 +645,10 @@ def create_knowledge_tools(
             return _ANALYST_CROSS_WS_REFUSAL, None, None
         workspace_owner_id = str(cfg.get("workspace_owner_id") or "").strip()
         is_cross_user = bool(workspace_owner_id and workspace_owner_id != user_id)
-        origin_channel = str(cfg.get("origin_channel") or "web").strip().lower()
-        if origin_channel not in ("web", "cos"):
-            origin_channel = "web"
         if is_cross_user:
             try:
-                await verify_workspace_access(
-                    canonical_target, user_id, need="write", channel=origin_channel
-                )
+                await verify_workspace_access(canonical_target, user_id)
             except HTTPException as exc:
-                if exc.status_code == 403:
-                    try:
-                        await verify_workspace_access(
-                            canonical_target,
-                            user_id,
-                            need="read",
-                            channel=origin_channel,
-                        )
-                    except HTTPException:
-                        raise HTTPException(
-                            status_code=404, detail="Workspace not found"
-                        ) from None
-                    raise
                 if exc.status_code == 404:
                     raise HTTPException(
                         status_code=404, detail="Workspace not found"
@@ -676,21 +658,15 @@ def create_knowledge_tools(
         admitted_ws_id = _canonical_workspace_id(cfg.get("turn_admitted_workspace_id"))
         already_admitted = bool(admitted_ws_id and canonical_target == admitted_ws_id)
         if not already_admitted:
-            await verify_workspace_access(
-                canonical_target, user_id, need="write", channel="cos"
-            )
+            await verify_workspace_access(canonical_target, user_id)
         return None, None, None
 
     async def _verify_read_or_not_found(
         target_ws_id: str,
         uid: str,
-        *,
-        channel: str,
     ) -> None:
         try:
-            await verify_workspace_access(
-                target_ws_id, uid, need="read", channel=channel
-            )
+            await verify_workspace_access(target_ws_id, uid)
         except HTTPException as exc:
             if exc.status_code in (403, 404):
                 raise HTTPException(
@@ -706,12 +682,10 @@ def create_knowledge_tools(
         cfg_workspace_id: str | None,
         config: RunnableConfig,
     ) -> tuple[bool, str | None]:
-        from src.dalton.settings import is_dalton_sharing_auth_enabled
+        from src.dalton.sharing import _sharing_auth_enabled
 
-        if not is_dalton_sharing_auth_enabled():
-            await verify_workspace_access(
-                target_ws_id, user_id, need="read", channel="cos"
-            )
+        if not _sharing_auth_enabled():
+            await verify_workspace_access(target_ws_id, user_id)
             return False, None
         from src.dalton.access_tiers import (
             classify_owner_tier,
@@ -730,19 +704,9 @@ def create_knowledge_tools(
         ).strip()
         workspace_owner_id = str(cfg.get("workspace_owner_id") or "").strip()
         is_cross_user = bool(workspace_owner_id and workspace_owner_id != user_id)
-        origin_channel = str(cfg.get("origin_channel") or "web").strip().lower()
-        if origin_channel not in ("web", "cos"):
-            origin_channel = "web"
 
         if target_ws_id == w_cur:
-            if is_cross_user:
-                await _verify_read_or_not_found(
-                    target_ws_id, user_id, channel=origin_channel
-                )
-            else:
-                await _verify_read_or_not_found(
-                    target_ws_id, user_id, channel="cos"
-                )
+            await _verify_read_or_not_found(target_ws_id, user_id)
             return False, None
 
         # Cross-workspace read by an analyst: disallow Home / stand-in / deleted / unbound
@@ -762,17 +726,11 @@ def create_knowledge_tools(
             if not (is_internal_tier(caller_tier) and is_internal_tier(owner_tier)):
                 raise HTTPException(status_code=404, detail="Workspace not found")
             if w_cur:
-                await _verify_read_or_not_found(
-                    w_cur, user_id, channel=origin_channel
-                )
+                await _verify_read_or_not_found(w_cur, user_id)
             for uid in (user_id, workspace_owner_id):
-                await _verify_read_or_not_found(
-                    target_ws_id, uid, channel="cos"
-                )
+                await _verify_read_or_not_found(target_ws_id, uid)
         else:
-            await _verify_read_or_not_found(
-                target_ws_id, user_id, channel="cos"
-            )
+            await _verify_read_or_not_found(target_ws_id, user_id)
         if not await mark_run_outbound_blocked(
             config, role="analyst", workspace_id=w_cur
         ):

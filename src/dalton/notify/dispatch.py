@@ -4547,7 +4547,7 @@ async def _resolve_unit_managed_notify_gate(
             return False, "unit_managed_dm_only", active_unit_id, False
 
     try:
-        await require_workspace_access(ws_id, uid, channel="web", need="read", conn=conn)
+        await require_workspace_access(ws_id, uid, conn=conn)
     except (HTTPException, ColleagueAccessRevokedError):
         return False, "workspace_unreadable", active_unit_id, False
 

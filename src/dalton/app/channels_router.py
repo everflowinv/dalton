@@ -1302,7 +1302,6 @@ async def internal_thread_run_replay_endpoint(
                 await require_thread_access(
                     thread_id,
                     x_user_id,
-                    channel="web",
                     need="read",
                     owner_id=rows.owner_id,
                     workspace_owner_id=rows.workspace_owner_id,

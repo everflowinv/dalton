@@ -14,7 +14,6 @@ from psycopg.rows import dict_row
 
 # DALTON-HOOK(colleague-dispatch): colleague thread liveness access checks
 from src.dalton import sharing as dalton_sharing
-from src.dalton.settings import is_colleague_dispatch_enabled
 from src.server.database import pool
 from src.server.database.runs.lifecycle import (
     _LIVENESS_RUN_COLUMNS,
@@ -47,7 +46,7 @@ async def _can_read_liveness_row(
     # Workspace owner always retains full read access to runs/steers in their own workspace
     if ws_owner == uid:
         return True
-    if not is_colleague_dispatch_enabled():
+    if not dalton_sharing._sharing_auth_enabled():
         return False
     if await dalton_sharing.get_user_tier(uid) == "external":
         return False
@@ -57,7 +56,6 @@ async def _can_read_liveness_row(
         await dalton_sharing.require_thread_access(
             str(thread_id),
             uid,
-            channel="web",
             need="read",
             owner_id=eff_thread_owner or None,
             workspace_owner_id=ws_owner or None,

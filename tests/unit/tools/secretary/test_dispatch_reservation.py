@@ -183,12 +183,10 @@ async def test_colleague_dispatch_preserves_error_code_and_fallbacks(
     from src.server.database import conversation as conv_db
 
     monkeypatch.setattr("src.dalton.settings.is_dalton_supabase_auth_enabled", lambda: True)
-    monkeypatch.setattr("src.dalton.settings.is_colleague_dispatch_enabled", lambda: True)
     colleague_ws = {
         "user_id": "owner-colleague",
         "workspace_id": WORKSPACE_ID,
         "name": "Colleague WS",
-        "_caller_cos_access": "rw",
     }
     monkeypatch.setattr(
         "src.dalton.sharing.require_workspace_access",

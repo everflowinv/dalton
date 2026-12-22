@@ -236,25 +236,14 @@ async def _owned_workspace(
     if str(ws.get("user_id")) == user_id:
         return ws
     # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    # DALTON-HOOK(colleague-dispatch): preserve colleague workspace info on continuation so revoked access is rejected.
-    # DALTON-HOOK(colleague-access): gate colleague workspace resolution on is_dalton_sharing_auth_enabled().
+    # DALTON-HOOK(colleague-sharing): single shared rule for colleague workspace resolution.
     from fastapi import HTTPException
-    from src.dalton.settings import is_dalton_sharing_auth_enabled
+    from src.dalton.sharing import _sharing_auth_enabled, require_workspace_access
 
-    if is_dalton_sharing_auth_enabled():
-        from src.dalton.sharing import require_workspace_access
-
+    if _sharing_auth_enabled():
         try:
-            checked = await require_workspace_access(
-                ws, user_id, channel="cos", need="read", workspace=ws
-            )
-            return {
-                **checked,
-                "_colleague_cos_access": checked.get("_caller_cos_access", "ro"),
-            }
+            return await require_workspace_access(ws, user_id, workspace=ws)
         except HTTPException:
-            if is_continuation:
-                return {**ws, "_colleague_cos_access": "hidden"}
             return None
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     return None
@@ -393,36 +382,18 @@ async def dispatch(
     if workspace is None and not is_continuation:
         return error_command("workspace not found", tool_call_id)
     # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    # DALTON-HOOK(colleague-dispatch): check cos write access and colleague_dispatch feature flag, and pre-create thread with dispatched_by metadata.
+    # DALTON-HOOK(colleague-sharing): re-verify colleague workspace sharing under single rule.
     is_colleague_ws = workspace is not None and str(workspace.get("user_id")) != str(
         user_id
     )
     if is_colleague_ws:
-        colleague_access = workspace.get("_colleague_cos_access") or "ro"
-        if colleague_access != "rw":
-            return error_command(
-                "Workspace is read-only for colleagues (cos_access=ro); cannot delegate to analyst.",
-                tool_call_id,
-            )
-        from src.dalton.settings import is_colleague_dispatch_enabled
-
-        if not is_colleague_dispatch_enabled():
-            return error_command(
-                "该功能尚未开放（该功能下一期开放）：向同事工作区派发任务将在下一期开放。",
-                tool_call_id,
-            )
         from fastapi import HTTPException
         from src.dalton.sharing import require_workspace_access
 
         try:
-            await require_workspace_access(
-                workspace, user_id, channel="cos", need="write", workspace=workspace
-            )
+            await require_workspace_access(workspace, user_id, workspace=workspace)
         except HTTPException:
-            return error_command(
-                "Workspace is read-only for colleagues (cos_access=ro); cannot delegate to analyst.",
-                tool_call_id,
-            )
+            return error_command("workspace not found", tool_call_id)
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     # DALTON-HOOK(personal-integrations): gate delegate_to_analyst when source thread holds personal integration data
     from src.dalton.services.personal_integration_guard import (

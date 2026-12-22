@@ -248,33 +248,13 @@ async def verify_workspace_owner(
         return error_command("workspace not found", tool_call_id)
     if not owner_only:
         from fastapi import HTTPException
-        from src.dalton.settings import is_dalton_sharing_auth_enabled
+        from src.dalton.sharing import _sharing_auth_enabled, require_workspace_access
 
-        if is_dalton_sharing_auth_enabled():
-            from src.dalton.sharing import require_workspace_access
-
+        if _sharing_auth_enabled():
             try:
-                await require_workspace_access(
-                    ws,
-                    user_id,
-                    channel="cos",
-                    need=need,
-                    workspace=ws,
-                )
+                await require_workspace_access(ws, user_id, workspace=ws)
                 return None
-            except HTTPException as exc:
-                if exc.status_code == 403 and need == "write":
-                    try:
-                        await require_workspace_access(
-                            ws,
-                            user_id,
-                            channel="cos",
-                            need="read",
-                            workspace=ws,
-                        )
-                    except HTTPException:
-                        return error_command("workspace not found", tool_call_id)
-                    return error_command("该工作区对你只读", tool_call_id)
+            except HTTPException:
                 return error_command("workspace not found", tool_call_id)
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     return error_command("workspace not found", tool_call_id)
@@ -297,13 +277,11 @@ async def verify_thread_owner(
     try:
         owner_id = await get_thread_owner_id(thread_id)
         if owner_id == user_id:
-            # --- DALTON-HOOK(colleague-dispatch): begin ---
-            # DALTON-HOOK(colleague-access): gate colleague workspace access on is_dalton_sharing_auth_enabled().
-            from src.dalton.settings import is_dalton_sharing_auth_enabled
+            # --- DALTON-HOOK(colleague-sharing): verify workspace sharing even for thread creator ---
+            from src.dalton.sharing import _sharing_auth_enabled, require_workspace_access
 
-            if is_dalton_sharing_auth_enabled():
+            if _sharing_auth_enabled():
                 from fastapi import HTTPException
-                from src.dalton.sharing import require_workspace_access
 
                 meta = await get_thread_auth_meta(thread_id)
                 ws_owner_id = (meta or {}).get("workspace_owner_id")
@@ -314,42 +292,19 @@ async def verify_thread_owner(
                             "thread not found or not owned by user", tool_call_id
                         )
                     try:
-                        await require_workspace_access(
-                            str(ws_id),
-                            user_id,
-                            channel="cos",
-                            need=need,
-                        )
-                    except HTTPException as exc:
-                        if exc.status_code == 403 and need == "write":
-                            try:
-                                await require_workspace_access(
-                                    str(ws_id),
-                                    user_id,
-                                    channel="cos",
-                                    need="read",
-                                )
-                            except HTTPException:
-                                return error_command(
-                                    "thread not found or not owned by user",
-                                    tool_call_id,
-                                )
-                            return error_command("该工作区对你只读", tool_call_id)
+                        await require_workspace_access(str(ws_id), user_id)
+                    except HTTPException:
                         return error_command(
                             "thread not found or not owned by user", tool_call_id
                         )
-            # --- DALTON-HOOK(colleague-dispatch): end ---
+            # --- DALTON-HOOK(colleague-sharing): end ---
             return None
         # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and workspace_id for non-owner thread access checks.
         if not owner_only and owner_id is not None:
             from fastapi import HTTPException
-            # DALTON-HOOK(colleague-access): gate colleague thread access on is_dalton_sharing_auth_enabled().
-            from src.dalton.settings import is_dalton_sharing_auth_enabled
+            from src.dalton.sharing import _sharing_auth_enabled, require_thread_access
 
-            if is_dalton_sharing_auth_enabled():
-                from src.dalton.sharing import require_thread_access
-
+            if _sharing_auth_enabled():
                 meta = await get_thread_auth_meta(thread_id)
                 ws_owner_id = (meta or {}).get("workspace_owner_id")
                 ws_id = (meta or {}).get("workspace_id")
@@ -357,7 +312,6 @@ async def verify_thread_owner(
                     await require_thread_access(
                         thread_id,
                         user_id,
-                        channel="cos",
                         need=need,
                         owner_id=str(owner_id),
                         workspace_owner_id=str(ws_owner_id) if ws_owner_id else None,
@@ -365,24 +319,7 @@ async def verify_thread_owner(
                         meta=meta,
                     )
                     return None
-                except HTTPException as exc:
-                    if exc.status_code == 403 and need == "write":
-                        try:
-                            await require_thread_access(
-                                thread_id,
-                                user_id,
-                                channel="cos",
-                                need="read",
-                                owner_id=str(owner_id),
-                                workspace_owner_id=str(ws_owner_id) if ws_owner_id else None,
-                                workspace_id=str(ws_id) if ws_id else None,
-                                meta=meta,
-                            )
-                        except HTTPException:
-                            return error_command(
-                                "thread not found or not owned by user", tool_call_id
-                            )
-                        return error_command("该工作区对你只读", tool_call_id)
+                except HTTPException:
                     return error_command(
                         "thread not found or not owned by user", tool_call_id
                     )

@@ -852,16 +852,94 @@ async def test_channel_aware_access_and_unreadable_redaction(
         }
     ]
     assert "你目前没有访问权限" in web_match.message
+    assert "开放共享" in web_match.message
 
+    # Single sharing rule: web and cos return identical redaction when workspace is unshared.
     cos_match = await find_existing_company_workspace(
         USER_CALLER, "Anthropic", channel="cos"
     )
     assert cos_match is not None
-    assert cos_match.can_read is True
-    assert cos_match.workspace_id == WS_1
-    assert cos_match.ticker == "ANT"
-    assert cos_match.lead_analyst_name == "Richard"
-    assert seen_channels == ["web", "cos"]
+    assert cos_match.can_read is False
+    assert cos_match.workspace_id is None
+    assert cos_match.ticker is None
+    assert cos_match.lead_analyst_name is None
+    assert cos_match.matches_payload() == [
+        {
+            "workspace_name": "ANT",
+            "owner_name": "Richard",
+            "can_read": False,
+        }
+    ]
+    assert "开放共享" in cos_match.message
+
+
+@pytest.mark.asyncio
+async def test_unshared_colleague_company_workspace_still_reminds_with_name_and_owner_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 7: an unshared colleague company workspace still triggers a duplicate reminder
+    containing only workspace name and owner (no content/ticker/id) and asking owner to share."""
+    _enable_team_mode(monkeypatch)
+    _install_db(
+        monkeypatch,
+        unit_rows=[
+            _unit_row(
+                ws_id=WS_1,
+                ws_name="NVDA Deep Dive",
+                ticker="NVDA",
+                display_name="NVIDIA Corporation",
+                owner_id=USER_RICHARD,
+                owner_name="Richard",
+                owner_email=EMAIL_RICHARD,
+            )
+        ],
+        ws_rows=[
+            _ws_row(
+                ws_id=WS_1,
+                name="NVDA Deep Dive",
+                owner_id=USER_RICHARD,
+                owner_name="Richard",
+                owner_email=EMAIL_RICHARD,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        sharing_mod,
+        "get_workspace_sharing",
+        create_autospec(
+            sharing_mod.get_workspace_sharing,
+            return_value={
+                "workspace_id": WS_1,
+                "shared": False,
+                "cos_access": "hidden",
+                "web_access": "hidden",
+                "updated_by": None,
+                "updated_at": None,
+            },
+        ),
+    )
+    _install_llm(
+        monkeypatch,
+        lambda **_kw: _ok_result(
+            [{"id": "c1", "confidence": "high", "reason": "同一公司"}]
+        ),
+    )
+    match = await find_existing_company_workspace(USER_CALLER, "NVIDIA", channel="web")
+    assert match is not None
+    assert match.can_read is False
+    assert match.workspace_id is None
+    assert match.ticker is None
+    assert match.lead_analyst_name is None
+    assert match.matches_payload() == [
+        {
+            "workspace_name": "NVDA Deep Dive",
+            "owner_name": "Richard",
+            "can_read": False,
+        }
+    ]
+    assert "NVDA Deep Dive" in match.message
+    assert "Richard" in match.message
+    assert "开放共享" in match.message
 
 
 @pytest.mark.asyncio
