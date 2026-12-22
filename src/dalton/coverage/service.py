@@ -1526,11 +1526,12 @@ async def _lookup_via_fmp_profile(ticker: str) -> dict[str, Any] | None:
         ) from exc
 
 
-async def validate_and_enrich_ticker(ticker: str) -> dict[str, Any] | None:
+async def validate_and_enrich_ticker(ticker: str, *, yfinance_decides: bool = False) -> dict[str, Any] | None:
     """Validate that `ticker` exists (yfinance primary, FMP optional supplement) and return enriched metadata.
 
     Raises `MarketDataUnavailable` (`CoverageDataSourceError`) if market data sources fail due to
     provider/network errors, rather than silently treating a broken data source as "ticker not found".
+    With `yfinance_decides`, a ticker yfinance answered it does not have is not found though FMP is out.
     """
     sym = str(ticker or "").strip().upper()
     if not sym:
@@ -1578,7 +1579,9 @@ async def validate_and_enrich_ticker(ticker: str) -> dict[str, Any] | None:
         except MarketDataUnavailable as fmp_exc:
             if yf_error is not None:
                 raise fmp_exc from yf_error
-            raise
+            if not yfinance_decides:
+                raise
+            logger.warning("[DALTON_COVERAGE] %s not on yfinance, FMP unavailable (%s)", sym, fmp_exc.reason)
 
     if yf_error is not None:
         raise yf_error
@@ -1600,7 +1603,8 @@ async def validate_and_enrich_tickers(
     valid: list[dict[str, Any]] = []
     not_found: list[str] = []
     for sym in cleaned:
-        info = await validate_and_enrich_ticker(sym)
+        # One stray candidate must not fail the rest of the list.
+        info = await validate_and_enrich_ticker(sym, yfinance_decides=True)
         if info is not None:
             valid.append(info)
         else:
