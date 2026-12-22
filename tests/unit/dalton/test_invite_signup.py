@@ -2255,6 +2255,11 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
     )
     monkeypatch.setattr(
         artifacts_db,
+        "find_drive_link",
+        create_autospec(artifacts_db.find_drive_link, return_value=None),
+    )
+    monkeypatch.setattr(
+        artifacts_db,
         "get_version",
         create_autospec(
             artifacts_db.get_version,
@@ -2307,7 +2312,7 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
 
     set_keep_updated = create_autospec(
         artifacts_db.set_keep_updated,
-        side_effect=lambda *, user_id, artifact_id, keep_updated: (
+        side_effect=lambda *, user_id, artifact_id, keep_updated, shown=None: (
             dataclasses.replace(artifacts_by_id[artifact_id], keep_updated=keep_updated)
         ),
     )
@@ -2349,9 +2354,9 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
     # 3b. External member is refused on set_file_left_out (403); internal member allowed.
     set_left_out = create_autospec(
         artifacts_db.set_left_out,
-        side_effect=lambda *, user_id, artifact_id, path, left_out, cap: (
+        side_effect=lambda artifact, *, user_id, path, left_out, cap: (
             dataclasses.replace(
-                artifacts_by_id[artifact_id],
+                artifact,
                 left_out_files=(path,) if left_out else (),
             )
         ),
@@ -2566,7 +2571,6 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
             side_effect=lambda tok, *, user_id=None: (
                 LinkAccess(
                     link=published_ext_link,
-                    workspace={"workspace_id": ws_ext_id},
                     owner=False,
                 )
                 if tok == "codeext12345"

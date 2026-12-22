@@ -143,6 +143,13 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
     };
   }, [open, tickerKey, requestSeq]);
 
+  const isConfirming = pendingConfirm !== null;
+  // Keyboard users land on the confirm row once it appears (the submit button is disabled).
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isConfirming) confirmCancelRef.current?.focus();
+  }, [isConfirming]);
+
   if (tickers.length === 0) return null;
 
   const isSettledCurrent = settled !== null && settled.key === activeRequestKey;
@@ -150,12 +157,6 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
   const previewError = isSettledCurrent ? settled.error : null;
   const rows = isSettledCurrent ? settled.rows : [];
   const isBusy = busyKey !== null;
-  const isConfirming = pendingConfirm !== null;
-  // Keyboard users land on the confirm row once it appears (the submit button is disabled).
-  const confirmCancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (isConfirming) confirmCancelRef.current?.focus();
-  }, [isConfirming]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);

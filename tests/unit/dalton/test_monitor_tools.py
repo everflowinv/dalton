@@ -1825,7 +1825,7 @@ async def test_consecutive_folder_publishes_preserve_left_out_and_exclude_file_c
         assert path == "dashboards/beta/index.html"
         return _current_artifact()
 
-    async def _get_version_hashes(artifact_id: str, seq: int) -> dict[str, str]:
+    async def _get_held_files(artifact_id: str, seq: int) -> dict[str, Any]:
         assert artifact_id == artifact_state["artifact_id"]
         return dict(version_hashes_by_seq.get(seq, {}))
 
@@ -1924,7 +1924,7 @@ async def test_consecutive_folder_publishes_preserve_left_out_and_exclude_file_c
     monkeypatch.setattr(FilePersistenceService, "get_file_tree", _folder_tree)
     monkeypatch.setattr(FilePersistenceService, "get_file_content", _file_content)
     monkeypatch.setattr(artifacts_db, "ensure_artifact", _ensure_artifact)
-    monkeypatch.setattr(artifacts_db, "get_version_hashes", _get_version_hashes)
+    monkeypatch.setattr(artifacts_db, "get_held_files", _get_held_files)
     monkeypatch.setattr(monitor_tools, "owned_workspace_on_computer", _stopped_ws)
     monkeypatch.setattr(monitor_service, "owned_workspace_on_computer", _stopped_ws)
     monkeypatch.setattr(artifact_snapshot, "db_get_workspace", _db_get_ws)

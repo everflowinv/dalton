@@ -84,7 +84,7 @@ describe('a finance bundle on a server that runs finance, and on one that runs n
   it('the Plugins page parts', () => {
     const count = (offered: typeof FINANCE) => {
       const parts = pluginPartsFor(offered);
-      return parts.toolBadges.length + parts.serverSwitches.length + Object.keys(parts.blocks).length;
+      return parts.toolBadges.length + parts.serverSwitches.length + Object.keys(parts.blocks).length + parts.brokerageTabs.length;
     };
     expect(count(FINANCE)).toBeGreaterThan(0);
     expect(count(NONE)).toBe(0);

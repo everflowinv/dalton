@@ -463,8 +463,8 @@ async def test_reader_snapshot_discovers_sibling_and_data_json_files(
     )
     monkeypatch.setattr(
         artifact_snapshot,
-        "_store_blobs",
-        create_autospec(artifact_snapshot._store_blobs, return_value=None),
+        "store_blobs",
+        create_autospec(artifact_snapshot.store_blobs, return_value=None),
     )
     monkeypatch.setattr(artifact_snapshot, "is_storage_enabled", lambda: False)
 
@@ -508,18 +508,20 @@ async def test_after_change_proceeds_when_workspace_has_auto_update_monitors(
         "has_workspace_auto_update_monitors",
         create_autospec(monitor_db.has_workspace_auto_update_monitors, return_value=True),
     )
+    from src.server.services.artifacts import following as artifact_following
+
     monkeypatch.setattr(
-        artifact_snapshot,
-        "_claim_change_pass",
-        create_autospec(artifact_snapshot._claim_change_pass, return_value=True),
+        artifact_following,
+        "claim_change_pass",
+        create_autospec(artifact_following.claim_change_pass, return_value=True),
     )
     keep_turn_spy = create_autospec(
-        artifact_snapshot.keep_updated_after_turn, return_value=None
+        artifact_following.keep_updated_after_turn, return_value=None
     )
-    monkeypatch.setattr(artifact_snapshot, "keep_updated_after_turn", keep_turn_spy)
-    monkeypatch.setattr(artifact_snapshot, "_CHANGE_SETTLE_S", 0.0)
+    monkeypatch.setattr(artifact_following, "keep_updated_after_turn", keep_turn_spy)
+    monkeypatch.setattr(artifact_following, "_CHANGE_SETTLE_S", 0.0)
 
-    await artifact_snapshot._after_change(WS_ID, "admin-1")
+    await artifact_following._after_change(WS_ID, "admin-1")
     keep_turn_spy.assert_awaited_once_with(workspace_id=WS_ID, user_id="admin-1")
 
 
@@ -2066,8 +2068,8 @@ async def test_promote_checks_left_out_and_superseded_after_artifact_lock_withou
         create_autospec(records_mod.set_record, side_effect=_fake_set_record),
     )
     await records_mod.set_left_out(
+        _make_artifact(revision=2),
         user_id="admin-1",
-        artifact_id=ARTIFACT_ID,
         path="data/secret.json",
         left_out=True,
         cap=50,
@@ -3047,8 +3049,8 @@ async def test_set_left_out_keeps_revision_so_existing_share_grant_reads_remaini
 
     # Owner checks "don't publish" on secret.json -> share_links.revision stays 3.
     updated = await records_db.set_left_out(
+        _make_artifact(revision=3),
         user_id="owner-1",
-        artifact_id=ARTIFACT_ID,
         path="secret.json",
         left_out=True,
         cap=50,

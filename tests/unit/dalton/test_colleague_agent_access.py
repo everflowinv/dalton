@@ -1785,10 +1785,12 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         cut_mon_spy.assert_not_called()
 
         # Artifact keep_updated_after_turn also skips art-1
+        from src.server.services.artifacts import following as following_mod
+
         monkeypatch.setattr(
-            snapshot_mod,
+            following_mod,
             "db_get_workspace",
-            create_autospec(snapshot_mod.db_get_workspace, return_value=ws_marked),
+            create_autospec(following_mod.db_get_workspace, return_value=ws_marked),
         )
         monkeypatch.setattr(
             artifacts_db_mod,
@@ -1796,12 +1798,12 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             create_autospec(artifacts_db_mod.list_kept_updated, return_value=[art]),
         )
         monkeypatch.setattr(
-            snapshot_mod,
+            following_mod,
             "_release_unlisted",
-            create_autospec(snapshot_mod._release_unlisted, return_value=[art]),
+            create_autospec(following_mod._release_unlisted, return_value=[art]),
         )
-        keep_one_spy = create_autospec(snapshot_mod._keep_one)
-        monkeypatch.setattr(snapshot_mod, "_keep_one", keep_one_spy)
+        keep_one_spy = create_autospec(following_mod.keep_one)
+        monkeypatch.setattr(following_mod, "keep_one", keep_one_spy)
 
         monkeypatch.setattr(
             dalton_settings_mod,
@@ -1819,7 +1821,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                 return_value=[],
             ),
         )
-        await snapshot_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
+        await following_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
         keep_one_spy.assert_not_called()
 
         # Owner calling dalton_monitor(action="republish") without user_confirmed_scope=True is refused
@@ -2209,31 +2211,40 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             "list_kept_updated",
             create_autospec(artifacts_db_mod.list_kept_updated, return_value=[art1, art2]),
         )
+        from src.server.services.artifacts import following as following_mod
+
         monkeypatch.setattr(
-            snapshot_mod,
+            following_mod,
             "_release_unlisted",
-            create_autospec(snapshot_mod._release_unlisted, return_value=[art1, art2]),
+            create_autospec(following_mod._release_unlisted, return_value=[art1, art2]),
         )
         monkeypatch.setattr(
-            snapshot_mod,
+            following_mod,
             "db_get_workspace",
             create_autospec(
-                snapshot_mod.db_get_workspace,
+                following_mod.db_get_workspace,
                 side_effect=[ws_clean, ws_clean, ws_paused],
             ),
         )
-        keep_one_spy = create_autospec(snapshot_mod._keep_one)
-        monkeypatch.setattr(snapshot_mod, "_keep_one", keep_one_spy)
+        keep_one_spy = create_autospec(following_mod.keep_one)
+        monkeypatch.setattr(following_mod, "keep_one", keep_one_spy)
         monkeypatch.setattr(
             dalton_settings_mod,
             "is_dalton_multiuser_auth_enabled",
             create_autospec(dalton_settings_mod.is_dalton_multiuser_auth_enabled, return_value=False),
         )
 
-        await snapshot_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
+        await following_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
         assert keep_one_spy.await_count == 1
         assert keep_one_spy.await_args_list[0].args[0].artifact_id == "art-1"
-        assert keep_one_spy.await_args_list[0].kwargs.get("check_pending") is True
+        # A pause that lands while the files are read still stops the cut.
+        from src.dalton import artifact_following
+
+        from src.server.database.workspace import get_workspace as db_get_workspace
+
+        for ws_row, paused in ((ws_paused, True), (ws_clean, False)):
+            get_ws = create_autospec(db_get_workspace, return_value=ws_row)
+            assert await artifact_following.is_paused_before_commit(art1, get_workspace=get_ws) is paused
 
         # 1b) republish_workspace_monitors_after_turn passes check_pending_outbound_confirm=True and skips once paused
         mon1 = MonitorRecord(
@@ -2363,18 +2374,18 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_capture",
-            create_autospec(snapshot_mod._capture, return_value=fake_snap),
+            "capture",
+            create_autospec(snapshot_mod.capture, return_value=fake_snap),
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_store_blobs",
-            create_autospec(snapshot_mod._store_blobs, return_value=None),
+            "store_blobs",
+            create_autospec(snapshot_mod.store_blobs, return_value=None),
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_announce",
-            create_autospec(snapshot_mod._announce, return_value=None),
+            "announce",
+            create_autospec(snapshot_mod.announce, return_value=None),
         )
         monkeypatch.setattr(
             artifacts_db_mod,
@@ -3193,7 +3204,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             legacy_refused=None,
         )
         orig_db_get_workspace = snapshot_mod.db_get_workspace
-        orig_capture = snapshot_mod._capture
+        orig_capture = snapshot_mod.capture
         paused_ws = {
             "workspace_id": ws_b,
             "user_id": user_b,
@@ -3206,7 +3217,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             create_autospec(orig_db_get_workspace, return_value=paused_ws),
         )
         capture_spy = create_autospec(orig_capture)
-        monkeypatch.setattr(snapshot_mod, "_capture", capture_spy)
+        monkeypatch.setattr(snapshot_mod, "capture", capture_spy)
 
         # 1) _read_legacy fast-checks workspace pause -> raises SnapshotAutoPublishPaused ("auto_publish_paused")
         with pytest.raises(snapshot_mod.SnapshotAutoPublishPaused, match="auto_publish_paused"):
@@ -3258,7 +3269,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_capture",
+            "capture",
             create_autospec(
                 orig_capture,
                 return_value=SimpleNamespace(files=[], title="Legacy", blobs={}),
@@ -3266,8 +3277,8 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_store_blobs",
-            create_autospec(snapshot_mod._store_blobs, return_value=None),
+            "store_blobs",
+            create_autospec(snapshot_mod.store_blobs, return_value=None),
         )
         monkeypatch.setattr(
             snapshot_mod.artifacts_db,
@@ -3378,6 +3389,11 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             ),
         )
         monkeypatch.setattr(
+            artifacts_db_mod,
+            "find_drive_link",
+            create_autospec(artifacts_db_mod.find_drive_link, return_value=None),
+        )
+        monkeypatch.setattr(
             artifact_records_mod,
             "refuse_link_change",
             create_autospec(artifact_records_mod.refuse_link_change, return_value=None),
@@ -3419,6 +3435,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                     "name": "a.html",
                     "shared": True,
                     "shared_at": datetime.now(UTC),
+                    "revision": 1,
                     "keep_updated": False,
                     "latest_seq": 1,
                     "bound_thread_id": None,
@@ -3454,7 +3471,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         repub_spy.assert_not_called()
 
         r_art_403 = client.post(
-            "/api/v1/artifacts/art-1/publish",
+            "/api/v1/artifacts/11111111-1111-1111-1111-111111111111/publish",
             headers=svc_headers,
             json={"files": ["a.html"], "confirm_pause_token": "tok-1"},
         )
@@ -3479,7 +3496,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         assert repub_spy.await_args.kwargs["allow_clear_pause"] is False
 
         r_art_svc = client.post(
-            "/api/v1/artifacts/art-1/publish",
+            "/api/v1/artifacts/11111111-1111-1111-1111-111111111111/publish",
             headers=svc_headers,
             json={"files": ["a.html"]},
         )
@@ -3502,7 +3519,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         assert repub_spy.await_args.kwargs["allow_clear_pause"] is True
 
         r_art_web = client.post(
-            "/api/v1/artifacts/art-1/publish",
+            "/api/v1/artifacts/11111111-1111-1111-1111-111111111111/publish",
             json={"files": ["a.html"], "confirm_pause_token": "tok-1"},
         )
         assert r_art_web.status_code == 200
@@ -4164,18 +4181,18 @@ class TestR6SharingAuthGating:
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_capture",
-            create_autospec(snapshot_mod._capture, return_value=fake_snap),
+            "capture",
+            create_autospec(snapshot_mod.capture, return_value=fake_snap),
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_store_blobs",
-            create_autospec(snapshot_mod._store_blobs, return_value=None),
+            "store_blobs",
+            create_autospec(snapshot_mod.store_blobs, return_value=None),
         )
         monkeypatch.setattr(
             snapshot_mod,
-            "_announce",
-            create_autospec(snapshot_mod._announce, return_value=None),
+            "announce",
+            create_autospec(snapshot_mod.announce, return_value=None),
         )
         monkeypatch.setattr(
             artifacts_db_mod,
@@ -4283,15 +4300,17 @@ class TestR6SharingAuthGating:
             "list_kept_updated",
             create_autospec(artifacts_db_mod.list_kept_updated, return_value=[art1]),
         )
+        from src.server.services.artifacts import following as following_mod
+
         monkeypatch.setattr(
-            snapshot_mod,
+            following_mod,
             "_release_unlisted",
-            create_autospec(snapshot_mod._release_unlisted, return_value=[art1]),
+            create_autospec(following_mod._release_unlisted, return_value=[art1]),
         )
-        ws_get_spy = create_autospec(snapshot_mod.db_get_workspace, return_value=ws_clean)
-        monkeypatch.setattr(snapshot_mod, "db_get_workspace", ws_get_spy)
-        keep_one_spy = create_autospec(snapshot_mod._keep_one)
-        monkeypatch.setattr(snapshot_mod, "_keep_one", keep_one_spy)
+        ws_get_spy = create_autospec(following_mod.db_get_workspace, return_value=ws_clean)
+        monkeypatch.setattr(following_mod, "db_get_workspace", ws_get_spy)
+        keep_one_spy = create_autospec(following_mod.keep_one)
+        monkeypatch.setattr(following_mod, "keep_one", keep_one_spy)
         monkeypatch.setattr(
             dalton_settings_mod,
             "is_dalton_multiuser_auth_enabled",
@@ -4309,7 +4328,7 @@ class TestR6SharingAuthGating:
                 return_value=[],
             ),
         )
-        await snapshot_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
+        await following_mod.keep_updated_after_turn(workspace_id="ws-1", user_id="u-b")
         # Real monitor refresh ran for both monitors with only 1 initial workspace read (zero per-monitor re-reads)
         assert mon_ws_get_spy.await_count == 1
         assert cut_mon_spy.await_count == 2
@@ -4317,7 +4336,11 @@ class TestR6SharingAuthGating:
             assert call.kwargs["check_pending_outbound_confirm"] is False
         # Only upstream's single initial db_get_workspace call (not the per-artifact Dalton re-read)
         assert ws_get_spy.await_count == 1
-        keep_one_spy.assert_awaited_once_with(art1, "u-b", check_pending=False)
+        keep_one_spy.assert_awaited_once_with(art1, "u-b")
+        from src.dalton import artifact_following
+
+        assert not await artifact_following.is_paused_before_commit(art1, get_workspace=ws_get_spy)
+        assert ws_get_spy.await_count == 1
 
     @pytest.mark.asyncio
     async def test_r7_switch_off_monitor_publish_republish_router_and_db_tx_skip_all_guards(

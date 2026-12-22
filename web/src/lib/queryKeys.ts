@@ -173,6 +173,9 @@ export const queryKeys = {
     // path, not under them, so an event that reads those again never makes one.
     ensuredTarget: (wsId: string, target: { kind: ArtifactKind; path: string }) =>
       [...queryKeys.artifacts.all, 'ensured', wsId, targetKeyPart(target)],
+    // A Drive file's link, by the file's entry id.
+    allDriveLinks: ['artifacts', 'drive-link'],
+    driveLink:   (entryId: string) => [...queryKeys.artifacts.allDriveLinks, entryId],
     allDetails:  ['artifacts', 'detail'],
     detail:      (artifactId: string) => [...queryKeys.artifacts.allDetails, artifactId],
     versions:    (artifactId: string) => [...queryKeys.artifacts.all, 'versions', artifactId],
@@ -563,6 +566,9 @@ export const queryKeys = {
     // Open comments and unread answers per file, for the list markers. Apart
     // from the space too: a comment event names the owner's Home, not a space,
     // so it reads every space's again by `commentCountsAll`.
+    // The files of a space shared by link, which its rows mark.
+    linksAll: ['drive', 'links'],
+    links:    (space: string) => [...queryKeys.drive.linksAll, space],
     commentCountsAll: ['drive', 'comment-counts'],
     commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
     // An HTML file's text with a page bridge in its head, fixed by its bytes'
@@ -621,7 +627,9 @@ export const queryKeys = {
     all:    ['orders'],
     lists:  () => [...queryKeys.orders.all, 'list'],
     any:    () => [...queryKeys.orders.all, 'any'],
-    list:   (filters: Record<string, string | string[]>) => [...queryKeys.orders.lists(), filters],
+    list:   (filters: Record<string, string>) => [...queryKeys.orders.lists(), filters],
+    /** Under the lists: whatever leaves those a row short can add a filter value. */
+    facets: () => [...queryKeys.orders.lists(), 'facets'],
     detail: (attemptId: string) => [...queryKeys.orders.all, 'detail', attemptId],
   },
   // One family so a mutation invalidates the list, every run history and the

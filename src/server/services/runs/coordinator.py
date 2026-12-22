@@ -960,7 +960,7 @@ class RunCoordinator:
             if is_run_row_outbound_blocked(run):
                 return
         try:
-            from src.server.services.artifacts.snapshot import keep_updated_after_turn
+            from src.server.services.artifacts.following import keep_updated_after_turn
 
             spawn_protected(
                 keep_updated_after_turn(

@@ -98,9 +98,7 @@ def _make_file_access(
         revision=1,
         artifact=artifact,
     )
-    return LinkAccess(
-        link=link, workspace={"workspace_id": "ws-1", "user_id": "owner-1"}, owner=False
-    )
+    return LinkAccess(link=link, owner=False)
 
 
 def _make_version(

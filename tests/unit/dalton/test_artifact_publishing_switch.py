@@ -71,6 +71,11 @@ def owner_routes(monkeypatch: pytest.MonkeyPatch):
             artifacts_db.get_artifact, side_effect=lambda aid, *, user_id: artifact
         ),
     )
+    monkeypatch.setattr(
+        artifacts_db,
+        "find_drive_link",
+        create_autospec(artifacts_db.find_drive_link, return_value=None),
+    )
     comment_counts = create_autospec(
         artifacts_db.comment_counts,
         return_value=SimpleNamespace(open=0, unread=0),
@@ -127,7 +132,7 @@ async def test_off_keep_updated_true_refused_false_allowed(
 
     set_keep_updated = create_autospec(
         owner_routes.db.set_keep_updated,
-        side_effect=lambda *, user_id, artifact_id, keep_updated: (
+        side_effect=lambda *, user_id, artifact_id, keep_updated, shown=None: (
             dataclasses.replace(owner_routes.artifact, keep_updated=keep_updated)
         ),
     )
@@ -196,9 +201,9 @@ async def test_on_external_member_left_out_refused_and_internal_allowed(
     )
     set_left_out = create_autospec(
         owner_routes.db.set_left_out,
-        side_effect=lambda *, user_id, artifact_id, path, left_out, cap: (
+        side_effect=lambda artifact, *, user_id, path, left_out, cap: (
             dataclasses.replace(
-                owner_routes.artifact,
+                artifact,
                 left_out_files=(path,) if left_out else (),
             )
         ),
@@ -340,11 +345,11 @@ async def test_off_comment_writes_refused_reads_and_delete_open(
 async def test_off_keep_updated_after_turn_cuts_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.server.services.artifacts import snapshot
+    from src.server.services.artifacts import following
 
-    list_kept = create_autospec(snapshot.artifacts_db.list_kept_updated)
-    with patch.object(snapshot.artifacts_db, "list_kept_updated", list_kept):
-        await snapshot.keep_updated_after_turn(
+    list_kept = create_autospec(following.artifacts_db.list_kept_updated)
+    with patch.object(following.artifacts_db, "list_kept_updated", list_kept):
+        await following.keep_updated_after_turn(
             workspace_id="ws-switch-1", user_id="u-owner-1"
         )
     # Backfilled keep_updated=TRUE links gain no version while off: not even
@@ -386,10 +391,10 @@ async def test_off_legacy_first_read_still_cuts_v1(
                 },
             ),
         ),
-        patch.object(snapshot, "_capture", create_autospec(snapshot._capture, return_value=captured)),
-        patch.object(snapshot, "_store_blobs", create_autospec(snapshot._store_blobs)),
+        patch.object(snapshot, "capture", create_autospec(snapshot.capture, return_value=captured)),
+        patch.object(snapshot, "store_blobs", create_autospec(snapshot.store_blobs)),
         patch.object(snapshot.artifacts_db, "legacy_version", legacy_version),
-        patch.object(snapshot, "_announce", create_autospec(snapshot._announce)),
+        patch.object(snapshot, "announce", create_autospec(snapshot.announce)),
     ):
         result = await snapshot.legacy_snapshot(artifact)
     assert result.latest_seq == 1
@@ -594,7 +599,7 @@ async def test_on_owner_publish_and_keep_updated_allowed(
     )
     set_keep_updated = create_autospec(
         owner_routes.db.set_keep_updated,
-        side_effect=lambda *, user_id, artifact_id, keep_updated: (
+        side_effect=lambda *, user_id, artifact_id, keep_updated, shown=None: (
             dataclasses.replace(owner_routes.artifact, keep_updated=keep_updated)
         ),
     )

@@ -5,9 +5,25 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from src.server.database.artifacts.records import Shown
+
+
+def _link_shown(value: Any) -> Any:
+    """Read ``shown`` with upstream's own model. Imported here: its package loads the
+    app's routers, which load this module."""
+    if value is None:
+        return None
+    from src.server.app.artifacts.models import LinkShown
+
+    return LinkShown.model_validate(value).as_record()
+
+
+#: The share link as the publish dialog showed it, kept as the record's ``Shown``.
+LinkShownField = Annotated[Shown | None, BeforeValidator(_link_shown, json_schema_input_type=dict[str, Any] | None)]
 
 MonitorCategory = Literal[
     "overview",
@@ -203,6 +219,7 @@ class PublishMonitorRequest(BaseModel):
     earlier: list[str] = Field(default_factory=list)
     page_sha256: str | None = None
     confirm_pause_token: str | None = Field(default=None, max_length=128)
+    shown: LinkShownField = None
 
 
 class UpdateMonitorRequest(BaseModel):
@@ -289,6 +306,7 @@ class ShareDocumentRequest(BaseModel):
     earlier: list[str] = Field(default_factory=list)
     page_sha256: str | None = None
     confirm_pause_token: str | None = Field(default=None, max_length=128)
+    shown: LinkShownField = None
 
 
 class UpdateSharedDocumentRequest(BaseModel):

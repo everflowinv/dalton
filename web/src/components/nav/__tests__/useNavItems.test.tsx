@@ -6,12 +6,12 @@ import { httpCatalogServer } from '@/test/factories';
 import type { CatalogServer } from '@/pages/ChatAgent/utils/api';
 import type { Brokerage } from '@/pages/Plugins/brokerages';
 import { NAV_ITEMS } from '../navItems';
-import { useNavItems } from '../useNavItems';
+import { useNavItems, useShellGates } from '../useNavItems';
 
 /**
- * Which primary nav items get drawn, which is not the same question as which
- * routes exist: /orders is a page about brokers, and someone who has connected
- * none is offered an entry into a list that can only ever be empty for them.
+ * Which primary nav items get drawn, and whether the user's orders are worth
+ * offering at all: someone who has connected no broker is spared a way into a
+ * list that can only ever be empty for them.
  *
  * The gate runs for real here -- only the queries behind it are stubbed, by key --
  * because the interesting part is which catalog row counts as a connected
@@ -63,6 +63,11 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 
 function keys() {
   return renderHook(() => useNavItems()).result.current.map((item) => item.key);
+}
+
+/** What the Brokerages section and the desktop menu read before they offer the user's orders. */
+function ordersOffered() {
+  return renderHook(() => useShellGates()).result.current.finance?.orders === true;
 }
 
 beforeEach(() => {
@@ -124,17 +129,19 @@ describe('the primary nav', () => {
     features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
     expect(keys()).not.toContain('/knowledge');
   });
+});
 
-  it('hides Orders while the answer is still in flight', () => {
+describe('whether orders are offered', () => {
+  it('holds orders back while the answer is still in flight', () => {
     servers = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
     servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: 'connected' })];
     shipped = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
-  it('hides Orders when the user has connected nothing and placed nothing', () => {
-    expect(keys()).not.toContain('/orders');
+  it('holds orders back when the user has connected nothing and placed nothing', () => {
+    expect(ordersOffered()).toBe(false);
   });
 
   it('hides Orders even for a ledger with history and no broker left', () => {
@@ -151,24 +158,24 @@ describe('the primary nav', () => {
     expect(keys()).not.toContain('/orders');
   });
 
-  it('hides Orders while only the ledger is still in flight and no broker is connected', () => {
+  it('holds orders back while only the ledger is still in flight and no broker is connected', () => {
     ledgerRows = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count a connection that is not live', () => {
     for (const status of ['needs_reauth', 'revoked', 'refresh_ambiguous'] as const) {
       servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: status })];
-      expect(keys()).not.toContain('/orders');
+      expect(ordersOffered()).toBe(false);
     }
     // Nor an added-but-never-connected row, which carries no status at all.
     servers = [httpCatalogServer({ url: MOOMOO.url })];
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count an ordinary connected server', () => {
     servers = [httpCatalogServer({ name: 'notion', oauth_status: 'connected' })];
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count a row the user pointed at another address', () => {
@@ -182,6 +189,7 @@ describe('the primary nav', () => {
       }),
     ];
     expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   // DALTON-HOOK(hide-trading): /orders is removed from NAV_ITEMS

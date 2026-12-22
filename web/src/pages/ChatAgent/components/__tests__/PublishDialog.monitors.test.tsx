@@ -387,6 +387,31 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     });
   });
 
+  it('states a team audience without offering teams, and sends the link state it showed', async () => {
+    const record: Artifact = {
+      ...ARTIFACT,
+      revision: 3,
+      audience: 'team',
+      team_id: 't-1',
+      team_name: 'Research',
+      audiences: ['public', 'organization'],
+      teams: [{ id: 't-1', name: 'Research' }],
+    };
+    mockFind.mockResolvedValue(record);
+    mockEnsure.mockResolvedValue(record);
+    mockPublishMonitor.mockRejectedValue(new Error('stop here'));
+    const user = userEvent.setup();
+    renderWithProviders(<PublishDialog open workspaceId="ws-1" path={record.path} onClose={() => {}} />);
+    const publish = await screen.findByRole('button', { name: 'Publish' });
+    await waitFor(() => expect(publish).toBeEnabled());
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).not.toContain('t-1');
+    expect(screen.getByText(/Research/)).toBeInTheDocument();
+    await user.click(publish);
+    expect(mockPublishMonitor).toHaveBeenCalledWith(
+      expect.objectContaining({ shown: { revision: 3, audience: 'team', team_id: 't-1' } }),
+    );
+  });
+
   it('external member only sees Only me visibility option', async () => {
     tierState.callerTier = 'external';
     renderWithProviders(<PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />);

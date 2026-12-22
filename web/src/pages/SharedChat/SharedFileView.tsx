@@ -21,11 +21,13 @@ interface SharedFileViewProps {
 }
 
 /** Every non-HTML file, read and rendered the way the owner's panel does. */
-export function FileBody({ scope, path, frameBase, onDownload, downloading, onGone, rawSource = false, entryUrl, anonymousEntry = false }: {
+export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, downloading, onGone, rawSource = false, entryUrl, anonymousEntry = false }: {
   /** The body cache's scope: the same bytes, whatever prefix renews under it. */
   scope: string;
   path: string;
   frameBase: string;
+  /** A Drive document's, whose images are read as its Drive reads them (`versionPath`); a workspace's from the workspace. */
+  foldersDropped?: number;
   onDownload: () => void;
   downloading: boolean;
   /** The file answered 404: under a version, most likely one an Update just ended. */
@@ -39,7 +41,7 @@ export function FileBody({ scope, path, frameBase, onDownload, downloading, onGo
     document.getElementById(id)?.scrollIntoView({ block: 'start' });
   }, []);
   // DALTON-HOOK(monitors): resolve & authorize relative Markdown links/images strictly in this shared version
-  const sharedView = useSharedMarkdownView({ path, frameBase, entryUrl, anonymousEntry, onAnchorLink: scrollToAnchor });
+  const sharedView = useSharedMarkdownView({ path, frameBase, foldersDropped, entryUrl, anonymousEntry, onAnchorLink: scrollToAnchor });
   const cache = useFileBodyCache({ scope, workspaceId: '', readers: sharedView.readers });
   const { body, loading, error, refetch } = useFileBody({ cache, path: sharedView.activePath });
   const tellGone = useEffectEvent(() => onGone?.());

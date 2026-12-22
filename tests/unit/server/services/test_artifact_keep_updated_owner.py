@@ -13,7 +13,7 @@ from unittest.mock import create_autospec
 import pytest
 
 from src.server.database.artifacts import Artifact
-from src.server.services.artifacts import snapshot
+from src.server.services.artifacts import following
 
 _NOW = datetime(2026, 11, 3, tzinfo=timezone.utc)
 _OWNER = "u-owner-richard"
@@ -31,6 +31,7 @@ def _artifact(artifact_id: str) -> Artifact:
         bound_thread_id=None,
         keep_updated=True,
         latest_seq=3,
+        shared_seq=3,
         shared_at=_NOW,
         files=("report.html",),
         revision=1,
@@ -46,6 +47,7 @@ def _captured(*paths: str) -> SimpleNamespace:
         total=10,
         blobs={},
         title=None,
+        secrets_of=frozenset(),
     )
 
 
@@ -61,10 +63,10 @@ def owners_workspace(monkeypatch):
     that just ended was started by somebody else (a colleague dispatch, the
     research director's dispatch, an rw colleague's own turn)."""
     monkeypatch.setattr(
-        snapshot,
+        following,
         "db_get_workspace",
         create_autospec(
-            snapshot.db_get_workspace,
+            following.db_get_workspace,
             return_value={
                 "workspace_id": "ws-1",
                 "user_id": _OWNER,
@@ -82,26 +84,26 @@ async def test_a_colleague_turn_cuts_the_owners_link_as_the_owner(
     owner-scoped, so the sender's id must not reach them."""
     artifact = _artifact("00000000-0000-0000-0000-0000000000a1")
     monkeypatch.setattr(
-        snapshot.artifacts_db,
+        following.artifacts_db,
         "list_kept_updated",
         create_autospec(
-            snapshot.artifacts_db.list_kept_updated, return_value=[artifact]
+            following.artifacts_db.list_kept_updated, return_value=[artifact]
         ),
     )
     capture = create_autospec(
-        snapshot._capture, return_value=_captured(*artifact.files)
+        following.capture, return_value=_captured(*artifact.files)
     )
-    store_blobs = create_autospec(snapshot._store_blobs)
+    store_blobs = create_autospec(following.store_blobs)
     turn_version = create_autospec(
-        snapshot.artifacts_db.turn_version,
+        following.artifacts_db.turn_version,
         return_value=SimpleNamespace(cut=True, artifact=artifact),
     )
-    monkeypatch.setattr(snapshot, "_capture", capture)
-    monkeypatch.setattr(snapshot, "_store_blobs", store_blobs)
-    monkeypatch.setattr(snapshot.artifacts_db, "turn_version", turn_version)
-    monkeypatch.setattr(snapshot, "_announce", create_autospec(snapshot._announce))
+    monkeypatch.setattr(following, "capture", capture)
+    monkeypatch.setattr(following, "store_blobs", store_blobs)
+    monkeypatch.setattr(following.artifacts_db, "turn_version", turn_version)
+    monkeypatch.setattr(following, "announce", create_autospec(following.announce))
 
-    await snapshot.keep_updated_after_turn(workspace_id="ws-1", user_id=_SENDER)
+    await following.keep_updated_after_turn(workspace_id="ws-1", user_id=_SENDER)
 
     capture.assert_awaited_once()
     assert capture.await_args.kwargs["user_id"] == _OWNER
@@ -120,20 +122,20 @@ async def test_one_links_failure_never_stops_the_workspaces_others(
     first = _artifact("00000000-0000-0000-0000-0000000000a1")
     second = _artifact("00000000-0000-0000-0000-0000000000a2")
     monkeypatch.setattr(
-        snapshot.artifacts_db,
+        following.artifacts_db,
         "list_kept_updated",
         create_autospec(
-            snapshot.artifacts_db.list_kept_updated, return_value=[first, second]
+            following.artifacts_db.list_kept_updated, return_value=[first, second]
         ),
     )
-    keep_one = create_autospec(
-        snapshot._keep_one, side_effect=[Exception("record gone"), None]
+    cut = create_autospec(
+        following._cut_after_turn, side_effect=[Exception("record gone"), None]
     )
-    monkeypatch.setattr(snapshot, "_keep_one", keep_one)
+    monkeypatch.setattr(following, "_cut_after_turn", cut)
 
     # Never raises: the failure is logged for the one link and the loop goes on.
-    await snapshot.keep_updated_after_turn(workspace_id="ws-1", user_id=_SENDER)
+    await following.keep_updated_after_turn(workspace_id="ws-1", user_id=_SENDER)
 
-    assert keep_one.await_count == 2
-    assert [c.args[0] for c in keep_one.await_args_list] == [first, second]
-    assert keep_one.await_args_list[0].args[1] == _OWNER
+    assert cut.await_count == 2
+    assert [c.args[0] for c in cut.await_args_list] == [first, second]
+    assert cut.await_args_list[0].args[1] == _OWNER

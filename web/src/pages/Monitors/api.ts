@@ -1,4 +1,5 @@
 import { api } from '@/api/client';
+import type { LinkShown } from '@/types/api';
 
 export const MONITOR_CATEGORIES = [
   'overview',
@@ -108,6 +109,7 @@ export interface PublishMonitorPayload {
   earlier?: readonly string[];
   page_sha256?: string;
   confirm_pause_token?: string | null;
+  shown?: LinkShown;
 }
 
 export interface UpdateMonitorPayload {
@@ -155,6 +157,7 @@ export interface ShareDocumentPayload {
   earlier?: readonly string[];
   page_sha256?: string;
   confirm_pause_token?: string | null;
+  shown?: LinkShown;
 }
 
 export interface ShareDocumentResponse {

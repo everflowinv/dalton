@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { bodyMode } from '@/pages/ChatAgent/components/filePanel/fileBody';
 import { isHtmlFile } from '@/pages/ChatAgent/utils/filePaths';
 import { servedObjectUrl } from '@/pages/SharedChat/api';
+import { parentOf, versionPath } from '@/pages/Drive/drivePaths';
 import {
   buildSharedTargetUrl,
   createSharedEntryReaders,
@@ -110,6 +111,7 @@ function SharedMarkdownRelativeLink({
 export interface UseSharedMarkdownViewOptions {
   path: string;
   frameBase: string;
+  foldersDropped?: number;
   entryUrl?: string;
   anonymousEntry?: boolean;
   onAnchorLink: (fragment: string) => void;
@@ -118,6 +120,7 @@ export interface UseSharedMarkdownViewOptions {
 export function useSharedMarkdownView({
   path,
   frameBase,
+  foldersDropped,
   entryUrl,
   anonymousEntry = false,
   onAnchorLink,
@@ -167,11 +170,13 @@ export function useSharedMarkdownView({
 
   const imageDownloader = useCallback(
     (imagePath: string) =>
-      fetchSharedImageObjectUrl(frameBase, activePath, imagePath, servedObjectUrl, {
-        rootRelative: isRootRelative,
-        anonymousEntry,
-      }),
-    [frameBase, activePath, isRootRelative, anonymousEntry],
+      foldersDropped !== undefined && !anonymousEntry
+        ? servedObjectUrl(frameBase, versionPath(parentOf(activePath), imagePath, foldersDropped))
+        : fetchSharedImageObjectUrl(frameBase, activePath, imagePath, servedObjectUrl, {
+            rootRelative: isRootRelative,
+            anonymousEntry,
+          }),
+    [frameBase, activePath, foldersDropped, isRootRelative, anonymousEntry],
   );
 
   const handleOpenTarget = useCallback(

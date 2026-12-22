@@ -1473,7 +1473,6 @@ async def test_r2_3_public_write_paths_check_current_admin_and_data_job_approver
     from src.server.app.artifacts import records as artifact_records
     from src.server.app.artifacts.models import KeepUpdatedRequest, KeptRequest
     from src.server.database import artifacts as artifacts_db
-    from src.server.services.artifacts import snapshot as artifact_snapshot
 
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
     tiers = {"former-adm": "internal", "active-adm": "admin"}
@@ -1631,6 +1630,14 @@ async def test_r2_3_public_write_paths_check_current_admin_and_data_job_approver
         ),
     )
     monkeypatch.setattr(
+        artifact_records,
+        "reached_link",
+        create_autospec(
+            artifact_records.reached_link,
+            return_value=(shared_art, Access("adm-1"), None),
+        ),
+    )
+    monkeypatch.setattr(
         _share_links,
         "get_user_tier",
         create_autospec(_share_links.get_user_tier, side_effect=lambda u: tiers[u]),
@@ -1674,19 +1681,21 @@ async def test_r2_3_public_write_paths_check_current_admin_and_data_job_approver
             return_value=[_make_artifact(shared_at=NOW, keep_updated=True, latest_seq=1)],
         ),
     )
+    from src.server.services.artifacts import following as artifact_following
+
     monkeypatch.setattr(
-        artifact_snapshot,
+        artifact_following,
         "_release_unlisted",
         create_autospec(
-            artifact_snapshot._release_unlisted,
+            artifact_following._release_unlisted,
             side_effect=lambda kept, **_kw: kept,
         ),
     )
     monkeypatch.setattr(
-        artifact_snapshot,
+        artifact_following,
         "db_get_workspace",
         create_autospec(
-            artifact_snapshot.db_get_workspace,
+            artifact_following.db_get_workspace,
             return_value={
                 "workspace_id": WS_ID,
                 "user_id": "former-adm",
@@ -1694,9 +1703,9 @@ async def test_r2_3_public_write_paths_check_current_admin_and_data_job_approver
             },
         ),
     )
-    keep_one_spy = create_autospec(artifact_snapshot._keep_one)
-    monkeypatch.setattr(artifact_snapshot, "_keep_one", keep_one_spy)
-    await artifact_snapshot.keep_updated_after_turn(
+    keep_one_spy = create_autospec(artifact_following.keep_one)
+    monkeypatch.setattr(artifact_following, "keep_one", keep_one_spy)
+    await artifact_following.keep_updated_after_turn(
         workspace_id=WS_ID, user_id="former-adm"
     )
     keep_one_spy.assert_not_awaited()
@@ -2057,10 +2066,13 @@ async def test_r2_6_auto_update_aborts_on_missing_previous_dependencies(
     )
     monkeypatch.setattr(
         artifacts_db,
-        "get_version_hashes",
+        "get_held_files",
         create_autospec(
-            artifacts_db.get_version_hashes,
-            return_value={"report.html": "1" * 64, "chart.js": "2" * 64},
+            artifacts_db.get_held_files,
+            return_value={
+                "report.html": artifacts_db.HeldFile("1" * 64),
+                "chart.js": artifacts_db.HeldFile("2" * 64),
+            },
         ),
     )
     cut_spy = create_autospec(monitor_db.commit_monitor_version_tx)
@@ -5029,16 +5041,21 @@ def _setup_legacy_migration_db(
             if "UPDATE DALTON_MONITOR_PUBLISH_RUNS" in upper:
                 cur._rows = []
                 return
-            if "SELECT PATH, SHA256 FROM ARTIFACT_VERSION_FILES" in upper:
+            if "SELECT PATH, SHA256" in upper and "FROM ARTIFACT_VERSION_FILES" in upper:
                 aid, seq = params
                 cur._rows = [
-                    {"path": fpath, "sha256": frow["sha256"]}
+                    {
+                        "path": fpath,
+                        "sha256": frow["sha256"],
+                        "entry_id": frow.get("drive_entry_id"),
+                        "drive_seq": frow.get("drive_seq"),
+                    }
                     for (faid, fseq, fpath), frow in artifact_version_files.items()
                     if faid == aid and fseq == seq
                 ]
                 return
             if "INSERT INTO ARTIFACT_VERSIONS" in upper:
-                aid, seq, entry_path, origin, title, label, byte_len = params
+                aid, seq, entry_path, origin, title, label, byte_len, folders_dropped = params
                 artifact_versions[(aid, seq)] = {
                     "seq": seq,
                     "entry_path": entry_path,
@@ -5046,6 +5063,7 @@ def _setup_legacy_migration_db(
                     "title": title,
                     "label": label,
                     "byte_len": byte_len,
+                    "folders_dropped": folders_dropped,
                     "published_at": NOW,
                 }
                 cur._rows = []
@@ -5091,13 +5109,26 @@ def _setup_legacy_migration_db(
         async def _exec_many(sql: str, seq_params: list[tuple[Any, ...]]) -> None:
             upper = " ".join(sql.upper().split())
             if "INSERT INTO ARTIFACT_VERSION_FILES" in upper:
-                for aid, seq, path, uid, sha, byte_len, ctype, content in seq_params:
+                for (
+                    aid,
+                    seq,
+                    path,
+                    uid,
+                    sha,
+                    byte_len,
+                    ctype,
+                    content,
+                    drive_entry_id,
+                    drive_seq,
+                ) in seq_params:
                     artifact_version_files[(aid, seq, path)] = {
                         "user_id": uid,
                         "sha256": sha,
                         "byte_len": byte_len,
                         "content_type": ctype,
                         "content": content,
+                        "drive_entry_id": drive_entry_id,
+                        "drive_seq": drive_seq,
                     }
             elif "INSERT INTO DALTON_MONITOR_MEMBERS" in upper:
                 for mid, uid in seq_params:

@@ -80,6 +80,16 @@ describe('ReportFileRadarEntry', () => {
     expect(previewMock).not.toHaveBeenCalled();
   });
 
+  it('transitions cleanly from no extracted tickers to non-empty tickers without hook errors', () => {
+    const { container, rerender } = renderWithProviders(
+      <ReportFileRadarEntry content="No stock symbols here." />,
+    );
+    expect(container.innerHTML).toBe('');
+
+    rerender(<ReportFileRadarEntry content="Nvidia (NVDA) stood out." />);
+    expect(screen.getByRole('button', { name: '加入 Radar（1）' })).toBeInTheDocument();
+  });
+
   it('renders addable (checked), Core/Watch/Radar existing tiers (disabled), and unrecognized (disabled)', async () => {
     previewMock.mockResolvedValueOnce(
       makePreviewResponse({
