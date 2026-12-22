@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec  # DALTON-HOOK(suggest-final-answer)
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -45,7 +45,9 @@ def world(monkeypatch):
         digest=AsyncMock(return_value="Plot them."),
         thread=AsyncMock(return_value=Replied("Chart them.", 1000, 990)),
         on=AsyncMock(return_value=True),
+        not_final=create_autospec(handler.not_final_reason, return_value=None),  # DALTON-HOOK(suggest-final-answer)
     )
+    monkeypatch.setattr(handler, "not_final_reason", it.not_final)  # DALTON-HOOK(suggest-final-answer)
     monkeypatch.setattr(handler, "user_feature_enabled", it.on)
     monkeypatch.setattr(store, "get_cache_client", lambda: cache)
     monkeypatch.setattr(store, "publish_user_event", it.events)

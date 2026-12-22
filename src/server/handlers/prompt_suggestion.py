@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from harness.agent.middleware.compaction import CacheCold, NoCompaction, Replied
+from src.dalton.conversations.final_answer import not_final_reason  # DALTON-HOOK(suggest-final-answer)
 from src.dalton.llm.complete import complete_user_background  # DALTON-HOOK(bot-background-billing)
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.handlers.thread_maintenance import _recorded, _resolver, _thread_agent
@@ -65,6 +66,8 @@ async def execute(job: dict[str, Any]) -> None:
             # The turn stamped its choice as it began, maybe long ago.
             if not await user_feature_enabled(user_id, FEATURE):
                 raise _Skip("turned_off")
+            if reason := await not_final_reason(thread_id):  # DALTON-HOOK(suggest-final-answer)
+                raise _Skip(reason)
             # Read for the digest too, which with Redis out has nowhere to go.
             if await store.paused(thread_id) and context != "digest":
                 raise _Skip("paused")

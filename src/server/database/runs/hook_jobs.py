@@ -550,7 +550,9 @@ def _suggestion_context(meta: Mapping[str, Any]) -> Optional[str]:
     there to be offered one: only the person's own turn, watched as it ran,
     or a report-back that answers one. A chat app has no composer to offer
     it in, and a bot's conversation none of its thread's own."""
-    if meta.get(UNWATCHED_RUN_META) or meta.get(BOT_RUN_META) or not ran_in_app(meta):
+    # DALTON-HOOK(suggest-final-answer): every report is unwatched, so not_final_reason judges those
+    unwatched = meta.get(UNWATCHED_RUN_META) and meta.get(RUN_ORIGIN_META) != "report"
+    if unwatched or meta.get(BOT_RUN_META) or not ran_in_app(meta):
         return None
     if meta.get(RUN_ORIGIN_META) not in ("turn", "report"):
         return None
