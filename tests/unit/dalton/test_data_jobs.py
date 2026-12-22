@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import threading
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -5625,13 +5626,20 @@ async def test_pr04_freeze_writes_done_json_atomically_and_failure_keeps_termina
     assert res_sym_freeze is None
     assert list(outside_freeze_target.rglob("*")) == []
 
-    # 3. Freeze failure inside finalize_task_run only logs WARNING and does NOT alter terminal status
+    # 3. Freeze failure inside finalize_task_run only logs WARNING and does NOT alter terminal status.
+    # The copy runs off the event loop: a large artifact tree must not stall every other request.
+    freeze_threads: list[int] = []
+
+    def _record_thread_then_fail(**_kwargs):
+        freeze_threads.append(threading.get_ident())
+        raise OSError("simulated readonly filesystem")
+
     monkeypatch.setattr(
         sched_mod,
         "freeze_task_run_artifacts",
         create_autospec(
             sched_mod.freeze_task_run_artifacts,
-            side_effect=OSError("simulated readonly filesystem"),
+            side_effect=_record_thread_then_fail,
         ),
     )
     path_map = build_path_map(
@@ -5678,6 +5686,8 @@ async def test_pr04_freeze_writes_done_json_atomically_and_failure_keeps_termina
     assert cf == 0
     assert state["executed"][0][1]["terminal_status"] == "succeeded"
     assert state["executed"][0][1]["notify_status"] == "pending_dispatch"
+    assert len(freeze_threads) == 1
+    assert freeze_threads[0] != threading.get_ident()
     assert any(
         "Failed to freeze artifacts" in rec.getMessage() for rec in caplog.records
     )

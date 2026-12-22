@@ -2683,7 +2683,8 @@ async def finalize_task_run(
             frozen_monitor_dir: Path | None = None
             freeze_err: str | None = None
             try:
-                frozen_monitor_dir = freeze_monitor_publish_artifacts(
+                frozen_monitor_dir = await asyncio.to_thread(
+                    freeze_monitor_publish_artifacts,
                     data_root=paths.backend_data_root,
                     job_key=claimed.job_key,
                     run_id=str(claimed.run_id),
@@ -2850,7 +2851,9 @@ async def finalize_task_run(
         wake_failure_notice_dispatcher()
 
     try:
-        freeze_task_run_artifacts(
+        # Copies whole artifact trees, so it runs off the event loop.
+        await asyncio.to_thread(
+            freeze_task_run_artifacts,
             data_root=paths.backend_data_root,
             job_key=claimed.job_key,
             scheduled_slot_utc=claimed.scheduled_slot_utc,

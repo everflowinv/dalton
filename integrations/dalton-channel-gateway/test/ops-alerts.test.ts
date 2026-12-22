@@ -589,6 +589,17 @@ describe("ops-alerts redis diagnostics aggregation & dedup", () => {
       t0 + REDIS_DIAG_P2_COOLDOWN_MS + 60_000,
     );
     expect(newSlowAfter31m.alerts.map((a) => a.code)).toEqual(["redis_diag_p2"]);
+    expect(newSlowAfter31m.alerts[0]?.detail).toContain("Redis 写入链路退化：");
+
+    // Loop lag alone is a stalled backend, not a Redis fault.
+    const lagOnly = evaluateRedisDiagAlerts(
+      { cluster: { active_worker_count: 1, max_loop_lag_60s_ms: 2506.4 } },
+      {},
+      t0,
+    );
+    expect(lagOnly.alerts.map((a) => a.detail)).toEqual([
+      "后端处理卡顿：loop_lag_ms=2506.4",
+    ]);
 
     rmSync(dir, { recursive: true, force: true });
   });
