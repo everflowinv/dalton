@@ -117,6 +117,10 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 - **远程 MCP 网关与个人访问令牌（默认关闭）**：启用前需先提供客户端可访问的 HTTPS 站点根地址（以 `DALTON_PUBLIC_URL` 或站点公开地址作为 OAuth 根地址，默认本机回环 HTTP 无法完成 OAuth），在 `.env` 设置 `DALTON_CAP_MCP_GATEWAY=true`，再沿用当前 Compose 参数执行 `docker compose ... up -d backend` 重建容器生效（`restart` 不会载入修改后的容器环境）。开启后即可在网页 **「设置 → 个人设置 → 消息与渠道」**（`/settings?tab=integrations`）的 **「外部 MCP 客户端授权」** 和 **「个人访问令牌（MCP）」** 卡片管理 **OAuth 2.1（开放授权协议）** 授权与 `dmcp_` 个人访问令牌，详见 [用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)。
 - **可选渠道网关（`--profile channel-gateway`，默认关闭）**：启用后可将飞书、Discord、微信机器人与自动任务通知接入核心安装。在部署目录 `.env` 取消 `COMPOSE_PROFILES=channel-gateway` 与 `CHANNEL_GATEWAY_URL=http://channel-gateway:8962` 注释（`COMPOSE_PROFILES` 已有值时，用逗号追加，例如 `COMPOSE_PROFILES=transcription,channel-gateway`），执行 `docker compose ... up -d --build` 拉起容器（仅面向容器内部网络开放），再按 **「设置 → 团队管理 → 集成凭据」** 中的渠道启用顺序完成配置；配置完成后可在 **「设置 → 团队管理 → 团队渠道与运维」**（`/settings?tab=teamChannels`）管理团队群/频道、运维通知目标与用户反馈。微信在网关重启后扫码，并给机器人发第一条消息完成核验。备份包含网关的数据卷，镜像由恢复 / 升级脚本另行准备（升级保留升级前镜像标签）；详细步骤见 [集成凭据配置](/help/get-started/admin-integrations/)。
 - **通用扩展插件接入点**：部署者可将自研研究连接器放入 `DALTON_EXTRA_PLUGINS_DIR` 目录，通过插件自身的 `plugin.json` 声明接入数据地图、跨库检索与健康检查，并在「设置 → 团队管理 → 数据源访问」管理外部成员可读范围。
+- **客户端下载、内网 HTTP 与本机推送**：独立核心版客户端（Mac、Windows 安装包与已签名的安卓 APK〔Android 安装包〕）发布在独立核心版发行页的固定入口 `client-core-latest`（每版对应标签 `client-core-v<版本>`），iPhone 直接通过 Safari「分享 → 添加到主屏幕」使用；安装与放行步骤见 [安装客户端](/help/get-started/apps/)。
+  - **配置下载入口（`VITE_DOWNLOAD_URL`）**：构建核心版前端时设置 `VITE_DOWNLOAD_URL`，页面上的客户端下载入口和 `/download` 路由会跳转到该地址；未设置时隐藏下载入口，访问 `/download` 回到首页。
+  - **内网 `http://` 访问**：客户端支持公网 HTTPS、设备已信任的企业根证书和内网 `http://`；使用内网 `http://` 部署时，须在服务器 `.env` 设置 `DALTON_AUTH_COOKIE_SECURE=false` 并重建 `backend` 容器生效。
+  - **「本机推送」需要 HTTPS**：浏览器与 iPhone 的「本机推送」仅在 **HTTPS** 站点下提供，使用 `http://` 访问时设置页自动隐藏该开关。
 
 ## 六、在线备份、异地恢复与平滑升级
 

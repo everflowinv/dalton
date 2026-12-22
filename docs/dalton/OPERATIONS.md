@@ -694,3 +694,51 @@ RESEARCH_PY="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$RH_PLIST
 
 - 手工自检由宿主机传入只读代理描述后执行 `market_digest_cli.py --json self-test --mail-proxy-stdin`，检查飞书双邮箱、本地台账、`GEMINI_API_KEY`、向量库与配置。
 - 代码已移除 Gmail（`gws`）邮件读取与影子比对路径，也不再提供运行期切换开关；如需回退，按版本回滚代码并重建后端容器与重启研究宿主。
+
+## 10. 客户端构建与发布
+
+桌面端（Mac、Windows）与安卓客户端共用 `config/dalton/clients/<profile>.json` 配置与 `scripts/dalton/clients/` 脚本；iPhone 为 Safari「添加到主屏幕」网页应用，随前端发布自动更新。架构说明见 [native-clients.md](./design/native-clients.md)。
+
+### 10.1 构建命令
+
+Everflow 版的服务器地址在构建时通过环境变量传入（`everflow.json` 中的 `fixedOrigin`、`updateFeed`、`downloadPage` 字段保持为 `null`），需传入 `CLIENT_FIXED_ORIGIN`、`CLIENT_UPDATE_FEED`、`CLIENT_DOWNLOAD_PAGE` 与 `CLIENT_VERSION`：
+
+```bash
+# 桌面端（输出至 desktop/dist/<profile>/<mac|win>/）
+CLIENT_VERSION=<版本> \
+CLIENT_FIXED_ORIGIN=<站点地址> \
+CLIENT_UPDATE_FEED=<更新清单目录地址> \
+CLIENT_DOWNLOAD_PAGE=<下载页地址> \
+  bash scripts/dalton/clients/build_desktop.sh everflow mac   # 或 win
+
+# 安卓未签名 APK（输出至 mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk，需 JDK 17 与 Android SDK 36）
+CLIENT_VERSION=<版本> \
+CLIENT_FIXED_ORIGIN=<站点地址> \
+CLIENT_UPDATE_FEED=<更新清单目录地址> \
+  bash scripts/dalton/clients/build_android.sh everflow
+```
+
+- 桌面产物：Mac 生成 `*.dmg`、`*.blockmap`、`latest-mac.yml`；Windows 生成 `*.exe`、`*.blockmap`、`latest.yml`。
+- 核心版客户端由 GitHub Actions 工作流 `.github/workflows/dalton-clients-release.yml` 统一构建（在 Actions 页手动触发 `workflow_dispatch` 并填入 `X.Y.Z` 版本号），发布版本标签 `client-core-v<版本>` 并更新固定入口 `client-core-latest`（两者均关闭 GitHub Latest 标记，让主发行版继续作为命令行工具的更新地址）。
+
+### 10.2 签名与密钥保管
+
+- **安卓签名**：使用 `scripts/dalton/clients/sign_android.sh <unsigned-apk> <output-apk>`，通过环境变量 `ANDROID_KEYSTORE_PATH_FILE`、`ANDROID_KEYSTORE_PASS_FILE`（可选 `ANDROID_KEY_ALIAS_FILE`、`ANDROID_KEY_PASS_FILE`）指向本机仓库外文件传参；口令经 `apksigner` 的 `file:` 语法从文件直接读取，仅在进程内使用。
+- **核心版 GitHub Secrets**：在仓库 Secrets 中配置以下两项安卓签名密钥（Release 发布使用系统自动注入的 `GITHUB_TOKEN`）：
+  - `ANDROID_KEYSTORE_BASE64`：签名 keystore 文件的 Base64 编码内容；
+  - `ANDROID_KEYSTORE_PASSWORD`：keystore 密码。
+  工作流在 Gradle 编译完成后才将密钥写入构建机临时目录，签名完毕立即删除。
+- **签名密钥须长期复用并离线备份**：安卓签名 keystore 须离线保存多份备份并严格保密；持续使用同一把签名密钥，已安装旧版的安卓设备才能通过应用内校验直接覆盖升级（若更换密钥，旧版设备需卸载后重新安装）。
+- **桌面端签名状态**：Mac 使用本机免费签名（ad-hoc），Windows 安装包未签名；后续如购置正式证书，签名身份变更后已安装的 Mac 用户需手动覆盖安装一次。
+
+### 10.3 Everflow 版发布命令与目录
+
+将同一版本号的构建产物（`*.dmg`、`*.exe`、`*.blockmap`、`*.apk`、`latest-mac.yml`、`latest.yml`）放入一个暂存目录后执行：
+
+```bash
+bash scripts/dalton/ops/prod/publish_downloads.sh <artifacts-dir> <版本> [dest-dir]
+```
+
+- **默认发布目录**：`var/dalton/downloads/`（可通过第 3 个参数覆盖），由网关以 `/downloads/` 提供静态下载，并在 `/download` 页面展示。
+- **发布顺序**：脚本调用 `desktop/scripts/make-release-index.mjs --extended` 生成校验与安卓清单，先将安装包与 `*.blockmap` 原子移入发布目录，再更新 `latest-mac.yml` / `latest.yml`，随后写入 `versions/<版本>.json`，最后替换 `latest.json`，确保清单中列出的每个文件均已就位。
+- **重发须递增新版本号**：已发布文件带长期缓存，发布修复包时请递增新版本号并保留旧版本安装包（脚本会核验目标目录已有同名文件内容一致，核心版工作流同样要求每次发布使用新的 `client-core-v<版本>` 标签）。

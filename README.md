@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <strong>最新版本：Everflow 1.5</strong>（2026-12-22，核心安装包 1.5.0） ·
-  <a href="docs/dalton/release-notes/2026-12-22-v1.5.md"><strong>查看发布说明</strong></a>
+  <strong>最新版本：Everflow 1.6</strong>（2026-12-22，核心安装包 1.6.0，客户端 1.0.0） ·
+  <a href="docs/dalton/release-notes/2026-12-22-v1.6.md"><strong>查看发布说明</strong></a>
 </p>
 
 <p align="center">
@@ -202,9 +202,11 @@ Dalton 内置标准化财务建模能力（`dalton-model` 技能与 `company-mod
   - 管理员开启 **AI 工具连接（MCP，模型上下文协议）** 后，成员可在 ChatGPT、Claude、Claude Code、Codex、Cursor 等外部客户端中通过标准 **OAuth 2.1**（开放授权协议 2.1）浏览器登录，或使用个人访问令牌连接 Dalton，按本人账号权限与数据源范围调用数据与研究能力。
   - 支持在同一对话继续追问、取消指定回合、按回合读取状态与结果；也支持创建、暂停与恢复个人定时任务（需重新同意「管理个人定时任务」权限；经 AI 工具连接创建的个人定时任务，执行频率最高为每小时一次、每人最多 50 个）。
   - 网页端的授权与令牌管理卡片位于 **设置 → 个人设置 → 消息与渠道**（当前版本下，该分组在已启用渠道网关总开关、任一消息渠道、个人日历/邮箱连接器或存在历史连接时显示）。
+- **客户端（1.0.0）**：提供 Mac（Apple 芯片 / Intel `.dmg`）、Windows（`.exe`）、安卓（APK，Android 安装包）安装包，iPhone 通过 Safari「分享 → 添加到主屏幕」使用。Everflow 站点在 `/download` 页面下载，独立核心版通过 `VITE_DOWNLOAD_URL` 配置下载入口（发布于发行页 `client-core-latest`）；**HTTPS**（超文本传输安全协议）站点下可在 **设置 → 个人设置 → 通用与外观 → 通知** 为每台设备开启「本机推送」接收锁屏提醒，详见帮助页 `/help/get-started/apps/`。
 - **命令行工具 `dalton`（CLI，命令行界面）**：
   - 提供 `dalton-core`（独立核心安装版，默认连本机）与 `dalton-everflow`（Everflow 版，内置 Everflow 站点地址）两份发行附件，安装时改名为 `dalton`，需 **Node.js 20.19+**。
   - 通过浏览器 **PKCE**（授权码校验扩展）登录，权限涵盖查看对话、发起对话、管理工作区与读取数据四项（公司定时任务修改仅限网页会话）；在设置页断开授权后立即失效，再次使用需重新登录。
+  - 新增 `dalton update`：在交互式终端里使用时每 24 小时最多自动检查一次新版本，确认后原地更新（从 1.5 版升级时，先手动安装一次 1.6 版即可启用）。
   - 在独立核心安装中启用命令行工具，需开启 AI 工具连接能力，并配置 **HTTPS**（超文本传输安全协议）站点地址与签名私钥。详见帮助页 `/help/get-started/cli/`。
 
 ---
