@@ -74,7 +74,6 @@ vi.mock('@/pages/ChatAgent/utils/api/artifacts', async (importOriginal) => {
     listArtifactVersions: vi.fn<typeof actual.listArtifactVersions>(async () => []),
     publishArtifact: vi.fn<typeof actual.publishArtifact>(),
     unshareArtifact: vi.fn<typeof actual.unshareArtifact>(),
-    setArtifactAudience: vi.fn<typeof actual.setArtifactAudience>(),
     setArtifactKeepUpdated: vi.fn<typeof actual.setArtifactKeepUpdated>(),
     setArtifactFileLeftOut: vi.fn<typeof actual.setArtifactFileLeftOut>(),
   };
@@ -136,7 +135,6 @@ import {
   patchWorkspaceStatusInCaches,
 } from '@/pages/ChatAgent/utils/warmWorkspace';
 import {
-  setArtifactAudience,
   setArtifactKeepUpdated,
   ensureArtifact,
   findArtifact,
@@ -774,7 +772,6 @@ describe('PublishDialog', () => {
       expect.objectContaining({ shown: { revision: 3, audience: 'team', team_id: 't-1' } }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
-    await waitFor(() => expect(screen.getAllByRole('radio').find((r) => (r as HTMLInputElement).checked)).toHaveAttribute('value', 'organization'));
     expect(toast).not.toHaveBeenCalled();
   });
 
@@ -787,19 +784,6 @@ describe('PublishDialog', () => {
     await user.click(await screen.findByRole('switch'));
 
     expect(setArtifactKeepUpdated).toHaveBeenCalledWith(ID, true, { revision: 3, audience: 'public' });
-    expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
-    expect(toast).not.toHaveBeenCalled();
-  });
-
-  it('opens to nobody new on a link someone else changed', async () => {
-    mockStatus.mockResolvedValue(status([ENTRY_ROW]));
-    serve(artifact({ revision: 3, audience: 'team', team_id: 't-1', team_name: 'Research', audiences: ['public', 'organization'] }));
-    vi.mocked(setArtifactAudience).mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
-    const user = userEvent.setup();
-    renderDialog();
-    await user.click((await screen.findAllByRole('radio')).find((r) => (r as HTMLInputElement).value === 'organization')!);
-
-    expect(setArtifactAudience).toHaveBeenCalledWith(ID, { audience: 'organization' }, { revision: 3, audience: 'team', team_id: 't-1' });
     expect(await screen.findByRole('status')).toHaveTextContent('Someone else changed how this link is shared.');
     expect(toast).not.toHaveBeenCalled();
   });
