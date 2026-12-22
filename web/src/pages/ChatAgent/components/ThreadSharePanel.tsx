@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ShareBoundaryNotice } from '@/components/dalton/RedactedSharePlaceholders';
 import { apiErrorDetail, formatApiErrorDetail, isForbiddenError } from '@/api/errors'; // DALTON-HOOK(external-share-guard)
 import { Loader } from '@/components/ui/loader'; // DALTON-HOOK(external-share-guard)
+import { ToggleSwitch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/use-toast';
 import { copyText } from '@/lib/clipboard';
 import { shortMonthDay } from '@/lib/format';
@@ -478,24 +479,12 @@ export function ThreadSharePanel({
         </div>
         {/* Toggle — DALTON-HOOK(external-share-guard): external members may toggle public thread sharing; stopping stays clickable while confirming/error */}
         {(isShared || state !== 'blocked') && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isShared}
-            aria-label={t('filePanel:share.shareConversation')}
-            onClick={() => handleToggleShare(!isShared)}
+          <ToggleSwitch
+            checked={isShared}
+            ariaLabel={t('filePanel:share.shareConversation')}
+            onChange={() => handleToggleShare(!isShared)}
             disabled={toggleDisabled}
-            className="tap-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:cursor-not-allowed"
-            style={{
-              backgroundColor: isShared ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
-              opacity: toggleDisabled ? 0.5 : 1,
-            }}
-          >
-            <span
-              className="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition"
-              style={{ transform: isShared ? 'translateX(16px)' : 'translateX(0)' }}
-            />
-          </button>
+          />
         )}
       </div>
 

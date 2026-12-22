@@ -87,7 +87,7 @@ ENVELOPE_CASES: dict[str, dict] = {
     },
     "envelope/baseline_files.md.j2": {},
     "envelope/baseline_model.md.j2": {
-        "content": "Claude Opus 5.5, reasoning effort high",
+        "content": "Claude Opus 5.6, reasoning effort high",
     },
     "envelope/baseline_mcp_servers.md.j2": {
         "content": "### market_data\n- get_quote: the last trade",
@@ -293,7 +293,7 @@ class TestBaselineDeterminism:
         main_cli_off = _render("envelope/baseline_model.md.j2", "detailed")
         assert main_cli_off.strip() == (
             "<model>\n"
-            "You run on Claude Opus 5.5, reasoning effort high. "
+            "You run on Claude Opus 5.6, reasoning effort high. "
             "This is the server-designated model for the thread; an individual call "
             "moved to a fallback uses that fallback model instead. "
             "The user picks the model. When the user explicitly asks in this turn to "
@@ -303,12 +303,12 @@ class TestBaselineDeterminism:
         )
         main_cli_on = init_loader().render(
             "envelope/baseline_model.md.j2",
-            content="Claude Opus 5.5, reasoning effort high",
+            content="Claude Opus 5.6, reasoning effort high",
             cli_tokens=True,
         )
         assert main_cli_on.strip() == (
             "<model>\n"
-            "You run on Claude Opus 5.5, reasoning effort high. "
+            "You run on Claude Opus 5.6, reasoning effort high. "
             "This is the server-designated model for the thread; an individual call "
             "moved to a fallback uses that fallback model instead. "
             "The user picks the model; `la models list` shows the models they can "

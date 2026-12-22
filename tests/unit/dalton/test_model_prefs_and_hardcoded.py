@@ -845,7 +845,7 @@ async def test_audit_entry_points_use_yaml_audit_settings(
     for call in seen_calls:
         assert call["model"] == "gemini-helium-medium-oauth"
         assert call["fallback_models"] == ["claude-opus-5-6-oauth", "grok-4.7-oauth"]
-        assert call["timeout_s"] == 90.0
+        assert call["timeout_s"] == pytest.approx(90.0)
         assert call["deadline"] is not None
 
 

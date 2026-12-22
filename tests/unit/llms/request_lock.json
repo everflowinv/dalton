@@ -975,7 +975,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-opus-5-5": {
+ "claude-opus-5-6": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
@@ -1093,8 +1093,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "claude-opus-5-5",
-   "pricing_model_id": "claude-opus-5-5",
+   "manifest_model": "claude-opus-5-6",
+   "pricing_model_id": "claude-opus-5-6",
    "pricing_provider": "anthropic",
    "provider_route": "anthropic",
    "reasoning_effort": "medium"
@@ -1108,7 +1108,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "output_config": {
      "effort": "medium"
     },
@@ -1151,7 +1151,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-opus-5-5-code": {
+ "claude-opus-5-6-code": {
   "client": "ClaudeCodeTarget",
   "graph_build": {
    "middleware": [
@@ -1269,15 +1269,15 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-opus-5-5-code",
-   "pricing_model_id": "claude-opus-5-5",
+   "manifest_model": "claude-opus-5-6-code",
+   "pricing_model_id": "claude-opus-5-6",
    "pricing_provider": "claude-code",
    "provider_route": "claude-code",
    "reasoning_effort": "medium"
   },
   "request": null
  },
- "claude-opus-5-5-oauth": {
+ "claude-opus-5-6-oauth": {
   "client": "ChatAnthropicOAuth",
   "graph_build": {
    "middleware": [
@@ -1395,8 +1395,8 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-opus-5-5-oauth",
-   "pricing_model_id": "claude-opus-5-5",
+   "manifest_model": "claude-opus-5-6-oauth",
+   "pricing_model_id": "claude-opus-5-6",
    "pricing_provider": "claude-oauth",
    "provider_route": "claude-oauth",
    "reasoning_effort": "medium"
@@ -1410,7 +1410,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "output_config": {
      "effort": "medium"
     },
@@ -1463,7 +1463,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-sonnet-5-5": {
+ "claude-sonnet-5-6": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
@@ -1581,8 +1581,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "claude-sonnet-5-5",
-   "pricing_model_id": "claude-sonnet-5-5",
+   "manifest_model": "claude-sonnet-5-6",
+   "pricing_model_id": "claude-sonnet-5-6",
    "pricing_provider": "anthropic",
    "provider_route": "anthropic",
    "reasoning_effort": "medium"
@@ -1596,7 +1596,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "output_config": {
      "effort": "medium"
     },
@@ -1639,7 +1639,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-sonnet-5-5-code": {
+ "claude-sonnet-5-6-code": {
   "client": "ClaudeCodeTarget",
   "graph_build": {
    "middleware": [
@@ -1757,15 +1757,15 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-sonnet-5-5-code",
-   "pricing_model_id": "claude-sonnet-5-5",
+   "manifest_model": "claude-sonnet-5-6-code",
+   "pricing_model_id": "claude-sonnet-5-6",
    "pricing_provider": "claude-code",
    "provider_route": "claude-code",
    "reasoning_effort": "medium"
   },
   "request": null
  },
- "claude-sonnet-5-5-oauth": {
+ "claude-sonnet-5-6-oauth": {
   "client": "ChatAnthropicOAuth",
   "graph_build": {
    "middleware": [
@@ -1883,8 +1883,8 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-sonnet-5-5-oauth",
-   "pricing_model_id": "claude-sonnet-5-5",
+   "manifest_model": "claude-sonnet-5-6-oauth",
+   "pricing_model_id": "claude-sonnet-5-6",
    "pricing_provider": "claude-oauth",
    "provider_route": "claude-oauth",
    "reasoning_effort": "medium"
@@ -1898,7 +1898,7 @@
       "role": "user"
      }
     ],
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "output_config": {
      "effort": "medium"
     },

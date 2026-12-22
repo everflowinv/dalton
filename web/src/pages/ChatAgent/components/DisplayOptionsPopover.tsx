@@ -49,8 +49,8 @@ export function ChoiceGroup<T extends string | number>({
             aria-pressed={value === choice}
             className="flex-1 flex items-center justify-center px-2 py-1.5 text-xs font-medium transition-colors"
             style={{
-              backgroundColor: value === choice ? 'var(--color-accent-soft)' : 'transparent',
-              color: value === choice ? 'var(--color-accent-primary)' : 'var(--color-text-tertiary)',
+              backgroundColor: value === choice ? 'var(--color-graphite-soft)' : 'transparent',
+              color: value === choice ? 'var(--color-graphite)' : 'var(--color-text-tertiary)',
             }}
           >
             {format(choice)}

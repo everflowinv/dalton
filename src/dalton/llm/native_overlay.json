@@ -1001,15 +1001,14 @@
       "speed": 4,
       "plain_language": 5
     },
-    "claude-opus-5-6": {
+    "claude-opus-5-5": {
       "prompt_guidance": "lean",
-      "model_id": "claude-opus-5-6",
+      "model_id": "claude-opus-5-5",
       "provider": "anthropic",
-      "display_name": "Claude Opus 5.6",
+      "display_name": "Claude Opus 5.5",
       "visible": true,
       "speed": 3,
       "intelligence": 5,
-      "plain_language": 4,
       "context": 1000000,
       "compaction_profile": "expansive",
       "input_modalities": [
@@ -1043,11 +1042,11 @@
         "write": "parameters.output_config.effort"
       }
     },
-    "claude-sonnet-5-6": {
+    "claude-sonnet-5-5": {
       "prompt_guidance": "lean",
-      "model_id": "claude-sonnet-5-6",
+      "model_id": "claude-sonnet-5-5",
       "provider": "anthropic",
-      "display_name": "Claude Sonnet 5.6",
+      "display_name": "Claude Sonnet 5.5",
       "visible": true,
       "speed": 4,
       "intelligence": 4,
@@ -1084,15 +1083,14 @@
         "write": "parameters.output_config.effort"
       }
     },
-    "claude-opus-5-6-oauth": {
+    "claude-opus-5-5-oauth": {
       "prompt_guidance": "lean",
-      "model_id": "claude-opus-5-6",
+      "model_id": "claude-opus-5-5",
       "provider": "claude-oauth",
-      "display_name": "Claude Opus 5.6",
+      "display_name": "Claude Opus 5.5",
       "visible": true,
       "speed": 3,
       "intelligence": 5,
-      "plain_language": 4,
       "context": 1000000,
       "compaction_profile": "expansive",
       "input_modalities": [
@@ -1126,11 +1124,11 @@
         "write": "parameters.output_config.effort"
       }
     },
-    "claude-sonnet-5-6-oauth": {
+    "claude-sonnet-5-5-oauth": {
       "prompt_guidance": "lean",
-      "model_id": "claude-sonnet-5-6",
+      "model_id": "claude-sonnet-5-5",
       "provider": "claude-oauth",
-      "display_name": "Claude Sonnet 5.6",
+      "display_name": "Claude Sonnet 5.5",
       "visible": true,
       "speed": 4,
       "intelligence": 4,
@@ -1167,15 +1165,14 @@
         "write": "parameters.output_config.effort"
       }
     },
-    "claude-opus-5-6-code": {
+    "claude-opus-5-5-code": {
       "prompt_guidance": "lean",
-      "model_id": "claude-opus-5-6",
+      "model_id": "claude-opus-5-5",
       "provider": "claude-code",
-      "display_name": "Claude Opus 5.6",
+      "display_name": "Claude Opus 5.5",
       "visible": true,
       "speed": 3,
       "intelligence": 5,
-      "plain_language": 4,
       "context": 1000000,
       "compaction_profile": "expansive",
       "input_modalities": [
@@ -1198,11 +1195,11 @@
         "write": "parameters.output_config.effort"
       }
     },
-    "claude-sonnet-5-6-code": {
+    "claude-sonnet-5-5-code": {
       "prompt_guidance": "lean",
-      "model_id": "claude-sonnet-5-6",
+      "model_id": "claude-sonnet-5-5",
       "provider": "claude-code",
-      "display_name": "Claude Sonnet 5.6",
+      "display_name": "Claude Sonnet 5.5",
       "visible": true,
       "speed": 4,
       "intelligence": 4,
@@ -1269,6 +1266,15 @@
     "gpt-6.2-sol-oauth": {
       "intelligence": 4,
       "plain_language": 3
+    },
+    "claude-opus-5-6": {
+      "plain_language": 4
+    },
+    "claude-opus-5-6-oauth": {
+      "plain_language": 4
+    },
+    "claude-opus-5-6-code": {
+      "plain_language": 4
     }
   },
   "providers": {
@@ -1436,40 +1442,6 @@
           },
           "context_window": 131072,
           "max_output": 32768
-        }
-      ],
-      "anthropic": [
-        {
-          "id": "claude-opus-5-6",
-          "name": "Claude Opus 5.6",
-          "is_reasoning": true,
-          "description": "Claude Opus 5.6 model",
-          "pricing": {
-            "input": 4.0,
-            "cached_input": 0.2,
-            "cache_5m": 5.0,
-            "cache_1h": 8.0,
-            "output": 20.0,
-            "unit": "per_1m_tokens"
-          },
-          "context_window": 1000000,
-          "max_output": 128000
-        },
-        {
-          "id": "claude-sonnet-5-6",
-          "name": "Claude Sonnet 5.6",
-          "is_reasoning": true,
-          "description": "Claude Sonnet 5.6 model",
-          "pricing": {
-            "input": 2.0,
-            "cached_input": 0.1,
-            "cache_5m": 2.5,
-            "cache_1h": 4.0,
-            "output": 10.0,
-            "unit": "per_1m_tokens"
-          },
-          "context_window": 1000000,
-          "max_output": 128000
         }
       ]
     },
@@ -1992,18 +1964,6 @@
       "tool_calling": true,
       "notional_ref": "claude-sonnet-5-6"
     },
-    "claude-opus-5-6-code": {
-      "family": "anthropic-claude",
-      "billing": "subscription",
-      "tool_calling": true,
-      "notional_ref": "claude-opus-5-6"
-    },
-    "claude-sonnet-5-6-code": {
-      "family": "anthropic-claude",
-      "billing": "subscription",
-      "tool_calling": true,
-      "notional_ref": "claude-sonnet-5-6"
-    },
     "claude-haiku-5-5-oauth": {
       "family": "anthropic-claude",
       "billing": "subscription",
@@ -2042,6 +2002,18 @@
       },
       "tool_calling": true,
       "comment": "Subscription cash cost is 0. Gemini 4 Neon became generally available on 2026-11-18 (Gemini API release notes); list price $3 input / $0.15 cached input / $15 output per million tokens, flat across the 1,048,576-token context window; output defaults to 65,536 tokens. Four thinking levels (low, medium, high, xhigh), all listed by the Antigravity subscription on 2026-11-19."
+    },
+    "claude-opus-5-5-code": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-opus-5-5"
+    },
+    "claude-sonnet-5-5-code": {
+      "family": "anthropic-claude",
+      "billing": "subscription",
+      "tool_calling": true,
+      "notional_ref": "claude-sonnet-5-5"
     }
   },
   "antigravity_series_display_names": {

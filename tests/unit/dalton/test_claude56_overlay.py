@@ -1,4 +1,4 @@
-"""Claude Opus 5.6 / Sonnet 5.6 in the Dalton native overlay and default selections."""
+"""Claude Opus 5.6 / Sonnet 5.6 from upstream, the 5.5 rows the Dalton overlay keeps, and default selections."""
 
 from __future__ import annotations
 
@@ -104,8 +104,10 @@ def test_claude56_pricing_matches_55_and_notional_refs_resolve(monkeypatch: pyte
 
         cards = [c for c in mc.manifest["models"]["anthropic"] if c.get("id") == model_id]
         assert len(cards) == 1, model_id
-        assert cards[0]["context_window"] == 1_000_000
-        assert cards[0]["max_output"] == 128_000
+
+        # A saved 5.5 pick keeps billing at the same rates.
+        retired_id = model_id.replace("5-6", "5-5")
+        assert find_model_pricing(retired_id, provider="anthropic") == expected_rates
 
         assert meta[model_id]["family"] == "anthropic-claude"
         assert meta[model_id]["billing"] == "cash"
@@ -138,7 +140,7 @@ def test_claude56_defaults_updated_and_upstream_preserved() -> None:
     assert "claude-opus-5-5-oauth" not in agent_dalton["llm"]["fallback"]
 
     agent_upstream = yaml.safe_load((REPO_ROOT / "agent_config.yaml").read_text(encoding="utf-8"))
-    assert agent_upstream["llm"]["name"] == "claude-opus-5-5"
+    assert agent_upstream["llm"]["name"] == "claude-opus-5-6"
 
     curated = get_default_curated_setup_candidates()
     assert "claude-opus-5-6-oauth" in curated

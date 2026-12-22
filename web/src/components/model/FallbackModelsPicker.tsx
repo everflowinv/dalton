@@ -17,6 +17,7 @@ import {
   type SelectableAntigravitySeries,
 } from "@/lib/antigravitySeries"
 import { effortLabelFor } from "@/lib/modelTuning"
+import { cn } from "@/lib/utils"
 
 // ---------------------------------------------------------------------------
 // Fallback models picker — add/remove from accessible models
@@ -206,7 +207,7 @@ export function FallbackModelsPicker({
           className="inline-flex items-center px-2 py-1 rounded text-xs font-medium"
           style={{
             border: "1px dashed var(--color-border-default)",
-            color: "var(--color-accent-primary)",
+            color: "var(--color-graphite)",
           }}
         >
           + {t("settings:addModels")}
@@ -264,28 +265,15 @@ export function FallbackModelsPicker({
                         key={m}
                         type="button"
                         onClick={() => handleToggle(m)}
-                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors"
-                        style={{
-                          color: isSelected
-                            ? "var(--color-accent-light)"
-                            : "var(--color-text-primary)",
-                          backgroundColor: isSelected
-                            ? "var(--color-accent-soft)"
-                            : "transparent",
-                        }}
-                        onMouseEnter={(e) => {
-                          if (!isSelected) e.currentTarget.style.backgroundColor = "var(--color-bg-elevated)"
-                        }}
-                        onMouseLeave={(e) => {
-                          if (!isSelected) e.currentTarget.style.backgroundColor = "transparent"
-                        }}
+                        aria-pressed={isSelected}
+                        className="w-full flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs transition-colors text-(--color-text-primary) aria-pressed:text-(--color-graphite) aria-pressed:bg-(--color-graphite-soft) aria-[pressed=false]:hover:bg-(--color-bg-hover)"
                       >
                         <span>{modelLabel(m, metadata)}</span>
                         <PayerBadge payer={payers?.[m]} className="ml-auto" />
                         {isSelected && (
                           <Pin
                             className="h-3 w-3 shrink-0"
-                            style={{ color: "var(--color-accent-primary)" }}
+                            style={{ color: "var(--color-graphite)" }}
                           />
                         )}
                       </button>
@@ -303,22 +291,15 @@ export function FallbackModelsPicker({
                         key={selectable.seriesId}
                         type="button"
                         onClick={() => handleToggle(targetKey)}
-                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors"
-                        style={{
-                          color: defaultSelected
-                            ? "var(--color-accent-light)"
-                            : "var(--color-text-primary)",
-                          backgroundColor: defaultSelected
-                            ? "var(--color-accent-soft)"
-                            : "transparent",
-                        }}
+                        aria-pressed={defaultSelected}
+                        className="w-full flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs transition-colors text-(--color-text-primary) aria-pressed:text-(--color-graphite) aria-pressed:bg-(--color-graphite-soft) aria-[pressed=false]:hover:bg-(--color-bg-hover)"
                       >
                         <span>{selectable.displayName}</span>
                         <PayerBadge payer={payers?.[targetKey]} className="ml-auto" />
                         {defaultSelected && (
                           <Pin
                             className="h-3 w-3 shrink-0"
-                            style={{ color: "var(--color-accent-primary)" }}
+                            style={{ color: "var(--color-graphite)" }}
                           />
                         )}
                       </button>
@@ -327,17 +308,17 @@ export function FallbackModelsPicker({
                   return (
                     <div
                       key={selectable.seriesId}
-                      className="flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs"
-                      style={{
-                        backgroundColor: anySelected ? "var(--color-accent-soft)" : "transparent",
-                      }}
+                      className={cn(
+                        "flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs",
+                        anySelected && "bg-(--color-graphite-soft)",
+                      )}
                     >
                       <button
                         type="button"
                         onClick={() => handleToggle(selectable.defaultVariantKey)}
                         className="min-w-0 truncate text-left font-medium hover:underline"
                         style={{
-                          color: anySelected ? "var(--color-accent-light)" : "var(--color-text-primary)",
+                          color: anySelected ? "var(--color-graphite)" : "var(--color-text-primary)",
                         }}
                       >
                         {selectable.displayName}
@@ -359,10 +340,10 @@ export function FallbackModelsPicker({
                               className="px-1.5 py-0.5 rounded text-[0.6875rem] transition-colors"
                               style={{
                                 border: active
-                                  ? "1px solid var(--color-accent-primary)"
+                                  ? "1px solid var(--color-graphite)"
                                   : "1px solid var(--color-border-muted)",
                                 color: active
-                                  ? "var(--color-accent-light)"
+                                  ? "var(--color-graphite)"
                                   : "var(--color-text-secondary)",
                                 backgroundColor: active
                                   ? "var(--color-bg-elevated)"
