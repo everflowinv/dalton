@@ -124,7 +124,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 4. `python3 <脚本目录>/model_check.py check --workspace . --ticker <TICKER> --research-dir <R> --candidate <新版本路径> --baseline <起点模型> --fingerprint <R>/model_dump/<TICKER>-fingerprint.json --coord-map <R>/model_dump/coord_map.json --workflow company-model --mode update --fix-round 0 --manual` 检查一遍；检查发现的未解决问题写进新版本登记的 `reason`（变更原因）。
 5. 两项结果都可用时才登记：第 2 步 `apply` 返回的 `recalc_status`（复算状态）为 `success`，第 4 步 `final_status`（最终检查状态）不是 `failed_unusable`（不可用）；任一项不满足就按下文写模型待办。第 3 步差异表的 `empty_reason`（为空原因）为 `not_run`（例如缺一致预期比对文件）时照常登记，报告里注明「本轮缺少可比数据」。登记沿用「三、收尾登记、完成核对与回复格式」第 1 条的 `knowledge_read` / `knowledge_update(doc="models")` 写法，但跳过其中运行 `model_actuals_autofill.py status` 的一步：`path` 写工作区相对路径（`model/<TICKER>-model-vNN.xlsx`，由 `<新版本路径>` 去掉工作区目录前缀得到），`actuals_through` 照抄上一版（上一版没有这个字段时省略），`key_outputs` 更新改动的驱动和受影响的结果。
 
-报告里写一句：「本轮更新模型 v02 → v03：驱动 A 由 a1 到 a2；FY2027 EPS 由 x1 到 x2；与一致预期差异由 d1 到 d2，理由……」。任何一步没做成时，报告沿用原版本的数字，并在议程写一条模型待办（`open_questions`，问题以「【模型】」开头，写明要改的驱动、依据和期间；`knowledge_update` 必须带 `reason`，议程写法见 `.agents/skills/dalton-agenda/SKILL.md`）。
+报告里写一句：「本轮更新模型 v02 → v03：驱动 A 由 a1 到 a2；FY2027 EPS 由 x1 到 x2；与一致预期差异由 d1 到 d2，理由……」。任何一步没做成时，报告照常按新信息下判断，新增的影响标「本轮估算（尚未写进模型）」，并在议程写一条模型待办（`open_questions`，问题以「【模型】」开头，写明要改的驱动、依据和期间；`knowledge_update` 必须带 `reason`，议程写法见 `.agents/skills/dalton-agenda/SKILL.md`）。
 
 ### 共用假设（跨模型引用）
 
