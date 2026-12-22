@@ -29,6 +29,7 @@ from src.server.database.conversation import senders as senders_db
 from src.server.database.conversation.threads_read import get_thread_auth_meta
 from src.server.database.conversation import thread_settings
 from src.server.database.runs import report_holds, task_steers
+from src.server.database.runs.command_runs import notice_ordering_key
 
 pytestmark = pytest.mark.integration
 
@@ -127,9 +128,13 @@ async def test_multi_sender_step2a_real_postgres(
             """
             INSERT INTO conversation_responses
                 (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 0, 1, 'completed', %s)
+            VALUES (%s, %s, 0, 1, 'in_progress', %s)
             """,
             (run_owner, thread_id, owner_id),
+        )
+        await conn.execute(
+            "UPDATE conversation_responses SET status = 'completed' WHERE conversation_response_id = %s",
+            (run_owner,),
         )
 
     # Solo 1 turn: created_by is NULL, yet w.user_id == r.user_id -> MUST be False
@@ -150,8 +155,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO command_runs
-                (command_id, conversation_thread_id, user_id, workspace_id, computer_id, tool, log_path, job_ref, status)
-            VALUES (%s, %s, %s, %s, %s, 'Bash', '/tmp/bg.log', '{}'::jsonb, 'completed')
+                (command_id, conversation_thread_id, user_id, workspace_id, computer_id, tool, log_path, job_ref, status, started_at, ended_at)
+            VALUES (%s, %s, %s, %s, %s, 'Bash', '/tmp/bg.log', '{}'::jsonb, 'completed', NOW(), NOW())
             """,
             (cmd_id, thread_id, owner_id, ws_owner, computer_id),
         )
@@ -186,7 +191,7 @@ async def test_multi_sender_step2a_real_postgres(
                 cmd_notice_id,
                 thread_id,
                 json.dumps({"command_id": cmd_id}),
-                thread_id,
+                notice_ordering_key(thread_id),
                 f"cmd:{cmd_notice_id}",
             ),
         )

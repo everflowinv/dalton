@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from functools import partial  # DALTON-HOOK(multi-sender)
 from typing import Annotated, Any, Literal, Optional  # DALTON-HOOK(colleague-dispatch): typing for foreign-thread dispatch helpers
 from uuid import UUID, uuid4
 
@@ -610,6 +611,17 @@ async def _handle_send_message(
                 update={"burst_slot_id": auth.burst_slot_id}
             )
 
+        # Idempotency: a request_key that already produced a run is a
+        # retransmit — classify it before any durable work happens for
+        # this copy (thread creation, fork truncation, steering).
+        if request.request_key:
+            await _reject_duplicate_request(
+                thread_id,
+                request.request_key,
+                user_id,
+                except_job_id=request.steer_job_id,
+            )
+
         # 403 guard: require BYOK, OAuth, or platform access (tier >= 0).
         # All flags are pre-checked by chat_limit_for — no DB calls here.
         # A tier nobody could read is an outage, not a missing provider: telling
@@ -729,9 +741,6 @@ async def _handle_send_message(
         admitted_early = None
         if is_existing_colleague_thread and not is_holder(workspace_owner_id_meta):
             admitted_early = await admit_turn_workspace(user_id=user_id, workspace_id=str(thread_meta["workspace_id"]), thread_id=thread_id, request=request, is_existing_colleague_thread=True, is_internal=is_internal, is_dispatch=is_dispatch, requested_workspace_fn=requested_workspace)
-        # DALTON-HOOK(multi-sender): probe duplicate_request AFTER workspace admission so revoked callers learn nothing
-        if request.request_key:
-            await _reject_duplicate_request(thread_id, request.request_key, user_id, except_job_id=request.steer_job_id)
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
         refuse_group_chat_turn(thread_meta)
@@ -783,7 +792,7 @@ async def _handle_send_message(
         # --- DALTON-HOOK(cos-settings-tools): end ---
         # DALTON-HOOK(multi-sender): single call for turn and direct-checkpoint-resume sender checks
         from src.dalton.sharing_hooks import check_turn_sender_guards, turn_identity_flags
-        thread_checks_senders, cp_resume_run_id = await check_turn_sender_guards(thread_id, request, user_id, thread_meta, refuse_turns_fn=refuse_others_turns, refuse_retry_fn=refuse_others_retry)
+        thread_checks_senders, checkpoint_owners = await check_turn_sender_guards(thread_id, request, user_id, thread_meta, refuse_turns_fn=refuse_others_turns, refuse_retry_fn=refuse_others_retry)
 
         # Resolve workspace_id from thread if not provided; reject mismatched workspace_id on existing thread
         # DALTON-HOOK(colleague-dispatch): enforce thread_meta["workspace_id"] as ground truth on existing threads
@@ -920,7 +929,8 @@ async def _handle_send_message(
                 )
 
                 try:
-                    cp_owner_run_id = await resolve_checkpoint_resume_run_id(
+                    # DALTON-HOOK(multi-sender): reuse checkpoint resolution
+                    cp_owner_run_id = checkpoint_owners[retry_checkpoint_id] if retry_checkpoint_id in checkpoint_owners else await resolve_checkpoint_resume_run_id(
                         thread_id, retry_checkpoint_id
                     )
                 except Exception as _cp_load_err:
@@ -951,8 +961,8 @@ async def _handle_send_message(
 
             try:
                 resume_verify_run_id = (
-                    cp_resume_run_id
-                    if cp_resume_run_id is not None  # DALTON-HOOK(multi-sender): reuse checkpoint resolution
+                    checkpoint_owners[request.checkpoint_id]
+                    if request.checkpoint_id in checkpoint_owners  # DALTON-HOOK(multi-sender): reuse checkpoint resolution
                     else await resolve_checkpoint_resume_run_id(
                         thread_id, request.checkpoint_id
                     )
@@ -1484,13 +1494,9 @@ async def _prime_dispatch(
         try:
             first = await anext(gen)
         except DuplicateRequestError as dup:
-            # DALTON-HOOK(multi-sender): never adopt another member's run; retract intent via shared cleanup
-            from src.dalton.sharing_hooks import should_disclose_duplicate_run
-            if not await should_disclose_duplicate_run(dup.existing_run, user_id, get_owner_fn=get_thread_owner_id, thread_id=thread_id):
-                await scope.release_slot()
-                if gated_gen:
-                    await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
-                raise HTTPException(status_code=409, detail={"code": "duplicate_request", "message": "This request was already accepted."}) from None
+            # DALTON-HOOK(multi-sender): never adopt another member's run
+            from src.dalton.sharing_hooks import refuse_undisclosed_duplicate
+            await refuse_undisclosed_duplicate(dup.existing_run, user_id, get_owner_fn=get_thread_owner_id, thread_id=thread_id, release=scope.release_slot, retract=partial(reserve.retract_dispatch_gen, thread_id, gated_gen, run_id) if gated_gen else None)
             existing = str(dup.existing_run["conversation_response_id"])
             if dup.steered:
                 return await steered(existing)

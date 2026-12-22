@@ -34,6 +34,7 @@ from src.server.app.threads import messaging as threads_messaging
 from src.server.app.threads import tasks as threads_tasks
 from src.server.app.threads import wakeups as threads_wakeups
 from src.server.contracts.status import RESTART_INTERRUPTED_META
+from src.server.database import conversation as conv_db
 from src.server.database import user as user_db
 from src.server.database.conversation import senders as senders_db
 from src.server.database.runs import restart_resume as rr_db
@@ -137,15 +138,15 @@ class TestTurnIdentityMultiSender:
 class TestDuplicateRequestDisclosure:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("owner_id", "existing_sender", "caller", "multi_sender", "expect_disclosed"),
+        ("owner_id", "existing_sender", "caller", "expect_disclosed"),
         [
-            (OWNER, OWNER, OWNER, True, True),
-            (OWNER, COLLEAGUE, OWNER, True, False),
-            (OWNER, COLLEAGUE, COLLEAGUE, True, True),
-            (OWNER, OWNER, COLLEAGUE, True, False),
-            (OWNER, COLLEAGUE, THIRD, True, False),
-            (OWNER, None, OWNER, True, True),
-            (OWNER, None, COLLEAGUE, True, False),
+            (OWNER, OWNER, OWNER, True),
+            (OWNER, COLLEAGUE, OWNER, False),
+            (OWNER, COLLEAGUE, COLLEAGUE, True),
+            (OWNER, OWNER, COLLEAGUE, False),
+            (OWNER, COLLEAGUE, THIRD, False),
+            (OWNER, None, OWNER, True),
+            (OWNER, None, COLLEAGUE, False),
         ],
     )
     async def test_duplicate_request_scoped_to_run_sender(
@@ -154,7 +155,6 @@ class TestDuplicateRequestDisclosure:
         owner_id: str,
         existing_sender: str | None,
         caller: str,
-        multi_sender: bool,
         expect_disclosed: bool,
     ) -> None:
         from src.server.services.runs import admission as admission_mod
@@ -179,18 +179,11 @@ class TestDuplicateRequestDisclosure:
             "get_thread_owner_id",
             create_autospec(threads_messaging.get_thread_owner_id, return_value=owner_id),
         )
+        _enable_dalton_sharing(monkeypatch)
         monkeypatch.setattr(
-            sharing_hooks.conv_db,
-            "get_thread_auth_meta",
-            create_autospec(
-                sharing_hooks.conv_db.get_thread_auth_meta,
-                return_value={"user_id": owner_id, "workspace_owner_id": owner_id, "workspace_id": WS_ID},
-            ),
-        )
-        monkeypatch.setattr(
-            sharing_hooks,
-            "checks_thread_senders",
-            create_autospec(sharing_hooks.checks_thread_senders, return_value=multi_sender),
+            dalton_sharing,
+            "require_thread_access",
+            create_autospec(dalton_sharing.require_thread_access, return_value=owner_id),
         )
 
         # Shared helper and HTTP probe must agree on every case.
@@ -641,58 +634,60 @@ class TestRestartResumeModelFallbackAndReportBack:
 
 class TestRound3Fixes:
     @pytest.mark.asyncio
-    async def test_admit_turn_workspace_revoked_cancels_only_callers_own_run(
+    async def test_owner_ends_a_members_unanswered_pause(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from src.server.database.runs import lifecycle as tl_db
-
         monkeypatch.setattr(
-            dalton_sharing,
-            "resolve_colleague_turn_admission",
-            create_autospec(
-                dalton_sharing.resolve_colleague_turn_admission,
-                side_effect=dalton_sharing.ColleagueAccessRevokedError(),
-            ),
+            senders_db,
+            "paused_turn_sender",
+            create_autospec(senders_db.paused_turn_sender, return_value=COLLEAGUE),
         )
-        cancel_spy = create_autospec(cancel_dispatch.cancel_workflow, return_value={"cancelled": True})
-        monkeypatch.setattr(cancel_dispatch, "cancel_workflow", cancel_spy)
-        active_spy = create_autospec(
-            tl_db.get_active_run,
-            return_value={"conversation_response_id": RUN_ID, "user_id": OWNER},
+        monkeypatch.setattr(
+            user_db, "names_of", create_autospec(user_db.names_of, return_value={COLLEAGUE: "Alice"})
         )
-        monkeypatch.setattr(tl_db, "get_active_run", active_spy)
-        req = ChatRequest(messages=[], hitl_response={"i1": {"decisions": [{"type": "approve"}]}})
+        monkeypatch.setattr(
+            sharing_hooks,
+            "checks_thread_senders",
+            create_autospec(sharing_hooks.checks_thread_senders, return_value=True),
+        )
 
-        # Active run belongs to OWNER -> revoked COLLEAGUE gets 403 and must NOT cancel OWNER's run
-        with pytest.raises(HTTPException) as exc_owner:
-            await dalton_sharing.admit_turn_workspace(
-                thread_id=THREAD_ID,
-                request=req,
-                user_id=COLLEAGUE,
-                workspace_id=WS_ID,
-                is_existing_colleague_thread=True,
-                is_internal=False,
-                is_dispatch=False,
-                requested_workspace_fn=create_autospec(dalton_sharing.require_workspace_access),
+        async def _send(caller: str) -> None:
+            await sharing_hooks.check_turn_sender_guards(
+                THREAD_ID,
+                ChatRequest(messages=[{"role": "user", "content": "next"}]),
+                caller,
+                {"user_id": COLLEAGUE, "workspace_owner_id": OWNER, "workspace_id": WS_ID},
+                refuse_turns_fn=refuse_others_turns,
+                refuse_retry_fn=refuse_others_retry,
             )
-        assert exc_owner.value.status_code == 403
-        cancel_spy.assert_not_awaited()
 
-        # Active run belongs to COLLEAGUE -> cancels explicitly by run_id with by="member"
-        active_spy.return_value = {"conversation_response_id": RUN_ID, "user_id": COLLEAGUE}
-        with pytest.raises(HTTPException) as exc_self:
-            await dalton_sharing.admit_turn_workspace(
-                thread_id=THREAD_ID,
-                request=req,
-                user_id=COLLEAGUE,
-                workspace_id=WS_ID,
-                is_existing_colleague_thread=True,
-                is_internal=False,
-                is_dispatch=False,
-                requested_workspace_fn=create_autospec(dalton_sharing.require_workspace_access),
+        await _send(OWNER)
+        with pytest.raises(HTTPException) as exc:
+            await _send(THIRD)
+        assert exc.value.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_a_revoked_members_old_key_names_no_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable_dalton_sharing(monkeypatch)
+        access = create_autospec(dalton_sharing.require_thread_access, return_value=OWNER)
+        monkeypatch.setattr(dalton_sharing, "require_thread_access", access)
+        run = {"conversation_thread_id": THREAD_ID, "conversation_response_id": RUN_ID, "user_id": COLLEAGUE}
+
+        async def _disclosed(thread_owner: str) -> bool:
+            return await sharing_hooks.should_disclose_duplicate_run(
+                run,
+                COLLEAGUE,
+                get_owner_fn=create_autospec(conv_db.get_thread_owner_id, return_value=thread_owner),
             )
-        assert exc_self.value.status_code == 403
-        cancel_spy.assert_awaited_once_with(THREAD_ID, RUN_ID, by="member")
+
+        assert await _disclosed(OWNER) is True
+        for refusal in (HTTPException(status_code=404), dalton_sharing.ColleagueAccessRevokedError()):
+            access.side_effect = refusal
+            # Also on the thread they started themselves in the owner's workspace.
+            assert await _disclosed(OWNER) is False
+            assert await _disclosed(COLLEAGUE) is False
 
     def test_report_sender_filter_sql_covers_command_runs(self) -> None:
         sql = sharing_hooks.report_sender_filter_sql("%s::uuid")

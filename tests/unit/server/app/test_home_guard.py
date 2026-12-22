@@ -118,7 +118,7 @@ async def test_owned_workspace_on_computer_respects_dalton_sharing_need(monkeypa
     row = _row(user_id="u-owner", is_home=False, config={})  # get_workspace rows always carry config
     orig_get_sharing = dalton_sharing.get_workspace_sharing
     with patch(_READ, create_autospec(db_get_workspace, return_value=row)):
-        # shared=True allows access (read and write share one switch)
+        # DALTON-HOOK(colleague-sharing): shared=True allows access (read and write share one switch)
         monkeypatch.setattr(
             dalton_sharing,
             "get_workspace_sharing",
@@ -130,7 +130,7 @@ async def test_owned_workspace_on_computer_respects_dalton_sharing_need(monkeypa
         out = await owned_workspace_on_computer(WS, "u-peer", need="write")
         assert out["workspace_id"] == WS
 
-        # shared=False rejects with 404 (no ro tier)
+        # DALTON-HOOK(colleague-sharing): shared=False rejects with 404 (no ro tier)
         monkeypatch.setattr(
             dalton_sharing,
             "get_workspace_sharing",

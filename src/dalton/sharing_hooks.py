@@ -209,15 +209,15 @@ async def check_turn_sender_guards(
     *,
     refuse_turns_fn: Callable[..., Awaitable[None]],
     refuse_retry_fn: Callable[..., Awaitable[None]],
-) -> tuple[bool, str | None]:
+) -> tuple[bool, dict[str, str | None]]:
     """Run multi-sender turn and direct-checkpoint-resume checks in one call.
 
-    Returns ``(checks_senders, resolved_cp_run_id)`` so callers reuse the
-    checkpoint resolution instead of reading it twice.
+    Returns ``(checks_senders, checkpoint_owners)``: the run each checkpoint
+    resolved here belongs to, so callers do not read it twice.
     """
     checks = await checks_thread_senders(thread_meta)
     if not checks or not thread_id:
-        return checks, None
+        return checks, {}
     from src.server.handlers.checkpoint_handler import (
         first_turn_replaced,
         resolve_checkpoint_resume_run_id,
@@ -228,8 +228,11 @@ async def check_turn_sender_guards(
         request,
         user_id,
         replaced=await first_turn_replaced(thread_id, request),
+        # A member who never answers, or can no longer, must not hold the
+        # owner's own thread: the owner's next message ends the pause.
+        may_end_pause=(thread_meta or {}).get("workspace_owner_id") == user_id,
     )
-    cp_run_id: str | None = None
+    checkpoint_owners: dict[str, str | None] = {}
     if (
         bool(request.checkpoint_id)
         and not request.messages
@@ -239,9 +242,10 @@ async def check_turn_sender_guards(
         cp_run_id = await resolve_checkpoint_resume_run_id(
             thread_id, request.checkpoint_id
         )
+        checkpoint_owners[request.checkpoint_id] = cp_run_id
         if cp_run_id:
             await refuse_retry_fn(cp_run_id, user_id)
-    return True, cp_run_id
+    return True, checkpoint_owners
 
 
 async def turn_identity_flags(
@@ -283,7 +287,11 @@ async def should_disclose_duplicate_run(
     get_owner_fn: Callable[[str], Awaitable[str | None]],
     thread_id: str | None = None,
 ) -> bool:
-    """Single rule deciding whether duplicate-request conflict discloses ``existing_run``."""
+    """Single rule deciding whether duplicate-request conflict discloses ``existing_run``.
+
+    A key names a run on any thread, so access is asked of the thread the run
+    is on: a member whose access was revoked learns nothing from an old key.
+    """
     ex_thread = str(existing_run.get("conversation_thread_id") or thread_id or "")
     if not ex_thread:
         return False
@@ -294,13 +302,54 @@ async def should_disclose_duplicate_run(
     if owner_id is None:
         return False
     existing_sender = existing_run.get("user_id")
-    if owner_id == user_id:
-        return existing_sender in (None, user_id)
-    if existing_sender != user_id:
-        return False
     if is_holder(owner_id):
-        return True
-    return await checks_thread_senders(await conv_db.get_thread_auth_meta(ex_thread))
+        return existing_sender == user_id
+    if existing_sender != user_id and not (owner_id == user_id and existing_sender is None):
+        return False
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return owner_id == user_id
+    try:
+        await dalton_sharing.require_thread_access(ex_thread, user_id)
+    except (HTTPException, dalton_sharing.ColleagueAccessRevokedError):
+        return False
+    return True
+
+
+async def refuse_undisclosed_duplicate(
+    existing_run: Mapping[str, Any],
+    user_id: str,
+    *,
+    get_owner_fn: Callable[[str], Awaitable[str | None]],
+    thread_id: str,
+    release: Callable[[], Awaitable[Any]],
+    retract: Callable[[], Awaitable[Any]] | None,
+) -> None:
+    """Keep a dispatch from adopting another member's run: undo its admission and 409."""
+    if await should_disclose_duplicate_run(
+        existing_run, user_id, get_owner_fn=get_owner_fn, thread_id=thread_id
+    ):
+        return
+    await release()
+    if retract is not None:
+        await retract()
+    raise HTTPException(
+        status_code=409,
+        detail={"code": "duplicate_request", "message": "This request was already accepted."},
+    )
+
+
+async def task_message_sender(access: Access, thread_id: str, user_id: str) -> Any:
+    """Who a message to a running subagent is named as; None on a thread only its owner uses."""
+    if not access.is_shared and not (
+        access.checks_senders
+        and await thread_has_other_senders(
+            thread_id, workspace_owner_id=access.owner_id, sender_id=user_id
+        )
+    ):
+        return None
+    from src.server.services.shared_workspaces.turn import member_sender
+
+    return await member_sender(user_id)
 
 
 async def name_thread_detail_senders(
