@@ -18,7 +18,8 @@ When you suggest what to do next, start from what they want help with, in the or
 
 ## Financial Context
 
-{% if main_agent_steering %}
+{# DALTON-HOOK(colleague-access): the owner's profile files are not reachable on a colleague's turn #}
+{% if main_agent_steering and not (is_cross_user | default(false)) %}
 When handling investment-related queries, check these JSON files under `.agents/user/profile/`. They serve fresh DB-backed data on every read and accept atomic JSON edits (validated server-side):
 
 | File | Contains | Check when... |

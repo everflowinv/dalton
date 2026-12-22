@@ -185,9 +185,10 @@ def test_colleague_turn_via_build_kwargs_omits_message_agent_while_keeping_own_d
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Real ``AgentInputs.build_kwargs()`` -> ``AgentBuilder.build()`` keeps
-    ``own_data=True`` on colleague turns (so ``RunWorkflow``, read-only personal
-    memory route, and no ``SenderNamingMiddleware`` are preserved) while
-    omitting ``message_agent``; owner turns bind ``message_agent``."""
+    ``own_data=True`` on colleague turns (so ``RunWorkflow`` built-in workflows,
+    read-only workspace memory route, and no ``SenderNamingMiddleware`` are
+    preserved) while closing owner personal memory routes and omitting
+    ``message_agent``; owner turns bind ``message_agent`` and personal memory."""
     import harness.agent.agent as agent_mod
     from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.compaction import compact as compact_mod
@@ -347,8 +348,14 @@ def test_colleague_turn_via_build_kwargs_omits_message_agent_while_keeping_own_d
         for route in colleague_fs._routes
         if route.root_prefix.rstrip("/").endswith("/.agents/user/memory")
     ]
-    assert len(user_memory_routes) == 1
-    assert user_memory_routes[0]._read_only is True
+    assert user_memory_routes == []
+    workspace_memory_routes = [
+        route
+        for route in colleague_fs._routes
+        if route.root_prefix.rstrip("/").endswith("/.agents/memory")
+    ]
+    assert len(workspace_memory_routes) == 1
+    assert workspace_memory_routes[0]._read_only is True
 
 
 @pytest.mark.asyncio

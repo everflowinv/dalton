@@ -84,6 +84,15 @@ def _logged(outcome: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
+# DALTON-HOOK(colleague-access): mount reads need the caller too
+async def read_call_context(
+    request: Request, identity: LivefsIdentity
+) -> tuple[str | None, CallContext | None]:
+    """The call id a mount request carries, and the context filed for it."""
+    call_id = outcomes.valid_call_id(request.headers.get(CALL_HEADER))
+    return call_id, await outcomes.call_context(identity.computer_id, call_id)
+
+
 async def mutation(
     request: Request,
     identity: LivefsIdentity,
@@ -99,8 +108,7 @@ async def mutation(
     """Make one change and file its outcome for the command that made it.
     A change whose command filed nothing (Redis was down, or the filing
     expired) runs for no conversation or workspace."""
-    call_id = outcomes.valid_call_id(request.headers.get(CALL_HEADER))
-    context = await outcomes.call_context(identity.computer_id, call_id)
+    call_id, context = await read_call_context(request, identity)  # DALTON-HOOK(colleague-access)
 
     async def report(outcome: dict[str, Any]) -> None:
         log.info(

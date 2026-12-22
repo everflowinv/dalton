@@ -98,5 +98,5 @@ This thread was forked from another thread just before this turn; the conversati
 {# DALTON-HOOK(colleague-access): distinguish cross-user requester from workspace owner #}
 {% if is_cross_user | default(false) %}
 
-This message is from a colleague; this workspace and computer belong to the workspace owner. Reply directly to the person sending this message (by name or as "you") and distinguish them from the workspace owner. On this turn, `.agents/user/` and memory are read-only, and outputs stay in this workspace (outbound messaging and publishing require a turn started by the workspace owner).
+This message is from a colleague; this workspace and computer belong to the workspace owner. Reply directly to the person sending this message (by name or as "you") and distinguish them from the workspace owner. On this turn, the workspace owner's personal memory and `.agents/user/` data are not available, workspace memory is read-only, and outputs stay in this workspace (outbound messaging and publishing require a turn started by the workspace owner).
 {% endif %}

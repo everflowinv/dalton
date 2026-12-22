@@ -40,7 +40,6 @@ from langgraph.types import Command
 
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.channels import ChannelsBackend
-from src.server.agent_files.db_json_route import UserDataValidationError
 from harness.agent.backends.langgraph_store import ReadOnlyStoreError, StoreBackend
 from harness.agent.backends.sandbox import SandboxBackend
 from src.server.agent_files.subagents import SubagentsBackend
@@ -1340,6 +1339,8 @@ class TestKnowledgeToolsRoleScope:
 class TestCrossUserReadOnlyAndLiveFS:
     @pytest.mark.asyncio
     async def test_build_filesystem_backend_locks_all_routes_cross_user(self) -> None:
+        from src.dalton.colleague_gates import narrow_gates_for_colleague
+
         sandbox = create_autospec(Sandbox, instance=True)
         sandbox.working_dir = "/home/workspace"
         sandbox.layout = SandboxLayout(root="/home/workspace")
@@ -1350,16 +1351,20 @@ class TestCrossUserReadOnlyAndLiveFS:
         )
         sb_backend = SandboxBackend(sandbox)
         store = InMemoryStore()
-        gates = IdentityGates(
-            user_memory=True,
-            workspace_memory=True,
-            workflow=True,
-            workflow_fs=True,
-            workflow_tool=True,
-            user_data=True,
-            channels=True,
+        gates = narrow_gates_for_colleague(
+            IdentityGates(
+                user_memory=True,
+                workspace_memory=True,
+                workflow=True,
+                workflow_fs=True,
+                workflow_tool=True,
+                user_data=True,
+                channels=True,
+                drive=True,
+            ),
+            is_cross_user=True,
         )
-        composite, _ = build_filesystem_backend(
+        composite, baseline = build_filesystem_backend(
             backend=sb_backend,
             gates=gates,
             store=store,
@@ -1369,53 +1374,33 @@ class TestCrossUserReadOnlyAndLiveFS:
             call=CallContext(workspace_id="ws-1", thread_id="th-1", caller_user_id="user-a"),
         )
 
-        # User memory & workspace memory StoreBackend are read-only
-        user_mem_route = composite.route_for("/home/workspace/.agents/user/memory/memory.md")
+        # Owner-personal routes are NOT mounted at all on a cross-user turn
+        assert not isinstance(
+            composite.route_for("/home/workspace/.agents/user/memory/memory.md"),
+            StoreBackend,
+        )
+        assert not isinstance(
+            composite.route_for("/home/workspace/.agents/user/profile/user.json"),
+            UserDataBackend,
+        )
+        assert not isinstance(
+            composite.route_for("/home/workspace/.agents/user/automations/brief.json"),
+            AutomationsBackend,
+        )
+        assert not isinstance(
+            composite.route_for("/home/workspace/.agents/user/agents/research.md"),
+            SubagentsBackend,
+        )
+        assert not isinstance(
+            composite.route_for("/home/workspace/.agents/user/channels/channels.json"),
+            ChannelsBackend,
+        )
+        # Workspace memory stays mounted and read-only; baseline omits user tier
         ws_mem_route = composite.route_for("/home/workspace/.agents/memory/memory.md")
-        assert isinstance(user_mem_route, StoreBackend) and user_mem_route._read_only is True
         assert isinstance(ws_mem_route, StoreBackend) and ws_mem_route._read_only is True
-
+        assert baseline is not None and list(baseline.memory) == ["workspace"]
         with pytest.raises(ReadOnlyStoreError):
-            await user_mem_route.awrite_text("/home/workspace/.agents/user/memory/note.md", "hi")
-
-        # SubagentsBackend: Write, Edit, delete, rename, is_writable ALL refused
-        sub_route = composite.route_for("/home/workspace/.agents/user/agents/research.md")
-        assert isinstance(sub_route, SubagentsBackend)
-        assert sub_route._cross_user_read_only is True
-        assert sub_route.is_writable("/home/workspace/.agents/user/agents") is False
-        assert sub_route.is_writable("/home/workspace/.agents/user/agents/research.md") is False
-
-        with pytest.raises(UserDataValidationError):
-            await sub_route.awrite_text("/home/workspace/.agents/user/agents/custom.md", "# x")
-        with pytest.raises(UserDataValidationError):
-            await sub_route.awrite_versioned("/home/workspace/.agents/user/agents/custom.md", "# x", None)
-
-        edit_res = await sub_route.aedit_text(
-            "/home/workspace/.agents/user/agents/research.md", "old", "new"
-        )
-        assert edit_res["success"] is False
-        assert "cross-user" in edit_res["error"]
-
-        with pytest.raises(ReadOnlyStoreError):
-            await sub_route.adelete_versioned("/home/workspace/.agents/user/agents/research.md")
-        with pytest.raises(ReadOnlyStoreError):
-            await sub_route.arename_versioned(
-                "/home/workspace/.agents/user/agents/research.md",
-                "/home/workspace/.agents/user/agents/renamed.md",
-            )
-
-        # UserDataBackend, AutomationsBackend, ChannelsBackend all cross_user_read_only=True
-        profile_route = composite.route_for("/home/workspace/.agents/user/profile/user.json")
-        auto_route = composite.route_for("/home/workspace/.agents/user/automations/brief.json")
-        chan_route = composite.route_for("/home/workspace/.agents/user/channels/channels.json")
-        assert isinstance(profile_route, UserDataBackend) and profile_route._cross_user_read_only is True
-        assert isinstance(auto_route, AutomationsBackend) and auto_route._cross_user_read_only is True
-        assert isinstance(chan_route, ChannelsBackend) and chan_route._cross_user_read_only is True
-
-        edit_profile = await profile_route.aedit_text(
-            "/home/workspace/.agents/user/profile/user.json", "a", "b"
-        )
-        assert edit_profile["success"] is False
+            await ws_mem_route.awrite_text("/home/workspace/.agents/memory/note.md", "hi")
 
     @pytest.mark.asyncio
     async def test_livefs_call_context_caller_user_id_roundtrip_and_tree(
@@ -1458,8 +1443,15 @@ class TestCrossUserReadOnlyAndLiveFS:
         cross_tree = LivefsTree(identity, store, context=ctx)
         cross_backend = cross_tree._build(cross_tree._computer())
         assert cross_backend is not None
-        assert cross_backend.route_for("/home/workspace/.agents/user/profile/user.json")._cross_user_read_only is True
-        assert cross_backend.route_for("/home/workspace/.agents/user/memory/memory.md")._read_only is True
+        assert not isinstance(
+            cross_backend.route_for("/home/workspace/.agents/user/profile/user.json"),
+            UserDataBackend,
+        )
+        assert not isinstance(
+            cross_backend.route_for("/home/workspace/.agents/user/memory/memory.md"),
+            StoreBackend,
+        )
+        assert cross_backend.route_for("/home/workspace/.agents/memory/memory.md")._read_only is True
 
         # CoS computer= remote write: caller_user_id == identity.user_id (owner's own computer)
         cos_remote_ctx = CallContext(
@@ -1471,14 +1463,18 @@ class TestCrossUserReadOnlyAndLiveFS:
         own_tree = LivefsTree(identity, store, context=cos_remote_ctx)
         own_backend = own_tree._build(own_tree._computer())
         assert own_backend is not None
-        assert own_backend.route_for("/home/workspace/.agents/user/profile/user.json")._cross_user_read_only is False
+        own_profile = own_backend.route_for("/home/workspace/.agents/user/profile/user.json")
+        assert isinstance(own_profile, UserDataBackend)
+        assert own_profile.is_writable("/home/workspace/.agents/user/profile/user.json") is True
         assert own_backend.route_for("/home/workspace/.agents/user/memory/memory.md")._read_only is False
 
         # Missing caller_user_id keeps legacy owner writable behavior when no cross-user run is active
         no_ctx_tree = LivefsTree(identity, store, context=CallContext())
         no_ctx_backend = no_ctx_tree._build(no_ctx_tree._computer())
         assert no_ctx_backend is not None
-        assert no_ctx_backend.route_for("/home/workspace/.agents/user/profile/user.json")._cross_user_read_only is False
+        no_ctx_profile = no_ctx_backend.route_for("/home/workspace/.agents/user/profile/user.json")
+        assert isinstance(no_ctx_profile, UserDataBackend)
+        assert no_ctx_profile.is_writable("/home/workspace/.agents/user/profile/user.json") is True
 
     @pytest.mark.asyncio
     async def test_livefs_missing_context_checks_active_cross_user_run(
@@ -1498,7 +1494,7 @@ class TestCrossUserReadOnlyAndLiveFS:
         identity = LivefsIdentity(computer_id=comp_uuid, user_id="user-b", root_dir="/home/workspace")
 
         orig_check_cross = guard_mod.computer_has_active_cross_user_run
-        # Case 1: Active cross-user run on this computer -> missing CallContext refuses user-data mutations
+        # Case 1: Active cross-user run on this computer -> missing CallContext hides owner user-data routes
         monkeypatch.setattr(
             guard_mod,
             "computer_has_active_cross_user_run",
@@ -1512,7 +1508,7 @@ class TestCrossUserReadOnlyAndLiveFS:
                 if_match=None,
                 if_none_match="*",
             )
-        assert exc_write.value.code == "read_only"
+        assert exc_write.value.code == "not_found"
         with pytest.raises(LivefsError) as exc_profile:
             await tree_locked.write(
                 "user/profile/user.json",
@@ -1520,7 +1516,7 @@ class TestCrossUserReadOnlyAndLiveFS:
                 if_match='"sha256:v1"',
                 if_none_match=None,
             )
-        assert exc_profile.value.code in ("read_only", "invalid")
+        assert exc_profile.value.code == "not_found"
 
         # Case 2: No active cross-user run on this computer -> missing CallContext allows owner write
         monkeypatch.setattr(
@@ -3861,6 +3857,7 @@ class TestCapabilityAndPrompts:
             last_market=None,
         )
         assert "person sending this message" in turn_text and "workspace owner" in turn_text
+        assert "not available" in turn_text
 
         prof_cross = render_user_profile(
             {"name": "Alice", "timezone": "UTC", "locale": "zh-CN"},
@@ -3868,6 +3865,7 @@ class TestCapabilityAndPrompts:
             is_cross_user=True,
         )
         assert "person sending this message" in prof_cross and "read-only" in prof_cross
+        assert "not available" in prof_cross
 
         uvt = render_template("components/user_visible_text.md.j2")
         assert "发消息的人" in uvt and "工作区主人" in uvt
@@ -3911,7 +3909,7 @@ class TestR6SharingAuthGating:
         assert saved.path.endswith("r6_off.md")
         check_spy.assert_not_called()
 
-        # 2) Switch ON + active cross-user run -> write refused as read_only
+        # 2) Switch ON + active cross-user run -> owner user-memory route is absent (not_found)
         monkeypatch.setattr(
             dalton_settings_mod,
             "is_dalton_sharing_auth_enabled",
@@ -3929,10 +3927,10 @@ class TestR6SharingAuthGating:
                 if_match=None,
                 if_none_match="*",
             )
-        assert exc_active.value.code == "read_only"
+        assert exc_active.value.code == "not_found"
         check_active.assert_awaited_once_with(comp_uuid, "user-b")
 
-        # 3) Switch ON + DB error inside real computer_has_active_cross_user_run -> fail-closed read_only
+        # 3) Switch ON + DB error inside real computer_has_active_cross_user_run -> fail-closed not_found
         monkeypatch.setattr(
             guard_mod, "computer_has_active_cross_user_run", orig_check_cross
         )
@@ -3951,7 +3949,7 @@ class TestR6SharingAuthGating:
                 if_match=None,
                 if_none_match="*",
             )
-        assert exc_err.value.code == "read_only"
+        assert exc_err.value.code == "not_found"
 
     @pytest.mark.asyncio
     async def test_versions_pending_guard_gated_and_missing_pending_column_safe(
@@ -4852,12 +4850,9 @@ class TestR6SharingAuthGating:
         tree = LivefsTree(identity, store, context=explicit_cross_ctx)
         backend = tree._build(tree._computer())
         assert backend is not None
-        assert (
-            backend.route_for(
-                "/home/workspace/.agents/user/profile/user.json"
-            )._cross_user_read_only
-            is False
-        )
+        profile_route = backend.route_for("/home/workspace/.agents/user/profile/user.json")
+        assert isinstance(profile_route, UserDataBackend)
+        assert profile_route.is_writable("/home/workspace/.agents/user/profile/user.json") is True
 
         # 7) workspace_response reports auto_publish_paused=False when switch OFF
         now = datetime.now(UTC)

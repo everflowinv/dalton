@@ -24,7 +24,7 @@ from harness.core.sandbox.livefs_runtime.protocol import (
     etag,
 )
 from src.server import runtime
-from src.server.app.mount_calls import caller, mutation
+from src.server.app.mount_calls import caller, mutation, read_call_context  # DALTON-HOOK(colleague-access)
 from src.server.services.livefs.routes import LivefsError
 from src.server.services.livefs.tokens import KIND, LivefsIdentity
 from src.server.services.livefs.tree import LivefsTree
@@ -77,11 +77,13 @@ async def _mutation(
 
 @router.get("/list")
 async def list_dir(
+    request: Request,
     path: str = Query(""),
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
+    _, context = await read_call_context(request, identity)  # DALTON-HOOK(colleague-access)
     try:
-        listing = await LivefsTree(identity, runtime.store).list(path)
+        listing = await LivefsTree(identity, runtime.store, context).list(path)
     except LivefsError as exc:
         return _error(exc)
     return listing._asdict()
@@ -89,11 +91,13 @@ async def list_dir(
 
 @router.get("/read")
 async def read_file(
+    request: Request,
     path: str = Query(...),
     identity: LivefsIdentity = Depends(_caller),
 ) -> Response:
+    _, context = await read_call_context(request, identity)  # DALTON-HOOK(colleague-access)
     try:
-        content, version, _ = await LivefsTree(identity, runtime.store).read(path)
+        content, version, _ = await LivefsTree(identity, runtime.store, context).read(path)
     except LivefsError as exc:
         return _error(exc)
     return Response(

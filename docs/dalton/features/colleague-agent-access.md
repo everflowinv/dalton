@@ -5,7 +5,7 @@
 
 ## 摘要
 
-本方案按**“分析师跨区读取 = 研究总监同一套 `cos` 权限 + 跨人双身份交集 + 复制与写入只落当前工作区”**打通工作区分析师跨计算机取用同事共享工作区资料的链路。分析师新增直接工具 `colleague_workspace`（含 `list_workspaces`、`list_files`、`read_file`、`copy_file`、`list_threads`、`read_thread` 6 项动作），直接复用研究总监现有的权限函数（`verify_workspace_owner`、`verify_thread_owner` 与 `require_workspace_access` 的 `cos` 通道）、镜像/沙箱文件读取函数与对话提取函数；**`copy_file` 为研究总监与分析师同步新增 ≤ 5 MB 白名单扩展名严格 UTF-8 文本文件服务端原样复制**（对解码文本与多编码原始字节做已知密钥检查，命中即拒绝复制并说明原因，通过则服务端逐字节落盘）；分析师的 `copy_file` 与知识库更新限定只写当前工作区（按实际 `origin_channel` 核验写权限），跨工作区写文件、写知识库与 `delegate_to_analyst`（派发任务）仍归研究总监专属。跨人轮次逐一检查发消息的人 A 与当前工作区主人 B 的权限返回值并取交集；同时通过基类 `DbJsonRoute._read_only()` 与 `CallContext.caller_user_id` 锁定跨人轮次记忆及全部用户数据路由只读，并为分析师补齐持久化外发与面板自动刷新待确认守卫。工具、文本复制与派发交接提示词同属第 1 批上线；独立核心版本（Standalone Core，自包含部署形态）通过 `CapabilityId.COLLEAGUE_SHARING`（Everflow 默认开、核心安装默认关）兼容。
+本方案按**“分析师跨区读取 = 研究总监同一套 `cos` 权限 + 跨人双身份交集 + 复制与写入只落当前工作区”**打通工作区分析师跨计算机取用同事共享工作区资料的链路。分析师新增直接工具 `colleague_workspace`（含 `list_workspaces`、`list_files`、`read_file`、`copy_file`、`list_threads`、`read_thread` 6 项动作），直接复用研究总监现有的权限函数（`verify_workspace_owner`、`verify_thread_owner` 与 `require_workspace_access` 的 `cos` 通道）、镜像/沙箱文件读取函数与对话提取函数；**`copy_file` 为研究总监与分析师同步新增 ≤ 5 MB 白名单扩展名严格 UTF-8 文本文件服务端原样复制**（对解码文本与多编码原始字节做已知密钥检查，命中即拒绝复制并说明原因，通过则服务端逐字节落盘）；分析师的 `copy_file` 与知识库更新限定只写当前工作区（按实际 `origin_channel` 核验写权限），跨工作区写文件、写知识库与 `delegate_to_analyst`（派发任务）仍归研究总监专属。跨人轮次逐一检查发消息的人 A 与当前工作区主人 B 的权限返回值并取交集；同时依据 `CallContext.caller_user_id` 在跨人轮次关闭主人的个人记忆与个人资料、工作区记忆保持只读（见 §7），并为分析师补齐持久化外发与面板自动刷新待确认守卫。工具、文本复制与派发交接提示词同属第 1 批上线；独立核心版本（Standalone Core，自包含部署形态）通过 `CapabilityId.COLLEAGUE_SHARING`（Everflow 默认开、核心安装默认关）兼容。
 
 ---
 
@@ -98,10 +98,10 @@
 
 ## 7. 安全防护与边界说明
 
-1. **跨人轮次记忆与全部用户数据路由只读**：
-   - **生产身份传参**：`src/harness/agent/agent.py:493` 调 `build_filesystem_backend` 时传 `user_id=str(user_id) if user_id else owner_id`（A）与 `workspace_owner_id=workspace_owner_id or owner_id`（B）；
-   - **基类统一只读判断**：将 `cross_user_read_only: bool = False` 放入基类 `DbJsonRoute.__init__`（`db_json_route.py:323`）并写入 **`DbJsonRoute._read_only()`（`:698`：`if self._cross_user_read_only: return True`）**，使 `UserDataBackend`、`AutomationsBackend`、`SubagentsBackend`、`ChannelsBackend` 全部统一生效；`awrite_text`（`:734`）、`awrite_versioned`（`:862`）与 **`aedit_text`（`:741` 入口调 `self._read_only(filename)`）** 统一拦截，**`DbJsonFolderRoute` 的 `is_writable`（`db_json_folder.py:94`）、`adelete_versioned`（`:99`）与 `arename_versioned`（`:143`）** 同样检查 `self._cross_user_read_only` 并拒绝；`filesystem_routes.py:240-349` 在 `A != B` 时将用户记忆、工作区记忆、工作流 `StoreBackend` 及上述全部用户数据路由设为只读；
-   - **LiveFS（FUSE〔Filesystem in Userspace，用户态文件系统〕实时挂载）调用者传递**：在 `CallContext`（`livefs_mount.py:50`）新增 `caller_user_id: str | None = None`，本机命令（`agent.py:478`）与**研究总监 `computer=` 远端命令（`agent.py:939` `there_call`）** 均填入 `caller_user_id=str(user_id)`；`outcomes.open_call`（`outcomes.py:96`）保存、**`outcomes.call_context`（`:123`）反序列化读回 `caller_user_id`**；`LivefsTree._build()`（`livefs/tree.py:282`）在上下文存在且 `caller_user_id` 不等于计算机/工作区主人时按跨人只读拒绝变更，查不到上下文时保持现网行为按主人处理，避免误伤主人本人及远端计算机写入。
+1. **跨人轮次关闭主人个人数据、工作区记忆只读**：
+   - **唯一收窄入口**：`src/dalton/colleague_gates.py` 提供 `is_cross_user_turn(caller_id, owner_id)` 与 `narrow_gates_for_colleague(gates, is_cross_user=...)`。跨人回合（发消息的人 A ≠ 工作区主人 B）统一关闭 `user_memory`、`user_data`、`workflow_fs`、`channels`、`drive`，仅保留工作区自己的记忆（`workspace_memory`，只读）与自带工作流（`workflow`、`workflow_tool`），与上游共享工作区（`own_data=False`）的个人数据边界对齐；`workspace_drive`（上游共享工作区知识库/授权目录）不受影响，主人本人回合原样返回；
+   - **提示词与工作流**：`src/harness/agent/agent.py` 在 `resolve_identity_gates` 后调用 `narrow_gates_for_colleague`（原 `drive=... and not is_cross_user_turn` 并入此处），`gates.prompt_vars()`（`user_memory_enabled=False`、`user_data_enabled=False`）同时驱动主智能体与子代理提示词，不注入 B 的个人记忆索引或个人目录说明；`create_run_workflow_tool` 仅在 `gates.workflow_fs` 为真时绑定 `owner_id`，否则只解析自带工作流（读不到主人保存的工作流；自带工作流同样挂在 `.agents/workflows/` 下，工具文案维持上游原样）；
+   - **文件路由与 LiveFS（FUSE〔Filesystem in Userspace，用户态文件系统〕实时挂载）**：`src/harness/agent/agent.py` 调 `build_filesystem_backend` 时传 `user_id=A` 与 `workspace_owner_id=B`，`build_filesystem_backend` 仅保留工作区记忆的跨人只读（以及 Drive 的纵深防挂载判断），不再挂载 B 的个人记忆、个人资料、自动任务、个人子代理、渠道设置与个人工作流；`CallContext.caller_user_id` 经 `outcomes.open_call` / `outcomes.call_context` 持久化回读，`GET /api/v1/livefs/list` 与 `GET /api/v1/livefs/read` 同样携带调用者上下文并走缺上下文守卫；`LivefsTree._build()` 对「有跨人调用者上下文」与「缺上下文但电脑上正有活跃同事回合」两条分支均通过 `resolve_livefs_identity` 与 `narrow_gates_for_colleague` 收窄（受 `is_dalton_sharing_auth_enabled()` 门控），且共享认证开启时根目录与 `user` 目录返回 `structural=False`，避免守护进程 `Views._made` 跨身份串缓存。这条规则对新对话完整生效；更早的对话里已冻结的内容随下一次压缩更新。
 2. **`Home` 禁作目标**：主 `Home`（`is_home_row`）与替代工作区（`is_reserved_row`）无条件拒绝作为跨区目标。
 3. **仅作用于分析师的外发守卫与 `keep_updated` 持久待确认标记**：
    - **角色范围**：外发守卫**仅作用于 `role == "analyst"`**，研究总监现有的“复制到 `Home` 后发送”等行为完全不变；跨区读回文本统一包裹 `<<<EXTERNAL_UNTRUSTED_CONTENT>>>`（`formatting.py:37`）；
@@ -112,7 +112,7 @@
 
 ## 8. 测试方案与分批计划
 
-- **第 1 批（核心工具、文本复制、双人校验、只读与外发防护、交接提示词）**：落地 `colleague_workspace`、白名单严格 UTF-8 文本+二进制 `copy_file`、`knowledge_tools.py` 按角色限制、基类 `DbJsonRoute._read_only()` + `CallContext.caller_user_id`、分析师外发与 `keep_updated` 待确认守卫、`CapabilityId.COLLEAGUE_SHARING`（`core_default=False`）及第 1 批提示词。单测覆盖无 BOM UTF-16 拒绝与多编码密钥拦截、`list_workspaces` 双人交集、`SubagentsBackend` `Edit`/删除/重命名拒绝、研究总监 `computer=` 远端写入正常、后续普通轮次跳过未确认 `keep_updated` 刷新；在双进程 Everflow 环境通过真实 `delegate_to_analyst` 验证 **25 个 UTF-8 文本文件逐字节一致**与二进制文件复制到目标工作区。
+- **第 1 批（核心工具、文本复制、双人校验、只读与外发防护、交接提示词）**：落地 `colleague_workspace`、白名单严格 UTF-8 文本+二进制 `copy_file`、`knowledge_tools.py` 按角色限制、`src/dalton/colleague_gates.py` + `CallContext.caller_user_id`、分析师外发与 `keep_updated` 待确认守卫、`CapabilityId.COLLEAGUE_SHARING`（`core_default=False`）及第 1 批提示词。单测覆盖无 BOM UTF-16 拒绝与多编码密钥拦截、`list_workspaces` 双人交集、研究总监 `computer=` 远端写入正常、后续普通轮次跳过未确认 `keep_updated` 刷新；在双进程 Everflow 环境通过真实 `delegate_to_analyst` 验证 **25 个 UTF-8 文本文件逐字节一致**与二进制文件复制到目标工作区。
 - **第 2 批（设置页双语文案、技能参考与帮助站文档）**：落地双语文案、`langalpha-doc`、`docs-site` 文档与核心安装能力关闭零残留扫描（`local` 跨成员验收在 Batch 4 接入角色表后执行）。
 
 ---

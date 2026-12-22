@@ -240,24 +240,18 @@ def build_filesystem_backend(
     """
     sandbox_root = backend.computer_root.rstrip("/")
     # DALTON-HOOK(colleague-dispatch): computer-mounted store and user-data routes belong to workspace owner
-    # DALTON-HOOK(coverage-units): keep caller_user_id so cross-user AutomationsBackend can disable direct file writes
-    # DALTON-HOOK(colleague-access): cross-user turns lock memory, workflows, and all user-data routes read-only
+    # DALTON-HOOK(colleague-access): cross-user turns keep workspace memory read-only; owner-personal gates are narrowed by callers via src.dalton.colleague_gates
     # DALTON-HOOK(colleague-access): never mount owner's personal Drive on cross-user turns even when Drive is enabled
+    # DALTON-HOOK(colleague-access): reuse single cross-user helper from src.dalton.colleague_gates
+    from src.dalton.colleague_gates import is_cross_user_turn
     caller_user_id = user_id
-    is_cross_user = bool(
-        workspace_owner_id
-        and caller_user_id
-        and str(workspace_owner_id) != str(caller_user_id)
-    )
+    is_cross_user = is_cross_user_turn(caller_user_id, workspace_owner_id)
     cross_user_ro_err = (
-        "Memory and user-owned files are read-only in a colleague's workspace."
+        "Workspace memory is read-only in a colleague's workspace."
     )
     user_id = workspace_owner_id or user_id
-    drive_cross_user = is_cross_user or bool(
-        call is not None
-        and call.caller_user_id
-        and user_id
-        and str(call.caller_user_id) != str(user_id)
+    drive_cross_user = is_cross_user or (
+        call is not None and is_cross_user_turn(call.caller_user_id, user_id)
     )
     part_gates = replace(gates, drive=False) if (gates.drive and drive_cross_user) else gates
     part_routes = [
@@ -274,10 +268,6 @@ def build_filesystem_backend(
             )
         )
     ]
-    if is_cross_user:
-        for _, route in part_routes:
-            if hasattr(route, "_cross_user_read_only"):
-                route._cross_user_read_only = True
     if not (
         gates.memory
         or gates.user_data
@@ -326,8 +316,6 @@ def build_filesystem_backend(
                 namespace_factory=_user_namespace,
                 root_prefix=user_memory,
                 sandbox_backend=backend,
-                read_only=is_cross_user,
-                **({"read_only_error": cross_user_ro_err} if is_cross_user else {}),
                 cache=store_cache,
             )
         )
@@ -369,8 +357,6 @@ def build_filesystem_backend(
                         namespace_factory=_workflow_namespace,
                         root_prefix=workflow_root,
                         sandbox_backend=backend,
-                        read_only=is_cross_user,
-                        **({"read_only_error": cross_user_ro_err} if is_cross_user else {}),
                         cache=store_cache,
                     ),
                     prebuilt_backend=prebuilt_route,
