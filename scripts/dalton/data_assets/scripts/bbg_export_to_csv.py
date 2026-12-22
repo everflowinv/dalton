@@ -37,7 +37,17 @@ SERIES = {
     "ah_rsi30": (18, 19),
 }
 MIN_HISTORY = 252
-ERROR_VALUES = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?"}
+COM_ERROR_CODES: dict[int, str] = {
+    -2146826288: "#NULL!",
+    -2146826281: "#DIV/0!",
+    -2146826273: "#VALUE!",
+    -2146826265: "#REF!",
+    -2146826259: "#NAME?",
+    -2146826252: "#NUM!",
+    -2146826246: "#N/A",
+    -2146826243: "#SPILL!",
+}
+ERROR_VALUES = set(COM_ERROR_CODES.values())
 DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d")
 
 
@@ -80,12 +90,37 @@ def read_csv(path: Path) -> tuple[list[tuple], str]:
     return rows, path.name
 
 
+def _com_error_label(value: int | float) -> str | None:
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    code = int(value)
+    label = COM_ERROR_CODES.get(code)
+    return f"{label} ({code})" if label is not None else None
+
+
+def error_label(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _com_error_label(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("#N/A") or text in ERROR_VALUES:
+            return text
+        try:
+            numeric = float(text)
+        except ValueError:
+            return None
+        return _com_error_label(numeric)
+    return None
+
+
 def validate(rows: list[tuple]) -> tuple[dict[str, int], dict[str, str]]:
     errors = sorted({
-        str(value)
+        label
         for row in rows
         for value in row
-        if isinstance(value, str) and (value.startswith("#N/A") or value in ERROR_VALUES)
+        if (label := error_label(value)) is not None
     })
     if errors:
         raise ValueError(f"Export contains formula/data errors: {errors[:5]}")
