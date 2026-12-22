@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import type { ClaudeCodeSetup } from '@/api/model';
-import type { canRemoteControl, isDesktopShell } from '@/lib/desktop';
+import type { canRemoteControl } from '@/lib/desktop';
 import type { openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import type { useFeatures, useSetFeatureOverride } from '@/hooks/useFeatures';
 import type { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
@@ -52,10 +52,8 @@ vi.mock('@/hooks/useSlotDefaultModels', () => ({
 vi.mock('@/hooks/useClaudeCodeCustody', () => ({
   useClaudeCodeCustody: vi.fn<() => Partial<ReturnType<typeof useClaudeCodeCustody>>>(() => ({ custody: null })),
 }));
-const shellState = { desktop: false };
 vi.mock('@/lib/desktop', () => ({
   canRemoteControl: vi.fn<typeof canRemoteControl>(() => false),
-  isDesktopShell: vi.fn<typeof isDesktopShell>(() => shellState.desktop),
 }));
 vi.mock('@/pages/ChatAgent/hooks/computerPanelStore', () => ({
   openComputersPanel: openComputersMock,
@@ -69,7 +67,7 @@ vi.mock('../ClaudeCodePlanOutChoice', () => ({ ClaudeCodePlanOutChoice: () => nu
 
 describe('ClaudeCodeSheet in Dalton build', () => {
   afterEach(() => {
-    shellState.desktop = false;
+    delete window.langalphaDesktop;
     vi.unstubAllEnvs();
     vi.resetModules();
   });
@@ -107,7 +105,7 @@ describe('ClaudeCodeSheet in Dalton build', () => {
     );
     unmount();
 
-    shellState.desktop = true;
+    window.langalphaDesktop = { version: '1.0.0', platform: 'darwin' };
     vi.resetModules();
     const { ClaudeCodeSheet: ShellSheet } = await import('../ClaudeCodeSheet');
     renderWithProviders(

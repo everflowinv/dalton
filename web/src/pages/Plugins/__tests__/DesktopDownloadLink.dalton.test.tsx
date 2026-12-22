@@ -1,17 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { canBeginMcpOAuth, isDesktopShell } from '@/lib/desktop';
-
-const shellState = { desktop: false };
+import type { canBeginMcpOAuth } from '@/lib/desktop';
 
 vi.mock('@/lib/desktop', () => ({
   canBeginMcpOAuth: vi.fn<typeof canBeginMcpOAuth>(() => false),
-  isDesktopShell: vi.fn<typeof isDesktopShell>(() => shellState.desktop),
 }));
 
 describe('DesktopDownloadLink & NativeOnlyNote in Dalton build', () => {
   afterEach(() => {
-    shellState.desktop = false;
+    delete window.langalphaDesktop;
     vi.unstubAllEnvs();
     vi.resetModules();
   });
@@ -38,7 +35,7 @@ describe('DesktopDownloadLink & NativeOnlyNote in Dalton build', () => {
   });
 
   it('renders no download link inside the desktop shell', async () => {
-    shellState.desktop = true;
+    window.langalphaDesktop = { version: '1.0.0', platform: 'darwin' };
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
