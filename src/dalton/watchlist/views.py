@@ -352,7 +352,7 @@ async def cleanup_custom_column_from_views(
             new_cols = list(DEFAULT_EXPORT_COLUMNS)
 
         state_changed = False
-        if state.get("sort_field") in (target_key, str(slug).strip()):
+        if state.get("sort_field") == target_key:
             state["sort_field"] = None
             state_changed = True
 

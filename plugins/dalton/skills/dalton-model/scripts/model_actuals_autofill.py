@@ -4951,8 +4951,13 @@ def _infer_row_percent_storage(
     default_storage: str,
 ) -> str:
     num_fmt = str(row_meta.get("num_fmt") or "")
+    scripts_dir = Path(__file__).resolve().parent
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from model_shared import _is_percent_format  # lazy local import
+
     if "%" in num_fmt:
-        return "fraction"
+        return "fraction" if _is_percent_format(num_fmt) else "points"
     vals: list[float] = []
     for col_info in actual_cols:
         cmeta = cells.get(f"{col_info['col']}{row_num}")

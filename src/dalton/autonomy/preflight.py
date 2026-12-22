@@ -123,6 +123,10 @@ def is_direct_wake_signal(sig: dict[str, Any] | ProbeSignal) -> bool:
     return True
 
 
+def _is_triage_skip(reason: str) -> bool:
+    return reason == "triage_skip" or reason.startswith("triage_skip:")
+
+
 async def _triage_signals_with_llm(
     *,
     ticker: Optional[str],
@@ -234,7 +238,7 @@ async def _triage_signals_with_llm(
     batch_prio = str(data.get("priority") or "P1").upper()
     if batch_prio not in ("P0", "P1", "P2"):
         batch_prio = "P1"
-    batch_reason = str(data.get("reason") or ("triage_wake" if batch_wake else "triage_skip"))
+    batch_reason = str(data.get("reason") or "").strip() or ("triage_wake" if batch_wake else "triage_skip")
     batch_rel = data.get("relevant_pillar_or_question_id")
 
     per_key: dict[str, dict[str, Any]] = {}
@@ -267,6 +271,10 @@ async def _triage_signals_with_llm(
             kept.append(s_copy)
         else:
             skipped.append(s_copy)
+
+    # A skip always starts with ``triage_skip`` so the run log can tell it from a failure.
+    if not kept and not _is_triage_skip(batch_reason):
+        batch_reason = "triage_skip" if batch_reason == "triage_wake" else f"triage_skip: {batch_reason}"
 
     return kept, skipped, batch_reason
 
@@ -2932,6 +2940,8 @@ def is_normal_precheck_skip(decision: Optional[PreflightResult]) -> bool:
         return False
     reason = str(decision.reason or "").strip()
     if reason in NORMAL_PRECHECK_SKIP_REASONS:
+        return True
+    if _is_triage_skip(reason):
         return True
     if reason.startswith("体检完成"):
         return True

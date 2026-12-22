@@ -461,7 +461,8 @@ async def build_coverage_board(
                                 exc,
                             )
 
-                user_ws_ids = {str(r["workspace_id"]) for r in ws_rows}
+                visible_ws_ids = [str(r["workspace_id"]) for r in ws_rows]
+                user_ws_ids = set(visible_ws_ids)
 
                 # 行业层 P0：开关打开时一次性取每个工作区绑定的 active 单元；
                 # 关闭时不发这条查询。放在 savepoint 内，防止 SQL 异常拖垮外层
@@ -471,7 +472,7 @@ async def build_coverage_board(
                     try:
                         async with _savepoint(conn):
                             units_by_ws = await load_active_units_by_workspace(
-                                [str(r["workspace_id"]) for r in ws_rows], conn=conn
+                                visible_ws_ids, conn=conn
                             )
                     except Exception as exc:
                         logger.warning(
@@ -497,17 +498,21 @@ async def build_coverage_board(
                     )
                     autos_by_user = {}
 
-                await cur.execute(
-                    """
-                    SELECT DISTINCT ON (workspace_id, doc_key)
-                           workspace_id, doc_key, version_no, content, created_at
-                    FROM dalton_knowledge_versions
-                    WHERE schema_valid = TRUE
-                      AND doc_key IN ('thesis', 'agenda', 'company', 'models')
-                    ORDER BY workspace_id, doc_key, version_no DESC
-                    """
-                )
-                kv_rows = await cur.fetchall()
+                kv_rows: list[dict[str, Any]] = []
+                if visible_ws_ids:
+                    await cur.execute(
+                        """
+                        SELECT DISTINCT ON (workspace_id, doc_key)
+                               workspace_id, doc_key, version_no, content, created_at
+                        FROM dalton_knowledge_versions
+                        WHERE workspace_id = ANY(%s)
+                          AND schema_valid = TRUE
+                          AND doc_key IN ('thesis', 'agenda', 'company', 'models')
+                        ORDER BY workspace_id, doc_key, version_no DESC
+                        """,
+                        (visible_ws_ids,),
+                    )
+                    kv_rows = await cur.fetchall()
 
                 # 模型新鲜度：最新已披露季度先取工作区主人自己的财报日历镜像，
                 # 主人没有这只 ticker 时再取调用者的（按人与 ticker 查，不混用
@@ -562,43 +567,55 @@ async def build_coverage_board(
                           AND scenario_version > prev_scenario_version
                         ORDER BY workspace_id, version_no DESC
                         """,
-                        ([str(r["workspace_id"]) for r in ws_rows],),
+                        (visible_ws_ids,),
                     )
                     sv_rows = await cur.fetchall()
 
-                await cur.execute(
-                    """
-                    SELECT DISTINCT ON (workspace_id, (word = 'NO_CHANGE'))
-                           workspace_id, verdict_id, verdict_at, word,
-                           trigger_kind, trigger_ref, progress, next_due, payload,
-                           conversation_thread_id, created_at
-                    FROM dalton_verdicts
-                    ORDER BY workspace_id, (word = 'NO_CHANGE'), verdict_at DESC, length(verdict_id) DESC, verdict_id DESC
-                    """
-                )
-                verdict_rows = await cur.fetchall()
+                verdict_rows: list[dict[str, Any]] = []
+                pub_rows: list[dict[str, Any]] = []
+                req_rows: list[dict[str, Any]] = []
+                sig_rows: list[dict[str, Any]] = []
+                watch_state_by_ws: dict[str, dict[str, Any]] = {}
+                if visible_ws_ids:
+                    await cur.execute(
+                        """
+                        SELECT DISTINCT ON (workspace_id, (word = 'NO_CHANGE'))
+                               workspace_id, verdict_id, verdict_at, word,
+                               trigger_kind, trigger_ref, progress, next_due, payload,
+                               conversation_thread_id, created_at
+                        FROM dalton_verdicts
+                        WHERE workspace_id = ANY(%s)
+                        ORDER BY workspace_id, (word = 'NO_CHANGE'), verdict_at DESC, length(verdict_id) DESC, verdict_id DESC
+                        """,
+                        (visible_ws_ids,),
+                    )
+                    verdict_rows = await cur.fetchall()
 
-                await cur.execute(
-                    """
-                    SELECT DISTINCT ON (workspace_id)
-                           publication_id, workspace_id, ticker, kind, title,
-                           published_date, thesis_version_no, created_at
-                    FROM dalton_publications
-                    ORDER BY workspace_id, published_date DESC, created_at DESC
-                    """
-                )
-                pub_rows = await cur.fetchall()
+                    await cur.execute(
+                        """
+                        SELECT DISTINCT ON (workspace_id)
+                               publication_id, workspace_id, ticker, kind, title,
+                               published_date, thesis_version_no, created_at
+                        FROM dalton_publications
+                        WHERE workspace_id = ANY(%s)
+                        ORDER BY workspace_id, published_date DESC, created_at DESC
+                        """,
+                        (visible_ws_ids,),
+                    )
+                    pub_rows = await cur.fetchall()
 
-                await cur.execute(
-                    """
-                    SELECT publish_request_id, workspace_id, conversation_thread_id,
-                           kind, title, slug, draft_path, review, created_at
-                    FROM dalton_publish_requests
-                    WHERE status = 'awaiting_pm'
-                    ORDER BY created_at DESC
-                    """
-                )
-                req_rows = await cur.fetchall()
+                    await cur.execute(
+                        """
+                        SELECT publish_request_id, workspace_id, conversation_thread_id,
+                               kind, title, slug, draft_path, review, created_at
+                        FROM dalton_publish_requests
+                        WHERE workspace_id = ANY(%s)
+                          AND status = 'awaiting_pm'
+                        ORDER BY created_at DESC
+                        """,
+                        (visible_ws_ids,),
+                    )
+                    req_rows = await cur.fetchall()
                 if user_id is not None:
                     req_rows = [r for r in req_rows if str(r.get("workspace_id") or "") in user_ws_ids]
                 pending_approvals = [
@@ -616,32 +633,37 @@ async def build_coverage_board(
                     for r in req_rows
                 ]
 
-                await cur.execute(
-                    """
-                    SELECT signal_id, workspace_id, ticker, probe, signal_key, priority, summary, detected_at
-                    FROM dalton_signals
-                    WHERE resolved_at IS NULL
-                      AND expired_at IS NULL
-                    ORDER BY detected_at DESC
-                    """
-                )
-                sig_rows = await cur.fetchall()
+                if visible_ws_ids:
+                    await cur.execute(
+                        """
+                        SELECT signal_id, workspace_id, ticker, probe, signal_key, priority, summary, detected_at
+                        FROM dalton_signals
+                        WHERE workspace_id = ANY(%s)
+                          AND resolved_at IS NULL
+                          AND expired_at IS NULL
+                        ORDER BY detected_at DESC
+                        """,
+                        (visible_ws_ids,),
+                    )
+                    sig_rows = await cur.fetchall()
                 if user_id is not None:
                     sig_rows = [s for s in sig_rows if str(s.get("workspace_id") or "") in user_ws_ids]
 
-                watch_state_by_ws: dict[str, dict[str, Any]] = {}
-                try:
-                    await cur.execute(
-                        """
-                        SELECT workspace_id, state
-                        FROM dalton_watch_state
-                        """
-                    )
-                    for wr in await cur.fetchall() or []:
-                        if isinstance(wr, dict) and wr.get("workspace_id") and isinstance(wr.get("state"), dict):
-                            watch_state_by_ws[str(wr["workspace_id"])] = dict(wr["state"])
-                except Exception:
-                    watch_state_by_ws = {}
+                if visible_ws_ids:
+                    try:
+                        await cur.execute(
+                            """
+                            SELECT workspace_id, state
+                            FROM dalton_watch_state
+                            WHERE workspace_id = ANY(%s)
+                            """,
+                            (visible_ws_ids,),
+                        )
+                        for wr in await cur.fetchall() or []:
+                            if isinstance(wr, dict) and wr.get("workspace_id") and isinstance(wr.get("state"), dict):
+                                watch_state_by_ws[str(wr["workspace_id"])] = dict(wr["state"])
+                    except Exception:
+                        watch_state_by_ws = {}
 
             # 行业层 P2：units 覆盖单元视图与看板其它表查询共用同一 REPEATABLE READ 快照，
             # 在归还 conn 前完成构建。

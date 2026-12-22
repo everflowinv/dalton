@@ -373,3 +373,93 @@ def test_coverage_html_shows_model_status() -> None:
     assert "无模型" in _html({"has_model": False})
     blank = _html(None)
     assert "模型" not in blank and "无模型" not in blank
+
+
+@pytest.mark.asyncio
+async def test_board_filters_table_queries_by_visible_workspaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All per-workspace board reads include ``workspace_id = ANY(%s)`` with the visible ids."""
+    from src.dalton.autonomy import board as board_mod
+
+    executed: list[tuple[str, Any]] = []
+    cur = create_autospec(_CursorProto, instance=True)
+    cur.__aenter__.return_value = cur
+    cur.__aexit__.return_value = None
+
+    async def _exec(sql: str, params: Any = None) -> None:
+        executed.append((" ".join(sql.split()), params))
+
+    cur.execute.side_effect = _exec
+
+    def _fetchall() -> list[dict[str, Any]]:
+        if not executed:
+            return []
+        sql = executed[-1][0]
+        if "FROM workspaces" in sql:
+            return [
+                {
+                    "workspace_id": "ws-1",
+                    "user_id": "u1",
+                    "name": "AAPL",
+                    "description": "",
+                    "status": "active",
+                    "updated_at": datetime.now(UTC),
+                    "config": {},
+                }
+            ]
+        return []
+
+    cur.fetchall.side_effect = _fetchall
+    cur.fetchone.return_value = {"cnt": 0}
+    conn = create_autospec(_ConnProto, instance=True)
+    conn.__aenter__.return_value = conn
+    conn.__aexit__.return_value = None
+    tx = create_autospec(_TxProto, instance=True)
+    tx.__aenter__.return_value = tx
+    tx.__aexit__.return_value = None
+    conn.transaction.return_value = tx
+    conn.cursor.return_value = cur
+
+    monkeypatch.setattr(
+        board_mod, "get_db_connection", create_autospec(board_mod.get_db_connection, return_value=conn)
+    )
+    monkeypatch.setattr(
+        board_mod,
+        "get_budget_today",
+        create_autospec(
+            board_mod.get_budget_today,
+            return_value={"cap_usd": 10.0, "spent_usd": 0.0, "open_reserved_usd": 0.0},
+        ),
+    )
+    monkeypatch.setattr(
+        board_mod,
+        "get_user_coverage",
+        create_autospec(board_mod.get_user_coverage, return_value={}),
+    )
+    monkeypatch.setattr(
+        board_mod,
+        "is_coverage_units_enabled",
+        create_autospec(board_mod.is_coverage_units_enabled, return_value=False),
+    )
+    monkeypatch.setattr(
+        board_mod,
+        "load_dalton_automations_by_user",
+        create_autospec(board_mod.load_dalton_automations_by_user, return_value={}),
+    )
+
+    await build_coverage_board(user_id="u1")
+
+    for table in (
+        "dalton_knowledge_versions",
+        "dalton_verdicts",
+        "dalton_publications",
+        "dalton_publish_requests",
+        "dalton_signals",
+        "dalton_watch_state",
+    ):
+        hits = [(sql, params) for sql, params in executed if f"FROM {table}" in sql]
+        assert hits, f"expected query for {table}"
+        for sql, params in hits:
+            assert "workspace_id = ANY(%s)" in sql, f"missing workspace filter on {table}: {sql}"
+            assert params == (["ws-1"],), f"unexpected params on {table}: {params}"

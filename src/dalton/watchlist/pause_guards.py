@@ -95,6 +95,25 @@ def apply_manual_pause_metadata(
     effective_kwargs["metadata"] = base_meta
 
 
+def clear_manual_pause_metadata(
+    row: Mapping[str, Any] | None,
+    effective_kwargs: dict[str, Any],
+    *,
+    from_locked_row: bool = False,
+    keys: Collection[str] = ("paused_by_user",),
+) -> None:
+    """Clear pause marker(s) on manual resume, deriving ``metadata`` strictly from ``row['metadata']``."""
+    meta = row.get("metadata") if isinstance(row, Mapping) else None
+    if not isinstance(meta, Mapping) or not any(k in meta for k in keys):
+        if from_locked_row:
+            effective_kwargs.pop("metadata", None)
+        return
+    cleaned = dict(meta)
+    for k in keys:
+        cleaned.pop(k, None)
+    effective_kwargs["metadata"] = cleaned
+
+
 def can_override_user_pause_locked(
     locked_row: Mapping[str, Any],
     *,
@@ -387,6 +406,7 @@ __all__ = [
     "assert_locked_earnings_resume_allowed",
     "build_locked_resume_reconciler",
     "can_override_user_pause_locked",
+    "clear_manual_pause_metadata",
     "extract_automation_ticker",
     "is_dalton_managed_automation",
     "is_earnings_task_allowed_for_stages",

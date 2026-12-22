@@ -1393,6 +1393,10 @@ def apply_locked_resume_schedule(
                 "set next_run_at to a future time first",
                 field="status",
             )
+    # DALTON-HOOK(watchlist): clear paused_by_user on locked manual resume
+    from src.dalton.watchlist.pause_guards import clear_manual_pause_metadata
+
+    clear_manual_pause_metadata(locked_row, effective_kwargs, from_locked_row=True)
 
 
 async def update_automation(

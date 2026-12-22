@@ -249,10 +249,10 @@ def resolve_web_search_provider_for_agent(
 
 
 def _runtime_search_api() -> str:
-    """Return the active runtime ``search_api`` from ``setup.agent_config`` (or tool settings)."""
-    from src.server.app import setup as server_setup
+    """Return the active runtime ``search_api`` from ``runtime.agent_config`` (or tool settings)."""
+    from src.server import runtime as server_runtime
 
-    cfg = getattr(server_setup, "agent_config", None)
+    cfg = getattr(server_runtime, "agent_config", None)
     cfg_search_api = getattr(cfg, "search_api", None) if cfg is not None else None
     normalized_cfg = normalize_search_provider_name(cfg_search_api)
     if normalized_cfg:
@@ -269,7 +269,7 @@ def resolve_deployment_search_routing(
 ) -> dict[str, Any]:
     """Resolve the active runtime primary search provider and per-provider member selectability.
 
-    Reads the worker's currently applied runtime configuration (``setup.agent_config.search_api``
+    Reads the worker's currently applied runtime configuration (``runtime.agent_config.search_api``
     and ``os.environ`` unless explicitly overridden) and delegates directly to
     ``resolve_web_search_provider_for_agent`` and ``resolve_registered_search_provider``
     so admin UI status matches actual runtime tool construction and never synthesizes
