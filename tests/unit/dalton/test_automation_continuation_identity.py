@@ -215,7 +215,6 @@ async def _run_ptc_through_graph_config(
     run_handle = SimpleNamespace(
         turn_index=2,
         finalized=False,
-        tail_turn_no_new_work=False,
         checkpointer=None,
         guard=None,
     )
@@ -1051,7 +1050,6 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
         return SimpleNamespace(
             turn_index=2,
             finalized=False,
-            tail_turn_no_new_work=False,
             checkpointer=None,
             guard=None,
         )

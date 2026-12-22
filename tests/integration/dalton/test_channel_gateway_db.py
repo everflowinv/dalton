@@ -1606,9 +1606,9 @@ async def test_handoff_liveness_real_sql_owner_colleague_stranger(
             )
 
     monkeypatch.setattr(
-        handoff_liveness,
-        "is_colleague_dispatch_enabled",
-        create_autospec(handoff_liveness.is_colleague_dispatch_enabled, return_value=True),
+        handoff_liveness.dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(handoff_liveness.dalton_sharing._sharing_auth_enabled, return_value=True),
     )
 
     async def _tier_lookup(uid: str) -> str:
@@ -3597,10 +3597,7 @@ def _create_real_http_test_app(
         workspace id on the request must match the thread. An in-progress response
         is the running admission conflict.
         """
-        from src.dalton.settings import (
-            is_colleague_dispatch_enabled,
-            is_dalton_supabase_auth_enabled,
-        )
+        from src.dalton.settings import is_dalton_supabase_auth_enabled
         from src.server.database.conversation.threads_read import get_thread_auth_meta
         from src.server.database.runs.lifecycle import get_active_run
         from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -3613,21 +3610,9 @@ def _create_real_http_test_app(
             if is_dalton_supabase_auth_enabled():
                 from src.dalton.sharing import require_thread_access
 
-                if not is_colleague_dispatch_enabled():
-                    await require_thread_access(
-                        thread_id,
-                        user_id,
-                        channel="web",
-                        need="read",
-                        owner_id=str(owner_id),
-                        workspace_owner_id=meta.get("workspace_owner_id"),
-                        workspace_id=meta.get("workspace_id"),
-                    )
-                    raise HTTPException(status_code=403, detail="该功能尚未开放")
                 await require_thread_access(
                     thread_id,
                     user_id,
-                    channel="web",
                     need="write",
                     owner_id=str(owner_id),
                     workspace_owner_id=meta.get("workspace_owner_id"),

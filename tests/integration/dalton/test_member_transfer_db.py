@@ -285,7 +285,7 @@ def seats(monkeypatch: pytest.MonkeyPatch):
 
 
 def _set_sharing(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
-    """A multi-user deployment, with colleague sharing on or off (dispatch off)."""
+    """A multi-user deployment, with colleague sharing on or off."""
     from src.dalton import settings as dalton_settings
     from src.dalton import sharing
 
@@ -293,11 +293,6 @@ def _set_sharing(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
         dalton_settings,
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=on),
-    )
-    monkeypatch.setattr(
-        sharing,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing.is_colleague_dispatch_enabled, return_value=False),
     )
 
     monkeypatch.setattr(
@@ -475,20 +470,13 @@ async def test_transfer_db_hands_data_to_admin_and_opens_only_what_it_should(
     assert await _replay(s.shared_personal, s.admin) != 200
 
     if sharing_on:
-        # A colleague's Chief of Staff cannot reach the former Home, so lists none
-        # of its threads; Ada's other workspace keeps the default read access.
+        # A colleague cannot reach the former Home under the single shared rule;
+        # Ada's other workspace stays reachable when shared=True.
+        from src.dalton import sharing
         from src.tools.secretary._commands import verify_workspace_owner
 
         assert await verify_workspace_owner(s.home, s.colleague, "tc-1") is not None
         assert await verify_workspace_owner(s.admin_ws, s.colleague, "tc-2") is None
-
-        # With colleague dispatch on, which reads the owner's own setting rather than
-        # the workspace's, the former Home still stays the owner's alone.
-        from src.dalton import sharing
-
-        sharing.is_colleague_dispatch_enabled.return_value = True  # mocked by _set_sharing
-        assert await verify_workspace_owner(s.home, s.colleague, "tc-3") is not None
-        assert await verify_workspace_owner(s.admin_ws, s.colleague, "tc-4") is None
         listed = {
             str(w["workspace_id"])
             for w in await sharing.list_colleague_cos_workspaces(s.colleague)

@@ -117,16 +117,21 @@ _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 def _set_sharing(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    cos_access: str = "ro",
+    shared: bool | None = None,
+    cos_access: str = "hidden",
     web_access: str = "hidden",
 ) -> None:
+    is_shared = (web_access == "rw" or cos_access == "rw") if shared is None else bool(shared)
+    lvl = "rw" if is_shared else "hidden"
+
     async def _fake_get_sharing(
         workspace_id: str, *, conn: Any = None
     ) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": cos_access,
-            "web_access": web_access,
+            "shared": is_shared,
+            "cos_access": lvl,
+            "web_access": lvl,
             "updated_by": "u-richard",
             "updated_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
         }
@@ -188,144 +193,84 @@ class TestIsolationMatrix:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
     @pytest.mark.parametrize("owner", ["u-richard", "u-ext"])
-    @pytest.mark.parametrize("level", ["hidden", "ro", "rw"])
-    @pytest.mark.parametrize("need", ["read", "write"])
+    @pytest.mark.parametrize("shared", [False, True])
     async def test_external_caller_always_404(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        channel: str,
         owner: str,
-        level: str,
-        need: str,
+        shared: bool,
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
+        _set_sharing(monkeypatch, shared=shared)
         ws = _sample_workspace(user_id=owner)
 
         with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                ws, "u-ext2", channel=channel, need=need
-            )
+            await dalton_sharing.require_workspace_access(ws, "u-ext2")
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("caller", ["u-chao", "u-pm", "u-ext2"])
-    @pytest.mark.parametrize("level", ["hidden", "ro", "rw"])
-    @pytest.mark.parametrize("need", ["read", "write"])
-    async def test_external_owned_workspace_cos_always_404(
+    @pytest.mark.parametrize("shared", [False, True])
+    async def test_external_owned_workspace_always_404_for_non_owners(
         self,
         monkeypatch: pytest.MonkeyPatch,
         caller: str,
-        level: str,
-        need: str,
+        shared: bool,
     ) -> None:
-        """Chief of Staff (cos) channel is always 404 on external-owned workspaces,
-        including for admins."""
+        """Under the single-switch rule, external-owned workspaces are always 404
+        to every non-owner (internal, admin, or other external)."""
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
+        _set_sharing(monkeypatch, shared=shared)
         ws = _sample_workspace(user_id="u-ext")
 
         with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                ws, caller, channel="cos", need=need
-            )
+            await dalton_sharing.require_workspace_access(ws, caller)
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("caller", ["u-chao", "u-pm"])
     @pytest.mark.parametrize(
-        "web_level,need,expected_status",
+        "caller,shared,expected_status",
         [
-            ("hidden", "read", 404),
-            ("hidden", "write", 404),
-            ("ro", "read", None),
-            ("ro", "write", 403),
-            ("rw", "read", None),
-            ("rw", "write", None),
-        ],
-    )
-    async def test_external_owned_workspace_web_follows_sharing_for_internal_and_admin(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        caller: str,
-        web_level: str,
-        need: str,
-        expected_status: int | None,
-    ) -> None:
-        """External-owned workspaces are hidden by default on web (even to admins),
-        and accessible to internal/admin callers when the external owner enables
-        web_access ('ro' or 'rw')."""
-        _enable_dalton_auth(monkeypatch)
-        _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access=web_level)
-        ws = _sample_workspace(user_id="u-ext")
-
-        if expected_status is None:
-            out = await dalton_sharing.require_workspace_access(
-                ws, caller, channel="web", need=need
-            )
-            assert out["_caller_web_access"] == web_level
-        else:
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    ws, caller, channel="web", need=need
-                )
-            assert exc.value.status_code == expected_status
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "caller,level,need,expected_status",
-        [
-            # Everyone else on an internal-owned workspace: original settings.
-            ("u-chao", "rw", "write", None),
-            ("u-pm", "rw", "write", None),
-            ("u-chao", "ro", "write", 403),
-            ("u-chao", "hidden", "read", 404),
+            ("u-chao", True, None),
+            ("u-pm", True, None),
+            ("u-chao", False, 404),
+            ("u-pm", False, 404),
         ],
     )
     async def test_internal_owned_workspace_follows_sharing_settings(
         self,
         monkeypatch: pytest.MonkeyPatch,
         caller: str,
-        level: str,
-        need: str,
+        shared: bool,
         expected_status: int | None,
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
+        _set_sharing(monkeypatch, shared=shared)
         ws = _sample_workspace(user_id="u-richard")
 
         if expected_status is None:
-            out = await dalton_sharing.require_workspace_access(
-                ws, caller, channel="cos", need=need
-            )
-            assert out["_caller_cos_access"] == level
+            out = await dalton_sharing.require_workspace_access(ws, caller)
+            assert out["workspace_id"] == ws["workspace_id"]
         else:
             with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    ws, caller, channel="cos", need=need
-                )
+                await dalton_sharing.require_workspace_access(ws, caller)
             assert exc.value.status_code == expected_status
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
     async def test_external_owner_unaffected_on_own_workspace(
-        self, monkeypatch: pytest.MonkeyPatch, channel: str
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        _set_sharing(monkeypatch, shared=False)
         own_ws = _sample_workspace(user_id="u-ext")
 
-        out = await dalton_sharing.require_workspace_access(
-            own_ws, "u-ext", channel=channel, need="write"
-        )
-        assert out[f"_caller_{channel}_access"] == "owner"
+        out = await dalton_sharing.require_workspace_access(own_ws, "u-ext")
+        assert out["workspace_id"] == own_ws["workspace_id"]
 
     @pytest.mark.asyncio
     async def test_thread_access_isolated_for_external(
@@ -351,7 +296,7 @@ class TestIsolationMatrix:
         for need in ("read", "write"):
             with pytest.raises(HTTPException) as exc:
                 await dalton_sharing.require_thread_access(
-                    "th-1", "u-ext", channel="cos", need=need
+                    "th-1", "u-ext", need=need
                 )
             assert exc.value.status_code == 404
 
@@ -376,33 +321,16 @@ class TestIsolationMatrix:
         )
         monkeypatch.setattr(dalton_sharing.ws_db, "get_workspace", ws_get_mock)
 
-        # Default hidden -> 404 for both internal and admin on web & cos
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
-        for caller in ("u-chao", "u-pm"):
-            for ch in ("web", "cos"):
-                with pytest.raises(HTTPException) as exc:
-                    await dalton_sharing.require_thread_access(
-                        "th-1", caller, channel=ch, need="read"
-                    )
-                assert exc.value.status_code == 404
-
-        # External owner enables web_access='ro' -> web read allowed for internal & admin, cos still 404
-        _set_sharing(monkeypatch, cos_access="rw", web_access="ro")
-        for caller in ("u-chao", "u-pm"):
-            owner_id = await dalton_sharing.require_thread_access(
-                "th-1", caller, channel="web", need="read"
-            )
-            assert owner_id == "u-ext"
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_thread_access(
-                    "th-1", caller, channel="web", need="write"
-                )
-            assert exc.value.status_code == 403
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_thread_access(
-                    "th-1", caller, channel="cos", need="read"
-                )
-            assert exc.value.status_code == 404
+        # Under single-switch rule, external-owned workspace threads are ALWAYS 404 to internal & admin
+        for shared_flag in (False, True):
+            _set_sharing(monkeypatch, shared=shared_flag)
+            for caller in ("u-chao", "u-pm"):
+                for need in ("read", "write"):
+                    with pytest.raises(HTTPException) as exc:
+                        await dalton_sharing.require_thread_access(
+                            "th-1", caller, need=need
+                        )
+                    assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_external_caller_denied_foreign_workspace_thread_even_if_thread_owner(
@@ -410,7 +338,7 @@ class TestIsolationMatrix:
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         meta_mock = create_autospec(
             dalton_sharing.conv_db.get_thread_auth_meta,
             return_value={
@@ -429,7 +357,7 @@ class TestIsolationMatrix:
         for need in ("read", "write"):
             with pytest.raises(HTTPException) as exc:
                 await dalton_sharing.require_thread_access(
-                    "th-ext-in-richard", "u-ext", channel="web", need=need
+                    "th-ext-in-richard", "u-ext", need=need
                 )
             assert exc.value.status_code == 404
 
@@ -558,48 +486,42 @@ class TestTeamWorkspaceListIsolation:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("caller", ["u-chao", "u-pm"])
-    async def test_internal_and_admin_see_external_owned_only_when_web_shared(
+    async def test_internal_and_admin_never_see_external_owned_in_team_lists(
         self, monkeypatch: pytest.MonkeyPatch, caller: str
     ) -> None:
-        """Both internal members and admins see external-owned workspaces in
-        list_team_workspaces only when web_access != 'hidden' (with cos_access
-        clamped to 'hidden'), and never in list_colleague_cos_workspaces."""
+        """Under the single-switch rule, external-owned workspaces are never listed
+        in either list_team_workspaces or list_colleague_cos_workspaces."""
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _fake_list_db(monkeypatch, _list_rows())
+        rows = _list_rows()
+        for r in rows:
+            r["shared"] = r.get("web_access") == "rw"
+        _fake_list_db(monkeypatch, rows)
 
         members = await dalton_sharing.list_team_workspaces(caller)
         by_owner = {m["user_id"]: m for m in members}
-        assert set(by_owner) == {"u-richard", "u-ext"}
+        assert set(by_owner) == {"u-richard"}
 
         internal_ws = {
             w["workspace_id"]: w for w in by_owner["u-richard"]["workspaces"]
         }
         assert set(internal_ws) == {"ws-internal-rw"}
-        assert internal_ws["ws-internal-rw"]["web_access"] == "rw"
-
-        external_ws = {
-            w["workspace_id"]: w for w in by_owner["u-ext"]["workspaces"]
-        }
-        assert set(external_ws) == {"ws-external-rw"}  # ws-external-hidden stays hidden
-        assert external_ws["ws-external-rw"]["web_access"] == "rw"
-        assert external_ws["ws-external-rw"]["cos_access"] == "hidden"
-        assert external_ws["ws-external-rw"]["access"] == "rw"
+        assert internal_ws["ws-internal-rw"]["shared"] is True
 
         cos_items = await dalton_sharing.list_colleague_cos_workspaces(caller)
         assert {i["workspace_id"] for i in cos_items} == {"ws-internal-rw"}
 
 
 class TestSharingSettingsEndpoints:
-    """External owner can edit web_access (never cos_access); non-owners cannot edit."""
+    """External-owned workspaces have no sharing switch; non-owners cannot edit."""
 
     @pytest.mark.asyncio
-    async def test_external_owner_can_edit_web_access_but_not_cos(
+    async def test_external_owner_has_no_sharing_switch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
@@ -610,83 +532,49 @@ class TestSharingSettingsEndpoints:
             ws["workspace_id"], user_id="u-ext"
         )
         assert res["owner_external"] is True
-        assert res["can_edit"] is True
+        assert res["can_edit"] is False
+        assert res["shared"] is False
         assert res["cos_access"] == "hidden"
-        assert res["web_access"] == "rw"
+        assert res["web_access"] == "hidden"
 
         from src.dalton.app.router import WorkspaceSharingUpdateRequest
-
-        async def _fake_upsert(
-            workspace_id: str,
-            *,
-            cos_access: str | None = None,
-            web_access: str | None = None,
-            updated_by: str | None = None,
-        ) -> dict[str, Any]:
-            return {
-                "workspace_id": workspace_id,
-                "cos_access": cos_access or "hidden",
-                "web_access": web_access or "hidden",
-                "updated_by": updated_by,
-                "updated_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
-            }
-
-        monkeypatch.setattr(
-            dalton_sharing,
-            "upsert_workspace_sharing",
-            create_autospec(
-                dalton_sharing.upsert_workspace_sharing, side_effect=_fake_upsert
-            ),
-        )
-
-        updated = await dalton_router.update_workspace_sharing_endpoint(
-            ws["workspace_id"],
-            WorkspaceSharingUpdateRequest(web_access="ro"),
-            user_id="u-ext",
-        )
-        assert updated["web_access"] == "ro"
-        assert updated["cos_access"] == "hidden"
-        assert updated["can_edit"] is True
-        assert updated["owner_external"] is True
 
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="ro", web_access="ro"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-ext",
             )
         assert exc.value.status_code == 403
-        assert "研究总监" in str(exc.value.detail)
 
     @pytest.mark.asyncio
-    async def test_pm_cannot_modify_external_owned_sharing(
+    async def test_pm_gets_404_on_external_owned_sharing(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="ro")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
         )
         monkeypatch.setattr(dalton_sharing.ws_db, "get_workspace", ws_get_mock)
 
-        res = await dalton_router.get_workspace_sharing_endpoint(
-            ws["workspace_id"], user_id="u-pm"
-        )
-        assert res["owner_external"] is True
-        assert res["can_edit"] is False
-        assert res["cos_access"] == "hidden"
+        with pytest.raises(HTTPException) as exc_get:
+            await dalton_router.get_workspace_sharing_endpoint(
+                ws["workspace_id"], user_id="u-pm"
+            )
+        assert exc_get.value.status_code == 404
 
         from src.dalton.app.router import WorkspaceSharingUpdateRequest
 
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-pm",
             )
-        assert exc.value.status_code == 403
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_internal_and_admin_sharing_get_404_when_external_owned_hidden(
@@ -1040,9 +928,7 @@ class TestOrderDoesNotLeakExistence:
         ws = _sample_workspace(user_id="u-richard", **ws_kwargs)
 
         with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                ws, "u-ext2", channel="web", need="read"
-            )
+            await dalton_sharing.require_workspace_access(ws, "u-ext2")
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -1056,9 +942,7 @@ class TestOrderDoesNotLeakExistence:
 
         for target in (ws, home_ws):
             with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    target, "u-chao", channel="web", need="read"
-                )
+                await dalton_sharing.require_workspace_access(target, "u-chao")
             assert exc.value.status_code == 403
 
 
@@ -1072,7 +956,7 @@ class TestUnknownOwnerTier:
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         monkeypatch.setattr(
             dalton_sharing,
             "classify_owner_tier",
@@ -1080,12 +964,9 @@ class TestUnknownOwnerTier:
         )
         ws = _sample_workspace(user_id="u-richard")
 
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    ws, "u-pm", channel="cos", need=need
-                )
-            assert exc.value.status_code == 404
+        with pytest.raises(HTTPException) as exc:
+            await dalton_sharing.require_workspace_access(ws, "u-pm")
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_lists_skip_rows_with_unresolvable_owner(
@@ -1104,6 +985,7 @@ class TestUnknownOwnerTier:
                 "last_activity_at": now,
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
+                "shared": True,
                 "web_access": "rw",
                 "cos_access": "rw",
             },
@@ -1118,6 +1000,7 @@ class TestUnknownOwnerTier:
                 "last_activity_at": now,
                 "owner_name": None,
                 "owner_email": None,
+                "shared": True,
                 "web_access": "rw",
                 "cos_access": "rw",
             },
@@ -1335,15 +1218,16 @@ class TestTrackingExternalOwned:
         return ws
 
     @pytest.mark.asyncio
-    async def test_pm_get_external_owned_reports_no_edit(
+    async def test_pm_get_external_owned_returns_404(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ws = self._patch_tracking_env(monkeypatch, owner="u-ext")
 
-        res = await dalton_router.get_workspace_tracking_endpoint(
-            ws["workspace_id"], user_id="u-pm"
-        )
-        assert res["can_edit"] is False
+        with pytest.raises(HTTPException) as exc:
+            await dalton_router.get_workspace_tracking_endpoint(
+                ws["workspace_id"], user_id="u-pm"
+            )
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_pm_post_external_owned_refused(
@@ -1359,11 +1243,7 @@ class TestTrackingExternalOwned:
                 WorkspaceTrackingUpdateRequest(enabled=False),
                 user_id="u-pm",
             )
-        assert exc.value.status_code == 403
-        assert (
-            exc.value.detail
-            == dalton_sharing.EXTERNAL_OWNED_ADMIN_WRITE_FORBIDDEN_DETAIL
-        )
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_external_owner_still_toggles_own_tracking(
@@ -1459,19 +1339,19 @@ class TestSingleOwnerClassificationPerRequest:
                 WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
                 user_id="u-pm",
             )
-        assert exc.value.status_code == 403
+        assert exc.value.status_code == 404
         assert classify_mock.call_count == 1  # single classification per request
         upsert_mock.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_admin_get_keeps_owner_external_flag_when_classification_flips(
+    async def test_admin_get_keeps_404_when_classification_flips(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import src.dalton.access_tiers as access_tiers_mod
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         monkeypatch.setattr(
             dalton_sharing.ws_db,
@@ -1480,11 +1360,11 @@ class TestSingleOwnerClassificationPerRequest:
         )
         classify_mock = self._flaky_classify(monkeypatch, access_tiers_mod)
 
-        res = await dalton_router.get_workspace_sharing_endpoint(
-            ws["workspace_id"], user_id="u-pm"
-        )
-        assert res["owner_external"] is True
-        assert res["can_edit"] is False
+        with pytest.raises(HTTPException) as exc:
+            await dalton_router.get_workspace_sharing_endpoint(
+                ws["workspace_id"], user_id="u-pm"
+            )
+        assert exc.value.status_code == 404
         assert classify_mock.call_count == 1
 
 
@@ -1638,9 +1518,7 @@ class TestOwnerIsolationBeforeStatusChecks:
         ws = _sample_workspace(user_id="u-ext", **ws_kwargs)
 
         with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                ws, caller, channel="web", need="read"
-            )
+            await dalton_sharing.require_workspace_access(ws, caller)
         assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -1678,22 +1556,17 @@ class TestOwnerIsolationBeforeStatusChecks:
         )
         ws = _sample_workspace(user_id="u-ghost")
 
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    ws, "u-chao", channel="cos", need=need
-                )
-            assert exc.value.status_code == 404
+        with pytest.raises(HTTPException) as exc:
+            await dalton_sharing.require_workspace_access(ws, "u-chao")
+        assert exc.value.status_code == 404
 
 
 class TestCosForeignWorkspaceThreadIsolation:
-    """Chief of Staff ('cos') cannot list, read, stop, or delete a thread created
-    by internal user A inside an external member's workspace (or an internal
-    colleague's workspace with cos_rw_enabled=False), while A can still read/write
-    that thread on the web channel."""
+    """Internal user A cannot list, read, stop, or delete a thread inside an
+    external member's workspace (or an unshared internal colleague's workspace)."""
 
     @pytest.mark.asyncio
-    async def test_cos_cannot_access_creator_thread_in_external_or_cos_disabled_workspace(
+    async def test_cannot_access_creator_thread_in_external_or_unshared_workspace(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from src.server.database.conversation import threads_read
@@ -1737,28 +1610,21 @@ class TestCosForeignWorkspaceThreadIsolation:
             ),
         )
 
-        # External workspace has web_access='rw'; internal colleague Richard has cos_rw_enabled toggled.
-        cos_rw_state = {"u-richard": True}
-        web_state = {ext_ws_id: "rw", colleague_ws_id: "rw"}
+        # External workspace has legacy web_access='rw' (still denied!); internal colleague Richard's shared flag is toggled.
+        colleague_shared_state = {colleague_ws_id: True}
 
         async def _fake_get_sharing(
             workspace_id: str, *, conn: Any = None
         ) -> dict[str, Any]:
+            is_shared = colleague_shared_state.get(str(workspace_id), False)
+            lvl = "rw" if is_shared else "hidden"
             return {
                 "workspace_id": workspace_id,
-                "cos_access": "rw",
-                "web_access": web_state.get(str(workspace_id), "hidden"),
-                "updated_by": "u-ext",
+                "shared": is_shared,
+                "cos_access": lvl,
+                "web_access": lvl,
+                "updated_by": "u-richard",
                 "updated_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
-            }
-
-        async def _fake_get_user_cos(
-            owner_id: str, *, conn: Any = None
-        ) -> dict[str, Any]:
-            return {
-                "user_id": owner_id,
-                "cos_rw_enabled": cos_rw_state.get(str(owner_id), True),
-                "updated_at": None,
             }
 
         monkeypatch.setattr(
@@ -1766,14 +1632,6 @@ class TestCosForeignWorkspaceThreadIsolation:
             "get_workspace_sharing",
             create_autospec(
                 _ORIG_GET_WORKSPACE_SHARING, side_effect=_fake_get_sharing
-            ),
-        )
-        monkeypatch.setattr(
-            dalton_sharing,
-            "get_user_cos_sharing",
-            create_autospec(
-                dalton_sharing.get_user_cos_sharing,
-                side_effect=_fake_get_user_cos,
             ),
         )
 
@@ -1864,7 +1722,7 @@ class TestCosForeignWorkspaceThreadIsolation:
         ]
 
         async def _fake_list_cos_ws(uid: str) -> list[dict[str, Any]]:
-            if cos_rw_state.get("u-richard", True):
+            if colleague_shared_state.get(colleague_ws_id, False):
                 return [{"workspace_id": colleague_ws_id, "user_id": "u-richard"}]
             return []
 
@@ -1927,26 +1785,12 @@ class TestCosForeignWorkspaceThreadIsolation:
             ),
         )
 
-        # 1. On the web channel, internal user A ('u-chao') can read and write T in external workspace (web_access='rw')
-        assert (
-            await dalton_sharing.require_thread_access(
-                ext_tid, "u-chao", channel="web", need="read"
-            )
-            == "u-chao"
-        )
-        assert (
-            await dalton_sharing.require_thread_access(
-                ext_tid, "u-chao", channel="web", need="write"
-            )
-            == "u-chao"
-        )
-
-        # 2. On the Chief of Staff ('cos') channel, require_thread_access denies T in external workspace
-        with pytest.raises(HTTPException) as exc_cos_read:
-            await dalton_sharing.require_thread_access(
-                ext_tid, "u-chao", channel="cos", need="read"
-            )
-        assert exc_cos_read.value.status_code == 404
+        # 1. Under the single-switch rule, internal user A ('u-chao') is ALWAYS denied (404)
+        #    on an external workspace thread regardless of channel or need.
+        for need in ("read", "write"):
+            with pytest.raises(HTTPException) as exc_ext:
+                await dalton_sharing.require_thread_access(ext_tid, "u-chao", need=need)
+            assert exc_ext.value.status_code == 404
 
         # 3. manage_threads(list) excludes T in external workspace while keeping own and cos-enabled colleague threads
         list_cmd = await sec_tools.threads_list("u-chao", None, "tc-list-1", cos_own_tid)
@@ -1987,8 +1831,8 @@ class TestCosForeignWorkspaceThreadIsolation:
         assert del_payload["success"] is False
         assert "not found" in del_payload["error"]
 
-        # 5. When internal colleague Richard turns off cos_rw_enabled=False, his workspace thread is also excluded/denied on CoS
-        cos_rw_state["u-richard"] = False
+        # 5. When internal colleague Richard turns off shared=False, his workspace thread is excluded/denied
+        colleague_shared_state[colleague_ws_id] = False
         list_cmd_2 = await sec_tools.threads_list(
             "u-chao", None, "tc-list-2", cos_own_tid
         )
@@ -2005,20 +1849,6 @@ class TestCosForeignWorkspaceThreadIsolation:
             json.loads(stop_colleague_cmd.update["messages"][0].content)["success"]
             is False
         )
-
-        # 6. Even after external owner reverts web_access to 'hidden', A still reads T on web while CoS remains denied
-        web_state[ext_ws_id] = "hidden"
-        assert (
-            await dalton_sharing.require_thread_access(
-                ext_tid, "u-chao", channel="web", need="read"
-            )
-            == "u-chao"
-        )
-        with pytest.raises(HTTPException) as exc_cos_hidden:
-            await dalton_sharing.require_thread_access(
-                ext_tid, "u-chao", channel="cos", need="read"
-            )
-        assert exc_cos_hidden.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_cos_threads_list_and_activity_filter_in_sql_before_pagination(
@@ -2103,10 +1933,10 @@ class TestCosForeignWorkspaceThreadIsolation:
             reverse=True,
         )
 
-        cos_rw_state = {"u-richard": False}
+        colleague_shared_state = {colleague_ws_id: False}
 
         async def _fake_list_cos_ws(uid: str) -> list[dict[str, Any]]:
-            if cos_rw_state.get("u-richard", True):
+            if colleague_shared_state.get(colleague_ws_id, False):
                 return [
                     {
                         "workspace_id": colleague_ws_id,
@@ -2115,6 +1945,7 @@ class TestCosForeignWorkspaceThreadIsolation:
                         "owner_email": "richard.lu@dalton.test",
                         "name": "Richard Colleague WS",
                         "status": "running",
+                        "shared": True,
                         "access": "rw",
                         "cos_access": "rw",
                         "web_access": "rw",
@@ -2191,7 +2022,7 @@ class TestCosForeignWorkspaceThreadIsolation:
             ),
         )
 
-        # 1. Colleague B cos_rw_enabled=False: page 1 returns 20 of A's own threads, total == 25
+        # 1. Colleague B shared=False: page 1 returns 20 of A's own threads, total == 25
         list_cmd_off = await sec_tools.threads_list(
             "u-chao", None, "tc-page1-off", cos_own_tid
         )
@@ -2208,9 +2039,9 @@ class TestCosForeignWorkspaceThreadIsolation:
             assert params[4] == "u-chao"
             assert params[5] == []
 
-        # 2. Colleague B cos_rw_enabled=True: B's workspace thread appears on page 1, total == 26
+        # 2. Colleague B shared=True: B's workspace thread appears on page 1, total == 26
         executed_sql.clear()
-        cos_rw_state["u-richard"] = True
+        colleague_shared_state[colleague_ws_id] = True
         list_cmd_on = await sec_tools.threads_list(
             "u-chao", None, "tc-page1-on", cos_own_tid
         )
@@ -2246,7 +2077,7 @@ class TestCosForeignWorkspaceThreadIsolation:
         # `computers` argument now, which renders an empty placement here:
         # this test's assertions are about thread visibility, not placement.
 
-        # With B's cos_rw_enabled=True: <activity> includes B's thread and A's own threads, never external threads
+        # With B's shared=True: <activity> includes B's thread and A's own threads, never external threads
         executed_sql.clear()
         act_on = await activity_mod.read_activity(
             "u-chao",
@@ -2268,9 +2099,9 @@ class TestCosForeignWorkspaceThreadIsolation:
         assert executed_sql[0][1][2] == "u-chao"
         assert executed_sql[0][1][3] == [colleague_ws_id]
 
-        # With B's cos_rw_enabled=False: <activity> includes only A's own threads
+        # With B's shared=False: <activity> includes only A's own threads
         executed_sql.clear()
-        cos_rw_state["u-richard"] = False
+        colleague_shared_state[colleague_ws_id] = False
         act_off = await activity_mod.read_activity(
             "u-chao",
             home_id="99999999-9999-4999-8999-999999999999",

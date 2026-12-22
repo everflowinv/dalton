@@ -2173,25 +2173,16 @@ async def test_handoff_liveness_colleague_own_run_and_unauthorized_and_external(
             dalton_sharing.is_dalton_supabase_auth_enabled, return_value=True
         ),
     )
-    is_enabled_mock = create_autospec(
-        handoff_liveness.is_colleague_dispatch_enabled, return_value=True
-    )
-    monkeypatch.setattr(
-        handoff_liveness,
-        "is_colleague_dispatch_enabled",
-        is_enabled_mock,
-    )
 
     async def _fake_require_thread_access(
         tid: str,
         user_id: str | None,
-        channel: str = "web",
         need: str = "read",
         **kwargs: Any,
     ) -> str:
         if user_id in ("u-alice", "u-bob") and tiers.get(str(user_id)) != "external":
             return "u-alice"
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=404, detail="Not found")
 
     monkeypatch.setattr(
         dalton_sharing,
@@ -2231,13 +2222,10 @@ async def test_handoff_liveness_colleague_own_run_and_unauthorized_and_external(
     assert alice_steers[steer_id]["run_id"] == run_id
 
     # 1b. Workspace owner u-bob can ALWAYS read a colleague's thread run/steer in his workspace
-    #     even when colleague dispatch is disabled (workspace owner read access is never narrowed)
-    is_enabled_mock.return_value = False
     bob_runs = await handoff_liveness.get_owned_runs([run_id], "u-bob")
     assert run_id in bob_runs
     bob_steers = await handoff_liveness.get_owned_steers([steer_id], "u-bob")
     assert steer_id in bob_steers
-    is_enabled_mock.return_value = True
 
     # 2. Unauthorized user u-stranger cannot find it
     stranger_runs = await handoff_liveness.get_owned_runs([run_id], "u-stranger")
@@ -2258,22 +2246,21 @@ async def test_handoff_liveness_colleague_own_run_and_unauthorized_and_external(
 
 
 @pytest.mark.asyncio
-async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
+async def test_channel_settings_colleague_shared_vs_unauthorized(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify:
-    - Colleague writable workspace (`web_access == 'rw'`) is listed in `available.json` and accepted in `channels.json`;
-    - Read-only (`web_access == 'ro'`) or unauthorized workspace is excluded from `available.json` and rejected in `channels.json`.
+    - Shared colleague workspace (`shared == True`) is listed in `available.json` and accepted in `channels.json`;
+    - Unshared or unauthorized workspace is excluded from `available.json` and rejected in `channels.json`.
     """
     own_ws = str(uuid4())
     colleague_rw_ws = str(uuid4())
-    colleague_ro_ws = str(uuid4())
     unauthorized_ws = str(uuid4())
 
     monkeypatch.setattr(
-        cs_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(cs_mod.is_colleague_dispatch_enabled, return_value=True),
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
 
     async def _fake_get_ws_names(
@@ -2298,15 +2285,9 @@ async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
                         "workspace_id": colleague_rw_ws,
                         "user_id": "u-bob",
                         "name": "Bob RW Workspace",
+                        "shared": True,
                         "web_access": "rw",
                         "access": "rw",
-                    },
-                    {
-                        "workspace_id": colleague_ro_ws,
-                        "user_id": "u-bob",
-                        "name": "Bob RO Workspace",
-                        "web_access": "ro",
-                        "access": "ro",
                     },
                 ],
             }
@@ -2315,8 +2296,6 @@ async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
     async def _fake_require_ws_access(
         workspace_id: Any,
         user_id: str | None,
-        channel: str = "web",
-        need: str = "read",
         **kwargs: Any,
     ) -> dict[str, Any]:
         wid = (
@@ -2324,9 +2303,9 @@ async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
             if isinstance(workspace_id, dict)
             else str(workspace_id)
         )
-        if wid == colleague_rw_ws and need == "write":
+        if wid == colleague_rw_ws:
             return {"workspace_id": colleague_rw_ws, "name": "Bob RW Workspace"}
-        raise HTTPException(status_code=403, detail="Forbidden")
+        raise HTTPException(status_code=404, detail="Not found")
 
     monkeypatch.setattr(
         dalton_sharing,
@@ -2389,12 +2368,12 @@ async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
         create_autospec(messaging_tools.gateway_request, side_effect=_fake_gw_req),
     )
 
-    # 1. available.json includes own_ws and colleague_rw_ws, excludes colleague_ro_ws
+    # 1. available.json includes own_ws and colleague_rw_ws
     choices = await cs_mod.CHANNEL_FILES[cs_mod.AVAILABLE_FILE].fetch("u-alice")
     assert own_ws in choices.workspaces
     assert colleague_rw_ws in choices.workspaces
     assert choices.workspaces[colleague_rw_ws] == "Bob RW Workspace"
-    assert colleague_ro_ws not in choices.workspaces
+    assert unauthorized_ws not in choices.workspaces
 
     # 2. channels.json parse + plan accepts colleague_rw_ws
     channels_file = cs_mod.CHANNEL_FILES[cs_mod.CHANNELS_FILE]
@@ -2416,22 +2395,21 @@ async def test_channel_settings_colleague_writable_vs_readonly_and_unauthorized(
     plan_ok = channels_file.plan(call_ctx, parsed_ok, snapshot)
     assert plan_ok.changes is not None
 
-    # 3. channels.json parse + plan rejects colleague_ro_ws and unauthorized_ws
-    for bad_ws in (colleague_ro_ws, unauthorized_ws):
-        bad_json = cs_mod.serialize_json(
-            {
-                "feishu": {
-                    "preferred": "feishu:@me",
-                    "chats": {"feishu:oc_1": {"workspace_id": bad_ws}},
-                    "automation_output": {},
-                    "agent_messages": {"enabled": True, "allowed": ["feishu:@me"]},
-                }
+    # 3. channels.json parse + plan rejects unauthorized_ws
+    bad_json = cs_mod.serialize_json(
+        {
+            "feishu": {
+                "preferred": "feishu:@me",
+                "chats": {"feishu:oc_1": {"workspace_id": unauthorized_ws}},
+                "automation_output": {},
+                "agent_messages": {"enabled": True, "allowed": ["feishu:@me"]},
             }
-        )
-        parsed_bad = await channels_file.parse("u-alice", call_ctx, bad_json, "v1")
-        assert len(parsed_bad.unknown) == 1
-        with pytest.raises(UserDataValidationError):
-            channels_file.plan(call_ctx, parsed_bad, snapshot)
+        }
+    )
+    parsed_bad = await channels_file.parse("u-alice", call_ctx, bad_json, "v1")
+    assert len(parsed_bad.unknown) == 1
+    with pytest.raises(UserDataValidationError):
+        channels_file.plan(call_ctx, parsed_bad, snapshot)
 
 
 # ---------------------------------------------------------------------------
@@ -2448,9 +2426,9 @@ def channel_test_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", SERVICE_TOKEN)
     monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "test-byok-secret-key-32chars!!")
     monkeypatch.setattr(
-        cg_db,
-        "is_colleague_dispatch_enabled",
-        create_autospec(cg_db.is_colleague_dispatch_enabled, return_value=True),
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
 
     tiers: dict[str, str] = {
@@ -9377,14 +9355,6 @@ async def _run_discord_native_real_postgres_assertions(
                         ON CONFLICT (email) DO NOTHING
                         """,
                         (email, uid.replace("-", "_")),
-                    )
-                    await cur.execute(
-                        """
-                        INSERT INTO dalton_user_sharing (user_id, cos_rw_enabled, updated_at)
-                        VALUES (%s, TRUE, NOW())
-                        ON CONFLICT (user_id) DO UPDATE SET cos_rw_enabled = TRUE, updated_at = NOW()
-                        """,
-                        (uid,),
                     )
                 for wid, owner, wname in [
                     (ws_cn, alice_uid, "A股量化研究"),

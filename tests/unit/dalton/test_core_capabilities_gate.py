@@ -1058,6 +1058,7 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_own.status_code == 200, resp_own.text
         assert resp_own.json() == {
             "workspace_id": "ws-own",
+            "shared": False,
             "cos_access": "hidden",
             "web_access": "hidden",
             "is_home": False,
@@ -1138,7 +1139,6 @@ class TestDaltonRoutesRegistrationGate:
         _clean_cap_env(monkeypatch, app_env="dalton")
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_auth_enabled", lambda: False)
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_supabase_auth_enabled", lambda: False)
-        monkeypatch.setattr(dalton_settings_mod, "is_colleague_dispatch_enabled", lambda: True)
 
         async def _fake_list_team(_uid: str) -> list[dict[str, Any]]:
             return [{"user_id": "u-2", "workspaces": []}]

@@ -6,7 +6,7 @@ and threads started by the colleague in a Dalton-shared workspace. ``db.visible(
 enables the colleague SQL branch only when ``colleague_handle_scope(shared=True)``
 is active (default ``False``) and ``sharing._sharing_auth_enabled()`` is active,
 bounds SQL candidates with ``LIMIT 20``, and verifies every non-own, non-shared
-row through ``sharing.require_thread_access(..., channel="web", need="read")``
+row through ``sharing.require_thread_access(..., need="read")``
 (skipping only 403/404 and propagating other errors such as 503).
 """
 
@@ -276,7 +276,6 @@ def _configure_colleague_sharing(
     async def _fake_require_thread_access(
         thread_id: str,
         user_id: str | None,
-        channel: str = "web",
         need: str = "read",
         *,
         conn: Any = None,
@@ -284,7 +283,6 @@ def _configure_colleague_sharing(
         workspace_owner_id: str | None = None,
         workspace_id: str | dict[str, Any] | None = None,
         meta: Any = None,
-        is_tail_turn: bool = False,
     ) -> str:
         uid = str(user_id or "").strip()
         if thread_id in errors:
@@ -406,7 +404,6 @@ async def test_dispatcher_resolves_colleague_thread_handle_and_third_party_canno
     assert "t.user_id" not in executed[-1][0]
     thread_access_spy.assert_awaited_once()
     assert thread_access_spy.await_args.args[:2] == (_TH_DISPATCHED, "u-alice")
-    assert thread_access_spy.await_args.kwargs["channel"] == "web"
     assert thread_access_spy.await_args.kwargs["need"] == "read"
 
     with colleague_handle_scope(shared=True):

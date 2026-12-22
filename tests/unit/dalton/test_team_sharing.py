@@ -132,8 +132,9 @@ def _enable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
-            "web_access": "ro",
+            "shared": True,
+            "cos_access": "rw",
+            "web_access": "rw",
             "updated_by": None,
             "updated_at": None,
         }
@@ -179,13 +180,16 @@ _REAL_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
 def _set_web_sharing(monkeypatch: pytest.MonkeyPatch, *, web_access: str) -> None:
-    """Point the sharing lookup at one fixed web level (fixture default: ro)."""
+    """Point the sharing lookup at shared/unshared (fixture default: shared)."""
+    is_shared = web_access == "rw"
+    lvl = "rw" if is_shared else "hidden"
 
     async def _fake(workspace_id: str, *, conn: Any | None = None) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
-            "web_access": web_access,
+            "shared": is_shared,
+            "cos_access": lvl,
+            "web_access": lvl,
             "updated_by": None,
             "updated_at": None,
         }
@@ -390,7 +394,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": "ro",
+                "shared": True,
             },
             {
                 "workspace_id": "ws-rex-1",
@@ -404,7 +408,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "rex.yuan@dalton.test",
                 "owner_name": "",
                 "owner_avatar_url": None,
-                "web_access": "ro",
+                "shared": True,
             },
         ]
 
@@ -455,8 +459,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": None,
-                "cos_access": None,
+                "shared": False,
             },
             {
                 "workspace_id": "ws-shared-ro",
@@ -470,8 +473,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": "ro",
-                "cos_access": "rw",
+                "shared": True,
             },
         ]
 
@@ -1036,22 +1038,6 @@ class TestReadEndpointsAllowColleagues:
                 )
             assert exc_dl_hidden.value.status_code == 404
 
-        # 7. Binary file downloads are rejected with 403 for non-owner readers
-        get_file_content_mock.return_value = {
-            "file_name": "model.pdf",
-            "mime_type": "application/pdf",
-            "is_binary": True,
-        }
-        with pytest.raises(HTTPException) as exc_bin_dl:
-            await ws_files_crud.download_workspace_file(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                request=_make_request(),
-                path="results/model.pdf",
-                attachment=True,
-            )
-        assert exc_bin_dl.value.status_code == 403
-
         # Sandbox was never acquired across any of the file operations
         acquire_spy.assert_not_called()
 
@@ -1197,25 +1183,25 @@ class TestWriteEndpointsRejectColleagues:
     """Every write endpoint must continue to reject requests targeting a colleague's resource."""
 
     @pytest.mark.asyncio
-    async def test_send_message_and_create_thread_rejected_on_colleague_resources(
+    async def test_send_message_and_create_thread_rejected_when_unshared_or_foreign_thread(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
+        _set_web_sharing(monkeypatch, web_access="hidden")
         ws = _sample_workspace(user_id="u-richard")
         thread_id = "33333333-3333-4333-8333-333333333333"
 
-        # 1. Creating a new thread / turn in a colleague's workspace -> 403 via requested_workspace
+        # 1. Creating a new thread / turn in an unshared colleague workspace -> 404 via requested_workspace
         get_ws_mock = create_autospec(ws_db.get_workspace, return_value=ws)
         monkeypatch.setattr(ws_db, "get_workspace", get_ws_mock)
         with pytest.raises(HTTPException) as exc_new_thread:
             await requested_workspace(
                 user_id="u-chao", workspace_id=ws["workspace_id"]
             )
-        assert exc_new_thread.value.status_code == 403
-        assert exc_new_thread.value.detail == "该功能尚未开放"
+        assert exc_new_thread.value.status_code == 404
         get_ws_mock.assert_called_once_with(ws["workspace_id"])
 
-        # Route-level send_new_thread_message also rejects creating a thread in colleague's workspace
+        # Route-level send_new_thread_message also rejects creating a thread in unshared colleague workspace
         auth_ctx = ChatAuthResult(
             user_id="u-chao", is_byok=False, burst_slot_id=None
         )
@@ -1237,10 +1223,10 @@ class TestWriteEndpointsRejectColleagues:
                 ),
                 raw_request=_make_request(),
             )
-        assert exc_route_new.value.status_code == 403
-        assert exc_route_new.value.detail == "该功能尚未开放"
+        assert exc_route_new.value.status_code == 404
 
-        # 2. Route-level send_thread_message to an existing colleague thread -> 403
+        # 2. Even when shared=True, sending to an existing colleague-initiated thread stays rejected (403, initiator-only in Step 1)
+        _set_web_sharing(monkeypatch, web_access="rw")
         auth_meta_mock.return_value = {
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
@@ -1260,13 +1246,13 @@ class TestWriteEndpointsRejectColleagues:
                 raw_request=_make_request(),
             )
         assert exc_send.value.status_code == 403
-        assert exc_send.value.detail == "该功能尚未开放"
 
     @pytest.mark.asyncio
-    async def test_file_write_delete_upload_backup_rejected_on_colleague_workspace(
+    async def test_file_write_delete_upload_rejected_when_unshared_and_backup_owner_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
+        _set_web_sharing(monkeypatch, web_access="hidden")
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             ws_files_service,
@@ -1274,7 +1260,7 @@ class TestWriteEndpointsRejectColleagues:
             create_autospec(ws_files_service.db_get_workspace, return_value=ws),
         )
 
-        # Write file -> 403
+        # Write file on unshared workspace -> 404
         with pytest.raises(HTTPException) as exc_write:
             await ws_files_crud.write_workspace_file(
                 ws["workspace_id"],
@@ -1282,18 +1268,18 @@ class TestWriteEndpointsRejectColleagues:
                 path="results/memo.md",
                 body=ws_files_crud.WriteFileRequest(content="hack"),
             )
-        assert exc_write.value.status_code == 403
+        assert exc_write.value.status_code == 404
 
-        # Delete files -> 403
+        # Delete files on unshared workspace -> 404
         with pytest.raises(HTTPException) as exc_del:
             await ws_files_crud.delete_workspace_files(
                 ws["workspace_id"],
                 x_user_id="u-chao",
                 body=ws_files_crud.DeleteFilesRequest(paths=["results/memo.md"]),
             )
-        assert exc_del.value.status_code == 403
+        assert exc_del.value.status_code == 404
 
-        # Upload file -> 403
+        # Upload file on unshared workspace -> 404
         from starlette.requests import Request as StarletteRequest
 
         plain_req = StarletteRequest(
@@ -1308,9 +1294,10 @@ class TestWriteEndpointsRejectColleagues:
                 path="results/new.txt",
                 file=fake_upload,
             )
-        assert exc_up.value.status_code == 403
+        assert exc_up.value.status_code == 404
 
-        # Backup files -> 403
+        # Backup files stays owner-only (403) even when shared=True
+        _set_web_sharing(monkeypatch, web_access="rw")
         with pytest.raises(HTTPException) as exc_bak:
             await ws_files_crud.backup_workspace_files(
                 ws["workspace_id"],
@@ -1624,56 +1611,6 @@ class TestRangeDownloadPermissionMatrix:
         assert response.body == pdf[:100]
 
     @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_mirror_binary_is_403_not_206(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        row = {
-            "file_name": "report.pdf",
-            "mime_type": "application/pdf",
-            "is_binary": True,
-        }
-        self._mirror_patches(monkeypatch, row=row)
-        ranged_spy = create_autospec(ws_files_backup._stored_range_response)
-        monkeypatch.setattr(ws_files_backup, "_stored_range_response", ranged_spy)
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                "11111111-1111-4111-8111-111111111111",
-                x_user_id="u-chao",
-                request=_make_request({"range": "bytes=0-99"}),
-                path="report.pdf",
-                attachment=False,
-            )
-        assert exc.value.status_code == 403
-        ranged_spy.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_mirror_text_goes_whole_and_redacted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        row = {
-            "file_name": "memo.md",
-            "mime_type": "text/markdown",
-            "is_binary": False,
-        }
-        self._mirror_patches(
-            monkeypatch, row=row, file_bytes=b"# Thesis\nStrong buy"
-        )
-        ranged_spy = create_autospec(ws_files_backup._stored_range_response)
-        monkeypatch.setattr(ws_files_backup, "_stored_range_response", ranged_spy)
-        response = await ws_files_crud.download_workspace_file(
-            "11111111-1111-4111-8111-111111111111",
-            x_user_id="u-chao",
-            request=_make_request({"range": "bytes=0-9"}),
-            path="memo.md",
-            attachment=False,
-        )
-        assert response.status_code == 200
-        assert b"Strong buy" in response.body
-        ranged_spy.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_ro_colleague_range_of_hidden_path_is_404(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1740,77 +1677,6 @@ class TestRangeDownloadPermissionMatrix:
             )
         assert exc.value.status_code == 404
 
-    @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_live_binary_never_reaches_range_helpers(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Running workspace: the warm and live range reads are both skipped
-        for a colleague, and the whole-file rules reject the binary with 403."""
-        _enable_dalton_auth(monkeypatch)
-        ws = _sample_workspace(user_id="u-richard", status="running")
-        monkeypatch.setattr(
-            ws_files_crud,
-            "db_get_workspace",
-            create_autospec(ws_files_crud.db_get_workspace, return_value=ws),
-        )
-        monkeypatch.setattr(
-            ws_files_service,
-            "db_get_workspace",
-            create_autospec(ws_files_service.db_get_workspace, return_value=ws),
-        )
-        monkeypatch.setattr(
-            ws_files_shared,
-            "owner_work_dir",
-            create_autospec(
-                ws_files_shared.owner_work_dir,
-                return_value="/home/workspace/NVDA_Deep_Dive",
-            ),
-        )
-        warm_spy = create_autospec(ws_files_crud._warm_range_response)
-        live_spy = create_autospec(ws_files_crud._live_range_response)
-        monkeypatch.setattr(ws_files_crud, "_warm_range_response", warm_spy)
-        monkeypatch.setattr(ws_files_crud, "_live_range_response", live_spy)
-
-        sandbox = create_autospec(Sandbox, instance=True)
-        sandbox.validate_path = lambda _p: True
-
-        @asynccontextmanager
-        async def _acquire(*_args):
-            yield sandbox, ws
-
-        monkeypatch.setattr(ws_files_crud, "acquire_sandbox_to_change", _acquire)
-
-        read_mock = create_autospec(ws_files_crud.read_contained_sandbox_file_versioned)
-        read_mock.return_value = ContainedFile(
-            canonical="/home/workspace/NVDA_Deep_Dive/report.pdf",
-            size=len(b"%PDF-1.7 binary"),
-            stamp=FileStamp.from_line("9000000 1 2 3"),
-            settled=True,
-            content=b"%PDF-1.7 binary",
-        )
-        monkeypatch.setattr(
-            ws_files_crud, "read_contained_sandbox_file_versioned", read_mock
-        )
-        monkeypatch.setattr(
-            ws_files_crud,
-            "contained_absolute_path",
-            create_autospec(
-                ws_files_crud.contained_absolute_path,
-                return_value="/home/workspace/NVDA_Deep_Dive/report.pdf",
-            ),
-        )
-
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                request=_make_request({"range": "bytes=0-99"}),
-                path="report.pdf",
-                attachment=False,
-            )
-        assert exc.value.status_code == 403
-        warm_spy.assert_not_called()
-        live_spy.assert_not_called()
 
 
 WS_ID = "11111111-1111-4111-8111-111111111111"
@@ -1971,31 +1837,6 @@ class TestRwColleagueFileDownloads:
                 )
             assert exc.value.status_code == 404
         FilePersistenceService.get_file_content.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_ro_colleague_mirror_binary_still_403(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="ro")
-        self._mirror_patches(
-            monkeypatch,
-            row={
-                "file_name": "Anthropic_sheet_updated_20261102.xlsx",
-                "mime_type": XLSX_MIME,
-                "is_binary": True,
-            },
-        )
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                WS_ID,
-                x_user_id="u-chao",
-                request=_make_request(),
-                path="ant_sheet_update/Anthropic_sheet_updated_20261102.xlsx",
-                attachment=True,
-            )
-        assert exc.value.status_code == 403
-        assert "read-only" in str(exc.value.detail)
 
     @pytest.mark.asyncio
     async def test_rw_colleague_download_url_still_falls_back_to_download(

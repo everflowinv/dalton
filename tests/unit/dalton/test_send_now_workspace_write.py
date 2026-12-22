@@ -42,14 +42,12 @@ async def test_send_steer_now_blocks_colleague_after_downgrade_to_readonly(
         return meta
 
     async def _fake_require_ws(
-        workspace_id, user_id, channel="web", need="read", *, workspace=None, conn=None
+        workspace_id, user_id, *, workspace=None, conn=None
     ):
         assert workspace_id == "ws-bob"
         assert user_id == "alice"
-        assert channel == "web"
-        assert need == "write"
         if not can_write["value"]:
-            raise HTTPException(status_code=403, detail="Workspace access is read-only")
+            raise HTTPException(status_code=404, detail="Workspace not found")
         return {"workspace_id": "ws-bob", "user_id": "bob"}
 
     async def _fake_mark_send_now(thread_id: str, request_key: str, user_id: str) -> bool:
@@ -64,11 +62,6 @@ async def test_send_steer_now_blocks_colleague_after_downgrade_to_readonly(
         dalton_settings,
         "is_dalton_supabase_auth_enabled",
         create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -88,7 +81,7 @@ async def test_send_steer_now_blocks_colleague_after_downgrade_to_readonly(
     can_write["value"] = False
     with pytest.raises(HTTPException) as exc_info:
         await messaging.send_steer_now("t-1", "req-1", "alice")
-    assert exc_info.value.status_code == 403
+    assert exc_info.value.status_code == 404
     mark_mock.assert_not_awaited()
 
 
@@ -106,14 +99,12 @@ async def test_send_subagent_message_now_blocks_colleague_after_downgrade_to_rea
         return meta
 
     async def _fake_require_ws(
-        workspace_id, user_id, channel="web", need="read", *, workspace=None, conn=None
+        workspace_id, user_id, *, workspace=None, conn=None
     ):
         assert workspace_id == "ws-bob"
         assert user_id == "alice"
-        assert channel == "web"
-        assert need == "write"
         if not can_write["value"]:
-            raise HTTPException(status_code=403, detail="Workspace access is read-only")
+            raise HTTPException(status_code=404, detail="Workspace not found")
         return {"workspace_id": "ws-bob", "user_id": "bob"}
 
     async def _fake_send_task_now(
@@ -135,11 +126,6 @@ async def test_send_subagent_message_now_blocks_colleague_after_downgrade_to_rea
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        dalton_settings,
         "is_dalton_multiuser_auth_enabled",
         create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=False),
     )
@@ -156,7 +142,7 @@ async def test_send_subagent_message_now_blocks_colleague_after_downgrade_to_rea
     can_write["value"] = False
     with pytest.raises(HTTPException) as exc_info:
         await tasks.send_subagent_message_now("t-2", "task-1", "inp-1", "alice")
-    assert exc_info.value.status_code == 403
+    assert exc_info.value.status_code == 404
     send_task_mock.assert_not_awaited()
 
 
@@ -175,7 +161,6 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
     async def _fake_require_thread_access(
         thread_id,
         user_id,
-        channel="web",
         need="read",
         *,
         owner_id=None,
@@ -188,7 +173,7 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
         assert user_id == "alice"
         assert need == "write"
         if not can_write["value"]:
-            raise HTTPException(status_code=403, detail="Workspace access is read-only")
+            raise HTTPException(status_code=404, detail="Thread not found")
         return {"workspace_id": "ws-bob", "user_id": "bob"}
 
     async def _fake_mark_send_now(thread_id: str, request_key: str, user_id: str) -> bool:
@@ -206,11 +191,6 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
         "is_dalton_supabase_auth_enabled",
         create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
     )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
-    )
     monkeypatch.setattr(dalton_sharing, "require_thread_access", req_thread_mock)
     monkeypatch.setattr(admission_mod, "send_steer_now", mark_mock)
     monkeypatch.setattr(
@@ -227,7 +207,7 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
     can_write["value"] = False
     with pytest.raises(HTTPException) as exc_info:
         await messaging.send_steer_now("t-bob", "req-2", "alice")
-    assert exc_info.value.status_code == 403
+    assert exc_info.value.status_code == 404
     mark_mock.assert_not_awaited()
 
 
@@ -245,14 +225,12 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
         return meta
 
     async def _fake_require_ws(
-        workspace_id, user_id, channel="web", need="read", *, workspace=None, conn=None
+        workspace_id, user_id, *, workspace=None, conn=None
     ):
         assert workspace_id == "ws-bob"
         assert user_id == "alice"
-        assert channel == "web"
-        assert need == "write"
         if not can_write["value"]:
-            raise HTTPException(status_code=403, detail="Workspace access is read-only")
+            raise HTTPException(status_code=404, detail="Workspace not found")
         return {"workspace_id": "ws-bob", "user_id": "bob"}
 
     async def _fake_steer_subagent(
@@ -274,11 +252,6 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
         dalton_settings,
         "is_dalton_supabase_auth_enabled",
         create_autospec(dalton_settings.is_dalton_supabase_auth_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
     )
     monkeypatch.setattr(
         dalton_settings,
@@ -311,5 +284,5 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
     can_write["value"] = False
     with pytest.raises(HTTPException) as exc_info:
         await tasks.send_subagent_message("t-3", "task-1", req, "alice")
-    assert exc_info.value.status_code == 403
+    assert exc_info.value.status_code == 404
     steer_mock.assert_not_awaited()

@@ -1326,11 +1326,6 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
     )
     monkeypatch.setattr(
         sharing_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        sharing_mod,
         "require_team_reader",
         create_autospec(sharing_mod.require_team_reader, return_value=None),
     )

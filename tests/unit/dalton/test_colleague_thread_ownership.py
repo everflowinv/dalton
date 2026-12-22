@@ -47,7 +47,6 @@ _ORIG_GET_USER = user_db.get_user
 _ORIG_GET_USER_TIER = dalton_sharing.get_user_tier
 _ORIG_CLASSIFY_OWNER_TIER = dalton_sharing.classify_owner_tier
 _ORIG_IS_TEAM_MEMBER = dalton_sharing.is_team_member
-_ORIG_GET_USER_COS_SHARING = dalton_sharing.get_user_cos_sharing
 _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
@@ -108,23 +107,6 @@ def _setup_internal_team(
         roles_by_id={uid: "internal" for uid in USERS_BY_ID},
         member_emails={"alice@dalton.test", "bob@dalton.test", "carol@dalton.test"},
         holder_user_id="u-alice",
-    )
-
-    cos_map = cos_sharing_by_owner or {}
-
-    async def _fake_get_user_cos(
-        owner_user_id: str, *, conn: Any | None = None
-    ) -> dict[str, Any]:
-        return {
-            "user_id": owner_user_id,
-            "cos_rw_enabled": cos_map.get(owner_user_id, True),
-            "updated_at": None,
-        }
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_user_cos_sharing",
-        create_autospec(_ORIG_GET_USER_COS_SHARING, side_effect=_fake_get_user_cos),
     )
 
     web_map = web_sharing_by_ws or {}

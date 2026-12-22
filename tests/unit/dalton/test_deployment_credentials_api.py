@@ -2531,14 +2531,6 @@ class TestBatch2DeploymentCredentials:
         )
         assert res_ok.status_code == 200
 
-        # Runtime check also enforces CapabilityId.COLLEAGUE_SHARING
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
-        monkeypatch.setenv("DALTON_PROFILE", "core")
-        assert dalton_settings.is_colleague_dispatch_enabled() is False
-
-        monkeypatch.setenv("DALTON_PROFILE", "everflow")
-        assert dalton_settings.is_colleague_dispatch_enabled() is True
-
     def test_restore_default_sharing_also_restores_dispatch_when_default_is_off(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -3792,10 +3784,6 @@ class TestBatch2DeploymentCredentials:
                 is has_capability(CapabilityId.COLLEAGUE_SHARING)
             )
             if has_capability(CapabilityId.COLLEAGUE_SHARING):
-                assert (
-                    by_name["DALTON_COLLEAGUE_DISPATCH_ENABLED"]["effective_value"]
-                    is dalton_settings.is_colleague_dispatch_enabled()
-                )
                 assert by_name["DALTON_COLLEAGUE_DISPATCH_ENABLED"]["owner_enabled"] is True
             else:
                 assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in by_name

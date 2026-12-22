@@ -69,7 +69,6 @@ _REAL_IS_LOCAL_AUTH = dedup_mod.dalton_settings_mod.is_dalton_local_auth_enabled
 _REAL_BUILD_DET_MATCH = dedup_mod.build_deterministic_duplicate_match
 _REAL_IS_WS_COV_REG_ACTIVE = units_mod.is_workspace_coverage_registration_active
 _REAL_IS_INTERNAL_OR_ADMIN = access_tiers_mod.is_internal_or_admin
-_REAL_IS_COLLEAGUE_DISPATCH = sharing_mod.is_colleague_dispatch_enabled
 _REAL_GET_WS_SHARING = sharing_mod.get_workspace_sharing
 COMP_A = "11111111-1111-4111-8111-111111111111"
 COMP_B = "11111111-1111-4111-8111-111111111112"
@@ -2165,7 +2164,7 @@ def _sqlite_async_wrapper(sq: sqlite3.Connection):
 async def test_o1_q1_execution_history_strips_inaccessible_colleague_workspace_and_thread_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """O1 / Q1: Colleague dispatch off + hidden colleague workspace strips both
+    """O1 / Q1: Unshared colleague workspace strips both
     workspace_id and conversation_thread_id while keeping the execution row."""
     sq = _build_sqlite_execution_history_db()
     get_conn, executed_sql = _sqlite_async_wrapper(sq)
@@ -2180,11 +2179,6 @@ async def test_o1_q1_execution_history_strips_inaccessible_colleague_workspace_a
             sharing_mod,
             "_multiuser_auth_enabled",
             create_autospec(sharing_mod._multiuser_auth_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=False),
         )
         monkeypatch.setattr(
             sharing_mod,
@@ -2206,7 +2200,7 @@ async def test_o1_q1_execution_history_strips_inaccessible_colleague_workspace_a
             "get_workspace_sharing",
             create_autospec(
                 sharing_mod.get_workspace_sharing,
-                return_value={"web_access": "hidden", "cos_access": "hidden"},
+                return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
             ),
         )
 
@@ -2235,7 +2229,7 @@ async def test_o1_q1_execution_history_strips_inaccessible_colleague_workspace_a
 async def test_o1_q1_execution_history_keeps_accessible_colleague_thread_when_web_read_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """O1 / Q1 positive control: When colleague workspace allows web read (ro),
+    """O1 / Q1 positive control: When colleague workspace is shared,
     execution row retains colleague workspace_id and conversation_thread_id."""
     sq = _build_sqlite_execution_history_db()
     get_conn, _ = _sqlite_async_wrapper(sq)
@@ -2250,11 +2244,6 @@ async def test_o1_q1_execution_history_keeps_accessible_colleague_thread_when_we
             sharing_mod,
             "_multiuser_auth_enabled",
             create_autospec(sharing_mod._multiuser_auth_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=False),
         )
         monkeypatch.setattr(
             sharing_mod,
@@ -2276,7 +2265,7 @@ async def test_o1_q1_execution_history_keeps_accessible_colleague_thread_when_we
             "get_workspace_sharing",
             create_autospec(
                 sharing_mod.get_workspace_sharing,
-                return_value={"web_access": "ro", "cos_access": "hidden"},
+                return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
             ),
         )
 
@@ -2294,13 +2283,11 @@ async def test_o1_q1_execution_history_keeps_accessible_colleague_thread_when_we
 
 
 @pytest.mark.asyncio
-async def test_o1_q1_execution_history_keeps_initiator_thread_link_when_colleague_workspace_soft_deleted(
+async def test_o1_q1_execution_history_strips_links_when_colleague_workspace_soft_deleted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Item 5: When a colleague workspace is soft-deleted and colleague dispatch
-    is enabled, web read rules (threads_read.py + sharing.py) still allow the
-    thread initiator to read their own thread; execution history MUST keep
-    conversation_thread_id while clearing the deleted workspace_id."""
+    """Under the single-switch rule, a soft-deleted colleague workspace returns 404;
+    execution history strips both workspace_id and conversation_thread_id."""
     sq = _build_sqlite_execution_history_db(colleague_ws_status="deleted")
     get_conn, _ = _sqlite_async_wrapper(sq)
 
@@ -2314,11 +2301,6 @@ async def test_o1_q1_execution_history_keeps_initiator_thread_link_when_colleagu
             sharing_mod,
             "_multiuser_auth_enabled",
             create_autospec(sharing_mod._multiuser_auth_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=True),
         )
         monkeypatch.setattr(
             sharing_mod,
@@ -2343,9 +2325,7 @@ async def test_o1_q1_execution_history_keeps_initiator_thread_link_when_colleagu
             rows, _ = await exec_db.list_executions(USER_A, limit=20)
 
         by_id = {r["automation_execution_id"]: r for r in rows}
-        # Initiator still has web read access to their own thread even after colleague workspace soft-delete.
-        assert by_id[EXEC_COLLEAGUE]["conversation_thread_id"] == THREAD_COLLEAGUE
-        # Soft-deleted workspace itself is NOT exposed as workspace_id.
+        assert by_id[EXEC_COLLEAGUE]["conversation_thread_id"] is None
         assert by_id[EXEC_COLLEAGUE]["workspace_id"] is None
     finally:
         sq.close()
@@ -2370,11 +2350,6 @@ async def test_o1_q1_execution_history_strips_colleague_links_for_external_calle
             sharing_mod,
             "_multiuser_auth_enabled",
             create_autospec(sharing_mod._multiuser_auth_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=True),
         )
         monkeypatch.setattr(
             sharing_mod,
@@ -2426,11 +2401,6 @@ async def test_o1_q1_execution_history_external_caller_strips_colleague_thread_i
         )
         monkeypatch.setattr(
             sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
             "require_team_reader",
             create_autospec(sharing_mod.require_team_reader, return_value=USER_A),
         )
@@ -2461,12 +2431,9 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
 ) -> None:
     """r3 Item 4: Thread ID and workspace ID are paired. When a colleague
     workspace is soft-deleted and the automation has migrated to another live
-    readable workspace (WS_OWN_A), execution history MUST NOT pair WS_OWN_A
-    with the old readable thread (THREAD_COLLEAGUE); it clears workspace_id to
-    None so the frontend resolves the thread directly. When the thread itself
-    is unreadable, conversation_thread_id is cleared and only WS_OWN_A remains."""
-    # Case 1: colleague workspace soft-deleted, automation migrated to WS_OWN_A,
-    # colleague_dispatch=True -> thread readable, workspace_id MUST be None (not WS_OWN_A).
+    readable workspace (WS_OWN_A), the old thread is unreadable (404), so
+    conversation_thread_id is cleared and only the migrated readable WS_OWN_A remains.
+    When the colleague workspace is live & shared, the thread keeps WS_COLLEAGUE."""
     sq_del = _build_sqlite_execution_history_db(colleague_ws_status="deleted")
     sq_del.execute(
         "UPDATE automations SET workspace_id = ? WHERE automation_id = ?",
@@ -2488,11 +2455,6 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
         )
         monkeypatch.setattr(
             sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(_REAL_IS_COLLEAGUE_DISPATCH, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
             "require_team_reader",
             create_autospec(sharing_mod.require_team_reader, return_value=USER_A),
         )
@@ -2506,30 +2468,12 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
             "classify_owner_tier",
             create_autospec(sharing_mod.classify_owner_tier, return_value="internal"),
         )
-
-        with (
-            patch("src.server.database.automation_executions.get_db_connection", new=get_conn_del),
-            patch("src.server.database.pool.get_db_connection", new=get_conn_del),
-        ):
-            rows_del, _ = await exec_db.list_executions(USER_A, limit=20)
-
-        by_id_del = {r["automation_execution_id"]: r for r in rows_del}
-        assert by_id_del[EXEC_COLLEAGUE]["conversation_thread_id"] == THREAD_COLLEAGUE
-        assert by_id_del[EXEC_COLLEAGUE]["workspace_id"] is None
-
-        # Case 2: colleague_dispatch=False -> old thread unreadable, so
-        # conversation_thread_id is cleared and only the migrated readable WS_OWN_A remains.
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(_REAL_IS_COLLEAGUE_DISPATCH, return_value=False),
-        )
         monkeypatch.setattr(
             sharing_mod,
             "get_workspace_sharing",
             create_autospec(
                 _REAL_GET_WS_SHARING,
-                return_value={"web_access": "hidden", "cos_access": "hidden"},
+                return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
             ),
         )
         with (
@@ -2544,7 +2488,7 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
     finally:
         sq_del.close()
 
-    # Case 3: colleague workspace live & readable (ro), automation migrated to WS_OWN_A ->
+    # Case 2: colleague workspace live & shared, automation migrated to WS_OWN_A ->
     # thread keeps its OWN workspace WS_COLLEAGUE (never WS_OWN_A).
     sq_live = _build_sqlite_execution_history_db(colleague_ws_status="running")
     sq_live.execute(
@@ -2556,15 +2500,10 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
     try:
         monkeypatch.setattr(
             sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(_REAL_IS_COLLEAGUE_DISPATCH, return_value=False),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
             "get_workspace_sharing",
             create_autospec(
                 _REAL_GET_WS_SHARING,
-                return_value={"web_access": "ro", "cos_access": "hidden"},
+                return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
             ),
         )
         with (

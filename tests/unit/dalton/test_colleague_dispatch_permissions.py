@@ -1,4 +1,4 @@
-"""Unit tests for colleague workspace dispatch permissions, channel inheritance, tail turns, and error mapping."""
+"""Unit tests for colleague workspace dispatch permissions, wakeup revocation, and error mapping."""
 
 from __future__ import annotations
 
@@ -12,42 +12,20 @@ import aiohttp
 import psycopg
 import pytest
 from fastapi import HTTPException, Request
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langgraph.graph.state import CompiledStateGraph
-from langgraph.store.base import BaseStore
-
 from src.config import settings as app_settings
 from src.dalton import sharing as dalton_sharing
 from src.dalton.sharing import (
     COLLEAGUE_ACCESS_REVOKED_CODE,
     ColleagueAccessRevokedError,
     get_user_cos_sharing,
-    require_workspace_access,
-    resolve_turn_origin_channel,
     upsert_user_cos_sharing,
-    verify_server_tail_turn,
 )
-from harness.agent.agent import AgentBuilder
-from harness.config.agent import AgentConfig, LLMConfig
-from harness.config.core import (
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
-from harness.core.mcp_registry import MCPRegistry
-from harness.core.paths import SandboxLayout, WorkspaceLayout
-from harness.core.project_context import ProjectContext
-from harness.core.sandbox import Sandbox
 from src.server.app.threads import messaging as threads_messaging
 from src.server.dependencies.principal import Principal
 from src.server.database import user as user_db
 from src.server.database import workspace as ws_db
 from src.server.handlers.chat import error_handling as chat_error_handling
 from src.server.models.chat import ChatRequest
-from src.server.services import turn_runtime
 from src.server.services.report_back import notify_turn
 from src.server.services.runs.admission import RunScope
 
@@ -79,23 +57,17 @@ _ORIG_GET_USER = user_db.get_user
 _ORIG_GET_USER_TIER = dalton_sharing.get_user_tier
 _ORIG_CLASSIFY_OWNER_TIER = dalton_sharing.classify_owner_tier
 _ORIG_IS_TEAM_MEMBER = dalton_sharing.is_team_member
-_ORIG_GET_USER_COS_SHARING = dalton_sharing.get_user_cos_sharing
 _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
 def _setup_roles(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    dispatch_enabled: bool = True,
-    cos_sharing_by_owner: dict[str, bool] | None = None,
-    web_sharing_by_ws: dict[str, str] | None = None,
+    shared_by_ws: dict[str, bool] | None = None,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setattr(app_settings, "SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv(
-        "DALTON_COLLEAGUE_DISPATCH_ENABLED", "true" if dispatch_enabled else "false"
-    )
 
     async def _fake_get_user(uid: str, *, conn: Any = None) -> dict[str, Any] | None:
         return USERS_BY_ID.get(uid)
@@ -156,33 +128,17 @@ def _setup_roles(
         create_autospec(_ORIG_IS_TEAM_MEMBER, side_effect=_fake_is_team_member),
     )
 
-    cos_map = cos_sharing_by_owner or {}
-
-    async def _fake_get_user_cos(
-        owner_user_id: str, *, conn: Any | None = None
-    ) -> dict[str, Any]:
-        enabled = cos_map.get(owner_user_id, True)
-        return {
-            "user_id": owner_user_id,
-            "cos_rw_enabled": enabled,
-            "updated_at": None,
-        }
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_user_cos_sharing",
-        create_autospec(_ORIG_GET_USER_COS_SHARING, side_effect=_fake_get_user_cos),
-    )
-
-    web_map = web_sharing_by_ws or {}
+    shared_map = shared_by_ws or {}
 
     async def _fake_get_ws_sharing(
         workspace_id: str, *, conn: Any | None = None
     ) -> dict[str, Any]:
-        lvl = web_map.get(workspace_id, "ro")
+        is_shared = shared_map.get(workspace_id, False)
+        lvl = "rw" if is_shared else "hidden"
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
+            "shared": is_shared,
+            "cos_access": lvl,
             "web_access": lvl,
             "updated_by": None,
             "updated_at": None,
@@ -197,126 +153,6 @@ def _setup_roles(
     )
 
 
-@pytest.mark.asyncio
-async def test_three_tier_role_matrix_across_channels_and_master_switch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify admin / internal / external matrix across cos & web channels and master switch."""
-    ws_internal_b = {
-        "workspace_id": "ws-b",
-        "user_id": "u-internal-b",
-        "name": "TSMC Workspace",
-        "is_home": False,
-        "status": "running",
-    }
-    ws_external = {
-        "workspace_id": "ws-ext",
-        "user_id": "u-external",
-        "name": "External Workspace",
-        "is_home": False,
-        "status": "running",
-    }
-
-    # 1. Master switch disabled (default): write access to colleague workspace is blocked at entry point
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=False,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw"},
-    )
-    monkeypatch.setattr(
-        ws_db,
-        "get_workspace",
-        create_autospec(ws_db.get_workspace, return_value=ws_internal_b),
-    )
-    with pytest.raises(HTTPException) as exc_off_cos:
-        await turn_runtime.requested_workspace(
-            "u-internal-a", "ws-b", channel="cos"
-        )
-    assert exc_off_cos.value.status_code == 403
-    assert "尚未开放" in str(exc_off_cos.value.detail)
-
-    with pytest.raises(HTTPException) as exc_off_web:
-        await turn_runtime.requested_workspace(
-            "u-internal-a", "ws-b", channel="web"
-        )
-    assert exc_off_web.value.status_code == 403
-    assert "尚未开放" in str(exc_off_web.value.detail)
-
-    # Read access still works when master switch is off
-    res_read = await require_workspace_access(
-        ws_internal_b, "u-internal-a", need="read", channel="cos"
-    )
-    assert res_read["workspace_id"] == "ws-b"
-
-    # 2. Master switch enabled: internal colleague can read & write when owner enables sharing
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw"},
-    )
-    await require_workspace_access(
-        ws_internal_b, "u-internal-a", need="write", channel="cos"
-    )
-    await require_workspace_access(
-        ws_internal_b, "u-internal-a", need="write", channel="web"
-    )
-    await require_workspace_access(
-        ws_internal_b, "u-admin", need="write", channel="cos"
-    )
-
-    # 3. External member cannot read or write any colleague workspace (returns 404 to avoid leaking existence)
-    for ch in ("cos", "web"):
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc_ext_caller:
-                await require_workspace_access(
-                    ws_internal_b, "u-external", need=need, channel=ch  # type: ignore[arg-type]
-                )
-            assert exc_ext_caller.value.status_code == 404
-
-    # 4. External member's workspace:
-    #    - Default (web_access='hidden'): both internal colleague and admin get 404 on web & cos.
-    #    - When external owner enables web_access='ro': internal colleague and admin can read on web,
-    #      get 403 on web write, and still get 404 on cos.
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw", "ws-ext": "hidden"},
-    )
-    for caller in ("u-internal-a", "u-admin"):
-        for ch in ("cos", "web"):
-            with pytest.raises(HTTPException) as exc_hidden_ext:
-                await require_workspace_access(
-                    ws_external, caller, need="read", channel=ch  # type: ignore[arg-type]
-                )
-            assert exc_hidden_ext.value.status_code == 404
-
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw", "ws-ext": "ro"},
-    )
-    for caller in ("u-internal-a", "u-admin"):
-        web_read = await require_workspace_access(
-            ws_external, caller, need="read", channel="web"
-        )
-        assert web_read["workspace_id"] == "ws-ext"
-        assert web_read["_caller_web_access"] == "ro"
-
-        with pytest.raises(HTTPException) as exc_web_write_ext:
-            await require_workspace_access(
-                ws_external, caller, need="write", channel="web"
-            )
-        assert exc_web_write_ext.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_cos_ext:
-            await require_workspace_access(
-                ws_external, caller, need="read", channel="cos"
-            )
-        assert exc_cos_ext.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -386,350 +222,10 @@ async def test_user_cos_sharing_locks_workspaces_for_update(
     assert fetched["cos_rw_enabled"] is False
 
 
-@pytest.mark.asyncio
-async def test_resolve_turn_origin_channel_inherits_from_parent_run() -> None:
-    """Derived turns inherit origin_channel from their parent run rather than thread metadata."""
-    thread_id = str(uuid4())
-    parent_run_id = str(uuid4())
-    wakeup_id = str(uuid4())
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    last_sql: list[str] = []
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        last_sql.append(sql)
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        sql = last_sql[-1]
-        if "FROM command_runs" in sql:
-            return {"origin_channel": "cos"}
-        if "FROM subagent_runs" in sql:
-            return {"origin_channel": "cos"}
-        if "FROM wakeups" in sql:
-            return {"origin_channel": "cos"}
-        if "FROM conversation_responses" in sql:
-            return {"origin_channel": "cos"}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    # Thread itself was created on 'web', but parent run was triggered by 'cos'
-    web_thread_meta = {"dispatched_by": {"user_id": "u-internal-a", "channel": "web"}}
-
-    # 1. Background command notification inherits 'cos' from command_runs.spawned_by_run_id
-    ch_cmd = await resolve_turn_origin_channel(
-        thread_id,
-        thread_metadata=web_thread_meta,
-        report_source_kind="command_report",
-        report_source_id="cmd-123",
-        conn=conn,
-    )
-    assert ch_cmd == "cos"
-
-    # 2. Subagent task report-back inherits 'cos' from subagent_runs.spawned_by_run_id (using sr.thread_id)
-    ch_task = await resolve_turn_origin_channel(
-        thread_id,
-        thread_metadata=web_thread_meta,
-        report_source_kind="task",
-        report_source_id="task-456",
-        conn=conn,
-    )
-    assert ch_task == "cos"
-    assert any("sr.thread_id = %s" in s for s in last_sql)
-    assert not any("sr.conversation_thread_id" in s for s in last_sql)
-
-    # 3. Wakeup turn with real ChatRequest(query_type="wakeup", wakeup={"v":1,"notices":[{"wakeup_id":...}]})
-    #    extracts wakeup_id from request.wakeup and inherits 'cos' from wakeups.created_by_run_id
-    wakeup_req = ChatRequest(
-        messages=[],
-        query_type="wakeup",
-        wakeup={"v": 1, "notices": [{"wakeup_id": wakeup_id, "reason": "timer"}]},
-    )
-    ch_wake = await resolve_turn_origin_channel(
-        thread_id,
-        request=wakeup_req,
-        thread_metadata=web_thread_meta,
-        conn=conn,
-    )
-    assert ch_wake == "cos"
-
-    # 4. /retry or awaiting_resume inherits 'cos' from target run's metadata
-    ch_retry = await resolve_turn_origin_channel(
-        thread_id,
-        thread_metadata=web_thread_meta,
-        retry_run_id=parent_run_id,
-        conn=conn,
-    )
-    assert ch_retry == "cos"
-
-    # 5. Ordinary web request carrying spoofed origin={"type":"agent","agent":"chief_of_staff"}
-    #    is STILL evaluated as 'web' channel (cannot spoof cos channel from client)
-    spoof_req = ChatRequest(
-        messages=[{"role": "user", "content": "hi"}],
-        origin={"type": "agent", "agent": "chief_of_staff"},
-    )
-    ch_spoof = await resolve_turn_origin_channel(
-        thread_id,
-        request=spoof_req,
-        thread_metadata=None,
-        is_internal_dispatch=False,
-        conn=conn,
-    )
-    assert ch_spoof == "web"
-
-    # 6. Explicit user / CoS request uses explicit_channel directly
-    ch_explicit = await resolve_turn_origin_channel(
-        thread_id,
-        thread_metadata=web_thread_meta,
-        explicit_channel="web",
-        conn=conn,
-    )
-    assert ch_explicit == "web"
 
 
-@pytest.mark.asyncio
-async def test_verify_server_tail_turn_and_lock_run_workspace_revocation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify server-verified tail turns pass after revocation while forged/new turns fail."""
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    thread_id = str(uuid4())
-    valid_run_id = str(uuid4())
-    failed_run_id = str(uuid4())
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    executed: list[tuple[str, Any]] = []
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed.append((sql, params))
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        sql, params = executed[-1]
-        if "FROM command_runs" in sql:
-            return {"ok": 1} if params[0] == "cmd-valid" else None
-        if "FROM subagent_runs" in sql:
-            return {"ok": 1} if params[1] == "task-valid" else None
-        if "FROM conversation_responses" in sql:
-            return {
-                "conversation_response_id": valid_run_id,
-                "status": "error",
-                "errors": ["worker_lost"],
-                "metadata": {},
-            }
-        if "FROM workspaces w" in sql:
-            return {
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "status": "running",
-                "is_home": False,
-                "thread_user_id": "u-internal-a",
-                "thread_metadata": {
-                    "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"}
-                },
-                "side_parent": None,
-                "group_chat": False,
-            }
-        if "AS moving" in sql:
-            return {"moving": False}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    # 1. Server-verified tail turns: valid command_report, task_report_back, and worker_lost retry
-    assert (
-        await verify_server_tail_turn(
-            thread_id,
-            report_source_kind="command_report",
-            report_source_id="cmd-valid",
-            conn=conn,
-        )
-        is True
-    )
-    assert (
-        await verify_server_tail_turn(
-            thread_id,
-            report_source_kind="task",
-            report_source_id="task-valid",
-            conn=conn,
-        )
-        is True
-    )
-    assert any("sr.thread_id = %s" in sql for sql, _ in executed)
-    assert not any("sr.conversation_thread_id" in sql for sql, _ in executed)
-    assert (
-        await verify_server_tail_turn(
-            thread_id,
-            retry_run_id=valid_run_id,
-            conn=conn,
-        )
-        is True
-    )
-    assert any(
-        "SELECT conversation_response_id, status, errors, metadata" in sql
-        for sql, _ in executed
-    )
-
-    # 2. Forged client tail turn IDs or non-resumable retry are rejected
-    assert (
-        await verify_server_tail_turn(
-            thread_id,
-            report_source_kind="command_report",
-            report_source_id="cmd-forged",
-            conn=conn,
-        )
-        is False
-    )
-    assert (
-        await verify_server_tail_turn(
-            thread_id,
-            retry_run_id=failed_run_id,
-            conn=conn,
-        )
-        is False
-    )
-
-    # 3. lock_run_workspace raises ColleagueAccessRevokedError when access was revoked
-    #    and the turn is NOT a verified tail turn
-    with pytest.raises(ColleagueAccessRevokedError) as exc_revoked:
-        await ws_db.lock_run_workspace(
-            conn,
-            thread_id,
-            turn_user_id="u-internal-a",
-            origin_channel="cos",
-            is_tail_turn=False,
-        )
-    assert exc_revoked.value.code == COLLEAGUE_ACCESS_REVOKED_CODE
-
-    # 4. lock_run_workspace allows a verified tail turn even after access revocation
-    await ws_db.lock_run_workspace(
-        conn,
-        thread_id,
-        turn_user_id="u-internal-a",
-        origin_channel="cos",
-        is_tail_turn=True,
-    )
 
 
-def test_tail_turn_no_new_work_trims_spawning_tools_and_preserves_readers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """tail_turn_no_new_work=True keeps TaskOutput/ThreadStatus and disables Task/RunWorkflow/schedule_wakeup/hand_off."""
-    import harness.agent.agent as agent_mod
-    from harness.agent.middleware.compaction import compact as compact_mod
-
-    llm = GenericFakeChatModel(messages=iter([]))
-    monkeypatch.setattr(
-        AgentConfig,
-        "get_llm_client",
-        create_autospec(AgentConfig.get_llm_client, return_value=llm),
-    )
-    monkeypatch.setattr(
-        compact_mod,
-        "create_llm",
-        create_autospec(compact_mod.create_llm, return_value=llm),
-    )
-
-    captured: list[dict[str, Any]] = []
-
-    def _fake_create_agent(_model: Any, **built: Any) -> Any:
-        captured.append(built)
-        graph = create_autospec(CompiledStateGraph, instance=True)
-        graph.with_config.return_value = graph
-        return graph
-
-    monkeypatch.setattr(
-        agent_mod,
-        "create_agent",
-        create_autospec(agent_mod.create_agent, side_effect=_fake_create_agent),
-    )
-
-    cfg = AgentConfig(
-        llm=LLMConfig(name="gpt-5"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(enable_path_validation=False),
-    )
-    ptc = AgentBuilder(cfg)
-    from harness.core.sandbox.asset_gate import AssetGate
-
-    sandbox = create_autospec(Sandbox, instance=True)
-    sandbox.assets = AssetGate()
-    sandbox.config = cfg.to_core_config()
-    sandbox.working_dir = "/home/daytona"
-    sandbox.layout = SandboxLayout("/home/daytona")
-    sandbox.workspace.return_value = WorkspaceLayout("/home/daytona", "ws-b")
-    sandbox.skills_manifest = None
-    sandbox.livefs = None
-    sandbox.transcripts = None
-    mcp_registry = create_autospec(MCPRegistry(cfg.to_core_config()), instance=True)
-    mcp_registry.connectors = {}
-    mcp_registry.get_all_tools.return_value = {}
-    store = create_autospec(BaseStore, instance=True)
-    project = ProjectContext(workspace_id="ws-b", dir_name="ws-b")
-
-    ptc.build(
-        sandbox=sandbox,
-        mcp_registry=mcp_registry,
-        llm=llm,
-        thread_id="th-12345678",
-        user_id="u-internal-a",
-        store=store,
-        project=project,
-        tail_turn_no_new_work=False,
-    )
-    normal_built = captured[-1]
-    normal_tools = {t.name for t in normal_built["tools"]}
-    normal_mw = {type(m).__name__ for m in normal_built["middleware"]}
-    assert "schedule_wakeup" in normal_tools
-    assert "RunWorkflow" in normal_tools
-    assert "TaskOutput" in normal_tools
-    assert "ThreadStatus" in normal_tools
-    assert "SubAgentMiddleware" in normal_mw
-
-    ptc.build(
-        sandbox=sandbox,
-        mcp_registry=mcp_registry,
-        llm=llm,
-        thread_id="th-12345678",
-        user_id="u-internal-a",
-        store=store,
-        project=project,
-        tail_turn_no_new_work=True,
-    )
-    tail_built = captured[-1]
-    tail_tools = {t.name for t in tail_built["tools"]}
-    tail_mw = {type(m).__name__ for m in tail_built["middleware"]}
-    assert "schedule_wakeup" not in tail_tools
-    assert "RunWorkflow" not in tail_tools
-    assert "SubAgentMiddleware" not in tail_mw
-    assert "TaskOutput" in tail_tools
-    assert "ThreadStatus" in tail_tools
 
 
 @pytest.mark.asyncio
@@ -806,103 +302,6 @@ async def test_colleague_access_revoked_error_mapping_and_lasting_refusal() -> N
     assert await notify_turn._lasting_refusal(resp) is False
 
 
-@pytest.mark.asyncio
-async def test_master_switch_disabled_preserves_legacy_cos_access_and_listing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When colleague_dispatch.enabled=false and B never set sharing, A's CoS write is rejected and list_colleague_cos_workspaces matches baseline."""
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=False,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    ws_internal_b = {
-        "workspace_id": "ws-b",
-        "user_id": "u-internal-b",
-        "name": "TSMC Workspace",
-        "is_home": False,
-        "status": "running",
-    }
-
-    # 1. With master switch disabled, B's default workspace sharing is cos_access='ro',
-    #    so A's Chief of Staff write attempt is rejected with 403.
-    with pytest.raises(HTTPException) as exc_cos_write:
-        await require_workspace_access(
-            ws_internal_b, "u-internal-a", need="write", channel="cos"
-        )
-    assert exc_cos_write.value.status_code == 403
-    assert exc_cos_write.value.detail == "Forbidden"
-
-    # 2. list_colleague_cos_workspaces queries dalton_workspace_sharing (not dalton_user_sharing)
-    #    and returns cos_access='ro', read_only=True as in baseline.
-    executed_sql: list[str] = []
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed_sql.append(sql)
-
-    async def _fake_fetchall() -> list[dict[str, Any]]:
-        return [
-            {
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "description": "Semis",
-                "status": "running",
-                "cos_access": "ro",
-                "owner_name": "Rex Yuan",
-                "owner_email": "rex.yuan@dalton.test",
-            }
-        ]
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchall.side_effect = _fake_fetchall
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    @asynccontextmanager
-    async def _fake_get_db_connection(existing_conn: Any = None):
-        yield existing_conn or conn
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_team_member_emails",
-        create_autospec(
-            dalton_sharing.get_team_member_emails,
-            return_value=frozenset(
-                {"chao.yu@dalton.test", "richard.lu@dalton.test", "rex.yuan@dalton.test"}
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "_classify_owner_row_tier",
-        create_autospec(
-            dalton_sharing._classify_owner_row_tier,
-            return_value="internal",
-        ),
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_db_connection",
-        create_autospec(
-            dalton_sharing.get_db_connection, side_effect=_fake_get_db_connection
-        ),
-    )
-
-    items = await dalton_sharing.list_colleague_cos_workspaces("u-internal-a")
-    assert len(items) == 1
-    assert items[0]["workspace_id"] == "ws-b"
-    assert items[0]["cos_access"] == "ro"
-    assert items[0]["read_only"] is True
-    assert any("dalton_workspace_sharing" in s for s in executed_sql)
-    assert not any("dalton_user_sharing" in s for s in executed_sql)
 
 
 @pytest.mark.asyncio
@@ -912,7 +311,7 @@ async def test_send_thread_message_rejects_mismatched_workspace_id(
     """Submitting a different workspace_id on an existing thread returns HTTP 400."""
     from fastapi import Request
 
-    _setup_roles(monkeypatch, dispatch_enabled=True)
+    _setup_roles(monkeypatch)
     thread_id = str(uuid4())
     ws_a = str(uuid4())
     ws_b = str(uuid4())
@@ -971,7 +370,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
     """When require_workspace_access raises HTTP 503, require_thread_access and lock_run_workspace re-raise 503 as-is."""
     from src.server.database import conversation as conv_db
 
-    _setup_roles(monkeypatch, dispatch_enabled=True)
+    _setup_roles(monkeypatch)
     thread_id = str(uuid4())
 
     async def _fail_503(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -1021,7 +420,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
 
     with pytest.raises(HTTPException) as exc_thread_503:
         await dalton_sharing.require_thread_access(
-            thread_id, "u-internal-a", need="write", channel="cos"
+            thread_id, "u-internal-a", need="write"
         )
     assert exc_thread_503.value.status_code == 503
     assert exc_thread_503.value.detail == "Team membership service unavailable"
@@ -1054,8 +453,6 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
             conn,
             thread_id,
             turn_user_id="u-internal-a",
-            origin_channel="cos",
-            is_tail_turn=False,
         )
     assert exc_lock_503.value.status_code == 503
 
@@ -1069,9 +466,7 @@ async def test_start_task_run_skips_colleague_access_recheck_while_new_main_turn
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "hidden"},
+        shared_by_ws={"ws-b": False},
     )
     monkeypatch.setattr(
         ws_db,
@@ -1155,136 +550,16 @@ async def test_start_task_run_skips_colleague_access_recheck_while_new_main_turn
             conn,
             thread_id,
             turn_user_id="u-internal-a",
-            origin_channel="cos",
-            is_tail_turn=False,
         )
 
 
-@pytest.mark.asyncio
-async def test_merged_wakeup_notices_filter_revoked_channel_and_keep_allowed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When a wakeup turn merges notices from cos and web and cos is revoked, only the web notice executes; if both are revoked, the turn is rejected."""
-    from src.tools.wakeups.wording import render_wake_block
-
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "rw"},
-    )
-    monkeypatch.setattr(
-        ws_db,
-        "get_workspace",
-        create_autospec(
-            ws_db.get_workspace,
-            return_value={
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "is_home": False,
-                "status": "running",
-            },
-        ),
-    )
-
-    thread_id = str(uuid4())
-    w_cos_id = str(uuid4())
-    w_web_id = str(uuid4())
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    last_params: list[Any] = []
-
-    async def _fake_execute(_sql: str, params: Any = None) -> None:
-        last_params.append(params)
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        wid = last_params[-1][0] if last_params and last_params[-1] else None
-        if wid == w_cos_id:
-            return {"origin_channel": "cos", "thread_channel": "web"}
-        if wid == w_web_id:
-            return {"origin_channel": "web", "thread_channel": "web"}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    wake_text = render_wake_block(
-        ["cos timer fired", "web price trigger hit"],
-        started_turn=True,
-    )
-    req = ChatRequest(
-        messages=[{"role": "user", "content": wake_text}],
-        query_type="wakeup",
-        wakeup={
-            "v": 1,
-            "notices": [
-                {"wakeup_id": w_cos_id, "reason": "cos timer"},
-                {"wakeup_id": w_web_id, "reason": "web price"},
-            ],
-        },
-    )
-
-    from src.server.services.wakeups import cancel as wakeup_cancel_mod
-
-    mock_end_wakeup = create_autospec(wakeup_cancel_mod.end_wakeup, return_value=None)
-    monkeypatch.setattr(wakeup_cancel_mod, "end_wakeup", mock_end_wakeup)
-
-    surviving_channel = await dalton_sharing.filter_wakeup_notices_by_access(
-        thread_id,
-        "u-internal-a",
-        "ws-b",
-        req,
-        conn=conn,
-    )
-    assert surviving_channel == "web"
-    assert req.wakeup["notices"] == [{"wakeup_id": w_web_id, "reason": "web price"}]
-    assert "cos timer fired" not in req.messages[-1].content
-    assert "web price trigger hit" in req.messages[-1].content
-    mock_end_wakeup.assert_awaited_once_with(thread_id, w_cos_id, "disabled")
-
-    # When web is also revoked ('ro'), all notices are revoked -> ColleagueAccessRevokedError
-    mock_end_wakeup.reset_mock()
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    req_all_revoked = ChatRequest(
-        messages=[{"role": "user", "content": wake_text}],
-        query_type="wakeup",
-        wakeup={
-            "v": 1,
-            "notices": [
-                {"wakeup_id": w_cos_id, "reason": "cos timer"},
-                {"wakeup_id": w_web_id, "reason": "web price"},
-            ],
-        },
-    )
-    with pytest.raises(ColleagueAccessRevokedError):
-        await dalton_sharing.filter_wakeup_notices_by_access(
-            thread_id,
-            "u-internal-a",
-            "ws-b",
-            req_all_revoked,
-            conn=conn,
-        )
-    assert mock_end_wakeup.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_revoked_cos_wakeup_terminated_in_delivery_and_excluded_from_subsequent_web_turn(
+async def test_revoked_wakeup_terminated_in_delivery_and_excluded_from_inline_offer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When B disables CoS while keeping web='rw', A's CoS wakeup is terminated on 403 and never injected into A's subsequent web turn."""
+    """When B sets shared=False, A's wakeup is terminated on revocation in delivery and never offered inline."""
     from datetime import UTC, datetime
 
     from src.server.database import conversation as conv_db
@@ -1301,9 +576,7 @@ async def test_revoked_cos_wakeup_terminated_in_delivery_and_excluded_from_subse
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "rw"},
+        shared_by_ws={"ws-b": False},
     )
 
     thread_id = str(uuid4())
@@ -1421,19 +694,6 @@ async def test_revoked_cos_wakeup_terminated_in_delivery_and_excluded_from_subse
             "thread_id": thread_id,
         },
     }
-    web_job = {
-        "hook_outbox_id": str(uuid4()),
-        "hook_type": "wakeup",
-        "attempts": 1,
-        "created_at": datetime.now(UTC),
-        "payload": {
-            "wakeup_id": w_web_id,
-            "notice": "fire",
-            "seq": 1,
-            "user_id": "u-internal-a",
-            "thread_id": thread_id,
-        },
-    }
 
     async def _fake_job_owed(job_id: str) -> bool:
         if job_id == cos_job["hook_outbox_id"]:
@@ -1462,21 +722,9 @@ async def test_revoked_cos_wakeup_terminated_in_delivery_and_excluded_from_subse
     offer_after_delivery = await inline.wakeup_offer(cos_job)
     assert isinstance(offer_after_delivery, notify_turn.NotOwed)
 
-    # 3. Even if a CoS wakeup fired while A's web turn was already running (not yet ended by delivery),
-    #    wakeup_offer checks origin_channel, terminates the CoS wakeup, and only offers the web wakeup.
+    # 3. Even if the wakeup was not yet ended by delivery, wakeup_offer checks shared access,
+    #    terminates the revoked wakeup, and returns NotOwed.
     ended_wakeups.clear()
-
-    async def _fake_resolve_channel(*args: Any, **kwargs: Any) -> str:
-        return "cos" if kwargs.get("wakeup_id") == w_cos_id else "web"
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "resolve_turn_origin_channel",
-        create_autospec(
-            dalton_sharing.resolve_turn_origin_channel,
-            side_effect=_fake_resolve_channel,
-        ),
-    )
     monkeypatch.setattr(
         read_db,
         "get_wakeup",
@@ -1504,25 +752,18 @@ async def test_revoked_cos_wakeup_terminated_in_delivery_and_excluded_from_subse
     assert isinstance(cos_inline, notify_turn.NotOwed)
     assert w_cos_id in ended_wakeups
 
-    web_inline = await inline.wakeup_offer(web_job)
-    assert getattr(web_inline, "kind", None) == "wakeup"
-    assert getattr(web_inline, "content", None) == "web wakeup line"
-    assert w_web_id not in ended_wakeups
-
 
 @pytest.mark.asyncio
 async def test_merged_wakeups_rechecked_under_start_run_lock_after_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """If B revokes CoS after HTTP entry filtering and before start_run acquires FOR SHARE OF w, lock_run_workspace terminates the CoS wakeup and rejects the turn."""
+    """If B revokes shared access after HTTP entry filtering and before start_run acquires FOR SHARE OF w, lock_run_workspace terminates all wakeup notices and rejects the turn."""
     from src.server.services.wakeups import cancel as wakeup_cancel_mod
 
-    # Step 1: At HTTP entry, both CoS and web are open
+    # Step 1: At HTTP entry, workspace sharing is open
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw"},
+        shared_by_ws={"ws-b": True},
     )
     monkeypatch.setattr(
         ws_db,
@@ -1602,138 +843,38 @@ async def test_merged_wakeups_rechecked_under_start_run_lock_after_entry(
         },
     )
 
-    first_channel = await dalton_sharing.filter_wakeup_notices_by_access(
+    await dalton_sharing.filter_wakeup_notices_by_access(
         thread_id,
         "u-internal-a",
         "ws-b",
         req,
         conn=conn,
     )
-    assert first_channel == "web"
     assert len(req.wakeup["notices"]) == 2
     mock_end_wakeup.assert_not_awaited()
 
-    # Step 2: Before start_run (lock_run_workspace) acquires FOR SHARE OF w, B revokes CoS
+    # Step 2: Before start_run (lock_run_workspace) acquires FOR SHARE OF w, B revokes sharing
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "rw"},
+        shared_by_ws={"ws-b": False},
     )
     notice_ids = dalton_sharing.extract_wakeup_notice_ids(req)
     assert notice_ids == [w_web_id, w_cos_id]
 
-    # Even though first notice's channel is 'web' (still open), lock_run_workspace checks every notice,
-    # terminates the revoked CoS wakeup w_cos_id, and raises ColleagueAccessRevokedError.
+    # lock_run_workspace re-checks sharing under lock, terminates the revoked wakeups,
+    # and raises ColleagueAccessRevokedError.
     with pytest.raises(ColleagueAccessRevokedError):
         await ws_db.lock_run_workspace(
             conn,
             thread_id,
             turn_user_id="u-internal-a",
-            origin_channel=first_channel,
-            is_tail_turn=False,
             wakeup_notice_ids=notice_ids,
         )
-    mock_end_wakeup.assert_awaited_once_with(thread_id, w_cos_id, "disabled")
+    assert mock_end_wakeup.await_count == 2
+    mock_end_wakeup.assert_any_await(thread_id, w_web_id, "disabled")
+    mock_end_wakeup.assert_any_await(thread_id, w_cos_id, "disabled")
 
 
-@pytest.mark.asyncio
-async def test_subagent_report_back_keeps_full_tools_when_unrevoked_and_trims_after_revocation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When sharing is open, a subagent completion report-back turn is admitted with is_tail_turn=False (full tools); after revocation, it is admitted with is_tail_turn=True (spawning tools trimmed)."""
-    from src.server.services import turn_runtime
-
-    thread_id = str(uuid4())
-    thread_meta = {
-        "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"},
-    }
-    report_req = ChatRequest(
-        messages=[{"role": "user", "content": "Subagent k1 completed"}],
-        query_type="system",
-        report_source={"kind": "task", "task_id": "task-valid", "display_id": "k1"},
-    )
-
-    monkeypatch.setattr(
-        ws_db,
-        "get_workspace",
-        create_autospec(
-            ws_db.get_workspace,
-            return_value={
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "is_home": False,
-                "status": "running",
-            },
-        ),
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "resolve_turn_origin_channel",
-        create_autospec(
-            dalton_sharing.resolve_turn_origin_channel,
-            return_value="cos",
-        ),
-    )
-    mock_verify_tail = create_autospec(
-        dalton_sharing.verify_server_tail_turn,
-        return_value=True,
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "verify_server_tail_turn",
-        mock_verify_tail,
-    )
-
-    # 1. While B's CoS sharing is open (cos_rw_enabled=True), normal write access succeeds -> is_tail_turn is False (full tools)
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    ws_open, ch_open, is_tail_open = await dalton_sharing.resolve_colleague_turn_admission(
-        user_id="u-internal-a",
-        workspace_id="ws-b",
-        thread_id=thread_id,
-        request=report_req,
-        thread_meta=thread_meta,
-        is_existing_colleague_thread=True,
-        is_internal=True,
-        is_dispatch=True,
-        requested_workspace_fn=turn_runtime.requested_workspace,
-    )
-    assert ws_open is not None
-    assert ch_open == "cos"
-    assert is_tail_open is False
-    mock_verify_tail.assert_not_awaited()
-
-    # 2. After B revokes CoS sharing (cos_rw_enabled=False), normal write fails with ColleagueAccessRevokedError ->
-    #    verify_server_tail_turn runs and admits the turn with is_tail_turn=True (tail_turn_no_new_work=True)
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    ws_revoked, ch_revoked, is_tail_revoked = (
-        await dalton_sharing.resolve_colleague_turn_admission(
-            user_id="u-internal-a",
-            workspace_id="ws-b",
-            thread_id=thread_id,
-            request=report_req,
-            thread_meta=thread_meta,
-            is_existing_colleague_thread=True,
-            is_internal=True,
-            is_dispatch=True,
-            requested_workspace_fn=turn_runtime.requested_workspace,
-        )
-    )
-    assert ws_revoked is not None
-    assert ch_revoked == "cos"
-    assert is_tail_revoked is True
-    mock_verify_tail.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -1754,9 +895,7 @@ async def test_inline_wakeup_offer_defers_on_permission_query_failure_without_te
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
+        shared_by_ws={"ws-b": False},
     )
 
     thread_id = str(uuid4())
@@ -1834,445 +973,11 @@ async def test_inline_wakeup_offer_defers_on_permission_query_failure_without_te
     mock_render.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_revocation_between_entry_and_start_lock_rechecks_tail_turn_and_trims_tools(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When B revokes access after HTTP entry check and before START lock_run_workspace, a subagent completion report-back is admitted as a tail turn with tools trimmed, while an ordinary new message is rejected."""
-    import harness.agent.agent as agent_mod
-    from harness.agent.middleware.compaction import compact as compact_mod
-    from src.server.services import turn_runtime
-
-    thread_id = str(uuid4())
-    thread_meta = {
-        "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"},
-    }
-    report_req = ChatRequest(
-        messages=[{"role": "user", "content": "Subagent k1 completed"}],
-        query_type="system",
-        report_source={"kind": "task", "task_id": "task-valid", "display_id": "k1"},
-    )
-    normal_req = ChatRequest(
-        messages=[{"role": "user", "content": "Start a new analysis task"}],
-    )
-
-    monkeypatch.setattr(
-        ws_db,
-        "get_workspace",
-        create_autospec(
-            ws_db.get_workspace,
-            return_value={
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "is_home": False,
-                "status": "running",
-            },
-        ),
-    )
-    monkeypatch.setattr(
-        ws_db,
-        "workspace_is_moving",
-        create_autospec(ws_db.workspace_is_moving, return_value=False),
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "resolve_turn_origin_channel",
-        create_autospec(
-            dalton_sharing.resolve_turn_origin_channel,
-            return_value="cos",
-        ),
-    )
-
-    # Step 1: At HTTP entry, B's CoS sharing is still open -> both turns pass entry with is_tail_turn=False
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    _, ch_report, is_tail_entry = await dalton_sharing.resolve_colleague_turn_admission(
-        user_id="u-internal-a",
-        workspace_id="ws-b",
-        thread_id=thread_id,
-        request=report_req,
-        thread_meta=thread_meta,
-        is_existing_colleague_thread=True,
-        is_internal=True,
-        is_dispatch=True,
-        requested_workspace_fn=turn_runtime.requested_workspace,
-    )
-    assert ch_report == "cos"
-    assert is_tail_entry is False
-
-    # Step 2: Before START (lock_run_workspace) acquires FOR SHARE OF w, B revokes CoS sharing
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    executed: list[tuple[str, Any]] = []
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed.append((sql, params))
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        sql, params = executed[-1]
-        if "FROM workspaces w" in sql:
-            return {
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "status": "running",
-                "is_home": False,
-                "thread_user_id": "u-internal-a",
-                "thread_metadata": thread_meta,
-                "side_parent": None,
-                "group_chat": False,
-            }
-        if "FROM subagent_runs sr" in sql and params and params[1] == "task-valid":
-            return {"ok": 1}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    # Subagent completion report-back re-evaluates verify_server_tail_turn under lock, succeeds as a tail turn,
-    # and sets tail_turn_no_new_work=True so spawning tools are trimmed.
-    run_meta: dict[str, Any] = {"origin_channel": "cos"}
-    locked_tail = await ws_db.lock_run_workspace(
-        conn,
-        thread_id,
-        turn_user_id="u-internal-a",
-        origin_channel="cos",
-        is_tail_turn=is_tail_entry,
-        query_type=report_req.query_type,
-        report_source=report_req.report_source,
-        is_internal=True,
-        is_dispatch=True,
-        run_metadata=run_meta,
-    )
-    assert locked_tail is True
-    assert run_meta["tail_turn_no_new_work"] is True
-
-    # Verify tool trimming when building the agent with the promoted tail_turn_no_new_work flag
-    llm = GenericFakeChatModel(messages=iter([]))
-    monkeypatch.setattr(
-        AgentConfig,
-        "get_llm_client",
-        create_autospec(AgentConfig.get_llm_client, return_value=llm),
-    )
-    monkeypatch.setattr(
-        compact_mod,
-        "create_llm",
-        create_autospec(compact_mod.create_llm, return_value=llm),
-    )
-    captured: list[dict[str, Any]] = []
-
-    def _fake_create_agent(_model: Any, **built: Any) -> Any:
-        captured.append(built)
-        graph = create_autospec(CompiledStateGraph, instance=True)
-        graph.with_config.return_value = graph
-        return graph
-
-    monkeypatch.setattr(
-        agent_mod,
-        "create_agent",
-        create_autospec(agent_mod.create_agent, side_effect=_fake_create_agent),
-    )
-    cfg = AgentConfig(
-        llm=LLMConfig(name="gpt-5"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(enable_path_validation=False),
-    )
-    ptc = AgentBuilder(cfg)
-    from harness.core.sandbox.asset_gate import AssetGate
-
-    sandbox = create_autospec(Sandbox, instance=True)
-    sandbox.assets = AssetGate()
-    sandbox.config = cfg.to_core_config()
-    sandbox.working_dir = "/home/daytona"
-    sandbox.layout = SandboxLayout("/home/daytona")
-    sandbox.workspace.return_value = WorkspaceLayout("/home/daytona", "ws-b")
-    sandbox.skills_manifest = None
-    sandbox.livefs = None
-    sandbox.transcripts = None
-    mcp_registry = create_autospec(MCPRegistry(cfg.to_core_config()), instance=True)
-    mcp_registry.connectors = {}
-    mcp_registry.get_all_tools.return_value = {}
-    store = create_autospec(BaseStore, instance=True)
-    project = ProjectContext(workspace_id="ws-b", dir_name="ws-b")
-
-    ptc.build(
-        sandbox=sandbox,
-        mcp_registry=mcp_registry,
-        llm=llm,
-        thread_id="th-12345678",
-        user_id="u-internal-a",
-        store=store,
-        project=project,
-        tail_turn_no_new_work=bool(run_meta.get("tail_turn_no_new_work")),
-    )
-    tail_tools = {t.name for t in captured[-1]["tools"]}
-    tail_mw = {type(m).__name__ for m in captured[-1]["middleware"]}
-    assert "schedule_wakeup" not in tail_tools
-    assert "RunWorkflow" not in tail_tools
-    assert "SubAgentMiddleware" not in tail_mw
-    assert "TaskOutput" in tail_tools
-
-    # Ordinary new message under the same race (entry passed with is_tail_turn=False, B revoked before START) is rejected
-    normal_meta: dict[str, Any] = {"origin_channel": "cos"}
-    with pytest.raises(ColleagueAccessRevokedError):
-        await ws_db.lock_run_workspace(
-            conn,
-            thread_id,
-            turn_user_id="u-internal-a",
-            origin_channel="cos",
-            is_tail_turn=False,
-            query_type=normal_req.query_type,
-            report_source=normal_req.report_source,
-            run_metadata=normal_meta,
-        )
-    assert "tail_turn_no_new_work" not in normal_meta
-
-
-@pytest.mark.asyncio
-async def test_retry_of_interrupted_wakeup_turn_admitted_as_tail_turn_after_revocation_without_ending_wakeup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When an already-admitted wakeup turn fails with worker_lost and B revokes access, A's /retry is admitted as a tail turn without terminating the wakeup, whereas a new wakeup turn is rejected and terminated."""
-    from src.server.services import turn_runtime
-    from src.server.services.wakeups import cancel as wakeup_cancel_mod
-
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "ro"},
-    )
-    monkeypatch.setattr(
-        ws_db,
-        "get_workspace",
-        create_autospec(
-            ws_db.get_workspace,
-            return_value={
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "is_home": False,
-                "status": "running",
-            },
-        ),
-    )
-
-    thread_id = str(uuid4())
-    w_cos_id = str(uuid4())
-    failed_wake_run_id = str(uuid4())
-    thread_meta = {
-        "dispatched_by": {"user_id": "u-internal-a", "channel": "cos"},
-    }
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    executed: list[tuple[str, Any]] = []
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed.append((sql, params))
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        sql, _params = executed[-1]
-        if "SELECT conversation_response_id, status, errors, metadata" in sql:
-            return {
-                "conversation_response_id": failed_wake_run_id,
-                "status": "error",
-                "errors": [{"code": "worker_lost", "message": "worker crashed"}],
-                "metadata": {"origin_channel": "cos"},
-            }
-        if "WHERE r.conversation_response_id = %s" in sql:
-            return {"origin_channel": "cos", "thread_channel": "cos"}
-        if "WHERE w.wakeup_id = %s" in sql:
-            return {"origin_channel": "cos", "thread_channel": "cos"}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    @asynccontextmanager
-    async def _conn_cm(*args: Any, **kwargs: Any):
-        yield conn
-
-    conn.cursor.side_effect = _cursor_cm
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_db_connection",
-        create_autospec(dalton_sharing.get_db_connection, side_effect=_conn_cm),
-    )
-
-    mock_end_wakeup = create_autospec(wakeup_cancel_mod.end_wakeup, return_value=None)
-    monkeypatch.setattr(wakeup_cancel_mod, "end_wakeup", mock_end_wakeup)
-
-    # 1. /retry of the worker_lost wakeup turn reconstructs query_type="wakeup" and wakeup={"v": 1, "notices": [...]}
-    #    with retry_of_run_id=failed_wake_run_id -> admitted as a tail turn (is_tail_turn=True) and wakeup is NOT terminated
-    retry_wake_req = ChatRequest(
-        messages=[{"role": "user", "content": "<wakeup>\ncos timer fired\n</wakeup>"}],
-        query_type="wakeup",
-        wakeup={
-            "v": 1,
-            "notices": [{"wakeup_id": w_cos_id, "reason": "cos timer"}],
-        },
-        retry_of_run_id=failed_wake_run_id,
-    )
-    ws_retry, ch_retry, is_tail_retry = (
-        await dalton_sharing.resolve_colleague_turn_admission(
-            user_id="u-internal-a",
-            workspace_id="ws-b",
-            thread_id=thread_id,
-            request=retry_wake_req,
-            thread_meta=thread_meta,
-            is_existing_colleague_thread=True,
-            is_internal=False,
-            is_dispatch=False,
-            requested_workspace_fn=turn_runtime.requested_workspace,
-        )
-    )
-    assert ws_retry is not None
-    assert ch_retry == "cos"
-    assert is_tail_retry is True
-    assert len(retry_wake_req.wakeup["notices"]) == 1
-    mock_end_wakeup.assert_not_awaited()
-
-    # 2. A newly due wakeup turn (without retry_of_run_id) under the same revocation is rejected and its wakeup is terminated
-    new_wake_req = ChatRequest(
-        messages=[{"role": "user", "content": "<wakeup>\ncos timer fired\n</wakeup>"}],
-        query_type="wakeup",
-        wakeup={
-            "v": 1,
-            "notices": [{"wakeup_id": w_cos_id, "reason": "cos timer"}],
-        },
-    )
-    with pytest.raises(ColleagueAccessRevokedError):
-        await dalton_sharing.resolve_colleague_turn_admission(
-            user_id="u-internal-a",
-            workspace_id="ws-b",
-            thread_id=thread_id,
-            request=new_wake_req,
-            thread_meta=thread_meta,
-            is_existing_colleague_thread=True,
-            is_internal=True,
-            is_dispatch=True,
-            requested_workspace_fn=turn_runtime.requested_workspace,
-        )
-    mock_end_wakeup.assert_awaited_once_with(thread_id, w_cos_id, "disabled")
 
 
 
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("errors", "checks_each_notice"),
-    [(["timeout"], True), (["worker_lost"], False)],
-)
-async def test_start_lock_skips_per_notice_check_only_for_a_resumable_retry(
-    monkeypatch: pytest.MonkeyPatch, errors: list[str], checks_each_notice: bool
-) -> None:
-    """An ordinary retry of a merged web+cos wakeup is new work: inside the
-    START lock every notice's channel is re-checked, so cos revoked between the
-    entry check and START stops it even though web stays writable. Only a
-    ledger-verified resumable retry skips that and is re-admitted as the run it
-    continues."""
-    _setup_roles(
-        monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": False},
-        web_sharing_by_ws={"ws-b": "rw"},
-    )
-    thread_id = str(uuid4())
-    retried_run_id = str(uuid4())
-
-    cursor = create_autospec(psycopg.AsyncCursor, instance=True)
-    executed: list[tuple[str, Any]] = []
-
-    async def _fake_execute(sql: str, params: Any = None) -> None:
-        executed.append((sql, params))
-
-    async def _fake_fetchone() -> dict[str, Any] | None:
-        sql, _params = executed[-1]
-        if "FROM conversation_responses" in sql:
-            return {
-                "conversation_response_id": retried_run_id,
-                "status": "error",
-                "errors": errors,
-                "metadata": {"origin_channel": "web"},
-            }
-        if "FROM workspaces w" in sql:
-            return {
-                "workspace_id": "ws-b",
-                "user_id": "u-internal-b",
-                "name": "TSMC Workspace",
-                "status": "running",
-                "is_home": False,
-                "thread_user_id": "u-internal-a",
-                "thread_metadata": {
-                    "dispatched_by": {"user_id": "u-internal-a", "channel": "web"}
-                },
-                "side_parent": None,
-                "group_chat": False,
-            }
-        if "AS moving" in sql:
-            return {"moving": False}
-        return None
-
-    cursor.execute.side_effect = _fake_execute
-    cursor.fetchone.side_effect = _fake_fetchone
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-
-    @asynccontextmanager
-    async def _cursor_cm(*args: Any, **kwargs: Any):
-        yield cursor
-
-    conn.cursor.side_effect = _cursor_cm
-
-    per_notice = create_autospec(
-        dalton_sharing.verify_locked_wakeup_notices,
-        side_effect=ColleagueAccessRevokedError(),
-    )
-    monkeypatch.setattr(dalton_sharing, "verify_locked_wakeup_notices", per_notice)
-
-    call = ws_db.lock_run_workspace(
-        conn,
-        thread_id,
-        turn_user_id="u-internal-a",
-        origin_channel="web",
-        is_tail_turn=False,
-        wakeup_notice_ids=["w-web", "w-cos"],
-        query_type="wakeup",
-        retry_of_run_id=retried_run_id,
-    )
-    if checks_each_notice:
-        with pytest.raises(ColleagueAccessRevokedError):
-            await call
-        per_notice.assert_awaited_once()
-    else:
-        await call
-        per_notice.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2348,9 +1053,7 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "hidden"},
+        shared_by_ws={"ws-b": False},
     )
     thread_id = str(uuid4())
     run_id = str(uuid4())
@@ -2401,6 +1104,11 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
         "list_for_thread",
         create_autospec(cr_db.list_for_thread, return_value=[]),
     )
+    monkeypatch.setattr(
+        cr_db,
+        "get_thread_command",
+        create_autospec(cr_db.get_thread_command, return_value=None),
+    )
     # DALTON-HOOK(colleague-dispatch): upstream #748 moved feedback DB calls into services.feedback (threads_feedback.ratings).
     monkeypatch.setattr(
         threads_feedback.ratings,
@@ -2435,7 +1143,8 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
     assert seen_res_b.last_seen_run_seq == 0
     assert stamp_mock.await_count == 0
 
-    # Thread creator A calling POST /seen DOES call stamp_thread_seen
+    # Thread creator A calling POST /seen DOES call stamp_thread_seen (requires shared=True under single-switch rule)
+    _setup_roles(monkeypatch, shared_by_ws={"ws-b": True})
     seen_res_a = await threads_crud.mark_thread_seen(
         thread_id,
         threads_crud.ThreadSeenRequest(run_id=run_id),
@@ -2532,9 +1241,7 @@ async def test_delegate_to_analyst_cleans_up_precreated_colleague_thread_and_sur
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "hidden"},
+        shared_by_ws={"ws-b": True, "22222222-2222-4222-8222-222222222222": True},
     )
     from src.config import settings as app_settings
 
@@ -2630,9 +1337,7 @@ async def test_context_menu_backend_guards_across_four_identities(
 
     _setup_roles(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-internal-b": True},
-        web_sharing_by_ws={"ws-b": "rw"},
+        shared_by_ws={"ws-b": True},
     )
 
     own_thread_id = "11111111-1111-4111-8111-111111111111"

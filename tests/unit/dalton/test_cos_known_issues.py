@@ -172,19 +172,9 @@ def _patch_sharing_env(
         create_autospec(dalton_auth_mod.is_dalton_supabase_auth_enabled, return_value=True),
     )
     monkeypatch.setattr(
-        dalton_settings_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings_mod.is_colleague_dispatch_enabled, return_value=False),
-    )
-    monkeypatch.setattr(
         sharing_mod,
         "_sharing_auth_enabled",
         create_autospec(sharing_mod._sharing_auth_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        sharing_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=False),
     )
     monkeypatch.setattr(
         sharing_mod,
@@ -221,6 +211,7 @@ def _patch_sharing_env(
             sharing_mod.get_workspace_sharing,
             return_value={
                 "workspace_id": NORMAL_WS_ID,
+                "shared": cos_access == "rw" or web_access == "rw",
                 "cos_access": cos_access,
                 "web_access": web_access,
                 "updated_by": OWNER_ID,
@@ -349,21 +340,11 @@ class TestHomeStandInRefusal:
 
         # Denied: non-owner (even PM!) accessing stand-in gets exact same 404 as missing
         with pytest.raises(HTTPException) as exc_missing:
-            await sharing_mod.require_workspace_access(
-                MISSING_WS_ID, COLLEAGUE_ID, channel="cos", need="read"
-            )
+            await sharing_mod.require_workspace_access(MISSING_WS_ID, COLLEAGUE_ID)
         with pytest.raises(HTTPException) as exc_stand_in_cos:
-            await sharing_mod.require_workspace_access(
-                STAND_IN_WS_ID, COLLEAGUE_ID, channel="cos", need="read"
-            )
-        with pytest.raises(HTTPException) as exc_stand_in_web:
-            await sharing_mod.require_workspace_access(
-                STAND_IN_WS_ID, COLLEAGUE_ID, channel="web", need="read"
-            )
+            await sharing_mod.require_workspace_access(STAND_IN_WS_ID, COLLEAGUE_ID)
         assert exc_stand_in_cos.value.status_code == exc_missing.value.status_code == 404
         assert exc_stand_in_cos.value.detail == exc_missing.value.detail
-        assert exc_stand_in_web.value.status_code == 404
-        assert exc_stand_in_web.value.detail == exc_missing.value.detail
 
         # Denied: can_edit helpers reject stand-in even for owner/PM
         assert sharing_mod.can_edit_workspace_sharing(STAND_IN_WS_ROW, COLLEAGUE_ID) is False
@@ -397,13 +378,9 @@ class TestHomeStandInRefusal:
             assert exc_ep.value.detail == "Workspace not found"
 
         # Normal sharing works: colleague reads normal shared workspace & owner still accesses own stand-in
-        ws_ok = await sharing_mod.require_workspace_access(
-            NORMAL_WS_ID, COLLEAGUE_ID, channel="cos", need="read"
-        )
+        ws_ok = await sharing_mod.require_workspace_access(NORMAL_WS_ID, COLLEAGUE_ID)
         assert ws_ok["workspace_id"] == NORMAL_WS_ID
-        own_stand_in = await sharing_mod.require_workspace_access(
-            STAND_IN_WS_ID, OWNER_ID, channel="web", need="read"
-        )
+        own_stand_in = await sharing_mod.require_workspace_access(STAND_IN_WS_ID, OWNER_ID)
         assert own_stand_in["workspace_id"] == STAND_IN_WS_ID
 
     @pytest.mark.asyncio
@@ -417,7 +394,7 @@ class TestHomeStandInRefusal:
             CUR_WS_ID: COLLEAGUE_CUR_WS_ROW,
             HOME_WS_ID: COLLEAGUE_HOME_ROW,
         }
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="ro", web_access="ro")
+        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="rw")
 
         monkeypatch.setattr(
             persistence_file_mod.FilePersistenceService,
@@ -775,19 +752,7 @@ class TestHomeStandInRefusal:
             STAND_IN_WS_ID: STAND_IN_WS_ROW,
             NORMAL_WS_ID: NORMAL_SHARED_WS_ROW,
         }
-        orig_dispatch_enabled = dalton_settings_mod.is_colleague_dispatch_enabled
-        orig_user_cos_sharing = sharing_mod.get_user_cos_sharing
         _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="hidden")
-        monkeypatch.setattr(
-            sharing_mod,
-            "is_colleague_dispatch_enabled",
-            create_autospec(orig_dispatch_enabled, return_value=True),
-        )
-        monkeypatch.setattr(
-            sharing_mod,
-            "get_user_cos_sharing",
-            create_autospec(orig_user_cos_sharing, return_value={"cos_rw_enabled": True}),
-        )
 
         # Partial dict omitting "config" must query DB and still return 404 (not assume non-stand-in)
         partial_stand_in = {
@@ -796,9 +761,7 @@ class TestHomeStandInRefusal:
             "status": "running",
         }
         with pytest.raises(HTTPException) as exc_partial_sharing:
-            await sharing_mod.require_workspace_access(
-                partial_stand_in, COLLEAGUE_ID, channel="cos", need="read"
-            )
+            await sharing_mod.require_workspace_access(partial_stand_in, COLLEAGUE_ID)
         assert exc_partial_sharing.value.status_code == 404
         assert exc_partial_sharing.value.detail == "Workspace not found"
 
@@ -829,15 +792,15 @@ class TestHomeStandInRefusal:
 
         with pytest.raises(HTTPException) as exc_missing_t:
             await sharing_mod.require_thread_access(
-                "t-does-not-exist", COLLEAGUE_ID, channel="web", need="read"
+                "t-does-not-exist", COLLEAGUE_ID, need="read"
             )
         with pytest.raises(HTTPException) as exc_standin_web_t:
             await sharing_mod.require_thread_access(
-                "t-standin-cross", COLLEAGUE_ID, channel="web", need="read"
+                "t-standin-cross", COLLEAGUE_ID, need="read"
             )
         with pytest.raises(HTTPException) as exc_hidden_ws_t:
             await sharing_mod.require_thread_access(
-                "t-hidden-normal", COLLEAGUE_ID, channel="web", need="read"
+                "t-hidden-normal", COLLEAGUE_ID, need="read"
             )
         assert exc_missing_t.value.status_code == 404
         assert exc_missing_t.value.detail == "Thread not found"
@@ -848,12 +811,11 @@ class TestHomeStandInRefusal:
         assert exc_hidden_ws_t.value.detail == "Thread not found"
 
     @pytest.mark.asyncio
-    async def test_partial_dict_refetch_missing_returns_404_and_runs_after_hidden_and_ro(
+    async def test_partial_dict_refetch_missing_returns_404_and_runs_after_hidden(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """R4 item 3: missing DB row on refetch returns 404 (not stale dict), and
-        refetch runs after hidden (404) and ro+write (403) so timeouts never turn
-        existing 404/403 refusals into 503."""
+        refetch runs after unshared (404) so timeouts never turn existing refusals into 503."""
         partial_ws = {
             "workspace_id": NORMAL_WS_ID,
             "user_id": OWNER_ID,
@@ -866,13 +828,11 @@ class TestHomeStandInRefusal:
         # 1) Refetch returns None (deleted workspace) -> uniform 404, not authorized
         _patch_sharing_env(monkeypatch, {}, cos_access="rw", web_access="rw")
         with pytest.raises(HTTPException) as exc_gone:
-            await sharing_mod.require_workspace_access(
-                partial_ws, COLLEAGUE_ID, channel="cos", need="read"
-            )
+            await sharing_mod.require_workspace_access(partial_ws, COLLEAGUE_ID)
         assert exc_gone.value.status_code == 404
         assert exc_gone.value.detail == "Workspace not found"
 
-        # 2) hidden workspace -> returns 404 without calling get_workspace (even if DB times out)
+        # 2) unshared workspace -> returns 404 without calling get_workspace (even if DB times out)
         monkeypatch.setattr(
             sharing_mod,
             "get_workspace_sharing",
@@ -880,6 +840,7 @@ class TestHomeStandInRefusal:
                 orig_get_sharing,
                 return_value={
                     "workspace_id": NORMAL_WS_ID,
+                    "shared": False,
                     "cos_access": "hidden",
                     "web_access": "hidden",
                     "updated_by": OWNER_ID,
@@ -892,39 +853,10 @@ class TestHomeStandInRefusal:
         )
         monkeypatch.setattr(ws_db_mod, "get_workspace", timeout_get_ws)
         with pytest.raises(HTTPException) as exc_hidden:
-            await sharing_mod.require_workspace_access(
-                partial_ws, COLLEAGUE_ID, channel="web", need="read"
-            )
+            await sharing_mod.require_workspace_access(partial_ws, COLLEAGUE_ID)
         assert exc_hidden.value.status_code == 404
         assert exc_hidden.value.detail == "Workspace not found"
         timeout_get_ws.assert_not_awaited()
-
-        # 3) ro workspace with need="write" -> returns 403 without calling get_workspace
-        monkeypatch.setattr(
-            sharing_mod,
-            "get_workspace_sharing",
-            create_autospec(
-                orig_get_sharing,
-                return_value={
-                    "workspace_id": NORMAL_WS_ID,
-                    "cos_access": "ro",
-                    "web_access": "ro",
-                    "updated_by": OWNER_ID,
-                    "updated_at": None,
-                },
-            ),
-        )
-        timeout_get_ws_ro = create_autospec(
-            orig_get_ws, side_effect=TimeoutError("db timeout")
-        )
-        monkeypatch.setattr(ws_db_mod, "get_workspace", timeout_get_ws_ro)
-        with pytest.raises(HTTPException) as exc_ro:
-            await sharing_mod.require_workspace_access(
-                partial_ws, COLLEAGUE_ID, channel="web", need="write"
-            )
-        assert exc_ro.value.status_code == 403
-        assert exc_ro.value.detail == "Forbidden"
-        timeout_get_ws_ro.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_shared_workspaces_access_decides_from_the_row_without_a_lookup(
@@ -1018,17 +950,16 @@ class TestHomeStandInRefusal:
         # Direct require_thread_access (with and without owner_id shortcut)
         with pytest.raises(HTTPException) as exc_missing:
             await sharing_mod.require_thread_access(
-                "t-nonexistent", COLLEAGUE_ID, channel="web", need="read"
+                "t-nonexistent", COLLEAGUE_ID, need="read"
             )
         with pytest.raises(HTTPException) as exc_off:
             await sharing_mod.require_thread_access(
-                "t-legacy-standin", COLLEAGUE_ID, channel="web", need="read"
+                "t-legacy-standin", COLLEAGUE_ID, need="read"
             )
         with pytest.raises(HTTPException) as exc_off_owner_hint:
             await sharing_mod.require_thread_access(
                 "t-legacy-standin",
                 COLLEAGUE_ID,
-                channel="web",
                 need="read",
                 owner_id=COLLEAGUE_ID,
             )
@@ -1152,7 +1083,7 @@ class TestUnifiedSensitivePathFilter:
             CUR_WS_ID: COLLEAGUE_CUR_WS_ROW,
             HOME_WS_ID: COLLEAGUE_HOME_ROW,
         }
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="ro", web_access="ro")
+        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="rw")
 
         tree = [
             {"path": "reports/q3.md"},
@@ -1981,7 +1912,7 @@ class TestCopyFileRevocationAtomicity:
             call_id="tc-a-dest-revoked",
         )
         assert _cmd_payload(cmd_dest_revoked)["success"] is False
-        assert "只读权限" in _cmd_payload(cmd_dest_revoked)["error"]
+        assert "workspace not found" in _cmd_payload(cmd_dest_revoked)["error"]
         cmds_dest = [
             c.kwargs["command"] for c in dest_sandbox.execute_bash_command.await_args_list
         ]
