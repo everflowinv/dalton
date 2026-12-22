@@ -416,12 +416,13 @@ async def verify_caller_token_live(
         return None
 
     uid = claims["user"]
-    clamped_tier = await _clamp_live_tier_for_user(uid, claims["tier"], pool=pool)
+    raw_tier = claims["tier"]
+    clamped_tier = await _clamp_live_tier_for_user(uid, raw_tier, pool=pool)
     claims["tier"] = clamped_tier
 
     quota_uid = claims["quota_user"]
-    if quota_uid == uid:
-        claims["quota_tier"] = clamp_caller_tier(claims["quota_tier"], clamped_tier)
+    if quota_uid == uid and claims["quota_tier"] == raw_tier:
+        claims["quota_tier"] = clamped_tier
     else:
         claims["quota_tier"] = await _clamp_live_tier_for_user(
             quota_uid, claims["quota_tier"], pool=pool
