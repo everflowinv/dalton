@@ -370,10 +370,13 @@ class World:
             world.retired.append("archives")
             world.dropped_archives.extend(keys)
 
-        async def _rows(c: Any, **kw: Any) -> dict[str, int]:
+        async def _rows(c: Any, **kw: Any) -> dict[str, Any]:
             world.retired.append("rows")
             world.retire_rows_calls.append(kw)
-            return {"users_deleted": 1}
+            return {
+                "users_deleted": 1,
+                "drive_spaces": {"moved_files": 0, "aborted_uploads": 0, "target_space_id": None},
+            }
 
         async def _done(c: Any, **kw: Any) -> dict[str, Any] | None:
             if not _ours(kw["expected_attempt_gen"]):
@@ -1043,6 +1046,8 @@ async def test_retire_freezes_the_plan_then_deletes_in_order_and_completes(
     (rows,) = world.retire_rows_calls
     assert rows == {
         "target_user_id": TARGET,
+        "actor_user_id": ADMIN,
+        "member_label": TARGET,
         "workspace_ids": ["ws-stand-in"],
         "thread_ids": ["t-personal"],
         "automation_ids": ["auto-deleted"],
@@ -1052,7 +1057,11 @@ async def test_retire_freezes_the_plan_then_deletes_in_order_and_completes(
     done = world.row["summary_json"]["retire_source_user"]
     assert done["sandbox_results"] == {"comp-1": "retired"}
     assert done["threads"] == 1
-    assert done["drive_spaces"] == "skipped_until_drive_on"
+    assert done["drive_spaces"] == {
+        "moved_files": 0,
+        "aborted_uploads": 0,
+        "target_space_id": None,
+    }
     transfer_mod.delete_supabase_user.assert_not_awaited()
     transfer_mod.publish_member_removal_changed.assert_awaited_once_with(TARGET)
 
