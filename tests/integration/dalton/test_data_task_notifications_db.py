@@ -1161,7 +1161,6 @@ async def test_unbound_admin_group_delivery_workspace_gate_and_real_vault_startu
                 return await cur.fetchone()
 
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", SERVICE_TOKEN)
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "false")
     for mod in (dtn_db, cg_db, vault_db, roles_mod):
         monkeypatch.setattr(
             mod,

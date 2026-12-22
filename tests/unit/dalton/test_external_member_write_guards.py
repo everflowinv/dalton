@@ -324,14 +324,6 @@ def test_capability_registry_decision_11() -> None:
         is CORE_CAPABILITY
     )
     assert (
-        DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "get_user_sharing_settings_endpoint")]
-        is CORE_CAPABILITY
-    )
-    assert (
-        DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "update_user_sharing_settings_endpoint")]
-        == CapabilityId.COLLEAGUE_SHARING
-    )
-    assert (
         DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "get_user_settings_endpoint")]
         == CapabilityId.CONVERSATION_ARCHIVE
     )

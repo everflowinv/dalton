@@ -31,14 +31,12 @@ def _set_profile_mode(
     profile: str = "core",
     auth_mode: str = "local",
     colleague_sharing: bool = False,
-    dispatch: bool = False,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_PROFILE", profile)
     monkeypatch.setenv("APP_ENV", "" if profile == "everflow" else profile)
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "1" if colleague_sharing else "0")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1" if dispatch else "0")
 
 
 def _make_wa_stub():
@@ -109,7 +107,7 @@ async def test_demoted_external_member_gets_404_not_thread_only_on_workspace_det
     """In Core local mode with sharing and dispatch enabled, a user who started a thread
     in owner-b's workspace and was later demoted to external must get 404 (no thread_only)."""
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws_id = "22222222-2222-4222-8222-222222222222"
     ws = {"workspace_id": ws_id, "user_id": "owner-b", "name": "Secret", "status": "running", "config": {}}
@@ -274,7 +272,7 @@ async def test_full_delete_route_local_sharing_on(
 ) -> None:
     """Call real DELETE /{workspace_id}/files route under the single ``shared`` switch."""
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws_id = "22222222-2222-4222-8222-222222222222"
     ws_row = {

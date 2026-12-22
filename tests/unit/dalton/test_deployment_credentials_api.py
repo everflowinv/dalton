@@ -279,7 +279,6 @@ def _clean_deployment_env(monkeypatch: pytest.MonkeyPatch):
         "DALTON_ASSIST_FALLBACK_MODEL",
         "DALTON_BUDGET_GATE",
         "DALTON_ARTIFACT_PUBLISHING_ENABLED",
-        "DALTON_COLLEAGUE_DISPATCH_ENABLED",
         "DALTON_CAP_COLLEAGUE_SHARING",
         "DALTON_CAP_CONVERSATION_ARCHIVE",
         "DALTON_CAP_TRANSCRIPTION",
@@ -562,7 +561,7 @@ class TestReadWriteValidationAndConflicts:
             # 10 B1 (6 creds + 4 personal connector caps) + 26 B2 (excludes Core-only DALTON_INVITE_EMAIL_DOMAIN) + 13 B3
             # + 13 default active LLM + 1 archive cap + 8 embedding (archive default ON in Everflow)
             # + 1 transcription cap = 72; FMP_API_KEY comes with the finance pack
-            assert len(data0["fields"]) == (72 if runs("finance") else 71)
+            assert len(data0["fields"]) == (71 if runs("finance") else 70)
             assert all(f["owner_enabled"] is True and isinstance(f["owner"], dict) for f in data0["fields"])
 
             # Write all 6 B1 credentials in one atomic request
@@ -1938,7 +1937,7 @@ class TestDeploymentCredentialProbes:
 class TestBatch2DeploymentCredentials:
     """Comprehensive Step 2a tests covering Batch 2 catalog,
     Firecrawl key pool, cloud sandbox validation, plugin marketplace URL/rebind rules,
-    colleague dispatch capability prerequisite, APNs PEM validation, and all 10 probes.
+    APNs PEM validation, and all 10 probes.
     """
 
     def _setup_batch2_env(
@@ -2039,14 +2038,12 @@ class TestBatch2DeploymentCredentials:
         body = res.json()
         field_names = {f["name"] for f in body["fields"]}
 
-        # Core profile includes Core-only DALTON_INVITE_EMAIL_DOMAIN and omits
-        # DALTON_COLLEAGUE_DISPATCH_ENABLED while COLLEAGUE_SHARING is off.
+        # Core profile includes Core-only DALTON_INVITE_EMAIL_DOMAIN.
         assert "DALTON_CAP_GOOGLE_CALENDAR" in field_names
         assert "DALTON_GOOGLE_OAUTH_CLIENT_ID" in field_names
         assert "DALTON_FEISHU_ENCRYPT_KEY" in field_names
         assert ("FMP_API_KEY" in field_names) is runs("finance")
         assert "DALTON_INVITE_EMAIL_DOMAIN" in field_names
-        assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in field_names
 
         # Everflow profile hides Core-only DALTON_INVITE_EMAIL_DOMAIN
         monkeypatch.setenv("DALTON_PROFILE", "everflow")
@@ -2077,9 +2074,8 @@ class TestBatch2DeploymentCredentials:
         assert res_ef.status_code == 200
         ef_names = {f["name"] for f in res_ef.json()["fields"]}
         assert "DALTON_INVITE_EMAIL_DOMAIN" not in ef_names
-        assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" in ef_names
         assert "DALTON_GOOGLE_OAUTH_CLIENT_ID" in ef_names
-        assert len(ef_names) == (72 if runs("finance") else 71)
+        assert len(ef_names) == (71 if runs("finance") else 70)
 
     def test_batch2_local_validators_and_apns_pem_check(
         self, monkeypatch: pytest.MonkeyPatch
@@ -2503,131 +2499,6 @@ class TestBatch2DeploymentCredentials:
         )
         assert r_orphan.status_code == 422
         assert _err_map(r_orphan)["PLUGIN_MARKETPLACE_URL"] == "incomplete_credential_group"
-
-    def test_colleague_dispatch_requires_colleague_sharing_capability(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Under core profile, COLLEAGUE_SHARING defaults to False -> PUT refused
-        client, _ = self._setup_batch2_env(monkeypatch, profile="core")
-        res = client.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_COLLEAGUE_DISPATCH_ENABLED": "true"},
-            },
-        )
-        assert res.status_code == 422
-        errors_map = {e["setting_name"]: e["reason"] for e in res.json()["errors"]}
-        assert errors_map["DALTON_COLLEAGUE_DISPATCH_ENABLED"] == "prerequisite_capability_disabled"
-
-        # Under everflow profile, COLLEAGUE_SHARING defaults to True -> PUT succeeds
-        monkeypatch.setenv("DALTON_PROFILE", "everflow")
-        res_ok = client.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_COLLEAGUE_DISPATCH_ENABLED": "true"},
-            },
-        )
-        assert res_ok.status_code == 200
-
-    def test_restore_default_sharing_also_restores_dispatch_when_default_is_off(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Core: sharing defaults off, so restoring it also restores the saved dispatch switch.
-        client, store = self._setup_batch2_env(
-            monkeypatch,
-            profile="core",
-            rows={
-                "DALTON_CAP_COLLEAGUE_SHARING": "true",
-                "DALTON_COLLEAGUE_DISPATCH_ENABLED": "true",
-            },
-        )
-        res = client.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_CAP_COLLEAGUE_SHARING": None},
-            },
-        )
-        assert res.status_code == 200
-        assert set(res.json()["changed"]) == {
-            "DALTON_CAP_COLLEAGUE_SHARING",
-            "DALTON_COLLEAGUE_DISPATCH_ENABLED",
-        }
-        assert "DALTON_CAP_COLLEAGUE_SHARING" not in store.rows
-        assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in store.rows
-
-        # Everflow: sharing defaults on, so the saved dispatch switch stays.
-        client_ef, store_ef = self._setup_batch2_env(
-            monkeypatch,
-            profile="everflow",
-            rows={
-                "DALTON_CAP_COLLEAGUE_SHARING": "true",
-                "DALTON_COLLEAGUE_DISPATCH_ENABLED": "true",
-            },
-        )
-        res_ef = client_ef.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_CAP_COLLEAGUE_SHARING": None},
-            },
-        )
-        assert res_ef.status_code == 200
-        assert res_ef.json()["changed"] == ["DALTON_CAP_COLLEAGUE_SHARING"]
-        assert store_ef.rows["DALTON_COLLEAGUE_DISPATCH_ENABLED"] == "true"
-
-    def test_restore_default_sharing_already_off_clears_saved_dispatch_false(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Core: sharing saved off and dispatch saved false; restoring sharing clears both.
-        client, store = self._setup_batch2_env(
-            monkeypatch,
-            profile="core",
-            rows={
-                "DALTON_CAP_COLLEAGUE_SHARING": "false",
-                "DALTON_COLLEAGUE_DISPATCH_ENABLED": "false",
-            },
-        )
-        res = client.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_CAP_COLLEAGUE_SHARING": None},
-            },
-        )
-        assert res.status_code == 200, res.text
-        assert set(res.json()["changed"]) == {
-            "DALTON_CAP_COLLEAGUE_SHARING",
-            "DALTON_COLLEAGUE_DISPATCH_ENABLED",
-        }
-        assert "DALTON_CAP_COLLEAGUE_SHARING" not in store.rows
-        assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in store.rows
-
-    def test_restore_default_sharing_keeps_env_held_dispatch_row(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Dispatch held by the server environment keeps its saved row.
-        client, store = self._setup_batch2_env(
-            monkeypatch,
-            profile="core",
-            rows={
-                "DALTON_CAP_COLLEAGUE_SHARING": "true",
-                "DALTON_COLLEAGUE_DISPATCH_ENABLED": "false",
-            },
-            env_at_start={"DALTON_COLLEAGUE_DISPATCH_ENABLED": "false"},
-        )
-        res = client.put(
-            ENDPOINT,
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_CAP_COLLEAGUE_SHARING": None},
-            },
-        )
-        assert res.status_code == 200, res.text
-        assert res.json()["changed"] == ["DALTON_CAP_COLLEAGUE_SHARING"]
-        assert store.rows["DALTON_COLLEAGUE_DISPATCH_ENABLED"] == "false"
 
     def test_all_ten_batch2_probes_with_autospec_doubles_and_zero_secret_leak(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

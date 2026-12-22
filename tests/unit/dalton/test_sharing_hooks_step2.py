@@ -22,14 +22,12 @@ def _set_profile_mode(
     profile: str = "core",
     auth_mode: str = "local",
     colleague_sharing: bool = False,
-    dispatch: bool = False,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_PROFILE", profile)
     monkeypatch.setenv("APP_ENV", "" if profile == "everflow" else profile)
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "1" if colleague_sharing else "0")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1" if dispatch else "0")
 
 
 @pytest.mark.asyncio
@@ -39,7 +37,7 @@ async def test_foreign_thread_write_external_member_gets_404_when_sharing_off(
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -72,7 +70,7 @@ async def test_foreign_thread_write_personal_private_gets_404_when_sharing_off(
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -98,7 +96,7 @@ async def test_foreign_thread_write_local_sharing_on_single_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -121,7 +119,7 @@ async def test_colleague_turn_workspace_local_sharing_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws = {"workspace_id": "ws-b", "user_id": "owner-b", "config": {}}
     req_ws_stub = create_autospec(dalton_sharing.require_workspace_access, return_value=ws)
@@ -136,7 +134,7 @@ async def test_colleague_turn_workspace_revoked_maps_existing_thread_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws = {"workspace_id": "ws-b", "user_id": "owner-b", "config": {}}
     monkeypatch.setattr(
@@ -161,7 +159,7 @@ async def test_verify_locked_colleague_access_blocks_when_sharing_off(
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     conn = create_autospec(psycopg.AsyncConnection, instance=True)
     ws: dict[str, Any] = {
@@ -214,7 +212,7 @@ async def test_external_member_404_via_real_routes_when_sharing_off(
     from src.server.services.runs import admission as runs_admission
 
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=False
     )
     thread_id = "11111111-1111-4111-8111-111111111111"
     foreign_meta = {
@@ -328,7 +326,7 @@ async def test_lock_run_workspace_real_entrypoint_blocks_when_sharing_off(
     from src.server.database import workspace as ws_db
 
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     ws_id = "22222222-2222-4222-8222-222222222222"
     thread_id = "11111111-1111-4111-8111-111111111111"

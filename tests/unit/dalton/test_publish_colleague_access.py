@@ -99,7 +99,6 @@ def _install_real_access_chain(
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_ALLOWED_EMAILS", TEAM_EMAILS)
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "0")
     monkeypatch.setenv("DALTON_PM_USER_IDS", PM_USER_ID)
     from tests.unit.dalton.conftest import wire_db_roster_doubles
 

@@ -40,14 +40,12 @@ def _set_profile_mode(
     profile: str = "core",
     auth_mode: str = "local",
     colleague_sharing: bool = False,
-    dispatch: bool = False,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_PROFILE", profile)
     monkeypatch.setenv("APP_ENV", "" if profile == "everflow" else profile)
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "1" if colleague_sharing else "0")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1" if dispatch else "0")
 
 
 def _autospec_db_pool(executed: list[tuple[str, Any]]):
@@ -355,7 +353,7 @@ async def test_authorize_workspace_read_for_listing_local_sharing_and_dispatch(
 
     # Sharing on + unshared workspace (404) -> propagates 404 (no creator thread_only listing)
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     monkeypatch.setattr(
         dalton_sharing,

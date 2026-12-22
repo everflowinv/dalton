@@ -182,6 +182,10 @@ async def _seed(live_conn: Any) -> SimpleNamespace:
         await _user(cur, s.other_holder, None, holder=True)
         await _workspace(cur, s.own_ws, s.target, "Research")
         await _workspace(cur, s.admin_ws, s.admin, "Research")
+        await cur.execute(
+            "INSERT INTO dalton_workspace_sharing (workspace_id, shared) VALUES (%s::uuid, TRUE)",
+            (s.admin_ws,),
+        )
         await _workspace(cur, s.home, s.target, "Home", status="unbound")
         await _workspace(cur, s.colleague_ws, s.colleague, "Desk")
         await _workspace(cur, s.shared_ws, s.holder, "Semis", status="running")

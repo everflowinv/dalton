@@ -1379,7 +1379,7 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
 
     # Case 3 (r3 Item 4): automation migrated to caller's own live workspace
     # while colleague workspace stays soft-deleted -> MUST NOT pair the new
-    # workspace ID with the old readable thread (workspace_id stays None).
+    # workspace ID with the old thread (both IDs stay None).
     comp_a = await create_computer(
         uid_a,
         kind="docker",
@@ -1402,5 +1402,5 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
     rows_migrated, _ = await exec_db.list_executions(uid_a, limit=20)
     by_id_migrated = {str(r["automation_execution_id"]): r for r in rows_migrated}
     assert exec_id in by_id_migrated
-    assert str(by_id_migrated[exec_id]["conversation_thread_id"]) == thread_id
+    assert by_id_migrated[exec_id]["conversation_thread_id"] is None
     assert by_id_migrated[exec_id]["workspace_id"] is None

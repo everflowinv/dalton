@@ -1577,7 +1577,6 @@ class TestCosForeignWorkspaceThreadIsolation:
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         settings_mod.get_dalton_config.cache_clear()
 
         ext_ws_id = "11111111-1111-4111-8111-111111111111"
@@ -1867,7 +1866,6 @@ class TestCosForeignWorkspaceThreadIsolation:
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         settings_mod.get_dalton_config.cache_clear()
 
         ext_ws_id = "11111111-1111-4111-8111-111111111111"

@@ -1756,8 +1756,7 @@ async def test_ch1_dm_default_home_switch_new_main_ambiguous_and_real_permission
 
     # Configure real internal team roles so real `get_user_tier`, `dalton_sharing`, and `_get_writable_workspace_names` run without mocks
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
-    monkeypatch.setenv("DALTON_SUPABASE_AUTH_ENABLED", "true")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
 
     ws_cn = uuid4()
     ws_dup_1 = uuid4()
@@ -2469,7 +2468,6 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
 
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
 
     ws_upper = str(uuid4())
     ws_lower = str(uuid4())
@@ -4404,7 +4402,7 @@ async def _seed_real_http_e2e_fixture(
     """Seed users, workspaces (Chinese + space, duplicate names, literal 'main', private B), bindings, and default notification settings."""
     service_token = "0123456789abcdef0123456789abcdef_real_http_token"
     os.environ["INTERNAL_SERVICE_TOKEN"] = service_token
-    os.environ["DALTON_COLLEAGUE_DISPATCH_ENABLED"] = "true"
+    os.environ["DALTON_AUTH_MODE"] = "supabase"
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
 
     ws_cn = str(uuid4())
@@ -4541,7 +4539,6 @@ async def test_ch1_harness_thread_routes_keep_access_workspace_and_run_checks(
     ws_a1 = db_env["ws_a1"]
     ws_a2 = db_env["ws_a2"]
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
 
     tid_idle = str(uuid4())

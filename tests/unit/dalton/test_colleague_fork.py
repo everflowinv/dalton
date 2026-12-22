@@ -507,7 +507,6 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_ALLOWED_EMAILS", f"{owner_email},{colleague_email}")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1")
     dalton_invites.invalidate_team_members_cache()
 
     source_meta = _colleague_source_meta()
@@ -914,7 +913,6 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     if auth_mode == "supabase":
         monkeypatch.setenv("DALTON_ALLOWED_EMAILS", f"{owner_email},{colleague_email}")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1")
     dalton_invites.invalidate_team_members_cache()
 
     source_meta = _colleague_source_meta(

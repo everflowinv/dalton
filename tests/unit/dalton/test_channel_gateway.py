@@ -9327,7 +9327,6 @@ async def _run_discord_native_real_postgres_assertions(
 
         monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
         monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         monkeypatch.setenv("DALTON_ALLOWED_EMAILS", f"{alice_email},{bob_email}")
         monkeypatch.setenv("DALTON_PM_USER_IDS", "")
         dalton_invites.invalidate_team_members_cache()

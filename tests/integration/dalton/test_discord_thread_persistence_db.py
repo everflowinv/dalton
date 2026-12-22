@@ -142,7 +142,6 @@ async def seeded_env(
     # never leak into subsequent tests in the same pytest session.
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
     monkeypatch.setenv(
         "INTERNAL_SERVICE_TOKEN",
         os.environ.get("INTERNAL_SERVICE_TOKEN", ""),

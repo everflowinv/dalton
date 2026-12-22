@@ -415,7 +415,6 @@ async def db_env(
 
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
 
     async with channel_gateway_db_pool.connection() as conn:
         async with conn.cursor() as cur:
@@ -1875,7 +1874,6 @@ async def _seed_real_http_discord_fixture(
     service_token = "0123456789abcdef0123456789abcdef_real_http_token"
     os.environ["INTERNAL_SERVICE_TOKEN"] = service_token
     os.environ["DALTON_AUTH_MODE"] = "supabase"
-    os.environ["DALTON_COLLEAGUE_DISPATCH_ENABLED"] = "true"
     app_settings.HOST_MODE = "oss"
     async with pool.connection() as conn:
         async with conn.cursor() as cur:

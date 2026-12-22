@@ -3213,7 +3213,6 @@ class TestChatLargeUploadRealInfra:
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
         monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         await set_user_role(owner["user_id"], "internal", granted_by="test")
         await set_user_role(colleague["user_id"], "internal", granted_by="test")
         get_dalton_settings.cache_clear()
@@ -4006,7 +4005,6 @@ class TestChatLargeUploadRealInfra:
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
         monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         await set_user_role(owner["user_id"], "internal", granted_by="test")
         await set_user_role(colleague["user_id"], "internal", granted_by="test")
         get_dalton_settings.cache_clear()
