@@ -23,9 +23,11 @@ const MAIN_SECTIONS = new Set(Object.keys(enUSMain as Record<string, unknown>));
 // DALTON-HOOK(i18n): a deferred namespace (`dalton`) may share a name with a main section (`dalton.*`)
 const NS_FOLDERS = new Set(Object.keys(resources['en-US']).filter((k) => k !== 'translation'));
 const NAMESPACES = new Set(Object.keys(enUS));
+// DALTON-HOOK(mcp-gateway): OAuth scope names in lib/dalton/McpOAuthViews share the `ns:word` shape
+const NOT_KEYS = new Set(['automation:write']);
 function isLocaleKey(candidate: string): boolean {
   const cut = candidate.search(/[.:]/);
-  return cut > 0 && NAMESPACES.has(candidate.slice(0, cut));
+  return cut > 0 && !NOT_KEYS.has(candidate) && NAMESPACES.has(candidate.slice(0, cut)); // DALTON-HOOK(mcp-gateway)
 }
 
 // Match `t('foo.bar.baz')` and `t("foo.bar.baz")` — the second arg form for
