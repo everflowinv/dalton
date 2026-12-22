@@ -59,13 +59,16 @@ describe('DaltonFeatureToggles', () => {
     expect(screen.queryByRole('switch', { name: SWITCH_NAME })).toBeNull();
   });
 
-  it('turns the scratchpad off through the per-user feature override', () => {
-    h.features = [wakeupsFeature({ key: 'scratchpad', gate: 'opt_out', enabled: true })];
+  it.each([
+    ['scratchpad', /scratchpad|草稿/i],
+    ['prompt_suggestions', /suggested next message|下一条消息建议/i],
+  ])('turns %s off through the per-user feature override', (key, name) => {
+    h.features = [wakeupsFeature({ key, gate: 'opt_out', enabled: true })];
     renderWithProviders(<DaltonFeatureToggles />);
-    const toggle = screen.getByRole('switch', { name: /scratchpad|草稿/i });
+    const toggle = screen.getByRole('switch', { name });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.click(toggle);
-    expect(h.mutateAsync).toHaveBeenCalledWith({ key: 'scratchpad', enabled: false });
+    expect(h.mutateAsync).toHaveBeenCalledWith({ key, enabled: false });
   });
 });

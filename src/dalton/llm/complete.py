@@ -3347,12 +3347,15 @@ async def complete_user_background(
     user_id: str,
     system_prompt: str,
     user_prompt: str,
-    response_schema: Type[BaseModel],
+    response_schema: Type[BaseModel] | None = None,
     timeout_s: float,
     purpose: str,
     slot: Literal["background", "primary"] = "background",
+    reasoning_effort: str | None = None,
+    between_turns: Any = None,
 ) -> Any:
-    """Run a user-attributed Background-slot structured completion.
+    """Run a user-attributed Background-slot completion: an instance of
+    ``response_schema``, or the answer's text without one.
 
     When Dalton's local budget gate is active (``local_gate_enabled()``), routes
     through :func:`dalton_complete` with ``use_slot_default=True`` so upstream
@@ -3361,7 +3364,8 @@ async def complete_user_background(
     while Dalton checks daily cash budget admission and records token usage and
     cost in ``dalton_llm_journal`` under ``user_id`` against the resolved model.
     When the budget gate is off, calls ``llm_service.complete`` directly with
-    upstream semantics.
+    upstream semantics, ``between_turns`` naming the thread its usage is
+    recorded on. The journal already holds a gated call, so there it is left out.
     """
     from src.dalton.budget.gate import local_gate_enabled
 
@@ -3373,6 +3377,8 @@ async def complete_user_background(
                 user_prompt=user_prompt,
                 response_schema=response_schema,
                 slot=slot,
+                reasoning_effort=reasoning_effort,
+                between_turns=between_turns,
             ),
             timeout=timeout_s,
         )
@@ -3384,6 +3390,7 @@ async def complete_user_background(
         user_prompt=user_prompt,
         response_schema=response_schema,
         slot=slot,
+        reasoning_effort=reasoning_effort,
         purpose=purpose,
         timeout_s=timeout_s,
         persist_response=False,
@@ -3391,7 +3398,7 @@ async def complete_user_background(
         use_slot_default=True,
     )
     if comp.ok:
-        return comp.data
+        return comp.value
     if comp.error_kind == "timeout":
         raise asyncio.TimeoutError()
     if comp.status == "budget_exhausted":

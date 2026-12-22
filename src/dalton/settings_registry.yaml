@@ -296,6 +296,12 @@ settings:
     cos: excluded:底层缓存过期冷压缩机制开关，由用户在高级模型设置页调整
     profiles: [everflow, core]
 
+  - key: user_preferences.model_preference.suggestion_context
+    stored_in: user_preferences.model_preference.suggestion_context
+    web_entry: 设置 → 模型 → 高级模型设置 → 账户默认值 → 下一条消息建议
+    cos: excluded:下一条消息建议的读取范围，由用户在高级模型设置页调整
+    profiles: [everflow, core]
+
   - key: user_preferences.model_preference.profiles
     stored_in: user_preferences.model_preference.profiles
     web_entry: 设置 → 模型 → 高级模型设置 → 按模型设置
@@ -465,6 +471,12 @@ settings:
     stored_in: user_preferences.other_preference.feature_overrides.scratchpad（通过 PUT /api/v1/features/scratchpad 写入）
     web_entry: 设置 → 通用与外观 → 长对话 → 草稿本
     cos: excluded:助手工作笔记的个人开关，由本人在设置页切换
+    profiles: [everflow, core]
+
+  - key: user_preferences.other_preference.feature_overrides.prompt_suggestions
+    stored_in: user_preferences.other_preference.feature_overrides.prompt_suggestions（通过 PUT /api/v1/features/prompt_suggestions 写入）
+    web_entry: 设置 → 通用与外观 → 对话中 → 下一条消息建议
+    cos: excluded:输入框提示的个人开关，由本人在设置页切换
     profiles: [everflow, core]
 
   - key: user_preferences.other_preference.account_setup_completed_at

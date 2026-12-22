@@ -1,6 +1,5 @@
-import { isDaltonBuild } from '@/config/brand';
 import { registerAuthReset } from '@/lib/authResets';
-import { isDesktopShell } from '@/lib/desktop';
+import { pushesHere } from './webPushSupport';
 
 /**
  * The account moves that change who this browser's push subscription speaks
@@ -11,8 +10,6 @@ import { isDesktopShell } from '@/lib/desktop';
 const WEB_PUSH_LOGOUT_TIMEOUT_MS = 2000;
 
 const load = () => import('./webPush');
-// The desktop app has notifications of its own.
-const pushesHere = () => isDaltonBuild && !isDesktopShell();
 
 // Session expiry, password change, cross-tab sign-out, /auth/sync 403.
 registerAuthReset(() => {

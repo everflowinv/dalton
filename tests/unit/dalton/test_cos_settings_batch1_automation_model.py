@@ -955,6 +955,7 @@ async def test_first_turn_resolve_ptc_turn_llm_config_ignores_owner_shadowed_cus
 
     class _FakeBaseConfig:
         def __init__(self) -> None:
+            self.prompt_suggestions = SimpleNamespace(context=None)
             self.llm = SimpleNamespace(
                 name="claude-sonnet-4-6",
                 background=None,

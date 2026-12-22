@@ -58,6 +58,7 @@ from src.server.services.llm import config as llm_config_mod
 from src.server.services.llm import service as llm_service_mod
 from src.server.services.llm import user_models
 from src.server.services.llm.service import LLMService
+from src.utils.cache.redis_cache import RedisCacheClient
 from src.server.services.policy import ALLOW_ALL
 from src.server.utils import api as server_api
 
@@ -87,6 +88,14 @@ def _make_agent_config(
         mcp=MCPConfig(),
         filesystem=FilesystemConfig(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _notes_call_lock(monkeypatch: pytest.MonkeyPatch):
+    """The notes call holds a Redis lock, which a unit test has none of."""
+    cache = create_autospec(RedisCacheClient, instance=True)
+    cache.acquire_lock.return_value = True
+    monkeypatch.setattr(bot_notes, "get_cache_client", lambda: cache)
 
 
 def _patch_real_llm_pipeline(

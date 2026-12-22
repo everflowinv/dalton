@@ -9,6 +9,7 @@ import type React from 'react';
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
+import { takePromptSuggestion } from '@/lib/promptSuggestions';
 // DALTON-HOOK(antigravity-series): gate activeTurnModel tracking and delegate HITL/duplicate admission guards to Dalton module
 import { isDaltonBuild } from '@/config/brand';
 import {
@@ -1647,6 +1648,7 @@ export function useChatMessages(
       const counted = status.token_totals;
       setTokenUsage((prev) => (counted ? withServerTotals(prev, counted) : withoutServerTotals(prev)));
       setNextSummary(status.next_summary ?? null);
+      takePromptSuggestion(threadId, status.prompt_suggestion, snapshotAtMs);
 
       // Capture share status from workflow status response
       if (status.is_shared !== undefined) {
@@ -3264,6 +3266,7 @@ export function useChatMessages(
       title: threadTitle,
       platform,
       timezone: userTimezone,
+      llmModel: model || undefined,
       subagentsAllowed,
       reasoningEffortOverride,
       fastModeOverride,

@@ -2,8 +2,11 @@ import { isDaltonBuild } from '@/config/brand';
 import { isDesktopShell } from '@/lib/desktop';
 import { isStandaloneDisplayMode } from './iosStandaloneShare';
 
+/** The desktop app has notifications of its own. */
+export const pushesHere = () => isDaltonBuild && !isDesktopShell();
+
 function servedHere(win: Window): boolean {
-  return isDaltonBuild && !isDesktopShell() && win.location.protocol === 'https:';
+  return pushesHere() && win.location.protocol === 'https:';
 }
 
 /** Safari on an iPhone, which only pushes to a site added to the Home Screen. */

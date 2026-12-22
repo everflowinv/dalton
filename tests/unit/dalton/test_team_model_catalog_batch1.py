@@ -5270,6 +5270,7 @@ class TestR7Fixes:
 
         class _FakeAgentConfig:
             def __init__(self) -> None:
+                self.prompt_suggestions = SimpleNamespace(context=None)
                 self.llm = LLMConfig(name="team-r7")
                 self.llm_client = None
                 self.claude_code = False

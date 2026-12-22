@@ -212,6 +212,18 @@ def is_team_credential_sharing_enabled() -> bool:
     return get_team_credential_owner_id() is not None
 
 
+def runs_on_shared_team_credential(config: Any) -> bool:
+    """Whether the resolved ``AgentConfig`` runs on the credential the team shares.
+
+    A single-user install stamps its one user's own key ``team`` too, so the
+    stamp counts only where sharing is on.
+    """
+    from src.dalton.llm.client_identity import extract_client_billing_identity
+
+    identity = extract_client_billing_identity(getattr(config, "llm_client", None))
+    return identity.get("credential_scope") == CREDENTIAL_SCOPE_TEAM and is_team_credential_sharing_enabled()
+
+
 def credential_user_id(user_id: str) -> str:
     """Resolve `user_id` to the team credential owner when sharing is enabled.
 

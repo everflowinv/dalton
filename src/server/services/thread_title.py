@@ -19,6 +19,8 @@ from pydantic import BaseModel, Field
 from src.dalton.llm.complete import complete_user_background  # DALTON-HOOK(bot-background-billing)
 
 from src.server.database.conversation import update_thread_title_cas
+from src.server.services.llm.payers import Payer, model_payer
+from src.server.services.persistence.between_turns import BetweenTurns
 from src.server.utils.thread_stamp import message_to_title
 from src.utils.timezone_utils import zone_or_none
 from src.server.services.shared_workspaces.access import shared_org_of
@@ -146,6 +148,8 @@ async def generate_thread_title(
     expected_title: str | None,
     llm_service,
     timezone: str | None = None,
+    reply_model: str | None = None,
+    model_named: bool = True,
 ) -> tuple[str | None, bool]:
     """Generate + CAS-persist a title. Never raises (except CancelledError).
 
@@ -154,6 +158,9 @@ async def generate_thread_title(
     user's wall clock. Returns ``(title, generated)`` where *title* is what
     the thread now holds and *generated* is False on any fallback (timeout,
     LLM failure, empty result, or a rename/delete winning the CAS).
+    ``reply_model`` is the model the first message is sent to, None for the
+    account's default: who pays for it decides whether the title is charged.
+    ``model_named`` False is a caller that was not told, which charges nobody.
 
     Where the deployment issues handles (``thread_handles``) the same call
     writes the thread's handle, after the title, and a thread whose call
@@ -165,6 +172,7 @@ async def generate_thread_title(
     born = await _born(thread_id) if handled else None
     words: object = None
     title = ""
+    payer = await _reply_payer(user_id, reply_model) if model_named else None
     try:
         result = await complete_user_background(  # DALTON-HOOK(bot-background-billing)
             llm_service, purpose="thread_title", timeout_s=_LLM_TIMEOUT_S,
@@ -173,6 +181,7 @@ async def generate_thread_title(
             user_prompt=_build_user_prompt(first_query),
             response_schema=HandledThreadTitleSchema if handled else ThreadTitleSchema,
             slot="background",
+            between_turns=BetweenTurns(thread_id, "thread_title", payer),
         )
         words = getattr(result, "handle", None) if handled else None
         title = _sanitize_title(getattr(result, "title", ""))
@@ -223,6 +232,16 @@ async def generate_thread_title(
         current = (row or {}).get("title")
         return (current if isinstance(current, str) and current else title), False
     return expected_title, False
+
+
+async def _reply_payer(user_id: str, model: str | None) -> Payer | None:
+    """Who the first message's turn, not resolved yet, will bill. None where
+    that cannot be told, which charges the title to nobody."""
+    try:
+        return await model_payer(user_id, model)
+    except Exception:
+        logger.warning("thread_title.payer_unknown", exc_info=True)
+        return None
 
 
 async def _read_thread(thread_id: str) -> dict | None:
@@ -318,6 +337,8 @@ def schedule_title_generation(
     first_query: str,
     expected_title: str | None,
     timezone: str | None = None,
+    reply_model: str | None = None,
+    model_named: bool = True,
 ) -> asyncio.Task | None:
     """Detach a title generation for *thread_id*; None when no LLM is wired.
 
@@ -347,6 +368,8 @@ def schedule_title_generation(
             expected_title=expected_title,
             llm_service=llm_service,
             timezone=timezone,
+            reply_model=reply_model,
+            model_named=model_named,
         ),
         name=f"thread-title:{thread_id}",
     )

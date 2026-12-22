@@ -144,6 +144,15 @@ def admission_context_for_config(config: Any) -> Iterator[CredentialAdmissionInf
         yield info
 
 
+async def admit_resolved_config(user_id: str, config: Any) -> None:
+    """The check a message meets before its turn, for a call nobody typed. Raises as that does."""
+    from src.server.dependencies.usage_limits import enforce_credit_limit
+    from src.server.services.llm.clients import is_own_key_turn
+
+    with admission_context_for_config(config):
+        await enforce_credit_limit(user_id, byok=is_own_key_turn(config))
+
+
 def bind_run_gate_builder(builder: Any, config: Any) -> Any:
     """Wrap ``build_run_credit_gate`` so it runs inside ``admission_context_for_config(config)``."""
 
