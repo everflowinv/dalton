@@ -3,6 +3,7 @@ and the notices and pushes that reach them."""
 
 from __future__ import annotations
 
+from src.dalton.web_push import register_outbox_executor  # DALTON-HOOK(native-clients)
 from src.packs import HttpPart, Pack, ServerPart
 
 
@@ -39,5 +40,5 @@ def _pushes() -> None:
 
 PACK = Pack(
     name="server.users",
-    server=ServerPart(http=_http, outbox_executors=(_notices, _pushes)),
+    server=ServerPart(http=_http, outbox_executors=(_notices, _pushes, register_outbox_executor)),  # DALTON-HOOK(native-clients)
 )

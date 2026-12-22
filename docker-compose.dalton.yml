@@ -161,6 +161,7 @@ services:
     volumes:
       - ./deploy/dalton/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./web/releases:/srv-releases:ro
+      - ./var/dalton/downloads:/srv-downloads:ro
 
   minio:
     profiles: ["storage"]

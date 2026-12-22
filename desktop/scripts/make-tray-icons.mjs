@@ -20,27 +20,36 @@ import sharp from 'sharp'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const img = path.join(here, '..', '..', 'web', 'src', 'assets', 'img')
-const outDir = path.join(here, '..', 'resources')
+// DALTON-HOOK(native-clients)
+const daltonProfile = (process.env.CLIENT_PROFILE || '').trim() ? await import('./dalton-build.mjs') : null
+const profileIcons = daltonProfile ? await daltonProfile.resolveTrayIconInputs({ desktopRoot: path.join(here, '..') }) : null
+const outDir = profileIcons ? profileIcons.outDir : path.join(here, '..', 'resources')
 
-const glyph = fs.readFileSync(path.join(img, 'logo.svg'), 'utf8')
-  .replace(/stroke="white"/g, 'stroke="black"')
-  .replace(/stroke-width="3"/g, 'stroke-width="4.6"')
-  // The glyph's own extent, so it fills the menu bar's square.
-  .replace('viewBox="0 0 60 60"', 'viewBox="6.5 6.5 47 47"')
+const glyph = profileIcons
+  ? profileIcons.glyphSvg
+  : fs.readFileSync(path.join(img, 'logo.svg'), 'utf8')
+      .replace(/stroke="white"/g, 'stroke="black"')
+      .replace(/stroke-width="3"/g, 'stroke-width="4.6"')
+      // The glyph's own extent, so it fills the menu bar's square.
+      .replace('viewBox="0 0 60 60"', 'viewBox="6.5 6.5 47 47"')
 
-const squircle = fs.readFileSync(path.join(img, 'logo-favicon-dark.svg'), 'utf8')
-  .replace(/stroke-width="3"/g, 'stroke-width="4"')
+const squircle = profileIcons
+  ? profileIcons.squircleSvg
+  : fs.readFileSync(path.join(img, 'logo-favicon-dark.svg'), 'utf8')
+      .replace(/stroke-width="3"/g, 'stroke-width="4"')
 
-async function render(svg, size, file) {
-  await sharp(Buffer.from(svg), { density: 72 * Math.ceil(size / 18) * 4 })
-    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .png()
-    .toFile(path.join(outDir, file))
-  console.log(`[tray-icons] wrote resources/${file}`)
+async function render(svg, size, file, { trim = false } = {}) {
+  const transparent = { r: 0, g: 0, b: 0, alpha: 0 }
+  const pipeline = sharp(Buffer.from(svg), { density: 72 * Math.ceil(size / 18) * 4 })
+  // DALTON-HOOK(native-clients)
+  const out = daltonProfile ? await daltonProfile.renderTrayIconPipeline(pipeline, size, { trim }) : pipeline.resize(size, size, { fit: 'contain', background: transparent })
+  await out.png().toFile(path.join(outDir, file))
+  console.log(`[tray-icons] wrote ${path.relative(path.join(here, '..'), path.join(outDir, file))}`)
 }
 
 fs.mkdirSync(outDir, { recursive: true })
-await render(glyph, 18, 'trayTemplate.png')
-await render(glyph, 36, 'trayTemplate@2x.png')
+// DALTON-HOOK(native-clients)
+await render(glyph, 18, 'trayTemplate.png', { trim: Boolean(profileIcons?.trim) })
+await render(glyph, 36, 'trayTemplate@2x.png', { trim: Boolean(profileIcons?.trim) })
 await render(squircle, 16, 'tray.png')
 await render(squircle, 32, 'tray@2x.png')

@@ -1,4 +1,4 @@
-import { lazy, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useId, useRef, useState } from 'react'; // DALTON-HOOK(native-clients)
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, History, LifeBuoy, MessageSquareWarning, Sparkles } from 'lucide-react'; // DALTON-HOOK(mobile-web)
@@ -14,6 +14,7 @@ import { isSupported } from '@/lib/locale';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { queryKeys } from '@/lib/queryKeys';
 import { canDesktopSettings, isDesktopShell } from '@/lib/desktop';
+import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(native-clients)
 import { getShareLinkOpen, setShareLinkOpen } from '@/lib/shareLinkOpen';
 import { useOnboarding } from '@/pages/Onboarding';
 // DALTON-HOOK(mobile-web): surface /help docs & report links in Settings -> General on phones (AppSidebar/AccountMenu is unmounted on mobile)
@@ -30,6 +31,8 @@ import { AppearancePanel } from './AppearancePanel';
 import { DesktopPanel } from './DesktopPanel';
 // DALTON-HOOK(feature-toggles): feature switches while Experiments stays hidden
 import { DaltonFeatureToggles } from './dalton/DaltonFeatureToggles';
+// DALTON-HOOK(native-clients): lazy-load Web Push device toggle
+const WebPushToggle = lazy(() => import('@/lib/dalton/WebPushToggle'));
 import { useSaveFailureToast } from './usePreferenceWrite';
 
 // DALTON-HOOK(mobile-web): lazy report dialog and /help documentation links for mobile GeneralPanel
@@ -123,6 +126,8 @@ export function GeneralPanel() {
 
       {/* DALTON-HOOK(feature-toggles): each shown only while its gate lets the person set it */}
       <DaltonFeatureToggles />
+      {/* DALTON-HOOK(native-clients): per-device Web Push toggle (Dalton builds only) */}
+      {isDaltonBuild && <Suspense fallback={null}><WebPushToggle /></Suspense>}
 
       {/* Desktop only: the browser has tabs, and keeps them for these links. */}
       {isDesktopShell() && (

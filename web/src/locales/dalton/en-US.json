@@ -51,6 +51,30 @@
     "verifyFailed": "Could not verify Discord channel. Ensure the bot can see it and it is a guild text channel.",
     "versionConflict": "Channel settings changed elsewhere. Refresh and try again."
   },
+  "download": {
+    "backTo": "Back to {{brand}}",
+    "checksumLabel": "Checksum (SHA-256)",
+    "downloadButton": "Download",
+    "instructions": {
+      "android": "Allow your browser to install apps from this source when prompted.",
+      "ios": "Open this site in Safari, tap Share, then choose Add to Home Screen.",
+      "mac": "Drag the app into Applications. If blocked on first launch, go to System Settings → Privacy & Security → Open Anyway.",
+      "win": "If Windows shows \"Windows protected your PC\", click More info → Run anyway."
+    },
+    "notPublished": "Installers have not been published yet.",
+    "platforms": {
+      "android": "Android",
+      "ios": "iPhone",
+      "macArm64": "Mac (Apple Silicon)",
+      "macX64": "Mac (Intel)",
+      "winArm64": "Windows (ARM64)",
+      "winX64": "Windows"
+    },
+    "subtitle": "Get the desktop and mobile clients for {{brand}}.",
+    "thisDevice": "Recommended for this device",
+    "title": "Download {{brand}}",
+    "version": "Version {{version}}"
+  },
   "feedback": {
     "description": "Recent thumbs up and thumbs down ratings submitted on replies (read-only, latest 100).",
     "empty": "No feedback yet.",

@@ -57,6 +57,8 @@ function serverOrigin() {
  */
 function choice() {
   if (config.isSaas) return null
+  // DALTON-HOOK(native-clients)
+  if (config.fixedOrigin) return { kind: 'server', origin: config.fixedOrigin }
   if (store.get('stackMode') === 'bundled') return stack ? { kind: 'bundled' } : null
   const origin = serverOrigin()
   return origin ? { kind: 'server', origin } : null

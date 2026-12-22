@@ -29,6 +29,7 @@ from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
 from src.dalton.notify.channel_transport import (  # DALTON-HOOK(dalton-notify)
     GATEWAY_DELIVERY_READ_TIMEOUT_S,
 )
+from src.dalton.web_push import DALTON_WEB_PUSH_HOOK  # DALTON-HOOK(native-clients)
 from src.server.ports.outbox import (
     _CLOSE_FOLLOWUPS,
     _EXECUTORS,
@@ -98,6 +99,7 @@ _INFLIGHT_QUOTAS = {
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,
+    DALTON_WEB_PUSH_HOOK: PUSH_INFLIGHT_QUOTA,  # DALTON-HOOK(native-clients)
 }
 # How long shutdown waits for the loop, and then for its in-flight jobs.
 STOP_GRACE = 10.0

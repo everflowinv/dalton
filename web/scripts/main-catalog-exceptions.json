@@ -44,7 +44,8 @@
     "nav.*": "left in main when lazy copy moved out; its lazy-only keys can move to a namespace",
     "sidebar.*": "left in main when lazy copy moved out; its lazy-only keys can move to a namespace",
     "dalton.common.*": "Dalton's shared settings primitives read it; they are reached from upstream lazy imports (Monitors, McpOAuthViews, SetupWizard steps) that name no 'dalton' namespace, and listing it there would mean Dalton hooks in those upstream files",
-    "dalton.sharing.*": "Dalton team-sharing copy: TeamSharing is reached from upstream lazy imports (AppSidebar, WorkspaceGallery, MenuCommandHandler, MarketChartSurface) that name no 'dalton' namespace; menuItem is read by the entry"
+    "dalton.sharing.*": "Dalton team-sharing copy: TeamSharing is reached from upstream lazy imports (AppSidebar, WorkspaceGallery, MenuCommandHandler, MarketChartSurface) that name no 'dalton' namespace; menuItem is read by the entry",
+    "dalton.saveFile.*": "iOS standalone slow-download retry toast is called from lib/dalton/iosStandaloneShare.ts via lib/inertUrl.ts across lazy chunks (Plugins, MarketView, Drive, SharedChat) that do not all load the 'filePanel' namespace"
   },
   "shared": {
     "why": "What excepted chunks' own code reads through a module they share with lazy pages, checked when this list was made. A key read there that is listed in neither list fails the build: add it here only once you have found that the excepted code reads it.",

@@ -14,14 +14,14 @@ describe('Dalton getting-started tasks', () => {
     vi.resetModules();
   });
 
-  it('hides the desktop-app download task in oss mode', async () => {
+  it('hides the desktop-app download task in DEPLOYED_TASKS even when DESKTOP_DOWNLOAD_URL is /download', async () => {
     vi.stubEnv('VITE_HOST_MODE', 'oss');
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
     const { DEPLOYED_TASKS, GETTING_STARTED_TASKS } = await import('../registry');
-    // Upstream omits desktopApp from GETTING_STARTED_TASKS when DESKTOP_DOWNLOAD_URL is null (Dalton builds).
-    expect(GETTING_STARTED_TASKS.some((t) => t.id === 'desktopApp')).toBe(false);
+    // DALTON-HOOK(native-clients): GETTING_STARTED_TASKS now carries /download; DEPLOYED_TASKS still excludes desktopApp
+    expect(GETTING_STARTED_TASKS.find((t) => t.id === 'desktopApp')?.to).toBe('/download');
     expect(DEPLOYED_TASKS.some((t) => t.id === 'desktopApp')).toBe(false);
   });
 
@@ -41,14 +41,14 @@ describe('Dalton getting-started tasks', () => {
     ]);
   });
 
-  it('sets desktopApp.to to null and skips rendering null-destination tasks in Dalton build', async () => {
+  it('skips rendering null-destination tasks and excludes desktopApp from DEPLOYED_TASKS in Dalton build', async () => {
     vi.stubEnv('VITE_HOST_MODE', 'oss');
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
     const { GETTING_STARTED_TASKS: daltonTasks, DEPLOYED_TASKS: daltonDeployed } = await import('../registry');
     const desktopDef = daltonTasks.find((t) => t.id === 'desktopApp');
-    expect(desktopDef).toBeUndefined();
+    expect(desktopDef?.to).toBe('/download');
     expect(daltonDeployed.some((t) => t.id === 'desktopApp')).toBe(false);
 
     const { GettingStartedSection } = await import('../engine/GettingStarted');
@@ -65,7 +65,7 @@ describe('Dalton getting-started tasks', () => {
         MemoryRouter,
         null,
         React.createElement(GettingStartedSection, {
-          tasks: [...daltonTasks, nullDestTask].map((def) => ({ def, done: false })),
+          tasks: [...daltonTasks.filter((t) => t.id !== 'desktopApp'), nullDestTask].map((def) => ({ def, done: false })),
           doneCount: 0,
           onSelect,
           onDismiss,

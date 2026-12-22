@@ -22,6 +22,8 @@ const { offers } = require('./packItems')
 function buildMenu({
   isSaas,
   onChangeServer,
+  // DALTON-HOOK(native-clients)
+  hideServerPicker = false,
   hasBundledStack = false,
   onRevealStackLogs = null,
   onOpenAccount,
@@ -94,10 +96,16 @@ function buildMenu({
   // The picker is the OSS edition's only server setting, and a user who moved
   // their stack has no other way back to a working window. A build that carries
   // its own stack switches between that and a server here too.
+  // DALTON-HOOK(native-clients)
   const accountItem = isSaas
     ? { label: 'Account…', click: onOpenAccount }
-    : { label: hasBundledStack ? 'Run on This Computer or a Server…' : 'Change Server…', click: onChangeServer }
+    : hideServerPicker
+      ? null
+      : { label: hasBundledStack ? 'Run on This Computer or a Server…' : 'Change Server…', click: onChangeServer }
   const stackLogsItems = onRevealStackLogs ? [{ label: 'Reveal Logs', click: () => onRevealStackLogs() }] : []
+  // DALTON-HOOK(native-clients)
+  const accountGroup = [...(accountItem ? [accountItem] : []), ...stackLogsItems, ...remoteItems]
+  const accountSection = accountGroup.length > 0 ? [{ type: 'separator' }, ...accountGroup] : []
 
   const appMenu = {
     label: app.name,
@@ -107,10 +115,7 @@ function buildMenu({
       settingsItem,
       updatesItem,
       ...channelItems,
-      { type: 'separator' },
-      accountItem,
-      ...stackLogsItems,
-      ...remoteItems,
+      ...accountSection,
       { type: 'separator' },
       { role: 'services' },
       { type: 'separator' },
@@ -135,7 +140,8 @@ function buildMenu({
         settingsItem,
         updatesItem,
         ...channelItems,
-        accountItem,
+        // DALTON-HOOK(native-clients)
+        ...(accountItem ? [accountItem] : []),
         ...stackLogsItems,
         { type: 'separator' },
         { role: 'quit' },

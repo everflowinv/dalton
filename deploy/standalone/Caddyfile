@@ -234,6 +234,39 @@
 		file_server
 	}
 
+	# 2b. Web app manifest (/manifest.webmanifest): explicit MIME type when present, never cached, never SPA-fallback.
+	@web_manifest {
+		method GET HEAD
+		path /manifest.webmanifest
+	}
+	handle @web_manifest {
+		@manifest_exists file
+		header @manifest_exists Content-Type "application/manifest+json; charset=utf-8"
+		header Cache-Control "no-cache, no-store, must-revalidate"
+		file_server
+	}
+
+	# 2c. Web app icons: real 404 when absent (no SPA fallback), short cache since filenames are unhashed.
+	@web_app_icons {
+		method GET HEAD
+		path /apple-touch-icon.png /icon-192.png /icon-512.png
+	}
+	handle @web_app_icons {
+		@icon_exists file
+		header @icon_exists Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	# 2b. Web Push service worker (/sw.js): always revalidate.
+	@service_worker {
+		method GET HEAD
+		path /sw.js
+	}
+	handle @service_worker {
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# 3. Hashed build assets (/assets/*): long-cached when present, real 404 when absent.
 	@static_assets {
 		method GET HEAD

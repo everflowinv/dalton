@@ -8,6 +8,7 @@ import { isDaltonBuild } from './brand'; // DALTON-HOOK(help)
 import { isPlatformMode } from './hostMode';
 // DALTON-HOOK(deployment-credentials): read contact_emails and privacy_url from runtime public-config with build-time fallback
 import { readContactEmails, readPrivacyUrl, subscribePublicConfig } from './publicConfig';
+import { getDaltonDesktopDownloadUrl } from '@/lib/dalton/clientDownloadLink'; // DALTON-HOOK(native-clients)
 
 /**
  * The account portal's base, from `VITE_PLATFORM_URL`: a path on this origin or
@@ -57,10 +58,10 @@ function productPage(value: string | undefined, fallback: string): string | null
   return value === undefined ? fallback : value.trim() || null;
 }
 
-// DALTON-HOOK(help): Dalton builds omit the desktop download and point docs to self-hosted /help
-/** Where to get the desktop app, from `VITE_DOWNLOAD_URL`, or null for a product with no download page (and in Dalton builds). */
-export const DESKTOP_DOWNLOAD_URL: string | null = isDaltonBuild
-  ? null
+// DALTON-HOOK(native-clients): Everflow serves /download; Core names its own page; hidden in desktop shell
+/** Where to get the desktop app, from `VITE_DOWNLOAD_URL`, or null for a product with no download page. */
+export let DESKTOP_DOWNLOAD_URL: string | null = isDaltonBuild
+  ? getDaltonDesktopDownloadUrl()
   : productPage(import.meta.env.VITE_DOWNLOAD_URL, 'https://langalpha.ai/download');
 
 /** The documentation site, from `VITE_DOCS_URL`, or null for a product with none (self-hosted /help in Dalton builds). */
@@ -86,4 +87,5 @@ export let PRIVACY_URL: string | null = getPrivacyUrl();
 subscribePublicConfig(() => {
   SUPPORT_EMAIL = getSupportEmail();
   PRIVACY_URL = getPrivacyUrl();
+  if (isDaltonBuild) DESKTOP_DOWNLOAD_URL = getDaltonDesktopDownloadUrl(); // DALTON-HOOK(native-clients)
 });

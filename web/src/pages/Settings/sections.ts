@@ -33,6 +33,7 @@ import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploy
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
 import { DALTON_RESTORE_PAGE_TABS_SETTINGS } from '@/lib/dalton/pageTabRestoreSettings'; // DALTON-HOOK(restore-page-tabs)
 import { DALTON_PREVIEW_TEXT_SIZE_SETTINGS } from '@/lib/dalton/previewTextSizeSettings'; // DALTON-HOOK(preview-text-size)
+import { DALTON_WEB_PUSH_SETTINGS } from '@/lib/dalton/webPushSettings'; // DALTON-HOOK(native-clients)
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
@@ -343,6 +344,7 @@ const BASE_SETTINGS = {
   ...DALTON_RESTORE_PAGE_TABS_SETTINGS, // DALTON-HOOK(restore-page-tabs)
   ...DALTON_PREVIEW_TEXT_SIZE_SETTINGS, // DALTON-HOOK(preview-text-size)
   ...DALTON_FEATURE_TOGGLE_SETTINGS, // DALTON-HOOK(feature-toggles): these switches sit in General while Experiments stays hidden
+  ...DALTON_WEB_PUSH_SETTINGS, // DALTON-HOOK(native-clients)
   cardStyle: { section: 'general', anchor: 'card-style', labelKey: 'settings:cardStyle', descKey: 'settings:cardStyleDesc', keywords: '卡片样式 card style' },
   notifyTurn: { section: 'general', anchor: 'notify-turn', labelKey: 'settings:desktop.notifyTurn', descKey: 'settings:desktop.notifyTurnDesc', desktopOnly: true, alsoKeys: ['settings:desktop.notificationsGroup'] },
   notifyNeedsInput: { section: 'general', anchor: 'notify-needs-input', labelKey: 'settings:desktop.notifyNeedsInput', descKey: 'settings:desktop.notifyNeedsInputDesc', desktopOnly: true, alsoKeys: ['settings:desktop.notificationsGroup'] },

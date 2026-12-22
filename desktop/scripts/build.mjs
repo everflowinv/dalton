@@ -32,25 +32,7 @@ const BASE = path.join(root, 'electron-builder.yml')
 // relative path in a config against the project directory.
 const RESOLVED = path.join(root, '.electron-builder.resolved.yml')
 
-const feed = (process.env.DESKTOP_UPDATE_FEED || '').trim()
-// The two ways electron-builder is told to sign: a certificate file or base64
-// blob (CSC_LINK, what CI uses) or a keychain identity by name (CSC_NAME, what a
-// developer has locally). Either one has to take `identity: null` back out.
-const signing = !!((process.env.CSC_LINK || '').trim() || (process.env.CSC_NAME || '').trim())
-// Notarization is a second switch, not a consequence of the first. A signed,
-// un-notarized build is refused by Gatekeeper on first launch the same way an
-// unsigned one is, so getting a certificate without turning this on buys
-// nothing a user can see.
-//
-// scripts/notarize.mjs does the submitting, for the app and the disk image;
-// what has to be decided here is whether a complete set of credentials exists.
 const env = (name) => (process.env[name] || '').trim()
-const notarizeAuth = findNotarizeAuth()
-// Only on macOS: notarytool ships with Xcode, and the mac block is not read on
-// the runners that build the other two platforms anyway.
-const notarizing = signing && !!notarizeAuth && process.platform === 'darwin'
-// Matches write-build-config.mjs, which treats an unset edition as oss.
-const edition = (process.env.DESKTOP_EDITION || 'oss').trim()
 // `pnpm run dist -- --dir` puts a literal `--` in argv, and electron-builder's
 // parser reads that as end-of-options: every flag after it, including the
 // `--publish never` and `--config` this wrapper exists to add, becomes a
@@ -58,6 +40,27 @@ const edition = (process.env.DESKTOP_EDITION || 'oss').trim()
 // against the committed config. Drop the separator rather than inherit that.
 const passthrough = process.argv.slice(2).filter((a) => a !== '--')
 const args = [...passthrough, '--publish', 'never']
+
+// DALTON-HOOK(native-clients)
+const profileName = env('CLIENT_PROFILE')
+const daltonBuild = profileName ? await import('./dalton-build.mjs') : null
+// The two ways electron-builder is told to sign: a certificate file or base64
+// blob (CSC_LINK, what CI uses) or a keychain identity by name (CSC_NAME, what a
+// developer has locally). Either one has to take `identity: null` back out.
+const signing = !!(env('CSC_LINK') || env('CSC_NAME'))
+// Notarization is a second switch, not a consequence of the first. A signed,
+// un-notarized build is refused by Gatekeeper on first launch the same way an
+// unsigned one is, so getting a certificate without turning this on buys
+// nothing a user can see.
+//
+// scripts/notarize.mjs does the submitting, for the app and the disk image;
+// what has to be decided here is whether a complete set of credentials exists.
+const notarizeAuth = findNotarizeAuth()
+// Only on macOS: notarytool ships with Xcode, and the mac block is not read on
+// the runners that build the other two platforms anyway.
+const notarizing = signing && !!notarizeAuth && process.platform === 'darwin'
+// Matches write-build-config.mjs, which treats an unset edition as oss.
+const edition = profileName ? 'oss' : (process.env.DESKTOP_EDITION || 'oss').trim()
 
 // Both edits rewrite the committed config rather than passing `-c.…` overrides:
 // the CLI form does not override an explicit `null`, and it fails by producing a
@@ -71,6 +74,14 @@ const replace = (marker, replacement, what) => {
   }
   config = config.replace(marker, replacement)
 }
+
+// DALTON-HOOK(native-clients)
+const profileCtx = daltonBuild
+  ? await daltonBuild.prepareProfileBuild({ root, env: process.env, feedProblem, replace, signing })
+  : null
+const feed = profileCtx ? profileCtx.feed : env('DESKTOP_UPDATE_FEED')
+const adhocSigning = Boolean(profileCtx?.adhocSigning)
+const clientVersion = profileCtx?.clientVersion || null
 
 if (feed) {
   const problem = feedProblem(feed)
@@ -122,8 +133,9 @@ const IDENTITY = {
   saas: { appId: 'ai.langalpha.desktop', productName: 'LangAlpha', scheme: 'langalpha', packageName: 'langalpha-desktop' },
   oss: { appId: 'ai.langalpha.desktop.oss', productName: 'LangAlpha OSS', scheme: 'langalpha-oss', packageName: 'langalpha-desktop-oss' },
 }
-const identity = IDENTITY[edition]
-if (edition !== 'oss') {
+// DALTON-HOOK(native-clients)
+const identity = profileCtx ? profileCtx.identity : IDENTITY[edition]
+if (!profileCtx && edition !== 'oss') {
   replace(/^appId: ai\.langalpha\.desktop\.oss\r?$/m, `appId: ${identity.appId}`, 'appId')
   replace(/^productName: LangAlpha OSS\r?$/m, `productName: ${identity.productName}`, 'productName')
   replace(/^ {2}- name: LangAlpha OSS\r?$/m, `  - name: ${identity.productName}`, 'protocol name')
@@ -137,8 +149,11 @@ if (edition !== 'oss') {
 // the download page serves, so it is named plainly and only the self-hosted
 // edition is marked. It cannot be derived from `EDITION` where it is used, because
 // the same placeholder has to stay non-empty in `directories.output`.
+// DALTON-HOOK(native-clients)
+const outputKey = profileCtx ? profileCtx.outputKey : edition
 const PLACEHOLDERS = {
-  EDITION: edition,
+  // DALTON-HOOK(native-clients)
+  EDITION: outputKey,
   EDITION_TAG: edition === 'oss' ? '-oss' : '',
 }
 
@@ -221,7 +236,7 @@ if (!outputDir) {
 // substitution count above is file-wide, so dropping ${EDITION} from this one
 // line while artifactName keeps its own leaves that count non-zero and both
 // editions building into one directory, which is the state this replaced.
-if (!outputDir.includes(edition)) {
+if (!outputDir.includes(outputKey)) {
   console.error(`[build] directories.output resolved to '${outputDir}', which is not this edition's tree`)
   process.exit(1)
 }
@@ -242,7 +257,8 @@ let helperLines = []
 //
 // The label is the agent's launchd label and its plist's stem. launchd keeps one
 // job per label, so it follows the bundle id and the two editions never share one.
-if (process.platform === 'darwin') {
+// DALTON-HOOK(native-clients)
+if (!profileName && process.platform === 'darwin') {
   const helperLabel = `${identity.appId}.helper`
   const source = path.resolve(root, '..', 'helper', 'target', 'universal-apple-darwin', 'release', HELPER_BINARY)
   const problem = helperProblem(source)
@@ -267,7 +283,8 @@ if (process.platform === 'darwin') {
 // The self-hosted edition carries its own stack, so it can run with no server.
 // The hosted edition's package must not grow by a byte for that, down to the
 // supervisor's source, which only the self-hosted edition's code path requires.
-if (edition !== 'oss') {
+// DALTON-HOOK(native-clients)
+if (edition !== 'oss' || profileCtx) {
   replace(/^ {2}- src\/\*\*\/\*\r?$/m, () => '  - src/**/*\n  - "!src/stack/**"', 'src files')
 }
 
@@ -275,7 +292,8 @@ if (edition !== 'oss') {
 // `--dir` skips it too unless asked for with =1, since that is the fast packaging
 // check, and this adds minutes and over a gigabyte to it. Windows has no bundle yet.
 const bundleSwitch = env('DESKTOP_BUNDLE_BACKEND')
-const bundling = edition === 'oss' && process.platform !== 'win32'
+// DALTON-HOOK(native-clients)
+const bundling = !profileName && edition === 'oss' && process.platform !== 'win32'
   && bundleSwitch !== '0' && (bundleSwitch === '1' || !passthrough.includes('--dir'))
 let bundledTree = null
 let bundleMac = []
@@ -374,7 +392,8 @@ if (bundledTree) {
 // Same shape as the manifest guard: a certificate that produced an unsigned
 // artifact is a green build that Squirrel.Mac will refuse to install from, and
 // the only place it shows is one line of electron-builder's own log.
-if (signing && process.platform === 'darwin') {
+// DALTON-HOOK(native-clients)
+if ((signing || adhocSigning) && process.platform === 'darwin') {
   const apps = findApps(dist)
   if (apps.length === 0) {
     console.error('[build] signing was requested but no .app was produced')
@@ -391,7 +410,9 @@ if (signing && process.platform === 'darwin') {
       console.error(`[build] if that path is from an earlier build, clear ${path.relative(root, dist)}/ and build again`)
       process.exit(1)
     }
-    console.log(`[build] signed and verified: ${rel}`)
+    // DALTON-HOOK(native-clients)
+    if (adhocSigning) daltonBuild.verifyAdhocMacApps({ root, apps: [app] })
+    else console.log(`[build] signed and verified: ${rel}`)
 
     // `codesign --verify` answers a different question: it says the bundle is
     // intact and signed, and it says exactly that about a build Apple has never
@@ -489,7 +510,8 @@ function findApps(dir, depth = 0) {
 // writes rc-mac.yml. Deriving the same name is what lets a prerelease be
 // checked at all, and it is stricter than a `latest*` glob rather than looser:
 // a manifest written for some other channel no longer counts as success.
-const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version || ''
+// DALTON-HOOK(native-clients)
+const version = clientVersion || JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version || ''
 const channel = /^[^-]*-([0-9A-Za-z-]+)/.exec(version)?.[1] || 'latest'
 
 // A feed that produced no manifest is the failure this whole wrapper is about:

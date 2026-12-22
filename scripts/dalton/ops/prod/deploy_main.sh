@@ -2323,6 +2323,9 @@ _run_remote_build_and_verify() {
 recreate_edge() {
   local up_out="" out="" rc=0
   _populate_edge_compose_args || return 1
+  # Ensure the read-only client downloads bind source exists on the host so Docker
+  # does not create it owned by root on first edge start.
+  mkdir -p "${REPO_ROOT}/var/dalton/downloads" || return 1
   save_container_logs "edge" "dalton-langalpha-edge-1"
   up_out=$(mktemp "${TMPDIR:-/tmp}/dalton-edge-up.XXXXXX") || return 1
   if [ "${#EDGE_COMPOSE_ARGS[@]}" -gt 0 ]; then

@@ -1,0 +1,22 @@
+/* Mobile back/home link for shared file and app pages where `.share-topbar-brand` is hidden. */
+.share-topbar-back {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.share-topbar-back:hover {
+  background-color: var(--color-bg-hover);
+}
+
+@media (max-width: 767px) {
+  .share-topbar-back {
+    display: inline-flex;
+  }
+}

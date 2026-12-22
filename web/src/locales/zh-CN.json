@@ -2027,6 +2027,10 @@
       "refresh": "刷新",
       "cancel": "取消",
       "advanced": "高级"
+    },
+    "saveFile": {
+      "ready": "{{name}} 已准备好，点击保存。",
+      "action": "保存文件"
     }
   }
 }

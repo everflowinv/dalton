@@ -17,6 +17,8 @@ const { app, dialog } = require('electron')
 try {
   require('./main')
 } catch (err) {
-  dialog.showErrorBox('LangAlpha cannot start', String((err && err.stack) || err))
+  // DALTON-HOOK(native-clients)
+  const brand = require('./daltonProfile').readBuildBrandName()
+  dialog.showErrorBox(`${brand} cannot start`, String((err && err.stack) || err))
   app.exit(1)
 }

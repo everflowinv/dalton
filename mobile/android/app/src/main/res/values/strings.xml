@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">Connect to your server</string>
+    <string name="setup_subtitle">The app opens the web app your server serves. Use the address you would open in a browser.</string>
+    <string name="setup_label">Web app address</string>
+    <string name="setup_hint">https://app.example.com</string>
+    <string name="setup_continue">Connect</string>
+    <string name="setup_error_invalid_url">Enter a valid https:// address (or private network http:// address).</string>
+    <string name="setup_error_unreachable">Could not reach that server. Check the address and your network.</string>
+
+    <string name="error_title">Unable to connect</string>
+    <string name="error_message_offline">Check your network connection. Tap Retry, or reconnect to retry.</string>
+    <string name="error_message_server">The server returned an error (HTTP %1$d). Tap Retry to try again.</string>
+    <string name="error_message_ssl">The server certificate could not be verified.</string>
+    <string name="error_retry">Retry</string>
+    <string name="error_change_server">Change server</string>
+
+    <string name="download_started">Downloading %1$s…</string>
+    <string name="download_saved">Saved %1$s</string>
+    <string name="download_failed">Failed to download %1$s</string>
+    <string name="download_blocked">Blocked insecure download URL</string>
+    <string name="download_share_title">Share %1$s</string>
+
+    <string name="update_dialog_title">Update available</string>
+    <string name="update_dialog_message">Version %1$s is available (current: %2$s).</string>
+    <string name="update_action_install">Download &amp; install</string>
+    <string name="update_action_later">Later</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_checksum_failed">Update verification failed (checksum mismatch).</string>
+    <string name="update_invalid_package">Downloaded update file is invalid.</string>
+    <string name="update_failed">Update failed. Please try again later.</string>
+    <string name="update_permission_title">Allow app installs</string>
+    <string name="update_permission_message">Enable \"Install unknown apps\" for this app in system settings to install updates.</string>
+    <string name="update_permission_open_settings">Open settings</string>
+</resources>

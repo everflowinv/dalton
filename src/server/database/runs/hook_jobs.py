@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, NotRequired, Optional, TypedDict
 
 from src.config import env
+from src.dalton.web_push import DALTON_WEB_PUSH_HOOK  # DALTON-HOOK(native-clients)
 from src.server.contracts.status import (
     POSTED_NOTHING_META,
     is_restart_interrupted,
@@ -324,7 +325,8 @@ def build_finalize_jobs(
             # A stop, or a run that was never the firing's turn, is news to
             # nobody. Which other settles are news is the executors' call
             # (``services/notices.settle_news``), from the run row.
-            for hook in (USER_NOTIFICATION_HOOK, *(["push"] if push_enabled else [])):
+            # DALTON-HOOK(native-clients): enqueue web push alongside user_notification
+            for hook in (USER_NOTIFICATION_HOOK, *(["push"] if push_enabled else []), DALTON_WEB_PUSH_HOOK):
                 jobs.append(
                     HookJob(
                         hook_type=hook,

@@ -20,6 +20,10 @@ import { skipEntryPreload } from './scripts/vite-plugins/skipEntryPreload.ts'
 import { versionManifest } from './scripts/vite-plugins/versionManifest.ts'
 // DALTON-HOOK(brand-name): build-time HTML branding & Caddy OG template placeholder for link unfurlers
 import { brandIndexHtmlPlugin } from './src/lib/dalton/brandIndexHtml.ts'
+// DALTON-HOOK(native-clients): emit web app manifest and pre-resized PNG icons for standalone home-screen builds
+import { daltonPwaAssetsPlugin } from './scripts/vite-plugins/daltonPwa.ts'
+// DALTON-HOOK(native-clients): omit Web Push /sw.js from default upstream builds
+import { webPushSwPlugin } from './src/lib/dalton/webPushSwPlugin.ts'
 
 // https://vitejs.dev/config/
 
@@ -72,6 +76,10 @@ export default defineConfig(({ command, mode }) => {
       framePolicy(env.VITE_API_BASE_URL, portalOrigin ? [portalOrigin] : []),
       // DALTON-HOOK(brand-name): brand the static HTML link previews read.
       brandIndexHtmlPlugin(env),
+      // DALTON-HOOK(native-clients): emit manifest.webmanifest and PNG icons for Dalton builds.
+      daltonPwaAssetsPlugin(env, import.meta.dirname),
+      // DALTON-HOOK(native-clients): strip /sw.js from non-Dalton builds.
+      webPushSwPlugin(env),
       authPreconnect(env.VITE_HOST_MODE, env.VITE_SUPABASE_URL),
       // The auth client's admin, WebAuthn and Ethereum modules, and ssr's
       // cookie parser, which nothing the app calls reaches.

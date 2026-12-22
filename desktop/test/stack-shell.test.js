@@ -274,5 +274,6 @@ test('the shell reaches src/stack/ only where a stack exists, since the hosted p
   const topLevel = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).flatMap((file) => fs.readFileSync(path.join(dir, file), 'utf8')
     .split('\n').filter((line) => /^\S.*require\(['"]\.\/stack/.test(line)).map((line) => `${file}: ${line}`))
   // The one allowed: behind config.isSaas, which never requires it on a hosted build.
-  assert.deepEqual(topLevel, ["main.js: const stack = config.isSaas ? null : require('./stack').createStack()"])
+  // DALTON-HOOK(native-clients)
+  assert.deepEqual(topLevel, ["main.js: const stack = (config.isSaas || config.isProfile) ? null : require('./stack').createStack()"])
 })

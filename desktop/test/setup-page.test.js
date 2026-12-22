@@ -58,6 +58,9 @@ function runPage(status) {
   }
   vm.runInNewContext(script, {
     document: { getElementById: element, createElement: () => ({ dataset: {} }) },
+    // DALTON-HOOK(native-clients)
+    location: { search: '' },
+    URLSearchParams,
     window: { langalphaSetup: bridge },
     setTimeout, clearTimeout,
   })

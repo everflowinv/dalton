@@ -20,6 +20,7 @@ import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 // DALTON-HOOK(brand-name): the shared flow shell carries the build's brand
 import { BrandMark } from '@/components/brand/BrandMark';
 import './wizard.css';
+import '@/lib/dalton/wizardMobile.css'; // DALTON-HOOK(native-clients)
 
 interface WizardShellProps {
   /** Centre of the top bar. */

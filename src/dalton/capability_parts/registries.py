@@ -429,6 +429,10 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("team_skills_router.py", "get_team_skill_content_endpoint"): CORE_CAPABILITY,
         ("team_skills_router.py", "upload_team_skill_endpoint"): CORE_CAPABILITY,
         ("team_skills_router.py", "delete_team_skill_endpoint"): CORE_CAPABILITY,
+        # --- web_push_router.py (Web Push subscriptions; Core & Everflow) ---
+        ("web_push_router.py", "get_web_push_vapid_public_key_endpoint"): CORE_CAPABILITY,
+        ("web_push_router.py", "upsert_web_push_subscription_endpoint"): CORE_CAPABILITY,
+        ("web_push_router.py", "delete_web_push_subscription_endpoint"): CORE_CAPABILITY,
     }
 )
 

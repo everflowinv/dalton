@@ -1,0 +1,11 @@
+{
+  "profile": "core",
+  "appName": "Dalton",
+  "appId": "io.dalton.core",
+  "scheme": "dalton",
+  "packageName": "dalton-core-desktop",
+  "artifactPrefix": "Dalton",
+  "fixedOrigin": null,
+  "updateFeed": "https://github.com/everflowinv/dalton/releases/download/client-core-latest",
+  "downloadPage": "https://github.com/everflowinv/dalton/releases/tag/client-core-latest"
+}

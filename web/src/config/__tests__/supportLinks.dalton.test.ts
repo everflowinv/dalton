@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('Dalton supportLinks & docs URL mapping', () => {
   afterEach(() => {
+    delete window.langalphaDesktop;
     vi.unstubAllEnvs();
     vi.resetModules();
   });
@@ -19,15 +20,16 @@ describe('Dalton supportLinks & docs URL mapping', () => {
     expect(CLAUDE_CODE_DOCS?.howItRuns).toBe('https://docs.langalpha.ai/concepts/claude-code/#how-it-runs');
   });
 
-  it('routes DOCS_URL and CLAUDE_CODE_DOCS to /help and hides DESKTOP_DOWNLOAD_URL in Dalton builds', async () => {
+  it('routes DOCS_URL and CLAUDE_CODE_DOCS to /help and sets DESKTOP_DOWNLOAD_URL to /download in Everflow builds', async () => {
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
+    vi.stubEnv('VITE_DALTON_PROFILE', 'everflow');
     vi.resetModules();
 
     const { DOCS_URL, DESKTOP_DOWNLOAD_URL } = await import('@/config/supportLinks');
     const { CLAUDE_CODE_DOCS } = await import('@/lib/claudeCode');
 
     expect(DOCS_URL).toBe('/help');
-    expect(DESKTOP_DOWNLOAD_URL).toBeNull();
+    expect(DESKTOP_DOWNLOAD_URL).toBe('/download');
     expect(CLAUDE_CODE_DOCS).not.toBeNull();
     if (!CLAUDE_CODE_DOCS) throw new Error('expected CLAUDE_CODE_DOCS');
 
@@ -50,5 +52,21 @@ describe('Dalton supportLinks & docs URL mapping', () => {
       setUp: '/help/concepts/claude-code/#set-it-up',
       fromClaudeSignIn: '/help/concepts/claude-code/#moving-from-the-claude-sign-in',
     });
+  });
+
+  it('takes DESKTOP_DOWNLOAD_URL from VITE_DOWNLOAD_URL in Core builds and hides it in the desktop shell', async () => {
+    vi.stubEnv('VITE_BRAND_MARK', 'everflow');
+    vi.stubEnv('VITE_DALTON_PROFILE', 'core');
+    vi.stubEnv('VITE_DOWNLOAD_URL', 'https://example.com/apps');
+    vi.resetModules();
+
+    const coreLinks = await import('@/config/supportLinks');
+    expect(coreLinks.DESKTOP_DOWNLOAD_URL).toBe('https://example.com/apps');
+
+    // Inside the desktop shell, download entry must be hidden.
+    window.langalphaDesktop = { version: '1.0.0', platform: 'darwin' };
+    vi.resetModules();
+    const shellLinks = await import('@/config/supportLinks');
+    expect(shellLinks.DESKTOP_DOWNLOAD_URL).toBeNull();
   });
 });

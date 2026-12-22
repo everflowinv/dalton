@@ -52,6 +52,7 @@ import { loadPref, savePref } from './utils/prefs';
 import { recordRecentTicker } from '@/lib/recentTickers';
 import { useRestoredWorkspace } from './hooks/useRestoredWorkspace';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { downloadBlob } from '@/lib/inertUrl'; // DALTON-HOOK(native-clients)
 import { ChartComposerContext, createChartComposer, useChartAskHandler, useChartComposer } from '@/components/chart/chartComposer';
 
 import { useStockData } from './hooks/useStockData';
@@ -557,14 +558,8 @@ function MarketViewInner() {
     try {
       const blob = await chartRef.current.captureChart();
       if (blob) {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${selectedStock}_chart_${new Date().getTime()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        // DALTON-HOOK(native-clients): route chart snapshot through downloadBlob so iOS standalone uses the system share sheet
+        downloadBlob(blob, `${selectedStock}_chart_${new Date().getTime()}.png`);
       }
     } catch (error) {
       console.error('Chart capture failed:', error);

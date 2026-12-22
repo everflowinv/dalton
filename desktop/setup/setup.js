@@ -10,6 +10,20 @@ const testButton = document.getElementById('test')
 const connectButton = document.getElementById('connect')
 
 const DEFAULT_URL = 'http://localhost:5173'
+// DALTON-HOOK(native-clients)
+const params = new URLSearchParams(location.search)
+const brand = params.get('brand') || ''
+const isProfile = Boolean(brand)
+if (isProfile) {
+  document.title = brand
+  const titleEl = document.getElementById('server-title')
+  const ledeEl = document.getElementById('server-lede')
+  const hintEl = document.getElementById('server-hint')
+  if (titleEl) titleEl.textContent = `Connect to ${brand}`
+  if (ledeEl) ledeEl.textContent = 'Enter the server address provided by your team or administrator to sign in.'
+  if (hintEl) hintEl.hidden = true
+  input.placeholder = 'https://app.example.com'
+}
 
 function say(message, tone) {
   status.textContent = message
@@ -23,13 +37,20 @@ function busy(value) {
 }
 
 function value() {
-  const raw = input.value.trim() || DEFAULT_URL
+  // DALTON-HOOK(native-clients)
+  const raw = input.value.trim() || (isProfile ? '' : DEFAULT_URL)
+  if (!raw) return ''
   // A bare host is what people type; without this "localhost:5173" parses as a
   // URL whose protocol is "localhost:".
   return /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
 }
 
 async function probe(url) {
+  // DALTON-HOOK(native-clients)
+  if (!url) {
+    say('Please enter a server address.', 'bad')
+    return null
+  }
   busy(true)
   say('Checking…')
   try {

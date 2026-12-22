@@ -355,7 +355,8 @@
     "boundaryListLastMany": "{{head}}及 {{last}}",
     "previewVisitorView": "预览访客视角",
     "previewMemberView": "预览成员视角",
-    "downloadNotPermitted": "当前分享未开放下载"
+    "downloadNotPermitted": "当前分享未开放下载",
+    "nativeShare": "分享…"
   },
   "artifact": {
     "publish": "发布",

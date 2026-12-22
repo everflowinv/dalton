@@ -127,7 +127,8 @@ def test_the_carrying_turn_releases_the_pair_under_its_generation():
     }
 
     jobs = build_finalize_jobs_from_run_row(row)("completed")
-    assert sorted(j.hook_type for j in jobs) == ["user_feed", "user_notification", "watch_clear"]
+    # DALTON-HOOK(native-clients): dalton_web_push is enqueued alongside user_notification
+    assert sorted(j.hook_type for j in jobs) == ["dalton_web_push", "user_feed", "user_notification", "watch_clear"]
     (wc,) = [j for j in jobs if j.hook_type == "watch_clear"]
     assert wc.payload == {
         "analyst_thread_id": "ptc-9",
@@ -137,7 +138,9 @@ def test_the_carrying_turn_releases_the_pair_under_its_generation():
         "dispatch_gen": "gen-3",
     }
     assert wc.ordering_key == "home-1"
+    # DALTON-HOOK(native-clients): dalton_web_push is enqueued alongside user_notification
     assert [j.hook_type for j in build_finalize_jobs_from_run_row(row)("interrupted")] == [
         "user_feed",
         "user_notification",
+        "dalton_web_push",
     ]
