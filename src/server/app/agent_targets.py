@@ -36,7 +36,8 @@ async def list_agents(
     if workspace_id is not None and (workspace := normalize_uuid(workspace_id)) is None:
         raise HTTPException(status_code=422, detail="workspace_id is not a workspace id")
     thread_id = call.thread_id if call else None
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration threads for computer tokens
     text = await agent_targets.listing(
-        principal.user_id, thread_id, workspace_id=workspace, limit=limit, offset=offset
+        principal.user_id, thread_id, workspace_id=workspace, limit=limit, offset=offset, for_computer_token=principal.computer_id is not None
     )
     return {"text": text}

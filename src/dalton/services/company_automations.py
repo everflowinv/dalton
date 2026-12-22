@@ -1009,6 +1009,11 @@ async def get_automation_modification_history(
     else:
         if owner_id != principal.user_id:
             raise HTTPException(status_code=403, detail="Forbidden")
+        if principal.computer_id is not None:
+            from src.dalton.computer_cli_guard import automation_visible_to_computer
+
+            if not await automation_visible_to_computer(automation_id, principal.user_id):
+                raise HTTPException(status_code=404, detail="Automation not found")
 
     raw_history = row.get("audit_history")
     parsed_entries: list[AutomationHistoryEntryResponse] = []

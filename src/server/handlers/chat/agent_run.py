@@ -1255,6 +1255,9 @@ async def astream_agent_workflow(
         )
         if (placement := home.frame()) is not None:
             yield placement
+        # DALTON-HOOK(computer-cli-guard): revoke computer CLI token after begin_run and before sandbox acquire on cross-user turns
+        from src.dalton.computer_cli_guard import revoke_for_colleague_turn
+        await revoke_for_colleague_turn(workspace_id=runs_in, is_colleague_turn=is_colleague_turn)
         session = None
         async with contextlib.aclosing(
             acquire_session(

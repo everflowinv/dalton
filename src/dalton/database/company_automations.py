@@ -192,6 +192,9 @@ async def list_automations_for_scope_db(
         where_parts.append("automations.scope = %s")
         params.append(scope)
         if computer_id is not None:
+            from src.dalton.computer_cli_guard import computer_token_automation_sql
+            where_parts.append(computer_token_automation_sql("automations", "%s"))
+            params.extend([caller_user_id, caller_user_id, caller_user_id])
             where_parts.append(
                 "automations.workspace_id <> %s::uuid AND EXISTS (SELECT 1 FROM workspaces w"
                 " WHERE w.workspace_id = automations.workspace_id"
@@ -392,12 +395,15 @@ async def list_scope_attention_candidates_db(
     ]
     params: list[Any] = [caller_user_id, scope]
     if computer_id is not None:
+        from src.dalton.computer_cli_guard import computer_token_automation_sql
         where_parts.append(
             "automations.workspace_id <> %s::uuid AND EXISTS (SELECT 1 FROM workspaces w"
             " WHERE w.workspace_id = automations.workspace_id"
             " AND w.computer_id = %s::uuid)"
         )
         params.extend([get_home_workspace_id(caller_user_id), computer_id])
+        where_parts.append(computer_token_automation_sql("automations", "%s"))
+        params.extend([caller_user_id, caller_user_id, caller_user_id])
     where_parts.append(attention_sql)
     params.extend(attention_params)
 

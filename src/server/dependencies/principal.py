@@ -159,7 +159,9 @@ async def _computer_principal(request: Request, token: str) -> Principal:
     try:
         identity = await cli_tokens.authenticate(token)
     except computer_token_core.Refused:
-        raise _invalid_token("Invalid or expired computer token") from None
+        # DALTON-HOOK(computer-cli-guard): surface Chinese pause/recovery hint when a colleague run is active on this computer
+        from src.dalton.computer_cli_guard import computer_token_refused_detail
+        raise _invalid_token(await computer_token_refused_detail(token)) from None
     except cli_tokens.Throttled as e:
         raise HTTPException(
             status_code=429,
@@ -399,6 +401,9 @@ async def _computer_limits(
     ):
         raise forbidden("A computer cannot stop, archive or remove itself")
     await _refuse_shared(request, principal)
+    # DALTON-HOOK(computer-cli-guard): block computer tokens from colleague workspaces/threads and personal-integration threads
+    from src.dalton.computer_cli_guard import enforce_computer_token_limits
+    await enforce_computer_token_limits(request, principal)
     # A command that runs in no thread has none to loop into.
     if own_thread or call is None or call.running_thread() is None:
         return

@@ -70,14 +70,14 @@ def _where(user_id: str, row: dict[str, Any]) -> str:
 
 
 async def _bots(
-    user_id: str, asker: dict[str, Any], workspace_id: Optional[str]
+    user_id: str, asker: dict[str, Any], workspace_id: Optional[str], *, for_computer_token: bool = False  # DALTON-HOOK(computer-cli-guard)
 ) -> Optional[list[dict[str, Any]]]:
     """The user's bots whose conversation the turn reaches, oldest first,
     only ``workspace_id``'s when it is given; None when they could not be
     read."""
     try:
         return await db.read_reached_bots(
-            user_id, sender_thread_id=asker["thread_id"], workspace_id=workspace_id
+            user_id, sender_thread_id=asker["thread_id"], workspace_id=workspace_id, **({"for_computer_token": True} if for_computer_token else {})  # DALTON-HOOK(computer-cli-guard)
         )
     except Exception:
         logger.warning("[agent_targets] bots not read", exc_info=True)
@@ -90,6 +90,8 @@ async def _threads(
     workspace_id: Optional[str],
     limit: int,
     offset: int,
+    *,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> Optional[tuple[list[dict[str, Any]], int]]:
     """One page of the conversations the turn reaches, as
     ``db.read_reached_page`` orders them, and how many there are; None when
@@ -103,6 +105,7 @@ async def _threads(
             workspace_id=workspace_id,
             limit=limit,
             offset=offset,
+            **({"for_computer_token": True} if for_computer_token else {}),  # DALTON-HOOK(computer-cli-guard)
         )
     except Exception:
         logger.warning("[agent_targets] conversations not read", exc_info=True)
@@ -175,6 +178,7 @@ async def listing(
     workspace_id: Optional[str] = None,
     limit: int = PAGE,
     offset: int = 0,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> str:
     """Where a ``message_agent`` of the turn in ``thread_id`` reaches, as the
     command prints it: from the ``offset``-th conversation, at most ``limit``
@@ -188,11 +192,11 @@ async def listing(
     first_page = offset == 0
     if first_page:
         bots, page = await asyncio.gather(
-            _bots(user_id, asker, workspace_id),
-            _threads(user_id, asker, workspace_id, limit, offset),
+            _bots(user_id, asker, workspace_id, for_computer_token=for_computer_token),  # DALTON-HOOK(computer-cli-guard)
+            _threads(user_id, asker, workspace_id, limit, offset, for_computer_token=for_computer_token),  # DALTON-HOOK(computer-cli-guard)
         )
     else:
-        bots, page = [], await _threads(user_id, asker, workspace_id, limit, offset)
+        bots, page = [], await _threads(user_id, asker, workspace_id, limit, offset, for_computer_token=for_computer_token)  # DALTON-HOOK(computer-cli-guard)
     sections = [head] if first_page else []
     if bots != []:
         sections.append(_bot_section(user_id, bots))

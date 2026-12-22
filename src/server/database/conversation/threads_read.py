@@ -158,23 +158,39 @@ TURN_COUNT_LATERAL = """
     ) tc ON TRUE
 """
 
-async def get_side_chats(thread_id: str, workspace_id: str, user_id: str) -> list[dict]:
+async def get_side_chats(
+    thread_id: str,
+    workspace_id: str,
+    user_id: str,
+    *,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
+) -> list[dict]:
     """List started chats by their first question. A blank tab has no query."""
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration side chats for computer tokens
+    extra_join = ""
+    extra_where = ""
+    extra_params: tuple[Any, ...] = ()
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_thread_sql
+        extra_join = "JOIN workspaces w ON w.workspace_id = t.workspace_id"
+        extra_where = f" AND {computer_token_thread_sql('t', 'w', '%s')}"
+        extra_params = (user_id, user_id)
     async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             f"""
             SELECT t.conversation_thread_id AS thread_id, q.content AS title
             FROM conversation_threads t
+            {extra_join}
             JOIN LATERAL ({_sql.first_query()}) q ON TRUE
             WHERE t.workspace_id = %s
               AND t.metadata->'fork'->>'kind' = 'side_chat'
               AND (t.metadata->'fork'->>'detached') IS DISTINCT FROM 'true'
               AND (t.metadata->'fork'->>'closed') IS DISTINCT FROM 'true'
               AND lower(t.metadata->'fork'->>'thread_id') = %s
-              AND t.metadata->'fork'->>'by' = %s
+              AND t.metadata->'fork'->>'by' = %s{extra_where}
             ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
             """,
-            (workspace_id, normalize_uuid(thread_id), user_id),
+            (workspace_id, normalize_uuid(thread_id), user_id, *extra_params),
         )
         return await cur.fetchall()
 
@@ -191,6 +207,8 @@ async def get_workspace_threads(
     owner_user_id: Optional[str] = None,
     # DALTON-HOOK(personal-integrations): hide other users' personal-integration private threads.
     viewer_user_id: Optional[str] = None,
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration threads before pagination/count
+    for_computer_token: bool = False,
     hide_bot_work_of: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Get threads for a workspace with pagination.
@@ -239,6 +257,14 @@ async def get_workspace_threads(
     if viewer_user_id:
         where_extra += " AND (COALESCE(user_id, (SELECT w2.user_id FROM workspaces w2 WHERE w2.workspace_id = conversation_threads.workspace_id)) = %s OR NOT COALESCE(has_personal_integration_data, FALSE))"
         extra_params.append(viewer_user_id)
+    # DALTON-HOOK(computer-cli-guard): restrict computer-token listing to own, non-personal threads before count/page
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_workspace_thread_sql
+        caller = viewer_user_id or owner_user_id
+        if not caller:
+            raise ValueError("for_computer_token requires viewer_user_id or owner_user_id")
+        where_extra += f" AND {computer_token_workspace_thread_sql('conversation_threads', '%s')}"
+        extra_params.extend([caller, caller])
 
     try:
         async with pool.get_db_connection() as conn:
@@ -302,6 +328,7 @@ async def get_threads_for_user(
     # DALTON-HOOK(colleague-dispatch): accept channel for Chief of Staff foreign-workspace filtering.
     *,
     channel: str = "web",
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Get all threads for a user across all workspaces.
 
@@ -338,6 +365,11 @@ async def get_threads_for_user(
     # DALTON-HOOK(personal-integrations): hide other users' personal-integration private threads.
     where_extra += " AND (COALESCE(t.user_id, w.user_id) = %s OR NOT COALESCE(t.has_personal_integration_data, FALSE))"
     extra_params.append(user_id)
+    # DALTON-HOOK(computer-cli-guard): restrict computer-token listing to own, non-personal threads before count/page
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_thread_sql
+        where_extra += f" AND {computer_token_thread_sql('t', 'w', '%s')}"
+        extra_params.extend([user_id, user_id])
 
     try:
         from src.dalton.sharing_hooks import cos_visible_workspace_filter  # DALTON-HOOK(colleague-dispatch)
