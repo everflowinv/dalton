@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('Dalton supportLinks & docs URL mapping', () => {
   afterEach(() => {
+    delete window.langalphaDesktop;
     vi.unstubAllEnvs();
     vi.resetModules();
   });
@@ -53,7 +54,7 @@ describe('Dalton supportLinks & docs URL mapping', () => {
     });
   });
 
-  it('takes DESKTOP_DOWNLOAD_URL from VITE_DOWNLOAD_URL in Core builds', async () => {
+  it('takes DESKTOP_DOWNLOAD_URL from VITE_DOWNLOAD_URL in Core builds and hides it in the desktop shell', async () => {
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.stubEnv('VITE_DALTON_PROFILE', 'core');
     vi.stubEnv('VITE_DOWNLOAD_URL', 'https://example.com/apps');
@@ -61,5 +62,11 @@ describe('Dalton supportLinks & docs URL mapping', () => {
 
     const coreLinks = await import('@/config/supportLinks');
     expect(coreLinks.DESKTOP_DOWNLOAD_URL).toBe('https://example.com/apps');
+
+    // Inside the desktop shell, download entry must be hidden.
+    window.langalphaDesktop = { version: '1.0.0', platform: 'darwin' };
+    vi.resetModules();
+    const shellLinks = await import('@/config/supportLinks');
+    expect(shellLinks.DESKTOP_DOWNLOAD_URL).toBeNull();
   });
 });

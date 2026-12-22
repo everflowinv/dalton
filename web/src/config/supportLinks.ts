@@ -58,9 +58,9 @@ function productPage(value: string | undefined, fallback: string): string | null
   return value === undefined ? fallback : value.trim() || null;
 }
 
-// DALTON-HOOK(native-clients): Everflow serves /download; Core names its own page
+// DALTON-HOOK(native-clients): Everflow serves /download; Core names its own page; hidden in desktop shell
 /** Where to get the desktop app, from `VITE_DOWNLOAD_URL`, or null for a product with no download page. */
-export const DESKTOP_DOWNLOAD_URL: string | null = isDaltonBuild
+export let DESKTOP_DOWNLOAD_URL: string | null = isDaltonBuild
   ? getDaltonDesktopDownloadUrl()
   : productPage(import.meta.env.VITE_DOWNLOAD_URL, 'https://langalpha.ai/download');
 
@@ -87,4 +87,5 @@ export let PRIVACY_URL: string | null = getPrivacyUrl();
 subscribePublicConfig(() => {
   SUPPORT_EMAIL = getSupportEmail();
   PRIVACY_URL = getPrivacyUrl();
+  if (isDaltonBuild) DESKTOP_DOWNLOAD_URL = getDaltonDesktopDownloadUrl(); // DALTON-HOOK(native-clients)
 });
