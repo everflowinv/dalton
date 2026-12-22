@@ -44,11 +44,13 @@ _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
     "_envelope.py",
     "_extract.py",
     "_inputs.py",
+    "_market.py",
     "_ownership.py",
     "_ownership_direct.py",
     "_ownership_tools.py",
     "_schemas.py",
     "_yf_common.py",
+    "_yf_output.py",
 )
 
 # Packages mirrored into the sandbox's ``_internal/src/`` so sandbox code and

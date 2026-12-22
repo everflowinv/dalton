@@ -17,12 +17,20 @@ def _touch_all_three_caches(tag: str) -> dict[str, str]:
     tz.store(f"SYM_{tag}", "America/New_York")
     assert tz.lookup(f"SYM_{tag}") == "America/New_York"
 
+    import http.cookiejar
+
     cookie = yf_cache.get_cookie_cache()
     # A cookie shaped as yfinance's own: the A3 guard (upstream 982b0a5cd)
-    # reads one without the A3 path as a miss and deletes it, so the fork
-    # test's sentinel has to be a valid entry.
-    cookie.store(f"strat_{tag}", {"cache_key": {"/": {"A3": f"a3-{tag}"}}})
-    assert cookie.lookup(f"strat_{tag}")["cookie"]["cache_key"]["/"]["A3"] == f"a3-{tag}"
+    # reads one without the A3 path as a miss and deletes it, and yfinance 1.9
+    # serialises real http.cookiejar.Cookie instances to JSON.
+    cj_cookie = http.cookiejar.Cookie(
+        version=0, name="A3", value=f"a3-{tag}", port=None, port_specified=False,
+        domain=".yahoo.com", domain_specified=True, domain_initial_dot=True,
+        path="/", path_specified=True, secure=True, expires=None, discard=True,
+        comment=None, comment_url=None, rest={}, rfc2109=False,
+    )
+    cookie.store(f"strat_{tag}", {".yahoo.com": {"/": {"A3": cj_cookie}}})
+    assert cookie.lookup(f"strat_{tag}")["cookie"][".yahoo.com"]["/"]["A3"].value == f"a3-{tag}"
 
     isin = yf_cache.get_isin_cache()
     isin.store(f"ISIN_{tag}", f"SYM_{tag}")

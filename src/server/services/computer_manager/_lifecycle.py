@@ -382,7 +382,7 @@ class SessionLifecycleMixin:
                         or superseded_resolve
                         # The rebuild must go with an asset sync, which this
                         # cooldown path skips.
-                        or workspace_view.builtins_superseded()
+                        or workspace_view.outdated()
                         or await is_mcp_tool_view_stamp_stale(workspace_user_id, workspace_view)
                     )
                     if not needs_sync:

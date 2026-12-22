@@ -2,11 +2,41 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
+
+from src.data_client.yfinance.financial_source import _get_profile
+
+
+def test_complete_profile_never_reads_fast_info():
+    ticker = MagicMock(info={"currentPrice": 20, "marketCap": 1000, "currency": "USD", "exchange": "NMS"})
+    fallback = PropertyMock(side_effect=AssertionError("unexpected fallback"))
+    type(ticker).fast_info = fallback
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    fallback.assert_not_called()
+    assert (row["price"], row["currency"], row["exchange"]) == (20, "USD", "NMS")
+
+
+def test_profile_fills_only_missing_quote_metadata():
+    ticker = MagicMock(info={"regularMarketPrice": 20, "marketCap": 1000, "currency": "USD", "exchange": None})
+    ticker.fast_info.get.return_value = "NMS"
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    ticker.fast_info.get.assert_called_once_with("exchange")
+    assert (row["price"], row["currency"], row["exchangeShortName"]) == (20, "USD", "NMS")
+
+
+def test_missing_chart_key_keeps_the_price_and_other_metadata():
+    ticker = MagicMock(info={"regularMarketPrice": 20, "marketCap": 1000})
+    ticker.fast_info.get.side_effect = {"exchange": "NMS"}.__getitem__
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    assert row["price"] == 20 and row["currency"] is None
+    assert row["exchange"] == row["exchangeShortName"] == "NMS"
 
 
 def _make_income_stmt_df(rows: list[tuple[str, list]], dates: list[str]) -> pd.DataFrame:
@@ -238,3 +268,44 @@ class TestReportedCurrency:
     def test_unknown_currency_left_absent(self, fn_name):
         rows = self._run(fn_name, {"currency": "HKD"})
         assert rows and all("reportedCurrency" not in r for r in rows)
+
+
+# DALTON-HOOK(yfinance-prev-close)
+def test_london_realtime_quote_scales_year_high_low_with_price():
+    """London GBp quotes scale 52-week high/low to GBP alongside price."""
+    from src.data_client.yfinance import financial_source
+
+    snap = {
+        "symbol": "VOD.L",
+        "currency": "GBp",
+        "price": 120.0,
+        "change": 2.0,
+        "change_percent": 1.69,
+        "previous_close": 118.0,
+        "open": 119.0,
+        "high": 121.0,
+        "low": 118.5,
+        "volume": 1_000_000,
+    }
+    ticker = MagicMock()
+    ticker.info = {
+        "longName": "Vodafone Group Plc",
+        "currency": "GBp",
+        "fiftyTwoWeekHigh": 145.0,
+        "fiftyTwoWeekLow": 95.0,
+        "averageVolume": 5_000_000,
+        "marketCap": 30_000_000_000,
+    }
+    with (
+        patch.object(
+            financial_source,
+            "_fetch_single_snapshot_with_pre_market",
+            return_value=snap,
+        ),
+        patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker),
+    ):
+        row = financial_source._get_realtime_quote("VOD.L")[0]
+
+    assert row["price"] == pytest.approx(1.20)
+    assert row["yearHigh"] == pytest.approx(1.45)
+    assert row["yearLow"] == pytest.approx(0.95)

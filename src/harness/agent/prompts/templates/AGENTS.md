@@ -145,23 +145,23 @@ what to do with a result once you have it.
 **A fence wraps whole blocks — a `##` section, a worked example, a bullet
 list. It never splits a sentence or a line.**
 
-<!-- DALTON-HOOK(dispatch-delivery): the fence example cites the Update and Resume block that still exists, not the removed dump-first section. -->
-<!-- DALTON-HOOK(prompt-compaction): update is for a running task; resume is only when the tool marks the task recoverable. -->
+```jinja
+# Data Processing
 
-````jinja
+Each ExecuteCode call starts a fresh Python process. Files persist, variables do not.
 {% if guidance | default("detailed") == "detailed" %}
 
-## Update and Resume
+## Reusing a saved result
 
-```
-# Update a running task (action="update")
-Task(description="Add regulatory analysis", prompt="Also include SEC filings...", action="update", task_id="k7Xm2p")
+```python
+import json
+from pathlib import Path
 
-# Resume only when the tool marks the task recoverable (action="resume")
-Task(description="Continue after the quota stop", prompt="The tool marked this task recoverable and returned where to continue. Resume from that note.", action="resume", task_id="k7Xm2p")
+rows = json.loads(Path("analysis/data/rows.json").read_text())
+print(len(rows))
 ```
 {% endif %}
-````
+```
 
 **Write the fence exactly that way.** Two details carry weight:
 

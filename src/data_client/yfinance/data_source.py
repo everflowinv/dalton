@@ -34,6 +34,7 @@ from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
 from src.packs.finance.market_hours import interval_seconds, is_pre_market_print
 
+from .units import major_currency, price_places
 from .yahoo import (
     _recent_daily_rows_cached,  # DALTON-HOOK(yfinance-prev-close)
     quote_type_from_history_metadata,  # DALTON-HOOK(yfinance-prev-close)
@@ -190,12 +191,26 @@ def _fetch_history(
     if df is None or df.empty:
         return []
 
+    try:
+        currency = ticker.history_metadata.get("currency")
+    except Exception:
+        currency = None
+    places = price_places(currency, places)
+
     # A NaN-priced row (halted session, yfinance gap padding) would propagate
     # NaN into the cache and render as "nan" downstream — drop it here.
     df = df.copy().dropna(subset=["Open", "High", "Low", "Close"])
     if day_tz is not None:
         df.index = restamp_daily_index(df.index, day_tz)  # DALTON-HOOK(market-data-fallback)
-    return [_normalize_bar(idx, row, places) for idx, row in df.iterrows()]
+    # Bars can be sliced or cached independently before supplying a closing quote.
+    code = major_currency(currency)
+    bars = []
+    for idx, row in df.iterrows():
+        bar = _normalize_bar(idx, row, places)
+        if code:
+            bar["currency"] = code
+        bars.append(bar)
+    return bars
 
 
 def _place_in_sessions(
@@ -368,6 +383,7 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
         # A live view that the next history() call replaces, and copying it
         # would fetch its lazy tradingPeriods: read what the quote needs now.
         meta = ticker.history_metadata
+        currency = meta.get("currency")
         # DALTON-HOOK(yfinance-prev-close): capture the type now; the fallback
         # history("1d") below replaces history_metadata (empty on failure).
         quote_type = quote_type_from_history_metadata(meta)  # DALTON-HOOK(yfinance-prev-close)
@@ -422,6 +438,7 @@ def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any
         change, change_pct = change_from(price, prev)
         snap = {
             "symbol": sym,
+            "currency": currency,
             "name": None,
             "price": price,
             "change": change,
@@ -559,8 +576,10 @@ class YFinanceDataSource:
             if api in quotes:
                 snap = _pre_market_snapshot(snap, quotes[api], now)
             snap["symbol"] = original
-            # Scale price-like fields per the requested symbol (GBX → pounds).
-            scale_snapshot_prices(snap, minor_unit_places(original))
+            currency = snap.pop("currency", None)
+            scale_snapshot_prices(snap, price_places(currency, minor_unit_places(original)))
+            if not is_index and (code := major_currency(currency)):
+                snap["currency"] = code
             out.append(snap)
         return out
 

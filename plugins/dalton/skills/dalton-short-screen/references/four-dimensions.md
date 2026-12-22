@@ -213,4 +213,4 @@ WebSearch(query='"{COMPANY}" (customer churn OR channel inventory OR former exec
 get_company_overview(symbol="{TICKER}")
 ```
 - 从返回的 `### Share Structure` 提取最新 `Short Interest`、`Short % of Float`、`Days to Cover`、`Short Volume Ratio` 及对应截至日期。
-- 如需查多期历史变化，在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data` 读取美股 FINRA 双周 `short_interest` 与每日场外 `short_volume` 序列，判断做空拥挤度、逼空风险与近几期空头增减趋势。
+- 如需查多期历史变化，在 `execute_code` 中从 `tools.price_data` 导入 `get_short_data` 读取美股 FINRA 双周 `short_interest` 与每日场外 `short_volume` 序列（按日期从旧到新排列，`short_volume_fraction` 是小数，如 0.433 即 43.3%），判断做空拥挤度、逼空风险与近几期空头增减趋势。

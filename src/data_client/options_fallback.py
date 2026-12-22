@@ -392,7 +392,6 @@ class OptionsMcpFallback:
     async def snapshot(
         self,
         tickers: list[str],
-        raw_tickers: str,
     ) -> dict[str, Any] | None:
         source = self._ready()
         if source is None:
@@ -406,11 +405,11 @@ class OptionsMcpFallback:
         try:
             raw_rows, failed = await source.get_options_snapshot_with_errors(tickers)
         except Exception as exc:  # noqa: BLE001
-            return self._error_for_exc(exc, "Options snapshot fetch failed.", tickers=raw_tickers)
+            return self._error_for_exc(exc, "Options snapshot fetch failed.", symbols=tickers)
 
         if not raw_rows and failed:
             return self._error_for_exc(
-                failed[0][1], "Options snapshot fetch failed.", tickers=raw_tickers
+                failed[0][1], "Options snapshot fetch failed.", symbols=tickers
             )
 
         await asyncio.to_thread(get_calendar, "XNYS")
@@ -419,7 +418,7 @@ class OptionsMcpFallback:
         extra: dict[str, Any] = {"source_note": OPTIONS_DELAY_NOTE}
         if failed:
             extra["errors"] = [
-                self._error_for_exc(exc, "Options snapshot fetch failed.", ticker=occ)
+                self._error_for_exc(exc, "Options snapshot fetch failed.", symbol=occ)
                 for occ, exc in failed
             ]
         return self._make_response(

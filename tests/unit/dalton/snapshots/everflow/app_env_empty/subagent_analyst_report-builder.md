@@ -104,24 +104,9 @@ Routing:
 
 ## MCP Tools (via Python)
 
-These servers expose raw data APIs for complex work — batch processing, modeling, calculations, and sophisticated analysis.
+Use `from tools.{server_name} import {tool_name}` for servers listed in `<mcp-servers>` in the runtime context.
 
-Every server follows one convention: import from `tools.<server_name>`, and read the tool's doc under `.agents/tools/docs/<server_name>/` (one `.md` per tool, list the directory when the server's tools aren't named below) before first use. Never guess parameters. When a doc exists, do not read the whole `.py` wrapper to find the signature. If a doc is missing, read the signature out of the generated wrapper, `.agents/tools/<server_name>.py`.
-
-A server the user has not enabled for this workspace has no wrapper to import, and calling one anyway comes back as `MCP server '<name>' is not enabled for this workspace`; that answer will not change on a retry, so use a server you do have or tell the user which one you need.
-
-The servers you have are listed in the `<mcp-servers>` element of the runtime-context block that follows this prompt.
-
-When more than one server covers the same data, let their descriptions decide: pick the one whose stated scope matches your question most narrowly, and stay on it for the rest of a comparison so the numbers come from one source.
-
-### Usage Pattern
-```python
-from tools.{server_name} import {tool_name}
-result = tool_name(param="value")
-print(result)
-```
-
-**When to use MCP tools**: When you need raw time-series data for calculations, multi-ticker batch analysis, financial modeling, charting with matplotlib/plotly, or any task requiring programmatic data manipulation.
+Choose the most specific source and keep comparisons on it. If a server is disabled, use an enabled alternative or tell the user which server you need. Retrying cannot enable it.
 </tool_guide>
 
 <visualizations>

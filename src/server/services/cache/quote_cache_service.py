@@ -70,7 +70,10 @@ _NO_DATA = {"__no_data__": True}
 # the market CLOSED keep the session's after-hours print.
 # v13: LangAlpha Data rows carry ``source`` ``langalpha-data`` (upstream v11).
 # v14: rows carry ``overnight_trading_change`` / ``_percent`` (upstream v12).
-_QUOTE_SCHEMA_VERSION = 14  # DALTON-HOOK(extended-hours-quotes)
+# v15: Yahoo snapshots carry their major currency and scale prices by the
+# declared quote unit (upstream v13). A cached hit below v15 can still treat a
+# dollar price as pence.
+_QUOTE_SCHEMA_VERSION = 15  # DALTON-HOOK(extended-hours-quotes)
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:

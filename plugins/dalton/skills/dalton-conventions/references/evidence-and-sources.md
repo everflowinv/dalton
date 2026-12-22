@@ -14,6 +14,8 @@
 
 **绝对禁用来源**：**百度百科**（任何情况下不得作为事实、历史沿革或行业数据的来源）。
 
+**行情与财务工具的单位**：`price_data`、`fundamentals`、`macro`、`options` 和 Yahoo 行情工具的返回里带 `units`（单位说明），按其读数：标为 `fraction`（小数比例）的字段，0.045 表示 4.5%；价格和金额均以主币种计价（例如英镑按整镑计，已由便士换算）。财报与报价合并计算前，先核对 `reported_currency`（财报币种）。`units` 标为 `per_row`（逐行标注）的字段，逐行读取该行的 `unit`（机构持仓看 `sh_prn`：`SH` 为股数，`PRN` 为本金）。出现 `unit_warnings` 时，对应的空值来自字段冲突或换算失败。
+
 ### 1.1 七类证据标签（Evidence Labels）与知识层 `figures.label` 对照
 
 工作表与研究底稿中的每项承重数字和主张归入下表七类之一；模型五层分类见 `references/model-standards.md` §4。`needs-source`（待补来源）仅用于起草阶段，经 `publish_report` 正式发布前须清零（找到来源或按 §8 处置；不拦截草稿与当日研究笔记的缺口披露）。**注意**：下表七类标签与模型五层标签用于底稿与表格标注，写入知识层 `thesis.evidence[].figures[].label` 时须按末列转换为 schema 允许的六值枚举（严禁把 `fact` 等底稿标签直接填进 `figures.label`）。

@@ -1,6 +1,7 @@
 <mcp-servers>
-Each server below is importable as `tools.<server_name>` inside `execute_code`; read the tool's doc under `.agents/tools/docs/<server_name>/` before you call it the first time.
+Import from `tools.<server_name>` using listed signatures. For missing signatures, output fields, units or provider rules, read `.agents/tools/docs/<server_name>/<tool>.md`. List that directory to discover tools. Missing doc? Check `.agents/tools/<server_name>.py`.
 
+price_data, fundamentals, macro, options, yf_price, yf_market, yf_fundamentals, yf_analysis — Returns {data, units, ...} or {error, detail}. data is a list unless marked →. Fields use snake_case. Rates, yields, returns, growth and IV are fractions (0.05 = 5%). Amounts and counts are absolute. Check `units` for exceptions. Native reports already show percentages. For batch reads, keep successes. On rate_limited, skip the item if retry_after_seconds is set. Otherwise retry only that item once without sleeping. Report missing items.
 
 scrape: Web scraping with anti-bot bypass and markdown extraction
   Instructions: Use scrape_page for one URL, scrape_pages for batches. Start with mode='fast'; use 'browser' for JS-rendered pages, 'stealth' for bot-protected sites (add solve_cloudflare=true if still blocked). extraction: markdown|html|text.
@@ -14,98 +15,105 @@ dalton_sec: SEC EDGAR XBRL facts with deterministic period normalization (calend
   Instructions: Use `get_company_facts(ticker, concepts, period)` for exact quarterly/annual/YTD/derived Q4/trailing SEC XBRL numbers with explicit `restatement` (`as_reported` vs `latest`) and `accession_no` provenance. Use `list_filings(ticker)` to list recent 10-K/10-Q/20-F/6-K filings.
   - Tools: 2 tools available
 
-price_data: OHLCV price data and short sale analytics for stocks, commodities, crypto, forex
-  Instructions: Use for raw OHLCV time series data (get_stock_data/get_asset_data) and short interest/volume data (get_short_data). Supports daily and intraday intervals. Short data supports date range filters.
-  Available tools:
-    - get_stock_data(symbol: string, interval: string = 1day, start_date: string = None, end_date: string = None, extended_hours: boolean = False) -> dict: Fetch OHLCV price bars for a stock.
+price_data: Historical OHLCV and short sales.
+  Instructions: Intraday bars require start_date and end_date. in_progress gives the date of the unfinished last bar.
+- get_stock_data(symbol, interval='1day', start_date=None, end_date=None, extended_hours=False)
+- get_asset_data(symbol, asset_class, interval='1day', start_date=None, end_date=None, extended_hours=False)
+- get_short_data(symbol, data_type='both', start_date=None, end_date=None, limit=20)
+  interval: 1min|5min|15min|30min|1hour|4hour|1day
+  asset_class: stock|commodity|crypto|forex
+  data_type: short_interest|short_volume|both
+  get_asset_data.interval when asset_class=commodity|crypto|forex: 1min|5min|1hour|1day
 
-Intervals: 1min|5min|15min|30min|1hour|4hour|1day. Intraday needs start_date
-and end_date.
+fundamentals: Financials, ownership, estimates and technical indicators.
+  Instructions: Only statement_type='all' groups statements. Quarterly growth is QoQ. For ownership pages, pass offset=next_offset and reuse build.
+- get_financial_statements(symbol, statement_type='all', period='annual', limit=10)
+- get_financial_ratios(symbol, period='annual', limit=10)
+- get_growth_metrics(symbol, period='annual', limit=10)
+- get_analyst_ratings(symbol, limit=50)
+- get_analyst_estimates(symbol, period='annual', limit=10)
+- get_earnings_surprises(symbol, limit=12)
+- get_insider_trades(symbol, limit=50)
+- get_institutional_holders(symbol, quarter_end=None, limit=100, offset=0, build=None)
+- get_manager_holdings(manager, quarter_end=None, limit=500, offset=0, build=None)
+- get_proposed_insider_sales(symbol, limit=50, offset=0, build=None)
+- get_dividends_and_splits(symbol)
+- get_shares_float(symbol)
+- get_key_executives(symbol)
+- get_technical_indicator(symbol, indicator, lookback=14, interval='1day')
+  statement_type: income|balance|cash|all
+  period: annual|quarter
+  indicator: rsi|ema|sma|wma|adx|williams|dema|tema|standardDeviation
+  interval: 1min|5min|15min|30min|1hour|4hour|1day
 
-Args:
-    symbol: Ticker — US "AAPL", HK "0700.HK", A-share "600519.SH", LSE "VOD.L", futures "NQ=F", index "^TNX".
-    interval: See above.
-    start_date: "YYYY-MM-DD[ HH:MM]".
-    end_date: Same format.
-    extended_hours: Include pre/post-market intraday bars (default False).
+macro: US indicators, rates and calendars.
+  Instructions: CPI is an index. inflationRate is the 10-year breakeven.
+- get_economic_indicator(indicator, limit=50, start_date=None, end_date=None)
+- get_economic_calendar(start_date=None, end_date=None)
+- get_treasury_rates(start_date=None, end_date=None)
+- get_market_risk_premium()
+- get_earnings_calendar(start_date, end_date)
+  indicator: e.g. GDP|CPI|unemploymentRate|federalFundsRate|inflationRate
 
-Returns:
-    dict: {symbol, interval, currency?, timezone, count, data, source,
-    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:
-    list of {date, open, high, low, close, volume} ascending (oldest first);
-    date exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in `currency` major
-    units. price_treatment: raw|split_adjusted|dividend_adjusted.
-    in_progress: date of a forming last bar; some daily feeds omit it.
-    truncated: true if a size cap cut the oldest bars. incomplete: true if
-    bars in the window are missing. On error: {error: <code>, detail}.
-
-    - get_asset_data(symbol: string, asset_type: string, interval: string = 1day, from_date: string = None, to_date: string = None, extended_hours: boolean = False) -> dict: Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.
-
-Intervals: 1min|5min|1hour|1day; intraday needs dates.
-
-Args:
-    symbol: Commodity "GCUSD"/"CL=F", crypto "BTCUSD", forex "EURUSD".
-    asset_type: stock|commodity|crypto|forex.
-    interval: See above.
-    from_date: "YYYY-MM-DD[ HH:MM]".
-    to_date: Same format.
-    extended_hours: Include pre/post-market intraday bars (default False).
-
-Returns:
-    dict: {symbol, asset_type, interval, currency?, timezone, count, data,
-    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.
-    data: list of {date, open, high, low, close, volume} ascending; date
-    exchange-local "YYYY-MM-DD[ HH:MM:SS]"; prices in `currency` major
-    units. price_treatment: raw|split_adjusted|dividend_adjusted.
-    in_progress: date of a forming last bar. truncated: true if a size cap
-    cut the oldest bars. incomplete: true if bars in the window are missing.
-    On error: {error: <code>, detail}.
-
-    - get_short_data(symbol: string, data_type: string = both, from_date: string = None, to_date: string = None, limit: integer = 20) -> dict: Fetch short interest and/or short volume for a US stock.
-
-Short interest is FINRA bi-monthly (settlement_date); short volume is daily
-off-exchange (date).
-
-Args:
-    symbol: Stock ticker, e.g. "AAPL".
-    data_type: "short_interest", "short_volume", or "both" (default).
-    from_date: "YYYY-MM-DD" start filter (optional).
-    to_date: "YYYY-MM-DD" end filter (optional).
-    limit: Max records per section (default 20, max 50000).
-
-Returns:
-    dict: {symbol, timezone, count, data, source, data_type}. data is a dict
-    of {short_interest, short_volume} lists (requested sections only), newest
-    first. Record fields are vendor-native (e.g. settlement_date);
-    short_volume_ratio is a percent (43.3 = 43.3%). Partial failures appear
-    in an `errors` map. On error: {error: <code>, detail}.
-
-
-fundamentals: Raw fundamental data, analyst estimates and ratings, ownership, and technical indicators for multi-year analysis
-  Instructions: Use for financial statements, ratios, growth metrics, analyst estimates, ratings and price targets, earnings surprises, insider trades, dividends/splits, shares float, key executives, and technical indicators. Returns raw JSON for programmatic analysis, charting, and model building.
-  - Tools: 14 tools available
-
-macro: Economic indicators, treasury rates, earnings calendar, and macro events
-  Instructions: Use for macro-economic data: GDP, CPI, unemployment, treasury yield curve, risk-free rate for DCF, earnings calendar by date range, and economic event calendar. Returns raw JSON.
-  - Tools: 5 tools available
-
-options: Options contracts chain, historical OHLCV, and delayed snapshots
-  Instructions: Use for in-depth options analysis: list contracts/chain (get_options_chain), historical OHLCV bars (get_options_prices), and snapshots with session prices, greeks, IV and open interest (get_options_snapshot). Returns raw JSON for programmatic analysis, charting, and strategy modeling. Options tickers use format O:AAPL251219C00150000.
-  - Tools: 3 tools available
+options: US options, delayed snapshots.
+  Instructions: get_options_chain(symbol) takes the underlying and returns contract terms only. Pass contract symbols (O:AAPL260618C00220000) to get_options_snapshot(symbols) for prices, IV and Greeks.
+- get_options_chain(symbol, contract_type=None, expiration_date_gte=None, expiration_date_lte=None, strike_min=None, strike_max=None, limit=20)
+- get_options_prices(symbol, start_date, end_date, interval='1day')
+- get_options_snapshot(symbols: list[str])
+  contract_type: call|put
+  interval: 1min|5min|15min|30min|1hour|4hour|1day|1week|1month
 
 yf_price: Yahoo Finance price history, dividends, and splits data
-  Instructions: Use for historical OHLCV price data, dividend history, stock splits, and multi-stock price comparisons. Returns large time series ideal for code-based analysis.
-  - Tools: 4 tools available
+  Instructions: History takes a duration or both dates. end_date is exclusive. Multi-symbol data is keyed by symbol.
+- get_stock_history(symbol, period='1y', interval='1day', start_date=None, end_date=None, extended_hours=False, adjusted=True)
+- get_multiple_stocks_history(symbols: list[str], period='1y', interval='1day', start_date=None, end_date=None, extended_hours=False, adjusted=True)
+- get_dividends_and_splits(symbol)
+- get_multiple_stocks_dividends(symbols: list[str])
+  period: e.g. 1y|5d|1mo|ytd|max
+  interval: e.g. 1day|1hour|5min
 
 yf_market: Yahoo Finance market status, search, screener, calendars, sectors
-  Instructions: Use for ticker search, stock screening (custom and predefined), earnings calendars, market status, and sector/industry analysis. Best for market-wide discovery and screening.
-  - Tools: 7 tools available
+  Instructions: Calendar end_date is inclusive. Use Yahoo slugs for sectors and industries. Screen filters use Yahoo fields and percentage points (percentchange > 3 means >3%).
+- search_tickers(query, limit=8, news_count=5)
+- get_market_status(market='US')
+- screen_stocks(filters: list[dict], sort_field='percentchange', sort_asc=False, limit=25, offset=0)
+- get_predefined_screen(screen_name, limit=25, offset=0)
+- get_earnings_calendar(start_date, end_date, limit=100, offset=0)
+- get_sector_info(sector)
+- get_industry_info(industry)
+  market: US|GB|ASIA|EUROPE|RATES|COMMODITIES|CURRENCIES|CRYPTOCURRENCIES
+  screen_name: e.g. aggressive_small_caps|day_gainers|day_losers
+  sector: e.g. technology|financial-services|healthcare
+  industry: e.g. software-infrastructure|semiconductors
 
 yf_fundamentals: Yahoo Finance financial statements, earnings, company info, and valuations
-  Instructions: Use for income statements, balance sheets, cash flow, earnings data, company info, and valuation comparisons across multiple stocks. Returns structured financial data ideal for fundamental analysis.
-  - Tools: 9 tools available
+  Instructions: Statements are oldest first. Multi-symbol data is keyed by symbol. For announcement dates and reported EPS surprises use get_earnings_dates.
+- get_income_statement(symbol, period='quarter', limit=10)
+- get_balance_sheet(symbol, period='quarter', limit=10)
+- get_cash_flow(symbol, period='quarter', limit=10)
+- get_company_info(symbol)
+- get_earnings_dates(symbol)
+- get_earnings_data(symbol)
+- compare_financials(symbols: list[str], statement_type='income', period='quarter', limit=10)
+- compare_valuations(symbols: list[str])
+- get_multiple_stocks_earnings(symbols: list[str])
+  period: quarter|annual
+  statement_type: income|balance|cash
 
-yf_analysis: Yahoo Finance analyst data, holdings, insiders, news, and ESG
-  Instructions: Use for analyst recommendations, price targets, upgrades/downgrades, earnings estimates, institutional/mutual fund holders, insider transactions, news, and ESG sustainability scores.
-  - Tools: 14 tools available
+yf_analysis: Yahoo Finance analyst data, holdings, insiders and news
+  Instructions: Check the EPS methodology before comparing estimates. Yahoo has retired ESG scores.
+- get_analyst_recommendations(symbol)
+- get_sustainability_data(symbol)
+- get_institutional_holders(symbol)
+- get_mutualfund_holders(symbol)
+- get_insider_transactions(symbol)
+- get_insider_roster(symbol)
+- get_news(symbol, limit=10, tab='news')
+- get_analyst_price_targets(symbol)
+- get_upgrades_downgrades(symbol)
+- get_earnings_history(symbol)
+- get_earnings_estimates(symbol)
+- get_revenue_estimates(symbol)
+- get_growth_estimates(symbol)
+- get_major_holders(symbol)
 </mcp-servers>

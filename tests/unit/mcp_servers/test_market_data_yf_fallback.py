@@ -169,8 +169,8 @@ class TestGetStockDataOrder:
 
         assert result["source"] == "yfinance"
         assert [r["date"] for r in result["data"]] == [
-            "2026-10-26 13:00:00",
-            "2026-10-26 14:30:00",
+            "2026-10-26T13:00:00",
+            "2026-10-26T14:30:00",
         ]
         client.get_intraday_chart.assert_not_awaited()
 
@@ -221,9 +221,9 @@ class TestGetStockDataOrder:
 
         assert result["source"] == "yfinance"
         assert [r["date"] for r in result["data"]] == [
-            "2026-10-26 13:00:00",
-            "2026-10-26 14:00:00",
-            "2026-10-26 15:00:00",
+            "2026-10-26T13:00:00",
+            "2026-10-26T14:00:00",
+            "2026-10-26T15:00:00",
         ]
         client.get_intraday_chart.assert_not_awaited()
 
@@ -261,17 +261,119 @@ class TestGetStockDataOrder:
         with _langalpha_data_miss(mod), \
              patch.object(mod, "_yf_fetch_history", new=_REAL_YF_FETCH), \
              patch.object(mod._yf, "Ticker", new=ticker_cls), \
-             patch(f"{_PRICE_MOD}.get_fmp_client", return_value=client):
+             patch(f"{_PRICE_MOD}.get_fmp_client", autospec=True, return_value=client):
             result = await mod.get_stock_data(
                 "EURUSD", "1day", "2026-07-01", "2026-07-02"
             )
 
+        assert "error" not in result
         assert result["source"] == "yfinance"
         assert [(r["date"], r["close"]) for r in result["data"]] == [
             ("2026-07-01", 1.0825),
             ("2026-07-02", 1.0925),
         ]
+        client.get_forex_price.assert_not_awaited()
+        assert result["asset_class"] == "forex"
+        assert result["units"]["volume"] == "provider"
         client.get_stock_price.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_fx_falls_back_to_fmp_forex_when_yahoo_has_no_data(self):
+        import pandas as pd
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        ticker_inst = create_autospec(mod._yf.Ticker, instance=True)
+        ticker_inst.history.return_value = pd.DataFrame()
+        ticker_cls = create_autospec(mod._yf.Ticker, return_value=ticker_inst)
+        client = _fmp_client()
+        client.get_forex_price.return_value = [
+            {"date": "2026-07-02", "open": 1.09, "high": 1.095, "low": 1.085, "close": 1.0925, "volume": 0},
+            {"date": "2026-07-01", "open": 1.08, "high": 1.085, "low": 1.075, "close": 1.0825, "volume": 0},
+        ]
+
+        with _langalpha_data_miss(mod), \
+             patch.object(mod, "_yf_fetch_history", new=_REAL_YF_FETCH), \
+             patch.object(mod._yf, "Ticker", new=ticker_cls), \
+             patch(f"{_PRICE_MOD}.get_fmp_client", autospec=True, return_value=client):
+            result = await mod.get_stock_data(
+                "EURUSD", "1day", "2026-07-01", "2026-07-02"
+            )
+
+        assert "error" not in result
+        assert result["source"] == "fmp"
+        assert [(r["date"], r["close"]) for r in result["data"]] == [
+            ("2026-07-01", 1.0825),
+            ("2026-07-02", 1.0925),
+        ]
+        client.get_forex_price.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("symbol", "yf_currency", "raw_close", "expected_close", "expected_currency"),
+        [
+            ("CSPX.L", "USD", 117.2, 117.2, "USD"),
+            ("VOD.L", "GBP", 117.2, 117.2, "GBP"),
+            ("VOD.L", "GBp", 11720.0, 117.2, "GBP"),
+        ],
+    )
+    async def test_yfinance_fallback_scales_by_declared_currency(
+        self, symbol, yf_currency, raw_close, expected_close, expected_currency
+    ):
+        import pandas as pd
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        idx = pd.DatetimeIndex(["2026-07-01 00:00:00+01:00"])
+        df = pd.DataFrame(
+            {
+                "Open": [raw_close],
+                "High": [raw_close],
+                "Low": [raw_close],
+                "Close": [raw_close],
+                "Volume": [1000],
+            },
+            index=idx,
+        )
+        ticker_inst = create_autospec(mod._yf.Ticker, instance=True)
+        ticker_inst.history.return_value = df
+        ticker_inst.history_metadata = {"currency": yf_currency}
+        ticker_cls = create_autospec(mod._yf.Ticker, return_value=ticker_inst)
+        client = _fmp_client()
+
+        with _langalpha_data_miss(mod), \
+             patch.object(mod, "_yf_fetch_history", new=_REAL_YF_FETCH), \
+             patch.object(mod._yf, "Ticker", new=ticker_cls), \
+             patch(f"{_PRICE_MOD}.get_fmp_client", autospec=True, return_value=client):
+            result = await mod.get_stock_data(
+                symbol, "1day", "2026-07-01", "2026-07-01"
+            )
+
+        assert "error" not in result
+        assert result["source"] == "yfinance"
+        assert result["currency"] == expected_currency
+        assert result["data"][0]["close"] == pytest.approx(expected_close)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("symbol", ["EURUSD", "BTC-USD"])
+    async def test_pair_intraday_bounds_honour_their_utc_offset(self, symbol):
+        import pandas as pd
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        idx = pd.date_range("2026-07-01 00:00", periods=24, freq="1h", tz="UTC")
+        df = pd.DataFrame({c: 1.1 for c in ("Open", "High", "Low", "Close")} | {"Volume": 1}, index=idx)
+        ticker_inst = create_autospec(mod._yf.Ticker, instance=True)
+        ticker_inst.history.return_value = df
+        ticker_cls = create_autospec(mod._yf.Ticker, return_value=ticker_inst)
+
+        with _langalpha_data_miss(mod), \
+             patch.object(mod, "_yf_fetch_history", new=_REAL_YF_FETCH), \
+             patch.object(mod._yf, "Ticker", new=ticker_cls), \
+             patch(f"{_PRICE_MOD}.get_fmp_client", autospec=True, return_value=_fmp_client()):
+            result = await mod.get_stock_data(
+                symbol, "1hour", "2026-07-01T09:00:00-04:00", "2026-07-01T10:00:00-04:00"
+            )
+
+        assert result["source"] == "yfinance"
+        assert [r["date"] for r in result["data"]] == ["2026-07-01T13:00:00", "2026-07-01T14:00:00"]
 
     @pytest.mark.asyncio
     async def test_partial_yfinance_coverage_falls_through_to_fmp_when_fmp_succeeds(self):
@@ -615,24 +717,26 @@ class TestStatementsPlanFallback:
         assert result["source"] == "yfinance"
         assert result["count"] == 2
         assert len(result["data"]) == 2
-        # Sorted newest-first, limit=2 applied
-        assert [r["date"] for r in result["data"]] == ["2025-12-31", "2024-12-31"]
-        first = result["data"][0]
-        assert first["period"] == "FY"
-        assert first["calendarYear"] == "2025"
-        assert first["fiscalYear"] == "2025"
-        assert first["reportedCurrency"] == "HKD"
-        assert first["revenue"] == 1000.0
-        assert first["netIncome"] == 220.0
-        assert first["weightedAverageShsOutDil"] == 100.0
+        # Sorted oldest-first, limit=2 applied (latest two periods retained)
+        assert [r["date"] for r in result["data"]] == ["2024-12-31", "2025-12-31"]
+        latest = result["data"][-1]
+        assert latest["period"] == "FY"
+        assert latest["calendar_year"] == "2025"
+        assert latest["fiscal_year"] == "2025"
+        assert latest["reported_currency"] == "HKD"
+        assert latest["revenue"] == 1000.0
+        assert latest["net_income"] == 220.0
+        assert latest["weighted_average_shs_out_dil"] == 100.0
         # Missing/NaN Yahoo values and FMP-only fields are None (never "N/A")
-        assert first["researchAndDevelopmentExpenses"] is None
-        assert first["grossProfitRatio"] is None
-        assert "N/A" not in first.values()
+        assert latest["research_and_development_expenses"] is None
+        assert latest["gross_profit_ratio"] is None
+        assert "epsdiluted" not in latest
+        assert "ebitdaratio" not in latest
+        assert "N/A" not in latest.values()
         # Unmapped Yahoo metrics are not injected into period records
-        assert "Unmapped Custom Metric" not in first
+        assert "Unmapped Custom Metric" not in latest
         assert "口径" in result["note"]
-        assert "period / fiscalYear 未知" not in result["note"]
+        assert "period / fiscal_year 未知" not in result["note"]
 
     @pytest.mark.asyncio
     async def test_statement_type_all_returns_three_lists_and_total_count(self):
@@ -678,9 +782,9 @@ class TestStatementsPlanFallback:
         assert isinstance(data["balance_sheet"], list) and len(data["balance_sheet"]) == 1
         assert isinstance(data["cash_flow"], list) and len(data["cash_flow"]) == 1
         assert data["income_statement"][0]["period"] == "Q3"
-        assert data["income_statement"][0]["weightedAverageShsOutDil"] == 50.0
-        assert data["balance_sheet"][0]["totalAssets"] == 2000.0
-        assert data["cash_flow"][0]["operatingCashFlow"] == 120.0
+        assert data["income_statement"][0]["weighted_average_shs_out_dil"] == 50.0
+        assert data["balance_sheet"][0]["total_assets"] == 2000.0
+        assert data["cash_flow"][0]["operating_cash_flow"] == 120.0
 
     @pytest.mark.asyncio
     async def test_a_402_with_a_yfinance_miss_returns_the_plan_error(self):
@@ -751,7 +855,7 @@ class TestStatementsFiscalShape:
             )
 
         assert result["source"] == "yfinance"
-        assert result["data"][0]["reportedCurrency"] == "CNY"
+        assert result["data"][0]["reported_currency"] == "CNY"
 
     @pytest.mark.asyncio
     async def test_quarter_labels_follow_the_issuer_fiscal_calendar(self):
@@ -784,9 +888,9 @@ class TestStatementsFiscalShape:
 
         first = result["data"][0]
         assert first["period"] == "Q1"
-        assert first["fiscalYear"] == "2026"
-        assert first["calendarYear"] == "2025"
-        assert "period / fiscalYear 未知" not in result["note"]
+        assert first["fiscal_year"] == "2026"
+        assert first["calendar_year"] == "2025"
+        assert "period / fiscal_year 未知" not in result["note"]
 
     @pytest.mark.asyncio
     async def test_a_week_based_fiscal_calendar_gets_no_period_labels(self):
@@ -826,13 +930,13 @@ class TestStatementsFiscalShape:
 
         assert result["source"] == "yfinance"
         assert [r["date"] for r in result["data"]] == [
-            "2026-07-31", "2026-05-01", "2026-01-30",
+            "2026-01-30", "2026-05-01", "2026-07-31",
         ]
         # Every column is unlabeled — even the 07-31 month-end one.
-        assert all(r["period"] is None and r["fiscalYear"] is None for r in result["data"])
-        assert all(r["calendarYear"] == r["date"][:4] for r in result["data"])
+        assert all(r["period"] is None and r["fiscal_year"] is None for r in result["data"])
+        assert all(r["calendar_year"] == r["date"][:4] for r in result["data"])
         assert "周制" in result["note"]
-        assert "period / fiscalYear 未知" in result["note"]
+        assert "period / fiscal_year 未知" in result["note"]
 
     @pytest.mark.asyncio
     async def test_a_month_end_year_end_with_off_month_end_quarters_is_week_based(self):
@@ -871,10 +975,10 @@ class TestStatementsFiscalShape:
             )
 
         assert result["source"] == "yfinance"
-        assert all(r["period"] is None and r["fiscalYear"] is None for r in result["data"])
-        assert all(r["calendarYear"] == r["date"][:4] for r in result["data"])
+        assert all(r["period"] is None and r["fiscal_year"] is None for r in result["data"])
+        assert all(r["calendar_year"] == r["date"][:4] for r in result["data"])
         assert "周制" in result["note"]
-        assert "period / fiscalYear 未知" in result["note"]
+        assert "period / fiscal_year 未知" in result["note"]
 
     @pytest.mark.asyncio
     async def test_the_week_based_verdict_reads_columns_the_limit_slice_drops(self):
@@ -913,8 +1017,8 @@ class TestStatementsFiscalShape:
             )
 
         assert result["source"] == "yfinance"
-        assert [r["date"] for r in result["data"]] == ["2026-01-31", "2025-01-31"]
-        assert all(r["period"] is None and r["fiscalYear"] is None for r in result["data"])
+        assert [r["date"] for r in result["data"]] == ["2025-01-31", "2026-01-31"]
+        assert all(r["period"] is None and r["fiscal_year"] is None for r in result["data"])
         assert "周制" in result["note"]
 
     @pytest.mark.asyncio
@@ -960,7 +1064,7 @@ class TestStatementsFiscalShape:
         assert result["source"] == "yfinance"
         for key in ("income_statement", "balance_sheet", "cash_flow"):
             assert all(
-                r["period"] is None and r["fiscalYear"] is None
+                r["period"] is None and r["fiscal_year"] is None
                 for r in result["data"][key]
             ), key
         assert "周制" in result["note"]
@@ -991,9 +1095,9 @@ class TestStatementsFiscalShape:
 
         first = result["data"][0]
         assert first["period"] is None
-        assert first["fiscalYear"] is None
-        assert first["calendarYear"] == "2025"
-        assert "period / fiscalYear 未知" in result["note"]
+        assert first["fiscal_year"] is None
+        assert first["calendar_year"] == "2025"
+        assert "period / fiscal_year 未知" in result["note"]
 
     @pytest.mark.asyncio
     async def test_ratios_need_both_sides_and_ebit_never_borrows_operating_income(self):
@@ -1034,24 +1138,26 @@ class TestStatementsFiscalShape:
                 "AAPL", statement_type="all", period="quarter", limit=2
             )
 
-        sep = result["data"]["income_statement"][0]  # 2025-09-30, every input present
-        assert sep["grossProfitRatio"] == 0.4
-        assert sep["operatingIncomeRatio"] == 0.3
-        assert sep["netIncomeRatio"] == 0.2
-        assert sep["ebitdaratio"] == 0.25
+        jun = result["data"]["income_statement"][0]  # 2025-06-30, oldest first
+        sep = result["data"]["income_statement"][1]  # 2025-09-30, every input present
+        assert sep["gross_profit_ratio"] == 0.4
+        assert sep["operating_income_ratio"] == 0.3
+        assert sep["net_income_ratio"] == 0.2
+        assert sep["ebitda_margin"] == 0.25
+        assert "ebitdaratio" not in sep
+        assert "epsdiluted" not in sep
         # No EBIT row on Yahoo: Operating Income must not pose as EBIT.
         assert sep["ebit"] is None
 
-        jun = result["data"]["income_statement"][1]  # 2025-06-30, gross profit missing
-        assert jun["grossProfitRatio"] is None
-        assert jun["operatingIncomeRatio"] == round(280.0 / 900.0, 6)
+        assert jun["gross_profit_ratio"] is None
+        assert jun["operating_income_ratio"] == round(280.0 / 900.0, 6)
 
-        bal_sep = result["data"]["balance_sheet"][0]  # cash + short-term both present
-        assert bal_sep["cashAndShortTermInvestments"] == 150.0
-        bal_jun = result["data"]["balance_sheet"][1]  # short-term missing: cash alone is not the sum
-        assert bal_jun["cashAndShortTermInvestments"] is None
-        assert "cashAndShortTermInvestments" in result["note"]
-        assert "grossProfitRatio" in result["note"]
+        bal_jun = result["data"]["balance_sheet"][0]  # short-term missing: cash alone is not the sum
+        bal_sep = result["data"]["balance_sheet"][1]  # cash + short-term both present
+        assert bal_sep["cash_and_short_term_investments"] == 150.0
+        assert bal_jun["cash_and_short_term_investments"] is None
+        assert "cash_and_short_term_investments" in result["note"]
+        assert "gross_profit_ratio" in result["note"]
 
 
 # ---------------------------------------------------------------------------
