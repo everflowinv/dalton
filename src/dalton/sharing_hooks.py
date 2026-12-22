@@ -147,6 +147,8 @@ async def enforce_thread_workspace_access(
             conn=conn,
         )
     except HTTPException as exc:
+        if exc.status_code not in (403, 404):
+            raise
         raise NoAccess(
             status_code=exc.status_code,
             detail="Thread not found" if exc.status_code == 404 else exc.detail,
@@ -264,9 +266,9 @@ async def authorize_thread_write_or_share(
     """
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         return await thread_access_fn(thread_id, user_id, meta=meta)
+    if meta is None:
+        meta = await conv_db.get_thread_auth_meta(thread_id)
     if membership.teams_door_open():
-        if meta is None:
-            meta = await conv_db.get_thread_auth_meta(thread_id)
         if meta is not None and is_holder(meta["user_id"]):
             return await thread_access_fn(thread_id, user_id, meta=meta)
     if meta is not None:

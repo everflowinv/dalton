@@ -1677,7 +1677,7 @@ settings:
       - targets
 
   - key: dalton.members.tier
-    stored_in: dalton_user_roles.tier（审计写入 dalton_user_role_audit；降为 external 时同步置 dalton_user_sharing.cos_rw_enabled = FALSE）
+    stored_in: dalton_user_roles.tier（审计写入 dalton_user_role_audit）
     web_entry: 设置 → 团队管理 → 成员与权限（/settings?tab=teamMembers#dalton-members）→ 成员档位管理
     cos: excluded:admin_session_only
     profiles: [everflow, core]

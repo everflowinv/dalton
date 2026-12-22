@@ -53,16 +53,12 @@ _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 def _setup_internal_team(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    dispatch_enabled: bool = True,
     cos_sharing_by_owner: dict[str, bool] | None = None,
     web_sharing_by_ws: dict[str, str] | None = None,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setattr(app_settings, "SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv(
-        "DALTON_COLLEAGUE_DISPATCH_ENABLED", "true" if dispatch_enabled else "false"
-    )
 
     async def _fake_get_user(uid: str) -> dict[str, Any] | None:
         return USERS_BY_ID.get(uid)
@@ -142,7 +138,6 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
     """Verify thread owner A, workspace owner B, and colleague C access matrix + soft-delete retention."""
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
         web_sharing_by_ws={"ws-bob": "rw"},
     )
 
@@ -224,7 +219,6 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
     # Bob flips shared=False -> EVERYONE except owner B gets 404 (no creator fast path, no tail turn).
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
         web_sharing_by_ws={"ws-bob": "hidden"},
     )
     for actor in ("u-alice", "u-carol"):
@@ -263,7 +257,6 @@ async def test_get_workspace_returns_404_when_reverted_to_unshared(
     ws_id = str(uuid4())
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
         web_sharing_by_ws={ws_id: "hidden"},
     )
 
@@ -470,7 +463,7 @@ async def test_soft_deleted_workspace_returns_404_for_colleague(
     from src.server.app.threads import crud as threads_crud
 
     ws_id = str(uuid4())
-    _setup_internal_team(monkeypatch, dispatch_enabled=True)
+    _setup_internal_team(monkeypatch)
 
     monkeypatch.setattr(
         workspaces_app,

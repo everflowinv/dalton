@@ -3654,10 +3654,6 @@ class TestBatch2DeploymentCredentials:
                 by_name["DALTON_CAP_COLLEAGUE_SHARING"]["effective_value"]
                 is has_capability(CapabilityId.COLLEAGUE_SHARING)
             )
-            if has_capability(CapabilityId.COLLEAGUE_SHARING):
-                assert by_name["DALTON_COLLEAGUE_DISPATCH_ENABLED"]["owner_enabled"] is True
-            else:
-                assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in by_name
             assert (
                 by_name["DALTON_BUDGET_GATE"]["effective_value"]
                 is dalton_settings.is_budget_gate_enabled()
@@ -3676,7 +3672,6 @@ class TestBatch2DeploymentCredentials:
         assert core_by_name["DALTON_ARTIFACT_PUBLISHING_ENABLED"]["source"] == "unset"
         assert core_by_name["DALTON_ARTIFACT_PUBLISHING_ENABLED"]["effective_value"] is True
         assert core_by_name["DALTON_CAP_COLLEAGUE_SHARING"]["effective_value"] is False
-        assert "DALTON_COLLEAGUE_DISPATCH_ENABLED" not in core_by_name
         assert core_by_name["DALTON_BUDGET_GATE"]["effective_value"] is False
 
         # 2. Everflow profile defaults (all unset)
@@ -3689,7 +3684,6 @@ class TestBatch2DeploymentCredentials:
         ef_by_name = _assert_parity(client_ef)
         assert ef_by_name["DALTON_ARTIFACT_PUBLISHING_ENABLED"]["effective_value"] is False
         assert ef_by_name["DALTON_CAP_COLLEAGUE_SHARING"]["effective_value"] is True
-        assert ef_by_name["DALTON_COLLEAGUE_DISPATCH_ENABLED"]["effective_value"] is False
         assert ef_by_name["DALTON_BUDGET_GATE"]["effective_value"] is False
 
         # 3. Explicit empty string in startup env (Core): artifact publishing evaluates to False (matching runtime)
@@ -3714,7 +3708,6 @@ class TestBatch2DeploymentCredentials:
         env_truthy = {
             "DALTON_CAP_COLLEAGUE_SHARING": "ON",
             "DALTON_ARTIFACT_PUBLISHING_ENABLED": "YES",
-            "DALTON_COLLEAGUE_DISPATCH_ENABLED": "yes",
             "DALTON_BUDGET_GATE": "1",
         }
         for k, v in env_truthy.items():
@@ -4545,7 +4538,6 @@ class TestBatch3Step3aDeploymentCredentials:
                     "DALTON_DISCORD_BOT_TOKEN": "discord-rt-tok-not-real-0009",
                     "DALTON_DISCORD_APPLICATION_ID": "123456789012345678",
                     "DALTON_DISCORD_STATUS_FEEDBACK_ENABLED": "false",
-                    "DALTON_COLLEAGUE_DISPATCH_ENABLED": "false",
                 },
             )
         )
@@ -4594,7 +4586,7 @@ class TestBatch3Step3aDeploymentCredentials:
             assert r_ok.json() == {
                 "revision": 9,
                 "web_base_url": "https://fallback.example.com",
-                "colleague_dispatch_enabled": False,
+                "colleague_dispatch_enabled": True,
                 "status_feedback": {
                     "enabled": True,
                     "platforms": {
@@ -6719,69 +6711,6 @@ class TestStep4cPrimeOwnerGating:
         finally:
             tmc_compiled.reset_catalog_caches_for_tests()
             dc_catalog.invalidate_catalog_llm_specs_cache()
-
-    def test_disabling_colleague_sharing_alone_while_dispatch_enabled_returns_422(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Batch 2 write contract: turning off COLLEAGUE_SHARING alone while dispatch is active returns 422."""
-        monkeypatch.setenv("DALTON_PROFILE", "everflow")
-        key_specs.cache_clear()
-
-        fake_db = _FakeEncryptedStore(
-            revision=1,
-            rows={"DALTON_COLLEAGUE_DISPATCH_ENABLED": "true"},
-        )
-        monkeypatch.setattr(dc_store, "get_db_connection", fake_db.make_get_db_connection())
-        _patch_local_admin(monkeypatch)
-        monkeypatch.setattr(setup_env, "_at_start", {})
-
-        monkeypatch.setattr(
-            setup_apply,
-            "refresh",
-            create_autospec(_ORIG_SETUP_REFRESH, return_value=True),
-        )
-        monkeypatch.setattr(
-            setup_follow,
-            "publish_changed",
-            create_autospec(_ORIG_PUBLISH_CHANGED, return_value=None),
-        )
-
-        client = _make_client()
-
-        # 1. Disabling COLLEAGUE_SHARING alone while colleague dispatch is active -> 422.
-        r_bad = client.put(
-            ENDPOINT,
-            headers={"Authorization": "Bearer local-jwt"},
-            json={
-                "expected_revision": 1,
-                "values": {"DALTON_CAP_COLLEAGUE_SHARING": "false"},
-            },
-        )
-        assert r_bad.status_code == 422
-        assert r_bad.json()["errors"] == [
-            {
-                "setting_name": "DALTON_COLLEAGUE_DISPATCH_ENABLED",
-                "reason": "prerequisite_capability_disabled",
-            }
-        ]
-        assert fake_db.revision == 1
-        assert "DALTON_CAP_COLLEAGUE_SHARING" not in fake_db.rows
-
-        # 2. Disabling both COLLEAGUE_SHARING and colleague dispatch together -> 200.
-        r_ok = client.put(
-            ENDPOINT,
-            headers={"Authorization": "Bearer local-jwt"},
-            json={
-                "expected_revision": 1,
-                "values": {
-                    "DALTON_CAP_COLLEAGUE_SHARING": "false",
-                    "DALTON_COLLEAGUE_DISPATCH_ENABLED": "false",
-                },
-            },
-        )
-        assert r_ok.status_code == 200
-        assert fake_db.rows["DALTON_CAP_COLLEAGUE_SHARING"] == "false"
-        assert fake_db.rows["DALTON_COLLEAGUE_DISPATCH_ENABLED"] == "false"
 
     def test_file_preview_redaction_shares_full_server_only_secret_set_with_sandbox(
         self, monkeypatch: pytest.MonkeyPatch

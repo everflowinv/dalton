@@ -1558,7 +1558,7 @@ async def test_phase1_modes_cleanup_and_lock_order(
         )
 
     # CoS sharing disabled & role audit written
-    assert db.user_sharing[target_uid] is False
+
     assert len(db.role_audit) == 1
     assert db.role_audit[0]["action"] == "remove_member"
     assert db.role_audit[0]["target_user_id"] == target_uid

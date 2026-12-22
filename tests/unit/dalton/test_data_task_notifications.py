@@ -1314,7 +1314,6 @@ def test_launchd_template_contains_no_plaintext_feishu_or_service_secrets() -> N
         "DALTON_FEISHU_ENABLED",
         "DALTON_DISCORD_ENABLED",
         "DALTON_WEIXIN_ENABLED",
-        "DALTON_COLLEAGUE_DISPATCH_ENABLED",
     ):
         assert forbidden_key not in env_vars
 

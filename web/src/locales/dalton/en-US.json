@@ -15,16 +15,6 @@
     "saved": "Saved",
     "saving": "Saving…"
   },
-  "cosSharing": {
-    "disabledBadge": "Private",
-    "enabledBadge": "Sharing enabled",
-    "notice1": "Dispatched research runs directly inside your workspace; you can inspect results or disable sharing at any time.",
-    "notice2": "Only active internal team members can dispatch tasks, and each request records the caller's identity.",
-    "notice3": "Tasks run under the caller's or team quota and never modify your personal preferences.",
-    "noticeTitle": "Before enabling:",
-    "toggleDesc": "When enabled, teammates can dispatch cross-workspace research follow-ups into your workspaces.",
-    "toggleLabel": "Allow teammates' Chief of Staff to assign tasks to my workspaces"
-  },
   "discordChannels": {
     "addButton": "Add channel",
     "adding": "Verifying…",

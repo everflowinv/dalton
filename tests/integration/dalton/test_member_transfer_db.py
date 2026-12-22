@@ -102,14 +102,16 @@ async def live_conn(test_db_uri: str, dalton_schema, patched_get_db_connection):
             stack.enter_context(patch.object(module, "get_db_connection", _live_conn))
         async with _live_conn() as conn:
             await conn.execute(
-                "DELETE FROM dalton_member_removals WHERE phase = 'transferring'"
+                "DELETE FROM dalton_member_removals"
+                " WHERE phase = 'transferring' OR target_user_id LIKE 't357-%'"
             )
         try:
             yield _live_conn
         finally:
             async with _live_conn() as conn:
                 await conn.execute(
-                    "DELETE FROM dalton_member_removals WHERE phase = 'transferring'"
+                    "DELETE FROM dalton_member_removals"
+                " WHERE phase = 'transferring' OR target_user_id LIKE 't357-%'"
                 )
             await local_pool.close()
 

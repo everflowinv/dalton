@@ -111,7 +111,9 @@ async def cancel_market_watch_target(
     owner unable to stop a target armed before. Any member of a shared
     workspace may cancel one, as any member may stop a turn there.
     """
-    await thread_access(thread_id, x_user_id)
+    # DALTON-HOOK(colleague-access): Step-1 keeps market-watch target cancel owner-only on Dalton threads
+    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
+    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
     rows = await cancel_targets(thread_id, target_id=str(target_id))
     if rows:
         await targets_changed(thread_id)

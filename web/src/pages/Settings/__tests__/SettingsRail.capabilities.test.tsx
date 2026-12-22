@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { queryOptions } from '@tanstack/react-query';
-import { ApiError } from '@/api/client'; // DALTON-HOOK(external-share-guard)
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import type { CapabilityId } from '@/hooks/useCapabilities';
@@ -13,10 +12,6 @@ let mockCallerStatus: 'ready' | 'loading' | 'error' = 'ready';
 let mockWeixinDenyReason: string | null = null;
 let mockWeixinChannelEnabled = true;
 let mockWeixinAllowExternal = true;
-// DALTON-HOOK(external-share-guard): allow simulating 200 neutral and 404 responses on /sharing/user-settings
-let mockCosSharingQuery: { data: { colleague_dispatch_enabled?: boolean } | undefined; error?: unknown } = {
-  data: undefined,
-};
 
 vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/useCapabilities')>();
@@ -226,7 +221,6 @@ afterEach(async () => {
   mockWeixinDenyReason = null;
   mockWeixinChannelEnabled = true;
   mockWeixinAllowExternal = true;
-  mockCosSharingQuery = { data: undefined };
   await i18n.changeLanguage('en-US');
 });
 

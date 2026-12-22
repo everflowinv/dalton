@@ -1493,7 +1493,7 @@ async def test_reconnect_and_watch_sse_routes_close_immediately_when_idle_on_bro
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=SimpleNamespace(kind="owner", owner_id=MEMBER_ID, is_shared=False),
         ),
     )
     monkeypatch.setattr(
@@ -1818,7 +1818,7 @@ async def test_broadcast_during_initial_sse_check_rechecks_and_blocks_replay_fra
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=SimpleNamespace(kind="owner", owner_id=MEMBER_ID, is_shared=False),
         ),
     )
     monkeypatch.setattr(
@@ -2001,7 +2001,7 @@ async def test_local_logout_broadcasts_invalidation_and_wakes_idle_watch_stream(
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=SimpleNamespace(kind="owner", owner_id=MEMBER_ID, is_shared=False),
         ),
     )
 

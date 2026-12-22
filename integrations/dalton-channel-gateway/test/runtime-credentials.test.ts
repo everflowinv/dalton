@@ -303,12 +303,11 @@ describe("Deployment runtime credentials bootstrap (Batch 3 Step 3a)", () => {
         DALTON_DISCORD_ENABLED: "false",
         DALTON_WEIXIN_ENABLED: "false",
         DALTON_DISCORD_STATUS_FEEDBACK_ENABLED: "true",
-        DALTON_COLLEAGUE_DISPATCH_ENABLED: "true",
       },
       fetchImpl,
     });
     expect(overridden.config.webBaseUrl).toBe("https://override.example.com");
-    expect(overridden.config.colleagueDispatchEnabled).toBe(true);
+    expect(overridden.config.colleagueDispatchEnabled).toBe(false);
     expect(overridden.config.statusFeedback?.platforms.discord).toBe(true);
     expect(overridden.adapters.has("feishu")).toBe(true);
     expect(overridden.adapters.has("discord")).toBe(true);

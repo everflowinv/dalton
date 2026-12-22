@@ -1031,30 +1031,22 @@ def _check_external_member_permissions(
         f"fields={_lib.response_fields(public_after)}",
     )
 
-    # 5. User settings: neutral 200 on /sharing/user-settings (colleague_sharing off); 404 on disabled writes & /user-settings
+    # 5. User settings: /user-settings returns 404 when conversation_archive is off (deleted /sharing/user-settings stays 404)
     sharing_user_get = _lib.http_request(
         "GET", f"{base}/api/v1/dalton/sharing/user-settings", headers=ext_headers
     )
     _assert(
-        sharing_user_get.status == 200,
-        f"Expected 200 neutral on GET /sharing/user-settings, got {sharing_user_get.status}: {sharing_user_get.text}",
-    )
-    su_data = sharing_user_get.json()
-    _assert(
-        su_data.get("caller_tier") == "external"
-        and su_data.get("can_edit") is False
-        and su_data.get("colleague_dispatch_enabled") is False,
-        f"Unexpected external GET /sharing/user-settings payload: {su_data}",
+        sharing_user_get.status == 404,
+        f"Expected 404 on deleted GET /sharing/user-settings, got {sharing_user_get.status}: {sharing_user_get.text}",
     )
     sharing_user_put = _lib.http_request(
         "PUT",
         f"{base}/api/v1/dalton/sharing/user-settings",
         headers=ext_headers,
-        json_body={"cos_rw_enabled": True},
     )
     _assert(
         sharing_user_put.status == 404,
-        f"Expected 404 on PUT /sharing/user-settings in Core, got {sharing_user_put.status}: {sharing_user_put.text}",
+        f"Expected 404 on deleted PUT /sharing/user-settings, got {sharing_user_put.status}: {sharing_user_put.text}",
     )
     user_settings_get = _lib.http_request(
         "GET", f"{base}/api/v1/dalton/user-settings", headers=ext_headers

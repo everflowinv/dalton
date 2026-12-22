@@ -4,10 +4,9 @@ Replaces SQL-level ``t.user_id = a.user_id`` thread joins so:
 - Upstream SQL queries never reference Dalton tables or columns.
 - Linked thread accessibility follows the exact same web read rules as
   ``src.server.database.conversation.threads_read.get_thread_auth_meta`` +
-  ``src.dalton.sharing.require_thread_access`` (including preserving an
-  initiator's readable thread link when a colleague workspace was soft-deleted
-  while colleague dispatch is on, and blocking external members from viewing
-  colleague-initiated threads inside their own workspace).
+  ``src.dalton.sharing.require_thread_access`` (a colleague workspace that is
+  deleted or no longer shared hides its threads, including from the colleague
+  who started them).
 - Thread ID and workspace ID are paired: when a thread is readable, only that
   thread's own live accessible workspace ID is paired with it (or ``None`` when
   that workspace is deleted/unbound/inaccessible so the frontend resolves the
@@ -121,18 +120,10 @@ async def _resolve_thread_access_for_caller(
 ) -> tuple[bool, str | None]:
     """Resolve ``(can_read_thread, accessible_workspace_id)`` using real web read rules.
 
-    Thread readability delegates directly to ``conv_db.get_thread_auth_meta``
-    and ``sharing_mod.require_thread_access(..., channel='web', need='read')``
-    without prematurely rejecting soft-deleted colleague workspaces.
-    Workspace ID eligibility is decided independently:
-    - A deleted/unbound workspace never returns ``workspace_id`` (the caller
-      still keeps ``conversation_thread_id`` when ``require_thread_access``
-      permits reading their own thread).
-    - Caller's own live workspace returns ``ws_id``.
-    - A colleague's live workspace returns ``ws_id`` when readable via
-      ``require_workspace_access`` or via the ``thread_only`` web shell rule
-      (``colleague_dispatch`` enabled and caller initiated the thread in a
-      live non-reserved workspace).
+    Thread readability delegates to ``conv_db.get_thread_auth_meta`` and
+    ``sharing_mod.require_thread_access(..., need='read')``. The workspace ID is
+    returned for the caller's own live workspace, or a colleague's when
+    ``require_workspace_access`` allows it; never for a deleted or unbound one.
     """
     uid = str(user_id or "").strip()
     if not uid:

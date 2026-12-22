@@ -503,7 +503,6 @@ _UNFILTERED_CREDENTIAL_OWNER_CAPABILITIES: frozenset[CapabilityId] = frozenset(
         CapabilityId.FEISHU_MAIL,
     }
 )
-_COLLEAGUE_SHARING_OWNER = CapabilityOwner((CapabilityId.COLLEAGUE_SHARING,))
 _CHANNEL_GATEWAY_TOPOLOGY_OWNER = PlatformOwner(predicate="channel_gateway_topology")
 _CHANNEL_GATEWAY_OWNER = CapabilityOwner((CapabilityId.CHANNEL_GATEWAY,))
 _CHANNEL_FEISHU_OWNER = CapabilityOwner((CapabilityId.CHANNEL_FEISHU,))

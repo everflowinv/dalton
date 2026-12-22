@@ -3447,9 +3447,6 @@ async def update_member_tier_endpoint(
                 conn=conn,
             )
 
-            if body.tier == "external":
-                await members_db.disable_user_cos_sharing(target_uid, conn=conn)
-
             updated_at = updated_role.get("updated_at")
             member_payload = {
                 **existing,
