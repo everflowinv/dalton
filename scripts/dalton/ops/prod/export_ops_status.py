@@ -79,7 +79,6 @@ DEFAULT_PG_BASEBACKUP_WEEKLY_FULL_INCR_GRACE_HOURS = 62.0
 DEFAULT_PG_BASEBACKUP_ALERT_COOLDOWN_SECONDS = 6 * 3600
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8962"
 DEFAULT_GATEWAY_ALERT_TIMEOUT_SECONDS = 30.0  # Matches Feishu DEFAULT_FEISHU_HTTP_TIMEOUT_MS (30s)
-REDIS_DIAG_LARGE_PAYLOAD_BYTES = 512 * 1024
 REDIS_DIAG_P2_RECOVERED_THRESHOLD = 5
 REDIS_DIAG_P2_POOL_UTIL_THRESHOLD = 0.80
 REDIS_DIAG_P2_LOOP_LAG_MS_THRESHOLD = 1500.0
@@ -1424,9 +1423,8 @@ def _evaluate_redis_diag_alerts_with_patches(
     now: datetime | None = None,
     p1_window_seconds: int = 300,
     p2_cooldown_seconds: int = DEFAULT_REDIS_ALERT_COOLDOWN_SECONDS,
-    p3_cooldown_seconds: int = DEFAULT_REDIS_ALERT_COOLDOWN_SECONDS,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Evaluate cluster-level P1/P2/P3 alerts, attaching per-alert ``state_update`` patches."""
+    """Evaluate cluster-level P1/P2 alerts, attaching per-alert ``state_update`` patches."""
     now_dt = (now or datetime.now(UTC)).astimezone(UTC)
     now_ts = now_dt.timestamp()
     cur_state = dict(state or {})
@@ -1571,21 +1569,7 @@ def _evaluate_redis_diag_alerts_with_patches(
             )
             next_state.update(p2_patch)
 
-    max_payload = int(cluster.get("max_payload_bytes_5m", 0) or 0)
-    if max_payload >= REDIS_DIAG_LARGE_PAYLOAD_BYTES:
-        prev_p3_ts = float(cur_state.get("p3_last_sent_ts", 0.0) or 0.0)
-        if not prev_p3_ts or (now_ts - prev_p3_ts) >= p3_cooldown_seconds:
-            p3_patch = {"p3_last_sent_ts": now_ts}
-            alerts.append(
-                {
-                    "severity": "P3",
-                    "code": "redis_diag_p3",
-                    "detail": f"检测到超大单帧载荷 payload_bytes={max_payload}（阈值 {REDIS_DIAG_LARGE_PAYLOAD_BYTES}）",
-                    "_state_update": p3_patch,
-                }
-            )
-            next_state.update(p3_patch)
-
+    # A large frame alone needs no action: it stays in the summary, not in the push.
     return alerts, next_state
 
 
@@ -1596,16 +1580,14 @@ def evaluate_redis_diag_alerts(
     now: datetime | None = None,
     p1_window_seconds: int = 300,
     p2_cooldown_seconds: int = DEFAULT_REDIS_ALERT_COOLDOWN_SECONDS,
-    p3_cooldown_seconds: int = DEFAULT_REDIS_ALERT_COOLDOWN_SECONDS,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Evaluate cluster-level P1/P2/P3 alerts with event-window / 30-minute cooldown dedup."""
+    """Evaluate cluster-level P1/P2 alerts with event-window / 30-minute cooldown dedup."""
     raw_alerts, next_state = _evaluate_redis_diag_alerts_with_patches(
         summary,
         state=state,
         now=now,
         p1_window_seconds=p1_window_seconds,
         p2_cooldown_seconds=p2_cooldown_seconds,
-        p3_cooldown_seconds=p3_cooldown_seconds,
     )
     clean_alerts = [{k: v for k, v in a.items() if k != "_state_update"} for a in raw_alerts]
     return clean_alerts, next_state
@@ -1658,7 +1640,7 @@ def dispatch_redis_diag_alerts(
 ) -> list[dict[str, Any]]:
     """Evaluate and dispatch deduplicated cluster-level Redis diagnostic alerts.
 
-    Cooldown / dedup state for each alert (P1/P2/P3) is committed to disk
+    Cooldown / dedup state for each alert (P1/P2) is committed to disk
     IMMEDIATELY after that individual alert succeeds (``ok is True``), so a
     subsequent alert timeout or crash never loses already-delivered cooldowns.
     """
