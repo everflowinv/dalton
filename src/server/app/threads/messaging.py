@@ -785,7 +785,9 @@ async def _handle_send_message(
             thread_meta=thread_meta,
         )
         # --- DALTON-HOOK(cos-settings-tools): end ---
-        if is_holder(owner_id):
+        # DALTON-HOOK(multi-sender): refuse editing/answering another member's turn in multi-sender workspaces
+        from src.dalton.sharing_hooks import checks_thread_senders
+        if await checks_thread_senders(thread_meta):
             from src.server.handlers.checkpoint_handler import first_turn_replaced
 
             await refuse_others_turns(
@@ -2102,7 +2104,9 @@ async def get_thread_status(
     # The user's steers no run has read yet, such as those an errored turn
     # left parked: the next turn reads them, and the view shows them queued
     # until it does.
-    if is_holder(meta["user_id"]):
+    # DALTON-HOOK(multi-sender): name pending steer senders in multi-sender workspaces
+    from src.dalton.sharing_hooks import checks_thread_senders
+    if await checks_thread_senders(meta):
         status["pending_steers"] = await name_steer_senders(
             await steers_db.list_pending_steers(thread_id, with_sender=True)
         )
@@ -2312,7 +2316,8 @@ async def cancel_thread(
     from src.server.services.cancel_dispatch import cancel_workflow
 
     target = str(run_id) if run_id else None
-    if access.is_shared:
+    # DALTON-HOOK(multi-sender): a computer's stop in a personal workspace stays the agent's
+    if access.is_shared or (access.checks_senders and principal.computer_id is None):
         target, by = await stop_target(thread_id, target, x_user_id)
         return await cancel_workflow(thread_id, target, by=by)
     if principal.computer_id is not None:
@@ -2489,7 +2494,7 @@ async def retry_thread(
         retry_source_execution_id = _extract_execution_id_from_metadata(
             latest.get("metadata")
         )
-        if access.is_shared:
+        if access.checks_senders:  # DALTON-HOOK(multi-sender)
             await refuse_others_retry(latest_run_id, auth.user_id)
         if body and body.run_id and body.run_id != latest_run_id:
             raise HTTPException(

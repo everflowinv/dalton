@@ -657,10 +657,11 @@ async def transfer_member_data(
                         await cur.execute(
                             """
                             INSERT INTO dalton_workspace_sharing
-                                (workspace_id, cos_access, web_access, updated_by, updated_at)
-                            VALUES (%(workspace_id)s, 'hidden', 'hidden', %(actor)s, NOW())
+                                (workspace_id, cos_access, web_access, shared, updated_by, updated_at)
+                            VALUES (%(workspace_id)s, 'hidden', 'hidden', FALSE, %(actor)s, NOW())
                             ON CONFLICT (workspace_id) DO UPDATE
                             SET cos_access = 'hidden', web_access = 'hidden',
+                                shared = FALSE,
                                 updated_by = EXCLUDED.updated_by, updated_at = NOW()
                             """,
                             {"workspace_id": plan["workspace_id"], "actor": actor},

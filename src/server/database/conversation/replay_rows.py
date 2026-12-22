@@ -123,18 +123,21 @@ async def _read_thread_rows(
     # 2. Thread summary, with its newest run. Read before the rows and
     # checkpoints the replay shows, so a run that starts during the
     # read is never named as one the client has seen.
+    # DALTON-HOOK(multi-sender): include workspace status/config in thread summary for replay attribution
     await cur.execute(
-        """SELECT conversation_thread_id, workspace_id, current_status,
-                  thread_index, latest_checkpoint_id, created_at, updated_at,
-                  metadata->'fork' AS fork,
+        """SELECT conversation_thread_id, t.workspace_id, current_status,
+                  thread_index, latest_checkpoint_id, t.created_at, t.updated_at,
+                  t.metadata->'fork' AS fork,
+                  w.status AS workspace_status, w.config AS workspace_config,
                   -- DALTON-HOOK(personal-integrations): replay persisted first-touch privacy notice on its owning turn
-                  metadata->'personal_first_touch_event' AS personal_first_touch_event,
+                  t.metadata->'personal_first_touch_event' AS personal_first_touch_event,
                   (SELECT r.conversation_response_id
                    FROM conversation_responses r
                    WHERE r.conversation_thread_id = t.conversation_thread_id
                    ORDER BY r.run_seq DESC
                    LIMIT 1) AS latest_run_id
            FROM conversation_threads t
+           JOIN workspaces w ON w.workspace_id = t.workspace_id
            WHERE conversation_thread_id = %s""",
         (thread_id,),
     )

@@ -96,6 +96,8 @@ class Access:
     #: resources take this id; reads of the person take the caller's.
     owner_id: str
     shared: Optional[SharedAccess] = None
+    # DALTON-HOOK(multi-sender): true in Dalton internal non-holder, non-Home workspaces
+    multi_sender: bool = False
 
     @property
     def team_ids(self) -> tuple[str, ...]:
@@ -104,6 +106,11 @@ class Access:
     @property
     def is_shared(self) -> bool:
         return self.shared is not None
+
+    # DALTON-HOOK(multi-sender): unified flag for sender-ownership checks
+    @property
+    def checks_senders(self) -> bool:
+        return self.is_shared or self.multi_sender
 
     @property
     def org_id(self) -> Optional[str]:
@@ -458,7 +465,9 @@ async def thread_access(
                 and is_home_stand_in_row({"config": meta.get("workspace_config")})
             ):
                 raise _not_found("Thread")
-        return Access(caller)
+        # DALTON-HOOK(multi-sender): protect sender ownership in Dalton internal non-Home workspaces
+        from src.dalton.sharing_hooks import checks_thread_senders
+        return Access(caller, multi_sender=await checks_thread_senders(meta, conn=conn))
     # DALTON-HOOK(personal-integrations): block non-owner access to threads with personal integration data
     from src.dalton.services.personal_integration_guard import enforce_personal_thread_owner_only
     await enforce_personal_thread_owner_only(thread_id, caller, thread_owner=str(owner), meta=meta, conn=conn)

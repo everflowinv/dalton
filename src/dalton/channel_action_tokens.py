@@ -5674,7 +5674,6 @@ async def verify_channel_button_confirm_resume(
         raise _claim_mismatch_error()
 
     from src.server.database.conversation import senders
-    from src.server.database.shared_workspaces import is_holder
 
     norm_tid = normalize_uuid(thread_id)
     norm_req_key = normalize_uuid(getattr(request, "request_key", None))
@@ -5708,10 +5707,9 @@ async def verify_channel_button_confirm_resume(
     if not thread_meta:
         raise _claim_mismatch_error()
     owner_id = thread_meta.get("user_id")
-    ws_owner_id = thread_meta.get("workspace_owner_id")
-    is_multi_actor_thread = is_holder(owner_id) or (
-        ws_owner_id is not None and str(ws_owner_id) != str(owner_id)
-    )
+    from src.dalton.sharing_hooks import checks_thread_senders
+
+    is_multi_actor_thread = await checks_thread_senders(thread_meta)
     initiator = (
         await senders.latest_turn_sender(thread_id)
         if is_multi_actor_thread

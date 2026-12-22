@@ -490,7 +490,6 @@ async def _verify_web_confirm_resume(
     from src.dalton.auth import is_dalton_supabase_auth_enabled
     from src.dalton.settings import get_dalton_auth_mode
     from src.server.database.conversation import senders
-    from src.server.database.shared_workspaces import is_holder
     from src.server.models.chat import HITLDecision, HITLResponse
 
     def _forbid(code: str, message: str) -> HTTPException:
@@ -548,10 +547,9 @@ async def _verify_web_confirm_resume(
             "Only the initiator of this confirmation can answer it.",
         )
     owner_id = thread_meta.get("user_id")
-    ws_owner_id = thread_meta.get("workspace_owner_id")
-    is_multi_actor_thread = is_holder(owner_id) or (
-        ws_owner_id is not None and str(ws_owner_id) != str(owner_id)
-    )
+    # DALTON-HOOK(multi-sender): check latest turn sender in multi-sender threads
+    from src.dalton.sharing_hooks import checks_thread_senders
+    is_multi_actor_thread = await checks_thread_senders(thread_meta)
     if is_multi_actor_thread:
         initiator = await senders.latest_turn_sender(thread_id)
     else:

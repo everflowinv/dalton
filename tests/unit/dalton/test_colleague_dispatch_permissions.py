@@ -946,6 +946,13 @@ async def test_send_thread_message_rejects_mismatched_workspace_id(
         workspace_id=ws_b,
     )
 
+    from src.server.database.conversation import senders as conv_senders
+
+    monkeypatch.setattr(
+        conv_senders,
+        "paused_turn_sender",
+        create_autospec(conv_senders.paused_turn_sender, return_value=None),
+    )
     with pytest.raises(HTTPException) as exc_mismatch:
         await threads_messaging._handle_send_message(
             chat_req,

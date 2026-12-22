@@ -71,7 +71,7 @@ async def submit_feedback(
     try:
         access = await shared_access.thread_access(thread_id, x_user_id)
         await _refuse_borrowed(thread_id, request.turn_index)
-        if access.is_shared and request.consent_human_review:
+        if access.checks_senders and request.consent_human_review:  # DALTON-HOOK(multi-sender)
             await refuse_others_review(thread_id, request.turn_index, x_user_id)
         row, report_status = await ratings.submit(
             thread_id,
@@ -115,7 +115,7 @@ async def follow_up_feedback(
 
     access = await shared_access.turn_access(thread_id, x_user_id)
     await _refuse_borrowed(thread_id, request.turn_index)
-    if access.is_shared and request.human_review:
+    if access.checks_senders and request.human_review:  # DALTON-HOOK(multi-sender)
         await refuse_others_review(thread_id, request.turn_index, x_user_id)
     try:
         row = await ratings.follow_up(

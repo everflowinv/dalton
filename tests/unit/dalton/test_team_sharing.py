@@ -680,6 +680,13 @@ class TestReadEndpointsAllowColleagues:
             provenance=[],
             run_facts=[],
         )
+        from src.server.services.shared_workspaces import viewer as shared_viewer
+
+        monkeypatch.setattr(
+            shared_viewer,
+            "turn_senders",
+            create_autospec(shared_viewer.turn_senders, return_value={}),
+        )
         monkeypatch.setattr(
             threads_messaging,
             "get_replay_thread_data",

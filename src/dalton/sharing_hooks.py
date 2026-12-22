@@ -18,11 +18,79 @@ from src.dalton import settings as dalton_settings
 from src.dalton import sharing as dalton_sharing
 from src.dalton.services import personal_integration_guard as pi_guard
 from src.server.database import conversation as conv_db
-from src.server.database.home_workspace import is_reserved_row
+from src.server.database.home_workspace import (
+    is_home_id,
+    is_home_stand_in_id,
+    is_home_stand_in_row,
+    is_reserved_row,
+)
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import membership
 from src.server.services.shared_workspaces.access import Access
 from src.server.utils import api as auth_api
+
+
+async def checks_thread_senders(
+    source: Any,
+    *,
+    conn: Any = None,
+) -> bool:
+    """Single entry point deciding whether a thread checks per-turn senders.
+
+    Accepts a thread auth ``meta`` mapping, a ``ThreadRows`` replay object, or
+    ``None``. Returns ``True`` for upstream holder workspaces, cross-owner
+    colleague threads, and Dalton internal/admin non-holder, non-company,
+    non-Home/stand-in/former_home workspaces (independent of current sharing
+    state and ``CapabilityId.COLLEAGUE_SHARING``).
+    """
+    if source is None:
+        return False
+    if isinstance(source, Mapping):
+        owner_id = source.get("user_id") or source.get("owner_id")
+        ws_owner = source.get("workspace_owner_id")
+        ws_id = source.get("workspace_id")
+        ws_cfg = source.get("workspace_config")
+        ws_status = source.get("workspace_status")
+    else:
+        owner_id = getattr(source, "owner_id", None)
+        ws_owner = getattr(source, "workspace_owner_id", None)
+        thread = getattr(source, "thread", None)
+        if isinstance(thread, Mapping):
+            ws_id = thread.get("workspace_id")
+            ws_cfg = thread.get("workspace_config")
+            ws_status = thread.get("workspace_status")
+        else:
+            ws_id = ws_cfg = ws_status = None
+
+    if is_holder(owner_id) or (ws_owner and is_holder(ws_owner)):
+        return True
+    if ws_owner is not None and owner_id is not None and str(ws_owner) != str(owner_id):
+        return True
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return False
+
+    oid = str(ws_owner or owner_id or "").strip()
+    if not oid:
+        return False
+    from src.dalton.company_identity import is_company_system_user
+
+    if is_company_system_user(oid):
+        return False
+    if str(ws_status or "") == "unbound":
+        return False
+    if isinstance(ws_cfg, Mapping) and (
+        is_home_stand_in_row({"config": ws_cfg})
+        or dalton_sharing.is_former_home_row({"config": ws_cfg})
+    ):
+        return False
+    if ws_id is not None:
+        wid = str(ws_id).strip()
+        if wid and (is_home_id(oid, wid) or is_home_stand_in_id(oid, wid)):
+            return False
+
+    from src.dalton.access_tiers import classify_owner_tier, is_internal_tier
+
+    return is_internal_tier(await classify_owner_tier(oid, conn=conn))
 
 
 async def authorize_thread_read(
@@ -232,7 +300,11 @@ async def authorize_foreign_thread_write(
             workspace_id=workspace_id,
             meta=thread_meta,
         )
-        return Access(str(workspace_owner_id or owner_id))
+        eff_owner = str(workspace_owner_id or owner_id)
+        return Access(
+            eff_owner,
+            multi_sender=await checks_thread_senders(thread_meta),
+        )
     await dalton_sharing.require_thread_access(
         thread_id,
         user_id,

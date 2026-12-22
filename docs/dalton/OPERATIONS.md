@@ -354,22 +354,6 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 - **范围边界**：仅替换系统模型引用，用户自定义模型（`model_preference.custom_models`）保持原样；`automations.instruction` 文本中的旧模型名仅列出原文片段与建议改法，由人工按需修订。
 - **并发与中断恢复**：线程只更新计划内的 `thread_id`（事务内核对行数不符即回滚）；用户偏好在事务内加锁重读并通过 CAS 保护，冲突时跳过该用户并报告；任一阶段失败会打印已完成与未完成进度摘要并以非零退出码退出，修复后可直接重跑（幂等，已切换行自动跳过）。
 
-### 3.5 专项运维脚本（重复公司工作区合并）
-
-- **历史重复公司工作区合并（`scripts/dalton/ops/merge_duplicate_company_workspace.py`）**：
-  - **权限变更副作用（执行前必核对）**：执行 `--apply` 除了将重复工作区（`--dup`）的对话与知识版本合并到规范工作区（`--canon`）、标记重复项（不复制工作区磁盘文件）外，**还会把规范工作区 `canon` 的网页共享直接设为可读写（`web_access='rw'`）**，并同时写入旧的工作区级协同字段（`cos_access='rw'`）。在当前生产已开启跨人协同（`DALTON_COLLEAGUE_DISPATCH_ENABLED=true`）的环境下，研究总监协同实际权限取决于工作区所有者的账户级开关。执行前须先在预演输出中核对共享设置变更。
-  - **执行与归档路径**：必传 `--dup <重复工作区UUID> --canon <规范工作区UUID>`；在宿主机直接执行时默认归档写到 `~/Backups/dalton/merge-ws-<UTC时间戳>/before.jsonl`（容器内默认 `var/dalton/operator-records/`，可用 `--archive-out` 指定路径）。在两个工作区无人使用时加 `--apply` 单事务执行并落盘 `0600` 归档，支持 `--revert <before.jsonl>` 撤销：
-    ```bash
-    # 1. 只读预演并核对预演中的共享设置变更
-    .venv/bin/python scripts/dalton/ops/merge_duplicate_company_workspace.py \
-      --dup <重复工作区UUID> --canon <规范工作区UUID>
-
-    # 2. 确认后执行写入（按需通过 --archive-out 指定归档文件）
-    .venv/bin/python scripts/dalton/ops/merge_duplicate_company_workspace.py \
-      --dup <重复工作区UUID> --canon <规范工作区UUID> --apply
-    ```
-  - **提交后核查**：合并完成后，抽查已迁移对话链接是否正常打开，并核对规范工作区的网页共享权限及所有者的账户级研究总监协同开关是否符合预期。
-
 ### 3.6 加入或切换模型的检查清单
 
 每次上线新模型或切换默认模型时，按以下六步逐项核验（命令中的 `<新模型key>`、`<旧模型key>`、`<提供方>`、`<管理员user_id>` 与 `<抽查用户user_id>` 按实际目标替换）：
