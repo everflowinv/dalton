@@ -128,7 +128,6 @@ EXPLICIT_PROPRIETARY_TOOLS: frozenset[str] = frozenset(
         "podcast_weekly_write",
         "report_issue",
         "send_message",
-        "list_message_targets",
     }
 )
 
@@ -267,7 +266,13 @@ class TestCapabilityRegistry:
         # every other optional/proprietary capability defaults off.
         _clean_cap_env(monkeypatch, app_env=app_env, dalton_profile=dalton_profile)
         caps = effective_capabilities()
-        expected_core = frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS})
+        expected_core = frozenset(
+            {
+                CapabilityId.COMPANY_WIKI,
+                CapabilityId.UPSTREAM_RESEARCH_SKILLS,
+                CapabilityId.COMPUTER_CLI,
+            }
+        )
         assert caps == expected_core
         for cap in CapabilityId:
             expected = cap in expected_core
@@ -286,7 +291,6 @@ class TestCapabilityRegistry:
             CapabilityId.TRANSCRIPTION,
             CapabilityId.UPSTREAM_RESEARCH_SKILLS,
             CapabilityId.MCP_GATEWAY,
-            CapabilityId.COMPUTER_CLI,
         }
         assert caps == expected
         assert has_capability(CapabilityId.BBG) is False
@@ -355,7 +359,13 @@ class TestCapabilityRegistry:
 
         # In Everflow process, asking for explicit CORE must NOT inherit Everflow's conversations/data_jobs
         explicit_core = effective_capabilities(profile=DeploymentProfile.CORE)
-        assert explicit_core == true_core_caps == frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS})
+        assert explicit_core == true_core_caps == frozenset(
+            {
+                CapabilityId.COMPANY_WIKI,
+                CapabilityId.UPSTREAM_RESEARCH_SKILLS,
+                CapabilityId.COMPUTER_CLI,
+            }
+        )
         assert capabilities_fingerprint(explicit_core) == true_core_fp
 
         # In Core process, asking for explicit EVERFLOW must read Everflow's conversations/data_jobs
@@ -399,7 +409,13 @@ class TestCapabilityRegistry:
                 return_value=True,
             ),
         )
-        assert effective_capabilities() == frozenset({CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS})
+        assert effective_capabilities() == frozenset(
+            {
+                CapabilityId.COMPANY_WIKI,
+                CapabilityId.UPSTREAM_RESEARCH_SKILLS,
+                CapabilityId.COMPUTER_CLI,
+            }
+        )
 
         # Batch 3 + Batch 4: decoupled research connector capabilities run independently
         for cap in decoupled_research_caps:
@@ -414,7 +430,12 @@ class TestCapabilityRegistry:
         monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")
         caps_transcription_only = effective_capabilities()
         assert caps_transcription_only == frozenset(
-            {CapabilityId.TRANSCRIPTION, CapabilityId.COMPANY_WIKI, CapabilityId.UPSTREAM_RESEARCH_SKILLS}
+            {
+                CapabilityId.TRANSCRIPTION,
+                CapabilityId.COMPANY_WIKI,
+                CapabilityId.UPSTREAM_RESEARCH_SKILLS,
+                CapabilityId.COMPUTER_CLI,
+            }
         )
 
         monkeypatch.setattr(
@@ -1191,7 +1212,7 @@ class TestDaltonRoutesRegistrationGate:
         assert resp.status_code == 200
         body = resp.json()
         assert body["profile"] == "core"
-        assert body["capabilities"] == ["company_wiki", "upstream_research_skills"]
+        assert body["capabilities"] == ["company_wiki", "computer_cli", "upstream_research_skills"]
         assert body["brand_name"] == "Dalton"
         assert body["brand"] == {"name": "Dalton"}
         assert body["fingerprint"] == capabilities_fingerprint()
@@ -1767,7 +1788,7 @@ class TestBackendCapabilityPruning:
         # Enabled in Everflow: mounts both tools
         assert messaging_tools_mod.messaging_enabled() is True
         analyst_tools = {t.name for t in messaging_tools_mod.build_messaging_tools("analyst")}
-        assert analyst_tools == {"send_message", "list_message_targets"}
+        assert analyst_tools == {"send_message"}
 
         # Disable CHANNEL_GATEWAY explicitly while URL + token remain configured
         monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "false")

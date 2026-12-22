@@ -241,20 +241,14 @@ class PromptLoader:
             is_ops_jobs_enabled,
         )
         from src.dalton.report_skills import is_industry_weekly_radar_enabled
-        from src.dalton.settings import (
-            get_brand_name,
-            is_computer_cli_tokens_enabled,  # DALTON-HOOK(computer-cli-tokens-off)
-        )
+        from src.dalton.settings import get_brand_name
 
         active_caps = effective_capabilities()
         from src.dalton.bot_profiles import apply_profile_prompt_context  # DALTON-HOOK(bot-profiles)
         apply_profile_prompt_context(context)  # DALTON-HOOK(bot-profiles)
         context.setdefault("brand_name", get_brand_name())
-        # DALTON-HOOK(computer-cli-tokens-off): gate `la` CLI prompt hints on computer_cli_tokens.enabled
-        context.setdefault(
-            "computer_cli_tokens_enabled",
-            is_computer_cli_tokens_enabled(),
-        )
+        # DALTON-HOOK(computer-cli-guard): default turn CLI prompt hints off unless caller passed True
+        context.setdefault("turn_cli_available", False)
         # DALTON-HOOK(hide-trading): omit brokerage/trading prompt wording
         context.setdefault("trading_enabled", False)
         # DALTON-HOOK(standalone-core): gate research connectors on connector capabilities (no legacy bridge flag)

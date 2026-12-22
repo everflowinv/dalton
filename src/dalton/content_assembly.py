@@ -314,9 +314,7 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
         return text
 
     from src.config.features import system_flag
-    from src.dalton.settings import is_computer_cli_tokens_enabled
 
-    cli_tokens_enabled = is_computer_cli_tokens_enabled()
     drive_enabled = bool(system_flag("drive").enabled)
 
     out = text
@@ -331,37 +329,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
         )
         if not drive_enabled:
             out = _LANGALPHA_DOC_DRIVE_BULLET_RE.sub("", out)
-        return out
-
-    if path_str.endswith("langalpha-doc/references/skills.md"):
-        if not cli_tokens_enabled:
-            out = out.replace(
-                "Two steps add a skill: put its folder at `.agents/skills/<name>/`, "
-                "then run `la skills save <name>`. The folder comes one of three ways:",
-                "Put the skill folder at `.agents/skills/<name>/`. "
-                "The folder comes one of three ways:",
-            )
-            out = out.replace(
-                "removed by the next save, the command's included.",
-                "removed by the next save.",
-            )
-            out = out.replace(
-                "- Run `la skills save <name>` after you add a skill and after every change "
-                "to one, `npx skills update` included, once for each skill. It prints "
-                "`Saved <name>`, `<name> is already saved as it stands`, or "
-                "`Not saved: <reason>` with a non-zero exit; fix what the reason names "
-                "and run it again.\n",
-                "",
-            )
-            out = out.replace(
-                "- Saves also run without the command: when a turn completes, when the "
-                "computer next starts, and when the user changes this workspace's skills. "
-                "Such a save refuses a folder without a message, so the command is how "
-                "you know a skill was saved.",
-                "- Saves run automatically when a turn completes, when the computer next "
-                "starts, and when the user changes this workspace's skills. Such a save "
-                "refuses a folder without a message, so check the rules above before finishing.",
-            )
         return out
 
     if path_str.endswith("langalpha-doc/references/plugins.md"):
@@ -390,48 +357,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
                 if marker in out:
                     out = out.split(marker, 1)[0].rstrip() + "\n"
             return out
-        if not cli_tokens_enabled:
-            out = out.replace(
-                "| A machine the user brought | yes | refused; use `la drive` |",
-                "| A machine the user brought | yes | refused |",
-            )
-            out = out.replace(
-                '- The same on any computer: `la drive put task/model.xlsx models/model.xlsx`, '
-                'or a folder: `la drive put task/data datasets/q3` sends every file under it. '
-                '`la drive` takes paths as they sit inside `personal/`. Add `--note "why"` to '
-                "record the reason in the file's history. If `put` is interrupted, run the same "
-                "command again; it continues from what the Drive already holds.\n",
-                "",
-            )
-            out = out.replace(
-                " `la drive usage` shows what the Drive counts against its allowance. "
-                "Only the user clears earlier versions: `la drive history clear` is refused from a computer.",
-                " Only the user clears earlier versions.",
-            )
-            out = out.replace(
-                " Where Bash does not reach the Drive, copy it out with "
-                "`la drive get models/model.xlsx -o task/model.xlsx`; run it again "
-                "to continue an interrupted download.",
-                "",
-            )
-            out = out.replace(
-                " `la drive history <path>` says what a file keeps.",
-                "",
-            )
-            out = out.replace(
-                "- `la drive history <path>` lists a file's versions; "
-                "`la drive restore <path> --rev N` makes an older one current, as a new version.\n",
-                "",
-            )
-            out = out.replace(
-                "Use `mv` and `rm` where Bash reaches the Drive, else "
-                "`la drive mv <from> <to>` and `la drive rm <path>`.",
-                "Use `mv` and `rm` where Bash reaches the Drive.",
-            )
-            out = out.replace(
-                ": `la drive trash` lists it and `la drive trash restore <id>` puts an item back",
-                "",
-            )
         return out
 
     return out

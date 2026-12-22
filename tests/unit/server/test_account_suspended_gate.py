@@ -429,8 +429,8 @@ async def test_the_token_kinds_are_refused_too(monkeypatch):
     from src.server.auth.pats import PatPrincipal
     from src.server.services.cli_tokens import CliIdentity
 
-    # DALTON-HOOK(computer-cli-tokens-off): enable computer CLI tokens so the lac1 gate branch is exercised.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    # DALTON-HOOK(computer-cli-guard): enable COMPUTER_CLI capability so the lac1 gate branch is exercised.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
     stack, _ = _deployment(SUSPENDED)
     with stack:
         stack.enter_context(
@@ -778,8 +778,8 @@ async def test_a_refused_computer_call_is_recorded_nowhere(account, recorded, mo
     from src.server.services import cli_calls
     from src.server.services.cli_tokens import CliIdentity
 
-    # DALTON-HOOK(computer-cli-tokens-off): enable computer CLI tokens so lac1 call recording is exercised.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    # DALTON-HOOK(computer-cli-guard): enable COMPUTER_CLI capability so lac1 call recording is exercised.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
     app = _app()
     app.add_middleware(cli_calls.CliCallRecorder)
     record = AsyncMock()

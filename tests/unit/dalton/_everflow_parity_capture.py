@@ -287,6 +287,9 @@ async def _capture_production_graph_surface(
     cached_data_map_md: str,
 ) -> dict[str, Any]:
     """Build agent through production ``build_agent_graph_with_session`` and capture outputs."""
+    from src.dalton.computer_cli_guard import is_computer_cli_enabled
+
+    config.turn_cli_available = is_computer_cli_enabled()
     fake_llm = GenericFakeChatModel(messages=iter([]))
     captured_main: list[dict[str, Any]] = []
     captured_subagents: list[list[dict[str, Any]]] = []

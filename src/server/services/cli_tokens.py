@@ -142,13 +142,15 @@ async def keep(
     """Write a fresh token into ``sandbox_id``, the computer's own sandbox on
     ``provider``, when it is owed one; True once one is written. Never
     raises: a computer without the CLI's token still runs every turn."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
+    from src.dalton.computer_cli_guard import is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
-    # DALTON-HOOK(computer-cli-tokens-off): deployment switch for the whole
-    # token pipeline (sync3 B9). Off — Dalton's default — no token file is
-    # written and no row minted, from acquire/start/reconnect and the sweep
-    # alike; checked before anything dials the database or the sandbox.
-    if not is_computer_cli_tokens_enabled():
+    # DALTON-HOOK(computer-cli-guard): single capability gate for the token pipeline;
+    # system identity never receives a computer CLI token (§3.3).
+    if not is_computer_cli_enabled():
+        return False
+    from src.dalton.company_identity import is_company_system_user  # DALTON-HOOK(computer-cli-guard)
+
+    if is_company_system_user(user_id):
         return False
 
     from src.server.services.egress.reachability import effective_relay_base_url

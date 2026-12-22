@@ -683,7 +683,7 @@ async def send(
         try:
             files_workspace_id = str(uuid.UUID(files_workspace_id))
         except ValueError:
-            # DALTON-HOOK(computer-cli-tokens-off): direct to manage_workspaces(action="list") when la CLI is off.
+            # DALTON-HOOK(cos-settings-tools): direct to manage_workspaces(action="list").
             return _refusal(
                 "failed",
                 "invalid_request",
@@ -847,12 +847,8 @@ FILES_ANYWHERE = (
 )
 
 
-# DALTON-HOOK(computer-cli-tokens-off): direct to manage_workspaces(action="list") when la CLI is off.
+# DALTON-HOOK(cos-settings-tools): direct Chief of Staff send_message to manage_workspaces(action="list").
 def _workspace_list_source() -> str:
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return "`la workspaces list`"
     return '`manage_workspaces(action="list")`'
 
 
@@ -860,7 +856,7 @@ def _send_from_home(computers: ComputerReach | None) -> BaseTool:
     """The Chief of Staff's ``send_message``, which attaches from Home or the
     workspace it names, since it reads every workspace; and, given the user's
     other ``computers``, from any of them."""
-    # DALTON-HOOK(computer-cli-tokens-off): direct to manage_workspaces(action="list") when la CLI is off.
+    # DALTON-HOOK(cos-settings-tools): direct to manage_workspaces(action="list").
     workspace_list_source = _workspace_list_source()
 
     async def send_message(
@@ -933,7 +929,6 @@ def build_messaging_tools(
     """
     if not channel_gateway_configured():
         return []
-    from src.dalton.messaging_targets import build_list_message_targets_tool  # DALTON-HOOK(message-targets-tool)
-    from src.dalton.thread_handles import message_targets_tool_copy  # DALTON-HOOK(computer-cli-tokens-off)
-    send = _send_from_home(computers) if role == "chief_of_staff" else _SEND_MESSAGE
-    return [message_targets_tool_copy(send), build_list_message_targets_tool()]
+    if role == "chief_of_staff":
+        return [_send_from_home(computers)]
+    return [_SEND_MESSAGE]

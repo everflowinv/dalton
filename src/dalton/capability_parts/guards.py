@@ -251,23 +251,19 @@ def is_messaging_gateway_allowed() -> bool:
 def drive_disabled_reasons() -> tuple[str, ...]:
     """Return active Dalton switches that forbid enabling upstream Drive.
 
-    Drive remains forced off in Dalton whenever either colleague workspace
-    access (``is_dalton_sharing_auth_enabled`` / ``is_colleague_dispatch_enabled``)
-    or per-computer CLI tokens (``computer_cli_tokens``) is enabled, until
-    cross-user mount unmount-before-handoff, caller-propagated ``converge_soon``,
-    and caller-bound CLI token Drive permissions land in a dedicated batch.
+    Drive remains forced off in Dalton whenever colleague workspace access
+    (``is_dalton_sharing_auth_enabled`` / ``is_colleague_dispatch_enabled``)
+    is enabled, until cross-user mount unmount-before-handoff and
+    caller-propagated ``converge_soon`` land in a dedicated batch.
     """
     from src.dalton.settings import (
         is_colleague_dispatch_enabled,
-        is_computer_cli_tokens_enabled,
         is_dalton_sharing_auth_enabled,
     )
 
     reasons: list[str] = []
     if is_dalton_sharing_auth_enabled() or is_colleague_dispatch_enabled():
         reasons.append("colleague_sharing")
-    if is_computer_cli_tokens_enabled():
-        reasons.append("computer_cli_tokens")
     return tuple(reasons)
 
 
@@ -288,8 +284,7 @@ def check_drive_startup_guard(log: logging.Logger) -> bool:
     """Log an error at startup if ``features.drive.enabled`` is refused by Dalton.
 
     Returns ``True`` when Drive was explicitly configured enabled and forced off
-    by active colleague access or ``computer_cli_tokens``; returns ``False``
-    otherwise.
+    by active colleague access; returns ``False`` otherwise.
     """
     from src.config import features as feature_catalog
 

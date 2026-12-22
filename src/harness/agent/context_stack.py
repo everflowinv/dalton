@@ -74,6 +74,7 @@ def build_context_middleware(
     # DALTON-HOOK(colleague-access): prompt/baseline flags for colleague_workspace and cross-user turns
     colleague_workspace_enabled: bool = False,
     is_cross_user: bool = False,
+    turn_cli_available: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> ContextMiddleware:
     """Wire the turn row, the per-thread baseline and the tail envelope.
 
@@ -132,6 +133,7 @@ def build_context_middleware(
             shared=shared,
             colleague_workspace_enabled=colleague_workspace_enabled,  # DALTON-HOOK(colleague-access)
             is_cross_user=is_cross_user,  # DALTON-HOOK(colleague-access)
+            turn_cli_available=turn_cli_available,  # DALTON-HOOK(computer-cli-guard)
         ),
         tail=RowCarrierMiddleware(),
     )

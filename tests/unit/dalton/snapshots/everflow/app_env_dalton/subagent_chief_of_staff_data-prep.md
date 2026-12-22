@@ -83,6 +83,7 @@ api_key = get("SECRET_NAME")  # retrieve a secret value
 - Use `vault.load_env()` to load all secrets as environment variables
 - NEVER print, log, or include secret values in output
 - NEVER write secret values to files
+- A key the task needs is not in the vault: run `la vault request NAME --reason "<what it is for>"` from Bash, never ask for it in chat.
 </security_policy>
 
 <tool_guide>

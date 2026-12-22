@@ -1160,6 +1160,14 @@ async def resolve_llm_config(
     demote_clientless(config, role=role, slot=slot)
     config.runs_on = card_model(model_pref, config.llm_client, selection.effective_model)
     if slot == "primary":
+        # DALTON-HOOK(computer-cli-guard): compute turn CLI availability once per turn
+        from src.dalton.computer_cli_guard import is_turn_cli_available
+
+        config.turn_cli_available = is_turn_cli_available(
+            user_id=user_id,
+            workspace_owner_id=identity.owner if identity is not None else None,
+            is_shared=bool(identity.shared) if identity is not None else False,
+        )
         # DALTON-HOOK(antigravity-series): pass policy to TaskModelGate for final variant admission.
         config.task_models = TaskModelGate(
             config, user_id=user_id, workspace_id=workspace_id, thread_id=thread_id,

@@ -1,9 +1,4 @@
-"""Thread-handle helpers for server-side tools and ``computer-cli-tokens-off`` wording.
-
-Keeps handle resolution and CLI-off copy overrides in ``src/dalton`` so upstream
-files only carry 1–3 line ``DALTON-HOOK(computer-cli-tokens-off)`` calls while
-preserving exact upstream wording whenever ``computer_cli_tokens`` is enabled.
-"""
+"""Thread-handle resolution and wording for the Chief of Staff's server-side tools."""
 
 from __future__ import annotations
 
@@ -155,12 +150,8 @@ def build_thread_url(
     return url
 
 
-def placeholder_note(upstream_note: str) -> str:
+def placeholder_note() -> str:
     """Placeholder-handle note for Chief of Staff hand-off results."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return upstream_note
     return (
         "a placeholder: this thread's handle changes once it has a title, and "
         'thread_id stays the same. `manage_threads(action="list")` shows each '
@@ -168,58 +159,37 @@ def placeholder_note(upstream_note: str) -> str:
     )
 
 
-def unknown_handle_message(ref: object, upstream_message: str) -> str:
-    """Neutral unknown-handle error wording (read by analysts and Chief of Staff)."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return upstream_message
-    return (
-        f'No thread has the handle "{ref}"; '
-        "use a handle or thread id from the thread list."
-    )
-
-
-def messaged_before_note(thread: str, upstream_template: str) -> str:
+def messaged_before_note(thread: str) -> str:
     """Chief of Staff report-back tail hint when an analyst worked past its last message."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return upstream_template.format(thread=thread)
     return (
         " It last messaged you before more work, so its result may not be in that "
         f'message; read it with `agent_output(thread_id="{thread}")`.'
     )
 
 
-def forked_from_line(kept: int, source: str, upstream_line: str) -> str:
-    """Neutral fork-source banner inside thread output (read across roles/HTTP)."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return upstream_line
-    return (
-        f"[This chat carries on from the first {kept} turns of chat "
-        f"{source}, which it was forked from, and holds only its own "
-        f"turns after them; any turns of {source} after its first {kept} are not "
-        "part of this one.]"
-    )
-
-
-def group_chats_access_line(upstream_line: str) -> str:
-    """Group-chat access wording without ``la groups`` when la CLI is off."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return upstream_line
-    return "You can post in every chat listed."
-
-
-def should_quote_side_chat_attachment(is_shared_access: bool) -> bool:
+async def should_quote_side_chat_attachment(
+    thread_id: str,
+    *,
+    is_shared_access: bool,
+    reader_id: str | None,
+    workspace_owner_id: str | None,
+) -> bool:
     """Return True when side-chat incremental sharing must inline Quote text instead of a CLI Reference."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
+    from src.dalton.computer_cli_guard import is_computer_cli_enabled
+    from src.dalton.services.personal_integration_guard import is_thread_personal_private
+    from src.dalton.sharing import is_colleague_workspace_turn
+    from src.server.database.conversation.threads_read import get_thread_auth_meta
 
-    return is_shared_access or not is_computer_cli_tokens_enabled()
+    if is_shared_access or not is_computer_cli_enabled():
+        return True
+    if is_colleague_workspace_turn(
+        shared=is_shared_access,
+        sender_id=reader_id,
+        workspace_owner_id=workspace_owner_id,
+    ):
+        return True
+    meta = await get_thread_auth_meta(thread_id)
+    return bool(meta is not None and await is_thread_personal_private(thread_id, meta=meta))
 
 
 async def resolve_transcript_file_namespaces(files: list[Any]) -> list[Any]:
@@ -250,63 +220,8 @@ async def resolve_transcript_file_namespaces(files: list[Any]) -> list[Any]:
     ]
 
 
-def message_targets_ref(text: str) -> str:
-    """Rewrite ``la message targets`` / ``la message agents`` references and flags when la CLI is off."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return text
-    return (
-        text.replace("la message targets", "list_message_targets")
-        .replace("la message agents", "list_message_agents")
-        .replace("--offset", "offset")
-        .replace("--workspace", "workspace_id")
-    )
-
-
-def message_targets_tool_copy(tool: BaseTool) -> BaseTool:
-    """Rewrite ``la message targets`` / ``la message agents`` in tool copy when la CLI is off."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return tool
-    updates: dict[str, Any] = {}
-    desc = getattr(tool, "description", None)
-    if isinstance(desc, str):
-        rewritten = message_targets_ref(desc)
-        if rewritten != desc:
-            updates["description"] = rewritten
-    schema = getattr(tool, "args_schema", None)
-    fields = getattr(schema, "model_fields", None) if schema is not None else None
-    if fields and any(
-        isinstance(f.description, str) and message_targets_ref(f.description) != f.description
-        for f in fields.values()
-    ):
-        import copy
-
-        from pydantic import create_model
-
-        new_fields: dict[str, Any] = {}
-        for name, field in fields.items():
-            if (
-                isinstance(field.description, str)
-                and message_targets_ref(field.description) != field.description
-            ):
-                copied = copy.copy(field)
-                copied.description = message_targets_ref(field.description)
-                new_fields[name] = (field.annotation, copied)
-            else:
-                new_fields[name] = (field.annotation, field)
-        updates["args_schema"] = create_model(schema.__name__, **new_fields)
-    return tool.model_copy(update=updates) if updates else tool
-
-
 def chief_of_staff_tools(tools: Sequence[BaseTool]) -> tuple[BaseTool, ...]:
-    """Return Chief of Staff tools with ``delegate_to_analyst`` handle wording gated on CLI tokens."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
-        return tuple(tools)
+    """Return Chief of Staff tools with ``delegate_to_analyst`` wording pointing at ``agent_output`` / ``manage_threads``."""
     adjusted: list[Any] = []
     for item in tools:
         desc = getattr(item, "description", None)

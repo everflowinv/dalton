@@ -53,7 +53,13 @@ def _section(prompt: str) -> str:
     return prompt[prompt.index("<langalpha_doc>") : prompt.index("</langalpha_doc>")]
 
 
-def _built_prompt(*, skills: bool = True, disabled: frozenset[str] = frozenset()) -> str:
+def _built_prompt(
+    *,
+    skills: bool = True,
+    disabled: frozenset[str] = frozenset(),
+    # DALTON-HOOK(computer-cli-guard): thread per-turn CLI flag into AgentConfig.
+    turn_cli_available: bool = False,
+) -> str:
     """The system prompt ``create_agent`` hands langchain's builder."""
     config = AgentConfig(
         llm=LLMConfig(name="test-model"),
@@ -65,6 +71,7 @@ def _built_prompt(*, skills: bool = True, disabled: frozenset[str] = frozenset()
     )
     config.skills.enabled = skills
     config.disabled_skills = disabled
+    config.turn_cli_available = turn_cli_available  # DALTON-HOOK(computer-cli-guard)
     llm = GenericFakeChatModel(messages=iter([]))
     captured: list[dict] = []
 
@@ -99,11 +106,12 @@ def _built_prompt(*, skills: bool = True, disabled: frozenset[str] = frozenset()
     return str(captured[0]["system_prompt"])
 
 
-def test_a_turn_s_own_prompt_carries_the_section():
-    # Through the build a turn uses: the section is gated on a flag only that
-    # build can pass, and a template test passing it by hand stays green
-    # while no agent ever sees the section.
-    assert "<langalpha_doc>" in _built_prompt()
+# DALTON-HOOK(computer-cli-guard): langalpha-doc requires COMPUTER_CLI and turn_cli_available.
+def test_a_turn_s_own_prompt_carries_the_section(monkeypatch):
+    # Through the build a turn uses: langalpha-doc declares requires_turn_cli,
+    # so enable COMPUTER_CLI and mark the turn CLI available.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    assert "<langalpha_doc>" in _built_prompt(turn_cli_available=True)
 
 
 @pytest.mark.parametrize(
@@ -141,12 +149,12 @@ def test_a_case_the_build_lacks_is_left_out(page):
 
 
 def test_the_save_command_is_named_only_where_bash_runs_it():
-    # DALTON-HOOK(computer-cli-tokens-off): `la skills save` requires both bash and computer_cli_tokens
+    # DALTON-HOOK(computer-cli-guard): `la skills save` requires both bash and turn_cli_available
     assert "`la skills save <name>`" in _section(
-        _prompt(langalpha_doc_enabled=True, computer_cli_tokens_enabled=True)
+        _prompt(langalpha_doc_enabled=True, turn_cli_available=True)
     )
     assert "la skills save" not in _prompt(
-        langalpha_doc_enabled=True, bash_enabled=False, computer_cli_tokens_enabled=True
+        langalpha_doc_enabled=True, bash_enabled=False, turn_cli_available=True
     )
     assert "la skills save" not in _prompt(langalpha_doc_enabled=True)
     # DALTON-HOOK(hide-trading): brokerage connection wording omitted when trading is disabled

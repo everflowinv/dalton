@@ -27,7 +27,7 @@
 
 当前 `scripts/dalton/ops/prod/deploy_main.sh` 的所有重型编译步骤均在生产机上执行：
 
-1. **后端镜像重建**：当部署前后提交区间（`PRE_FF..TARGET`）改动了 `pyproject.toml`、`uv.lock`、`scripts/dalton/Dockerfile.dalton` 或图表渲染构建输入（`libs/*/pyproject.toml`、`web/package.json`、`web/pnpm-lock.yaml`、`web/chart-render.html` 等，判定函数见 `scripts/dalton/ops/prod/deploy_main.sh:1556-1584`）时，`_rebuild_backend_image_if_needed`（`deploy_main.sh:1690-1873`）在生产机调用 `scripts/dalton/docker_build_backend.sh:119-120`，超时预算为 45 分钟（`BACKEND_IMAGE_BUILD_TIMEOUT=2700`，`deploy_main.sh:63`）。
+1. **后端镜像重建**：当部署前后提交区间（`PRE_FF..TARGET`）改动了 `pyproject.toml`、`uv.lock`、`scripts/dalton/Dockerfile.dalton` 或图表渲染构建输入（`libs/*/pyproject.toml`、`web/package.json`、`web/pnpm-lock.yaml`、`web/chart-render.html` 等）或命令行 `la` 的源码（`cli/`，判定函数见 `scripts/dalton/ops/prod/deploy_main.sh:1556-1584`）时，`_rebuild_backend_image_if_needed`（`deploy_main.sh:1690-1873`）在生产机调用 `scripts/dalton/docker_build_backend.sh:119-120`，超时预算为 45 分钟（`BACKEND_IMAGE_BUILD_TIMEOUT=2700`，`deploy_main.sh:63`）。
 2. **前端与静态帮助站构建**：每次部署在生产机运行 `(cd web && pnpm install --frozen-lockfile)`（`pnpm` 为前端包管理器，`deploy_main.sh:8645`）与 `scripts/dalton/build_frontend_prod.sh --require-supabase --out-dir ...`（`deploy_main.sh:8668`），内部依次执行 TypeScript（带静态类型的 JavaScript 超集语言）类型检查、Vite（前端打包工具）生产打包（`build_frontend_prod.sh:516`）以及 `docs-site/` 的依赖安装与 Astro（静态文档网站生成框架）全站构建（`build_frontend_prod.sh:540-554`）。
 3. **渠道网关构建**：当 `integrations/dalton-channel-gateway/` 发生变化时，`build_gateway_staging`（`deploy_main.sh:3236-3309`）在生产机独立目录内执行 `pnpm install --frozen-lockfile` 与 `node build.mjs`。
 

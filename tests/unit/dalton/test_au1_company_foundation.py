@@ -604,7 +604,7 @@ async def test_company_identity_rejected_across_all_http_and_ws_auth_paths(
                 self.computer_id = COMPUTER_A
 
         monkeypatch.setattr(
-            "src.dalton.settings.is_computer_cli_tokens_enabled",
+            "src.dalton.computer_cli_guard.is_computer_cli_enabled",
             lambda: True,
         )
         monkeypatch.setattr(

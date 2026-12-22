@@ -132,7 +132,7 @@ def _count_positional(sql: str) -> int:
 # -- Item 1 (R1): Capability registration (default off in both profiles) -----
 
 
-def test_computer_cli_capability_defaults_off_in_both_profiles() -> None:
+def test_computer_cli_capability_defaults_on_in_both_profiles() -> None:
     assert CapabilityId.COMPUTER_CLI.value == "computer_cli"
     everflow_caps = effective_capabilities(
         profile=DeploymentProfile.EVERFLOW, environ={}, yaml_capabilities={}
@@ -140,15 +140,15 @@ def test_computer_cli_capability_defaults_off_in_both_profiles() -> None:
     core_caps = effective_capabilities(
         profile=DeploymentProfile.CORE, environ={}, yaml_capabilities={}
     )
-    assert CapabilityId.COMPUTER_CLI not in everflow_caps
-    assert CapabilityId.COMPUTER_CLI not in core_caps
+    assert CapabilityId.COMPUTER_CLI in everflow_caps
+    assert CapabilityId.COMPUTER_CLI in core_caps
 
-    enabled_caps = effective_capabilities(
+    disabled_caps = effective_capabilities(
         profile=DeploymentProfile.CORE,
-        environ={"DALTON_CAP_COMPUTER_CLI": "true"},
+        environ={"DALTON_CAP_COMPUTER_CLI": "false"},
         yaml_capabilities={},
     )
-    assert has_capability(CapabilityId.COMPUTER_CLI, capabilities=enabled_caps)
+    assert not has_capability(CapabilityId.COMPUTER_CLI, capabilities=disabled_caps)
 
 
 # -- Item 2 (R1) + Item 4/5 (R2): invalidation_client, in-place expiry, ------
@@ -282,7 +282,6 @@ async def test_subagent_revocation_failure_settles_row_and_rejects(monkeypatch: 
 
 @pytest.mark.asyncio
 async def test_keep_post_mint_expires_only_own_digest_and_skips_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
     monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
 
     minted_token = f"lac1.{COMP_ID}.fresh-secret"
@@ -768,3 +767,167 @@ def test_write_reply_carries_last_run_for_a_session_only(computer_id, kept) -> N
     reply = SimpleNamespace(last_execution={"conversation_thread_id": "t1"})
     assert computer_cli_guard.write_response_for(principal, reply) is reply
     assert (reply.last_execution is not None) is kept
+
+
+# -- Step 2: is_turn_cli_available, requires_turn_cli, system user keep() ----
+
+
+def test_is_turn_cli_available_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
+    assert (
+        computer_cli_guard.is_turn_cli_available(
+            user_id=OWNER, workspace_owner_id=OWNER, is_shared=False
+        )
+        is False
+    )
+
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    assert (
+        computer_cli_guard.is_turn_cli_available(
+            user_id=OWNER, workspace_owner_id=OWNER, is_shared=False
+        )
+        is True
+    )
+    assert (
+        computer_cli_guard.is_turn_cli_available(
+            user_id=COLLEAGUE, workspace_owner_id=OWNER, is_shared=False
+        )
+        is False
+    )
+    assert (
+        computer_cli_guard.is_turn_cli_available(
+            user_id=OWNER, workspace_owner_id=OWNER, is_shared=True
+        )
+        is False
+    )
+    assert (
+        computer_cli_guard.is_turn_cli_available(
+            user_id=COMPANY_SYSTEM_USER_ID,
+            workspace_owner_id=COMPANY_SYSTEM_USER_ID,
+            is_shared=False,
+        )
+        is False
+    )
+
+
+def test_requires_turn_cli_applies_at_deployment_and_turn_levels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.agent.middleware.skills import dalton_registry
+    from harness.agent.middleware.skills.registry import (
+        get_skill_registry,
+        list_skills,
+        turn_skill_registry,
+    )
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.handlers.chat.request_prep import turn_skill_names
+    from src.server.services.agent_profiles import TurnScope
+
+    gated = dalton_registry.turn_cli_gated_skills()
+    assert {"langalpha-doc", "chart-layout", "org-catalog", "org-admin"} <= gated
+
+    # Deployment level: off -> hidden everywhere.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
+    assert not (gated & set(get_skill_registry()))
+    assert not (gated & {s["name"] for s in list_skills()})
+
+    # Turn level: on -> visible when config.turn_cli_available=True, withheld when False.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    assert "langalpha-doc" in get_skill_registry()
+    ceiling = ToolCeiling()
+    allowed_cfg = SimpleNamespace(
+        withheld_skills=frozenset(),
+        skill_servers=None,
+        feature_enabled=lambda _name: True,
+        disabled_skills=(),
+        user_skills=(),
+        user_skill_dir=None,
+        workspace_skill_dir=None,
+        turn_cli_available=True,
+    )
+    blocked_cfg = SimpleNamespace(**{**allowed_cfg.__dict__, "turn_cli_available": False})
+    allowed_reg, _ = turn_skill_registry(allowed_cfg, ceiling, reach=None, connected=None)
+    blocked_reg, blocked_withheld = turn_skill_registry(
+        blocked_cfg, ceiling, reach=None, connected=None
+    )
+    assert "langalpha-doc" in allowed_reg
+    assert not (gated & set(blocked_reg))
+    assert gated <= blocked_withheld
+
+    scope = TurnScope(ceiling=ceiling)
+    allowed_names = turn_skill_names(allowed_cfg, scope)
+    blocked_names = turn_skill_names(blocked_cfg, scope)
+    assert allowed_names is not None and "langalpha-doc" in allowed_names
+    assert blocked_names is not None and not (gated & blocked_names)
+
+
+@pytest.mark.asyncio
+async def test_keep_refuses_company_system_user_even_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
+
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    db_stub = create_autospec(cli_tokens_db)
+    monkeypatch.setattr(cli_tokens, "db", db_stub)
+    write_spy = create_autospec(_write_token_spec, return_value=True)
+
+    assert (
+        await cli_tokens.keep(COMP_ID, COMPANY_SYSTEM_USER_ID, "sbx-1", "docker", write_spy)
+        is False
+    )
+    db_stub.current.assert_not_awaited()
+    write_spy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_should_quote_side_chat_attachment_for_cross_user_and_private(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.dalton.thread_handles import should_quote_side_chat_attachment
+    from src.server.database.conversation import threads_read
+
+    meta_mock = create_autospec(
+        threads_read.get_thread_auth_meta,
+        return_value={"has_personal_integration_data": False},
+    )
+    monkeypatch.setattr(threads_read, "get_thread_auth_meta", meta_mock)
+
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    assert (
+        await should_quote_side_chat_attachment(
+            "t-1", is_shared_access=False, reader_id=OWNER, workspace_owner_id=OWNER
+        )
+        is False
+    )
+    assert (
+        await should_quote_side_chat_attachment(
+            "t-1", is_shared_access=True, reader_id=OWNER, workspace_owner_id=OWNER
+        )
+        is True
+    )
+    assert (
+        await should_quote_side_chat_attachment(
+            "t-1", is_shared_access=False, reader_id=COLLEAGUE, workspace_owner_id=OWNER
+        )
+        is True
+    )
+
+    meta_mock.return_value = {"has_personal_integration_data": True}
+    assert (
+        await should_quote_side_chat_attachment(
+            "t-1", is_shared_access=False, reader_id=OWNER, workspace_owner_id=OWNER
+        )
+        is True
+    )
+
+    meta_mock.return_value = {"has_personal_integration_data": False}
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
+    assert (
+        await should_quote_side_chat_attachment(
+            "t-1", is_shared_access=False, reader_id=OWNER, workspace_owner_id=OWNER
+        )
+        is True
+    )

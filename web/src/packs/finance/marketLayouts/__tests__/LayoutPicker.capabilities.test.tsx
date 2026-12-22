@@ -6,12 +6,12 @@ import { useLayoutLibrary } from '../useMarketLayouts';
 import { listLayouts } from '../library';
 
 const capState = vi.hoisted(() => ({
-  computerCliTokensEnabled: false as boolean | undefined,
+  computerCli: false,
 }));
 
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({
-    computerCliTokensEnabled: capState.computerCliTokensEnabled,
+    hasCapability: (id: string) => id === 'computer_cli' && capState.computerCli,
   }),
 }));
 
@@ -23,7 +23,8 @@ vi.mock('../library', async (importActual) => {
   };
 });
 
-describe('LayoutPicker: computer CLI tokens capability gating', () => {
+// DALTON-HOOK(computer-cli-guard): test LayoutPicker gating via computer_cli capability.
+describe('LayoutPicker: computer_cli capability gating', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(listLayouts).mockResolvedValue([]);
@@ -48,8 +49,8 @@ describe('LayoutPicker: computer CLI tokens capability gating', () => {
     };
   }
 
-  it('hides agent layout create/refine actions when computerCliTokensEnabled is false while keeping manual save/edit open', async () => {
-    capState.computerCliTokensEnabled = false;
+  it('hides agent layout create/refine actions when computer_cli is false while keeping manual save/edit open', async () => {
+    capState.computerCli = false;
     const ask = vi.fn();
     const { cleanup } = mountPicker(ask);
     try {
@@ -71,26 +72,8 @@ describe('LayoutPicker: computer CLI tokens capability gating', () => {
     }
   });
 
-  it('hides agent layout actions when computerCliTokensEnabled is missing (undefined / loading / stale cache)', async () => {
-    capState.computerCliTokensEnabled = undefined;
-    const ask = vi.fn();
-    const { cleanup } = mountPicker(ask);
-    try {
-      fireEvent.click(document.querySelector('.layout-switch')!);
-
-      const editBtn = await screen.findByText(/· Pattern explorer/);
-      expect(editBtn).toBeVisible();
-      expect(document.querySelector('.layout-ask')).toBeNull();
-      expect(screen.queryByRole('button', { name: /Customize with agent|Create with agent/i })).toBeNull();
-      expect(screen.queryByRole('button', { name: /Explore ideas with agent/i })).toBeNull();
-      expect(ask).not.toHaveBeenCalled();
-    } finally {
-      cleanup();
-    }
-  });
-
-  it('shows agent layout refine and explore actions when computerCliTokensEnabled is true', async () => {
-    capState.computerCliTokensEnabled = true;
+  it('shows agent layout refine and explore actions when computer_cli is true', async () => {
+    capState.computerCli = true;
     const ask = vi.fn();
     const { cleanup } = mountPicker(ask);
     try {
