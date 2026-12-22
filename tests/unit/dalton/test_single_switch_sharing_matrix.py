@@ -579,7 +579,7 @@ class TestRound4RevocationAndRestrictions:
                 "th-1",
                 "u-a",
                 meta=meta,
-                thread_access_fn=create_autospec(sw_access.thread_access),
+                thread_access_fn=sw_access.thread_access,
             )
         assert exc.value.status_code == 404
         owner_spy.assert_not_called()

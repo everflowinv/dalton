@@ -637,3 +637,91 @@ class TestRestartResumeModelFallbackAndReportBack:
         with pytest.raises(HTTPException) as exc_retry:
             await refuse_others_retry(RUN_ID, COLLEAGUE)
         assert exc_retry.value.status_code == 403
+
+
+class TestRound3Fixes:
+    @pytest.mark.asyncio
+    async def test_admit_turn_workspace_revoked_cancels_only_callers_own_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from src.server.database.runs import lifecycle as tl_db
+
+        monkeypatch.setattr(
+            dalton_sharing,
+            "resolve_colleague_turn_admission",
+            create_autospec(
+                dalton_sharing.resolve_colleague_turn_admission,
+                side_effect=dalton_sharing.ColleagueAccessRevokedError(),
+            ),
+        )
+        cancel_spy = create_autospec(cancel_dispatch.cancel_workflow, return_value={"cancelled": True})
+        monkeypatch.setattr(cancel_dispatch, "cancel_workflow", cancel_spy)
+        active_spy = create_autospec(
+            tl_db.get_active_run,
+            return_value={"conversation_response_id": RUN_ID, "user_id": OWNER},
+        )
+        monkeypatch.setattr(tl_db, "get_active_run", active_spy)
+        req = ChatRequest(messages=[], hitl_response={"i1": {"decisions": [{"type": "approve"}]}})
+
+        # Active run belongs to OWNER -> revoked COLLEAGUE gets 403 and must NOT cancel OWNER's run
+        with pytest.raises(HTTPException) as exc_owner:
+            await dalton_sharing.admit_turn_workspace(
+                thread_id=THREAD_ID,
+                request=req,
+                user_id=COLLEAGUE,
+                workspace_id=WS_ID,
+                is_existing_colleague_thread=True,
+                is_internal=False,
+                is_dispatch=False,
+                requested_workspace_fn=create_autospec(dalton_sharing.require_workspace_access),
+            )
+        assert exc_owner.value.status_code == 403
+        cancel_spy.assert_not_awaited()
+
+        # Active run belongs to COLLEAGUE -> cancels explicitly by run_id with by="member"
+        active_spy.return_value = {"conversation_response_id": RUN_ID, "user_id": COLLEAGUE}
+        with pytest.raises(HTTPException) as exc_self:
+            await dalton_sharing.admit_turn_workspace(
+                thread_id=THREAD_ID,
+                request=req,
+                user_id=COLLEAGUE,
+                workspace_id=WS_ID,
+                is_existing_colleague_thread=True,
+                is_internal=False,
+                is_dispatch=False,
+                requested_workspace_fn=create_autospec(dalton_sharing.require_workspace_access),
+            )
+        assert exc_self.value.status_code == 403
+        cancel_spy.assert_awaited_once_with(THREAD_ID, RUN_ID, by="member")
+
+    def test_report_sender_filter_sql_covers_command_runs(self) -> None:
+        sql = sharing_hooks.report_sender_filter_sql("%s::uuid")
+        assert "payload->>'user_id'" in sql
+        assert "conversation_responses sr" in sql
+        assert "command_runs cr" in sql
+        assert "payload->>'command_id'" in sql
+
+    @pytest.mark.asyncio
+    async def test_turn_identity_flags_skips_db_for_new_thread(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            sharing_hooks,
+            "checks_thread_senders",
+            create_autospec(sharing_hooks.checks_thread_senders, return_value=True),
+        )
+        db_spy = create_autospec(sharing_hooks.thread_has_other_senders)
+        monkeypatch.setattr(sharing_hooks, "thread_has_other_senders", db_spy)
+
+        assert await sharing_hooks.turn_identity_flags(
+            None, None, user_id=OWNER, ws_owner_id=OWNER, workspace_id=WS_ID, workspace={}
+        ) == (True, False)
+        assert await sharing_hooks.turn_identity_flags(
+            None, None, user_id=COLLEAGUE, ws_owner_id=OWNER, workspace_id=WS_ID, workspace={}
+        ) == (True, True)
+        db_spy.assert_not_awaited()
+
+    def test_is_thread_model_owner(self) -> None:
+        assert sharing_hooks.is_thread_model_owner(SimpleNamespace(owner_id=OWNER), OWNER) is True
+        assert sharing_hooks.is_thread_model_owner(SimpleNamespace(owner_id=OWNER), COLLEAGUE) is False
+

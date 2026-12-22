@@ -164,10 +164,12 @@ async def send_subagent_message(
     written_by = None
     if access.checks_senders:  # DALTON-HOOK(multi-sender)
         await refuse_others_task(thread_id, task_id, x_user_id)
-        from src.server.services.shared_workspaces.turn import member_sender
+        from src.dalton.sharing_hooks import thread_has_other_senders
+        if access.is_shared or await thread_has_other_senders(thread_id, workspace_owner_id=access.owner_id, sender_id=x_user_id):
+            from src.server.services.shared_workspaces.turn import member_sender
 
-        # Named on the task's run as on the thread, so it reads as theirs.
-        written_by = await member_sender(x_user_id)
+            # Named on the task's run as on the thread, so it reads as theirs.
+            written_by = await member_sender(x_user_id)
     from src.server.handlers.chat import steer_subagent
 
     return await steer_subagent(

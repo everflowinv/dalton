@@ -37,15 +37,13 @@ async def list_steerable_report_jobs(
     """Report-backs and alerts owed to a thread that no executor or turn
     holds, oldest first: only alerts something here delivers."""
     alerts = alert_table()
-    # DALTON-HOOK(multi-sender): optional sender filter so a colleague's turn never lists another user's pending reports
+    # DALTON-HOOK(multi-sender): optional sender filter shared with hold_steered_report_jobs
     sender_clause = ""
     params: list[Any] = [str(thread_id), alerts.ordering_keys(thread_id, running=True)]
     if match_sender_of_run:
-        sender_clause = (
-            " AND COALESCE(NULLIF(payload->>'user_id', ''),"
-            " (SELECT sr.user_id FROM conversation_responses sr WHERE sr.conversation_response_id = hook_outbox.run_id))"
-            " = (SELECT ar.user_id FROM conversation_responses ar WHERE ar.conversation_response_id = %s::uuid)"
-        )
+        from src.dalton.sharing_hooks import report_sender_filter_sql
+
+        sender_clause = report_sender_filter_sql("%s::uuid")
         params.append(str(match_sender_of_run))
     params.append(limit)
     async with pool.get_db_connection() as conn:
@@ -201,13 +199,9 @@ async def hold_steered_report_jobs(
         return []
     watched = list(watch.job_ids) if watch else []
     # DALTON-HOOK(multi-sender): keep upstream SQL/params unchanged unless match_sender=True
-    sender_clause = (
-        " AND COALESCE(NULLIF(payload->>'user_id', ''),"
-        " (SELECT sr.user_id FROM conversation_responses sr WHERE sr.conversation_response_id = hook_outbox.run_id))"
-        " = (SELECT ar.user_id FROM conversation_responses ar WHERE ar.conversation_response_id = %s::uuid)"
-        if match_sender
-        else ""
-    )
+    from src.dalton.sharing_hooks import report_sender_filter_sql
+
+    sender_clause = report_sender_filter_sql("%s::uuid") if match_sender else ""
     sender_params: tuple[Any, ...] = (run_id,) if match_sender else ()
     async with pool.get_db_connection() as conn:
         async with conn.transaction(), conn.cursor() as cur:

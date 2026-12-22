@@ -194,10 +194,10 @@ async def seeded_env(
                 await cur.execute(
                     """
                     INSERT INTO dalton_workspace_sharing (
-                        workspace_id, cos_access, web_access, updated_by, updated_at
+                        workspace_id, cos_access, web_access, shared, updated_by, updated_at
                     )
-                    VALUES (%s, 'rw', 'rw', %s, NOW()),
-                           (%s, 'hidden', 'hidden', %s, NOW())
+                    VALUES (%s, 'rw', 'rw', TRUE, %s, NOW()),
+                           (%s, 'hidden', 'hidden', FALSE, %s, NOW())
                     """,
                     (ws_b_shared_rw, user_b, ws_b_private, user_b),
                 )

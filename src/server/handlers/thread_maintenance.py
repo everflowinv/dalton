@@ -714,6 +714,7 @@ async def _compaction_config(
     effective_held = latest_run_model if latest_run_model is not None else meta.get("llm_model")
     on_claude_code = is_claude_code_model(effective_held)
     try:
+        from src.dalton.sharing_hooks import is_thread_model_owner  # DALTON-HOOK(multi-sender)
         from src.server.services.llm import thread_model
 
         agent_cfg = await thread_model.resolve_turn_config(
@@ -725,7 +726,7 @@ async def _compaction_config(
             resolve=await _resolver(
                 user_id, thread_id, meta, route, latest_attempt=latest  # DALTON-HOOK(cos-settings-tools)
             ),
-            clear_dead=clear_dead and not (route and route.owner_id and str(route.owner_id) != str(user_id)),  # DALTON-HOOK(multi-sender)
+            clear_dead=clear_dead and is_thread_model_owner(route, user_id),  # DALTON-HOOK(multi-sender)
         )
     except HTTPException:
         # 402 insufficient credits, 403 revoked key, etc. are intentional

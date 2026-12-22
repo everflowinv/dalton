@@ -422,6 +422,8 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
 
     with _stub_workflow() as stubs, patch(
         "src.server.handlers.chat.astream_agent_workflow", new=_dup_gen
+    ), patch(
+        f"{THREADS_MOD}.get_thread_owner_id", new=AsyncMock(return_value=USER)
     ):
         resp = await _post(
             app,

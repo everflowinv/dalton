@@ -584,7 +584,7 @@ class ThreadWatch:
         # DALTON-HOOK(colleague-access): also watch Dalton-admitted cross-owner streams
         if access.is_shared:
             return cls(thread_id, caller)
-        return cls(thread_id, caller, check_thread_rule=False) if access.owner_id != caller else None
+        return cls(thread_id, caller, check_thread_rule=False) if access.multi_sender and access.owner_id != caller else None
 
     async def ok(self, *, force: bool = False) -> bool:
         now = time.monotonic()

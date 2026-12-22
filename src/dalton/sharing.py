@@ -1741,12 +1741,24 @@ async def admit_turn_workspace(
         )
     except ColleagueAccessRevokedError as e:
         if request.hitl_response and thread_id:
+            from src.server.database.runs import lifecycle as tl_db
             from src.server.services.cancel_dispatch import cancel_workflow
 
             try:
-                await cancel_workflow(thread_id)
+                active = await tl_db.get_active_run(thread_id)
+                caller_id = str(admission.get("user_id") or "")
+                if (
+                    active is not None
+                    and caller_id
+                    and str(active.get("user_id") or "") == caller_id
+                ):
+                    await cancel_workflow(
+                        thread_id,
+                        str(active["conversation_response_id"]),
+                        by="member",
+                    )
             except Exception:
-                logger.debug("Failed to cancel a paused turn after access was revoked", exc_info=True)
+                logger.debug("Failed to cancel caller's turn after access was revoked", exc_info=True)
         raise HTTPException(status_code=403, detail={"code": e.code, "message": e.message}) from e
 
 

@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import uuid
 
+from unittest.mock import create_autospec
+
 import psycopg
 import pytest
 from fastapi import HTTPException
@@ -49,20 +51,39 @@ async def test_multi_sender_step2a_real_postgres(
     test_db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(dalton_settings, "is_dalton_multiuser_auth_enabled", lambda: True)
-    monkeypatch.setattr(dalton_settings, "is_dalton_sharing_auth_enabled", lambda: True)
-    monkeypatch.setattr(dalton_sharing, "_multiuser_auth_enabled", lambda: True)
-    monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda: True)
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_multiuser_auth_enabled",
+        create_autospec(dalton_sharing._multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
+    )
 
     owner_id = f"owner-{uuid.uuid4().hex[:8]}"
     colleague_id = f"colleague-{uuid.uuid4().hex[:8]}"
     ws_owner = str(uuid.uuid4())
     ws_colleague = str(uuid.uuid4())
+    computer_id = str(uuid.uuid4())
     thread_id = str(uuid.uuid4())
     colleague_own_thread = str(uuid.uuid4())
     run_owner = str(uuid.uuid4())
     run_colleague = str(uuid.uuid4())
     report_owner = str(uuid.uuid4())
+    cmd_notice_id = str(uuid.uuid4())
+    cmd_id = f"bg-{uuid.uuid4().hex[:12]}"
     steer_owner = str(uuid.uuid4())
     steer_colleague = str(uuid.uuid4())
 
@@ -96,9 +117,9 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_threads
-                (conversation_thread_id, workspace_id, user_id, thread_index, llm_model)
-            VALUES (%s, %s, %s, 0, 'old-default'),
-                   (%s, %s, %s, 0, 'old-default')
+                (conversation_thread_id, workspace_id, user_id, current_status, thread_index, llm_model)
+            VALUES (%s, %s, %s, 'completed', 0, 'old-default'),
+                   (%s, %s, %s, 'completed', 0, 'old-default')
             """,
             (thread_id, ws_owner, owner_id, colleague_own_thread, ws_colleague, colleague_id),
         )
@@ -114,9 +135,9 @@ async def test_multi_sender_step2a_real_postgres(
     # Solo 1 turn: created_by is NULL, yet w.user_id == r.user_id -> MUST be False
     assert await sharing_hooks.thread_has_other_senders(thread_id, workspace_owner_id=owner_id) is False
     # The owner's own next turn, through the row the send path reads.
-    assert await _owner_turn_flags(thread_id, owner_id, ws_id) == (True, False)
+    assert await _owner_turn_flags(thread_id, owner_id, ws_owner) == (True, False)
 
-    # Add colleague's turn + owner's pending report + two returned task steers
+    # Add colleague's turn + owner's pending report + owner's command_notice + two returned task steers
     async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
         await conn.execute(
             """
@@ -125,6 +146,14 @@ async def test_multi_sender_step2a_real_postgres(
             VALUES (%s, %s, 1, 1, 'in_progress', %s)
             """,
             (run_colleague, thread_id, colleague_id),
+        )
+        await conn.execute(
+            """
+            INSERT INTO command_runs
+                (command_id, conversation_thread_id, user_id, workspace_id, computer_id, tool, log_path, job_ref, status)
+            VALUES (%s, %s, %s, %s, %s, 'Bash', '/tmp/bg.log', '{}'::jsonb, 'completed')
+            """,
+            (cmd_id, thread_id, owner_id, ws_owner, computer_id),
         )
         await conn.execute(
             """
@@ -147,21 +176,54 @@ async def test_multi_sender_step2a_real_postgres(
                 f"steer:{thread_id}:t1", f"steer:{steer_colleague}",
             ),
         )
+        await conn.execute(
+            """
+            INSERT INTO hook_outbox
+                (hook_outbox_id, run_id, conversation_thread_id, hook_type, payload, ordering_key, idempotency_key, status)
+            VALUES (%s, NULL, %s, 'command_notice', %s::jsonb, %s, %s, 'pending')
+            """,
+            (
+                cmd_notice_id,
+                thread_id,
+                json.dumps({"command_id": cmd_id}),
+                thread_id,
+                f"cmd:{cmd_notice_id}",
+            ),
+        )
 
     assert await sharing_hooks.thread_has_other_senders(thread_id, workspace_owner_id=owner_id) is True
     # The owner's own next turn, through the row the send path reads.
-    assert await _owner_turn_flags(thread_id, owner_id, ws_id) == (True, True)
+    assert await _owner_turn_flags(thread_id, owner_id, ws_owner) == (True, True)
     assert await senders_db.latest_turn_sender(thread_id) == colleague_id
 
-    # Item 3: colleague's running turn does NOT list or claim owner's pending report
+    # Item 3: colleague's running turn does NOT list or claim owner's pending report OR command_notice
     colleague_visible_reports = await report_holds.list_steerable_report_jobs(
         thread_id, match_sender_of_run=run_colleague
     )
     assert colleague_visible_reports == []
     held_by_colleague = await report_holds.hold_steered_report_jobs(
-        [report_owner], run_id=run_colleague, match_sender=True
+        [report_owner, cmd_notice_id], run_id=run_colleague, match_sender=True
     )
     assert held_by_colleague == []
+
+    # Owner's own run DOES list and claim owner's command_notice (resolved via command_runs.user_id)
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        await conn.execute(
+            "UPDATE conversation_responses SET status = 'completed' WHERE conversation_response_id = %s",
+            (run_colleague,),
+        )
+        await conn.execute(
+            "UPDATE conversation_responses SET status = 'in_progress' WHERE conversation_response_id = %s",
+            (run_owner,),
+        )
+    owner_visible_reports = await report_holds.list_steerable_report_jobs(
+        thread_id, match_sender_of_run=run_owner
+    )
+    assert {str(r["hook_outbox_id"]) for r in owner_visible_reports} >= {cmd_notice_id}
+    held_by_owner = await report_holds.hold_steered_report_jobs(
+        [cmd_notice_id], run_id=run_owner, match_sender=True
+    )
+    assert held_by_owner == [cmd_notice_id]
 
     # Item 4: returned_steers returns ONLY the caller's own steer
     alice_returned = await task_steers.list_returned_task_steers(

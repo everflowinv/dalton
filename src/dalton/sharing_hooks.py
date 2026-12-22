@@ -174,6 +174,76 @@ async def should_filter_reports_by_sender(thread_id: str | None) -> bool:
     )
 
 
+def is_thread_model_owner(route: Any, user_id: str | None) -> bool:
+    """Whether ``user_id`` owns the workspace whose thread model may be cleared."""
+    if not user_id:
+        return False
+    owner_id = getattr(route, "owner_id", None) if route is not None else None
+    return not (owner_id and str(owner_id) != str(user_id))
+
+
+def report_sender_filter_sql(run_param: str) -> str:
+    """Single SQL predicate matching a pending report's owner to ``run_param``'s sender.
+
+    Covers payload ``user_id``, originating run ``conversation_responses.user_id``,
+    and background command rows (``command_report_back`` / ``command_notice`` have
+    ``run_id = NULL`` and no ``payload.user_id`` — resolved via ``command_runs``).
+    """
+    return (
+        " AND COALESCE("
+        "NULLIF(payload->>'user_id', ''),"
+        " (SELECT sr.user_id FROM conversation_responses sr"
+        " WHERE sr.conversation_response_id = hook_outbox.run_id),"
+        " (SELECT cr.user_id FROM command_runs cr"
+        " WHERE cr.command_id = hook_outbox.payload->>'command_id')"
+        ") = (SELECT ar.user_id FROM conversation_responses ar"
+        f" WHERE ar.conversation_response_id = {run_param})"
+    )
+
+
+async def check_turn_sender_guards(
+    thread_id: str | None,
+    request: Any,
+    user_id: str,
+    thread_meta: Mapping[str, Any] | None,
+    *,
+    refuse_turns_fn: Callable[..., Awaitable[None]],
+    refuse_retry_fn: Callable[..., Awaitable[None]],
+) -> tuple[bool, str | None]:
+    """Run multi-sender turn and direct-checkpoint-resume checks in one call.
+
+    Returns ``(checks_senders, resolved_cp_run_id)`` so callers reuse the
+    checkpoint resolution instead of reading it twice.
+    """
+    checks = await checks_thread_senders(thread_meta)
+    if not checks or not thread_id:
+        return checks, None
+    from src.server.handlers.checkpoint_handler import (
+        first_turn_replaced,
+        resolve_checkpoint_resume_run_id,
+    )
+
+    await refuse_turns_fn(
+        thread_id,
+        request,
+        user_id,
+        replaced=await first_turn_replaced(thread_id, request),
+    )
+    cp_run_id: str | None = None
+    if (
+        bool(request.checkpoint_id)
+        and not request.messages
+        and request.fork_from_turn is None
+        and not request.hitl_response
+    ):
+        cp_run_id = await resolve_checkpoint_resume_run_id(
+            thread_id, request.checkpoint_id
+        )
+        if cp_run_id:
+            await refuse_retry_fn(cp_run_id, user_id)
+    return True, cp_run_id
+
+
 async def turn_identity_flags(
     thread_id: str | None,
     thread_meta: Mapping[str, Any] | None,
@@ -198,6 +268,8 @@ async def turn_identity_flags(
         checks = await checks_thread_senders(source)
     if not checks:
         return False, False
+    if thread_meta is None:
+        return True, str(user_id) != str(ws_owner_id)
     other = await thread_has_other_senders(
         thread_id, workspace_owner_id=ws_owner_id, sender_id=user_id
     )
@@ -209,9 +281,10 @@ async def should_disclose_duplicate_run(
     user_id: str,
     *,
     get_owner_fn: Callable[[str], Awaitable[str | None]],
+    thread_id: str | None = None,
 ) -> bool:
     """Single rule deciding whether duplicate-request conflict discloses ``existing_run``."""
-    ex_thread = str(existing_run.get("conversation_thread_id") or "")
+    ex_thread = str(existing_run.get("conversation_thread_id") or thread_id or "")
     if not ex_thread:
         return False
     try:
@@ -399,11 +472,9 @@ async def authorize_thread_write_or_share(
 ) -> Access:
     """Authorize thread rename/archive/delete (PATCH/DELETE).
 
-    Uses ``is_dalton_multiuser_auth_enabled()`` and keeps both
-    ``enforce_personal_thread_owner_only`` and ``_guard_thread_not_foreign_home_stand_in``
-    ahead of ``require_thread_owner`` so foreign personal-integration private threads
-    and pre-existing threads in another user's Home stand-in stay 404 (never 403 or
-    allowed) in both Supabase and local modes.
+    Runs ``thread_access_fn`` first so private side-chats, personal-integration
+    threads, deleted/unshared workspaces, and external callers all return 404
+    before allowing the thread creator or workspace owner to manage the row.
     """
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         return await thread_access_fn(thread_id, user_id, meta=meta)
