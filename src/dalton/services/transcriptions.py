@@ -336,7 +336,6 @@ async def verify_creator_workspace_access(
 async def authorize_job_access(
     job: dict[str, Any],
     caller_user_id: str,
-    *,
 ) -> None:
     """Authorize `caller_user_id` against `job`.
 
