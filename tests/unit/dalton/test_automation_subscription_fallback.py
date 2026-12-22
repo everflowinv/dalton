@@ -3548,7 +3548,7 @@ async def test_confirmed_link_with_unreadable_model_and_no_thread_model_stops_th
 
 _DEPLOYMENT_DEFAULT_FALLBACKS = [
     "gemini-4-neon-high-oauth",
-    "claude-opus-5-5-oauth",
+    "claude-opus-5-6-oauth",
     "gpt-6.2-sol-oauth",
     "grok-4.7-oauth",
     "deepseek-flash",
@@ -3556,7 +3556,7 @@ _DEPLOYMENT_DEFAULT_FALLBACKS = [
 
 _DEPLOYMENT_DEFAULT_PROVIDERS = {
     "gemini-4-neon-high-oauth": "antigravity-oauth",
-    "claude-opus-5-5-oauth": "claude-oauth",
+    "claude-opus-5-6-oauth": "claude-oauth",
     "gpt-6.2-sol-oauth": "codex-oauth",
     "grok-4.7-oauth": "xai-oauth",
     "deepseek-flash": "deepseek",
@@ -3598,17 +3598,17 @@ async def test_subscription_fallback_uses_deployment_defaults_in_order_when_unse
         cfg, record = await fb_mod.resolve_with_subscription_fallback(
             user_id=_USER,
             prefs=prefs,
-            original_model="claude-opus-5-5-oauth",
+            original_model="claude-opus-5-6-oauth",
             failed_provider="claude-oauth",
             reason="oauth_reauth_required",
             resolve_candidate=resolve_mock,
-            exc_to_raise=_reauth_exc("claude-oauth", "claude-opus-5-5-oauth"),
+            exc_to_raise=_reauth_exc("claude-oauth", "claude-opus-5-6-oauth"),
             model_resolves_fn=resolves_mock,
         )
 
     assert cfg.llm.name == "deepseek-flash"
     assert record["fallback_model"] == "deepseek-flash"
-    # claude-opus-5-5-oauth skipped (matches original_model & failed_provider); remaining 4 tried in order.
+    # claude-opus-5-6-oauth skipped (matches original_model & failed_provider); remaining 4 tried in order.
     assert attempted == [
         "gemini-4-neon-high-oauth",
         "gpt-6.2-sol-oauth",
@@ -3653,10 +3653,10 @@ async def test_subscription_fallback_skips_same_provider_items_from_deployment_d
             model_resolves_fn=resolves_mock,
         )
 
-    assert cfg.llm.name == "claude-opus-5-5-oauth"
-    assert record["fallback_model"] == "claude-opus-5-5-oauth"
+    assert cfg.llm.name == "claude-opus-5-6-oauth"
+    assert record["fallback_model"] == "claude-opus-5-6-oauth"
     # gemini-4-neon-high-oauth shares failed_provider antigravity-oauth and must be skipped.
-    assert attempted == ["claude-opus-5-5-oauth"]
+    assert attempted == ["claude-opus-5-6-oauth"]
 
 
 @pytest.mark.asyncio
@@ -3674,7 +3674,7 @@ async def test_subscription_fallback_explicit_empty_list_disables_deployment_def
         fb_mod.deployment_llm,
         return_value=_make_deployment_llm(_DEPLOYMENT_DEFAULT_FALLBACKS),
     )
-    exc = _reauth_exc("claude-oauth", "claude-opus-5-5-oauth")
+    exc = _reauth_exc("claude-oauth", "claude-opus-5-6-oauth")
 
     with (
         _catalog_and_classify(_DEPLOYMENT_DEFAULT_PROVIDERS),
@@ -3684,7 +3684,7 @@ async def test_subscription_fallback_explicit_empty_list_disables_deployment_def
         await fb_mod.resolve_with_subscription_fallback(
             user_id=_USER,
             prefs={"fallback_models": []},
-            original_model="claude-opus-5-5-oauth",
+            original_model="claude-opus-5-6-oauth",
             failed_provider="claude-oauth",
             reason="oauth_reauth_required",
             resolve_candidate=resolve_mock,
@@ -3715,7 +3715,7 @@ async def test_subscription_fallback_uses_only_user_saved_list_without_deploymen
         fb_mod.deployment_llm,
         return_value=_make_deployment_llm(_DEPLOYMENT_DEFAULT_FALLBACKS),
     )
-    exc = _reauth_exc("claude-oauth", "claude-opus-5-5-oauth")
+    exc = _reauth_exc("claude-oauth", "claude-opus-5-6-oauth")
 
     with (
         _catalog_and_classify(_DEPLOYMENT_DEFAULT_PROVIDERS),
@@ -3725,7 +3725,7 @@ async def test_subscription_fallback_uses_only_user_saved_list_without_deploymen
         await fb_mod.resolve_with_subscription_fallback(
             user_id=_USER,
             prefs={"fallback_models": ["gpt-6.2-sol-oauth"]},
-            original_model="claude-opus-5-5-oauth",
+            original_model="claude-opus-5-6-oauth",
             failed_provider="claude-oauth",
             reason="oauth_reauth_required",
             resolve_candidate=resolve_mock,

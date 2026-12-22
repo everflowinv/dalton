@@ -40,6 +40,7 @@ const NOT_KEYS = [
   // DALTON-HOOK(settings-section): Dalton notify override map key, not an i18n key
   /`automation:\$\{[^}]+\}`/g, // lib/modelPreferences, Settings/panels/dalton/AutomationNotify*
   /`drive:\$\{[\w$.]+\}:/g, // hooks/useKnowledge targetKey
+  /(["'`])automation:write\1/g, // DALTON-HOOK(mcp-gateway): OAuth scope name in lib/dalton/McpOAuthViews, not an i18n key
 ];
 
 type AstNode = { type: string; [key: string]: unknown };
