@@ -330,6 +330,7 @@ vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', async (importOriginal
     isColleague: team.readOnly,
     isUnavailable: team.readOnly,
     accessLost: false,
+    canComment: !team.readOnly,
     ownerName: null,
     ownerEmail: null,
   }),

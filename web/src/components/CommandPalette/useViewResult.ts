@@ -7,8 +7,8 @@ import { queryWords } from '@/lib/textMatch';
 import { useServerPacks } from '@/hooks/useServerPacks';
 // DALTON-HOOK(colleague-dispatch): palette recent threads follow the sidebar's open and isolation rules
 import {
+  isPaletteThreadAskBlocked,
   resolveNavThreadPermissions,
-  resolveNavWorkspacePermissions,
 } from '@/lib/dalton/navPermissions';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import type { Thread, Workspace } from '@/types/api';
@@ -404,19 +404,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-sharing): shared internal colleagues may ask in any thread in a writable workspace
-  let threadAskBlocked = false;
-  if (place?.kind === 'thread') {
-    const ws = workspaceById.get(place.workspaceId);
-    const wsPerms = resolveNavWorkspacePermissions(ws ?? { workspace_id: place.workspaceId }, access);
-    const threadPerms = resolveNavThreadPermissions(
-      { thread_id: place.threadId, workspace_id: place.workspaceId, user_id: place.ownerUserId },
-      ws,
-      access,
-    );
-    threadAskBlocked =
-      threadPerms.isIsolatedExternal || !wsPerms.canCreateThread || (isDaltonAuth && !ws);
-  }
+  // DALTON-HOOK(colleague-sharing): single helper decides whether thread-scope Ask is blocked
+  const threadAskBlocked = isPaletteThreadAskBlocked(place, workspaceById, access, isDaltonAuth);
   const ask = lens?.via === 'prefix' || threadAskBlocked ? null : askRow(place, text, v);
   const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;

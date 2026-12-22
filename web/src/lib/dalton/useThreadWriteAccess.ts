@@ -77,9 +77,10 @@ export function useThreadWriteAccess({
     return { status: isShared ? 'shared' : 'writable', isError: false };
   }
 
-  // Confirmed shared directly from the thread detail (`thread.shared` is present
-  // only on shared-workspace threads) — never depends on features/account/list.
-  if (thread?.shared) {
+  // In non-Dalton-auth mode, `thread.shared` directly marks an upstream shared
+  // workspace thread. Under Dalton auth, `thread.shared` is also set on
+  // multi-sender threads owned by the caller — workspace ownership decides there.
+  if (!needDaltonAuth && thread?.shared) {
     return { status: 'shared', isError: false };
   }
 
@@ -110,21 +111,18 @@ export function useThreadWriteAccess({
     const currentUserId = currentUser?.user_id ?? null;
     const workspaceOwnerId = thread?.workspace_owner_id ?? activeWorkspace?.user_id ?? null;
 
-    const isConfirmedForeign = Boolean(
-      workspaceOwnerId && currentUserId && workspaceOwnerId !== currentUserId,
-    );
-
-    if (isConfirmedForeign) {
+    if (workspaceOwnerId && currentUserId && workspaceOwnerId !== currentUserId) {
       daltonStatus = 'shared';
-    } else if (colleagueWs.isColleague) {
-      // Colleague workspace whose owner/user hasn't finished loading, or access was lost.
-      daltonStatus = colleagueWs.accessLost ? 'shared' : 'unresolved';
-      daltonError = !colleagueWs.accessLost && (workspaceError || userError);
-    } else if (liveThreadId && (!thread || !currentUserId)) {
+    } else if (colleagueWs.accessLost) {
+      daltonStatus = 'shared';
+    } else if (colleagueWs.isColleague || colleagueWs.isUnavailable) {
+      daltonStatus = 'unresolved';
+      daltonError = workspaceError || userError;
+    } else if (liveThreadId && (!thread || !currentUserId || !workspaceOwnerId)) {
       // Existing thread under Dalton team sharing: defer PATCH until ownership
       // is confirmed by workspace + user + thread detail reads.
       daltonStatus = 'unresolved';
-      daltonError = threadError || (!currentUserId && userError);
+      daltonError = threadError || (!currentUserId && userError) || (!workspaceOwnerId && workspaceError);
     }
   }
 

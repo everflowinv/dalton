@@ -513,7 +513,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // What each turn on screen ran, for the composer's persistent rule.
   const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
-  const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold); // DALTON-HOOK(multi-sender)
+  const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, currentThreadId); // DALTON-HOOK(multi-sender)
   const capabilities = useWorkspaceCapabilities(workspaceId);
   const sharedWorkspace = useSharedEntry(workspaceId) != null;
   // Who sees the conversation, in a shared workspace; null in one's own.
@@ -543,6 +543,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   );
   const threadSubagents = useThreadSubagents({
     threadId: currentThreadId,
+    workspaceId, // DALTON-HOOK(colleague-sharing)
     landing: subagentsLanding,
   });
   const { toSend: subagentsToSend } = threadSubagents;
@@ -1579,8 +1580,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onDownloadFile: handleDownloadFileFromChat,
     onPublishFile,
     // DALTON-HOOK(external-share-guard)/(team-sharing): the transcript's file
-    // cards offer Publish to the workspace's own owner only — a colleague
-    // (rw or ro), an external/unknown member, or a read-only thread gets no entry.
+    // cards offer Publish to the workspace's own owner only — a colleague,
+    // an external/unknown member, or a read-only thread gets no entry.
     publishAllowed:
       !colleagueWs.isColleague
       && identity.canActAsOwner
@@ -1713,8 +1714,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   useEffect(() => {
     // Hidden views must not send initial messages (R7 — all views share useLocation)
     if (!isActive) return;
-    // DALTON-HOOK(workspace-sharing-settings): never auto-send initialMessage or onboarding kickoff on read-only colleague workspaces
-    // DALTON-HOOK(colleague-dispatch): allow auto-send when colleague starts a new thread on a web_access === 'rw' workspace
+    // DALTON-HOOK(workspace-sharing-settings): never auto-send initialMessage while workspace is unavailable or access lost
     if (isThreadReadOnly) return;
     // Only proceed if we have the required IDs
     if (!workspaceId || !threadId) {
@@ -2440,6 +2440,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           retryTargetId={retryTargetId}
                           onSend={handleSendWithAttachments}
                           {...composerDeck}
+                          // DALTON-HOOK(multi-sender): disable while unavailable and keep Stop clickable during another member's turn
                           disabled={isLoadingHistory || !workspaceId || !!pendingInterrupt || colleagueWs.isUnavailable}
                           sendHeld={!!othersTurn}
                           onStop={handleStopButton}

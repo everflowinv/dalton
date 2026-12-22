@@ -589,6 +589,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   ref={chatInputRef}
                   draftKey={draftKeys.newThread(workspaceId)}
                   onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
+                  // DALTON-HOOK(team-sharing): disable new-thread composer while workspace is unavailable
                   disabled={isSendingMessage || !workspaceId || colleagueWs.isUnavailable}
                   files={ownFiles}
                   dropdownDirection="down"

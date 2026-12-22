@@ -89,6 +89,8 @@ describe('useDaltonMultiSenderView', () => {
 
   it('uses activeTurnHold (can_send: false) before messages load and clears when turn ends', () => {
     const hold: ActiveTurnHold = {
+      threadId: 'th-1',
+      runId: 'run-1',
       canSend: false,
       sender: { user_id: 'u-colleague', name: 'Bob Lin' },
     };
@@ -102,5 +104,43 @@ describe('useDaltonMultiSenderView', () => {
     rerender({ activeHold: null });
     expect(result.current.othersTurn).toBeNull();
     expect(result.current.view).toBeUndefined();
+  });
+
+  it('does not show captions when a colleague opens a thread where only the owner spoke', () => {
+    const messages = [
+      userMsg({ turnIndex: 0, sender: { userId: 'u-owner', name: 'Owner' } }),
+      userMsg({ turnIndex: 1, sender: { userId: 'u-owner', name: 'Owner' } }),
+    ];
+    const { result } = renderHook(
+      () => useDaltonMultiSenderView(true, messages, ME, false, false, null, 'th-1'),
+      { wrapper: wrap() },
+    );
+    expect(result.current.view).toBeUndefined();
+    expect(result.current.othersTurn).toBeNull();
+  });
+
+  it('prefers activeTurnHold.sender over the last sender in history and ignores holds from other threads', () => {
+    const messages = [
+      userMsg({ turnIndex: 0, sender: { userId: 'u-me', name: 'Me' } }),
+      userMsg({ turnIndex: 1, sender: { userId: 'u-alice', name: 'Alice' } }),
+    ];
+    const bobHold: ActiveTurnHold = {
+      threadId: 'th-1',
+      runId: 'run-2',
+      canSend: false,
+      sender: { user_id: 'u-bob', name: 'Bob' },
+    };
+    const { result, rerender } = renderHook(
+      ({ tid }: { tid: string }) =>
+        useDaltonMultiSenderView(true, messages, ME, true, false, bobHold, tid),
+      { wrapper: wrap(), initialProps: { tid: 'th-1' } },
+    );
+    expect(result.current.othersTurn).toEqual({ userId: 'u-bob', name: 'Bob', waiting: false });
+
+    // Moving to another thread or __default__ immediately drops the stale hold.
+    rerender({ tid: '__default__' });
+    expect(result.current.othersTurn?.userId).not.toBe('u-bob');
+    rerender({ tid: 'th-other' });
+    expect(result.current.othersTurn?.userId).not.toBe('u-bob');
   });
 });

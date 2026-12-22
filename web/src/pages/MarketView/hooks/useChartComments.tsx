@@ -49,9 +49,9 @@ export function useChartComments(
 ): ChartCommentsWiring {
   const { t } = useTranslation();
   const colleagueWs = useColleagueWorkspace(workspaceId, workspace); // DALTON-HOOK(team-sharing)
-  // DALTON-HOOK(external-share-guard): allow commenting in own or confirmed shared internal colleague workspace
+  // DALTON-HOOK(external-share-guard): reuse single canComment gate from useColleagueWorkspace
   const canComment = useCanCommentInOwnWorkspace({
-    isColleague: colleagueWs.isUnavailable || (colleagueWs.isColleague && colleagueWs.callerTier === 'external'),
+    isColleague: !colleagueWs.canComment,
     requireCommentsSwitch: true,
   });
   const comments = canComment ? host : null;

@@ -47,6 +47,7 @@ vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', () => ({
     isColleague: state.isColleague,
     isUnavailable: false,
     accessLost: false,
+    canComment: !state.isColleague || !state.isExternal,
     callerTier: state.isExternal ? 'external' : 'internal',
     ownerName: null,
     ownerEmail: null,

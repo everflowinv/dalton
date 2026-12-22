@@ -335,8 +335,8 @@ class TestSharingRouterEndpoints:
         )
         assert res_owner["can_edit"] is True
         assert res_owner["shared"] is False
-        assert res_owner["cos_access"] == "hidden"
-        assert res_owner["web_access"] == "hidden"
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
 
         res_pm = await dalton_router.get_workspace_sharing_endpoint(
             ws["workspace_id"], user_id="u-pm"
@@ -362,7 +362,7 @@ class TestSharingRouterEndpoints:
         )
         assert res_col["can_edit"] is False
         assert res_col["shared"] is True
-        assert res_col["web_access"] == "rw"
+        assert "web_access" not in res_col
 
     @pytest.mark.asyncio
     async def test_put_sharing_owner_pm_colleague_home(
@@ -398,16 +398,14 @@ class TestSharingRouterEndpoints:
             create_autospec(dalton_sharing.upsert_workspace_sharing, side_effect=_fake_upsert),
         )
 
-        # Owner can PUT using legacy format -> returns shared + dual-written levels
-        body = dalton_router.WorkspaceSharingUpdateRequest(
-            cos_access="rw", web_access="rw"
-        )
+        # Owner can PUT using shared=True -> returns simplified single-switch response
+        body = dalton_router.WorkspaceSharingUpdateRequest(shared=True)
         res_owner = await dalton_router.update_workspace_sharing_endpoint(
             ws["workspace_id"], body=body, user_id="u-richard"
         )
         assert res_owner["shared"] is True
-        assert res_owner["cos_access"] == "rw"
-        assert res_owner["web_access"] == "rw"
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
         assert res_owner["can_edit"] is True
 
         # PM can PUT anyone's workspace using shared=False
@@ -417,8 +415,8 @@ class TestSharingRouterEndpoints:
             user_id="u-pm",
         )
         assert res_pm["shared"] is False
-        assert res_pm["cos_access"] == "hidden"
-        assert res_pm["web_access"] == "hidden"
+        assert "cos_access" not in res_pm
+        assert "web_access" not in res_pm
         assert res_pm["updated_by"] == "u-pm"
         assert res_pm["can_edit"] is True
 
@@ -473,7 +471,9 @@ class TestSharingRouterEndpoints:
         res_owner = await dalton_router.get_workspace_sharing_endpoint(
             former["workspace_id"], user_id="u-richard"
         )
-        assert (res_owner["cos_access"], res_owner["web_access"]) == ("hidden", "hidden")
+        assert res_owner["shared"] is False
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
         assert res_owner["is_home"] is True and res_owner["can_edit"] is False
         with pytest.raises(HTTPException) as exc_col:
             await dalton_router.get_workspace_sharing_endpoint(
@@ -481,7 +481,7 @@ class TestSharingRouterEndpoints:
             )
         assert exc_col.value.status_code == 403
 
-        body = dalton_router.WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw")
+        body = dalton_router.WorkspaceSharingUpdateRequest(shared=True)
         with pytest.raises(HTTPException) as exc_put:
             await dalton_router.update_workspace_sharing_endpoint(
                 former["workspace_id"], body=body, user_id="u-richard"

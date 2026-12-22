@@ -606,10 +606,7 @@ export function useChatMessages(
   // reload request from a thread change.
   const reloadSeenRef = useRef(0);
 
-  const releaseStreamOwnership = () => {
-    setActiveTurnHold(null); // DALTON-HOOK(multi-sender)
-    return releaseOwnership(runtime);
-  };
+  const releaseStreamOwnership = () => releaseOwnership(runtime);
 
   const { handleThumbUp, handleThumbDown, handleThumbDownFollowUp, feedbackByTurn, feedbackLoading, loadFeedback } = useChatFeedback(threadId);
 
@@ -1104,6 +1101,7 @@ export function useChatMessages(
         // DALTON-HOOK(model-picker-races): clear createdThreadTuning when leaving or switching threads
         setCreatedThreadTuning(null);
         precreatedTuningIdRef.current = null;
+        setActiveTurnHold(null); // DALTON-HOOK(multi-sender): drop stale hold when switching threads or opening __default__
         setThreadId(newThreadId);
       }
 
@@ -1659,8 +1657,12 @@ export function useChatMessages(
       if (status.is_shared !== undefined) {
         setIsShared(status.is_shared);
       }
-      // DALTON-HOOK(multi-sender): capture can_send / active_turn_sender before history renders
-      setActiveTurnHold(status.can_send === false ? { canSend: false, sender: status.active_turn_sender ?? null } : null);
+      // DALTON-HOOK(multi-sender): bind can_send / active_turn_sender to this thread and run id
+      setActiveTurnHold(
+        status.can_send === false
+          ? { threadId, runId: status.run_id ?? null, canSend: false, sender: status.active_turn_sender ?? null }
+          : null,
+      );
 
       // A run that is over settles here, in the commit that reveals the
       // transcript, only when no reconnect, paused interrupt, running subagent
@@ -2140,6 +2142,7 @@ export function useChatMessages(
   });
 
   const cleanupAfterStreamEnd = () => {
+    setActiveTurnHold(null); // DALTON-HOOK(multi-sender): clear hold on every stream end (normal, reconnect, HITL resume)
     // DALTON-HOOK(provenance-batch): flush buffered provenance on stream end
     provenanceBuffer.flush();
     cleanupAfterStreamEndImpl(runtime, recoveryDeps);
@@ -2266,10 +2269,12 @@ export function useChatMessages(
     // server has it: the turn then ends stopped for everyone watching it, and
     // on reload.
     const sendable = !!tid && tid !== '__default__';
+    const holdRunId = activeTurnHold && activeTurnHold.threadId === tid ? activeTurnHold.runId : null; // DALTON-HOOK(multi-sender)
+    const cancelRunId = stoppedRunId ?? holdRunId;
     const inSetup = turnStatus.workspaceStarting !== false || turnStatus.turnHeld !== null;
     const reader = mainStreamAbortRef.current;
     mainStreamAbortRef.current = null;
-    const firstCancel = sendable && inSetup ? cancelWorkflow(tid, stoppedRunId) : null;
+    const firstCancel = sendable && inSetup ? cancelWorkflow(tid, cancelRunId) : null;
     if (firstCancel) void firstCancel.catch(() => undefined).finally(() => reader?.abort());
     else reader?.abort();
 
@@ -2282,6 +2287,8 @@ export function useChatMessages(
     } else {
       wasStoppedRef.current = true;
     }
+    setActiveTurnHold(null); // DALTON-HOOK(multi-sender)
+    pause.clear(); // DALTON-HOOK(multi-sender): clear waiting pause when stopping another member's interrupted turn
     setIsLoading(false);
     setHasActiveSubagents(false);
     // Stopping mid-bringup or mid-compaction must clear these too — otherwise a

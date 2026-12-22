@@ -2,8 +2,9 @@
 // DALTON-HOOK(external-share-guard): external member isolation for colleague workspaces/threads
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { queryOptions } from '@tanstack/react-query';
+import { QueryClient, queryOptions } from '@tanstack/react-query';
 import { renderWithProviders } from '@/test/utils';
+import { queryKeys } from '@/lib/queryKeys';
 import { clientOs } from '@/lib/clientOs';
 import type { Workspace } from '@/types/api';
 import { CommandPaletteProvider } from '../CommandPaletteProvider';
@@ -228,10 +229,17 @@ afterEach(() => {
 });
 
 function openPalette() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  for (const [id, ws] of Object.entries(state.wsDetails)) {
+    queryClient.setQueryData(queryKeys.workspaces.detail(id), ws);
+  }
   renderWithProviders(
     <CommandPaletteProvider>
       <div />
     </CommandPaletteProvider>,
+    { queryClient },
   );
   fireEvent.keyDown(document.activeElement ?? window, {
     key: 'k',
@@ -353,6 +361,16 @@ describe('CommandPalette permissions & loading gate', () => {
         ],
         caller_tier: 'internal',
       };
+      state.wsDetails['ws-colleague-rw'] = {
+        workspace_id: 'ws-colleague-rw',
+        user_id: 'u-colleague',
+        name: 'Colleague RW',
+        status: 'running',
+        is_home: false,
+        created_at: '',
+        updated_at: '',
+        can_write: true,
+      } as unknown as Workspace;
       // Real backend SQL for getRecentThreads never returns colleague-owned threads.
       state.recentThreads = [
         { thread_id: 't-own', title: 'Own Thread', workspace_id: 'ws-own', thread_user_id: 'u-self', updated_at: '2026-11-10T00:00:00Z' },

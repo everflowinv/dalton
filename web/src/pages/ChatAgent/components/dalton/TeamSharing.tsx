@@ -22,6 +22,7 @@ import { useCapabilities } from '@/hooks/useCapabilities';
 import { useLocale } from '@/hooks/useLocale';
 import { useUser } from '@/hooks/useUser';
 import { shortMonthDay } from '@/lib/format';
+import { canWriteColleagueWorkspace } from '@/lib/dalton/navPermissions';
 import { queryKeys } from '@/lib/queryKeys';
 import { cachedHomeRow, workspaceDetailQuery } from '@/pages/ChatAgent/utils/workspaceQueries';
 import { cn } from '@/lib/utils';
@@ -96,21 +97,24 @@ export function useTeamWorkspaces(enabled = true) {
 }
 
 export interface ColleagueWorkspaceState {
-  /** True when the workspace belongs to a colleague, or while ownership is still loading. */
+  /** True only when the workspace is confirmed to belong to another user. */
   isColleague: boolean;
-  /** True when the caller cannot write (loading ownership/user, or access lost). */
+  /** True when the caller cannot write (identity/detail loading, external/unknown on colleague workspace, or access lost). */
   isUnavailable: boolean;
   /** True when the server denied access (403/404 or `can_write === false`). */
   accessLost: boolean;
+  /** Single gate for whether the caller may comment in this workspace. */
+  canComment: boolean;
   ownerName: string | null;
   ownerEmail: string | null;
   callerTier?: 'admin' | 'internal' | 'external' | string | null;
 }
 
 /**
- * Resolve whether the active workspace belongs to a colleague, who owns it,
- * and whether the caller has lost access (or ownership is still loading).
- * Active only when `isDaltonAuth` is true.
+ * Single source of truth for colleague workspace identity, owner label, and
+ * write availability. Team list cache provides navigation/display metadata only;
+ * write access on a colleague workspace requires confirmed internal/admin
+ * identity AND workspace detail returning `can_write === true`.
  */
 export function useColleagueWorkspace(
   workspaceId: string | null | undefined,
@@ -130,10 +134,18 @@ export function useColleagueWorkspace(
   const { user: currentUser } = useUser({ enabled: active });
   const { data: teamData } = useTeamWorkspaces(active);
   // DALTON-HOOK(team-sharing): subscribe to workspace detail when callers omit workspaceRecord
-  // so an empty detail cache resolves ownership instead of staying stuck unavailable.
+  // or when the passed record lacks `can_write` on a colleague workspace.
   const cachedHome = contextClient ? cachedHomeRow(queryClient, workspaceId) ?? null : null;
+  const teamMatchedBeforeDetail = Boolean(
+    workspaceId &&
+      teamData?.members?.some((m) => m.workspaces.some((ws) => ws.workspace_id === workspaceId)),
+  );
+  const passedLacksWriteFlag =
+    workspaceRecord?.can_write === undefined &&
+    (teamMatchedBeforeDetail ||
+      Boolean(workspaceRecord?.user_id && currentUser?.user_id && workspaceRecord.user_id !== currentUser.user_id));
   const shouldFetchDetail =
-    active && Boolean(contextClient) && !workspaceRecord && !cachedHome?.user_id;
+    active && Boolean(contextClient) && (!workspaceRecord || passedLacksWriteFlag) && !cachedHome?.user_id;
   const { data: queriedWorkspaceRecord, error: detailError } = useQuery(
     {
       ...workspaceDetailQuery(workspaceId ?? ''),
@@ -153,23 +165,28 @@ export function useColleagueWorkspace(
       isColleague: false,
       isUnavailable: false,
       accessLost: false,
+      canComment: true,
       ownerName: null,
       ownerEmail: null,
       callerTier,
     };
   }
 
+  const cachedDetail = contextClient
+    ? queryClient.getQueryData<{
+        user_id?: string | null;
+        name?: string | null;
+        can_write?: boolean | null;
+      }>(queryKeys.workspaces.detail(workspaceId)) ?? null
+    : null;
   const resolvedWorkspaceRecord =
-    workspaceRecord ??
-    queriedWorkspaceRecord ??
-    cachedHome ??
-    (contextClient
-      ? queryClient.getQueryData<{
-          user_id?: string | null;
-          name?: string | null;
-          can_write?: boolean | null;
-        }>(queryKeys.workspaces.detail(workspaceId)) ?? null
-      : null);
+    queriedWorkspaceRecord?.can_write !== undefined
+      ? queriedWorkspaceRecord
+      : workspaceRecord?.can_write !== undefined
+        ? workspaceRecord
+        : cachedDetail?.can_write !== undefined
+          ? cachedDetail
+          : workspaceRecord ?? queriedWorkspaceRecord ?? cachedHome ?? cachedDetail;
 
   const navState = (location?.state ?? null) as {
     teamOwnerName?: string;
@@ -184,6 +201,17 @@ export function useColleagueWorkspace(
     activeError !== null && (isNotFoundError(activeError) || isForbiddenError(activeError));
   const accessLost = accessLostByError || resolvedWorkspaceRecord?.can_write === false;
 
+  const identityReady = identity.isPlatform || (identity.status === 'ready' && !identity.isConfirming);
+  const canWriteIfColleague =
+    !accessLost &&
+    (identity.isPlatform
+      ? resolvedWorkspaceRecord?.can_write === true
+      : canWriteColleagueWorkspace({
+          callerTier,
+          canWrite: resolvedWorkspaceRecord?.can_write,
+          isConfirming: identity.isConfirming,
+        }));
+
   const members = teamData?.members ?? [];
   for (const member of members) {
     const matched = member.workspaces.find((ws) => ws.workspace_id === workspaceId);
@@ -194,10 +222,12 @@ export function useColleagueWorkspace(
         member.email ||
         matched.owner_email ||
         t('dalton.sharing.colleagueFallback');
+      const isUnavailable = !canWriteIfColleague;
       return {
         isColleague: true,
-        isUnavailable: accessLost,
+        isUnavailable,
         accessLost,
+        canComment: !isUnavailable,
         ownerName: display,
         ownerEmail: member.email || matched.owner_email || null,
         callerTier,
@@ -214,10 +244,12 @@ export function useColleagueWorkspace(
       matchedMember?.email ||
       navState?.teamOwnerName ||
       wsOwnerId;
+    const isUnavailable = !canWriteIfColleague;
     return {
       isColleague: true,
-      isUnavailable: accessLost,
+      isUnavailable,
       accessLost,
+      canComment: !isUnavailable,
       ownerName: display,
       ownerEmail: matchedMember?.email || navState?.teamOwnerEmail || null,
       callerTier,
@@ -226,24 +258,26 @@ export function useColleagueWorkspace(
 
   if (accessLost) {
     return {
-      isColleague: true,
+      isColleague: Boolean(navState?.teamOwnerName),
       isUnavailable: true,
       accessLost: true,
-      ownerName: navState?.teamOwnerName || t('dalton.sharing.colleagueFallback'),
+      canComment: false,
+      ownerName: navState?.teamOwnerName || null,
       ownerEmail: navState?.teamOwnerEmail || null,
       callerTier,
     };
   }
 
-  // Fail closed until both the workspace row and current user have loaded and
-  // confirmed ownership.
+  // Fail closed for writes while ownership/user is still loading, without
+  // flagging `isColleague` so an owner never flashes a colleague banner.
   if (!wsOwnerId || !currentUserId) {
     return {
-      isColleague: true,
+      isColleague: false,
       isUnavailable: true,
       accessLost: false,
-      ownerName: navState?.teamOwnerName || t('dalton.sharing.colleagueFallback'),
-      ownerEmail: navState?.teamOwnerEmail || null,
+      canComment: false,
+      ownerName: null,
+      ownerEmail: null,
       callerTier,
     };
   }
@@ -252,6 +286,7 @@ export function useColleagueWorkspace(
     isColleague: false,
     isUnavailable: false,
     accessLost: false,
+    canComment: identity.isPlatform || (identityReady && (identity.canActAsOwner || identity.isExternal)),
     ownerName: null,
     ownerEmail: null,
     callerTier,

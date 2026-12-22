@@ -531,6 +531,7 @@ describe('Dalton Team Sharing', () => {
   it('does not render team section when isDaltonAuth is false', () => {
     mockDaltonAuth.isDaltonAuth = false;
     const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), SAMPLE_INTERNAL_CREDS);
     queryClient.setQueryData(queryKeys.workspaces.team(), SAMPLE_TEAM_RESPONSE);
 
     renderWithProviders(<TeamWorkspacesSection currentWorkspaceId={null} />, {
@@ -548,6 +549,7 @@ describe('Dalton Team Sharing', () => {
     });
 
     const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), SAMPLE_INTERNAL_CREDS);
     queryClient.setQueryData(queryKeys.workspaces.team(), SAMPLE_TEAM_RESPONSE);
     queryClient.setQueryData(queryKeys.user.me(), {
       user_id: 'u-chao',
@@ -1327,6 +1329,11 @@ describe('Dalton Team Sharing', () => {
 
   it('marks colleague workspace unavailable when access is lost (can_write: false)', () => {
     const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.user.me(), {
+      user_id: 'u-chao',
+      email: 'chao.yu@dalton.test',
+      name: 'Chao Yu',
+    });
     queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), {
       ...SAMPLE_INTERNAL_CREDS,
       caller_tier: 'external' as const,
@@ -1400,6 +1407,14 @@ describe('Dalton Team Sharing', () => {
     expect(ownerRes.current.isColleague).toBe(false);
     expect(ownerRes.current.isUnavailable).toBe(false);
 
+    queryClient.setQueryData(workspaceDetailQuery('ws-shared-1').queryKey, {
+      workspace_id: 'ws-shared-1',
+      user_id: 'u-richard',
+      name: 'TSM Shared',
+      status: 'running',
+      is_home: false,
+      can_write: true,
+    });
     const { result: sharedRes } = renderHookWithProviders(() => useColleagueWorkspace('ws-shared-1'), {
       queryClient,
     });
@@ -1518,6 +1533,7 @@ describe('Dalton Team Sharing', () => {
     });
 
     const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID), SAMPLE_INTERNAL_CREDS);
     queryClient.setQueryData(queryKeys.workspaces.team(), SAMPLE_TEAM_RESPONSE);
     queryClient.setQueryData(queryKeys.user.me(), {
       user_id: 'u-richard',

@@ -317,4 +317,118 @@ describe('WorkspaceSharingModal (single switch)', () => {
     expect(screen.queryByTestId('workspace-sharing-section')).toBeNull();
     expect(h.fetchWorkspaceSharing).not.toHaveBeenCalled();
   });
+
+  it('blocks Esc and backdrop dismissal while save is in flight', async () => {
+    let resolveSave!: (res: WorkspaceSharingResponse) => void;
+    h.updateWorkspaceSharing.mockReturnValue(
+      new Promise<WorkspaceSharingResponse>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    const onOpenChange = vi.fn();
+    renderWithProviders(<WorkspaceSharingModal workspaceId={WS_OWN} open onOpenChange={onOpenChange} />, {
+      queryClient: createTestQueryClient(),
+    });
+
+    fireEvent.click(await screen.findByTestId('workspace-sharing-switch'));
+    fireEvent.click(screen.getByTestId('sharing-save-btn'));
+
+    await waitFor(() => {
+      expect(h.updateWorkspaceSharing).toHaveBeenCalledWith(WS_OWN, { shared: true });
+    });
+
+    const roleDialog = screen.getByRole('dialog');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const backdrop = roleDialog.parentElement as HTMLElement;
+    fireEvent.mouseDown(backdrop, { button: 0, clientX: 8, clientY: 8 });
+    fireEvent.mouseUp(backdrop, { button: 0, clientX: 8, clientY: 8 });
+    fireEvent.click(backdrop, { button: 0, clientX: 8, clientY: 8 });
+
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByTestId('workspace-sharing-modal')).toBeInTheDocument();
+
+    resolveSave({ ...STABLE_OWN_SHARING, shared: true });
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+  });
+
+  it('keeps draft and retries only the failed item on partial save failure', async () => {
+    h.updateWorkspaceSharing.mockResolvedValue({ ...STABLE_OWN_SHARING, shared: true });
+    h.updateWorkspaceSettings
+      .mockRejectedValueOnce(
+        new ApiError('Server Error', 'ERR_BAD_RESPONSE', { data: {}, status: 500, statusText: 'Server Error', headers: {} }),
+      )
+      .mockResolvedValueOnce({ ...STABLE_OWN_SETTINGS, team_memory_enabled: true });
+
+    const onOpenChange = vi.fn();
+    renderWithProviders(<WorkspaceSharingModal workspaceId={WS_OWN} open onOpenChange={onOpenChange} />, {
+      queryClient: createTestQueryClient(),
+    });
+
+    fireEvent.click(await screen.findByTestId('workspace-sharing-switch'));
+    fireEvent.click(await screen.findByTestId('workspace-team-memory-switch'));
+    fireEvent.click(screen.getByTestId('sharing-save-btn'));
+
+    expect(await screen.findByTestId('workspace-sharing-save-error')).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByTestId('workspace-team-memory-switch')).toHaveAttribute('aria-checked', 'true');
+    expect(h.updateWorkspaceSharing).toHaveBeenCalledTimes(1);
+    expect(h.updateWorkspaceSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('sharing-save-btn'));
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(h.updateWorkspaceSharing).toHaveBeenCalledTimes(1);
+    expect(h.updateWorkspaceSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes silently when PUT /sharing returns 404 and no other section remains', async () => {
+    h.fetchWorkspaceSettings.mockRejectedValue(
+      new ApiError('Not Found', 'ERR_BAD_REQUEST', { data: {}, status: 404, statusText: 'Not Found', headers: {} }),
+    );
+    h.updateWorkspaceSharing.mockRejectedValue(
+      new ApiError('Not Found', 'ERR_BAD_REQUEST', { data: {}, status: 404, statusText: 'Not Found', headers: {} }),
+    );
+    const onOpenChange = vi.fn();
+    renderWithProviders(<WorkspaceSharingModal workspaceId={WS_OWN} open onOpenChange={onOpenChange} />, {
+      queryClient: createTestQueryClient(),
+    });
+
+    fireEvent.click(await screen.findByTestId('workspace-sharing-switch'));
+    fireEvent.click(screen.getByTestId('sharing-save-btn'));
+
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(screen.queryByTestId('workspace-sharing-save-error')).toBeNull();
+  });
+
+  it('auto-closes when all modal sections disappear while open', async () => {
+    const queryClient = createTestQueryClient();
+    const onOpenChange = vi.fn();
+    renderWithProviders(<WorkspaceSharingModal workspaceId={WS_OWN} open onOpenChange={onOpenChange} />, {
+      queryClient,
+    });
+
+    expect(await screen.findByTestId('workspace-sharing-section')).toBeInTheDocument();
+
+    queryClient.setQueryData(queryKeys.dalton.sharing(WS_OWN), {
+      ...STABLE_OWN_SHARING,
+      owner_external: true,
+      can_edit: false,
+      can_edit_team_memory: false,
+    });
+    queryClient.setQueryData(queryKeys.dalton.workspaceSettings(WS_OWN), {
+      ...STABLE_OWN_SETTINGS,
+      owner_external: true,
+      can_edit: false,
+      can_edit_team_memory: false,
+    });
+
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+  });
 });

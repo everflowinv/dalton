@@ -589,6 +589,12 @@ class TestReadEndpointsAllowColleagues:
             "get_thread_by_id",
             create_autospec(threads_crud.get_thread_by_id, return_value=sample_thread),
         )
+        # Step 2a (e2382c788) calls name_thread_senders on multi-sender threads.
+        monkeypatch.setattr(
+            threads_crud,
+            "name_thread_senders",
+            create_autospec(threads_crud.name_thread_senders, return_value=None),
+        )
 
         list_resp = await threads_crud.list_threads(
             principal=Principal(user_id="u-chao", auth="session"),
@@ -1243,8 +1249,21 @@ class TestWriteEndpointsRejectColleagues:
             )
         assert exc_route_new.value.status_code == 404
 
-        # 2. Even when shared=True, sending to an existing colleague-initiated thread stays rejected (403, initiator-only in Step 1)
+        # 2. When shared=True and another member's turn is paused, sending returns 409 another_member (Step 2a).
         _set_web_sharing(monkeypatch, web_access="rw")
+        from src.server.database.conversation import senders as conv_senders
+        from src.server.database import user as user_db
+
+        monkeypatch.setattr(
+            conv_senders,
+            "paused_turn_sender",
+            create_autospec(conv_senders.paused_turn_sender, return_value="u-richard"),
+        )
+        monkeypatch.setattr(
+            user_db,
+            "names_of",
+            create_autospec(user_db.names_of, return_value={"u-richard": "Richard Lu"}),
+        )
         auth_meta_mock.return_value = {
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
@@ -1263,7 +1282,8 @@ class TestWriteEndpointsRejectColleagues:
                 ),
                 raw_request=_make_request(),
             )
-        assert exc_send.value.status_code == 403
+        assert exc_send.value.status_code == 409
+        assert exc_send.value.detail["code"] == "another_member"
 
     @pytest.mark.asyncio
     async def test_file_write_delete_upload_rejected_when_unshared_and_backup_owner_only(
