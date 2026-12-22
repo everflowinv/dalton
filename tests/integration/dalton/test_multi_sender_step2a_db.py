@@ -1,36 +1,52 @@
 """Real-Postgres integration tests for Step 2a (multi-sender continuation in shared threads).
 
-Run by lead against a live Postgres DB (skipped in sandbox without DB).
+Run by lead against a live Postgres DB using the standard ``dalton_schema`` +
+``patched_get_db_connection`` fixtures (skipped in sandboxes without Postgres).
 Verifies:
-- Two internal users alternating turns in a ``shared = TRUE`` Dalton workspace
-- Per-turn ``conversation_responses.user_id`` attribution, ``thread_senders.others_sent``, ``turn_senders``
-- Queued steer isolation via ``_TAKEABLE_STEER_SQL`` (one member's steer is not taken by another's turn)
-- Colleague's turn does not mutate ``conversation_threads.llm_model``
-- Mid-thread revocation (``shared = FALSE``) denies non-owners with 404 while preserving ``checks_senders``
+- Solo 1 turn -> ``thread_has_other_senders`` is False (compares against ``w.user_id``)
+- Second internal user speaks -> ``thread_has_other_senders`` is True
+- Item 3: ``list_steerable_report_jobs`` & ``hold_steered_report_jobs`` filter by sender
+- Item 4: ``list_returned_task_steers(..., user_id=...)`` returns only caller's steers
+- Item 6: ``reassign_thread_llm_models`` only updates threads inside ``user_id``'s own workspaces
+- Revocation (``shared = FALSE``) immediately denies colleague with 404 while keeping ``checks_senders``
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
 
+import psycopg
 import pytest
 from fastapi import HTTPException
-from psycopg.rows import dict_row
 
 from src.dalton import settings as dalton_settings
 from src.dalton import sharing as dalton_sharing
 from src.dalton import sharing_hooks
 from src.server.database.conversation import senders as senders_db
-from src.server.database.runs import _outbox_sql
+from src.server.database.conversation.threads_read import get_thread_auth_meta
+from src.server.database.conversation import thread_settings
+from src.server.database.runs import report_holds, task_steers
 
 pytestmark = pytest.mark.integration
 
 
+async def _owner_turn_flags(thread_id: str, owner_id: str, ws_id: str) -> tuple[bool, bool]:
+    return await sharing_hooks.turn_identity_flags(
+        thread_id,
+        await get_thread_auth_meta(thread_id),
+        user_id=owner_id,
+        ws_owner_id=owner_id,
+        workspace_id=ws_id,
+        workspace=None,
+    )
+
+
 @pytest.mark.asyncio
-async def test_multi_sender_alternating_turns_steer_isolation_and_revoke(
-    live_conn: Any,
+async def test_multi_sender_step2a_real_postgres(
+    dalton_schema,
+    patched_get_db_connection,
+    test_db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(dalton_settings, "is_dalton_multiuser_auth_enabled", lambda: True)
@@ -40,106 +56,151 @@ async def test_multi_sender_alternating_turns_steer_isolation_and_revoke(
 
     owner_id = f"owner-{uuid.uuid4().hex[:8]}"
     colleague_id = f"colleague-{uuid.uuid4().hex[:8]}"
-    ws_id = str(uuid.uuid4())
+    ws_owner = str(uuid.uuid4())
+    ws_colleague = str(uuid.uuid4())
     thread_id = str(uuid.uuid4())
+    colleague_own_thread = str(uuid.uuid4())
     run_owner = str(uuid.uuid4())
     run_colleague = str(uuid.uuid4())
-    steer_id = str(uuid.uuid4())
+    report_owner = str(uuid.uuid4())
+    steer_owner = str(uuid.uuid4())
+    steer_colleague = str(uuid.uuid4())
 
-    async with live_conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        await conn.execute(
             "INSERT INTO users (user_id, email, name) VALUES (%s, %s, %s), (%s, %s, %s)",
             (
                 owner_id, f"{owner_id}@example.com", "Owner Bob",
                 colleague_id, f"{colleague_id}@example.com", "Colleague Alice",
             ),
         )
-        await cur.execute(
+        await conn.execute(
             "INSERT INTO dalton_user_roles (user_id, tier) VALUES (%s, 'internal'), (%s, 'internal')",
             (owner_id, colleague_id),
         )
-        await cur.execute(
+        await conn.execute(
             """
             INSERT INTO workspaces (workspace_id, user_id, name, status, config)
-            VALUES (%s, %s, 'NVDA Research', 'running', '{}'::jsonb)
+            VALUES (%s, %s, 'NVDA Research', 'running', '{}'::jsonb),
+                   (%s, %s, 'Alice Own', 'running', '{}'::jsonb)
             """,
-            (ws_id, owner_id),
+            (ws_owner, owner_id, ws_colleague, colleague_id),
         )
-        await cur.execute(
+        await conn.execute(
             """
             INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, shared)
             VALUES (%s, 'rw', 'rw', TRUE)
             """,
-            (ws_id,),
+            (ws_owner,),
         )
-        await cur.execute(
+        await conn.execute(
             """
-            INSERT INTO conversation_threads (conversation_thread_id, workspace_id, user_id, llm_model, is_shareable_thread)
-            VALUES (%s, %s, %s, 'owner-saved-model', TRUE)
+            INSERT INTO conversation_threads
+                (conversation_thread_id, workspace_id, user_id, thread_index, llm_model)
+            VALUES (%s, %s, %s, 0, 'old-default'),
+                   (%s, %s, %s, 0, 'old-default')
             """,
-            (thread_id, ws_id, owner_id),
+            (thread_id, ws_owner, owner_id, colleague_own_thread, ws_colleague, colleague_id),
         )
-        await cur.execute(
+        await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, run_seq, status, user_id)
-            VALUES
-                (%s, %s, 0, 1, 1, 'completed', %s),
-                (%s, %s, 1, 1, 2, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
+            VALUES (%s, %s, 0, 1, 'completed', %s)
             """,
-            (run_owner, thread_id, owner_id, run_colleague, thread_id, colleague_id),
+            (run_owner, thread_id, owner_id),
         )
-        await cur.execute(
+
+    # Solo 1 turn: created_by is NULL, yet w.user_id == r.user_id -> MUST be False
+    assert await sharing_hooks.thread_has_other_senders(thread_id, workspace_owner_id=owner_id) is False
+    # The owner's own next turn, through the row the send path reads.
+    assert await _owner_turn_flags(thread_id, owner_id, ws_id) == (True, False)
+
+    # Add colleague's turn + owner's pending report + two returned task steers
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        await conn.execute(
             """
-            INSERT INTO hook_outbox (hook_outbox_id, run_id, conversation_thread_id, kind, payload, ordering_key, idempotency_key)
-            VALUES (%s, %s, %s, 'steer', %s::jsonb, %s, %s)
+            INSERT INTO conversation_responses
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
+            VALUES (%s, %s, 1, 1, 'in_progress', %s)
+            """,
+            (run_colleague, thread_id, colleague_id),
+        )
+        await conn.execute(
+            """
+            INSERT INTO hook_outbox
+                (hook_outbox_id, run_id, conversation_thread_id, hook_type, payload, ordering_key, idempotency_key, status)
+            VALUES
+                (%s, %s, %s, 'report_back', %s::jsonb, %s, %s, 'pending'),
+                (%s, %s, %s, 'steer', %s::jsonb, %s, %s, 'done'),
+                (%s, %s, %s, 'steer', %s::jsonb, %s, %s, 'done')
             """,
             (
-                steer_id,
-                run_colleague,
-                thread_id,
-                json.dumps({"member": colleague_id, "content": "Alice follow-up"}),
-                f"steer:{thread_id}",
-                f"steer:{steer_id}",
+                report_owner, run_owner, thread_id,
+                json.dumps({"user_id": owner_id, "summary": "owner task finished"}),
+                thread_id, f"rb:{report_owner}",
+                steer_owner, run_owner, thread_id,
+                json.dumps({"target": "task", "task_id": "t1", "outcome": "returned", "returned_run_id": "tr-1", "user_id": owner_id, "content": "owner secret"}),
+                f"steer:{thread_id}:t1", f"steer:{steer_owner}",
+                steer_colleague, run_colleague, thread_id,
+                json.dumps({"target": "task", "task_id": "t1", "outcome": "returned", "returned_run_id": "tr-1", "user_id": colleague_id, "content": "alice own"}),
+                f"steer:{thread_id}:t1", f"steer:{steer_colleague}",
             ),
         )
 
-    # Both owner and colleague are admitted when shared=TRUE
-    assert await dalton_sharing.require_thread_access(thread_id, owner_id, conn=live_conn) == owner_id
-    assert await dalton_sharing.require_thread_access(thread_id, colleague_id, conn=live_conn) == owner_id
-
-    # Verify turn/thread senders attribution
-    t_senders = await senders_db.turn_senders(thread_id)
-    assert t_senders[0]["user_id"] == owner_id
-    assert t_senders[1]["user_id"] == colleague_id
+    assert await sharing_hooks.thread_has_other_senders(thread_id, workspace_owner_id=owner_id) is True
+    # The owner's own next turn, through the row the send path reads.
+    assert await _owner_turn_flags(thread_id, owner_id, ws_id) == (True, True)
     assert await senders_db.latest_turn_sender(thread_id) == colleague_id
 
-    # Verify colleague steer is NOT takeable by owner's run (only colleague's own run)
-    async with live_conn.cursor(row_factory=dict_row) as cur:
-        takeable_sql = _outbox_sql._TAKEABLE_STEER_SQL.format(a="o")
-        await cur.execute(
-            f"SELECT hook_outbox_id FROM hook_outbox o WHERE o.hook_outbox_id = %(steer_id)s::uuid AND {takeable_sql}",
-            {"steer_id": steer_id, "run_id": run_owner},
-        )
-        assert await cur.fetchall() == []
-        await cur.execute(
-            f"SELECT hook_outbox_id FROM hook_outbox o WHERE o.hook_outbox_id = %(steer_id)s::uuid AND {takeable_sql}",
-            {"steer_id": steer_id, "run_id": run_colleague},
-        )
-        assert len(await cur.fetchall()) == 1
+    # Item 3: colleague's running turn does NOT list or claim owner's pending report
+    colleague_visible_reports = await report_holds.list_steerable_report_jobs(
+        thread_id, match_sender_of_run=run_colleague
+    )
+    assert colleague_visible_reports == []
+    held_by_colleague = await report_holds.hold_steered_report_jobs(
+        [report_owner], run_id=run_colleague, match_sender=True
+    )
+    assert held_by_colleague == []
 
-    # Revoke sharing (shared = FALSE) -> colleague gets 404, owner keeps access & checks_senders stays True
-    async with live_conn.cursor() as cur:
-        await cur.execute(
+    # Item 4: returned_steers returns ONLY the caller's own steer
+    alice_returned = await task_steers.list_returned_task_steers(
+        thread_id, "t1", "tr-1", user_id=colleague_id
+    )
+    assert [s["content"] for s in alice_returned] == ["alice own"]
+    bob_returned = await task_steers.list_returned_task_steers(
+        thread_id, "t1", "tr-1", user_id=owner_id
+    )
+    assert [s["content"] for s in bob_returned] == ["owner secret"]
+
+    # Item 6: reassign_thread_llm_models updates ONLY threads inside user_id's own workspaces
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET user_id = %s WHERE conversation_thread_id = %s",
+            (colleague_id, thread_id),
+        )
+    moved = await thread_settings.reassign_thread_llm_models(colleague_id, "old-default", "new-default")
+    assert moved == 1
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT conversation_thread_id::text, llm_model FROM conversation_threads WHERE conversation_thread_id = ANY(%s::uuid[])",
+                ([thread_id, colleague_own_thread],),
+            )
+            models = dict(await cur.fetchall())
+    assert models[thread_id] == "old-default"
+    assert models[colleague_own_thread] == "new-default"
+
+    # Revoke sharing -> colleague denied 404, owner allowed, checks_senders stays True
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        await conn.execute(
             "UPDATE dalton_workspace_sharing SET shared = FALSE, web_access = 'hidden', cos_access = 'hidden' WHERE workspace_id = %s",
-            (ws_id,),
+            (ws_owner,),
         )
     with pytest.raises(HTTPException) as exc_revoked:
-        await dalton_sharing.require_thread_access(thread_id, colleague_id, conn=live_conn)
+        await dalton_sharing.require_thread_access(thread_id, colleague_id)
     assert exc_revoked.value.status_code == 404
-
-    assert await dalton_sharing.require_thread_access(thread_id, owner_id, conn=live_conn) == owner_id
+    assert await dalton_sharing.require_thread_access(thread_id, owner_id) == owner_id
     assert await sharing_hooks.checks_thread_senders(
-        {"user_id": owner_id, "workspace_owner_id": owner_id, "workspace_id": ws_id, "workspace_config": {}, "workspace_status": "running"},
-        conn=live_conn,
+        {"user_id": owner_id, "workspace_owner_id": owner_id, "workspace_id": ws_owner, "workspace_config": {}, "workspace_status": "running"}
     ) is True

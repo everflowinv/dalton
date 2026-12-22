@@ -358,15 +358,25 @@ async def release_task_resumes(
 
 
 async def list_returned_task_steers(
-    thread_id: str, task_id: str, task_run_id: str
+    thread_id: str,
+    task_id: str,
+    task_run_id: str,
+    *,
+    user_id: Optional[str] = None,  # DALTON-HOOK(multi-sender)
 ) -> List[Dict[str, Any]]:
     """The user's steers ``task_run_id``'s stop or ending gave back, oldest
     first: ``[{content, input_id, timestamp}]``, for a task cancel asked
     again."""
+    sender_clause = " AND o.payload->>'user_id' = %s" if user_id is not None else ""  # DALTON-HOOK(multi-sender)
+    params: tuple[Any, ...] = (
+        (thread_id, task_id, task_run_id, user_id)
+        if user_id is not None
+        else (thread_id, task_id, task_run_id)
+    )
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT o.payload FROM hook_outbox o
                 WHERE o.conversation_thread_id = %s::uuid
                   AND o.hook_type = 'steer'
@@ -374,9 +384,10 @@ async def list_returned_task_steers(
                   AND o.payload->>'task_id' = %s
                   AND o.payload->>'outcome' = 'returned'
                   AND o.payload->>'returned_run_id' = %s::text
+                  {sender_clause}
                 ORDER BY o.created_at, o.hook_outbox_id
                 """,
-                (thread_id, task_id, task_run_id),
+                params,
             )
             return [
                 {

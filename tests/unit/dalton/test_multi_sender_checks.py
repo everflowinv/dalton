@@ -728,6 +728,11 @@ class TestSingleUserAndCrossUserGuards:
                 "finish_lines",
                 create_autospec(replay_pages.finish_lines, return_value=None),
             ),
+            patch.object(
+                sharing_hooks,
+                "thread_has_other_senders",
+                create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+            ),
             patch.object(shared_viewer, "name_turn_senders", name_mock),
         ):
             await page.finish(for_share=True)

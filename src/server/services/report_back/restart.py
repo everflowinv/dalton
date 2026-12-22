@@ -228,10 +228,10 @@ async def resume_verdict(job: Mapping[str, Any]) -> OwedResume | NotOwed | NotYe
     if not raw_exec_id and isinstance(meta.get("automation_delivery"), Mapping):
         raw_exec_id = meta["automation_delivery"].get("id")
     execution_id = str(raw_exec_id).strip() if raw_exec_id else None
-    # DALTON-HOOK(automation-effort): post /retry as the interrupted run's recorded sender so colleague-workspace wakeups pass thread write auth
+    # DALTON-HOOK(multi-sender): always resume as the interrupted run's recorded sender (pre-graph and post-graph)
     resume_user_id = (
         str(state["run_user_id"]).strip()
-        if retry_run_id is not None and state.get("run_user_id")
+        if state.get("run_user_id")
         else str(state["user_id"])
     )
     return OwedResume(

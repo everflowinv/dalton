@@ -1387,10 +1387,10 @@ async def internal_thread_run_replay_endpoint(
                 matched_page_run = True
             target_lines.append(line)
 
-        from src.dalton.sharing_hooks import checks_thread_senders
+        from src.dalton.sharing_hooks import should_name_turn_senders
 
         await finish_lines(thread_id, target_lines)
-        if await checks_thread_senders(rows):
+        if await should_name_turn_senders(thread_id, rows):
             await name_turn_senders(thread_id, target_lines)
 
         target_queries = [

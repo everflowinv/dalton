@@ -725,7 +725,7 @@ async def _compaction_config(
             resolve=await _resolver(
                 user_id, thread_id, meta, route, latest_attempt=latest  # DALTON-HOOK(cos-settings-tools)
             ),
-            clear_dead=clear_dead,
+            clear_dead=clear_dead and not (route and route.owner_id and str(route.owner_id) != str(user_id)),  # DALTON-HOOK(multi-sender)
         )
     except HTTPException:
         # 402 insufficient credits, 403 revoked key, etc. are intentional
@@ -873,7 +873,7 @@ async def trigger_offload(thread_id: str, *, user_id: str | None = None) -> dict
             refuse_claude_code(is_claude_code_model(meta.get("llm_model")))
             # The machine and the workspace are read as their owner's: a
             # shared workspace's holder, when a member offloads.
-            owner = meta.get("user_id")
+            owner = meta.get("workspace_owner_id") or meta.get("user_id")  # DALTON-HOOK(multi-sender)
             route = TurnRoute(str(meta.get("workspace_id")), "analyst", owner) if owner else None
             agent = await _thread_agent(
                 thread_id, "offload", checkpointer=mutation.saver, user_id=user_id, held=held, route=route
