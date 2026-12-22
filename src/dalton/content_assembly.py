@@ -318,7 +318,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
 
     cli_tokens_enabled = is_computer_cli_tokens_enabled()
     drive_enabled = bool(system_flag("drive").enabled)
-    scratchpad_enabled = bool(system_flag("scratchpad").enabled)
 
     out = text
     if path_str.endswith("langalpha-doc/SKILL.md"):
@@ -432,27 +431,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
             out = out.replace(
                 ": `la drive trash` lists it and `la drive trash restore <id>` puts an item back",
                 "",
-            )
-        return out
-
-    if path_str.endswith("langalpha-doc/references/files.md"):
-        if not scratchpad_enabled:
-            out = out.replace(
-                ".agents/scratchpad/<thread>/        a thread's temporary files and "
-                "checkpoint notes; deleted when the thread is archived\n",
-                "",
-            )
-            out = out.replace(
-                "(`threads/`, `transcripts/`, `large_tool_results/`, `scratchpad/`)",
-                "(`threads/`, `transcripts/`, `large_tool_results/`)",
-            )
-        return out
-
-    if path_str.endswith("langalpha-doc/references/history.md"):
-        if not scratchpad_enabled:
-            out = out.replace(
-                "`.agents/large_tool_results/`, `.agents/scratchpad/` and `.agents/tmp/`",
-                "`.agents/large_tool_results/` and `.agents/tmp/`",
             )
         return out
 

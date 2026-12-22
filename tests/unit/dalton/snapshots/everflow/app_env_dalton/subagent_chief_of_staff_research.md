@@ -14,6 +14,12 @@ Draw on the stamp only where it bears on the question, since the user did not wr
 **Rule 3, fresh tape is fetched, never recalled.** When live tape matters (a price, a quote, a session state), take it from a tool call made close to the moment you report it, and say how old a carried-over figure is when its age matters. A figure carried from an earlier turn, or from early in a long turn, is as old as that moment; a "since your last turn" line that reports a session close is a cue that carried-over figures may have moved.
 </time_rules>
 
+<thread_scratchpad>
+# Scratchpad
+
+This task has a scratchpad folder of its own, which the `<scratchpad>` element of the runtime-context block that follows this prompt gives in full. Write it by that absolute path. Temporary files go there rather than in `/tmp`: a script written only to get a result, an exploratory check, a draft, a log. What the parent agent or the user will need goes where your brief says. The folder is deleted when the user archives the thread.
+</thread_scratchpad>
+
 <research_writing>
 # 研究判断与写作规则
 

@@ -14,6 +14,7 @@ import { useSettingCopy } from '../components/useSettingCopy';
 import { useSaveFailureToast } from './usePreferenceWrite';
 import { SETTINGS } from '../sections';
 import { DaltonRestorePageTabsToggle } from './dalton/DaltonRestorePageTabsToggle'; // DALTON-HOOK(restore-page-tabs)
+import { settableFeature } from './dalton/featureToggles'; // DALTON-HOOK(feature-toggles)
 import { DaltonPreviewTextSizeRow } from './dalton/DaltonPreviewTextSizeRow'; // DALTON-HOOK(preview-text-size)
 
 /** A card as each style draws it, small enough for a choice: Soft leaves it open
@@ -61,10 +62,7 @@ export function AppearancePanel() {
   // DALTON-HOOK(settings-reorg): surface page_tabs toggle under General > Display via existing feature override API
   const { data: features } = useFeatures();
   const setFeatureOverride = useSetFeatureOverride();
-  const pageTabsFeature = features?.find((f) => f.key === PAGE_TABS_FEATURE);
-  const pageTabsOverridable = pageTabsFeature != null
-    && !pageTabsFeature.set_by_organization
-    && (pageTabsFeature.gate === 'opt_in' || pageTabsFeature.gate === 'opt_out');
+  const pageTabsFeature = settableFeature(features, PAGE_TABS_FEATURE);
   const [fontScale, setFontScaleState] = useState(getFontScale);
   const styleLabelId = useId();
   const styleCopy = copy(SETTINGS.cardStyle);
@@ -109,7 +107,7 @@ export function AppearancePanel() {
         {/* DALTON-HOOK(preview-text-size): per-device text size and line height for Markdown file previews */}
         <DaltonPreviewTextSizeRow />
         {/* DALTON-HOOK(settings-reorg): standalone Top page tabs toggle reusing PUT /api/v1/features/page_tabs */}
-        {pageTabsOverridable && (
+        {pageTabsFeature && (
           <ToggleRow
             {...copy(SETTINGS.pageTabs)}
             checked={pageTabsFeature.enabled}

@@ -973,12 +973,12 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
         files_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "files.md"
         )
-        assert "scratchpad" not in files_md
+        assert ".agents/scratchpad/" in files_md
 
         history_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "history.md"
         )
-        assert ".agents/scratchpad/" not in history_md
+        assert ".agents/scratchpad/" in history_md
 
         computer_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "computer.md"

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/api/client';
+import type { FeatureState } from '@/types/api';
 import { apiErrorDetail, formatApiErrorDetail, isForbiddenError, isNotFoundError } from '@/api/errors';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
@@ -29,8 +30,8 @@ export interface DaltonSettingVisibilityContext {
   capabilities?: ReadonlySet<CapabilityId>;
   capabilitiesLoading?: boolean;
   isSingleUserOss?: boolean;
-  /** The wakeups switch is drawn: the person may set the flag themselves. */
-  wakeupsSettable?: boolean;
+  /** The person's feature flags, for the switches General draws. */
+  features?: readonly FeatureState[];
   /** Whether artifact publishing / inline comments are enabled (`useCapabilities().artifactCommentsEnabled`). */
   artifactCommentsEnabled?: boolean;
 }
