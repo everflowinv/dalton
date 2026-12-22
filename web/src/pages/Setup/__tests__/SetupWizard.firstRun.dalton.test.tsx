@@ -1,6 +1,7 @@
 // DALTON-HOOK(dalton-setup): real-router & real-progress first-run integration tests for Dalton SetupWizard
 import type { ComponentType } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { OnboardingProgress, OnboardingProgressPatch } from '@/api/onboarding';
@@ -316,6 +317,7 @@ vi.mock('@/api/client', async (importOriginal) => {
           { provider: 'openai', display_name: 'OpenAI', access_type: 'api_key' },
         ],
         key_candidates: {},
+        ...CURATED_SETUP_RESPONSE,
       } as T);
     }
     if (url === '/api/v1/users/me/api-keys' || url === '/api/v1/dalton/team-credentials/api-keys') {
@@ -1288,6 +1290,8 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
         null,
         [],
         (p) => p,
+        'everflow',
+        ['gemini-4-neon-high-oauth'],
       ),
     ).toBe('gemini-4-neon-high-oauth');
 

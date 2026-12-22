@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture'; // DALTON-HOOK(team-model-catalog)
 import { defaultChoices, type DefaultChoicesInput } from '../defaultChoices';
 import { connectedModel } from '../connectedDefault';
 // DALTON-HOOK(antigravity-series): buildSeriesCatalog helper for series tests
@@ -276,6 +277,9 @@ describe('defaultChoices Antigravity series collapsing', () => {
   it('shows curated Neon primary and recommends Helium -low for background even when Helium default_effort is high', () => {
     const choices = defaultChoices(input({
       dalton: true,
+      // DALTON-HOOK(team-model-catalog): the curated list comes from the server
+      daltonSetupCandidates: CURATED_SETUP_RESPONSE.dalton_setup_candidates,
+      daltonSetupFallbacks: CURATED_SETUP_RESPONSE.dalton_setup_fallbacks,
       offered: antigravityOffered,
       slotModels: antigravityOffered['antigravity-oauth'].models,
       ownProviders: ['antigravity-oauth'],
@@ -292,6 +296,9 @@ describe('defaultChoices Antigravity series collapsing', () => {
   it('preserves a saved variant in initial while keeping its series folded to a single card', () => {
     const choices = defaultChoices(input({
       dalton: true,
+      // DALTON-HOOK(team-model-catalog): the curated list comes from the server
+      daltonSetupCandidates: CURATED_SETUP_RESPONSE.dalton_setup_candidates,
+      daltonSetupFallbacks: CURATED_SETUP_RESPONSE.dalton_setup_fallbacks,
       offered: antigravityOffered,
       slotModels: antigravityOffered['antigravity-oauth'].models,
       ownProviders: ['antigravity-oauth'],

@@ -1,6 +1,7 @@
 // DALTON-HOOK(dalton-setup): app-shell onboarding route coverage across all four Dalton team-model states
 import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ApiResponse, RequestConfig, api as ApiClient } from '@/api/client';
 import type { AvailableModels } from '@/api/model';
@@ -142,6 +143,7 @@ vi.mock('@/api/client', async (importOriginal) => {
             tier: 0,
           },
         },
+        ...CURATED_SETUP_RESPONSE,
         system_defaults: {},
         compaction_profiles: {},
         search_providers: {},

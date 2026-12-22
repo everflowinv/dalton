@@ -442,7 +442,7 @@ sequenceDiagram
    - 发起保存的管理员会话立即失效本地 `queryKeys.models.all` 与 `queryKeys.providerModels.all`；
    - 其他在线成员会话：在 `web/src/hooks/useModels.ts:9-17`（及 `useTeamModelsAvailable.ts:54-60`）中同时配置 `staleTime: 5 * 60_000`、**`refetchInterval: 5 * 60_000`（`refetchIntervalInBackground: false`）** 与 `refetchOnWindowFocus: true`，并由响应拦截器在收到更高 `X-Dalton-Catalog-Revision` 头或 `400 model_removed` / `model_unavailable` 时立即失效 `queryKeys.models.all`——保证即使成员页面持续停留在前台且无任何鼠标键盘交互，也在 **5 分钟上限内由定时器主动拉取更新**，有交互或切回窗口时即时同步。
 2. **首次引导全入口同版本对齐与空精选兜底**：
-   - `GET /api/v1/models` 按同一 `catalog_revision = R` 取团队 `curated_setup`（未设置时取默认 5 项 `DALTON_SETUP_CANDIDATES`），剔除版本 `R` 中已退役或 `visible == False` 的模型（Core 同步剔除 `tool_calling == False`），输出 `dalton_setup_candidates` 与 `dalton_curated_providers`；
+   - `GET /api/v1/models` 按同一 `catalog_revision = R` 取团队 `curated_setup`（未设置时取 `src/dalton/llm/native_overlay.json` 的 `curated_setup_defaults`），剔除版本 `R` 中已退役或 `visible == False` 的模型（Core 同步剔除 `tool_calling == False`），输出 `dalton_setup_candidates`、`dalton_setup_fallbacks`（首选不可用时的替补，来自同文件 `curated_setup_fallbacks`）与 `dalton_curated_providers`；
    - 前端 `useSetupFacts.ts:57-65`、`setupSteps.ts:18-22`、`useTeamModelsAvailable.ts:54-90`、`daltonTeamModelsCheck.ts:11`、`defaultChoices.ts:305-332` 与 `daltonSetup.ts:280-361` 统一消费该服务端字段；
    - 精选候选全部隐藏或退役时：Everflow 保持严格精选策略（`hasAvailableDaltonModels = false`，引导停留在 `/setup/model` 并提示联系管理员；管理端隐藏/退役最后一个可见精选前弹出风险确认）；Core 自动回退至 `resolveDaltonCoreFallbackModels`（`daltonSetup.ts:308-360`）。
 3. **预算与账单显示联动**：`/api/v1/dalton/budget/today` 优先汇总每笔调用已落库的 `cost`、`notional_cost` 与 `pricing_provider`，新增变体显示名从当前 `CompiledCatalog` 解析。

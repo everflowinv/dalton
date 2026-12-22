@@ -2028,6 +2028,9 @@
     "gpt-6.3-astra-oauth",
     "gpt-6.2-sol-oauth"
   ],
+  "curated_setup_fallbacks": {
+    "claude-opus-5-6-oauth": "claude-opus-5-5-medium-oauth"
+  },
   "retired": [
     {
       "key": "grok-4.6-oauth",

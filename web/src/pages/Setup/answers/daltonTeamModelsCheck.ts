@@ -461,6 +461,7 @@ export async function checkDaltonTeamModelsAvailable({
       rejectedProviders,
       modelsData.dalton_profile,
       modelsData.dalton_setup_candidates,
+      modelsData.dalton_setup_fallbacks,
     ),
     rejectedProviders,
   };

@@ -29,26 +29,6 @@ export const DALTON_DEFAULT_MODEL = 'gemini-4-neon-high-oauth';
 /** Recommended background model for Dalton deployments (background slot runs at fixed low effort). */
 export const DALTON_BACKGROUND_MODEL = 'gemini-helium-low-oauth';
 
-export interface DaltonCandidateEntry {
-  /** Preferred model key for this slot. */
-  primary: string;
-  /** Optional fallback model key used when `primary` is unavailable to the current member. */
-  fallback?: string;
-}
-
-/**
- * Fixed ordered candidate list for Dalton's `/setup/default` model picker (and
- * Customize routing dropdowns). Only entries actually available to the member
- * are shown, preserving this exact order.
- */
-export const DALTON_SETUP_CANDIDATES: readonly DaltonCandidateEntry[] = [
-  { primary: 'gemini-4-neon-high-oauth' },
-  { primary: 'gemini-4-carbon-medium-oauth' },
-  { primary: 'claude-opus-5-6-oauth', fallback: 'claude-opus-5-5-medium-oauth' },
-  { primary: 'gpt-6.3-astra-oauth' },
-  { primary: 'gpt-6.2-sol-oauth' },
-];
-
 export type DaltonDeploymentProfile = 'everflow' | 'core';
 
 /** The deployment form, resolved in one place (`config/publicConfig.ts`). */
@@ -109,6 +89,8 @@ export interface DaltonSetupFilterOptions {
   metadata?: Record<string, DaltonModelMeta | undefined>;
   /** Version-aligned curated setup candidate list returned by `GET /api/v1/models` (`dalton_setup_candidates`). */
   serverCandidates?: readonly string[] | null;
+  /** Version-aligned fallback map (primary -> fallback) returned by `GET /api/v1/models` (`dalton_setup_fallbacks`). */
+  serverFallbacks?: Readonly<Record<string, string>> | null;
 }
 
 const ratingScore = (value: number | undefined): number =>
@@ -260,21 +242,10 @@ export async function probeDaltonCustomProviderModels(
   }
 }
 
-const CURATED_FALLBACK_BY_PRIMARY: ReadonlyMap<string, string> = new Map(
-  DALTON_SETUP_CANDIDATES
-    .filter((entry): entry is { primary: string; fallback: string } => Boolean(entry.fallback))
-    .map((entry) => [entry.primary, entry.fallback]),
-);
-
 /**
  * Resolve curated setup candidates against the member's currently available
- * models.
- *
- * When `serverCandidates` (from `GET /api/v1/models` `dalton_setup_candidates`)
- * is provided (including an empty `[]` when all curated models were hidden or
- * retired), it is authoritative and replaces the static `DALTON_SETUP_CANDIDATES`
- * list so setup admission and recommendations stay aligned with the compiled
- * catalog revision.
+ * models using the server-provided `serverCandidates` list (and optional
+ * `serverFallbacks` map). Missing or empty `serverCandidates` resolves to `[]`.
  *
  * - Everflow: preserves strict curated ordering (`[]` when none is available).
  * - Core: excludes curated candidates explicitly marked `tool_calling === false`.
@@ -284,7 +255,9 @@ export function resolveDaltonSetupCandidates(
   metadata?: Record<string, DaltonModelMeta | undefined>,
   profile?: string | null,
   serverCandidates?: readonly string[] | null,
+  serverFallbacks?: Readonly<Record<string, string>> | null,
 ): string[] {
+  if (!Array.isArray(serverCandidates) || serverCandidates.length === 0) return [];
   const set = available instanceof Set ? available : new Set(available);
   const core = isCoreDaltonProfile(profile);
   const eligible = (model: string): boolean =>
@@ -292,29 +265,18 @@ export function resolveDaltonSetupCandidates(
   const out: string[] = [];
   const seen = new Set<string>();
 
-  if (Array.isArray(serverCandidates)) {
-    for (const model of serverCandidates) {
-      if (eligible(model)) {
-        if (!seen.has(model)) {
-          seen.add(model);
-          out.push(model);
-        }
-      } else {
-        const fallback = CURATED_FALLBACK_BY_PRIMARY.get(model);
-        if (fallback && eligible(fallback) && !seen.has(fallback)) {
-          seen.add(fallback);
-          out.push(fallback);
-        }
+  for (const model of serverCandidates) {
+    if (eligible(model)) {
+      if (!seen.has(model)) {
+        seen.add(model);
+        out.push(model);
       }
-    }
-    return out;
-  }
-
-  for (const entry of DALTON_SETUP_CANDIDATES) {
-    if (eligible(entry.primary)) {
-      out.push(entry.primary);
-    } else if (entry.fallback && eligible(entry.fallback)) {
-      out.push(entry.fallback);
+    } else {
+      const fallback = serverFallbacks && Object.hasOwn(serverFallbacks, model) ? serverFallbacks[model] : undefined;
+      if (fallback && eligible(fallback) && !seen.has(fallback)) {
+        seen.add(fallback);
+        out.push(fallback);
+      }
     }
   }
   return out;
@@ -363,8 +325,8 @@ export function resolveDaltonCoreFallbackModels(
 
 /**
  * Resolve setup candidate models for Dalton:
- * - Everflow: returns `DALTON_SETUP_CANDIDATES` in fixed order (`[]` when none is available).
- * - Standalone Core: uses `DALTON_SETUP_CANDIDATES` when at least one curated model is
+ * - Everflow: returns server-curated candidates in fixed order (`[]` when none is available).
+ * - Standalone Core: uses server-curated candidates when at least one curated model is
  *   confirmed (`tool_calling === true`); otherwise returns all connected non-rejected models
  *   (confirmed first, unverified after) so displayed list and auto-selected defaults always
  *   come from the exact same candidate pool.
@@ -380,6 +342,7 @@ export function resolveDaltonSetupModels(
     options.metadata,
     options.profile,
     options.serverCandidates,
+    options.serverFallbacks,
   );
   if (!core) return curated;
   if (curated.length > 0 && curated.some((m) => isDaltonToolCallingConfirmed(options.metadata?.[m]))) {
@@ -467,8 +430,9 @@ export function pickDaltonConnectedDefault(
   metadata?: Record<string, DaltonModelMeta | undefined>,
   profile?: string | null,
   serverCandidates?: readonly string[] | null,
+  serverFallbacks?: Readonly<Record<string, string>> | null,
 ): string | null {
-  return resolveDaltonConfirmedSetupModels(offered, { profile, metadata, serverCandidates })[0] ?? null;
+  return resolveDaltonConfirmedSetupModels(offered, { profile, metadata, serverCandidates, serverFallbacks })[0] ?? null;
 }
 
 /**
@@ -498,6 +462,7 @@ export function filterDaltonCuratedModels(
     options.metadata,
     options.profile,
     options.serverCandidates,
+    options.serverFallbacks,
   );
   const useCurated =
     curated.length > 0 && (!core || curated.some((m) => isDaltonToolCallingConfirmed(options.metadata?.[m])));
@@ -669,6 +634,7 @@ export function hasAvailableDaltonModels(
   rejectedProviders?: ReadonlySet<string>,
   runtimeProfile?: string | null,
   serverCandidates?: readonly string[] | null,
+  serverFallbacks?: Readonly<Record<string, string>> | null,
 ): boolean {
   const filtered = filterDaltonProviderModels(groups, metadata, payers, dalton, rejectedProviders);
   const offered = Object.values(filtered).flatMap((p) => p.models ?? []);
@@ -678,6 +644,7 @@ export function hasAvailableDaltonModels(
       profile: runtimeProfile,
       metadata,
       serverCandidates,
+      serverFallbacks,
     }).length > 0
   );
 }

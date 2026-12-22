@@ -139,6 +139,7 @@ export default function DefaultStep() {
     dalton: isDaltonBuild,
     daltonProfile: all.rawApiResponse?.dalton_profile,
     daltonSetupCandidates: all.rawApiResponse?.dalton_setup_candidates,
+    daltonSetupFallbacks: all.rawApiResponse?.dalton_setup_fallbacks,
     seriesCatalog: all.seriesCatalog,
     selectableSeries: all.selectableSeries,
   });
@@ -346,6 +347,7 @@ function DefaultForm({
     profile: rawApiResponse?.dalton_profile,
     metadata: effectiveMetadata,
     serverCandidates: rawApiResponse?.dalton_setup_candidates,
+    serverFallbacks: rawApiResponse?.dalton_setup_fallbacks,
   });
   const deploymentBackground = systemBackground ? t('settings:autoModel', { model: name(systemBackground) }) : undefined;
   // DALTON-HOOK(standalone-core): Core Recommended card & Customize placeholder show "Follows primary model" when recommended.background is null

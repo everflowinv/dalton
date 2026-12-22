@@ -1,11 +1,11 @@
 // DALTON-HOOK(dalton-setup): unit tests for Dalton setup candidate list and background defaults
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CURATED_SETUP_RESPONSE } from '@/pages/Setup/__tests__/curatedSetupFixture';
 import {
   applyDaltonProviderToolProbes,
   DALTON_BACKGROUND_MODEL,
   DALTON_BACKGROUND_SERIES,
   DALTON_DEFAULT_MODEL,
-  DALTON_SETUP_CANDIDATES,
   filterDaltonCuratedModels,
   getDaltonModelStepConfig,
   hasAvailableDaltonModels,
@@ -26,7 +26,12 @@ import {
 } from '@/config/daltonSetup';
 import { buildSeriesCatalog } from '@/lib/antigravitySeries';
 import { defaultChoices } from '../defaultChoices';
-import { DALTON_CURATED_PROVIDERS } from '../setupSteps';
+import { resolveDaltonCuratedProviders } from '../setupSteps';
+
+// Simulated backend `/api/v1/models` curated setup fields.
+const SERVER_CANDIDATES = CURATED_SETUP_RESPONSE.dalton_setup_candidates;
+const SERVER_FALLBACKS = CURATED_SETUP_RESPONSE.dalton_setup_fallbacks;
+const SERVER_CURATED_PROVIDERS = resolveDaltonCuratedProviders(CURATED_SETUP_RESPONSE.dalton_curated_providers);
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -36,7 +41,6 @@ describe('daltonSetup candidate list & background defaults', () => {
   it('uses neon-high as default and helium-low as recommended background', () => {
     expect(DALTON_DEFAULT_MODEL).toBe('gemini-4-neon-high-oauth');
     expect(DALTON_BACKGROUND_MODEL).toBe('gemini-helium-low-oauth');
-    expect(DALTON_SETUP_CANDIDATES).toHaveLength(5);
   });
 
   it('returns all 5 curated candidates in exact fixed order when all are available', () => {
@@ -50,7 +54,7 @@ describe('daltonSetup candidate list & background defaults', () => {
       'gemini-4-neon-high-oauth',
       'claude-sonnet-5-5-high-oauth',
     ];
-    expect(resolveDaltonSetupCandidates(available)).toEqual([
+    expect(resolveDaltonSetupCandidates(available, undefined, undefined, SERVER_CANDIDATES, SERVER_FALLBACKS)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
       'claude-opus-5-6-oauth',
@@ -67,7 +71,7 @@ describe('daltonSetup candidate list & background defaults', () => {
       'gpt-6.3-astra-oauth',
       'gpt-6.2-sol-oauth',
     ];
-    expect(resolveDaltonSetupCandidates(available)).toEqual([
+    expect(resolveDaltonSetupCandidates(available, undefined, undefined, SERVER_CANDIDATES, SERVER_FALLBACKS)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
       'claude-opus-5-5-medium-oauth',
@@ -82,10 +86,22 @@ describe('daltonSetup candidate list & background defaults', () => {
       'gemini-4-neon-high-oauth',
       'gemini-4-hydrogen-low-oauth',
     ];
-    expect(resolveDaltonSetupCandidates(available)).toEqual([
+    expect(resolveDaltonSetupCandidates(available, undefined, undefined, SERVER_CANDIDATES, SERVER_FALLBACKS)).toEqual([
       'gemini-4-neon-high-oauth',
       'gpt-6.2-sol-oauth',
     ]);
+  });
+
+  it('treats omitted server candidates as empty list (no static fallback table)', () => {
+    const available = ['gemini-4-neon-high-oauth', 'openai-gpt-5'];
+    expect(resolveDaltonSetupCandidates(available)).toEqual([]);
+    expect(resolveDaltonSetupCandidates(available, undefined, 'everflow', null)).toEqual([]);
+    expect(
+      resolveDaltonSetupModels(available, { profile: 'core', metadata: { 'openai-gpt-5': { tool_calling: true } } }),
+    ).toEqual(['openai-gpt-5', 'gemini-4-neon-high-oauth']);
+    expect(
+      resolveDaltonConfirmedSetupModels(available, { profile: 'core', metadata: { 'openai-gpt-5': { tool_calling: true } } }),
+    ).toEqual(['openai-gpt-5']);
   });
 
   it('resolves background series to -low even when the series default_effort is high', () => {
@@ -127,6 +143,7 @@ describe('daltonSetup candidate list & background defaults', () => {
         },
       },
       true,
+      { serverCandidates: SERVER_CANDIDATES, serverFallbacks: SERVER_FALLBACKS },
     );
     expect(Object.keys(curated)).toEqual(['antigravity-oauth', 'claude-oauth', 'codex-oauth']);
     expect(Object.values(curated).flatMap((g) => g.models ?? [])).toEqual([
@@ -206,6 +223,8 @@ describe('daltonSetup candidate list & background defaults', () => {
       systemBackground: null,
       preferred: null,
       dalton: true,
+      daltonSetupCandidates: SERVER_CANDIDATES,
+      daltonSetupFallbacks: SERVER_FALLBACKS,
     });
 
     expect(result.list).toEqual([
@@ -240,8 +259,8 @@ describe('daltonSetup candidate list & background defaults', () => {
       'gemini-4-hydrogen-low-oauth': 'subscription:antigravity-oauth' as const,
     };
 
-    expect(filterDaltonCuratedModels(nonCuratedGroups, true)).toEqual({});
-    expect(hasAvailableDaltonModels(nonCuratedGroups, meta, payers, true)).toBe(false);
+    expect(filterDaltonCuratedModels(nonCuratedGroups, true, { serverCandidates: SERVER_CANDIDATES, serverFallbacks: SERVER_FALLBACKS })).toEqual({});
+    expect(hasAvailableDaltonModels(nonCuratedGroups, meta, payers, true, undefined, undefined, SERVER_CANDIDATES, SERVER_FALLBACKS)).toBe(false);
     expect(hasAvailableDaltonModels(nonCuratedGroups, meta, payers, false)).toBe(true);
 
     const choices = defaultChoices({
@@ -257,6 +276,8 @@ describe('daltonSetup candidate list & background defaults', () => {
       systemBackground: 'gemini-4-hydrogen-low-oauth',
       preferred: 'gpt-5',
       dalton: true,
+      daltonSetupCandidates: SERVER_CANDIDATES,
+      daltonSetupFallbacks: SERVER_FALLBACKS,
     });
     expect(choices).toEqual({
       list: [],
@@ -270,15 +291,9 @@ describe('daltonSetup candidate list & background defaults', () => {
     });
   });
 
-  it('restricts Dalton curated providers to subscriptions that can supply the 5 fixed candidates', () => {
-    expect([...DALTON_CURATED_PROVIDERS].sort()).toEqual([
-      'antigravity-oauth',
-      'claude-oauth',
-      'codex-oauth',
-    ]);
-    expect(DALTON_CURATED_PROVIDERS.has('openai')).toBe(false);
-    expect(DALTON_CURATED_PROVIDERS.has('xai-oauth')).toBe(false);
-    expect(DALTON_CURATED_PROVIDERS.has('muse-oauth')).toBe(false);
+  it('returns empty set when server curated providers are omitted', () => {
+    expect(resolveDaltonCuratedProviders(undefined).size).toBe(0);
+    expect(resolveDaltonCuratedProviders(null).size).toBe(0);
   });
 });
 
@@ -289,13 +304,13 @@ describe('standalone-core profile gating in daltonSetup', () => {
     expect(resolveDaltonProfile()).toBe('everflow');
     expect(isCoreDaltonProfile()).toBe(false);
     expect(isDaltonCuratedOnly(true)).toBe(true);
-    expect(isDaltonSetupProviderAllowed('openai', DALTON_CURATED_PROVIDERS)).toBe(false);
+    expect(isDaltonSetupProviderAllowed('openai', SERVER_CURATED_PROVIDERS)).toBe(false);
 
     expect(resolveDaltonProfile('core')).toBe('core');
     expect(isCoreDaltonProfile('core')).toBe(true);
     expect(isDaltonCuratedOnly(true, 'core')).toBe(false);
-    expect(isDaltonSetupProviderAllowed('openai', DALTON_CURATED_PROVIDERS, 'core')).toBe(true);
-    expect(isDaltonSetupProviderAllowed('my-gateway', DALTON_CURATED_PROVIDERS, 'core')).toBe(true);
+    expect(isDaltonSetupProviderAllowed('openai', SERVER_CURATED_PROVIDERS, 'core')).toBe(true);
+    expect(isDaltonSetupProviderAllowed('my-gateway', SERVER_CURATED_PROVIDERS, 'core')).toBe(true);
 
     // Build-time fallback when runtime dalton_profile is omitted.
     vi.stubEnv('VITE_DALTON_PROFILE', 'core');
@@ -475,15 +490,25 @@ describe('standalone-core profile gating in daltonSetup', () => {
       'gpt-6.2-sol-oauth': { provider: 'codex-oauth', tool_calling: false },
       'gpt-5': { provider: 'openai', tool_calling: true },
     };
-    // Everflow preserves its original 5 curated rules (does not drop gpt-6.2-sol-oauth).
-    const efCurated = filterDaltonCuratedModels(mixedGroups, true, { profile: 'everflow', metadata: meta });
+    // Everflow preserves its original curated rules from server candidates (does not drop gpt-6.2-sol-oauth).
+    const efCurated = filterDaltonCuratedModels(mixedGroups, true, {
+      profile: 'everflow',
+      metadata: meta,
+      serverCandidates: SERVER_CANDIDATES,
+      serverFallbacks: SERVER_FALLBACKS,
+    });
     expect(Object.values(efCurated).flatMap((g) => g.models ?? [])).toEqual([
       'gemini-4-neon-high-oauth',
       'gpt-6.2-sol-oauth',
     ]);
 
     // Core drops tool_calling === false curated model and excludes tool_calling === false Helium from background.
-    const coreCurated = filterDaltonCuratedModels(mixedGroups, true, { profile: 'core', metadata: meta });
+    const coreCurated = filterDaltonCuratedModels(mixedGroups, true, {
+      profile: 'core',
+      metadata: meta,
+      serverCandidates: SERVER_CANDIDATES,
+      serverFallbacks: SERVER_FALLBACKS,
+    });
     expect(Object.keys(coreCurated)).toEqual(['antigravity-oauth']);
     expect(Object.values(coreCurated).flatMap((g) => g.models ?? [])).toEqual(['gemini-4-neon-high-oauth']);
 
@@ -545,12 +570,12 @@ describe('standalone-core profile gating in daltonSetup', () => {
       daltonProfile: 'everflow',
       ownKeys: true,
       configured: new Set(['openai']),
-      curatedProviders: DALTON_CURATED_PROVIDERS,
+      curatedProviders: SERVER_CURATED_PROVIDERS,
     });
     expect(efCfg.curatedOnly).toBe(true);
     expect(efCfg.showPlanGroups).toBe(false);
     expect(efCfg.showApiKeyLink).toBe(false);
-    expect(efCfg.allowedSignIns).toBe(DALTON_CURATED_PROVIDERS);
+    expect(efCfg.allowedSignIns).toBe(SERVER_CURATED_PROVIDERS);
     expect(efCfg.canContinue).toBe(false);
 
     const coreCfg = getDaltonModelStepConfig({
@@ -558,7 +583,7 @@ describe('standalone-core profile gating in daltonSetup', () => {
       daltonProfile: 'core',
       ownKeys: true,
       configured: new Set(['openai']),
-      curatedProviders: DALTON_CURATED_PROVIDERS,
+      curatedProviders: SERVER_CURATED_PROVIDERS,
     });
     expect(coreCfg.curatedOnly).toBe(false);
     expect(coreCfg.showPlanGroups).toBe(true);
