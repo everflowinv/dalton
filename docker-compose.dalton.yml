@@ -183,8 +183,8 @@ services:
       - --
     command: ["server", "/data", "--console-address", ":9001"]
     restart: unless-stopped
-    mem_limit: ${DALTON_MINIO_MEM_LIMIT:-512m}
-    memswap_limit: ${DALTON_MINIO_MEM_LIMIT:-512m}
+    mem_limit: ${DALTON_MINIO_MEM_LIMIT:-1g}
+    memswap_limit: ${DALTON_MINIO_MEM_LIMIT:-1g}
     ports:
       - "127.0.0.1:${DALTON_MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${DALTON_MINIO_CONSOLE_PORT:-9001}:9001"
@@ -192,7 +192,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${STORAGE_ACCESS_KEY_ID:-}}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${STORAGE_SECRET_ACCESS_KEY:-}}
       MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-${DALTON_CORS_ALLOWED_ORIGINS:-}}
-      MINIO_API_STALE_UPLOADS_EXPIRY: ${MINIO_API_STALE_UPLOADS_EXPIRY:-24h}
+      MINIO_API_STALE_UPLOADS_EXPIRY: ${MINIO_API_STALE_UPLOADS_EXPIRY:-168h}
       MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL: ${MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL:-6h}
     volumes:
       - dalton-minio-data:/data

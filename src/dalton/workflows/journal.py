@@ -16,6 +16,7 @@ import logging
 import re
 import shlex
 import time
+from collections.abc import Iterable
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -1325,6 +1326,19 @@ def workflow_resume_call(task_id: str, thread_id: str | None = None) -> str:
         f"before>, resume='{task_id}') if it was launched with an inline "
         f"script (an inline script has no workflow name to pass){snapshot_note}"
     )
+
+
+def restart_resume_lines(tasks: Iterable[Any]) -> list[str]:
+    """What the turn resuming a restart is told about each workflow it stopped."""
+    from harness.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
+
+    return [
+        f"Task-{task.task_id} is a workflow: resume it with "
+        f"{workflow_resume_call(task.task_id)}, not Task, and tell the user it was "
+        "interrupted and is being resumed."
+        for task in tasks
+        if task.subagent_type == WORKFLOW_SUBAGENT_TYPE
+    ]
 
 
 async def worker_lost_failure(thread_id: str, task_id: str) -> dict[str, Any]:

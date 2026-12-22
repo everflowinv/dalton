@@ -813,7 +813,7 @@ async def require_company_scope_read_access(principal: Principal) -> None:
 
 async def require_company_write_access(principal: Principal) -> str:
     """Allow writing company tasks only for human internal/admin web sessions."""
-    if not principal.unlimited:  # web sessions only: CLI/OAuth, PAT, computer and future token kinds are refused
+    if principal.auth != "session":
         raise HTTPException(status_code=403, detail="Forbidden")
     await require_company_scope_read_access(principal)
     if is_company_system_user(principal.user_id):

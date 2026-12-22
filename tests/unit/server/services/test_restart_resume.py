@@ -224,6 +224,15 @@ def test_a_lost_computers_resume_says_the_lost_connection_paused_its_subagents()
     assert "deployment" not in message
 
 
+# DALTON-HOOK(workflow-resume): a stopped workflow is resumed through RunWorkflow
+def test_a_stopped_workflow_is_resumed_through_run_workflow():
+    message = _message(False, [_TASK, {"task_id": "wf9", "subagent_type": "workflow", "description": "Deep dive"}])
+    assert "- Task-wf9 (workflow): Deep dive" in message
+    line = next(line for line in message.splitlines() if line.startswith("Task-wf9 is a workflow"))
+    assert "RunWorkflow" in line and "wf9" in line and "tell the user" in line
+    assert "Task-abc123 is a workflow" not in message
+
+
 def test_the_resume_message_lists_the_stopped_subagents():
     message = _message(True, [_TASK, {"task_id": "def456"}])
     assert message == (
