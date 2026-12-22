@@ -551,10 +551,7 @@ class AgentBuilder:
         # Compute short thread ID for thread-scoped storage
         short_thread_id = thread_id[:8] if thread_id else ""
         # A wakeup belongs to a thread, so a build outside one has none.
-        wakeups_on = (
-            bool(thread_id)
-            and self.config.feature_enabled("wakeups")
-        )
+        wakeups_on = bool(thread_id) and self.config.feature_enabled("wakeups")
 
         preview_owner = project.workspace_id if project else None
         backend = SandboxBackend(

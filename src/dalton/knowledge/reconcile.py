@@ -200,7 +200,7 @@ async def detect_direct_edits(
     """
     eff_storage_owner = storage_owner_id or user_id
     if not skip_access_check and storage_owner_id is None:
-        await verify_workspace_access(workspace_id, user_id)
+        await verify_workspace_access(workspace_id, user_id, owner_only=True)
     profile_known = True
     try:
         profile = await resolve_workspace_profile(workspace_id)
@@ -701,7 +701,7 @@ async def apply_pending(
 ) -> dict[str, Any]:
     """Reconcile any unwritten versions and refresh ``agent.md`` at turn start (PK.5)."""
     if user_id is not None and not skip_access_check and storage_owner_id is None:
-        await verify_workspace_access(workspace_id, user_id)
+        await verify_workspace_access(workspace_id, user_id, owner_only=True)
     if backend is None:
         return {"written": 0, "alerts": []}
 

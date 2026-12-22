@@ -94,6 +94,16 @@ async def test_fork_refused_after_colleague_sharing_revoked(
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
+    )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
         side_effect=HTTPException(status_code=404, detail="Workspace not found"),
@@ -124,7 +134,12 @@ async def test_fork_refused_after_colleague_sharing_revoked(
             )
 
     assert exc_info.value.status_code == 404
-    req_ws_access.assert_awaited_once_with(WORKSPACE_ID, COLLEAGUE_ID, conn=None)
+    req_ws_access.assert_awaited_once_with(
+        {"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID, "status": "running"},
+        COLLEAGUE_ID,
+        workspace={"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID, "status": "running"},
+        conn=None,
+    )
     take_snap.assert_not_awaited()
     create_thr.assert_not_awaited()
 
@@ -140,6 +155,16 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
         dalton_settings,
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -260,7 +285,7 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
         )
 
     assert result.thread_id
-    assert req_ws_access.await_count == 2
+    assert req_ws_access.await_count == 4
     create_thr.assert_awaited_once()
     kwargs = create_thr.await_args.kwargs
     assert kwargs["user_id"] == COLLEAGUE_ID
@@ -280,6 +305,16 @@ async def test_fork_aborts_if_colleague_sharing_revoked_mid_copy(
         dalton_settings,
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -418,6 +453,16 @@ async def test_fork_admit_rejects_revoked_colleague_before_credit_gate(
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
     )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
+    )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
         side_effect=HTTPException(status_code=404, detail="Workspace not found"),
@@ -489,6 +534,7 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
     }
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
+        "shared": True,
         "cos_access": "rw",
         "web_access": "rw",
         "updated_by": OWNER_ID,
@@ -898,6 +944,7 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
     }
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
+        "shared": True,
         "cos_access": "rw",
         "web_access": "rw",
         "updated_by": OWNER_ID,
@@ -926,7 +973,7 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
                 self._one = {"tier": "internal"} if self._is_dict else ("internal",)
             elif "from users" in norm:
                 uid = str(params[-1]) if params else ""
-                self._one = dict(users_by_id[uid]) if uid in users_by_id else None
+                self._one = {**users_by_id[uid], "tier": "internal"} if uid in users_by_id else None
             elif "from workspaces" in norm:
                 self._one = dict(workspace_row)
             elif "from dalton_workspace_sharing" in norm:

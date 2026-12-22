@@ -297,7 +297,7 @@ async def can_write_bound_unit_workspaces_batch(
     """Batch-evaluate :func:`can_write_bound_unit_workspace` across many bound workspaces.
 
     Enforces the exact same authorization rules as ``_require_ws_write`` and
-    ``require_workspace_access(channel="web", need="write")``, while querying caller
+    ``require_workspace_access``, while querying caller
     membership/tier once, owner tiers/membership in batches by owner, and workspace
     sharing rows in one batch query instead of repeating ~5 queries per row.
     """

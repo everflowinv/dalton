@@ -2948,13 +2948,11 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
     from src.dalton.tools import director_tools as dt_mod
 
     ws_id = "11111111-1111-1111-1111-111111111111"
-    vwa_calls: list[tuple[str, str, str, str]] = []
+    vwa_calls: list[tuple[str, str]] = []
 
-    async def _vwa(wid, uid, *, need="read", channel="cos", conn=None):
-        vwa_calls.append((str(wid), str(uid), str(need), str(channel)))
-        if channel == "cos" and need == "write":
-            raise HTTPException(status_code=403, detail="cos read-only")
-        if channel == "web" and need == "write":
+    async def _vwa(wid, uid, *, owner_only=False):
+        vwa_calls.append((str(wid), str(uid)))
+        if dalton_settings.is_dalton_supabase_auth_enabled():
             return {"workspace_id": str(wid), "user_id": "owner-b"}
         raise HTTPException(status_code=403, detail="forbidden")
 
@@ -2968,10 +2966,7 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
         "latest_version",
         create_autospec(db_knowledge.latest_version, return_value=None),
     )
-    captured_channels: list[str] = []
-
     async def _fake_apply(**kwargs):
-        captured_channels.append(str(kwargs.get("access_channel", "cos")))
         return {"ok": True, "version": 1}
 
     orig_apply_update = knowledge_service.apply_update
@@ -2993,21 +2988,20 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
     }
     cfg = {"configurable": {"user_id": "colleague-a", "thread_id": "t-cos"}}
 
-    # G3: auth disabled -> no web fallback, fails closed 403
+    # G3: auth disabled -> fails closed 403
     monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: False)
     with pytest.raises(HTTPException) as exc_off:
         await watch_tool.ainvoke(payload, config=cfg)
     assert exc_off.value.status_code == 403
 
-    # Auth enabled: falls back to channel='web', need='write' and forwards access_channel='web'
+    # Auth enabled: single verify_workspace_access(ws_id, user_id) check
     vwa_calls.clear()
     monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
     res = json.loads(await watch_tool.ainvoke(payload, config=cfg))
     assert res["ok"] is True
-    assert captured_channels == ["web"]
-    assert ("11111111-1111-1111-1111-111111111111", "colleague-a", "write", "web") in vwa_calls
+    assert vwa_calls == [("11111111-1111-1111-1111-111111111111", "colleague-a")]
 
-    # knowledge_service.apply_update itself verifies access_channel when called with access_channel='web'
+    # apply_update itself runs the same check
     ks_vwa = create_autospec(knowledge_service.verify_workspace_access, return_value={"workspace_id": ws_id})
     monkeypatch.setattr(knowledge_service, "verify_workspace_access", ks_vwa)
     monkeypatch.setattr(
@@ -3023,7 +3017,5 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
         reason="dry",
         base_version=None,
         dry_run=True,
-        access_channel="web",
     )
-    assert ks_vwa.await_args.kwargs["channel"] == "web"
-    assert ks_vwa.await_args.kwargs["need"] == "write"
+    ks_vwa.assert_awaited_once_with(ws_id, "colleague-a")

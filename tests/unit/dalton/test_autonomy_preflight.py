@@ -5592,12 +5592,12 @@ async def test_phase1_preflight_web_write_g3_g4_and_c2_lead_gate(
     dec_off = await preflight_mod.decide(auto, "exec-g3-off")
     assert dec_off is not None and dec_off.reason == "workspace_access_denied"
 
-    # Row 4: auth enabled -> need='write', channel='web'
+    # Row 4: auth enabled -> single-switch verify_workspace_access
     monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
-    seen_calls: list[tuple[str, str, str, str]] = []
+    seen_calls: list[tuple[str, str]] = []
 
-    async def _vwa(wid, uid, *, need="read", channel="cos", conn=None):
-        seen_calls.append((wid, uid, need, channel))
+    async def _vwa(wid, uid, *, owner_only=False):
+        seen_calls.append((wid, uid))
         return ws_row
 
     monkeypatch.setattr(
@@ -5607,7 +5607,7 @@ async def test_phase1_preflight_web_write_g3_g4_and_c2_lead_gate(
     )
     verified = await preflight_mod._verify_automation_workspace_ownership(auto)
     assert verified.user_id == "colleague-a"
-    assert seen_calls == [(ws_id, "colleague-a", "write", "web")]
+    assert seen_calls == [(ws_id, "colleague-a")]
 
     # G4: ColleagueAccessRevokedError -> HTTPException(403) in preflight_check & skip in decide()
     monkeypatch.setattr(
@@ -5844,10 +5844,10 @@ async def test_phase1_schedule_helper_row5_web_access_g3_and_c2_lead_check(
 
     ws_id = "22222222-2222-2222-2222-222222222222"
     ws_row = {"workspace_id": ws_id, "user_id": "owner-b", "is_home": False}
-    seen: list[tuple[str, str, str, str]] = []
+    seen: list[tuple[str, str]] = []
 
-    async def _vwa(wid, uid, *, need="read", channel="cos", conn=None):
-        seen.append((wid, uid, need, channel))
+    async def _vwa(wid, uid, *, owner_only=False):
+        seen.append((wid, uid))
         return ws_row
 
     monkeypatch.setattr(
@@ -5865,7 +5865,7 @@ async def test_phase1_schedule_helper_row5_web_access_g3_and_c2_lead_check(
 
     monkeypatch.setattr(sched_mod, "user_automations_lock", _lock)
 
-    # list -> need="read", channel="web"
+    # list -> single-switch verify_workspace_access
     listed = await sched_mod.schedule_dalton_automation_helper(
         None,
         {},
@@ -5874,7 +5874,7 @@ async def test_phase1_schedule_helper_row5_web_access_g3_and_c2_lead_check(
         action="list",
     )
     assert listed["ok"] is True
-    assert seen[-1] == (ws_id, "colleague-a", "read", "web")
+    assert seen[-1] == (ws_id, "colleague-a")
 
     # C2: write managed earn-* task on bound unit workspace as non-lead -> not_unit_lead_analyst
     monkeypatch.setattr(dalton_settings, "is_coverage_units_enabled", lambda: True)
@@ -5903,7 +5903,7 @@ async def test_phase1_schedule_helper_row5_web_access_g3_and_c2_lead_check(
         role="chief_of_staff",
         action="upsert",
     )
-    assert seen[-1] == (ws_id, "colleague-a", "write", "web")
+    assert seen[-1] == (ws_id, "colleague-a")
     assert res_non_lead["ok"] is False
     assert res_non_lead["error"] == "not_unit_lead_analyst"
 

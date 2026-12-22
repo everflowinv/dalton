@@ -1153,23 +1153,63 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
     assert seen_res_a.last_seen_run_seq == 3
     assert stamp_mock.await_count == 1
 
-    # 4. Write endpoints still enforce thread owner (B gets 403 on A's thread)
+    # 4. stop_thread_command and feedback routes follow upstream thread_access
+    #    (anyone who can enter the workspace may stop/give feedback; here cmd-1 is 404).
     with pytest.raises(HTTPException) as exc_stop:
         await threads_commands.stop_thread_command(
             thread_id, "cmd-1", x_user_id="u-internal-b"
         )
-    assert exc_stop.value.status_code == 403
+    assert exc_stop.value.status_code == 404
 
-    with pytest.raises(HTTPException) as exc_fb_post:
-        await threads_feedback.submit_feedback(
-            thread_id,
-            FeedbackRequest(turn_index=0, rating="thumbs_up"),
-            x_user_id="u-internal-b",
-            background=BackgroundTasks(),
-        )
-    assert exc_fb_post.value.status_code == 403
+    from datetime import UTC, datetime
+    from src.server.database.conversation import senders as conv_senders
+    from src.server.services.feedback import NotFound as FeedbackNotFound
 
-    # DALTON-HOOK(colleague-dispatch): upstream #748 follow-up and delete feedback routes also enforce thread owner.
+    monkeypatch.setattr(
+        conv_senders,
+        "turn_sender",
+        create_autospec(conv_senders.turn_sender, return_value="u-internal-a"),
+    )
+
+    monkeypatch.setattr(
+        threads_read,
+        "get_thread_metadata",
+        create_autospec(threads_read.get_thread_metadata, return_value={}),
+    )
+    fake_fb_row = {
+        "conversation_feedback_id": str(uuid4()),
+        "turn_index": 0,
+        "rating": "thumbs_up",
+        "issue_categories": [],
+        "comment": None,
+        "consent_human_review": False,
+        "report_status": None,
+        "note": None,
+        "created_at": datetime.now(UTC),
+        "updated_at": datetime.now(UTC),
+    }
+    monkeypatch.setattr(
+        threads_feedback.ratings,
+        "submit",
+        create_autospec(
+            threads_feedback.ratings.submit, return_value=(fake_fb_row, None)
+        ),
+    )
+    monkeypatch.setattr(
+        threads_feedback.ratings,
+        "remove",
+        create_autospec(
+            threads_feedback.ratings.remove, side_effect=FeedbackNotFound()
+        ),
+    )
+    fb_post_res = await threads_feedback.submit_feedback(
+        thread_id,
+        FeedbackRequest(turn_index=0, rating="thumbs_up"),
+        x_user_id="u-internal-b",
+        background=BackgroundTasks(),
+    )
+    assert fb_post_res.rating == "thumbs_up"
+
     with pytest.raises(HTTPException) as exc_fb_followup:
         await threads_feedback.follow_up_feedback(
             thread_id,
@@ -1186,7 +1226,7 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
             x_user_id="u-internal-b",
             background=BackgroundTasks(),
         )
-    assert exc_fb_del.value.status_code == 403
+    assert exc_fb_del.value.status_code == 404
 
 
 def test_lifecycle_fields_clamps_last_seen_run_seq_for_non_creator() -> None:

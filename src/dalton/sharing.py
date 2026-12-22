@@ -1316,7 +1316,7 @@ async def check_borrowed_thread_readable(
     - Outside Dalton multiuser auth: delegates directly to ``upstream_access`` (``thread_access``).
     - Under Dalton multiuser auth (``supabase`` / ``local``): upstream shared-workspace
       holders use ``upstream_access``; Dalton workspaces reuse
-      ``require_thread_access(..., channel="web", need="read")`` (covering thread owner,
+      ``require_thread_access(..., need="read")`` (covering thread owner,
       workspace owner, and colleague read access).
     """
     from src.server.database.shared_workspaces import is_holder

@@ -674,7 +674,7 @@ async def list_unclassified_workspaces(user_id: str) -> list[dict[str, Any]]:
 
 
 async def list_bindable_workspaces(user_id: str) -> list[dict[str, Any]]:
-    """Workspaces the caller can write on web (own U colleague ``web_access='rw'``), unbound and non-duplicate."""
+    """Workspaces the caller can access (own U colleague ``shared=True``), unbound and non-duplicate."""
     own_unbound = await list_unclassified_workspaces(user_id)
     out: list[dict[str, Any]] = [
         {

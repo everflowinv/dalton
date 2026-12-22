@@ -1144,9 +1144,7 @@ async def run_check_draft(
     if not user_id or not str(user_id).strip():
         raise ValueError("user_id is required")
     user_id = str(user_id).strip()
-    await verify_workspace_access(
-        workspace_id, user_id, need="write", channel="cos"
-    )
+    await verify_workspace_access(workspace_id, user_id)
     if backend is None:
         return {"ok": False, "message": "ERROR: filesystem backend is unavailable."}
 
@@ -1547,9 +1545,7 @@ async def _run_publish_state_machine(
     if not user_id or not str(user_id).strip():
         raise ValueError("user_id is required")
     user_id = str(user_id).strip()
-    ws_row = await verify_workspace_access(
-        workspace_id, user_id, need="write", channel="cos"
-    )
+    ws_row = await verify_workspace_access(workspace_id, user_id)
     # A colleague with workspace write access may run the publish state machine,
     # but every ownership field it writes (request row, publication row, agenda
     # handoff, thesis.official) belongs to the workspace owner; `user_id` below

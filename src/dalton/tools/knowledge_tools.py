@@ -563,9 +563,7 @@ def create_knowledge_tools(
         if target_owner_id != task_owner_id:
             return _ANALYST_CROSS_WS_VERDICT_REFUSAL, None, None
 
-        await verify_workspace_access(
-            canonical_target, task_owner_id, need="write", channel="cos"
-        )
+        await verify_workspace_access(canonical_target, task_owner_id)
 
         proxy_from: dict[str, Any] = {
             "workspace_id": w_cur,
@@ -630,9 +628,7 @@ def create_knowledge_tools(
                 admitted_ws_id and canonical_target == admitted_ws_id
             )
             if not already_admitted:
-                await verify_workspace_access(
-                    canonical_target, user_id, need="write", channel="cos"
-                )
+                await verify_workspace_access(canonical_target, user_id)
             return None, None, None
         if is_cross_ws:
             if allow_cross_workspace_verdict:
@@ -649,7 +645,7 @@ def create_knowledge_tools(
             try:
                 await verify_workspace_access(canonical_target, user_id)
             except HTTPException as exc:
-                if exc.status_code == 404:
+                if exc.status_code in (403, 404):
                     raise HTTPException(
                         status_code=404, detail="Workspace not found"
                     ) from None
@@ -682,9 +678,9 @@ def create_knowledge_tools(
         cfg_workspace_id: str | None,
         config: RunnableConfig,
     ) -> tuple[bool, str | None]:
-        from src.dalton.sharing import _sharing_auth_enabled
+        from src.dalton.settings import is_dalton_sharing_auth_enabled
 
-        if not _sharing_auth_enabled():
+        if not is_dalton_sharing_auth_enabled():
             await verify_workspace_access(target_ws_id, user_id)
             return False, None
         from src.dalton.access_tiers import (
@@ -794,7 +790,7 @@ def create_knowledge_tools(
 
         # When writing to the turn's already-admitted workspace, skip redundant
         # inner access checks so a mid-turn revocation does not break an in-flight
-        # turn; cross-workspace writes (e.g. from Home) still check channel="cos".
+        # turn; cross-workspace writes (e.g. from Home) still check sharing access.
         if is_analyst:
             refusal, _, _ = await _verify_analyst_write(
                 user_id=user_id,
@@ -809,9 +805,7 @@ def create_knowledge_tools(
         else:
             already_admitted = bool(admitted_ws_id and target_ws_id == admitted_ws_id)
             if not already_admitted:
-                await verify_workspace_access(
-                    target_ws_id, user_id, need="write", channel="cos"
-                )
+                await verify_workspace_access(target_ws_id, user_id)
         eff_backend = (
             filesystem_backend if target_ws_id == canonical_cfg_ws else None
         )
@@ -925,9 +919,7 @@ def create_knowledge_tools(
         else:
             already_admitted = bool(admitted_ws_id and target_ws_id == admitted_ws_id)
             if not already_admitted:
-                await verify_workspace_access(
-                    target_ws_id, user_id, need="write", channel="cos"
-                )
+                await verify_workspace_access(target_ws_id, user_id)
         refs = extract_verdict_signal_refs(verdict)
         if refs:
             from src.dalton.database import watch as watch_db
@@ -1069,9 +1061,7 @@ def create_knowledge_tools(
             if read_refusal:
                 return read_refusal
         else:
-            await verify_workspace_access(
-                target_ws_id, user_id, need="read", channel="cos"
-            )
+            await verify_workspace_access(target_ws_id, user_id)
         cleaned_doc = str(doc or "all").strip().lower()
         safe_limit = max(1, min(100, int(limit or 20)))
 

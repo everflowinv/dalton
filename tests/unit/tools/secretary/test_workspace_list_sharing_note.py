@@ -72,19 +72,19 @@ def _payload(command) -> dict[str, Any]:
 async def test_colleague_workspaces_come_with_read_only_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """有同事共享工作区时，列表带说明：只能 list/read（rw 可写文件），不能派发。"""
+    """有同事共享工作区时，列表带说明：可读写文件并可用 delegate_to_analyst 派发任务。"""
     _install_list_seams(
         monkeypatch,
         colleague_workspaces=[
-            {"workspace_id": "ws-colleague", "name": "RW 实验仓", "cos_access": "rw"}
+            {"workspace_id": "ws-colleague", "name": "RW 实验仓", "shared": True, "cos_access": "rw"}
         ],
     )
     payload = _payload(await workspaces_list("u-1", "tc-1"))
     assert payload["success"] is True
     note = payload.get("colleague_workspaces_note")
     assert note and "delegate_to_analyst" in note
-    assert "不能向同事的工作区派发" in note
-    assert "新建工作区" in note
+    assert "已开放共享，可读写" in note
+    assert "copy_file" in note
 
 
 @pytest.mark.asyncio

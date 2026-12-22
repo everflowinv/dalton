@@ -1154,7 +1154,7 @@ class TestKnowledgeToolsRoleScope:
         assert exc_404.value.status_code == 404
         assert exc_404.value.detail == "Workspace not found"
 
-        # 2b) Legacy 403 on write currently propagates from knowledge_tools (404 unified when require_workspace_access returns 404)
+        # 2b) Legacy 403 on write also unifies to 404 Workspace not found
         monkeypatch.setattr(
             kt_mod,
             "verify_workspace_access",
@@ -1163,7 +1163,7 @@ class TestKnowledgeToolsRoleScope:
                 side_effect=HTTPException(status_code=403, detail="Forbidden"),
             ),
         )
-        with pytest.raises(HTTPException) as exc_403_b:
+        with pytest.raises(HTTPException) as exc_404_b:
             await _invoke_tool(
                 k_update,
                 {"doc": "thesis", "ops": [], "reason": "test"},
@@ -1176,7 +1176,8 @@ class TestKnowledgeToolsRoleScope:
                     }
                 },
             )
-        assert exc_403_b.value.status_code == 403
+        assert exc_404_b.value.status_code == 404
+        assert exc_404_b.value.detail == "Workspace not found"
 
         # 3) Same for knowledge_append_verdict
         res_v_other_msg = await _invoke_tool(

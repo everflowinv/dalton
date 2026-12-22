@@ -401,9 +401,7 @@ async def test_analyst_cross_workspace_verdict_allowed_when_declared_and_verifie
         execution_id=_EXEC_RUNNING_UUID,
         continues_run_id=None,
     )
-    verify_spy.assert_awaited_once_with(
-        _DST_WS_UUID, _OWNER_ID, need="write", channel="cos"
-    )
+    verify_spy.assert_awaited_once_with(_DST_WS_UUID, _OWNER_ID)
     append_kwargs = append_spy.await_args.kwargs
     assert append_kwargs["workspace_id"] == _DST_WS_UUID
     assert append_kwargs["backend"] is None

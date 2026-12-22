@@ -215,7 +215,7 @@ async def _verify_workspace_access(workspace_id: str, user_id: str) -> dict[str,
     """Verify that ``workspace_id`` belongs to ``user_id`` fail-closed (G2 #2, R4-8, R5-1, P0J §8.1 #14)."""
     from src.dalton.auth import verify_workspace_access
 
-    return await verify_workspace_access(workspace_id, user_id)
+    return await verify_workspace_access(workspace_id, user_id, owner_only=True)
 
 
 # ---------------------------------------------------------------------------

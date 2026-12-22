@@ -329,7 +329,7 @@ async def actor_can_write_workspace(user_id: str, workspace_id: str) -> bool:
     from src.dalton.sharing import OwnerTierUnavailable
 
     try:
-        await verify_workspace_access(workspace_id, user_id, need="write", channel="cos")
+        await verify_workspace_access(workspace_id, user_id)
     except OwnerTierUnavailable:
         raise
     except HTTPException as exc:

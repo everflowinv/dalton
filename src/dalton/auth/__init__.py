@@ -775,15 +775,17 @@ def is_dalton_service_request(sent_token: str, configured_token: str) -> bool:
 async def verify_workspace_access(
     workspace_id: str,
     user_id: str,
-    need: str | None = None,
-    channel: str | None = None,
+    *,
+    owner_only: bool = False,
 ) -> dict[str, Any]:
     """Verify that ``workspace_id`` exists and ``user_id`` has access fail-closed via ``get_workspace``.
 
-    - Default (``need=None, channel=None``): strict owner check (raises 403 when ``workspace.user_id != user_id``).
-    - When ``need`` ('read' | 'write') or ``channel`` ('cos' | 'web') is passed and Dalton Supabase auth is enabled,
-      non-owner team members are checked against ``dalton_workspace_sharing`` via ``require_workspace_access``.
-    - Raises HTTP 404 when ``workspace_id`` is empty/``home`` or the workspace row does not exist (or is ``hidden``).
+    - Default (``owner_only=False``): owner is always allowed; non-owners go through
+      ``sharing.require_workspace_access`` (single ``shared`` switch rule) when Dalton
+      multi-user auth is enabled, otherwise strict 403.
+    - ``owner_only=True``: strict owner check (raises 403 when ``workspace.user_id != user_id``).
+    - ``home_stand_in`` workspaces always raise HTTP 404 to non-owners.
+    - Raises HTTP 404 when ``workspace_id`` is empty/``home`` or the workspace row does not exist (or is unshared).
     - Raises HTTP 503 (fail-closed) when querying the workspace table raises an exception.
     """
     cleaned_ws = str(workspace_id or "").strip()
@@ -834,7 +836,7 @@ async def verify_workspace_access(
             detail=f"Workspace '{workspace_id}' not found",
         )
 
-    if (need is not None or channel is not None) and (
+    if not owner_only and (
         is_dalton_supabase_auth_enabled() or is_dalton_local_auth_enabled()
     ):
         from src.dalton.sharing import require_workspace_access

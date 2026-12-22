@@ -540,12 +540,7 @@ async def _verify_automation_workspace_ownership_web_write(
     from src.dalton.sharing import ColleagueAccessRevokedError
 
     try:
-        await verify_workspace_access(
-            workspace_id,
-            user_id,
-            need="write",
-            channel="web",
-        )
+        await verify_workspace_access(workspace_id, user_id)
     except ColleagueAccessRevokedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

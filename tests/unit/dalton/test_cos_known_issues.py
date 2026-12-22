@@ -666,9 +666,7 @@ class TestHomeStandInRefusal:
             create_autospec(orig_supabase_auth_enabled, return_value=False),
         )
         with pytest.raises(HTTPException) as exc_auth_standin:
-            await dalton_auth_mod.verify_workspace_access(
-                STAND_IN_WS_ID, COLLEAGUE_ID, need="read", channel="cos"
-            )
+            await dalton_auth_mod.verify_workspace_access(STAND_IN_WS_ID, COLLEAGUE_ID)
         assert exc_auth_standin.value.status_code == 404
         assert exc_auth_standin.value.detail == f"Workspace '{STAND_IN_WS_ID}' not found"
         # Unused import reference check: cos_mod.agent_output delegates to verify_thread_owner

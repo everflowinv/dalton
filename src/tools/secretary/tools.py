@@ -1552,7 +1552,7 @@ async def workspace_files_list_cos(
     *,
     viewer_user_ids: Sequence[str] | None = None,
 ) -> Command:
-    """List files in a workspace via Chief of Staff (`cos_access in ('ro', 'rw')`)."""
+    """List files in a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for list_files", tool_call_id)
     if err := await verify_workspace_owner(
@@ -1646,7 +1646,7 @@ async def workspace_file_read_cos(
     *,
     viewer_user_ids: Sequence[str] | None = None,
 ) -> Command:
-    """Read a file from a workspace via Chief of Staff (`cos_access in ('ro', 'rw')`)."""
+    """Read a file from a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for read_file", tool_call_id)
     if not path:
@@ -1759,7 +1759,7 @@ async def workspace_file_write_cos(
     content: str | None,
     tool_call_id: str,
 ) -> Command:
-    """Write a text file in a workspace via Chief of Staff (`cos_access == 'rw'`)."""
+    """Write a text file in a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for write_file", tool_call_id)
     if not path:
