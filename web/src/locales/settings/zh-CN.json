@@ -1058,7 +1058,7 @@
     "homeTeamMemoryLabel": "共享团队历史研究记录",
     "homeTeamMemoryDesc": "允许研究总监在跨工作区统筹时，查阅团队过往的公开研究结论与对话记录。",
     "promptSuggestionsLabel": "下一条消息建议",
-    "promptSuggestionsDesc": "每次回复后，空输入框里显示一条你可能想接着发的话，按 Tab 键（手机上点箭头）填入，点发送才会发出。每次回复多一次简短的模型调用。",
+    "promptSuggestionsDesc": "你的提问全部回答完后，空输入框里显示一条你可能想接着发的话，按 Tab 键（手机上点箭头）填入，点发送才会发出。每次提问多一次简短的模型调用。",
     "scratchpadLabel": "草稿本",
     "scratchpadDesc": "研究助手在每个对话里放临时文件，长任务随手记下要求、决定、纠正和进度，对话很长时靠它接着做。关闭后不再记笔记，长任务可能丢失早先的细节。归档对话时一并删除。",
     "wakeupsGroup": "自动跟进",
