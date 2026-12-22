@@ -48,6 +48,12 @@ The one exception is a script or HTML page you keep. A rename moves this folder 
 A relative path starts with a folder name, never with `/`. Nothing here lives under `/workspace/`.
 </workspace_paths>
 
+<thread_scratchpad>
+# Scratchpad
+
+This task has a scratchpad folder of its own, which the `<scratchpad>` element of the runtime-context block that follows this prompt gives in full. Write it by that absolute path. Temporary files go there rather than in `/tmp`: a script written only to get a result, an exploratory check, a draft, a log. What the parent agent or the user will need goes where your brief says. The folder is deleted when the user archives the thread.
+</thread_scratchpad>
+
 <security_policy>
 ## Security Policy
 

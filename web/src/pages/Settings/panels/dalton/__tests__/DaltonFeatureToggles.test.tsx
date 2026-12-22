@@ -17,7 +17,7 @@ vi.mock('../../usePreferenceWrite', () => ({
   useSaveFailureToast: () => (p: Promise<unknown>) => p,
 }));
 
-import { DaltonWakeupsToggle } from '../DaltonWakeupsToggle';
+import { DaltonFeatureToggles } from '../DaltonFeatureToggles';
 
 const SWITCH_NAME = /wakeups|唤醒/i;
 
@@ -33,7 +33,7 @@ const wakeupsFeature = (overrides: Partial<FeatureState> = {}): FeatureState => 
   ...overrides,
 });
 
-describe('DaltonWakeupsToggle', () => {
+describe('DaltonFeatureToggles', () => {
   beforeEach(() => {
     h.mutateAsync.mockReset();
     h.mutateAsync.mockResolvedValue([]);
@@ -41,7 +41,7 @@ describe('DaltonWakeupsToggle', () => {
   });
 
   it('turns wakeups on through the per-user feature override', () => {
-    renderWithProviders(<DaltonWakeupsToggle />);
+    renderWithProviders(<DaltonFeatureToggles />);
     const toggle = screen.getByRole('switch', { name: SWITCH_NAME });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
 
@@ -55,7 +55,17 @@ describe('DaltonWakeupsToggle', () => {
     ['the organization set it', [wakeupsFeature({ set_by_organization: true })]],
   ])('stays hidden when %s', (_why, features) => {
     h.features = features;
-    renderWithProviders(<DaltonWakeupsToggle />);
+    renderWithProviders(<DaltonFeatureToggles />);
     expect(screen.queryByRole('switch', { name: SWITCH_NAME })).toBeNull();
+  });
+
+  it('turns the scratchpad off through the per-user feature override', () => {
+    h.features = [wakeupsFeature({ key: 'scratchpad', gate: 'opt_out', enabled: true })];
+    renderWithProviders(<DaltonFeatureToggles />);
+    const toggle = screen.getByRole('switch', { name: /scratchpad|草稿/i });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(toggle);
+    expect(h.mutateAsync).toHaveBeenCalledWith({ key: 'scratchpad', enabled: false });
   });
 });

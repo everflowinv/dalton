@@ -28,8 +28,8 @@ import { SETTINGS } from '../sections';
 // DALTON-HOOK(settings-reorg): merge Appearance and conditional Desktop panels into General & Appearance
 import { AppearancePanel } from './AppearancePanel';
 import { DesktopPanel } from './DesktopPanel';
-// DALTON-HOOK(wakeups): the wakeups opt-in while Experiments stays hidden
-import { DaltonWakeupsToggle } from './dalton/DaltonWakeupsToggle';
+// DALTON-HOOK(feature-toggles): feature switches while Experiments stays hidden
+import { DaltonFeatureToggles } from './dalton/DaltonFeatureToggles';
 import { useSaveFailureToast } from './usePreferenceWrite';
 
 // DALTON-HOOK(mobile-web): lazy report dialog and /help documentation links for mobile GeneralPanel
@@ -121,8 +121,8 @@ export function GeneralPanel() {
         </SettingRow>
       </SettingsGroup>
 
-      {/* DALTON-HOOK(wakeups): shown only while the wakeups gate lets the person set it */}
-      <DaltonWakeupsToggle />
+      {/* DALTON-HOOK(feature-toggles): each shown only while its gate lets the person set it */}
+      <DaltonFeatureToggles />
 
       {/* Desktop only: the browser has tabs, and keeps them for these links. */}
       {isDesktopShell() && (

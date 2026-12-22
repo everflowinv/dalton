@@ -27,7 +27,7 @@ import {
 } from '@/hooks/useCapabilities';
 import { canDesktopSettings } from '@/lib/desktop';
 // DALTON-HOOK(settings-section): Dalton card visibility context and predicates (team-memory-toggle, settings-reorg entries read them) live in panels/dalton/settingsVisibility
-import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWakeupsSetting, canShowDaltonWeixinBindCard, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
+import { canShowDaltonArtifactCommentSettings, canShowDaltonCosSharingCard, canShowDaltonDiscordChannelsCard, canShowDaltonFeishuScopesCard, canShowDaltonHomeTeamMemoryCard, canShowDaltonInviteAdminCard, canShowDaltonOpsNotifyTargetsCard, canShowDaltonWeixinBindCard, DALTON_FEATURE_TOGGLE_SETTINGS, type DaltonSettingVisibilityContext } from './panels/dalton/settingsVisibility';
 import { DALTON_MEMBERS_SEARCH_ENTRIES, DALTON_TEAM_BUDGET_SEARCH_ENTRIES } from '@/lib/dalton/budgetSettings'; // DALTON-HOOK(team-budget)
 import { buildDeploymentCredentialsSearchKeywords } from './panels/dalton/deploymentCredentialsVisibility'; // DALTON-HOOK(deployment-credentials)
 import { DALTON_MCP_SETTINGS } from '@/lib/dalton/mcpSettingsEntries'; // DALTON-HOOK(mcp-gateway)
@@ -342,8 +342,7 @@ const BASE_SETTINGS = {
   pageTabs: { section: 'general', anchor: 'page-tabs', labelKey: 'settings:pageTabs', descKey: 'settings:pageTabsDesc', keywords: '顶部页面标签 页面标签 标签栏 page tabs top tabs' },
   ...DALTON_RESTORE_PAGE_TABS_SETTINGS, // DALTON-HOOK(restore-page-tabs)
   ...DALTON_PREVIEW_TEXT_SIZE_SETTINGS, // DALTON-HOOK(preview-text-size)
-  // DALTON-HOOK(wakeups): the wakeups opt-in sits in General while Experiments stays hidden
-  wakeups: { section: 'general', anchor: 'wakeups', labelKey: 'settings:dalton.wakeupsLabel', descKey: 'settings:dalton.wakeupsDesc', keywords: '唤醒 跟进 到价提醒 定时提醒 wakeups follow up price alert', visibleWhen: canShowDaltonWakeupsSetting },
+  ...DALTON_FEATURE_TOGGLE_SETTINGS, // DALTON-HOOK(feature-toggles): these switches sit in General while Experiments stays hidden
   cardStyle: { section: 'general', anchor: 'card-style', labelKey: 'settings:cardStyle', descKey: 'settings:cardStyleDesc', keywords: '卡片样式 card style' },
   notifyTurn: { section: 'general', anchor: 'notify-turn', labelKey: 'settings:desktop.notifyTurn', descKey: 'settings:desktop.notifyTurnDesc', desktopOnly: true, alsoKeys: ['settings:desktop.notificationsGroup'] },
   notifyNeedsInput: { section: 'general', anchor: 'notify-needs-input', labelKey: 'settings:desktop.notifyNeedsInput', descKey: 'settings:desktop.notifyNeedsInputDesc', desktopOnly: true, alsoKeys: ['settings:desktop.notificationsGroup'] },

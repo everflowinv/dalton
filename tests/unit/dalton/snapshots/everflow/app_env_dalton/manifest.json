@@ -660,11 +660,6 @@
         "gate": null,
         "min_tier": null
       },
-      "scratchpad": {
-        "enabled": false,
-        "gate": null,
-        "min_tier": null
-      },
       "shared_workspaces": {
         "enabled": false,
         "gate": null,

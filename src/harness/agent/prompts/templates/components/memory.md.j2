@@ -21,7 +21,7 @@ You have a persistent memory system that survives across threads and workspaces 
 {% endif %}
 {% endif %}
 {# DALTON-HOOK(prompt-compaction) #}{# DALTON-HOOK(bot-profiles) #}
-Memory（长期记忆）保存用户明确表达的长期偏好、工作方式和资源位置。{{ pcopy.memory_knowledge_clause | default("Dalton 公司观点、模型假设及事件判断写入公司知识层；") }}任务进度和临时分析写入任务记录{% if not (scratchpad_enabled | default(false)) %}（checkpoint note）{% endif %}。
+Memory（长期记忆）保存用户明确表达的长期偏好、工作方式和资源位置。{{ pcopy.memory_knowledge_clause | default("Dalton 公司观点、模型假设及事件判断写入公司知识层；") }}任务进度和临时分析写入任务记录{% if scratchpad_enabled | default(false) %}（checkpoint note）{% endif %}。
 
 ## Tiers
 

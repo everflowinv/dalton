@@ -155,10 +155,11 @@ This thread has a scratchpad folder of its own, `/home/workspace/.agents/scratch
 ## Temporary files
 
 A file is temporary when the user will not need to see it: a script written only to get a result, an exploratory check, a draft, a log. It goes in the scratchpad instead of `/tmp`, which is not backed up, or the task directory, which holds what the user will see. The deliverable, its data and the scripts worth keeping go where the task workflow and the data processing rules put them.
+A file a skill or workflow gives a path for, a draft included, goes to that path.
 
 ## Checkpoint notes
 
-Each task has a checkpoint note: `<task_name>.md` in the folder the element's `notes` attribute names, started with the request in one line. It is the middle ground between your context and `agent.md`. The conversation is summarized each time the context fills, and the summary paraphrases it; `agent.md` outlives the thread and take only what matters beyond it. The note is scoped to the task and keeps, word for word, anything significant a summary could lose: what later work will need, and what explains the work done so far.
+A task that needs one has a checkpoint note: `<task_name>.md` in the folder the element's `notes` attribute names, started with the request in one line. It is the middle ground between your context and `agent.md`. The conversation is summarized each time the context fills, and the summary paraphrases it; `agent.md` outlives the thread and take only what matters beyond it. The note is scoped to the task and keeps, word for word, anything significant a summary could lose: what later work will need, and what explains the work done so far.
 
 A short query gets no note.
 

@@ -936,6 +936,8 @@
     "cosSharingDesc": "Allow teammates' Chief of Staff to assign research tasks or follow-up questions to your workspaces.",
     "homeTeamMemoryLabel": "Shared team research history",
     "homeTeamMemoryDesc": "Allow your Chief of Staff to reference archived public research conclusions from teammates' workspaces.",
+    "scratchpadLabel": "Scratchpad",
+    "scratchpadDesc": "In each conversation, the research assistant keeps temporary files and, on long tasks, notes on your request, decisions, corrections and progress, and works from them once the conversation grows long. With it off, long tasks may lose earlier details. Archiving a conversation deletes its scratchpad.",
     "wakeupsGroup": "Follow-ups",
     "wakeupsLabel": "Let the research assistant follow up automatically (wakeups)",
     "wakeupsDesc": "When on, the research assistant automatically starts a new turn when a timed or price-level reminder triggers while the conversation is idle. Each wakeup is billed as one conversation turn. Turning it off cancels every pending reminder.",

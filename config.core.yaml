@@ -31,8 +31,6 @@ features:
     enabled: false
   claude_code_runtime:
     enabled: false
-  scratchpad:
-    enabled: false
   browser:
     enabled: false
   drive:

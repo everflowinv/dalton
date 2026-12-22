@@ -1,7 +1,7 @@
 """A workflow the agent already started survives the mid-turn rebuild of a
 stale prompt (#660, upstream 70c51bf9).
 
-Dalton runs the scratchpad off, so a mid-turn summary runs on the call that
+With the scratchpad off, a mid-turn summary runs on the call that
 crossed the threshold, keeps no turn, and hands the next call the step under
 way as a row. When that step is the one that launched a workflow, the row has
 to carry the launch's own identity — the tool call id the registry keys the
