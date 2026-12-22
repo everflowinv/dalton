@@ -3233,4 +3233,69 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
     fireEvent.click(within(mobileRow).getByText('NVIDIA Corporation Long Display Name'));
     expect(onMobileSelect).toHaveBeenCalledWith('NVDA');
   });
+
+  it('deleting a custom column keeps built-in sort_field with the same slug', async () => {
+    const customPriceCol: WatchlistCustomColumn = {
+      column_id: 'col-custom-price',
+      slug: 'price',
+      label: 'Custom Price',
+      format_type: 'number',
+      decimals: 2,
+    };
+    mocks.customColumnsList = [customPriceCol];
+    mocks.deleteCustomColumnMock.mockResolvedValueOnce({ ok: true, deleted: true });
+
+    const { QueryClient } = await import('@tanstack/react-query');
+    const setQueryDataSpy = vi.spyOn(QueryClient.prototype, 'setQueryData');
+    try {
+      renderAt(['/market']);
+      expect(await screen.findByTestId('watchlist-workspace')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: /列配置|Columns/i }));
+      const pickerDialog = await screen.findByRole('dialog');
+      fireEvent.click(
+        within(pickerDialog).getByRole('button', { name: /Custom Price/i }),
+      );
+
+      await waitFor(() => {
+        expect(mocks.deleteCustomColumnMock).toHaveBeenCalledWith('col-custom-price');
+      });
+
+      const viewsCall = setQueryDataSpy.mock.calls.find(
+        ([key]) => Array.isArray(key) && key.includes('views'),
+      );
+      expect(viewsCall).toBeTruthy();
+      const updater = viewsCall?.[1] as
+        | ((prev: { ok: boolean; views: WatchlistViewPreset[]; count: number }) => {
+            views: WatchlistViewPreset[];
+          })
+        | undefined;
+      expect(typeof updater).toBe('function');
+      const next = updater!({
+        ok: true,
+        count: 2,
+        views: [
+          {
+            view_id: 'v-builtin',
+            name: 'Built-in Price Sort',
+            is_default: false,
+            columns: ['tier', 'price'],
+            view_state: { sort_field: 'price', sort_dir: 'desc' },
+          },
+          {
+            view_id: 'v-custom',
+            name: 'Custom Price Sort',
+            is_default: false,
+            columns: ['tier', 'custom:price'],
+            view_state: { sort_field: 'custom:price', sort_dir: 'asc' },
+          },
+        ],
+      });
+      const byId = Object.fromEntries(next.views.map((v) => [v.view_id, v]));
+      expect(byId['v-builtin'].view_state?.sort_field).toBe('price');
+      expect(byId['v-custom'].view_state?.sort_field).toBeNull();
+    } finally {
+      setQueryDataSpy.mockRestore();
+    }
+  });
 });

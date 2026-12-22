@@ -313,6 +313,51 @@ async def test_r9_item2_delete_custom_column_cleans_presets_and_list_filters_sta
     assert updated_v3["view_state"]["sort_field"] is None
 
 
+@pytest.mark.asyncio
+async def test_delete_custom_column_keeps_builtin_sort_with_same_slug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting custom column ``price`` clears ``custom:price`` sort but leaves built-in ``price`` sort."""
+    store = _ViewsAndColumnsAutospecStore()
+    monkeypatch.setattr(cc_mod, "get_db_connection", store.connection)
+    monkeypatch.setattr(views_mod, "get_db_connection", store.connection)
+
+    uid = "alice"
+    col_id = str(uuid.uuid4())
+    now_utc = datetime.now(timezone.utc)
+    store.custom_cols[col_id] = {
+        "column_id": col_id,
+        "user_id": uid,
+        "slug": "price",
+        "label": "Custom Price",
+        "description": "",
+        "format_type": "number",
+        "decimals": 2,
+        "formula_spec": {"kind": "const", "value": 1.0},
+        "spec_hash": "hp",
+        "is_pure_market_spec": True,
+        "created_at": now_utc,
+        "updated_at": now_utc,
+    }
+    v_builtin = await views_mod.create_watchlist_view(
+        uid,
+        name="内置价格排序",
+        columns=["tier", "price"],
+        view_state={"sort_field": "price", "sort_dir": "desc"},
+    )
+    v_custom = await views_mod.create_watchlist_view(
+        uid,
+        name="自定义价格排序",
+        columns=["tier", "custom:price"],
+        view_state={"sort_field": "custom:price", "sort_dir": "asc"},
+    )
+
+    del_res = await cc_mod.delete_custom_column(uid, col_id)
+    assert del_res["deleted"] is True
+    assert store.views[v_builtin["view_id"]]["view_state"]["sort_field"] == "price"
+    assert store.views[v_custom["view_id"]]["view_state"]["sort_field"] is None
+
+
 # ---------------------------------------------------------------------------
 # Item 3: Table and view presets share sortable column set including `tags`
 # ---------------------------------------------------------------------------

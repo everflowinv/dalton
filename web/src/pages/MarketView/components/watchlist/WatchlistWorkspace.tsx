@@ -577,7 +577,7 @@ export function WatchlistWorkspace({
               views: prev.views.map((view) => {
                 const cleanedCols = (view.columns ?? []).filter((c) => c !== colKey);
                 const nextState = view.view_state ? { ...view.view_state } : {};
-                if (nextState.sort_field === colKey || nextState.sort_field === col.slug) {
+                if (nextState.sort_field === colKey) {
                   nextState.sort_field = null;
                 }
                 return {

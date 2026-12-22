@@ -629,7 +629,7 @@ async def test_preflight_direct_wake_vs_llm_triage_and_fallback(monkeypatch):
     assert call_kwargs["workspace_id"] == "22222222-2222-2222-2222-222222222222"
     assert res_form4.should_wake is False
     assert res_form4.decision == "skip"
-    assert res_form4.reason == "routine_form4_tax_withholding"
+    assert res_form4.reason == "triage_skip: routine_form4_tax_withholding"
 
     # Case 2: Non-direct SEC filing where assist_json returns ok=False -> conservative fallback MUST wake!
     mock_assist_fail = create_autospec(assist_json)
@@ -8627,6 +8627,7 @@ async def test_precheck_skip_dismisses_latest_undismissed_failed_execution(
     for ok_reason in (
         "no_new_signals",
         "triage_skip",
+        "triage_skip: routine boilerplate",
         "already_claimed_by_concurrent_run",
         "await_conclude",
         "体检完成：可用 8/8（不可用 0）",
@@ -8642,6 +8643,8 @@ async def test_precheck_skip_dismisses_latest_undismissed_failed_execution(
         "budget_exhausted ($0.00 remaining)",
         "preflight_error",
         "preflight_timeout",
+        "triage_timeout",
+        "triage_skip_error",
         "sources_degraded",
         "claim_failed",
         "missing_user_id",
@@ -8663,6 +8666,75 @@ async def test_precheck_skip_dismisses_latest_undismissed_failed_execution(
             degraded_sources=["sec"],
         )
     ) is False
+
+
+@pytest.mark.asyncio
+async def test_triage_skip_prefixes_reason_for_batch_and_per_signal_skips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_triage_signals_with_llm`` prefixes skip reasons with ``triage_skip: ``."""
+    from src.dalton.autonomy import preflight as preflight_mod
+
+    real_assist_json = preflight_mod.assist_json
+    sigs = [{"signal_key": "k1", "probe": "sec", "priority": "P2", "summary": "routine 8-K", "payload": {}}]
+
+    # Case 1: batch wake=False with plain reason
+    monkeypatch.setattr(
+        preflight_mod,
+        "assist_json",
+        create_autospec(
+            real_assist_json,
+            return_value={"ok": True, "data": {"wake": False, "reason": "routine filing"}},
+        ),
+    )
+    kept, skipped, reason = await preflight_mod._triage_signals_with_llm(
+        ticker="AAPL", workspace_id="ws-1", user_id="u-1", signals=sigs, persist=False
+    )
+    assert kept == [] and len(skipped) == 1
+    assert reason == "triage_skip: routine filing"
+    assert preflight_mod.is_normal_precheck_skip(
+        preflight_mod.PreflightResult(should_wake=False, decision="skip", reason=reason, signals=[])
+    ) is True
+
+    # Case 2: batch wake=True but every per-signal decision is wake=False
+    monkeypatch.setattr(
+        preflight_mod,
+        "assist_json",
+        create_autospec(
+            real_assist_json,
+            return_value={
+                "ok": True,
+                "data": {
+                    "wake": True,
+                    "reason": "reviewed all",
+                    "decisions": [{"signal_key": "k1", "wake": False, "reason": "noise"}],
+                },
+            },
+        ),
+    )
+    kept2, skipped2, reason2 = await preflight_mod._triage_signals_with_llm(
+        ticker="AAPL", workspace_id="ws-1", user_id="u-1", signals=sigs, persist=False
+    )
+    assert kept2 == [] and len(skipped2) == 1
+    assert reason2 == "triage_skip: reviewed all"
+    assert preflight_mod.is_normal_precheck_skip(
+        preflight_mod.PreflightResult(should_wake=False, decision="skip", reason=reason2, signals=[])
+    ) is True
+
+    # Case 3: blank reason falls back to bare triage_skip
+    monkeypatch.setattr(
+        preflight_mod,
+        "assist_json",
+        create_autospec(
+            real_assist_json,
+            return_value={"ok": True, "data": {"wake": False, "reason": ""}},
+        ),
+    )
+    kept3, skipped3, reason3 = await preflight_mod._triage_signals_with_llm(
+        ticker="AAPL", workspace_id="ws-1", user_id="u-1", signals=sigs, persist=False
+    )
+    assert kept3 == [] and len(skipped3) == 1
+    assert reason3 == "triage_skip"
 
 
 @pytest.mark.asyncio

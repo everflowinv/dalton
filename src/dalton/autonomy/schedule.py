@@ -2116,17 +2116,19 @@ async def schedule_dalton_automation_helper(
                 else:
                     new_status = "active"
                     update_fields = resume_update_fields(candidate_row)
-                    existing_meta = existing.get("metadata")
-                    if isinstance(existing_meta, Mapping) and (
-                        "handoff_paused_reason" in existing_meta
-                        or "paused_by_user" in existing_meta
-                        or "paused_by_policy" in existing_meta
-                    ):
-                        cleaned_meta = dict(existing_meta)
-                        cleaned_meta.pop("handoff_paused_reason", None)
-                        cleaned_meta.pop("paused_by_user", None)
-                        cleaned_meta.pop("paused_by_policy", None)
-                        update_fields["metadata"] = cleaned_meta
+                    from src.dalton.watchlist.pause_guards import (
+                        clear_manual_pause_metadata,
+                    )
+
+                    clear_manual_pause_metadata(
+                        existing,
+                        update_fields,
+                        keys=(
+                            "handoff_paused_reason",
+                            "paused_by_user",
+                            "paused_by_policy",
+                        ),
+                    )
             except AutomationRefusal as exc:
                 return {
                     "ok": False,
@@ -2229,17 +2231,16 @@ async def schedule_dalton_automation_helper(
                             conn=_locked_conn,
                             ticker=str(resolved_ticker) if resolved_ticker else None,
                         )
-                    locked_meta = locked_view.get("metadata")
-                    if isinstance(locked_meta, Mapping) and (
-                        "handoff_paused_reason" in locked_meta
-                        or "paused_by_user" in locked_meta
-                    ):
-                        cleaned_locked_meta = dict(locked_meta)
-                        cleaned_locked_meta.pop("handoff_paused_reason", None)
-                        cleaned_locked_meta.pop("paused_by_user", None)
-                        effective_kwargs["metadata"] = cleaned_locked_meta
-                    else:
-                        effective_kwargs.pop("metadata", None)
+                    from src.dalton.watchlist.pause_guards import (
+                        clear_manual_pause_metadata,
+                    )
+
+                    clear_manual_pause_metadata(
+                        locked_view,
+                        effective_kwargs,
+                        from_locked_row=True,
+                        keys=("handoff_paused_reason", "paused_by_user"),
+                    )
 
             try:
                 with automation_history_context(

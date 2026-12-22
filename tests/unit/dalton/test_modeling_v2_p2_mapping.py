@@ -2530,3 +2530,48 @@ def test_unadjusted_chinese_title_is_not_non_gaap() -> None:
     spec.loader.exec_module(mod)
     assert mod._classify_table_statement("未经调整利润表") != "non_gaap"
     assert mod._classify_table_statement("经调整净利润调节表") == "non_gaap"
+
+
+def test_quoted_percent_format_is_not_treated_as_fraction() -> None:
+    """``0.0"%"`` displays a literal % sign without Excel scaling by 100,
+    so values like 2.5 stay in percentage points rather than becoming 0.025;
+    real ``0.0%`` remains ``fraction``."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+    import pytest
+
+    path = Path(__file__).resolve().parents[3] / "plugins/dalton/skills/dalton-model/scripts/model_actuals_autofill.py"
+    spec = importlib.util.spec_from_file_location("_maf_pct_fmt", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_maf_pct_fmt"] = mod
+    spec.loader.exec_module(mod)
+
+    actual_cols = [{"col": "C"}]
+    cells = {"C10": {"cached_value": 2.5}}
+    quoted_storage = mod._infer_row_percent_storage(
+        {"num_fmt": '0.0"%"'}, 10, actual_cols, cells, "fraction"
+    )
+    assert quoted_storage == "points"
+    # Below 1% the value alone looks like a fraction; the format still decides.
+    assert mod._infer_row_percent_storage(
+        {"num_fmt": '0.0"%"'}, 10, actual_cols, {"C10": {"cached_value": 0.5}}, "fraction"
+    ) == "points"
+    assert (
+        mod._convert_base_to_model_value(
+            0.025, value_kind="percent", row_scale=1.0, sign=1, pct_storage=quoted_storage
+        )
+        == pytest.approx(2.5)
+    )
+
+    real_pct_storage = mod._infer_row_percent_storage(
+        {"num_fmt": "0.0%"}, 10, actual_cols, cells, "points"
+    )
+    assert real_pct_storage == "fraction"
+    assert (
+        mod._convert_base_to_model_value(
+            0.025, value_kind="percent", row_scale=1.0, sign=1, pct_storage=real_pct_storage
+        )
+        == pytest.approx(0.025)
+    )

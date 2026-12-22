@@ -266,3 +266,30 @@ async def test_models_endpoint_keeps_keyless_search_provider_with_adapter(
     search_providers = resp.json()["search_providers"]
     assert list(search_providers) == ["local_search"]
     assert search_providers["local_search"]["display_name"] == "Local Search"
+
+
+def test_resolve_deployment_search_routing_reads_runtime_agent_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_runtime_search_api`` reads ``src.server.runtime.agent_config.search_api``."""
+    from src.dalton.profile import DeploymentProfile
+    from src.dalton.web_search_spec import resolve_deployment_search_routing
+
+    _clear_search_env(monkeypatch, app_env="core")
+    monkeypatch.setenv("SERPER_API_KEY", "serper-test-key")
+    agent_cfg = AgentConfig(
+        llm=LLMConfig(name="test-model"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+        search_api="serper",
+    )
+    with (
+        patch("src.server.runtime.agent_config", agent_cfg),
+        patch("src.config.tool_settings.get_search_api", autospec=True, return_value="tavily"),
+    ):
+        routing = resolve_deployment_search_routing(profile=DeploymentProfile.CORE)
+
+    assert routing["primary_provider"] == "serper"

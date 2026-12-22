@@ -3152,3 +3152,104 @@ async def test_pause_automation_interleaved_with_report_profile_confirmation_pre
     }
     assert direct_kwargs["metadata"]["paused_by_user"] is True
     assert direct_kwargs["metadata"]["once_schedule_at"] == new_when.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_pause_web_resume_and_reconcile_keeps_task_active_and_clears_paused_by_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Manual pause -> web resume clears paused_by_user on top of row-locked metadata,
+    so subsequent watchlist reconciliation keeps the task active."""
+    from src.dalton.services.company_automations import get_current_history_context
+    from src.server.services.automations import lifecycle as lifecycle_mod
+
+    real_get_automation = lifecycle_mod.auto_db.get_automation
+    real_update_automation = lifecycle_mod.auto_db.update_automation
+    infra = _FakeWatchlistInfra()
+    infra.install(monkeypatch)
+    uid = "u-resume"
+    ws_id = "ws-nvda-resume"
+    infra.workspaces[(uid, "NVDA")] = ws_id
+    infra.workspace_owners[ws_id] = uid
+    infra.coverage[(uid, "NVDA")] = {
+        "user_id": uid,
+        "ticker": "NVDA",
+        "tier": "core",
+        "is_private": False,
+    }
+    row = infra.add_automation(
+        user_id=uid,
+        workspace_id=ws_id,
+        name="dalton-nvda-watch",
+        status="active",
+        metadata={"tier": "core", "report_profile": {"mode": "email", "targets": ["old@example.com"]}},
+    )
+    auto_id = row["automation_id"]
+
+    async def _locked_get(a_id: str, u_id: str, *, conn: Any = None) -> dict[str, Any] | None:
+        _ = (u_id, conn)
+        found = infra.automations.get(a_id)
+        return dict(found) if found is not None else None
+
+    async def _locked_update(
+        a_id: str,
+        u_id: str,
+        *,
+        conn: Any = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        _ = u_id
+        current = dict(infra.automations[a_id])
+        effective_kwargs = dict(kwargs)
+        hist_ctx = get_current_history_context()
+        if hist_ctx is not None and hist_ctx.locked_row_reconciler is not None:
+            await hist_ctx.locked_row_reconciler(current, effective_kwargs, conn)
+        updated = {**current, **effective_kwargs}
+        infra.automations[a_id] = updated
+        return dict(updated)
+
+    monkeypatch.setattr(
+        lifecycle_mod.auto_db,
+        "get_automation",
+        create_autospec(real_get_automation, side_effect=_locked_get),
+    )
+    monkeypatch.setattr(
+        lifecycle_mod.auto_db,
+        "update_automation",
+        create_autospec(real_update_automation, side_effect=_locked_update),
+    )
+
+    # 1. Pause stamps paused_by_user=True
+    paused = await lifecycle_mod.pause_automation(auto_id, uid)
+    assert paused is not None
+    assert infra.automations[auto_id]["status"] == "paused"
+    assert infra.automations[auto_id]["metadata"]["paused_by_user"] is True
+
+    # Simulate a concurrent metadata update committed between pre-lock read and FOR UPDATE on resume
+    stale_pre_lock = dict(infra.automations[auto_id])
+    stale_pre_lock["metadata"] = dict(stale_pre_lock["metadata"])
+    infra.automations[auto_id]["metadata"] = {
+        **infra.automations[auto_id]["metadata"],
+        "report_profile": {"mode": "feishu", "targets": ["oc_new"]},
+    }
+    monkeypatch.setattr(
+        lifecycle_mod.auto_db,
+        "get_automation",
+        create_autospec(real_get_automation, return_value=stale_pre_lock),
+    )
+
+    # 2. Web resume clears paused_by_user using locked row's metadata
+    resumed = await lifecycle_mod.resume_automation(auto_id, uid)
+    assert resumed is not None
+    assert infra.automations[auto_id]["status"] == "active"
+    assert "paused_by_user" not in infra.automations[auto_id]["metadata"]
+    assert infra.automations[auto_id]["metadata"]["report_profile"] == {
+        "mode": "feishu",
+        "targets": ["oc_new"],
+    }
+
+    # 3. Reconciler leaves task active (no silent re-pause)
+    rec = reconciler_mod.TierPolicyReconciler()
+    await rec.reconcile_company(uid, "NVDA")
+    assert infra.automations[auto_id]["status"] == "active"
+    assert "paused_by_user" not in infra.automations[auto_id]["metadata"]
