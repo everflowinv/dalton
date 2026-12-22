@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, create_autospec, patch  # DALTON-HOOK(computer-cli-guard)
 
 import pytest
 from fastapi import HTTPException
@@ -41,6 +41,16 @@ ROW = {
 }
 THREAD = {"title": "Q3 review", "metadata": {}}
 URL = "/api/v1/knowledge/kb-team-alpha"
+
+
+# DALTON-HOOK(computer-cli-guard): these route tests have no database; the boundary has its own tests
+@pytest.fixture(autouse=True)
+def _computer_boundary(monkeypatch):
+    from src.dalton import computer_cli_guard as guard
+
+    monkeypatch.setattr(
+        guard, "enforce_computer_token_boundary", create_autospec(guard.enforce_computer_token_boundary)
+    )
 
 
 @pytest.fixture

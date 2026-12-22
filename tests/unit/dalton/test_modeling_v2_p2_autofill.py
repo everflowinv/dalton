@@ -1945,6 +1945,7 @@ def test_build_status_uses_autospec_when_model_fingerprint_mocked(tmp_path: Path
             }
         },
     })
+    monkeypatch.setitem(sys.modules, "model_fingerprint", model_fingerprint)
     monkeypatch.setattr(model_fingerprint, "build_fingerprint", stub_fp)
 
     out = model_actuals_autofill.build_status(workspace_dir=tmp_path, ticker="FAKE", model_path=fake_model)

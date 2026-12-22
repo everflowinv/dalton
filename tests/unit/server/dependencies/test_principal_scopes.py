@@ -173,6 +173,10 @@ async def client(monkeypatch):
 
 @pytest.fixture
 def world(monkeypatch) -> ReachWorld:
+    # DALTON-HOOK(computer-cli-guard): stub DB boundary check in pure scope unit tests
+    from unittest.mock import create_autospec
+    from src.dalton import computer_cli_guard
+    monkeypatch.setattr(computer_cli_guard, "enforce_computer_token_boundary", create_autospec(computer_cli_guard.enforce_computer_token_boundary))
     return ReachWorld(monkeypatch)
 
 

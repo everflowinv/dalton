@@ -28,6 +28,9 @@ from src.server.dependencies.principal import (
 )
 from src.server.services import membership
 from src.server.services.shared_workspaces import access as reach
+# DALTON-HOOK(computer-cli-guard): keep unpatched reference so nested fixtures can autospec safely
+from src.dalton import computer_cli_guard as _computer_cli_guard
+_ORIG_ENFORCE_BOUNDARY = _computer_cli_guard.enforce_computer_token_boundary
 from tests.unit.server.dependencies.reach_world import (
     COMPUTER,
     OTHER_COMPUTER,
@@ -158,6 +161,9 @@ class SharedWorld:
         monkeypatch.setattr(reach.thread_reach, "hidden", hidden)
         monkeypatch.setattr(principal_module, "get_workspace", workspace_row)
         monkeypatch.setattr(principal_module, "get_computer", computer_row)
+        # DALTON-HOOK(computer-cli-guard): stub DB boundary check in pure shared-reach unit tests
+        from unittest.mock import create_autospec
+        monkeypatch.setattr(_computer_cli_guard, "enforce_computer_token_boundary", create_autospec(_ORIG_ENFORCE_BOUNDARY))
 
 
 class Rows:

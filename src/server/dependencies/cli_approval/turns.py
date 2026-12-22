@@ -47,7 +47,12 @@ async def refuse_shared(
     workspace's members did not let in. Read nothing with the ``teams`` door
     shut, and leave what the user does not reach to the route, as
     ``require_scopes`` does (``reaches_shared``)."""
-    if principal.computer_id is None or not membership.teams_door_open():
+    if principal.computer_id is None:
+        return
+    # DALTON-HOOK(computer-cli-guard): block computer tokens from colleague workspaces/threads and personal-integration threads in request body
+    from src.dalton.computer_cli_guard import enforce_computer_token_boundary
+    await enforce_computer_token_boundary(principal.user_id, workspace_id=workspace_id, thread_id=thread_id)
+    if not membership.teams_door_open():
         return
     ids = {"workspace_id": uuid_or_none(workspace_id), "thread_id": uuid_or_none(thread_id)}
     if await in_shared_workspace(**ids) and await reaches_shared(principal.user_id, **ids):
@@ -126,6 +131,9 @@ async def admit_turn(
     await refuse_shared(
         principal, workspace_id=body.workspace_id, thread_id=None if from_path else thread_id
     )
+    # DALTON-HOOK(computer-cli-guard): enforce outbound-block, personal-thread, and channel-bound send guards
+    from src.dalton.computer_cli_guard import enforce_computer_dispatch_guards
+    await enforce_computer_dispatch_guards(request, principal, target_workspace_id=body.workspace_id, target_thread_id=thread_id, check_channel_bound=thread_id is not None)
 
     async def build(call: CliCall | None) -> Ask | None:
         tid = uuid_or_none(thread_id) if thread_id is not None else None
@@ -182,6 +190,9 @@ async def admit_retry(
     refuse_rewrite(principal, body.checkpoint_id if body else None)
     # The path's thread is ``require_scopes``'s.
     await refuse_shared(principal, workspace_id=body.workspace_id if body else None)
+    # DALTON-HOOK(computer-cli-guard): enforce outbound-block and personal-thread dispatch guards on retry
+    from src.dalton.computer_cli_guard import enforce_computer_dispatch_guards
+    await enforce_computer_dispatch_guards(request, principal, target_workspace_id=body.workspace_id if body else None, target_thread_id=thread_id)
 
     async def build(call: CliCall | None) -> Ask | None:
         tid = uuid_or_none(thread_id)
@@ -236,6 +247,9 @@ async def automation_runs(
     held to at START, as a send's is."""
     if principal.computer_id is None:
         return None
+    # DALTON-HOOK(computer-cli-guard): enforce outbound-block, personal-thread, and target boundary guards on automation actions
+    from src.dalton.computer_cli_guard import enforce_computer_dispatch_guards
+    await enforce_computer_dispatch_guards(request, principal, automation_id=automation_id, target_workspace_id=body.workspace_id if body else None, target_thread_id=body.conversation_thread_id if body else None)
     if body is not None and body.conversation_thread_id is not None:
         await refuse_loop(principal, computer_call(request.scope), body.conversation_thread_id)
 

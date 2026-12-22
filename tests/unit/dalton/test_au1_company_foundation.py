@@ -1154,6 +1154,7 @@ async def test_list_automations_scopes_permissions_and_company_notify_isolation(
             limit=50,
             offset=0,
             include_deleted=False,
+            for_computer_token=False,
         )
 
         # 2. Invalid scope -> 422
@@ -1335,6 +1336,11 @@ async def test_automation_history_endpoint_sanitization_pagination_and_permissio
             side_effect=lambda aid, conn=None: history_rows.get(str(aid)),
         ),
     )
+
+    from src.dalton import computer_cli_guard
+
+    visible_spy = create_autospec(computer_cli_guard.automation_visible_to_computer, return_value=True)
+    monkeypatch.setattr(computer_cli_guard, "automation_visible_to_computer", visible_spy)
 
     # Guard that GET /history never triggers update_automation or create_automation.
     update_spy = create_autospec(auto_db.update_automation)
