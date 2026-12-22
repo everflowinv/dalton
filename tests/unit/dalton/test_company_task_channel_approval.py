@@ -651,7 +651,7 @@ def _setup_web_messaging_harness(
     monkeypatch.setattr(
         dalton_sharing,
         "resolve_colleague_turn_admission",
-        create_autospec(_REAL_RESOLVE_COLLEAGUE, return_value=(fake_ws, "web", False)),
+        create_autospec(_REAL_RESOLVE_COLLEAGUE, return_value=(fake_ws, "web")),
     )
     bound_route = create_autospec(TurnRoute, instance=True)
     bound_route.workspace_id = WORKSPACE_ID

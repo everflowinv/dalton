@@ -313,7 +313,6 @@ async def verify_thread_owner(
                     await require_thread_access(
                         thread_id,
                         user_id,
-                        need=need,
                         owner_id=str(owner_id),
                         workspace_owner_id=str(ws_owner_id) if ws_owner_id else None,
                         workspace_id=str(ws_id) if ws_id else None,

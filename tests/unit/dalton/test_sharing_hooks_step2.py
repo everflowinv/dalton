@@ -111,7 +111,7 @@ async def test_foreign_thread_write_local_sharing_on_single_call(
     assert isinstance(access, Access)
     assert access.owner_id == "owner-b"
     req_stub.assert_awaited_once()
-    assert req_stub.await_args.kwargs["need"] == "write"
+    assert req_stub.await_args.args[:2] == ("th-b", "int-a")
 
 
 @pytest.mark.asyncio

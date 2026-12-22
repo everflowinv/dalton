@@ -353,9 +353,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
     )
 
     with pytest.raises(HTTPException) as exc_thread_503:
-        await dalton_sharing.require_thread_access(
-            thread_id, "u-internal-a", need="write"
-        )
+        await dalton_sharing.require_thread_access(thread_id, "u-internal-a")
     assert exc_thread_503.value.status_code == 503
     assert exc_thread_503.value.detail == "Team membership service unavailable"
 
@@ -1445,17 +1443,16 @@ async def test_context_menu_backend_guards_across_four_identities(
     )
     assert shared_own.is_shared is True
 
+    # Workspace owner (u-internal-b) CAN rename/delete colleague's non-personal thread in own workspace (Step 2a),
+    # while public share link endpoints remain creator-only (403).
+    renamed_by_owner = await threads_crud.update_thread_endpoint(
+        dispatched_thread_id,
+        ThreadUpdateRequest(title="Renamed by owner"),
+        x_user_id="u-internal-b",
+    )
+    assert renamed_by_owner.title == "Renamed by owner"
+
     for fn in (
-        lambda: threads_crud.update_thread_endpoint(
-            dispatched_thread_id,
-            ThreadUpdateRequest(title="Owner hijack"),
-            x_user_id="u-internal-b",
-        ),
-        lambda: threads_crud.delete_thread_endpoint(
-            dispatched_thread_id,
-            Principal(user_id="u-internal-b", auth="session"),
-            Request({"type": "http", "headers": []}),
-        ),
         lambda: threads_sharing.update_thread_share(
             dispatched_thread_id,
             ThreadShareRequest(is_shared=True),

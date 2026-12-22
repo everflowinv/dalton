@@ -1523,7 +1523,6 @@ async def test_colleague_fork_owner_replay_sees_inherited_turns_under_dalton_aut
     upstream_reject.assert_not_awaited()
     req_access_mock.assert_awaited_once()
     assert req_access_mock.await_args.args[:2] == (src_tid, owner_id)
-    assert req_access_mock.await_args.kwargs["need"] == "read"
     assert req_access_mock.await_args.kwargs["workspace_owner_id"] == owner_id
 
     all_items = [ln.item() for ln in page.lines()]

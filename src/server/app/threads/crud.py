@@ -280,25 +280,7 @@ async def get_thread_by_handle(
 @router.get("/{thread_id}")
 async def get_thread(thread_id: str, x_user_id: ReadUserId):
     """Get thread metadata. Used by frontend to resolve workspaceId from threadId."""
-    # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-    from src.dalton.settings import is_dalton_multiuser_auth_enabled
-    from src.server.database.shared_workspaces import is_holder
-
-    access = None
-    if is_dalton_multiuser_auth_enabled():
-        from src.dalton.sharing import require_thread_access
-        from src.server.database.conversation import get_thread_auth_meta
-
-        meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and is_holder(meta["user_id"]):
-            access = await thread_access(thread_id, x_user_id, meta=meta)
-        else:
-            await require_thread_access(
-                thread_id, x_user_id, need="read"
-            )
-    else:
-        access = await thread_access(thread_id, x_user_id)
-    # --- DALTON-HOOK(workspace-sharing-settings): end ---
+    access = await thread_access(thread_id, x_user_id)
     if access is not None and access.is_shared:
         thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
     else:
@@ -309,6 +291,12 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
     item = thread_list_item(thread, current_user_id=x_user_id)
     if access is not None and access.is_shared:
         await name_thread_senders([item], x_user_id)
+    elif access is not None and access.checks_senders:  # DALTON-HOOK(multi-sender)
+        await name_thread_senders([item], x_user_id)
+        s = item.shared
+        owner_id = str(thread.get("user_id") or "")
+        if s is not None and not s.others_sent and owner_id == x_user_id and (s.created_by is None or s.created_by.user_id == owner_id) and (s.last_sender is None or s.last_sender.user_id == owner_id):
+            item.shared = None
     return item
 
 
@@ -601,6 +589,9 @@ async def update_thread_endpoint(
         if provided - {"title", "is_pinned", "archived"}:
             # The model and tuning are its agent's, which a group chat has not.
             refuse_turn(meta)
+            # DALTON-HOOK(multi-sender): persisted thread model/tuning PATCH is workspace-owner only
+            from src.dalton.sharing_hooks import enforce_thread_model_owner_only
+            enforce_thread_model_owner_only(meta, x_user_id)
         if access.is_shared and provided - {"title", "is_pinned", "archived"}:
             # A shared thread's model and tuning would be set for every
             # member's next turn; each member names those on their own send.

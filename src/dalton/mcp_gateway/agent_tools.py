@@ -1781,9 +1781,7 @@ def register_agent_tools(server: MCPServer) -> None:
             assert principal is not None
             if not _is_valid_uuid(tid):
                 raise McpToolError("not_found", "任务不存在或无权访问。")
-            await require_thread_access(
-                tid, principal.user_id, need="read"
-            )
+            await require_thread_access(tid, principal.user_id)
             thread = await conv_db.get_thread_by_id(tid)
             workspace_id = (
                 str(thread["workspace_id"])
@@ -1902,9 +1900,7 @@ def register_agent_tools(server: MCPServer) -> None:
             assert principal is not None
             if not _is_valid_uuid(tid):
                 raise McpToolError("not_found", "任务不存在或无权访问。")
-            await require_thread_access(
-                tid, principal.user_id, need="read"
-            )
+            await require_thread_access(tid, principal.user_id)
 
             target_run = await _resolve_target_run(tid, rid_arg)
             if target_run is not None:

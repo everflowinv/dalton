@@ -139,7 +139,6 @@ async def enforce_thread_workspace_access(
         await dalton_sharing.require_thread_access(
             thread_id,
             caller_str,
-            need="read",
             owner_id=owner_str or None,
             workspace_owner_id=ws_owner_str or None,
             workspace_id=ws_ref,
@@ -158,28 +157,6 @@ async def enforce_thread_workspace_access(
         ws_owner_str,
         multi_sender=await checks_thread_senders(meta, conn=conn),
     )
-
-
-async def authorize_thread_owner_mutation(
-    thread_id: str,
-    caller: str,
-    *,
-    thread_access_fn: Callable[..., Awaitable[Access]],
-) -> Access:
-    """Admit ``thread_access_fn`` while keeping Step-1 owner-only control on Dalton threads.
-
-    Used by offload, summarize, cancel wakeup (2 routes), cancel market watch,
-    cancel subagent task, and cancel main turn. Background command stop stays on ``thread_access``.
-    """
-    if not dalton_settings.is_dalton_multiuser_auth_enabled():
-        return await thread_access_fn(thread_id, caller)
-    meta = await conv_db.get_thread_auth_meta(thread_id)
-    access = await thread_access_fn(thread_id, caller, meta=meta)
-    if not access.is_shared and meta is not None:
-        thread_owner = str(meta.get("thread_user_id") or meta.get("user_id") or "")
-        if thread_owner and thread_owner != str(caller):
-            raise HTTPException(status_code=403, detail="Forbidden")
-    return access
 
 
 def visible_thread_workspace_sql(
@@ -220,9 +197,7 @@ async def authorize_thread_read(
         if meta is not None and is_holder(meta["user_id"]):
             await thread_access_fn(thread_id, user_id, meta=meta)
         else:
-            await dalton_sharing.require_thread_access(
-                thread_id, user_id, need="read"
-            )
+            await dalton_sharing.require_thread_access(thread_id, user_id)
     else:
         await thread_access_fn(thread_id, user_id)
 
@@ -239,9 +214,7 @@ async def authorize_thread_seen(
         if meta is not None and is_holder(meta["user_id"]):
             access = await thread_access_fn(thread_id, user_id, meta=meta)
             return meta, access, None
-        thread_owner = await dalton_sharing.require_thread_access(
-            thread_id, user_id, need="read"
-        )
+        thread_owner = await dalton_sharing.require_thread_access(thread_id, user_id)
         if str(thread_owner or "") != str(user_id):
             return meta, None, {"last_seen_run_seq": 0, "latest_run_seq": 0}
         return meta, None, None
@@ -321,8 +294,102 @@ async def authorize_thread_write_or_share(
                         status_code=404, detail="Thread not found"
                     ) from exc
                 raise
+        elif ws_owner and ws_owner == str(user_id):
+            # Workspace owner may rename/archive/delete colleagues' non-personal
+            # threads inside their own non-deleted workspace.
+            if meta.get("workspace_status") == "deleted":
+                raise HTTPException(status_code=404, detail="Thread not found")
+            return Access(user_id)
     await auth_api.require_thread_owner(thread_id, user_id)
     return Access(user_id)
+
+
+def enforce_thread_model_owner_only(
+    meta: Mapping[str, Any] | None, user_id: str
+) -> None:
+    """Restrict persisted thread model/tuning PATCH to the workspace owner on Dalton workspaces."""
+    if not meta or not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return
+    owner = meta.get("user_id")
+    ws_owner = str(meta.get("workspace_owner_id") or owner or "").strip()
+    if not ws_owner or is_holder(owner) or is_holder(ws_owner):
+        return
+    if ws_owner != str(user_id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "type": "colleague_thread_setting",
+                "message": "Only the workspace owner can change a thread's saved model and settings.",
+            },
+        )
+
+
+async def project_thread_status_for_viewer(
+    status: dict[str, Any],
+    *,
+    thread_id: str,
+    meta: Mapping[str, Any],
+    viewer: str,
+    is_non_owner_reader: bool,
+) -> dict[str, Any]:
+    """Attach multi-sender turn fields to ``GET /status`` and hide owner-only slices.
+
+    Single-sender threads owned by ``viewer`` keep their existing response keys
+    unchanged. Cross-user/multi-sender threads expose ``can_send`` and
+    ``active_turn_sender`` and mask another member's ``interrupted`` turn as
+    ``running`` via upstream ``as_seen_by``.
+    """
+    from src.server.database.conversation.senders import (
+        latest_turn_sender,
+        thread_senders,
+    )
+    from src.server.database.user import names_of
+    from src.server.services.shared_workspaces.viewer import as_seen_by
+
+    multi = await checks_thread_senders(meta)
+    if not multi and not is_non_owner_reader:
+        return status
+
+    if is_non_owner_reader:
+        status["token_totals"] = None
+        status["pending_report_back"] = False
+        status["report_back_run_id"] = None
+        status["recent_report_back_run_ids"] = []
+        status["owed_threads"] = []
+
+    raw_status = status.get("status")
+    active_sender_id: str | None = None
+    if raw_status in ("running", "stopping", "interrupted"):
+        active_sender_id = await latest_turn_sender(thread_id)
+        if active_sender_id is not None:
+            masked_status, masked_reason = as_seen_by(
+                raw_status, status.get("interrupt_reason"), active_sender_id, viewer
+            )
+            status["status"] = masked_status
+            if "interrupt_reason" in status or masked_status != raw_status:
+                status["interrupt_reason"] = masked_reason
+
+    others_sent = False
+    if not is_non_owner_reader and active_sender_id in (None, viewer):
+        found = await thread_senders([thread_id])
+        row = found.get(thread_id) or {}
+        others_sent = bool(row.get("others_sent"))
+
+    if is_non_owner_reader or others_sent or (active_sender_id and active_sender_id != viewer):
+        active_turn_sender = None
+        if active_sender_id is not None:
+            names = await names_of([active_sender_id])
+            active_turn_sender = {
+                "user_id": active_sender_id,
+                "name": names.get(active_sender_id),
+            }
+        status["active_turn_sender"] = active_turn_sender
+        status["can_send"] = not (
+            raw_status in ("running", "stopping", "interrupted")
+            and active_sender_id is not None
+            and active_sender_id != viewer
+        )
+    return status
 
 
 async def authorize_workspace_read_for_listing(
@@ -384,7 +451,6 @@ async def authorize_foreign_thread_write(
         await dalton_sharing.require_thread_access(
             thread_id,
             user_id,
-            need="write",
             owner_id=owner_id,
             workspace_owner_id=workspace_owner_id,
             workspace_id=workspace_id,
@@ -398,7 +464,6 @@ async def authorize_foreign_thread_write(
     await dalton_sharing.require_thread_access(
         thread_id,
         user_id,
-        need="read",
         owner_id=owner_id,
         workspace_owner_id=workspace_owner_id,
         workspace_id=workspace_id,

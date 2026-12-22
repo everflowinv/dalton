@@ -466,12 +466,20 @@ async def _reject_duplicate_request(
         ),
     }
     # Fail closed: an unresolvable owner (thread deleted mid-probe) gets the
-    # bare conflict, never another user's run identity. In a shared
-    # workspace the run is disclosed to the member who sent it.
-    if owner_id is not None and (
-        owner_id == user_id
-        or (is_holder(owner_id) and existing.get("user_id") == user_id)
-    ):
+    # bare conflict, never another user's run identity. In a shared or
+    # multi-sender workspace, a run is disclosed only to the member who sent it.
+    # DALTON-HOOK(multi-sender): scope duplicate_request disclosure to the run's sender
+    from src.dalton.sharing_hooks import checks_thread_senders
+    existing_sender = existing.get("user_id")
+    disclose = False
+    if owner_id is not None:
+        if owner_id == user_id:
+            disclose = existing_sender in (None, user_id)
+        elif existing_sender == user_id:
+            disclose = is_holder(owner_id) or await checks_thread_senders(
+                await get_thread_auth_meta(existing_thread)
+            )
+    if disclose:
         detail.update(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
@@ -787,7 +795,8 @@ async def _handle_send_message(
         # --- DALTON-HOOK(cos-settings-tools): end ---
         # DALTON-HOOK(multi-sender): refuse editing/answering another member's turn in multi-sender workspaces
         from src.dalton.sharing_hooks import checks_thread_senders
-        if await checks_thread_senders(thread_meta):
+        thread_checks_senders = await checks_thread_senders(thread_meta)
+        if thread_checks_senders:
             from src.server.handlers.checkpoint_handler import first_turn_replaced
 
             await refuse_others_turns(
@@ -879,7 +888,13 @@ async def _handle_send_message(
             )
         )
         is_colleague_turn = (not is_holder(ws_owner_id)) and ws_owner_id != str(user_id)
-        identity = await TurnIdentity.of(user_id, route.owner_id)
+        # DALTON-HOOK(multi-sender): propagate multi_sender to TurnIdentity
+        multi_sender = (
+            thread_checks_senders
+            if thread_meta is not None
+            else await checks_thread_senders({"user_id": user_id, "workspace_owner_id": ws_owner_id, "workspace_id": workspace_id, "workspace_config": workspace.get("config") if workspace else None, "workspace_status": workspace.get("status") if workspace else None})
+        )
+        identity = await TurnIdentity.of(user_id, route.owner_id, multi_sender=multi_sender)
         # Here as well as in the workflow: the stream answers 200 before the
         # workflow runs, and this refusal is the request's 422.
         identity.refuse_other_roles(request)
@@ -905,7 +920,8 @@ async def _handle_send_message(
         # turns, which never pass through this route, keep their own model.
         requested_model = request.llm_model or None
         held_model = thread_meta.get("llm_model") if thread_meta else None
-        thread_picks = ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
+        # DALTON-HOOK(multi-sender): colleague's picked model applies only to this turn
+        thread_picks = None if is_colleague_turn else ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
 
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
@@ -1080,6 +1096,7 @@ async def _handle_send_message(
                 flagged_subscription=flagged_subscription,
                 on_fallback=fallback_records.append,
                 on_automation_context=automation_run_ctx.update,
+                colleague_turn=is_colleague_turn,  # DALTON-HOOK(multi-sender)
             )
         # DALTON-HOOK(cos-settings-tools): HITL resume and web /retry of an automation execution use the execution snapshot and must not stamp the composer's selected model onto the thread
         if (request.hitl_response or retry_of_run_id) and automation_run_ctx.get("automation_source_execution_id"):
@@ -1807,7 +1824,6 @@ async def replay_thread_messages(
                 await require_thread_access(
                     thread_id,
                     x_user_id,
-                    need="read",
                     owner_id=rows.owner_id,
                     workspace_owner_id=rows.workspace_owner_id,
                     workspace_id=rows.thread.get("workspace_id"),
@@ -2011,6 +2027,8 @@ async def get_thread_status(
     meta = await get_thread_auth_meta(thread_id)
     if meta is None:
         raise HTTPException(status_code=404, detail="Thread not found")
+    # DALTON-HOOK(multi-sender): track Dalton non-owner reader for status projection
+    is_non_owner_reader = False
     if is_holder(meta["user_id"]):
         if meta["user_id"] != x_user_id:
             await thread_access(thread_id, x_user_id, meta=meta)
@@ -2018,7 +2036,6 @@ async def get_thread_status(
         # --- DALTON-HOOK(team-sharing): begin ---
         from src.dalton.settings import is_dalton_multiuser_auth_enabled
 
-        is_non_owner_reader = False
         if is_dalton_multiuser_auth_enabled():
             from src.dalton.sharing import require_thread_reader
 
@@ -2034,49 +2051,13 @@ async def get_thread_status(
         elif meta["user_id"] != x_user_id:
             raise HTTPException(status_code=403, detail="Forbidden")
 
-        if is_non_owner_reader:
-            if fields == "report_back":
-                return {
-                    "pending_report_back": False,
-                    "report_back_run_id": None,
-                    "recent_report_back_run_ids": [],
-                    "active_tasks": [],
-                    "owed_threads": [],
-                }
-            from src.server.contracts.status import to_public
-            from src.server.database.conversation import get_latest_turn_index
-            from src.server.database.runs import lifecycle as tl_db
-
-            latest = await tl_db.get_latest_attempt(thread_id)
-            if latest is not None and latest.get("status") == "in_progress":
-                persisted_status = to_public(
-                    latest["status"],
-                    cancel_requested_at=latest.get("cancel_requested_at"),
-                )
-            else:
-                persisted_status = (
-                    to_public(latest["status"]) if latest is not None else "idle"
-                )
-            row_ts = latest.get("created_at") if latest is not None else None
-            last_update = row_ts.isoformat() if hasattr(row_ts, "isoformat") else None
-            latest_turn_index = await get_latest_turn_index(thread_id)
+        if is_non_owner_reader and fields == "report_back":
             return {
-                "thread_id": thread_id,
-                "run_id": None,
-                "status": persisted_status,
-                "can_reconnect": False,
-                "latest_turn_index": latest_turn_index,
-                "token_totals": None,
-                "last_update": last_update,
-                "progress": None,
-                "active_tasks": [],
-                "is_shared": False,
                 "pending_report_back": False,
                 "report_back_run_id": None,
                 "recent_report_back_run_ids": [],
+                "active_tasks": [],
                 "owed_threads": [],
-                "pending_steers": [],
-                "failed_steers": [],
             }
         # --- DALTON-HOOK(team-sharing): end ---
     if fields == "report_back":
@@ -2096,7 +2077,7 @@ async def get_thread_status(
     # left parked: the next turn reads them, and the view shows them queued
     # until it does.
     # DALTON-HOOK(multi-sender): name pending steer senders in multi-sender workspaces
-    from src.dalton.sharing_hooks import checks_thread_senders
+    from src.dalton.sharing_hooks import checks_thread_senders, project_thread_status_for_viewer
     if await checks_thread_senders(meta):
         status["pending_steers"] = await name_steer_senders(
             await steers_db.list_pending_steers(thread_id, with_sender=True)
@@ -2107,7 +2088,14 @@ async def get_thread_status(
     status["failed_steers"] = await steers_db.list_failed_steers_for_status(thread_id)
     # The caller's own: a suggestion is written in one person's voice.
     status["prompt_suggestion"] = await prompt_suggestion_store.read(thread_id, x_user_id)
-    return status
+    # DALTON-HOOK(multi-sender): attach can_send/active_turn_sender and mask others' interrupts/report_back
+    return await project_thread_status_for_viewer(
+        status,
+        thread_id=thread_id,
+        meta=meta,
+        viewer=x_user_id,
+        is_non_owner_reader=is_non_owner_reader,
+    )
 
 
 # Upper bound on ids of each kind (threads, runs, steers) per liveness request,
@@ -2303,9 +2291,7 @@ async def cancel_thread(
     (``require_scopes``), whose stop is a person's.
     """
     x_user_id = principal.user_id
-    # DALTON-HOOK(colleague-access): Step-1 keeps main-turn cancel owner-only on Dalton threads
-    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
-    access = await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
+    access = await thread_access(thread_id, x_user_id)
     from src.server.services.cancel_dispatch import cancel_workflow
 
     target = str(run_id) if run_id else None
@@ -2353,9 +2339,7 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    # DALTON-HOOK(colleague-access): Step-1 keeps summarize owner-only on Dalton threads
-    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
-    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=turn_access)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -2364,9 +2348,7 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    # DALTON-HOOK(colleague-access): Step-1 keeps offload owner-only on Dalton threads
-    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
-    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=turn_access)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)

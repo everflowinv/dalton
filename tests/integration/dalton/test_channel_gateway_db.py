@@ -3611,7 +3611,6 @@ def _create_real_http_test_app(
                 await require_thread_access(
                     thread_id,
                     user_id,
-                    need="write",
                     owner_id=str(owner_id),
                     workspace_owner_id=meta.get("workspace_owner_id"),
                     workspace_id=meta.get("workspace_id"),
@@ -4391,6 +4390,7 @@ async def _run_ephemeral_fastapi_server(app: FastAPI):
 
 async def _seed_real_http_e2e_fixture(
     pool: AsyncConnectionPool,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     prefix: str,
     user_a: str,
@@ -4401,8 +4401,8 @@ async def _seed_real_http_e2e_fixture(
 ) -> dict[str, Any]:
     """Seed users, workspaces (Chinese + space, duplicate names, literal 'main', private B), bindings, and default notification settings."""
     service_token = "0123456789abcdef0123456789abcdef_real_http_token"
-    os.environ["INTERNAL_SERVICE_TOKEN"] = service_token
-    os.environ["DALTON_AUTH_MODE"] = "supabase"
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", service_token)
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
 
     ws_cn = str(uuid4())
@@ -4761,6 +4761,7 @@ async def test_ch1_real_http_gateway_orchestrator_to_fastapi_and_postgres(
     pool: AsyncConnectionPool = db_env["pool"]
     bootstrap = await _seed_real_http_e2e_fixture(
         pool,
+        monkeypatch,
         prefix=db_env["prefix"],
         user_a=db_env["user_a"],
         user_b=db_env["user_b"],
@@ -4900,6 +4901,7 @@ async def _serve_cli_harness_main() -> None:
 
         bootstrap = await _seed_real_http_e2e_fixture(
             pool,
+            pytest.MonkeyPatch(),
             prefix=prefix,
             user_a=user_a,
             user_b=user_b,

@@ -4298,7 +4298,7 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
         "read_thread_runtime_status",
         create_autospec(
             ts_mod.read_thread_runtime_status,
-            return_value={"thread_id": tid, "can_reconnect": False, "status": "completed", "latest_turn_index": 0},
+            side_effect=lambda *a, **kw: {"thread_id": tid, "can_reconnect": False, "status": "completed", "latest_turn_index": 0},
         ),
     )
     owner_status = await messaging_app.get_thread_status(tid, x_user_id=owner_id, fields=None)
@@ -4312,21 +4312,10 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
             return_value={"user_id": owner_id, "is_shared": True, "workspace_owner_id": owner_id, "workspace_id": str(uuid.uuid4())},
         ),
     )
-    monkeypatch.setattr(
-        tl_db,
-        "get_latest_attempt",
-        create_autospec(
-            orig_get_latest_attempt,
-            return_value={"status": "completed", "created_at": datetime.now(timezone.utc)},
-        ),
-    )
-    monkeypatch.setattr(
-        conv_db,
-        "get_latest_turn_index",
-        create_autospec(conv_db.get_latest_turn_index, return_value=0),
-    )
     non_owner_status = await messaging_app.get_thread_status(tid, x_user_id="colleague-viewer", fields=None)
-    assert non_owner_status["failed_steers"] == []
+    assert non_owner_status["failed_steers"] == expected_failed
+    assert non_owner_status["token_totals"] is None
+    assert non_owner_status["owed_threads"] == []
 
 
 @pytest.mark.asyncio

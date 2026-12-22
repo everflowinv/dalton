@@ -80,7 +80,6 @@ def is_former_home_row(workspace: Mapping[str, Any] | None) -> bool:
     return isinstance(config, Mapping) and bool(config.get(FORMER_HOME_KEY))
 
 VALID_ACCESS_LEVELS: frozenset[str] = frozenset({"rw", "ro", "hidden"})
-VALID_NEEDS: frozenset[str] = frozenset({"read", "write"})
 
 DEFAULT_SHARED: bool = False
 DEFAULT_COS_ACCESS: str = "hidden"
@@ -1192,8 +1191,8 @@ async def check_borrowed_thread_readable(
     - Outside Dalton multiuser auth: delegates directly to ``upstream_access`` (``thread_access``).
     - Under Dalton multiuser auth (``supabase`` / ``local``): upstream shared-workspace
       holders use ``upstream_access``; Dalton workspaces reuse
-      ``require_thread_access(..., need="read")`` (covering thread owner,
-      workspace owner, and colleague read access).
+      ``require_thread_access(...)`` (covering thread owner,
+      workspace owner, and colleague access).
     """
     from src.server.database.shared_workspaces import is_holder
     from src.server.services.shared_workspaces.access import (
@@ -1236,7 +1235,6 @@ async def check_borrowed_thread_readable(
         await require_thread_access(
             thread_id,
             viewer,
-            need="read",
             conn=conn,
             owner_id=owner_id or None,
             workspace_owner_id=ws_owner_id,
@@ -1251,7 +1249,6 @@ async def check_borrowed_thread_readable(
 async def require_thread_access(
     thread_id: str,
     user_id: str | None,
-    need: str = "read",
     *,
     conn: Any = None,
     owner_id: str | None = None,
@@ -1259,20 +1256,16 @@ async def require_thread_access(
     workspace_id: str | dict[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
 ) -> str:
-    """Verify caller has ``need`` ('read' | 'write') access to ``thread_id``.
+    """Verify caller has access to ``thread_id``.
 
     Workspace admission is delegated to :func:`require_workspace_access` for
     every actor (including thread creators — no creator fast path when a
-    workspace is unshared). ``need='write'`` keeps initiator-only continuation
-    for this step (to be lifted in the multi-sender step).
+    workspace is unshared). Admitted members may both read and continue
+    asking in the same thread (multi-sender checks guard per-turn actions).
     """
     uid = (user_id or "").strip()
     if not uid:
         raise HTTPException(status_code=401, detail="Authentication required")
-
-    cleaned_need = str(need or "read").strip().lower()
-    if cleaned_need not in VALID_NEEDS:
-        raise ValueError(f"Unsupported need: {need!r}")
 
     if not _multiuser_auth_enabled() and not _sharing_auth_enabled():
         if owner_id is not None:
@@ -1410,18 +1403,6 @@ async def require_thread_access(
     if not resolved_thread_owner:
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    # Step-1 invariant: initiator-only write check stays intact until multi-sender step.
-    if cleaned_need == "write" and uid != resolved_thread_owner:
-        if resolved_ws_owner and uid == resolved_ws_owner:
-            raise HTTPException(
-                status_code=403,
-                detail="该对话由同事发起，工作区所有者仅可查看",
-            )
-        raise HTTPException(
-            status_code=403,
-            detail="该对话由同事发起，仅创建者可继续提问",
-        )
-
     return resolved_thread_owner
 
 
@@ -1452,7 +1433,6 @@ async def require_thread_reader(
     return await require_thread_access(
         thread_id,
         user_id,
-        need="read",
         conn=conn,
         owner_id=owner_id,
         workspace_owner_id=workspace_owner_id,

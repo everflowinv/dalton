@@ -519,7 +519,7 @@ async def astream_agent_workflow(
                         request, dispatched=dispatched, steerable=steerable
                     ),
                     artifact_comments=request.artifact_comments,
-                    shared=identity.shared,
+                    shared=identity.checks_senders,  # DALTON-HOOK(multi-sender)
                     written_by=written_by,
                     checked_computer_id=request.checked_computer_id,
                     turn_sender_token=request.turn_sender_token,  # DALTON-HOOK(account-defaults)

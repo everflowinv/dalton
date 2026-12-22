@@ -765,47 +765,71 @@ class TestReadEndpointsAllowColleagues:
             "workspace_id": ws["workspace_id"],
             "llm_model": None,
         }
-        from src.server.database.runs import lifecycle as tl_db
+        from src.server.database import user as user_db
+        from src.server.database.conversation import senders as senders_db
         from src.server.database.runs import steers as steers_db
         from src.server.services import thread_status as ts_mod
         from src.server.services.report_back.handoff import status as rb_status_mod
 
-        runtime_status_spy = create_autospec(ts_mod.read_thread_runtime_status)
+        runtime_status_spy = create_autospec(
+            ts_mod.read_thread_runtime_status,
+            return_value={
+                "thread_id": thread_id,
+                "run_id": "run-secret-1",
+                "status": "running",
+                "can_reconnect": True,
+                "latest_turn_index": 3,
+                "token_totals": {"total_tokens": 999},
+                "pending_report_back": True,
+                "report_back_run_id": "rb-1",
+                "recent_report_back_run_ids": ["rb-0"],
+                "owed_threads": [{"thread_id": "secret-cos"}],
+                "active_tasks": [],
+                "is_shared": False,
+            },
+        )
         report_back_spy = create_autospec(rb_status_mod.read_report_back_slice)
-        pending_steers_spy = create_autospec(steers_db.list_pending_steers)
+        pending_steers_spy = create_autospec(steers_db.list_pending_steers, return_value=[])
         monkeypatch.setattr(ts_mod, "read_thread_runtime_status", runtime_status_spy)
         monkeypatch.setattr(rb_status_mod, "read_report_back_slice", report_back_spy)
         monkeypatch.setattr(steers_db, "list_pending_steers", pending_steers_spy)
         monkeypatch.setattr(
-            tl_db,
-            "get_latest_attempt",
-            create_autospec(
-                tl_db.get_latest_attempt,
-                return_value={
-                    "conversation_response_id": "run-secret-1",
-                    "status": "in_progress",
-                    "cancel_requested_at": None,
-                    "created_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
-                },
-            ),
+            steers_db,
+            "list_failed_steers_for_status",
+            create_autospec(steers_db.list_failed_steers_for_status, return_value=[]),
         )
         monkeypatch.setattr(
-            conv_db,
-            "get_latest_turn_index",
-            create_autospec(conv_db.get_latest_turn_index, return_value=3),
+            threads_messaging.prompt_suggestion_store,
+            "read",
+            create_autospec(threads_messaging.prompt_suggestion_store.read, return_value=None),
+        )
+        monkeypatch.setattr(
+            senders_db,
+            "latest_turn_sender",
+            create_autospec(senders_db.latest_turn_sender, return_value="u-richard"),
+        )
+        monkeypatch.setattr(
+            user_db,
+            "names_of",
+            create_autospec(user_db.names_of, return_value={"u-richard": "Richard"}),
         )
 
+        # Step 2a: admitted colleague sees live run status & active turn sender,
+        # while owner-only report_back slices and token_totals stay hidden.
         status_resp = await threads_messaging.get_thread_status(
             thread_id=thread_id, x_user_id="u-rex", fields=None
         )
         assert status_resp["status"] == "running"
-        assert status_resp["can_reconnect"] is False
-        assert status_resp["run_id"] is None
+        assert status_resp["can_reconnect"] is True
+        assert status_resp["run_id"] == "run-secret-1"
         assert status_resp["token_totals"] is None
         assert status_resp["owed_threads"] == []
+        assert status_resp["pending_report_back"] is False
         assert status_resp["pending_steers"] == []
         assert status_resp["active_tasks"] == []
         assert status_resp["is_shared"] is False
+        assert status_resp["can_send"] is False
+        assert status_resp["active_turn_sender"] == {"user_id": "u-richard", "name": "Richard"}
 
         rb_resp = await threads_messaging.get_thread_status(
             thread_id=thread_id, x_user_id="u-rex", fields="report_back"
@@ -813,9 +837,8 @@ class TestReadEndpointsAllowColleagues:
         assert rb_resp["owed_threads"] == []
         assert rb_resp["pending_report_back"] is False
 
-        runtime_status_spy.assert_not_called()
+        runtime_status_spy.assert_awaited_once()
         report_back_spy.assert_not_called()
-        pending_steers_spy.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_provenance_and_subagent_tasks_allow_colleague(

@@ -121,7 +121,7 @@ async def _resolve_thread_access_for_caller(
     """Resolve ``(can_read_thread, accessible_workspace_id)`` using real web read rules.
 
     Thread readability delegates to ``conv_db.get_thread_auth_meta`` and
-    ``sharing_mod.require_thread_access(..., need='read')``. The workspace ID is
+    ``sharing_mod.require_thread_access(...)``. The workspace ID is
     returned for the caller's own live workspace, or a colleague's when
     ``require_workspace_access`` allows it; never for a deleted or unbound one.
     """
@@ -158,7 +158,6 @@ async def _resolve_thread_access_for_caller(
         await sharing_mod.require_thread_access(
             thread_id,
             uid,
-            need="read",
             conn=conn,
             owner_id=thread_owner or None,
             workspace_owner_id=ws_owner or None,

@@ -192,29 +192,10 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
         create_autospec(ws_db.get_workspace, side_effect=_fake_get_ws),
     )
 
-    # Actor A (thread owner): can read and write when Bob's workspace has shared=True
-    t_read_a = await require_thread_access(thread_id, "u-alice", need="read")
-    assert t_read_a == "u-alice"
-
-    t_write_a = await require_thread_access(thread_id, "u-alice", need="write")
-    assert t_write_a == "u-alice"
-
-    # Actor B (workspace owner): can read Alice's thread, but CANNOT write/mutate it (step-1 initiator-only rule)
-    t_read_b = await require_thread_access(thread_id, "u-bob", need="read")
-    assert t_read_b == "u-alice"
-
-    with pytest.raises(HTTPException) as exc_b_write:
-        await require_thread_access(thread_id, "u-bob", need="write")
-    assert exc_b_write.value.status_code == 403
-    assert "工作区所有者仅可查看" in str(exc_b_write.value.detail)
-
-    # Actor C (other colleague): can read when shared=True, cannot write (step-1 initiator-only rule)
-    t_read_c = await require_thread_access(thread_id, "u-carol", need="read")
-    assert t_read_c == "u-alice"
-
-    with pytest.raises(HTTPException) as exc_c_write:
-        await require_thread_access(thread_id, "u-carol", need="write")
-    assert exc_c_write.value.status_code == 403
+    # Actor A (thread owner), B (workspace owner), C (other colleague): all admitted when shared=True (Step 2a)
+    assert await require_thread_access(thread_id, "u-alice") == "u-alice"
+    assert await require_thread_access(thread_id, "u-bob") == "u-alice"
+    assert await require_thread_access(thread_id, "u-carol") == "u-alice"
 
     # Bob flips shared=False -> EVERYONE except owner B gets 404 (no creator fast path, no tail turn).
     _setup_internal_team(
@@ -222,18 +203,17 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
         web_sharing_by_ws={"ws-bob": "hidden"},
     )
     for actor in ("u-alice", "u-carol"):
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc_revoked:
-                await require_thread_access(thread_id, actor, need=need)
-            assert exc_revoked.value.status_code == 404
+        with pytest.raises(HTTPException) as exc_revoked:
+            await require_thread_access(thread_id, actor)
+        assert exc_revoked.value.status_code == 404
 
-    # Owner B can still read Alice's thread inside B's unshared workspace.
-    assert await require_thread_access(thread_id, "u-bob", need="read") == "u-alice"
+    # Owner B can still access Alice's thread inside B's unshared workspace.
+    assert await require_thread_access(thread_id, "u-bob") == "u-alice"
 
     # Bob soft-deletes workspace -> Alice gets 404 (no retention bypass) and Bob gets 404 on own thread.
     ws_state["status"] = "deleted"
     with pytest.raises(HTTPException) as exc_after_delete:
-        await require_thread_access(thread_id, "u-alice", need="read")
+        await require_thread_access(thread_id, "u-alice")
     assert exc_after_delete.value.status_code == 404
 
     bob_own_thread_id = str(uuid4())
@@ -241,7 +221,6 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
         await require_thread_access(
             bob_own_thread_id,
             "u-bob",
-            need="read",
             owner_id="u-bob",
             workspace_owner_id="u-bob",
             workspace_id="ws-bob",

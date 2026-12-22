@@ -258,11 +258,12 @@ class TestSubagentSteerAttribution:
             "get_thread_auth_meta",
             create_autospec(conv_db.get_thread_auth_meta, return_value=meta),
         )
+        orig_turn_access = tasks_app.turn_access
         monkeypatch.setattr(
             tasks_app,
             "turn_access",
             create_autospec(
-                tasks_app.turn_access, return_value=Access(OWNER_B, multi_sender=True)
+                orig_turn_access, return_value=Access(OWNER_B, multi_sender=True)
             ),
         )
         monkeypatch.setattr(
@@ -272,7 +273,10 @@ class TestSubagentSteerAttribution:
         )
         refuse_spy = create_autospec(tasks_app.refuse_others_task, return_value=None)
         monkeypatch.setattr(tasks_app, "refuse_others_task", refuse_spy)
-        member_sender_spy = create_autospec(shared_turn.member_sender)
+        member_sender_spy = create_autospec(
+            shared_turn.member_sender,
+            return_value=shared_turn.MemberSender(OWNER_B, "Owner (abc123)"),
+        )
         monkeypatch.setattr(shared_turn, "member_sender", member_sender_spy)
         steer_spy = create_autospec(chat_handlers.steer_subagent, return_value={"ok": True})
         monkeypatch.setattr(chat_handlers, "steer_subagent", steer_spy)
@@ -285,6 +289,30 @@ class TestSubagentSteerAttribution:
         )
         assert res == {"ok": True}
         refuse_spy.assert_awaited_once_with(THREAD_ID, "t1", OWNER_B)
+        member_sender_spy.assert_awaited_once_with(OWNER_B)
+        assert steer_spy.await_args.kwargs["written_by"] == shared_turn.MemberSender(
+            OWNER_B, "Owner (abc123)"
+        )
+
+        # Non-multi-sender personal thread keeps written_by=None and skips refuse_others_task.
+        refuse_spy.reset_mock()
+        member_sender_spy.reset_mock()
+        steer_spy.reset_mock()
+        monkeypatch.setattr(
+            tasks_app,
+            "turn_access",
+            create_autospec(
+                orig_turn_access, return_value=Access(OWNER_B, multi_sender=False)
+            ),
+        )
+        res2 = await tasks_app.send_subagent_message(
+            thread_id=THREAD_ID,
+            task_id="t1",
+            request=SubagentMessageRequest(content="continue"),
+            x_user_id=OWNER_B,
+        )
+        assert res2 == {"ok": True}
+        refuse_spy.assert_not_awaited()
         member_sender_spy.assert_not_awaited()
         assert steer_spy.await_args.kwargs["written_by"] is None
 

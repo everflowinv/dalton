@@ -50,9 +50,7 @@ async def list_wakeups(thread_id: str, x_user_id: CurrentUserId):
 
 @router.delete("/{thread_id}/wakeups/{wakeup_id}", response_model=WakeupCancelResponse)
 async def cancel_wakeup(thread_id: str, wakeup_id: str, x_user_id: CurrentUserId):
-    # DALTON-HOOK(colleague-access): Step-1 keeps wakeup cancel owner-only on Dalton threads
-    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
-    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
+    await thread_access(thread_id, x_user_id)
     return await _cancel(thread_id, [wakeup_id], x_user_id)
 
 
@@ -60,7 +58,5 @@ async def cancel_wakeup(thread_id: str, wakeup_id: str, x_user_id: CurrentUserId
 async def cancel_wakeups(
     thread_id: str, request: WakeupCancelRequest, x_user_id: CurrentUserId
 ):
-    # DALTON-HOOK(colleague-access): Step-1 keeps wakeup cancel owner-only on Dalton threads
-    from src.dalton.sharing_hooks import authorize_thread_owner_mutation
-    await authorize_thread_owner_mutation(thread_id, x_user_id, thread_access_fn=thread_access)
+    await thread_access(thread_id, x_user_id)
     return await _cancel(thread_id, None if request.all else request.wakeup_ids, x_user_id)

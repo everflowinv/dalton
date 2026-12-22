@@ -6,7 +6,7 @@ and threads started by the colleague in a Dalton-shared workspace. ``db.visible(
 enables the colleague SQL branch only when ``colleague_handle_scope(shared=True)``
 is active (default ``False``) and ``sharing._sharing_auth_enabled()`` is active,
 bounds SQL candidates with ``LIMIT 20``, and verifies every non-own, non-shared
-row through ``sharing.require_thread_access(..., need="read")``
+row through ``sharing.require_thread_access(...)``
 (skipping only 403/404 and propagating other errors such as 503).
 """
 
@@ -404,7 +404,6 @@ async def test_dispatcher_resolves_colleague_thread_handle_and_third_party_canno
     assert "t.user_id" not in executed[-1][0]
     thread_access_spy.assert_awaited_once()
     assert thread_access_spy.await_args.args[:2] == (_TH_DISPATCHED, "u-alice")
-    assert thread_access_spy.await_args.kwargs["need"] == "read"
 
     with colleague_handle_scope(shared=True):
         superseded = await handles_db.visible(

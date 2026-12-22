@@ -44,7 +44,8 @@ async def test_send_steer_now_blocks_colleague_after_downgrade_to_readonly(
     async def _fake_require_ws(
         workspace_id, user_id, *, workspace=None, conn=None
     ):
-        assert workspace_id == "ws-bob"
+        eff_id = workspace_id.get("workspace_id") if isinstance(workspace_id, dict) else workspace_id
+        assert eff_id == "ws-bob"
         assert user_id == "alice"
         if not can_write["value"]:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -101,7 +102,8 @@ async def test_send_subagent_message_now_blocks_colleague_after_downgrade_to_rea
     async def _fake_require_ws(
         workspace_id, user_id, *, workspace=None, conn=None
     ):
-        assert workspace_id == "ws-bob"
+        eff_id = workspace_id.get("workspace_id") if isinstance(workspace_id, dict) else workspace_id
+        assert eff_id == "ws-bob"
         assert user_id == "alice"
         if not can_write["value"]:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -161,7 +163,6 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
     async def _fake_require_thread_access(
         thread_id,
         user_id,
-        need="read",
         *,
         owner_id=None,
         workspace_owner_id=None,
@@ -171,7 +172,6 @@ async def test_send_steer_now_on_foreign_owned_thread_blocks_after_downgrade_to_
     ):
         assert thread_id == "t-bob"
         assert user_id == "alice"
-        assert need == "write"
         if not can_write["value"]:
             raise HTTPException(status_code=404, detail="Thread not found")
         return {"workspace_id": "ws-bob", "user_id": "bob"}
@@ -227,7 +227,8 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
     async def _fake_require_ws(
         workspace_id, user_id, *, workspace=None, conn=None
     ):
-        assert workspace_id == "ws-bob"
+        eff_id = workspace_id.get("workspace_id") if isinstance(workspace_id, dict) else workspace_id
+        assert eff_id == "ws-bob"
         assert user_id == "alice"
         if not can_write["value"]:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -256,12 +257,19 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
     monkeypatch.setattr(
         dalton_settings,
         "is_dalton_multiuser_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=False),
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
     )
     from src.server.database.runs import subagent_runs as sr_db
+    from src.server.services.shared_workspaces import turn as shared_turn
 
     monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_mock)
+    monkeypatch.setattr(dalton_sharing, "get_user_tier", create_autospec(dalton_sharing.get_user_tier, return_value="internal"))
     monkeypatch.setattr(chat_handlers, "steer_subagent", steer_mock)
+    monkeypatch.setattr(
+        shared_turn,
+        "member_sender",
+        create_autospec(shared_turn.member_sender, return_value=shared_turn.MemberSender("alice", "Alice (2bd806)")),
+    )
     monkeypatch.setattr(
         sr_db,
         "get_active_task_run",
@@ -277,7 +285,7 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
         content="focus on Q3",
         user_id="alice",
         input_id="inp-3",
-        written_by=None,
+        written_by=shared_turn.MemberSender("alice", "Alice (2bd806)"),
     )
 
     steer_mock.reset_mock()

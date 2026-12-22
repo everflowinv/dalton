@@ -1227,6 +1227,7 @@ async def resolve_turn_config_with_automation_inheritance(
     flagged_subscription: tuple[Any, str | None] | None = None,
     on_fallback: Callable[[dict[str, Any]], None] | None = None,
     on_automation_context: Callable[[dict[str, Any]], None] | None = None,
+    colleague_turn: bool = False,
 ) -> Any:
     """Resolve turn LLM config, inheriting an automation execution's model and effort with fallback.
 
@@ -1877,7 +1878,8 @@ async def resolve_turn_config_with_automation_inheritance(
                 thread_id,
                 named=effective_requested_model,
                 held=effective_held_model,
-                fall_back=from_service,
+                fall_back=from_service or colleague_turn,
+                clear_dead=not colleague_turn,
                 resolve=_effective_resolve,
             )
         with capture_resolved_effective_model() as captured_model:
@@ -1888,6 +1890,7 @@ async def resolve_turn_config_with_automation_inheritance(
                     named=effective_requested_model,
                     held=effective_held_model,
                     fall_back=False,
+                    clear_dead=not colleague_turn,
                     resolve=_tracked_resolve,
                 )
                 return _attach_channel_controller(
@@ -1987,7 +1990,8 @@ async def resolve_turn_config_with_automation_inheritance(
                 thread_id,
                 named=inherited_model,
                 held=effective_held_model,
-                fall_back=False if effective_fallback_eligible else from_service,
+                fall_back=False if effective_fallback_eligible else (from_service or colleague_turn),
+                clear_dead=not colleague_turn,
                 resolve=_tracked_resolve,
             )
             return _attach_channel_controller(
@@ -2027,7 +2031,8 @@ async def resolve_turn_config_with_automation_inheritance(
             thread_id,
             named=None,
             held=effective_held_model,
-            fall_back=from_service,
+            fall_back=from_service or colleague_turn,
+            clear_dead=not colleague_turn,
             resolve=_effective_resolve,
         )
         return _attach_channel_controller(resolved_fb)

@@ -790,17 +790,11 @@ class TestHomeStandInRefusal:
         )
 
         with pytest.raises(HTTPException) as exc_missing_t:
-            await sharing_mod.require_thread_access(
-                "t-does-not-exist", COLLEAGUE_ID, need="read"
-            )
+            await sharing_mod.require_thread_access("t-does-not-exist", COLLEAGUE_ID)
         with pytest.raises(HTTPException) as exc_standin_web_t:
-            await sharing_mod.require_thread_access(
-                "t-standin-cross", COLLEAGUE_ID, need="read"
-            )
+            await sharing_mod.require_thread_access("t-standin-cross", COLLEAGUE_ID)
         with pytest.raises(HTTPException) as exc_hidden_ws_t:
-            await sharing_mod.require_thread_access(
-                "t-hidden-normal", COLLEAGUE_ID, need="read"
-            )
+            await sharing_mod.require_thread_access("t-hidden-normal", COLLEAGUE_ID)
         assert exc_missing_t.value.status_code == 404
         assert exc_missing_t.value.detail == "Thread not found"
         assert exc_standin_web_t.value.status_code == 404
@@ -948,18 +942,13 @@ class TestHomeStandInRefusal:
 
         # Direct require_thread_access (with and without owner_id shortcut)
         with pytest.raises(HTTPException) as exc_missing:
-            await sharing_mod.require_thread_access(
-                "t-nonexistent", COLLEAGUE_ID, need="read"
-            )
+            await sharing_mod.require_thread_access("t-nonexistent", COLLEAGUE_ID)
         with pytest.raises(HTTPException) as exc_off:
-            await sharing_mod.require_thread_access(
-                "t-legacy-standin", COLLEAGUE_ID, need="read"
-            )
+            await sharing_mod.require_thread_access("t-legacy-standin", COLLEAGUE_ID)
         with pytest.raises(HTTPException) as exc_off_owner_hint:
             await sharing_mod.require_thread_access(
                 "t-legacy-standin",
                 COLLEAGUE_ID,
-                need="read",
                 owner_id=COLLEAGUE_ID,
             )
         assert exc_off.value.status_code == exc_missing.value.status_code == 404

@@ -585,40 +585,6 @@ class TestRound4RevocationAndRestrictions:
         owner_spy.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_colleague_cannot_mutate_thread_while_creator_can(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from src.dalton import sharing_hooks
-        from src.server.services.shared_workspaces.access import Access
-
-        _enable_sharing(monkeypatch)
-        meta_b_thread = {
-            "user_id": "u-b",
-            "thread_user_id": "u-b",
-            "workspace_owner_id": "u-b",
-            "workspace_id": "ws-b",
-            "workspace_status": "running",
-            "workspace_config": {},
-            "is_shareable_thread": True,
-        }
-        monkeypatch.setattr(
-            sharing_hooks.conv_db,
-            "get_thread_auth_meta",
-            create_autospec(sharing_hooks.conv_db.get_thread_auth_meta, return_value=meta_b_thread),
-        )
-        ta = create_autospec(sw_access.thread_access, return_value=Access("u-b", multi_sender=True))
-
-        # Colleague u-a cannot mutate u-b's thread (offload / summarize / cancel wakeup / cancel subtask / cancel turn)
-        with pytest.raises(HTTPException) as exc:
-            await sharing_hooks.authorize_thread_owner_mutation("th-1", "u-a", thread_access_fn=ta)
-        assert exc.value.status_code == 403
-
-        # Thread creator u-b CAN mutate own thread
-        acc = await sharing_hooks.authorize_thread_owner_mutation("th-1", "u-b", thread_access_fn=ta)
-        assert acc.owner_id == "u-b"
-
-    @pytest.mark.asyncio
     async def test_missing_is_shareable_thread_and_deleted_workspace_return_404(
         self,
         monkeypatch: pytest.MonkeyPatch,

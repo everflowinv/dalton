@@ -1213,7 +1213,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "ext-1",
-                need="read",
                 owner_id="ext-1",
                 workspace_owner_id="int-1",
                 workspace_id={"workspace_id": WS_ID, "user_id": "int-1", "config": {}},
@@ -1231,7 +1230,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "adm-1",
-                need="read",
                 owner_id="int-1",
                 workspace_owner_id="int-1",
                 workspace_id=stand_in_ws,
@@ -1250,7 +1248,6 @@ async def test_thread_access_external_isolation_and_home_classification(
                 await dalton_sharing.require_thread_access(
                     THREAD_ID,
                     "adm-1",
-                    need="read",
                     owner_id=ext_or_unk,
                     workspace_owner_id=ext_or_unk,
                     workspace_id=ext_home_ws,
@@ -1268,7 +1265,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "adm-1",
-                need="read",
                 owner_id="int-1",
                 workspace_owner_id="int-1",
                 workspace_id=int_home_ws,
@@ -1289,7 +1285,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "int-1",
-                need="read",
                 owner_id=t_owner,
                 workspace_owner_id="adm-1",
                 workspace_id=reg_ws,
@@ -1353,12 +1348,11 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     )
     monkeypatch.setattr(dalton_sharing, "get_workspace_sharing", ws_sharing_spy)
 
-    # Caller 1: Non-owner colleague C writing to thread in hidden workspace -> 404
+    # Caller 1: Non-owner colleague C accessing thread in hidden workspace -> 404
     with pytest.raises(HTTPException) as exc_colleague_hidden:
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "colleague-c",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
@@ -1366,34 +1360,32 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     assert exc_colleague_hidden.value.status_code == 404
     assert exc_colleague_hidden.value.detail == "Thread not found"
 
-    # Caller 2: Workspace owner B writing to colleague A's thread in B's hidden workspace -> 403
-    with pytest.raises(HTTPException) as exc_owner_hidden:
+    # Caller 2: Workspace owner B accessing colleague A's shareable thread in B's hidden workspace -> admitted (Step 2a)
+    assert (
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "ws-owner-b",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
         )
-    assert exc_owner_hidden.value.status_code == 403
-    assert exc_owner_hidden.value.detail == "该对话由同事发起，工作区所有者仅可查看"
+        == "colleague-a"
+    )
 
     # --- Under shared=True ---
     ws_sharing_spy.return_value = {"shared": True, "web_access": "rw", "cos_access": "rw"}
 
-    # Caller 1 (under shared=True): Non-owner colleague C passes workspace check -> 403 (initiator-only in Step 1)
-    with pytest.raises(HTTPException) as exc_colleague_rw:
+    # Caller 1 (under shared=True): Non-owner colleague C admitted to continue asking (Step 2a)
+    assert (
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "colleague-c",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
         )
-    assert exc_colleague_rw.value.status_code == 403
-    assert exc_colleague_rw.value.detail == "该对话由同事发起，仅创建者可继续提问"
+        == "colleague-a"
+    )
 
 
 @pytest.mark.asyncio

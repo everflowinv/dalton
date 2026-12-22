@@ -56,7 +56,6 @@ async def _can_read_liveness_row(
         await dalton_sharing.require_thread_access(
             str(thread_id),
             uid,
-            need="read",
             owner_id=eff_thread_owner or None,
             workspace_owner_id=ws_owner or None,
             workspace_id=str(workspace_id) if workspace_id else None,

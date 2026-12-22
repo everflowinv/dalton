@@ -293,12 +293,9 @@ class TestIsolationMatrix:
         )
         monkeypatch.setattr(dalton_sharing.ws_db, "get_workspace", ws_get_mock)
 
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_thread_access(
-                    "th-1", "u-ext", need=need
-                )
-            assert exc.value.status_code == 404
+        with pytest.raises(HTTPException) as exc:
+            await dalton_sharing.require_thread_access("th-1", "u-ext")
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_admin_and_internal_thread_access_on_external_owned(
@@ -325,12 +322,9 @@ class TestIsolationMatrix:
         for shared_flag in (False, True):
             _set_sharing(monkeypatch, shared=shared_flag)
             for caller in ("u-chao", "u-pm"):
-                for need in ("read", "write"):
-                    with pytest.raises(HTTPException) as exc:
-                        await dalton_sharing.require_thread_access(
-                            "th-1", caller, need=need
-                        )
-                    assert exc.value.status_code == 404
+                with pytest.raises(HTTPException) as exc:
+                    await dalton_sharing.require_thread_access("th-1", caller)
+                assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_external_caller_denied_foreign_workspace_thread_even_if_thread_owner(
@@ -354,12 +348,9 @@ class TestIsolationMatrix:
         )
         monkeypatch.setattr(dalton_sharing.ws_db, "get_workspace", ws_get_mock)
 
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_thread_access(
-                    "th-ext-in-richard", "u-ext", need=need
-                )
-            assert exc.value.status_code == 404
+        with pytest.raises(HTTPException) as exc:
+            await dalton_sharing.require_thread_access("th-ext-in-richard", "u-ext")
+        assert exc.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_knowledge_write_on_colleague_workspace_404(
@@ -1787,11 +1778,10 @@ class TestCosForeignWorkspaceThreadIsolation:
         )
 
         # 1. Under the single-switch rule, internal user A ('u-chao') is ALWAYS denied (404)
-        #    on an external workspace thread regardless of channel or need.
-        for need in ("read", "write"):
-            with pytest.raises(HTTPException) as exc_ext:
-                await dalton_sharing.require_thread_access(ext_tid, "u-chao", need=need)
-            assert exc_ext.value.status_code == 404
+        #    on an external workspace thread.
+        with pytest.raises(HTTPException) as exc_ext:
+            await dalton_sharing.require_thread_access(ext_tid, "u-chao")
+        assert exc_ext.value.status_code == 404
 
         # 3. manage_threads(list) excludes T in external workspace while keeping own and cos-enabled colleague threads
         list_cmd = await sec_tools.threads_list("u-chao", None, "tc-list-1", cos_own_tid)

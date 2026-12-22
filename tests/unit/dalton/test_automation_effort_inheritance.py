@@ -1343,21 +1343,19 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
     authorized_owner = await sharing_mod.require_thread_access(
         THREAD,
         verdict.user_id,
-        need="write",
         owner_id=colleague_a,
         workspace_owner_id=ws_owner_b,
         workspace_id=ws_obj,
     )
     assert authorized_owner == colleague_a
 
-    with pytest.raises(HTTPException) as owner_exc:
-        await sharing_mod.require_thread_access(
-            THREAD,
-            ws_owner_b,
-            need="write",
-            owner_id=colleague_a,
-            workspace_owner_id=ws_owner_b,
-            workspace_id=ws_obj,
-            meta={"is_shareable_thread": True, "has_personal_integration_data": False},
-        )
-    assert owner_exc.value.status_code == 403
+    # Step 2a: workspace owner may continue asking in colleague's shareable thread too
+    owner_authorized = await sharing_mod.require_thread_access(
+        THREAD,
+        ws_owner_b,
+        owner_id=colleague_a,
+        workspace_owner_id=ws_owner_b,
+        workspace_id=ws_obj,
+        meta={"is_shareable_thread": True, "has_personal_integration_data": False},
+    )
+    assert owner_authorized == colleague_a

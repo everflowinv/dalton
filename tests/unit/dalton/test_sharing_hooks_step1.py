@@ -130,7 +130,7 @@ async def test_authorize_thread_read_local_sharing_on_allows_colleague_read(
     await sharing_hooks.authorize_thread_read(
         "th-1", "caller-a", thread_access_fn=ta_stub
     )
-    req_stub.assert_awaited_once_with("th-1", "caller-a", need="read")
+    req_stub.assert_awaited_once_with("th-1", "caller-a")
     ta_stub.assert_not_awaited()
 
 
