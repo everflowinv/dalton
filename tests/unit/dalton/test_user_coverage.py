@@ -905,7 +905,7 @@ async def test_cos_coverage_tool_binding_actions_and_quarterly_preflight(
         ),
     )
 
-    async def _fake_validate_ticker(ticker: str) -> dict[str, Any] | None:
+    async def _fake_validate_ticker(ticker: str, *, yfinance_decides: bool = False) -> dict[str, Any] | None:
         sym = ticker.strip().upper()
         if sym in {"NVDA", "AVGO", "AMD", "QCOM"}:
             return {
@@ -1382,6 +1382,15 @@ async def test_yfinance_primary_screener_otc_filter_and_structured_error(
     assert enriched["ticker"] == "MU"
     assert enriched["name"] == "Micron Technology, Inc."
 
+    # yfinance knows no such ticker and FMP is out: in a list it is not found and the rest go through;
+    # on its own (a rule group's refresh of a member) it stays an error
+    yf_lookup_mock.side_effect = lambda sym: None if sym == "ABC" else {"ticker": sym, "name": "Micron", "sector": "Tech"}
+    valid, not_found = await coverage_svc.validate_and_enrich_tickers(["ABC", "MU"])
+    assert [v["ticker"] for v in valid] == ["MU"]
+    assert not_found == ["ABC"]
+    with pytest.raises(coverage_svc.CoverageDataSourceError):
+        await coverage_svc.validate_and_enrich_ticker("ABC")
+
     # When both yfinance and FMP fail with upstream errors, raises CoverageDataSourceError (not None / "not_found")
     yf_lookup_mock.return_value = None
     yf_lookup_mock.side_effect = coverage_svc.CoverageDataSourceError("yfinance", "rate limited")
@@ -1491,7 +1500,7 @@ async def test_multi_group_membership_include_validation_and_preflight_autonomy_
         create_autospec(coverage_svc.ensure_user_earnings_calendar_automation, side_effect=_fake_ensure),
     )
 
-    async def _fake_validate(ticker: str) -> dict[str, Any] | None:
+    async def _fake_validate(ticker: str, *, yfinance_decides: bool = False) -> dict[str, Any] | None:
         sym = ticker.strip().upper()
         if sym in {"NVDA", "AVGO", "TSM"}:
             return {"ticker": sym, "name": f"{sym} Inc", "market": "US", "sector": "Technology", "industry": "Semiconductors"}
@@ -1585,7 +1594,7 @@ async def test_two_users_mutual_isolation_service_and_router(
         create_autospec(coverage_svc._user_workspace_tickers, return_value={}),
     )
 
-    async def _fake_validate(ticker: str) -> dict[str, Any] | None:
+    async def _fake_validate(ticker: str, *, yfinance_decides: bool = False) -> dict[str, Any] | None:
         sym = ticker.strip().upper()
         return {"ticker": sym, "name": f"{sym} Corp", "market": "US", "sector": "Technology", "industry": "Semiconductors"}
 
@@ -2961,7 +2970,7 @@ async def test_personal_roster_endpoints_degrade_when_coverage_units_registry_fa
         create_autospec(coverage_svc._user_workspace_tickers, return_value={}),
     )
 
-    async def _fake_validate(ticker: str) -> dict[str, Any] | None:
+    async def _fake_validate(ticker: str, *, yfinance_decides: bool = False) -> dict[str, Any] | None:
         sym = ticker.strip().upper()
         return {"ticker": sym, "name": f"{sym} Corp", "market": "US", "sector": "Technology", "industry": "Semiconductors"}
 
