@@ -215,6 +215,8 @@
     "whatsNew": "What's new",
     "changelog": "Changelog",
     "documentation": "Documentation",
+    "downloadApps": "Download apps",
+    "downloadAppsDesc": "Install {{brand}} on Mac, Windows, Android or iPhone.",
     "opensInNewTab": "(opens in a new tab)",
     "contactSupport": "Contact support",
     "account": "Usage & Plan",

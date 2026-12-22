@@ -2,6 +2,7 @@
 
 const { app, Menu, nativeImage } = require('electron')
 
+const { markAllReadItems, menuLabel } = require('./daltonMarkAllRead') // DALTON-HOOK(mark-all-read)
 const { shownBadge } = require('./desktopSettings')
 const { offers, shownKey } = require('./packItems')
 
@@ -26,6 +27,7 @@ function validate(raw) {
   const threads = Array.isArray(raw?.threads) ? raw.threads : []
   return {
     count,
+    markAllRead: menuLabel(raw?.markAllRead), // DALTON-HOOK(mark-all-read)
     threads: threads
       .filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string'
         && typeof t.path === 'string' && STATES.includes(t.state))
@@ -44,10 +46,11 @@ function threadLabel(t) {
  * The Dock menu template: the two commands, then the threads waiting on the
  * user. `packs` is what the app's page offers (menu.js), null until it says.
  */
-function dockTemplate(attention, { onNewThread, onGlance, onOpen, packs = null }) {
+function dockTemplate(attention, { onNewThread, onGlance, onOpen, onMarkAllRead, packs = null }) {
   const template = [
     { label: 'New Thread', click: onNewThread },
     ...(offers('market-glance', packs) ? [{ label: 'Market Glance', click: onGlance }] : []),
+    ...markAllReadItems(attention.markAllRead, onMarkAllRead), // DALTON-HOOK(mark-all-read)
   ]
   if (attention.threads.length) {
     template.push({ type: 'separator' })
@@ -80,7 +83,7 @@ function dotBitmap(size = 16, [r, g, b] = [0xe5, 0x48, 0x4d]) {
   return buf
 }
 
-function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen, badge, packs = () => null }) {
+function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen, onMarkAllRead, badge, packs = () => null }) { // DALTON-HOOK(mark-all-read)
   let current = { count: 0, threads: [] }
   let lastDockKey = null
   let dot = null
@@ -119,10 +122,10 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
     // Rebuilt only when it changed: the page reports on every feed event, and
     // a Dock menu rebuilt under an open menu closes it.
     const offered = packs()
-    const key = JSON.stringify([current.threads, shownKey(offered)])
+    const key = JSON.stringify([current.threads, current.markAllRead, shownKey(offered)]) // DALTON-HOOK(mark-all-read)
     if (key !== lastDockKey) {
       lastDockKey = key
-      app.dock.setMenu(Menu.buildFromTemplate(dockTemplate(current, { onNewThread, onGlance, onOpen, packs: offered })))
+      app.dock.setMenu(Menu.buildFromTemplate(dockTemplate(current, { onNewThread, onGlance, onOpen, onMarkAllRead, packs: offered }))) // DALTON-HOOK(mark-all-read)
     }
   }
 
@@ -149,7 +152,7 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
     }])
   }
 
-  return { set, drawBadge, installUserTasks, packsChanged }
+  return { set, markAllReadLabel: () => current.markAllRead, drawBadge, installUserTasks, packsChanged } // DALTON-HOOK(mark-all-read)
 }
 
 module.exports = { createAttention, validate, dockTemplate, dotBitmap, threadLabel }

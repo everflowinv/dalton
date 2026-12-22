@@ -31,6 +31,7 @@ from src.dalton.monitors.router import router as _monitors_router
 from src.dalton.app.integrations_router import router as _integrations_router
 from src.dalton.app.feedback_router import router as _feedback_router
 from src.dalton.app.report_profiles_router import router as _report_profiles_router
+from src.dalton.app.thread_seen_router import router as _thread_seen_router
 from src.dalton.app.web_push_router import router as _web_push_router
 from src.dalton.plugin_loader import load_backend_extensions
 from src.dalton.profile import is_core_profile
@@ -57,6 +58,7 @@ dalton_router.include_router(_integrations_router)
 dalton_router.include_router(_feedback_router)
 dalton_router.include_router(_report_profiles_router)
 dalton_router.include_router(_web_push_router)
+dalton_router.include_router(_thread_seen_router)
 for _ext_router in load_backend_extensions().routers:
     dalton_router.include_router(_ext_router)
 register_local_auth_routers(dalton_router)

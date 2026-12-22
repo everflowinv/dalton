@@ -1,5 +1,6 @@
 'use strict'
 
+const { markAllReadItems } = require('./daltonMarkAllRead') // DALTON-HOOK(mark-all-read)
 const { INDEXES, PANEL_SECTIONS, itemKey } = require('./desktopSettings')
 const { offers } = require('./packItems')
 
@@ -17,7 +18,7 @@ const { offers } = require('./packItems')
  * icon and a pack's panel sections show only while their pack is offered, and
  * the settings keep them either way.
  */
-function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) {
+function trayMenuTemplate(settings, { traits, appName, actions, packs = null, markAllRead = null }) { // DALTON-HOOK(mark-all-read)
   const { menubar: bar, panel } = settings
   const offered = (item) => offers(item, packs)
   const header = (label) => (traits.menuHeaders ? { type: 'header', label } : { label, enabled: false })
@@ -51,6 +52,7 @@ function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) 
     // while the app offers its pack.
     ...(traits.panel || !offered('market-glance') ? [] : [{ label: 'Open Market Glance…', click: () => actions.showGlance() }]),
     { label: `Open ${appName}`, click: () => actions.showMain() },
+    ...markAllReadItems(markAllRead, () => actions.markAllRead()), // DALTON-HOOK(mark-all-read)
     { type: 'separator' },
     ...(offered('menubar-items') ? [
       header('In the menu bar'),

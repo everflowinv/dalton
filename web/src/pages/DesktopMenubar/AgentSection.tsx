@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { MarkAllReadButton } from '@/lib/dalton/MarkAllReadButton'; // DALTON-HOOK(mark-all-read)
 import { openInMain } from '@/lib/desktop';
 import { threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
 import { threadDetailQuery } from '@/pages/ChatAgent/utils/threadQueries';
@@ -62,7 +63,8 @@ export function AgentSection({ active }: SectionProps) {
   const more = items.length - shown.length;
 
   return (
-    <Section title={t('settings:menubar.agent.title')}>
+    // DALTON-HOOK(mark-all-read)
+    <Section title={t('settings:menubar.agent.title')} aside={<MarkAllReadButton label={t('settings:menubar.agent.markAllRead')} panel />}>
       {items.length === 0 ? (
         <p className="mb-empty">{t('settings:menubar.agent.empty')}</p>
       ) : (

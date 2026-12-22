@@ -255,6 +255,16 @@ describe('attention', () => {
     assert.match(attention.threadLabel({ title: 'x'.repeat(80), state: 'running' }), /^◌ x{47}…$/)
   })
 
+  // DALTON-HOOK(mark-all-read)
+  test('the Dock menu marks all read while the page offers it', () => {
+    let marked = 0
+    const items = (raw) => attention.dockTemplate(attention.validate(raw), { onMarkAllRead: () => { marked += 1 } })
+      .filter((i) => i.label === '全部标为已读')
+    assert.equal(items({ count: 3 }).length, 0, 'a page that does not offer it shows no item')
+    items({ count: 0, markAllRead: '全部标为已读' })[0].click()
+    assert.equal(marked, 1)
+  })
+
   test('the overlay dot is opaque in the middle and clear in the corner', () => {
     const size = 16
     const bmp = attention.dotBitmap(size)

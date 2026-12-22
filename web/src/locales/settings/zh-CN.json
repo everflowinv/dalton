@@ -593,6 +593,7 @@
       "title": "Agent",
       "running": "运行中",
       "needsInput": "等待输入",
+      "markAllRead": "全部标为已读",
       "finished": "已完成，未查看",
       "untitled": "未命名对话",
       "empty": "没有正在运行或等待您处理的任务。",

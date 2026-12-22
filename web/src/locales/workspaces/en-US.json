@@ -114,7 +114,8 @@
       "unavailableTitle": "Company deduplication unavailable"
     },
     "activity": "Activity",
-    "custom": "Custom"
+    "custom": "Custom",
+    "markAllRead": "Mark all read"
   },
   "sharedWorkspace": {
     "reviewOthersTurn": "Only the member who sent this turn can ask for a human review. Send your report without it.",

@@ -12,6 +12,7 @@ const { createTray } = require('./tray')
 const { trayMenuTemplate } = require('./trayMenu')
 const { createNotifier, isWatching } = require('./notify')
 const { createAttention } = require('./attention')
+const { requestMarkAllRead } = require('./daltonMarkAllRead') // DALTON-HOOK(mark-all-read)
 const { alive, appSenderWindow, gatedIpc } = require('./sender')
 
 // The menu bar feature: the hidden menu bar window (the panel, or Market Glance
@@ -37,7 +38,9 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
       traits,
       appName: config.appName,
       packs: host.packs(),
+      markAllRead: attention.markAllReadLabel(), // DALTON-HOOK(mark-all-read)
       actions: {
+        markAllRead: () => markAllRead(), // DALTON-HOOK(mark-all-read)
         showGlance: () => show(),
         showMain: () => host.showMain(),
         edit: (patchFor) => settings.update(patchFor(settings.get())),
@@ -91,9 +94,12 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     onNewThread: () => commands.deliver({ command: 'new-thread' }),
     onGlance: () => show(),
     onOpen: openAppPath,
+    onMarkAllRead: () => markAllRead(), // DALTON-HOOK(mark-all-read)
     badge: () => settings.get().badge,
     packs: host.packs,
   })
+
+  const markAllRead = () => requestMarkAllRead(menubar.window()) // DALTON-HOOK(mark-all-read)
 
   /** The icon follows the setting; the window does not. */
   function setTrayEnabled(enabled) {

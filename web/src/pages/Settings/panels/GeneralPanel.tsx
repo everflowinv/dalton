@@ -20,6 +20,7 @@ import { useOnboarding } from '@/pages/Onboarding';
 // DALTON-HOOK(mobile-web): surface /help docs & report links in Settings -> General on phones (AppSidebar/AccountMenu is unmounted on mobile)
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { DOCS_URL, SUPPORT_URL } from '@/config/supportLinks';
+import { CLIENT_DOWNLOAD_HELP_ITEMS } from '@/lib/dalton/clientDownloadEntry'; // DALTON-HOOK(native-clients)
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
 import type { ReportSubject } from '@/components/report/ReportDialog';
@@ -42,6 +43,7 @@ const MOBILE_HELP_ITEMS = [
   { href: `${DOCS_URL}/`, icon: BookOpen, labelKey: 'sidebar.documentation' },
   { href: `${DOCS_URL}/whats-new/`, icon: Sparkles, labelKey: 'sidebar.whatsNew' },
   { href: `${DOCS_URL}/changelog/`, icon: History, labelKey: 'sidebar.changelog' },
+  ...CLIENT_DOWNLOAD_HELP_ITEMS, // DALTON-HOOK(native-clients)
 ];
 
 const LOCALES = [

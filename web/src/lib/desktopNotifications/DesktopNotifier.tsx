@@ -26,6 +26,9 @@ import {
   onNotificationAction,
 } from '@/lib/desktop';
 import { cachedThreadTitle } from '@/lib/threadListCache';
+import { daltonAttention } from '@/lib/dalton/appBadge'; // DALTON-HOOK(badge-origin)
+import { subscribeAutomationRuns } from '@/lib/dalton/automationRuns'; // DALTON-HOOK(badge-origin)
+import { markAllThreadsRead } from '@/lib/dalton/markAllRead'; // DALTON-HOOK(mark-all-read)
 import { subscribeFeedNotifications } from '@/lib/threadLifecycle/feedClient';
 import { markThreadSeen } from '@/lib/threadLifecycle/seen';
 import {
@@ -40,7 +43,6 @@ import { ApprovalNotifier } from './ApprovalNotifier';
 import { VendorTermsNotifier } from './VendorTermsNotifier';
 import {
   ATTENTION_LIST_MAX,
-  buildAttention,
   fate,
   readFeedNotification,
   startBehindResult,
@@ -100,7 +102,7 @@ function startNotifier(qc: QueryClient): () => void {
   const pushAttention = () => {
     attentionTimer = null;
     if (stopped) return;
-    const attention = buildAttention(getThreadAttention(), titleOf);
+    const attention = daltonAttention(getThreadAttention(), titleOf); // DALTON-HOOK(badge-origin)
     // Thread lists refetch often; the shell hears only a list that changed.
     const sent = JSON.stringify(attention);
     if (sent !== lastAttention) {
@@ -178,7 +180,9 @@ function startNotifier(qc: QueryClient): () => void {
     scheduleAttention();
   });
   const offTitles = subscribeThreadTitles(qc, scheduleAttention);
+  const offOrigins = subscribeAutomationRuns(scheduleAttention); // DALTON-HOOK(badge-origin)
   const offAction = onNotificationAction(({ id, action }) => {
+    if (action === 'mark-all-read') void markAllThreadsRead().catch(() => {}); // DALTON-HOOK(mark-all-read)
     if (action !== 'mark-read' || !id) return;
     // An explicit act, from a window nobody is looking at: unguarded on purpose.
     // The run the notice told of, which a late feed delivery can leave the
@@ -201,6 +205,7 @@ function startNotifier(qc: QueryClient): () => void {
     offStore();
     offAction();
     offTitles();
+    offOrigins(); // DALTON-HOOK(badge-origin)
     // Signed out, or the page is going: no badge, and no notices, for an
     // account not shown (a click on one would open its thread for the next).
     desktopSetAttention({ count: 0, threads: [] });

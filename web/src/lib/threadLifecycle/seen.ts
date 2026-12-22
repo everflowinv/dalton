@@ -224,7 +224,8 @@ interface SeenMessage {
   lastSeenRunSeq: number;
 }
 
-function announceSeen(threadId: string, lastSeenRunSeq: number): void {
+// DALTON-HOOK(mark-all-read): exported for lib/dalton/markAllRead.ts
+export function announceSeen(threadId: string, lastSeenRunSeq: number): void {
   if (typeof BroadcastChannel === 'undefined') return;
   try {
     const chan = new BroadcastChannel(SEEN_CHANNEL);

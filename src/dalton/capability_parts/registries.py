@@ -433,6 +433,8 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("web_push_router.py", "get_web_push_vapid_public_key_endpoint"): CORE_CAPABILITY,
         ("web_push_router.py", "upsert_web_push_subscription_endpoint"): CORE_CAPABILITY,
         ("web_push_router.py", "delete_web_push_subscription_endpoint"): CORE_CAPABILITY,
+        # --- thread_seen_router.py (mark all threads read; Core & Everflow) ---
+        ("thread_seen_router.py", "mark_all_threads_seen_endpoint"): CORE_CAPABILITY,
     }
 )
 

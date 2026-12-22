@@ -23,6 +23,7 @@
  * Anchored on globalThis (survives HMR module identity churn) and registered
  * with authResets (module singletons outlive React — web/AGENTS.md).
  */
+import { noteRunOrigin } from '@/lib/dalton/automationRuns'; // DALTON-HOOK(badge-origin)
 import { useMemo, useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
 import { createEmitter, type Emitter } from '@/lib/emitter';
@@ -62,6 +63,7 @@ export interface SnapshotEntry {
   status: PublicRunStatus;
   interrupt_reason?: string | null;
   last_seen_run_seq: number;
+  origin?: string; // DALTON-HOOK(badge-origin): 'automation' on a scheduled task's run
 }
 
 export interface SnapshotFrame {
@@ -369,6 +371,7 @@ export function applyFeedEvent(evt: {
   run_seq?: number | null;
   status?: string | null;
   interrupt_reason?: string | null;
+  origin?: string | null; // DALTON-HOOK(badge-origin)
   /**
    * Where the seen cursor stands after a settle that carried it over its run
    * (a wakeup's quiet check that changed nothing), so the dot never shows.
@@ -377,6 +380,7 @@ export function applyFeedEvent(evt: {
 }): void {
   if (evt.type !== 'run_started' && evt.type !== 'run_settled') return;
   if (!evt.thread_id || !evt.status) return;
+  noteRunOrigin(evt); // DALTON-HOOK(badge-origin)
   mergeFeedObservation(evt.thread_id, {
     runId: evt.run_id ?? undefined,
     runSeq: typeof evt.run_seq === 'number' ? evt.run_seq : undefined,
@@ -402,6 +406,7 @@ export function applySnapshot(frame: SnapshotFrame): void {
   const present = new Set<string>();
   for (const entry of [...(frame.live ?? []), ...(frame.unseen ?? [])]) {
     present.add(entry.thread_id);
+    noteRunOrigin(entry); // DALTON-HOOK(badge-origin)
     mergeFeedObservation(entry.thread_id, {
       runId: entry.run_id,
       runSeq: entry.run_seq,

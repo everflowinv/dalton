@@ -20,6 +20,7 @@ import {
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { DOCS_URL, INTEGRATIONS_URL, ORGANIZATION_URL, PLATFORM_URL, SUPPORT_URL } from '@/config/supportLinks';
 import { getDaltonPublicConfig, subscribePublicConfig } from '@/config/publicConfig'; // DALTON-HOOK(help)
+import { CLIENT_DOWNLOAD_HELP_ITEMS } from '@/lib/dalton/clientDownloadEntry'; // DALTON-HOOK(native-clients)
 import { useLocale } from '@/hooks/useLocale';
 import type { ReportSubject } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
@@ -36,6 +37,7 @@ const HELP_ITEMS = DOCS_URL ? [
   { href: `${DOCS_URL}/whats-new/`, icon: Sparkles, labelKey: 'sidebar.whatsNew' },
   { href: `${DOCS_URL}/changelog/`, icon: History, labelKey: 'sidebar.changelog' },
   { href: `${DOCS_URL}/`, icon: BookOpen, labelKey: 'sidebar.documentation' },
+  ...CLIENT_DOWNLOAD_HELP_ITEMS, // DALTON-HOOK(native-clients)
 ] : [];
 
 /** The account console's pages the menu opens; none on a self-hosted build. */
