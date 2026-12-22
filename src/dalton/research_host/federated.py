@@ -35,6 +35,10 @@ from src.dalton.research_host.connector_registry import (
     FederatedSourceSpec,
     is_connector_external_readable,
 )
+from src.dalton.research_host.external_access import (
+    is_downgraded_internal_caller,
+    resolve_caller_source_external_readable,
+)
 from src.dalton.research_host.mcp_protocol import make_initialize_result
 
 _EMPTY_OVERRIDES: dict[str, bool] = {}
@@ -419,37 +423,55 @@ class FederatedResearchConnector:
         source_id: str,
         *,
         overrides: Mapping[str, bool] | None = _EMPTY_OVERRIDES,
+        caller: Any = None,
     ) -> bool:
-        if overrides is None:
-            return False
         norm_id = str(source_id or "").strip().lower()
         if not norm_id:
             return False
-        if norm_id in overrides and isinstance(overrides[norm_id], bool):
-            return overrides[norm_id]
         fed_sources = getattr(self.registry, "federated_sources", None) or {}
         spec = fed_sources.get(norm_id)
         if spec is not None:
-            return spec.external_readable is True
-        connectors = getattr(self.registry, "connectors", None) or {}
-        conn = connectors.get(norm_id)
-        if conn is not None:
-            return is_connector_external_readable(conn)
-        return False
+            default = spec.external_readable is True
+        else:
+            connectors = getattr(self.registry, "connectors", None) or {}
+            conn = connectors.get(norm_id)
+            default = is_connector_external_readable(conn) if conn is not None else False
+        eff_caller = caller if caller is not None else CURRENT_CALLER_IDENTITY.get()
+        return resolve_caller_source_external_readable(
+            norm_id,
+            default=default,
+            overrides=overrides,
+            caller=eff_caller,
+        )
+
+    def _is_source_external_images_readable(
+        self,
+        source_id: str,
+        *,
+        overrides: Mapping[str, bool] | None = _EMPTY_OVERRIDES,
+        caller: Any = None,
+    ) -> bool:
+        return self._is_source_external_readable(
+            source_id, overrides=overrides, caller=caller
+        ) and self.registry.source_external_images_readable(source_id)
 
     def _has_any_external_readable_source(
         self,
         *,
         overrides: Mapping[str, bool] | None = _EMPTY_OVERRIDES,
+        images: bool = False,
+        caller: Any = None,
     ) -> bool:
-        if overrides is None:
+        eff_caller = caller if caller is not None else CURRENT_CALLER_IDENTITY.get()
+        if overrides is None and not is_downgraded_internal_caller(eff_caller):
             return False
         fed_sources = getattr(self.registry, "federated_sources", None) or {}
         connectors = getattr(self.registry, "connectors", None) or {}
         known = set(fed_sources.keys()) | {
             k for k in connectors.keys() if k != "federated"
         }
-        return any(self._is_source_external_readable(sid, overrides=overrides) for sid in known)
+        check = self._is_source_external_images_readable if images else self._is_source_external_readable
+        return any(check(sid, overrides=overrides, caller=eff_caller) for sid in known)
 
     def _resolve_prefix_source(self, prefix: str) -> str | None:
         if prefix in self.registry.prefix_to_source:
@@ -485,21 +507,27 @@ class FederatedResearchConnector:
             }
         prefix = doc_str.split(":", 1)[0]
         if prefix == "image":
+            caller = CURRENT_CALLER_IDENTITY.get()
             if not is_internal:
                 image_not_found = {
                     "ok": False,
                     "status": "not_found",
                     "error": f"Image {doc_str} not found",
                 }
-                if external_overrides is None or not self._has_any_external_readable_source(
-                    overrides=external_overrides
+                if (
+                    (external_overrides is None and not is_downgraded_internal_caller(caller))
+                    or not self._has_any_external_readable_source(
+                        overrides=external_overrides, images=True, caller=caller
+                    )
                 ):
                     return image_not_found
                 if allowed_sources is not None:
                     readable_allowed = {
                         s
                         for s in allowed_sources
-                        if self._is_source_external_readable(s, overrides=external_overrides)
+                        if self._is_source_external_images_readable(
+                            s, overrides=external_overrides, caller=caller
+                        )
                     }
                     if not readable_allowed:
                         return image_not_found
@@ -514,7 +542,11 @@ class FederatedResearchConnector:
                 source_external_readable_fn=(
                     None
                     if is_internal
-                    else (lambda sid: self._is_source_external_readable(sid, overrides=external_overrides))
+                    else (
+                        lambda sid: self._is_source_external_images_readable(
+                            sid, overrides=external_overrides, caller=caller
+                        )
+                    )
                 ),
             )
             return res
@@ -829,7 +861,12 @@ class FederatedResearchConnector:
         end = str(arguments["end"]) if arguments.get("end") is not None else None
 
         is_internal = self._is_internal_caller()
-        external_overrides = {} if is_internal else await self._load_external_overrides()
+        caller = CURRENT_CALLER_IDENTITY.get()
+        external_overrides = (
+            {}
+            if (is_internal or is_downgraded_internal_caller(caller))
+            else await self._load_external_overrides()
+        )
         alias_groups = dict(self.registry.federated_aliases)
 
         if tool_name in alias_groups:

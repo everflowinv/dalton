@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from src.dalton.capabilities import CapabilityId
+from src.dalton.research_host.auth import CURRENT_CALLER_IDENTITY
 
 logger = logging.getLogger("dalton-research-host")
 
@@ -472,6 +473,7 @@ class OpenWikiStore:
         audit_file: Path | str | None = None,
         code_root: Path | str | None = None,
         post_ingest_hooks: Sequence[Callable[[dict[str, Any]], Any]] | None = None,
+        external_images_readable_fn: Callable[[str], bool] | None = None,
     ) -> None:
         self.data_root = Path(data_root).expanduser().resolve()
         self.code_root = Path(code_root).expanduser().resolve() if code_root else None
@@ -490,6 +492,7 @@ class OpenWikiStore:
         self._post_ingest_hooks: Sequence[Callable[[dict[str, Any]], Any]] = (
             post_ingest_hooks if post_ingest_hooks is not None else ()
         )
+        self._external_images_readable_fn = external_images_readable_fn
 
     def _load_company_wiki_cli(self) -> Any | None:
         if self._cli_checked:
@@ -728,6 +731,17 @@ class OpenWikiStore:
             vals.append(indexed_since.strip())
         return (" AND ".join(clauses) if clauses else "1=1"), vals
 
+    def _external_image_gate(
+        self, source_external_readable_fn: Callable[[str], bool] | None
+    ) -> Callable[[str], bool] | None:
+        """The caller's own gate, else the host's image rule for a non-internal caller."""
+        if source_external_readable_fn is not None:
+            return source_external_readable_fn
+        caller = CURRENT_CALLER_IDENTITY.get()
+        if caller is None or caller.is_internal_or_admin:
+            return None
+        return self._external_images_readable_fn
+
     def search_images(
         self,
         *,
@@ -739,6 +753,9 @@ class OpenWikiStore:
         params: dict[str, Any],
     ) -> dict[str, Any]:
         """Query `state/research-images/index.sqlite` for image assets belonging to `source`."""
+        eff_ext_fn = self._external_image_gate(None)
+        if eff_ext_fn is not None and not eff_ext_fn(str(source or "").strip().lower()):
+            return {"ok": True, "status": "empty", "results": [], "warnings": []}
         if not self.images_db.is_file():
             return {"ok": True, "status": "empty", "results": [], "warnings": []}
         clauses = ["r.source = ?"]
@@ -833,14 +850,15 @@ class OpenWikiStore:
                 "status": "bad_request",
                 "error": "image read requires document='image:<id>'",
             }
-        is_external_gated = callable(source_external_readable_fn)
+        eff_ext_fn = self._external_image_gate(source_external_readable_fn)
+        is_external_gated = callable(eff_ext_fn)
         not_found_resp: tuple[int, dict[str, Any]] = (
             404,
             {"ok": False, "status": "not_found", "error": f"Image {document} not found"},
         )
         if is_external_gated and allowed_sources is not None:
             normalized_allowed_pre = {str(s).strip().lower() for s in allowed_sources}
-            if not any(source_external_readable_fn(src) for src in normalized_allowed_pre):
+            if not any(eff_ext_fn(src) for src in normalized_allowed_pre):
                 return not_found_resp
         if not self.images_db.is_file():
             if is_external_gated:
@@ -861,7 +879,7 @@ class OpenWikiStore:
 
         owner_source = str(row["source"] or "").strip()
         owner_source_norm = owner_source.lower()
-        if is_external_gated and not source_external_readable_fn(owner_source_norm):
+        if is_external_gated and not eff_ext_fn(owner_source_norm):
             return not_found_resp
         if allowed_sources is not None:
             normalized_allowed = {str(s).strip().lower() for s in allowed_sources}

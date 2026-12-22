@@ -87,6 +87,46 @@ def resolve_source_external_readable(
     return default is True
 
 
+def is_downgraded_internal_caller(caller: Any) -> bool:
+    """Return True for a verified internal/admin member running their own call at ``tier='external'``.
+
+    A call billed to someone else is not a downgrade: a real external runner of a
+    job an internal member created carries that member's quota tier.
+    """
+    if caller is None or not getattr(caller, "verified", False):
+        return False
+    user = getattr(caller, "user", "")
+    return (
+        bool(user)
+        and getattr(caller, "effective_quota_user", "") == user
+        and getattr(caller, "tier", "external") == "external"
+        and getattr(caller, "effective_quota_tier", "external") in ("internal", "admin")
+    )
+
+
+def resolve_caller_source_external_readable(
+    source_id: str,
+    *,
+    default: bool,
+    overrides: Mapping[str, bool] | None,
+    caller: Any = None,
+) -> bool:
+    """Resolve external readability for ``source_id`` shared by host dispatch and federation.
+
+    Verified internal/admin callers downgraded to ``tier='external'`` follow the
+    connector's code-level ``default``; real external and unverified callers remain
+    governed by admin ``overrides`` (failing closed when ``overrides is None``).
+    """
+    norm = normalize_source_id(source_id)
+    if not norm:
+        return False
+    if is_downgraded_internal_caller(caller):
+        return default is True
+    if overrides is None:
+        return False
+    return resolve_source_external_readable(norm, default=default, overrides=overrides)
+
+
 def resolve_cache_ttl_s(environ: Mapping[str, str] | None = None) -> float:
     env = os.environ if environ is None else environ
     raw = str(env.get("DALTON_RESEARCH_EXTERNAL_ACCESS_CACHE_TTL_S") or "").strip()
