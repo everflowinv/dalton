@@ -26,22 +26,21 @@ the first two steps of ``docs/dalton/design/member-removal.md`` §3.3:
    is skipped, so a rerun copies nothing twice.
 
 3. ``transfer_db`` — one transaction (``transfer_sql.transfer_member_data``) hands
-   the member's workspaces, automations, monitors, shared documents, coverage units
-   and threads to the recipient and advances the row.
+   the member's workspaces, automations, monitors, shared documents, coverage units,
+   threads and personal Drive space to the recipient and advances the row.
 4. ``transfer_store`` — one transaction (``transfer_sql.transfer_member_store``)
    moves the member's memos and the memory of the workspaces now the recipient's
-   to the recipient's store label. The member's Drive space is not handed over
-   yet: Drive is off, and that waits until it is turned on.
+   to the recipient's store label.
 5. ``retire_source_user`` — freezes the transfer version of the content plan
    (``member_content_purge.compute_content_plan(transfer=True)``) once, then runs
    the expired purge's own functions over it: the member's leftover workspaces and
    computers, the threads holding personal integration data (no other thread is
    deleted), and the unreferenced objects. One last transaction restores the
-   transferred automations from the Phase 1 snapshot, deletes the leftover rows,
-   the member's ``store`` prefixes and personal settings and the ``users`` row,
-   and settles the row at ``completed / done``. The member's personal Drive space
-   is not in the plan: what becomes of it is decided with the Drive handover once
-   Drive is turned on.
+   transferred automations from the Phase 1 snapshot, runs the idempotent personal
+   Drive handover again (so older in-flight jobs resuming from ``transfer_store``
+   or ``retire_source_user`` move the Drive before the user row is deleted),
+   deletes the leftover rows, the member's ``store`` prefixes and personal
+   settings and the ``users`` row, and settles the row at ``completed / done``.
 
 Before every step the recipient is checked again (``transfer_db`` under the lock on
 its role row): an admin who has since been removed or demoted stops the transfer
@@ -78,6 +77,7 @@ from src.dalton.services.member_runtime_stop import (
 from src.server.database.blob_keys import blob_key
 from src.server.database.pool import get_db_connection
 from src.server.database.workspace_file_blobs import store_blob_by_copy
+from src.server.services.drive import feed as drive_feed
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +500,11 @@ async def _step_transfer_db(row: dict[str, Any], *, lease_seconds: int) -> dict[
         raise TransferLeaseLostError(
             f"fenced out in transfer_db removal_id={row['removal_id']}; nothing written"
         )
+    drive_summary = (
+        (updated.get("summary_json") or {}).get("transfer_db", {}).get("drive_spaces")
+    )
+    if isinstance(drive_summary, Mapping) and drive_summary.get("target_space_id"):
+        await drive_feed.announce(str(drive_summary["target_space_id"]))
     return updated
 
 
@@ -509,9 +514,8 @@ async def _step_transfer_db(row: dict[str, Any], *, lease_seconds: int) -> dict[
 
 
 async def _step_transfer_store(row: dict[str, Any], *, lease_seconds: int) -> dict[str, Any]:
-    """Memos and workspace memory go to the recipient's store label; the member's
-    Drive space is not handed over until Drive is turned on (see
-    ``transfer_sql.transfer_member_store``)."""
+    """Memos and workspace memory go to the recipient's store label (personal Drive
+    spaces move in ``transfer_db`` and are ensured again in ``retire_source_user``)."""
     try:
         updated = await transfer_sql.transfer_member_store(
             removal_id=str(row["removal_id"]),
@@ -633,6 +637,8 @@ async def _step_retire_source_user(row: dict[str, Any], *, lease_seconds: int) -
         db_stats = await transfer_sql.retire_source_user_rows(
             conn,
             target_user_id=target_uid,
+            actor_user_id=actor_uid,
+            member_label=_member_label(current),
             workspace_ids=plan.delete_workspace_ids,
             thread_ids=plan.delete_thread_ids,
             automation_ids=plan.automation_ids,
@@ -651,7 +657,6 @@ async def _step_retire_source_user(row: dict[str, Any], *, lease_seconds: int) -
                     "automations_restored": automations,
                     "skill_archives": len(skill_archives),
                     **db_stats,
-                    "drive_spaces": "skipped_until_drive_on",
                 }
             },
         )
@@ -659,6 +664,9 @@ async def _step_retire_source_user(row: dict[str, Any], *, lease_seconds: int) -
             raise TransferLeaseLostError(
                 f"fenced out completing retire_source_user removal_id={removal_id}"
             )
+    drive_summary = db_stats.get("drive_spaces")
+    if isinstance(drive_summary, Mapping) and drive_summary.get("target_space_id"):
+        await drive_feed.announce(str(drive_summary["target_space_id"]))
     await content_purge.drop_skill_archives(target_uid, skill_archives)
     return updated
 

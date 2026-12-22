@@ -687,7 +687,6 @@ async def test_transfer_store_moves_memos_and_workspace_memory_once(
             "workspace_memory_renamed": 2,
             "memos": 3,
             "memos_renamed": 2,
-            "drive_spaces": "skipped_until_drive_on",
         }
         tag = s.target[:8]
         after = await _store(live_conn, dana, ada)
@@ -1200,7 +1199,11 @@ async def test_retire_source_user_runs_on_from_transfer_db_to_completed(
         # The first pass removed the computer; the retry finds it gone.
         assert done["sandbox_results"] == {s.computer: "gone"}
         assert done["users_deleted"] == 1
-        assert done["drive_spaces"] == "skipped_until_drive_on"
+        assert done["drive_spaces"] == {
+            "moved_files": 0,
+            "aborted_uploads": 0,
+            "target_space_id": None,
+        }
         assert ledger["summary_json"]["content_plan"] == plan
 
         # Only the personal integration threads are gone, with their checkpoints.

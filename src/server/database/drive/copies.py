@@ -99,10 +99,11 @@ _UNHELD_SQL = """
 # The destination keeps a row it has, counted again if it was waiting to be
 # freed. Text the source's database holds moves into the destination's too
 # where its store held those bytes, as ``Tx.retain`` does for a save.
+# DALTON-HOOK(drive-member-transfer): keep c.blob_user_id when owner is None
 _CONTENTS_SQL = """
     INSERT INTO drive_contents (space_id, sha256, byte_len, is_text, content, blob_user_id)
     SELECT %(dst)s, c.sha256, c.byte_len, c.is_text, c.content,
-           CASE WHEN c.blob_user_id IS NOT NULL THEN %(owner)s END
+           CASE WHEN c.blob_user_id IS NOT NULL THEN COALESCE(%(owner)s::text, c.blob_user_id) END
       FROM drive_contents c
      WHERE c.space_id = %(src)s AND c.sha256 = ANY(%(shas)s)
     ON CONFLICT (space_id, sha256) DO UPDATE SET

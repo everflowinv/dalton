@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 from harness.agent.wire import store_label
 from src.dalton.auth.sessions import account_advisory_lock_key
 from src.dalton.database import member_content_sql as content_sql
+from src.dalton.database import member_drive_transfer as drive_transfer
 from src.dalton.database import member_purge_sql as purge_sql
 from src.dalton.database.member_removals import (
     _LEDGER_COLS,
@@ -777,6 +778,13 @@ async def transfer_member_data(
                     await cur.execute(sql, ids)
                     counts[key] = cur.rowcount
 
+                drive_summary = await drive_transfer.transfer_member_drive(
+                    c,
+                    target_user_id=target,
+                    actor_user_id=actor,
+                    member_label=member_label,
+                )
+
             updated = await advance_member_transfer_step(
                 removal_id=removal_id,
                 expected_attempt_gen=expected_attempt_gen,
@@ -790,6 +798,7 @@ async def transfer_member_data(
                         "automations": len(automations),
                         "automations_renamed": renamed_automations,
                         **counts,
+                        "drive_spaces": drive_summary.to_dict(),
                     }
                 },
                 lease_seconds=lease_seconds,
@@ -872,9 +881,10 @@ async def transfer_member_store(
       ``<recipient>.memos`` without their ``moved_to`` mark, so the recipient's own
       pass files them into their Drive once Drive is on. The stored original keeps
       its object key and stays referenced from the recipient's row.
-    - Drive spaces (``drive_spaces``) are not handed over here: Drive is off, and
-      upstream migration 163 refuses the ``team`` kind the design used for a
-      member's space. That waits until Drive is turned on.
+    - Personal Drive spaces (``drive_spaces``) are moved in ``transfer_db`` by
+      ``member_drive_transfer.transfer_member_drive`` and checked again in
+      ``retire_source_user`` before deleting the ``users`` row, so in-flight
+      removals resuming from any step hand them over before retiring the user.
 
     A key the recipient already holds is moved as ``from-<member>/<key>`` (memory)
     or ``<key>-from-<member>`` (memos), ``<member>`` the first 8 characters of the
@@ -956,7 +966,6 @@ async def transfer_member_store(
                         "workspace_memory_renamed": memory[1],
                         "memos": memos[0] + memos[1],
                         "memos_renamed": memos[1],
-                        "drive_spaces": "skipped_until_drive_on",
                     }
                 },
                 lease_seconds=lease_seconds,
@@ -1037,23 +1046,30 @@ async def retire_source_user_rows(
     conn: Any,
     *,
     target_user_id: str,
+    actor_user_id: str,
+    member_label: str,
     workspace_ids: list[str],
     thread_ids: list[str],
     automation_ids: list[str],
     store_prefixes: list[str],
     candidate_rows: dict[str, list[str]],
-) -> dict[str, int]:
-    """The last writes of a transfer, in the caller's fenced transaction: the frozen
-    plan's leftover content rows, its ``store`` prefixes and the attachment / upload /
-    transcription rows whose objects are gone, the member's personal settings and
-    credentials (the expired purge's own deletes), then the ``users`` row itself.
-
-    Deleting ``users`` cascades what still hangs off it (§3.1), the member's personal
-    Drive space included: Drive is off and its handover waits until Drive is turned
-    on, so no Drive row is touched here by name.
+) -> dict[str, Any]:
+    """The last writes of a transfer, in the caller's fenced transaction: ensure
+    any remaining personal Drive space is moved into the recipient's Drive
+    (idempotent for jobs that already ran ``transfer_db``), delete the frozen
+    plan's leftover content rows, its ``store`` prefixes and the attachment /
+    upload / transcription rows whose objects are gone, the member's personal
+    settings and credentials (the expired purge's own deletes), then the
+    ``users`` row itself.
     """
     target = str(target_user_id)
-    stats = await purge_sql.execute_purge_content_in_tx(
+    drive_summary = await drive_transfer.transfer_member_drive(
+        conn,
+        target_user_id=target,
+        actor_user_id=str(actor_user_id),
+        member_label=member_label,
+    )
+    stats: dict[str, Any] = await purge_sql.execute_purge_content_in_tx(
         conn,
         target_user_id=target,
         workspace_ids=workspace_ids,
@@ -1061,6 +1077,7 @@ async def retire_source_user_rows(
         drive_space_ids=[],
         automation_ids=automation_ids,
     )
+    stats["drive_spaces"] = drive_summary.to_dict()
     stats["store_rows"] = await content_sql.delete_store_prefixes(conn, store_prefixes)
     stats["candidate_rows"] = await content_sql.delete_candidate_rows(
         conn, target, candidate_rows
