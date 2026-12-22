@@ -1602,13 +1602,24 @@ async def validate_and_enrich_tickers(
 
     valid: list[dict[str, Any]] = []
     not_found: list[str] = []
+    failure: MarketDataUnavailable | None = None
+    unanswered = 0
     for sym in cleaned:
         # One stray candidate must not fail the rest of the list.
-        info = await validate_and_enrich_ticker(sym, yfinance_decides=True)
+        try:
+            info = await validate_and_enrich_ticker(sym, yfinance_decides=True)
+        except MarketDataUnavailable as exc:
+            logger.warning("[DALTON_COVERAGE] %s left out of the list (%s)", sym, exc.reason)
+            failure = exc
+            unanswered += 1
+            info = None
         if info is not None:
             valid.append(info)
         else:
             not_found.append(sym)
+    # No ticker got an answer: the data source is down, not the list.
+    if failure is not None and unanswered == len(cleaned):
+        raise failure
     return valid, not_found
 
 

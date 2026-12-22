@@ -1391,6 +1391,19 @@ async def test_yfinance_primary_screener_otc_filter_and_structured_error(
     with pytest.raises(coverage_svc.CoverageDataSourceError):
         await coverage_svc.validate_and_enrich_ticker("ABC")
 
+    # yfinance answers one ticker with an unusable record: only that one is left out
+    def _lookup_with_one_failure(sym: str) -> dict[str, Any]:
+        if sym == "HOW":
+            raise coverage_svc.CoverageDataSourceError("yfinance", "Incomplete yfinance structure for HOW")
+        return {"ticker": sym, "name": "Micron", "sector": "Tech"}
+
+    yf_lookup_mock.side_effect = _lookup_with_one_failure
+    valid, not_found = await coverage_svc.validate_and_enrich_tickers(["HOW", "MU"])
+    assert [v["ticker"] for v in valid] == ["MU"]
+    assert not_found == ["HOW"]
+    with pytest.raises(coverage_svc.CoverageDataSourceError):
+        await coverage_svc.validate_and_enrich_tickers(["HOW"])
+
     # When both yfinance and FMP fail with upstream errors, raises CoverageDataSourceError (not None / "not_found")
     yf_lookup_mock.return_value = None
     yf_lookup_mock.side_effect = coverage_svc.CoverageDataSourceError("yfinance", "rate limited")
