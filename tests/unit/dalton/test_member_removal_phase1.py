@@ -112,7 +112,6 @@ class Phase1FakeDB:
         self.personal_secrets: dict[str, list[dict[str, Any]]] = {
             t: [] for t in phase1_mod._PERSONAL_SECRET_TABLES
         }
-        self.user_sharing: dict[str, bool] = {}
         self.removals: list[dict[str, Any]] = []
         self.role_audit: list[dict[str, Any]] = []
         self.import_state: dict[str, Any] = {
@@ -166,7 +165,6 @@ class Phase1FakeDB:
             "integration_action_approvals": self.integration_action_approvals,
             "integration_purge_ledger": self.integration_purge_ledger,
             "personal_secrets": self.personal_secrets,
-            "user_sharing": self.user_sharing,
             "removals": self.removals,
             "role_audit": self.role_audit,
             "import_state": self.import_state,
@@ -422,7 +420,6 @@ class Phase1FakeDB:
         ]
         for table in phase1_mod._PERSONAL_SECRET_TABLES:
             self.personal_secrets[table] = [{"user_id": uid}, {"user_id": ADMIN_A}]
-        self.user_sharing[uid] = True
 
     def make_get_db_connection(self) -> Any:
         db = self
@@ -1077,9 +1074,6 @@ class Phase1FakeDB:
                             r for r in db.personal_secrets[secret_table] if r["user_id"] != uid
                         ]
                         return cur
-                if sql.startswith("INSERT INTO dalton_user_sharing"):
-                    db.user_sharing[str(params[0])] = False
-                    return cur
 
                 # --- bootstrap / roster import / seeding helpers ---
                 if "FROM dalton_roster_import_state" in sql:
@@ -1557,8 +1551,7 @@ async def test_phase1_modes_cleanup_and_lock_order(
             [ADMIN_A, *kept]
         )
 
-    # CoS sharing disabled & role audit written
-
+    # Role audit written
     assert len(db.role_audit) == 1
     assert db.role_audit[0]["action"] == "remove_member"
     assert db.role_audit[0]["target_user_id"] == target_uid

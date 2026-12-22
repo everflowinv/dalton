@@ -281,7 +281,6 @@ describe.skipIf(!SHOULD_RUN)(
         serviceToken,
         backendUrl,
         webBaseUrl: "http://localhost:5173",
-        colleagueDispatchEnabled: true,
         channels: {
           feishu: { enabled: false, appId: "", appSecret: "" },
           discord: { enabled: false, botToken: "", applicationId: "" },

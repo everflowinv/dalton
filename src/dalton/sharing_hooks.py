@@ -168,8 +168,8 @@ async def authorize_thread_owner_mutation(
 ) -> Access:
     """Admit ``thread_access_fn`` while keeping Step-1 owner-only control on Dalton threads.
 
-    Used by offload, summarize, cancel wakeup (2 routes), cancel subagent task,
-    and cancel main turn. Background command stop stays on ``thread_access``.
+    Used by offload, summarize, cancel wakeup (2 routes), cancel market watch,
+    cancel subagent task, and cancel main turn. Background command stop stays on ``thread_access``.
     """
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         return await thread_access_fn(thread_id, caller)
@@ -268,27 +268,25 @@ async def authorize_thread_write_or_share(
         return await thread_access_fn(thread_id, user_id, meta=meta)
     if meta is None:
         meta = await conv_db.get_thread_auth_meta(thread_id)
-    if membership.teams_door_open():
-        if meta is not None and is_holder(meta["user_id"]):
-            return await thread_access_fn(thread_id, user_id, meta=meta)
-    if meta is not None:
-        thread_owner = str(meta.get("thread_user_id") or meta.get("user_id") or "")
-        if thread_owner != str(user_id):
-            await pi_guard.enforce_personal_thread_owner_only(
-                thread_id,
-                user_id,
-                thread_owner=thread_owner or None,
-                meta=meta,
-            )
-    else:
-        await pi_guard.enforce_personal_thread_owner_only(thread_id, user_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="Thread not found")
+    if membership.teams_door_open() and is_holder(meta["user_id"]):
+        return await thread_access_fn(thread_id, user_id, meta=meta)
+    thread_owner = str(meta.get("thread_user_id") or meta.get("user_id") or "")
+    if thread_owner != str(user_id):
+        await pi_guard.enforce_personal_thread_owner_only(
+            thread_id,
+            user_id,
+            thread_owner=thread_owner or None,
+            meta=meta,
+        )
     guard_ws = (
         {
             "workspace_id": meta.get("workspace_id"),
             "user_id": meta.get("workspace_owner_id"),
             "config": meta.get("workspace_config"),
         }
-        if meta is not None and "workspace_config" in meta
+        if "workspace_config" in meta
         else None
     )
     deferred_foreign_home = False

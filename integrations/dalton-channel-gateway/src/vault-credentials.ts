@@ -653,7 +653,6 @@ export interface LoadRuntimeCredentialsOptions {
 export interface LoadedDeploymentRuntimeCredentials {
   revision: number;
   webBaseUrl: string;
-  colleagueDispatchEnabled: boolean;
   statusFeedback: {
     enabled: boolean;
     platforms: {
@@ -831,7 +830,6 @@ export async function loadRuntimeCredentialsFromDeployment(
         !Number.isInteger(parsedBody.revision) ||
         parsedBody.revision < 0 ||
         typeof parsedBody.web_base_url !== "string" ||
-        typeof parsedBody.colleague_dispatch_enabled !== "boolean" ||
         !isPlainRecord(parsedBody.status_feedback) ||
         typeof parsedBody.status_feedback.enabled !== "boolean" ||
         !isPlainRecord(parsedBody.status_feedback.platforms) ||
@@ -890,7 +888,6 @@ export async function loadRuntimeCredentialsFromDeployment(
       const result: LoadedDeploymentRuntimeCredentials = {
         revision: parsedBody.revision,
         webBaseUrl: parsedBody.web_base_url.trim().replace(/\/+$/, ""),
-        colleagueDispatchEnabled: parsedBody.colleague_dispatch_enabled,
         statusFeedback: {
           enabled: parsedBody.status_feedback.enabled,
           platforms: {

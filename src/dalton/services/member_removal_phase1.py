@@ -1048,7 +1048,7 @@ async def execute_member_removal_phase1(
                     conn=conn,
                 )
 
-                # 6e. Append tamper-proof role audit entry.
+                # 6d. Append tamper-proof role audit entry.
                 await record_role_audit(
                     target_user_id=target_uid,
                     actor_user_id=actor_uid,
