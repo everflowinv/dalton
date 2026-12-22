@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
-from harness.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
 from harness.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
@@ -73,7 +72,10 @@ async def list_restart_stopped_tasks(
 ) -> List[Dict[str, Any]]:
     """The thread's subagent tasks whose latest run a restart stopped at or
     after ``since``, with the turn that launched that run. A resume of one
-    starts a newer run, which takes it off. A workflow run is never resumed."""
+    starts a newer run, which takes it off. A workflow run is listed too: it
+    is run again with RunWorkflow, which replays its finished steps. Its own
+    children (no parent run) are left out: resuming it dispatches them."""
+    # DALTON-HOOK(workflow-resume): workflow runs a restart stopped are listed, since Dalton's RunWorkflow can resume one
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -82,13 +84,13 @@ async def list_restart_stopped_tasks(
                 FROM subagent_tasks t
                 JOIN subagent_runs r ON r.task_run_id = t.latest_run_id
                 WHERE t.thread_id = %s
+                  AND r.parent_run_id IS NOT NULL
                   AND r.status = 'cancelled'
                   AND r.failure->>'error_type' = %s
-                  AND t.subagent_type <> %s
                   AND r.finalized_at >= %s
                 ORDER BY r.started_at
                 """,
-                (thread_id, RESTART_STOP_ERROR_TYPE, WORKFLOW_SUBAGENT_TYPE, since),
+                (thread_id, RESTART_STOP_ERROR_TYPE, since),
             )
             return [dict(row) for row in await cur.fetchall()]
 

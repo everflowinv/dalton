@@ -98,7 +98,7 @@
 | `STORAGE_KEY_PREFIX` | 空字符串 `""` | `dalton/`（或保持空） | 对象键全局前缀；**一旦上线切勿修改**（见第 4 节） |
 | `DALTON_CORS_ALLOWED_ORIGINS` | 无（必填） | `https://dalton.example.com` | 逗号分隔的允许浏览器源（禁止 `*`）；在 `docker-compose.dalton.yml` 中注入为 `MINIO_API_CORS_ALLOW_ORIGIN` |
 | `DALTON_UPLOADS_EXPIRE_DAYS` | `2` | `2`（仅允许 `1` 或 `2`） | `configure_minio.sh` 为 `<STORAGE_KEY_PREFIX>uploads/` 配置的对象过期天数 |
-| `MINIO_API_STALE_UPLOADS_EXPIRY` | `24h` | `24h` | MinIO 自动清理未完成分片上传（Incomplete Multipart Uploads）的过期时间 |
+| `MINIO_API_STALE_UPLOADS_EXPIRY` | `168h` | `168h` | MinIO 自动清理未完成分片上传（Incomplete Multipart Uploads）的过期时间 |
 | `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` | `6h` | `6h` | MinIO 扫描并清理未完成分片上传的周期 |
 | `STORAGE_PUBLIC_URL_BASE` | 无 | **留空 / 不设置** | 桶为私有，所有拉取均走短期预签名 URL |
 | `STORAGE_MAX_UPLOAD_SIZE` | `10485760`（代码默认 10 MiB，`.env.example` 30 MiB） | **保持现有值不改** | 仅控制后端内存中转接口与聊天附件上限；工作区直传有独立的 2 GiB 上限（`MAX_DIRECT_UPLOAD_BYTES`），**切勿调大 `STORAGE_MAX_UPLOAD_SIZE`** |
@@ -166,7 +166,7 @@
    - **按角色配置并校验生命周期规则**（合并保留未托管规则 ID）：
      - `main`：`dalton-uploads-expire`（`<prefix>uploads/` 1–2 天过期）、`dalton-noncurrent-expire`（历史版本 30 天过期）、`dalton-expired-delete-marker`；
      - `secondary`：`dalton-transcription-audio-expire`（`<prefix>transcriptions/` 7 天过期）、`dalton-noncurrent-expire`（30 天）、`dalton-expired-delete-marker`，并移除 `dalton-uploads-expire` 以永久保留聊天附件对象。
-   - **核对未完成分片清理配置键**：通过 `mc admin config get dalton api` 确认输出包含 `stale_uploads_expiry`（默认 `24h`，经 `MINIO_API_STALE_UPLOADS_EXPIRY` 注入）与 `stale_uploads_cleanup_interval`（默认 `6h`，经 `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` 注入）两个配置键。
+   - **核对未完成分片清理配置键**：通过 `mc admin config get dalton api` 确认输出包含 `stale_uploads_expiry`（默认 `168h`，经 `MINIO_API_STALE_UPLOADS_EXPIRY` 注入）与 `stale_uploads_cleanup_interval`（默认 `6h`，经 `MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL` 注入）两个配置键。
    - **校验 CORS 生效**：`secondary` 角色必填允许源，`main` 角色在 `STORAGE_BROWSER_UPLOADS` 为真时必填允许源（依次读取 `DALTON_CORS_ALLOWED_ORIGINS` → `MINIO_API_CORS_ALLOW_ORIGIN` → `CORS_ALLOWED_ORIGINS`），对其中每个源发起 HTTP `OPTIONS` 预检请求（`Access-Control-Request-Method: PUT`），校验允许源与方法并确认拒绝未授权源。
    - 调整 `.env` 存储变量后须重建 `backend` 容器使 Compose 重新加载 `env_file`；关闭主桶前先运行 `python -m src.dalton.storage_refs check --strict` 确认退出码为 `0`。
 

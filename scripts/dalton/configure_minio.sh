@@ -18,7 +18,7 @@
 #        `dalton-noncurrent-expire` (30d), and `dalton-expired-delete-marker`
 #        (removes any `dalton-uploads-expire` so legacy `uploads/{ws}/` audio is
 #        preserved and chat attachments remain permanent).
-#   5. Verify MinIO `api.stale_uploads_expiry` (default 24h) and
+#   5. Verify MinIO `api.stale_uploads_expiry` (default 168h) and
 #      `api.stale_uploads_cleanup_interval` (default 6h).
 #   6. Verify CORS when required (`secondary`, or `main` with
 #      `STORAGE_BROWSER_UPLOADS=true`); skipped on `main` when browser uploads are off.
@@ -50,7 +50,7 @@ Idempotently provision and verify a Dalton MinIO / S3-compatible bucket:
     replaces equivalent unmanaged `transcriptions/` 7d rule on `secondary` with
     `dalton-transcription-audio-expire`; `uploads/` expiration is configured ONLY
     on `main` and removed from `secondary`).
-  - Verifies MinIO `api` stale multipart upload cleanup (`MINIO_API_STALE_UPLOADS_EXPIRY=24h`).
+  - Verifies MinIO `api` stale multipart upload cleanup (`MINIO_API_STALE_UPLOADS_EXPIRY=168h`).
   - Verifies CORS preflight on `secondary`, or on `main` only when
     `STORAGE_BROWSER_UPLOADS` is truthy (`1/true/yes/on`).
 
@@ -127,8 +127,6 @@ export DALTON_ASR_STORAGE_KEY_PREFIX="${DALTON_ASR_STORAGE_KEY_PREFIX:-}"
 export STORAGE_BROWSER_UPLOADS="${STORAGE_BROWSER_UPLOADS:-false}"
 export DALTON_CORS_ALLOWED_ORIGINS="${DALTON_CORS_ALLOWED_ORIGINS:-${MINIO_API_CORS_ALLOW_ORIGIN:-${CORS_ALLOWED_ORIGINS:-}}}"
 export DALTON_UPLOADS_EXPIRE_DAYS="${DALTON_UPLOADS_EXPIRE_DAYS:-2}"
-export MINIO_API_STALE_UPLOADS_EXPIRY="${MINIO_API_STALE_UPLOADS_EXPIRY:-24h}"
-export MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL="${MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL:-6h}"
 
 if [[ -n "$BUCKET_OVERRIDE" ]]; then
   TARGET_BUCKET="$BUCKET_OVERRIDE"
@@ -232,9 +230,8 @@ if "stale_uploads_expiry" not in api_cfg or "stale_uploads_cleanup_interval" not
     )
     sys.exit(1)
 print(
-    "[minio-config] Verified MinIO api stale multipart upload cleanup "
-    f"(MINIO_API_STALE_UPLOADS_EXPIRY={os.environ['MINIO_API_STALE_UPLOADS_EXPIRY']}, "
-    f"MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL={os.environ['MINIO_API_STALE_UPLOADS_CLEANUP_INTERVAL']})."
+    "[minio-config] MinIO api settings as the server reports them "
+    f"(a MINIO_API_* line overrides the api line):\n{api_cfg}"
 )
 PY
 unset API_CFG_OUT

@@ -727,6 +727,7 @@ class TestCliDiscoveryAndCompanyWriteGate:
             oauth_principal,
             Principal(user_id="internal-user-1", auth="computer", computer_id="c1"),
             Principal(user_id="internal-user-1", auth="pat", scopes=("workspace:write",)),
+            Principal(user_id="internal-user-1", auth="service"),
             Principal(user_id=COMPANY_SYSTEM_USER_ID, auth="session"),
         ):
             with pytest.raises(HTTPException) as exc_bad:

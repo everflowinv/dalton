@@ -117,6 +117,10 @@ class OwedResume:
             "Their prior work is preserved. Resume each one still needed with "
             'Task(action="resume", task_id=...).'
         )
+        # DALTON-HOOK(workflow-resume): a stopped workflow is resumed through RunWorkflow, never Task
+        from src.dalton.workflows.journal import restart_resume_lines
+
+        lines.extend(restart_resume_lines(self.tasks))
         return "\n".join(lines)
 
 

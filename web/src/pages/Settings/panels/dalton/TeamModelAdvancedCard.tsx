@@ -531,7 +531,7 @@ export function TeamModelAdvancedCard() {
               if (!nextProvider || selectedSet.has(nextProvider)) return;
               setListDraft(DALTON_DISABLED_PROVIDERS_KEY, [...selected, nextProvider]);
             }}
-            className="h-9 md:h-8 flex-1 min-w-[200px]"
+            className="flex-1 min-w-[200px] md:[&>select]:h-8"
             data-testid={`select-${DALTON_DISABLED_PROVIDERS_KEY}`}
           >
             <option value="">
@@ -661,7 +661,7 @@ export function TeamModelAdvancedCard() {
               if (!nextModel || selectedSet.has(nextModel)) return;
               setListDraft(DALTON_ASSIST_FALLBACK_MODEL_KEY, [...selected, nextModel]);
             }}
-            className="h-9 md:h-8 flex-1 min-w-[200px]"
+            className="flex-1 min-w-[200px] md:[&>select]:h-8"
             data-testid={`select-${DALTON_ASSIST_FALLBACK_MODEL_KEY}`}
           >
             <option value="">

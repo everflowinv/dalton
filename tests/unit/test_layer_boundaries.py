@@ -280,6 +280,8 @@ _DALTON_HARNESS_INTERNAL_DELTA: Counter[tuple[str, str]] = Counter({
     # browser-kill-switch: src/server/services/toolset.py filters the table with
     # toolset_runtime.units (upstream #971 dropped its own import of it).
     ("server", "core.sandbox"): 1,
+    # workflow-resume: restart_resume.py no longer singles out workflow tasks.
+    ("server", "agent.middleware"): -1,
     ("tools", "agent.limits"): 2,
     # channel-chart-snapshot: chart_annotation/layers.py reads the outbox turn
     # identity from harness.agent.tools.turn_identity.

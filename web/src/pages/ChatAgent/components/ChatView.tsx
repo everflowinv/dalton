@@ -2167,7 +2167,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             {/* DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle in thread top bar */}
             {/* DALTON-HOOK(mobile-web): desktop renders bare control (zero empty wrapper gap); phones group compact controls with gap-2.5 empty:hidden */}
             {/* DALTON-HOOK(workspace-share-entry): workspace sharing entry removed from ChatView top bar (moved to sidebar workspace menu; ThreadGallery kept) */}
-            {!isHome && workspaceId && (
+            {!isHome && workspaceId && !(botChat && isMobile) && (
               isMobile ? (
                 <div className="flex items-center shrink-0 gap-2.5 empty:hidden">
                   <WorkspaceTrackingToggle
