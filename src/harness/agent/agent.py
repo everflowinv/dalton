@@ -727,12 +727,7 @@ class AgentBuilder:
                     else {}
                 ),
             )
-            if (
-                host().commands is not None
-                and thread_id
-                and user_id
-                and folder_workspace_id
-            )
+            if host().commands is not None and thread_id and user_id and folder_workspace_id
             else None
         )
 

@@ -605,7 +605,7 @@ async def get_thread_lifecycle_rows(
     ``ix_responses_thread_run_seq``; threads with no runs are excluded (they
     have no lifecycle to report).
     """
-    sql, params = _lifecycle_snapshot(user_id, unseen_cap + 1)
+    sql, params = _lifecycle_snapshot(user_id, unseen_cap + 1)  # DALTON-HOOK(colleague-dispatch)
     return await read_snapshot(sql, params)
 
 
@@ -628,7 +628,7 @@ async def count_threads_needing_attention(user_id: str) -> int:
     list badges them: the number an app icon shows. Counted over the
     snapshot with no cap on its unseen branch (``LIMIT NULL``), so a long
     unseen backlog is counted in full, not as the feed's first page."""
-    sql, params = _lifecycle_snapshot(user_id, None)
+    sql, params = _lifecycle_snapshot(user_id, None)  # DALTON-HOOK(colleague-dispatch)
     return await count_attention(sql, params)
 
 

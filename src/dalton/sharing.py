@@ -30,10 +30,8 @@ from src.dalton import settings as dalton_settings
 from src.dalton.settings import (
     is_dalton_local_auth_enabled,
     is_dalton_multiuser_auth_enabled,
-    is_dalton_sharing_auth_enabled as _default_is_dalton_sharing_auth_enabled,
     is_dalton_supabase_auth_enabled as _default_is_dalton_supabase_auth_enabled,
 )
-is_dalton_sharing_auth_enabled = _default_is_dalton_sharing_auth_enabled
 from src.server.database import conversation as conv_db
 from src.server.database import user as user_db
 from src.server.database import workspace as ws_db
@@ -65,9 +63,7 @@ def _sharing_auth_enabled() -> bool:
         return False
     if is_dalton_supabase_auth_enabled is not _default_is_dalton_supabase_auth_enabled:
         return bool(is_dalton_supabase_auth_enabled())
-    if is_dalton_sharing_auth_enabled is not _default_is_dalton_sharing_auth_enabled:
-        return bool(is_dalton_sharing_auth_enabled())
-    return bool(dalton_settings.is_dalton_sharing_auth_enabled())
+    return dalton_settings.is_dalton_sharing_auth_enabled()
 
 
 logger = logging.getLogger(__name__)
