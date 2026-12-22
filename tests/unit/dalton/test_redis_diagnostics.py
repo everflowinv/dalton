@@ -488,7 +488,7 @@ async def test_slim_worker_and_server_snapshots_expose_only_ops_status_fields(
     exporter = _load_ops_exporter()
     summary = exporter.aggregate_redis_diagnostics(tmp_path, prune_stale=False)
     alerts, _ = exporter.evaluate_redis_diag_alerts(summary, state={})
-    assert [a["code"] for a in alerts] == ["redis_diag_p1", "redis_diag_p2", "redis_diag_p3"]
+    assert [a["code"] for a in alerts] == ["redis_diag_p1", "redis_diag_p2"]
 
 
 @pytest.mark.asyncio
@@ -643,7 +643,7 @@ async def test_subagent_v2_recovery_branches_count_toward_recovered_writes() -> 
 
 def test_multi_pid_aggregation_stale_cleanup_and_exporter_dedup(tmp_path: Path) -> None:
     """Active worker files merge cleanly, stale PID files (>180s) are pruned, and
-    cluster-level P1/P2/P3 alerts deduplicate across repeated exporter ticks."""
+    cluster-level P1/P2 alerts deduplicate across repeated exporter ticks."""
     now = datetime(2026, 11, 27, 12, 0, 0, tzinfo=UTC)
     stale_time = now - timedelta(seconds=240)
 
@@ -737,8 +737,10 @@ def test_multi_pid_aggregation_stale_cleanup_and_exporter_dedup(tmp_path: Path) 
 
     state_file = tmp_path / "alert_state.json"
     first = exporter.dispatch_redis_diag_alerts(summary, state_file=state_file, now=now, sender=_sender)
-    assert [a["code"] for a in first] == ["redis_diag_p1", "redis_diag_p2", "redis_diag_p3"]
-    assert len(sent) == 3
+    # The 600 KB frame is in the summary but is never pushed.
+    assert summary["cluster"]["max_payload_bytes_5m"] == 600_000
+    assert [a["code"] for a in first] == ["redis_diag_p1", "redis_diag_p2"]
+    assert len(sent) == 2
 
     second = exporter.dispatch_redis_diag_alerts(
         summary,
@@ -747,7 +749,7 @@ def test_multi_pid_aggregation_stale_cleanup_and_exporter_dedup(tmp_path: Path) 
         sender=_sender,
     )
     assert second == []
-    assert len(sent) == 3
+    assert len(sent) == 2
 
     third = exporter.dispatch_redis_diag_alerts(
         summary,
@@ -755,7 +757,7 @@ def test_multi_pid_aggregation_stale_cleanup_and_exporter_dedup(tmp_path: Path) 
         now=now + timedelta(minutes=31),
         sender=_sender,
     )
-    assert [a["code"] for a in third] == ["redis_diag_p2", "redis_diag_p3"]
+    assert [a["code"] for a in third] == ["redis_diag_p2"]
 
 
 @pytest.mark.parametrize(
@@ -805,7 +807,7 @@ def test_everflow_default_ops_alert_transport_partial_cooldown_and_p1_p2_dedup(
     _, sym_tok = exporter.resolve_ops_alert_transport(gateway_env_file=sym_env)
     assert sym_tok == ""
 
-    # Partial failure cooldown commit (Grok #1): P1 succeeds, P2 fails (502), P3 succeeds.
+    # Partial failure cooldown commit (Grok #1): P1 succeeds, P2 fails (502).
     now = datetime(2026, 11, 27, 12, 0, 0, tzinfo=UTC)
     summary_all = {
         "cluster": {
@@ -835,15 +837,13 @@ def test_everflow_default_ops_alert_transport_partial_cooldown_and_p1_p2_dedup(
     assert [(a["code"], a["ok"]) for a in res1] == [
         ("redis_diag_p1", True),
         ("redis_diag_p2", False),
-        ("redis_diag_p3", True),
     ]
     persisted = json.loads(state_file.read_text(encoding="utf-8"))
     assert "p1_last_sent_ts" in persisted
-    assert "p3_last_sent_ts" in persisted
     assert "p2_last_sent_ts" not in persisted
     assert "p2_last_slowlog_id" not in persisted
 
-    # Next tick 60s later: P2 MUST retry immediately while P1 & P3 remain suppressed!
+    # Next tick 60s later: P2 MUST retry immediately while P1 remains suppressed!
     retried_codes: list[str] = []
 
     def _ok_sender(code: str, _detail: str) -> tuple[bool, int | None, str | None]:
@@ -1376,16 +1376,14 @@ def test_alert_cooldown_committed_per_alert_immediately_and_gateway_timeout_matc
     assert [(a["code"], a["ok"]) for a in dispatched] == [
         ("redis_diag_p1", True),
         ("redis_diag_p2", False),
-        ("redis_diag_p3", True),
     ]
     assert "TimeoutError" in str(dispatched[1]["error"])
 
     persisted = json.loads(state_file.read_text(encoding="utf-8"))
     assert "p1_last_sent_ts" in persisted
-    assert "p3_last_sent_ts" in persisted
     assert "p2_last_sent_ts" not in persisted
 
-    # Next tick 60s later: P1 and P3 stay suppressed, ONLY P2 retries.
+    # Next tick 60s later: P1 stays suppressed, ONLY P2 retries.
     retried: list[str] = []
 
     def _retry_sender(code: str, _detail: str) -> tuple[bool, int | None, str | None]:
