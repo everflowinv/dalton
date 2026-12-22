@@ -569,16 +569,45 @@ async def test_audience_organization_unavailable_across_all_dalton_modes(
     assert exc_off.value.status_code == 403
     assert exc_off.value.detail == {"code": "artifact_publishing_disabled"}
 
-    # When publishing switch is on, choosing 'organization' returns 403 audience_unavailable
+    # When publishing switch is on, choosing 'organization' is unavailable only in single-user OSS
+    # (supabase/local now map internal/admin members to the deployment org 'dalton-org').
+    from src.dalton import access_tiers as _access_tiers
+    from src.dalton.auth import roles as _roles_db
+
+    _access_tiers.invalidate_role_cache()
+    monkeypatch.setattr(
+        _roles_db,
+        "get_owner_tier_row",
+        create_autospec(_roles_db.get_owner_tier_row, return_value=("admin", "adm@example.com", True)),
+    )
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
-    with pytest.raises(HTTPException) as exc_org:
-        await artifact_records_app.set_audience(
+    if auth_mode == "oss":
+        with pytest.raises(HTTPException) as exc_org:
+            await artifact_records_app.set_audience(
+                ARTIFACT_ID,
+                AudienceRequest(audience="organization"),
+                x_user_id="adm-1",
+            )
+        assert exc_org.value.status_code == 403
+        assert exc_org.value.detail["type"] == "audience_unavailable"
+    else:
+        org_art = _make_artifact(shared_at=NOW, shared_seq=1, audience="organization")
+        monkeypatch.setattr(
+            artifacts_db,
+            "set_audience",
+            create_autospec(artifacts_db.set_audience, return_value=org_art),
+        )
+        monkeypatch.setattr(
+            artifact_records_app,
+            "_changed",
+            create_autospec(artifact_records_app._changed, return_value=org_art),
+        )
+        res = await artifact_records_app.set_audience(
             ARTIFACT_ID,
             AudienceRequest(audience="organization"),
             x_user_id="adm-1",
         )
-    assert exc_org.value.status_code == 403
-    assert exc_org.value.detail["type"] == "audience_unavailable"
+        assert res is org_art
 
 
 @pytest.mark.asyncio
@@ -1549,6 +1578,15 @@ async def test_five_thread_routes_and_external_stop_sharing_legacy_payload(
 
     # Enabling public sharing (is_shared=True) as external member succeeds without files,
     # while selecting organization audience returns 403 external_member_forbidden.
+    from src.dalton import access_tiers as _access_tiers
+    from src.dalton.auth import roles as _roles_db
+
+    _access_tiers.invalidate_role_cache()
+    monkeypatch.setattr(
+        _roles_db,
+        "get_owner_tier_row",
+        create_autospec(_roles_db.get_owner_tier_row, return_value=("external", "ext@example.com", True)),
+    )
     resp_pub = await threads_sharing.update_thread_share(
         THREAD_ID,
         ThreadShareRequest(
@@ -2408,6 +2446,15 @@ async def test_r4_data_job_patch_local_requires_approver_and_reuses_conn(
         ),
     )
 
+    from src.dalton import access_tiers as _access_tiers
+    from src.dalton.auth import roles as _roles_db
+
+    _access_tiers.invalidate_role_cache()
+    monkeypatch.setattr(
+        _roles_db,
+        "get_owner_tier_row",
+        create_autospec(_roles_db.get_owner_tier_row, return_value=("admin", "adm@example.com", True)),
+    )
     with pytest.raises(HTTPException) as exc_unapproved:
         await monitor_service.update_monitor_settings(
             "job-no-approver",

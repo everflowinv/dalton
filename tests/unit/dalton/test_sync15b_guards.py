@@ -643,6 +643,13 @@ class TestBotsFeatureOverlay:
 
         app = create_test_app(bots_app.router)
         list_mock = create_autospec(bots_service.list_bots, return_value=[])
+        from src.dalton.auth import roles as roles_db
+
+        monkeypatch.setattr(
+            roles_db,
+            "get_owner_tier_row",
+            create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "member@example.com", True)),
+        )
         monkeypatch.setattr(bots_service, "list_bots", list_mock)
         monkeypatch.setattr(
             features_service,

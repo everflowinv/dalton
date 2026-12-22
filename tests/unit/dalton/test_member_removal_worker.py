@@ -453,7 +453,7 @@ class WorkerFakeDB:
                 return [out]
 
             # Active phase lookup by target_user_id
-            if "select phase from dalton_member_removals where target_user_id = %s" in low:
+            if "select phase, previous_tier from dalton_member_removals where target_user_id = %s" in low:
                 uid = str(params[0])
                 for r in db.removals.values():
                     if r["target_user_id"] == uid and r["phase"] in (
@@ -462,7 +462,7 @@ class WorkerFakeDB:
                         "trashed",
                         "purging",
                     ):
-                        return [{"phase": r["phase"]}]
+                        return [{"phase": r["phase"], "previous_tier": r.get("previous_tier")}]
                 return []
 
             # Coverage units SELECT FOR UPDATE

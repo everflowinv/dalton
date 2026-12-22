@@ -299,12 +299,29 @@ async def test_checklist_2_non_admin_public_and_bare_artifact_publish_refused(
     assert exc_int_patch.value.status_code == 403
 
     # Direct call to upstream POST /api/v1/artifacts/{id}/publish is refused for non-admins
+    from src.dalton.auth import roles as roles_db
+    from src.server.services.shared_workspaces.access import Access
+
+    access_tiers.invalidate_role_cache()
+    monkeypatch.setattr(
+        roles_db,
+        "get_owner_tier_row",
+        create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "int@example.com", True)),
+    )
     snapshot_publish = create_autospec(artifact_records.snapshot.publish)
     monkeypatch.setattr(artifact_records.snapshot, "publish", snapshot_publish)
     monkeypatch.setattr(
         artifacts_db,
         "get_artifact",
         create_autospec(artifacts_db.get_artifact, return_value=_make_artifact()),
+    )
+    monkeypatch.setattr(
+        artifact_records,
+        "reached_link",
+        create_autospec(
+            artifact_records.reached_link,
+            return_value=(_make_artifact(), Access("int-1"), None),
+        ),
     )
 
     for caller in ("ext-1", "int-1"):
@@ -1045,6 +1062,17 @@ async def test_r2_1_thread_share_allow_files_requires_admin_including_historical
         dalton_settings,
         "is_dalton_multiuser_auth_enabled",
         create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    from src.dalton.auth import roles as roles_db
+
+    access_tiers.invalidate_role_cache()
+    monkeypatch.setattr(
+        roles_db,
+        "get_owner_tier_row",
+        create_autospec(
+            roles_db.get_owner_tier_row,
+            side_effect=lambda uid, *, conn=None: (tiers[uid], f"{uid}@example.com", True),
+        ),
     )
     monkeypatch.setattr(
         access_tiers,

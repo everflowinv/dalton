@@ -24,11 +24,13 @@ from fastapi import HTTPException, Response
 import pytest
 
 from src.dalton import access_tiers, share_redaction
+from src.dalton.auth import roles as roles_db
 from src.server.app import public as public_app
 from src.server.app import share_access
 from src.server.app.threads import sharing as threads_sharing
+from src.server.database import conversation as conversation_db
 from src.server.models.conversation import SharePermissions, ThreadShareRequest
-from src.server.services import member_grants, share_audience
+from src.server.services import member_grants
 from src.server.utils import api as auth_api
 
 WS_ID = "11111111-1111-4111-8111-111111111111"
@@ -44,15 +46,40 @@ def _multiuser_local_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(member_grants._THREAD, "_key", b"t" * 32)
 
 
+def _wire_role_rows(monkeypatch: pytest.MonkeyPatch, tiers: dict[str, str]) -> None:
+    access_tiers.invalidate_role_cache()
+
+    async def _row(uid: str, *, conn: Any = None):
+        tier = tiers.get(str(uid or ""), "external")
+        if tier in ("admin", "internal", "external"):
+            return tier, f"{uid}@example.com", True
+        return None, f"{uid}@example.com", True
+
+    monkeypatch.setattr(
+        roles_db,
+        "get_owner_tier_row",
+        create_autospec(roles_db.get_owner_tier_row, side_effect=_row),
+    )
+
+
 def _wire_sharing_store(
     monkeypatch: pytest.MonkeyPatch,
     tiers: dict[str, str],
     threads: dict[str, dict[str, Any]],
 ) -> None:
+    _wire_role_rows(monkeypatch, tiers)
     monkeypatch.setattr(
         access_tiers,
         "get_user_tier",
         create_autospec(access_tiers.get_user_tier, side_effect=lambda uid, *, conn=None: tiers.get(str(uid or ""), "external")),
+    )
+    monkeypatch.setattr(
+        conversation_db,
+        "get_thread_auth_meta",
+        create_autospec(
+            conversation_db.get_thread_auth_meta,
+            side_effect=lambda tid: {"user_id": threads[tid]["user_id"]} if tid in threads else None,
+        ),
     )
     monkeypatch.setattr(
         auth_api,
@@ -349,12 +376,12 @@ async def test_organization_share_admission_and_file_access_in_dalton_multiuser_
         "dir_name": "NVDA",
         "previous_root_dirs": [],
     }
+    _wire_role_rows(monkeypatch, tiers)
     monkeypatch.setattr(
         access_tiers,
         "get_user_tier",
         create_autospec(access_tiers.get_user_tier, side_effect=lambda uid, *, conn=None: tiers.get(str(uid or ""), "external")),
     )
-    monkeypatch.setattr(share_audience, "teams_door_open", create_autospec(share_audience.teams_door_open, return_value=False))
     monkeypatch.setattr(public_app, "resolve_link", create_autospec(public_app.resolve_link, return_value=None))
     monkeypatch.setattr(
         public_app,
@@ -595,12 +622,12 @@ async def test_organization_share_routes_reject_forwarded_url_without_internal_s
         "results/parent.html": (b"<html><body>Parent</body></html>", "text/html"),
     }
 
+    _wire_role_rows(monkeypatch, tiers)
     monkeypatch.setattr(
         access_tiers,
         "get_user_tier",
         create_autospec(access_tiers.get_user_tier, side_effect=lambda uid, *, conn=None: tiers.get(str(uid or ""), "external")),
     )
-    monkeypatch.setattr(share_audience, "teams_door_open", create_autospec(share_audience.teams_door_open, return_value=False))
     monkeypatch.setattr(public_app, "resolve_link", create_autospec(public_app.resolve_link, return_value=None))
     monkeypatch.setattr(
         public_app,
@@ -837,12 +864,12 @@ async def test_public_metadata_omits_serve_grant_when_mint_fails_without_fallbac
         "dir_name": "NVDA",
         "previous_root_dirs": [],
     }
+    _wire_role_rows(monkeypatch, tiers)
     monkeypatch.setattr(
         access_tiers,
         "get_user_tier",
         create_autospec(access_tiers.get_user_tier, side_effect=lambda uid, *, conn=None: tiers.get(str(uid or ""), "external")),
     )
-    monkeypatch.setattr(share_audience, "teams_door_open", create_autospec(share_audience.teams_door_open, return_value=False))
     monkeypatch.setattr(public_app, "resolve_link", create_autospec(public_app.resolve_link, return_value=None))
     monkeypatch.setattr(
         public_app,
@@ -1047,6 +1074,7 @@ async def test_serve_grant_preserves_trailing_space_directory_scope_isolation(
         "reports/secret.html": (b"<html><body>Unspaced Secret</body></html>", "text/html"),
     }
 
+    _wire_role_rows(monkeypatch, tiers)
     monkeypatch.setattr(
         access_tiers,
         "get_user_tier",
@@ -1054,11 +1082,6 @@ async def test_serve_grant_preserves_trailing_space_directory_scope_isolation(
             access_tiers.get_user_tier,
             side_effect=lambda uid, *, conn=None: tiers.get(str(uid or ""), "external"),
         ),
-    )
-    monkeypatch.setattr(
-        share_audience,
-        "teams_door_open",
-        create_autospec(share_audience.teams_door_open, return_value=False),
     )
     monkeypatch.setattr(
         public_app,

@@ -516,7 +516,10 @@ async def update_artifact(
     if body.keep_updated and current.shared:
         # DALTON-HOOK(monitors): enabling keep_updated on a publicly shared
         # artifact auto-publishes public content and requires an active admin.
-        await _require_admin_for_public_publish(x_user_id)
+        from src.dalton.artifact_following import artifact_is_public_audience
+
+        if artifact_is_public_audience(current):
+            await _require_admin_for_public_publish(x_user_id)
     if body.keep_updated:
         # DALTON-HOOK(monitors): refuse enabling legacy keep_updated once managed by shared documents
         from src.dalton.monitors.shared_documents import refuse_keep_updated_if_managed_by_shared_document
@@ -558,7 +561,9 @@ async def set_artifact_kept(
         await _require_non_external_for_publish(x_user_id)
         # DALTON-HOOK(monitors): enabling kept on an already-public artifact widens
         # automatic cuts to all walked dependencies; require an active admin.
-        if artifact.shared:
+        from src.dalton.artifact_following import artifact_is_public_audience
+
+        if artifact.shared and artifact_is_public_audience(artifact):
             await _require_admin_for_public_publish(x_user_id)
     with db_errors(), _snapshot_errors():
         if body.kept:
@@ -816,8 +821,6 @@ async def publish_artifact(
     _refuse_publishing_disabled()
     # DALTON-HOOK(external-share-guard): external members cannot publish
     await _require_non_external_for_publish(x_user_id)
-    # DALTON-HOOK(monitors): non-admin callers cannot call bare public publish
-    await _require_admin_for_public_publish(x_user_id)
     artifact, access, space = await reached_link(artifact_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
@@ -839,6 +842,8 @@ async def publish_artifact(
             )
     else:
         await refuse_public_link_of(owner_id)
+        # DALTON-HOOK(monitors): non-admin callers cannot call bare public publish
+        await _require_admin_for_public_publish(x_user_id)
     # DALTON-HOOK(colleague-access): only interactive web owner session clears pause with CAS confirm_pause_token
     from src.dalton.settings import is_dalton_sharing_auth_enabled
 

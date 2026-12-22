@@ -91,25 +91,25 @@ def _normalize_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-async def get_active_removal_phase(
+async def get_active_removal_state(
     user_id: str,
     *,
     conn: Any = None,
-) -> str | None:
-    """Return the UUID-blocking removal phase for ``user_id``, or ``None`` if not blocked.
+) -> tuple[str | None, str | None]:
+    """Return ``(phase, previous_tier)`` for a UUID-blocking removal row, or ``(None, None)``.
 
     Includes ``purged`` and ``completed`` so old tokens/JWTs for a purged or
-    transferred-away UUID stay rejected
-    indefinitely, while email lookups remain limited to active non-purged phases.
+    transferred-away UUID stay rejected indefinitely, while email lookups remain
+    limited to active non-purged phases.
     """
     uid = str(user_id or "").strip()
     if not uid:
-        return None
+        return None, None
     async with get_db_connection(conn) as c:
         async with c.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
-                SELECT phase
+                SELECT phase, previous_tier
                 FROM dalton_member_removals
                 WHERE target_user_id = %s
                   AND phase IN ('transferring', 'sealed', 'trashed', 'purging', 'purged', 'completed')
@@ -121,9 +121,23 @@ async def get_active_removal_phase(
             )
             row = await cur.fetchone()
             if not row or not row.get("phase"):
-                return None
+                return None, None
             phase = str(row["phase"]).strip().lower()
-            return phase if phase in UUID_BLOCKING_PHASE_SET else None
+            if phase not in UUID_BLOCKING_PHASE_SET:
+                return None, None
+            raw_tier = row.get("previous_tier")
+            prev_tier = str(raw_tier).strip().lower() if raw_tier else None
+            return phase, prev_tier or None
+
+
+async def get_active_removal_phase(
+    user_id: str,
+    *,
+    conn: Any = None,
+) -> str | None:
+    """Return the UUID-blocking removal phase for ``user_id``, or ``None`` if not blocked."""
+    phase, _ = await get_active_removal_state(user_id, conn=conn)
+    return phase
 
 
 async def has_active_member_removal(

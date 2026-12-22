@@ -144,21 +144,9 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _empty_dalton_member_removal_ledger(
-    request: pytest.FixtureRequest,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    from unittest.mock import create_autospec
+def _empty_dalton_member_removal_ledger(request: pytest.FixtureRequest):
+    # DALTON-HOOK(member-removal): stub empty removal ledger for unit tests
+    from tests.unit.dalton.removal_ledger_test_helpers import empty_member_removal_ledger_scope
 
-    from src.dalton.database import member_removals as member_removals_db
-    from src.dalton.services import member_removal_state as removal_state
-
-    removal_state.reset_member_removal_cache_for_test()
-    if not request.node.get_closest_marker("real_member_removal_ledger"):
-        monkeypatch.setattr(
-            member_removals_db,
-            "get_active_removal_phase",
-            create_autospec(member_removals_db.get_active_removal_phase, return_value=None),
-        )
-    yield
-    removal_state.reset_member_removal_cache_for_test()
+    with empty_member_removal_ledger_scope(request):
+        yield

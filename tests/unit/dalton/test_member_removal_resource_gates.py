@@ -92,23 +92,37 @@ class FakeRemovalLedger:
         self.raise_error = None
         removal_state.reset_member_removal_cache_for_test()
 
-    async def get_active_removal_phase(
+    async def get_active_removal_state(
         self, user_id: str, *, conn: Any = None
-    ) -> str | None:
+    ) -> tuple[str | None, str | None]:
         self.calls.append(user_id)
         if self.raise_error is not None:
             raise self.raise_error
         phase = self.phases.get(str(user_id or "").strip())
         # As the real query: the active phases and the settled ones block the UUID.
         if phase in member_removals_db.UUID_BLOCKING_PHASE_SET:
-            return phase
-        return None
+            return phase, None
+        return None, None
+
+    async def get_active_removal_phase(
+        self, user_id: str, *, conn: Any = None
+    ) -> str | None:
+        phase, _ = await self.get_active_removal_state(user_id, conn=conn)
+        return phase
 
 
 @pytest.fixture
 def fake_ledger(monkeypatch: pytest.MonkeyPatch) -> FakeRemovalLedger:
     ledger = FakeRemovalLedger()
     removal_state.reset_member_removal_cache_for_test()
+    monkeypatch.setattr(
+        member_removals_db,
+        "get_active_removal_state",
+        create_autospec(
+            member_removals_db.get_active_removal_state,
+            side_effect=ledger.get_active_removal_state,
+        ),
+    )
     monkeypatch.setattr(
         member_removals_db,
         "get_active_removal_phase",
@@ -846,15 +860,15 @@ async def test_admits_member_blocks_viewer_and_owner_on_both_dalton_and_platform
     fake_ledger: FakeRemovalLedger,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # --- Branch A: Dalton 5s cache branch (teams_door_open() == False) ---
+    # --- Branch A: Dalton multi-user org identity branch (teams_door_open() == True via Dalton roster) ---
     _enable_local_dalton_auth(monkeypatch)
-    teams_door_mock = create_autospec(share_audience.teams_door_open, return_value=False)
-    monkeypatch.setattr(share_audience, "teams_door_open", teams_door_mock)
-    # Even if the 5s role cache still says both are internal/admin, the removal ledger wins
+    from src.dalton.auth import roles as roles_db
+
+    access_tiers_mod.invalidate_role_cache()
     monkeypatch.setattr(
-        access_tiers_mod,
-        "is_internal_or_admin",
-        create_autospec(access_tiers_mod.is_internal_or_admin, return_value=True),
+        roles_db,
+        "get_owner_tier_row",
+        create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "u@example.com", True)),
     )
 
     assert await share_audience.admits_member(VIEWER_ID, OWNER_ID) is True
@@ -877,7 +891,11 @@ async def test_admits_member_blocks_viewer_and_owner_on_both_dalton_and_platform
 
     # --- Branch B: Platform member branch (teams_door_open() == True) ---
     monkeypatch.setattr(app_settings, "HOST_MODE", "platform")
-    teams_door_mock.return_value = True
+    monkeypatch.setattr(
+        share_audience,
+        "teams_door_open",
+        create_autospec(share_audience.teams_door_open, return_value=True),
+    )
     org = Org(id="org-1", name="Acme", suspended=False)
     monkeypatch.setattr(
         share_audience,
@@ -1034,12 +1052,13 @@ async def test_artifact_proxy_workspace_member_visitor_and_member_grants_enforce
     monkeypatch.setattr(artifact_grants._MEMBER, "_key", b"w" * 32)
     monkeypatch.setattr(artifact_grants._VISITOR, "_key", b"s" * 32)
     monkeypatch.setattr(_MEMBER_GRANT_CODEC, "_key", b"f" * 32)
-    teams_door_mock = create_autospec(share_audience.teams_door_open, return_value=False)
-    monkeypatch.setattr(share_audience, "teams_door_open", teams_door_mock)
+    from src.dalton.auth import roles as roles_db
+
+    access_tiers_mod.invalidate_role_cache()
     monkeypatch.setattr(
-        access_tiers_mod,
-        "is_internal_or_admin",
-        create_autospec(access_tiers_mod.is_internal_or_admin, return_value=True),
+        roles_db,
+        "get_owner_tier_row",
+        create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "u@example.com", True)),
     )
     monkeypatch.setattr(
         account_service,

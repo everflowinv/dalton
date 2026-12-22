@@ -182,6 +182,10 @@ async def read_standing(
     if is_space_owner(user_id):
         owner = await _space_account(user_id)
         return Standing(owner, owner)
+    # DALTON-HOOK(org-identity): resolve Dalton roster standing when not platform-gated
+    if not platform_client.platform_gating_active():
+        from src.dalton.org_identity import read_dalton_standing
+        return await read_dalton_standing(user_id, recheck=recheck)
     if not membership.teams_door_open():
         return Standing(NO_ORG, NO_ORG)
     answer = await membership.read_membership(

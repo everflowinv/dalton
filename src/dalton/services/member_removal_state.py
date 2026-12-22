@@ -40,7 +40,7 @@ MEMBER_REMOVAL_UNAVAILABLE_DETAIL: str = "Authentication service temporarily una
 _MEMBER_NOT_REMOVED_STATE_KEY: str = "dalton_member_removal_admitted_user"
 
 _cache_lock = threading.RLock()
-_removal_cache: dict[str, tuple[str | None, float]] = {}
+_removal_cache: dict[str, tuple[tuple[str | None, str | None], float]] = {}
 _invalidated_at: dict[str, float] = {}
 _global_invalidated_at: float = 0.0
 
@@ -56,6 +56,7 @@ __all__ = [
     "any_user_access_revoked",
     "get_invalidation_epoch",
     "get_user_active_removal_phase",
+    "get_user_active_removal_state",
     "handle_member_removal_changed_message",
     "invalidate_member_removal_cache",
     "is_member_removal_checked_for_request",
@@ -84,24 +85,24 @@ def _prune_invalidations_locked(now: float) -> None:
         _invalidated_at.pop(uid, None)
 
 
-def _get_cached_removal_phase(
+def _get_cached_removal_state(
     uid: str, *, now: float | None = None
-) -> tuple[bool, str | None]:
+) -> tuple[bool, tuple[str | None, str | None]]:
     ts = _monotonic() if now is None else float(now)
     with _cache_lock:
         entry = _removal_cache.get(uid)
         if entry is None:
-            return False, None
-        phase, expires_at = entry
+            return False, (None, None)
+        state, expires_at = entry
         if ts < expires_at:
-            return True, phase
+            return True, state
         _removal_cache.pop(uid, None)
-        return False, None
+        return False, (None, None)
 
 
-def _store_cached_removal_phase(
+def _store_cached_removal_state(
     uid: str,
-    phase: str | None,
+    state: tuple[str | None, str | None],
     *,
     read_started_at: float,
 ) -> bool:
@@ -109,7 +110,7 @@ def _store_cached_removal_phase(
         fence = max(_global_invalidated_at, _invalidated_at.get(uid, 0.0))
         if read_started_at <= fence:
             return False
-        _removal_cache[uid] = (phase, read_started_at + REMOVAL_CACHE_TTL_S)
+        _removal_cache[uid] = (state, read_started_at + REMOVAL_CACHE_TTL_S)
         return True
 
 
@@ -239,34 +240,48 @@ def handle_member_removal_changed_message(payload: Any) -> None:
         pass
 
 
+async def get_user_active_removal_state(
+    user_id: str | None,
+    *,
+    conn: Any = None,
+    bypass_cache: bool = False,
+) -> tuple[str | None, str | None]:
+    """Return ``(phase, previous_tier)`` for ``user_id`` (or ``(None, None)`` if active).
+
+    - Transactional callers (``conn is not None``) always read PostgreSQL directly and
+      never read or mutate the process-local cache.
+    - Non-transactional callers share the single 5s monotonic-fenced cache unless
+      ``bypass_cache=True``.
+    - DB exceptions are never cached and propagate to the caller.
+    """
+    uid = str(user_id or "").strip()
+    if not uid or is_company_system_user(uid):
+        return None, None
+
+    if conn is not None:
+        return await member_removals_db.get_active_removal_state(uid, conn=conn)
+
+    if not bypass_cache:
+        hit, cached_state = _get_cached_removal_state(uid)
+        if hit:
+            return cached_state
+
+    read_started_at = _monotonic()
+    state = await member_removals_db.get_active_removal_state(uid)
+    _store_cached_removal_state(uid, state, read_started_at=read_started_at)
+    return state
+
+
 async def get_user_active_removal_phase(
     user_id: str | None,
     *,
     conn: Any = None,
     bypass_cache: bool = False,
 ) -> str | None:
-    """Return the active blocking removal phase for ``user_id`` (or ``None`` if active).
-
-    - Transactional callers (``conn is not None``) always read PostgreSQL directly and
-      never read or mutate the process-local cache.
-    - Non-transactional callers use the 5s monotonic-fenced cache unless ``bypass_cache=True``.
-    - DB exceptions are never cached and propagate to the caller.
-    """
-    uid = str(user_id or "").strip()
-    if not uid or is_company_system_user(uid):
-        return None
-
-    if conn is not None:
-        return await member_removals_db.get_active_removal_phase(uid, conn=conn)
-
-    if not bypass_cache:
-        hit, cached_phase = _get_cached_removal_phase(uid)
-        if hit:
-            return cached_phase
-
-    read_started_at = _monotonic()
-    phase = await member_removals_db.get_active_removal_phase(uid)
-    _store_cached_removal_phase(uid, phase, read_started_at=read_started_at)
+    """Return the active blocking removal phase for ``user_id`` (or ``None`` if active)."""
+    phase, _ = await get_user_active_removal_state(
+        user_id, conn=conn, bypass_cache=bypass_cache
+    )
     return phase
 
 

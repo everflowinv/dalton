@@ -803,7 +803,14 @@ class TestPatVerificationAndSecurity:
         first_used = db.rows[pat_id]["last_used_at"]
         assert first_used == clock.utc_now()
 
-        # Account stays in the active member roster, but org standing is now suspended.
+        # Account stays in the active member roster, but platform org standing is now suspended.
+        from src.server.services import platform_client as server_platform_client
+
+        monkeypatch.setattr(
+            server_platform_client,
+            "platform_gating_active",
+            create_autospec(server_platform_client.platform_gating_active, return_value=True),
+        )
         monkeypatch.setattr(
             mcp_oauth,
             "check_team_member_status_live",
