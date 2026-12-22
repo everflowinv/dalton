@@ -166,8 +166,9 @@ async def send_subagent_message(
     access = await turn_access(thread_id, x_user_id, meta=meta)
     await check_colleague_workspace_write(meta, x_user_id)
     written_by = None
-    if access.is_shared:
+    if access.checks_senders:  # DALTON-HOOK(multi-sender)
         await refuse_others_task(thread_id, task_id, x_user_id)
+    if access.is_shared:
         from src.server.services.shared_workspaces.turn import member_sender
 
         # Named on the task's run as on the thread, so it reads as theirs.

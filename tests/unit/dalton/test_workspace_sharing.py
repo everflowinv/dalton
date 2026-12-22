@@ -627,13 +627,16 @@ class TestSharingRouterEndpoints:
         sql, params = executed_queries[0]
         assert "COALESCE(%s, dalton_workspace_sharing.cos_access)" in sql
         assert "COALESCE(%s, dalton_workspace_sharing.web_access)" in sql
-        # INSERT defaults unprovided web_access to 'hidden', ON CONFLICT passes None for web_access
+        assert "COALESCE(%s, dalton_workspace_sharing.shared)" in sql
+        # INSERT defaults unprovided web_access to 'hidden' (shared=False), ON CONFLICT passes None for web_access/shared
         assert params == (
             ws["workspace_id"],
             "hidden",
             "hidden",
+            False,
             "u-richard",
             "hidden",
+            None,
             None,
         )
 

@@ -285,8 +285,15 @@ async def test_send_subagent_message_blocks_colleague_after_downgrade_to_readonl
         "is_dalton_multiuser_auth_enabled",
         create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=False),
     )
+    from src.server.database.runs import subagent_runs as sr_db
+
     monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_mock)
     monkeypatch.setattr(chat_handlers, "steer_subagent", steer_mock)
+    monkeypatch.setattr(
+        sr_db,
+        "get_active_task_run",
+        create_autospec(sr_db.get_active_task_run, return_value={"user_id": "alice"}),
+    )
 
     req = SubagentMessageRequest(content="focus on Q3", input_id="inp-3")
     res = await tasks.send_subagent_message("t-3", "task-1", req, "alice")

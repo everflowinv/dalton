@@ -384,6 +384,8 @@ async def upsert_workspace_sharing(
 
     insert_cos = cleaned_cos if cleaned_cos is not None else DEFAULT_COS_ACCESS
     insert_web = cleaned_web if cleaned_web is not None else DEFAULT_WEB_ACCESS
+    insert_shared = insert_web == "rw"
+    update_shared = (cleaned_web == "rw") if cleaned_web is not None else None
     cleaned_updated_by = (updated_by or "").strip() or None
 
     async with get_db_connection() as conn:
@@ -393,12 +395,13 @@ async def upsert_workspace_sharing(
                     """
                     WITH ins AS (
                         INSERT INTO dalton_workspace_sharing (
-                            workspace_id, cos_access, web_access, updated_by, updated_at
+                            workspace_id, cos_access, web_access, shared, updated_by, updated_at
                         )
-                        VALUES (%s, %s, %s, %s, NOW())
+                        VALUES (%s, %s, %s, %s, %s, NOW())
                         ON CONFLICT (workspace_id) DO UPDATE SET
                             cos_access = COALESCE(%s, dalton_workspace_sharing.cos_access),
                             web_access = COALESCE(%s, dalton_workspace_sharing.web_access),
+                            shared = COALESCE(%s, dalton_workspace_sharing.shared),
                             updated_by = EXCLUDED.updated_by,
                             updated_at = NOW()
                         RETURNING workspace_id, cos_access, web_access, updated_by, updated_at
@@ -417,9 +420,11 @@ async def upsert_workspace_sharing(
                         cleaned_ws,
                         insert_cos,
                         insert_web,
+                        insert_shared,
                         cleaned_updated_by,
                         cleaned_cos,
                         cleaned_web,
+                        update_shared,
                     ),
                 )
                 row = await cur.fetchone()
