@@ -6,13 +6,13 @@
 
 | 模板文件 | 实际落盘文件名 | 触发类型 | 工作区 | 负责模块 | 预检探针（PK.16） |
 |---|---|---|---|---|---|
-| `dalton-ticker-watch.json` / `dalton-<t>-watch.json` | `dalton-meta-watch.json` | `cron` | 公司工作区 | PK.15 / PS.12 | `sec`, `earnings`, `price`, `indicator`, `pm_question`, `internal` |
-| `dalton-ticker-delta.json` / `dalton-<t>-delta.json` | `dalton-meta-delta.json` | `cron` | 公司工作区 | PS.11 | `consensus`, `sec`, `internal`, `price` |
-| `dalton-ticker-move-up.json` / `dalton-<t>-move-up.json` | `dalton-meta-move-up.json` | `price` (`pct_change_above`) | 公司工作区 | PS.10 | `price_move` (`ref='<交易日>:price'`) |
-| `dalton-ticker-move-down.json` / `dalton-<t>-move-down.json` | `dalton-meta-move-down.json` | `price` (`pct_change_below`) | 公司工作区 | PS.10 | `price_move` (`ref='<交易日>:price'`) |
-| `dalton-ticker-earn-period-tm3.json` / `dalton-<t>-earn-<period>-tm3.json` | `dalton-meta-earn-fy26q3-tm3.json` | `once` | 公司工作区 | PS.7 / PS.8 | `earnings` (`ref='FY26Q3:tm3'`, 仅限官方 `confirmed` 日期) |
-| `dalton-ticker-earn-period-t0.json` / `dalton-<t>-earn-<period>-t0.json` / `t0.json` | `dalton-meta-earn-fy26q3-t0.json` | `once` | 公司工作区 | PS.7 / PS.9 | `earnings` (`ref='FY26Q3:t0'`) |
-| `dalton-ticker-earn-period-tp1.json` / `dalton-<t>-earn-<period>-tp1.json` / `tp1.json` | `dalton-meta-earn-fy26q3-tp1.json` | `once` | 公司工作区 | PS.7 / PS.9 | `earnings` (`ref='FY26Q3:tp1'`) |
+| `dalton-ticker-watch.json` / `dalton-{t}-watch.json` | `dalton-meta-watch.json` | `cron` | 公司工作区 | PK.15 / PS.12 | `sec`, `earnings`, `price`, `indicator`, `pm_question`, `internal` |
+| `dalton-ticker-delta.json` / `dalton-{t}-delta.json` | `dalton-meta-delta.json` | `cron` | 公司工作区 | PS.11 | `consensus`, `sec`, `internal`, `price` |
+| `dalton-ticker-move-up.json` / `dalton-{t}-move-up.json` | `dalton-meta-move-up.json` | `price` (`pct_change_above`) | 公司工作区 | PS.10 | `price_move` (`ref='<交易日>:price'`) |
+| `dalton-ticker-move-down.json` / `dalton-{t}-move-down.json` | `dalton-meta-move-down.json` | `price` (`pct_change_below`) | 公司工作区 | PS.10 | `price_move` (`ref='<交易日>:price'`) |
+| `dalton-ticker-earn-period-tm3.json` / `dalton-{t}-earn-{period}-tm3.json` | `dalton-meta-earn-fy26q3-tm3.json` | `once` | 公司工作区 | PS.7 / PS.8 | `earnings` (`ref='FY26Q3:tm3'`, 仅限官方 `confirmed` 日期) |
+| `dalton-ticker-earn-period-t0.json` / `dalton-{t}-earn-{period}-t0.json` / `t0.json` | `dalton-meta-earn-fy26q3-t0.json` | `once` | 公司工作区 | PS.7 / PS.9 | `earnings` (`ref='FY26Q3:t0'`) |
+| `dalton-ticker-earn-period-tp1.json` / `dalton-{t}-earn-{period}-tp1.json` / `tp1.json` | `dalton-meta-earn-fy26q3-tp1.json` | `once` | 公司工作区 | PS.7 / PS.9 | `earnings` (`ref='FY26Q3:tp1'`) |
 | `dalton-earnings-calendar.json` | `dalton-earnings-calendar.json` | `cron` (每周六 09:00 Asia/Shanghai) | `home` | PS.7 | `calendar` |
 | `dalton-director-daily.json` | `dalton-director-daily.json` | `cron` (工作日 07:30 Asia/Shanghai) | `home` | PK.19 | `director` |
 | `dalton-director-weekly.json` | `dalton-director-weekly.json` | `cron` (每周六 10:00 Asia/Shanghai) | `home` | PS.13 / PK.19 | `director` |
