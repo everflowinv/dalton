@@ -376,6 +376,18 @@ flowchart TD
 
 ---
 
+### 3.8 独立核心安装 1.7.0 增量变更（2026-12-23）
+
+以下变更随独立核心安装 **1.7.0** 交付：
+
+1. **默认能力默认值（以 `src/dalton/capability_parts/specs.py` 为准）**：核心安装默认开启 `company_wiki`、`upstream_research_skills`、`computer_cli`（沙箱内 `la` 命令行）以及上游默认的 `features.drive.enabled: true`（个人云盘，`DRIVE_COMPUTER_MOUNT_ENABLED = False` 不挂载到电脑磁盘）；`colleague_sharing`、渠道网关、语音转写、对话归档、数据任务、个人日历/邮箱与远程 MCP 网关仍默认关闭。应急关闭 `la` 时在 `.env` 设置 `DALTON_CAP_COMPUTER_CLI=false`、重建 `backend` 并执行 `scripts/dalton/revoke_computer_cli_tokens.py --yes`。
+2. **云盘与对象存储配置**：云盘共用主存储桶 `STORAGE_BUCKET_NAME`（`docker-compose.core.yml` 默认 `dalton-storage`，内置 MinIO 内存上限 `1g` 并设置 `MINIO_API_STALE_UPLOADS_EXPIRY=168h`）；配置 `STORAGE_BROWSER_ENDPOINT_URL` 后下载改用签名直链，浏览器分片直传（上传）另需开启 `STORAGE_BROWSER_UPLOADS`（否则上传走后端转发）。使用外部 S3 兼容对象存储时，需配置 `STORAGE_*` 并为 `uploads/` 前缀配置至少 7 天的未完成分片清理规则。核心安装默认使用本地多用户登录，管理员与内部成员开箱即可使用「组织」共用空间与「知识库」（与是否开启同事共享无关）；仅显式单用户免密模式只提供「个人」空间。
+3. **同事共享简化与组织身份**：通过 `src/dalton/org_identity.py` 将多用户部署下的管理员与内部成员接入同一组织（`dalton-org`）；开启 `DALTON_CAP_COLLEAGUE_SHARING=true` 后，非 `Home` 内部工作区提供单一「与同事共享」开关（迁移 `d093`，新建默认私有），支持多人接力对话与按发言人计费。
+4. **「独立回答」与迁移头节点**：新增 `dalton_fresh_eyes_runs` 表（迁移 `d094`）与 `src/dalton/fresh_eyes/` 无检查点单轮运行器，在主回答下方提供独立重答与对比能力；核心安装随 1.7.0 执行上游迁移至 `185`（含 `183_drive_links`、`184_subagent_capture_archived`、`185_thread_search_tasks`）及 Dalton 迁移至 `d094`。
+5. **桌面客户端 1.0.1 与上游第 33–35 次同步**：桌面客户端升至 **1.0.1**（应用图标右键「全部标为已读」与角标收敛）；合入搜索直达原文、对话内查找、MCP Apps（连接器自带交互页面）与顶层共用图片灯箱。
+
+---
+
 ## 4. 认证架构与角色、凭据持有人模型（已定采用本地账号）
 
 ### 4.1 三种登录方案复盘与已定结论

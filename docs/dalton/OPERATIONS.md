@@ -236,6 +236,16 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
   - 当存储桶缺少该规则或天数为 6 天及以下时，后端会输出一条 `WARNING` 日志提醒运维配置，该检查仅作告警提示，正常放行启动。
   - 独立核心安装自带的 `scripts/standalone/minio_init.py` 仅负责创建私有桶并清理匿名桶策略；S3 / R2 环境配置 `AbortIncompleteMultipartUpload`（`DaysAfterInitiation >= 7`），内置 MinIO 环境通过 MinIO 原生的 `stale_uploads_expiry` 配置分片清理（环境变量 `MINIO_API_STALE_UPLOADS_EXPIRY`，两份 compose 默认 `168h`，因为 Drive 分片上传最长保持打开 6 天）。MinIO 经 S3 生命周期接口查不到这项设置，所以在内置 MinIO 上该启动告警每次都会出现，启动日志同时写明这两种配置方式。
 
+### 2.4 公司知识库（`kb-org`）与电脑命令行（`la`）运维要点
+
+- **公司知识库（`kb-org`）**：
+  - **数据与备份**：发布记录保存在 PostgreSQL 的 `kb_entries`、`kb_publications` 表，底层文件内容与云盘共用主桶 `STORAGE_BUCKET_NAME`（前缀 `blobs/drive-space-<space_id>/<sha256>`），均被现有的数据库物理/逻辑备份及对象存储备份覆盖。
+  - **访问与发布规则**：管理员与内部成员可读（外部成员不可见）；Dalton 兼容守卫位于 `src/dalton/services/company_knowledge.py`，对话发布仅限工作区主人或对话发起人，读过个人邮箱或日历的对话（及所展示的引用源对话）会被拒绝发布。取消发布保留原件并从读者视图撤下（待下架条目由 `src/server/database/drive/publications.py` 跟踪处理）。
+- **电脑命令行（`la`，`CapabilityId.COMPUTER_CLI`）**：
+  - **默认开启与打包**：Everflow 与独立核心安装均默认开启 `computer_cli`。`scripts/dalton/Dockerfile.dalton` 构建并写入 `/app/cli/`，纳入启动清单漂移校验（`src/dalton/services/openclaw_admin.py`）。
+  - **跨人隔离与令牌恢复**：`src/dalton/computer_cli_guard.py` 在跨人回合、跨人子代理启动及恢复进入沙箱前，原地过期该电脑的当前与上一枚 `lac1.*` 令牌并清理 Redis 镜像（失败即拒绝进沙箱）；主人恢复使用在下一次本人回合或约 5 分钟定时巡检自动补写。
+  - **应急关闭**：在 `.env` 设置 `DALTON_CAP_COMPUTER_CLI=false` 后重建 `backend` 容器（仅 `restart` 不重读 `.env`），再执行 `uv run python scripts/dalton/revoke_computer_cli_tokens.py --yes` 清空既有令牌（核心形态进 `backend` 容器执行）。
+
 ## 3. 宿主机 `launchd` 服务运维
 
 > **脚本目录分工**：`scripts/dalton/ops/prod/` 专用于 **Everflow 生产**（macOS 宿主机 + 外置盘备份 + `launchd`）；`scripts/standalone/` 专用于 **独立核心安装（Standalone Core）**（Linux Docker Compose + 共享增量备份底层库 `pg_incremental_lib.py`）。独立核心安装的全部服务（含 `research-host`、`transcription`、`migrate`、`minio`、`edge`）均在容器内运行，通过 `scripts/standalone/` 管理。
@@ -435,11 +445,11 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
    - 数据库维护三条独立 Alembic 迁移链：
      1. **上游基座链**：`migrations/versions/` → `alembic_version`
      2. **Pack 链（当前为 `finance`）**：`src/packs/<pack>/migrations/versions/` → `alembic_version_<pack>`（如 `alembic_version_finance`）
-     3. **Dalton 自有链**：`src/dalton/migrations/versions/`（配置文件 `src/dalton/alembic.ini`）→ `alembic_version_dalton`（当前单一头节点 `d084`）
+     3. **Dalton 自有链**：`src/dalton/migrations/versions/`（配置文件 `src/dalton/alembic.ini`）→ `alembic_version_dalton`（当前单一头节点 `d094`）
    - 两套部署形态均先用 `pg_isready` 等待数据库就绪并按「上游基座链 → 磁盘上每个 pack 链 → Dalton 自有链」顺序升级，但入口锁与缺失 `src/dalton/alembic.ini` 的处理各异：
      - **Everflow 容器入口（`scripts/dalton/docker_entrypoint_dalton.sh`）**：① 执行 `uv run python -m src.packs.migrate upgrade`（内部持咨询锁 `langalpha.migrate`，先升上游基座链再按名称依次升各 pack 链）；② 当 `src/dalton/alembic.ini` 存在时执行 `uv run alembic -c src/dalton/alembic.ini upgrade head`（缺失该文件时跳过 Dalton 链并继续启动）。
      - **独立核心迁移服务（`scripts/standalone/migrate.sh`）**：先轮询获取覆盖两步的外层咨询锁 `LOCK_KEY=724109845123456789`（与 `langalpha.migrate` 隔离），使用 `uv run --no-sync` 先执行 `python -m src.packs.migrate upgrade` 升级上游基座链和 pack 链，再检查 `src/dalton/alembic.ini`；存在时继续执行 `alembic -c src/dalton/alembic.ini upgrade head`，缺失时打印 `Required Dalton Alembic config not found` 并以状态码 `1` 退出（此时前两条链可能已经升级）。
-   - **手工降级与 `d082` 不可逆边界**：沿途每个迁移版本均支持 `downgrade()` 时，多链手工降级按逆序执行（Dalton 链 → finance pack 链 → 上游基座链，具体命令见 §1.4 与 §4）。其中 `d082_drop_legacy_weixin_single_account` 为不可逆逻辑清理，其 `downgrade()` 固定抛出 `RuntimeError`；若需跨越 `d082` 回退（如从 `d084` 回到 `d081` 及更早版本），须改用部署前已校验的备份还原点恢复。
+   - **手工降级与 `d082` 不可逆边界**：沿途每个迁移版本均支持 `downgrade()` 时，多链手工降级按逆序执行（Dalton 链 → finance pack 链 → 上游基座链，具体命令见 §1.4 与 §4）。其中 `d082_drop_legacy_weixin_single_account` 为不可逆逻辑清理，其 `downgrade()` 固定抛出 `RuntimeError`；若需跨越 `d082` 回退（如从 `d094` 回到 `d081` 及更早版本），须改用部署前已校验的备份还原点恢复。
 
 2. **部署清单核对（`/app/.build_files.sha256`）与迁移目录洁净检查的两套规则**：
    - **构建与启动清单核对**：`scripts/dalton/Dockerfile.dalton` 在镜像构建末尾对监控路径计算确定性 SHA-256 写入 `/app/.build_files.sha256`；后端启动时（`src/dalton/services/openclaw_admin.py` 的 `_compute_startup_git_info`），在镜像构建期 `git_dirty` 为 `false`（clean 镜像）的前提下调用 `_verify_docker_build_manifest` 核对全部条目哈希并扫描监控路径下的新增文件：
@@ -459,6 +469,8 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
      - 启动校验分支（`transcription_service/app.py:startup`）：仅当 `validation.adapter == "whisper"` 且缺失项仅为 `("DALTON_WHISPER_API_KEY",)` 时，服务以只读模式启动（`status === "misconfigured"`、`ok === false`），保留磁盘已有任务查询并拒绝新提交；Everflow 宿主机通过 `worker_registry.py` 加载 `scripts/dalton/seed_asr_worker.py`（`seed_asr` 适配器），缺少 Seed-ASR / TOS 凭据或缺少其他必填配置/二进制时进入受阻分支（同样返回 `status === "misconfigured"`、`ok === false`），拒绝新任务并跳过未完成任务恢复。
 
 ## 4. 备份与恢复
+
+> **换新电脑或外置磁盘损坏**：先看[新电脑恢复](../../scripts/dalton/ops/prod/NEW_MACHINE_RECOVERY.md)，那一页给出判断和顺序，本节是逐项命令。
 
 > **脚本目录分工**：Everflow 生产备份与恢复脚本位于 `scripts/dalton/ops/prod/`（`backup.sh`、`db_offsite.sh`、`data_backup.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`、`upload_frozen_backup_set.sh`），完整配置与首次 `rclone` 授权步骤见 [scripts/dalton/ops/prod/README.md](../../scripts/dalton/ops/prod/README.md)；独立核心安装的在线备份、恢复、增量物理备份与升级脚本位于 `scripts/standalone/`（`backup.sh`、`restore.sh`、`upgrade.sh`、`migrate.sh`、`pg_incremental_backup.sh`、`pg_incremental_restore.sh`，共享库 `pg_incremental_lib.py`），详见 [STANDALONE-DEPLOY.md](./dev-guide/STANDALONE-DEPLOY.md)。Everflow 生产关键规则如下：
 
@@ -482,8 +494,8 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
      5. 停掉数据任务容器：调度器跟着后端退出只会取消协程，已经拉起的 `dalton-dt-*` 容器还会继续写 `var/dalton/openclaw-data`。执行 `docker ps --filter name=dalton-dt- -q | xargs -r docker stop` 停掉。
      6. 确认写入已停再动手恢复数据：`docker ps --filter name=dalton-dt-` 输出为空；`docker inspect -f '{{.State.Running}}' dalton-langalpha-backend-1` 输出 `false`；`launchctl list | grep com.dalton` 里上述服务都已消失；`docker exec dalton-langalpha-postgres-1 psql -U postgres -d postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname='postgres' AND state <> 'idle' AND pid <> pg_backend_pid()"` 输出 `0`。
    - **按顺序恢复各备份项**：
-     1. **密钥与配置备份（`DALTON_CONFIG_BACKUP_REPO_DIR`，默认 `~/Backups/dalton-config-repo`）**：先从密码管理器恢复 `DALTON_BACKUP_KEY_FILE`（`~/.config/dalton/backup.key`，`chmod 600`）。拉下私有配置 Git 仓库并对照 `.backup-enc-manifest.json`，用上面的 `openssl enc -d` 参数解出 `prod_overrides/`（`.env`、`agent_config.dalton*.yaml`、`config.dalton*.yaml` 等）、`dot_config_dalton/`（`~/.config/dalton/` 下的 `.env` 等配置）、`var_dalton/`（轻量配置），以及 `launch_agents/` 里的明文 `com.dalton.*.plist` 和加密的 `com.dalton.*.plist.enc`（含凭据的 plist，比如写了 `INTERNAL_SERVICE_TOKEN` 的监控面板采集服务，按 `.backup-enc-manifest.json` 解密）和 `backup_scripts/`。按目录分别放回 `DALTON_PROD_CHECKOUT_DIR`、`DALTON_USER_CONFIG_DIR`、`DALTON_PROD_VAR_DIR` 和 `DALTON_LAUNCHAGENTS_DIR`，敏感 `.env` 和 plist 保持 `0600`。
-     2. **按同一份清单取数据库、对象清单、对象增量与周基线**：每天的异地备份在 `gdrive:DaltonBackup/db/<YYYY-MM-DD>/LATEST.json` 记录当天的备份集。先读这份清单（`rclone cat gdrive:DaltonBackup/db/<YYYY-MM-DD>/LATEST.json`），按其中的字段取文件，文件名都带运行编号，以清单为准：
+     1. **密钥与配置备份（`DALTON_CONFIG_BACKUP_REPO_DIR`，默认 `~/Backups/dalton-config-repo`）**：先从密码管理器恢复 `DALTON_BACKUP_KEY_FILE`（`~/.config/dalton/backup.key`，`chmod 600`）。拉下私有配置 Git 仓库并对照 `.backup-enc-manifest.json`，用上面的 `openssl enc -d` 参数解出 `prod_overrides/`（`.env`、`agent_config.dalton*.yaml`、`config.dalton*.yaml` 等）、`dot_config_dalton/`（`~/.config/dalton/` 下的 `.env` 等配置）、`var_dalton/`（轻量配置）、`colima/`（Colima 配置，放回外置盘 `/Volumes/EveSSD/Dalton/colima`），以及 `launch_agents/` 里的明文 `com.dalton.*.plist` 和加密的 `com.dalton.*.plist.enc`（含凭据的 plist，比如写了 `INTERNAL_SERVICE_TOKEN` 的监控面板采集服务，按 `.backup-enc-manifest.json` 解密）和 `backup_scripts/`。按目录分别放回 `DALTON_PROD_CHECKOUT_DIR`、`DALTON_USER_CONFIG_DIR`、`DALTON_PROD_VAR_DIR`、`DALTON_COLIMA_DIR` 和 `DALTON_LAUNCHAGENTS_DIR`，敏感 `.env` 和 plist 保持 `0600`。
+     2. **按同一份清单取数据库、对象清单、对象增量与周基线**：每周日（17:30，`com.dalton.db-offsite`）的异地备份在 `gdrive:DaltonBackup/db/<YYYY-MM-DD>/LATEST.json` 记录当天的备份集。先读这份清单（`rclone cat gdrive:DaltonBackup/db/<YYYY-MM-DD>/LATEST.json`），按其中的字段取文件，文件名都带运行编号，以清单为准：
         - `artifacts.dump.filename`：数据库导出（`dalton-pg-*.dump.<运行编号>.enc`）；
         - `artifacts.minio_manifest.filename`：当天的对象清单（`minio-manifest-<备份集编号>.json.<运行编号>.enc`），列出数据库快照引用的每个对象（桶、键、`archived_sha256`）；
         - `artifacts.minio_delta.filename`：对象增量包（`minio-delta-<运行编号>.tar.gz.enc`），内含周基线之后新增的对象，按 `objects/<sha 前两位>/<sha>` 存放；

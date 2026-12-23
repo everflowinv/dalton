@@ -197,7 +197,7 @@ Returns:
 
 仓库现有三种审批机制，对比如下：
 
-1. **`cli_approval.py`（`src/server/dependencies/cli_approval/`）**：面向沙箱内 `la` CLI 持电脑令牌发起的跨机 HTTP 请求，而 Dalton 默认已关闭电脑令牌（`computer_cli_tokens.enabled: false`，`src/dalton/dalton.yaml:16-17`），与服务端直连工具路径相异。
+1. **`cli_approval.py`（`src/server/dependencies/cli_approval/`）**：面向沙箱内 `la` CLI 持电脑令牌发起的跨机 HTTP 请求，与服务端直连工具路径相异。
 2. **`publish_report` 审稿队列（`src/dalton/publish/service.py`）**：面向研究报告正式发布的异步多角色审阅队列，流程过重。
 3. **`hitl_confirm`（基于 HITL〔Human-in-the-Loop，人工介入确认〕与 LangGraph `interrupt()`〔工作流图执行中断原语〕）+ `StandingApprovalMiddleware` 快照冻结 + `confirm_token` + `WEB_CONFIRM_ACTION_TYPES` 显式校验分支 + `DALTON_NOTIFY_APPROVAL_TYPES`（选定方案）**：
    - **选定理由**：与研究总监现有的 `dalton_report_delivery_set`（`src/dalton/tools/report_delivery_tools.py:384-410`）及工作区/观察名单确认（`src/tools/secretary/approvals.py:734-795`）同构。复用 `StandingApprovalState.approval_snapshots`（持久化在 LangGraph PostgreSQL 检查点中）冻结规范化预检载荷，**零新增数据库表、零新增 SSE（Server-Sent Events，服务端单向事件流）事件类型**，直播流与历史回放自动渲染统一的内联审批卡片 `ToolApprovalCard`（`web/src/pages/ChatAgent/components/ToolApprovalCard.tsx:47`）。
@@ -326,7 +326,7 @@ Returns:
 3. **回收站恢复与历史版本回滚**：`dalton_company_tasks` 提供高频的 `delete`（软删除进回收站）；从回收站恢复（`restore`）与按历史版本号回滚（`rollback`）继续在网页端「自动化 → 回收站 / 修改历史」（`src/dalton/services/automation_recycle.py:785-1370`）操作。
 4. **软删除任务关联的公司专属工作区生命周期**：任务移入回收站时保留其归属 `COMPANY_SYSTEM_USER_ID` 的停止态独立工作区，保障网页端从回收站恢复任务后历史文件与线程上下文完好可用。
 5. **价格触发器与迁移冻结期任务**：研究总监工具聚焦时间调度（`cron` 与 `once`），价格异动提醒继续由个人工作区任务承担；历史迁移处于 `_MIGRATION_FREEZE_STAGES`（`{"frozen", "rollback_frozen", "switching"}`，`company_agent_writes.py:39`）的行由 `assert_locked_company_agent`（`company_agent_writes.py:109-124`）统一返回 409 保护。
-6. **显式启用电脑令牌部署下的内部成员只读访问**：Dalton 默认关闭电脑令牌（`computer_cli_tokens.enabled: false`，`dalton.yaml:16-17`）；在显式启用电脑令牌的部署里，内部成员经电脑令牌发起并获批的研究总监回合可调用 `list` / `get` 只读列出公司任务（内部成员在网页端本就具备同等读权限，且所有写操作仍需网页登录会话确认卡片批准）。
+6. **内部成员经电脑令牌的只读访问**：电脑命令行默认开启（能力 `computer_cli`）。内部成员经电脑令牌发起并获批的研究总监回合可调用 `list` / `get` 只读列出公司任务（内部成员在网页端本就具备同等读权限，且所有写操作仍需网页登录会话确认卡片批准）。
 7. **不含 `order_decisions` 的跨轮旧批准重放**：网页端提交始终携带 `order_decisions["dalton_company_task_write"]`，无挂起中断时由恢复入口直接返回 `409 scope_changed`；若构造不含 `order_decisions` 的请求在后续审批覆盖快照且无挂起中断后重放，第 3 步工具与第 1 步服务的稳定主键（`planned_automation_id`）及 `expected_config_version` 乐观锁仍保证不会重复写入。
 8. **已执行单次任务的无差异时间回传**：已执行的 `once` 任务在 `update` 中原样回传过期计划时间时，预检先执行未来时间校验并返回空，不单独归入「已是目标状态」，属罕见场景。
 
