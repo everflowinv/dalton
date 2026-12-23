@@ -4,9 +4,9 @@
 
 ## 核心文档
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md)：讲清 Dalton 双形态（Everflow / 独立核心版）与能力注册表、与上游 LangAlpha 的叠加关系、每个 `src/dalton/*` 子包职责、独立研究宿主与连接器拆分后的请求与数据流、Dalton 数据库表与 `d001`–`d091` 迁移链路、宿主机 `launchd` 服务入口和外部依赖。
-- [OPERATIONS.md](./OPERATIONS.md)：讲清容器构建启停、生产部署（`deploy_main.sh`，含远程构建、后端有界排空、前端版本目录原子切换、渠道网关发布与部署前增量物理备份）、`.env` 与 `deployment_settings` 凭据生效规则、宿主机 `launchd` 常驻服务运维、异地备份与增量物理备份、Tailscale Funnel 对外入口及故障排查。
-- [DEVELOPMENT.md](./DEVELOPMENT.md)：讲清上游同步流程、双形态与分离原则、`DALTON-HOOK` 叠加层规则、`pr_baseline.sh` 基线测试、前端首屏体积预算（`557 KiB`）与按需文案命名空间、品牌运行期公开配置、迁移编号规则（当前头节点 `d091`）和代码审查红线。
+- [ARCHITECTURE.md](./ARCHITECTURE.md)：讲清 Dalton 双形态（Everflow / 独立核心版）与能力注册表、与上游 LangAlpha 的叠加关系、每个 `src/dalton/*` 子包职责、独立研究宿主与连接器拆分后的请求与数据流、Dalton 数据库表与 `d001`–`d094` 迁移链路、宿主机 `launchd` 服务入口和外部依赖。
+- [OPERATIONS.md](./OPERATIONS.md)：讲清容器构建启停、生产部署（`deploy_main.sh`，含远程构建、后端有界排空、前端版本目录原子切换、渠道网关发布与部署前增量物理备份）、`.env` 与 `deployment_settings` 凭据生效规则、云盘与知识库及电脑命令行运维、宿主机 `launchd` 常驻服务运维、异地备份与增量物理备份、Tailscale Funnel 对外入口及故障排查。
+- [DEVELOPMENT.md](./DEVELOPMENT.md)：讲清上游同步流程、双形态与分离原则、`DALTON-HOOK` 叠加层规则、`pr_baseline.sh` 基线测试、前端首屏体积预算（`557 KiB`）与按需文案命名空间、品牌运行期公开配置、迁移编号规则（当前头节点 `d094`）和代码审查红线。
 - [blueprint.md](./blueprint.md)：2026-10-18 立项产品蓝图（**历史记录**，含早期 Guidepoint 代理端口等初始方案），顶部附「现状对照」节，标出各目标的落地、调整和退役状态。
 
 ## 功能专题（`features/`）
@@ -26,7 +26,7 @@
 
 - [researchdata-connectors.md](./features/researchdata-connectors.md)：宿主机独立研究连接器架构——独立研究宿主（`:8951`）、独立转写服务（`:8965`）、宿主任务守护进程（`:8952`）、开源插件与扩展插件通用接入点及宿主机连接器运行边界。
 - [alphaengine-cache.md](./features/alphaengine-cache.md)：AlphaEngine 检索缓存与额度管理——双独立额度核算、团队级 v4 缓存键、单家公司一次检索与同词重搜软提醒、按页计额规则、熔断、7 天旧缓存兜底与用量日志分析。
-- [colleague-agent-access.md](./features/colleague-agent-access.md)：同事共享工作区权限对工作区分析师生效——跨工作区读取与安全复制、单开关共享协作与自动外发待确认守卫。
+- [colleague-agent-access.md](./features/colleague-agent-access.md)：同事共享历史设计记录——跨工作区读取与安全复制、外发待确认守卫（现行规则已简化为单一「与同事共享」开关，见 [org-identity-and-sharing.md](./design/org-identity-and-sharing.md)）。
 - [google-workspace-official.md](./features/google-workspace-official.md)：个人日历与邮箱接入——个人 OAuth 底座、私密会话门禁、Google Workspace 官方接口迁移与飞书个人日历/邮箱通道。
 - [share-redaction.md](./features/share-redaction.md)：公开分享脱敏与两档分享——公开可见纯文字脱敏、内部可见带文件受控访问与链接预览标题规则。
 - [bots.md](./features/bots.md)：Bot（智能体机器人）与对话短名架构——形象反应、配置（`profile`）/语气/工具、开放「通用」配置与基础预设、`message_agent` 与回复转发到渠道私聊。
@@ -61,6 +61,10 @@
 
 ## 设计方案（`design/`）
 
+- [org-identity-and-sharing.md](./design/org-identity-and-sharing.md)：组织身份接入上游与同事共享简化为单一「与同事共享」开关（`d093`）、多人同对话发言与跨人后永久无个人记忆设计。
+- [personal-drive.md](./design/personal-drive.md)：个人云盘与组织云盘开放设计——无电脑挂载、内部存储转发、离职转交管理员与应急关盘。
+- [computer-cli.md](./design/computer-cli.md)：电脑命令行（`la`）默认开启、跨人启动作废令牌与边界收口设计。
+- [fresh-eyes.md](./design/fresh-eyes.md)：「独立回答」功能设计——无检查点单轮图、独立表（`d094`）、多进程流式与「对照两份回答」。
 - [member-tiers-198.md](./design/member-tiers-198.md)：成员档位（管理员 / 内部成员 / 外部成员）统一迁入数据库与网页成员管理页设计（`d073`）。
 
 ## 专项部署指南（`dev-guide/`）
@@ -75,7 +79,7 @@
 
 ## 版本说明与归档
 
-- [release-notes/2026-12-22-v1.5.md](./release-notes/2026-12-22-v1.5.md)：Everflow 1.5 发布说明（核心安装包 1.5.0；精简版见 [2026-12-22-v1.5-brief.md](./release-notes/2026-12-22-v1.5-brief.md)；历史版本同目录含 `2026-12-22.md`、`2026-12-19.md`、`2026-12-07.md`、`2026-11-22.md`、`2026-11-19.md`、`2026-10-28.md`、`2026-10-26.md`）。
+- [release-notes/2026-12-23-v1.7.md](./release-notes/2026-12-23-v1.7.md)：Everflow 1.7 发布说明（核心安装包 1.7.0，桌面客户端 1.0.1；精简版见 [2026-12-23-v1.7-brief.md](./release-notes/2026-12-23-v1.7-brief.md)；历史版本同目录含 `2026-12-22-v1.6.md`、`2026-12-22-v1.5.md`、`2026-12-22.md`、`2026-12-19.md`、`2026-12-07.md`、`2026-11-22.md`、`2026-11-19.md`、`2026-10-28.md`、`2026-10-26.md`）。
 - [archive/README.md](./archive/README.md)：早期开发简报、审查清单、多轮审计和试运行过程文档归档（只读参考，不再更新）。
 
 ## 其他目录 README
