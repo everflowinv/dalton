@@ -17,6 +17,7 @@ import type { PairState } from '../types';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { widgetSegmentId } from '../stream/widgetIds';
 import { historyTime, type HistoryEvent } from './historyEvent';
+import { withContinuedRunId } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(fresh-eyes)
 
 export { handleHistoryUserMessage } from './turnOpening';
 
@@ -457,7 +458,8 @@ export function handleHistorySteeringDelivered({
 
   // Only split an existing reply. The user_message still has to open the
   // turn if this delivery preceded it.
-  if (!assistantMessagesByPair.has(pairIndex)) return;
+  const prevAssistantId = assistantMessagesByPair.get(pairIndex); // DALTON-HOOK(fresh-eyes)
+  if (!prevAssistantId) return;
   const newAssistantId = `history-assistant-steering-${pairIndex}-${batchId}`;
   assistantMessagesByPair.set(pairIndex, newAssistantId);
 
@@ -483,7 +485,8 @@ export function handleHistorySteeringDelivered({
   };
   setMessages((prev: MessageRecord[]) => {
     const idx = newMessagesStartIndexRef.current;
-    const next = [...prev.slice(0, idx), assistantMessage, ...prev.slice(idx)];
+    const bubble = withContinuedRunId(prev, prevAssistantId, assistantMessage); // DALTON-HOOK(fresh-eyes)
+    const next = [...prev.slice(0, idx), bubble, ...prev.slice(idx)];
     newMessagesStartIndexRef.current = idx + 1;
     return next;
   });

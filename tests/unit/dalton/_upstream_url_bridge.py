@@ -38,12 +38,14 @@ def bridge_attachment_url(monkeypatch: pytest.MonkeyPatch) -> None:
     def _attach_public_url(
         meta: MutableMapping[str, Any],
         *,
-        object_key: str,
+        object_key: str | None,
         attachment_id: str | None = None,
     ) -> MutableMapping[str, Any]:
         cleaned = str(object_key or "").strip().lstrip("/")
         if cleaned:
             meta["url"] = mm._object_url(cleaned)
+        elif attachment_id:
+            meta["attachment_id"] = attachment_id
         return meta
 
     stub = create_autospec(

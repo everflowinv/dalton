@@ -62,14 +62,13 @@ def format_captured_image_ref(key: str) -> str:
 def attach_private_attachment_ref(
     meta: MutableMapping[str, Any],
     *,
-    object_key: str,
+    object_key: str | None,
     attachment_id: str | None = None,
 ) -> MutableMapping[str, Any]:
-    """Attach an AU1-verifiable ``object_key`` (and optional ``attachment_id``) to attachment metadata."""
+    """Attach whichever of the AU1-verifiable ``object_key`` and ``attachment_id`` the attachment has."""
     cleaned_key = str(object_key or "").strip().lstrip("/")
-    if not cleaned_key:
-        return meta
-    meta["object_key"] = cleaned_key
+    if cleaned_key:
+        meta["object_key"] = cleaned_key
     if attachment_id:
         meta["attachment_id"] = str(attachment_id).strip()
     return meta

@@ -8,6 +8,7 @@ import { SelectionQuote, SelectionToolbar } from './SelectionQuote';
 import { useHoveredBlock } from './useHoveredBlock';
 import { useQuoteSession } from './useQuoteSession';
 import { useTextSelectionCapture } from './useTextSelectionCapture';
+import { freshEyesSpeaker } from '@/lib/dalton/freshEyesQuote'; // DALTON-HOOK(fresh-eyes)
 
 const userBubbleOf = (node: Node) => (node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element)
   ?.closest?.('[data-message-role="user"]:not([data-report])');
@@ -57,7 +58,7 @@ export function MessageSelectionQuote({
       reply,
       from: {
         kind: 'message',
-        speaker: sentByUser(quote) ? t('context.quote.sourceUser') : t('context.quote.sourceAgent', { name: agentName }),
+        speaker: freshEyesSpeaker(quote, t) ?? (sentByUser(quote) ? t('context.quote.sourceUser') : t('context.quote.sourceAgent', { name: agentName })), // DALTON-HOOK(fresh-eyes)
         message: messageOf(quote),
       },
     });
@@ -91,7 +92,7 @@ export function MessageSelectionQuote({
           anchor={anchor}
           composing={composing}
           boundsRef={surfaceRef}
-          label={t('context.quote.from', { name: sentByUser(anchor) ? t('context.quote.you') : agentName })}
+          label={t('context.quote.from', { name: freshEyesSpeaker(anchor, t) ?? (sentByUser(anchor) ? t('context.quote.you') : agentName) })} // DALTON-HOOK(fresh-eyes)
           placeholder={t('context.quote.reply', { name: agentName })}
           addLabel={lines > 1 ? t('context.addNLinesToContext', { count: lines }) : t('context.addToContext')}
           onReply={() => beginReply(anchor)}

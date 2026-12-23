@@ -924,9 +924,10 @@ async def _lifespan(
     # running work for the next process to resume.
     from src.server.services.runs import restart_drain
 
+    from src.dalton.fresh_eyes.router import fresh_eyes_turn_starters  # DALTON-HOOK(fresh-eyes)
     restart_drain.start(
         asyncio.get_running_loop(),
-        turn_starters=_drain_turn_starters((*_builtin_parts, *_pack_parts)),
+        turn_starters=(*_drain_turn_starters((*_builtin_parts, *_pack_parts)), *fresh_eyes_turn_starters()),  # DALTON-HOOK(fresh-eyes)
     )
 
     # Turn-cancel nudge listener (v4 Phase 2.4e): a /cancel landing on

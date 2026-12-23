@@ -130,6 +130,65 @@
     "unknown": "Delivery could not be confirmed. Check {{channel}} before sending again.",
     "weixinNeedsMessage": "Send a message to the bot in WeChat first"
   },
+  "freshEyes": {
+    "actions": {
+      "cancel": "Cancel",
+      "compare": "Compare two answers",
+      "copied": "Copied",
+      "copy": "Copy",
+      "reconnect": "Reconnect",
+      "regenerate": "Regenerate",
+      "retry": "Retry",
+      "start": "Start",
+      "starting": "Starting…",
+      "stop": "Stop",
+      "stopping": "Stopping…"
+    },
+    "attachments": {
+      "heading": "Attachments from this turn",
+      "remove": "Remove attachment {{name}}",
+      "unsupported": "This attachment cannot be included"
+    },
+    "card": {
+      "elapsedAria": "Elapsed time",
+      "modified": "Question modified",
+      "processCount": "Reasoning & tools ({{count}})",
+      "processToggle": "Toggle reasoning and tool steps ({{count}} items)",
+      "questionHide": "Hide question",
+      "questionLabel": "Question asked",
+      "questionShow": "View question",
+      "running": "Answering independently…",
+      "sourcesTitle": "Sources",
+      "subtitle": "Without this chat or internal research",
+      "title": "Independent answer #{{index}}"
+    },
+    "comparePrompt": "Please compare the two answers above and list: (1) divergences and the facts or assumptions each relies on; (2) points raised by only one side, noting which side; (3) conclusions supported by both answers. Keep quotes of the independent answer verbatim.",
+    "dialog": {
+      "description": "Research and answer again independently without this conversation or internal research.",
+      "loadError": "Could not load details for this turn. Please try again.",
+      "modelLabel": "Model",
+      "modelPlaceholder": "Choose a model",
+      "noModelHint": "No available model from a different provider was found. Please pick one.",
+      "questionLabel": "Question",
+      "submitError": "Could not start the independent answer. Please try again.",
+      "title": "Independent answer"
+    },
+    "errors": {
+      "credit_stop": "Credits ran out. Generated text has been kept.",
+      "error": "Generation failed. Generated text has been kept.",
+      "interrupted": "Response was interrupted. Generated text has been kept.",
+      "retryFailed": "Retry failed. Please try again.",
+      "stopFailed": "Could not stop the run. Please try again.",
+      "streamDisconnected": "Connection lost",
+      "streamLost": "Connection dropped. Resuming…",
+      "timeout": "Response timed out. Generated text has been kept.",
+      "unavailableOrDeleted": "You no longer have access to this answer, or it was deleted."
+    },
+    "mainAnswerQuoteSource": "Main answer",
+    "quoteSource": "Independent answer",
+    "trigger": "Independent answer",
+    "triggerHint": "Answer this question independently with another model, without this chat or internal research"
+  },
   "homeTeamMemoryCard": {
     "disabledBadge": "Disabled",
     "enabledBadge": "Team memory linked",

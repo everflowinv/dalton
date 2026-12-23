@@ -129,6 +129,65 @@
     "unknown": "发送结果未确认，请到{{channel}}里看一下，先不要重复发送",
     "weixinNeedsMessage": "先在微信给机器人发一条消息"
   },
+  "freshEyes": {
+    "actions": {
+      "cancel": "取消",
+      "compare": "对照两份回答",
+      "copied": "已复制",
+      "copy": "复制",
+      "reconnect": "重新连接",
+      "regenerate": "重新生成",
+      "retry": "重试",
+      "start": "开始",
+      "starting": "正在启动…",
+      "stop": "停止",
+      "stopping": "正在停止…"
+    },
+    "attachments": {
+      "heading": "本轮附件",
+      "remove": "移除附件 {{name}}",
+      "unsupported": "这份附件无法带入"
+    },
+    "card": {
+      "elapsedAria": "已用时",
+      "modified": "已修改问题",
+      "processCount": "思考与工具（{{count}}）",
+      "processToggle": "展开或收起思考与工具记录（共 {{count}} 项）",
+      "questionHide": "收起问题",
+      "questionLabel": "本次提问",
+      "questionShow": "查看本次问题",
+      "running": "正在独立回答…",
+      "sourcesTitle": "参考来源",
+      "subtitle": "未参考本对话和内部研究",
+      "title": "独立回答 #{{index}}"
+    },
+    "comparePrompt": "请对照上面两份回答，列出：① 分歧，以及各自依据的事实或假设；② 只有一方提到的观点，注明是哪一方；③ 两份回答共同支持的判断。引用独立回答时保持原文。",
+    "dialog": {
+      "description": "不参考当前对话和内部研究，单独重新查证并回答。",
+      "loadError": "无法读取本轮信息，请稍后再试。",
+      "modelLabel": "模型",
+      "modelPlaceholder": "请选择模型",
+      "noModelHint": "没有找到其他厂商的可用模型，请手动选择。",
+      "questionLabel": "问题",
+      "submitError": "启动独立回答失败，请稍后重试。",
+      "title": "独立回答"
+    },
+    "errors": {
+      "credit_stop": "额度已用完，已保留已生成的内容。",
+      "error": "生成失败，已保留已生成的内容。",
+      "interrupted": "回答已中断，已保留已生成的内容。",
+      "retryFailed": "重试失败，请稍后再试。",
+      "stopFailed": "停止失败，请稍后再试。",
+      "streamDisconnected": "连接已断开",
+      "streamLost": "连接已断开，正在尝试续读…",
+      "timeout": "回答超时，已保留已生成的内容。",
+      "unavailableOrDeleted": "无权查看或已删除"
+    },
+    "mainAnswerQuoteSource": "主回答",
+    "quoteSource": "独立回答",
+    "trigger": "独立回答",
+    "triggerHint": "用另一个模型独立回答这个问题，不参考当前对话和内部研究"
+  },
   "homeTeamMemoryCard": {
     "disabledBadge": "未接入",
     "enabledBadge": "已接入团队记忆",

@@ -144,7 +144,9 @@ async def live_cloud_turns(user_id: str, *, besides: str | None = None) -> int:
             """,
             (user_id, Jsonb(CLOUD_TURN), besides),
         )
-        return (await cur.fetchone())["live"]
+        live = (await cur.fetchone())["live"]
+        from src.dalton.fresh_eyes.store import count_live_claude_code_runs  # DALTON-HOOK(fresh-eyes)
+        return live + await count_live_claude_code_runs(user_id, conn=conn)  # DALTON-HOOK(fresh-eyes)
 
 
 async def live_stored_task_runs(user_id: str) -> list[tuple[str, str, str]]:

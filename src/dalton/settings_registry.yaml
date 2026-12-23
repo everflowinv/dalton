@@ -431,6 +431,12 @@ settings:
     cos: excluded:安全授权开关，由本人在设置页明确开启或关闭，保持人工确认边界
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.fresh_eyes
+    stored_in: user_preferences.other_preference.fresh_eyes
+    web_entry: 对话回答下方 → 独立回答 → 模型与思考强度
+    cos: excluded:记住用户在独立回答弹窗里上次选的模型与思考强度，由用户在弹窗里选择
+    profiles: [everflow, core]
+
   - key: user_preferences.other_preference.app_scopes
     stored_in: user_preferences.other_preference.app_scopes
     web_entry: 嵌入式应用权限授权弹窗（/a/ 应用桥接权限）

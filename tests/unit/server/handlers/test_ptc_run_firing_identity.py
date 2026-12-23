@@ -62,6 +62,7 @@ async def _capture_graph_config(
     config.user_skill_dir = None
     config.disabled_skills = set()
     config.withheld_skills = set()
+    config.turn_cli_available = False
     config.skills_signature = "sig"
     fs_cfg = create_autospec(FilesystemConfig, instance=True)
     fs_cfg.enabled_tools = None

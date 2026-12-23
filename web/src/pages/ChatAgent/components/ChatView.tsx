@@ -20,6 +20,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { isDaltonBuild } from '@/config/brand';
 import { attachComposerModelPickSeq } from '@/lib/dalton/threadModelDalton';
 import { takeCrossPageSendRunner } from '@/lib/dalton/crossPageSend'; // DALTON-HOOK(composer-drafts)
+import { FreshEyesProvider } from '@/lib/dalton/freshEyesStore'; // DALTON-HOOK(fresh-eyes)
 // DALTON-HOOK(antigravity-series): clear local thread effort on Antigravity switch without extra PATCH
 import { useAllModels } from '@/hooks/useAllModels';
 import { inspectSavedAntigravityModel } from '@/lib/antigravitySeries';
@@ -2346,6 +2347,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           <DispatchStatusProvider>
                             <TurnEndContext value={setTurnEnd}>
                             <BotMotionContext value={botChat ? botMotion : null}>
+                            <FreshEyesProvider threadId={savedThreadId} active={isActive} messages={liveMessages}> {/* DALTON-HOOK(fresh-eyes) */}
                             <LiveMessageList
                               store={liveMessages}
                               isLoading={isLoading}
@@ -2368,6 +2370,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               onCountedRows={setCountedRows}
                               openWork={openWork}
                             />
+                            </FreshEyesProvider> {/* DALTON-HOOK(fresh-eyes) */}
                             </BotMotionContext>
                             </TurnEndContext>
                           </DispatchStatusProvider>
