@@ -1640,6 +1640,22 @@ settings:
     route_fields:
       - overrides
 
+  - key: deployment_settings.DALTON_TEAM_CONNECTORS
+    stored_in: deployment_settings（清单 name = 'DALTON_TEAM_CONNECTORS'，共享凭据 name = 'DALTON_TEAM_CONNECTOR_HEADERS:<id>'，外部开关复用 'DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE'；均 pgcrypto 加密，复用 dalton_deployment_settings_audit 审计）
+    web_entry: 设置 → 团队管理 → 数据源访问（/settings?tab=dataSourceAccess）→ 团队连接器
+    cos: excluded:admin_session_only
+    profiles: [everflow, core]
+    routes:
+      - PATCH /api/v1/dalton/deployment-settings/team-connectors/{connector_id}
+    route_fields:
+      - name
+      - url
+      - auth
+      - enabled
+      - description
+      - headers
+    note: 列表、新建与删除分别走 GET/POST /api/v1/dalton/deployment-settings/team-connectors 与 DELETE /api/v1/dalton/deployment-settings/team-connectors/{connector_id}
+
   - key: deployment_settings.DALTON_CONNECTOR_DAILY_QUOTA
     stored_in: deployment_settings（name = 'DALTON_CONNECTOR_DAILY_QUOTA'，pgcrypto 加密，复用 dalton_deployment_settings_audit 审计；未覆写时使用连接器声明默认值，研究宿主约 10 秒缓存生效）
     web_entry: 设置 → 团队管理 → 成员与权限 → 团队预算 → 连接器每日搜索上限（仅管理员可见）

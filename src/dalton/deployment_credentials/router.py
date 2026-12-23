@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -89,6 +89,12 @@ _REQUEST_MODEL_FIELDS: frozenset[str] = frozenset(
         "target",
         "slot",
         "overrides",
+        "name",
+        "url",
+        "auth",
+        "enabled",
+        "description",
+        "headers",
     }
 )
 
@@ -243,6 +249,42 @@ class ConnectorDailyQuotaUpdateRequest(BaseModel):
 
     expected_revision: int | None = None
     overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class TeamConnectorCreateRequest(BaseModel):
+    """Payload for ``POST /api/v1/dalton/deployment-settings/team-connectors``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = None
+    name: str
+    url: str
+    auth: Literal["shared", "member"]
+    enabled: bool = True
+    description: str = ""
+    headers: dict[str, str] | None = None
+
+
+class TeamConnectorUpdateRequest(BaseModel):
+    """Payload for ``PATCH /api/v1/dalton/deployment-settings/team-connectors/{connector_id}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = None
+    name: str | None = None
+    url: str | None = None
+    auth: Literal["shared", "member"] | None = None
+    enabled: bool | None = None
+    description: str | None = None
+    headers: dict[str, str] | None = None
+
+
+class TeamConnectorDeleteRequest(BaseModel):
+    """Payload for ``DELETE /api/v1/dalton/deployment-settings/team-connectors/{connector_id}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = None
 
 
 router = APIRouter(
@@ -672,5 +714,120 @@ async def put_connector_daily_quotas_endpoint(
             "changed": list(write_result.changed),
             "connectors": [item.to_dict() for item in connectors],
         },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+def _not_found_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=404,
+        content={"code": "not_found"},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.get("/team-connectors")
+async def get_team_connectors_endpoint(
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Return configured team connectors (no header values)."""
+    _ = user_id
+    from src.dalton.team_connectors import list_team_connectors
+
+    payload = await list_team_connectors()
+    return JSONResponse(
+        status_code=200,
+        content=payload,
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.post("/team-connectors")
+async def create_team_connector_endpoint(
+    request: Request,
+    body: TeamConnectorCreateRequest,
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Create a team connector (``external_readable`` always defaults to false)."""
+    from src.dalton.team_connectors import create_team_connector
+
+    revision, item = await create_team_connector(
+        expected_revision=body.expected_revision,
+        actor_user_id=user_id,
+        client_ip=extract_client_ip(request),
+        name=body.name,
+        url=body.url,
+        auth=body.auth,
+        enabled=body.enabled,
+        description=body.description,
+        headers=body.headers,
+    )
+    return JSONResponse(
+        status_code=200,
+        content={"revision": revision, "connector": item},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.patch("/team-connectors/{connector_id}")
+async def update_team_connector_endpoint(
+    connector_id: str,
+    request: Request,
+    body: TeamConnectorUpdateRequest,
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Update a team connector with optimistic locking and SSRF validation on URL change."""
+    from src.dalton.team_connectors import (
+        TeamConnectorNotFoundError,
+        update_team_connector,
+    )
+
+    try:
+        revision, item = await update_team_connector(
+            connector_id,
+            expected_revision=body.expected_revision,
+            actor_user_id=user_id,
+            client_ip=extract_client_ip(request),
+            name=body.name,
+            url=body.url,
+            auth=body.auth,
+            enabled=body.enabled,
+            description=body.description,
+            headers=body.headers,
+        )
+    except TeamConnectorNotFoundError:
+        return _not_found_response()
+    return JSONResponse(
+        status_code=200,
+        content={"revision": revision, "connector": item},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.delete("/team-connectors/{connector_id}")
+async def delete_team_connector_endpoint(
+    connector_id: str,
+    request: Request,
+    body: TeamConnectorDeleteRequest,
+    user_id: AdminSessionUserId,
+) -> JSONResponse:
+    """Delete a team connector, clearing its credential row and external flag atomically."""
+    from src.dalton.team_connectors import (
+        TeamConnectorNotFoundError,
+        delete_team_connector,
+    )
+
+    try:
+        revision = await delete_team_connector(
+            connector_id,
+            expected_revision=body.expected_revision,
+            actor_user_id=user_id,
+            client_ip=extract_client_ip(request),
+        )
+    except TeamConnectorNotFoundError:
+        return _not_found_response()
+    return JSONResponse(
+        status_code=200,
+        content={"revision": revision, "deleted_id": connector_id},
         headers=_NO_STORE_HEADERS,
     )

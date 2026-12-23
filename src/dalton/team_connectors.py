@@ -1033,3 +1033,585 @@ async def mutate_team_connectors(
                 type(exc).__name__,
             )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Admin API service operations & orphan cleanup (Step 2)
+# ---------------------------------------------------------------------------
+
+
+class TeamConnectorNotFoundError(LookupError):
+    """Raised when the requested team connector id does not exist."""
+
+
+async def _validate_connector_url(url: str) -> str:
+    """Validate URL syntax, credential query params, pack-governed hosts, and public DNS outside tx."""
+    from urllib.parse import parse_qsl, urlsplit
+
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+    from src.server.models.mcp_server import validate_remote_url
+    from src.server.services import connector_families
+    from src.utils.egress_guard import EgressBlockedError, pin_public_url
+    from src.utils.error_text import is_credential_param
+
+    try:
+        validated = validate_remote_url(url)
+    except ValueError as exc:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "url", "reason": "invalid_url"}]
+        ) from exc
+
+    if any(
+        is_credential_param(param)
+        for param, _value in parse_qsl(urlsplit(validated).query, keep_blank_values=True)
+    ):
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "url", "reason": "invalid_url"}]
+        )
+
+    if connector_families.recognised(validated):
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "url", "reason": "reserved_connector_host"}]
+        )
+
+    try:
+        await pin_public_url(validated, require_https=True)
+    except EgressBlockedError as exc:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "url", "reason": "blocked_url"}]
+        ) from exc
+
+    return validated
+
+
+def _validate_name(name: str) -> str:
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+    from src.server.services.mcp_config import reserved_catalog_names
+
+    if not isinstance(name, str) or NAME_RE.match(name) is None or sandbox_name_error(name) is not None:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "name", "reason": "invalid_name"}]
+        )
+    if name in reserved_catalog_names():
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "name", "reason": "reserved_name"}]
+        )
+    return name
+
+
+def _validate_description(description: str) -> str:
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+
+    if not isinstance(description, str) or len(description) > DESCRIPTION_MAX:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "description", "reason": "value_too_long"}]
+        )
+    return description
+
+
+def _validate_headers_input(headers: Any) -> dict[str, str]:
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+
+    if not isinstance(headers, Mapping) or not headers:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "headers", "reason": "missing_credentials"}]
+        )
+    try:
+        return _validate_and_filter_headers(headers, reject_reserved=True)
+    except ValueError as exc:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "headers", "reason": "invalid_headers"}]
+        ) from exc
+
+
+def _serialize_admin_item(
+    rec: TeamConnectorRecord,
+    *,
+    external_overrides: Mapping[str, bool],
+    existing_header_keys: set[str],
+) -> dict[str, Any]:
+    return {
+        "id": rec.id,
+        "name": rec.name,
+        "url": rec.url,
+        "auth": rec.auth,
+        "enabled": rec.enabled,
+        "external_readable": resolve_source_external_readable(
+            rec.id,
+            default=False,
+            overrides=external_overrides,
+        ),
+        "description": rec.description,
+        "has_credential": (
+            rec.auth == "shared" and header_setting_key(rec.id) in existing_header_keys
+        ),
+        "connector_revision": rec.connector_revision,
+    }
+
+
+async def _read_admin_state() -> tuple[int, tuple[TeamConnectorRecord, ...], dict[str, bool], set[str]]:
+    """Read revision, manifest, external overrides, and credential existence (never decrypts headers)."""
+    has_key = encryption_configured()
+    enc_key = get_encryption_key() if has_key else ""
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+                )
+                await cur.execute(EXTERNAL_ACCESS_STATEMENT_TIMEOUT_SQL)
+                await cur.execute(
+                    "SELECT revision FROM dalton_deployment_settings_meta "
+                    "WHERE singleton = TRUE"
+                )
+                meta_row = await cur.fetchone()
+                revision = int(_col(meta_row, 0, "revision")) if meta_row is not None else 0
+
+                if not has_key:
+                    await cur.execute(
+                        "SELECT 1 FROM deployment_settings WHERE name = %s",
+                        (TEAM_CONNECTORS_KEY,),
+                    )
+                    if await cur.fetchone() is None:
+                        return revision, (), {}, set()
+                    raise DeploymentSettingEncryptionUnavailableError()
+
+                try:
+                    await cur.execute(
+                        """
+                        SELECT name, pgp_sym_decrypt(value, %s) AS plaintext
+                        FROM deployment_settings
+                        WHERE name IN (%s, %s)
+                        """,
+                        (
+                            enc_key,
+                            TEAM_CONNECTORS_KEY,
+                            RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        ),
+                    )
+                    rows = await cur.fetchall()
+                except ExternalRoutineInvocationException as exc:
+                    raise DeploymentSettingConflictError(
+                        "decrypt_failed",
+                        setting_name=TEAM_CONNECTORS_KEY,
+                        current_revision=revision,
+                    ) from exc
+                by_name: dict[str, str] = {}
+                for row in rows or ():
+                    name = _col(row, 0, "name")
+                    plaintext = _col(row, 1, "plaintext")
+                    if isinstance(plaintext, str):
+                        by_name[str(name)] = plaintext
+
+                try:
+                    connectors = parse_team_connectors_json(by_name.get(TEAM_CONNECTORS_KEY))
+                except ValueError as exc:
+                    raise DeploymentSettingConflictError(
+                        "decrypt_failed",
+                        setting_name=TEAM_CONNECTORS_KEY,
+                        current_revision=revision,
+                    ) from exc
+                try:
+                    overrides = parse_overrides_json(
+                        by_name.get(RESEARCH_SOURCE_EXTERNAL_READABLE_KEY),
+                        strict=True,
+                    )
+                except ValueError as exc:
+                    raise DeploymentSettingConflictError(
+                        "decrypt_failed",
+                        setting_name=RESEARCH_SOURCE_EXTERNAL_READABLE_KEY,
+                        current_revision=revision,
+                    ) from exc
+
+                shared_hkeys = sorted(
+                    header_setting_key(c.id) for c in connectors if c.auth == "shared"
+                )
+                existing_hkeys: set[str] = set()
+                if shared_hkeys:
+                    await cur.execute(
+                        "SELECT name FROM deployment_settings WHERE name = ANY(%s)",
+                        (shared_hkeys,),
+                    )
+                    existing_hkeys = {
+                        str(_col(r, 0, "name")) for r in (await cur.fetchall() or ())
+                    }
+                return revision, connectors, overrides, existing_hkeys
+
+
+async def list_team_connectors() -> dict[str, Any]:
+    """Return admin view of team connectors (no credential header values)."""
+    from src.server.services.mcp_config import reserved_catalog_names
+
+    reserved = sorted(reserved_catalog_names())
+    revision, connectors, overrides, existing_hkeys = await _read_admin_state()
+    return {
+        "revision": revision,
+        "reserved_names": reserved,
+        "connectors": [
+            _serialize_admin_item(
+                rec,
+                external_overrides=overrides,
+                existing_header_keys=existing_hkeys,
+            )
+            for rec in connectors
+        ],
+    }
+
+
+async def _after_team_connector_commit() -> None:
+    from src.dalton.research_source_access import _bump_workspaces_mcp_config_version
+
+    await _bump_workspaces_mcp_config_version()
+    try:
+        # Compare with the current manifest: another admin may have saved since this commit.
+        _rev, connectors, _overrides, _hkeys = await _read_admin_state()
+        await cleanup_orphaned_team_connector_state(connectors)
+    except Exception as exc:
+        logger.warning(
+            "[team_connectors] post-write orphan cleanup failed (%s)",
+            type(exc).__name__,
+        )
+
+
+async def create_team_connector(
+    *,
+    expected_revision: int | None,
+    actor_user_id: str,
+    client_ip: str | None = None,
+    name: str,
+    url: str,
+    auth: ConnectorAuth,
+    enabled: bool = True,
+    description: str = "",
+    headers: Mapping[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Create one team connector (``external_readable`` always starts False)."""
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+
+    checked_name = _validate_name(name)
+    checked_desc = _validate_description(description)
+    if auth not in _CONNECTOR_AUTHS:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "auth", "reason": "non_printable"}]
+        )
+    cleaned_headers: dict[str, str] | None = None
+    if auth == "shared":
+        cleaned_headers = _validate_headers_input(headers)
+    elif headers is not None:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "headers", "reason": "not_allowed"}]
+        )
+
+    checked_url = await _validate_connector_url(url)
+    new_id = generate_team_connector_id()
+    new_record = TeamConnectorRecord(
+        id=new_id,
+        name=checked_name,
+        url=checked_url,
+        auth=auth,
+        enabled=bool(enabled),
+        description=checked_desc,
+        connector_revision=1,
+    )
+
+    def _merge(
+        existing: tuple[TeamConnectorRecord, ...],
+        _overrides: dict[str, bool],
+    ) -> TeamConnectorMutation:
+        if len(existing) >= MAX_CONNECTORS:
+            raise DeploymentSettingValidationError(
+                [{"setting_name": "_body", "reason": "limit_exceeded"}]
+            )
+        if any(rec.name == checked_name for rec in existing):
+            raise DeploymentSettingValidationError(
+                [{"setting_name": "name", "reason": "duplicate_name"}]
+            )
+        header_changes: dict[str, Mapping[str, str] | None] = {}
+        if auth == "shared" and cleaned_headers is not None:
+            header_changes[new_id] = cleaned_headers
+        return TeamConnectorMutation(
+            connectors=(*existing, new_record),
+            header_changes=header_changes,
+            clear_external_ids=(new_id,),
+        )
+
+    result = await mutate_team_connectors(
+        expected_revision=expected_revision,
+        actor_user_id=actor_user_id,
+        client_ip=client_ip,
+        merge_fn=_merge,
+    )
+    if result.changed:
+        await _after_team_connector_commit()
+
+    existing_hkeys = {header_setting_key(new_id)} if auth == "shared" else set()
+    return result.revision, _serialize_admin_item(
+        new_record,
+        external_overrides=result.external_overrides,
+        existing_header_keys=existing_hkeys,
+    )
+
+
+async def update_team_connector(
+    connector_id: str,
+    *,
+    expected_revision: int | None,
+    actor_user_id: str,
+    client_ip: str | None = None,
+    name: str | None = None,
+    url: str | None = None,
+    auth: ConnectorAuth | None = None,
+    enabled: bool | None = None,
+    description: str | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Update an existing team connector, enforcing URL SSRF checks and revision rules."""
+    from src.dalton.deployment_credentials.store import DeploymentSettingValidationError
+    from src.server.services.mcp_config import same_consented_url
+
+    if not is_team_connector_id(connector_id):
+        raise TeamConnectorNotFoundError(connector_id)
+
+    checked_name = _validate_name(name) if name is not None else None
+    checked_desc = _validate_description(description) if description is not None else None
+    if auth is not None and auth not in _CONNECTOR_AUTHS:
+        raise DeploymentSettingValidationError(
+            [{"setting_name": "auth", "reason": "non_printable"}]
+        )
+    cleaned_headers: dict[str, str] | None = None
+    if headers is not None:
+        cleaned_headers = _validate_headers_input(headers)
+
+    # Read current URL outside transaction to run SSRF/DNS check only when URL changes.
+    _rev, current_records, _cur_overrides, current_hkeys = await _read_admin_state()
+    current_rec = next((r for r in current_records if r.id == connector_id), None)
+    if current_rec is None:
+        raise TeamConnectorNotFoundError(connector_id)
+
+    checked_url: str | None = None
+    if url is not None and url != current_rec.url:
+        checked_url = await _validate_connector_url(url)
+
+    state: dict[str, Any] = {
+        "updated": current_rec,
+        "has_credential": header_setting_key(connector_id) in current_hkeys,
+    }
+
+    def _merge(
+        existing: tuple[TeamConnectorRecord, ...],
+        _overrides: dict[str, bool],
+    ) -> TeamConnectorMutation:
+        old_rec = next((r for r in existing if r.id == connector_id), None)
+        if old_rec is None:
+            raise TeamConnectorNotFoundError(connector_id)
+
+        next_name = checked_name if checked_name is not None else old_rec.name
+        if next_name != old_rec.name and any(
+            r.id != connector_id and r.name == next_name for r in existing
+        ):
+            raise DeploymentSettingValidationError(
+                [{"setting_name": "name", "reason": "duplicate_name"}]
+            )
+
+        next_url = checked_url if checked_url is not None else old_rec.url
+        next_auth = auth if auth is not None else old_rec.auth
+        next_enabled = bool(enabled) if enabled is not None else old_rec.enabled
+        next_desc = checked_desc if checked_desc is not None else old_rec.description
+
+        url_changed = not same_consented_url(old_rec.url, next_url)
+        auth_changed = next_auth != old_rec.auth
+
+        if next_auth == "member" and cleaned_headers is not None:
+            raise DeploymentSettingValidationError(
+                [{"setting_name": "headers", "reason": "not_allowed"}]
+            )
+        if next_auth == "shared" and (url_changed or auth_changed) and cleaned_headers is None:
+            raise DeploymentSettingValidationError(
+                [{"setting_name": "headers", "reason": "missing_credentials"}]
+            )
+
+        bump_rev = url_changed or auth_changed or (
+            next_auth == "shared" and cleaned_headers is not None
+        )
+        updated_rec = TeamConnectorRecord(
+            id=old_rec.id,
+            name=next_name,
+            url=next_url,
+            auth=next_auth,
+            enabled=next_enabled,
+            description=next_desc,
+            connector_revision=old_rec.connector_revision + 1 if bump_rev else old_rec.connector_revision,
+        )
+        header_changes: dict[str, Mapping[str, str] | None] = {}
+        if next_auth == "shared" and cleaned_headers is not None:
+            header_changes[connector_id] = cleaned_headers
+
+        state["updated"] = updated_rec
+        state["has_credential"] = next_auth == "shared" and (
+            cleaned_headers is not None or state["has_credential"]
+        )
+
+        new_records = tuple(
+            updated_rec if r.id == connector_id else r for r in existing
+        )
+        return TeamConnectorMutation(
+            connectors=new_records,
+            header_changes=header_changes,
+        )
+
+    result = await mutate_team_connectors(
+        expected_revision=expected_revision,
+        actor_user_id=actor_user_id,
+        client_ip=client_ip,
+        merge_fn=_merge,
+    )
+    if result.changed:
+        await _after_team_connector_commit()
+
+    updated: TeamConnectorRecord = state["updated"]
+    hkeys = {header_setting_key(connector_id)} if state["has_credential"] else set()
+    return result.revision, _serialize_admin_item(
+        updated,
+        external_overrides=result.external_overrides,
+        existing_header_keys=hkeys,
+    )
+
+
+async def delete_team_connector(
+    connector_id: str,
+    *,
+    expected_revision: int | None,
+    actor_user_id: str,
+    client_ip: str | None = None,
+) -> int:
+    """Delete one team connector (headers and external flag cleared in the same tx)."""
+    if not is_team_connector_id(connector_id):
+        raise TeamConnectorNotFoundError(connector_id)
+
+    def _merge(
+        existing: tuple[TeamConnectorRecord, ...],
+        _overrides: dict[str, bool],
+    ) -> TeamConnectorMutation:
+        if not any(r.id == connector_id for r in existing):
+            raise TeamConnectorNotFoundError(connector_id)
+        return TeamConnectorMutation(
+            connectors=tuple(r for r in existing if r.id != connector_id),
+        )
+
+    result = await mutate_team_connectors(
+        expected_revision=expected_revision,
+        actor_user_id=actor_user_id,
+        client_ip=client_ip,
+        merge_fn=_merge,
+    )
+    if result.changed:
+        await _after_team_connector_commit()
+    return result.revision
+
+
+async def cleanup_orphaned_team_connector_state(
+    connectors: tuple[TeamConnectorRecord, ...],
+) -> dict[str, int]:
+    """Disconnect orphaned ``org:tc-*`` OAuth connections and revoke orphaned shared grants.
+
+    Takes the full manifest (including disabled items, ignoring external
+    switches). Never physically deletes upstream rows.
+    """
+    from src.server.database.egress_grants import GRANT_KIND_ORG_MCP
+    from src.server.database.mcp_oauth import ConnectionStatus, get_connection
+    from src.server.database.org_keys import org_connector_id
+    from src.server.services.mcp_config import same_consented_url
+    from src.server.services.mcp_oauth.lifecycle import disconnect_server
+
+    by_id = {rec.id: rec for rec in connectors}
+    disconnected = 0
+    revoked_grants = 0
+
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT user_id, server_name, server_url
+                FROM user_mcp_oauth_connections
+                WHERE server_name LIKE 'org:tc-%%'
+                  AND status <> %s
+                """,
+                (ConnectionStatus.REVOKED,),
+            )
+            conn_rows = await cur.fetchall()
+
+            await cur.execute(
+                """
+                SELECT grant_id, resolver_config, destination_url
+                FROM sandbox_egress_grants
+                WHERE kind = %s
+                  AND connection_id IS NULL
+                  AND status = 'active'
+                  AND resolver_config->>'connector_id' LIKE 'tc-%%'
+                """,
+                (GRANT_KIND_ORG_MCP,),
+            )
+            grant_rows = await cur.fetchall()
+
+    for row in conn_rows or ():
+        user_id = str(_col(row, 0, "user_id"))
+        server_name = str(_col(row, 1, "server_name"))
+        server_url = _col(row, 2, "server_url")
+        cid = org_connector_id(server_name)
+        if not is_team_connector_id(cid):
+            continue
+        rec = by_id.get(cid)
+        if rec is not None and rec.auth == "member" and same_consented_url(server_url, rec.url):
+            continue
+        try:
+            latest = await get_connection(user_id, server_name)
+            if latest is None or latest.status == ConnectionStatus.REVOKED:
+                continue
+            if (
+                rec is not None
+                and rec.auth == "member"
+                and same_consented_url(latest.server_url, rec.url)
+            ):
+                continue
+            await disconnect_server(user_id, server_name)
+            disconnected += 1
+        except Exception as exc:
+            logger.warning(
+                "[team_connectors] disconnect failed for connector id=%s (%s)",
+                cid,
+                type(exc).__name__,
+            )
+
+    grants_to_revoke: list[tuple[str, str]] = []
+    for row in grant_rows or ():
+        grant_id = str(_col(row, 0, "grant_id"))
+        resolver_cfg = _col(row, 1, "resolver_config")
+        destination_url = _col(row, 2, "destination_url")
+        cid = resolver_cfg.get("connector_id") if isinstance(resolver_cfg, Mapping) else None
+        if not is_team_connector_id(cid):
+            continue
+        rec = by_id.get(cid)
+        if rec is not None and rec.auth == "shared" and same_consented_url(destination_url, rec.url):
+            continue
+        grants_to_revoke.append((grant_id, str(destination_url)))
+
+    if grants_to_revoke:
+        async with get_db_connection() as conn:
+            async with conn.transaction():
+                async with conn.cursor() as cur:
+                    for grant_id, destination_url in grants_to_revoke:
+                        await cur.execute(
+                            """
+                            UPDATE sandbox_egress_grants
+                            SET status = 'revoked', updated_at = NOW()
+                            WHERE grant_id = %s::uuid
+                              AND kind = %s
+                              AND connection_id IS NULL
+                              AND status = 'active'
+                              AND destination_url = %s
+                            """,
+                            (grant_id, GRANT_KIND_ORG_MCP, destination_url),
+                        )
+                        revoked_grants += cur.rowcount or 0
+
+    return {"disconnected": disconnected, "revoked_grants": revoked_grants}
