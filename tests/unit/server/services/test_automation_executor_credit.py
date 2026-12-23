@@ -528,5 +528,10 @@ def _setup_auto_db(mock_adb):
 def _home_runs_at_home():
     """Home's turn runs on Home's own computer here; where it runs while that
     computer can't be reached is ``test_home_placement``'s."""
-    with patch("src.server.services.home_placement.place_home_turn", new=AsyncMock(return_value=None)):
+    # DALTON-HOOK(multi-sender): the run asks the thread's row who has spoken in it
+    with (
+        patch("src.server.services.home_placement.place_home_turn", new=AsyncMock(return_value=None)),
+        patch("src.server.database.conversation.get_thread_auth_meta", new=AsyncMock(return_value=None)),
+        patch("src.dalton.sharing_hooks.checks_thread_senders", new=AsyncMock(return_value=False)),
+    ):
         yield
