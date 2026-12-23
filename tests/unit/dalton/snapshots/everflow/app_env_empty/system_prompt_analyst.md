@@ -188,7 +188,7 @@ Routing:
 - `cn-hk`[finance/港A股财务公告|未体检|`dalton_cnhk`]:`filings` 覆盖 A 股和港股的法定公告（巨潮转载），港股约有 5% 的缺口，主要是仅英文版公告和股东大会投票结果，这类需要原文时，用 `WebSearch` 查 `site:hkexnews.hk`；港 A 股财务、估值、资金面（`ask`，公司和日期写进问题）；`quote` 仅作 `get_quote` 的备用报价。(operation=ask|filings|quote)
 - `fred`[macro/FRED宏观|未体检|`dalton_macro`]:美国通胀/就业/GDP/利率序列，查宏观与折现率。(series+start+end必填)
 - `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)
-- `dev-ecosystem`[research/开发者生态|未体检|`dalton_dev_ecosystem`]:npm/PyPI下载量、版本拆解、GitHub星数与发布。
+- `dev-ecosystem`[research/开发者生态|未体检|`dalton_dev_ecosystem`]:开源包下载安装量、GitHub星标与发布。
 - `market-regime`[macro/市场状态与拥挤度|未体检|`dalton_market_regime`]:大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读(operation=snapshot|us_topbottom|crowding|cn_leverage)
 - `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读
 - `xueqiu`[community/雪球讨论|未体检|`dalton_community`]:港A股与中概散户及KOL观点。(posts/post/comments/search/user,pages≤3)

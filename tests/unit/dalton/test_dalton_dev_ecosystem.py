@@ -11,10 +11,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import create_autospec
 
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 
 from plugins.dalton_dev_ecosystem import dalton_dev_ecosystem_mcp_server as srv
 from plugins.dalton_dev_ecosystem import github_collector as gc
+from plugins.dalton_dev_ecosystem import reading_guide as rg
 from scripts.dalton.ai_finance import ai_finance_github_momentum as momentum
 from src.dalton.plugin_loader import clear_plugin_index_cache, load_plugin_index
 from src.dalton.provenance.declared_sources import expand_declared_sources
@@ -481,7 +484,10 @@ def test_daily_report_preserves_http_404_error_and_reuses_shared_helpers(
 
 
 def test_sidecar_registration_and_provenance_expansion() -> None:
-    assert MCP_SERVER_SIDECAR_FILES["dalton_dev_ecosystem_mcp_server.py"] == ("github_collector.py",)
+    assert MCP_SERVER_SIDECAR_FILES["dalton_dev_ecosystem_mcp_server.py"] == (
+        "github_collector.py",
+        "reading_guide.py",
+    )
     clear_plugin_index_cache()
     idx = load_plugin_index()
     decl = idx.get_by_bundle_name("dalton-dev-ecosystem")
@@ -506,3 +512,377 @@ def test_sidecar_registration_and_provenance_expansion() -> None:
     expanded = expand_declared_sources("dalton_dev_ecosystem", "package_downloads", body, "tc-dev-2")
     assert len(expanded) == 1
     assert expanded[0].identifier == "npm:downloads:typescript:2026-12-20:2026-12-22"
+
+
+def test_pypi_long_history_switches_to_clickhouse_with_bound_params() -> None:
+    seen_urls: list[str] = []
+    # start = 2026-06-01 is 205 days before FIXED_TODAY (2026-12-23) > 179
+    def fake_ch(url: str) -> dict[str, object]:
+        seen_urls.append(url)
+        return {"data": [["2026-06-01", "54455"], ["2026-12-22", "60000"]]}
+
+    res = srv.fetch_package_downloads(
+        ["My_Pkg.Foo", "requests"],
+        registry="pypi",
+        start="2026-06-01",
+        end="2026-12-22",
+        include_mirrors=False,
+        today=FIXED_TODAY,
+        fetch_json=fake_ch,
+    )
+    assert res["provider"] == "clickhouse_public_pypi"
+    assert res["_sources"][0]["publisher"] == "clickhouse_public_pypi"
+    assert len(seen_urls) == 2
+    for url, pkg in zip(seen_urls, ["my-pkg-foo", "requests"]):
+        parsed = urlparse(url)
+        qs = parse_qs(parsed.query)
+        assert parsed.hostname == "sql-clickhouse.clickhouse.com"
+        assert qs["user"] == ["demo"]
+        assert qs["default_format"] == ["JSONCompact"]
+        assert qs["param_p"] == [pkg]
+        assert qs["param_s"] == ["2026-06-01"]
+        assert qs["param_e"] == ["2026-12-22"]
+        sql = qs["query"][0]
+        assert "{p:String}" in sql and "{s:Date}" in sql and "{e:Date}" in sql
+        assert pkg not in sql
+        assert "2026-06-01" not in sql
+        assert "2026-12-22" not in sql
+    assert res["packages"][0]["total"] == 114455
+    assert "caveats" not in res
+    assert res["reading"] == rg.get_reading("pypi_downloads")
+
+    # Long history always includes mirrors, whatever was asked, and says so
+    assert res["include_mirrors"] is True
+
+
+def test_pypi_breakdown_total_includes_rows_beyond_top_20_and_normalizes_empty() -> None:
+    seen_urls: list[str] = []
+    rows = [[f"inst-{i:02d}", str(100 - i), "2026-12-20"] for i in range(24)]
+    rows.append(["", "150", "2026-12-21"])
+    expected_total = sum(100 - i for i in range(24)) + 150
+
+    def fake_ch(url: str) -> dict[str, object]:
+        seen_urls.append(url)
+        return {"data": rows}
+
+    res = srv.fetch_pypi_download_breakdown(
+        "My_Pkg",
+        "installer",
+        start="2026-11-23",
+        end="2026-12-22",
+        today=FIXED_TODAY,
+        fetch_json=fake_ch,
+    )
+    assert res["package"] == "my-pkg"
+    assert res["by"] == "installer"
+    assert res["provider"] == "clickhouse_public_pypi"
+    assert len(res["rows"]) == 20
+    assert res["rows_truncated"] is True
+    assert res["total"] == expected_total
+    assert res["total_groups"] == 25
+    assert res["as_of"] == "2026-12-21"  # last observed day, not the requested end
+    assert res["rows"][0] == {"value": "unknown", "downloads": 150, "share_pct": round(100.0 * 150 / expected_total, 2)}
+    assert res["reading"] == rg.get_reading("pypi_breakdown")
+    qs = parse_qs(urlparse(seen_urls[0]).query)
+    assert "pypi_downloads_per_day_by_version_by_installer_by_type" in qs["query"][0]
+    assert "my-pkg" not in qs["query"][0]
+
+
+def test_install_channel_stats_all_four_channels() -> None:
+    # 1. Homebrew: formula 404 -> cask fallback, exclude --HEAD, non-overlapping monthly avgs
+    brew_urls: list[str] = []
+
+    def fake_brew(url: str) -> dict[str, object]:
+        brew_urls.append(url)
+        if "/formula/" in url:
+            raise gc.UpstreamHttpError(404, "not found")
+        return {
+            "token": "claude-code",
+            "generated_date": "2026-12-22",
+            "analytics": {
+                "install": {
+                    "30d": {"claude-code": 300, "claude-code --HEAD": 99},
+                    "90d": {"claude-code": 700, "claude-code --HEAD": 150},
+                    "365d": {"claude-code": 1800, "claude-code --HEAD": 300},
+                }
+            },
+        }
+
+    hb = srv.fetch_install_channel_stats(["claude-code"], "homebrew", today=FIXED_TODAY, fetch_json=fake_brew)
+    assert len(brew_urls) == 2 and "/formula/" in brew_urls[0] and "/cask/" in brew_urls[1]
+    hb_item = hb["items"][0]
+    assert hb_item["kind"] == "cask"
+    assert hb_item["installs_30d"] == 300
+    assert hb_item["installs_90d"] == 700
+    assert hb_item["installs_365d"] == 1800
+    assert hb_item["monthly_avg_last_30d"] == 300
+    assert hb_item["monthly_avg_31_90d"] == 200.0
+    assert hb_item["monthly_avg_91_365d"] == round((1800 - 700) / 275 * 30, 2)
+    assert hb_item["as_of"] == "2026-12-22"
+    assert hb["reading"] == rg.get_reading("homebrew")
+
+    # 2. Docker Hub: bare name defaults to library/
+    dk_urls: list[str] = []
+    dk = srv.fetch_install_channel_stats(
+        ["python"],
+        "docker",
+        today=FIXED_TODAY,
+        fetch_json=lambda u: (
+            dk_urls.append(u)
+            or {"pull_count": 987654, "last_updated": "2026-12-20T01:02:03Z", "date_registered": "2014-06-01T00:00:00Z"}
+        ),
+    )
+    assert dk_urls == ["https://hub.docker.com/v2/repositories/library/python/"]
+    assert dk["items"][0]["pull_count_cumulative"] == 987654
+    assert dk["reading"] == rg.get_reading("docker")
+
+    # 3. Conda: bare name defaults to conda-forge/, sums ndownloads, top 10 versions with earliest upload_time
+    conda_urls: list[str] = []
+    files = [
+        {"version": f"1.{i}.0", "ndownloads": 100 + i, "upload_time": f"2026-01-{i + 1:02d} 00:00:00"}
+        for i in range(12)
+    ]
+    files.append({"version": "1.11.0", "ndownloads": 10, "upload_time": "2025-12-01 00:00:00"})
+    cd = srv.fetch_install_channel_stats(
+        ["numpy"],
+        "conda",
+        today=FIXED_TODAY,
+        fetch_json=lambda u: (conda_urls.append(u) or {"files": files}),
+    )
+    assert conda_urls == ["https://api.anaconda.org/package/conda-forge/numpy"]
+    cd_item = cd["items"][0]
+    assert cd_item["downloads_cumulative"] == sum(f["ndownloads"] for f in files)
+    assert len(cd_item["top_versions"]) == 10
+    assert cd_item["versions_truncated"] is True
+    assert cd_item["top_versions"][0]["version"] == "1.11.0"
+    assert cd_item["top_versions"][0]["downloads"] == 121
+    assert cd_item["top_versions"][0]["earliest_upload_time"] == "2025-12-01 00:00:00"
+    assert cd["reading"] == rg.get_reading("conda")
+
+    # 4. GitHub Releases: totals, top 5 assets, top_asset_share_pct
+    gh_eps: list[str] = []
+    gh = srv.fetch_install_channel_stats(
+        ["astral-sh/uv"],
+        "github_release",
+        today=FIXED_TODAY,
+        fetch_json=lambda ep: (
+            gh_eps.append(ep)
+            or [
+                {
+                    "tag_name": "0.5.0",
+                    "published_at": "2026-12-20T00:00:00Z",
+                    "assets": [{"name": f"asset-{i}", "download_count": 100 if i == 0 else 20} for i in range(7)],
+                }
+            ]
+        ),
+    )
+    assert gh_eps == ["repos/astral-sh/uv/releases?per_page=30"]
+    gh_item = gh["items"][0]
+    assert gh_item["downloads_total_listed"] == 220
+    assert len(gh_item["releases"][0]["top_assets"]) == 5
+    assert gh_item["top_asset_share_pct"] == round(100.0 * 100 / 220, 2)
+    assert gh["reading"] == rg.get_reading("github_release")
+
+    # Invalid name rejected before URL interpolation
+    with pytest.raises(ValueError, match="Invalid"):
+        srv.fetch_install_channel_stats(["../evil"], "docker", today=FIXED_TODAY, fetch_json=fake_brew)
+    for bad in ("../evil", "owner/..", "测试/repo"):
+        with pytest.raises(ValueError, match="Invalid"):
+            srv.fetch_install_channel_stats([bad], "github_release", today=FIXED_TODAY, fetch_json=fake_brew)
+
+
+def test_metrics_28d_yoy_share_delta_and_missing_day_nulls() -> None:
+    eff_end = date(2026, 12, 22)
+    start = eff_end - timedelta(days=400)  # covers 364 + 28 = 392 days
+
+    def build_series(last_val: int, prior_val: int, yoy_val: int, peak_offset: int, peak_val: int) -> list[dict[str, object]]:
+        rows = []
+        for offset in range((eff_end - start).days + 1):
+            d = start + timedelta(days=offset)
+            days_ago = (eff_end - d).days
+            if days_ago == peak_offset:
+                val = peak_val
+            elif days_ago < 28:
+                val = last_val
+            elif days_ago < 56:
+                val = prior_val
+            elif 364 <= days_ago < 392:
+                val = yoy_val
+            else:
+                val = 10
+            rows.append({"day": d.isoformat(), "downloads": val})
+        return rows
+
+    def fake_npm(url: str) -> dict[str, object]:
+        s_str, e_str = url.split("/range/")[1].split("/")[0].split(":")
+        pkg = url.rsplit("/", 1)[1]
+        all_rows = (
+            build_series(10, 10, 5, peak_offset=2, peak_val=130)
+            if pkg == "alpha"
+            else build_series(30, 10, 10, peak_offset=0, peak_val=30)
+        )
+        return {
+            "package": pkg,
+            "downloads": [r for r in all_rows if s_str <= str(r["day"]) <= e_str],
+        }
+
+    res = srv.fetch_package_downloads(
+        ["alpha", "beta"],
+        registry="npm",
+        start=start.isoformat(),
+        end=eff_end.isoformat(),
+        today=FIXED_TODAY,
+        fetch_json=fake_npm,
+    )
+    by_pkg = {p["package"]: p["metrics"] for p in res["packages"]}
+    ma, mb = by_pkg["alpha"], by_pkg["beta"]
+    # alpha: last_28d = 27*10 + 130 = 400, prior_28d = 280, yoy = 140
+    assert ma["last_28d"] == 400
+    assert ma["prior_28d"] == 280
+    assert ma["change_28d_pct"] == round(100.0 * (400 - 280) / 280, 2)
+    assert ma["same_28d_year_ago"] == 140
+    assert ma["change_yoy_pct"] == round(100.0 * (400 - 140) / 140, 2)
+    assert ma["peak_day"] == (eff_end - timedelta(days=2)).isoformat()
+    assert ma["peak_day_share_pct"] == round(100.0 * 130 / 400, 2)
+    # beta: last_28d = 840, prior_28d = 280 -> alpha share: last=400/1240, prior=50%
+    assert ma["share_last_28d_pct"] == round(100.0 * 400 / 1240, 4)
+    assert ma["share_prior_28d_pct"] == 50.0
+    assert ma["share_change_pp"] == round(ma["share_last_28d_pct"] - 50.0, 4)
+    assert mb["share_last_28d_pct"] == round(100.0 * 840 / 1240, 4)
+
+    # A rival too new for the full range still gets 28-day shares
+    newer = srv.fetch_package_downloads(
+        ["alpha", "beta"],
+        registry="npm",
+        start=start.isoformat(),
+        end=eff_end.isoformat(),
+        today=FIXED_TODAY,
+        fetch_json=lambda url: (
+            fake_npm(url)
+            if url.endswith("alpha")
+            else {"downloads": [r for r in fake_npm(url)["downloads"] if r["day"] >= "2026-10-20"]}
+        ),
+    )
+    assert newer["packages"][1]["share_pct"] is None
+    assert newer["packages"][1]["metrics"]["share_change_pp"] == mb["share_change_pp"]
+
+    # Short (<56d) window warns and nulls prior_28d / yoy
+    short = srv.fetch_package_downloads(
+        ["alpha"],
+        registry="npm",
+        start=(eff_end - timedelta(days=29)).isoformat(),
+        end=eff_end.isoformat(),
+        today=FIXED_TODAY,
+        fetch_json=fake_npm,
+    )
+    assert any("56" in w for w in short["warnings"])
+    assert short["packages"][0]["metrics"]["prior_28d"] is None
+    assert short["packages"][0]["metrics"]["change_28d_pct"] is None
+    assert short["packages"][0]["metrics"]["same_28d_year_ago"] is None
+
+    # One missing day inside last_28d nulls last_28d, peak_day, change_28d_pct
+    def fake_gap(url: str) -> dict[str, object]:
+        s_str, e_str = url.split("/range/")[1].split("/")[0].split(":")
+        skip_day = (eff_end - timedelta(days=5)).isoformat()
+        s_d, e_d = date.fromisoformat(s_str), date.fromisoformat(e_str)
+        rows = [
+            {"day": (s_d + timedelta(days=i)).isoformat(), "downloads": 10}
+            for i in range((e_d - s_d).days + 1)
+            if (s_d + timedelta(days=i)).isoformat() != skip_day
+        ]
+        return {"package": "gap", "downloads": rows}
+
+    gapped = srv.fetch_package_downloads(
+        ["gap"],
+        registry="npm",
+        start=(eff_end - timedelta(days=60)).isoformat(),
+        end=eff_end.isoformat(),
+        today=FIXED_TODAY,
+        fetch_json=fake_gap,
+    )
+    gm = gapped["packages"][0]["metrics"]
+    assert gm["last_28d"] is None
+    assert gm["peak_day"] is None
+    assert gm["change_28d_pct"] is None
+    assert gm["prior_28d"] == 280
+
+
+def test_known_break_warning_only_when_window_contains_2026_08_24() -> None:
+    def fake_ch(_url: str) -> dict[str, object]:
+        return {"data": [["2026-08-24", "100"], ["2026-08-25", "70"]]}
+
+    crossed = srv.fetch_package_downloads(
+        ["requests"],
+        registry="pypi",
+        start="2026-06-01",
+        end="2026-09-01",
+        today=FIXED_TODAY,
+        fetch_json=fake_ch,
+    )
+    assert any("2026-08-24" in w and "低估增长" in w for w in crossed["warnings"])
+
+    not_crossed_after = srv.fetch_package_downloads(
+        ["requests"],
+        registry="pypi",
+        start="2026-08-25",
+        end="2026-10-01",
+        today=FIXED_TODAY,
+        fetch_json=lambda _u: {"package": "requests", "data": []},
+    )
+    assert not any("2026-08-24" in w for w in not_crossed_after["warnings"])
+
+    not_crossed_before = srv.fetch_pypi_download_breakdown(
+        "requests",
+        "system",
+        start="2026-08-01",
+        end="2026-08-23",
+        today=FIXED_TODAY,
+        fetch_json=lambda _u: {"data": [["Linux", "100", "2026-08-23"]]},
+    )
+    assert not any("2026-08-24" in w for w in not_crossed_before["warnings"])
+
+
+def test_every_tool_returns_matching_reading_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        srv,
+        "http_get_json",
+        create_autospec(
+            srv.http_get_json,
+            side_effect=lambda url: (
+                {"package": "lodash", "downloads": [{"day": "2026-12-22", "downloads": 10}]}
+                if "api.npmjs.org/downloads" in url
+                else {"package": "lodash", "downloads": {"1.0.0": 10}}
+                if "api.npmjs.org/versions" in url
+                else {"data": [["Linux", "100", "2026-08-23"]]}
+                if "sql-clickhouse" in url
+                else {"pull_count": 42, "last_updated": "2026-12-22T00:00:00Z", "date_registered": "2020-01-01T00:00:00Z"}
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        gc,
+        "github_public_json",
+        create_autospec(
+            gc.github_public_json,
+            side_effect=lambda ep: (
+                {"full_name": "acme/cli", "stargazers_count": 10, "created_at": "2020-01-01T00:00:00Z", "archived": False}
+                if ep == "repos/acme/cli"
+                else []
+            ),
+        ),
+    )
+
+    out_pkg = srv.package_downloads(["lodash"], registry="npm", start="2026-12-22", end="2026-12-22")
+    out_bd = srv.pypi_download_breakdown("requests", "system", start="2026-12-22", end="2026-12-22")
+    out_nv = srv.npm_version_downloads("lodash")
+    out_ic = srv.install_channel_stats(["python"], "docker")
+    out_gh = srv.github_repo_stats(["acme/cli"], start="2026-12-22", end="2026-12-22")
+
+    assert out_pkg["reading"] == rg.get_reading("npm_downloads")
+    assert out_bd["reading"] == rg.get_reading("pypi_breakdown")
+    assert out_nv["reading"] == rg.get_reading("npm_version_breakdown")
+    assert out_ic["reading"] == rg.get_reading("docker")
+    assert out_gh["reading"] == rg.get_reading("github_stars")
+    for out in (out_pkg, out_bd, out_nv, out_ic, out_gh):
+        assert "caveats" not in out
+        assert set(out["reading"].keys()) == {"reflects", "value", "limits"}

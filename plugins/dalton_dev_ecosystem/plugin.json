@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dalton-dev-ecosystem",
-  "version": "0.1.0",
-  "description": "Public keyless developer ecosystem metrics: npm and PyPI package downloads, npm per-version/platform breakdown, and GitHub repository star history and releases.",
+  "version": "0.2.0",
+  "description": "Public keyless developer ecosystem metrics: npm and PyPI downloads (incl. 2017+ ClickHouse PyPI history), PyPI/npm breakdowns, Homebrew/Docker/Conda/GitHub release channel stats, and GitHub star history.",
   "author": {
     "name": "Dalton"
   },
@@ -11,10 +11,10 @@
     "ai.langalpha": {
       "servers": {
         "dalton_dev_ecosystem": {
-          "description": "Public keyless developer ecosystem data (anonymous HTTPS): npm/PyPI package downloads with batch share, npm last-week per-version download breakdown (separating platform-suffixed versions), and GitHub repo stars/star history/releases.",
+          "description": "Public keyless developer ecosystem data (anonymous HTTPS): npm/PyPI downloads (with 2017+ ClickHouse PyPI history and 28d/YoY metrics), PyPI breakdowns (installer/system/country/version), npm per-version breakdown, Homebrew/Docker/Conda/GitHub release download stats, and GitHub star history and recent releases.",
           "tool_exposure_mode": "summary",
           "tool_word": "market_data",
-          "instruction": "Use `package_downloads(packages, registry='npm'|'pypi', start=None, end=None, granularity='day'|'week', include_mirrors=False)` to compare downloads and batch share (default end is UTC yesterday; UTC today is flagged in `pending_recent_dates` and excluded; npm scoped packages fetched individually; PyPI canonicalizes names, excludes mirrors by default, HTTP 429 returns `rate_limited`, never 0). Shares are given only when all packages succeed with identical observed dates. Use `npm_version_downloads(package)` to separate platform-suffixed versions (e.g. `-darwin-arm64.1`, `-aarch64-apple-darwin`, `-x86_64-unknown-linux-gnu`) from base versions. Use `github_repo_stats(repos, start=None, end=None)` over anonymous HTTPS for stars, completed-day star history, and recent releases (rate-limited releases do not fail star stats). Always note caveats: downloads include automated CI/builds and are not user counts; other install channels are undercounted; interdependent core packages double-count; missing dates are never treated as 0."
+          "instruction": "Pick `package_downloads` for npm/PyPI time series and batch share, `pypi_download_breakdown` for PyPI installer/system/country/version splits, `npm_version_downloads` for npm platform-suffix version splits, `install_channel_stats` for Homebrew/Docker Hub/Conda/GitHub release downloads, and `github_repo_stats` for GitHub star history and recent releases. Each response carries `reading` (what the numbers reflect, what they are useful for, their limits) and `warnings` (definition changes, gaps): use both when interpreting. Changes relative to peers say more than absolute counts, which automation inflates; stars show attention, not use. When concluding that adoption or competition has shifted, say what supports it (another channel, product or customer evidence) and which limits matter. Counts do not convert into users or revenue."
         }
       }
     },
@@ -28,7 +28,7 @@
           "category": "research",
           "title": "开发者生态",
           "rules": "",
-          "description": "npm/PyPI下载量、版本拆解、GitHub星数与发布。",
+          "description": "开源包下载安装量、GitHub星标与发布。",
           "include_in_all": false,
           "order": 130,
           "core_section2": false,

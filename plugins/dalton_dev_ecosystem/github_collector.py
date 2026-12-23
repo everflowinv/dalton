@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 from mcp_servers._envelope import error_from_upstream
 
-_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+_REPO_RE = re.compile(r"^(?!\.{1,2}/)[A-Za-z0-9_.-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 _DEFAULT_TIMEOUT_S = 25.0
 _MAX_HISTORY_PER_PAGE = 100
