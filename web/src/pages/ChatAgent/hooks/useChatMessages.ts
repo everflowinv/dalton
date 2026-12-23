@@ -4330,6 +4330,8 @@ export function useChatMessages(
           if (event.event !== 'steering_accepted') {
             turnModelTrackerRef.current.clearKey(requestKey);
             confirmCheckpointTurnModel();
+            // DALTON-HOOK(multi-sender): as for a send
+            if (pause.current()) { pause.clear(); clearActiveTurnHold(); }
           }
         }
         // As for a send: the hint goes once the run this request starts does.

@@ -28,13 +28,14 @@ vi.mock('../utils/threadStorage', () => ({
 
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
-import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream } from '../../utils/api';
+import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream, sendRetryStream } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
 
 const mockStatus = getWorkflowStatus as Mock;
 const mockReconnect = reconnectToWorkflowStream as Mock;
 const mockReplay = replayThreadHistory as Mock;
 const mockSendStream = sendChatMessageStream as Mock;
+const mockRetryStream = sendRetryStream as Mock;
 
 type Emit = (e: Record<string, unknown>) => void;
 
@@ -163,7 +164,8 @@ describe('useChatMessages: a question this view shows, and another run of its th
     mockReplay.mockImplementation(replayPausedOn('run-1'));
     mockStatus.mockResolvedValue({
       ...threadStatus({ can_reconnect: false, status: 'running', latest_turn_index: 0 }),
-      run_id: 'run-1',
+      // As the server answers for a paused turn: only a running one names its run.
+      run_id: null,
       can_send: true,
       active_turn_sender: { user_id: 'u-colleague', name: 'Alice' },
     });
@@ -181,7 +183,21 @@ describe('useChatMessages: a question this view shows, and another run of its th
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
     expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
     // The hold stands with the question, so the owner can still send again.
-    expect(hook.result.current.activeTurnHold).toMatchObject({ canSend: true, waiting: true, runId: 'run-1' });
+    expect(hook.result.current.activeTurnHold).toMatchObject({ canSend: true, waiting: true });
+
+    // A Retry of that message starts a run, which takes the question's place.
+    const accept = (onEvent: Emit) => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2' });
+      return { disconnected: false, aborted: false };
+    };
+    mockSendStream.mockImplementation(async (_m: string, _w: string, _t: string, { onEvent }: { onEvent: Emit }) => accept(onEvent));
+    mockRetryStream.mockImplementation(async (_w: string, _t: string, onEvent: Emit) => accept(onEvent));
+    await act(async () => {
+      await hook.result.current.handleRetry();
+      await flush();
+    });
+    expect(hook.result.current.pendingInterrupt).toBeNull();
+    expect(hook.result.current.activeTurnHold).toBeNull();
   });
   // DALTON-HOOK(multi-sender): end
 });

@@ -18,9 +18,10 @@ export interface ActiveTurnHold {
  *
  * Invalidates automatically in two ways without touching stream `lifecycle.ts`:
  * - When `isLoading` transitions from `true` to `false` (covers both normal
- *   completion and reconnected-stream completion), unless the paused run it
- *   names is still the one on screen: a send refused before its run started
- *   leaves the colleague's question, and this hold, standing.
+ *   completion and reconnected-stream completion), unless the paused run is
+ *   still on screen: a send refused before its run started leaves the
+ *   colleague's question, and this hold, standing. `/status` names no run for
+ *   a paused turn, so a hold with no run id goes by the question alone.
  * - When `threadId` changes (drops the previous thread's hold and resets
  *   streaming memory so A -> B -> A never flashes a stale hold).
  * Also cleared explicitly by `clear()` when the user presses Stop.
@@ -44,7 +45,7 @@ export function useActiveTurnHold(
     const ended = wasLoadingRef.current && !isLoading;
     wasLoadingRef.current = isLoading;
     if (ended) {
-      setRawHold((prev) => (prev?.waiting && prev.runId && prev.runId === pausedRunId ? prev : null));
+      setRawHold((prev) => (prev?.waiting && pausedRunId && (!prev.runId || prev.runId === pausedRunId) ? prev : null));
     }
   }, [threadId, isLoading, pausedRunId]);
 
