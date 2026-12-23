@@ -6,6 +6,8 @@ import { invalidateMcpFanout } from './mcpFanout';
 import { FAIL_FAST_OFFLINE } from '../lib/network';
 import { needsDiscoveryProbe, PROBE_KICK_WINDOW_MS } from '../pages/ChatAgent/components/mcp/mcpState';
 import { useAccount } from './useAccount';
+// DALTON-HOOK(team-connectors)
+import { useTeamConnectorsMode } from '../lib/dalton/teamConnectorMode';
 import { settledServerPacks, useServedPacks } from './useServerPacks';
 import { BROKERAGE_REGISTRY, offeredBrokerageRegistry } from '../lib/brokerageRegistry';
 import { BUILD_PACKS, type OfferedPacks } from '../packs/offered';
@@ -311,12 +313,14 @@ export async function waitForServerTools(
 /** Discovered tools for one catalog server — powers the detail overlay. */
 /** The organization's connectors, read only for an account that belongs to
  *  one: everyone else has none, and the page renders as it always has. */
-export function useOrgConnectors() {
+export function useOrgConnectors(options?: { enabled?: boolean }) {
   const { organization } = useAccount();
+  // DALTON-HOOK(team-connectors): also read connectors in Dalton multi-user mode (including external members)
+  const isTeamMode = useTeamConnectorsMode();
   return useQuery({
     queryKey: queryKeys.mcp.orgConnectors(),
     queryFn: getOrgConnectors,
-    enabled: !!organization,
+    enabled: (!!organization || isTeamMode) && (options?.enabled ?? true),
     staleTime: 60_000,
     retry: false,
   });

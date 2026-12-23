@@ -1170,3 +1170,75 @@ tasks:
     notify_enabled: false
     payload_source: "none"
     enabled: false
+
+  - task_code: "T88"
+    job_key: "company-signals-collect-am"
+    title: "企业信号公开招聘每日采集（早班）"
+    batch_no: 1
+    runner: "host"
+    host_mode: "run"
+    cron: "8 5 * * *"
+    timezone: "America/New_York"
+    timeout_seconds: 1500
+    no_output_timeout_seconds: 600
+    output_max_bytes: 50000
+    cwd: "var/dalton/openclaw-data"
+    command: "../../../.venv/bin/python ../../../plugins/dalton_company_signals/cli.py collect --json"
+    command_argv:
+      - "../../../.venv/bin/python"
+      - "../../../plugins/dalton_company_signals/cli.py"
+      - "collect"
+      - "--json"
+    secret_names: []
+    freeze_paths: []
+    notify_enabled: false
+    payload_source: "none"
+    enabled: false
+
+  - task_code: "T89"
+    job_key: "company-signals-collect-pm"
+    title: "企业信号公开招聘每日采集（晚班）"
+    batch_no: 1
+    runner: "host"
+    host_mode: "run"
+    cron: "10 19 * * *"
+    timezone: "America/New_York"
+    timeout_seconds: 1500
+    no_output_timeout_seconds: 600
+    output_max_bytes: 50000
+    cwd: "var/dalton/openclaw-data"
+    command: "../../../.venv/bin/python ../../../plugins/dalton_company_signals/cli.py collect --json"
+    command_argv:
+      - "../../../.venv/bin/python"
+      - "../../../plugins/dalton_company_signals/cli.py"
+      - "collect"
+      - "--json"
+    secret_names: []
+    freeze_paths: []
+    notify_enabled: false
+    payload_source: "none"
+    enabled: false
+
+  - task_code: "T90"
+    job_key: "company-signals-domains-weekly"
+    title: "企业信号域名 TXT 每周扫描"
+    batch_no: 1
+    runner: "host"
+    host_mode: "run"
+    cron: "30 2 * * 0"
+    timezone: "America/New_York"
+    timeout_seconds: 1800
+    no_output_timeout_seconds: 600
+    output_max_bytes: 50000
+    cwd: "var/dalton/openclaw-data"
+    command: "../../../.venv/bin/python ../../../plugins/dalton_company_signals/cli.py domains-scan --json"
+    command_argv:
+      - "../../../.venv/bin/python"
+      - "../../../plugins/dalton_company_signals/cli.py"
+      - "domains-scan"
+      - "--json"
+    secret_names: []
+    freeze_paths: []
+    notify_enabled: false
+    payload_source: "none"
+    enabled: false

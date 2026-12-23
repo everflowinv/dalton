@@ -39,8 +39,6 @@ features:
     enabled: false
   shared_workspaces:
     enabled: false
-  org_connectors:
-    enabled: false
 
 mcp_descriptions:
   enabled: false

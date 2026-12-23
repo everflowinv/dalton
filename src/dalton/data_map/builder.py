@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SOURCES_YAML_PATH: Path = Path(__file__).resolve().parent / "sources.yaml"
-MAX_DATA_MAP_TOKENS = 1500
+MAX_DATA_MAP_TOKENS = 1700
 CACHE_READ_TIMEOUT_S = 2.0
 
 _PAREN_NOTE_RE = re.compile(r"(\([^()\n]*\)|（[^（）\n]*）)")

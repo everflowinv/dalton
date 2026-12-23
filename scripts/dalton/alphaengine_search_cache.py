@@ -1904,6 +1904,103 @@ class AlphaEngineSearchCache:
             now=now,
         )
 
+    def adjust_user_search_quota_sync(
+        self,
+        user_id: str,
+        *,
+        beijing_date: str,
+        delta: int,
+        now: float | None = None,
+    ) -> int:
+        """Adjust daily search quota ``used_count`` by ``delta`` (clamped at 0).
+
+        Called after a search request finishes to settle the pre-reserved 1 unit
+        against actual upstream requests (``delta = actual - 1``). Allows going
+        slightly over the cap; the next pre-check rejects.
+        """
+        eff_delta = int(delta)
+        if eff_delta == 0:
+            return 0
+        clean_user = str(user_id or "").strip() or "anonymous"
+        clean_date = str(beijing_date or "").strip()
+        if not clean_date:
+            return 0
+
+        self._begin_write_thread()
+        try:
+            with self._lock:
+                if not self._is_lock_held() or self._sealed:
+                    return 0
+                conn: sqlite3.Connection | None = None
+                try:
+                    conn = self._open_conn()
+                    conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        ts = self._now_fn() if now is None else float(now)
+                        row = conn.execute(
+                            """
+                            SELECT used_count FROM ae_user_daily_search_quota
+                            WHERE beijing_date = ? AND user_id = ?
+                            """,
+                            (clean_date, clean_user),
+                        ).fetchone()
+                        cur_used = int(row[0]) if row is not None else 0
+                        new_used = max(0, cur_used + eff_delta)
+                        if row is None:
+                            if new_used > 0:
+                                conn.execute(
+                                    """
+                                    INSERT INTO ae_user_daily_search_quota (
+                                        beijing_date, user_id, used_count, updated_at
+                                    ) VALUES (?, ?, ?, ?)
+                                    """,
+                                    (clean_date, clean_user, new_used, ts),
+                                )
+                        else:
+                            conn.execute(
+                                """
+                                UPDATE ae_user_daily_search_quota
+                                SET used_count = ?, updated_at = ?
+                                WHERE beijing_date = ? AND user_id = ?
+                                """,
+                                (new_used, ts, clean_date, clean_user),
+                            )
+                        conn.execute("COMMIT")
+                    except Exception:
+                        conn.execute("ROLLBACK")
+                        raise
+                    self._chmod_secure()
+                    return new_used
+                except (sqlite3.Error, OSError, ValueError) as exc:
+                    self._warn_degraded("adjust_user_search_quota", exc)
+                    return 0
+                finally:
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except sqlite3.Error:
+                            pass
+        finally:
+            self._end_write_thread()
+
+    async def adjust_user_search_quota(
+        self,
+        user_id: str,
+        *,
+        beijing_date: str,
+        delta: int,
+        now: float | None = None,
+    ) -> int:
+        if int(delta) == 0:
+            return 0
+        return await self._run_in_write_thread(
+            self.adjust_user_search_quota_sync,
+            user_id,
+            beijing_date=beijing_date,
+            delta=delta,
+            now=now,
+        )
+
     @staticmethod
     def _read_usage_json_unlocked(usage_file: Path) -> dict[str, dict[str, int]]:
         if not usage_file.is_file():

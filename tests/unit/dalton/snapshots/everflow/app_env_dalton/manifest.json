@@ -168,9 +168,6 @@
     "weixin": {
       "allow_external": true,
       "max_concurrent_accounts": 200
-    },
-    "widget_render": {
-      "enabled": false
     }
   },
   "dalton_skills_visibility": {
@@ -639,11 +636,6 @@
         "gate": "opt_in",
         "min_tier": null
       },
-      "org_connectors": {
-        "enabled": false,
-        "gate": null,
-        "min_tier": null
-      },
       "shared_workspaces": {
         "enabled": false,
         "gate": null,
@@ -951,6 +943,23 @@
       "tool_exposure_mode": "summary",
       "transport": "http",
       "url": "http://127.0.0.1:8951/mcp/company-wiki"
+    },
+    {
+      "args": [
+        "run",
+        "python",
+        "plugins/dalton_dev_ecosystem/dalton_dev_ecosystem_mcp_server.py"
+      ],
+      "call_timeout_s": null,
+      "command": "uv",
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [],
+      "name": "dalton_dev_ecosystem",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "stdio",
+      "url": null
     },
     {
       "args": [

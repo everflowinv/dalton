@@ -258,7 +258,8 @@ export type McpOauthStatus =
 export interface EffectiveServer {
   name: string;
   /** 'user' = one of the account's servers (removed at /plugins). */
-  origin: 'builtin' | 'user';
+  // DALTON-HOOK(team-connectors): match backend Origin.ORG in src/server/services/mcp_config.py
+  origin: 'builtin' | 'org' | 'user';
   transport: McpTransport;
   enabled: boolean;
   /** True on every account row: an edit here changes the account server, so

@@ -33,6 +33,13 @@ DALTON_ORG_ID = "dalton-org"
 _ORG_TIERS = frozenset({"admin", "internal"})
 
 
+def has_no_org_account(uid: str) -> bool:
+    """True for the company system user and the local machine account, which belong to no org."""
+    if is_company_system_user(uid) or uid == LOCAL_DEV_USER_ID:
+        return True
+    return False
+
+
 def is_dalton_org_identity_active() -> bool:
     """Whether Dalton's member roster provides the deployment organization."""
     return dalton_settings.is_dalton_multiuser_auth_enabled()
@@ -81,7 +88,7 @@ async def read_dalton_standing(
         return Standing(NO_ORG, NO_ORG)
 
     uid = str(user_id or "").strip()
-    if is_company_system_user(uid) or uid == LOCAL_DEV_USER_ID:
+    if has_no_org_account(uid):
         return Standing(NO_ORG, NO_ORG)
     if not uid:
         return Standing(None, None)

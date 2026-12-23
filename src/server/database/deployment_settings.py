@@ -29,6 +29,9 @@ async def read_deployment_settings() -> dict[str, str]:
         async with conn.cursor() as cur:
             await cur.execute("SELECT name FROM deployment_settings ORDER BY name")
             names = [row[0] for row in await cur.fetchall()]
+            # DALTON-HOOK(team-connectors): skip non-catalog rows before decrypting
+            from src.dalton.team_connectors import filter_readable_deployment_setting_names
+            names = filter_readable_deployment_setting_names(names)
             if not names:
                 return {}
             if not encryption_configured():

@@ -1,0 +1,1806 @@
+# Everflow company-signals seed: 233 tracked companies with §5.2 fixes (2026-12-23).
+# Excluded from Standalone Core releases via everflow_only.txt.
+version: 1
+default_search_terms:
+- forward deployed
+- deployment strategist
+- FDSE
+- deployment engineer
+- deployed engineer
+- deployed architect
+categories:
+  fde:
+    version: 16
+    tier1a:
+      patterns:
+      - forward[ -]?deploy
+      - forwarded[ -]?deploy
+      - \bdeployed (?:\w+ ){0,3}?(engineer|architect)
+      - \bfdse\b
+      - \bfde\b
+      - deployment strateg(ist|y)
+    tier1b:
+      patterns:
+      - deployment engineer
+      - deployment consultant
+      - deployment architect
+      - deployment specialist
+      - deployment lead
+      - delivery engineer
+    tier2:
+      patterns:
+      - solutions? (engineer|architect|consultant)
+      - applied (ai |ml |gen ?ai )?(engineer|scientist)
+      - field engineer
+      - customer engineer
+      - implementation (engineer|consultant|architect|specialist)
+      - professional services
+      - technical (account manager|solutions)
+      - partner (solutions|engineer)
+      - delivery architect
+      - customer[- ]facing engineer
+      - sales engineer
+    exclusions:
+      patterns:
+      - cloud deployment
+      - network deployment
+      - hardware deployment
+      - deployment technician
+      - installation technician
+      - field service technician
+      - release engineer
+      - site reliability
+      - kubernetes
+      - data ?cent(er|re)
+    company_overrides:
+      openai:
+        tier1b: accept
+        note: 标题全是 AI/Partner/Technical Deployment，按国家与行业铺（Gov/Cyber/Tokyo/Semiconductors），是客户现场交付岗
+        decided_on: '2026-08-17'
+      decagon:
+        tier1b: accept
+        note: Agent Deployment Engineer 按语种招，是到客户处部署 agent
+        decided_on: '2026-08-17'
+      celonis:
+        tier1b: accept
+        note: 含 Public Sector - Federal 与 AI Deployment Architect，公司用该词指客户实施岗
+        decided_on: '2026-08-17'
+      writer:
+        tier1b: accept
+        note: 按 East/West/Central/UK 分区，是客户territory岗
+        decided_on: '2026-08-17'
+      sigma-computing:
+        tier1b: accept
+        note: 标题直接写 Customer Deployment Engineer
+        decided_on: '2026-08-17'
+      mistral-ai:
+        tier1b: accept
+        note: 与其 Deployment Strategist 建制同一条线
+        decided_on: '2026-08-17'
+      applied-intuition:
+        tier1b: accept
+        note: Field Deployment Engineer，客户现场岗
+        decided_on: '2026-08-17'
+      confido:
+        tier1b: accept
+        note: Product Deployment Specialist，客户实施岗
+        decided_on: '2026-08-17'
+      anthropic:
+        tier1b: accept
+        note: Technical Deployment Lead，与 OpenAI 同名岗同口径
+        decided_on: '2026-08-17'
+      amazon-aws:
+        tier1b: reject
+        note: 全是 Optical/Controls/Robotics 履约中心基建岗，与客户侧 AI 交付无关
+        decided_on: '2026-08-17'
+      wipro:
+        tier1b: reject
+        note: Yokohama 的 SSP/IPTel/PaCo Deployment Engineer/Lead 是电信网络部署岗，不是客户现场 AI 交付岗
+        decided_on: '2026-08-17'
+      google:
+        tier1b: reject
+        note: gTech Ads 的 Product Deployment Engineer 属 Technical Solutions Consultant 岗族（JD 原文自述），是广告客户的技术方案与实施顾问，不是嵌入客户交付的产品工程岗，按
+          tier2 口径不计入。Google 真正的 FDE 已由 tier1a 的 Forward Deployed Engineer, Google Cloud Consulting 系列覆盖。
+        decided_on: '2026-08-21'
+companies:
+- company_key: palantir
+  name: Palantir
+  ticker: PLTR
+  status: active
+  source:
+    type: lever
+    slug: palantir
+- company_key: databricks
+  name: Databricks
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: databricks
+- company_key: openai
+  name: OpenAI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: openai
+- company_key: elevenlabs
+  name: ElevenLabs
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: elevenlabs
+- company_key: mistral-ai
+  name: Mistral AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: mistral.ai
+- company_key: scale-ai
+  name: Scale AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: scaleai
+- company_key: c3-ai
+  name: C3.ai
+  ticker: AI
+  status: active
+  source:
+    type: greenhouse
+    slug: c3iot
+- company_key: langchain
+  name: LangChain
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: langchain
+- company_key: cognition
+  name: Cognition
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: cognition
+- company_key: cohere
+  name: Cohere
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: cohere
+- company_key: decagon
+  name: Decagon
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: decagon
+- company_key: cresta
+  name: Cresta
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: cresta
+- company_key: cloudflare
+  name: Cloudflare
+  ticker: NET
+  status: active
+  source:
+    type: greenhouse
+    slug: cloudflare
+- company_key: stripe
+  name: Stripe
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: stripe
+- company_key: mongodb
+  name: MongoDB
+  ticker: MDB
+  status: active
+  source:
+    type: greenhouse
+    slug: mongodb
+- company_key: tribe-ai
+  name: Tribe AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: tribe-ai
+- company_key: saronic
+  name: Saronic
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: saronic
+- company_key: anysphere-cursor
+  name: Anysphere (Cursor)
+  ticker: null
+  status: inactive
+  status_note: 已并入 xAI
+  source: null
+- company_key: livekit
+  name: LiveKit
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: livekit
+- company_key: celonis
+  name: Celonis
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: celonis
+- company_key: anduril
+  name: Anduril
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: andurilindustries
+- company_key: snowflake
+  name: Snowflake
+  ticker: SNOW
+  status: active
+  source:
+    type: ashby
+    slug: snowflake
+- company_key: notion
+  name: Notion
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: notion
+- company_key: snorkel-ai
+  name: Snorkel AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: snorkelai
+- company_key: gitlab
+  name: GitLab
+  ticker: GTLB
+  status: active
+  source:
+    type: greenhouse
+    slug: gitlab
+- company_key: uipath
+  name: UiPath
+  ticker: PATH
+  status: active
+  source:
+    type: ashby
+    slug: uipath
+- company_key: applied-intuition
+  name: Applied Intuition
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: applied
+- company_key: writer
+  name: Writer
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: writer
+- company_key: modal-labs
+  name: Modal Labs
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: modal
+- company_key: vercel
+  name: Vercel
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: vercel
+- company_key: glean
+  name: Glean
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: gleanwork
+- company_key: sigma-computing
+  name: Sigma Computing
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: sigmacomputing
+- company_key: sierra
+  name: Sierra
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: sierra
+- company_key: vannevar-labs
+  name: Vannevar Labs
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: vannevarlabs
+- company_key: figure-ai
+  name: Figure AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: figureai
+- company_key: arize-ai
+  name: Arize AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: arizeai
+- company_key: hebbia
+  name: Hebbia
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: hebbia-ai
+- company_key: zip
+  name: Zip
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: zip
+- company_key: braze
+  name: Braze
+  ticker: BRZE
+  status: active
+  source:
+    type: greenhouse
+    slug: braze
+- company_key: shield-ai
+  name: Shield AI
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: shieldai
+- company_key: anthropic
+  name: Anthropic
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: anthropic
+- company_key: baseten
+  name: Baseten
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: baseten
+- company_key: coder
+  name: Coder
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: coder
+- company_key: deepgram
+  name: Deepgram
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: deepgram
+- company_key: sambanova
+  name: SambaNova
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: sambanovasystems
+- company_key: assemblyai
+  name: AssemblyAI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: assemblyai
+- company_key: datadog
+  name: Datadog
+  ticker: DDOG
+  status: active
+  source:
+    type: greenhouse
+    slug: datadog
+- company_key: figma
+  name: Figma
+  ticker: FIG
+  status: active
+  source:
+    type: greenhouse
+    slug: figma
+- company_key: ramp
+  name: Ramp
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: ramp
+- company_key: fireworks-ai
+  name: Fireworks AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: fireworks
+- company_key: together-ai
+  name: Together AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: togetherai
+- company_key: xai
+  name: xAI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: spacex
+    metadata_filter:
+      name: Program
+      contains: SpaceXSI
+- company_key: perplexity
+  name: Perplexity
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: perplexity
+- company_key: abridge
+  name: Abridge
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: abridge
+- company_key: mercor
+  name: Mercor
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: mercor
+- company_key: surge-ai
+  name: Surge AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: surge-ai
+- company_key: physical-intelligence
+  name: Physical Intelligence
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: physicalintelligence
+- company_key: domino-data-lab
+  name: Domino Data Lab
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: dominodatalab
+- company_key: confido
+  name: Confido
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: confido
+- company_key: sardine
+  name: Sardine
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: sardine
+- company_key: amplitude
+  name: Amplitude
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: amplitude
+- company_key: salesforce
+  name: Salesforce
+  ticker: CRM
+  status: active
+  source:
+    type: workday
+    host: salesforce.wd12.myworkdayjobs.com
+    tenant: salesforce
+    site: External_Career_Site
+    max_pages: 15
+- company_key: accenture
+  name: Accenture
+  ticker: ACN
+  status: active
+  source:
+    type: workday
+    host: accenture.wd103.myworkdayjobs.com
+    tenant: accenture
+    site: AccentureCareers
+    max_pages: 15
+- company_key: nvidia
+  name: NVIDIA
+  ticker: NVDA
+  status: active
+  source:
+    type: workday
+    host: nvidia.wd5.myworkdayjobs.com
+    tenant: nvidia
+    site: NVIDIAExternalCareerSite
+    max_pages: 15
+- company_key: crowdstrike
+  name: CrowdStrike
+  ticker: CRWD
+  status: active
+  source:
+    type: workday
+    host: crowdstrike.wd5.myworkdayjobs.com
+    tenant: crowdstrike
+    site: crowdstrikecareers
+    max_pages: 15
+- company_key: booz-allen
+  name: Booz Allen
+  ticker: BAH
+  status: active
+  source:
+    type: workday
+    host: bah.wd1.myworkdayjobs.com
+    tenant: bah
+    site: BAH_Jobs
+    max_pages: 15
+- company_key: workday
+  name: Workday
+  ticker: WDAY
+  status: active
+  source:
+    type: workday
+    host: workday.wd5.myworkdayjobs.com
+    tenant: workday
+    site: Workday
+    max_pages: 15
+- company_key: amazon-aws
+  name: Amazon / AWS
+  ticker: AMZN
+  status: active
+  source:
+    type: amazon
+    max_pages: 10
+    url: https://www.amazon.jobs/en/search.json
+    job_url_base: https://www.amazon.jobs
+- company_key: harvey
+  name: Harvey
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: harvey
+- company_key: elastic
+  name: Elastic
+  ticker: ESTC
+  status: active
+  source:
+    type: greenhouse
+    slug: elastic
+- company_key: confluent
+  name: Confluent
+  ticker: CFLT
+  status: active
+  source:
+    type: ashby
+    slug: confluent
+- company_key: samsara
+  name: Samsara
+  ticker: IOT
+  status: active
+  source:
+    type: greenhouse
+    slug: samsara
+- company_key: appian
+  name: Appian
+  ticker: APPN
+  status: active
+  source:
+    type: greenhouse
+    slug: appian
+- company_key: klaviyo
+  name: Klaviyo
+  ticker: KVYO
+  status: active
+  source:
+    type: greenhouse
+    slug: klaviyo
+- company_key: twilio
+  name: Twilio
+  ticker: TWLO
+  status: active
+  source:
+    type: greenhouse
+    slug: twilio
+- company_key: veeva
+  name: Veeva
+  ticker: VEEV
+  status: active
+  source:
+    type: lever
+    slug: veeva
+- company_key: grafana-labs
+  name: Grafana Labs
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: grafanalabs
+- company_key: clickhouse
+  name: ClickHouse
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: clickhouse
+- company_key: neo4j
+  name: Neo4j
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: neo4j
+- company_key: temporal
+  name: Temporal
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: temporal
+- company_key: plaid
+  name: Plaid
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: plaid
+- company_key: replit
+  name: Replit
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: replit
+- company_key: hubspot
+  name: HubSpot
+  ticker: HUBS
+  status: active
+  source:
+    type: greenhouse
+    slug: hubspotjobs
+- company_key: verkada
+  name: Verkada
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: verkada
+- company_key: vanta
+  name: Vanta
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: vanta
+- company_key: synthesia
+  name: Synthesia
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: synthesia
+- company_key: collibra
+  name: Collibra
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: collibra
+- company_key: gong
+  name: Gong
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: gongio
+- company_key: nebius
+  name: Nebius
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: nebius
+- company_key: hightouch
+  name: Hightouch
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: hightouch-inc
+- company_key: second-front-systems
+  name: Second Front Systems
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: second-front-systems
+- company_key: noda-ai
+  name: NODA AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: noda-ai
+- company_key: norm-ai
+  name: Norm Ai
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: norm
+- company_key: chalk-ai
+  name: Chalk AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: chalk
+- company_key: coreweave
+  name: CoreWeave
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: coreweave
+- company_key: lightning-ai
+  name: Lightning AI
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: lightningai
+- company_key: deloitte
+  name: Deloitte
+  ticker: null
+  status: active
+  source:
+    type: avature
+    host: apply.deloitte.com
+    locale: en_US
+- company_key: adobe
+  name: Adobe
+  ticker: ADBE
+  status: active
+  source:
+    type: phenom
+    host: careers.adobe.com
+- company_key: cisco
+  name: Cisco
+  ticker: CSCO
+  status: active
+  source:
+    type: phenom
+    host: careers.cisco.com
+- company_key: hpe
+  name: HPE
+  ticker: HPE
+  status: active
+  source:
+    type: phenom
+    host: careers.hpe.com
+- company_key: bcg
+  name: BCG
+  ticker: null
+  status: active
+  source:
+    type: phenom
+    host: careers.bcg.com
+- company_key: sap
+  name: SAP
+  ticker: SAP
+  status: active
+  source:
+    type: sitemap
+    url: https://jobs.sap.com/en/jobs/sitemap.xml
+    job_pattern: jobs\.sap\.com/en/jobs/(?P<id>\d+)/(?P<slug>[^/]+)/?$
+    timeout: 120
+- company_key: ey
+  name: EY
+  ticker: null
+  status: active
+  source:
+    type: successfactors
+    host: careers.ey.com
+- company_key: capgemini
+  name: Capgemini
+  ticker: CAP.PA
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.capgemini.com/sitemap.xml
+    job_pattern: careers\.capgemini\.com/job/(?P<slug>[^/]+)/(?P<id>\d+)/?$
+    timeout: 120
+- company_key: cognizant
+  name: Cognizant
+  ticker: CTSH
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.cognizant.com/sitemap.xml
+    job_pattern: careers\.cognizant\.com/[a-z-]+/(?:jobs|offres-demploi|empleos|vagas|postes-a-pourvoir|banen|arbeitsplaetze)/(?P<id>\d+)/(?P<slug>[^/]+)/?$
+    locale_prefer: /us-en/
+    timeout: 180
+- company_key: kyndryl
+  name: Kyndryl
+  ticker: KD
+  status: active
+  source:
+    type: workday
+    host: kyndryl.wd5.myworkdayjobs.com
+    tenant: kyndryl
+    site: KyndrylProfessionalCareers
+    max_pages: 20
+- company_key: genpact
+  name: Genpact
+  ticker: G
+  status: active
+  source:
+    type: workday
+    host: genpact.wd108.myworkdayjobs.com
+    tenant: genpact
+    site: External_Careers
+    max_pages: 15
+- company_key: dxc
+  name: DXC Technology
+  ticker: DXC
+  status: active
+  source:
+    type: workday
+    host: dxctechnology.wd1.myworkdayjobs.com
+    tenant: dxctechnology
+    site: DXCJobs
+    max_pages: 15
+- company_key: unisys
+  name: Unisys
+  ticker: UIS
+  status: active
+  source:
+    type: workday
+    host: unisys.wd5.myworkdayjobs.com
+    tenant: unisys
+    site: External
+    max_pages: 15
+- company_key: gdit
+  name: GDIT (General Dynamics IT)
+  ticker: GD
+  status: active
+  source:
+    type: workday
+    host: gdit.wd5.myworkdayjobs.com
+    tenant: gdit
+    site: External_Career_Site
+    max_pages: 15
+- company_key: pwc
+  name: PwC
+  ticker: null
+  status: active
+  source:
+    type: workday
+    host: pwc.wd3.myworkdayjobs.com
+    tenant: pwc
+    site: Global_Experienced_Careers
+    max_pages: 15
+- company_key: atos
+  name: Atos
+  ticker: ATO.PA
+  status: active
+  source:
+    type: successfactors
+    host: jobs.atos.net
+- company_key: thoughtworks
+  name: Thoughtworks
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: thoughtworks
+- company_key: turing
+  name: Turing
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: turing
+- company_key: distyl-ai
+  name: Distyl AI
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: distyl
+- company_key: dataiku
+  name: Dataiku
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: dataiku
+- company_key: wipro
+  name: Wipro
+  ticker: WIT
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.wipro.com/sitemap.xml
+    job_pattern: careers\.wipro\.com/job/(?P<slug>[^/]+)/(?P<id>\d+)/?$
+    timeout: 120
+- company_key: hcltech
+  name: HCLTech
+  ticker: HCLTECH.NS
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.hcltech.com/sitemap.xml
+    job_pattern: careers\.hcltech\.com/job/(?P<slug>[^/]+)/(?P<id>\d+)/?$
+    timeout: 180
+- company_key: servicenow
+  name: ServiceNow
+  ticker: NOW
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.servicenow.com/sitemap.xml
+    job_pattern: careers\.servicenow\.com/jobs/(?P<id>[a-zA-Z0-9]+)/(?P<slug>[^/]+)/?$
+    timeout: 120
+- company_key: teradata
+  name: Teradata
+  ticker: TDC
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.teradata.com/sitemap.xml
+    job_pattern: careers\.teradata\.com/jobs/(?P<id>\d+)/(?P<slug>[^/]+)/?$
+    timeout: 120
+- company_key: clera
+  name: Clera
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: clera
+- company_key: highradius
+  name: Highradius
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: highradius
+- company_key: provectus
+  name: Provectus
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: provectus
+- company_key: tenex-ai
+  name: Tenex Ai
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: tenex
+- company_key: devrev
+  name: Devrev
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: devrev
+- company_key: handshake
+  name: Handshake
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: handshake
+- company_key: accenture-federal-services
+  name: Accenture Federal Services
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: accenturefederalservices
+- company_key: eliza
+  name: Eliza
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: eliza
+- company_key: intercom
+  name: Intercom
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: intercom
+- company_key: indicium-ai
+  name: Indicium Ai
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: indiciumai
+- company_key: reflection
+  name: Reflection
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: reflectionai
+- company_key: reevo
+  name: Reevo
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: reevo
+- company_key: auterion
+  name: Auterion
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: auterion
+- company_key: kognitos
+  name: Kognitos
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: kognitos
+- company_key: lio
+  name: Lio
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: lio
+- company_key: okta
+  name: Okta
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: okta
+- company_key: composio
+  name: Composio
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: composio
+- company_key: defense-unicorns
+  name: Defense Unicorns
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: defenseunicorns
+- company_key: gecko-robotics
+  name: Gecko Robotics
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: gecko-robotics
+- company_key: litellm
+  name: LiteLLM
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: litellm
+- company_key: natera
+  name: Natera
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: natera
+- company_key: netic
+  name: Netic
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: netic
+- company_key: labelbox
+  name: Labelbox
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: labelbox
+- company_key: aircall
+  name: Aircall
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: aircallioinc
+- company_key: 9fin
+  name: 9fin
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: 9fin
+- company_key: floqast
+  name: Floqast
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: floqast
+- company_key: nice
+  name: NICE
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: nice
+- company_key: smartsheet
+  name: Smartsheet
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: smartsheet
+- company_key: h-company
+  name: H Company
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: hcompany
+- company_key: artificial-analysis
+  name: Artificial Analysis
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: artificialanalysis
+- company_key: charta-health
+  name: Charta Health
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: chartahealth
+- company_key: commure
+  name: Commure
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: commure
+- company_key: concourse
+  name: Concourse
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: concourse
+- company_key: flexport
+  name: Flexport
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: flexport
+- company_key: newform
+  name: Newform
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: newform
+- company_key: parafin
+  name: Parafin
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: parafin
+- company_key: prime-intellect
+  name: Prime Intellect
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: primeintellect
+- company_key: pryzm
+  name: Belisar
+  aliases:
+  - Pryzm
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: belisar
+- company_key: reltio
+  name: Reltio
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: reltio
+- company_key: stacklok
+  name: Stacklok
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: stacklok
+- company_key: telus-digital
+  name: Telus Digital
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: telus-digital
+- company_key: tread
+  name: Tread
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: tread
+- company_key: beacon-software
+  name: Beacon Software
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: beaconholdings
+- company_key: kong
+  name: Kong
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: kong
+- company_key: logicmonitor
+  name: Logicmonitor
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: logicmonitor
+- company_key: lsp44
+  name: Lsp44
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: lsp44
+- company_key: neara
+  name: Neara
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: neara
+- company_key: project44
+  name: Project44
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: project44
+- company_key: virtru
+  name: Virtru
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: virtru
+- company_key: blitzy
+  name: Blitzy
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: blitzy
+- company_key: caylent
+  name: Caylent
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: caylent
+- company_key: chaos-industries
+  name: Chaos Industries
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: chaosindustries
+- company_key: denari
+  name: Denari
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: denari
+- company_key: gigs
+  name: Gigs
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: gigs
+- company_key: instacart
+  name: Instacart
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: instacart
+- company_key: nooks
+  name: Nooks
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: nooks
+- company_key: snaplogic
+  name: Snaplogic
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: snaplogic
+- company_key: solvd
+  name: Solvd
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: solvd
+- company_key: abacus-insights
+  name: Abacus Insights
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: abacusinsights
+- company_key: assort-health
+  name: Assort Health
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: assorthealth
+- company_key: backbone-systems
+  name: Backbone Systems
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: backbone
+- company_key: bobyard
+  name: Bobyard
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: bobyard
+- company_key: brinc
+  name: Brinc
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: brinc
+- company_key: broccoli-ai
+  name: Broccoli Ai
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: broccoli
+- company_key: celigo
+  name: Celigo
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: celigo
+- company_key: cogent-security
+  name: Cogent Security
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: cogent-security
+- company_key: cranston
+  name: Cranston
+  ticker: null
+  status: active
+  source:
+    type: sitemap
+    url: https://cranston.ai/sitemap.xml
+    job_pattern: cranston\.ai/careers/(?P<slug>[^/?#]+)/?$
+- company_key: form-energy
+  name: Form Energy
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: formenergy
+- company_key: fortreum
+  name: Fortreum
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: fortreum
+- company_key: fourkites
+  name: Fourkites
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: fourkites
+- company_key: goodfire
+  name: Goodfire
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: goodfire
+- company_key: granica
+  name: Granica
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: granica
+- company_key: higharc
+  name: Higharc
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: higharc
+- company_key: hivewatch
+  name: Hivewatch
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: hivewatch
+- company_key: jetbrains
+  name: Jetbrains
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: jetbrains
+- company_key: madhive
+  name: Madhive
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: madhive
+- company_key: matillion
+  name: Matillion
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: matillion
+- company_key: mem0
+  name: Mem0
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: mem0
+- company_key: middesk
+  name: Middesk
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: middesk
+- company_key: minerva
+  name: Minerva
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: minerva
+- company_key: mintlify
+  name: Mintlify
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: mintlify
+- company_key: neuroscale-ai
+  name: Neuroscale Ai
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: neuroscale
+- company_key: nextiva
+  name: Nextiva
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: nextiva
+- company_key: nexus-cognitive-technologies
+  name: Nexus Cognitive Technologies
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: nexus-cognitive
+- company_key: omada-health
+  name: Omada Health
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: omadahealth
+- company_key: oneschema
+  name: Oneschema
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: oneschema
+- company_key: permute
+  name: Permute
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: permute
+- company_key: phylo
+  name: Phylo
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: phylo
+- company_key: plain
+  name: Plain
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: plain
+- company_key: polyai
+  name: Polyai
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: polyai
+- company_key: probably-genetic
+  name: Probably Genetic
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: probablygenetic
+- company_key: pubmatic
+  name: Pubmatic
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: pubmatic
+- company_key: raindrop
+  name: Raindrop
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: raindrop
+- company_key: revin
+  name: Revin
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: revin
+- company_key: roboflow
+  name: Roboflow
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: roboflow
+- company_key: rox-data-corp
+  name: Rox Data Corp
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: rox-data-corp
+- company_key: siena-ai
+  name: Siena Ai
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: siena
+- company_key: smallstep
+  name: Smallstep
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: smallstep
+- company_key: starbridge
+  name: Starbridge
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: starbridge
+- company_key: tabbed
+  name: Tabbed
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: tabbed
+- company_key: tagup
+  name: Tagup
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: tagup
+- company_key: take2
+  name: Take2
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: take2
+- company_key: tamarind-bio
+  name: Tamarind Bio
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: tamarindbio
+- company_key: the-trade-desk
+  name: The Trade Desk
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: thetradedesk
+- company_key: thought-machine
+  name: Thought Machine
+  ticker: null
+  status: active
+  source:
+    type: ashby
+    slug: thought-machine
+- company_key: tutor-intelligence
+  name: Tutor Intelligence
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: tutorintelligence
+- company_key: verdigris-technologies
+  name: Verdigris Technologies
+  ticker: null
+  status: active
+  source:
+    type: lever
+    slug: verdigris
+- company_key: zendesk
+  name: Zendesk
+  ticker: null
+  status: active
+  source:
+    type: workday
+    host: zendesk.wd1.myworkdayjobs.com
+    tenant: zendesk
+    site: zendesk
+    max_pages: 15
+- company_key: palo-alto-networks
+  name: Palo Alto Networks
+  ticker: PANW
+  status: active
+  source:
+    type: workday
+    host: paloaltonetworks.wd5.myworkdayjobs.com
+    tenant: paloaltonetworks
+    site: panwexternalcareers
+    max_pages: 15
+- company_key: google
+  name: Google / Alphabet
+  ticker: GOOGL
+  status: active
+  source:
+    type: google_careers
+    max_pages: 10
+    url: https://www.google.com/about/careers/applications/jobs/results/
+- company_key: oracle
+  name: Oracle
+  ticker: ORCL
+  status: active
+  source:
+    type: oracle_hcm
+    host: eeho.fa.us2.oraclecloud.com
+    site: CX_1
+    max_pages: 10
+- company_key: microsoft
+  name: Microsoft
+  ticker: MSFT
+  status: active
+  source:
+    type: sitemap
+    url: https://apply.careers.microsoft.com/careers/sitemap.xml
+    job_pattern: apply\.careers\.microsoft\.com/careers/job/(?P<id>\d+)-(?P<slug>[^/?]+)
+    timeout: 180
+- company_key: helsing
+  name: Helsing
+  ticker: null
+  status: active
+  source:
+    type: greenhouse
+    slug: helsing

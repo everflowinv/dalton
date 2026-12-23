@@ -3562,6 +3562,11 @@ async def test_warm_sandbox_cooldown_bypassed_on_demotion_consecutive_acquires(
         )
         monkeypatch.setattr(
             cm_mcp,
+            "current_org_digest",
+            create_autospec(cm_mcp.current_org_digest, return_value=""),
+        )
+        monkeypatch.setattr(
+            cm_mcp,
             "maybe_remint_egress_jwt",
             create_autospec(cm_mcp.maybe_remint_egress_jwt, return_value=None),
         )

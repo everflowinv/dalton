@@ -107,7 +107,7 @@ def test_t34_manifest_matches_openclaw_schedule() -> None:
     manifest = load_data_task_manifest()
     by_code = manifest.by_task_code()
     by_key = manifest.by_job_key()
-    assert len(manifest.tasks) == 41
+    assert len(manifest.tasks) == 44
     assert "T34" in by_code
     entry = by_code["T34"]
     assert entry is by_key[JOB_KEY]
@@ -531,13 +531,16 @@ def test_none_payload_source_ignores_stdout_trigger_fields(
         "cn-intraday",  # T85
         "hk-momentum",  # T86
         "model-availability-watch",  # T87
+        "company-signals-collect-am",  # T88
+        "company-signals-collect-pm",  # T89
+        "company-signals-domains-weekly",  # T90
     }
     manifest_tasks = load_data_task_manifest().tasks
     payload_sources = {t.job_key: t.payload_source for t in manifest_tasks}
     assert {key for key, source in payload_sources.items() if source == "none"} == none_jobs
     assert {t.task_code for t in manifest_tasks if t.payload_source == "none"} == {
         "T1", "T5", "T7", "T8", "T10", "T25", "T28", "T29",
-        "T42", "T58", "T9", "T34", "T60", "T84", "T85", "T86", "T87",
+        "T42", "T58", "T9", "T34", "T60", "T84", "T85", "T86", "T87", "T88", "T89", "T90",
     }
     batch4_jobs = {
         "e-watch-daily",

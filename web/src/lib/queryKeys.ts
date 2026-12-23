@@ -709,6 +709,8 @@ export const queryKeys = {
     capabilities:    () => [...queryKeys.dalton.all, 'capabilities'],
     deploymentSettings: () => [...queryKeys.dalton.all, 'deployment-settings'],
     researchSourceAccess: () => [...queryKeys.dalton.all, 'research-source-access'],
+    // DALTON-HOOK(team-connectors): team connectors admin list query key
+    teamConnectors: () => [...queryKeys.dalton.all, 'team-connectors'],
     // DALTON-HOOK(connector-daily-quota): per-connector daily search quota overrides query key
     connectorDailyQuotas: () => [...queryKeys.dalton.all, 'connector-daily-quotas'],
     // DALTON-HOOK(team-skills): deployment-wide team skills query key

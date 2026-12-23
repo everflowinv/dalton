@@ -44,22 +44,33 @@ def validate_source_id(value: Any) -> str | None:
     return norm
 
 
-def parse_overrides_json(raw: str | None) -> dict[str, bool]:
-    """Parse ``DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE`` JSON safely."""
-    if not isinstance(raw, str) or not raw.strip():
+def parse_overrides_json(raw: str | None, *, strict: bool = False) -> dict[str, bool]:
+    """Parse ``DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE`` JSON.
+
+    When ``strict=True``, ``None`` returns ``{}`` while any non-string, empty
+    string, malformed JSON, non-object payload, or invalid entry raises
+    ``ValueError``. When ``strict=False``, malformed inputs are ignored.
+    """
+    if raw is None:
         return {}
     try:
+        if not isinstance(raw, str):
+            raise ValueError("external overrides payload must be a string")
         parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("external overrides payload must be a JSON object")
     except ValueError:
+        if strict:
+            raise
         logger.warning("Ignoring malformed %s JSON payload", RESEARCH_SOURCE_EXTERNAL_READABLE_KEY)
-        return {}
-    if not isinstance(parsed, dict):
         return {}
     out: dict[str, bool] = {}
     for k, v in parsed.items():
         sid = validate_source_id(k)
         if sid is not None and isinstance(v, bool):
             out[sid] = v
+        elif strict:
+            raise ValueError("external overrides entry is invalid")
     return out
 
 

@@ -146,9 +146,9 @@ def test_render_data_map_markdown_contents_date_free_title_and_search_api() -> N
     assert "港交所披露易公告" not in md
     assert "期货与大宗商品实时(非延迟)行情" in md
 
-    # 5. Token budget < 1500 tokens
+    # 5. Token budget: the renderer trims to at most the cap
     tokens = map_builder.estimate_data_map_tokens(md)
-    assert tokens < map_builder.MAX_DATA_MAP_TOKENS
+    assert tokens <= map_builder.MAX_DATA_MAP_TOKENS
 
     # 6. When x_search_enabled is omitted or False, x_search is excluded
     md_no_x = map_builder.render_data_map_markdown(

@@ -28,6 +28,10 @@ FEATURE = "org_connectors"
 def org_connectors_enabled() -> bool:
     """Whether the deployment can serve organization connectors at all; the
     one check that keeps every reader free when it cannot."""
+    # DALTON-HOOK(team-connectors): enable org connector path in Dalton multi-user mode
+    from src.dalton.team_connectors import is_team_connectors_active
+    if is_team_connectors_active():
+        return True
     return is_feature_enabled_system(FEATURE)
 
 
@@ -41,6 +45,10 @@ async def org_connectors_for(user_id: str) -> tuple[OrgConnector, ...] | None:
     """
     if not org_connectors_enabled():
         return ()
+    # DALTON-HOOK(team-connectors): delegate to Dalton team connectors in multi-user mode
+    from src.dalton.team_connectors import is_team_connectors_active, team_connectors_for_user
+    if is_team_connectors_active():
+        return await team_connectors_for_user(user_id)
     account = await account_for(user_id)
     if account is None:
         return None
@@ -200,6 +208,10 @@ async def shared_credential(
     from src.utils.egress_guard import RESERVED_HEADERS
     from src.server.utils.http_client import get_http_client
 
+    # DALTON-HOOK(team-connectors): read shared team connector headers directly from DB
+    from src.dalton.team_connectors import is_team_connectors_active, read_shared_connector_headers
+    if is_team_connectors_active():
+        return await read_shared_connector_headers(user_id, connector)
     if not platform_client.platform_gating_active():
         raise CredentialUnavailable("no auth service is configured")
     token = _credential_token()

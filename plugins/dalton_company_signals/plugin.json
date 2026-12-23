@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dalton-company-signals",
+  "version": "0.1.0",
+  "description": "Public career-board job posting collection, deduplicated JD storage, and hiring signal tracking.",
+  "author": {
+    "name": "Dalton"
+  },
+  "license": "Apache-2.0",
+  "extensions": {
+    "ai.dalton": {
+      "capability": "data_jobs"
+    }
+  }
+}

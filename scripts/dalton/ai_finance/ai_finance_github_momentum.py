@@ -12,9 +12,16 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from datetime import date, datetime, timedelta, timezone
+import sys
+from datetime import date, timedelta
 from typing import Any
 from urllib.request import Request, urlopen
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from plugins.dalton_dev_ecosystem import github_collector as _gc  # noqa: E402
 
 _BLOCKED_PATH_PARTS = frozenset({".openclaw", ".feishu-daily-ai-finance"})
 _GH_ENV_KEYS = (
@@ -69,11 +76,15 @@ def _redact_process_text(text: str) -> str:
             redacted = redacted.replace(secret, "[redacted]")
     return redacted
 
+
 ENTRY_DAY = 1000
 ENTRY_WEEK = 5000
 SLOWDOWN_RATIO = 0.80
 ACCELERATION_RATIO = 1.10
 REPORT_LIMIT = 8
+
+complete_through = _gc.complete_through
+_speed = _gc.compute_star_speed
 
 
 def significance(curve: dict[str, Any], current_stars: int, previously_reported: bool = False) -> dict[str, Any]:
@@ -139,30 +150,8 @@ def github_json(endpoint: str) -> Any:
         return json.load(response)
 
 
-def complete_through(now: datetime) -> date:
-    # GitHub does not promise UTC-aligned day boundaries. At the scheduled 12:00
-    # UTC run, yesterday has ended even in UTC-12. Earlier manual runs lag one
-    # additional bucket, instead of treating partial-day counts as a slowdown.
-    return (now.astimezone(timezone.utc) - timedelta(hours=12)).date() - timedelta(days=1)
-
-
 def history_days(history: Any, through: date, created_at: str) -> dict[date, int]:
-    if not isinstance(history, list) or not history:
-        raise ValueError("GitHub star history is empty or unavailable")
-    days: dict[date, int] = {}
-    for week in history:
-        counts = week.get("days")
-        if not isinstance(counts, list) or len(counts) != 7:
-            raise ValueError("GitHub star history has an incomplete week")
-        if any(type(value) is not int or value < 0 for value in counts):
-            raise ValueError("GitHub star history has invalid counts")
-        if sum(counts) != week.get("total"):
-            raise ValueError("GitHub star history weekly total does not match days")
-        start = datetime.fromtimestamp(week["week"], timezone.utc).date()
-        for offset, count in enumerate(counts):
-            day = start + timedelta(days=offset)
-            if day <= through:
-                days[day] = count
+    days = _gc.parse_star_history_weeks(history, through)
     created = date.fromisoformat(created_at[:10])
     for offset in range(14):
         day = through - timedelta(days=offset)
@@ -172,13 +161,6 @@ def history_days(history: Any, through: date, created_at: str) -> dict[date, int
             else:
                 raise ValueError(f"GitHub star history missing completed date {day}")
     return days
-
-
-def _speed(days: dict[date, int], end: date) -> tuple[float, float, float | None]:
-    recent = sum(days[end - timedelta(days=i)] for i in range(3)) / 3
-    baseline = sum(days[end - timedelta(days=i)] for i in range(3, 6)) / 3
-    ratio = recent / baseline if baseline else None
-    return recent, baseline, ratio
 
 
 def momentum(days: dict[date, int], through: date, previous: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -216,7 +198,7 @@ def momentum(days: dict[date, int], through: date, previous: dict[str, Any] | No
         "slowdown_confirmed": slowing_confirmed,
         "entry_threshold_met": entry, "phase": phase, "momentum_active": active,
         "needs_reacceleration": False if active else (needs_reacceleration or phase == "cooling"),
-        "daily_history": [{"date": (through-timedelta(days=i)).isoformat(), "stars": days[through-timedelta(days=i)]} for i in reversed(range(10))],
+        "daily_history": [{"date": (through - timedelta(days=i)).isoformat(), "stars": days[through - timedelta(days=i)]} for i in reversed(range(10))],
     }
 
 
@@ -241,7 +223,7 @@ def evaluate_history(days: dict[date, int], through: date, previous: dict[str, A
         raise ValueError("Insufficient official history to evaluate momentum")
     for offset in range((through - start).days + 1):
         current = start + timedelta(days=offset)
-        if not all(current-timedelta(days=i) in days for i in range(10)):
+        if not all(current - timedelta(days=i) in days for i in range(10)):
             raise ValueError("Missing dates inside the momentum replay window")
         previous = momentum(days, current, previous)
     return previous

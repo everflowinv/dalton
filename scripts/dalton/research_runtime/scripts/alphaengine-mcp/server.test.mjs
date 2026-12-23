@@ -3,14 +3,21 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { searchLibrary, listFilters, listRecordingTasks, getRecordingStatus, getRecordingTask, getDocument, getDocumentInfo,
+import { searchLibrary, withUpstreamRequestCount, listFilters, listRecordingTasks, getRecordingStatus, getRecordingTask, getDocument, getDocumentInfo,
   extractImageUrlsFromHtml,
   bookInstitutionMeeting, formatInstitutionMeetingContent, resolveInstitutionChatId, BOOKING_API_PATH,
   compactSearchResult, documentMetadata, resultMatches, requireDatePair,
   createAccountManager, createMacOsKeychain, isValidKeychainAccount, quoteSecurityInteractiveArg,
-  classifyUpstreamError, isQuotaOrRateLimitError,
+  createRequestQueue, createRequestLogger, accountLogLabel,
+  classifyUpstreamError,
   resolveEndpointQuotaType, formatSanitizedErrorSnippet, fetchWithToken, apiRequest, listAttachments,
-  downloadDocument, authStatus, createHttpHandler, sendDefaultOpsAlert, TOOLS } from './server.mjs';
+  downloadDocument, authStatus, createHttpHandler, sendDefaultOpsAlert, redactSecrets, TOOLS } from './server.mjs';
+
+const TEST_REQUEST_LOG_DIR = mkdtempSync(path.join(tmpdir(), 'ae-test-req-logs-'));
+process.env.ALPHAENGINE_REQUEST_LOG_DIR = TEST_REQUEST_LOG_DIR;
+test.after(() => {
+  rmSync(TEST_REQUEST_LOG_DIR, { recursive: true, force: true });
+});
 
 const row = (id, extra = {}) => ({id,doc_id:id,code:'summary',title:`Meeting ${id}`,publish_time:'2026-10-28 08:00:00',
   rank_date:'2026-10-28 14:56:43',institution_meeting_flag:true,personal_meeting_flag:false,
@@ -228,14 +235,14 @@ function makeTestHarness(initialNowMs = Date.parse('2026-11-19T02:00:00Z'), cool
 
 test('quota error classifier matches explicit structured signals, treats ambiguous permission-or-quota as retry-only, and ignores echoed params', () => {
   assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_API: 无查看权限或额度已达上限')), 'ambiguous_retry');
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_API: 无查看权限或额度已达上限')), false);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_API: 额度已达上限')), true);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_HTTP: HTTP 429: {"message":"Too Many Requests"}')), true);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_API: quota_exceeded')), true);
-  assert.equal(isQuotaOrRateLimitError({ message: 'rate_limited', httpStatus: 200 }), true);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_BAD_DATE: 429')), false);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_HTTP: HTTP 401: 登录已过期')), false);
-  assert.equal(isQuotaOrRateLimitError(new Error('E_UPSTREAM_API: 数据不存在')), false);
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_API: 无查看权限')), 'ambiguous_retry');
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_API: 额度已达上限')), 'quota');
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_HTTP: HTTP 429: {"message":"Too Many Requests"}')), 'quota');
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_API: quota_exceeded')), 'quota');
+  assert.equal(classifyUpstreamError({ message: 'rate_limited', httpStatus: 200 }), 'quota');
+  assert.equal(classifyUpstreamError(new Error('E_BAD_DATE: 429')), 'none');
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_HTTP: HTTP 401: 登录已过期')), 'auth');
+  assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_API: 数据不存在')), 'none');
 
   // Echoed request params containing "quota_exceeded" in HTTP 400 must NOT classify as quota
   assert.equal(
@@ -266,17 +273,16 @@ test('A search quota exhausted -> switches to B and succeeds; search exhaustion 
     const refreshA = 'refresh-secret-a-999';
     const refreshB = 'refresh-secret-b-888';
 
-    // Account B logged in earlier, saved to keychain
-    h.setDesktop({
-      appRunning: true,
-      candidates: [{ userId: 'acc_b', token: tokenB, refreshToken: refreshB, exp: nowSec + 25 * 86400, nickname: '研报账号B', phoneLast4: '2222' }],
-    });
-    h.manager.syncAccounts();
-
-    // Now Account A is active in the Desktop App
+    // Register Account A first, then Account B (rotation follows registration order)
     h.setDesktop({
       appRunning: true,
       candidates: [{ userId: 'acc_a', token: tokenA, refreshToken: refreshA, exp: nowSec + 20 * 86400, nickname: '研报账号A', phoneLast4: '1111' }],
+    });
+    h.manager.syncAccounts();
+
+    h.setDesktop({
+      appRunning: true,
+      candidates: [{ userId: 'acc_b', token: tokenB, refreshToken: refreshB, exp: nowSec + 25 * 86400, nickname: '研报账号B', phoneLast4: '2222' }],
     });
     h.manager.syncAccounts();
 
@@ -354,19 +360,19 @@ test('A search quota exhausted -> switches to B and succeeds; search exhaustion 
   }
 });
 
-test('both accounts exhausted returns original quota error; cooled account retries after cooldown and clears mark on success', async () => {
+test('both accounts exhausted returns original quota error; search/read still retry without cooldown skip and clear mark on success', async () => {
   const h = makeTestHarness(Date.parse('2026-11-19T02:00:00Z'), 6 * 3600 * 1000);
   try {
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: '账号A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: '账号B', exp: nowSec + 20 * 86400 });
 
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400, nickname: '账号B' }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400, nickname: '账号A' }] });
     h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400, nickname: '账号B' }] });
+    h.manager.syncAccounts();
 
-    // Both A and B return quota errors -> must throw A's original error
+    // Both A and B return quota errors -> must throw A's original error and leave active_search_user_id unchanged
     await assert.rejects(
       h.manager.executeWithFailover('search', async (token) => {
         if (token === tokenA) throw new Error(`E_UPSTREAM_API: 额度已达上限 [orig-A] token=${tokenA}`);
@@ -380,20 +386,8 @@ test('both accounts exhausted returns original quota error; cooled account retri
       },
     );
 
-    // While both are in 6h cooldown, upstream is NOT called
-    let upstreamCalls = 0;
-    h.advanceMs(5 * 3600 * 1000);
-    await assert.rejects(
-      h.manager.executeWithFailover('search', async () => {
-        upstreamCalls += 1;
-        return { ok: true };
-      }),
-      /quota_exceeded/,
-    );
-    assert.equal(upstreamCalls, 0);
-
-    // After 6h cooldown elapses, next request retries App-preferred account A and clears mark on success
-    h.advanceMs(1 * 3600 * 1000 + 1000);
+    // Search no longer skips accounts due to 6h cooldown: next request immediately retries from A and clears mark on success
+    h.advanceMs(1000);
     const retriedTokens = [];
     const recovered = await h.manager.executeWithFailover('search', async (token) => {
       retriedTokens.push(token);
@@ -548,9 +542,9 @@ test('3) HTTP 200 with body status_code 429 switches & marks; ambiguous permissi
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     // Ambiguous "无查看权限或额度已达上限": retries with B, if B fails too returns original error AND marks neither account
@@ -632,7 +626,8 @@ test('4) concurrency orders: late success does not clear newer mark; retry re-ch
     h1.cleanup();
   }
 
-  // Order 2 & Order 3: while Req1 awaits A, B gets marked exhausted OR B enters 30s expiry window -> retry skips B
+  // Order 2 & Order 3: while Req1 awaits A, if B is marked exhausted search STILL tries B (no cooldown skip);
+  // if B enters 30s expiry window, retry skips B
   for (const mode of ['concurrent_mark_b', 'b_expires_during_a']) {
     const startMs = 100000;
     const h2 = makeTestHarness(startMs);
@@ -641,9 +636,9 @@ test('4) concurrency orders: late success does not clear newer mark; retry re-ch
       const tokenA = makeFakeJwt({ user_id: 'acc_a', exp: startSec + 86400 });
       const bExp = mode === 'b_expires_during_a' ? startSec + 40 : startSec + 86400;
       const tokenB = makeFakeJwt({ user_id: 'acc_b', exp: bExp });
-      h2.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: bExp }] });
-      h2.manager.syncAccounts();
       h2.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: startSec + 86400 }] });
+      h2.manager.syncAccounts();
+      h2.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: bExp }] });
       h2.manager.syncAccounts();
 
       let releaseA;
@@ -660,23 +655,24 @@ test('4) concurrency orders: late success does not clear newer mark; retry re-ch
 
       if (mode === 'concurrent_mark_b') {
         h2.setNowMs(102000);
-        // Mark B exhausted concurrently while Req1 is awaiting A
-        h2.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: bExp }] });
+        // Mark B exhausted concurrently while Req1 is awaiting A (preferredUserId so it only marks B)
         await assert.rejects(
           h2.manager.executeWithFailover('search', async () => {
             throw new Error('E_UPSTREAM_HTTP: HTTP 429: B hit 429');
-          }),
+          }, { preferredUserId: 'acc_b' }),
           /429/,
         );
-        h2.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: startSec + 86400 }] });
+        releaseA();
+        const res = await req1;
+        assert.equal(res.ok, true);
+        assert.deepEqual(called, [tokenA, tokenB]);
       } else {
         // Advance clock by 15s -> B has 25s left (<= 30s buffer)
         h2.setNowMs(115000);
+        releaseA();
+        await assert.rejects(req1, /A hit 429/);
+        assert.deepEqual(called, [tokenA]);
       }
-
-      releaseA();
-      await assert.rejects(req1, /A hit 429/);
-      assert.deepEqual(called, [tokenA]);
     } finally {
       h2.cleanup();
     }
@@ -1102,9 +1098,9 @@ test('R4-2) searchLibrary switches account on HTTP 200 with {"error":{"status_co
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     const authHeaders = [];
@@ -1222,9 +1218,9 @@ test('R4-4) getRecordingStatus runs counts and preview on the same account and f
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     const calls = [];
@@ -1271,9 +1267,9 @@ test('R5-1) getRecordingStatus fails over as soon as one request hits quota, eve
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     globalThis.fetch = async (url, init) => {
@@ -1400,9 +1396,9 @@ test('R9-1) a 200 body with an object status_code and a quota message still swit
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     globalThis.fetch = async (url, init) => {
@@ -1436,9 +1432,9 @@ test('R10-1) through the request path, a body status_code of "0" keeps the HTTP 
     const nowSec = Math.floor(Date.parse('2026-11-19T02:00:00Z') / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 20 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
-    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
-    h.manager.syncAccounts();
     h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 20 * 86400 }] });
+    h.manager.syncAccounts();
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     h.manager.syncAccounts();
 
     globalThis.fetch = async (url, init) => {
@@ -2728,7 +2724,7 @@ test('upstream auth rejection classifier only matches explicit session phrases a
       transportStatus: 403,
       upstreamBody: { message: '无查看权限' },
     }),
-    'none',
+    'ambiguous_retry',
   );
   assert.equal(
     classifyUpstreamError(new Error('E_UPSTREAM_HTTP: HTTP 403: Forbidden')),
@@ -3027,14 +3023,9 @@ test('upstream login rejection uses transport status, strips upstream body from 
       });
     };
 
-    // Account A fails with auth
-    await assert.rejects(
-      apiRequest('/summary/search/list/new', { method: 'POST', body: '{}' }, h.manager),
-      /用户状态发生变更，刷新 token/,
-    );
-    // Account B succeeds -> must NOT clear Account A's rejection
-    const bRes = await apiRequest('/summary/search/list/new', { method: 'POST', body: '{}', preferredUserId: 'acc_b' }, h.manager);
-    assert.deepEqual(bRes, { from: 'B' });
+    // Account A fails with auth -> fails over to Account B and succeeds, while A's rejection stays preserved
+    const failoverRes = await apiRequest('/summary/search/list/new', { method: 'POST', body: '{}' }, h.manager);
+    assert.deepEqual(failoverRes, { from: 'B' });
 
     const healthAfterBSuccess = await callHealth(handler);
     assert.equal(healthAfterBSuccess.json.authenticated, false);
@@ -3112,8 +3103,11 @@ test('get_recording_status concurrent pair keeps original retry order while reco
     const nowSec = Math.floor(startMs / 1000);
     const tokenA = makeFakeJwt({ user_id: 'acc_a', nickname: 'A', exp: nowSec + 25 * 86400 });
     const tokenB = makeFakeJwt({ user_id: 'acc_b', nickname: 'B', exp: nowSec + 20 * 86400 });
+    hB.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 25 * 86400 }] });
+    hB.manager.syncAccounts();
     hB.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_b', token: tokenB, exp: nowSec + 20 * 86400 }] });
     hB.manager.syncAccounts();
+    // Keep acc_a as the active Desktop account (primaryValid) while preserving [acc_a, acc_b] registration order
     hB.setDesktop({ appRunning: true, candidates: [{ userId: 'acc_a', token: tokenA, exp: nowSec + 25 * 86400 }] });
     hB.manager.syncAccounts();
 
@@ -3367,5 +3361,783 @@ test('authStatus({ read_only: true }) performs zero writes on desktop token upda
     assert.deepEqual(readdirSync(baseDir).sort(), ['state_b.json']);
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('three-account rotation: 1->2->3 wrap, persistence across restart, independent search/read, stable order, ambiguous/auth failover, preferredUserId & none errors', async () => {
+  const startMs = Date.parse('2026-12-23T02:00:00Z');
+  const h = makeTestHarness(startMs);
+  try {
+    const nowSec = Math.floor(startMs / 1000);
+    const t1 = makeFakeJwt({ user_id: 'u_one', nickname: '一号', mobile: '13800000001', exp: nowSec + 10 * 86400 });
+    const t2 = makeFakeJwt({ user_id: 'u_two', nickname: '二号', mobile: '13800000002', exp: nowSec + 20 * 86400 });
+    const t3 = makeFakeJwt({ user_id: 'u_three', nickname: '三号', mobile: '13800000003', exp: nowSec + 30 * 86400 });
+
+    // Register in order: u_one, u_two, u_three
+    for (const [uid, tok, exp, nick, last4] of [
+      ['u_one', t1, nowSec + 10 * 86400, '一号', '0001'],
+      ['u_two', t2, nowSec + 20 * 86400, '二号', '0002'],
+      ['u_three', t3, nowSec + 30 * 86400, '三号', '0003'],
+    ]) {
+      h.setDesktop({ appRunning: true, candidates: [{ userId: uid, token: tok, exp, nickname: nick, phoneLast4: last4 }] });
+      h.manager.syncAccounts();
+    }
+
+    // Desktop switches active login to u_three, and u_three has highest exp -> order must STILL start at u_one
+    const calls1 = [];
+    const r1 = await h.manager.executeWithFailover('search', async (tok, acc) => {
+      calls1.push(acc.userId);
+      if (tok === t1) throw new Error('E_UPSTREAM_API: 无查看权限或额度已达上限 [1]');
+      if (tok === t2) throw new Error('E_UPSTREAM_API: 无查看权限或额度已达上限 [2]');
+      return { ok: true, from: acc.userId };
+    });
+    assert.deepEqual(calls1, ['u_one', 'u_two', 'u_three']);
+    assert.equal(r1.from, 'u_three');
+
+    // Restart manager (fresh memory) reading same stateFile -> search starts directly at u_three, read still at u_one
+    const restarted = createAccountManager({
+      stateFile: h.stateFile,
+      nowMs: () => startMs,
+      readDesktopSnapshot: () => ({ appRunning: false, candidates: [] }),
+      keychain: { save: () => true, load: (uid) => h.keychainStore.get(String(uid)) || null },
+      sendOpsAlert: async () => true,
+    });
+
+    const stRestarted = await authStatus({ read_only: true }, restarted);
+    assert.equal(stRestarted.active_search_user_id, 'u_three');
+    assert.equal(stRestarted.active_read_user_id, 'u_one');
+
+    // u_three fails -> wraps around back to u_one and succeeds (setting active_search_user_id = u_one)
+    const calls2 = [];
+    const r2 = await restarted.executeWithFailover('search', async (tok, acc) => {
+      calls2.push(acc.userId);
+      if (tok === t3) throw new Error('E_UPSTREAM_API: 额度已达上限 [3]');
+      return { ok: true, from: acc.userId };
+    });
+    assert.deepEqual(calls2, ['u_three', 'u_one']);
+    assert.equal(r2.from, 'u_one');
+
+    // Read pointer is completely independent: still starts at u_one; u_one fails -> u_two succeeds
+    const readCalls = [];
+    await restarted.executeWithFailover('read', async (tok, acc) => {
+      readCalls.push(acc.userId);
+      if (tok === t1) throw Object.assign(new Error('E_UPSTREAM_HTTP: HTTP 401: expired'), { httpStatus: 401, transportStatus: 401 });
+      return { ok: true };
+    });
+    assert.deepEqual(readCalls, ['u_one', 'u_two']);
+    const stAfterRead = await authStatus({ read_only: true }, restarted);
+    assert.equal(stAfterRead.active_search_user_id, 'u_one');
+    assert.equal(stAfterRead.active_read_user_id, 'u_two');
+
+    // All three fail on search -> throws FIRST error ([first-1]), active_search_user_id stays u_one, next request tries again
+    const allFailCalls = [];
+    await assert.rejects(
+      restarted.executeWithFailover('search', async (_tok, acc) => {
+        allFailCalls.push(acc.userId);
+        throw new Error(`E_UPSTREAM_API: 无查看权限或额度已达上限 [first-${acc.userId}]`);
+      }),
+      /\[first-u_one\]/,
+    );
+    assert.deepEqual(allFailCalls, ['u_one', 'u_two', 'u_three']);
+    const stAfterAllFail = await authStatus({ read_only: true }, restarted);
+    assert.equal(stAfterAllFail.active_search_user_id, 'u_one');
+
+    const retryCalls = [];
+    await restarted.executeWithFailover('search', async (_tok, acc) => {
+      retryCalls.push(acc.userId);
+      return { ok: true };
+    });
+    assert.deepEqual(retryCalls, ['u_one']);
+
+    // preferredUserId must NOT fail over
+    const prefCalls = [];
+    await assert.rejects(
+      restarted.executeWithFailover('search', async (_tok, acc) => {
+        prefCalls.push(acc.userId);
+        throw new Error('E_UPSTREAM_API: 额度已达上限');
+      }, { preferredUserId: 'u_two' }),
+      /额度已达上限/,
+    );
+    assert.deepEqual(prefCalls, ['u_two']);
+
+    // Non-retryable error (kind === 'none', e.g. bad args / timeout) must NOT fail over
+    const noneCalls = [];
+    await assert.rejects(
+      restarted.executeWithFailover('search', async (_tok, acc) => {
+        noneCalls.push(acc.userId);
+        throw new Error('E_BAD_DATE: invalid date');
+      }),
+      /E_BAD_DATE/,
+    );
+    assert.deepEqual(noneCalls, ['u_one']);
+
+    // Desktop switching login account + updating token exp must NOT change rotation order
+    const t1Renewed = makeFakeJwt({ user_id: 'u_one', nickname: '一号', mobile: '13800000001', exp: nowSec + 99 * 86400 });
+    h.setDesktop({ appRunning: true, candidates: [{ userId: 'u_one', token: t1Renewed, exp: nowSec + 99 * 86400 }] });
+    h.manager.syncAccounts();
+    const orderCalls = [];
+    await assert.rejects(
+      restarted.executeWithFailover('read', async (_tok, acc) => {
+        orderCalls.push(acc.userId);
+        throw new Error('E_UPSTREAM_API: 无查看权限或额度已达上限');
+      }),
+      /无查看权限或额度已达上限/,
+    );
+    // Read started at u_two, so order is u_two -> u_three -> u_one regardless of desktop login/exp
+    assert.deepEqual(orderCalls, ['u_two', 'u_three', 'u_one']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('request queue enforces FIFO concurrency=2, minInterval=500ms, releases on failure/timeout, and excludes queue wait from upstream timeout', async () => {
+  // Injectable clock + manual timer scheduler
+  let now = 0;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const queue = createRequestQueue({
+    maxConcurrency: 2,
+    minIntervalMs: 500,
+    nowMs: () => now,
+    setTimer: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+  });
+  const advanceTo = async (targetMs) => {
+    while (true) {
+      let earliestId = null;
+      let earliest = null;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.at <= targetMs && (!earliest || entry.at < earliest.at)) {
+          earliest = entry;
+          earliestId = id;
+        }
+      }
+      if (!earliest) break;
+      timers.delete(earliestId);
+      now = earliest.at;
+      earliest.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    now = targetMs;
+    await Promise.resolve();
+  };
+
+  const events = [];
+  const releases = {};
+  const launch = (name) =>
+    queue.run(async (slot) => {
+      events.push({ name, dispatchedAt: now, queueMs: slot.queueMs, active: queue.stats().inFlight });
+      return new Promise((resolve, reject) => {
+        releases[name] = { resolve, reject };
+      });
+    });
+
+  const p1 = launch('r1');
+  const p2 = launch('r2');
+  const p3 = launch('r3');
+  const p4 = launch('r4');
+  await Promise.resolve();
+
+  // At t=0: only r1 dispatched immediately (inFlight=1); r2 waits 500ms
+  assert.deepEqual(events.map((e) => [e.name, e.dispatchedAt, e.queueMs]), [['r1', 0, 0]]);
+
+  await advanceTo(499);
+  assert.equal(events.length, 1);
+
+  await advanceTo(500);
+  // At t=500: r2 dispatched (inFlight=2, at maxConcurrency)
+  assert.deepEqual(events.map((e) => [e.name, e.dispatchedAt, e.queueMs]), [
+    ['r1', 0, 0],
+    ['r2', 500, 500],
+  ]);
+
+  // Even at t=1500, r3 must NOT dispatch until r1 or r2 finishes
+  await advanceTo(1500);
+  assert.equal(events.length, 2);
+
+  // r1 FAILS -> releases slot -> r3 dispatches immediately at t=1500 (since 1500 - 500 >= 500)
+  releases.r1.reject(new Error('boom'));
+  await assert.rejects(p1, /boom/);
+  await Promise.resolve();
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[2], { name: 'r3', dispatchedAt: 1500, queueMs: 1500, active: 2 });
+
+  // r2 finishes at t=1600 -> releases slot -> r4 must wait until t=2000 (1500 + 500)
+  await advanceTo(1600);
+  releases.r2.resolve('ok2');
+  await p2;
+  await advanceTo(1999);
+  assert.equal(events.length, 3);
+  await advanceTo(2000);
+  assert.equal(events.length, 4);
+  assert.deepEqual(events[3], { name: 'r4', dispatchedAt: 2000, queueMs: 2000, active: 2 });
+
+  releases.r3.resolve('ok3');
+  releases.r4.reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+  await p3;
+  await assert.rejects(p4, /timeout/);
+  assert.deepEqual(queue.stats(), { inFlight: 0, pending: 0 });
+
+  // Timeout starts at real dispatch time, NOT enqueue time:
+  // A queued request waiting 120ms before dispatch with timeoutMs=150ms MUST still succeed if fetch takes 80ms!
+  const origFetch = globalThis.fetch;
+  const realQueue = createRequestQueue({ maxConcurrency: 1, minIntervalMs: 120 });
+  const noopLogger = { write: () => {} };
+  globalThis.fetch = async (_url, init) => {
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, 80);
+      init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason || new Error('aborted')); }, { once: true });
+    });
+    return new Response(JSON.stringify({ success: true, data: { results: [{ id: 1 }] } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const [a, b] = await Promise.all([
+      fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}' }, 'tok-q', [], { queue: realQueue, logger: noopLogger, timeoutMs: 150 }),
+      fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}' }, 'tok-q', [], { queue: realQueue, logger: noopLogger, timeoutMs: 150 }),
+    ]);
+    assert.equal(a.results.length, 1);
+    assert.equal(b.results.length, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('request log writes one JSONL line per attempt with shared request_id, redacts secrets, omits write body, prunes >30d HK logs, and survives write failure', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ae-req-log-unit-'));
+  const origFetch = globalThis.fetch;
+  const h = makeTestHarness(Date.parse('2026-12-23T16:30:00Z')); // 2026-12-24 00:30 HKT!
+  try {
+    const logDir = path.join(dir, 'logs');
+    // Seed an old file (>30 days before 2026-12-24 -> 2026-11-23 is 31d old, 2026-11-24 is 30d old)
+    const oldDate = '2026-11-23.jsonl';
+    const keepDate = '2026-11-24.jsonl';
+    const logger = createRequestLogger({
+      logDir,
+      nowMs: () => Date.parse('2026-12-23T16:30:00Z'), // HKT 2026-12-24
+    });
+    // Ensure directory exists before seeding
+    logger.write({ ts: 'seed', ok: true });
+    writeFileSync(path.join(logDir, oldDate), '{}\n', 'utf8');
+    writeFileSync(path.join(logDir, keepDate), '{}\n', 'utf8');
+
+    // Roll into next day to trigger pruning on date change
+    let clockMs = Date.parse('2026-12-23T16:30:00Z'); // HKT 2026-12-24
+    const dayLogger = createRequestLogger({ logDir, nowMs: () => clockMs });
+    const fastQueue = createRequestQueue({ maxConcurrency: 2, minIntervalMs: 0 });
+    const nowSec = Math.floor(clockMs / 1000);
+    const t1 = makeFakeJwt({ user_id: 'u1', nickname: '甲', mobile: '13800001111', exp: nowSec + 86400 });
+    const t2 = makeFakeJwt({ user_id: 'u2', nickname: '乙', mobile: '13800002222', exp: nowSec + 86400 });
+    const t3 = makeFakeJwt({ user_id: 'u3', exp: nowSec + 86400 }); // no nickname/phone -> fallback user_id
+
+    for (const [uid, tok, nick, last4] of [
+      ['u1', t1, '甲', '1111'],
+      ['u2', t2, '乙', '2222'],
+      ['u3', t3, null, null],
+    ]) {
+      h.setDesktop({ appRunning: true, candidates: [{ userId: uid, token: tok, exp: nowSec + 86400, nickname: nick, phoneLast4: last4 }] });
+      h.manager.syncAccounts();
+    }
+
+    assert.equal(accountLogLabel({ nickname: '甲', phoneLast4: '1111', userId: 'u1' }), '甲(1111)');
+    assert.equal(accountLogLabel({ userId: 'u3' }), 'u3');
+
+    const longDetail = `无查看权限或额度已达上限-${'E'.repeat(1200)}`;
+    globalThis.fetch = async (_url, init) => {
+      if (init.headers.Authorization === `Bearer ${t1}`) {
+        return new Response(JSON.stringify({ success: false, message: longDetail, cookie: 'secret-cookie=xyz' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (init.headers.Authorization === `Bearer ${t2}`) {
+        return new Response(JSON.stringify({ success: false, message: `额度已达上限 bearer=${t2}`, password: 'pw-secret' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ success: true, data: { results: [{ doc_id: 'd1' }, { doc_id: 'd2' }] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const reqBody = JSON.stringify({ query: 'NVDA', start_time: 123, search_after: [10], passcode: 'body-passcode' });
+    const res = await h.manager.executeWithFailover('search', (tok, _acc, secrets, ctx) =>
+      fetchWithToken('/summary/search/list/new', { method: 'POST', body: reqBody }, tok, secrets, {
+        ...ctx,
+        queue: fastQueue,
+        logger: dayLogger,
+        nowMs: () => clockMs,
+      }),
+    );
+    assert.equal(res.results.length, 2);
+
+    // Write request must NOT log request body
+    await fetchWithToken(
+      BOOKING_API_PATH,
+      { method: 'POST', body: JSON.stringify({ content: 'SECRET_MEETING_PASSCODE_999', business_id: 'room@chatroom' }) },
+      t3,
+      [],
+      { queue: fastQueue, logger: dayLogger, account: 'u3', quotaType: 'write', nowMs: () => clockMs },
+    );
+
+    const logFile = path.join(logDir, '2026-12-24.jsonl');
+    assert.equal(existsSync(logFile), true);
+    assert.equal(statSync(logDir).mode & 0o777, 0o700);
+    assert.equal(statSync(logFile).mode & 0o777, 0o600);
+    // 31-day old file pruned, 30-day old file kept
+    assert.equal(existsSync(path.join(logDir, oldDate)), false);
+    assert.equal(existsSync(path.join(logDir, keepDate)), true);
+
+    const rawText = readFileSync(logFile, 'utf8');
+    // No tokens, cookies, passcodes, or booking body anywhere
+    for (const secret of [t1, t2, t3, 'secret-cookie=xyz', 'pw-secret', 'body-passcode', 'SECRET_MEETING_PASSCODE_999', 'room@chatroom']) {
+      assert.equal(rawText.includes(secret), false, `log leaked secret: ${secret.slice(0, 16)}`);
+    }
+
+    const lines = rawText.trim().split('\n').map((l) => JSON.parse(l));
+    const searchLines = lines.filter((l) => l.path === '/summary/search/list/new');
+    assert.equal(searchLines.length, 3);
+    assert.equal(new Set(searchLines.map((l) => l.request_id)).size, 1);
+    assert.deepEqual(searchLines.map((l) => l.attempt), [1, 2, 3]);
+    assert.deepEqual(searchLines.map((l) => l.account), ['甲(1111)', '乙(2222)', 'u3']);
+    assert.equal(searchLines[0].ok, false);
+    assert.equal(searchLines[0].error_kind, 'ambiguous_retry');
+    assert.ok(searchLines[0].error.length <= 4000 && searchLines[0].error.includes('无查看权限或额度已达上限'));
+    assert.equal(searchLines[0].request.query, 'NVDA');
+    assert.deepEqual(searchLines[0].request.search_after, [10]);
+    assert.equal(searchLines[0].request.passcode, '[REDACTED]');
+    assert.equal(searchLines[1].error_kind, 'quota');
+    assert.equal(searchLines[1].http_status, 429);
+    assert.equal(searchLines[2].ok, true);
+    assert.equal(searchLines[2].result_count, 2);
+    assert.equal('results' in searchLines[2], false);
+
+    const writeLine = lines.find((l) => l.path === BOOKING_API_PATH);
+    assert.ok(writeLine);
+    assert.equal('request' in writeLine, false);
+    assert.equal(writeLine.quota_type, 'write');
+
+    // Unwritable log directory warns without breaking the request
+    const blocker = path.join(dir, 'blocker-file');
+    writeFileSync(blocker, 'x', 'utf8');
+    const warnings = [];
+    const badLogger = createRequestLogger({ logDir: path.join(blocker, 'nested'), logWarning: (m) => warnings.push(m) });
+    const okAfterLogFail = await fetchWithToken(
+      '/summary/search/list/new',
+      { method: 'POST', body: '{}' },
+      t3,
+      [],
+      { queue: fastQueue, logger: badLogger },
+    );
+    assert.equal(okAfterLogFail.results.length, 2);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /failed to write request log/);
+  } finally {
+    globalThis.fetch = origFetch;
+    h.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2-1/2/3/4/5) late request does not roll back active pointer, preferredUserId leaves pointer alone, disk wins cross-process, mid-rotation none throws itself, and 无查看权限 rotates', async () => {
+  const startMs = Date.parse('2026-12-23T02:00:00Z');
+  const h = makeTestHarness(startMs);
+  try {
+    const nowSec = Math.floor(startMs / 1000);
+    const t1 = makeFakeJwt({ user_id: 'u1', nickname: '一', exp: nowSec + 20 * 86400 });
+    const t2 = makeFakeJwt({ user_id: 'u2', nickname: '二', exp: nowSec + 20 * 86400 });
+    const t3 = makeFakeJwt({ user_id: 'u3', nickname: '三', exp: nowSec + 20 * 86400 });
+    for (const [uid, tok] of [['u1', t1], ['u2', t2], ['u3', t3]]) {
+      h.setDesktop({ appRunning: true, candidates: [{ userId: uid, token: tok, exp: nowSec + 20 * 86400 }] });
+      h.manager.syncAccounts();
+    }
+
+    // Item 1: late request succeeding on u2 must NOT roll back active_search_user_id after newer request moved it to u3
+    let releaseLateU2;
+    const lateU2Gate = new Promise((r) => { releaseLateU2 = r; });
+    const reqLate = h.manager.executeWithFailover('search', async (tok) => {
+      if (tok === t1) throw new Error('E_UPSTREAM_API: 无查看权限');
+      if (tok === t2) {
+        await lateU2Gate;
+        return { from: 'u2' };
+      }
+      return { from: 'other' };
+    });
+    const reqFast = h.manager.executeWithFailover('search', async (tok) => {
+      if (tok === t1 || tok === t2) throw new Error('E_UPSTREAM_API: 额度已达上限');
+      return { from: 'u3' };
+    });
+    assert.equal((await reqFast).from, 'u3');
+    assert.equal(JSON.parse(readFileSync(h.stateFile, 'utf8')).active_search_user_id, 'u3');
+    releaseLateU2();
+    assert.equal((await reqLate).from, 'u2');
+    assert.equal(JSON.parse(readFileSync(h.stateFile, 'utf8')).active_search_user_id, 'u3');
+
+    // Item 1: succeeding on startUserId (u3) must NOT write state file
+    const beforeState = readFileSync(h.stateFile, 'utf8');
+    await h.manager.executeWithFailover('search', async () => ({ ok: true }));
+    assert.equal(readFileSync(h.stateFile, 'utf8'), beforeState);
+
+    // Item 2: preferredUserId and allowFailover:false do NOT modify active_search_user_id / active_read_user_id
+    await h.manager.executeWithFailover('search', async () => ({ ok: true }), { preferredUserId: 'u1' });
+    await h.manager.executeWithFailover('read', async () => ({ ok: true }), { allowFailover: false });
+    const afterPinned = JSON.parse(readFileSync(h.stateFile, 'utf8'));
+    assert.equal(afterPinned.active_search_user_id, 'u3');
+    assert.equal(afterPinned.active_read_user_id, null);
+
+    // Item 2: unavailable preferredUserId on search/read omits 冷却期 / quota_exceeded
+    await assert.rejects(
+      h.manager.executeWithFailover('search', async () => ({ ok: true }), { preferredUserId: 'missing_user' }),
+      (err) => {
+        assert.match(err.message, /指定 AlphaEngine 账号当前不可用/);
+        assert.equal(err.message.includes('冷却期'), false);
+        assert.equal(err.message.includes('quota_exceeded'), false);
+        return true;
+      },
+    );
+
+    // Item 3: disk wins cross-process on loadState, and updating search pointer does not overwrite disk's read pointer
+    const external = JSON.parse(readFileSync(h.stateFile, 'utf8'));
+    external.active_search_user_id = 'u1';
+    external.active_read_user_id = 'u2';
+    writeFileSync(h.stateFile, `${JSON.stringify(external, null, 2)}\n`, 'utf8');
+    const stLoaded = await authStatus({ read_only: true }, h.manager);
+    assert.equal(stLoaded.active_search_user_id, 'u1');
+    assert.equal(stLoaded.active_read_user_id, 'u2');
+
+    await h.manager.executeWithFailover('search', async (tok) => {
+      if (tok === t1) throw new Error('E_UPSTREAM_API: 无查看权限');
+      return { from: 'u2' };
+    });
+    const afterSearchAdvance = JSON.parse(readFileSync(h.stateFile, 'utf8'));
+    assert.equal(afterSearchAdvance.active_search_user_id, 'u2');
+    assert.equal(afterSearchAdvance.active_read_user_id, 'u2');
+
+    // Item 4: mid-rotation errKind === 'none' throws THAT error itself (not first account's 429) and stops without trying u1
+    const midCalls = [];
+    await assert.rejects(
+      h.manager.executeWithFailover('search', async (tok, acc) => {
+        midCalls.push(acc.userId);
+        if (tok === t2) {
+          throw Object.assign(new Error('E_UPSTREAM_HTTP: HTTP 429: u2-limit'), { httpStatus: 429, transportStatus: 429 });
+        }
+        if (tok === t3) {
+          throw Object.assign(new Error('E_UPSTREAM_HTTP: HTTP 500: u3-server-boom'), { httpStatus: 500, transportStatus: 500 });
+        }
+        return { ok: true };
+      }),
+      /u3-server-boom/,
+    );
+    assert.deepEqual(midCalls, ['u2', 'u3']);
+
+    // Item 5: plain HTTP 403 Forbidden stays 'none' while 无查看权限 rotates
+    assert.equal(classifyUpstreamError({ httpStatus: 403, transportStatus: 403, upstreamBody: { message: 'Forbidden' } }), 'none');
+    assert.equal(classifyUpstreamError({ httpStatus: 403, transportStatus: 403, upstreamBody: { message: '无查看权限' } }), 'ambiguous_retry');
+    assert.equal(classifyUpstreamError(new Error('E_UPSTREAM_HTTP: HTTP 403: 无查看权限')), 'ambiguous_retry');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('R2-6) client disconnect aborts queued requests via AsyncLocalStorage without slot/log leak; write requests unaffected; fetchOptions.signal respected', async () => {
+  const { EventEmitter } = await import('node:events');
+  const dir = mkdtempSync(path.join(tmpdir(), 'ae-r2-abort-'));
+  const origFetch = globalThis.fetch;
+  try {
+    const logDir = path.join(dir, 'logs');
+    const logger = createRequestLogger({ logDir });
+    const queue = createRequestQueue({ maxConcurrency: 1, minIntervalMs: 50 });
+
+    // Queue hides acquire/release and ignores env vars
+    assert.equal('acquire' in queue, false);
+    assert.equal('release' in queue, false);
+    const savedConc = process.env.ALPHAENGINE_MAX_CONCURRENCY;
+    const savedInt = process.env.ALPHAENGINE_MIN_INTERVAL_MS;
+    process.env.ALPHAENGINE_MAX_CONCURRENCY = '99';
+    process.env.ALPHAENGINE_MIN_INTERVAL_MS = '0';
+    try {
+      const defaultLike = createRequestQueue();
+      assert.equal('acquire' in defaultLike, false);
+      assert.equal('release' in defaultLike, false);
+    } finally {
+      if (savedConc === undefined) delete process.env.ALPHAENGINE_MAX_CONCURRENCY;
+      else process.env.ALPHAENGINE_MAX_CONCURRENCY = savedConc;
+      if (savedInt === undefined) delete process.env.ALPHAENGINE_MIN_INTERVAL_MS;
+      else process.env.ALPHAENGINE_MIN_INTERVAL_MS = savedInt;
+    }
+
+    // 1. fetchOptions.signal aborted while queued -> never dispatches, never logs
+    let upstreamCount = 0;
+    let releaseFirst;
+    const firstGate = new Promise((r) => { releaseFirst = r; });
+    globalThis.fetch = async () => {
+      upstreamCount += 1;
+      if (upstreamCount === 1) await firstGate;
+      return new Response(JSON.stringify({ success: true, data: { results: [] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const pFirst = fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}' }, 'tok-1', [], { queue, logger });
+    const localAbort = new AbortController();
+    const pQueued = fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}', signal: localAbort.signal }, 'tok-1', [], { queue, logger });
+    await Promise.resolve();
+    assert.equal(queue.stats().pending, 1);
+    localAbort.abort(new Error('caller cancelled'));
+    await assert.rejects(pQueued, /caller cancelled/);
+    assert.equal(queue.stats().pending, 0);
+    assert.equal(upstreamCount, 1);
+    releaseFirst();
+    await pFirst;
+    assert.equal(upstreamCount, 1);
+
+    // 2. Write request ignores callerSignal abort while queued
+    const writeCallerAbort = new AbortController();
+    writeCallerAbort.abort(new Error('E_CLIENT_DISCONNECTED'));
+    const writeRes = await fetchWithToken(
+      BOOKING_API_PATH,
+      { method: 'POST', body: JSON.stringify({ content: 't', business_id: 'r' }) },
+      'tok-1',
+      [],
+      { queue, logger, quotaType: 'write', callerSignal: writeCallerAbort.signal },
+    );
+    assert.deepEqual(writeRes, { results: [] });
+    assert.equal(upstreamCount, 2);
+
+    // 3. Real createHttpHandler close event propagates via AsyncLocalStorage -> cancels queued request,
+    //    does NOT abort already-dispatched request, and writes NO log line for the cancelled queued request.
+    const handler = createHttpHandler();
+    const origToolCall = TOOLS.search_library.call;
+    const alsLogDir = path.join(dir, 'als-logs');
+    const alsLogger = createRequestLogger({ logDir: alsLogDir });
+    const alsQueue = createRequestQueue({ maxConcurrency: 1, minIntervalMs: 50 });
+    let alsUpstream = 0;
+    let releaseAlsFirst;
+    const alsFirstGate = new Promise((r) => { releaseAlsFirst = r; });
+    let alsDispatched;
+    const alsDispatchedReady = new Promise((r) => { alsDispatched = r; });
+    globalThis.fetch = async () => {
+      alsUpstream += 1;
+      if (alsUpstream === 1) {
+        alsDispatched();
+        await alsFirstGate;
+      }
+      return new Response(JSON.stringify({ success: true, data: { results: [] } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    let queuedErr = null;
+    let firstResult = null;
+    TOOLS.search_library.call = async () => {
+      const first = fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}' }, 'tok-als', [], { queue: alsQueue, logger: alsLogger });
+      await alsDispatchedReady;
+      const queued = fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{}' }, 'tok-als', [], { queue: alsQueue, logger: alsLogger });
+      // Emit client disconnect while queued is waiting
+      fakeRes.emit('close');
+      try {
+        await queued;
+      } catch (err) {
+        queuedErr = err;
+      }
+      releaseAlsFirst();
+      firstResult = await first;
+      return firstResult;
+    };
+    const fakeReq = {
+      method: 'POST',
+      url: '/mcp',
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_library', arguments: {} } }));
+      },
+    };
+    const fakeRes = new EventEmitter();
+    fakeRes.writableEnded = false;
+    fakeRes.destroyed = false;
+    fakeRes.writeHead = () => {};
+    fakeRes.end = () => { fakeRes.writableEnded = true; };
+    try {
+      await handler(fakeReq, fakeRes);
+    } finally {
+      TOOLS.search_library.call = origToolCall;
+    }
+    assert.ok(queuedErr && /E_CLIENT_DISCONNECTED/.test(queuedErr.message));
+    assert.deepEqual(firstResult, { results: [] });
+    assert.equal(alsUpstream, 1);
+    assert.equal(alsQueue.stats().pending, 0);
+    const alsLogFiles = readdirSync(alsLogDir);
+    assert.equal(alsLogFiles.length, 1);
+    const alsLines = readFileSync(path.join(alsLogDir, alsLogFiles[0]), 'utf8').trim().split('\n');
+    assert.equal(alsLines.length, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2-7) booking error redacted in request log, plain Cookie/Set-Cookie redacted, JSONL always valid JSON, 4000-char error cap, and network err.cause logged', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ae-r2-log-'));
+  const origFetch = globalThis.fetch;
+  try {
+    const logDir = path.join(dir, 'logs');
+    const logger = createRequestLogger({ logDir, nowMs: () => Date.parse('2026-12-23T04:00:00Z') });
+    const fastQueue = createRequestQueue({ maxConcurrency: 2, minIntervalMs: 0 });
+
+    // Plain-text Cookie / Set-Cookie and backslash-safe regexes
+    const redactedCookie = redactSecrets('Cookie: sid=abc123; theme=dark\nSet-Cookie: session=xyz987\nBearer tok\\escaped');
+    assert.equal(redactedCookie.includes('abc123'), false);
+    assert.equal(redactedCookie.includes('xyz987'), false);
+    assert.match(redactedCookie, /Cookie:\s*\[REDACTED\]/);
+    assert.match(redactedCookie, /Set-Cookie:\s*\[REDACTED\]/);
+
+    // 1. Booking write error containing meeting body/link/passcode/business_id must be sanitized via sanitizeBookingErrorForLog
+    const bookingBody = JSON.stringify({
+      data_type: 10,
+      business: 'institution',
+      business_id: 'secret_room@chatroom',
+      content: '12 月 5 日 10:00\n机密会议主题\n"季度"闭门会\nhttps://meeting.example.com/dm/secret-99?pwd=pw123\n参会密码 778899',
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({
+        success: false,
+        message: 'rejected: 机密会议主题 "季度"闭门会 https://meeting.example.com/dm/secret-99?pwd=pw123 参会密码 778899 secret_room@chatroom Cookie: sid=topsecret',
+      }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+
+    await assert.rejects(
+      fetchWithToken(BOOKING_API_PATH, { method: 'POST', body: bookingBody }, 'tok-booking', [], {
+        queue: fastQueue,
+        logger,
+        quotaType: 'write',
+      }),
+      /HTTP 400/,
+    );
+
+    // 2. Quoted/backslash JSON error body up to 4000 chars stays valid JSONL
+    const longMsg = `${'A'.repeat(2500)} "token":"should-hide" Cookie: c=secret123 \\backslash\\`;
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ success: false, message: longMsg }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    await assert.rejects(
+      fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{"query":"TSLA"}' }, 'tok-json', [], {
+        queue: fastQueue,
+        logger,
+      }),
+      /HTTP 500/,
+    );
+
+    // 3. Network error attaches err.cause code and message
+    globalThis.fetch = async () => {
+      throw Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+      });
+    };
+    await assert.rejects(
+      fetchWithToken('/summary/search/list/new', { method: 'POST', body: '{"query":"AMD"}' }, 'tok-net', [], {
+        queue: fastQueue,
+        logger,
+      }),
+      /fetch failed/,
+    );
+
+    const logFile = path.join(logDir, '2026-12-23.jsonl');
+    const rawLines = readFileSync(logFile, 'utf8').trim().split('\n');
+    assert.equal(rawLines.length, 3);
+    const parsedLines = rawLines.map((line) => JSON.parse(line)); // must not throw
+
+    // Booking line has NO meeting content/passcode/chatroom/cookie
+    const rawBooking = rawLines[0];
+    for (const secret of ['机密会议主题', '闭门会', 'secret-99', 'pw123', '778899', 'secret_room@chatroom', 'topsecret']) {
+      assert.equal(rawBooking.includes(secret), false, `booking log leaked: ${secret}`);
+    }
+
+    // Long error line keeps > 1000 chars (up to 4000) and redacts secrets while remaining valid JSON
+    assert.ok(parsedLines[1].error.length > 2000 && parsedLines[1].error.length <= 4000);
+    assert.equal(parsedLines[1].error.includes('should-hide'), false);
+    assert.equal(parsedLines[1].error.includes('secret123'), false);
+
+    // Network error line includes cause code & message
+    assert.match(parsedLines[2].error, /ECONNRESET/);
+    assert.match(parsedLines[2].error, /socket hang up/);
+  } finally {
+    globalThis.fetch = origFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upstream request count covers rotation, midway failure, and local or cached dictionaries', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ae-test-rot-count-'));
+  const origFetch = globalThis.fetch;
+  try {
+    const exp = Math.floor(Date.now() / 1000) + 90 * 86400;
+    const candidates = ['u1', 'u2'].map((uid) => {
+      const part = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+      return { userId: uid, token: `${part({ alg: 'none' })}.${part({ sub: uid, exp })}.sig`, exp, nickname: uid };
+    });
+    const saved = new Map(candidates.map((c) => [c.userId, JSON.stringify(c)]));
+    const manager = createAccountManager({
+      stateFile: path.join(dir, 'state.json'),
+      readDesktopSnapshot: () => ({ appRunning: true, candidates }),
+      keychain: {
+        save: (uid, v) => { saved.set(uid, v); return true; },
+        load: (uid) => saved.get(uid) || null,
+      },
+    });
+    const queue = createRequestQueue({ concurrency: 2, minIntervalMs: 0 });
+    const logger = createRequestLogger({ logDir: path.join(dir, 'logs') });
+    const request = (apiPath, options) => manager.executeWithFailover(
+      'search',
+      (token, _acc, secrets, ctx) => fetchWithToken(apiPath, options, token, secrets, { ...ctx, queue, logger }),
+    );
+    let sends = 0;
+    const respond = (handler) => {
+      sends = 0;
+      globalThis.fetch = async () => {
+        sends += 1;
+        const [status, body] = handler(sends);
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      };
+    };
+
+    respond(() => [200, [{ institution_id: 'inst-1', institution_name: 'Example Bank' }]]);
+    const cold = await withUpstreamRequestCount(() => listFilters({ filter_type: 'sources' }, request));
+    assert.equal(cold.count, 1);
+    const warm = await withUpstreamRequestCount(() => listFilters({ filter_type: 'sources' }, request));
+    assert.equal(warm.count, 0);
+    const local = await withUpstreamRequestCount(() => listFilters({ filter_type: 'categories' }, request));
+    assert.equal(local.count, 0);
+    assert.equal(sends, 1);
+
+    respond((n) => (n === 1
+      ? [429, { code: 429, message: 'rate limit' }]
+      : [200, { results: [], total: 0, has_next_page: false }]));
+    const rotated = await withUpstreamRequestCount(
+      () => searchLibrary({ query: 'NVDA', search_in: 'title', limit: 10 }, request),
+    );
+    assert.equal(rotated.error, undefined);
+    assert.equal(sends, 2);
+    assert.equal(rotated.count, 2);
+
+    respond((n) => (n === 1
+      ? [200, { results: [{ id: '1', title: 'PDD Q1', code: 'summary' }], total: 50, search_after: [1], has_next_page: true }]
+      : [400, { code: 400, message: 'bad request' }]));
+    const midway = await withUpstreamRequestCount(
+      () => searchLibrary({ query: 'PDD', search_in: 'title', limit: 50 }, request),
+    );
+    assert.ok(midway.error instanceof Error);
+    assert.ok(sends >= 2);
+    assert.equal(midway.count, sends);
+  } finally {
+    globalThis.fetch = origFetch;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

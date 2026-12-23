@@ -1541,7 +1541,17 @@ async def test_external_responses_strip_hidden_keys_recursively_while_internal_p
             if "RestrictedOnly" in q:
                 rows = [dict(transcript_inst_only_row)]
             else:
-                rows = [dict(transcript_pub_row)] if page_no == 1 else []
+                rows = (
+                    [dict(transcript_pub_row)]
+                    if page_no == 1
+                    else [
+                        {
+                            **transcript_pub_row,
+                            "doc_id": f"tr_meta_pub_note_{page_no}",
+                            "title": f"NVIDIA Investor Day {page_no}",
+                        }
+                    ]
+                )
             return {
                 "ok": True,
                 "status": "ok",

@@ -20,9 +20,6 @@ public_config:
 artifact_publishing:
   enabled: true
 
-widget_render:
-  enabled: false
-
 network:
   fake_ip_cidrs: []
   fake_ip_real_resolver: []

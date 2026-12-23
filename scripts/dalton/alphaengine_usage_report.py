@@ -197,18 +197,32 @@ def summarize(entries: list[dict], query_entries: list[dict] | None = None) -> d
             totals["search_calls"] += 1
             if not ok:
                 totals["search_failures"] += 1
-            raw_pages = entry.get("pages_scanned")
-            pages = (
-                int(raw_pages)
-                if isinstance(raw_pages, int) and not isinstance(raw_pages, bool) and raw_pages > 0
-                else 1
+            raw_upstream_reqs = entry.get("upstream_requests")
+            has_upstream_reqs = (
+                isinstance(raw_upstream_reqs, int)
+                and not isinstance(raw_upstream_reqs, bool)
+                and raw_upstream_reqs >= 0
             )
-            if is_upstream:
-                by_day[day]["search.upstream"] += pages
-                totals["search_upstream"] += pages
-            elif ok:
-                by_day[day]["search.cache_saved"] += 1
-                totals["search_cache_saved"] += 1
+            if has_upstream_reqs:
+                if raw_upstream_reqs > 0:
+                    by_day[day]["search.upstream"] += raw_upstream_reqs
+                    totals["search_upstream"] += raw_upstream_reqs
+                elif not is_upstream and ok:
+                    by_day[day]["search.cache_saved"] += 1
+                    totals["search_cache_saved"] += 1
+            else:
+                raw_pages = entry.get("pages_scanned")
+                pages = (
+                    int(raw_pages)
+                    if isinstance(raw_pages, int) and not isinstance(raw_pages, bool) and raw_pages > 0
+                    else 1
+                )
+                if is_upstream:
+                    by_day[day]["search.upstream"] += pages
+                    totals["search_upstream"] += pages
+                elif ok:
+                    by_day[day]["search.cache_saved"] += 1
+                    totals["search_cache_saved"] += 1
 
             query_hash = str(entry.get("query_sha256_12") or "").strip()
             if query_hash:
@@ -388,8 +402,9 @@ def _print_report(summary: dict) -> None:
         f"熔断触发 {summary.get('breaker_trips', 0)} 次）"
     )
     print(
-        "  口径：检索次数=search 类调用数；检索消耗额度=实际请求上游的检索，"
-        "含多页扫描时按 pages_scanned 计（缺省按 1）；失败次数=ok 为 false 的调用数。"
+        "  口径：检索次数=search 类调用数；检索消耗额度=实际请求上游的检索请求数"
+        "（优先取 upstream_requests，旧行无该字段时按 pages_scanned 计、缺省按 1）；"
+        "失败次数=ok 为 false 的调用数。"
     )
     print("\n按天（北京时间）：")
     if not summary["by_day"]:

@@ -44,6 +44,7 @@
   "row": {
     "builtin": "built-in",
     "account": "account",
+    "team": "team",
     "accountHint": "Installed on your account. Switching it off here affects only this workspace.",
     "userDisabled": "Disabled in Plugins",
     "toolCount_one": "{{count}} tool",
@@ -52,6 +53,7 @@
     "manageInPlugins": "Manage in Plugins",
     "removeHint": "Switch it off to stop using it here. To remove it from your account, go to Plugins.",
     "reconnectInPlugins": "Reconnect in Plugins",
+    "signInInPlugins": "Sign in from Plugins",
     "edit": "Edit",
     "testConnection": "Test connection",
     "delete": "Delete",

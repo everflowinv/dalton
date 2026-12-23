@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "dalton_dev_ecosystem": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "python",
+        "plugins/dalton_dev_ecosystem/dalton_dev_ecosystem_mcp_server.py"
+      ]
+    }
+  }
+}
