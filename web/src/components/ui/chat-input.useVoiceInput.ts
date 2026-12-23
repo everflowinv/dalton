@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isDesktopShell } from '@/lib/desktop'; // DALTON-HOOK(mobile-web)
 import { useToast } from './use-toast';
+
+// DALTON-HOOK(mobile-web): the desktop and Android apps have no speech service, and their users dictate
+// with the system or the keyboard. Android web views mark their user agent with `; wv)`.
+export function isNativeApp(): boolean {
+  return isDesktopShell() || /; wv\)/.test(navigator.userAgent);
+}
 
 // DALTON-HOOK(mobile-web): check Web Speech API availability at runtime so environments without SpeechRecognition hide the voice button
 export function isSpeechRecognitionSupported(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isNativeApp()) return false;
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 }
 
