@@ -72,6 +72,7 @@ PUBLIC_MIGRATED_SOURCE_DIRS: tuple[str, ...] = (
     "plugins/dalton_sec",
     "plugins/dalton_macro",
     "plugins/dalton_discord_history",
+    "plugins/dalton_company_signals",
 )
 
 # The shared deny list, plus `everflow_only.txt`, which ships in the git archive and is
