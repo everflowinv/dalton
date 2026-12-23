@@ -2286,8 +2286,6 @@ async def test_channel_settings_colleague_shared_vs_unauthorized(
                         "user_id": "u-bob",
                         "name": "Bob RW Workspace",
                         "shared": True,
-                        "web_access": "rw",
-                        "access": "rw",
                     },
                 ],
             }
@@ -9372,9 +9370,9 @@ async def _run_discord_native_real_postgres_assertions(
                     await cur.execute(
                         """
                         INSERT INTO dalton_workspace_sharing (
-                            workspace_id, cos_access, web_access, updated_by, updated_at
+                            workspace_id, shared, updated_by, updated_at
                         )
-                        VALUES (%s, 'rw', 'rw', %s, NOW())
+                        VALUES (%s, TRUE, %s, NOW())
                         """,
                         (shared_wid, bob_uid),
                     )
@@ -9697,7 +9695,7 @@ async def _run_discord_native_real_postgres_assertions(
                 await cur.execute(
                     """
                     UPDATE dalton_workspace_sharing
-                    SET web_access = 'hidden', cos_access = 'hidden'
+                    SET shared = FALSE
                     WHERE workspace_id = %s
                     """,
                     (ws_macro,),
@@ -9756,7 +9754,7 @@ async def _run_discord_native_real_postgres_assertions(
                 await cur.execute(
                     """
                     UPDATE dalton_workspace_sharing
-                    SET web_access = 'hidden', cos_access = 'hidden'
+                    SET shared = FALSE
                     WHERE workspace_id = %s
                     """,
                     (ws_amb_2,),
@@ -9809,7 +9807,7 @@ async def _run_discord_native_real_postgres_assertions(
                 await cur.execute(
                     """
                     UPDATE dalton_workspace_sharing
-                    SET web_access = 'hidden', cos_access = 'hidden'
+                    SET shared = FALSE
                     WHERE workspace_id = %s
                     """,
                     (ws_amb_1,),
@@ -9950,7 +9948,7 @@ async def _run_discord_native_real_postgres_assertions(
                 await cur.execute(
                     """
                     UPDATE dalton_workspace_sharing
-                    SET web_access = 'rw', cos_access = 'rw', updated_at = NOW()
+                    SET shared = TRUE, updated_at = NOW()
                     WHERE workspace_id = %s
                     """,
                     (ws_macro,),
@@ -10069,13 +10067,13 @@ async def _run_discord_native_real_postgres_assertions(
                 )
                 bob_same_scope_before = dict(await cur.fetchone())
 
-        # Step 3: Revoke write access on `ws_macro` (`web_access = 'hidden'`, `cos_access = 'hidden'`)
+        # Step 3: Revoke write access on `ws_macro` (`shared = FALSE`)
         async with pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
                     UPDATE dalton_workspace_sharing
-                    SET web_access = 'hidden', cos_access = 'hidden', updated_at = NOW()
+                    SET shared = FALSE, updated_at = NOW()
                     WHERE workspace_id = %s
                     """,
                     (ws_macro,),

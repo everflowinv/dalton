@@ -28,7 +28,7 @@ from tests.integration.dalton._isolated_migration_db import async_isolated_dalto
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_d093_upgrade_backfill_double_write_and_downgrade(
+async def test_d093_upgrade_backfill_switch_and_downgrade(
     test_db_uri: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with async_isolated_dalton_db(
@@ -123,7 +123,7 @@ async def test_d093_upgrade_backfill_double_write_and_downgrade(
             assert got[ws_unbound] is False
             assert got[ws_alias_home] is False
 
-            # Double-write via upsert_workspace_sharing against the isolated DB
+            # Switch sharing via upsert_workspace_sharing against the isolated DB
             @asynccontextmanager
             async def _iso_conn(conn=None):
                 if conn is not None:
@@ -138,14 +138,10 @@ async def test_d093_upgrade_backfill_double_write_and_downgrade(
                 create_autospec(dalton_sharing.get_db_connection, side_effect=_iso_conn),
             ):
                 await dalton_sharing.upsert_workspace_sharing(
-                    ws_normal_ro, web_access="rw", updated_by=owner
-                )
-                # Legacy request with only cos_access does NOT open sharing (sets shared=FALSE)
-                await dalton_sharing.upsert_workspace_sharing(
-                    ws_normal_ro, cos_access="rw", updated_by=owner
+                    ws_normal_ro, shared=True, updated_by=owner
                 )
                 await dalton_sharing.upsert_workspace_sharing(
-                    ws_normal_rw, web_access="hidden", updated_by=owner
+                    ws_normal_rw, shared=False, updated_by=owner
                 )
 
             with psycopg.connect(iso_dsn, autocommit=True, row_factory=dict_row) as conn:
@@ -159,7 +155,7 @@ async def test_d093_upgrade_backfill_double_write_and_downgrade(
                         ([ws_normal_ro, ws_normal_rw],),
                     )
                     updated = {r["workspace_id"]: r["shared"] for r in cur.fetchall()}
-            assert updated[ws_normal_ro] is False
+            assert updated[ws_normal_ro] is True
             assert updated[ws_normal_rw] is False
 
             # Downgrade d093 -> d092 drops the column cleanly

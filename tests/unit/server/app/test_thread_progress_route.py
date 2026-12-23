@@ -184,7 +184,7 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},  # DALTON-HOOK(colleague-sharing)
+            return_value={"shared": True},  # DALTON-HOOK(colleague-sharing)
         ),
     )
     monkeypatch.setattr(
@@ -289,7 +289,7 @@ async def test_unauthorized_user_is_refused_threads_progress_under_dalton_sharin
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"web_access": "hidden", "cos_access": "hidden"},
+            return_value={"shared": False},
         ),
     )
     monkeypatch.setattr(registry, "thread_jobs", jobs_stub)

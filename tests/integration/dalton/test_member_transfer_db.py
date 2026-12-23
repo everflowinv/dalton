@@ -403,11 +403,11 @@ async def test_transfer_db_hands_data_to_admin_and_opens_only_what_it_should(
     assert ws[s.own_ws]["sandbox_id"] is None
     (home_sharing,) = await _fetch(
         live_conn,
-        "SELECT cos_access, web_access FROM dalton_workspace_sharing"
+        "SELECT shared FROM dalton_workspace_sharing"
         " WHERE workspace_id = %s::uuid",
         (s.home,),
     )
-    assert (home_sharing["cos_access"], home_sharing["web_access"]) == ("hidden", "hidden")
+    assert home_sharing["shared"] is False
     assert (ws[s.home]["user_id"], ws[s.home]["name"], ws[s.home]["status"]) == (
         s.admin,
         "Dana - Home",

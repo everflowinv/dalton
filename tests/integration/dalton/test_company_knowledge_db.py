@@ -130,8 +130,8 @@ async def kb_env(monkeypatch: pytest.MonkeyPatch, patched_get_db_connection):
             )
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, shared, web_access, cos_access, updated_by)
-                VALUES (%s, TRUE, 'rw', 'rw', %s)
+                INSERT INTO dalton_workspace_sharing (workspace_id, shared, updated_by)
+                VALUES (%s, TRUE, %s)
                 """,
                 (ws_id, u_int1),
             )

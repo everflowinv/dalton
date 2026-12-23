@@ -1074,7 +1074,7 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         orig_get_ws_sharing = sharing_mod.get_workspace_sharing
         ws_sharing_mock = create_autospec(
             orig_get_ws_sharing,
-            return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
+            return_value={"shared": False},
         )
         monkeypatch.setattr(sharing_mod, "get_workspace_sharing", ws_sharing_mock)
 
@@ -1108,7 +1108,7 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         assert comp_other_rows == []
 
         # Case 2: shared colleague workspace (shared=True) -> caller's colleague thread is readable.
-        ws_sharing_mock.return_value = {"shared": True, "web_access": "rw", "cos_access": "rw"}
+        ws_sharing_mock.return_value = {"shared": True}
         with (
             patch("src.server.database.automation_executions.get_db_connection", new=get_conn),
             patch("src.server.database.pool.get_db_connection", new=get_conn),

@@ -151,8 +151,7 @@ def _patch_sharing_env(
     monkeypatch: pytest.MonkeyPatch,
     ws_map: dict[str, dict[str, Any]],
     *,
-    cos_access: str = "rw",
-    web_access: str = "ro",
+    shared: bool = True,
     pm_ids: tuple[str, ...] = (),
 ) -> None:
     """Wire sharing & auth helpers so ``OWNER_ID`` shares normal workspaces to ``COLLEAGUE_ID``."""
@@ -211,9 +210,7 @@ def _patch_sharing_env(
             sharing_mod.get_workspace_sharing,
             return_value={
                 "workspace_id": NORMAL_WS_ID,
-                "shared": cos_access == "rw" or web_access == "rw",
-                "cos_access": cos_access,
-                "web_access": web_access,
+                "shared": bool(shared),
                 "updated_by": OWNER_ID,
                 "updated_at": None,
             },
@@ -394,7 +391,7 @@ class TestHomeStandInRefusal:
             CUR_WS_ID: COLLEAGUE_CUR_WS_ROW,
             HOME_WS_ID: COLLEAGUE_HOME_ROW,
         }
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="rw")
+        _patch_sharing_env(monkeypatch, ws_map, shared=True)
 
         monkeypatch.setattr(
             persistence_file_mod.FilePersistenceService,
@@ -751,7 +748,7 @@ class TestHomeStandInRefusal:
             STAND_IN_WS_ID: STAND_IN_WS_ROW,
             NORMAL_WS_ID: NORMAL_SHARED_WS_ROW,
         }
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="hidden")
+        _patch_sharing_env(monkeypatch, ws_map, shared=True)
 
         # Partial dict omitting "config" must query DB and still return 404 (not assume non-stand-in)
         partial_stand_in = {
@@ -819,7 +816,7 @@ class TestHomeStandInRefusal:
         orig_get_sharing = sharing_mod.get_workspace_sharing
 
         # 1) Refetch returns None (deleted workspace) -> uniform 404, not authorized
-        _patch_sharing_env(monkeypatch, {}, cos_access="rw", web_access="rw")
+        _patch_sharing_env(monkeypatch, {}, shared=True)
         with pytest.raises(HTTPException) as exc_gone:
             await sharing_mod.require_workspace_access(partial_ws, COLLEAGUE_ID)
         assert exc_gone.value.status_code == 404
@@ -834,8 +831,6 @@ class TestHomeStandInRefusal:
                 return_value={
                     "workspace_id": NORMAL_WS_ID,
                     "shared": False,
-                    "cos_access": "hidden",
-                    "web_access": "hidden",
                     "updated_by": OWNER_ID,
                     "updated_at": None,
                 },
@@ -894,7 +889,7 @@ class TestHomeStandInRefusal:
         ws_map = {STAND_IN_WS_ID: STAND_IN_WS_ROW}
         orig_sharing_enabled = sharing_mod._sharing_auth_enabled
         orig_supabase_enabled = dalton_settings_mod.is_dalton_supabase_auth_enabled
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="rw")
+        _patch_sharing_env(monkeypatch, ws_map, shared=True)
         # Keep Supabase auth ON, turn colleague sharing OFF
         monkeypatch.setattr(
             sharing_mod,
@@ -1071,7 +1066,7 @@ class TestUnifiedSensitivePathFilter:
             CUR_WS_ID: COLLEAGUE_CUR_WS_ROW,
             HOME_WS_ID: COLLEAGUE_HOME_ROW,
         }
-        _patch_sharing_env(monkeypatch, ws_map, cos_access="rw", web_access="rw")
+        _patch_sharing_env(monkeypatch, ws_map, shared=True)
 
         tree = [
             {"path": "reports/q3.md"},

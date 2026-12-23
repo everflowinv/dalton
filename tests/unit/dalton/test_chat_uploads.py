@@ -942,7 +942,7 @@ def upload_env(monkeypatch: pytest.MonkeyPatch):
         if ws is None or ws.get("status") == "deleted":
             raise HTTPException(status_code=404, detail="Workspace not found")
         if str(ws["user_id"]) != str(user_id):
-            if ws.get("web_access") == "rw" and user_id in (ws.get("colleagues") or ()):
+            if ws.get("shared") and user_id in (ws.get("colleagues") or ()):
                 return ws
             raise HTTPException(status_code=403, detail="Forbidden")
         return ws
@@ -3231,7 +3231,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
         "workspace_id": ws_id,
         "user_id": owner_id,
         "status": "running",
-        "web_access": "rw",
+        "shared": True,
         "colleagues": {colleague_id},
     }
 
@@ -3252,7 +3252,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
     upload_part_spy.reset_mock()
 
     # 1. Revoke write access BEFORE part call -> 403, zero MinIO calls
-    upload_env["workspaces"][ws_id]["web_access"] = "ro"
+    upload_env["workspaces"][ws_id]["shared"] = False
     with pytest.raises(HTTPException) as pre_exc:
         await svc.receive_chat_upload_part(
             upload_id=up_pre["upload_id"],
@@ -3265,7 +3265,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
     assert upload_part_spy.call_count == 0
 
     # 2. Restore rw, block on semaphore, revoke WHILE waiting for slot -> 403, zero MinIO calls
-    upload_env["workspaces"][ws_id]["web_access"] = "rw"
+    upload_env["workspaces"][ws_id]["shared"] = True
     sem = asyncio.Semaphore(1)
     monkeypatch.setattr(svc, "_PART_UPLOAD_SEMAPHORE", sem)
     await sem.acquire()
@@ -3279,7 +3279,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
         )
     )
     await asyncio.sleep(0.02)
-    upload_env["workspaces"][ws_id]["web_access"] = "ro"
+    upload_env["workspaces"][ws_id]["shared"] = False
     sem.release()
     with pytest.raises(HTTPException) as slot_exc:
         await slot_task
@@ -3287,7 +3287,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
     assert upload_part_spy.call_count == 0
 
     # 3. Restore rw, revoke MID-STREAM while reading slow body -> 403, zero MinIO calls, slot freed
-    upload_env["workspaces"][ws_id]["web_access"] = "rw"
+    upload_env["workspaces"][ws_id]["shared"] = True
     chunk1_read = asyncio.Event()
     proceed_chunk2 = asyncio.Event()
 
@@ -3308,7 +3308,7 @@ async def test_part_upload_rechecks_live_workspace_write_permission_before_slot_
         )
     )
     await asyncio.wait_for(chunk1_read.wait(), timeout=2.0)
-    upload_env["workspaces"][ws_id]["web_access"] = "ro"
+    upload_env["workspaces"][ws_id]["shared"] = False
     proceed_chunk2.set()
     with pytest.raises(HTTPException) as mid_exc:
         await mid_task
@@ -5753,9 +5753,9 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
        upload solely because error='explicit_delete_pending' and >5 minutes elapsed; recovery stays
        blocked until confirmed deletion retires the upload.
     2. With Dalton Supabase auth enabled and colleague dispatch disabled, a shared writer
-       (web_access='rw') can delete both ordinary workspace files and retained chat attachments via
+       (shared=True) can delete both ordinary workspace files and retained chat attachments via
        delete_workspace_files (and clear fences via abort_delete_workspace_chat_uploads on rm failure),
-       while read-only (web_access='ro') and hidden (web_access='hidden') callers are denied and
+       while unshared (shared=False) callers are denied and
        upload admission / conversation dispatch remain blocked for non-owners."""
     from pathlib import Path
 
@@ -5978,12 +5978,9 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
     async def _fake_get_ws_sharing(target_ws_id: str, *, conn: Any = None) -> dict[str, Any]:
         del conn
         assert target_ws_id == ws_id
-        lvl = "rw" if current_shared else "hidden"
         return {
             "workspace_id": ws_id,
             "shared": current_shared,
-            "web_access": lvl,
-            "cos_access": lvl,
         }
 
     monkeypatch.setattr(

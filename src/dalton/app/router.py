@@ -1142,18 +1142,7 @@ async def list_team_workspaces_endpoint(
 
     from src.dalton.sharing import list_team_workspaces
 
-    raw_members = await list_team_workspaces(user_id)
-    _legacy_ws_keys = ("web_access", "cos_access", "access", "read_only")
-    members = [
-        {
-            **member,
-            "workspaces": [
-                {k: v for k, v in ws.items() if k not in _legacy_ws_keys}
-                for ws in member.get("workspaces") or []
-            ],
-        }
-        for member in raw_members
-    ]
+    members = await list_team_workspaces(user_id)
     # The sidebar hides the whole "团队" section for external members.
     caller_tier = await get_user_tier(user_id)
     return {

@@ -79,11 +79,7 @@ def is_former_home_row(workspace: Mapping[str, Any] | None) -> bool:
     config = (workspace or {}).get("config")
     return isinstance(config, Mapping) and bool(config.get(FORMER_HOME_KEY))
 
-VALID_ACCESS_LEVELS: frozenset[str] = frozenset({"rw", "ro", "hidden"})
-
 DEFAULT_SHARED: bool = False
-DEFAULT_COS_ACCESS: str = "hidden"
-DEFAULT_WEB_ACCESS: str = "hidden"
 
 # Tracking on an external member's workspace stays under the owner's control:
 # other members, admins included, may read it but never change it.
@@ -199,29 +195,19 @@ def _sharing_payload_from_row(
     workspace_id: str,
     row: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Build sharing payload strictly from the single ``shared`` boolean column.
-
-    Legacy ``cos_access`` / ``web_access`` keys are derived from ``shared``
-    (``'rw'`` when shared, ``'hidden'`` when not) so existing API consumers
-    work until the single-switch UI lands.
-    """
+    """Build sharing payload strictly from the single ``shared`` boolean column."""
     if not row:
         return {
             "workspace_id": workspace_id,
             "shared": DEFAULT_SHARED,
-            "cos_access": DEFAULT_COS_ACCESS,
-            "web_access": DEFAULT_WEB_ACCESS,
             "updated_by": None,
             "updated_at": None,
         }
     shared = bool(row.get("shared", DEFAULT_SHARED))
-    level = "rw" if shared else "hidden"
     updated_at = row.get("updated_at")
     return {
         "workspace_id": str(row.get("workspace_id") or workspace_id),
         "shared": shared,
-        "cos_access": level,
-        "web_access": level,
         "updated_by": row.get("updated_by"),
         "updated_at": (
             updated_at.isoformat()
@@ -236,9 +222,9 @@ async def get_workspace_sharing(
     *,
     conn: Any = None,
 ) -> dict[str, Any]:
-    """Fetch ``shared`` (plus derived legacy keys) from ``dalton_workspace_sharing``.
+    """Fetch ``shared`` from ``dalton_workspace_sharing``.
 
-    Missing row returns ``shared=False`` (``cos_access='hidden'``, ``web_access='hidden'``).
+    Missing row returns ``shared=False``.
     """
     cleaned_ws = str(workspace_id or "").strip()
     if not cleaned_ws:
@@ -326,53 +312,15 @@ async def get_workspaces_sharing_batch(
 async def upsert_workspace_sharing(
     workspace_id: str,
     *,
-    shared: bool | None = None,
-    cos_access: str | None = None,
-    web_access: str | None = None,
+    shared: bool,
     updated_by: str,
 ) -> dict[str, Any]:
-    """Insert or update ``dalton_workspace_sharing`` with dual-write to legacy columns.
-
-    Accepts either ``shared`` (preferred) or legacy ``web_access`` / ``cos_access``.
-    Writes ``shared`` plus ``web_access = 'rw'|'hidden'`` and ``cos_access = 'rw'|'hidden'``
-    so rollback to the previous release keeps sharing scope consistent.
-    """
+    """Insert or update ``dalton_workspace_sharing.shared`` for ``workspace_id``."""
     cleaned_ws = str(workspace_id or "").strip()
     if not cleaned_ws:
         raise HTTPException(status_code=400, detail="workspace_id is required")
 
-    if shared is None and cos_access is None and web_access is None:
-        raise HTTPException(
-            status_code=400,
-            detail="At least one of shared, web_access, or cos_access must be provided",
-        )
-
-    cleaned_cos: str | None = None
-    if cos_access is not None:
-        cleaned_cos = str(cos_access).strip().lower()
-        if cleaned_cos not in VALID_ACCESS_LEVELS:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid cos_access '{cos_access}'; must be one of rw, ro, hidden",
-            )
-
-    cleaned_web: str | None = None
-    if web_access is not None:
-        cleaned_web = str(web_access).strip().lower()
-        if cleaned_web not in VALID_ACCESS_LEVELS:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid web_access '{web_access}'; must be one of rw, ro, hidden",
-            )
-
-    if shared is not None:
-        eff_shared = bool(shared)
-    elif cleaned_web is not None:
-        eff_shared = cleaned_web == "rw"
-    else:
-        eff_shared = False
-
-    dual_level = "rw" if eff_shared else "hidden"
+    eff_shared = bool(shared)
     cleaned_updated_by = (updated_by or "").strip() or None
 
     async with get_db_connection() as conn:
@@ -382,12 +330,10 @@ async def upsert_workspace_sharing(
                     """
                     WITH ins AS (
                         INSERT INTO dalton_workspace_sharing (
-                            workspace_id, cos_access, web_access, shared, updated_by, updated_at
+                            workspace_id, shared, updated_by, updated_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, NOW())
+                        VALUES (%s, %s, %s, NOW())
                         ON CONFLICT (workspace_id) DO UPDATE SET
-                            cos_access = EXCLUDED.cos_access,
-                            web_access = EXCLUDED.web_access,
                             shared = EXCLUDED.shared,
                             updated_by = EXCLUDED.updated_by,
                             updated_at = NOW()
@@ -405,8 +351,6 @@ async def upsert_workspace_sharing(
                     """,
                     (
                         cleaned_ws,
-                        dual_level,
-                        dual_level,
                         eff_shared,
                         cleaned_updated_by,
                     ),
@@ -417,8 +361,6 @@ async def upsert_workspace_sharing(
         return {
             "workspace_id": cleaned_ws,
             "shared": eff_shared,
-            "cos_access": dual_level,
-            "web_access": dual_level,
             "updated_by": cleaned_updated_by,
             "updated_at": None,
         }
@@ -1879,10 +1821,6 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
             "status": row.get("status") or "stopped",
             "is_home": False,
             "shared": True,
-            "web_access": "rw",
-            "cos_access": "rw",
-            "access": "rw",
-            "read_only": False,
             "updated_at": (
                 updated_at.isoformat()
                 if hasattr(updated_at, "isoformat")

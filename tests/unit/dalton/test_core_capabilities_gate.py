@@ -1155,8 +1155,6 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_ws_on.status_code == 200
         assert resp_ws_on.json()["shared"] is True
         assert resp_ws_on.json()["can_edit"] is True
-        assert "web_access" not in resp_ws_on.json()
-        assert "cos_access" not in resp_ws_on.json()
 
     def test_capabilities_endpoint_in_core_and_everflow(
         self,

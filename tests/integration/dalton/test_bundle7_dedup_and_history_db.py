@@ -821,7 +821,7 @@ async def test_e2_web_cross_user_concurrent_alias_same_ticker_real_postgres_crea
         assert sorted([resp_a.status_code, resp_b.status_code]) == [201, 409]
         winner_resp = resp_a if resp_a.status_code == 201 else resp_b
         conflict_resp = resp_b if resp_b.status_code == 409 else resp_a
-        # Default sharing for new workspaces is web_access='hidden': colleague
+        # Default sharing for new workspaces is shared=False: colleague
         # matches report can_read=False and omit workspace_id.
         detail_1 = conflict_resp.json()["detail"]
         assert detail_1["code"] == "company_workspace_exists"
@@ -1301,10 +1301,10 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
         async with conn.cursor() as cur:
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, web_access, cos_access, shared, updated_by)
-                VALUES (%s::uuid, 'hidden', 'hidden', FALSE, %s)
+                INSERT INTO dalton_workspace_sharing (workspace_id, shared, updated_by)
+                VALUES (%s::uuid, FALSE, %s)
                 ON CONFLICT (workspace_id) DO UPDATE
-                SET web_access = 'hidden', cos_access = 'hidden', shared = FALSE, updated_by = EXCLUDED.updated_by
+                SET shared = FALSE, updated_by = EXCLUDED.updated_by
                 """,
                 (ws_b_id, uid_b),
             )

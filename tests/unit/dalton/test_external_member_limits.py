@@ -117,12 +117,9 @@ _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 def _set_sharing(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    shared: bool | None = None,
-    cos_access: str = "hidden",
-    web_access: str = "hidden",
+    shared: bool = False,
 ) -> None:
-    is_shared = (web_access == "rw" or cos_access == "rw") if shared is None else bool(shared)
-    lvl = "rw" if is_shared else "hidden"
+    is_shared = bool(shared)
 
     async def _fake_get_sharing(
         workspace_id: str, *, conn: Any = None
@@ -130,8 +127,6 @@ def _set_sharing(
         return {
             "workspace_id": workspace_id,
             "shared": is_shared,
-            "cos_access": lvl,
-            "web_access": lvl,
             "updated_by": "u-richard",
             "updated_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
         }
@@ -278,7 +273,7 @@ class TestIsolationMatrix:
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         meta_mock = create_autospec(
             dalton_sharing.conv_db.get_thread_auth_meta,
             return_value={
@@ -361,7 +356,7 @@ class TestIsolationMatrix:
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
@@ -427,8 +422,7 @@ def _list_rows() -> list[dict[str, Any]]:
             "user_id": "u-richard",
             "owner_name": "Richard Lu",
             "owner_email": "richard.lu@dalton.test",
-            "web_access": "rw",
-            "cos_access": "rw",
+            "shared": True,
         },
         {
             **base,
@@ -436,8 +430,7 @@ def _list_rows() -> list[dict[str, Any]]:
             "user_id": "u-richard",
             "owner_name": "Richard Lu",
             "owner_email": "richard.lu@dalton.test",
-            "web_access": "hidden",
-            "cos_access": "hidden",
+            "shared": False,
         },
         {
             **base,
@@ -445,8 +438,7 @@ def _list_rows() -> list[dict[str, Any]]:
             "user_id": "u-ext",
             "owner_name": "Alice (external)",
             "owner_email": "alice01@team.dalton.local",
-            "web_access": "rw",
-            "cos_access": "rw",
+            "shared": True,
         },
         {
             **base,
@@ -454,8 +446,7 @@ def _list_rows() -> list[dict[str, Any]]:
             "user_id": "u-ext",
             "owner_name": "Alice (external)",
             "owner_email": "alice01@team.dalton.local",
-            "web_access": "hidden",
-            "cos_access": "hidden",
+            "shared": False,
         },
     ]
 
@@ -485,8 +476,6 @@ class TestTeamWorkspaceListIsolation:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
         rows = _list_rows()
-        for r in rows:
-            r["shared"] = r.get("web_access") == "rw"
         _fake_list_db(monkeypatch, rows)
 
         members = await dalton_sharing.list_team_workspaces(caller)
@@ -571,7 +560,7 @@ class TestSharingSettingsEndpoints:
     ) -> None:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
@@ -593,7 +582,7 @@ class TestSharingSettingsEndpoints:
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
@@ -614,7 +603,7 @@ class TestSharingSettingsEndpoints:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="ro")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard")
         ws_get_mock = create_autospec(
             dalton_sharing.ws_db.get_workspace, return_value=ws
@@ -977,8 +966,6 @@ class TestUnknownOwnerTier:
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
                 "shared": True,
-                "web_access": "rw",
-                "cos_access": "rw",
             },
             {
                 "workspace_id": "ws-no-email",
@@ -992,8 +979,6 @@ class TestUnknownOwnerTier:
                 "owner_name": None,
                 "owner_email": None,
                 "shared": True,
-                "web_access": "rw",
-                "cos_access": "rw",
             },
         ]
         _enable_dalton_auth(monkeypatch)
@@ -1181,7 +1166,7 @@ class TestTrackingExternalOwned:
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
         # Internal-owned workspaces fall through to the sharing row lookup.
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id=owner)
         monkeypatch.setattr(
             dalton_sharing.ws_db,
@@ -1310,7 +1295,7 @@ class TestSingleOwnerClassificationPerRequest:
 
         _enable_dalton_auth(monkeypatch)
         _admit_team_members(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-ext")
         monkeypatch.setattr(
             dalton_sharing.ws_db,
@@ -1600,19 +1585,16 @@ class TestCosForeignWorkspaceThreadIsolation:
             ),
         )
 
-        # External workspace has legacy web_access='rw' (still denied!); internal colleague Richard's shared flag is toggled.
+        # External workspace is always denied; internal colleague Richard's shared flag is toggled.
         colleague_shared_state = {colleague_ws_id: True}
 
         async def _fake_get_sharing(
             workspace_id: str, *, conn: Any = None
         ) -> dict[str, Any]:
             is_shared = colleague_shared_state.get(str(workspace_id), False)
-            lvl = "rw" if is_shared else "hidden"
             return {
                 "workspace_id": workspace_id,
                 "shared": is_shared,
-                "cos_access": lvl,
-                "web_access": lvl,
                 "updated_by": "u-richard",
                 "updated_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
             }
@@ -1934,10 +1916,6 @@ class TestCosForeignWorkspaceThreadIsolation:
                         "name": "Richard Colleague WS",
                         "status": "running",
                         "shared": True,
-                        "access": "rw",
-                        "cos_access": "rw",
-                        "web_access": "rw",
-                        "read_only": False,
                     }
                 ]
             return []
