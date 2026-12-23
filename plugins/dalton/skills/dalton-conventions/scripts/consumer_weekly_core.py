@@ -1,8 +1,7 @@
 """Shared radar, priced-in, relative 13-week position, and checkpoint logic.
 
-Imported by both ``dalton-china-consumer-weekly`` and
-``dalton-global-consumer-weekly`` so peer grouping, suspension handling,
-expectation gating, and checkpoint accounting share one source of truth.
+Imported by the consumer-sector weekly skills so peer grouping, suspension
+handling, expectation gating, and checkpoint accounting share one source of truth.
 """
 
 from __future__ import annotations
