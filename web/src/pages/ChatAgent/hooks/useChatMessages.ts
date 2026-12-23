@@ -3147,9 +3147,6 @@ export function useChatMessages(
       return steered;
     }
 
-    // DALTON-HOOK(multi-sender): the owner's new message ends a colleague's paused turn, so its question no longer holds the composer
-    if (pendingInterrupt) { pause.clear(); clearActiveTurnHold(); }
-
     // Store model options so HITL resume can forward them
     lastModelOptionsRef.current = { model: model || null, reasoningEffort: reasoningEffort || null, fastMode: fastMode ?? null };
 
@@ -3356,6 +3353,8 @@ export function useChatMessages(
           if (event.event !== 'steering_accepted') {
             turnModelTrackerRef.current.clearKey(requestKey);
             confirmActiveTurnModel();
+            // DALTON-HOOK(multi-sender): the started run ends a colleague's paused turn; a send that never started leaves its question standing
+            if (pause.current()) { pause.clear(); clearActiveTurnHold(); }
           }
         }
         // Only a run of this send's own spends what the hint said, and its

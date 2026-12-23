@@ -158,5 +158,28 @@ describe('useChatMessages: a question this view shows, and another run of its th
     expect(mockSendStream).toHaveBeenCalledTimes(2);
     expect(hook.result.current.pendingInterrupt).toBeNull();
   });
+
+  it("keeps a colleague's question when the owner's message is refused before a run starts", async () => {
+    mockReplay.mockImplementation(replayPausedOn('run-1'));
+    mockStatus.mockResolvedValue({
+      ...threadStatus({ can_reconnect: false, status: 'running', latest_turn_index: 0 }),
+      run_id: 'run-1',
+      can_send: true,
+      active_turn_sender: { user_id: 'u-colleague', name: 'Alice' },
+    });
+    const hook = renderHookWithProviders(() => useChatMessages('ws', 'th-1'));
+    await settleMountEffect();
+    await waitFor(() => expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1'));
+
+    mockSendStream.mockRejectedValue(Object.assign(new Error('refused'), { status: 403 }));
+    await act(async () => {
+      await hook.result.current.handleSendMessage('never mind, use green');
+      await flush();
+    });
+
+    expect(mockSendStream).toHaveBeenCalled();
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+    expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
+  });
   // DALTON-HOOK(multi-sender): end
 });
