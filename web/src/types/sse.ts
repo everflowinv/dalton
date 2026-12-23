@@ -8,6 +8,7 @@ import type {
   OrderSummary,
 } from './orders';
 import type { ArtifactCommentsShown, ReportSource, ThreadOrigin } from './api';
+import type { SentCard } from '@/lib/chatContext/contextSnapshot';
 import type { MarketTargetNotice } from '@/pages/ChatAgent/session/wakeupEvents';
 import type { WakeNotice } from './wakeups';
 
@@ -327,6 +328,8 @@ export interface DeliveredSteer {
   artifact_comments?: ArtifactCommentsShown;
   // DALTON-HOOK(chat-large-upload): verified attachment metadata carried on steered deliveries
   attachments?: Attachment[];
+  /** The cards sent with it. */
+  widget_contexts?: SentCard[];
   report_source?: never;
   market_alert?: never;
   wakeup?: never;

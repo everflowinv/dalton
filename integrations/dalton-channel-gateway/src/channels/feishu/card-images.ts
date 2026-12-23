@@ -72,7 +72,7 @@ const DOWNLOAD_TICKET_URL_RE =
 const PUBLIC_SHARED_URL_RE =
   /(?:https?:\/\/[^\s"'<>()`]+)?\/api\/v1\/public\/shared\/[^/?#\s"'()<>`]+(?:\/[^\s"'<>()`]*)?/gi;
 const CAPABILITY_PATH_RE =
-  /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|pairings|api\/v1\/oauth\/mcp\/consent)\/)[^/?#\s"'()<>`]+/gi;
+  /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|shared-with-me|drive-pages|pairings|api\/v1\/oauth\/mcp\/consent)\/)[^/?#\s"'()<>`]+/gi;
 const QUERY_STRING_RE = /\?([^\s"'<>()`#]+)/g;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

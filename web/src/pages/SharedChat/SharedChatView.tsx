@@ -21,6 +21,8 @@ import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggl
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useShareInApp } from './shareInApp';
 import { Trans, useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
 import { toast } from '@/components/ui/use-toast';
 import {
@@ -395,6 +397,7 @@ export default function SharedChatView({
   const filePanelTargetSeq = useRef(0);
   const { isLoggedIn, isInitialized: authInitialized } = useAuth();
   const isMobile = useIsMobile();
+  const inApp = useShareInApp();
   const [rightPanelWidth, setRightPanelWidth] = useState(750);
   // What the panel has in front: a pack's tab with a floor (a chart) holds the divider there.
   const [panelTabKind, setPanelTabKind] = useState<TabKindName | null>(null);
@@ -799,13 +802,15 @@ export default function SharedChatView({
     e.preventDefault();
     isDraggingRef.current = true;
     const startX = e.clientX;
-    const startWidth = rightPanelWidth;
+    // The view's own width: in the app the sidebar takes some of the window's.
+    const cap = e.currentTarget.parentElement!.clientWidth * panelMaxRatio;
+    const startWidth = Math.min(rightPanelWidth, cap);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startX - moveEvent.clientX;
       // The floor goes in before the cap so a narrow window still wins.
-      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), window.innerWidth * panelMaxRatio));
+      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), cap));
       setRightPanelWidth(newWidth);
     };
 
@@ -865,24 +870,24 @@ export default function SharedChatView({
     <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
       // DALTON-HOOK(mobile-web): use dynamic viewport height across mobile and tablet browsers so Safari toolbar never covers the footer
-      className="pf-shell relative flex w-full overflow-hidden h-dvh"
+      className={cn('pf-shell relative flex w-full overflow-hidden', inApp ? 'h-full' : 'h-dvh')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {/* Left Side: Topbar + Chat Window — identical structure to ChatView,
           inert and isolated under an expanded panel as there. */}
       <div className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')} inert={panelExpanded}>
         {/* Top bar — matches ChatView's top bar exactly */}
-        <div className={cn('flex items-center justify-between py-2 border-b min-w-0 shrink-0', isMobile ? 'px-2.5 gap-2' : 'px-4')} style={{ borderColor: 'var(--color-border-muted)' }}>
+        <div data-chrome={inApp ? 'drag' : undefined} className={cn('flex items-center justify-between py-2 border-b min-w-0 shrink-0', isMobile ? 'px-2.5 gap-2' : 'px-4')} style={{ borderColor: 'var(--color-border-muted)' }}>
           <div className={cn('flex items-center min-w-0', isMobile ? 'gap-2 flex-1' : 'gap-4 shrink')}>
             {/* DALTON-HOOK(i18n): localize shared conversation header labels */}
-            <Link
+            {inApp ? <SidebarReveal titlebar /> : <Link
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
               title={t('publish:sharedChat.backToBrand')}
             >
               <ArrowLeft className="h-5 w-5" />
-            </Link>
+            </Link>}
             {/* DALTON-HOOK(mobile-web): min-w-0 allows long workspace titles to truncate without pushing the file button off-screen */}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate min-w-0" style={{ color: 'var(--color-text-primary)' }}>
               {metadata.workspace_name || normalizeSharedThreadTitle(metadata.title) || t('publish:sharedChat.defaultTitle')}
@@ -1064,7 +1069,7 @@ export default function SharedChatView({
           {!panelExpanded && <div className="chat-split-divider" onMouseDown={handleDividerMouseDown} />}
           <div
             className={panelExpanded ? 'absolute inset-0 z-10' : 'shrink-0'}
-            style={panelExpanded ? undefined : { width: rightPanelWidth }}
+            style={panelExpanded ? undefined : { width: rightPanelWidth, maxWidth: `${panelMaxRatio * 100}%` }}
           >
             {filePanel}
           </div>

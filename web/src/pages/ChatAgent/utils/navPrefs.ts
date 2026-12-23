@@ -15,6 +15,10 @@ export type DisplayLimit = number | 'all';
  *  bot, in their workspace, or in both. */
 export type BotThreadsPlace = 'bot' | 'workspace' | 'both';
 
+const NAV_SECTIONS = ['bots', 'workspaces', 'shared'] as const;
+/** A section of the panel's list, each folded on its own. */
+export type NavSectionName = (typeof NAV_SECTIONS)[number];
+
 export interface NavDisplayPrefs {
   /** Workspaces visible before the "Load all" row; 'all' shows everything. */
   workspaceLimit: DisplayLimit;
@@ -35,6 +39,8 @@ export interface NavDisplayPrefs {
   standaloneLimit: DisplayLimit;
   /** Ordering for the standalone companies list ('custom' keeps API order). */
   standaloneOrderBy: NavOrderBy;
+  /** Sections folded to their header. */
+  foldedSections: readonly NavSectionName[];
 }
 
 const STORAGE_KEY = 'nav.display';
@@ -52,6 +58,7 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   coverageOrderBy: 'custom',
   standaloneLimit: 'all',
   standaloneOrderBy: 'custom',
+  foldedSections: [],
 };
 
 function isValidLimit(value: unknown): value is DisplayLimit {
@@ -71,6 +78,7 @@ function sanitize(raw: unknown): NavDisplayPrefs {
       orderBy,
       botThreadsIn,
       groupBotThreads,
+      foldedSections,
       // DALTON-HOOK(coverage-sidebar)
       coverageLimit,
       coverageOrderBy,
@@ -104,6 +112,9 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     }
     if (isValidOrderBy(standaloneOrderBy)) {
       prefs.standaloneOrderBy = standaloneOrderBy;
+    }
+    if (Array.isArray(foldedSections)) {
+      prefs.foldedSections = NAV_SECTIONS.filter((section) => foldedSections.includes(section));
     }
   }
   return prefs;
@@ -160,4 +171,14 @@ function subscribe(fn: () => void): () => void {
 
 export function useNavPrefs(): NavDisplayPrefs {
   return useSyncExternalStore(subscribe, getNavPrefs);
+}
+
+export function useSectionFolded(section: NavSectionName): boolean {
+  return useSyncExternalStore(subscribe, () => _prefs.foldedSections.includes(section));
+}
+
+export function setSectionFolded(section: NavSectionName, folded: boolean): void {
+  if (_prefs.foldedSections.includes(section) === folded) return;
+  const others = _prefs.foldedSections.filter((name) => name !== section);
+  setNavPrefs({ foldedSections: folded ? [...others, section] : others });
 }

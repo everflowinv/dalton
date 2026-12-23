@@ -124,7 +124,7 @@ function round(n) {
 /** @type {typeof import('../../../../web/src/pages/ChatAgent/components/viewers/html/pageProtocol').MAX_DOC_PATH} */
 var MAX_DOC_PATH = 1024;
 
-// DALTON-HOOK(mobile-web): left-anchored tri-state docLocation() covering all 6 served path
+// DALTON-HOOK(mobile-web): left-anchored tri-state docLocation() covering all 7 served path
 // prefixes, pathless version root entries (DOC_ROOT), and explicit invalid/unrecognized flagging.
 // 1. /api/v1/wsfiles/g/<grant>/<path>
 // 2. /api/v1/public/shared/<token>/files/serve/<path>
@@ -132,7 +132,8 @@ var MAX_DOC_PATH = 1024;
 // 4. /api/v1/dalton/monitors/(g|public)/<id>/v/<seq>/<path>
 // 5. /g/<grant>/v/<seq>/<path>
 // 6. /v/<seq>/<path>
-var DOC_PATH = /^\/(?:api\/v1\/(?:wsfiles\/g\/[^\/]+|public\/shared\/[^\/]+\/files\/serve|artifacts\/g\/[^\/]+\/v\/[0-9]+|dalton\/monitors\/(?:g|public)\/[^\/]+\/v\/[0-9]+)|g\/[^\/]+\/v\/[0-9]+|v\/[0-9]+)\/(.+)$/;
+// 7. /api/v1/drive-pages/<grant>/<path>
+var DOC_PATH = /^\/(?:api\/v1\/(?:wsfiles\/g\/[^\/]+|drive-pages\/[^\/]+|public\/shared\/[^\/]+\/files\/serve|artifacts\/g\/[^\/]+\/v\/[0-9]+|dalton\/monitors\/(?:g|public)\/[^\/]+\/v\/[0-9]+)|g\/[^\/]+\/v\/[0-9]+|v\/[0-9]+)\/(.+)$/;
 
 // Left-anchored pathless version root entries (e.g. public monitor root `${prefix}/`).
 var DOC_ROOT = /^\/(?:(?:api\/v1\/(?:artifacts\/g\/[^\/]+|dalton\/monitors\/(?:g|public)\/[^\/]+)|g\/[^\/]+)\/)?v\/[0-9]+\/?$/;

@@ -42,6 +42,7 @@ import { isValidUuid } from '../utils/uuid';
 import { useWorkspacePanel } from './filePanel/useWorkspacePanel';
 import { useComputerFoldersReady } from '../hooks/useComputerFoldersReady'; // DALTON-HOOK(channel-links): wait for folder queries before consuming rooted ?file= deep links
 import { useFileDeepLink } from './chatView/useFileDeepLink';
+import type { OpenFileHandler } from '../utils/fileLocation';
 import { saveChatSession } from '../hooks/utils/chatSessionRestore';
 import iconComputerLight from '../../../assets/img/icon-computer.svg';
 import iconComputerDark from '../../../assets/img/icon-computer-dark.svg';
@@ -309,8 +310,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     setShowFilePanel(true);
   }, [showFilePanel, clampPanelWidth, setFilePanelWidth]);
   // The ?file= link (a file picked in the command palette) opens the panel at it.
-  const openLinkedFile = useCallback((path: string) => {
-    handleOpenFile(path);
+  const openLinkedFile = useCallback((...file: Parameters<OpenFileHandler>) => {
+    handleOpenFile(...file);
     openFilePanel();
   }, [handleOpenFile, openFilePanel]);
   // DALTON-HOOK(channel-links): pass foldersReady so rooted/sibling ?file= deep links wait for folder metadata

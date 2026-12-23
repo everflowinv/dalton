@@ -1217,6 +1217,8 @@ async def build_shared_document_file_metadata(
         "frame_base": doc_frame_prefix(grant),
         "isolated": False,
         "expires_in": seconds_left(grant.expires_at),
+        # Read through this document's own grant, which the link's Save a copy does not know.
+        "copyable": False,
     }
 
 

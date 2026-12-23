@@ -71,6 +71,7 @@ vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMo
 }));
 
 import { sendChatMessageStream, cancelWorkflow, createThreadWithTitle } from '../../utils/api';
+import { needsOwnTurn } from '../../utils/fileUpload';
 import { useChatMessages } from '../useChatMessages';
 import type { UserMessage, AssistantMessage } from '@/types/chat';
 
@@ -794,35 +795,33 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(posts[3].message).toBe('and then this');
   });
 
-  it('holds a widget card the same way, which a steer would drop', async () => {
+  // DALTON-HOOK(chat-large-upload): a picture rides the steer too, so it does not wait for the turn to end
+  it('steers a picture sent inline the same way', async () => {
+    const { hook, posts } = await startTurn();
+    const PICTURE = [{ type: 'image', data: 'data:image/jpeg;base64,AA==', description: 'NVDA' }];
+    await settle(() => { void hook.result.current.handleSendMessage('What is this?', PICTURE); });
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].opts.steerOnly).toBe(true);
+    expect((posts[1].opts as SendOpts & { additionalContext?: unknown }).additionalContext).toEqual(PICTURE);
+  });
+
+  it('sends a widget card into the running turn', async () => {
     const { hook, posts } = await startTurn();
     const CARD = [{ type: 'widget', widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', text: 'note', data: {} }];
-    await settle(() => hook.result.current.handleSendMessage('Compare them', CARD));
-    expect(posts).toHaveLength(1);
-    await settle(() => posts[0].end());
+    // The steer's POST is never answered here, so its send is not waited for.
+    await settle(() => { void hook.result.current.handleSendMessage('Compare them', CARD); });
     await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].opts.steerOnly).toBe(true);
     expect((posts[1].opts as SendOpts & { additionalContext?: unknown }).additionalContext).toEqual(CARD);
   });
 
-  it('steers one whose card says nothing, as text loses nothing', async () => {
-    const { hook, posts } = await startTurn();
-    const CARD = [{ type: 'widget', widget_type: 'chat.show_widget', widget_id: 'w1', label: 'Scenarios', text: '', data: {} }];
-    // The steer's POST is never answered here, so its send is not waited for.
-    await settle(() => { void hook.result.current.handleSendMessage('Go on', CARD); });
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1].opts.steerOnly).toBe(true);
-  });
-
-  it('gives a waiting card back with its text on a stop', async () => {
-    const { hook, posts } = await startTurn();
-    const snapshot = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
-    await settle(() => hook.result.current.handleSendMessage(
-      'Compare them', [{ type: 'widget', ...snapshot }], null, { widgetSnapshots: [snapshot] },
-    ));
-    await settle(() => hook.result.current.stopWorkflow());
-    expect(hook.result.current.returnedSteering).toBe('Compare them');
-    expect(hook.result.current.returnedDraft?.widgetSnapshots).toEqual([snapshot]);
-    expect(posts).toHaveLength(1);
+  it('holds a card whose message picked a skill or subagents, not one the page attached', () => {
+    const card = { type: 'widget', text: 'note' };
+    const page = { type: 'skills', name: 'chart-annotation', instruction: 'The user is viewing NVDA.' };
+    expect(needsOwnTurn([page, card])).toBe(false);
+    expect(needsOwnTurn([page, card, { type: 'skills', name: 'dcf-model' }])).toBe(true);
+    expect(needsOwnTurn([card, { type: 'directive', content: 'Use subagents.' }])).toBe(true);
+    expect(needsOwnTurn([{ type: 'skills', name: 'dcf-model' }])).toBe(false);
   });
 
   // DALTON-HOOK(chat-large-upload): request indices shift because staged files steer first
@@ -840,6 +839,49 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(userBubbles(hook, 'read this')).toEqual([]);
     await settle(() => {});
     expect(posts).toHaveLength(2);
+  });
+
+  // DALTON-HOOK(chat-large-upload): a picture sent inline steers, so what goes back is the steer the server gave up
+  it('goes back with a picture sent inline as a file to upload, when a stop ends its steer', async () => {
+    const { hook, posts } = await startTurn();
+    const dataUrl = `data:image/jpeg;base64,${btoa('pixels')}`;
+    let sent: Promise<unknown> = Promise.resolve();
+    await settle(() => {
+      sent = hook.result.current.handleSendMessage(
+        'What is this?', [{ type: 'image', data: dataUrl, description: 'NVDA' }],
+        [{ name: 'NVDA Daily', type: 'image', size: 0, dataUrl }],
+        { draft: { text: 'What is this?', files: [], mentions: [], commands: [] } },
+      );
+    });
+    await settle(() => hook.result.current.stopWorkflow());
+    await settle(async () => {
+      posts[1].refuse('stopping');
+      await sent;
+    });
+
+    const [picture] = hook.result.current.returnedDraft!.files;
+    expect(picture).toMatchObject({ type: 'image/jpeg', file: { name: 'NVDA Daily.jpeg' } });
+    expect(picture.attachmentId).toBeUndefined();
+    expect(await picture.file.text()).toBe('pixels');
+  });
+
+  // DALTON-HOOK(chat-large-upload): the server took the steer and a stop gave it back unread
+  it('gives a taken steer back with its files, to upload again', async () => {
+    const { hook, posts } = await startTurn();
+    const { sent } = await steerFiles(hook, 'read this');
+    await settle(async () => {
+      posts[1].opts.onEvent({ event: 'steering_accepted', position: 1 });
+      posts[1].end();
+      await sent;
+    });
+    mockCancel.mockResolvedValue({
+      cancelled: true, message: 'ok',
+      returned_steers: [{ content: 'read this', request_key: posts[1].opts.requestKey, attachments: [{ name: 'a.csv' }] }],
+    });
+    await settle(() => hook.result.current.stopWorkflow());
+
+    expect(userBubbles(hook, 'read this')).toHaveLength(0);
+    expect(hook.result.current.returnedDraft?.files).toEqual([{ file: csv, type: 'text/csv' }]);
   });
 
   // DALTON-HOOK(chat-large-upload): request indices shift because staged files steer first

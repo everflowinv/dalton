@@ -25,7 +25,7 @@ import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contex
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
 // DALTON-HOOK(composer-drafts): QuoteMention and sameMention restore a draft's quotes beside the given-back text
-import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, QuoteMention, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, QuoteMention, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, MAX_FILES, sameMention, sideChatPrompt, withGivenBack } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
 import { isCodexModel, offersPersistent, persistentClosed } from '@/lib/modelTuning';
@@ -98,7 +98,7 @@ export interface ChatInputHandle {
    */
   giveBack: (
     text: string,
-    files?: ReadyAttachment[],
+    files?: HeldFile[],
     rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands' | 'widgetSnapshots'>> & { focus?: boolean },
   ) => void;
   /** Sends what is written, as Enter does. Returns whether it went: false

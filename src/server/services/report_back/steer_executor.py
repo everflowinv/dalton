@@ -196,7 +196,11 @@ async def execute_steer(job: dict) -> None:
             "steer_job_id": job_id,
             "artifact_comments": payload.get("artifact_comments"),
             # DALTON-HOOK(chat-large-upload): carry parked steer chat_uploads into promoted turn body
-            "additional_context": payload.get("chat_uploads") or None,
+            "additional_context": [
+                *(payload.get("chat_uploads") or ()),
+                *(payload.get("widget_contexts") or ()),
+            ]
+            or None,
         }
     else:
         body = await _agent_steer_body(payload, job_id, workspace_id, thread_id)

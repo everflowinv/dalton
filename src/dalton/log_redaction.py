@@ -25,6 +25,9 @@ from src.dalton.private_bucket_urls import redact_share_token_in_text
 #: - ``req_id``: MCP OAuth consent opaque secret (``/oauth/mcp/consent?req_id=...``).
 DALTON_EXTRA_CREDENTIAL_PARAM_NAMES: frozenset[str] = frozenset({
     "req_id",
+    # A share-link code on the Drive page's address, and that address on a chat's.
+    "link",
+    "drive",
 })
 
 DOWNLOAD_TICKET_ROUTE_PATH = "/api/v1/dalton/workspace-files/download"

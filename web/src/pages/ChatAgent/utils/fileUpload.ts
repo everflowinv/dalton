@@ -1,4 +1,4 @@
-import type { ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { HeldFile, ReadyAttachment } from '@/components/ui/chat-input.types';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** An image by its MIME type, the server's `image` tag, or its name, for a file the browser could not type. */
@@ -200,11 +200,17 @@ export function attachmentsToContexts(attachments: Attachment[]): AttachmentCont
 
 /**
  * Whether a send needs a turn of its own. A steer reaches the running turn as
- * its text and files, so what a widget's card says would be lost.
- * A card that says nothing but which widget sent the message can go without.
+ * text, its cards' included, and its files.
+ * A card waits beside anything a steer would drop, such as a skill or
+ * subagents the user picked. Only a skill the page attaches to every send,
+ * which has an instruction, may be dropped: it goes with the next one.
+ * DALTON-HOOK(chat-large-upload): files and pictures ride a steer, so they never make a send wait
  */
 export function needsOwnTurn(contexts: readonly Record<string, unknown>[] | null | undefined): boolean {
-  return !!contexts?.some((c) => c.type === 'widget' && !!c.text); // DALTON-HOOK(chat-large-upload): staged files ride a steer
+  const dropped = contexts?.filter((c) => !['image', 'pdf', 'file', 'chat_upload'].includes(c.type as string)) ?? [];
+  const has = (test: (c: Record<string, unknown>) => boolean) => dropped.some(test);
+  return has((c) => c.type === 'widget' && !!c.text)
+    && has((c) => c.type !== 'widget' && !(c.type === 'skills' && c.instruction));
 }
 
 /**
@@ -230,6 +236,28 @@ export function stagedFilesOf(
     ...(ref.uploadId ? { uploadId: ref.uploadId } : {}),
     ...(files[i].readyAt !== undefined ? { readyAt: files[i].readyAt } : {}),
   }));
+}
+
+/**
+ * The pictures a send carried inline, as files for the composer to upload: a
+ * chart capture has no file behind it, only its data URL.
+ */
+export function inlinePicturesOf(meta: readonly AttachmentMeta[] | null | undefined): HeldFile[] {
+  return (meta ?? []).flatMap(({ name, file, dataUrl }) => {
+    const [, type, data] = (!file && dataUrl?.match(/^data:(image\/(?:\w+));base64,(.+)$/s)) || [];
+    if (!type) return [];
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return [{ file: new File([bytes], `${name}.${type.slice('image/'.length)}`, { type }), type }];
+  });
+}
+
+// DALTON-HOOK(chat-large-upload): a steer the server took and gave back unread
+/**
+ * The files a sent message shows, for the composer to upload again: taking the
+ * send used up what was staged for it. One reloaded since has no file here.
+ */
+export function sentFilesOf(shown: readonly AttachmentMeta[] | null | undefined): HeldFile[] {
+  return (shown ?? []).flatMap((a) => a.file ? [{ file: a.file, type: a.type }] : inlinePicturesOf([a]));
 }
 
 /**

@@ -23,7 +23,7 @@ from src.server.database.home_workspace import (
     is_home_stand_in_row,
 )
 from src.server.database.shared_workspaces import is_holder
-from src.server.services import membership
+from src.server.services import account, membership
 from src.server.services.shared_workspaces.access import Access, NoAccess
 from src.server.utils import api as auth_api
 
@@ -997,3 +997,14 @@ async def authorize_colleague_workspace_write(
         dict(workspace) if workspace is not None else None,
         user_id=user_id,
     )
+
+
+async def reaches_thread(check: Awaitable[Access]) -> bool:
+    """Whether ``thread_access`` lets the caller in, by an upstream shared
+    workspace or by Dalton's own sharing. Upstream's ``verdict`` answers only
+    for the first."""
+    try:
+        await check
+    except (NoAccess, account.AccountSuspended, account.AccountUnknown):
+        return False
+    return True

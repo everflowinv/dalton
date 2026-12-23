@@ -3712,6 +3712,8 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             shared=True,
             shared_seq=0,
             latest_seq=0,
+            audience="public",
+            audience_team_id=None,
         )
         monkeypatch.setattr(
             public_app_mod,
@@ -3722,7 +3724,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             ),
         )
         with pytest.raises(HTTPException) as exc_info:
-            await public_app_mod._latest_shared_version(legacy_art)
+            await public_app_mod.latest_shared_version(legacy_art)
         assert exc_info.value.status_code == 503
         assert exc_info.value.detail == {"code": "auto_publish_paused"}
 

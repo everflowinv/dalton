@@ -65,6 +65,7 @@ from typing import Any
 
 from harness.agent.middleware.steering import ALL_KINDS, SteeredReport
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.transcript.steer_text import with_attached  # DALTON-HOOK(chat-large-upload)
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
@@ -77,6 +78,10 @@ from src.server.services.report_back import command as command_rb
 from src.server.services.report_back import mention as mention_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
 from src.server.services.wakeups import inline as wakeup_inline
+from src.server.utils.widget_context import (
+    build_widget_context_reminder,
+    parse_widget_contexts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -711,28 +716,30 @@ def _steer_offer(
     eff_attachments = (
         attachments if attachments is not None else payload.get("attachments")
     )
-    if model_reminder:
-        model_content = (
-            f"{base_content}{model_reminder}"
-            if base_content
-            else model_reminder.lstrip("\n")
-        )
-    else:
-        model_content = base_content
-
+    cards = payload.get("widget_contexts") or []
+    # DALTON-HOOK(chat-large-upload): where the files are goes beside the words, as the cards do, so every harness reads it
+    attached = with_attached(
+        model_reminder.strip(),
+        (build_widget_context_reminder(parse_widget_contexts(cards)) or "").strip(),
+    )
     shown: dict[str, Any] = {}
-    if model_reminder:
-        shown["content"] = base_content
     if artifact_comments:
         shown["artifact_comments"] = artifact_comments
+    if cards:
+        # A card is drawn from its text, so its raw data, up to 100 KB, stays
+        # on the job's row and out of the conversation's state.
+        shown["widget_contexts"] = [
+            {k: v for k, v in c.items() if k != "data" or not c.get("text")}
+            for c in cards
+        ]
     if eff_attachments:
         shown["attachments"] = eff_attachments
 
-    # DALTON-HOOK(chat-large-upload): build SteeredReport with model reminder and user-visible attachment metadata
     return SteeredReport(
         job_id=str(job["hook_outbox_id"]),
-        content=model_content,
+        content=base_content,
         kind="steer",
+        attached=attached,
         shown=shown,
         sender=payload.get("sender") or "user",
         platform=payload.get("platform") or None,

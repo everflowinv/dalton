@@ -1237,8 +1237,9 @@ async def stop_hand_off_steers(thread_id: str, run_id: str) -> List[str]:
 
 
 def _returned_entry(row: Dict[str, Any]) -> Dict[str, Any]:
-    """A user's steer as the user reads it. One carrying file comments is the
-    note they typed and the comments' chips, never the block the agent reads."""
+    """A user's steer as the user reads it, with the cards sent beside it. One
+    carrying file comments is the note they typed and the comments' chips,
+    never the block the agent reads."""
     payload = row.get("payload") or {}
     shown = payload.get("artifact_comments")
     entry = {
@@ -1251,6 +1252,22 @@ def _returned_entry(row: Dict[str, Any]) -> Dict[str, Any]:
     # DALTON-HOOK(chat-large-upload): preserve verified attachment metadata on returned/listed steers
     if payload.get("attachments"):
         entry["attachments"] = payload["attachments"]
+    if cards := payload.get("widget_contexts"):
+        entry["widget_contexts"] = cards
+    return entry
+
+
+# DALTON-HOOK(chat-large-upload): entries kept on a failed turn or read by every member carry what a card draws
+def _listed_entry(row: Dict[str, Any]) -> Dict[str, Any]:
+    """``_returned_entry`` for a reader who is shown the steer rather than
+    given it back: a card is drawn from its text, so its raw data stays on
+    the row, as in a delivered steer."""
+    entry = _returned_entry(row)
+    if cards := entry.get("widget_contexts"):
+        entry["widget_contexts"] = [
+            {k: v for k, v in c.items() if k != "data" or not c.get("text")}
+            for c in cards
+        ]
     return entry
 
 
@@ -1295,10 +1312,11 @@ async def cancel_run_steers(
     (not chat-app) steers, oldest first, as ``[{content, request_key,
     timestamp}]``; a chat-app steer reaches its gateway at the run's end
     instead. A stop by an agent leaves the user's for the run's ending to
-    settle, as nobody is there to take them back. The rows the run holds wait
-    for its ending (``count_held_user_steers``)."""
+    settle, as nobody is there to take them back, and what another member of a
+    shared workspace keeps stays theirs, as at the run's ending. The rows the
+    run holds wait for its ending (``count_held_user_steers``)."""
     params = {"okey": steer_ordering_key(thread_id), "run_id": run_id}
-    free = _NOT_HELD_BY_RUN_SQL
+    free = f"{_NOT_HELD_BY_RUN_SQL} AND {_SETTLED_BY_RUN_SQL}"
     async with conn.cursor(row_factory=dict_row) as cur:
         if not by_user:
             await _end_thread_steers(
@@ -1540,9 +1558,9 @@ async def list_pending_steers(
             )
             rows = [dict(r) for r in await cur.fetchall()]
     if not with_sender:
-        return [_returned_entry(r) for r in rows]
+        return [_listed_entry(r) for r in rows]
     return [
-        {**_returned_entry(r), "user_id": (r.get("payload") or {}).get("user_id")}
+        {**_listed_entry(r), "user_id": (r.get("payload") or {}).get("user_id")}
         for r in rows
     ]
 
@@ -1572,7 +1590,7 @@ async def is_job_held_by(job_id: str, *, owner: Tuple[str, str]) -> bool:
 
 def _failed_steer_entry(row: Dict[str, Any]) -> Dict[str, Any]:
     """User-visible failure record for a steer whose attachment could not be delivered."""
-    base = _returned_entry(row)
+    base = _listed_entry(row)
     payload = row.get("payload") or {}
     delivery_err = payload.get("delivery_error") or {}
     code = str(delivery_err.get("code") or "attachment_failed")

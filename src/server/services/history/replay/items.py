@@ -390,6 +390,7 @@ def _failed_steer_item(thread_id: str, entry: dict[str, Any]) -> dict[str, Any]:
         "content",
         "attachments",
         "artifact_comments",
+        "widget_contexts",
         "timestamp",
         "job_id",
     ):

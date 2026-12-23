@@ -30,14 +30,14 @@ from urllib.parse import quote
 
 # Matches share tokens carried in request paths and /og-meta?path=... queries:
 # - /api/v1/public/shared/<token>(/...)?
-# - /s/<token>(/...)? and /a/<token>(/...)? (standalone target, after whitespace/quote, or after scheme://host)
+# - /s/<token>(/...)?, /a/<token>(/...)? and /shared/<token>(/...)? (standalone target, after whitespace/quote, or after scheme://host)
 # - ?path=/s/<token>, &path=/a/<token>, and percent-encoded %2Fs%2F<token> / %2Fa%2F<token>
 _PUBLIC_SHARED_API_TOKEN_RE = re.compile(
     r"(/+api/v1/public/shared/+)([^/?#\s\"'<>]+)",
     re.IGNORECASE,
 )
 _SHARE_PAGE_PATH_TOKEN_RE = re.compile(
-    r"(^|[\s\"'<(]|https?://[^/?#\s\"'<>]+)(/+(?:s|a)/+)([^/?#\s\"'<>]+)",
+    r"(^|[\s\"'<(]|https?://[^/?#\s\"'<>]+)(/+(?:s|a|shared)/+)([^/?#\s\"'<>]+)",
     re.IGNORECASE,
 )
 _OG_META_PATH_TOKEN_RE = re.compile(

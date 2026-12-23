@@ -227,6 +227,22 @@ describe('sendFingerprint', () => {
     expect(sendFingerprint('t1', 'note')).not.toBe(one);
   });
 
+  it('tells two selections in one widget apart, and a re-send of either the same', () => {
+    const picked = (year: number) => [{ widget_type: 'chat.show_widget', widget_id: 'w1', label: 'Years', text: `picked ${year}`, data: {}, captured_at: String(Math.random()) }];
+    const one = sendFingerprint('t1', 'Compare', null, undefined, picked(2024));
+    expect(sendFingerprint('t1', 'Compare', null, undefined, picked(2024))).toBe(one);
+    expect(sendFingerprint('t1', 'Compare', null, undefined, picked(2025))).not.toBe(one);
+    expect(sendFingerprint('t1', 'Compare', null, undefined, [])).toBe(sendFingerprint('t1', 'Compare'));
+  });
+
+  // DALTON-HOOK(chat-large-upload): files are part of what was sent
+  it('tells two files sent with the same words apart, and one staged again the same', () => {
+    const sent = (file: File, id: string) => sendFingerprint('t1', '', null, undefined, null, [{ name: file.name, type: file.type, size: file.size, file, attachment_id: id }]);
+    const a = new File(['a,b'], 'a.csv', { type: 'text/csv' });
+    expect(sent(a, 'att-2')).toBe(sent(a, 'att-1'));
+    expect(sent(new File(['a,b'], 'b.csv', { type: 'text/csv' }), 'att-1')).not.toBe(sent(a, 'att-1'));
+  });
+
   it('tells whoever shows the comments that a stop handed them back', () => {
     const tracker = createRequestKeyTracker();
     const heard: unknown[] = [];

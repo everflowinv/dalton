@@ -10,6 +10,9 @@ import { BRAND_MARK } from '@/config/brand'; // DALTON-HOOK(brand-name)
 import { APP_ENTRY_PATH, isPlatformMode } from '@/config/hostMode';
 import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(dalton-auth): offer sign-in on private share links when Dalton auth is enabled
 import { logoOnDark, logoOnLight } from '@/config/brandAssets';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { cn } from '@/lib/utils';
+import { useShareInApp } from './shareInApp';
 
 interface ShareUnavailableProps {
   /** `unavailable` is the uniform 404; `membersOnly` a signed-out visitor of a
@@ -34,6 +37,7 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
   const { pathname, search, hash } = useLocation();
   const { theme } = useTheme();
   const { isLoggedIn, isInitialized } = useAuth();
+  const inApp = useShareInApp();
   const logo = theme === 'light' ? logoOnLight : logoOnDark;
   // DALTON-HOOK(dalton-auth): offer sign-in when Dalton auth is enabled
   const offerSignIn = variant !== 'failed' && variant !== 'paused' && (isPlatformMode || isDaltonAuth) && isInitialized && !isLoggedIn;
@@ -47,10 +51,13 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
   return (
     <div
       // DALTON-HOOK(mobile-web): use dynamic viewport height and safe-area bottom inset on standalone unavailable view
-      className="flex flex-col items-center justify-center min-h-dvh gap-4 px-4 pb-[env(safe-area-inset-bottom)] text-center"
+      className={cn('flex flex-col items-center justify-center gap-4 px-4 pb-[env(safe-area-inset-bottom)] text-center', inApp ? 'relative h-full' : 'min-h-dvh')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
-      {BRAND_MARK === 'everflow' ? <BrandMark className="h-8 w-8 opacity-60" /> : <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />} {/* DALTON-HOOK(brand-name) */}
+      {/* DALTON-HOOK(brand-name) */}
+      {inApp
+        ? <div className="absolute left-4 top-2" data-chrome="drag"><SidebarReveal titlebar /></div>
+        : BRAND_MARK === 'everflow' ? <BrandMark className="h-8 w-8 opacity-60" /> : <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />}
       <h1 className="text-lg font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
         {variant === 'failed' ? t('shareLink.loadFailedTitle')
           : variant === 'paused' ? t('shareLink.pausedTitle')
@@ -70,9 +77,11 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
         {offerSignIn && (
           <Button type="button" size="sm" onClick={signIn}>{t('shareLink.signIn')}</Button>
         )}
-        <Link to="/" className="text-sm underline" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('shareLink.goToLangAlpha')}
-        </Link>
+        {!inApp && (
+          <Link to="/" className="text-sm underline" style={{ color: 'var(--color-text-secondary)' }}>
+            {t('shareLink.goToLangAlpha')}
+          </Link>
+        )}
       </div>
     </div>
   );
