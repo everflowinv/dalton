@@ -388,7 +388,7 @@ class TestB2CapabilitiesSessionFlow:
             )
         )
         assert b2_check.EXPECTED_CORE_DEFAULT_CAPABILITIES == actual_core_defaults
-        assert actual_core_defaults == ["company_wiki", "upstream_research_skills"]
+        assert actual_core_defaults == ["company_wiki", "computer_cli", "upstream_research_skills"]
 
     def test_b2_acquire_session_oss_delegates_to_shared_owner_header_helper(
         self,

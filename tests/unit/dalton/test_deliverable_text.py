@@ -508,7 +508,7 @@ def test_sandbox_image_links_consistent_across_live_replay_output_and_checkpoint
         {"resp-1": span},
         responses={"resp-1": {"replay_facts": {"images": dict(img_map)}}},
     )
-    assert committed_out["resp-1"] == expected
+    assert committed_out["resp-1"].reply == expected
 
     # 4. Live SSE path (message_chunk + run_end.images)
     from src.dalton.channels.deliverable_text import DeliverableTextAccumulator

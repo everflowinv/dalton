@@ -224,7 +224,7 @@ export async function openFreshEyesStream(
           if (refreshed && sameAccount()) {
             res = await fetch(url, {
               method: 'GET',
-              headers: { ...headers, Authorization: `Bearer ${refreshed}` },
+              headers: { ...headers, ...(await getAuthHeaders()) },
               signal: attemptController.signal,
             });
           }

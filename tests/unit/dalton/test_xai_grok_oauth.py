@@ -57,7 +57,7 @@ from src.dalton.llm.providers.xai_grok.oauth import (
     save_xai_tokens,
     validate_xai_endpoint,
 )
-from src.llms.extension.dashscope import ResponsesStreamFailedError
+from src.llms.extension import ResponsesStreamFailedError
 from src.llms.llm import LLM
 from src.server.services.llm.service import LLMService
 from src.utils.cache.redis_cache import RedisCacheClient

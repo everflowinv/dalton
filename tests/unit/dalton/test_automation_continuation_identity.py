@@ -113,6 +113,7 @@ def _make_test_agent_config() -> AgentConfig:
     config.user_skill_dir = None
     config.disabled_skills = frozenset()
     config.withheld_skills = frozenset()
+    config.turn_cli_available = False
     config.skills_signature = "sig"
     config.feature_enabled.return_value = False
     return config

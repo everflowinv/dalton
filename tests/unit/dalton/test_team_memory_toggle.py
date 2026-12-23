@@ -2299,11 +2299,22 @@ async def test_external_company_main_agent_and_internal_subagents_omit_team_memo
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_in_turn_compaction_reemits_team_memory_notice_before_next_model_call(
     enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Requirement 2: When in-turn compaction (`CompactionMiddleware`) trims away
     the earlier `team_memory_switched` row, the current state notice is re-emitted
     immediately after compaction and sent on the very next model call (`fit.send`),
     without checking history on normal non-compaction calls."""
+    from types import SimpleNamespace
+
+    from harness.agent.middleware.compaction import utils as compaction_utils
+
+    # cl100k_base fetches its BPE file on first use, which blocked sockets refuse on a cold cache.
+    monkeypatch.setattr(
+        compaction_utils,
+        "_get_tiktoken_encoder",
+        lambda: SimpleNamespace(encode=lambda text, **_: [0] * (len(text) // 4 + 1)),
+    )
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langchain.agents.middleware.types import ModelRequest, ModelResponse

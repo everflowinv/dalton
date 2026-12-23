@@ -3200,6 +3200,7 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         cfg.claude_code_admitted = None
         cfg.disabled_skills = set()
         cfg.withheld_skills = set()
+        cfg.turn_cli_available = False
         cfg.user_skills = []
         cfg.user_skill_dir = None
         cfg.skill_command_overrides = {}

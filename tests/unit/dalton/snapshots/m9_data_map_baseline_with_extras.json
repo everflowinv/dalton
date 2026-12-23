@@ -966,6 +966,7 @@
         "colleague_sharing",
         "community_sources",
         "company_wiki",
+        "computer_cli",
         "conversation_archive",
         "data_jobs",
         "estimates",
@@ -1005,6 +1006,7 @@
           "colleague_sharing",
           "community_sources",
           "company_wiki",
+          "computer_cli",
           "conversation_archive",
           "data_jobs",
           "estimates",
@@ -1046,6 +1048,7 @@
           "colleague_sharing",
           "community_sources",
           "company_wiki",
+          "computer_cli",
           "conversation_archive",
           "data_jobs",
           "estimates",
@@ -1161,6 +1164,7 @@
         },
         "enabled_capabilities": [
           "company_wiki",
+          "computer_cli",
           "upstream_research_skills"
         ],
         "static_unprobed": "## Dalton 数据地图\n### 1. 直接工具\n- `WebSearch`(全网新闻|未体检):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。\n- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。\n- `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。\n- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。\n\n### 2. 已启用的研究连接器（经 `ExecuteCode` 调用对应连接器）\n- `all`[research/跨库初筛|未体检|`dalton_research_all`]:公司资料库联搜，不确定资料在哪时初筛。(公司资料库)\n- `company-wiki`[research/公司资料库|未体检|`dalton_company_wiki`]:已入库公司笔记与行业沉淀，调取标的背景。(只读;params.company=TICKER)\n\n### 3. 明确没有的数据（切勿以为查过）\n- 期货与大宗商品实时(非延迟)行情:yfinance期货延迟约15分钟，注明延迟。\n- 暗池/期权异动流:未接通(期权链用get_options_chain)。\n- 高频另类数据(信用卡/SensorTower/卫星/海关):未接直连，切勿以为已核查。"
@@ -1678,6 +1682,7 @@
           "colleague_sharing",
           "community_sources",
           "company_wiki",
+          "computer_cli",
           "conversation_archive",
           "data_jobs",
           "estimates",
