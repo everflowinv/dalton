@@ -115,6 +115,8 @@ async def thread_has_other_senders(
     cleaned_tid = str(thread_id or "").strip()
     if not cleaned_tid:
         return False
+    from psycopg.rows import dict_row
+
     from src.server.database import pool
 
     async with pool.get_db_connection(conn) as owned_conn:
