@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { isNativeApp } from '@/components/ui/chat-input.useVoiceInput'; // DALTON-HOOK(mobile-web)
 import { usePreferences } from '@/hooks/usePreferences';
 import { replyScrollPatch, readReplyScroll } from '@/lib/replyScroll';
 import { composerTrayPatch, readComposerTray } from '@/lib/composerTray';
@@ -90,11 +91,14 @@ export function ChatPanel() {
             { value: 'inside', label: t('settings:composerTrayInside') },
           ]}
         />
-        <ToggleRow
-          {...copy(SETTINGS.voiceInput)}
-          checked={voiceInput}
-          onChange={() => { void write({ other_preference: { voice_input_enabled: !voiceInput } }); }}
-        />
+        {/* DALTON-HOOK(mobile-web): the apps show no voice button, so no switch for it either */}
+        {!isNativeApp() && (
+          <ToggleRow
+            {...copy(SETTINGS.voiceInput)}
+            checked={voiceInput}
+            onChange={() => { void write({ other_preference: { voice_input_enabled: !voiceInput } }); }}
+          />
+        )}
       </SettingsGroup>
 
       {/* DALTON-HOOK(settings-reorg): merged Agent, Artifacts, and collaboration controls */}

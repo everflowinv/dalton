@@ -7,7 +7,13 @@ import '@testing-library/jest-dom';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import ChatInput from '../chat-input';
+import { isDesktopShell } from '@/lib/desktop';
 import { isSpeechRecognitionSupported } from '../chat-input.useVoiceInput';
+
+vi.mock('@/lib/desktop', async (original) => ({
+  ...(await original<typeof import('@/lib/desktop')>()),
+  isDesktopShell: vi.fn(() => false),
+}));
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
@@ -60,6 +66,15 @@ describe('ChatInput voice button visibility (Mobile P2)', () => {
     expect(isSpeechRecognitionSupported()).toBe(false);
     const { container } = renderWithProviders(<ChatInput onSend={vi.fn()} />);
     expect(container.querySelector('.mic-button')).toBeNull();
+  });
+
+  it.each(['desktop', 'android'])('hides the voice button in the %s app even when the browser API exists', (app) => {
+    setSpeechApis(undefined, vi.fn());
+    if (app === 'desktop') vi.mocked(isDesktopShell).mockReturnValue(true);
+    else vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 16; Pixel 9; wv) Chrome/143.0');
+    const { container } = renderWithProviders(<ChatInput onSend={vi.fn()} />);
+    expect(container.querySelector('.mic-button')).toBeNull();
+    vi.mocked(isDesktopShell).mockReturnValue(false);
   });
 
   it('shows the voice button with .tap-target when webkitSpeechRecognition is available', () => {
