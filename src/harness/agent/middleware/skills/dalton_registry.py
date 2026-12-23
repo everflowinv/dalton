@@ -51,7 +51,6 @@ from src.dalton.capabilities import (
     effective_capabilities,
     has_capability,
     is_capability_requirement_satisfied,
-    runtime_switch_enabled,
 )
 from src.dalton.profile import resolve_profile
 
@@ -447,14 +446,11 @@ def is_declared_override_enabled(
     *,
     capabilities: frozenset[CapabilityId] | None = None,
 ) -> bool:
-    """Evaluate runtime switches, turn-CLI requirements, and capabilities in ``skill_overrides.yaml``."""
+    """Evaluate turn-CLI requirements, and capabilities in ``skill_overrides.yaml``."""
     declared = _for_profile(name, {})
     from src.dalton.computer_cli_guard import declares_requires_turn_cli, is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
     if declares_requires_turn_cli(declared) and not is_computer_cli_enabled():
-        return False
-    switches = _str_tuple(declared.get("requires_switches"))
-    if switches and not all(runtime_switch_enabled(sw) for sw in switches):
         return False
     caps = _capabilities(declared.get("requires_capabilities"))
     any_caps = _capabilities(declared.get("any_capabilities"))
@@ -473,7 +469,6 @@ def _skill_has_override_gate(name: str) -> bool:
     return any(
         bool(
             declares_requires_turn_cli(fields)
-            or _str_tuple(fields.get("requires_switches"))
             or _str_tuple(fields.get("requires_capabilities"))
             or _str_tuple(fields.get("any_capabilities"))
         )

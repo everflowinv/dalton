@@ -8,7 +8,7 @@
 
 ## 摘要
 
-上游第 11 次同步引入了沙箱内命令行 `la`（`cli/src/commands/*.ts`）配合应用内全局弹窗确认（`src/server/dependencies/cli_approval/:177-205`、`web/src/components/CliApproval/CliApprovalHost.tsx:32-94`）的工作区与线程操作路径。Dalton 侧为隔离跨人派活场景下的同机沙箱身份并保留对话流内持久化卡片与渠道通知，默认将电脑 `lac1.*` 令牌保持关闭态（`src/dalton/dalton.yaml:16-17`、`src/dalton/dalton.core.yaml:13-14`），挂载服务端直连工具集 `CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:311-316`、`src/harness/agent/agent.py:1679-1682`）。
+上游第 11 次同步引入了沙箱内命令行 `la`（`cli/src/commands/*.ts`）配合应用内全局弹窗确认（`src/server/dependencies/cli_approval/:177-205`、`web/src/components/CliApproval/CliApprovalHost.tsx:32-94`）的工作区与线程操作路径。Dalton 侧为保留对话流内持久化卡片与渠道通知，挂载服务端直连工具集 `CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:311-316`、`src/harness/agent/agent.py:1679-1682`）。
 
 结合三轮架构定案，本方案确立以下核心设计：
 
@@ -24,7 +24,7 @@
 ### 1.1 上游 `la` 机制与 Dalton 现行运行状态
 
 - **上游 `la` + `cli_approval` 链路**：每个电脑沙箱在启动或重连时由 `cli_tokens.keep()`（`src/server/services/cli_tokens.py:121-174`）写入 `lac1.<computer_id>.<secret>` 令牌文件（`LANGALPHA_TOKEN_FILE`，`cli/README.md:28-33`）。研究总监在 `Bash` 中调用 `la` 访问带有 `require_scopes` 声明的接口（`src/server/dependencies/principal.py:360-460`）；涉及删除、新建工作区、移除电脑或跨电脑启动运行时，`cli_approval.gate`（`src/server/dependencies/cli_approval/:177-205`）仅对携带 `computer_id` 的电脑令牌生效（网页 `session` 请求在 `:179` 直接放行），将审批请求写入 Redis（`src/server/services/cli_approvals.py:192-408`，有效期 30 分钟，结案后保留 10 分钟），并在批准后重新计算请求意图摘要比对一致性（`src/server/dependencies/cli_approval/:200-204`）。
-- **Dalton 现行令牌开关与工具挂载**：`src/dalton/dalton.yaml:16-17` 与 `src/dalton/dalton.core.yaml:13-14` 均将 `computer_cli_tokens.enabled` 设为 `false`（读取入口 `src/dalton/settings.py:622-627`）。由 `DALTON-HOOK(computer-cli-tokens-off)` 在三处静态收口：`cli_tokens.keep()` 直接返回 `False`（`src/server/services/cli_tokens.py:131-138`）、`CliTokenSweeper` 跳过巡检（`src/server/services/cli_token_sweep.py:57-62,103-110`）、`get_principal()` 拦截 `lac1.*` 凭证（`src/server/dependencies/principal.py:197-205`）。研究总监在主智能体构建阶段挂载服务端直连工具集 `CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:311-316`、`src/harness/agent/agent.py:1679-1682`），需用户确认的动作通过 `hitl_confirm`（`src/tools/secretary/_commands.py:42-65`）触发 LangGraph `interrupt()`，在对话流内渲染 `ProposalCard`（`web/src/pages/ChatAgent/components/ProposalCard.tsx:44-121`）。
+- **电脑命令行与工具挂载**：电脑命令行（`la`）由能力 `computer_cli` 控制，两种部署形态默认开启，`.env` 设 `DALTON_CAP_COMPUTER_CLI=false` 可整体关闭；签发、鉴权与巡检都读这一个能力，规则见 [`computer-cli.md`](../design/computer-cli.md)。研究总监在主智能体构建阶段挂载服务端直连工具集 `CHIEF_OF_STAFF_TOOLS`（`src/tools/secretary/chief_of_staff.py:311-316`、`src/harness/agent/agent.py:1679-1682`），需用户确认的动作通过 `hitl_confirm`（`src/tools/secretary/_commands.py:42-65`）触发 LangGraph `interrupt()`，在对话流内渲染 `ProposalCard`（`web/src/pages/ChatAgent/components/ProposalCard.tsx:44-121`）。
 
 ### 1.2 三项待设计能力的三端现状对照
 
@@ -56,7 +56,7 @@
 
 为隔离跨人派活场景下的共享系统用户令牌（`src/server/services/workspace_manager.py:306`、`src/server/services/cli_tokens.py:152`）、保留 PostgreSQL 检查点内的历史对话确认卡片回放（`src/tools/secretary/_commands.py:54-64`）并打通聊天渠道的 `interrupt` 事件监听（`integrations/dalton-channel-gateway/src/orchestrator.ts:6228-6233`），本设计执行以下四项定案：
 
-1. **保持 `computer_cli_tokens.enabled = false`**，研究总监工作区操作统一通过服务端直连工具 `manage_workspaces` + 应用内 `hitl_confirm` 确认卡片承载，受管自动化通过专用工具 `dalton_schedule_automation` 承载；底层电脑解析、数据库归档栅栏、模型与运行位置复核与网页端同源复用。
+1. **研究总监的工作区操作不经过命令行令牌**，统一通过服务端直连工具 `manage_workspaces` + 应用内 `hitl_confirm` 确认卡片承载，受管自动化通过专用工具 `dalton_schedule_automation` 承载；底层电脑解析、数据库归档栅栏、模型与运行位置复核与网页端同源复用。
 2. **目标为用户自有电脑（`kind in MACHINE_KINDS`）的新建工作区逐次确认**：即使开启了 `auto_approve_workspace_creation`，目标为自有 SSH / 本地机器时一律扣留自动放行并弹出确认卡片（卡片隐藏「始终允许」按钮）。
 3. **跨人修改受管自动化仅允许系统目录模型**（清除覆盖回退所有者默认值单独保留），并在保存分类、轮次模型解析、跨人列表查询与错误提示中全程隔离和隐藏所有者的私有自定义模型。
 4. **`dalton_schedule_automation` 本次仅新增开放 `llm_model`**，`thread_strategy="new"` 与 `max_failures=3` 维持受管任务统一策略。
@@ -452,7 +452,7 @@ flowchart TD
 
 ### 7.1 已定案设计决策汇总
 
-1. **通道、快照持久化与首次建机（C1、C15）**：保持 `computer_cli_tokens.enabled = false`；首次进入研究总监时 Home 按上游规则自动准备主电脑（可能提升已有自有电脑）；弹卡前按 `tool_call_id` 持久化 `approval_snapshots`，恢复只读快照；常驻自动放行共用同一 `computer_id` 且提前返回也携带 `preapproved` 元数据，自有电脑逐次确认；新建工具执行时仍无主电脑时，`computer_id=None` 按快照提供商新建托管云端主电脑，确认后若已出现主电脑或目标/重复状态变化则以 `status="error"`、`code="scope_changed"` 终结中断。
+1. **通道、快照持久化与首次建机（C1、C15）**：研究总监的确认走应用内卡片；首次进入研究总监时 Home 按上游规则自动准备主电脑（可能提升已有自有电脑）；弹卡前按 `tool_call_id` 持久化 `approval_snapshots`，恢复只读快照；常驻自动放行共用同一 `computer_id` 且提前返回也携带 `preapproved` 元数据，自有电脑逐次确认；新建工具执行时仍无主电脑时，`computer_id=None` 按快照提供商新建托管云端主电脑，确认后若已出现主电脑或目标/重复状态变化则以 `status="error"`、`code="scope_changed"` 终结中断。
 2. **归档与迁出互斥、终态清栅栏与双端一致（C2、C3、C13、C14）**：迁出与归档对源电脑统一按序取 `FOR UPDATE`，归档锁住工作区后复查迁移（过期 `staged`/`committed` 仍阻断归档），零数据库迁移；`config.archiving` 栅栏仅在提供商确认归档完成或明确失败时清除（提供商仍为 `archiving` 时保留栅栏）；研究总监对当前运行所在电脑引导至网页，网页归档同步改为整机快照确认。
 3. **确认真实性与免登回环边界（C4、C16）**：`local` 与 `supabase` 模式核验发起人本人的登录会话（`principal.auth == "session"`，拒绝 `service`、`pat`、`oauth`、`computer` 及渠道请求）、当前 `interrupt_id` 与服务端快照（与网页点击来源解耦）；`oss` 免登录回环试用模式跳过身份认证、本机进程共享用户身份，桌面端配置 `LANGALPHA_OWNER_SECRET` 时执行 HMAC 核验，同时拦截 `Authorization`、`X-Service-Token`、渠道标记与 `Sec-Fetch-Site: cross-site`。
 4. **跨人模型贯通轮次解析与锁行复核（C5、C6、C17、C18、C19）**：跨人显式赋值限定系统目录模型，保存时 `_reconcile_reasoning_effort` 共用系统目录分类，执行时将 `llm_model_system_only` 传至 `thread_agent.py` 的 `resolve_llm_config` 及订阅回退路径；事务内锁住电脑与工作区行直至提交（含 `Home` 运行位置判定），保留本人修改 `dalton-earnings-calendar` 例外；本次仅开放 `llm_model`。

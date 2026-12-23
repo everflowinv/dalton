@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """One-shot full-table revocation of computer CLI tokens (sync3 B9, §11.4).
 
-Run when ``dalton.computer_cli_tokens.enabled`` flips from on to off: deletes
+Run after the ``computer_cli`` capability is turned off (``DALTON_CAP_COMPUTER_CLI=false``): deletes
 every ``computer_cli_tokens`` row in one transaction, which is the same
 revocation a computer's stop or delete performs per computer (upstream
 ``cli_tokens.revoke`` → ``delete_token``). Both the current and the previous
 token of each computer die with the row. The Redis admission mirror is left
-to lapse on its own (``MIRROR_TTL``, 5 minutes), so run this after the switch
+to lapse on its own (``MIRROR_TTL``, 5 minutes), so run this after the capability
 is already off — ``get_principal`` then refuses every CLI token before the
 mirror is read — and keep it off for at least 5 minutes afterwards. Every row goes, live or lapsed — a lapsed row's
-computer would only ever get a fresh token with the switch back on, and an
+computer would only ever get a fresh token with the capability back on, and an
 empty table is what "all tokens revoked" reads as afterwards.
 
 Without ``--yes`` the script only prints what it would do and exits 1 to
@@ -101,11 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"revoked {deleted} computer_cli_tokens row(s) ({len(live)} held a live token); table is empty.")
 
     # The sandbox token files stay behind by design: the third
-    # computer-cli-tokens-off guard refuses what they hold. Name the mirror
+    # computer CLI guard refuses what they hold. Name the mirror
     # TTL (5 minutes) so a token that still works briefly surprises nobody.
     print(
         "Sandbox LANGALPHA_TOKEN_FILE copies stay on disk but authenticate nothing "
-        "while the switch is off; the admission mirror lapses within 5 minutes; keep the switch off until then."
+        "while the computer_cli capability is off; the admission mirror lapses within 5 minutes; keep it off until then."
     )
     return 0
 

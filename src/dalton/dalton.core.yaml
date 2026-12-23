@@ -18,9 +18,6 @@ public_config:
 colleague_dispatch:
   enabled: false
 
-computer_cli_tokens:
-  enabled: false
-
 # Standalone Core ships interactive monitor/artifact publishing enabled by default
 # while src/dalton/dalton.yaml keeps the Everflow code default (false) unchanged.
 artifact_publishing:

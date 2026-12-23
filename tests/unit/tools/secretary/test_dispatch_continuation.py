@@ -505,11 +505,10 @@ async def test_a_handle_continues_its_thread_and_the_result_carries_it():
 
 
 @pytest.mark.asyncio
-async def test_a_placeholder_handle_says_it_will_change(monkeypatch):
+async def test_a_placeholder_handle_says_it_will_change():
     """The words replace a placeholder later, and a report-back then shows
     the thread by them: the result says so, and that the id is what stays."""
-    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; placeholder note points to manage_threads.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
+    # DALTON-HOOK(cos-settings-tools): the note points to manage_threads.
     from src.dalton.thread_handles import placeholder_note
 
     with patch(

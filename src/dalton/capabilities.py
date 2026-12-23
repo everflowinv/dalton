@@ -31,7 +31,6 @@ from src.dalton.capability_parts.eval import (
     is_langsmith_tracing_active,
     is_ops_jobs_enabled,
     load_deployment_capability_env,
-    runtime_switch_enabled,
     substitute_feature_skill,
 )
 from src.dalton.capability_parts.guards import (
@@ -173,7 +172,6 @@ __all__ = [
     "require_personal_integration_capability",
     "require_subscription_oauth_enabled",
     "resolve_host_platform",
-    "runtime_switch_enabled",
     "start_mcp_builtin_reconnect_task",
     "substitute_feature_skill",
 ]
