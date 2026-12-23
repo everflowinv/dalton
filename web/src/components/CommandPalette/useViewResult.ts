@@ -449,7 +449,6 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
     ? !isPaletteThreadAskBlocked(place, targetColleagueWs, access, true) && (place ? true : v.newWork.canStartThread)
     : place ? true : v.newWork.canStartThread;
   const ask = lens?.via === 'prefix' ? null : askRow(place, typed, v, askAllowed);
-  const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.
   // DALTON-HOOK(global-search): include content timeout note and keep Ask leading when only trigger row exists

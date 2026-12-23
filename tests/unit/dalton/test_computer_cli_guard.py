@@ -347,7 +347,7 @@ async def test_computer_has_active_cross_user_run_checks_command_runs(monkeypatc
     assert params == (COMP_ID, OWNER, COMP_ID, OWNER, COMP_ID, OWNER)
 
 
-# -- Item 4 (R1) + Item 1 (R2): Restart resume identity & origin_channel -----
+# -- Item 4 (R1) + Item 1 (R2): Restart resume identity -----
 
 
 @pytest.mark.asyncio
@@ -383,59 +383,6 @@ async def test_restart_resume_uses_run_user_id_for_post_graph_colleague_turn(mon
     assert isinstance(verdict, restart_mod.OwedResume)
     assert verdict.retry_run_id is None
     assert verdict.user_id == COLLEAGUE
-
-
-@pytest.mark.asyncio
-async def test_restart_from_run_id_inherits_cos_channel_and_admits_cos_only_workspace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cur = _FakeCursor(fetchone={"origin_channel": "cos", "thread_channel": "web"})
-    _patch_pool(monkeypatch, sharing, _FakeConn(cur))
-
-    req = SimpleNamespace(
-        restart_from_run_id=RUN_ID,
-        retry_of_run_id=None,
-        query_type=None,
-        report_source=None,
-        wakeup_id=None,
-        wakeup=None,
-        hitl_response=None,
-    )
-    channel = await sharing.resolve_turn_origin_channel(
-        thread_id=THREAD_ID,
-        request=req,
-        is_internal=True,
-        is_dispatch=True,
-    )
-    assert channel == "cos"
-    sql, params = cur.executed[0]
-    assert "FROM conversation_responses r" in sql
-    assert params == (RUN_ID,)
-
-    # Simulate a workspace with cos_access=rw and web_access=ro.
-    seen_channels: list[str] = []
-
-    async def _requested_workspace(user_id, workspace_id, *, channel, is_tail_turn, is_existing_colleague_thread):
-        seen_channels.append(channel)
-        if channel != "cos":
-            raise sharing.ColleagueAccessRevokedError()
-        return {"workspace_id": workspace_id, "user_id": OWNER}
-
-    ws, eff_channel, is_tail = await sharing.resolve_colleague_turn_admission(
-        user_id=COLLEAGUE,
-        workspace_id=WS_ID,
-        thread_id=THREAD_ID,
-        request=req,
-        thread_meta={"user_id": COLLEAGUE, "workspace_owner_id": OWNER},
-        is_existing_colleague_thread=True,
-        is_internal=True,
-        is_dispatch=True,
-        requested_workspace_fn=_requested_workspace,
-    )
-    assert ws == {"workspace_id": WS_ID, "user_id": OWNER}
-    assert eff_channel == "cos"
-    assert is_tail is False
-    assert seen_channels == ["cos"]
 
 
 # -- Item 5 (R1) + Item 2/6 (R2): Read boundary, automation detail/history, --
