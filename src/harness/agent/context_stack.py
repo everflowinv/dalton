@@ -133,7 +133,7 @@ def build_context_middleware(
             colleague_workspace_enabled=colleague_workspace_enabled,  # DALTON-HOOK(colleague-access)
             is_cross_user=is_cross_user,  # DALTON-HOOK(colleague-access)
         ),
-        tail=RowCarrierMiddleware(),
+        tail=RowCarrierMiddleware(shared=shared),  # DALTON-HOOK(multi-sender)
     )
 
 

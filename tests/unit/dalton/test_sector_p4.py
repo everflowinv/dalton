@@ -717,8 +717,7 @@ def test_list_colleague_units_only_via_visible_workspaces(
                 "workspaces": [
                     {
                         "workspace_id": COLLEAGUE_VISIBLE_WS,
-                        "web_access": "ro",
-                        "cos_access": "ro",
+                        "shared": True,
                     }
                 ],
             }
@@ -727,13 +726,13 @@ def test_list_colleague_units_only_via_visible_workspaces(
 
     body = client.get("/api/v1/dalton/coverage/units").json()
     ids = [u["unit_id"] for u in body["units"]]
-    # 隐藏工作区上的同事单元不出现（不泄漏存在）；可见的照常输出且不可委派
+    # 隐藏工作区上的同事单元不出现（不泄漏存在）；已共享的照常输出且可委派
     assert UNIT_HIDDEN_SECTOR not in ids
     colleague_unit = next(
         u for u in body["units"] if u["unit_id"] == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     )
     assert colleague_unit["readable"] is True
-    assert colleague_unit["delegatable"] is False
+    assert colleague_unit["delegatable"] is True
     assert colleague_unit["auto_tracked"] is False
 
 
@@ -869,7 +868,7 @@ def test_sector_detail_colleague_ledger_not_exposed(
             {
                 "user_id": COLLEAGUE,
                 "workspaces": [
-                    {"workspace_id": COLLEAGUE_VISIBLE_WS, "web_access": "ro", "cos_access": "ro"}
+                    {"workspace_id": COLLEAGUE_VISIBLE_WS, "shared": True}
                 ],
             }
         ],
@@ -883,7 +882,7 @@ def test_sector_detail_colleague_ledger_not_exposed(
     resp = client.get(f"/api/v1/dalton/coverage/units/{colleague_sector['unit_id']}")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["readable"] is True and body["delegatable"] is False
+    assert body["readable"] is True and body["delegatable"] is True
     ledger_read.assert_not_called()
     assert body["sector"]["evidence_gaps"] == []
     assert body["sector"]["ledger_gaps"] == []
@@ -1361,8 +1360,8 @@ def test_unclassified_and_bindable_workspaces_exclude_historical_duplicates(
 ) -> None:
     """C7: historical duplicates are excluded; colleague rw workspace appears in bindable_workspaces."""
     _install_flag(monkeypatch, True)
-    colleague_rw_ws = "abababab-abab-abab-abab-abababababab"
-    colleague_ro_ws = "cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd"
+    colleague_shared_ws = "abababab-abab-abab-abab-abababababab"
+    colleague_private_ws = "cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd"
     colleague_dup_ws = "efefefef-efef-efef-efef-efefefefefef"
     ws_rows = [
         {
@@ -1398,26 +1397,23 @@ def test_unclassified_and_bindable_workspaces_exclude_historical_duplicates(
                 "email": "bob@firm.com",
                 "workspaces": [
                     {
-                        "workspace_id": colleague_rw_ws,
-                        "name": "Colleague RW",
-                        "web_access": "rw",
-                        "cos_access": "rw",
+                        "workspace_id": colleague_shared_ws,
+                        "name": "Colleague Shared",
+                        "shared": True,
                         "status": "active",
                         "is_historical_duplicate": False,
                     },
                     {
-                        "workspace_id": colleague_ro_ws,
-                        "name": "Colleague RO",
-                        "web_access": "ro",
-                        "cos_access": "ro",
+                        "workspace_id": colleague_private_ws,
+                        "name": "Colleague Private",
+                        "shared": False,
                         "status": "active",
                         "is_historical_duplicate": False,
                     },
                     {
                         "workspace_id": colleague_dup_ws,
-                        "name": "Colleague RW Dup",
-                        "web_access": "rw",
-                        "cos_access": "rw",
+                        "name": "Colleague Shared Dup",
+                        "shared": True,
                         "status": "active",
                         "is_historical_duplicate": True,
                     },
@@ -1429,9 +1425,9 @@ def test_unclassified_and_bindable_workspaces_exclude_historical_duplicates(
     body = client.get("/api/v1/dalton/coverage/units").json()
     assert [w["workspace_id"] for w in body["unclassified"]] == [WS_EXTRA]
     bindable_ids = {w["workspace_id"] for w in body["bindable_workspaces"]}
-    assert bindable_ids == {WS_EXTRA, colleague_rw_ws}
+    assert bindable_ids == {WS_EXTRA, colleague_shared_ws}
     colleague_entry = next(
-        w for w in body["bindable_workspaces"] if w["workspace_id"] == colleague_rw_ws
+        w for w in body["bindable_workspaces"] if w["workspace_id"] == colleague_shared_ws
     )
     assert colleague_entry["is_own"] is False
     assert colleague_entry["owner_name"] == "Bob"
@@ -1721,7 +1717,7 @@ def test_list_unclassified_and_bindable_exclude_home_stand_in(
                     {
                         "workspace_id": ws_coll_rw,
                         "name": "Colleague Research",
-                        "web_access": "rw",
+                        "shared": True,
                         "status": "stopped",
                         "is_home": False,
                         "is_historical_duplicate": False,

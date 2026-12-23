@@ -269,7 +269,9 @@ async def _thread_agent(
     from src.server.services.thread_agent import AgentInputs
 
     # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to AgentInputs.read
-    identity = await TurnIdentity.of(user_id, route.owner_id if route else user_id)
+    # DALTON-HOOK(multi-sender): carry multi-sender flags into maintenance/compaction identity
+    from src.dalton.sharing_hooks import thread_turn_identity
+    identity = await thread_turn_identity(thread_id, thread_info, user_id=user_id, owner_id=route.owner_id if route else workspace_owner_id or user_id)
     inputs = await AgentInputs.read(
         session,
         identity=identity,
@@ -343,7 +345,7 @@ async def _thread_agent(
         ceiling=inputs.scope.ceiling,
         claude_code=isinstance(getattr(effective_config, "llm_client", None), ClaudeCodeTarget),
         recorded_as=identity.recorded_as,
-        shared=identity.shared,
+        shared=not identity.own_data,  # DALTON-HOOK(multi-sender)
     )
 
 
@@ -623,11 +625,14 @@ async def _resolver(
             effective_ignore_custom = bool(resolved_sys)
     else:
         effective_ignore_custom = False
+    if identity is None:  # DALTON-HOOK(multi-sender)
+        from src.dalton.sharing_hooks import thread_turn_identity
+        identity = await thread_turn_identity(thread_id, meta, user_id=user_id, owner_id=route.owner_id)
     return thread_resolver(
         user_id,
         thread_id,
         route,
-        identity=identity or await TurnIdentity.of(user_id, route.owner_id),
+        identity=identity,
         thread=meta,
         is_byok=(await own_access(user_id, sign_ins=False)).api_keys,
         enabled_subagents=latest_meta.get("subagents_enabled"),

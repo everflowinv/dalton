@@ -344,7 +344,7 @@ async def astream_agent_workflow(
 
     sanitize_turn_watchlist_context(
         request,
-        own_data=not identity.shared,
+        own_data=identity.own_data,  # DALTON-HOOK(multi-sender): drop personal watchlist once thread has other senders
         user_id=user_id,
         workspace_owner_id=workspace_owner_id,
     )

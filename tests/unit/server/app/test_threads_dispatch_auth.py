@@ -408,7 +408,7 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
     monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
     app = _app()
-    from src.server.database.conversation import get_thread_owner_id
+    from src.server.database.conversation import get_thread_owner_id  # DALTON-HOOK(multi-sender)
 
     def _dup_gen(**kwargs):
         async def _gen():

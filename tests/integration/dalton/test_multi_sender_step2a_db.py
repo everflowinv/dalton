@@ -30,6 +30,7 @@ from src.server.database.conversation.threads_read import get_thread_auth_meta
 from src.server.database.conversation import thread_settings
 from src.server.database.runs import report_holds, task_steers
 from src.server.database.runs.command_runs import notice_ordering_key
+from tests.integration.thread_fixtures import app_rows
 
 pytestmark = pytest.mark.integration
 
@@ -52,6 +53,7 @@ async def test_multi_sender_step2a_real_postgres(
     test_db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    app_rows(monkeypatch)
     monkeypatch.setattr(
         dalton_settings,
         "is_dalton_multiuser_auth_enabled",
@@ -82,6 +84,7 @@ async def test_multi_sender_step2a_real_postgres(
     colleague_own_thread = str(uuid.uuid4())
     run_owner = str(uuid.uuid4())
     run_colleague = str(uuid.uuid4())
+    run_owner_next = str(uuid.uuid4())
     report_owner = str(uuid.uuid4())
     cmd_notice_id = str(uuid.uuid4())
     cmd_id = f"bg-{uuid.uuid4().hex[:12]}"
@@ -127,8 +130,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 0, 1, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 0, 1, 'in_progress', %s, NOW())
             """,
             (run_owner, thread_id, owner_id),
         )
@@ -147,8 +150,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 1, 1, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 1, 1, 'in_progress', %s, NOW())
             """,
             (run_colleague, thread_id, colleague_id),
         )
@@ -218,15 +221,35 @@ async def test_multi_sender_step2a_real_postgres(
             (run_colleague,),
         )
         await conn.execute(
-            "UPDATE conversation_responses SET status = 'in_progress' WHERE conversation_response_id = %s",
-            (run_owner,),
+            """
+            INSERT INTO conversation_responses
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 2, 1, 'in_progress', %s, NOW())
+            """,
+            (run_owner_next, thread_id, owner_id),
         )
+    # A fork inherits the other senders of the turns it borrows, and only of those.
+    fork_with, fork_before = str(uuid.uuid4()), str(uuid.uuid4())
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        for idx, (fork_id, through) in enumerate(((fork_with, 1), (fork_before, 0))):
+            borrow = {"ancestors": [{"thread_id": thread_id, "first_turn": 0, "through_turn": through}]}
+            await conn.execute(
+                """
+                INSERT INTO conversation_threads
+                    (conversation_thread_id, workspace_id, current_status, thread_index, metadata)
+                VALUES (%s, %s, 'completed', %s, %s::jsonb)
+                """,
+                (fork_id, ws_owner, 90 + idx, json.dumps({"fork": {"borrow": borrow}})),
+            )
+    assert await sharing_hooks.thread_has_other_senders(fork_with, workspace_owner_id=owner_id) is True
+    assert await sharing_hooks.thread_has_other_senders(fork_before, workspace_owner_id=owner_id) is False
+
     owner_visible_reports = await report_holds.list_steerable_report_jobs(
-        thread_id, match_sender_of_run=run_owner
+        thread_id, match_sender_of_run=run_owner_next
     )
     assert {str(r["hook_outbox_id"]) for r in owner_visible_reports} >= {cmd_notice_id}
     held_by_owner = await report_holds.hold_steered_report_jobs(
-        [cmd_notice_id], run_id=run_owner, match_sender=True
+        [cmd_notice_id], run_id=run_owner_next, match_sender=True
     )
     assert held_by_owner == [cmd_notice_id]
 
@@ -267,7 +290,8 @@ async def test_multi_sender_step2a_real_postgres(
     with pytest.raises(HTTPException) as exc_revoked:
         await dalton_sharing.require_thread_access(thread_id, colleague_id)
     assert exc_revoked.value.status_code == 404
-    assert await dalton_sharing.require_thread_access(thread_id, owner_id) == owner_id
+    # The conversation now carries the colleague's id (set above), which is what admission returns.
+    assert await dalton_sharing.require_thread_access(thread_id, owner_id) == colleague_id
     assert await sharing_hooks.checks_thread_senders(
         {"user_id": owner_id, "workspace_owner_id": owner_id, "workspace_id": ws_owner, "workspace_config": {}, "workspace_status": "running"}
     ) is True

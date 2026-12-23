@@ -100,6 +100,10 @@ class TurnIdentity:
         return self.shared or self.has_other_senders
 
     @property
+    def own_data(self) -> bool:  # DALTON-HOOK(multi-sender)
+        return not self.names_senders
+
+    @property
     def org_id(self) -> Optional[str]:
         """A shared workspace's organization, which hears of its runs."""
         return self.shared_row.org_id if self.shared_row else None
@@ -114,7 +118,7 @@ class TurnIdentity:
         return await get_user_profile_for_prompt(self.sender) if self.sender else None
 
     def stated(self, profile: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-        return shared_profile(profile) if self.shared else profile
+        return shared_profile(profile) if self.names_senders else profile  # DALTON-HOOK(multi-sender)
 
     async def begin(self, thread_id: str) -> None:
         if self.shared:

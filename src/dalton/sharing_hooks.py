@@ -115,10 +115,12 @@ async def thread_has_other_senders(
     cleaned_tid = str(thread_id or "").strip()
     if not cleaned_tid:
         return False
+    from psycopg.rows import dict_row
+
     from src.server.database import pool
 
     async with pool.get_db_connection(conn) as owned_conn:
-        async with owned_conn.cursor() as cur:
+        async with owned_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT EXISTS (
@@ -131,12 +133,30 @@ async def thread_has_other_senders(
                     WHERE r.conversation_thread_id = %s::uuid
                       AND r.user_id IS NOT NULL
                       AND r.user_id IS DISTINCT FROM w.user_id
-                )
+                    UNION ALL
+                    SELECT 1
+                    FROM conversation_threads tgt
+                    JOIN workspaces w
+                      ON w.workspace_id = tgt.workspace_id
+                    JOIN LATERAL jsonb_array_elements(
+                        CASE
+                            WHEN jsonb_typeof(tgt.metadata->'fork'->'borrow'->'ancestors') = 'array'
+                            THEN tgt.metadata->'fork'->'borrow'->'ancestors'
+                            ELSE '[]'::jsonb
+                        END
+                    ) AS seg ON TRUE
+                    JOIN conversation_responses r
+                      ON r.conversation_thread_id = NULLIF(seg->>'thread_id', '')::uuid
+                     AND r.turn_index BETWEEN (seg->>'first_turn')::int AND (seg->>'through_turn')::int
+                    WHERE tgt.conversation_thread_id = %s::uuid
+                      AND r.user_id IS NOT NULL
+                      AND r.user_id IS DISTINCT FROM w.user_id
+                ) AS others_sent
                 """,
-                (cleaned_tid,),
+                (cleaned_tid, cleaned_tid),
             )
             row = await cur.fetchone()
-    return bool(row and row[0])
+    return bool(row and row["others_sent"])
 
 
 async def should_name_turn_senders(
@@ -278,6 +298,23 @@ async def turn_identity_flags(
         thread_id, workspace_owner_id=ws_owner_id, sender_id=user_id
     )
     return True, other
+
+
+async def thread_turn_identity(
+    thread_id: str, thread_meta: Mapping[str, Any], *, user_id: str, owner_id: str
+) -> Any:
+    """Who a run outside a posted message acts as, with the thread's other senders counted."""
+    from src.server.services.shared_workspaces.turn import TurnIdentity
+
+    checks, others = await turn_identity_flags(
+        thread_id,
+        thread_meta,
+        user_id=user_id,
+        ws_owner_id=owner_id,
+        workspace_id=str(thread_meta.get("workspace_id") or "") or None,
+        workspace=None,
+    )
+    return await TurnIdentity.of(user_id, owner_id, multi_sender=checks, has_other_senders=others)
 
 
 async def should_disclose_duplicate_run(

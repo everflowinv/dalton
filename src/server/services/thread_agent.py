@@ -395,7 +395,7 @@ class AgentInputs:
         kwargs: dict[str, Any] = {
             "user_id": self.identity.sender,
             "owner_id": self.identity.owner,
-            "own_data": not self.identity.shared,
+            "own_data": self.identity.own_data,  # DALTON-HOOK(multi-sender)
             "user_profile": self.user_profile,
             "thread_id": self.thread_id,
             "store": runtime.store,

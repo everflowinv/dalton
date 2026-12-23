@@ -607,7 +607,7 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     monkeypatch.setattr("src.server.services.livefs.history_files.computer_history", AsyncMock(return_value=history))
     monkeypatch.setattr(
         "src.server.services.shared_workspaces.turn.TurnIdentity.of",
-        AsyncMock(return_value=SimpleNamespace(sender="u-1", recorded_as="u-1")),
+        AsyncMock(return_value=SimpleNamespace(sender="u-1", recorded_as="u-1", own_data=True)),  # DALTON-HOOK(multi-sender)
     )
     advance = AsyncMock(return_value=True)
     monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)
