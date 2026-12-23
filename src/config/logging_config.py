@@ -63,9 +63,8 @@ THIRD_PARTY_LIBRARIES = [
     'openai',
     'anthropic',
     'httpx',
-    'httpx2',  # DALTON-HOOK(httpx2-log-level): its INFO request line prints full URLs (query credentials)
     'httpcore',
-    'httpx2',  # the OpenAI SDK's transport: an INFO line per model call
+    'httpx2',  # the model SDKs' transport: an INFO line per model call
     'httpcore2',
     'urllib3',
     'requests',

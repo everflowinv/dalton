@@ -228,7 +228,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
   const { t } = useTranslation();
   const objectSrc = useObjectUrl(file.preview ? undefined : file.file);
   const src = file.preview ?? objectSrc;
-  // DALTON-HOOK(composer-attachment-preview): open shared ImageLightbox with trapFocus
+  // DALTON-HOOK(composer-attachment-preview): open shared ImageLightbox
   const [previewOpen, setPreviewOpen] = useState(false);
   const busy = resolveTileUpload(file).status !== 'ready';
   return (
@@ -257,7 +257,7 @@ function ImageTile({ file, onRemove, onRetry }: TileProps) {
         <span className="pointer-events-none absolute inset-0 rounded-xl ring-2 ring-inset ring-(--color-focus-ring) opacity-0 group-focus-visible/preview:opacity-100" />
       </button>
       <UploadState file={file} variant="overlay" onRetry={onRetry} />
-      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} trapFocus />}
+      {src && <ImageLightbox src={src} fileName={file.file.name} open={previewOpen} onClose={() => setPreviewOpen(false)} />}
     </TileShell>
   );
 }

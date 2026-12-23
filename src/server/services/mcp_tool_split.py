@@ -56,11 +56,12 @@ class DirectServerTools:
 
     ``vendor`` rides along because the binder has the server name and nothing
     else, and the brokerage whose rules a call is judged by is a question only
-    the address can answer.
+    the address can answer. ``url`` is that address.
     """
 
     tools: tuple[DirectTool, ...]
     vendor: str | None = None
+    url: str | None = None
 
 
 def split_server_tools(
@@ -69,6 +70,7 @@ def split_server_tools(
     denied: frozenset[str] | None,
     plan: BindingPlan | None,
     vendor: str | None = None,
+    url: str | None = None,
 ) -> tuple[list[dict], DirectServerTools | None]:
     """``(sandbox_tools, direct)``.
 
@@ -94,7 +96,7 @@ def split_server_tools(
         if (resolved := by_name.get(fold_tool_name(t.get("name")))) is not None
         and resolved.binding in ("direct", "both")
     )
-    direct = DirectServerTools(tools=bound, vendor=vendor) if bound else None
+    direct = DirectServerTools(tools=bound, vendor=vendor, url=url) if bound else None
     sandbox_tools = [
         t for t in tools if not folded_contains(plan.sandbox_excluded, t.get("name"))
     ]
@@ -126,6 +128,7 @@ def build_direct_entries(
             denied=denied.get(server.name),
             plan=plans.get(server.name),
             vendor=vendor,
+            url=server.url,
         )
         sandbox_by_server[server.name] = sandbox_tools
         if direct is not None:

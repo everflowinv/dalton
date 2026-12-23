@@ -37,7 +37,8 @@ const imageAttachment = (over: Partial<FileAttachment> = {}): FileAttachment => 
 
 // The card and the lightbox both render an <img alt="cat.png">; the lightbox
 // portals into document.body, so an open preview is the second one.
-const images = () => screen.getAllByRole('img', { name: 'cat.png' });
+// The open preview is modal, so the thumbnail behind it is out of the accessible tree.
+const images = () => screen.getAllByRole('img', { name: 'cat.png', hidden: true });
 const openButton = () => screen.getByRole('button', { name: 'Preview image' });
 const closeButton = () => screen.getByRole('button', { name: 'Close' });
 
@@ -127,39 +128,6 @@ describe('FilePreviewCard image preview', () => {
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // The button claims no ring of its own anymore.
     expect(button.className).not.toContain('focus-visible:ring-');
-  });
-});
-
-describe('ImageLightbox without trapFocus (workspace images, file panel)', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('keeps focus where it was and still names itself a dialog', () => {
-    const opener = document.createElement('button');
-    document.body.appendChild(opener);
-    opener.focus();
-    render(<ImageLightbox src={PREVIEW_SRC} alt="cat.png" open onClose={vi.fn()} />);
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'cat.png' })).toBeInTheDocument();
-    // No aria-modal and no focus trap: an outer Radix dialog owns focus here.
-    expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal');
-    expect(document.activeElement).toBe(opener);
-    opener.remove();
-  });
-
-  it('closes on Escape without a focus trap', () => {
-    const onClose = vi.fn();
-    render(<ImageLightbox src={PREVIEW_SRC} alt="cat.png" open onClose={onClose} />);
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not close when the image itself is clicked', () => {
-    const onClose = vi.fn();
-    render(<ImageLightbox src={PREVIEW_SRC} alt="cat.png" open onClose={onClose} />);
-    fireEvent.click(screen.getByRole('img', { name: 'cat.png' }));
-    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

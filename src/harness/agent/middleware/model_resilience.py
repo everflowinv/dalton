@@ -52,6 +52,7 @@ from src.llms.error_classification import (
     UnfinishedReplyError,
     extract_status_code,
     is_context_overflow,
+    is_cut_stream,
     is_mid_stream_error,
     is_retryable_error,
     is_stalled_stream,
@@ -744,9 +745,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         status, retryable = self._classify(exc)
         if is_context_overflow(exc):
             return status, None
-        if retryable and attempts > 1 and (
-            is_stalled_stream(exc) or isinstance(exc, UnfinishedReplyError)
-        ):
+        if retryable and attempts > 1 and (is_stalled_stream(exc) or is_cut_stream(exc)):
             retryable = False
         if retryable and attempts <= self.max_retries:
             # DALTON-HOOK(antigravity-capacity-retry): apply capacity backoff schedule for Antigravity 503 UNAVAILABLE.

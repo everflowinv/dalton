@@ -1228,7 +1228,7 @@ class TestAntigravityCapacityRetry:
             state={"messages": []},
         )
         result = await mw.awrap_model_call(req, async_handler)
-        assert result.result[0].content == "recovered without reasoning"
+        assert result.model_response.result[0].content == "recovered without reasoning"
         assert stream_calls == 2
         assert seen_reasoning_flags == [True, False]
         assert len(seen_400s) == 1
@@ -1291,7 +1291,7 @@ class TestAntigravityCapacityRetry:
             return ModelResponse(result=[AIMessage("".join(parts))])
 
         sync_result = mw.wrap_model_call(req, sync_handler)
-        assert sync_result.result[0].content == "sync recovered"
+        assert sync_result.model_response.result[0].content == "sync recovered"
         assert sync_calls == 2
         assert sync_reasoning_flags == [True, False]
         assert len(sync_400s) == 1

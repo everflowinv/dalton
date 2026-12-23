@@ -258,13 +258,19 @@ export const reconnectToStream = async (
     for (const info of stripList) info.assistantMessageId = assistantMessageId;
   }
 
+  // Capture the stream's identity for both turn links and the idle gate.
+  // A replay stub at this position may belong to a run replaced by an edit.
+  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   // The bubble a dropped stream left: the same run continues on the new one,
   // and so does the model call the drop cut off, finish included.
   const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
   // The new bubble names it, so what lands on the turn as a whole, its failure
   // above all, finds the bubble that holds the turn (continuedBubbles.ts).
-  const reconnectBubble = (turnIndex: number | undefined, messages: Parameters<typeof withContinuedRunId>[0]) =>
-    withContinuedRunId(messages, continuedId, { ...createAssistantMessage(assistantMessageId, turnIndex), ...(continuedId ? { continues: continuedId } : {}) }); // DALTON-HOOK(fresh-eyes)
+  const reconnectBubble = (turnIndex: number | undefined, messages: Parameters<typeof withContinuedRunId>[0]) => withContinuedRunId(messages, continuedId, { // DALTON-HOOK(fresh-eyes)
+    ...createAssistantMessage(assistantMessageId, turnIndex),
+    ...(attachedRunId && { replayRunId: attachedRunId }),
+    ...(continuedId ? { continues: continuedId } : {}),
+  });
   {
     // Replace trailing empty history assistant message (created by history replay for the
     // in-progress pair) to avoid a duplicate bubble. If the last message is a non-empty
@@ -293,7 +299,11 @@ export const reconnectToStream = async (
           lastMsg.completedAt === undefined &&
           lastMsg.completionObservedAt === undefined
         ) {
-          return [...prev.slice(0, tail), reconnectBubble(turnOf(prev, lastMsg.id), current), ...prev.slice(tail + 1)]; // DALTON-HOOK(fresh-eyes)
+          // Status and replay can straddle a change of run. Let stream
+          // metadata supply the turn unless the stub belongs to this run.
+          const sameRun = attachedRunId && lastMsg.replayRunId === attachedRunId;
+          const turn = sameRun ? turnOf(prev, lastMsg.id) : undefined;
+          return [...prev.slice(0, tail), reconnectBubble(turn, current), ...prev.slice(tail + 1)]; // DALTON-HOOK(fresh-eyes)
         }
       }
       // A run attached fresh (a report-back) starts unstamped: it is a turn the
@@ -371,9 +381,6 @@ export const reconnectToStream = async (
     });
   };
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  // The run this reconnect attached to, captured stably so the gate can tell
-  // "still our run, just slow" from "superseded" via /status.report_back_run_id.
-  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   let idleRearms = 0;
   // Mark a clean idle-close and abort: the finally then finalizes the bubble
   // and runs teardown (release isStreamingRef, poke the watch) instead of bailing.

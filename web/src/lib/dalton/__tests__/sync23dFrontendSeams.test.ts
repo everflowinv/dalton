@@ -95,6 +95,7 @@ describe('sync23d frontend seams', () => {
       files: [],
       mentions: [],
       commands: [],
+      widgetSnapshots: [],
     });
   });
 

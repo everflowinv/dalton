@@ -152,6 +152,10 @@ export function useMessageActionBundles(src: MessageActionSources): {
       onFocusComposer: () => chatInputRef.current?.focus(),
       editDrafts,
       widgetPrompts,
+      onAppContext: (widgetId, snapshot) => {
+        if (snapshot) chatInputRef.current?.addWidgetSnapshot(snapshot, { replace: true });
+        else chatInputRef.current?.takeWidgetSnapshot(widgetId);
+      },
       reportThreadId,
       feedbackLoading,
     };

@@ -140,11 +140,22 @@ def steer_allowed(
         steerable
         and request.retry_of_run_id is None
         and not is_fork
+        and not _needs_own_turn(request)
     )
 
 
 def _run_model(row: dict) -> str | None:
     return (row.get("metadata") or {}).get("llm_model")
+
+
+def _needs_own_turn(request: ChatRequest) -> bool:
+    """A steer carries its text and files, so what a widget's card says would
+    never reach the agent. The web app asks the same (``needsOwnTurn``) of a
+    turn it knows is running."""
+    return any(
+        ctx.type == "widget" and bool(ctx.text)  # DALTON-HOOK(chat-large-upload): staged files ride a steer
+        for ctx in request.additional_context or ()
+    )
 
 
 def is_agent_hand_off(request: ChatRequest, *, dispatched: bool) -> bool:

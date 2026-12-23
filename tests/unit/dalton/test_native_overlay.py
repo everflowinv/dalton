@@ -1069,7 +1069,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import anthropic
-    import httpx
+    import httpx2
     from langchain_anthropic import ChatAnthropic
     from src.llms.llm import create_llm
 
@@ -1111,7 +1111,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     assert pinfo["env_key"] == "ZAI_CN_CODING_API_KEY"
     assert pinfo["access_type"] == "coding_plan"
 
-    # Platform key resolution from .env (ZAI_CN_CODING_API_KEY) without BYOK, intercepted by httpx.MockTransport
+    # Platform key resolution from .env (ZAI_CN_CODING_API_KEY) without BYOK, intercepted by httpx2.MockTransport
     dummy_token = "unit-test-zai-coding-token"
     monkeypatch.setenv("ZAI_CN_CODING_API_KEY", dummy_token)
     client = create_llm("glm-5.3-plan")
@@ -1119,7 +1119,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     assert client.model == "glm-5.3"
     assert client.anthropic_api_url == "https://open.bigmodel.cn/api/anthropic"
 
-    captured_requests: list[httpx.Request] = []
+    captured_requests: list[httpx2.Request] = []
 
     def _make_sse(text: str, in_tok: int = 12, out_tok: int = 6) -> bytes:
         events = [
@@ -1193,16 +1193,16 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
             for ev, data in events
         ).encode("utf-8")
 
-    async def _handler(request: httpx.Request) -> httpx.Response:
+    async def _handler(request: httpx2.Request) -> httpx2.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             content=_make_sse("PONG", in_tok=12, out_tok=6),
         )
 
-    mock_http = httpx.AsyncClient(
-        transport=httpx.MockTransport(_handler),
+    mock_http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_handler),
         base_url="https://open.bigmodel.cn/api/anthropic",
     )
     client.__dict__["_async_client"] = anthropic.AsyncAnthropic(

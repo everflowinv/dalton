@@ -69,7 +69,7 @@ import { ensureThreadId } from '../session/threadCreation';
 export { removeStoredThreadId } from './utils/threadStorage';
 // DALTON-HOOK(chat-large-upload): normalize server-verified and caller-owned steer attachments
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage, mergeAcceptedAttachments, normalizeAttachments } from './utils/messageHelpers';
-import { namesStagedFiles, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
+import { namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
 import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
@@ -116,7 +116,7 @@ import type { CardUpdater } from '../session/streamRefs';
 import { prependSubagentRuns, projectSubagentHistory } from '../session/subagents/projectHistory';
 import { createSubagentMuxController, getTaskIdFromEvent } from '../session/subagents/muxSink';
 import { sendTaskInstruction } from '../session/subagents/sendTaskInstruction';
-import { loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
+import { dropReplayedSend, loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
 import { createHistoryWindow } from '../session/history/historyWindow';
 import { createOlderHistory, type HoldPlace } from '../session/history/olderHistory';
 import { currentScreenBudget } from '../session/history/pageBudget';
@@ -2446,12 +2446,14 @@ export function useChatMessages(
     // One handoff preserves the order of plain and chip-bearing steers.
     if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
     const files = unsent.flatMap((u) => (u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)));
-    if (drafts.length > 0 || files.length > 0) {
+    const cards = unsent.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []);
+    if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
         text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
         mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
+        widgetSnapshots: cards.length > 0 ? [...(prev?.widgetSnapshots ?? []), ...cards] : prev?.widgetSnapshots,
       }));
     }
   };
@@ -3117,7 +3119,10 @@ export function useChatMessages(
     }
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
-    if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
+    // DALTON-HOOK(chat-large-upload): a steer reaches the running turn as its
+    // text and files, so a send with a widget's card waits here too and opens
+    // the next turn; a stop gives it back to the composer with its text.
+    if ((resend.requestKey === undefined && notRunningSendsRef.current.length > 0) || (isLoading && needsOwnTurn(additionalContext))) {
       // DALTON-HOOK(composer-drafts): a queued position is not acceptance.
       // The composer caller (onAccepted in its options) receives a promise
       // that settles only on the flushed send's outcome or on a stop dropping
@@ -3131,13 +3136,11 @@ export function useChatMessages(
       // DALTON-HOOK(composer-drafts): as above — the resolver rides the entry
       // only when a composer is behind it.
       // DALTON-HOOK(antigravity-series): preserve modelPickSeq across queued not_running sends
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, ...(isDaltonBuild ? { modelPickSeq, displayModel, antigravitySeriesId } : {}), reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft, onAccepted, onHandedOff, onNotTaken, onReturnedUnsent }, { shown: resend.shown }, outcome ? resolveQueued : undefined);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, ...(isDaltonBuild ? { modelPickSeq, displayModel, antigravitySeriesId } : {}), reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft, onAccepted, onHandedOff, onNotTaken, onReturnedUnsent }, resend, outcome ? resolveQueued : undefined);
       tookIn(threadId);
       return outcome ?? true;
     }
 
-    // DALTON-HOOK(chat-large-upload): staged attachment_id sends steer running
-    // turns directly via handleSendSteering, just like inline and chat_upload files.
 
     // If agent is already streaming, send as steering message
     if (isLoading) {
@@ -3197,12 +3200,13 @@ export function useChatMessages(
       setThreadModels(prev => prev.includes(model) ? prev : [...prev, model]);
     }
 
-    // Add user message after history messages
+    // An in-flight replay still needs to insert older turns before this send.
+    const overlapsHistory = historyLoadingRef.current;
     if (userMessage) {
       setMessages((prev) => {
         const newMessages = appendMessage(prev,userMessage);
         // Update new messages start index if this is the first new message
-        if (newMessagesStartIndexRef.current === prev.length) {
+        if (!overlapsHistory && newMessagesStartIndexRef.current === prev.length) {
           newMessagesStartIndexRef.current = newMessages.length;
         }
         return newMessages;
@@ -3256,8 +3260,7 @@ export function useChatMessages(
     // Add assistant message after history messages
     setMessages((prev) => {
       const newMessages = appendMessage(prev,assistantMessage);
-      // Update new messages start index
-      newMessagesStartIndexRef.current = newMessages.length;
+      if (!overlapsHistory) newMessagesStartIndexRef.current = newMessages.length;
       return newMessages;
     });
     currentMessageRef.current = assistantMessageId;
@@ -3360,7 +3363,10 @@ export function useChatMessages(
         // Only a run of this send's own spends what the hint said, and its
         // closing frame says what the next send summarizes. A send refused or
         // lost before that, or steered into another run, leaves both standing.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          if (overlapsHistory && userMessage && event.run_id) dropReplayedSend(runtime, event.run_id, userMessage.id);
+          spendNextSummary();
+        }
         processStreamFrame(event);
       };
 
@@ -4258,10 +4264,11 @@ export function useChatMessages(
     // refusal that needs the turn's input sent again gives back to the
     // composer. A request that carries its own text, or a reply to an answered
     // pause, was asked by something else.
-    const asked = !message && before?.role === 'user' && !isSteeringUserMessage(before)
+    const retainedOpener = !message && before?.role === 'user' && !isSteeringUserMessage(before)
       && projected[truncateIndex - 1]?.turnIndex === turnIndex
-      ? before.content
+      ? before
       : null;
+    const asked = retainedOpener?.content ?? null;
     // A fork cut turns the server still holds, so a refused one puts them
     // back, its resends included. A retry replaced only its own reply, which
     // shows the refusal as before, unless the chat changed under it, the
@@ -4313,7 +4320,17 @@ export function useChatMessages(
         if (forkFromTurn !== null && !refusalFrame && event.run_id && !isSubagentEvent(event)
           && (event.event === 'error' || event.event === 'retry')) request.onAccepted?.();
         admission?.observe(event);
-        if (event.event === 'metadata' && !isSubagentEvent(event)) runFrameSeen = true;
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          runFrameSeen = true;
+          spendNextSummary();
+          // Regenerate and retry can keep a replayed question. Only the
+          // accepted replacement run can take over its turn link.
+          const runId = event.run_id;
+          if (retainedOpener?.isHistory && runId && event.turn_index === turnIndex) {
+            setMessages((prev) => updateMessage(prev, retainedOpener.id, (m) =>
+              m === retainedOpener ? { ...m, replayRunId: runId } : m));
+          }
+        }
         if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
         // DALTON-HOOK(composer-drafts): this request is a resent attempt of a
         // send whose drop scheduled it — the send the server finally took is
@@ -4334,8 +4351,6 @@ export function useChatMessages(
             endPausedTurn(pause);
           }
         }
-        // As for a send: the hint goes once the run this request starts does.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
         processStreamFrame(event);
       };
 

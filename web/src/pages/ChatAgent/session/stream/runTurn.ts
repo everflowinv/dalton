@@ -49,16 +49,15 @@ export function stampRunTurn(messages: ChatMessage[], assistantId: string, turnI
       if (m.role === 'user' && m.queued) return m;
       if (i !== at && m.turnIndex !== counted) return m;
     }
-    if (i === at && m.role === 'assistant') {
-      const nextModel = turnModel && (m.turnModel?.id !== turnModel.id || m.turnModel.effort !== turnModel.effort) ? turnModel : undefined;
-      const nextRunId = runId && m.runId !== runId ? runId : undefined; // DALTON-HOOK(fresh-eyes)
-      if (m.turnIndex === turnIndex && !nextModel && !nextRunId) return m;
-      changed = true;
-      return { ...m, turnIndex, ...(nextModel ? { turnModel: nextModel } : {}), ...(nextRunId ? { runId: nextRunId } : {}) }; // DALTON-HOOK(fresh-eyes)
-    }
-    if (m.turnIndex === turnIndex) return m;
+    const modelChanged = i === at && m.role === 'assistant' && turnModel
+      && (m.turnModel?.id !== turnModel.id || m.turnModel.effort !== turnModel.effort);
+    // Only the live reply and its own opener take the stream's identity.
+    const identifiesRun = runId && !m.isHistory && (i === at || (i === from && m.role === 'user'));
+    // DALTON-HOOK(fresh-eyes): the live reply names its run
+    const nextRunId = i === at && m.role === 'assistant' && runId && m.runId !== runId ? runId : undefined;
+    if (m.turnIndex === turnIndex && !modelChanged && !nextRunId && (!identifiesRun || m.replayRunId === runId)) return m;
     changed = true;
-    return { ...m, turnIndex };
+    return { ...m, turnIndex, ...(identifiesRun && { replayRunId: runId }), ...(modelChanged && { turnModel }), ...(nextRunId && { runId: nextRunId }) };
   });
   return changed ? next : messages;
 }

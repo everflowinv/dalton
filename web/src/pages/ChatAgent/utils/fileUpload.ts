@@ -199,6 +199,15 @@ export function attachmentsToContexts(attachments: Attachment[]): AttachmentCont
 }
 
 /**
+ * Whether a send needs a turn of its own. A steer reaches the running turn as
+ * its text and files, so what a widget's card says would be lost.
+ * A card that says nothing but which widget sent the message can go without.
+ */
+export function needsOwnTurn(contexts: readonly Record<string, unknown>[] | null | undefined): boolean {
+  return !!contexts?.some((c) => c.type === 'widget' && !!c.text); // DALTON-HOOK(chat-large-upload): staged files ride a steer
+}
+
+/**
  * The staged files a send carries, as the composer holds them, read back from
  * what `attachmentSendParts` made of them: its items name them in the order
  * its records hold the files.

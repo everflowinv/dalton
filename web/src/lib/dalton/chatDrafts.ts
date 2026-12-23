@@ -1168,6 +1168,7 @@ export function mergeComposerDrafts(prev: ComposerDraft | null, next: ComposerDr
     files: [...prev.files, ...next.files],
     mentions: [...prev.mentions, ...next.mentions],
     commands: [...prev.commands, ...next.commands],
+    widgetSnapshots: [...(prev.widgetSnapshots ?? []), ...(next.widgetSnapshots ?? [])],
   };
 }
 
