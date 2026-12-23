@@ -1,6 +1,6 @@
 import copy
-import functools  # DALTON-HOOK(team-credentials)
-import importlib
+import functools  # DALTON-HOOK(claude-sdk-hold)
+import inspect  # DALTON-HOOK(claude-sdk-hold)
 import logging
 import os
 import json
@@ -1244,17 +1244,17 @@ class LLM:
         transport = self.egress_transport(family) if self.egress_transport is not None else None
         # Redirects are not followed: no model API needs one, and a hop is one
         # more connection for an endpoint to choose.
-        if family in ("openai", "anthropic"):
-            sdk = importlib.import_module(family)
-            # Explicitly, or the field falls back to OPENAI_PROXY or
-            # ANTHROPIC_PROXY, which LangChain refuses beside a client of ours.
-            params[f"{family}_proxy"] = None
-            # DALTON-HOOK(team-credentials): no transport of ours outside platform egress
+        if family == "openai":
+            import openai
+
+            # Explicitly, or the field falls back to OPENAI_PROXY, which
+            # ChatOpenAI refuses beside a client of its own.
+            params["openai_proxy"] = None
             http_kwargs: dict[str, Any] = {"follow_redirects": False}
             if transport is not None:
                 http_kwargs["transport"] = transport
-            params["http_client"] = sdk.DefaultHttpxClient(**http_kwargs)
-            params["http_async_client"] = sdk.DefaultAsyncHttpxClient(**http_kwargs)
+            params["http_client"] = openai.DefaultHttpxClient(**http_kwargs)
+            params["http_async_client"] = openai.DefaultAsyncHttpxClient(**http_kwargs)
         elif family == "gemini":
             # One mapping serves both of google-genai's clients, and a transport
             # in it is also what turns off its aiohttp path, which no httpx
@@ -1274,6 +1274,52 @@ class LLM:
             params["follow_redirects"] = False
         else:
             raise ValueError(f"No egress hold for SDK family {family!r}")
+
+    def _hold_anthropic_to_egress(self, llm) -> None:
+        """Pre-seed ChatAnthropic's SDK clients with ones on the egress transport.
+
+        ChatAnthropic takes no http client: it builds each SDK client lazily in a
+        cached property from a default one. Seeding the cache is the one way in,
+        so a release that stops caching under these names is refused here rather
+        than left to dial on its own.
+        """
+        # DALTON-HOOK(team-credentials): pre-seed no-redirect httpx clients for
+        # ChatAnthropic when follow_redirects is False even without egress_transport.
+        if self.egress_transport is None and self.follow_redirects:
+            return
+        import anthropic
+
+        for name in ("_client", "_async_client"):
+            if not isinstance(inspect.getattr_static(type(llm), name, None), functools.cached_property):
+                raise TypeError(
+                    f"{type(llm).__name__}.{name} is not a cached property; "
+                    "the egress transport cannot be attached"
+                )
+        transport = self.egress_transport("anthropic") if self.egress_transport is not None else None
+        client_params = llm._client_params
+        http_kwargs: dict[str, Any] = (
+            {"timeout": client_params["timeout"]} if "timeout" in client_params else {}
+        )
+        # Not followed, as in ``_hold_params_to_egress``.
+        http_kwargs["follow_redirects"] = False
+        if transport is not None:
+            http_kwargs["transport"] = transport
+        sync_client = anthropic.Client(
+            **client_params,
+            http_client=anthropic.DefaultHttpxClient(**http_kwargs),
+        )
+        async_client = anthropic.AsyncClient(
+            **client_params,
+            http_client=anthropic.DefaultAsyncHttpxClient(**http_kwargs),  # DALTON-HOOK(team-credentials)
+        )
+        if client_params.get("auth_token"):
+            # As ChatAnthropicOAuth does for its own clients: the SDK fills a
+            # None api_key from the environment, and a bearer client must not
+            # send that key alongside its token.
+            sync_client.api_key = None
+            async_client.api_key = None
+        llm.__dict__["_client"] = sync_client
+        llm.__dict__["_async_client"] = async_client
 
     def _resolve_base_url(self, param_name: str = "base_url") -> dict:
         """Resolve base URL with HOST_IP substitution. Returns dict to merge into params."""
@@ -1498,7 +1544,6 @@ class LLM:
             "max_tokens": 32000,  # Default for Anthropic SDK models
             "max_retries": 5,
             "timeout": 600.0,  # 10 minutes - sufficient for long reasoning
-            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
         }
 
         # Set base URL from provider configuration if available
@@ -1532,13 +1577,15 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "anthropic")
-        if not is_oauth:
-            return ChatAnthropic(**params)
-        # An empty key rather than none: left out, LangChain takes
-        # ANTHROPIC_API_KEY, and the SDK refuses a client given two credentials.
-        params["auth_token"], params["api_key"] = params["api_key"], ""
-        return ChatAnthropicOAuth(**params)
+        # DALTON-HOOK(team-credentials): drop connection params when redirects are disabled too
+        if self.egress_transport is not None or not self.follow_redirects:
+            _drop_connection_params(params, self.model)
+
+        # OAuth tokens (sk-ant-oat*) need Authorization: Bearer, not X-Api-Key.
+        # ChatAnthropicOAuth redirects api_key → auth_token on the underlying SDK client.
+        llm = ChatAnthropicOAuth(**params) if is_oauth else ChatAnthropic(**params)
+        self._hold_anthropic_to_egress(llm)
+        return llm
 
     def _get_gemini_llm(self):
         """Get Gemini LLM."""
