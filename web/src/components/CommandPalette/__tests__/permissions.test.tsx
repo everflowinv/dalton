@@ -112,6 +112,22 @@ vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', () => ({
     isLoading: state.teamLoading,
     isFetching: state.teamLoading,
   }),
+  useColleagueWorkspace: (workspaceId: string | null | undefined) => {
+    const ws = workspaceId ? state.wsDetails[workspaceId] : undefined;
+    const ownerId = ws?.user_id ?? null;
+    const isColleague = Boolean(ownerId && state.user?.user_id && ownerId !== state.user.user_id);
+    const tier = state.teamData?.caller_tier;
+    const isInternal = tier === 'admin' || tier === 'internal';
+    const isUnavailable = isColleague && (!isInternal || (ws as { can_write?: boolean } | undefined)?.can_write !== true);
+    return {
+      isColleague,
+      isUnavailable,
+      accessLost: isColleague && (ws as { can_write?: boolean } | undefined)?.can_write === false,
+      canComment: !isUnavailable,
+      ownerName: null,
+      ownerEmail: null,
+    };
+  },
 }));
 vi.mock('@/components/Sidebar/useChatRoute', () => ({
   useChatRoute: () => ({

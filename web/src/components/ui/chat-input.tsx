@@ -1212,6 +1212,7 @@ function ChatInput({
   const toolbarItems = useToolbarItems({
     scope, onScopeChange, emptyWorkspacesHint,
     subagentsAllowed: shownSubagents, onToggleSubagents: handleToggleSubagents,
+    subagentsDisabled: hostSubagents !== undefined && onToggleSubagents === null, // DALTON-HOOK(colleague-sharing)
     watchMode, setWatchMode, marketWatchEnabled,
     workspaces, selectedWorkspaceId, onWorkspaceChange,
     menuDirection: dropdownDirection,

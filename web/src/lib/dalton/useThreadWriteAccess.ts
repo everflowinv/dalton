@@ -37,8 +37,8 @@ interface UseThreadWriteAccessOptions {
  * Dalton builds (`isDaltonBuild`) additionally cover:
  * 1. `thread?.shared` directly from thread detail.
  * 2. Pending/failed `/features`, `/users/me`, or shared-list reads (unresolved).
- * 3. Dalton team sharing (`isDaltonAuth`), mirroring backend
- *    `require_thread_owner` (`COALESCE(t.user_id, w.user_id) === current_user_id`).
+ * 3. Dalton team sharing (`isDaltonAuth`), matching backend workspace
+ *    ownership (`w.user_id === current_user_id`).
  */
 export function useThreadWriteAccess({
   workspaceId,

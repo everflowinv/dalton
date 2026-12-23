@@ -21,6 +21,7 @@ import { ALL_WORKSPACES_KEY, WorkspacePicker } from './chat-input.workspacePicke
 export function useToolbarItems({
   subagentsAllowed,
   onToggleSubagents,
+  subagentsDisabled = false, // DALTON-HOOK(colleague-sharing)
   watchMode,
   setWatchMode,
   marketWatchEnabled,
@@ -38,6 +39,7 @@ export function useToolbarItems({
   /** Null while the thread's value is not read, which hides the toggle. */
   subagentsAllowed: boolean | null;
   onToggleSubagents: (next: boolean) => void;
+  subagentsDisabled?: boolean; // DALTON-HOOK(colleague-sharing)
   watchMode: boolean;
   setWatchMode: (v: boolean) => void;
   marketWatchEnabled: boolean;
@@ -164,6 +166,7 @@ export function useToolbarItems({
         <IconToggle
           active={subagentsOn}
           onToggle={() => onToggleSubagents(!subagentsOn)}
+          disabled={subagentsDisabled} // DALTON-HOOK(colleague-sharing)
           label={t('chatView:chat.pills.subagents')}
           tooltip={t(subagentsOn ? 'chatView:chat.pills.subagentsOn' : 'chatView:chat.pills.subagentsOff')}
           measureOnly={measureOnly}
@@ -178,7 +181,8 @@ export function useToolbarItems({
       menu: () => (
         <>
           <DropdownMenuItem
-            onSelect={(e) => { e.preventDefault(); onToggleSubagents(!subagentsOn); }}
+            disabled={subagentsDisabled} // DALTON-HOOK(colleague-sharing)
+            onSelect={(e) => { e.preventDefault(); if (!subagentsDisabled) onToggleSubagents(!subagentsOn); }}
           >
             <SubagentsGlyph
               on={subagentsOn}
@@ -225,7 +229,7 @@ export function useToolbarItems({
       ),
     },
   ], [
-    subagentsAllowed, subagentsOn, onToggleSubagents,
+    subagentsAllowed, subagentsOn, onToggleSubagents, subagentsDisabled, // DALTON-HOOK(colleague-sharing)
     watchMode, setWatchMode, marketWatchEnabled, showWorkspaceMenu,
     workspaces, selectedWorkspaceId, t,
     hasScopePicker, allSelected, scopeLabel, noWorkspacesHint, hasSecondSection,

@@ -213,6 +213,40 @@ export function useColleagueWorkspace(
         }));
 
   const members = teamData?.members ?? [];
+  const wsOwnerId = resolvedWorkspaceRecord?.user_id ?? null;
+  const currentUserId = currentUser?.user_id ?? null;
+  const matchedMember = wsOwnerId ? members.find((m) => m.user_id === wsOwnerId) : undefined;
+
+  // Prefer the workspace detail's owner over cached team list membership.
+  if (wsOwnerId && currentUserId) {
+    if (wsOwnerId !== currentUserId) {
+      const display =
+        matchedMember?.display_name ||
+        matchedMember?.email ||
+        navState?.teamOwnerName ||
+        wsOwnerId;
+      const isUnavailable = !canWriteIfColleague;
+      return {
+        isColleague: true,
+        isUnavailable,
+        accessLost,
+        canComment: !isUnavailable,
+        ownerName: display,
+        ownerEmail: matchedMember?.email || navState?.teamOwnerEmail || null,
+        callerTier,
+      };
+    }
+    return {
+      isColleague: false,
+      isUnavailable: accessLost,
+      accessLost,
+      canComment: !accessLost && (identity.isPlatform || (identityReady && (identity.canActAsOwner || identity.isExternal))),
+      ownerName: null,
+      ownerEmail: null,
+      callerTier,
+    };
+  }
+
   for (const member of members) {
     const matched = member.workspaces.find((ws) => ws.workspace_id === workspaceId);
     if (matched) {
@@ -235,27 +269,6 @@ export function useColleagueWorkspace(
     }
   }
 
-  const wsOwnerId = resolvedWorkspaceRecord?.user_id ?? null;
-  const currentUserId = currentUser?.user_id ?? null;
-  if (wsOwnerId && currentUserId && wsOwnerId !== currentUserId) {
-    const matchedMember = members.find((m) => m.user_id === wsOwnerId);
-    const display =
-      matchedMember?.display_name ||
-      matchedMember?.email ||
-      navState?.teamOwnerName ||
-      wsOwnerId;
-    const isUnavailable = !canWriteIfColleague;
-    return {
-      isColleague: true,
-      isUnavailable,
-      accessLost,
-      canComment: !isUnavailable,
-      ownerName: display,
-      ownerEmail: matchedMember?.email || navState?.teamOwnerEmail || null,
-      callerTier,
-    };
-  }
-
   if (accessLost) {
     return {
       isColleague: Boolean(navState?.teamOwnerName),
@@ -270,23 +283,11 @@ export function useColleagueWorkspace(
 
   // Fail closed for writes while ownership/user is still loading, without
   // flagging `isColleague` so an owner never flashes a colleague banner.
-  if (!wsOwnerId || !currentUserId) {
-    return {
-      isColleague: false,
-      isUnavailable: true,
-      accessLost: false,
-      canComment: false,
-      ownerName: null,
-      ownerEmail: null,
-      callerTier,
-    };
-  }
-
   return {
     isColleague: false,
-    isUnavailable: false,
+    isUnavailable: true,
     accessLost: false,
-    canComment: identity.isPlatform || (identityReady && (identity.canActAsOwner || identity.isExternal)),
+    canComment: false,
     ownerName: null,
     ownerEmail: null,
     callerTier,

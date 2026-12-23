@@ -24,6 +24,8 @@ export interface SharedThreadView {
   /** The turns the viewer sent. A human review is the sender's to ask for,
    *  which the server holds to, so it is offered on these only. */
   ownTurns: ReadonlySet<number>;
+  /** DALTON-HOOK(multi-sender): keep action guards active while hiding captions on single-sender foreign threads. */
+  hideCaptions?: boolean;
 }
 
 /** Who sent a user message, as its caption draws them. */
@@ -103,6 +105,7 @@ export function threadTurns(
 /** Who sent a user message, as its bubble draws them. A message another
  *  agent sent is captioned by where it came from, so it names no sender. */
 export function bubbleSender(view: SharedThreadView, message: OwnedMessage): BubbleSender | undefined {
+  if (view.hideCaptions) return undefined; // DALTON-HOOK(multi-sender)
   const owner = message.role === 'user' && !message.provenance ? turnOwner(message, view.me.userId) : 'none';
   if (owner === 'none') return undefined;
   const { userId, name } = message.sender ?? view.me;

@@ -1,6 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { useEffect, useId, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Share2, Users } from 'lucide-react';
@@ -12,6 +11,7 @@ import {
 } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { ToggleSwitch } from '@/components/ui/switch';
 // Direct module imports: the primitives barrel also re-exports the
 // confirm dialog, which would pull its animation library onto first load.
@@ -410,9 +410,9 @@ export function WorkspaceSharingModal({
 
   const modalPortal =
     open &&
-    hasVisibleModalBody &&
-    typeof document !== 'undefined'
-      ? createPortal(
+    hasVisibleModalBody
+      ? (
+        <OverlayPortal everywhere>
           <ModalShell
             labelId={titleId}
             title={t('dalton:sharing.title')}
@@ -643,8 +643,8 @@ export function WorkspaceSharingModal({
               )}
 
             </div>
-          </ModalShell>,
-          document.body,
+          </ModalShell>
+        </OverlayPortal>
         )
       : null;
 

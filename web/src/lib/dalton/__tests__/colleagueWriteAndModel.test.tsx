@@ -7,6 +7,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { resolveNavWorkspacePermissions } from '../navPermissions';
 import { useColleagueWorkspace } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import { useThreadWriteAccess } from '../useThreadWriteAccess';
+import { useThreadSubagents } from '@/pages/ChatAgent/hooks/useThreadSubagents';
 import type { Thread } from '@/types/api';
 
 const state = vi.hoisted(() => ({
@@ -198,5 +199,72 @@ describe('colleague write gating, owner model save, and nav fail-closed', () => 
       canManageWorkspace: false,
       canCreateThread: false,
     });
+  });
+
+  it('prefers workspace detail owner over team list membership for isColleague', () => {
+    state.tier = 'internal';
+    state.isInternal = true;
+    state.isAdmin = false;
+    state.isExternal = false;
+    state.canActAsOwner = true;
+    state.status = 'ready';
+    state.isConfirming = false;
+
+    const qc = createTestQueryClient();
+    qc.setQueryData(queryKeys.user.me(), { user_id: 'u-owner', email: 'owner@test' });
+    // Stale team cache lists ws-own under a colleague.
+    qc.setQueryData(queryKeys.workspaces.team(), {
+      members: [
+        {
+          user_id: 'u-other',
+          email: 'other@test',
+          display_name: 'Other',
+          workspaces: [{ workspace_id: 'ws-own', user_id: 'u-other', name: 'WS', shared: true }],
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => useColleagueWorkspace('ws-own', { user_id: 'u-owner', name: 'WS', can_write: true }),
+      { wrapper: wrap(qc) },
+    );
+    expect(result.current.isColleague).toBe(false);
+    expect(result.current.isUnavailable).toBe(false);
+  });
+
+  it('keeps subagents read-only for colleagues on an existing thread and never sends local override', async () => {
+    state.tier = 'internal';
+    state.isInternal = true;
+    state.isAdmin = false;
+    state.isExternal = false;
+    state.canActAsOwner = true;
+    state.status = 'ready';
+    state.isConfirming = false;
+
+    const qc = createTestQueryClient();
+    qc.setQueryData(queryKeys.user.me(), { user_id: 'u-colleague', email: 'col@test' });
+    qc.setQueryData(queryKeys.user.preferences(), {});
+    qc.setQueryData(queryKeys.features.list(), { features: [] });
+    qc.setQueryData(queryKeys.workspaces.detail('ws-owner'), {
+      workspace_id: 'ws-owner',
+      user_id: 'u-owner',
+      name: 'Owner WS',
+      can_write: true,
+    });
+    qc.setQueryData(queryKeys.threads.detail('th-existing'), {
+      thread_id: 'th-existing',
+      workspace_id: 'ws-owner',
+      workspace_owner_id: 'u-owner',
+      subagents_allowed: false,
+    });
+    const { result } = renderHook(
+      () => useThreadSubagents({ threadId: 'th-existing', workspaceId: 'ws-owner' }),
+      { wrapper: wrap(qc) },
+    );
+    expect(result.current.readOnly).toBe(true);
+    expect(result.current.allowed).toBe(false);
+    const saved = await result.current.setAllowed(true);
+    expect(saved).toBe(false);
+    expect(result.current.allowed).toBe(false);
+    expect(result.current.toSend).toBeUndefined();
   });
 });

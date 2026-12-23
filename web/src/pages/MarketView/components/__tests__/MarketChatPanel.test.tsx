@@ -324,6 +324,7 @@ vi.mock('@/config/daltonAuth', async (importOriginal) => ({
   },
 }));
 
+// DALTON-HOOK(team-sharing): mock colleague workspace hook after sharing simplification
 vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useColleagueWorkspace: () => ({

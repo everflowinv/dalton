@@ -18,7 +18,6 @@ import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { copyText } from '@/lib/clipboard';
 import { relativeTime } from '@/lib/format';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
-import { queryKeys } from '@/lib/queryKeys'; // DALTON-HOOK(colleague-sharing)
 import { useArchiveThreadConfirm } from '@/pages/ChatAgent/components/threadArchiveAction';
 import { useTeamWorkspaces } from '@/pages/ChatAgent/components/dalton/TeamSharing'; // DALTON-HOOK(colleague-dispatch)
 import { archiveThreadRow, pinThreadRow, renameThreadRow } from '@/pages/ChatAgent/hooks/threadRowMutations';
@@ -67,7 +66,6 @@ export function usePaletteAccess() {
         (teamQueryActive && (teamPending || teamLoading || (!teamData && teamFetching))),
     );
 
-  const queryClient = useQueryClient();
   const teamWorkspaceById = new Map<string, Workspace>();
   // DALTON-HOOK(external-share-guard): do not surface colleague workspaces while loading, for external/unknown members, or when colleague_sharing is off.
   if (!permissionsLoading && identity.isInternal && colleagueSharingEnabled) {
@@ -75,8 +73,6 @@ export function usePaletteAccess() {
       if (currentUser?.user_id && member.user_id === currentUser.user_id) continue;
       for (const ws of member.workspaces) {
         if (!teamWorkspaceById.has(ws.workspace_id)) {
-          // Read confirmed `can_write` from workspace detail cache if loaded; never fabricate it from team cache.
-          const cachedDetail = queryClient.getQueryData<Workspace>(queryKeys.workspaces.detail(ws.workspace_id));
           teamWorkspaceById.set(ws.workspace_id, {
             workspace_id: ws.workspace_id,
             user_id: member.user_id,
@@ -86,7 +82,6 @@ export function usePaletteAccess() {
             is_home: Boolean(ws.is_home),
             created_at: ws.created_at ?? '',
             updated_at: ws.updated_at ?? '',
-            can_write: cachedDetail?.can_write,
           } as unknown as Workspace);
         }
       }

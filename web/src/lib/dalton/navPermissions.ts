@@ -224,24 +224,25 @@ export function resolveNavThreadPermissions(
 }
 
 /**
- * Decide whether the Command Palette should hide thread-scope Ask for `place`.
- * Kept in `navPermissions` so `useViewResult` stays a single hooked call.
+ * Decide whether the Command Palette should hide place-scope (workspace or
+ * thread) Ask for `place`, using the live `useColleagueWorkspace` state
+ * (detail fetch + errors + identity confirmation).
  */
 export function isPaletteThreadAskBlocked(
   place: { kind: string; threadId?: string; workspaceId?: string; ownerUserId?: string | null } | null | undefined,
-  workspaceById: ReadonlyMap<string, Partial<NavWorkspace>>,
+  colleagueWs: { isUnavailable: boolean },
   access: NavAccessContext,
   daltonAuth: boolean,
 ): boolean {
-  if (place?.kind !== 'thread' || !place.workspaceId) return false;
-  const ws = workspaceById.get(place.workspaceId);
-  const wsPerms = resolveNavWorkspacePermissions(ws ?? { workspace_id: place.workspaceId }, access);
+  if (!place || !place.workspaceId) return false;
+  if (daltonAuth && colleagueWs.isUnavailable) return true;
+  if (place.kind !== 'thread') return false;
   const threadPerms = resolveNavThreadPermissions(
     { thread_id: place.threadId ?? '', workspace_id: place.workspaceId, user_id: place.ownerUserId },
-    ws,
+    { workspace_id: place.workspaceId },
     access,
   );
-  return threadPerms.isIsolatedExternal || !wsPerms.canCreateThread || (daltonAuth && !ws);
+  return threadPerms.isIsolatedExternal;
 }
 
 export function useNavAccessContext(

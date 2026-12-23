@@ -2440,11 +2440,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           retryTargetId={retryTargetId}
                           onSend={handleSendWithAttachments}
                           {...composerDeck}
-                          // DALTON-HOOK(multi-sender): disable while unavailable and keep Stop clickable during another member's turn
-                          disabled={isLoadingHistory || !workspaceId || !!pendingInterrupt || colleagueWs.isUnavailable}
-                          sendHeld={!!othersTurn}
+                          // DALTON-HOOK(multi-sender): disable while unavailable; owner keeps composer open on a colleague's paused turn
+                          disabled={isLoadingHistory || !workspaceId || (!!pendingInterrupt && !othersTurn?.canSend) || colleagueWs.isUnavailable}
+                          sendHeld={!!othersTurn && othersTurn.canSend !== true} // DALTON-HOOK(multi-sender)
                           onStop={handleStopButton}
-                          isLoading={isLoading || !!othersTurn}
+                          isLoading={isLoading || (!!othersTurn && !othersTurn.waiting)} // DALTON-HOOK(multi-sender)
                           isCompacting={!!isCompacting}
                           {...suggestedMessage}
                           files={mentionFiles}
@@ -2462,7 +2462,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           threadModels={threadModels}
                           threadTurnModels={threadTurnModels}
                           subagentsAllowed={threadSubagents.allowed}
-                          onToggleSubagents={threadSubagents.setAllowed}
+                          onToggleSubagents={threadSubagents.readOnly ? null : threadSubagents.setAllowed} // DALTON-HOOK(colleague-sharing)
                           tuning={threadTuning.tuning}
                           onPickReasoningEffort={threadTuning.setReasoningEffort}
                           onPickFastMode={threadTuning.setFastMode}

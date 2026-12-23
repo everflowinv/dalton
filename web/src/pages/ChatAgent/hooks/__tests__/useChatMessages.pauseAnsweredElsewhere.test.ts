@@ -120,4 +120,31 @@ describe('useChatMessages: a question this view shows, and another run of its th
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
     expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
   });
+
+  // DALTON-HOOK(multi-sender): begin
+  it("lets go when the workspace owner's own message ends a colleague's paused turn", async () => {
+    mockReplay.mockImplementation(replayPausedOn('run-1'));
+    mockStatus.mockResolvedValue({
+      ...paused(), run_id: 'run-1', can_send: true, active_turn_sender: { user_id: 'u-colleague', name: 'Alice' },
+    });
+    const hook = renderHookWithProviders(() => useChatMessages('ws', 'th-1'));
+    await settleMountEffect();
+    await waitFor(() => expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1'));
+    await waitFor(() => expect(hook.result.current.activeTurnHold?.canSend).toBe(true));
+
+    mockSendStream.mockImplementation(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', _eventId: 1 });
+      onEvent({ event: 'run_end', thread_id: 'th-1', run_id: 'run-2', outcome: 'completed', _eventId: 2 });
+      return { disconnected: false, aborted: false };
+    });
+    await act(async () => {
+      await hook.result.current.handleSendMessage('never mind, use green');
+      await flush();
+    });
+
+    expect(mockSendStream).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.pendingInterrupt).toBeNull();
+    expect(hook.result.current.activeTurnHold).toBeNull();
+  });
+  // DALTON-HOOK(multi-sender): end
 });

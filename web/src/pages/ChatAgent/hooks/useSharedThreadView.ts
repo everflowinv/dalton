@@ -2,8 +2,7 @@ import { useMemo } from 'react';
 import type { ChatMessage } from '@/types/chat';
 import { useSharedEntry, useWorkspaceMembers } from '@/hooks/useSharedWorkspaces';
 import { useUser } from '@/hooks/useUser';
-import type { MessageSender } from '@/types/chat';
-import { useDaltonMultiSenderView, type ActiveTurnHold } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
+import { useDaltonMultiSenderView, type ActiveTurnHold, type OthersTurnState } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { threadTurns, type SharedThreadView } from '../session/sharedThread';
 import type { PendingInterrupt } from '../session/types';
 
@@ -26,7 +25,7 @@ export function useSharedThreadView(
   pause: PendingInterrupt | null,
   activeTurnHold?: ActiveTurnHold | null, // DALTON-HOOK(multi-sender)
   threadId?: string | null, // DALTON-HOOK(multi-sender)
-): { view: SharedThreadView | undefined; othersTurn: (MessageSender & { waiting: boolean }) | null } {
+): { view: SharedThreadView | undefined; othersTurn: OthersTurnState | null } {
   const waitsOnAnswer = !!pause && pause.type !== 'credit_pause';
   const running = streaming || waitsOnAnswer;
   const entry = useSharedEntry(workspaceId);

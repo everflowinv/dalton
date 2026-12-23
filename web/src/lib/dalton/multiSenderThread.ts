@@ -7,32 +7,34 @@ import type { TeamWorkspacesResponse } from '@/pages/ChatAgent/components/dalton
 import { threadTurns, type SharedThreadView } from '@/pages/ChatAgent/session/sharedThread';
 import type { User } from '@/types/api';
 import type { ChatMessage, MessageSender } from '@/types/chat';
+import type { ActiveTurnHold } from './useActiveTurnHold';
 
-export interface ActiveTurnHold {
-  /** Thread this hold belongs to; ignored when the view moves to another thread. */
-  threadId: string;
-  /** Run id reported by `/status` when this hold was recorded, if any. */
-  runId: string | null;
-  canSend: boolean;
-  sender: { user_id: string; name?: string | null } | null;
+export type { ActiveTurnHold };
+
+export interface OthersTurnState extends MessageSender {
+  waiting: boolean;
+  /** True when `/status` explicitly lets the viewer send (workspace owner on a colleague's paused turn). */
+  canSend?: boolean;
 }
 
 export interface MultiSenderResult {
   view: SharedThreadView | undefined;
-  othersTurn: (MessageSender & { waiting: boolean }) | null;
+  othersTurn: OthersTurnState | null;
 }
 
 /**
- * Derive upstream's `SharedThreadView` (captions/rewrite guards) and
- * `othersTurn` (wait hint + send lock) for Dalton threads when upstream
+ * Derive upstream's `SharedThreadView` (rewrite/review/pause guards + captions)
+ * and `othersTurn` (wait hint + send lock) for Dalton threads when upstream
  * `useSharedEntry` is absent.
  *
- * Captions and wait hints are intentionally separate:
- * - Captions (`view`) activate ONLY when `messages` contain more than one
- *   distinct sender (so a colleague opening an owner-only thread sees no captions).
- * - Wait hint (`othersTurn`) activates whenever another member's turn holds
- *   the current thread, preferring `/status`'s `activeTurnHold.sender` over the
- *   last sender seen in history.
+ * - Action guards (`view`) activate whenever ANY other sender appears in
+ *   `messages` (even if only the owner has spoken so a colleague cannot edit,
+ *   regenerate, or answer the owner's confirmation card).
+ * - Captions (`view.hideCaptions`) show ONLY when more than one distinct
+ *   sender appears in `messages`.
+ * - Wait hint (`othersTurn`) follows `/status`'s `activeTurnHold` first
+ *   (including `canSend: true` for the workspace owner on a colleague's paused
+ *   turn, so history `waitsOnAnswer` never locks the owner out).
  */
 export function useDaltonMultiSenderView(
   active: boolean,
@@ -52,29 +54,28 @@ export function useDaltonMultiSenderView(
     activeTurnHold &&
       (!threadId || (threadId !== '__default__' && activeTurnHold.threadId === threadId)),
   );
-  const heldByOther = Boolean(
+  const holdHasOtherSender = Boolean(
     meId &&
       holdMatchesThread &&
-      activeTurnHold!.canSend === false &&
-      activeTurnHold!.sender?.user_id !== meId,
+      activeTurnHold!.sender?.user_id !== meId &&
+      (activeTurnHold!.canSend === false || activeTurnHold!.sender),
   );
 
-  const hasMultipleSenders = useMemo(() => {
-    if (!meId) return false;
+  const senderSummary = useMemo(() => {
+    if (!meId) return { hasOther: false, multi: false };
     const senders = new Set<string>();
+    let hasOther = false;
     for (const m of messages) {
       if (m.role !== 'user' || m.provenance) continue;
       const uid = m.sender?.userId;
-      if (uid) {
-        senders.add(uid);
-        if (senders.size > 1) return true;
-      }
+      if (!uid) continue;
+      senders.add(uid);
+      if (uid !== meId) hasOther = true;
     }
-    return false;
+    return { hasOther, multi: senders.size > 1 };
   }, [meId, messages]);
 
-  const running = streaming || waitsOnAnswer || heldByOther;
-  const needTurns = Boolean(meId && (hasMultipleSenders || running));
+  const needTurns = Boolean(meId && (senderSummary.hasOther || streaming || waitsOnAnswer || holdHasOtherSender));
 
   const turns = useMemo(
     () => (needTurns && meId ? threadTurns(messages, meId, streaming || waitsOnAnswer) : null),
@@ -117,7 +118,7 @@ export function useDaltonMultiSenderView(
   }, [needTurns, user, teamData, messages, holdMatchesThread, activeTurnHold]);
 
   const view = useMemo<SharedThreadView | undefined>(() => {
-    if (!hasMultipleSenders || !user) return undefined;
+    if (!senderSummary.hasOther || !user) return undefined;
     return {
       me: { userId: user.user_id, name: user.name ?? null },
       avatars: namesAndAvatars.avatars,
@@ -125,26 +126,42 @@ export function useDaltonMultiSenderView(
       emails: namesAndAvatars.emails,
       lastOthersTurn,
       ownTurns: new Set(ownKey ? ownKey.split(',').map(Number) : []),
+      hideCaptions: !senderSummary.multi,
     };
-  }, [hasMultipleSenders, user, namesAndAvatars, lastOthersTurn, ownKey]);
+  }, [senderSummary.hasOther, senderSummary.multi, user, namesAndAvatars, lastOthersTurn, ownKey]);
 
-  const othersTurn = useMemo<MultiSenderResult['othersTurn']>(() => {
+  const othersTurn = useMemo<OthersTurnState | null>(() => {
     if (!meId) return null;
-    // Prefer the current turn's sender from `/status` over the last sender in history.
-    if (heldByOther) {
-      const uid = activeTurnHold?.sender?.user_id ?? '';
-      const rawName = activeTurnHold?.sender?.name ?? (uid ? namesAndAvatars.names[uid] : null) ?? null;
-      return { userId: uid, name: rawName, waiting: !streaming && waitsOnAnswer };
+    // Prefer `/status`'s explicit hold & `canSend` over anything inferred from history.
+    if (holdMatchesThread && activeTurnHold) {
+      if (activeTurnHold.canSend) {
+        const s = activeTurnHold.sender;
+        if (!s?.user_id || s.user_id === meId) return null;
+        return {
+          userId: s.user_id,
+          name: s.name ?? namesAndAvatars.names[s.user_id] ?? null,
+          waiting: true,
+          canSend: true,
+        };
+      }
+      const uid = activeTurnHold.sender?.user_id ?? '';
+      return {
+        userId: uid,
+        name: activeTurnHold.sender?.name ?? (uid ? namesAndAvatars.names[uid] : null) ?? null,
+        waiting: activeTurnHold.waiting || (!streaming && waitsOnAnswer),
+        canSend: false,
+      };
     }
     if (turns?.othersTurn && turns.othersTurn.userId !== meId) {
       return {
         ...turns.othersTurn,
         name: turns.othersTurn.name ?? namesAndAvatars.names[turns.othersTurn.userId] ?? null,
         waiting: !streaming && waitsOnAnswer,
+        canSend: false,
       };
     }
     return null;
-  }, [meId, heldByOther, activeTurnHold, namesAndAvatars, streaming, waitsOnAnswer, turns]);
+  }, [meId, holdMatchesThread, activeTurnHold, namesAndAvatars, streaming, waitsOnAnswer, turns]);
 
   return { view, othersTurn };
 }

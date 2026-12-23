@@ -252,7 +252,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     workspaceId,
     workspaceName,
     isHome,
-    // DALTON-HOOK(workspace-sharing-settings): allow file write for rw colleagues, keep colleague identity separate
+    // DALTON-HOOK(workspace-sharing-settings): allow file write for shared colleagues, keep colleague identity separate
     readOnly: colleagueWs.isUnavailable,
     isColleague: colleagueWs.isColleague,
     // DALTON-HOOK(external-share-guard): external and unknown-tier members cannot create public file share links

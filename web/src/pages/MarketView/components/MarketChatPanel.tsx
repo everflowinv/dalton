@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, RefreshCw, MessageSquare, Users } from 'lucide-react';
+import { ArrowLeft, RefreshCw, MessageSquare, Users } from 'lucide-react'; // DALTON-HOOK(multi-sender)
 import { RuleRow } from '@/components/organization/RuleRow'; // DALTON-HOOK(multi-sender)
 import { othersTurnWords } from '@/lib/turnRefusal'; // DALTON-HOOK(multi-sender)
 import { queryKeys } from '@/lib/queryKeys';
@@ -1017,17 +1017,17 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       {othersTurn && <RuleRow icon={Users} title={othersTurnWords(t, othersTurn.name, othersTurn.waiting)} />}
       <ChatInput
         threadTurnModels={threadTurnModels}
-        sendHeld={!!captureStatus || !!othersTurn} // DALTON-HOOK(multi-sender)
+        sendHeld={!!captureStatus || (!!othersTurn && othersTurn.canSend !== true)} // DALTON-HOOK(multi-sender)
         ref={chatInputRef}
         draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}
         // DALTON-HOOK(automation-effort): scope explicit retry effort picks to the active failed reply
         retryTargetId={retryTargetId}
         onSend={handleSend}
-        // DALTON-HOOK(team-sharing): disable composer while workspace is unavailable
-        disabled={isLoadingHistory || !!pendingInterrupt || colleagueWs.isUnavailable}
+        // DALTON-HOOK(team-sharing)/(multi-sender): disable while unavailable; owner keeps composer open on a colleague's paused turn
+        disabled={isLoadingHistory || (!!pendingInterrupt && !othersTurn?.canSend) || colleagueWs.isUnavailable}
         onStop={handleStop}
         onAction={handleAction}
-        isLoading={isLoading || !!othersTurn} // DALTON-HOOK(multi-sender)
+        isLoading={isLoading || (!!othersTurn && !othersTurn.waiting)} // DALTON-HOOK(multi-sender)
         scope={scope}
         onScopeChange={onScopeChange}
         model={threadModel.model}
@@ -1037,7 +1037,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         // DALTON-HOOK(antigravity-series): clear local effort when switching to an Antigravity variant (aligned with ChatView)
         onPickModel={handlePickThreadModel}
         subagentsAllowed={threadSubagents.allowed}
-        onToggleSubagents={threadSubagents.setAllowed}
+        onToggleSubagents={threadSubagents.readOnly ? null : threadSubagents.setAllowed} // DALTON-HOOK(colleague-sharing)
         tuning={threadTuning.tuning}
         onPickReasoningEffort={threadTuning.setReasoningEffort}
         onPickFastMode={threadTuning.setFastMode}

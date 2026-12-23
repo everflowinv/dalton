@@ -5,7 +5,8 @@ import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dis
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { queryWords } from '@/lib/textMatch';
 import { useServerPacks } from '@/hooks/useServerPacks';
-// DALTON-HOOK(colleague-dispatch): palette recent threads follow the sidebar's open and isolation rules
+// DALTON-HOOK(colleague-sharing): single colleague workspace permission gate (subscribes to detail + errors + identity)
+import { useColleagueWorkspace } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import {
   isPaletteThreadAskBlocked,
   resolveNavThreadPermissions,
@@ -404,9 +405,10 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-sharing): single helper decides whether thread-scope Ask is blocked
-  const threadAskBlocked = isPaletteThreadAskBlocked(place, workspaceById, access, isDaltonAuth);
-  const ask = lens?.via === 'prefix' || threadAskBlocked ? null : askRow(place, text, v);
+  // DALTON-HOOK(colleague-sharing): single hook owns detail fetch, 403/404, and identity revalidation for Ask
+  const targetColleagueWs = useColleagueWorkspace(place?.workspaceId ?? null);
+  const placeAskBlocked = isPaletteThreadAskBlocked(place, targetColleagueWs, access, isDaltonAuth);
+  const ask = lens?.via === 'prefix' || placeAskBlocked ? null : askRow(place, text, v, isDaltonAuth && place ? !placeAskBlocked : undefined);
   const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.

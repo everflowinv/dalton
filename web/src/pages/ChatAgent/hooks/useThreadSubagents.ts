@@ -57,7 +57,7 @@ export function useThreadSubagents({ threadId, workspaceId = null, landing = nul
     enabled: !!liveThreadId,
   });
   const writeAccess = useThreadWriteAccess({ workspaceId, liveThreadId, thread, threadError }); // DALTON-HOOK(colleague-sharing)
-  const localOnly = writeAccess.status !== 'writable'; // DALTON-HOOK(colleague-sharing)
+  const readOnly = Boolean(liveThreadId && writeAccess.status !== 'writable'); // DALTON-HOOK(colleague-sharing)
   const fallback = readSubagentsDefault(preferences);
   // The default the user chose, once read, which the offer is measured
   // against. Before that the fallback is what no preference means, a default
@@ -122,12 +122,12 @@ export function useThreadSubagents({ threadId, workspaceId = null, landing = nul
   useEffect(() => {
     if (shownBeforeRef.current === null && liveThreadId) createdRef.current = liveThreadId;
     shownBeforeRef.current = liveThreadId;
-    if (!liveThreadId || localOnly) return; // DALTON-HOOK(colleague-sharing)
+    if (!liveThreadId || readOnly) return; // DALTON-HOOK(colleague-sharing)
     if (createdRef.current !== liveThreadId || rowValue === null) return;
     createdRef.current = null;
     if (held === null) return;
     void save({ threadId: liveThreadId, value: held, before: null });
-  }, [held, liveThreadId, localOnly, rowValue, save]);
+  }, [held, liveThreadId, readOnly, rowValue, save]);
 
   // Which thread the composer shows now, for a save that lands after a move.
   const shownThreadRef = useRef(liveThreadId);
@@ -137,13 +137,14 @@ export function useThreadSubagents({ threadId, workspaceId = null, landing = nul
 
   /** Resolves false only when this flip's own save failed. */
   const setAllowed = useCallback((next: boolean): Promise<boolean> => {
+    if (readOnly) return Promise.resolve(false); // DALTON-HOOK(colleague-sharing)
     const before = held;
     setHeld(next);
     const closedForThread = !!liveThreadId
       && userSessionStorage.getItem(OFFER_CLOSED_PREFIX + liveThreadId) !== null;
     const offerable = !offerClosed && !closedForThread;
-    if (!liveThreadId || localOnly) { // DALTON-HOOK(colleague-sharing)
-      if (!localOnly && offerable) setOffered(next);
+    if (!liveThreadId) {
+      if (offerable) setOffered(next);
       return Promise.resolve(true);
     }
     // On a live thread the offer waits for the row to hold the flip. The
@@ -154,7 +155,7 @@ export function useThreadSubagents({ threadId, workspaceId = null, landing = nul
       if (saved && offerable && shownThreadRef.current === liveThreadId) setOffered(next);
       return saved;
     });
-  }, [held, liveThreadId, localOnly, offerClosed, save]);
+  }, [held, liveThreadId, readOnly, offerClosed, save]);
 
   const closeOffer = useCallback(() => {
     setOfferClosed(true);
@@ -169,11 +170,11 @@ export function useThreadSubagents({ threadId, workspaceId = null, landing = nul
   // preference means, which a stored default may contradict, so the send
   // names what is shown; the server keeps nothing of its own when it agrees.
   const toSend = liveThreadId
-    ? (localOnly && held !== null ? held : undefined) // DALTON-HOOK(colleague-sharing)
+    ? undefined
     : held ?? (userDefault === null ? fallback : undefined);
   const offer = userDefault !== null && offered !== null && offered === allowed && offered !== userDefault
     ? offered
     : null;
 
-  return { allowed, toSend, setAllowed, offer, closeOffer, expireOffer };
+  return { allowed, toSend, setAllowed, readOnly, offer, closeOffer, expireOffer }; // DALTON-HOOK(colleague-sharing)
 }

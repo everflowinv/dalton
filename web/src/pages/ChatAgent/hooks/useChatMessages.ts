@@ -51,7 +51,7 @@ import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
 import { buildRateLimitError, type StructuredError } from '@/utils/rateLimitError';
 import { holdsDraft, readTurnRefusal } from '@/lib/turnRefusal';
-import type { ActiveTurnHold } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
+import { useActiveTurnHold } from '@/lib/dalton/useActiveTurnHold'; // DALTON-HOOK(multi-sender)
 import { packTurnRefusal, readTurnFailure, type TurnFailure } from '../session/turnFailure';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { standingOf } from '@/lib/accountRules';
@@ -477,7 +477,7 @@ export function useChatMessages(
     nextSummaryOwedRef.current = true;
   };
   const [isShared, setIsShared] = useState(false);
-  const [activeTurnHold, setActiveTurnHold] = useState<ActiveTurnHold | null>(null); // DALTON-HOOK(multi-sender)
+  const { activeTurnHold, recordStatus: recordActiveTurnHold, clear: clearActiveTurnHold } = useActiveTurnHold(threadId, isLoading); // DALTON-HOOK(multi-sender)
 
   // Bridge: handler modules define their own local SetMessages accepting Record<string, unknown>[]
   const setMessagesForHandlers = setMessages as unknown as (
@@ -1101,7 +1101,7 @@ export function useChatMessages(
         // DALTON-HOOK(model-picker-races): clear createdThreadTuning when leaving or switching threads
         setCreatedThreadTuning(null);
         precreatedTuningIdRef.current = null;
-        setActiveTurnHold(null); // DALTON-HOOK(multi-sender): drop stale hold when switching threads or opening __default__
+        wasStoppedRef.current = false; // DALTON-HOOK(multi-sender): allow stopping in a newly opened thread on a reused instance
         setThreadId(newThreadId);
       }
 
@@ -1657,12 +1657,7 @@ export function useChatMessages(
       if (status.is_shared !== undefined) {
         setIsShared(status.is_shared);
       }
-      // DALTON-HOOK(multi-sender): bind can_send / active_turn_sender to this thread and run id
-      setActiveTurnHold(
-        status.can_send === false
-          ? { threadId, runId: status.run_id ?? null, canSend: false, sender: status.active_turn_sender ?? null }
-          : null,
-      );
+      recordActiveTurnHold(threadId, status); // DALTON-HOOK(multi-sender)
 
       // A run that is over settles here, in the commit that reveals the
       // transcript, only when no reconnect, paused interrupt, running subagent
@@ -2142,7 +2137,6 @@ export function useChatMessages(
   });
 
   const cleanupAfterStreamEnd = () => {
-    setActiveTurnHold(null); // DALTON-HOOK(multi-sender): clear hold on every stream end (normal, reconnect, HITL resume)
     // DALTON-HOOK(provenance-batch): flush buffered provenance on stream end
     provenanceBuffer.flush();
     cleanupAfterStreamEndImpl(runtime, recoveryDeps);
@@ -2270,7 +2264,7 @@ export function useChatMessages(
     // on reload.
     const sendable = !!tid && tid !== '__default__';
     const holdRunId = activeTurnHold && activeTurnHold.threadId === tid ? activeTurnHold.runId : null; // DALTON-HOOK(multi-sender)
-    const cancelRunId = stoppedRunId ?? holdRunId;
+    const cancelRunId = stoppedRunId ?? holdRunId; // DALTON-HOOK(multi-sender)
     const inSetup = turnStatus.workspaceStarting !== false || turnStatus.turnHeld !== null;
     const reader = mainStreamAbortRef.current;
     mainStreamAbortRef.current = null;
@@ -2287,8 +2281,7 @@ export function useChatMessages(
     } else {
       wasStoppedRef.current = true;
     }
-    setActiveTurnHold(null); // DALTON-HOOK(multi-sender)
-    pause.clear(); // DALTON-HOOK(multi-sender): clear waiting pause when stopping another member's interrupted turn
+    clearActiveTurnHold(); // DALTON-HOOK(multi-sender)
     setIsLoading(false);
     setHasActiveSubagents(false);
     // Stopping mid-bringup or mid-compaction must clear these too — otherwise a
@@ -2330,14 +2323,14 @@ export function useChatMessages(
     if (sendable) {
       let outcome: CancelOutcome | null = null;
       try {
-        outcome = await (firstCancel ?? cancelWorkflow(tid, stoppedRunId));
+        outcome = await (firstCancel ?? cancelWorkflow(tid, cancelRunId)); // DALTON-HOOK(multi-sender)
       } catch (firstErr) {
         // Log the first failure — the toast below reflects only the final
         // state, so a degraded-network first error would otherwise vanish
         // from diagnostics.
         console.warn('[stopWorkflow] cancel failed, retrying once:', firstErr);
         try {
-          outcome = await cancelWorkflow(tid, stoppedRunId);
+          outcome = await cancelWorkflow(tid, cancelRunId); // DALTON-HOOK(multi-sender)
         } catch {
           // Both attempts failed; `outcome` stays null and the toast fires.
         }
@@ -3153,6 +3146,9 @@ export function useChatMessages(
       tookIn(threadId);
       return steered;
     }
+
+    // DALTON-HOOK(multi-sender): the owner's new message ends a colleague's paused turn, so its question no longer holds the composer
+    if (activeTurnHold?.canSend && activeTurnHold.waiting) pause.clear();
 
     // Store model options so HITL resume can forward them
     lastModelOptionsRef.current = { model: model || null, reasoningEffort: reasoningEffort || null, fastMode: fastMode ?? null };
