@@ -32,7 +32,11 @@ from src.dalton.capabilities import effective_capabilities, is_bundle_enabled
 from src.dalton.mcp_gateway.guards import MAX_SLICE_CHARS, McpToolError, slice_text
 from src.dalton.plugin_loader import load_plugin_index
 from src.dalton.profile import DeploymentProfile, resolve_profile
-from src.dalton.sandbox_caller_identity import resolve_caller_tier, sign_caller_token
+from src.dalton.sandbox_caller_identity import (
+    clamp_caller_tier,
+    resolve_caller_tier,
+    sign_caller_token,
+)
 from src.dalton.settings import (
     get_dalton_research_host_base_url,
     get_dalton_research_host_token,
@@ -114,6 +118,8 @@ def build_research_host_headers(
     mcp_token: str | None = None,
     timeout_s: float = RESEARCH_HOST_TIMEOUT_SECONDS,
     tier: str = "external",
+    quota_user: str | None = None,
+    quota_tier: str | None = None,
 ) -> dict[str, str]:
     """Build JSON-RPC request headers for ``dalton-research-host``.
 
@@ -133,8 +139,14 @@ def build_research_host_headers(
 
     # The research host gates sources by this tier; callers resolve it from the
     # verified MCP principal (resolve_caller_tier fails closed to "external").
+    claims: dict[str, Any] = {"user": cleaned_user, "tier": tier}
+    cleaned_quota_user = str(quota_user).strip() if quota_user is not None else ""
+    if cleaned_quota_user:
+        claims["quota_user"] = cleaned_quota_user
+    if quota_tier is not None and str(quota_tier).strip() != "":
+        claims["quota_tier"] = quota_tier
     signed = sign_caller_token(
-        {"user": cleaned_user, "tier": tier},
+        claims,
         exp=int(time.time()) + CALLER_TOKEN_TTL_SECONDS,
     )
     if not signed or not _extract_signed_caller_user(signed):
@@ -376,6 +388,9 @@ class ResearchHostClient:
         *,
         user_id: str,
         timeout_s: float | None = None,
+        tier: str | None = None,
+        quota_user: str | None = None,
+        quota_tier: str | None = None,
     ) -> dict[str, Any]:
         """Invoke ``POST /mcp/{connector_id}`` ``tools/call`` with caller identity headers."""
         clean_connector = str(connector_id or "").strip().lower()
@@ -388,11 +403,33 @@ class ResearchHostClient:
         eff_timeout = self._timeout_s if timeout_s is None else max(1.0, min(float(timeout_s), self._timeout_s))
         base_url = self._resolve_base_url()
         url = f"{base_url}/mcp/{clean_connector}"
+        live_tier = await resolve_caller_tier(user_id)
+        effective_tier = live_tier if tier is None else clamp_caller_tier(tier, live_tier)
+        cleaned_user = str(user_id or "").strip()
+        cleaned_quota_user = str(quota_user or "").strip() or None
+        if cleaned_quota_user is None and quota_tier is None:
+            effective_quota_user: str | None = None
+            effective_quota_tier: str | None = None
+        else:
+            target_quota_user = cleaned_quota_user or cleaned_user
+            live_quota_tier = (
+                live_tier
+                if target_quota_user == cleaned_user
+                else await resolve_caller_tier(target_quota_user)
+            )
+            effective_quota_user = target_quota_user
+            effective_quota_tier = (
+                live_quota_tier
+                if quota_tier is None
+                else clamp_caller_tier(quota_tier, live_quota_tier)
+            )
         headers = build_research_host_headers(
             user_id=user_id,
             mcp_token=self._mcp_token,
             timeout_s=eff_timeout,
-            tier=await resolve_caller_tier(user_id),
+            tier=effective_tier,
+            quota_user=effective_quota_user,
+            quota_tier=effective_quota_tier,
         )
         rpc_body: dict[str, Any] = {
             "jsonrpc": "2.0",

@@ -66,6 +66,11 @@ def is_connector_external_readable(connector: Any) -> bool:
     return getattr(connector, "external_readable", False) is True
 
 
+def is_connector_external_images_readable(connector: Any) -> bool:
+    """Return True unless ``connector`` explicitly declares ``external_images_readable = False``."""
+    return getattr(connector, "external_images_readable", True) is not False
+
+
 @dataclass(frozen=True)
 class ConnectorSourceMeta:
     """Declarative source metadata extracted from a connector class or instance."""
@@ -208,6 +213,13 @@ class ConnectorRegistry:
 
     def register_ingest(self, name: str, capability: CapabilityId, handler: IngestHandler) -> None:
         self.ingest_handlers[name] = (capability, handler)
+
+    def source_external_images_readable(self, source_id: str) -> bool:
+        """Whether the connector behind ``source_id`` lets external callers read its images."""
+        norm_source_id = str(source_id or "").strip().lower()
+        return bool(norm_source_id) and is_connector_external_images_readable(
+            self.connectors.get(norm_source_id)
+        )
 
     def register_federated_source(
         self,

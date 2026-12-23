@@ -251,6 +251,20 @@ class MarketDigestPartitionStore:
         """
         import numpy as np
 
+        raw_only = research_library_mod.sales_notes_raw_only()
+        layers = research_library_mod.sales_notes_effective_layers(
+            "sales-notes",
+            params.get("layer"),
+            raw_only=raw_only,
+        )
+        if not layers:
+            return {
+                "ok": True,
+                "status": "empty",
+                "results": [],
+                "warnings": [],
+                "coverage": {"scope": "local_index_in_requested_window", "layers": {}},
+            }
         warnings: list[str] = []
         terms = research_library_mod.words(query)
         vec: Any = None
@@ -284,7 +298,6 @@ class MarketDigestPartitionStore:
             }
 
         expected_blob_bytes = int(vec.size * 4)
-        layers = ["raw", "digest"] if params.get("layer") == "all" else [str(params.get("layer") or "raw")]
         coverage: dict[str, Any] = {}
         sem_results_all: list[dict[str, Any]] = []
         kw_results_all: list[dict[str, Any]] = []
@@ -299,7 +312,9 @@ class MarketDigestPartitionStore:
                 clauses: list[str] = []
                 sql_params: list[Any] = []
                 if raw:
-                    clauses.append(KEY_SQL + " NOT LIKE 'alphaengine:%'")
+                    clauses.append(
+                        self._library().mail_partition_clause("sales-notes", raw_only=raw_only)
+                    )
                     clauses.append(self._email_chunks_visibility_clause(conn))
                 if start:
                     clauses.append("date>=?")
@@ -1212,6 +1227,7 @@ class SalesNotesConnector:
     required_capabilities = (CapabilityId.SALES_NOTES,)
     require_all_capabilities = True
     external_readable = True
+    external_images_readable = False
     label_zh = "销售邮件"
     label_en = "Sales Notes"
     description_zh = "交易台反馈、市场预期与卖方销售早报。"
