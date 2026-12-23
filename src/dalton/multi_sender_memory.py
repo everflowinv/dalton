@@ -102,3 +102,23 @@ def claude_session_needs_reset(records: Mapping[str, Any] | None, *, shared: boo
     if not shared or not records or not records.get("session_id"):
         return False
     return not bool(records.get("shared"))
+
+
+def opens_new_shared_session(state: Mapping[str, Any], shared: bool) -> bool:
+    """Return True iff a multi-sender Claude Code turn holds no session, so a brief opens it."""
+    return shared and not (state.get("claude_session") or {}).get("session_id")
+
+
+def unpinned_request(request: Any, *, shared: bool) -> Any | None:
+    """Return ``request`` without the solo thread's bound thinking, or None when its pin still holds.
+
+    Only a call between turns meets this: a turn rebuilds the baseline first.
+    """
+    from harness.agent.middleware.thinking_binding import without_thinking
+
+    state = getattr(request, "state", None)
+    if not is_switching_to_shared(state, shared):
+        return None
+    return request.override(
+        messages=without_thinking(request.messages, bound_thinking_ids_in_view(state))
+    )

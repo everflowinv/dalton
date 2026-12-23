@@ -308,26 +308,26 @@ class CompactionRules:
         )
         return transcript_note(exported) if exported else ""
 
-    async def digest_brief(self, thread_id: str, state: Mapping[str, Any], checkpoint_ns: str = "") -> HandOffBrief | None:
+    async def digest_brief(self, thread_id: str, state: Mapping[str, Any], checkpoint_ns: str = "", force: bool = False) -> HandOffBrief | None:  # DALTON-HOOK(multi-sender)
         """The brief a turn opens on when no model wrote one for it
         (``brief.digest_brief``), pointing at the transcript where the file
         tools reach it; None when Claude replied last."""
         return await brief.digest_brief(
             state["messages"], backend=self.backend, workspace_id=self.workspace_id,
             transcript=transcript_target(self.backend, thread_id, checkpoint_ns), window=Window.of(state),
-            plan=state.get(PLAN_STATE_KEY) or (), shared=self.shared,
+            plan=state.get(PLAN_STATE_KEY) or (), shared=self.shared, force=force,  # DALTON-HOOK(multi-sender)
         )
 
     async def thread_brief(
-        self, thread_id: str, state: Mapping[str, Any], room: int, checkpoint_ns: str = ""
-    ) -> HandOffBrief | None:
+        self, thread_id: str, state: Mapping[str, Any], room: int, checkpoint_ns: str = "", force: bool = False
+    ) -> HandOffBrief | None:  # DALTON-HOOK(multi-sender)
         """The thread itself as the brief a turn opens on, fitted to ``room``
         (``brief.thread_brief``): state keeps such a brief without its text
         (``brief.kept``)."""
         return await brief.thread_brief(
             state["messages"], room, backend=self.backend, workspace_id=self.workspace_id,
             transcript=transcript_target(self.backend, thread_id, checkpoint_ns), window=Window.of(state),
-            shared=self.shared,
+            shared=self.shared, force=force,  # DALTON-HOOK(multi-sender)
         )
 
     def repin_plan(self, records: SessionRecords, current: SessionPin, now: float,

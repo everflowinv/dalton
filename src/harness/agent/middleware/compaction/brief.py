@@ -209,6 +209,7 @@ async def digest_brief(
     notes_dir: str | None = None,
     plan: Sequence[PlanStepDict] = (),
     shared: bool = False,
+    force: bool = False,  # DALTON-HOOK(multi-sender)
 ) -> HandOffBrief | None:
     """The brief put together without a model, for a turn no model could
     write one for: each request and the last reply to it, and ``plan``, the
@@ -217,7 +218,7 @@ async def digest_brief(
     ``shared`` names each member there as a shared thread's calls do."""
     return await _rendered(
         messages, None, backend=backend, workspace_id=workspace_id, transcript=transcript,
-        window=window, notes_dir=notes_dir, plan=plan, shared=shared,
+        window=window, notes_dir=notes_dir, plan=plan, shared=shared, force=force,  # DALTON-HOOK(multi-sender)
     )
 
 
@@ -231,13 +232,14 @@ async def thread_brief(
     window: Window,
     notes_dir: str | None = None,
     shared: bool = False,
+    force: bool = False,  # DALTON-HOOK(multi-sender)
 ) -> HandOffBrief | None:
     """The thread itself as a brief, fitted to ``room`` tokens
     (``thread_summary``), for a turn that keeps one without its text
     (``kept``). None when no brief is due. ``shared`` as ``digest_brief``."""
     return await _rendered(
         messages, room, backend=backend, workspace_id=workspace_id, transcript=transcript,
-        window=window, notes_dir=notes_dir, shared=shared,
+        window=window, notes_dir=notes_dir, shared=shared, force=force,  # DALTON-HOOK(multi-sender)
     )
 
 
@@ -252,6 +254,7 @@ async def _rendered(
     notes_dir: str | None,
     plan: Sequence[PlanStepDict] = (),
     shared: bool = False,
+    force: bool = False,  # DALTON-HOOK(multi-sender)
 ) -> HandOffBrief | None:
     from harness.agent.middleware.compaction.compact import build_summary_event
     from harness.agent.middleware.compaction.notes import anotes_pointer
@@ -259,7 +262,7 @@ async def _rendered(
     from harness.agent.middleware.compaction.utils import count_tokens_claude
     from harness.agent.transcript.pointer import TranscriptTurns, aexport_transcript
 
-    through = brief_due(messages)
+    through = brief_due(messages, force=force)  # DALTON-HOOK(multi-sender)
     if through is None:
         return None
     to_summarize = messages[: brief_cut(messages)]

@@ -600,6 +600,8 @@ class TestRound2Bypasses:
         turn = ClaudeTurn(spec, launcher=object(), identity=COLLEAGUE, compaction=rules_shared, thread_key=THREAD_ID)
 
         owner_claude = _claude_thinking_msg("ai-owner-1", "Owner NVDA thesis body")
+        # As Claude Code's own replies are marked, so no other model replied last.
+        owner_claude.response_metadata["claude_message_id"] = "msg-owner-1"
         profile_row = build_update_message(
             DurableUpdate(
                 kind="profile_changed",
@@ -648,6 +650,19 @@ class TestRound2Bypasses:
         # Opening a new multi-sender session marks it `shared: True`.
         _pin, _prompt = turn.opening(state_post)
         assert turn._fresh.get("shared") is True
+
+        # A launch that failed before its first records retries on the saved brief.
+        retry = ClaudeTurn(spec, launcher=object(), identity=COLLEAGUE, compaction=rules_shared, thread_key=THREAD_ID)
+        assert await retry.hand_off(state_post, {"configurable": {}}) == {}
+        assert "Owner NVDA thesis body" in str(turn_prompt(await retry._briefed(state_post), baseline="b", shared=True))
+
+        # The turn after resumes the new session.
+        opened = session_records_reducer(
+            state_post["claude_session"],
+            [{"session_id": "s-shared", "entries": [{"uuid": "e2", "type": "assistant"}], **turn._fresh}],
+        )
+        assert opened["session_id"] == "s-shared"
+        assert claude_session_needs_reset(opened, shared=True) is False
 
     @pytest.mark.asyncio
     async def test_item2_thread_turn_identity_forwards_carried_and_counts_senders(self, monkeypatch):

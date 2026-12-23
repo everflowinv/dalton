@@ -837,7 +837,8 @@ class ClaudeTurn:
         """``state`` with the text of the brief it keeps, which it keeps none
         of where the brief is the thread itself (``kept``): the text the turn
         was handed, else the thread rendered again."""
-        force = self.spec.shared and not (state.get("claude_session") or {}).get("session_id")  # DALTON-HOOK(multi-sender)
+        from src.dalton.multi_sender_memory import opens_new_shared_session  # DALTON-HOOK(multi-sender)
+        force = opens_new_shared_session(state, self.spec.shared)  # DALTON-HOOK(multi-sender)
         brief = stored_brief(state, force=force)  # DALTON-HOOK(multi-sender)
         if brief is None or "text" in brief:
             return state
@@ -847,7 +848,7 @@ class ClaudeTurn:
             # (a regenerate or an edit), which is handed no more of the
             # thread than half the context its own CLI compacts at.
             room = min(brief["room"], self.compaction.threshold // 2) if self.compaction.threshold else brief["room"]
-            rendered = await self.compaction.thread_brief(self.thread_key, state, room, self.checkpoint_ns)
+            rendered = await self.compaction.thread_brief(self.thread_key, state, room, self.checkpoint_ns, force=force)  # DALTON-HOOK(multi-sender)
             text = rendered.get("text") if rendered else None
             if text:
                 self._brief_text = (brief["through"], text)
@@ -876,7 +877,7 @@ class ClaudeTurn:
         if (brief := stored_brief(state, force=reset)) is None:  # DALTON-HOOK(multi-sender)
             given = (config.get("configurable") or {}).get(BRIEF_CONFIG_KEY)
             brief = given if given and given["through"] == due else await self.compaction.digest_brief(
-                self.thread_key, state, self.checkpoint_ns
+                self.thread_key, state, self.checkpoint_ns, force=reset  # DALTON-HOOK(multi-sender)
             )
             logger.info("[ClaudeCode] hand-off brief=%s", brief["source"])
             update[BRIEF_KEY] = kept(brief)
@@ -1231,7 +1232,8 @@ def turn_prompt(
     (an API turn's, or one a hand-off wrote after its steer) is left out, as
     the send it follows is in the same window and gets the guidance again.
     """
-    force = shared and not (state.get("claude_session") or {}).get("session_id")  # DALTON-HOOK(multi-sender)
+    from src.dalton.multi_sender_memory import opens_new_shared_session  # DALTON-HOOK(multi-sender)
+    force = opens_new_shared_session(state, shared)  # DALTON-HOOK(multi-sender)
     brief = (stored_brief(state, force=force) or {}).get("text")  # DALTON-HOOK(multi-sender)
     if brief is None and another_model_replied_last(state["messages"]):
         raise ClaudeTurnFailed("other_model_history", "the thread's last reply is another model's, which Claude's session does not hold")

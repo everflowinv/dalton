@@ -531,7 +531,7 @@ def _home_runs_at_home():
     # DALTON-HOOK(multi-sender): the run asks the thread's row who has spoken in it
     with (
         patch("src.server.services.home_placement.place_home_turn", new=AsyncMock(return_value=None)),
-        patch("src.server.database.conversation.get_thread_auth_meta", new=AsyncMock(return_value=None)),
-        patch("src.dalton.sharing_hooks.checks_thread_senders", new=AsyncMock(return_value=False)),
+        patch("src.server.database.conversation.get_thread_auth_meta", autospec=True, return_value=None),
+        patch("src.dalton.sharing_hooks.checks_thread_senders", autospec=True, return_value=False),
     ):
         yield
