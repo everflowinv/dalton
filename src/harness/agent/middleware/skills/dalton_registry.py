@@ -309,16 +309,30 @@ DALTON_SKILL_PROFILE_SCOPES: Mapping[str, str] = MappingProxyType(
 )
 
 
-def withheld_dalton_skills_for_turn() -> frozenset[str]:
-    """Return built-in Dalton skill names whose ``profile_scope`` is inactive for this turn."""
+def turn_cli_gated_skills() -> frozenset[str]:
+    """Return skill names declaring ``requires_turn_cli`` in active overrides."""
+    from src.dalton.computer_cli_guard import declares_requires_turn_cli  # DALTON-HOOK(computer-cli-guard)
+
+    return frozenset(
+        name for name in _OVERRIDDEN_SKILLS if declares_requires_turn_cli(_for_profile(name, {}))
+    )
+
+
+def withheld_dalton_skills_for_turn(
+    *,
+    turn_cli_available: bool = False,
+) -> frozenset[str]:
+    """Return built-in Dalton/overridden skill names inactive for this turn."""
+    out: set[str] = set()
+    if not turn_cli_available:
+        out.update(turn_cli_gated_skills())
     from harness.agent.parts import left_out
 
     if not left_out():
-        return frozenset()
+        return frozenset(out)
     from src.dalton.bot_profiles import is_profile_scope_active
 
     active_scopes: dict[str, bool] = {}
-    out: set[str] = set()
     for name, scope in DALTON_SKILL_PROFILE_SCOPES.items():
         if scope not in active_scopes:
             active_scopes[scope] = is_profile_scope_active(scope)
@@ -433,8 +447,12 @@ def is_declared_override_enabled(
     *,
     capabilities: frozenset[CapabilityId] | None = None,
 ) -> bool:
-    """Evaluate runtime switches and capabilities declared in ``skill_overrides.yaml``."""
+    """Evaluate runtime switches, turn-CLI requirements, and capabilities in ``skill_overrides.yaml``."""
     declared = _for_profile(name, {})
+    from src.dalton.computer_cli_guard import declares_requires_turn_cli, is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
+
+    if declares_requires_turn_cli(declared) and not is_computer_cli_enabled():
+        return False
     switches = _str_tuple(declared.get("requires_switches"))
     if switches and not all(runtime_switch_enabled(sw) for sw in switches):
         return False
@@ -450,9 +468,12 @@ def is_declared_override_enabled(
 
 
 def _skill_has_override_gate(name: str) -> bool:
+    from src.dalton.computer_cli_guard import declares_requires_turn_cli  # DALTON-HOOK(computer-cli-guard)
+
     return any(
         bool(
-            _str_tuple(fields.get("requires_switches"))
+            declares_requires_turn_cli(fields)
+            or _str_tuple(fields.get("requires_switches"))
             or _str_tuple(fields.get("requires_capabilities"))
             or _str_tuple(fields.get("any_capabilities"))
         )

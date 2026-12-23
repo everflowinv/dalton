@@ -149,10 +149,8 @@ def _build_app() -> FastAPI:
 
 @pytest.fixture(autouse=True)
 def _computer_cli_tokens_on(monkeypatch):
-    # DALTON-HOOK(computer-cli-tokens-off): this suite exercises the feature
-    # upstream built; Dalton's deployment switch defaults to off, so the suite
-    # turns it on for itself (sync3 B9).
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    # DALTON-HOOK(computer-cli-guard): enable COMPUTER_CLI capability for upstream scope tests.
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
 
 
 @pytest_asyncio.fixture

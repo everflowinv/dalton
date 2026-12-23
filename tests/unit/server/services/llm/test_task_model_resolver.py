@@ -108,6 +108,7 @@ def _config(**overrides):
         "claude_code_pins": None,
         "subsidiary_llm_clients": {},
         "subagents": None,
+        "turn_cli_available": False,  # DALTON-HOOK(computer-cli-guard)
         **overrides,
     })
 

@@ -5,6 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import {
+  Archive, // DALTON-HOOK(computer-cli-guard)
   BellRing,
   BookDashed,
   BookCheck,
@@ -56,6 +57,7 @@ export type ApprovalVariant =
   | 'workspaceCreate'
   | 'automationDelete'
   | 'computerRemove'
+  | 'computerArchive' // DALTON-HOOK(computer-cli-guard)
   | 'threadSend'
   | 'threadRetry'
   | 'threadCreate'
@@ -107,6 +109,7 @@ export const VARIANT: Record<ApprovalVariant, VariantConfig> = {
   workspaceCreate: { icon: FolderPlus, approveKey: 'common.create', destructive: false },
   automationDelete: { icon: CalendarX, approveKey: 'common.delete', destructive: true },
   computerRemove: { icon: MonitorX, approveKey: 'cliApproval.remove', destructive: true },
+  computerArchive: { icon: Archive, approveKey: 'cliApproval.archive', destructive: false, mayBeUntitled: true }, // DALTON-HOOK(computer-cli-guard)
   threadSend: { icon: Send, approveKey: 'cliApproval.send', destructive: false, mayBeUntitled: true },
   threadRetry: { icon: RotateCcw, approveKey: 'common.retry', destructive: false, mayBeUntitled: true },
   threadCreate: { icon: MessageSquarePlus, approveKey: 'cliApproval.start', destructive: false },
@@ -155,6 +158,8 @@ export function variant(a: CliApproval): ApprovalVariant {
       return 'automationDelete';
     case 'computer_remove':
       return 'computerRemove';
+    case 'computer_archive': // DALTON-HOOK(computer-cli-guard)
+      return 'computerArchive';
     case 'thread_send':
       return a.details.kind === 'retry' ? 'threadRetry' : 'threadSend';
     case 'thread_create':
@@ -395,6 +400,10 @@ export function approvalNotes(t: TFunction, a: CliApproval): string[] {
     if (names.length) notes.push(t('cliApproval.note.computerWorkspaces', { names: names.join(', ') }));
     if (a.details.delete_files) notes.push(t('cliApproval.note.computerFiles'));
     if (a.details.remove_key) notes.push(t('cliApproval.note.computerKey'));
+  }
+  if (a.action === 'computer_archive') { // DALTON-HOOK(computer-cli-guard)
+    const names = a.details.workspace_names.map(clean).filter(Boolean);
+    if (names.length) notes.push(t('cliApproval.note.computerArchiveWorkspaces', { names: names.join(', ') }));
   }
   if (a.action === 'secret_request') {
     if (a.target.exists) notes.push(t('cliApproval.note.secretReplaces'));

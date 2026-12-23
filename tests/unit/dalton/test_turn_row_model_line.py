@@ -38,9 +38,14 @@ from harness.core.sandbox.asset_gate import AssetGate
 NOW = datetime(2026, 9, 9, 17, 0, tzinfo=UTC)
 
 
-def _baseline_middleware(label_box: dict[str, str]) -> BaselineContextMiddleware:
+def _baseline_middleware(
+    label_box: dict[str, str],
+    *,
+    turn_cli_available: bool = False,
+) -> BaselineContextMiddleware:
     return BaselineContextMiddleware(
         blocks={"model": lambda _state: label_box["model"]},
+        turn_cli_available=turn_cli_available,
     )
 
 
@@ -75,7 +80,7 @@ async def _rendered_baseline(mw: BaselineContextMiddleware, state: dict) -> str:
 async def test_model_block_covers_designated_default_switch_and_fallback_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", raising=False)
+    monkeypatch.delenv("DALTON_CAP_COMPUTER_CLI", raising=False)
 
     # 1. Fixed/designated model (e.g., automation llm_model)
     client_astra = SimpleNamespace(
@@ -112,8 +117,8 @@ async def test_model_block_covers_designated_default_switch_and_fallback_note(
 async def test_model_block_includes_la_only_when_cli_tokens_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
-    mw = _baseline_middleware({"model": "GPT-6.2 Sol (gpt-6.2-sol)"})
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    mw = _baseline_middleware({"model": "GPT-6.2 Sol (gpt-6.2-sol)"}, turn_cli_available=True)
     state = await mw.abefore_agent({}, None) or {}
     text = await _rendered_baseline(mw, state)
     assert "`la models list`" in text

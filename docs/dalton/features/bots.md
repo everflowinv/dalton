@@ -18,10 +18,10 @@
    - **Bot 外观与反应动效**：同步上游外观定制（形状、配色、眼睛、配饰与照片上传）与标题栏角色交互动效（跟随鼠标、打字、工作中动作、拖动与连拍掉落）。
    - **回复转发到渠道私聊与跨对话协作**：
      - `src/dalton/channels/forward_reply.py` 提供 `forward_reply_to_dm`，将已完成运行的正文安全转发至本人已绑定且允许接收的飞书 / Discord / 微信私聊（检查主动消息开关、外发安全规则与微信会话令牌，转义外部图片链接，支持内外部成员），前端历史回复操作栏提供「发送到…」入口。
-     - `message_agent` 支持按 `@handle` 发送给本人 Bot 与任意个人对话并要求回报；命令行关闭时改由 `list_message_agents`（`src/dalton/messaging_targets.py`）列出消息对象且隐藏 `la` 命令提示。`src/dalton/agent_message_cli_cap.py` 在投递时重查目标对话的外部聊天绑定，并为 `la message` 保留每对会话的往返循环上限。
+     - `message_agent` 支持按 `@handle` 发送给本人 Bot 与任意个人对话并要求回报，消息对象用 `la message agents` 查看。`src/dalton/agent_message_cli_cap.py` 在投递时重查目标对话的外部聊天绑定，并为 `la message` 保留每对会话的往返循环上限。
    - **研究总监经确认卡建 Bot**：`manage_threads(action="create_bot")` 由 `src/dalton/tools/bot_tools.py` 的 `threads_create_bot` 实现，经 `hitl_confirm` 与 `confirm_token` 校验后调用 `bots_service.create_bot`。
    - **背景模型调用计费**：Bot 笔记更新、名称推荐与对话标题生成统一经 `complete_user_background`（`src/dalton/llm/complete.py`）接入 Dalton 计费与预算准入。
-   - **同事工作区与关闭 CLI 时的短名解析**：`src/dalton/database/thread_handles.py`（同事共享工作区可见性过滤）与 `src/dalton/thread_handles.py`（授权短名查询 `authorized_thread_handle` 及工具入参解析 `resolve_thread_ref`）。
+   - **同事工作区的短名解析**：`src/dalton/database/thread_handles.py`（同事共享工作区可见性过滤）与 `src/dalton/thread_handles.py`（授权短名查询 `authorized_thread_handle` 及工具入参解析 `resolve_thread_ref`）。
    - **Bot 交付文本、分享脱敏与删对话防误删**：`src/dalton/channels/deliverable_text.py` 处理 Bot 回合正文提取与 `posted_nothing`；`src/dalton/share_redaction.py` 脱敏分享页中出站 `send_message` 气泡目标标识；`src/dalton/tools/thread_settings.py` 的 `refuse_bot_conversation_delete` 在研究总监删除对话确认前拦截 Bot 自身持续对话。
 3. **渠道私聊 Bot 切换与监听交接（`src/dalton/migrations/versions/d085_channel_session_bot.py`、`src/dalton/database/channel_gateway.py`、`src/dalton/app/channels_router.py`、`integrations/dalton-channel-gateway/`）**：
    - 为一对一私聊会话增加 `override_bot_id`（与 `override_workspace_id` 互斥），支持飞书与 Discord 私聊通过 `/bot` 查看与切换个人 `reach='all'` Home Bot，Discord 右键菜单私聊投递沿用当前 Bot，并在跨渠道私聊发言时交接 `dalton_channel_thread_watches`。

@@ -117,10 +117,21 @@ class Harness:
 
 @pytest.fixture(autouse=True)
 def _computer_cli_tokens_on(monkeypatch):
-    # DALTON-HOOK(computer-cli-tokens-off): this suite exercises the feature
-    # upstream built; Dalton's deployment switch defaults to off, so the suite
-    # turns it on for itself (sync3 B9).
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    # DALTON-HOOK(computer-cli-guard): enable COMPUTER_CLI capability and stub
+    # the post-mint DB cross-user probe for upstream unit tests.
+    from unittest.mock import create_autospec
+
+    from src.dalton import colleague_outbound_guard, computer_cli_guard
+
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    monkeypatch.setattr(
+        computer_cli_guard,
+        "computer_has_active_cross_user_run",
+        create_autospec(
+            colleague_outbound_guard.computer_has_active_cross_user_run,
+            return_value=False,
+        ),
+    )
 
 
 @pytest.fixture

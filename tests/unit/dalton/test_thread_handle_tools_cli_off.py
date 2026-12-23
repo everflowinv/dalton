@@ -37,7 +37,6 @@ from src.tools.agent_messages.tool import build_message_agent_tool
 from src.tools.secretary import chief_of_staff as cos_mod
 from src.tools.secretary import tools as sec_tools
 from src.tools.secretary._commands import verify_thread_owner
-from src.tools.secretary.dispatch import PLACEHOLDER_NOTE
 
 USER_ID = "user-643"
 HOME_THREAD_ID = "22222222-2222-2222-2222-222222222222"
@@ -450,127 +449,84 @@ def test_tool_descriptions_document_handle_support() -> None:
 
 
 def _set_cli_switch(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true" if enabled else "false")
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true" if enabled else "false")
 
 
-@pytest.mark.parametrize(
-    ("cli_enabled", "expected", "absent"),
-    [
-        (False, 'manage_threads(action="list")', "la threads show"),
-        (True, PLACEHOLDER_NOTE, 'manage_threads(action="list")'),
-    ],
-    ids=["cli-off", "cli-on"],
-)
+@pytest.mark.parametrize("cli_enabled", [False, True], ids=["cli-off", "cli-on"])
 def test_dispatch_placeholder_note_follows_cli_switch(
     monkeypatch: pytest.MonkeyPatch,
     cli_enabled: bool,
-    expected: str,
-    absent: str,
 ) -> None:
     from src.dalton.thread_handles import placeholder_note
 
     _set_cli_switch(monkeypatch, cli_enabled)
-    note = placeholder_note(PLACEHOLDER_NOTE)
-    assert expected in note
-    assert absent not in note
+    note = placeholder_note()
+    assert 'manage_threads(action="list")' in note
+    assert "la threads show" not in note
 
 
 @pytest.mark.parametrize(
-    ("cli_enabled", "expected"),
-    [
-        (
-            False,
-            'No thread has the handle "ghost-9999"; use a handle or thread id from the thread list.',
-        ),
-        (
-            True,
-            'No thread has the handle "ghost-9999"; `la threads list` shows each thread\'s handle.',
-        ),
-    ],
+    "cli_enabled",
+    [False, True],
     ids=["cli-off", "cli-on"],
 )
-def test_unknown_handle_message_follows_cli_switch(
-    monkeypatch: pytest.MonkeyPatch, cli_enabled: bool, expected: str
+def test_unknown_handle_message_restored_to_upstream_la(
+    monkeypatch: pytest.MonkeyPatch, cli_enabled: bool
 ) -> None:
     _set_cli_switch(monkeypatch, cli_enabled)
-    msg = th.unknown("ghost-9999")
-    assert msg == expected
-    if not cli_enabled:
-        assert "manage_threads" not in msg
-        assert "agent_output" not in msg
-        assert "la threads" not in msg
+    assert th.unknown("ghost-9999") == (
+        'No thread has the handle "ghost-9999"; `la threads list` shows each thread\'s handle.'
+    )
 
 
 @pytest.mark.asyncio
-async def test_analyst_message_agent_unknown_handle_omits_cos_tool_names(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _set_cli_switch(monkeypatch, False)
+async def test_analyst_message_agent_unknown_handle_omits_cos_tool_names() -> None:
     resolve = create_autospec(th.resolve, return_value=None)
     send = create_autospec(
         agent_messages.send,
         side_effect=AssertionError("agent_messages.send must not run"),
     )
-    monkeypatch.setattr(th, "resolve", resolve)
-    monkeypatch.setattr(agent_messages, "send", send)
-
-    tool = build_message_agent_tool("analyst")
-    msg = await tool.ainvoke(
-        {
-            "name": tool.name,
-            "args": {"to": "ghost-thread-9999", "message": "ping"},
-            "id": "call-ma-analyst",
-            "type": "tool_call",
-        },
-        config={"configurable": {"user_id": USER_ID, "thread_id": HOME_THREAD_ID}},
-    )
+    with patch.object(th, "resolve", resolve), patch.object(agent_messages, "send", send):
+        tool = build_message_agent_tool("analyst")
+        msg = await tool.ainvoke(
+            {
+                "name": tool.name,
+                "args": {"to": "ghost-thread-9999", "message": "ping"},
+                "id": "call-ma-analyst",
+                "type": "tool_call",
+            },
+            config={"configurable": {"user_id": USER_ID, "thread_id": HOME_THREAD_ID}},
+        )
 
     resolve.assert_awaited_once_with(USER_ID, "ghost-thread-9999")
     assert msg.content == (
         'Not sent: no thread has the handle "ghost-thread-9999"; '
-        "use a handle or thread id from the thread list."
+        "`la threads list` shows each thread's handle."
     )
     assert "manage_threads" not in msg.content
     assert "agent_output" not in msg.content
-    assert "la threads" not in msg.content
 
 
-@pytest.mark.parametrize(
-    ("cli_enabled", "expected", "absent"),
-    [
-        (False, "which target, `agent_output`, and `manage_threads` take", "`la`"),
-        (True, "which target and `la` take", "`agent_output`, and `manage_threads`"),
-    ],
-    ids=["cli-off", "cli-on"],
-)
+@pytest.mark.parametrize("cli_enabled", [False, True], ids=["cli-off", "cli-on"])
 def test_delegate_to_analyst_returns_wording_follows_cli_switch(
     monkeypatch: pytest.MonkeyPatch,
     cli_enabled: bool,
-    expected: str,
-    absent: str,
 ) -> None:
     _set_cli_switch(monkeypatch, cli_enabled)
     tools = {t.name: t for t in chief_of_staff_tools(cos_mod.CHIEF_OF_STAFF_TOOLS)}
     desc = tools["delegate_to_analyst"].description
-    assert expected in desc
-    assert absent not in desc
+    assert "which target, `agent_output`, and `manage_threads` take" in desc
+    assert "`la`" not in desc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("cli_enabled", "expected", "absent"),
-    [
-        (False, 'read it with `agent_output(thread_id="nvda-margins-4821")`.', "la threads output"),
-        (True, "read it with `la threads output nvda-margins-4821`.", "agent_output"),
-    ],
-    ids=["cli-off", "cli-on"],
-)
+@pytest.mark.parametrize("cli_enabled", [False, True], ids=["cli-off", "cli-on"])
 async def test_handoff_report_back_messaged_before_follows_cli_switch(
     monkeypatch: pytest.MonkeyPatch,
     cli_enabled: bool,
-    expected: str,
-    absent: str,
 ) -> None:
+    expected = 'read it with `agent_output(thread_id="nvda-margins-4821")`.'
+    absent = "la threads output"
     _set_cli_switch(monkeypatch, cli_enabled)
     monkeypatch.setattr(
         handoff_executor,
@@ -610,30 +566,7 @@ async def test_handoff_report_back_messaged_before_follows_cli_switch(
     assert absent not in message
 
 
-@pytest.mark.parametrize(
-    ("cli_enabled", "expected", "absent"),
-    [
-        (
-            False,
-            f"turns after them; any turns of {HANDLE} after its first 3 are not part of this one.]",
-            ("la threads output", "agent_output", "manage_threads"),
-        ),
-        (
-            True,
-            f"`la threads output {HANDLE} --turns N` prints that chat's newest N turns; "
-            "any after its first 3 are not part of this one.]",
-            ("agent_output", "manage_threads"),
-        ),
-    ],
-    ids=["cli-off", "cli-on"],
-)
-def test_forked_from_output_line_follows_cli_switch(
-    monkeypatch: pytest.MonkeyPatch,
-    cli_enabled: bool,
-    expected: str,
-    absent: tuple[str, ...],
-) -> None:
-    _set_cli_switch(monkeypatch, cli_enabled)
+def test_forked_from_output_line_restored_to_upstream_la() -> None:
     lineage = ForkLineage(
         kind="branch",
         thread_id=THREAD_ID,
@@ -661,19 +594,9 @@ def test_forked_from_output_line_follows_cli_switch(
         ),
     )
     line = _forked_from_line(lineage, {THREAD_ID: HANDLE})
-    assert expected in line
-    for forbidden in absent:
-        assert forbidden not in line
-
-
-@pytest.mark.parametrize(("enabled", "has_la_groups"), [("false", False), ("true", True)])
-def test_group_chats_access_line_follows_cli_switch(monkeypatch, enabled, has_la_groups):
-    from src.dalton.thread_handles import group_chats_access_line
-
-    upstream = "You can post in every chat listed, and read one with `la groups` once called."
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", enabled)
-
-    line = group_chats_access_line(upstream)
-
-    assert ("la groups" in line) is has_la_groups
-    assert line.startswith("You can post in every chat listed")
+    assert (
+        f"`la threads output {HANDLE} --turns N` prints that chat's newest N turns; "
+        "any after its first 3 are not part of this one.]"
+    ) in line
+    assert "agent_output" not in line
+    assert "manage_threads" not in line

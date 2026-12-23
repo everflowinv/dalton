@@ -91,14 +91,14 @@ async def test_a_hold_off_stamps_the_try_ahead_so_the_claim_window_ends_then():
 
 
 @pytest.mark.asyncio
-async def test_a_machine_the_pass_could_not_connect_to_is_held_off(caplog):
+async def test_a_machine_the_pass_could_not_connect_to_is_held_off(caplog, monkeypatch):
     sweeper = CliTokenSweeper()
     sweep_one = AsyncMock(side_effect=[_unreachable(), RuntimeError("x"), True])
     hold_off = AsyncMock()
+    # DALTON-HOOK(computer-cli-guard): opt into the sweep in this unit test
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
 
     with (
-        # DALTON-HOOK(computer-cli-tokens-off): opt into the sweep in this unit test
-        patch("src.dalton.settings.is_computer_cli_tokens_enabled", return_value=True),
         patch.object(
             db, "claim_due", AsyncMock(return_value=[_row("dark"), _row("failing"), _row("ok")])
         ),
@@ -119,14 +119,14 @@ async def test_a_machine_the_pass_could_not_connect_to_is_held_off(caplog):
 
 
 @pytest.mark.asyncio
-async def test_the_tunnel_gateways_own_outage_is_not_held_off():
+async def test_the_tunnel_gateways_own_outage_is_not_held_off(monkeypatch):
     """It recovers as the service does, and every machine behind it with it."""
     sweeper = CliTokenSweeper()
     hold_off = AsyncMock()
+    # DALTON-HOOK(computer-cli-guard): opt into the sweep in this unit test
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
 
     with (
-        # DALTON-HOOK(computer-cli-tokens-off): opt into the sweep in this unit test
-        patch("src.dalton.settings.is_computer_cli_tokens_enabled", return_value=True),
         patch.object(db, "claim_due", AsyncMock(return_value=[_row("c-1")])),
         patch.object(db, "hold_off", hold_off),
         patch.object(sweeper, "_prune_calls", AsyncMock()),

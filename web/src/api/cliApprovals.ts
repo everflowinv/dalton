@@ -46,6 +46,16 @@ type ApprovalRequest =
       };
     }
   | {
+      // DALTON-HOOK(computer-cli-guard): whole-computer cold archive approval
+      action: 'computer_archive';
+      target: { id: string; name: string | null };
+      details: {
+        workspace_id: string | null;
+        workspace_ids: string[];
+        workspace_names: (string | null)[];
+      };
+    }
+  | {
       action: 'thread_send';
       target: ThreadTarget;
       details: CliApprovalPlace & ({ kind: 'send'; message_preview: string | null } | { kind: 'retry'; message_preview: null });

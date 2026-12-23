@@ -909,14 +909,12 @@ async def _handle_resume(
         ):
             override = await _resolve_model(mw, runs, task.subagent_type) if runs else None
         if isinstance(override, TaskModelRefused):
-            # DALTON-HOOK(computer-cli-tokens-off): omit `la models list` when CLI tokens are off.
-            from src.dalton.settings import is_computer_cli_tokens_enabled
-
+            # DALTON-HOOK(computer-cli-guard): omit `la models list` when turn CLI is unavailable.
             # A model carried over is one the agent never named on this call.
             carried = runs.model if ask.model is None else None
             suffix = (
                 "Resume it with model set to another from `la models list`."
-                if is_computer_cli_tokens_enabled()
+                if bool(getattr(mw.task_models, "turn_cli_available", False))
                 else "Resume it with model set to another available model."
             )
             return _refusal(

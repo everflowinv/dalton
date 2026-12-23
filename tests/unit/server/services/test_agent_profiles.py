@@ -487,7 +487,7 @@ def test_a_skill_command_for_a_server_a_bot_cannot_call_is_left_as_text(deploy, 
     from src.server.handlers.chat.request_prep import turn_skill_names
 
     deploy()
-    config = SimpleNamespace(skill_servers={"web-scraping": frozenset({"scrape"})})
+    config = SimpleNamespace(skill_servers={"web-scraping": frozenset({"scrape"})}, turn_cli_available=True)  # DALTON-HOOK(computer-cli-guard)
     registry = SimpleNamespace(
         get_all_tools=lambda: {"scrape": [], "x_api": []},
         connectors=dict.fromkeys(("scrape", "x_api")),

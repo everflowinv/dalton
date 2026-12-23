@@ -312,6 +312,7 @@ def test_dalton_market_watch_follows_market_data_ceiling(deploy) -> None:
     deploy("finance")
     config = create_autospec(AgentConfig, instance=True)
     config.feature_enabled.return_value = True
+    config.turn_cli_available = True
 
     default_registry, _ = turn_skill_registry(config, None, reach=None, connected=None)
     assert "dalton-market-watch" in default_registry

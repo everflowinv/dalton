@@ -314,10 +314,10 @@ _RAW_CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
     ),
     CapabilitySpec(
         id=CapabilityId.COMPUTER_CLI,
-        description="沙箱内 la 命令行（第 1 步仅注册守卫，两种形态默认关闭）",
+        description="沙箱内 la 命令行（两种形态默认开启；应急设为 DALTON_CAP_COMPUTER_CLI=false）",
         depends_on=(),
-        everflow_default=False,
-        core_default=False,
+        everflow_default=True,
+        core_default=True,
     ),
 )
 

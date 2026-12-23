@@ -437,13 +437,10 @@ def build_conversation_tools(
     it posts as) a target may also be ``group:<handle>``."""
     if not (apps and channel_gateway_configured()):
         if group_bot:
-            from src.dalton.thread_handles import message_targets_tool_copy  # DALTON-HOOK(computer-cli-tokens-off)
-            return [message_targets_tool_copy(_here_or_group(group_bot, chat))], ("send_message",)
+            return [_here_or_group(group_bot, chat)], ("send_message",)
         return [_here_only(chat)], ("send_message",)
     if role == "chief_of_staff":
         send = _here_or_app_from_home(computers, group_bot, chat)
     else:
         send = _here_or_app_from_workspace(group_bot, chat)
-    from src.dalton.messaging_targets import build_list_message_targets_tool  # DALTON-HOOK(message-targets-tool)
-    from src.dalton.thread_handles import message_targets_tool_copy  # DALTON-HOOK(computer-cli-tokens-off)
-    return [message_targets_tool_copy(send), build_list_message_targets_tool()], ("list_message_targets",)
+    return [send], ()

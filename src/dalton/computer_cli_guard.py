@@ -73,6 +73,35 @@ def is_computer_cli_enabled() -> bool:
     return has_capability(CapabilityId.COMPUTER_CLI)
 
 
+def is_turn_cli_available(
+    *,
+    user_id: str | None,
+    workspace_owner_id: str | None,
+    is_shared: bool = False,
+) -> bool:
+    """Return True iff the computer CLI (``la``) is available in this turn.
+
+    True only when ``CapabilityId.COMPUTER_CLI`` is enabled, the workspace is
+    not an organization-shared workspace (holder tokens are refused outside
+    Drive), the actor is the workspace owner, and the actor is not
+    ``system:dalton-company``.
+    """
+    if is_shared or not is_computer_cli_enabled():
+        return False
+    sender = str(user_id or "").strip()
+    owner = str(workspace_owner_id or "").strip()
+    if not sender or not owner or sender != owner:
+        return False
+    from src.dalton.company_identity import is_company_system_user
+
+    return not is_company_system_user(sender)
+
+
+def declares_requires_turn_cli(declared: Mapping[str, Any]) -> bool:
+    """Return True iff a skill override entry declares ``requires_turn_cli``."""
+    return bool(declared.get("requires_turn_cli"))
+
+
 # ---------------------------------------------------------------------------
 # §3.2 In-place expiry SQL, cross-user launch revocation & post-mint race guard
 # ---------------------------------------------------------------------------

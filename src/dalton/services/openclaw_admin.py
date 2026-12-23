@@ -45,6 +45,7 @@ DOCKER_MANIFEST_WATCHED_PATHS: tuple[str, ...] = (
     "mcp_servers",
     "plugins",
     "workflows",
+    "cli",
 )
 _IGNORED_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache"})
 _IGNORED_FILE_NAMES = frozenset({".DS_Store"})
