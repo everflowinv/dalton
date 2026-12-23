@@ -162,7 +162,7 @@ class TestAlternatingSendersAndGates:
         assert returning_owner.stated(OWNER_PROFILE) == {
             "name": "OwnerAlice",
             "timezone": "Asia/Shanghai",
-            "locale": "en-US" if False else "zh-CN",
+            "locale": "zh-CN",
         }
         assert "agent_preference" not in returning_owner.stated(OWNER_PROFILE)
         assert turn_reports_back_own_data(returning_owner, OWNER, OWNER) is False
@@ -557,3 +557,277 @@ class TestForksAndSideChats:
         assert advanced.profile == ProfileSnapshot()
         assert advanced.identity == Identity()
         assert all(r.kind != "profile_changed" for r in rows)
+
+
+class TestRound2Bypasses:
+    @pytest.mark.asyncio
+    async def test_item1_claude_code_solo_session_resets_hands_off_and_strips_personal_rows(self):
+        from harness.agent.claude_code.cli import RuntimeSpec
+        from harness.agent.claude_code.compaction import CompactionRules
+        from harness.agent.claude_code.runtime import ClaudeTurn, turn_prompt
+        from harness.agent.claude_code.session import ENDED, session_records_reducer
+        from harness.agent.middleware.compaction import CacheCold
+        from harness.agent.middleware.compaction.brief import BRIEF_KEY
+        from harness.config.agent import CompactionConfig
+        from src.dalton.multi_sender_memory import claude_session_needs_reset
+
+        # Owner session has no `shared` marker (including legacy pre-2b records).
+        solo_records = session_records_reducer(
+            None,
+            [{"session_id": "s-owner", "entries": [{"uuid": "e1", "type": "assistant"}]}],
+        )
+        assert "shared" not in solo_records
+        assert claude_session_needs_reset(solo_records, shared=False) is False
+        assert claude_session_needs_reset(solo_records, shared=True) is True
+
+        # idle_plan refuses to compact an unshared session in multi-sender mode.
+        rules_shared = CompactionRules.of(CompactionConfig(), None, shared=True)
+        assert rules_shared.idle_plan(
+            {**solo_records, "pinned": {"system_prompt": "p", "tools": []}}
+        ) == (False, "session_reset")
+
+        spec = RuntimeSpec(
+            system_prompt="shared sys",
+            model="claude-sonnet-4-5-20250929",
+            tools=[],
+            billing={},
+            effort=None,
+            waits=lambda *_: False,
+            ends_turn=lambda *_: False,
+            ends_round=lambda *_: False,
+            shared=True,
+        )
+        turn = ClaudeTurn(spec, launcher=object(), identity=COLLEAGUE, compaction=rules_shared, thread_key=THREAD_ID)
+
+        owner_claude = _claude_thinking_msg("ai-owner-1", "Owner NVDA thesis body")
+        # As Claude Code's own replies are marked, so no other model replied last.
+        owner_claude.response_metadata["claude_message_id"] = "msg-owner-1"
+        profile_row = build_update_message(
+            DurableUpdate(
+                kind="profile_changed",
+                schema_version=1,
+                text="OWNER_SECRET_MARKER",
+                provenance={"source": "platform", "tier": "profile"},
+            )
+        )
+        messages = [
+            HumanMessage(id="h1", content="Owner question about NVDA"),
+            owner_claude,
+            HumanMessage(id="h2", content="Colleague follow-up"),
+            profile_row,
+        ]
+        state_pre = {"messages": messages, "claude_session": {**solo_records, "pinned": {"system_prompt": "old", "tools": []}}}
+
+        # compact_between_turns & reply_between_turns refuse the old solo session.
+        assert await turn.compact_between_turns(state_pre) is None
+        with pytest.raises(CacheCold):
+            await turn.reply_between_turns(state_pre, "aside?")
+
+        # hand_off ends the old solo session and writes a brief from conversation messages (no personal marker).
+        from unittest.mock import patch
+
+        with patch("harness.agent.claude_code.runtime.get_stream_writer", return_value=lambda _e: None):
+            handoff_update = await turn.hand_off(state_pre, {"configurable": {}})
+        assert handoff_update["claude_session"] == ENDED
+        assert BRIEF_KEY in handoff_update
+        brief_text = handoff_update[BRIEF_KEY].get("text", "")
+        assert "Owner NVDA thesis body" in brief_text
+        assert "OWNER_SECRET_MARKER" not in brief_text
+
+        # After ENDED, session_id is empty -> no resume, prompt carries brief + colleague msg, no personal marker.
+        state_post = {
+            "messages": messages,
+            "claude_session": session_records_reducer(state_pre["claude_session"], [ENDED]),
+            BRIEF_KEY: handoff_update[BRIEF_KEY],
+        }
+        assert not state_post["claude_session"].get("session_id")
+        prompt = turn_prompt(state_post, baseline="shared baseline", shared=True)
+        prompt_text = str(prompt)
+        assert "Owner NVDA thesis body" in prompt_text
+        assert "Colleague follow-up" in prompt_text
+        assert "OWNER_SECRET_MARKER" not in prompt_text
+
+        # Opening a new multi-sender session marks it `shared: True`.
+        _pin, _prompt = turn.opening(state_post)
+        assert turn._fresh.get("shared") is True
+
+        # A launch that failed before its first records retries on the saved brief.
+        retry = ClaudeTurn(spec, launcher=object(), identity=COLLEAGUE, compaction=rules_shared, thread_key=THREAD_ID)
+        assert await retry.hand_off(state_post, {"configurable": {}}) == {}
+        assert "Owner NVDA thesis body" in str(turn_prompt(await retry._briefed(state_post), baseline="b", shared=True))
+
+        # The turn after resumes the new session.
+        opened = session_records_reducer(
+            state_post["claude_session"],
+            [{"session_id": "s-shared", "entries": [{"uuid": "e2", "type": "assistant"}], **turn._fresh}],
+        )
+        assert opened["session_id"] == "s-shared"
+        assert claude_session_needs_reset(opened, shared=True) is False
+
+    @pytest.mark.asyncio
+    async def test_item2_thread_turn_identity_forwards_carried_and_counts_senders(self, monkeypatch):
+        from src.server.services.shared_workspaces.turn import TurnIdentity
+
+        orig_flags = sharing_hooks.turn_identity_flags
+        monkeypatch.setattr(
+            sharing_hooks,
+            "turn_identity_flags",
+            create_autospec(orig_flags, return_value=(True, True)),
+        )
+        ident = await sharing_hooks.thread_turn_identity(
+            THREAD_ID,
+            {"workspace_id": "ws-1"},
+            user_id=OWNER,
+            owner_id=OWNER,
+            carried="carried-acct",
+        )
+        assert isinstance(ident, TurnIdentity)
+        assert ident.recorded_as == "carried-acct"
+        assert ident.own_data is False
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "turn_identity_flags",
+            create_autospec(orig_flags, return_value=(True, False)),
+        )
+        solo_ident = await sharing_hooks.thread_turn_identity(
+            THREAD_ID,
+            {"workspace_id": "ws-1"},
+            user_id=OWNER,
+            owner_id=OWNER,
+            carried="carried-solo",
+        )
+        assert solo_ident.recorded_as == "carried-solo"
+        assert solo_ident.own_data is True
+
+    @pytest.mark.asyncio
+    async def test_item3_resumed_subagent_clears_pin_and_marks_bound_thinking(self):
+        sub_baseline = BaselineContextMiddleware(
+            workspace=Workspace(name=""),
+            user_profile=None,
+            user_data_counts=None,
+            guidance="full",
+            model_name="claude-sonnet-4-5-20250929",
+            subagent=True,
+            shared=True,
+        )
+        state = {
+            STATE_BASELINE: _owner_personal_epoch(),
+            STATE_SYSTEM_PIN: {"model": "claude-sonnet-4-5-20250929", "content": "OWNER_SUBAGENT_PIN"},
+            "messages": [_claude_thinking_msg("sub-claude-1", "sub owner answer")],
+        }
+        written = await sub_baseline.abefore_agent(state)
+        assert written is not None
+        assert written[STATE_SYSTEM_PIN] == {}
+        assert written[UNSENT_THINKING_KEY] == {"sub-claude-1"}
+
+    @pytest.mark.asyncio
+    async def test_item4_between_turns_skips_user_memory_and_old_system_pin(self):
+        baseline = BaselineContextMiddleware(
+            workspace=Workspace(name="NVDA Research"),
+            user_profile=None,
+            user_data_counts=None,
+            guidance="full",
+            model_name="claude-sonnet-4-5-20250929",
+            shared=True,
+        )
+        owner_epoch = BaselineEpoch.from_state(_owner_personal_epoch())
+        sections = baseline._render_sections(owner_epoch)
+        rendered = "\n".join(sections.values())
+        assert "Owner likes concentrated tech" not in rendered
+        assert "OwnerAlice" not in rendered
+        assert "NVDA FY26 notes" in rendered
+
+        # Solo baseline renders both verbatim.
+        solo_baseline = BaselineContextMiddleware(
+            workspace=Workspace(name="NVDA Research"),
+            user_profile=OWNER_PROFILE,
+            user_data_counts={"holdings": 5},
+            guidance="full",
+            model_name="claude-sonnet-4-5-20250929",
+            shared=False,
+        )
+        solo_rendered = "\n".join(solo_baseline._render_sections(owner_epoch).values())
+        assert "Owner likes concentrated tech" in solo_rendered
+        assert "OwnerAlice" in solo_rendered
+
+        # Between-turns SystemPinMiddleware ignores old owner pin and strips bound thinking on switch.
+        state = {
+            STATE_BASELINE: _owner_personal_epoch(),
+            STATE_SYSTEM_PIN: {
+                "model": "claude-sonnet-4-5-20250929",
+                "content": "OLD_PIN_PERSONAL_MARKER",
+                "source_digest": "d1",
+                "prompt_version": 1,
+                "configuration": "default",
+            },
+            "messages": [_claude_thinking_msg("ai-pre-switch", "owner answer")],
+        }
+        captured: dict = {}
+
+        async def handler(req: ModelRequest) -> ModelResponse:
+            captured["system"] = req.system_message.content
+            captured["messages"] = req.messages
+            return ModelResponse(result=[AIMessage(id="ai-bt", content="summary")])
+
+        await SystemPinMiddleware(shared=True).awrap_model_call(
+            ModelRequest(
+                model=_claude_model(),
+                system_message=SystemMessage(content="NEW_SHARED_SYSTEM"),
+                messages=state["messages"],
+                state=state,
+            ),
+            handler,
+        )
+        assert captured["system"] == "NEW_SHARED_SYSTEM"
+        assert "OLD_PIN_PERSONAL_MARKER" not in captured["system"]
+        assert not any(
+            isinstance(b, dict) and b.get("type") == "thinking"
+            for b in captured["messages"][0].content
+        )
+
+    @pytest.mark.asyncio
+    async def test_item5_switch_clears_pin_only_once_and_only_in_view(self):
+        mem_text = "- NVDA FY26 notes v1"
+
+        class _Store:
+            async def aget(self, _ns, _key):
+                return SimpleNamespace(value={"content": mem_text})
+
+        ws_mem = SimpleNamespace(namespace_factory=lambda: ("ns",), display_path="/root/nvda/.agents/memory/memory.md")
+        baseline = BaselineContextMiddleware(
+            workspace=Workspace(name="NVDA Research"),
+            sources=SimpleNamespace(store=_Store(), store_cache=None, index_key="memory.md", memory={"workspace": ws_mem}),
+            user_profile=None,
+            user_data_counts=None,
+            guidance="full",
+            model_name="claude-sonnet-4-5-20250929",
+            shared=True,
+        )
+        summarized_out = _claude_thinking_msg("ai-old-cut", "before summary")
+        in_view_msg = _claude_thinking_msg("ai-in-view", "after summary")
+        anchor = HumanMessage(id="h-after", content="after summary human")
+        state = {
+            STATE_BASELINE: _owner_personal_epoch(),
+            STATE_SYSTEM_PIN: {"model": "claude-sonnet-4-5-20250929", "content": "OLD_PIN"},
+            "_summarization_event": {"cutoff_index": 1, "anchor_message_id": "ai-in-view"},
+            "messages": [summarized_out, in_view_msg, anchor],
+        }
+
+        first = await baseline.abefore_agent(state)
+        assert first is not None
+        assert first[STATE_SYSTEM_PIN] == {}
+        assert first[UNSENT_THINKING_KEY] == {"ai-in-view"}
+        assert BaselineEpoch.from_state(first[STATE_BASELINE]).reason == "shared"
+
+        # Now update workspace memory on the next turn (reason stays "shared" on epoch!).
+        mem_text = "- NVDA FY26 notes v2"
+        state2 = {
+            **state,
+            STATE_BASELINE: first[STATE_BASELINE],
+            STATE_SYSTEM_PIN: {"model": "claude-sonnet-4-5-20250929", "content": "NEW_SHARED_PIN"},
+        }
+        second = await baseline.abefore_agent(state2)
+        assert second is not None
+        assert STATE_SYSTEM_PIN not in second
+        assert UNSENT_THINKING_KEY not in second

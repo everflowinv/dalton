@@ -211,7 +211,9 @@ async def _summary_agent(row: dict[str, Any], thread: _Thread, config: Any) -> A
     from src.server.handlers.thread_maintenance import _thread_agent
 
     if row["kind"] == "CC":
-        await _session_due(row, config, scope=thread.scope)
+        from src.dalton.sharing_hooks import thread_turn_identity  # DALTON-HOOK(multi-sender)
+        _ident = await thread_turn_identity(row["thread_id"], thread.meta, user_id=row["user_id"], owner_id=thread.route.owner_id)
+        await _session_due(row, config, scope=thread.scope, shared=not _ident.own_data)  # DALTON-HOOK(multi-sender)
         # Only a Claude Code thread loads the SDK.
         from src.server.services.claude_code.launchers import off_computer_launcher
 
@@ -392,7 +394,7 @@ async def _agent_summary(agent: Any, row: dict[str, Any]) -> tuple[SummaryWrite,
     return await compaction_write(agent, compaction), "I2" if compaction.preserved else "I1"
 
 
-async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = EVERY_PART) -> None:
+async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = EVERY_PART, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
     """Drop a Claude Code firing its checkpoint already shows not due, before
     any computer is touched: the session's records must still show it due by
     the user's settings now (``CompactionRules.idle_plan``), since a deploy
@@ -421,7 +423,7 @@ async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = E
         raise _Skip("skip", "request_changed")
     if awaiting_user(values.get("claude_session"), values.get("messages") or []):
         raise _Skip("skip", "waiting_on_user")
-    judged = replace(CompactionRules.of(config.compaction, None), keep_full_context=bool(rules.get("keep_full_context")))
+    judged = replace(CompactionRules.of(config.compaction, None, shared=shared), keep_full_context=bool(rules.get("keep_full_context")))  # DALTON-HOOK(multi-sender)
     with scope.bound():
         due, reason = judged.idle_plan(values.get("claude_session") or {})
     if not due:

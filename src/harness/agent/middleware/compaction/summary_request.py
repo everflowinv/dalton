@@ -31,7 +31,7 @@ from harness.agent.middleware.compaction.utils import (
 from harness.agent.middleware.runtime_context.durable import (
     runtime_update_from_message,
 )
-from harness.agent.middleware.runtime_context.personal_rows import strip_personal_update_text  # DALTON-HOOK(multi-sender)
+from src.dalton.multi_sender_memory import strip_personal_update_text  # DALTON-HOOK(multi-sender)
 from harness.agent.middleware.runtime_context.turn import LAST_STEP_ROW_KIND, NON_CHANGE_ROW_KINDS
 from harness.agent.transcript.classify import (
     human_kind,

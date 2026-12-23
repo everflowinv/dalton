@@ -338,8 +338,12 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
 # -- the workspace's computer a summary uses -------------------------------------
 
 
-ON_STOPPED = SimpleNamespace(
-    computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1", scope=EVERY_PART
+ON_STOPPED = SimpleNamespace(  # DALTON-HOOK(multi-sender)
+    meta={"workspace_id": "ws-1"},
+    route=SimpleNamespace(owner_id="u-1"),
+    computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"},
+    runs_in="ws-1",
+    scope=EVERY_PART,
 )
 ON_SWEPT = SimpleNamespace(computer={"status": "running", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
 
@@ -448,6 +452,20 @@ def builds(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr("src.server.handlers.thread_maintenance._thread_agent", full)
     monkeypatch.setattr(handler, "_detached_agent", detached)
     monkeypatch.setattr(handler, "_hold_computer", hold_computer)
+    # DALTON-HOOK(multi-sender): the build asks who has spoken in the thread
+    from unittest.mock import create_autospec
+
+    from src.dalton import sharing_hooks
+    from src.server.services.shared_workspaces.turn import TurnIdentity
+
+    monkeypatch.setattr(
+        sharing_hooks,
+        "thread_turn_identity",
+        create_autospec(
+            sharing_hooks.thread_turn_identity,
+            return_value=TurnIdentity(sender="u-1", owner="u-1", recorded_as="u-1"),
+        ),
+    )
     monkeypatch.setattr(handler, "_session_due", seams.due)
     monkeypatch.setattr(launchers, "off_computer_launcher", lambda admitted, **kw: seams.launcher)
     return seams
@@ -475,7 +493,7 @@ async def test_a_cli_off_the_workspaces_computer_is_summarized_with_none_of_it(b
     ids=["cli-on-the-computer", "not-admitted", "api-thread"],
 )
 async def test_anything_else_is_summarized_on_the_workspaces_computer(builds, row, config):
-    async with _summary_agent(row, SimpleNamespace(route="route", **vars(ON_STOPPED)), config) as agent:
+    async with _summary_agent(row, SimpleNamespace(**{**vars(ON_STOPPED), "route": SimpleNamespace(owner_id="u-1")}), config) as agent:  # DALTON-HOOK(multi-sender)
         assert agent == "full"
 
     assert builds.on_computer == [config.compaction] and builds.attached == [True]
@@ -605,9 +623,16 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     monkeypatch.setattr("src.server.handlers.thread_maintenance._previous_run", AsyncMock(return_value=None))
     monkeypatch.setattr("src.server.database.conversation.threads_read.get_thread_metadata", AsyncMock(return_value={}))
     monkeypatch.setattr("src.server.services.livefs.history_files.computer_history", AsyncMock(return_value=history))
+    from src.server.services.shared_workspaces.turn import TurnIdentity  # DALTON-HOOK(multi-sender)
+    from unittest.mock import create_autospec
+
     monkeypatch.setattr(
-        "src.server.services.shared_workspaces.turn.TurnIdentity.of",
-        AsyncMock(return_value=SimpleNamespace(sender="u-1", recorded_as="u-1", own_data=True)),  # DALTON-HOOK(multi-sender)
+        TurnIdentity,
+        "of",  # DALTON-HOOK(multi-sender)
+        create_autospec(
+            TurnIdentity.of,
+            return_value=TurnIdentity(sender="u-1", owner="u-1", recorded_as="u-1"),
+        ),
     )
     advance = AsyncMock(return_value=True)
     monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)

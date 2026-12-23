@@ -257,6 +257,10 @@ class SystemPinMiddleware(AgentMiddleware):
 
     state_schema = SystemPinState
 
+    def __init__(self, *, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
+        super().__init__()
+        self._shared = shared
+
     def wrap_model_call(
         self,
         request: ModelRequest,
@@ -270,6 +274,10 @@ class SystemPinMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse | ExtendedModelResponse:
+        # DALTON-HOOK(multi-sender): a call between turns leaves out the solo thread's pin
+        from src.dalton.multi_sender_memory import unpinned_request
+        if (unpinned := unpinned_request(request, shared=self._shared)) is not None:
+            return await handler(unpinned)
         try:
             pinned, update, change = _pin(request)
         except Exception:  # noqa: BLE001 - the stack's message is still a whole one

@@ -1644,8 +1644,8 @@ class AgentBuilder:
                 DaltonPatchToolCallsMiddleware(),  # DALTON-HOOK(dalton-patch-tool-calls)
                 # Innermost: carries the turn's rows in the shape this model
                 # accepts and pins the tail breakpoint on the last block.
-                RowCarrierMiddleware(),
-                SystemPinMiddleware(),
+                RowCarrierMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
+                SystemPinMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
                 ReasoningCompatibilityMiddleware(),
                 # Last, so it sits innermost in every subagent built on this
                 # stack: it captures the tool calls of the response the model
@@ -2014,7 +2014,7 @@ class AgentBuilder:
                 # and never reaches the checkpoint.
                 member_middleware,
                 context.tail,
-                SystemPinMiddleware(),
+                SystemPinMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
                 ReasoningCompatibilityMiddleware(),
             ]
             if m is not None
