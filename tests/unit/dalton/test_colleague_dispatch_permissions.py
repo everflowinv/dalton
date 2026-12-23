@@ -1323,6 +1323,7 @@ async def test_context_menu_backend_guards_across_four_identities(
             "thread_user_id": "u-internal-b",
             "workspace_owner_id": "u-internal-b",
             "workspace_config": {},
+            "is_shareable_thread": True,
         },
         dispatched_thread_id: {
             "workspace_id": "ws-b",
@@ -1331,6 +1332,7 @@ async def test_context_menu_backend_guards_across_four_identities(
             "thread_user_id": "u-internal-a",
             "workspace_owner_id": "u-internal-b",
             "workspace_config": {},
+            "is_shareable_thread": True,
         },
     }
     row_by_tid = {

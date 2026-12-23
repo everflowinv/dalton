@@ -180,6 +180,8 @@ async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
     from src.server.handlers.thread_maintenance import _resolver
     from src.server.services.llm import thread_model
 
+    from src.dalton.sharing_hooks import is_thread_model_owner  # DALTON-HOOK(multi-sender)
+
     thread_id, user_id = row["thread_id"], row["user_id"]
     config = await thread_model.resolve_turn_config(
         user_id,
@@ -190,6 +192,7 @@ async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
         # waiting for this summary, and another model reads none of the cache.
         fall_back=False,
         resolve=await _resolver(user_id, thread_id, thread.meta, thread.route),
+        clear_dead=is_thread_model_owner(thread.route, user_id),  # DALTON-HOOK(multi-sender)
     )
     # Only Claude Code compacts its session, and only its session: a thread
     # whose model moved to or off it since the arm would summarize another

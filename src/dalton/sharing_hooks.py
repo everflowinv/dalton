@@ -16,7 +16,6 @@ from fastapi import HTTPException
 
 from src.dalton import settings as dalton_settings
 from src.dalton import sharing as dalton_sharing
-from src.dalton.services import personal_integration_guard as pi_guard
 from src.server.database import conversation as conv_db
 from src.server.database.home_workspace import (
     is_home_id,
@@ -90,6 +89,297 @@ async def checks_thread_senders(
     from src.dalton.access_tiers import classify_owner_tier, is_internal_tier
 
     return is_internal_tier(await classify_owner_tier(oid, conn=conn))
+
+
+async def thread_has_other_senders(
+    thread_id: str | None,
+    *,
+    workspace_owner_id: str | None = None,
+    sender_id: str | None = None,
+    conn: Any = None,
+) -> bool:
+    """Return True iff someone other than the workspace owner has participated.
+
+    Compares ``conversation_responses.user_id`` against ``workspaces.user_id``
+    (never ``conversation_threads.created_by``, which is NULL on Dalton threads
+    and would cause upstream ``OTHERS_SENT_SQL`` to misclassify solo threads).
+    Shared by Step 2a (exact single-sender API parity) and Step 2b (permanent
+    removal of personal memory once a colleague has spoken).
+    """
+    if (
+        sender_id is not None
+        and workspace_owner_id is not None
+        and str(sender_id) != str(workspace_owner_id)
+    ):
+        return True
+    cleaned_tid = str(thread_id or "").strip()
+    if not cleaned_tid:
+        return False
+    from src.server.database import pool
+
+    async with pool.get_db_connection(conn) as owned_conn:
+        async with owned_conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM conversation_responses r
+                    JOIN conversation_threads t
+                      ON t.conversation_thread_id = r.conversation_thread_id
+                    JOIN workspaces w
+                      ON w.workspace_id = t.workspace_id
+                    WHERE r.conversation_thread_id = %s::uuid
+                      AND r.user_id IS NOT NULL
+                      AND r.user_id IS DISTINCT FROM w.user_id
+                )
+                """,
+                (cleaned_tid,),
+            )
+            row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+async def should_name_turn_senders(
+    thread_id: str | None,
+    source: Any,
+    *,
+    conn: Any = None,
+) -> bool:
+    """Whether replay / status should attach per-turn sender tags for ``thread_id``."""
+    if source is None:
+        return False
+    if isinstance(source, Mapping):
+        owner_id = source.get("user_id") or source.get("owner_id")
+        ws_owner = source.get("workspace_owner_id")
+    else:
+        owner_id = getattr(source, "owner_id", None)
+        ws_owner = getattr(source, "workspace_owner_id", None)
+    if is_holder(owner_id) or (ws_owner and is_holder(ws_owner)):
+        return True
+    if not await checks_thread_senders(source, conn=conn):
+        return False
+    return await thread_has_other_senders(
+        thread_id, workspace_owner_id=str(ws_owner) if ws_owner else None, conn=conn
+    )
+
+
+async def should_filter_reports_by_sender(thread_id: str | None) -> bool:
+    """Whether pending report-back claiming must match the active turn's sender."""
+    if not thread_id:
+        return False
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return False
+    return await should_name_turn_senders(
+        thread_id, await conv_db.get_thread_auth_meta(str(thread_id))
+    )
+
+
+def is_thread_model_owner(route: Any, user_id: str | None) -> bool:
+    """Whether ``user_id`` owns the workspace whose thread model may be cleared."""
+    if not user_id:
+        return False
+    owner_id = getattr(route, "owner_id", None) if route is not None else None
+    return not (owner_id and str(owner_id) != str(user_id))
+
+
+def report_sender_filter_sql(run_param: str) -> str:
+    """Single SQL predicate matching a pending report's owner to ``run_param``'s sender.
+
+    Covers payload ``user_id``, originating run ``conversation_responses.user_id``,
+    and background command rows (``command_report_back`` / ``command_notice`` have
+    ``run_id = NULL`` and no ``payload.user_id`` — resolved via ``command_runs``).
+    """
+    return (
+        " AND COALESCE("
+        "NULLIF(payload->>'user_id', ''),"
+        " (SELECT sr.user_id FROM conversation_responses sr"
+        " WHERE sr.conversation_response_id = hook_outbox.run_id),"
+        " (SELECT cr.user_id FROM command_runs cr"
+        " WHERE cr.command_id = hook_outbox.payload->>'command_id')"
+        ") = (SELECT ar.user_id FROM conversation_responses ar"
+        f" WHERE ar.conversation_response_id = {run_param})"
+    )
+
+
+async def check_turn_sender_guards(
+    thread_id: str | None,
+    request: Any,
+    user_id: str,
+    thread_meta: Mapping[str, Any] | None,
+    *,
+    refuse_turns_fn: Callable[..., Awaitable[None]],
+    refuse_retry_fn: Callable[..., Awaitable[None]],
+) -> tuple[bool, dict[str, str | None]]:
+    """Run multi-sender turn and direct-checkpoint-resume checks in one call.
+
+    Returns ``(checks_senders, checkpoint_owners)``: the run each checkpoint
+    resolved here belongs to, so callers do not read it twice.
+    """
+    checks = await checks_thread_senders(thread_meta)
+    if not checks or not thread_id:
+        return checks, {}
+    from src.server.handlers.checkpoint_handler import (
+        first_turn_replaced,
+        resolve_checkpoint_resume_run_id,
+    )
+
+    await refuse_turns_fn(
+        thread_id,
+        request,
+        user_id,
+        replaced=await first_turn_replaced(thread_id, request),
+        # A member who never answers, or can no longer, must not hold the
+        # owner's own thread: the owner's next message ends the pause.
+        may_end_pause=(thread_meta or {}).get("workspace_owner_id") == user_id,
+    )
+    checkpoint_owners: dict[str, str | None] = {}
+    if (
+        bool(request.checkpoint_id)
+        and not request.messages
+        and request.fork_from_turn is None
+        and not request.hitl_response
+    ):
+        cp_run_id = await resolve_checkpoint_resume_run_id(
+            thread_id, request.checkpoint_id
+        )
+        checkpoint_owners[request.checkpoint_id] = cp_run_id
+        if cp_run_id:
+            await refuse_retry_fn(cp_run_id, user_id)
+    return True, checkpoint_owners
+
+
+async def turn_identity_flags(
+    thread_id: str | None,
+    thread_meta: Mapping[str, Any] | None,
+    *,
+    user_id: str,
+    ws_owner_id: str,
+    workspace_id: str | None,
+    workspace: Mapping[str, Any] | None,
+    thread_checks_senders: bool | None = None,
+) -> tuple[bool, bool]:
+    """Return ``(multi_sender_checks, has_other_senders)`` for ``TurnIdentity.of``."""
+    if thread_checks_senders is not None and thread_meta is not None:
+        checks = thread_checks_senders
+    else:
+        source = thread_meta or {
+            "user_id": user_id,
+            "workspace_owner_id": ws_owner_id,
+            "workspace_id": workspace_id,
+            "workspace_config": workspace.get("config") if workspace else None,
+            "workspace_status": workspace.get("status") if workspace else None,
+        }
+        checks = await checks_thread_senders(source)
+    if not checks:
+        return False, False
+    if thread_meta is None:
+        return True, str(user_id) != str(ws_owner_id)
+    other = await thread_has_other_senders(
+        thread_id, workspace_owner_id=ws_owner_id, sender_id=user_id
+    )
+    return True, other
+
+
+async def should_disclose_duplicate_run(
+    existing_run: Mapping[str, Any],
+    user_id: str,
+    *,
+    get_owner_fn: Callable[[str], Awaitable[str | None]],
+    thread_id: str | None = None,
+) -> bool:
+    """Single rule deciding whether duplicate-request conflict discloses ``existing_run``.
+
+    A key names a run on any thread, so access is asked of the thread the run
+    is on: a member whose access was revoked learns nothing from an old key.
+    """
+    ex_thread = str(existing_run.get("conversation_thread_id") or thread_id or "")
+    if not ex_thread:
+        return False
+    try:
+        owner_id = await get_owner_fn(ex_thread)
+    except Exception:
+        return False
+    if owner_id is None:
+        return False
+    existing_sender = existing_run.get("user_id")
+    if is_holder(owner_id):
+        return existing_sender == user_id
+    if existing_sender != user_id and not (owner_id == user_id and existing_sender is None):
+        return False
+    if not dalton_settings.is_dalton_multiuser_auth_enabled():
+        return owner_id == user_id
+    try:
+        await dalton_sharing.require_thread_access(ex_thread, user_id)
+    except (HTTPException, dalton_sharing.ColleagueAccessRevokedError):
+        return False
+    return True
+
+
+async def refuse_undisclosed_duplicate(
+    existing_run: Mapping[str, Any],
+    user_id: str,
+    *,
+    get_owner_fn: Callable[[str], Awaitable[str | None]],
+    thread_id: str,
+    release: Callable[[], Awaitable[Any]],
+    retract: Callable[[], Awaitable[Any]] | None,
+) -> None:
+    """Keep a dispatch from adopting another member's run: undo its admission and 409."""
+    if await should_disclose_duplicate_run(
+        existing_run, user_id, get_owner_fn=get_owner_fn, thread_id=thread_id
+    ):
+        return
+    await release()
+    if retract is not None:
+        await retract()
+    raise HTTPException(
+        status_code=409,
+        detail={"code": "duplicate_request", "message": "This request was already accepted."},
+    )
+
+
+async def task_message_sender(access: Access, thread_id: str, user_id: str) -> Any:
+    """Who a message to a running subagent is named as; None on a thread only its owner uses."""
+    if not access.is_shared and not (
+        access.checks_senders
+        and await thread_has_other_senders(
+            thread_id, workspace_owner_id=access.owner_id, sender_id=user_id
+        )
+    ):
+        return None
+    from src.server.services.shared_workspaces.turn import member_sender
+
+    return await member_sender(user_id)
+
+
+async def name_thread_detail_senders(
+    item: Any,
+    thread: Mapping[str, Any],
+    access: Access | None,
+    viewer: str,
+    *,
+    name_fn: Callable[[list[Any], str], Awaitable[None]],
+) -> None:
+    """Attach ``item.shared`` on ``GET /threads/{id}``, preserving solo parity on Dalton."""
+    if access is None:
+        return
+    if access.is_shared:
+        await name_fn([item], viewer)
+        return
+    if not access.checks_senders:
+        return
+    owner_id = str(thread.get("user_id") or "")
+    ws_owner_id = str(thread.get("workspace_owner_id") or access.owner_id or owner_id)
+    is_cross_viewer = owner_id != viewer or ws_owner_id != viewer
+    others = await thread_has_other_senders(
+        item.thread_id, workspace_owner_id=ws_owner_id
+    )
+    if not is_cross_viewer and not others:
+        item.shared = None
+        return
+    await name_fn([item], viewer)
+    if item.shared is not None:
+        item.shared.others_sent = others
 
 
 async def enforce_thread_workspace_access(
@@ -231,11 +521,9 @@ async def authorize_thread_write_or_share(
 ) -> Access:
     """Authorize thread rename/archive/delete (PATCH/DELETE).
 
-    Uses ``is_dalton_multiuser_auth_enabled()`` and keeps both
-    ``enforce_personal_thread_owner_only`` and ``_guard_thread_not_foreign_home_stand_in``
-    ahead of ``require_thread_owner`` so foreign personal-integration private threads
-    and pre-existing threads in another user's Home stand-in stay 404 (never 403 or
-    allowed) in both Supabase and local modes.
+    Runs ``thread_access_fn`` first so private side-chats, personal-integration
+    threads, deleted/unshared workspaces, and external callers all return 404
+    before allowing the thread creator or workspace owner to manage the row.
     """
     if not dalton_settings.is_dalton_multiuser_auth_enabled():
         return await thread_access_fn(thread_id, user_id, meta=meta)
@@ -246,62 +534,22 @@ async def authorize_thread_write_or_share(
     if membership.teams_door_open() and is_holder(meta["user_id"]):
         return await thread_access_fn(thread_id, user_id, meta=meta)
     thread_owner = str(meta.get("thread_user_id") or meta.get("user_id") or "")
-    if thread_owner != str(user_id):
-        await pi_guard.enforce_personal_thread_owner_only(
-            thread_id,
-            user_id,
-            thread_owner=thread_owner or None,
-            meta=meta,
-        )
-    guard_ws = (
-        {
-            "workspace_id": meta.get("workspace_id"),
-            "user_id": meta.get("workspace_owner_id"),
-            "config": meta.get("workspace_config"),
-        }
-        if "workspace_config" in meta
-        else None
-    )
-    deferred_foreign_home = False
+    ws_owner = str(meta.get("workspace_owner_id") or "").strip()
+    # Run unified admission FIRST so private side-chats (is_shareable_thread=False),
+    # personal-integration threads, deleted/unshared workspaces, and external callers
+    # all answer 404 before any owner management check.
     try:
-        await dalton_sharing._guard_thread_not_foreign_home_stand_in(
-            thread_id, user_id, workspace_id=guard_ws, meta=meta
-        )
+        access = await thread_access_fn(thread_id, user_id, meta=meta)
     except HTTPException as exc:
-        # A foreign Home's 403 defers to require_thread_owner, which answers an
-        # external caller 404 (no existence probe) and everyone else 403.
-        if exc.status_code != 403:
-            raise
-        deferred_foreign_home = True
-    if not deferred_foreign_home and meta is not None:
-        ws_owner = str(meta.get("workspace_owner_id") or "").strip()
-        ws_id = meta.get("workspace_id")
-        if ws_owner and ws_owner != str(user_id):
-            if not ws_id:
-                raise HTTPException(status_code=404, detail="Thread not found")
-            ws_stub: dict[str, Any] = {"workspace_id": ws_id, "user_id": ws_owner}
-            if "workspace_status" in meta:
-                ws_stub["status"] = meta["workspace_status"]
-            if "workspace_config" in meta:
-                ws_stub["config"] = meta["workspace_config"]
-            try:
-                await dalton_sharing.require_workspace_access(
-                    ws_stub, user_id, workspace=ws_stub
-                )
-            except HTTPException as exc:
-                if exc.status_code == 404:
-                    raise HTTPException(
-                        status_code=404, detail="Thread not found"
-                    ) from exc
-                raise
-        elif ws_owner and ws_owner == str(user_id):
-            # Workspace owner may rename/archive/delete colleagues' non-personal
-            # threads inside their own non-deleted workspace.
-            if meta.get("workspace_status") == "deleted":
-                raise HTTPException(status_code=404, detail="Thread not found")
-            return Access(user_id)
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Thread not found") from exc
+        raise
+    if thread_owner == str(user_id):
+        return access
+    if ws_owner and ws_owner == str(user_id):
+        return access
     await auth_api.require_thread_owner(thread_id, user_id)
-    return Access(user_id)
+    return access
 
 
 def enforce_thread_model_owner_only(
@@ -339,10 +587,7 @@ async def project_thread_status_for_viewer(
     ``active_turn_sender`` and mask another member's ``interrupted`` turn as
     ``running`` via upstream ``as_seen_by``.
     """
-    from src.server.database.conversation.senders import (
-        latest_turn_sender,
-        thread_senders,
-    )
+    from src.server.database.conversation.senders import latest_turn_sender
     from src.server.database.user import names_of
     from src.server.services.shared_workspaces.viewer import as_seen_by
 
@@ -356,6 +601,7 @@ async def project_thread_status_for_viewer(
         status["report_back_run_id"] = None
         status["recent_report_back_run_ids"] = []
         status["owed_threads"] = []
+        status["owed_report_kinds"] = []
 
     raw_status = status.get("status")
     active_sender_id: str | None = None
@@ -369,11 +615,12 @@ async def project_thread_status_for_viewer(
             if "interrupt_reason" in status or masked_status != raw_status:
                 status["interrupt_reason"] = masked_reason
 
+    ws_owner = str(meta.get("workspace_owner_id") or meta.get("user_id") or "").strip() or None
     others_sent = False
     if not is_non_owner_reader and active_sender_id in (None, viewer):
-        found = await thread_senders([thread_id])
-        row = found.get(thread_id) or {}
-        others_sent = bool(row.get("others_sent"))
+        others_sent = await thread_has_other_senders(
+            thread_id, workspace_owner_id=ws_owner
+        )
 
     if is_non_owner_reader or others_sent or (active_sender_id and active_sender_id != viewer):
         active_turn_sender = None
@@ -388,6 +635,8 @@ async def project_thread_status_for_viewer(
             raw_status in ("running", "stopping", "interrupted")
             and active_sender_id is not None
             and active_sender_id != viewer
+            # The owner's next message ends another member's pause (``may_end_pause``).
+            and not (raw_status == "interrupted" and viewer == ws_owner)
         )
     return status
 

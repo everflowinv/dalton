@@ -512,13 +512,9 @@ async def handle_workflow_error(
         # a second thread before START refused it — the existing run lives
         # on the FIRST thread, and reconnects must target that one.
         ex_thread = str(existing.get("conversation_thread_id") or "")
-        owner_id = None
-        if ex_thread:
-            try:
-                owner_id = await qr_db.get_thread_owner_id(ex_thread)
-            except Exception:
-                owner_id = None
-        if owner_id is not None and owner_id == user_id:
+        # DALTON-HOOK(multi-sender): share duplicate disclosure rule across HTTP, SSE, and dispatch
+        from src.dalton.sharing_hooks import should_disclose_duplicate_run
+        if await should_disclose_duplicate_run(existing, user_id, get_owner_fn=qr_db.get_thread_owner_id):
             error_payload.update(
                 run_id=str(existing.get("conversation_response_id") or ""),
                 run_status=existing.get("status"),

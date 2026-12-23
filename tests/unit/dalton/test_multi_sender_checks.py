@@ -281,6 +281,11 @@ class TestSubagentSteerAttribution:
         steer_spy = create_autospec(chat_handlers.steer_subagent, return_value={"ok": True})
         monkeypatch.setattr(chat_handlers, "steer_subagent", steer_spy)
 
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=False),
+        )
         res = await tasks_app.send_subagent_message(
             thread_id=THREAD_ID,
             task_id="t1",
@@ -289,10 +294,8 @@ class TestSubagentSteerAttribution:
         )
         assert res == {"ok": True}
         refuse_spy.assert_awaited_once_with(THREAD_ID, "t1", OWNER_B)
-        member_sender_spy.assert_awaited_once_with(OWNER_B)
-        assert steer_spy.await_args.kwargs["written_by"] == shared_turn.MemberSender(
-            OWNER_B, "Owner (abc123)"
-        )
+        member_sender_spy.assert_not_awaited()
+        assert steer_spy.await_args.kwargs["written_by"] is None
 
         # Non-multi-sender personal thread keeps written_by=None and skips refuse_others_task.
         refuse_spy.reset_mock()
@@ -727,6 +730,11 @@ class TestSingleUserAndCrossUserGuards:
                 replay_pages,
                 "finish_lines",
                 create_autospec(replay_pages.finish_lines, return_value=None),
+            ),
+            patch.object(
+                sharing_hooks,
+                "thread_has_other_senders",
+                create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
             ),
             patch.object(shared_viewer, "name_turn_senders", name_mock),
         ):

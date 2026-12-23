@@ -589,12 +589,6 @@ class TestReadEndpointsAllowColleagues:
             "get_thread_by_id",
             create_autospec(threads_crud.get_thread_by_id, return_value=sample_thread),
         )
-        # Step 2a (e2382c788) calls name_thread_senders on multi-sender threads.
-        monkeypatch.setattr(
-            threads_crud,
-            "name_thread_senders",
-            create_autospec(threads_crud.name_thread_senders, return_value=None),
-        )
 
         list_resp = await threads_crud.list_threads(
             principal=Principal(user_id="u-chao", auth="session"),
@@ -610,6 +604,18 @@ class TestReadEndpointsAllowColleagues:
         assert list_resp.total == 1
         assert list_resp.threads[0].thread_id == thread_id
 
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+        )
+        monkeypatch.setattr(
+            threads_crud,
+            "name_thread_senders",
+            create_autospec(threads_crud.name_thread_senders, return_value=None),
+        )
         detail_resp = await threads_crud.get_thread(thread_id, x_user_id="u-chao")
         assert detail_resp.thread_id == thread_id
 
@@ -747,6 +753,13 @@ class TestReadEndpointsAllowColleagues:
                 "scheme": "http",
                 "server": ("127.0.0.1", 8000),
             }
+        )
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
         )
         replay_resp = await threads_messaging.replay_thread_messages(
             thread_id=thread_id,
@@ -1249,21 +1262,9 @@ class TestWriteEndpointsRejectColleagues:
             )
         assert exc_route_new.value.status_code == 404
 
-        # 2. When shared=True and another member's turn is paused, sending returns 409 another_member (Step 2a).
+        # 2. Step 2a: when shared=True, colleague CAN continue in owner's thread (passes precheck & admission);
+        #    when shared=False, colleague is rejected with 404 before branch/sender checks.
         _set_web_sharing(monkeypatch, web_access="rw")
-        from src.server.database.conversation import senders as conv_senders
-        from src.server.database import user as user_db
-
-        monkeypatch.setattr(
-            conv_senders,
-            "paused_turn_sender",
-            create_autospec(conv_senders.paused_turn_sender, return_value="u-richard"),
-        )
-        monkeypatch.setattr(
-            user_db,
-            "names_of",
-            create_autospec(user_db.names_of, return_value={"u-richard": "Richard Lu"}),
-        )
         auth_meta_mock.return_value = {
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
@@ -1273,7 +1274,16 @@ class TestWriteEndpointsRejectColleagues:
             "workspace_id": ws["workspace_id"],
             "llm_model": None,
         }
-        with pytest.raises(HTTPException) as exc_send:
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+        )
+
+        _set_web_sharing(monkeypatch, web_access="hidden")
+        with pytest.raises(HTTPException) as exc_send_unshared:
             await threads_messaging.send_thread_message(
                 turn=threads_messaging.AdmittedTurn(
                     thread_id=thread_id,
@@ -1282,8 +1292,25 @@ class TestWriteEndpointsRejectColleagues:
                 ),
                 raw_request=_make_request(),
             )
-        assert exc_send.value.status_code == 409
-        assert exc_send.value.detail["code"] == "another_member"
+        assert exc_send_unshared.value.status_code == 404
+
+        _set_web_sharing(monkeypatch, web_access="rw")
+        sentinel = HTTPException(status_code=418, detail="past_admission")
+        monkeypatch.setattr(
+            threads_messaging,
+            "_settle_against_branch",
+            create_autospec(threads_messaging._settle_against_branch, side_effect=sentinel),
+        )
+        with pytest.raises(HTTPException) as exc_admitted:
+            await threads_messaging.send_thread_message(
+                turn=threads_messaging.AdmittedTurn(
+                    thread_id=thread_id,
+                    body=ChatRequest(workspace_id=ws["workspace_id"], messages=[]),
+                    auth=auth_ctx,
+                ),
+                raw_request=_make_request(),
+            )
+        assert exc_admitted.value.status_code == 418
 
     @pytest.mark.asyncio
     async def test_file_write_delete_upload_rejected_when_unshared_and_backup_owner_only(
@@ -1444,7 +1471,7 @@ class TestWriteEndpointsRejectColleagues:
                 Principal(user_id="u-chao", auth="session"),
                 Request({"type": "http", "headers": []}),
             )
-        assert exc_del.value.status_code == 403
+        assert exc_del.value.status_code == 404
 
         with pytest.raises(HTTPException) as exc_upd:
             await threads_crud.update_thread_endpoint(
@@ -1452,7 +1479,7 @@ class TestWriteEndpointsRejectColleagues:
                 ThreadUpdateRequest(title="Hijack"),
                 x_user_id="u-chao",
             )
-        assert exc_upd.value.status_code == 403
+        assert exc_upd.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_switch_off_owner_mirror_reads_always_hidden_path_unchanged(

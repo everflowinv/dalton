@@ -225,7 +225,10 @@ async def test_authorize_thread_write_preserves_personal_private_404(
     )
     rto_stub = create_autospec(auth_api.require_thread_owner, return_value=None)
     monkeypatch.setattr(auth_api, "require_thread_owner", rto_stub)
-    ta_stub = create_autospec(_async_ta, return_value=Access("caller-b"))
+    ta_stub = create_autospec(
+        _async_ta,
+        side_effect=HTTPException(status_code=404, detail="Thread not found"),
+    )
 
     with pytest.raises(HTTPException) as exc:
         await sharing_hooks.authorize_thread_write_or_share(
@@ -236,6 +239,7 @@ async def test_authorize_thread_write_preserves_personal_private_404(
 
     # Non-private foreign thread when sharing is off is denied (403) before require_thread_owner.
     public_meta = {**meta, "has_personal_integration_data": False}
+    ta_stub.side_effect = HTTPException(status_code=403, detail="Forbidden")
     with pytest.raises(HTTPException) as exc_off:
         await sharing_hooks.authorize_thread_write_or_share(
             "th-pub", "caller-b", meta=public_meta, thread_access_fn=ta_stub
@@ -397,6 +401,14 @@ async def test_authorize_thread_write_foreign_home_403_defers_to_owner_check(
             side_effect=HTTPException(status_code=403, detail="Forbidden"),
         ),
     )
+    monkeypatch.setattr(
+        threads_crud,
+        "thread_access",
+        create_autospec(
+            threads_crud.thread_access,
+            side_effect=HTTPException(status_code=404, detail="Thread not found"),
+        ),
+    )
     rto_stub = create_autospec(
         auth_api.require_thread_owner,
         side_effect=HTTPException(status_code=404, detail="Thread not found"),
@@ -406,4 +418,4 @@ async def test_authorize_thread_write_foreign_home_403_defers_to_owner_check(
     with pytest.raises(HTTPException) as exc:
         await threads_crud._authorize_thread_write("th-home-b", "external-a", meta=meta)
     assert exc.value.status_code == 404
-    rto_stub.assert_awaited_once_with("th-home-b", "external-a")
+    rto_stub.assert_not_awaited()

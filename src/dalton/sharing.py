@@ -1727,6 +1727,18 @@ async def resolve_colleague_turn_admission(
     return workspace, origin_channel
 
 
+async def admit_turn_workspace(
+    *, thread_id: str | None, request: Any, **admission: Any
+) -> tuple[dict[str, Any] | None, str]:
+    """:func:`resolve_colleague_turn_admission` as the send path answers it."""
+    try:
+        return await resolve_colleague_turn_admission(
+            thread_id=thread_id, request=request, **admission
+        )
+    except ColleagueAccessRevokedError as e:
+        raise HTTPException(status_code=403, detail={"code": e.code, "message": e.message}) from e
+
+
 # DALTON-HOOK(coverage-units): accept optional snapshot connection for REPEATABLE READ readers.
 async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> list[dict[str, Any]]:
     """Return colleagues' shared workspaces (``shared = TRUE``) grouped by user."""

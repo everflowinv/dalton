@@ -4266,8 +4266,15 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
     )
     from src.dalton import settings as dalton_settings
     from src.dalton import sharing as dalton_sharing
+    from src.dalton import sharing_hooks
     from src.server.database import conversation as conv_db
     from src.server.services import thread_status as ts_mod
+
+    monkeypatch.setattr(
+        sharing_hooks,
+        "thread_has_other_senders",
+        create_autospec(sharing_hooks.thread_has_other_senders, return_value=False),
+    )
 
     orig_get_thread_auth_meta = conv_db.get_thread_auth_meta
     monkeypatch.setattr(

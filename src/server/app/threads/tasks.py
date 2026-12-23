@@ -143,10 +143,12 @@ async def cancel_subagent_task(
     x_user_id: RunUserId,
 ):
     """Stop one background task (e.g. a workflow run) without touching the turn."""
-    await thread_access(thread_id, x_user_id)
+    access = await thread_access(thread_id, x_user_id)
     from src.server.services.cancel_dispatch import cancel_subagent_task
 
-    return await cancel_subagent_task(thread_id, task_id)
+    return await cancel_subagent_task(
+        thread_id, task_id, caller_user_id=(x_user_id if access.checks_senders else None)  # DALTON-HOOK(multi-sender)
+    )
 
 
 @router.post("/{thread_id}/tasks/{task_id}/messages")
@@ -159,13 +161,11 @@ async def send_subagent_message(
     """Send a message/instruction to a running background subagent. In a
     shared workspace, only the member whose turn launched it instructs it."""
     access = await turn_access(thread_id, x_user_id)
-    written_by = None
     if access.checks_senders:  # DALTON-HOOK(multi-sender)
         await refuse_others_task(thread_id, task_id, x_user_id)
-        from src.server.services.shared_workspaces.turn import member_sender
-
-        # Named on the task's run as on the thread, so it reads as theirs.
-        written_by = await member_sender(x_user_id)
+    # DALTON-HOOK(multi-sender): named on the task's run as on the thread, so it reads as theirs.
+    from src.dalton.sharing_hooks import task_message_sender
+    written_by = await task_message_sender(access, thread_id, x_user_id)
     from src.server.handlers.chat import steer_subagent
 
     return await steer_subagent(
@@ -188,13 +188,7 @@ async def send_subagent_message_now(
     """Send a queued message to a background task now: a command it waits
     on is set aside, still running, however busy it is. ``sent_now`` is
     false once the task read or settled it."""
-    # DALTON-HOOK(colleague-dispatch): verify current workspace write permission before updating queued task message
-    from src.server.database.conversation import get_thread_auth_meta
-    from src.server.services.forks.service import check_colleague_workspace_write
-
-    meta = await get_thread_auth_meta(thread_id)
-    await turn_access(thread_id, x_user_id, meta=meta)
-    await check_colleague_workspace_write(meta, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.services.report_back.task_steer import send_task_message_now
 
     return {"sent_now": await send_task_message_now(thread_id, task_id, input_id, x_user_id)}

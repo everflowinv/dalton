@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from functools import partial  # DALTON-HOOK(multi-sender)
 from typing import Annotated, Any, Literal, Optional  # DALTON-HOOK(colleague-dispatch): typing for foreign-thread dispatch helpers
 from uuid import UUID, uuid4
 
@@ -457,7 +458,6 @@ async def _reject_duplicate_request(
         return
     existing = keyed.run
     existing_thread = str(existing["conversation_thread_id"])
-    owner_id = await get_thread_owner_id(existing_thread)
     detail: dict = {
         "code": "duplicate_request",
         "message": (
@@ -468,18 +468,9 @@ async def _reject_duplicate_request(
     # Fail closed: an unresolvable owner (thread deleted mid-probe) gets the
     # bare conflict, never another user's run identity. In a shared or
     # multi-sender workspace, a run is disclosed only to the member who sent it.
-    # DALTON-HOOK(multi-sender): scope duplicate_request disclosure to the run's sender
-    from src.dalton.sharing_hooks import checks_thread_senders
-    existing_sender = existing.get("user_id")
-    disclose = False
-    if owner_id is not None:
-        if owner_id == user_id:
-            disclose = existing_sender in (None, user_id)
-        elif existing_sender == user_id:
-            disclose = is_holder(owner_id) or await checks_thread_senders(
-                await get_thread_auth_meta(existing_thread)
-            )
-    if disclose:
+    # DALTON-HOOK(multi-sender): share duplicate disclosure rule across HTTP, SSE, and dispatch
+    from src.dalton.sharing_hooks import should_disclose_duplicate_run
+    if await should_disclose_duplicate_run(existing, user_id, get_owner_fn=get_thread_owner_id):
         detail.update(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
@@ -744,6 +735,12 @@ async def _handle_send_message(
         )
         if owner_id is not None and owner_id != user_id:
             await _authorize_foreign_thread_write(thread_id, user_id, thread_meta)
+        # DALTON-HOOK(multi-sender): a member's turn in someone else's workspace is admitted before any branch or sender check answers
+        from src.dalton.sharing import admit_turn_workspace
+        is_existing_colleague_thread = bool(thread_meta and workspace_owner_id_meta and str(workspace_owner_id_meta) != str(user_id))
+        admitted_early = None
+        if is_existing_colleague_thread and not is_holder(workspace_owner_id_meta):
+            admitted_early = await admit_turn_workspace(user_id=user_id, workspace_id=str(thread_meta["workspace_id"]), thread_id=thread_id, request=request, is_existing_colleague_thread=True, is_internal=is_internal, is_dispatch=is_dispatch, requested_workspace_fn=requested_workspace)
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
         refuse_group_chat_turn(thread_meta)
@@ -793,18 +790,9 @@ async def _handle_send_message(
             thread_meta=thread_meta,
         )
         # --- DALTON-HOOK(cos-settings-tools): end ---
-        # DALTON-HOOK(multi-sender): refuse editing/answering another member's turn in multi-sender workspaces
-        from src.dalton.sharing_hooks import checks_thread_senders
-        thread_checks_senders = await checks_thread_senders(thread_meta)
-        if thread_checks_senders:
-            from src.server.handlers.checkpoint_handler import first_turn_replaced
-
-            await refuse_others_turns(
-                thread_id,
-                request,
-                user_id,
-                replaced=await first_turn_replaced(thread_id, request),
-            )
+        # DALTON-HOOK(multi-sender): single call for turn and direct-checkpoint-resume sender checks
+        from src.dalton.sharing_hooks import check_turn_sender_guards, turn_identity_flags
+        thread_checks_senders, checkpoint_owners = await check_turn_sender_guards(thread_id, request, user_id, thread_meta, refuse_turns_fn=refuse_others_turns, refuse_retry_fn=refuse_others_retry)
 
         # Resolve workspace_id from thread if not provided; reject mismatched workspace_id on existing thread
         # DALTON-HOOK(colleague-dispatch): enforce thread_meta["workspace_id"] as ground truth on existing threads
@@ -829,51 +817,12 @@ async def _handle_send_message(
                 detail="Agent not initialized. Check server startup logs.",
             )
 
-        # DALTON-HOOK(colleague-dispatch): resolve origin channel for colleague threads.
-        is_existing_colleague_thread = bool(
-            thread_meta
-            and workspace_owner_id_meta
-            and str(workspace_owner_id_meta) != str(user_id)
-        )
-        origin_channel = "web"
         # A turn naming Home's id, or any turn on a thread in Home, runs in
         # Home. The workspace guard comes first: it pairs with the thread
         # guard above. Home is bound once the admission gates below pass.
-        # DALTON-HOOK(colleague-dispatch): map ColleagueAccessRevokedError to 403 and cancel interrupted HITL workflow
-        from src.dalton.sharing import (
-            ColleagueAccessRevokedError,
-            extract_wakeup_notice_ids,
-            resolve_colleague_turn_admission,
-        )
-
-        try:
-            workspace, origin_channel = (
-                await resolve_colleague_turn_admission(
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                    thread_id=thread_id,
-                    request=request,
-                    is_existing_colleague_thread=is_existing_colleague_thread,
-                    is_internal=is_internal,
-                    is_dispatch=is_dispatch,
-                    requested_workspace_fn=requested_workspace,
-                )
-            )
-        except ColleagueAccessRevokedError as e:
-            if request.hitl_response and thread_id:
-                try:
-                    from src.server.services.cancel_dispatch import cancel_workflow
-
-                    await cancel_workflow(thread_id)
-                except Exception:
-                    logger.debug(
-                        "Failed to cancel interrupted thread after access revocation",
-                        exc_info=True,
-                    )
-            raise HTTPException(
-                status_code=403,
-                detail={"code": e.code, "message": e.message},
-            ) from e
+        # DALTON-HOOK(colleague-dispatch): resolve the workspace and origin channel, ending an interrupted turn whose access was revoked
+        from src.dalton.sharing import extract_wakeup_notice_ids
+        workspace, origin_channel = admitted_early or await admit_turn_workspace(user_id=user_id, workspace_id=workspace_id, thread_id=thread_id, request=request, is_existing_colleague_thread=is_existing_colleague_thread, is_internal=is_internal, is_dispatch=is_dispatch, requested_workspace_fn=requested_workspace)
         route = turn_route(user_id, workspace)
         refuse_crossing_workspaces(thread_meta, route.workspace_id, route.owner_id)
         workspace_id = route.workspace_id
@@ -888,13 +837,9 @@ async def _handle_send_message(
             )
         )
         is_colleague_turn = (not is_holder(ws_owner_id)) and ws_owner_id != str(user_id)
-        # DALTON-HOOK(multi-sender): propagate multi_sender to TurnIdentity
-        multi_sender = (
-            thread_checks_senders
-            if thread_meta is not None
-            else await checks_thread_senders({"user_id": user_id, "workspace_owner_id": ws_owner_id, "workspace_id": workspace_id, "workspace_config": workspace.get("config") if workspace else None, "workspace_status": workspace.get("status") if workspace else None})
-        )
-        identity = await TurnIdentity.of(user_id, route.owner_id, multi_sender=multi_sender)
+        # DALTON-HOOK(multi-sender): derive sender check & true multi-sender flags
+        ms_checks, has_others = await turn_identity_flags(thread_id, thread_meta, user_id=user_id, ws_owner_id=ws_owner_id, workspace_id=workspace_id, workspace=workspace, thread_checks_senders=thread_checks_senders)
+        identity = await TurnIdentity.of(user_id, route.owner_id, multi_sender=ms_checks, has_other_senders=has_others)
         # Here as well as in the workflow: the stream answers 200 before the
         # workflow runs, and this refusal is the request's 422.
         identity.refuse_other_roles(request)
@@ -984,7 +929,8 @@ async def _handle_send_message(
                 )
 
                 try:
-                    cp_owner_run_id = await resolve_checkpoint_resume_run_id(
+                    # DALTON-HOOK(multi-sender): reuse checkpoint resolution
+                    cp_owner_run_id = checkpoint_owners[retry_checkpoint_id] if retry_checkpoint_id in checkpoint_owners else await resolve_checkpoint_resume_run_id(
                         thread_id, retry_checkpoint_id
                     )
                 except Exception as _cp_load_err:
@@ -1014,8 +960,12 @@ async def _handle_send_message(
             )
 
             try:
-                resume_verify_run_id = await resolve_checkpoint_resume_run_id(
-                    thread_id, request.checkpoint_id
+                resume_verify_run_id = (
+                    checkpoint_owners[request.checkpoint_id]
+                    if request.checkpoint_id in checkpoint_owners  # DALTON-HOOK(multi-sender): reuse checkpoint resolution
+                    else await resolve_checkpoint_resume_run_id(
+                        thread_id, request.checkpoint_id
+                    )
                 )
             except Exception as _cp_load_err:
                 logger.warning(
@@ -1544,6 +1494,9 @@ async def _prime_dispatch(
         try:
             first = await anext(gen)
         except DuplicateRequestError as dup:
+            # DALTON-HOOK(multi-sender): never adopt another member's run
+            from src.dalton.sharing_hooks import refuse_undisclosed_duplicate
+            await refuse_undisclosed_duplicate(dup.existing_run, user_id, get_owner_fn=get_thread_owner_id, thread_id=thread_id, release=scope.release_slot, retract=partial(reserve.retract_dispatch_gen, thread_id, gated_gen, run_id) if gated_gen else None)
             existing = str(dup.existing_run["conversation_response_id"])
             if dup.steered:
                 return await steered(existing)
@@ -1900,8 +1853,7 @@ async def replay_thread_messages(
             # resume instead of its content. Additive: a snapshot outage (None)
             # just omits the frame, and v1 clients ignore the unknown event.
             # An older page holds no in-flight run.
-            # DALTON-HOOK(team-sharing): omit live in-flight snapshot for non-owner reader
-            if before_turn is None and not is_non_owner_reader:
+            if before_turn is None:
                 from src.server.services.history.snapshot import (
                     build_thread_snapshot,
                 )
@@ -2058,6 +2010,7 @@ async def get_thread_status(
                 "recent_report_back_run_ids": [],
                 "active_tasks": [],
                 "owed_threads": [],
+                "owed_report_kinds": [],  # DALTON-HOOK(multi-sender)
             }
         # --- DALTON-HOOK(team-sharing): end ---
     if fields == "report_back":
@@ -2076,9 +2029,9 @@ async def get_thread_status(
     # The user's steers no run has read yet, such as those an errored turn
     # left parked: the next turn reads them, and the view shows them queued
     # until it does.
-    # DALTON-HOOK(multi-sender): name pending steer senders in multi-sender workspaces
-    from src.dalton.sharing_hooks import checks_thread_senders, project_thread_status_for_viewer
-    if await checks_thread_senders(meta):
+    # DALTON-HOOK(multi-sender): name pending steer senders only on true multi-sender threads
+    from src.dalton.sharing_hooks import project_thread_status_for_viewer, should_name_turn_senders
+    if await should_name_turn_senders(thread_id, meta):
         status["pending_steers"] = await name_steer_senders(
             await steers_db.list_pending_steers(thread_id, with_sender=True)
         )
@@ -2313,15 +2266,7 @@ async def send_steer_now(
     """Send a queued message now: a command the agent waits on moves to the
     background, however busy it is, and nothing is stopped. ``sent_now`` is
     false once the message was read or settled, which leaves nothing to do."""
-    # DALTON-HOOK(colleague-dispatch): verify current workspace write permission before updating queued steer
-    meta = await get_thread_auth_meta(thread_id)
-    if meta is not None and meta["user_id"] != x_user_id:
-        await _authorize_foreign_thread_write(thread_id, x_user_id, meta)
-    else:
-        await turn_access(thread_id, x_user_id, meta=meta)
-        from src.server.services.forks.service import check_colleague_workspace_write
-
-        await check_colleague_workspace_write(meta, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}

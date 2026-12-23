@@ -287,16 +287,10 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
         thread = await get_thread_by_id(thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found")
-    # DALTON-HOOK(colleague-dispatch): project thread ownership fields
     item = thread_list_item(thread, current_user_id=x_user_id)
-    if access is not None and access.is_shared:
-        await name_thread_senders([item], x_user_id)
-    elif access is not None and access.checks_senders:  # DALTON-HOOK(multi-sender)
-        await name_thread_senders([item], x_user_id)
-        s = item.shared
-        owner_id = str(thread.get("user_id") or "")
-        if s is not None and not s.others_sent and owner_id == x_user_id and (s.created_by is None or s.created_by.user_id == owner_id) and (s.last_sender is None or s.last_sender.user_id == owner_id):
-            item.shared = None
+    # DALTON-HOOK(multi-sender): project thread senders while keeping solo Dalton threads unchanged
+    from src.dalton.sharing_hooks import name_thread_detail_senders
+    await name_thread_detail_senders(item, thread, access, x_user_id, name_fn=name_thread_senders)
     return item
 
 

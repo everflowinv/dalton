@@ -234,9 +234,14 @@ class SteeredReportInbox:
 
         # A second early, for the server's clock against the database's.
         began = datetime.now(UTC) - timedelta(seconds=1)
+        # DALTON-HOOK(multi-sender): scope report claiming to active turn's sender in multi-sender threads
+        from src.dalton.sharing_hooks import should_filter_reports_by_sender
+        match_sender = await should_filter_reports_by_sender(thread_id)
         try:
             jobs = await report_holds_db.list_steerable_report_jobs(
-                thread_id, limit=_REPORTS_PER_READ
+                thread_id,
+                limit=_REPORTS_PER_READ,
+                **({"match_sender_of_run": run_id} if match_sender else {}),
             )
         except Exception:
             logger.warning(
@@ -273,7 +278,10 @@ class SteeredReportInbox:
                 offers = taking.offers(offers)
                 held = set(
                     await report_holds_db.hold_steered_report_jobs(
-                        [r.job_id for r in offers], run_id=run_id, watch=taking.watch
+                        [r.job_id for r in offers],
+                        run_id=run_id,
+                        watch=taking.watch,
+                        **({"match_sender": True} if match_sender else {}),  # DALTON-HOOK(multi-sender)
                     )
                 )
                 await taking.held(held)

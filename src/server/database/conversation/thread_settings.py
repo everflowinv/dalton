@@ -102,13 +102,13 @@ async def reassign_thread_llm_models(
     async with pool.get_db_connection(conn) as conn, conn.transaction():
         async with conn.cursor() as cur:
             await cur.execute(
-                # DALTON-HOOK(colleague-dispatch): include threads owned by user_id in colleague workspaces.
+                # DALTON-HOOK(multi-sender): only update threads inside user_id's own workspaces
                 """
                 UPDATE conversation_threads t
                 SET llm_model = %(new)s
                 FROM workspaces w
                 WHERE w.workspace_id = t.workspace_id
-                  AND (t.user_id = %(user_id)s OR (t.user_id IS NULL AND w.user_id = %(user_id)s))
+                  AND w.user_id = %(user_id)s
                   AND w.status != 'deleted'
                   AND t.llm_model = %(old)s
                 """,

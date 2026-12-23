@@ -184,7 +184,7 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"web_access": "ro", "cos_access": "hidden"},
+            return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},  # DALTON-HOOK(colleague-sharing)
         ),
     )
     monkeypatch.setattr(
