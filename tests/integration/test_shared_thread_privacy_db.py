@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 from functools import partial
 
 import pytest
@@ -31,6 +31,16 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 @pytest.fixture(autouse=True)
 def _tuple_rows(patched_get_db_connection, monkeypatch):
     app_rows(monkeypatch)
+
+
+# DALTON-HOOK(company-knowledge): these publishes follow upstream's shared-workspace rule, which lets a member
+# publish a colleague's thread; Dalton keeps those workspaces off and its own owner check is tested apart.
+@pytest.fixture(autouse=True)
+def _shared_workspace_publish_rule(_tuple_rows, monkeypatch):
+    from src.dalton.services import company_knowledge
+
+    rule = create_autospec(company_knowledge.require_owner_or_creator, return_value=None)
+    monkeypatch.setattr(company_knowledge, "require_owner_or_creator", rule)
 
 
 async def _change_role(ws, user, role):

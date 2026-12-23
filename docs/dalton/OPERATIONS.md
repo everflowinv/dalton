@@ -216,17 +216,25 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
   3. 按第 1.1 节运行 `bash scripts/dalton/docker_build_backend.sh` 重建并重启后端；
   4. 按上游默认（`INSTALL_AGENT_BROWSER=1`）重建 `langalpha-sandbox:latest`（如 `docker build -f Dockerfile.sandbox -t langalpha-sandbox:latest .` 或显式加 `--build-arg INSTALL_AGENT_BROWSER=1`），并重建替换现有沙箱容器。
 
-### 2.3 Drive 功能（默认关闭）与对象存储生命周期规则
+### 2.3 云盘（Drive，默认开启）与对象存储生命周期规则
 
-- **默认关闭与启动硬门禁**：合并上游 `#872`（Drive）后，Everflow 生产（`config.dalton.yaml`）与独立核心安装（`config.core.yaml`）均默认设置 `features.drive.enabled: false`。关闭状态下，设置页实验开关、侧栏 `/drive` 入口、前端 `/drive` 路由、计算机 `.agents/drive` 挂载与智能体文件工具中的 Drive 路由均保持隐藏或关闭，后端 `/api/v1/drive/*` 与 `/api/v1/livefs/drive/*` 在入口最先校验部署级开关并统一返回 `404`。
-  - 当部署同时配置了 `features.drive.enabled: true` 且 Dalton 同事工作区共享（`colleague_sharing`）或电脑 CLI 凭据（`computer_cli_tokens`）任一处于开启状态时，后端会在启动时记录明确错误日志并强制将 Drive 视为关闭（`DALTON-HOOK(drive-kill-switch)`）；已有的同事隔离防护（不挂载、`mount_guard`、挂载接口拦截）继续保留作为第二层。
-- **在 Dalton 打开 Drive 前必须完成的三项前置改造**：
-  1. 跨用户回合在交回会话前 `await` 卸挂载（覆盖温路径、慢路径与初始化中提前返回，确保跨用户命令开始前主机上不再挂载属主的 Drive）；
-  2. `converge_soon`（及 `_load_livefs` / `_keep_drive` / `_drive_soon` 等后台收敛调用）携带真实调用者身份（`caller_user_id`），防止异步收敛任务将属主 Drive 重新挂回；
-  3. 电脑 CLI 凭据（`computer_cli_tokens`）的 Drive 权限与真实调用者绑定（或在允许跨用户执行的计算机上隔离其 Drive API 权限），防止跨用户回合经公开 Drive API 读写属主 Drive。
+- **默认开启与无挂载模式**：Everflow 生产与独立核心安装都用上游默认值，云盘对所有人打开（`finder_sync` 继续保持 `enabled: false`）。
+  - 云盘不挂载到电脑磁盘（`src/dalton/drive_support.py` 中 `DRIVE_COMPUTER_MOUNT_ENABLED = False`），所有 `/api/v1/livefs/drive/*` 请求恒返回 `404`；智能体读写走文件工具（`Read/Write/Edit/Glob/Grep`）与 `la drive` 命令行。
+  - 仅核心安装（无团队登录）时，云盘只有个人空间（`personal`）。Everflow 生产下，管理员与内部成员除个人空间外自动可见公司共用云盘（`org`）与公司知识库（`kb-org`）；外部成员看不到公司空间与知识库，且无法创建分享链接（`403`）。
+  - 同事在他人工作区里的回合拿不到主人个人云盘句柄（`DriveRoute` 切为 `NothingHere`，不发 `<drive_system>`），界面隐藏云盘入口与「存到云盘」，且进入沙箱前原位作废该电脑 `lac1.*` 令牌（期间及结束后调用 `/api/v1/drive/*` 回 `401`）。
+- **文件怎么传**：没有配置 `STORAGE_BROWSER_ENDPOINT_URL` 时（默认，MinIO 只在内部网络），云盘的上传和下载都由后端转发；配置后改用对象存储的签名直链。
+- **应急关盘**：无过渡开关。在对应覆盖层（`config.dalton.yaml` 或 `config.core.yaml`）加上 `features.drive.enabled: false` 后重启或重建后端，数据原位保留：`/api/v1/drive/*` 与 `/api/v1/drive/*/memos*` 回 `404`（`_DriveGateRoute`）、`/api/v1/livefs/drive/*` 恒 `404`（`_DriveMountGateRoute`）、分享链接与预览关闭、停发 `<drive_system>`、`DriveTrashSweep` 与 `former_memos.settle` 停止。已签发的对象存储下载直链最长 300 秒、分片上传直链最长 900 秒后自然过期。
+- **数据存放位置与配额**：
+  - **PostgreSQL**（12 张 `drive_*` 表）：`drive_spaces`、`drive_entries`、`drive_contents`、`drive_versions`、`drive_uploads`、`drive_memos`、`drive_memo_events`、`drive_extracts`、`drive_line_counts`、`drive_version_epochs`、`drive_attributions`、`drive_memo_changes`；知识库的发布记录在 `kb_entries`、`kb_publications`，随整库备份。
+  - **对象存储（主桶 `STORAGE_BUCKET_NAME`）**：个人空间的二进制内容存 `blobs/<user_id>/<sha256>`，公司空间与知识库存 `blobs/drive-space-<space_id>/<sha256>`，分片上传临时存 `uploads/<user_id>/<upload_id>`。每人默认配额 5 GiB（无对象存储时 512 MiB）；普通文件保留 30 天与最多 10 个旧二进制版本（`DALTON-HOOK(drive-long-history)`）。
+- **备份与清理覆盖情况**（已核对 `scripts/dalton/ops/prod/` 与 `src/dalton/`）：
+  - **物理增量备份**（`pg_incremental_backup.sh` → `scripts/standalone/pg_incremental_lib.py`）：整实例 `pg_basebackup` 物理备份，覆盖全部 12 张 `drive_*` 表。
+  - **逻辑一致性备份与本地镜像**（`backup.sh` / `local_backup_set.py` / `src/dalton/consistent_backup.py`）：`pg_dump -Fc` 导出全部 12 张 `drive_*` 表；`src/dalton/storage_refs.py` 校验 `drive_contents` 对应的 `blobs/` 对象并统计未完成的 `drive_uploads`；`consistent_backup.py` 清理未完成 `drive_uploads`；`resolve_runtime_bucket_specs` 按 `STORAGE_KEY_PREFIX`（默认为空）覆盖整桶，含 `blobs/` 前缀。
+  - **异地备份**（`data_backup.sh`、`db_offsite.sh`、`offsite_sync.py`）：周基线（`weekly-minio-baseline` 或整卷打包）覆盖主桶全部对象（含 `blobs/`）；每日异地包上传 `.dump`、`minio-manifest` 与相对周基线新增对象的 `minio-delta`（含新增 `blobs/` 对象）。
+  - **成员删除转交与过期清理**：`src/dalton/database/member_drive_transfer.py` 迁移 `drive_spaces`、`drive_uploads`、`drive_contents`、`drive_entries`、`drive_versions`、`drive_memos`、`drive_memo_events`、`drive_memo_changes` 及关联 `share_links`/评论；`drive_version_epochs`、`drive_attributions` 随 `entry_id` 保留；`drive_extracts`、`drive_line_counts` 为可重建缓存随源空间删除级联清理。到期清理（`member_purge_sql.py`）删除 `drive_spaces` 时外键级联清理全部 12 张 `drive_*` 表。
 - **对象存储分片清理与启动告警说明**：后端启动时会调用 `has_multipart_cleanup_rule(min_days=7, prefix="uploads/")` 检查主存储桶（`STORAGE_BUCKET_NAME`）是否配置了「中止未完成分片上传且 `DaysAfterInitiation >= 7`」的清理规则。
   - 当存储桶缺少该规则或天数为 6 天及以下时，后端会输出一条 `WARNING` 日志提醒运维配置，该检查仅作告警提示，正常放行启动。
-  - 独立核心安装自带的 `scripts/standalone/minio_init.py` 仅负责创建私有桶并清理匿名桶策略；后续启用 Drive 前，S3 / R2 环境配置 `AbortIncompleteMultipartUpload`（`DaysAfterInitiation >= 7`），内置 MinIO 环境通过 MinIO 原生的 `stale_uploads_expiry` 配置分片清理（环境变量 `MINIO_API_STALE_UPLOADS_EXPIRY`，两份 compose 默认 `168h`，因为 Drive 分片上传最长保持打开 6 天）。MinIO 经 S3 生命周期接口查不到这项设置，所以在内置 MinIO 上该启动告警每次都会出现，启动日志同时写明这两种配置方式。
+  - 独立核心安装自带的 `scripts/standalone/minio_init.py` 仅负责创建私有桶并清理匿名桶策略；S3 / R2 环境配置 `AbortIncompleteMultipartUpload`（`DaysAfterInitiation >= 7`），内置 MinIO 环境通过 MinIO 原生的 `stale_uploads_expiry` 配置分片清理（环境变量 `MINIO_API_STALE_UPLOADS_EXPIRY`，两份 compose 默认 `168h`，因为 Drive 分片上传最长保持打开 6 天）。MinIO 经 S3 生命周期接口查不到这项设置，所以在内置 MinIO 上该启动告警每次都会出现，启动日志同时写明这两种配置方式。
 
 ## 3. 宿主机 `launchd` 服务运维
 

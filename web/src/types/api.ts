@@ -658,6 +658,8 @@ export interface ThreadShareStatus {
   audiences?: ShareAudience[];
   // DALTON-HOOK(share-redaction): populated on share panel open (?include_summary=true) and POST /share
   redaction_summary?: ShareRedactionSummary | null;
+  // DALTON-HOOK(company-knowledge): true when thread or shown fork source read personal email/calendar
+  has_personal_integration_data?: boolean;
 }
 
 export type ThreadShareResponse = ThreadShareStatus;

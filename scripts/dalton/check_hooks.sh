@@ -168,6 +168,13 @@ AUDIT_EXEMPT_FILES = {
     "web/src/locales/welcome/zh-CN.json",
     "web/src/locales/workspaces/en-US.json",
     "web/src/locales/workspaces/zh-CN.json",
+    # Lane 856 (company knowledge base): the org-admin copy for `kb-org` and the
+    # `org_catalog` gate; JSON carries no inline markers.
+    "web/src/locales/drive/en-US.json",
+    "web/src/locales/drive/zh-CN.json",
+    "web/src/locales/knowledge/en-US.json",
+    "web/src/locales/knowledge/zh-CN.json",
+    "plugins/langalpha_service/plugin.json",
 }
 
 def is_dalton_owned(rel: str) -> bool:

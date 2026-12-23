@@ -33,8 +33,6 @@ features:
     enabled: false
   browser:
     enabled: false
-  drive:
-    enabled: false
   finder_sync:
     enabled: false
   teams:
@@ -42,8 +40,6 @@ features:
   shared_workspaces:
     enabled: false
   org_connectors:
-    enabled: false
-  org_library:
     enabled: false
 
 mcp_descriptions:

@@ -195,7 +195,8 @@ export function DriveTrash({ trashDays, trashBytes, onRestored }: {
           </p>
           {!here.manages && here.space && (
             <p className="drive-subtitle">
-              {t(here.space.kind === 'team' ? 'drive:trash.adminsOnly' : 'drive:trash.expiresOnly')}
+              {/* DALTON-HOOK(company-knowledge): org admins can delete for good in org spaces */}
+              {t(here.space.kind === 'team' ? 'drive:trash.adminsOnly' : here.space.kind === 'org' ? 'drive:trash.orgAdminsOnly' : 'drive:trash.expiresOnly')}
             </p>
           )}
           {confirmEmpty && (

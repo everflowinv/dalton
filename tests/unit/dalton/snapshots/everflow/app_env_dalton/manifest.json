@@ -629,11 +629,6 @@
         "gate": "none",
         "min_tier": null
       },
-      "drive": {
-        "enabled": false,
-        "gate": null,
-        "min_tier": null
-      },
       "finder_sync": {
         "enabled": false,
         "gate": null,
@@ -645,11 +640,6 @@
         "min_tier": null
       },
       "org_connectors": {
-        "enabled": false,
-        "gate": null,
-        "min_tier": null
-      },
-      "org_library": {
         "enabled": false,
         "gate": null,
         "min_tier": null

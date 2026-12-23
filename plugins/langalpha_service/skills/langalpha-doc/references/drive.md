@@ -1,12 +1,6 @@
 # The Drive
 
-<!-- DALTON-HOOK(drive-guidance): name the active overlay config files, startup guard, and gate: none since Settings has no Experiments page -->
-To turn the Drive on, an administrator edits the overlay file for the deployment's `APP_ENV` (`config.dalton.yaml` when `APP_ENV=dalton`, `config.core.yaml` when `APP_ENV=core`):
-
-1. Set `features.drive.enabled: true` and `features.drive.gate: none` in that overlay file to open the Drive for everyone. Because this deployment's Settings omits the Experiments page, `gate: none` activates the Drive directly once the backend picks up the file: on `APP_ENV=dalton` restart the backend; on `APP_ENV=core` the file is baked into the image, so rebuild the backend image (or mount the edited file) and recreate the container.
-2. Keep colleague workspace sharing (`colleague_sharing`) and computer CLI tokens (`computer_cli_tokens`) off before restarting; when either is on, startup turns the Drive off.
-
-The Drive is active for you when your prompt includes a `<drive_system>` section. Outside that case, or in a shared workspace, a call targeting `.agents/drive` reports unavailable; share the administrator steps above and keep the file in the workspace until the Drive is active.
+You have the Drive when your prompt has a `<drive_system>` section. Without one, keep the file in the workspace.
 
 In a shared workspace, a manager can connect organization and team spaces in Edit workspace. Every member can use those spaces from any chat there, including private chats. There is no personal space. Run `la drive spaces` to check which files you can change and pass `--space <folder>` to each command. A manager can disconnect a space, but copies already saved on the computer remain there.
 

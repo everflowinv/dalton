@@ -308,11 +308,19 @@ describe('Drive page: spaces', () => {
       expect(screen.getByText("Only the team's admins can delete for good here.")).toBeInTheDocument();
     });
 
-    it('says items expire on their own in the organization space', async () => {
+    // DALTON-HOOK(company-knowledge): org admins manage the org space
+    it('says only organization admins can delete for good in the organization space', async () => {
       stub([personal, { ...org, manager: false }, team]);
       await open('/drive?space=sp-org&trash=1');
       expect(screen.queryByRole('button', { name: 'Empty trash' })).toBeNull();
-      expect(screen.getByText('Items here are deleted for good when their time in the trash ends.')).toBeInTheDocument();
+      expect(screen.getByText('Only organization admins can delete for good here.')).toBeInTheDocument();
+    });
+
+    it('offers emptying and deleting for good to organization admins in the organization space', async () => {
+      stub([personal, { ...org, manager: true }, team]);
+      await open('/drive?space=sp-org&trash=1');
+      expect(screen.getByRole('button', { name: 'Empty trash' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Delete .*a\.md.* for good/ })).toBeInTheDocument();
     });
 
     it("carries neither another space's rows nor its open Empty trash into the trash it moves to", async () => {

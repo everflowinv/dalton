@@ -773,7 +773,7 @@ def test_requires_turn_cli_applies_at_deployment_and_turn_levels(
     from src.server.services.agent_profiles import TurnScope
 
     gated = dalton_registry.turn_cli_gated_skills()
-    assert {"langalpha-doc", "chart-layout", "org-catalog", "org-admin"} <= gated
+    assert {"langalpha-doc", "chart-layout", "knowledge-base", "org-catalog", "org-admin"} <= gated
 
     # Deployment level: off -> hidden everywhere.
     monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")

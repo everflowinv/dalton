@@ -17,13 +17,17 @@ vi.mock('@/components/CommandPalette/CommandPaletteProvider', () => ({
   }),
 }));
 
-function makeClient(options: { marketEnabled?: boolean; profile?: 'core' | 'everflow' } = {}) {
-  const { marketEnabled = true, profile = 'everflow' } = options;
+function makeClient(
+  options: { marketEnabled?: boolean; profile?: 'core' | 'everflow'; driveEnabled?: boolean } = {},
+) {
+  const { marketEnabled = true, profile = 'everflow', driveEnabled = false } = options;
   const client = createTestQueryClient();
-  client.setQueryData(queryKeys.features.list(), [
-    { key: 'org_library', enabled: true },
-    { key: 'drive', enabled: false },
-  ]);
+  client.setQueryData(queryKeys.features.list(), {
+    features: [
+      { key: 'org_library', enabled: true },
+      { key: 'drive', enabled: driveEnabled },
+    ],
+  });
   const capsPayload: CapabilitiesApiResponse = {
     profile,
     capabilities: profile === 'everflow' ? ['company_wiki', 'data_jobs'] : ['company_wiki'],
@@ -179,5 +183,18 @@ describe('BottomTabBar mobile overflow menu', () => {
       'Monitors',
     ]);
     expect(screen.queryByRole('button', { name: 'Market View' })).not.toBeInTheDocument();
+  });
+
+  // DALTON-HOOK(company-knowledge): Drive (holding kb-org) stays in the mobile More menu
+  it('places Drive (holding kb-org) inside the mobile More menu when both drive and org_library are on', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<BottomTabBar />, {
+      route: '/chat',
+      queryClient: makeClient({ marketEnabled: true, driveEnabled: true }),
+    });
+
+    expect(screen.queryByRole('button', { name: /^Drive$/i })).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('bottom-tab-more'));
+    expect(await screen.findByRole('menuitem', { name: /^Drive$/i })).toBeInTheDocument();
   });
 });

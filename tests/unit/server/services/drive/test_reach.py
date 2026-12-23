@@ -469,7 +469,7 @@ async def test_who_manages_a_space_they_reach(space, member, manager):
     ("space", "said"),
     [
         (ALPHA, "Only the team's admins can delete for good here."),
-        (ORG, "Files here are deleted for good only when their time in the trash ends."),
+        (ORG, "Only organization admins can delete for good here."),  # DALTON-HOOK(company-knowledge)
     ],
 )
 @pytest.mark.asyncio

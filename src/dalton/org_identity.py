@@ -49,7 +49,7 @@ def _org_standing(*, suspended: bool, admin: bool = False) -> Standing:
     )
     account = Account(
         org=org,
-        features=MappingProxyType({"teams": True}),
+        features=MappingProxyType({"teams": True, "org_library": True}),
         teams=(),
     )
     return Standing(account, account)

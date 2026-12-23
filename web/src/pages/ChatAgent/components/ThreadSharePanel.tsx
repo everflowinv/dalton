@@ -29,6 +29,7 @@ import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
 import { KnowledgePublishRow } from '@/components/knowledge/KnowledgePublishRow';
+import { KnowledgeOnlySharePanel } from '@/lib/dalton/KnowledgeOnlySharePanel'; // DALTON-HOOK(company-knowledge)
 import type { ShareAudience } from '@/types/api';
 
 function sharedLinkName(link: ShareLink): string {
@@ -153,6 +154,8 @@ interface ThreadSharePanelProps {
   /** A bot's own conversation, which the server refuses to publish to a
    *  knowledge base: its replies are messages a page would not hold. */
   botConversation?: boolean;
+  /** DALTON-HOOK(company-knowledge): creator in a colleague's workspace sees only the KB publish row. */
+  knowledgeOnly?: boolean;
 }
 
 /**
@@ -167,6 +170,7 @@ export function ThreadSharePanel({
   open = true,
   Heading = 'span',
   botConversation = false,
+  knowledgeOnly = false, // DALTON-HOOK(company-knowledge)
 }: ThreadSharePanelProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -182,6 +186,7 @@ export function ThreadSharePanel({
   const { data: shareState, isPending, isError, refetch } = useThreadShareStatus(threadId, {
     refetchOnMount: 'always',
     includeSummary: open,
+    enabled: !knowledgeOnly, // DALTON-HOOK(company-knowledge)
   });
 
   const isShared = shareState?.is_shared === true;
@@ -353,6 +358,9 @@ export function ThreadSharePanel({
     });
   }, [getValidatedShareUrl, t]);
 
+
+  // DALTON-HOOK(company-knowledge): colleague who started the thread sees only the KB publish row (after all hooks)
+  if (knowledgeOnly) return <KnowledgeOnlySharePanel Heading={Heading} threadId={threadId} workspaceId={workspaceId} shown={!botConversation && !isExternal && identity.status === 'ready'} />;
 
   if (isPending) {
     return (
@@ -601,7 +609,8 @@ export function ThreadSharePanel({
       {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
       {/* DALTON-HOOK(external-share-guard): hide knowledge base publish row for external callers or while identity is unconfirmed */}
       {!botConversation && !isExternal && identity.status === 'ready' && identity.canActAsOwner && (
-        <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />
+        // DALTON-HOOK(company-knowledge): pass personal-data flag to disable KB publish button with reason
+        <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} personalPrivate={shareState?.has_personal_integration_data === true} />
       )}
       {/* DALTON-HOOK(external-share-guard): pass unified identity to workspace shared links list */}
       {workspaceId && <SharedInWorkspace workspaceId={workspaceId} identity={identity} />}

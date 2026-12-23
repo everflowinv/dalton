@@ -441,10 +441,9 @@ export async function downloadFile(space: string, entry: DriveEntry, seq?: numbe
     clickDownload(link.url, entry.name);
     return;
   }
-  const res = await api.get<Blob>(contentUrl(space), {
-    params: { ...contentParams(entry.id, seq), download: true },
-    responseType: 'blob',
-  });
+  // DALTON-HOOK(drive-store-reach): the link names the version found above, so a save
+  // between the two requests does not change which one arrives.
+  const res = await api.get<Blob>(link.url, { responseType: 'blob' });
   // Revoked after the click has handed the URL to the download.
   downloadBlob(res.data, entry.name, 1000);
 }

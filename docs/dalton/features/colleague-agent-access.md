@@ -144,4 +144,4 @@
 1. **同机工作区共用操作系统用户的信任边界**（`AGENTS.md`、`file_ops.py:381`、`path_resolution.py:140`、`livefs_runtime/daemon.py:251`）：同一台计算机上的多个工作区与 `Home` 共用同一 Linux 用户，现网同事派活轮次下本地 `Write` / `Edit` / `Bash` 可访问 B 同机上的其他工作区目录，同机进程也可能从 `/proc` 读取到 B 本人仍在运行的命令的 LiveFS 调用编号（共享弹窗已有整机信任提示）。本功能不改变该模型；未来若需同机硬隔离，需在本地文件工具入口限制 `W_cur` 路径，并将跨人轮次的沙箱命令改为受限系统用户运行或由执行守护进程绑定内核进程身份。
 2. **非所有者入口对 `Home` 替代工作区识别不全**（`sharing.py:920`、`router.py:415,545`）：现网仅调 `is_home_row` 未调 `is_reserved_row`；本功能已在分析师入口拦截，后续建议在共享基础层统一升级。
 3. **沙箱路径分步打开竞态、共享撤销落盘时序、像素文字盲区与运行态 SSH 24 MiB 读取上限**（`crud.py:176`、`tools.py:1346,1563,1936`、`_shared.py:341`、`graph.py:383`）：属现网研究总监共性边界，后续另立任务统一演进。
-4. **Drive 功能在同事访问 / 电脑 CLI 凭据开启期间保持强制关闭**（`src/dalton/capabilities.py`、`src/config/features.py`、`src/server/app/setup.py`）：当前通过 `DALTON-HOOK(drive-kill-switch)` 在同事访问或 `computer_cli_tokens` 任一开启时记录错误日志并将 Drive 强制视为关闭。第一版云盘只走服务端文件工具与网页，电脑里不挂载（`src/dalton/drive_support.py`），挂载接口整体回 404；打开云盘前的其余步骤见 `docs/dalton/design/personal-drive.md`。
+4. **云盘与同事回合**：云盘默认打开，电脑里不挂载。同事的回合看不到主人的个人云盘，电脑命令行令牌在回合期间作废。共享工作区沿用第 1 条的同机信任边界：能在工作区里运行命令的内部同事，其留在电脑上的进程或脚本在主人下次使用时以主人身份运行，个人云盘内容同样适用这条边界；需要隔离的资料放在未共享的工作区所在的电脑上。

@@ -28,8 +28,9 @@ export function useKnowledgeBases(enabled = true) {
 }
 
 /** Whether the person may publish to any knowledge base, which offers "Publish to knowledge base". */
-export function useCanPublishKnowledge(): boolean {
-  const enabled = useKnowledgeEnabled();
+// DALTON-HOOK(company-knowledge): a sidebar row asks only for a thread it may publish
+export function useCanPublishKnowledge(wanted = true): boolean {
+  const enabled = useKnowledgeEnabled() && wanted;
   const { bases } = useKnowledgeBases(enabled);
   return enabled && !!bases?.some((s) => s.can_publish);
 }

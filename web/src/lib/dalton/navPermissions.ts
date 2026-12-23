@@ -3,6 +3,8 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import { useCanPublishKnowledge } from '@/hooks/useKnowledge';
+import { threadShareMode } from '@/lib/dalton/threadShareMode';
 import type { User } from '@/types/api';
 import type { TeamWorkspacesResponse } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import type { NavWorkspace } from '@/pages/ChatAgent/hooks/useNavigationData';
@@ -318,11 +320,18 @@ export function useNavThreadRowActions<
 ): EffectiveNavThreadRowActions<TPin, TArchive, TRename, TShare, TDelete> {
   const accessCtx = useNavAccessContext(currentUserId, callerTier);
   const threadPerms = resolveNavThreadPermissions(thread, ws, accessCtx);
+  // A thread started in a colleague's workspace has the knowledge base as its only share.
+  const knowledgeOnly = !threadPerms.isIsolatedExternal && threadShareMode(accessCtx.currentUserId, {
+    thread_user_id: thread?.thread_user_id as string | null | undefined,
+    workspace_owner_id: (thread?.workspace_owner_id ?? (ws as Record<string, unknown> | null | undefined)?.user_id) as string | null | undefined,
+  }) === 'knowledge';
+  const canPublish = useCanPublishKnowledge(knowledgeOnly);
+  const canShare = knowledgeOnly ? canPublish : threadPerms.canShareThread;
   return {
     effectivePinThread: threadPerms.canMutateThread ? callbacks.onPinThread : undefined,
     effectiveArchiveThread: threadPerms.canMutateThread ? callbacks.onArchiveThread : undefined,
     effectiveRenameThread: threadPerms.canMutateThread ? callbacks.onRenameThread : undefined,
-    effectiveShareThread: threadPerms.canShareThread ? callbacks.onShareThread : undefined,
+    effectiveShareThread: canShare ? callbacks.onShareThread : undefined,
     effectiveDeleteThread: threadPerms.canMutateThread ? callbacks.onDeleteThread : undefined,
     canOpenMenu: !threadPerms.isIsolatedExternal,
     isIsolatedExternal: threadPerms.isIsolatedExternal,

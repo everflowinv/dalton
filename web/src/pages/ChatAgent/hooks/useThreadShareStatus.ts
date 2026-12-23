@@ -24,7 +24,8 @@ export function useThreadShareStatus(
   {
     refetchOnMount,
     includeSummary = false,
-  }: { refetchOnMount?: boolean | 'always'; includeSummary?: boolean } = {},
+    enabled = true, // DALTON-HOOK(company-knowledge)
+  }: { refetchOnMount?: boolean | 'always'; includeSummary?: boolean; enabled?: boolean } = {},
 ) {
   const queryClient = useQueryClient();
   const baseQuery = threadShareQuery(threadId);
@@ -37,7 +38,7 @@ export function useThreadShareStatus(
     placeholderData: includeSummary
       ? () => queryClient.getQueryData<ThreadShareStatus>(baseQuery.queryKey)
       : undefined,
-    enabled: !!threadId,
+    enabled: enabled && !!threadId, // DALTON-HOOK(company-knowledge)
     refetchOnMount,
   });
   const isShared = query.data?.is_shared;

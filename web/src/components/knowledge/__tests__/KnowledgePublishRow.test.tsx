@@ -20,8 +20,11 @@ const shareOut = (over: Partial<ShareOutState>): ShareOutState => ({
   rule: 'members', canShareOut: true, canChangeLinks: true, people: null, ...over,
 });
 
-function renderRow() {
-  return renderWithProviders(<KnowledgePublishRow target={{ kind: 'thread', threadId: 't-1' }} workspaceId="ws-1" />);
+// DALTON-HOOK(company-knowledge): personalPrivate variant
+function renderRow(personalPrivate = false) {
+  return renderWithProviders(
+    <KnowledgePublishRow target={{ kind: 'thread', threadId: 't-1' }} workspaceId="ws-1" personalPrivate={personalPrivate} />,
+  );
 }
 
 afterEach(() => {
@@ -49,5 +52,13 @@ describe('KnowledgePublishRow', () => {
     expect(await screen.findByText(words)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Publish…' })).toBeNull();
     expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  // DALTON-HOOK(company-knowledge)
+  it('disables the Publish button and explains why when the thread read personal email or calendar', async () => {
+    renderRow(true);
+    const btn = await screen.findByRole('button', { name: 'Publish…' });
+    expect(btn).toBeDisabled();
+    expect(screen.getByText(/read your personal email or calendar/i)).toBeInTheDocument();
   });
 });

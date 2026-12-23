@@ -54,6 +54,7 @@ WITH_FINANCE = (
     "teams",
     "org_connectors",
     "org_library",
+    "org_catalog",  # DALTON-HOOK(company-knowledge)
     "shared_workspaces",
     "shared_workspaces_member_context",
     "bots_in_shared_workspaces",

@@ -56,16 +56,6 @@ async def test_workspace_token_follows_the_grant(
     monkeypatch.setattr(
         features, "shared_org_flags", AsyncMock(return_value={"drive": True})
     )
-    # DALTON-HOOK(drive-kill-switch): Drive defaults off in Dalton; opt Drive on when exercising upstream Drive routes.
-    from unittest.mock import create_autospec
-
-    from src.dalton import capabilities as dalton_capabilities
-
-    monkeypatch.setattr(
-        dalton_capabilities,
-        "is_drive_blocked_by_dalton",
-        create_autospec(dalton_capabilities.is_drive_blocked_by_dalton, return_value=False),
-    )
     # DALTON-HOOK(computer-cli-guard): token grants need the computer CLI on.
     monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
     monkeypatch.setattr(cli_tokens, "_client", lambda: None)

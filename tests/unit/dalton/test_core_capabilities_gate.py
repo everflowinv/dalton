@@ -1670,14 +1670,14 @@ class TestSetupBackgroundLoopsGate:
                 pass
             return list(created_tasks)
 
-        # 1) Everflow all enabled -> all 3 capability-gated background loops launch; DriveTrashSweep stays off (drive feature default off)
+        # 1) Everflow all enabled -> all 3 capability-gated background loops launch; DriveTrashSweep also launches (drive default on)
         _enable_all_capabilities(monkeypatch)
         monkeypatch.setenv("DALTON_DISCORD_HISTORY_MCP_URL", "http://127.0.0.1:8962/mcp")
         names_all_on = await _run_lifespan()
         assert "dalton-transcription-reconcile" in names_all_on
         assert "dalton-data-task-scheduler" in names_all_on
         assert "mcp-builtin-reconnect" in names_all_on
-        assert "drive_trash_sweep" not in names_all_on
+        assert "drive_trash_sweep" in names_all_on
 
         # 2) Disable TRANSCRIPTION only -> transcription reconcile does NOT launch
         _enable_all_capabilities(monkeypatch)
@@ -1707,13 +1707,13 @@ class TestSetupBackgroundLoopsGate:
         assert "dalton-transcription-reconcile" in names_no_dh
         assert "dalton-data-task-scheduler" in names_no_dh
 
-        # 5) Core profile (default) -> none of the 3 launch, and DriveTrashSweep stays off
+        # 5) Core profile (default) -> none of the 3 capability-gated loops launch; DriveTrashSweep launches (drive default on)
         _clean_cap_env(monkeypatch, app_env="core")
         names_core = await _run_lifespan()
         assert "dalton-transcription-reconcile" not in names_core
         assert "dalton-data-task-scheduler" not in names_core
         assert "mcp-builtin-reconnect" not in names_core
-        assert "drive_trash_sweep" not in names_core
+        assert "drive_trash_sweep" in names_core
 
         # 6) Core profile with explicit transcription enabled + storage -> only transcription reconcile launches (§6.3)
         monkeypatch.setenv("DALTON_CAP_TRANSCRIPTION", "true")

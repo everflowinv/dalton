@@ -1,8 +1,7 @@
-"""FastAPI capability guards, channel target gating, and Drive startup guard."""
+"""FastAPI capability guards and channel target gating."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
@@ -246,63 +245,3 @@ def is_channel_target_enabled(
 def is_messaging_gateway_allowed() -> bool:
     """Return True when ``channel_gateway`` allows generic messaging tools and ``gateway_request()``."""
     return has_capability(CapabilityId.CHANNEL_GATEWAY)
-
-
-def drive_disabled_reasons() -> tuple[str, ...]:
-    """Return active Dalton switches that forbid enabling upstream Drive.
-
-    Drive remains forced off in Dalton whenever colleague workspace access
-    (``is_dalton_sharing_auth_enabled``) is enabled, until cross-user mount
-    unmount-before-handoff and caller-propagated ``converge_soon`` land in a
-    dedicated batch.
-    """
-    from src.dalton.settings import (
-        is_dalton_sharing_auth_enabled,
-    )
-
-    reasons: list[str] = []
-    if is_dalton_sharing_auth_enabled():
-        reasons.append("colleague_sharing")
-    return tuple(reasons)
-
-
-def is_drive_blocked_by_dalton(*, explicit_enable: bool = True) -> bool:
-    """Return True when Dalton requires Drive to stay off.
-
-    When ``explicit_enable`` is False (no explicit ``features.drive.enabled: true``
-    override in infrastructure config), Drive stays off by default in both Everflow
-    and Core profiles. When ``explicit_enable`` is True, Drive is still forced off
-    if any blocking Dalton switch is active.
-    """
-    if not explicit_enable:
-        return True
-    return bool(drive_disabled_reasons())
-
-
-def check_drive_startup_guard(log: logging.Logger) -> bool:
-    """Log an error at startup if ``features.drive.enabled`` is refused by Dalton.
-
-    Returns ``True`` when Drive was explicitly configured enabled and forced off
-    by active colleague access; returns ``False`` otherwise.
-    """
-    from src.config import features as feature_catalog
-
-    spec = feature_catalog.feature_catalog().get("drive")
-    if spec is None:
-        return False
-    override = feature_catalog.get_infrastructure_config().features.get("drive")
-    configured_enabled = override is not None and override.enabled is True
-    if not configured_enabled:
-        return False
-    reasons = drive_disabled_reasons()
-    if not reasons:
-        return False
-    log.error(
-        "Refusing to enable Drive (features.drive.enabled=true) while Dalton %s "
-        "is enabled; forcing Drive off across all routes, mounts, and background "
-        "tasks until cross-user unmount-before-handoff, caller-propagated "
-        "converge_soon, and caller-bound CLI token Drive permissions are completed.",
-        ", ".join(reasons),
-    )
-    return True
-

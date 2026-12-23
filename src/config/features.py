@@ -539,6 +539,18 @@ _OWN: dict[str, FeatureSpec] = {
         gate=FeatureGate.GRANT,
         requires=("teams",),
     ),
+    # DALTON-HOOK(company-knowledge): gate organization skill catalog separately from knowledge base
+    "org_catalog": FeatureSpec(
+        key="org_catalog",
+        label="Organization skills",
+        description=(
+            "Lets members publish and install skills through the organization's "
+            "catalog."
+        ),
+        enabled=False,
+        gate=FeatureGate.GRANT,
+        requires=("org_library",),
+    ),
     # Off in every deployment until one turns it on, and then on only for a
     # member whose organization grants it through its ``features`` block.
     "shared_workspaces": FeatureSpec(
@@ -693,16 +705,13 @@ def system_flag(key: str) -> SystemFlag:
             gate = FeatureGate(override.gate)
         if override.min_tier is not None:
             min_tier = override.min_tier
-    enabled = enabled and all(system_flag(parent).enabled for parent in spec.requires)
-    # DALTON-HOOK(drive-kill-switch): keep Drive off by default in Dalton (both
-    # Everflow and Core profiles) unless explicitly enabled in config, and forced
-    # off while colleague access or computer_cli_tokens is enabled.
-    if key == "drive" and enabled:
-        from src.dalton.capabilities import is_drive_blocked_by_dalton
+    # DALTON-HOOK(company-knowledge): the Dalton org identity turns org_library on; the Drive is its only switch
+    from src.dalton.org_identity import is_dalton_org_identity_active
 
-        explicit_enable = override is not None and override.enabled is True
-        if is_drive_blocked_by_dalton(explicit_enable=explicit_enable):
-            enabled = False
+    if key == "org_library" and is_dalton_org_identity_active():
+        enabled = True
+    else:
+        enabled = enabled and all(system_flag(parent).enabled for parent in spec.requires)
     return SystemFlag(enabled=enabled, gate=gate, min_tier=min_tier)
 
 

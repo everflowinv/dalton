@@ -1056,12 +1056,9 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Failed to start ProvenanceGCService: {e}")
 
-    # DALTON-HOOK(drive-kill-switch): refuse enabling Drive when colleague access
-    # or computer_cli_tokens is active, and skip DriveTrashSweep when Drive is off.
+    # DALTON-HOOK(drive-kill-switch): skip DriveTrashSweep when Drive is disabled for emergency shutoff.
     from src.config.features import is_feature_enabled_system
-    from src.dalton.capabilities import check_drive_startup_guard
 
-    check_drive_startup_guard(logger)
     if is_feature_enabled_system("drive"):
         # Start the Drive's trash sweep (purges what the trash has kept long enough)
         try:
@@ -1106,8 +1103,8 @@ async def _lifespan(
                 "Add an AbortIncompleteMultipartUpload lifecycle rule of at least 7 days. "
                 # DALTON-HOOK(drive-guidance): MinIO has no such rule; say what stands in for it
                 "On MinIO the equivalent is its stale_uploads_expiry setting "
-                "(MINIO_API_STALE_UPLOADS_EXPIRY, 24h by default), set to 168h or longer "
-                "before turning the Drive on; MinIO keeps that setting to itself, so this "
+                "(MINIO_API_STALE_UPLOADS_EXPIRY, 24h by default), set to 168h or longer; "
+                "MinIO keeps that setting to itself, so this "
                 "warning appears there either way."
             )
     except Exception as e:

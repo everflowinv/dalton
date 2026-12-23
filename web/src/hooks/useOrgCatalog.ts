@@ -25,7 +25,7 @@ import { useFeatureEnabled } from './useFeatures';
 /** Whether the catalog is on for this account: a member of an organization
  *  that has it. Off while the flags load, so nothing flashes in. */
 export function useOrgCatalogEnabled(): boolean {
-  return useFeatureEnabled('org_library');
+  return useFeatureEnabled('org_catalog'); // DALTON-HOOK(company-knowledge)
 }
 
 /** Every item the viewer can see, with what they may publish and deploy. */

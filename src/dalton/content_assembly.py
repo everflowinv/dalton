@@ -298,13 +298,16 @@ _PROPRIETARY_RESEARCH_CAPS: tuple[CapabilityId, ...] = (
 )
 
 
-_LANGALPHA_DOC_DRIVE_BULLET_RE = re.compile(
-    r"^- \*\*The Drive\*\*,[^\n]*\.agents/skills/langalpha-doc/references/drive\.md`\.\n?",
-    re.MULTILINE,
-)
 _LANGALPHA_DOC_BROKERAGES_SECTION_RE = re.compile(
     r"\n## Brokerages\n.*?(?=\n## )",
     re.DOTALL,
+)
+_DALTON_DRIVE_DOC_NOTE = (
+    "\n\nIn this deployment no computer mounts the Drive: Bash and ExecuteCode cannot reach "
+    "`.agents/drive/`, even where this page or your prompt says they can. Use Read (text, "
+    "PDFs, images), Write, Edit, Glob and Grep there, and `la drive` for everything else "
+    "(`mv`, `rm`, `put`, `get`, memo `checkout`). Text files keep their earlier versions; "
+    "other files keep up to 10 for 30 days."
 )
 
 
@@ -312,10 +315,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
     """Prune Dalton-disabled feature guidance from ``langalpha-doc`` skill pages at assembly time."""
     if "langalpha-doc/" not in path_str:
         return text
-
-    from src.config.features import system_flag
-
-    drive_enabled = bool(system_flag("drive").enabled)
 
     out = text
     if path_str.endswith("langalpha-doc/SKILL.md"):
@@ -327,8 +326,6 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
             "MCP server, brokerage connection or plugin",
             "MCP server or plugin",
         )
-        if not drive_enabled:
-            out = _LANGALPHA_DOC_DRIVE_BULLET_RE.sub("", out)
         return out
 
     if path_str.endswith("langalpha-doc/references/plugins.md"):
@@ -348,15 +345,14 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
         return out
 
     if path_str.endswith("langalpha-doc/references/drive.md"):
-        if not drive_enabled:
-            # Keep only the Dalton admin-enablement intro; omit operational Drive & `la drive` CLI sections.
-            for marker in (
-                "\nIn a shared workspace, a manager can connect",
-                "\n## What it is\n",
-            ):
-                if marker in out:
-                    out = out.split(marker, 1)[0].rstrip() + "\n"
-            return out
+        from src.dalton.drive_support import DRIVE_COMPUTER_MOUNT_ENABLED
+
+        if not DRIVE_COMPUTER_MOUNT_ENABLED:
+            marker = "\n\nIn a shared workspace,"
+            if marker in out:
+                head, tail = out.split(marker, 1)
+                return head + _DALTON_DRIVE_DOC_NOTE + marker + tail
+            return out.rstrip() + _DALTON_DRIVE_DOC_NOTE + "\n"
         return out
 
     return out

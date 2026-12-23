@@ -53,6 +53,9 @@ function renderRealChatView() {
     capabilities: ['colleague_sharing', 'conversation_archive'],
     ticker_logos: false,
   });
+  queryClient.setQueryData(queryKeys.threads.detail(THREAD_ID), {
+    thread_id: THREAD_ID, thread_user_id: 'u-own', workspace_owner_id: 'u-own',
+  });
   return renderWithProviders(
     <ChatView
       workspaceId={WORKSPACE_ID}
