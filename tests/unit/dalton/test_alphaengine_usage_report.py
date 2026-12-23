@@ -85,3 +85,68 @@ def test_usage_report_summary_and_duplicates(tmp_path: Path) -> None:
     assert summary["repeated_query_searches"] == {"aaa": 2}
     assert summary["repeated_doc_reads"] == {"99001122": 2}
     assert list(summary["top_threads"].items())[0] == ("t1", 3)
+
+
+def test_usage_report_prefers_upstream_requests_with_legacy_fallback() -> None:
+    entries = [
+        # New row with upstream_requests overriding pages_scanned
+        {
+            "ts": "2026-12-23T01:00:00+00:00",
+            "op": "search",
+            "operation": "transcript",
+            "ok": True,
+            "cache": "miss",
+            "upstream": True,
+            "pages_scanned": 5,
+            "upstream_requests": 12,
+            "user": "u1",
+        },
+        # New row cache hit -> upstream_requests=0 -> saved, not charged
+        {
+            "ts": "2026-12-23T01:01:00+00:00",
+            "op": "search",
+            "operation": "search_library",
+            "ok": True,
+            "cache": "hit",
+            "upstream": False,
+            "upstream_requests": 0,
+            "user": "u1",
+        },
+        # New row failed before upstream -> upstream_requests=0 -> neither charged nor saved
+        {
+            "ts": "2026-12-23T01:02:00+00:00",
+            "op": "search",
+            "operation": "search_library",
+            "ok": False,
+            "cache": "circuit_open",
+            "upstream": False,
+            "upstream_requests": 0,
+            "user": "u1",
+        },
+        # Legacy row without upstream_requests -> falls back to pages_scanned
+        {
+            "ts": "2026-12-23T01:03:00+00:00",
+            "op": "search",
+            "operation": "transcript",
+            "ok": True,
+            "cache": "miss",
+            "upstream": True,
+            "pages_scanned": 4,
+            "user": "u1",
+        },
+        # Legacy row without upstream_requests or pages_scanned -> falls back to 1
+        {
+            "ts": "2026-12-23T01:04:00+00:00",
+            "op": "search",
+            "operation": "search_library",
+            "ok": True,
+            "cache": "miss",
+            "upstream": True,
+            "user": "u1",
+        },
+    ]
+    summary = report.summarize(entries)
+    assert summary["search_calls"] == 5
+    assert summary["search_upstream_calls"] == 17  # 12 + 0 + 0 + 4 + 1
+    assert summary["search_cache_saved"] == 1
+    assert summary["by_day"]["2026-12-23"]["search.upstream"] == 17

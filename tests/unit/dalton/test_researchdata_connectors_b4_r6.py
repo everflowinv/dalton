@@ -122,7 +122,7 @@ async def test_r6_item4_legacy_page2_business_failure_host_transport_error_and_s
                     "result": {
                         "isError": False,
                         "structuredContent": {
-                            "results": [],
+                            "results": [{"doc_id": "nv-dg-1", "title": "NVIDIA Investor Day"}],
                             "has_more": True,
                             "cursor": "cur_legacy_p2_retry",
                         },
@@ -208,7 +208,7 @@ async def test_r6_item4_legacy_page2_business_failure_host_transport_error_and_s
                         "status": "ok",
                         "data": {
                             "structuredContent": {
-                                "results": [],
+                                "results": [{"doc_id": "nv-note-1", "title": "NVIDIA Investor Day"}],
                                 "has_more": True,
                                 "cursor": f"cur_host_{exc_case}",
                             }
@@ -259,7 +259,13 @@ async def test_r6_item4_legacy_page2_business_failure_host_transport_error_and_s
                     }
                 ]
                 if idx == 1
-                else []
+                else [
+                    {
+                        "doc_id": f"tr-10p-note-{idx}",
+                        "title": f"NVIDIA Investor Day {idx}",
+                        "publish_time": "2026-11-20 10:00:00",
+                    }
+                ]
             )
             return {
                 "ok": True,

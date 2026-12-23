@@ -1208,7 +1208,7 @@
       "externalNotionalDailyCapLabel": "外部成员默认订阅每日上限（USD）",
       "externalNotionalDailyCapHint": "未设个人上限的外部成员按此额度（按市价估算），留空不限。",
       "connectorQuotasTitle": "连接器每日搜索上限",
-      "connectorQuotasHint": "按北京时间每日 0 点重置；保存后约 10 秒内生效。",
+      "connectorQuotasHint": "按每日检索请求数计算，翻一页算一次，命中缓存不计；北京时间每日 0 点重置，保存后约 10 秒内生效。",
       "connectorQuotaInternalLabel": "{{connector}} — 内部成员每日上限（次）",
       "connectorQuotaExternalLabel": "{{connector}} — 外部成员每日上限（次）",
       "connectorQuotaDefaultHint": "留空按默认 {{default}} 次；填 0 表示暂停该档搜索。",

@@ -232,7 +232,7 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
                     "date": "2026-12-17",
                 },
                 "error": (
-                    "今天的 AlphaEngine 搜索额度（1000 次）已用完（今日已用 1000 / 1000 次），"
+                    "今天的 AlphaEngine 搜索额度（每日检索请求数 1000 次，翻一页算一次，命中缓存不计）已用完（今日已用 1000 / 1000 次），"
                     "北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
                 ),
             }
@@ -282,12 +282,15 @@ async def test_declared_defaults_internal_600_external_300_and_quota_exceeded_js
 
 
 @pytest.mark.asyncio
-async def test_cache_hit_and_multipage_transcript_each_consume_one(tmp_path: Path) -> None:
+async def test_cache_hit_and_multipage_transcript_count_actual_upstream_requests(
+    tmp_path: Path,
+) -> None:
     fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
     page_counter = {"n": 0}
 
     def _upstream(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
         if args.get("type_ids") == [TRANSCRIPT_TYPE_ID]:
+            assert args.get("search_in") == "title"
             page_counter["n"] += 1
             has_more = page_counter["n"] < 3
             return {
@@ -309,6 +312,7 @@ async def test_cache_hit_and_multipage_transcript_each_consume_one(tmp_path: Pat
                         "returned": 1,
                         "has_more": has_more,
                         "cursor": f"cur-{page_counter['n']}" if has_more else None,
+                        "upstream_pages_fetched": 1,
                     }
                 },
             }
@@ -320,6 +324,7 @@ async def test_cache_hit_and_multipage_transcript_each_consume_one(tmp_path: Pat
                 "structuredContent": {
                     "results": [{"doc_id": "d-1", "title": "Report 1", "document_code": "chinaReport"}],
                     "returned": 1,
+                    "upstream_pages_fetched": 2,
                 }
             },
             "results": [{"doc_id": "d-1", "title": "Report 1", "document_code": "chinaReport"}],
@@ -332,26 +337,561 @@ async def test_cache_hit_and_multipage_transcript_each_consume_one(tmp_path: Pat
             CallerIdentity(verified=True, user="u-cache", tier="internal")
         )
         try:
-            # 1st search_library (miss) -> 1
+            # 1st search_library (miss, upstream_pages_fetched=2) -> 2
             r1 = await ae.call_tool("search_library", {"query": "ASML"}, active_caps=ACTIVE_CAPS)
             assert r1["ok"] is True
-            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-cache") == 1
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-cache") == 2
 
-            # 2nd identical search_library (cache hit) -> still counts 1 -> total 2
+            # 2nd identical search_library (cache hit) -> refund 1, net 0 -> still 2
             r2 = await ae.call_tool("search_library", {"query": "ASML"}, active_caps=ACTIVE_CAPS)
             assert r2["ok"] is True
             assert r2["_bridge_cache"]["status"] == "hit"
             assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-cache") == 2
 
-            # Multi-page transcript (3 upstream pages) -> counts 1 -> total 3
+            # Multi-page transcript (3 upstream pages) -> counts 3 -> total 5
             r3 = await ae.call_tool("transcript", {"ticker": "NVDA"}, active_caps=ACTIVE_CAPS)
             assert r3["ok"] is True
             assert page_counter["n"] == 3
-            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-cache") == 3
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-cache") == 5
+
+            ledger = [
+                json.loads(line)
+                for line in ae.alphaengine_usage_file.read_text(encoding="utf-8").splitlines()
+            ]
+            assert [row["upstream_requests"] for row in ledger] == [2, 0, 3]
         finally:
             CURRENT_CALLER_IDENTITY.reset(tok)
     finally:
         ae.release_owner_lock()
+
+
+@pytest.mark.asyncio
+async def test_search_quota_five_pages_breaker_queue_timeout_singleflight_midway_fail_and_overage(
+    tmp_path: Path,
+) -> None:
+    fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+
+    async def _limit_five(cid: str, tier: str, spec: ConnectorDailyQuotaSpec) -> int | None:
+        return 5
+
+    # 1. Five upstream pages consume 5; next call is rejected
+    def _five_pages(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {
+                "structuredContent": {
+                    "results": [{"doc_id": "p5", "title": "R", "document_code": "chinaReport"}],
+                    "returned": 1,
+                    "upstream_pages_fetched": 5,
+                }
+            },
+            "results": [{"doc_id": "p5", "title": "R", "document_code": "chinaReport"}],
+            "returned": 1,
+        }
+
+    ae, _spy = _make_connector(
+        tmp_path / "p5",
+        quota_resolver=_limit_five,
+        upstream_handler=_five_pages,
+        now_fn=lambda: fixed_ts,
+    )
+    try:
+        tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-5p", tier="internal")
+        )
+        try:
+            r5 = await ae.call_tool("search_library", {"query": "five-pages"}, active_caps=ACTIVE_CAPS)
+            assert r5["ok"] is True
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-5p") == 5
+            r_refused = await ae.call_tool("search_library", {"query": "six"}, active_caps=ACTIVE_CAPS)
+            assert r_refused["error_code"] == "quota_exceeded"
+            assert r_refused["quota"]["used"] == 5
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok)
+
+        # 2. Breaker open -> refunds 1, net 0
+        tok_b = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-brk", tier="internal")
+        )
+        try:
+            ae.breaker.record_quota_failure("HTTP 429")
+            r_brk = await ae.call_tool("search_library", {"query": "brk"}, active_caps=ACTIVE_CAPS)
+            assert r_brk["error_code"] == "breaker_open"
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-brk") == 0
+            ae.breaker.record_success()
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok_b)
+    finally:
+        ae.release_owner_lock()
+
+    # 3. Midway transcript failure: failed page's upstream_pages_fetched is also counted (2 + 1 + 2 = 5)
+    tr_page = {"n": 0}
+
+    def _tr_midway(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        tr_page["n"] += 1
+        if tr_page["n"] == 1:
+            return {
+                "ok": True,
+                "status": "ok",
+                "operation": op,
+                "data": {
+                    "structuredContent": {
+                        "results": [{"doc_id": "t1", "title": "NVIDIA Q1 2026 Earnings Call", "publish_time": "2026-12-01"}],
+                        "has_more": True,
+                        "cursor": "c1",
+                        "upstream_pages_fetched": 2,
+                    }
+                },
+            }
+        if tr_page["n"] == 2:
+            return {
+                "ok": True,
+                "status": "ok",
+                "operation": op,
+                "data": {
+                    "structuredContent": {
+                        "results": [{"doc_id": "t2", "title": "NVIDIA Q2 2026 Earnings Call", "publish_time": "2026-12-02"}],
+                        "has_more": True,
+                        "cursor": "c2",
+                        "upstream_pages_fetched": 1,
+                    }
+                },
+            }
+        return {
+            "ok": False,
+            "status": "error",
+            "error_code": "alphaengine_upstream_error",
+            "error": "boom",
+            "upstream_pages_fetched": 2,
+        }
+
+    ae_mid, _ = _make_connector(
+        tmp_path / "mid",
+        quota_resolver=_limit_five,
+        upstream_handler=_tr_midway,
+        now_fn=lambda: fixed_ts,
+    )
+    try:
+        tok_m = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-mid", tier="internal")
+        )
+        try:
+            r_mid = await ae_mid.call_tool("transcript", {"ticker": "NVDA"}, active_caps=ACTIVE_CAPS)
+            assert r_mid["ok"] is True
+            assert _read_quota_count(ae_mid.cache_db, beijing_date="2026-12-17", user_id="u-mid") == 5
+            ledger_mid = [
+                json.loads(line)
+                for line in ae_mid.alphaengine_usage_file.read_text(encoding="utf-8").splitlines()
+            ]
+            assert ledger_mid[-1]["upstream_requests"] == 5
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok_m)
+
+        # 3b. External failed search_library still charges upstream_pages_fetched=2 and strips the hidden key
+        async def _ext_fail_two(op: str, args: dict[str, Any], *, timeout_s: float = 30.0) -> dict[str, Any]:
+            return {
+                "ok": False,
+                "status": "error",
+                "error_code": "alphaengine_upstream_error",
+                "error": "upstream failed after rotation",
+                "upstream_pages_fetched": 2,
+            }
+
+        ae_mid._call_upstream_mcp.side_effect = _ext_fail_two
+        tok_ef = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-ext-fail", tier="external")
+        )
+        try:
+            r_ef = await ae_mid.call_tool("search_library", {"query": "fail-rot"}, active_caps=ACTIVE_CAPS)
+            assert r_ef["ok"] is False
+            assert "upstream_pages_fetched" not in r_ef
+            assert _read_quota_count(ae_mid.cache_db, beijing_date="2026-12-17", user_id="u-ext-fail") == 2
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok_ef)
+
+        # 3c. Host timeout waiting for bridge (no field) counts as 1
+        async def _host_timeout(op: str, args: dict[str, Any], *, timeout_s: float = 30.0) -> dict[str, Any]:
+            raise asyncio.TimeoutError("bridge timed out")
+
+        ae_mid._call_upstream_mcp.side_effect = _host_timeout
+        tok_to = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-host-to", tier="internal")
+        )
+        try:
+            r_to = await ae_mid.call_tool("search_library", {"query": "timeout-1"}, active_caps=ACTIVE_CAPS)
+            assert r_to["error_code"] == "upstream_timeout"
+            assert _read_quota_count(ae_mid.cache_db, beijing_date="2026-12-17", user_id="u-host-to") == 1
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok_to)
+
+        # 4. Overage allowed slightly: user at 4/5 settles a 3-page request -> 7, next call refused
+        _seed_quota_count(ae_mid.cache_db, beijing_date="2026-12-17", user_id="u-over", used_count=4)
+        async def _three_pages(op: str, args: dict[str, Any], *, timeout_s: float = 30.0) -> dict[str, Any]:
+            return {
+                "ok": True,
+                "status": "ok",
+                "operation": op,
+                "data": {"structuredContent": {"results": [{"doc_id": "o1", "title": "R"}], "upstream_pages_fetched": 3}},
+                "results": [{"doc_id": "o1", "title": "R"}],
+                "returned": 1,
+            }
+        ae_mid._call_upstream_mcp.side_effect = _three_pages
+        tok_o = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-over", tier="internal")
+        )
+        try:
+            r_ov = await ae_mid.call_tool("search_library", {"query": "overage"}, active_caps=ACTIVE_CAPS)
+            assert r_ov["ok"] is True
+            assert _read_quota_count(ae_mid.cache_db, beijing_date="2026-12-17", user_id="u-over") == 7
+            r_ov2 = await ae_mid.call_tool("search_library", {"query": "after-overage"}, active_caps=ACTIVE_CAPS)
+            assert r_ov2["error_code"] == "quota_exceeded"
+            assert r_ov2["quota"]["used"] == 7
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok_o)
+    finally:
+        ae_mid.release_owner_lock()
+
+    # 5. Queue timeout -> refunds 1, net 0
+    gate = asyncio.Event()
+
+    async def _slow_upstream(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        await gate.wait()
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {"structuredContent": {"results": [], "upstream_pages_fetched": 1}},
+            "results": [],
+            "returned": 0,
+        }
+
+    ae_q, _ = _make_connector(
+        tmp_path / "qt",
+        quota_resolver=_limit_five,
+        upstream_handler=_slow_upstream,
+        now_fn=lambda: fixed_ts,
+    )
+    ae_q.limiter.max_inflight_per_caller = 1
+    try:
+        tok_q = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-qt", tier="internal", workspace="ws-qt")
+        )
+        try:
+            t_hold = asyncio.create_task(
+                ae_q.call_tool("search_library", {"query": "hold-slot"}, active_caps=ACTIVE_CAPS)
+            )
+            await asyncio.sleep(0.05)
+            r_qto = await ae_q.call_tool(
+                "search_library",
+                {"query": "queued-out", "timeout": 0.15},
+                active_caps=ACTIVE_CAPS,
+            )
+            assert r_qto["error_code"] == "upstream_timeout"
+            assert _read_quota_count(ae_q.cache_db, beijing_date="2026-12-17", user_id="u-qt") == 1
+            gate.set()
+            await t_hold
+            assert _read_quota_count(ae_q.cache_db, beijing_date="2026-12-17", user_id="u-qt") == 1
+        finally:
+            gate.set()
+            CURRENT_CALLER_IDENTITY.reset(tok_q)
+    finally:
+        ae_q.release_owner_lock()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_quota_settlement_loses_no_updates(tmp_path: Path) -> None:
+    fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+
+    async def _limit_high(cid: str, tier: str, spec: ConnectorDailyQuotaSpec) -> int | None:
+        return 1000
+
+    async def _varying_pages(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        # query format: "cq-<i>-<n>" or "sf-<n>" -> upstream_pages_fetched = n
+        n = int(str(args.get("query") or "cq-1").rsplit("-", 1)[1])
+        await asyncio.sleep(0.01)
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {"structuredContent": {"results": [], "upstream_pages_fetched": n}},
+            "results": [],
+            "returned": 0,
+        }
+
+    ae, _ = _make_connector(
+        tmp_path,
+        quota_resolver=_limit_high,
+        upstream_handler=_varying_pages,
+        now_fn=lambda: fixed_ts,
+    )
+    ae.limiter.max_inflight = 20
+    ae.limiter.max_inflight_per_caller = 20
+    try:
+        tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-conc", tier="internal", workspace="ws-conc")
+        )
+        try:
+            pages = [1, 2, 3, 4, 5, 2, 3, 1]
+            res_list = await asyncio.gather(
+                *[
+                    ae.call_tool(
+                        "search_library",
+                        {"query": f"cq-{i}-{p}"},
+                        active_caps=ACTIVE_CAPS,
+                    )
+                    for i, p in enumerate(pages)
+                ]
+            )
+            assert all(r["ok"] for r in res_list)
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-conc") == sum(pages)
+
+            # Singleflight coalesced: 4 concurrent identical requests with upstream_pages_fetched=3 -> total +3 (followers net 0 & marked coalesced)
+            res_sf = await asyncio.gather(
+                *[
+                    ae.call_tool(
+                        "search_library",
+                        {"query": "sf-3"},
+                        active_caps=ACTIVE_CAPS,
+                    )
+                    for _ in range(4)
+                ]
+            )
+            assert all(r["ok"] for r in res_sf)
+            sf_statuses = sorted(r["_bridge_cache"]["status"] for r in res_sf)
+            assert sf_statuses == ["coalesced", "coalesced", "coalesced", "miss"]
+            assert _read_quota_count(ae.cache_db, beijing_date="2026-12-17", user_id="u-conc") == sum(pages) + 3
+            sf_ledger = [
+                json.loads(line)
+                for line in ae.alphaengine_usage_file.read_text(encoding="utf-8").splitlines()
+            ][-4:]
+            assert sorted(row["cache"] for row in sf_ledger) == ["coalesced", "coalesced", "coalesced", "miss"]
+            sf_summary = usage_report.summarize(sf_ledger)
+            assert sf_summary["coalesced"] == 3
+            assert sf_summary["search_cache_saved"] == 3
+            assert sf_summary["search_upstream_calls"] == 3
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok)
+    finally:
+        ae.release_owner_lock()
+
+
+@pytest.mark.asyncio
+async def test_transcript_title_search_early_stop_and_filter_unchanged(tmp_path: Path) -> None:
+    fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+    seen_calls: list[dict[str, Any]] = []
+
+    def _fuzzy_upstream(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        seen_calls.append(dict(args))
+        idx = len(seen_calls)
+        if idx == 1:
+            rows = [
+                {"doc_id": "d-tight", "title": "PDD Holdings Q3 2026 Earnings Call", "publish_time": "2026-11-20"},
+                {"doc_id": "d-other", "title": "Alibaba Q3 2026 Earnings Call", "publish_time": "2026-11-21"},
+                {"doc_id": "d-loose", "title": "Q3 2026 briefing on PDD Holdings", "publish_time": "2026-11-19"},
+            ]
+        elif idx == 2:
+            # No title matches company name -> MUST stop here and NOT fetch page 3
+            rows = [
+                {"doc_id": "d-fuzz-1", "title": "JD.com Q3 2026 Earnings Call", "publish_time": "2026-11-18"},
+                {"doc_id": "d-fuzz-2", "title": "Meituan Q3 2026 Earnings Call", "publish_time": "2026-11-17"},
+            ]
+        else:
+            rows = [
+                {"doc_id": "d-should-not-fetch", "title": "PDD Holdings Q1 2026 Earnings Call", "publish_time": "2026-05-20"},
+            ]
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {
+                "structuredContent": {
+                    "results": rows,
+                    "has_more": True,
+                    "cursor": f"cur-{idx}",
+                    "upstream_pages_fetched": 1,
+                }
+            },
+        }
+
+    ae, _ = _make_connector(tmp_path, upstream_handler=_fuzzy_upstream, now_fn=lambda: fixed_ts)
+    ae._company_name_resolver = lambda t: "PDD Holdings" if t.upper() == "PDD" else t
+    try:
+        tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-tr", tier="internal")
+        )
+        try:
+            res = await ae.call_tool("transcript", {"ticker": "PDD"}, active_caps=ACTIVE_CAPS)
+            assert res["ok"] is True
+            assert res["status"] == "ok"
+            assert len(seen_calls) == 2
+            assert all(c.get("search_in") == "title" for c in seen_calls)
+            assert res["data"]["coverage"]["complete"] is True
+            assert res["data"]["coverage"]["warnings"] == []
+            assert [t["doc_id"] for t in res["data"]["transcripts"]] == ["d-tight"]
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok)
+    finally:
+        ae.release_owner_lock()
+
+
+@pytest.mark.asyncio
+async def test_transcript_ten_page_cap_preserves_search_in_continuation(tmp_path: Path) -> None:
+    fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+    seen = {"n": 0}
+
+    def _ten_matching_pages(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        assert args.get("search_in") == "title"
+        seen["n"] += 1
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {
+                "structuredContent": {
+                    "results": [
+                        {
+                            "doc_id": f"p-{seen['n']}",
+                            "title": f"NVIDIA Investor Update {seen['n']}",
+                            "publish_time": "2026-11-20",
+                        }
+                    ],
+                    "has_more": True,
+                    "cursor": f"cur-{seen['n']}",
+                    "upstream_pages_fetched": 1,
+                }
+            },
+        }
+
+    ae, _ = _make_connector(tmp_path, upstream_handler=_ten_matching_pages, now_fn=lambda: fixed_ts)
+    try:
+        tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-cap", tier="internal")
+        )
+        try:
+            res = await ae.call_tool("transcript", {"ticker": "NVDA"}, active_caps=ACTIVE_CAPS)
+            assert seen["n"] == 10
+            cov = res["data"]["coverage"]
+            assert cov["complete"] is False
+            assert cov["continuation_params"]["search_in"] == "title"
+            assert cov["continuation_params"]["cursor"] == "cur-10"
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok)
+    finally:
+        ae.release_owner_lock()
+
+
+@pytest.mark.asyncio
+async def test_external_transcript_early_stop_uses_raw_rows_not_filtered_rows(
+    tmp_path: Path,
+) -> None:
+    """External caller: page 1 with ONLY matching institution meetings must NOT stop before page 2."""
+    fixed_ts = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc).timestamp()
+    seen = {"n": 0}
+
+    def _inst_then_public(op: str, args: dict[str, Any], _timeout: float) -> dict[str, Any]:
+        assert args.get("search_in") == "title"
+        seen["n"] += 1
+        if seen["n"] == 1:
+            rows = [
+                {
+                    "doc_id": "inst-1",
+                    "title": "PDD Holdings Q3 2026 Earnings Call (Internal)",
+                    "publish_time": "2026-11-21",
+                    "type_id": TRANSCRIPT_TYPE_ID,
+                    "institution_meeting_flag": True,
+                    "personal_meeting_flag": False,
+                }
+            ]
+        else:
+            rows = [
+                {
+                    "doc_id": "pub-2",
+                    "title": "PDD Holdings Q2 2026 Earnings Call",
+                    "publish_time": "2026-08-21",
+                    "type_id": TRANSCRIPT_TYPE_ID,
+                    "institution_meeting_flag": False,
+                    "personal_meeting_flag": False,
+                }
+            ]
+        return {
+            "ok": True,
+            "status": "ok",
+            "operation": op,
+            "data": {
+                "structuredContent": {
+                    "results": rows,
+                    "has_more": seen["n"] == 1,
+                    "cursor": "cur-2" if seen["n"] == 1 else None,
+                    "upstream_pages_fetched": 1,
+                }
+            },
+        }
+
+    ae, _ = _make_connector(tmp_path, upstream_handler=_inst_then_public, now_fn=lambda: fixed_ts)
+    ae._company_name_resolver = create_autospec(ae._company_name_resolver, return_value="PDD Holdings")
+    try:
+        tok = CURRENT_CALLER_IDENTITY.set(
+            CallerIdentity(verified=True, user="u-ext-raw", tier="external")
+        )
+        try:
+            res = await ae.call_tool("transcript", {"ticker": "PDD"}, active_caps=ACTIVE_CAPS)
+            assert res["ok"] is True
+            assert seen["n"] == 2
+            assert [t["doc_id"] for t in res["data"]["transcripts"]] == ["pub-2"]
+        finally:
+            CURRENT_CALLER_IDENTITY.reset(tok)
+    finally:
+        ae.release_owner_lock()
+
+
+def test_data_gateway_fetch_transcripts_title_search_and_early_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import argparse
+
+    scripts_dir = str(REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import data_gateway as dg_mod
+
+    calls: list[dict[str, Any]] = []
+
+    def _fake_native(_route: Any, ae_args: Any, _internal: bool) -> dict[str, Any]:
+        params = json.loads(ae_args.params_json)
+        calls.append(params)
+        if len(calls) == 1:
+            rows = [{"doc_id": "d1", "title": "PDD Holdings Q3 2026 Earnings Call", "publish_time": "2026-11-20"}]
+        else:
+            rows = [{"doc_id": "d2", "title": "Alibaba Q3 2026 Earnings Call", "publish_time": "2026-11-19"}]
+        return {
+            "ok": True,
+            "data": {
+                "structuredContent": {
+                    "results": rows,
+                    "has_more": True,
+                    "cursor": f"cur-{len(calls)}",
+                }
+            },
+        }
+
+    monkeypatch.setattr(dg_mod, "native_request", create_autospec(_fake_native, side_effect=_fake_native))
+    monkeypatch.setattr(
+        dg_mod, "_ticker_company_name", create_autospec(dg_mod._ticker_company_name, return_value="PDD Holdings")
+    )
+    out = dg_mod.fetch_transcripts(
+        {"routes": [{"id": "alphaengine"}]},
+        argparse.Namespace(ticker="PDD", query="", start="2026-01-01", end="2026-12-23", limit=4, timeout=30),
+        None,
+    )
+    assert out["ok"] is True
+    assert out["status"] == "ok"
+    assert len(calls) == 2
+    assert all(c.get("search_in") == "title" for c in calls)
+    assert out["data"]["coverage"]["complete"] is True
+    assert out["data"]["coverage"]["warnings"] == []
+    assert [t["doc_id"] for t in out["data"]["transcripts"]] == ["d1"]
 
 
 # ---------------------------------------------------------------------------
@@ -908,7 +1448,7 @@ async def test_gateway_and_federated_preserve_quota_exceeded_non_retryable(
         "retryable": False,
         "quota": {"used": 300, "limit": 300, "tier": "external", "date": "2026-12-17"},
         "error": (
-            "今天的 AlphaEngine 搜索额度（300 次）已用完（今日已用 300 / 300 次），"
+            "今天的 AlphaEngine 搜索额度（每日检索请求数 300 次，翻一页算一次，命中缓存不计）已用完（今日已用 300 / 300 次），"
             "北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
         ),
     }

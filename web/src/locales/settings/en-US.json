@@ -1093,7 +1093,7 @@
       "externalNotionalDailyCapLabel": "External member default subscription daily cap (USD)",
       "externalNotionalDailyCapHint": "Applies to external members without a personal cap (at list price); leave blank for unlimited.",
       "connectorQuotasTitle": "Connector daily search limits",
-      "connectorQuotasHint": "Resets daily at 00:00 Beijing time; takes effect within ~10 seconds after saving.",
+      "connectorQuotasHint": "Counts daily upstream search requests (each page counts as 1; cache hits are not counted). Resets daily at 00:00 Beijing time; takes effect within ~10 seconds after saving.",
       "connectorQuotaInternalLabel": "{{connector}} — Internal member daily limit (calls)",
       "connectorQuotaExternalLabel": "{{connector}} — External member daily limit (calls)",
       "connectorQuotaDefaultHint": "Leave blank for the default ({{default}}); enter 0 to pause searches for this tier.",

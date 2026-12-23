@@ -193,12 +193,12 @@ def _quota_exceeded_response(
 ) -> dict[str, Any]:
     if limit <= 0:
         msg = (
-            f"当前 AlphaEngine 搜索额度已暂停（每日上限 0 次，今日已用 {used} / 0 次）；"
+            f"当前 AlphaEngine 搜索额度已暂停（每日检索请求数上限 0 次，今日已用 {used} / 0 次；翻一页算一次，命中缓存不计）；"
             "如需调整请联系管理员。请直接如实转告用户，停止重试。"
         )
     else:
         msg = (
-            f"今天的 AlphaEngine 搜索额度（{limit} 次）已用完（今日已用 {used} / {limit} 次），"
+            f"今天的 AlphaEngine 搜索额度（每日检索请求数 {limit} 次，翻一页算一次，命中缓存不计）已用完（今日已用 {used} / {limit} 次），"
             "北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
         )
     return {
@@ -214,6 +214,22 @@ def _quota_exceeded_response(
         },
         "error": msg,
     }
+
+
+def _extract_upstream_pages_fetched(payload: Mapping[str, Any] | None) -> int:
+    """Return actual upstream request count from an upstream MCP response (default 1)."""
+    if not isinstance(payload, Mapping):
+        return 1
+    data = payload.get("data")
+    sc = data.get("structuredContent") if isinstance(data, Mapping) else None
+    raw = (
+        sc.get("upstream_pages_fetched")
+        if isinstance(sc, Mapping) and "upstream_pages_fetched" in sc
+        else payload.get("upstream_pages_fetched")
+    )
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return raw
+    return 1
 
 
 def _parse_str_list(val: Any) -> list[str]:
@@ -926,13 +942,20 @@ class AlphaEngineConnector:
         caller_id = CURRENT_CALLER_IDENTITY.get()
         return bool(caller_id is not None and caller_id.is_internal_or_admin)
 
-    async def _consume_search_quota_if_needed(self, op: str) -> dict[str, Any] | None:
-        """Atomically consume 1 search quota unit for ``op`` after validation and allowlist checks."""
+    async def _consume_search_quota_if_needed(
+        self,
+        op: str,
+    ) -> tuple[tuple[str, str] | None, dict[str, Any] | None]:
+        """Atomically reserve 1 search quota unit for ``op`` after validation and allowlist checks.
+
+        Returns ``(ticket, error_response)`` where ``ticket = (quota_user, beijing_date)``
+        must be settled via ``_settle_search_quota`` once actual upstream request count is known.
+        """
         if not _legacy_shared.is_search_operation(op):
-            return None
+            return None, None
         caller = CURRENT_CALLER_IDENTITY.get()
         if caller is not None and caller.verified and is_system_caller_id(caller.user):
-            return None
+            return None, None
         if caller is not None and caller.verified:
             quota_user = caller.effective_quota_user
             quota_tier = normalize_quota_tier(caller.effective_quota_tier)
@@ -954,7 +977,7 @@ class AlphaEngineConnector:
             limit=limit,
         )
         if consume_res.allowed:
-            return None
+            return (quota_user, consume_res.beijing_date), None
         eff_limit = 0 if consume_res.limit is None else consume_res.limit
         logger.warning(
             "AlphaEngine daily search quota exceeded op=%s user=%s tier=%s used=%d limit=%d date=%s",
@@ -965,11 +988,29 @@ class AlphaEngineConnector:
             eff_limit,
             consume_res.beijing_date,
         )
-        return _quota_exceeded_response(
+        return None, _quota_exceeded_response(
             used=consume_res.used,
             limit=eff_limit,
             tier=quota_tier,
             beijing_date=consume_res.beijing_date,
+        )
+
+    async def _settle_search_quota(
+        self,
+        ticket: tuple[str, str] | None,
+        actual_requests: int,
+    ) -> None:
+        """Settle a pre-reserved quota unit against the actual upstream request count."""
+        if ticket is None:
+            return
+        delta = max(0, int(actual_requests)) - 1
+        if delta == 0:
+            return
+        quota_user, beijing_date = ticket
+        await self.cache.adjust_user_search_quota(
+            quota_user,
+            beijing_date=beijing_date,
+            delta=delta,
         )
 
     def list_tools(self, *, is_internal: bool = True) -> list[dict[str, Any]]:
@@ -1210,6 +1251,15 @@ class AlphaEngineConnector:
             }
             if verdict["breaker_reason"]:
                 out_http_err["breaker_reason"] = verdict["breaker_reason"]
+            if raw_text:
+                try:
+                    raw_body = json.loads(raw_text)
+                except ValueError:
+                    raw_body = None
+                if isinstance(raw_body, Mapping):
+                    raw_up = raw_body.get("upstream_pages_fetched")
+                    if isinstance(raw_up, int) and not isinstance(raw_up, bool) and raw_up >= 0:
+                        out_http_err["upstream_pages_fetched"] = raw_up
             return out_http_err
         if raw_text.lstrip().startswith("{"):
             msg = json.loads(raw_text)
@@ -1239,6 +1289,10 @@ class AlphaEngineConnector:
             }
             if q_reason:
                 out_rpc_err["breaker_reason"] = q_reason
+            if isinstance(err, Mapping) and isinstance(err.get("data"), Mapping):
+                raw_up = err["data"].get("upstream_pages_fetched")
+                if isinstance(raw_up, int) and not isinstance(raw_up, bool) and raw_up >= 0:
+                    out_rpc_err["upstream_pages_fetched"] = raw_up
             return out_rpc_err
         result_obj = msg.get("result") or {}
         verdict = _legacy_shared.inspect_alphaengine_upstream_result(
@@ -1278,6 +1332,11 @@ class AlphaEngineConnector:
                 out_tool_err["status_code"] = verdict["status_code"]
             if verdict["breaker_reason"]:
                 out_tool_err["breaker_reason"] = verdict["breaker_reason"]
+            err_sc = verdict.get("sc_dict")
+            if isinstance(err_sc, Mapping) and "upstream_pages_fetched" in err_sc:
+                raw_up = err_sc.get("upstream_pages_fetched")
+                if isinstance(raw_up, int) and not isinstance(raw_up, bool) and raw_up >= 0:
+                    out_tool_err["upstream_pages_fetched"] = raw_up
             return out_tool_err
         sc_dict = verdict["sc_dict"]
         out: dict[str, Any] = {
@@ -1477,6 +1536,7 @@ class AlphaEngineConnector:
         caller_key: str,
         deadline_mono: float,
         is_internal: bool = False,
+        quota_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         params = dict(arguments.get("params") or {})
         if not is_internal:
@@ -1531,9 +1591,11 @@ class AlphaEngineConnector:
             )
 
         # 0. Per-user daily search quota (after validation & external allowlist, before cache lookup)
-        quota_err = await self._consume_search_quota_if_needed("search_library")
+        quota_ticket, quota_err = await self._consume_search_quota_if_needed("search_library")
         if quota_err is not None:
             return quota_err
+        if quota_state is not None:
+            quota_state["ticket"] = quota_ticket
 
         # 1. Cache lookup (unless fresh=True or non-cacheable)
         if plan.cacheable and not plan.fresh:
@@ -1582,6 +1644,10 @@ class AlphaEngineConnector:
             try:
                 rem_sf = _remaining_or_timeout(deadline_mono, label="AlphaEngine singleflight")
                 sf_res = dict(await asyncio.wait_for(asyncio.shield(existing_task), timeout=rem_sf))
+                sf_res["_bridge_cache"] = {
+                    **dict(sf_res.get("_bridge_cache") or {}),
+                    "status": "coalesced",
+                }
                 return _finalize(sf_res)
             except asyncio.TimeoutError:
                 if plan.cacheable:
@@ -1603,7 +1669,14 @@ class AlphaEngineConnector:
                 rate_bucket, is_auto = self._resolve_rate_limit_bucket(caller_key)
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine upstream")
-                    res = await self._call_upstream_mcp("search_library", upstream_params, timeout_s=rem_up)
+                    try:
+                        res = await self._call_upstream_mcp("search_library", upstream_params, timeout_s=rem_up)
+                    except (asyncio.TimeoutError, httpx.TimeoutException):
+                        if quota_state is not None:
+                            quota_state["requests"] = 1
+                        raise
+                    if quota_state is not None:
+                        quota_state["requests"] = _extract_upstream_pages_fetched(res)
             except (asyncio.TimeoutError, httpx.TimeoutException):
                 if plan.cacheable:
                     stale = await self.cache.get_stale(
@@ -1690,6 +1763,7 @@ class AlphaEngineConnector:
         caller_key: str,
         deadline_mono: float,
         is_internal: bool = False,
+        quota_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         raw_params = dict(arguments.get("params") or {}) if isinstance(arguments.get("params"), dict) else {}
         if not is_internal:
@@ -1748,9 +1822,11 @@ class AlphaEngineConnector:
             )
 
         # 0. Per-user daily search quota (after validation & external allowlist, before cache lookup)
-        quota_err = await self._consume_search_quota_if_needed("transcript")
+        quota_ticket, quota_err = await self._consume_search_quota_if_needed("transcript")
         if quota_err is not None:
             return quota_err
+        if quota_state is not None:
+            quota_state["ticket"] = quota_ticket
 
         # 1. Shared cache lookup (unless fresh=True)
         if plan.cacheable and not plan.fresh:
@@ -1799,6 +1875,10 @@ class AlphaEngineConnector:
             try:
                 rem_sf = _remaining_or_timeout(deadline_mono, label="AlphaEngine transcript singleflight")
                 sf_res = dict(await asyncio.wait_for(asyncio.shield(existing_task), timeout=rem_sf))
+                sf_res["_bridge_cache"] = {
+                    **dict(sf_res.get("_bridge_cache") or {}),
+                    "status": "coalesced",
+                }
                 return _finalize_tr(sf_res)
             except asyncio.TimeoutError:
                 if plan.cacheable:
@@ -1827,6 +1907,18 @@ class AlphaEngineConnector:
             hit_quota = False
             hit_timeout = False
 
+            alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+            loose = re.compile(r"(?<![A-Za-z])(?:" + alt + r")(?![A-Za-z])", re.I)
+            tight = re.compile(
+                r"(?<![A-Za-z])(?:" + alt + r")\s*[-–:,(（]?\s*(?:[1-4]Q|Q[1-4]|FY|H[12]\b|20\d\d|\d{2}年|第|业绩|earnings)",
+                re.I,
+            )
+
+            base_page_params: dict[str, Any] = {
+                "type_ids": [TRANSCRIPT_TYPE_ID],
+                "include_snippets": False,
+                "search_in": "title",
+            }
             for page in range(10):
                 if self.breaker.is_open():
                     hit_quota = True
@@ -1848,13 +1940,12 @@ class AlphaEngineConnector:
                     break
                 pages_scanned = page + 1
                 page_params: dict[str, Any] = {
+                    **base_page_params,
                     "query": search_query,
                     "date_from": start,
                     "date_to": end,
                     "sort": "relevance",
                     "limit": 50,
-                    "type_ids": [TRANSCRIPT_TYPE_ID],
-                    "include_snippets": False,
                 }
                 if cursor:
                     page_params["cursor"] = cursor
@@ -1863,7 +1954,14 @@ class AlphaEngineConnector:
                     rate_bucket, is_auto = self._resolve_rate_limit_bucket(caller_key)
                     async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                         rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine transcript page")
-                        primary = await self._call_upstream_mcp("search_library", page_params, timeout_s=rem_up)
+                        try:
+                            primary = await self._call_upstream_mcp("search_library", page_params, timeout_s=rem_up)
+                        except (asyncio.TimeoutError, httpx.TimeoutException):
+                            if quota_state is not None:
+                                quota_state["requests"] += 1
+                            raise
+                        if quota_state is not None:
+                            quota_state["requests"] += _extract_upstream_pages_fetched(primary)
                 except (asyncio.TimeoutError, httpx.TimeoutException):
                     hit_timeout = True
                     last_ok = False
@@ -1908,14 +2006,23 @@ class AlphaEngineConnector:
                 pages_succeeded += 1
                 self.breaker.record_success()
                 sc = ((primary.get("data") or {}).get("structuredContent") or {}) if isinstance(primary.get("data"), dict) else {}
-                page_rows = sc.get("results") or []
-                if not is_internal:
-                    page_rows = [
+                raw_page_rows = sc.get("results") or []
+                page_rows = (
+                    raw_page_rows
+                    if is_internal
+                    else [
                         row
-                        for row in page_rows
+                        for row in raw_page_rows
                         if isinstance(row, Mapping) and _is_public_transcript_record(row)
                     ]
+                )
                 items.extend(page_rows)
+                if not any(
+                    isinstance(item, Mapping) and loose.search(str(item.get("title") or ""))
+                    for item in raw_page_rows
+                ):
+                    last_page_cursor = None
+                    break
                 nxt = sc.get("cursor")
                 last_page_cursor = str(nxt) if isinstance(nxt, str) and nxt else None
                 if not sc.get("has_more"):
@@ -1944,15 +2051,9 @@ class AlphaEngineConnector:
                 last_page_cursor=last_page_cursor if is_internal else None,
                 type_id=TRANSCRIPT_TYPE_ID,
                 limit=50,
+                base_continuation=base_page_params,
             )
             warnings = list(coverage.get("warnings") or [])
-
-            alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-            loose = re.compile(r"(?<![A-Za-z])(?:" + alt + r")(?![A-Za-z])", re.I)
-            tight = re.compile(
-                r"(?<![A-Za-z])(?:" + alt + r")\s*[-–:,(（]?\s*(?:[1-4]Q|Q[1-4]|FY|H[12]\b|20\d\d|\d{2}年|第|业绩|earnings)",
-                re.I,
-            )
             candidates: list[dict[str, Any]] = []
             seen: set[tuple[str, str]] = set()
             for item in items:
@@ -2219,6 +2320,7 @@ class AlphaEngineConnector:
             return {"ok": False, "status": "invalid_arguments", "error_code": "invalid_arguments", "error": f"Unknown alphaengine tool: {tool_name}"}
 
         self._inflight += 1
+        quota_state: dict[str, Any] = {"ticket": None, "requests": 0}
         try:
             default_t = DEFAULT_LONG_TIMEOUT_S if op in ("get_document", "transcript") else DEFAULT_SEARCH_TIMEOUT_S
             eff_timeout_s = _resolve_timeout_s(arguments, default_s=default_t, max_s=DEFAULT_LONG_TIMEOUT_S)
@@ -2243,6 +2345,7 @@ class AlphaEngineConnector:
                     caller_key=caller_key,
                     deadline_mono=deadline_mono,
                     is_internal=is_internal,
+                    quota_state=quota_state,
                 )
                 if res.get("error_code") in ("forbidden", "quota_exceeded"):
                     return res
@@ -2252,6 +2355,7 @@ class AlphaEngineConnector:
                     caller_key=caller_key,
                     deadline_mono=deadline_mono,
                     is_internal=is_internal,
+                    quota_state=quota_state,
                 )
                 if res.get("error_code") in ("forbidden", "quota_exceeded"):
                     return res
@@ -2283,13 +2387,19 @@ class AlphaEngineConnector:
                 if ftype == "watchlist_stocks" and not str(params.get("group_id") or "").strip():
                     return {"ok": False, "status": "invalid_arguments", "error_code": "invalid_arguments", "error": "list_filters(watchlist_stocks) requires params.group_id"}
                 params["filter_type"] = ftype
-                quota_err = await self._consume_search_quota_if_needed(op)
+                quota_ticket, quota_err = await self._consume_search_quota_if_needed(op)
                 if quota_err is not None:
                     return quota_err
+                quota_state["ticket"] = quota_ticket
                 rem_q = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_filters queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_filters")
-                    res = await self._call_upstream_mcp("list_filters", params, timeout_s=rem_up)
+                    try:
+                        res = await self._call_upstream_mcp("list_filters", params, timeout_s=rem_up)
+                    except (asyncio.TimeoutError, httpx.TimeoutException):
+                        quota_state["requests"] = 1
+                        raise
+                quota_state["requests"] = _extract_upstream_pages_fetched(res)
                 if not is_internal and res.get("ok"):
                     res = _filter_external_list_filters_response(res, filter_type=ftype)
             elif op in ("get_document", "get_document_info", "list_attachments"):
@@ -2365,25 +2475,37 @@ class AlphaEngineConnector:
                     params["limit"] = max(1, min(100, int(arguments["limit"])))
                 if arguments.get("own_reservations_only") is not None and "own_reservations_only" not in params:
                     params["own_reservations_only"] = bool(arguments["own_reservations_only"])
-                quota_err = await self._consume_search_quota_if_needed(op)
+                quota_ticket, quota_err = await self._consume_search_quota_if_needed(op)
                 if quota_err is not None:
                     return quota_err
+                quota_state["ticket"] = quota_ticket
                 rem_q = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_recording_tasks queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label="AlphaEngine list_recording_tasks")
-                    res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
+                    try:
+                        res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
+                    except (asyncio.TimeoutError, httpx.TimeoutException):
+                        quota_state["requests"] = 1
+                        raise
+                quota_state["requests"] = _extract_upstream_pages_fetched(res)
             else:
                 # get_recording_status / auth_status (and any future unregistered op)
                 params = dict(arguments.get("params") or {})
                 if op == "auth_status" and arguments.get("read_only") is True:
                     params["read_only"] = True
-                quota_err = await self._consume_search_quota_if_needed(op)
+                quota_ticket, quota_err = await self._consume_search_quota_if_needed(op)
                 if quota_err is not None:
                     return quota_err
+                quota_state["ticket"] = quota_ticket
                 rem_q = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op} queue")
                 async with self.limiter.acquire(rate_bucket, is_automation=is_auto, timeout_s=rem_q):
                     rem_up = _remaining_or_timeout(deadline_mono, label=f"AlphaEngine {op}")
-                    res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
+                    try:
+                        res = await self._call_upstream_mcp(op, params, timeout_s=rem_up)
+                    except (asyncio.TimeoutError, httpx.TimeoutException):
+                        quota_state["requests"] = 1
+                        raise
+                quota_state["requests"] = _extract_upstream_pages_fetched(res)
                 if op == "auth_status" and params.get("read_only") is True:
                     return res
 
@@ -2409,6 +2531,11 @@ class AlphaEngineConnector:
                 cache=cache_status,
                 upstream=is_upstream,
                 pages_scanned=pages_scanned,
+                upstream_requests=(
+                    quota_state["requests"]
+                    if _legacy_shared.is_search_operation(op)
+                    else None
+                ),
                 breaker_open=(cache_status == "circuit_open"),
                 first_open=doc_first_open if op == "get_document" else None,
                 doc_id_override=meta_doc_id or None,
@@ -2441,6 +2568,8 @@ class AlphaEngineConnector:
                 "error": f"AlphaEngine {op} failed ({type(exc).__name__}).",
             }
         finally:
+            if quota_state["ticket"] is not None:
+                await self._settle_search_quota(quota_state["ticket"], quota_state["requests"])
             self._inflight = max(0, self._inflight - 1)
 
 

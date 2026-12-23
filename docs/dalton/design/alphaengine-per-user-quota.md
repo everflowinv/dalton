@@ -42,8 +42,9 @@
 - **定时任务计入创建人**：`AutomationExecutor`（`automation_executor.py:1233`，加 `DALTON-HOOK(connector-daily-quota)`）按服务端权威字段解析 `quota_user_id = automation.created_by or automation.user_id` 传入 `extra_configurable`；`sandbox_caller_identity.py` 将 `quota_user` 与实时夹紧后的 `quota_tier` 作为独立声明签进 `DALTON_CALLER_TOKEN`（交互轮次默认等于 `user / tier`）。数据权限仍按执行身份（`user / tier`）判定，日额度按 `quota_user / quota_tier` 扣减。
 - **单一操作映射与扣减口径**：
   - 将 `alphaengine_usage_report.py:41-56` 与 `legacy_shared.py:1770-1784` 收拢为唯一 `OP_CATEGORY_MAP`（补齐 `"book_institution_meeting": "write"`）与 `is_search_operation(op)`；归为 `search` 的有 `search_library`、`transcript`、`list_filters`、`list_recording_tasks`，未来新增且尚未登记进映射的操作保守按 `search` 计；`get_document`（`read`）、`meta`、`write`、`status` 免计。
-  - **校验先于扣减**：参数校验（含 `transcript` 必填 `ticker`、`list_filters` 校验）、就绪态检查与外部白名单检查全部通过后，在读缓存/进并发队列前原子扣减 1 次（缓存命中 `hit` 与合并 `coalesced` 照常计 1 次；`transcript` 多页扫描按 1 次计）。按扣减时刻北京时间日期（与 `alphaengine_usage_report.py:33, 72-82` 共用同一个北京时间切日函数，`00:00 Asia/Shanghai` 重置）记账；扣减后发生上游超时或熔断维持已扣次数。
-- **本地 SQLite 原子账本**：选定宿主现有 `alphaengine_search_cache.db`（WAL 模式 + 进程内 `self.cache._lock` + `BEGIN IMMEDIATE` + 跨进程 `.alphaengine.owner.lock`，单机重启自动走 `wal_recover_and_check_sync`，进程退出时经 `drain_and_release_alphaengine_owner_lock` 排空写线程后释放锁，避免热路径依赖 Postgres 与向核心库加表）。在 `alphaengine_search_cache.py:1152-1208` 新增表 `ae_user_daily_search_quota(beijing_date, user_id, used_count, updated_at, PRIMARY KEY(beijing_date, user_id))` 及原子方法 `try_consume_user_search_quota`，随 `_cleanup_conn` 清理 14 天前旧行。
+  - **校验先于扣减、按实际请求数结算**：参数校验（含 `transcript` 必填 `ticker`、`list_filters` 校验）、就绪态检查与外部白名单检查全部通过后，在读缓存/进并发队列前原子预扣 1 次（额度为 0 或已用完时照旧拒绝）。请求结束后按实际上游请求数（各次成功响应 `upstream_pages_fetched` 之和，缺省按 1）补差：翻一页算一次；命中缓存 `hit`、单飞合并 `coalesced`、未真正发出的请求（熔断、排队超时）退回 1（净扣 0）；中途失败仅计已成功发出的页，换账号重试的失败请求不计。补差允许短暂超过上限，下一次请求再拒绝。按扣减时刻北京时间日期（与 `alphaengine_usage_report.py:33, 72-82` 共用同一个北京时间切日函数，`00:00 Asia/Shanghai` 重置）记账。
+  - **找业绩会只搜标题与早停**：`transcript` 向上游传 `search_in: "title"`（并透传至 `coverage.continuation_params`），沿用既有标题公司名筛选规则；某一页中没有任何标题通过公司名筛选时立即停止翻页并视为搜完（不报「结果不完整」），10 页上限保留。
+- **本地 SQLite 原子账本**：选定宿主现有 `alphaengine_search_cache.db`（WAL 模式 + 进程内 `self.cache._lock` + `BEGIN IMMEDIATE` + 跨进程 `.alphaengine.owner.lock`，单机重启自动走 `wal_recover_and_check_sync`，进程退出时经 `drain_and_release_alphaengine_owner_lock` 排空写线程后释放锁，避免热路径依赖 Postgres 与向核心库加表）。在 `alphaengine_search_cache.py:1152-1208` 新增表 `ae_user_daily_search_quota(beijing_date, user_id, used_count, updated_at, PRIMARY KEY(beijing_date, user_id))` 及原子方法 `try_consume_user_search_quota` / `adjust_user_search_quota`，随 `_cleanup_conn` 清理 14 天前旧行。
 
 ### 2.3 超额返回、远程网关转换与联邦汇总
 
@@ -56,7 +57,7 @@
   "error_code": "quota_exceeded",
   "retryable": false,
   "quota": { "used": 300, "limit": 300, "tier": "external", "date": "2026-12-17" },
-  "error": "今天的 AlphaEngine 搜索额度（300 次）已用完（今日已用 300 / 300 次），北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
+  "error": "今天的 AlphaEngine 搜索额度（每日检索请求数 300 次，翻一页算一次，命中缓存不计）已用完（今日已用 300 / 300 次），北京时间 0 点恢复；如需调整请联系管理员。请直接如实转告用户，停止重试。"
 }
 ```
 

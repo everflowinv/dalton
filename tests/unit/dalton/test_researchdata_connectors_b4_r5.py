@@ -481,7 +481,7 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
                 "ok": True,
                 "data": {
                     "structuredContent": {
-                        "results": [],
+                        "results": [{"doc_id": "ac-dg-1", "title": "Acme Corp Investor Day"}],
                         "has_more": True,
                         "cursor": "cur-page-2",
                     }
@@ -514,7 +514,11 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
         args = (body.get("params") or {}).get("arguments") or {}
         host_page_calls.append(args)
         if len(host_page_calls) == 1:
-            sc = {"results": [], "has_more": True, "cursor": "cur-page-2"}
+            sc = {
+                "results": [{"doc_id": "ac-note-1", "title": "Acme Corp Investor Day"}],
+                "has_more": True,
+                "cursor": "cur-page-2",
+            }
             return _make_httpx_response_double(
                 200, {"jsonrpc": "2.0", "id": req_id, "result": {"isError": False, "structuredContent": sc}}
             )
@@ -582,7 +586,7 @@ async def test_r5_item4_transcript_subsequent_page_failure_continuation_and_stal
             rows = (
                 [{"doc_id": "tr1", "title": "NVDA Q3 FY26 Earnings Call", "publish_time": "2026-11-20"}]
                 if idx == 1
-                else []
+                else [{"doc_id": f"tr-note-{idx}", "title": f"NVDA Investor Day {idx}", "publish_time": "2026-11-19"}]
             )
             sc = {"results": rows, "has_more": True, "cursor": f"expired-tr-cur-{idx}"}
             return _make_httpx_response_double(
