@@ -477,7 +477,7 @@ export function useChatMessages(
     nextSummaryOwedRef.current = true;
   };
   const [isShared, setIsShared] = useState(false);
-  const { activeTurnHold, recordStatus: recordActiveTurnHold, clear: clearActiveTurnHold } = useActiveTurnHold(threadId, isLoading, pendingInterrupt?.runId); // DALTON-HOOK(multi-sender)
+  const { activeTurnHold, recordStatus: recordActiveTurnHold, clear: clearActiveTurnHold, endPause: endPausedTurn } = useActiveTurnHold(threadId, isLoading, pendingInterrupt?.runId); // DALTON-HOOK(multi-sender)
 
   // Bridge: handler modules define their own local SetMessages accepting Record<string, unknown>[]
   const setMessagesForHandlers = setMessages as unknown as (
@@ -3354,7 +3354,7 @@ export function useChatMessages(
             turnModelTrackerRef.current.clearKey(requestKey);
             confirmActiveTurnModel();
             // DALTON-HOOK(multi-sender): the started run ends a colleague's paused turn; a send that never started leaves its question standing
-            if (pause.current()) { pause.clear(); clearActiveTurnHold(); }
+            endPausedTurn(pause);
           }
         }
         // Only a run of this send's own spends what the hint said, and its
@@ -4331,7 +4331,7 @@ export function useChatMessages(
             turnModelTrackerRef.current.clearKey(requestKey);
             confirmCheckpointTurnModel();
             // DALTON-HOOK(multi-sender): as for a send
-            if (pause.current()) { pause.clear(); clearActiveTurnHold(); }
+            endPausedTurn(pause);
           }
         }
         // As for a send: the hint goes once the run this request starts does.

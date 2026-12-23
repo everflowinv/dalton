@@ -65,10 +65,17 @@ export function useActiveTurnHold(
 
   const clear = useCallback(() => setRawHold(null), []);
 
+  /** A run this view asked for has started: a question still on screen, and its hold, are over. */
+  const endPause = useCallback((pause: { current: () => unknown; clear: () => void }) => {
+    if (!pause.current()) return;
+    pause.clear();
+    setRawHold(null);
+  }, []);
+
   const activeTurnHold: ActiveTurnHold | null =
     rawHold && threadId && threadId !== '__default__' && rawHold.threadId === threadId
       ? rawHold
       : null;
 
-  return { activeTurnHold, recordStatus, clear };
+  return { activeTurnHold, recordStatus, clear, endPause };
 }
