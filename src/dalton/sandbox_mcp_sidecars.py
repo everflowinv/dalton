@@ -7,7 +7,7 @@ from typing import Any
 
 MCP_SERVER_SIDECAR_FILES: dict[str, tuple[str, ...]] = {
     "dalton_sec_mcp_server.py": ("dalton_sec_issuer_map.py", "sec_issuer_map.json"),
-    "dalton_dev_ecosystem_mcp_server.py": ("github_collector.py",),
+    "dalton_dev_ecosystem_mcp_server.py": ("github_collector.py", "reading_guide.py"),
 }
 
 
