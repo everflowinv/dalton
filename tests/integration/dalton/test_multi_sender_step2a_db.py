@@ -274,7 +274,8 @@ async def test_multi_sender_step2a_real_postgres(
     with pytest.raises(HTTPException) as exc_revoked:
         await dalton_sharing.require_thread_access(thread_id, colleague_id)
     assert exc_revoked.value.status_code == 404
-    assert await dalton_sharing.require_thread_access(thread_id, owner_id) == owner_id
+    # The conversation now carries the colleague's id (set above), which is what admission returns.
+    assert await dalton_sharing.require_thread_access(thread_id, owner_id) == colleague_id
     assert await sharing_hooks.checks_thread_senders(
         {"user_id": owner_id, "workspace_owner_id": owner_id, "workspace_id": ws_owner, "workspace_config": {}, "workspace_status": "running"}
     ) is True
