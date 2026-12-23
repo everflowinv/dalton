@@ -269,7 +269,9 @@ async def _thread_agent(
     from src.server.services.thread_agent import AgentInputs
 
     # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to AgentInputs.read
-    identity = await TurnIdentity.of(user_id, route.owner_id if route else user_id)
+    # DALTON-HOOK(multi-sender): carry multi-sender flags into maintenance/compaction identity
+    from src.dalton.sharing_hooks import thread_turn_identity
+    identity = await thread_turn_identity(thread_id, thread_info, user_id=user_id, owner_id=route.owner_id if route else workspace_owner_id or user_id)
     inputs = await AgentInputs.read(
         session,
         identity=identity,
@@ -343,7 +345,7 @@ async def _thread_agent(
         ceiling=inputs.scope.ceiling,
         claude_code=isinstance(getattr(effective_config, "llm_client", None), ClaudeCodeTarget),
         recorded_as=identity.recorded_as,
-        shared=identity.shared,
+        shared=not identity.own_data,  # DALTON-HOOK(multi-sender)
     )
 
 
@@ -623,11 +625,14 @@ async def _resolver(
             effective_ignore_custom = bool(resolved_sys)
     else:
         effective_ignore_custom = False
+    if identity is None:  # DALTON-HOOK(multi-sender)
+        from src.dalton.sharing_hooks import thread_turn_identity
+        identity = await thread_turn_identity(thread_id, meta, user_id=user_id, owner_id=route.owner_id)
     return thread_resolver(
         user_id,
         thread_id,
         route,
-        identity=identity or await TurnIdentity.of(user_id, route.owner_id),
+        identity=identity,
         thread=meta,
         is_byok=(await own_access(user_id, sign_ins=False)).api_keys,
         enabled_subagents=latest_meta.get("subagents_enabled"),
@@ -714,6 +719,7 @@ async def _compaction_config(
     effective_held = latest_run_model if latest_run_model is not None else meta.get("llm_model")
     on_claude_code = is_claude_code_model(effective_held)
     try:
+        from src.dalton.sharing_hooks import is_thread_model_owner  # DALTON-HOOK(multi-sender)
         from src.server.services.llm import thread_model
 
         agent_cfg = await thread_model.resolve_turn_config(
@@ -725,7 +731,7 @@ async def _compaction_config(
             resolve=await _resolver(
                 user_id, thread_id, meta, route, latest_attempt=latest  # DALTON-HOOK(cos-settings-tools)
             ),
-            clear_dead=clear_dead,
+            clear_dead=clear_dead and is_thread_model_owner(route, user_id),  # DALTON-HOOK(multi-sender)
         )
     except HTTPException:
         # 402 insufficient credits, 403 revoked key, etc. are intentional
@@ -873,7 +879,7 @@ async def trigger_offload(thread_id: str, *, user_id: str | None = None) -> dict
             refuse_claude_code(is_claude_code_model(meta.get("llm_model")))
             # The machine and the workspace are read as their owner's: a
             # shared workspace's holder, when a member offloads.
-            owner = meta.get("user_id")
+            owner = meta.get("workspace_owner_id") or meta.get("user_id")  # DALTON-HOOK(multi-sender)
             route = TurnRoute(str(meta.get("workspace_id")), "analyst", owner) if owner else None
             agent = await _thread_agent(
                 thread_id, "offload", checkpointer=mutation.saver, user_id=user_id, held=held, route=route

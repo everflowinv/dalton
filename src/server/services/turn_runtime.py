@@ -123,9 +123,7 @@ async def requested_workspace(
     user_id: str,
     workspace_id: Optional[str],
     *,
-    # DALTON-HOOK(colleague-dispatch): channel, tail-turn bypass, and existing-thread revocation error mapping.
-    channel: str = "web",
-    is_tail_turn: bool = False,
+    # DALTON-HOOK(colleague-dispatch): existing-thread revocation error mapping.
     is_existing_colleague_thread: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """The workspace a client's turn names, once it is the caller's.
@@ -171,8 +169,6 @@ async def requested_workspace(
         await authorize_colleague_turn_workspace(
             workspace,
             user_id,
-            channel=channel,
-            is_tail_turn=is_tail_turn,
             is_existing_colleague_thread=is_existing_colleague_thread,
             workspace_access_fn=workspace_access,
         )

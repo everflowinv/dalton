@@ -97,44 +97,21 @@ async def workspaces_list(user_id: str, tool_call_id: str) -> Command:
             rows.append(row)
         payload: dict[str, object] = {"success": True, "workspaces": rows}
         # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-        # DALTON-HOOK(colleague-dispatch): adjust colleague_workspaces_note when colleague_dispatch is enabled.
-        # DALTON-HOOK(colleague-access): gate on is_dalton_sharing_auth_enabled() and document UTF-8 text copy_file & analyst colleague_workspace.
-        from src.dalton.settings import (
-            is_colleague_dispatch_enabled,
-            is_dalton_sharing_auth_enabled,
-        )
+        # DALTON-HOOK(colleague-sharing): single shared rule (read+write+dispatch) gated by COLLEAGUE_SHARING.
+        from src.dalton.sharing import _sharing_auth_enabled, list_colleague_cos_workspaces
 
-        if is_dalton_sharing_auth_enabled():
-            from src.dalton.sharing import list_colleague_cos_workspaces
-
+        if _sharing_auth_enabled():
             colleague_list = await list_colleague_cos_workspaces(user_id)
             payload["colleague_workspaces"] = colleague_list
             if colleague_list:
-                if is_colleague_dispatch_enabled():
-                    payload["colleague_workspaces_note"] = (
-                        "同事的工作区：access（访问权限）为 rw（可读写）时，可用 "
-                        "list_files、read_file、write_file、copy_file，也可用 "
-                        "delegate_to_analyst 向该工作区的分析师派发任务；为 ro（只读）时，"
-                        "仅可用 list_files、read_file 读取或用 copy_file 复制出来（派发任务仅限 "
-                        "rw 工作区）。copy_file 可将 50 MB 以内的办公文档、PDF（便携式文档）或图片等"
-                        "二进制文件，以及 5 MB 以内的 UTF-8（通用字符编码）文本文件原样复制到 "
-                        "Home（个人主页）或用户自己的工作区；派发任务时若需分析师取用同事的工作区中的资料，"
-                        '可在任务说明中提示其调用 colleague_workspace（含 colleague_workspace(action="copy_file")）。'
-                    )
-                else:
-                    # Said here, where the model reads the list it is about to
-                    # route by: promising a dispatch into one of these was the
-                    # incident, and dispatch refuses them.
-                    payload["colleague_workspaces_note"] = (
-                        "同事的工作区：可用 list_files、read_file 读取，或用 copy_file 将 "
-                        "50 MB 以内的办公文档、PDF（便携式文档）、图片等二进制文件及 5 MB 以内的 "
-                        "UTF-8（通用字符编码）文本文件原样复制到 Home（个人主页）或用户自己的工作区；"
-                        "access（访问权限）为 rw（可读写）时还可用 write_file 写文件。"
-                        "当前部署下 delegate_to_analyst 不能向同事的工作区派发任务；"
-                        '如需基于同事的工作区开展分析，请用 manage_workspaces(action="create") '
-                        "在用户自己名下新建工作区并派发给其分析师，并在任务说明中提示分析师调用 "
-                        'colleague_workspace（含 colleague_workspace(action="copy_file")）取用资料。'
-                    )
+                payload["colleague_workspaces_note"] = (
+                    "同事的工作区（已开放共享，可读写）：可用 list_files、read_file、write_file、copy_file，"
+                    "也可用 delegate_to_analyst 向该工作区的分析师派发任务。"
+                    "copy_file 可将 50 MB 以内的办公文档、PDF（便携式文档）或图片等"
+                    "二进制文件，以及 5 MB 以内的 UTF-8（通用字符编码）文本文件原样复制到 "
+                    "Home（个人主页）或用户自己的工作区；派发任务时若需分析师取用同事的工作区中的资料，"
+                    '可在任务说明中提示其调用 colleague_workspace（含 colleague_workspace(action="copy_file")）。'
+                )
         # --- DALTON-HOOK(workspace-sharing-settings): end ---
         content = json.dumps(payload, default=str)
     except Exception as e:
@@ -1575,7 +1552,7 @@ async def workspace_files_list_cos(
     *,
     viewer_user_ids: Sequence[str] | None = None,
 ) -> Command:
-    """List files in a workspace via Chief of Staff (`cos_access in ('ro', 'rw')`)."""
+    """List files in a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for list_files", tool_call_id)
     if err := await verify_workspace_owner(
@@ -1669,7 +1646,7 @@ async def workspace_file_read_cos(
     *,
     viewer_user_ids: Sequence[str] | None = None,
 ) -> Command:
-    """Read a file from a workspace via Chief of Staff (`cos_access in ('ro', 'rw')`)."""
+    """Read a file from a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for read_file", tool_call_id)
     if not path:
@@ -1782,7 +1759,7 @@ async def workspace_file_write_cos(
     content: str | None,
     tool_call_id: str,
 ) -> Command:
-    """Write a text file in a workspace via Chief of Staff (`cos_access == 'rw'`)."""
+    """Write a text file in a workspace via Chief of Staff (own or ``shared=True``)."""
     if not workspace_id:
         return error_command("workspace_id is required for write_file", tool_call_id)
     if not path:

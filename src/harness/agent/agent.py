@@ -432,9 +432,8 @@ class AgentBuilder:
         subagent_switch: SubagentSwitchReader | None = None,
         window_coverage: WindowCoverage | None = None,
         cancel_notices: CancelNotices | None = None,
-        # DALTON-HOOK(colleague-dispatch): workspace owner identity and tail-turn tool trimming
+        # DALTON-HOOK(colleague-dispatch): workspace owner identity
         workspace_owner_id: str | None = None,
-        tail_turn_no_new_work: bool = False,
         computers: ComputerReach | None = None,
         claude_code_launcher: "Callable[..., Launcher] | None" = None,
         thread_history: HistoryFiles | None = None,
@@ -555,12 +554,7 @@ class AgentBuilder:
         # Compute short thread ID for thread-scoped storage
         short_thread_id = thread_id[:8] if thread_id else ""
         # A wakeup belongs to a thread, so a build outside one has none.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation do not bind schedule_wakeup
-        wakeups_on = (
-            bool(thread_id)
-            and self.config.feature_enabled("wakeups")
-            and not tail_turn_no_new_work
-        )
+        wakeups_on = bool(thread_id) and self.config.feature_enabled("wakeups")
 
         preview_owner = project.workspace_id if project else None
         backend = SandboxBackend(
@@ -716,7 +710,6 @@ class AgentBuilder:
         # their wait to the thread, which needs the host's command ledger and a
         # thread, a user and a workspace to record it under; without them a
         # call waits until its command ends, as a subagent's does.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation disable background command hand-off
         away = turn_context.home_away if turn_context else None
         hand_off = (
             HandOff(
@@ -738,13 +731,7 @@ class AgentBuilder:
                     else {}
                 ),
             )
-            if (
-                host().commands is not None
-                and thread_id
-                and user_id
-                and folder_workspace_id
-                and not tail_turn_no_new_work
-            )
+            if host().commands is not None and thread_id and user_id and folder_workspace_id
             else None
         )
 
@@ -1216,11 +1203,10 @@ class AgentBuilder:
 
         # Recursion gate: no subagents compiled, a <subagents> block that says
         # "No sub-agents configured.", no Task tool below.
-        # DALTON-HOOK(colleague-dispatch): tail turns after access revocation withhold Task/RunWorkflow while keeping TaskOutput
         subagents: list[dict[str, Any]] = []
         compiler: Any = None
         _attach_check_language: Any = None
-        if not disable_subagents and not tail_turn_no_new_work:
+        if not disable_subagents:
             compiler = subagent_compiler(
                 self.config,
                 sandbox=sandbox,
@@ -1274,8 +1260,7 @@ class AgentBuilder:
         background_middleware = BackgroundSubagentMiddleware(
             timeout=background_timeout,
             subagent_types=frozenset(spec["name"] for spec in subagents),
-            # DALTON-HOOK(colleague-dispatch): disable background subagent spawning on tail turns
-            enabled=not disable_subagents and not tail_turn_no_new_work,
+            enabled=not disable_subagents,
             registry=_bg_registry,
             checkpointer=checkpointer,
             namespace_owner=namespace_owner,
@@ -1659,8 +1644,8 @@ class AgentBuilder:
                 DaltonPatchToolCallsMiddleware(),  # DALTON-HOOK(dalton-patch-tool-calls)
                 # Innermost: carries the turn's rows in the shape this model
                 # accepts and pins the tail breakpoint on the last block.
-                RowCarrierMiddleware(),
-                SystemPinMiddleware(),
+                RowCarrierMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
+                SystemPinMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
                 ReasoningCompatibilityMiddleware(),
                 # Last, so it sits innermost in every subagent built on this
                 # stack: it captures the tool calls of the response the model
@@ -1793,7 +1778,6 @@ class AgentBuilder:
                 _attach_check_language(spec)
             return spec
 
-        # DALTON-HOOK(colleague-dispatch): withhold Task/RunWorkflow on tail turns while keeping TaskOutput
         subagent_task_middleware = (
             task_middleware(
                 subagents,
@@ -1814,7 +1798,7 @@ class AgentBuilder:
                 compile_on=compile_on,  # DALTON-HOOK(subagent-quota-fallback)
                 claude_code_on=claude_code_subagent if claude_code_launcher is not None else None,
             )
-            if not disable_subagents and not tail_turn_no_new_work
+            if not disable_subagents
             else None
         )
 
@@ -2030,7 +2014,7 @@ class AgentBuilder:
                 # and never reaches the checkpoint.
                 member_middleware,
                 context.tail,
-                SystemPinMiddleware(),
+                SystemPinMiddleware(shared=not own_data),  # DALTON-HOOK(multi-sender)
                 ReasoningCompatibilityMiddleware(),
             ]
             if m is not None

@@ -935,11 +935,8 @@
       "probeEmbeddingInvalidResponse": "Endpoint reachable, but the response did not contain valid embedding vectors.",
       "llmCatalogUnavailableBadge": "Catalog unavailable",
       "llmCatalogUnavailableNotice": "The team model catalog is temporarily unavailable; refresh once it recovers to edit or test LLM provider keys. All other integration settings remain editable and testable.",
-      "errModelCatalogUnavailable": "The team model catalog is temporarily unavailable. Refresh later to update or test LLM provider keys; other settings can still be saved normally.",
-      "colleagueDispatchEnvLockedDisableHint": "Cross-workspace agent dispatch is locked by a server environment variable (DALTON_COLLEAGUE_DISPATCH_ENABLED). Update or remove it in server .env before turning off colleague workspace sharing."
+      "errModelCatalogUnavailable": "The team model catalog is temporarily unavailable. Refresh later to update or test LLM provider keys; other settings can still be saved normally."
     },
-    "cosSharingLabel": "Workspace collaboration sharing",
-    "cosSharingDesc": "Allow teammates' Chief of Staff to assign research tasks or follow-up questions to your workspaces.",
     "homeTeamMemoryLabel": "Shared team research history",
     "homeTeamMemoryDesc": "Allow your Chief of Staff to reference archived public research conclusions from teammates' workspaces.",
     "promptSuggestionsLabel": "Suggested next message",

@@ -61,20 +61,47 @@ class TurnIdentity:
     #: everything the turn asks of it; None in anyone's own workspace and
     #: once the row is gone.
     shared_row: Optional[SharedRow] = field(default=None, repr=False)
+    #: Dalton internal non-Home workspace whose threads protect per-turn ownership.
+    # DALTON-HOOK(multi-sender)
+    multi_sender: bool = False
+    #: True only when someone other than the workspace owner has participated.
+    # DALTON-HOOK(multi-sender)
+    has_other_senders: bool = False
 
     @classmethod
     async def of(
-        cls, sender: Optional[str], owner: Optional[str], *, carried: Optional[str] = None
+        cls,
+        sender: Optional[str],
+        owner: Optional[str],
+        *,
+        carried: Optional[str] = None,
+        multi_sender: bool = False,  # DALTON-HOOK(multi-sender)
+        has_other_senders: bool = False,  # DALTON-HOOK(multi-sender)
     ) -> TurnIdentity:
         """Reads nothing for a turn in anyone's own workspace. ``carried`` is
         the account of the turn a later run was started for, which it keeps."""
         row = await db.shared_of_holder(owner) if is_holder(owner) else None
         recorded_as = carried or choose_recorded_as(sender, owner, row.org_id if row else None)
-        return cls(sender, owner, recorded_as, row)
+        return cls(
+            sender, owner, recorded_as, row,
+            multi_sender=multi_sender, has_other_senders=has_other_senders,  # DALTON-HOOK(multi-sender)
+        )
 
     @property
     def shared(self) -> bool:
         return is_holder(self.owner)
+
+    @property
+    def checks_senders(self) -> bool:  # DALTON-HOOK(multi-sender)
+        return self.shared or self.multi_sender
+
+    @property
+    def names_senders(self) -> bool:  # DALTON-HOOK(multi-sender)
+        return self.shared or self.has_other_senders
+
+    @property
+    def own_data(self) -> bool:  # DALTON-HOOK(multi-sender)
+        return not self.names_senders
 
     @property
     def org_id(self) -> Optional[str]:
@@ -91,7 +118,7 @@ class TurnIdentity:
         return await get_user_profile_for_prompt(self.sender) if self.sender else None
 
     def stated(self, profile: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-        return shared_profile(profile) if self.shared else profile
+        return shared_profile(profile) if self.names_senders else profile  # DALTON-HOOK(multi-sender)
 
     async def begin(self, thread_id: str) -> None:
         if self.shared:
@@ -112,7 +139,7 @@ class TurnIdentity:
         the thread, and one in another role (``human`` among them) would
         reach the others' calls untagged, as another member, the agent or
         the harness."""
-        if self.shared and any(m.role != "user" for m in request.messages or ()):
+        if self.names_senders and any(m.role != "user" for m in request.messages or ()):  # DALTON-HOOK(multi-sender)
             raise HTTPException(
                 status_code=422,
                 detail="Messages in a shared workspace are sent with the user role.",
@@ -123,14 +150,14 @@ class TurnIdentity:
         steer it becomes, as of sending; None for a turn no member wrote
         (:func:`member_wrote`), and for every turn in anyone's own
         workspace, whose messages record nothing."""
-        if not self.shared or not self.sender or not member_wrote(request):
+        if not self.names_senders or not self.sender or not member_wrote(request):  # DALTON-HOOK(multi-sender)
             return None
         return await member_sender(self.sender)
 
     def announced(self, profile: Optional[dict[str, Any]]) -> dict[str, Any]:
         """The sender a shared run's start frame names, for a member
         attaching live to draw it as theirs."""
-        if not self.shared:
+        if not self.names_senders:  # DALTON-HOOK(multi-sender)
             return {}
         return {"sender": {"user_id": self.sender, "name": (profile or {}).get("name")}}
 

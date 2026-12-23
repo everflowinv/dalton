@@ -22,14 +22,12 @@ def _set_profile_mode(
     profile: str = "core",
     auth_mode: str = "local",
     colleague_sharing: bool = False,
-    dispatch: bool = False,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_PROFILE", profile)
     monkeypatch.setenv("APP_ENV", "" if profile == "everflow" else profile)
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "1" if colleague_sharing else "0")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1" if dispatch else "0")
 
 
 @pytest.mark.asyncio
@@ -39,7 +37,7 @@ async def test_foreign_thread_write_external_member_gets_404_when_sharing_off(
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -72,7 +70,7 @@ async def test_foreign_thread_write_personal_private_gets_404_when_sharing_off(
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -94,13 +92,11 @@ async def test_foreign_thread_write_personal_private_gets_404_when_sharing_off(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dispatch", [False, True])
-async def test_foreign_thread_write_local_sharing_on_single_call_by_dispatch(
+async def test_foreign_thread_write_local_sharing_on_single_call(
     monkeypatch: pytest.MonkeyPatch,
-    dispatch: bool,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=dispatch
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     thread_meta = {
         "user_id": "owner-b",
@@ -111,43 +107,26 @@ async def test_foreign_thread_write_local_sharing_on_single_call_by_dispatch(
     req_stub = create_autospec(dalton_sharing.require_thread_access, return_value="owner-b")
     monkeypatch.setattr(dalton_sharing, "require_thread_access", req_stub)
 
-    if dispatch:
-        access = await messaging._authorize_foreign_thread_write("th-b", "int-a", thread_meta)
-        assert isinstance(access, Access)
-        assert access.owner_id == "owner-b"
-        req_stub.assert_awaited_once()
-        assert req_stub.await_args.kwargs["need"] == "write"
-    else:
-        with pytest.raises(HTTPException) as exc:
-            await messaging._authorize_foreign_thread_write("th-b", "int-a", thread_meta)
-        assert exc.value.status_code == 403
-        req_stub.assert_awaited_once()
-        assert req_stub.await_args.kwargs["need"] == "read"
+    access = await messaging._authorize_foreign_thread_write("th-b", "int-a", thread_meta)
+    assert isinstance(access, Access)
+    assert access.owner_id == "owner-b"
+    req_stub.assert_awaited_once()
+    assert req_stub.await_args.args[:2] == ("th-b", "int-a")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dispatch", [False, True])
-async def test_colleague_turn_workspace_local_sharing_on_dispatch_modes(
+async def test_colleague_turn_workspace_local_sharing_on(
     monkeypatch: pytest.MonkeyPatch,
-    dispatch: bool,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=dispatch
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws = {"workspace_id": "ws-b", "user_id": "owner-b", "config": {}}
     req_ws_stub = create_autospec(dalton_sharing.require_workspace_access, return_value=ws)
     monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_stub)
 
-    if dispatch:
-        await sharing_hooks.authorize_colleague_turn_workspace(ws, "int-a", channel="web")
-        req_ws_stub.assert_awaited_once()
-        assert req_ws_stub.await_args.kwargs["need"] == "write"
-    else:
-        with pytest.raises(HTTPException) as exc:
-            await sharing_hooks.authorize_colleague_turn_workspace(ws, "int-a", channel="web")
-        assert exc.value.status_code == 403
-        req_ws_stub.assert_awaited_once()
-        assert req_ws_stub.await_args.kwargs["need"] == "read"
+    await sharing_hooks.authorize_colleague_turn_workspace(ws, "int-a")
+    req_ws_stub.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -155,7 +134,7 @@ async def test_colleague_turn_workspace_revoked_maps_existing_thread_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True, dispatch=True
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=True
     )
     ws = {"workspace_id": "ws-b", "user_id": "owner-b", "config": {}}
     monkeypatch.setattr(
@@ -169,18 +148,18 @@ async def test_colleague_turn_workspace_revoked_maps_existing_thread_error(
 
     with pytest.raises(dalton_sharing.ColleagueAccessRevokedError):
         await sharing_hooks.authorize_colleague_turn_workspace(
-            ws, "int-a", channel="web", is_existing_colleague_thread=True
+            ws, "int-a", is_existing_colleague_thread=True
         )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("auth_mode", ["supabase", "local"])
-async def test_verify_locked_colleague_access_blocks_and_allows_tail_turn_when_sharing_off(
+async def test_verify_locked_colleague_access_blocks_when_sharing_off(
     monkeypatch: pytest.MonkeyPatch,
     auth_mode: str,
 ) -> None:
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     conn = create_autospec(psycopg.AsyncConnection, instance=True)
     ws: dict[str, Any] = {
@@ -195,24 +174,12 @@ async def test_verify_locked_colleague_access_blocks_and_allows_tail_turn_when_s
         "workspace": ws,
         "thread_id": "th-cross",
         "turn_user_id": "caller-a",
-        "is_tail_turn": False,
-        "retry_of_run_id": None,
-        "request": None,
         "wakeup_notice_ids": None,
-        "is_internal": False,
-        "is_dispatch": False,
-        "is_internal_dispatch": False,
-        "query_type": None,
-        "report_source": None,
-        "report_source_kind": None,
-        "report_source_id": None,
-        "origin_channel": "web",
     }
 
     orig_rwa = dalton_sharing.require_workspace_access
-    orig_vstt = dalton_sharing.verify_server_tail_turn
 
-    # Ordinary new turn must fail closed even after sharing is disabled.
+    # After revocation / sharing off, all colleague turns fail closed (no tail turn).
     monkeypatch.setattr(
         dalton_sharing,
         "require_workspace_access",
@@ -221,41 +188,14 @@ async def test_verify_locked_colleague_access_blocks_and_allows_tail_turn_when_s
             side_effect=HTTPException(status_code=403, detail="Forbidden"),
         ),
     )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "verify_server_tail_turn",
-        create_autospec(orig_vstt, return_value=False),
-    )
-    meta_new: dict[str, Any] = {}
     with pytest.raises(dalton_sharing.ColleagueAccessRevokedError):
-        await sharing_hooks.verify_locked_colleague_access(
-            run_metadata=meta_new, **common_kwargs
-        )
-    assert "tail_turn_no_new_work" not in meta_new
-
-    # Ledger-verified tail turn returns True and marks tail_turn_no_new_work.
-    monkeypatch.setattr(
-        dalton_sharing,
-        "verify_server_tail_turn",
-        create_autospec(orig_vstt, return_value=True),
-    )
-    meta_tail: dict[str, Any] = {}
-    result = await sharing_hooks.verify_locked_colleague_access(
-        run_metadata=meta_tail, **common_kwargs
-    )
-    assert result is True
-    assert meta_tail["tail_turn_no_new_work"] is True
+        await sharing_hooks.verify_locked_colleague_access(**common_kwargs)
 
     # Same-owner fast path skips require_workspace_access completely.
     rwa_stub = create_autospec(orig_rwa, return_value=ws)
     monkeypatch.setattr(dalton_sharing, "require_workspace_access", rwa_stub)
     same_owner_kwargs = {**common_kwargs, "turn_user_id": "owner-b"}
-    assert (
-        await sharing_hooks.verify_locked_colleague_access(
-            run_metadata={}, **same_owner_kwargs
-        )
-        is False
-    )
+    assert await sharing_hooks.verify_locked_colleague_access(**same_owner_kwargs) is None
     rwa_stub.assert_not_awaited()
 
 
@@ -272,7 +212,7 @@ async def test_external_member_404_via_real_routes_when_sharing_off(
     from src.server.services.runs import admission as runs_admission
 
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode="local", colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode="local", colleague_sharing=False
     )
     thread_id = "11111111-1111-4111-8111-111111111111"
     foreign_meta = {
@@ -377,16 +317,16 @@ async def test_external_member_404_via_real_routes_when_sharing_off(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("auth_mode", ["supabase", "local"])
-async def test_lock_run_workspace_real_entrypoint_blocks_and_allows_tail_turn_when_sharing_off(
+async def test_lock_run_workspace_real_entrypoint_blocks_when_sharing_off(
     monkeypatch: pytest.MonkeyPatch,
     auth_mode: str,
 ) -> None:
-    """Call real ws_db.lock_run_workspace with real require_workspace_access and
-    verify_server_tail_turn logic, mocking only lowest DB rows."""
+    """Call real ws_db.lock_run_workspace with real require_workspace_access;
+    no tail turn is admitted when colleague sharing is off."""
     from src.server.database import workspace as ws_db
 
     _set_profile_mode(
-        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False, dispatch=False
+        monkeypatch, profile="core", auth_mode=auth_mode, colleague_sharing=False
     )
     ws_id = "22222222-2222-4222-8222-222222222222"
     thread_id = "11111111-1111-4111-8111-111111111111"
@@ -401,7 +341,6 @@ async def test_lock_run_workspace_real_entrypoint_blocks_and_allows_tail_turn_wh
         "side_parent": None,
         "config": {},
     }
-    ledger_state: dict[str, Any] = {"command_ok": False}
 
     cur = create_autospec(psycopg.AsyncCursor, instance=True)
     last_sql: list[str] = []
@@ -413,8 +352,6 @@ async def test_lock_run_workspace_real_entrypoint_blocks_and_allows_tail_turn_wh
 
     async def _fetchone() -> dict[str, Any] | None:
         sql = last_sql[0] if last_sql else ""
-        if "FROM command_runs" in sql:
-            return {"ok": 1} if ledger_state["command_ok"] else None
         if "FROM workspaces w" in sql:
             return ws_row
         return None
@@ -433,30 +370,9 @@ async def test_lock_run_workspace_real_entrypoint_blocks_and_allows_tail_turn_wh
         create_autospec(ws_db.workspace_is_moving, return_value=False),
     )
 
-    # 1. Ordinary new turn rejected (real require_workspace_access fails closed).
-    meta_new: dict[str, Any] = {}
     with pytest.raises(dalton_sharing.ColleagueAccessRevokedError):
         await ws_db.lock_run_workspace(
             conn,
             thread_id,
             turn_user_id="caller-a",
-            origin_channel="web",
-            run_metadata=meta_new,
         )
-    assert "tail_turn_no_new_work" not in meta_new
-
-    # 2. Ledger-verified background command report-back admitted as tail turn.
-    ledger_state["command_ok"] = True
-    meta_tail: dict[str, Any] = {}
-    res = await ws_db.lock_run_workspace(
-        conn,
-        thread_id,
-        turn_user_id="caller-a",
-        origin_channel="web",
-        is_internal_dispatch=True,
-        query_type="system",
-        report_source={"kind": "command", "command_id": "cmd-1"},
-        run_metadata=meta_tail,
-    )
-    assert res is True
-    assert meta_tail["tail_turn_no_new_work"] is True

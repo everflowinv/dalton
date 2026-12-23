@@ -394,6 +394,8 @@ class BaselineContextMiddleware(AgentMiddleware):
                     advanced.reason, advanced.epoch, thread_id, agent,
                 )
             written: dict[str, Any] = {STATE_BASELINE: advanced.to_state()}
+            from src.dalton.multi_sender_memory import switch_state_update  # DALTON-HOOK(multi-sender)
+            written.update(switch_state_update(state, shared=self._shared))  # DALTON-HOOK(multi-sender)
             if rows:
                 # No ids: the Pregel path stamps them, and minting one here
                 # would re-roll a different uuid on every replay.
@@ -464,6 +466,7 @@ class BaselineContextMiddleware(AgentMiddleware):
             role=self._role,
             # DALTON-HOOK(colleague-access): forward colleague_workspace_enabled into workspace change rows
             colleague_workspace_enabled=self._colleague_workspace_enabled,
+            shared=self._shared,  # DALTON-HOOK(multi-sender)
         )
 
     async def _read_sources(self, state: Any) -> list[SourceRead]:
@@ -660,6 +663,8 @@ class BaselineContextMiddleware(AgentMiddleware):
             )
 
         for tier in MEMORY_TIERS:
+            if self._shared and tier == "user":  # DALTON-HOOK(multi-sender)
+                continue
             entry = epoch.memory.get(tier)
             if entry is None:
                 continue

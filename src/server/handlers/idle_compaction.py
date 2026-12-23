@@ -180,6 +180,8 @@ async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
     from src.server.handlers.thread_maintenance import _resolver
     from src.server.services.llm import thread_model
 
+    from src.dalton.sharing_hooks import is_thread_model_owner  # DALTON-HOOK(multi-sender)
+
     thread_id, user_id = row["thread_id"], row["user_id"]
     config = await thread_model.resolve_turn_config(
         user_id,
@@ -190,6 +192,7 @@ async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
         # waiting for this summary, and another model reads none of the cache.
         fall_back=False,
         resolve=await _resolver(user_id, thread_id, thread.meta, thread.route),
+        clear_dead=is_thread_model_owner(thread.route, user_id),  # DALTON-HOOK(multi-sender)
     )
     # Only Claude Code compacts its session, and only its session: a thread
     # whose model moved to or off it since the arm would summarize another
@@ -208,7 +211,9 @@ async def _summary_agent(row: dict[str, Any], thread: _Thread, config: Any) -> A
     from src.server.handlers.thread_maintenance import _thread_agent
 
     if row["kind"] == "CC":
-        await _session_due(row, config, scope=thread.scope)
+        from src.dalton.sharing_hooks import thread_turn_identity  # DALTON-HOOK(multi-sender)
+        _ident = await thread_turn_identity(row["thread_id"], thread.meta, user_id=row["user_id"], owner_id=thread.route.owner_id)
+        await _session_due(row, config, scope=thread.scope, shared=not _ident.own_data)  # DALTON-HOOK(multi-sender)
         # Only a Claude Code thread loads the SDK.
         from src.server.services.claude_code.launchers import off_computer_launcher
 
@@ -297,23 +302,23 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
     from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
     from src.server.models.bot import conversation_bot_id
     from src.server.services.agent_profiles import read_turn_scope
-    from src.server.services.shared_workspaces.turn import TurnIdentity
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
     thread_id, user_id = row["thread_id"], row["user_id"]
+    from src.dalton.sharing_hooks import thread_turn_identity  # DALTON-HOOK(multi-sender)
     graph = session_graph(get_checkpointer())
     state, transcripts, previous, identity, scope = await asyncio.gather(
         asyncio.wait_for(graph.aget_state(build_checkpoint_config(thread_id, row["base_checkpoint_id"])), timeout=10.0),
         _transcripts(thread_id, thread.computer),
         _previous_run(thread_id),
-        TurnIdentity.of(user_id, thread.route.owner_id),
+        thread_turn_identity(thread_id, thread.meta, user_id=user_id, owner_id=thread.route.owner_id),  # DALTON-HOOK(multi-sender)
         # A bot's conversation compacts with the parts its turns run with.
         read_turn_scope(conversation_bot_id(thread.meta), user_id=thread.route.owner_id),
     )
     messages = (state.values or {}).get("messages") or []
     if not messages:
         raise _Skip("skip", "moved")
-    rules = CompactionRules.of(config.compaction, previous, backend=transcripts, workspace_id=thread.runs_in)
+    rules = CompactionRules.of(config.compaction, previous, backend=transcripts, workspace_id=thread.runs_in, shared=not identity.own_data)  # DALTON-HOOK(multi-sender)
     spec = RuntimeSpec.detached(config.llm_client)
 
     def turn(**run: str) -> ClaudeTurn:
@@ -389,7 +394,7 @@ async def _agent_summary(agent: Any, row: dict[str, Any]) -> tuple[SummaryWrite,
     return await compaction_write(agent, compaction), "I2" if compaction.preserved else "I1"
 
 
-async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = EVERY_PART) -> None:
+async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = EVERY_PART, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
     """Drop a Claude Code firing its checkpoint already shows not due, before
     any computer is touched: the session's records must still show it due by
     the user's settings now (``CompactionRules.idle_plan``), since a deploy
@@ -418,7 +423,7 @@ async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = E
         raise _Skip("skip", "request_changed")
     if awaiting_user(values.get("claude_session"), values.get("messages") or []):
         raise _Skip("skip", "waiting_on_user")
-    judged = replace(CompactionRules.of(config.compaction, None), keep_full_context=bool(rules.get("keep_full_context")))
+    judged = replace(CompactionRules.of(config.compaction, None, shared=shared), keep_full_context=bool(rules.get("keep_full_context")))  # DALTON-HOOK(multi-sender)
     with scope.bound():
         due, reason = judged.idle_plan(values.get("claude_session") or {})
     if not due:

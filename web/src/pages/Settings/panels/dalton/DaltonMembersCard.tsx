@@ -44,7 +44,7 @@ import {
   type DaltonMembersListResponse,
   type DaltonRemovedMemberItem,
 } from '@/pages/Settings/utils/daltonApi';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 import { MemberRemoveDialog } from './MemberRemoveDialog';
 import {
   DaltonInlineNotice,

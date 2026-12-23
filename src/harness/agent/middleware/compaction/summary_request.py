@@ -31,6 +31,7 @@ from harness.agent.middleware.compaction.utils import (
 from harness.agent.middleware.runtime_context.durable import (
     runtime_update_from_message,
 )
+from src.dalton.multi_sender_memory import strip_personal_update_text  # DALTON-HOOK(multi-sender)
 from harness.agent.middleware.runtime_context.turn import LAST_STEP_ROW_KIND, NON_CHANGE_ROW_KINDS
 from harness.agent.transcript.classify import (
     human_kind,
@@ -707,5 +708,7 @@ def _summarizable(messages: list[AnyMessage], *, shared: bool = False) -> list[A
         elif update.kind == LAST_STEP_ROW_KIND:
             out.append(ToolMessage(content=update.text, tool_call_id=message.id or LAST_STEP_ROW_KIND))
         elif update.kind not in NON_CHANGE_ROW_KINDS:
-            out.append(SystemMessage(content=update.text))
+            text = strip_personal_update_text(update.kind, update.text, has_note=bool(update.provenance.get("note"))) if shared else update.text  # DALTON-HOOK(multi-sender)
+            if text.strip():
+                out.append(SystemMessage(content=text))
     return out

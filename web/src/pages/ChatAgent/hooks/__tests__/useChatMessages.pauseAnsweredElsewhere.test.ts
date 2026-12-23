@@ -29,6 +29,7 @@ vi.mock('../utils/threadStorage', () => ({
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
 import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream } from '../../utils/api';
+import { sendRetryStream } from '../../utils/api'; // DALTON-HOOK(multi-sender)
 import { useChatMessages } from '../useChatMessages';
 
 const mockStatus = getWorkflowStatus as Mock;
@@ -120,4 +121,83 @@ describe('useChatMessages: a question this view shows, and another run of its th
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
     expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
   });
+
+  // DALTON-HOOK(multi-sender): begin
+  it("lets go when the workspace owner's own message ends a colleague's paused turn and allows a second send", async () => {
+    mockReplay.mockImplementation(replayPausedOn('run-1'));
+    // Real backend projection masks a colleague's interrupted turn as running + can_reconnect: false.
+    mockStatus.mockResolvedValue({
+      ...threadStatus({ can_reconnect: false, status: 'running', latest_turn_index: 0 }),
+      run_id: 'run-1',
+      can_send: true,
+      active_turn_sender: { user_id: 'u-colleague', name: 'Alice' },
+    });
+    const hook = renderHookWithProviders(() => useChatMessages('ws', 'th-1'));
+    await settleMountEffect();
+    await waitFor(() => expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1'));
+    await waitFor(() => expect(hook.result.current.activeTurnHold?.canSend).toBe(true));
+    expect(hook.result.current.activeTurnHold?.waiting).toBe(true);
+
+    mockSendStream.mockImplementation(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2', _eventId: 1 });
+      onEvent({ event: 'run_end', thread_id: 'th-1', run_id: 'run-2', outcome: 'completed', _eventId: 2 });
+      return { disconnected: false, aborted: false };
+    });
+    await act(async () => {
+      await hook.result.current.handleSendMessage('never mind, use green');
+      await flush();
+    });
+
+    expect(mockSendStream).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.pendingInterrupt).toBeNull();
+    expect(hook.result.current.activeTurnHold).toBeNull();
+
+    await act(async () => {
+      await hook.result.current.handleSendMessage('follow-up after completion');
+      await flush();
+    });
+    expect(mockSendStream).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.pendingInterrupt).toBeNull();
+  });
+
+  it("keeps a colleague's question when the owner's message is refused before a run starts", async () => {
+    mockReplay.mockImplementation(replayPausedOn('run-1'));
+    mockStatus.mockResolvedValue({
+      ...threadStatus({ can_reconnect: false, status: 'running', latest_turn_index: 0 }),
+      // As the server answers for a paused turn: only a running one names its run.
+      run_id: null,
+      can_send: true,
+      active_turn_sender: { user_id: 'u-colleague', name: 'Alice' },
+    });
+    const hook = renderHookWithProviders(() => useChatMessages('ws', 'th-1'));
+    await settleMountEffect();
+    await waitFor(() => expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1'));
+
+    mockSendStream.mockRejectedValue(Object.assign(new Error('refused'), { status: 403 }));
+    await act(async () => {
+      await hook.result.current.handleSendMessage('never mind, use green');
+      await flush();
+    });
+
+    expect(mockSendStream).toHaveBeenCalled();
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+    expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
+    // The hold stands with the question, so the owner can still send again.
+    expect(hook.result.current.activeTurnHold).toMatchObject({ canSend: true, waiting: true });
+
+    // A Retry of that message starts a run, which takes the question's place.
+    const accept = (onEvent: Emit) => {
+      onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-2' });
+      return { disconnected: false, aborted: false };
+    };
+    mockSendStream.mockImplementation(async (_m: string, _w: string, _t: string, { onEvent }: { onEvent: Emit }) => accept(onEvent));
+    (sendRetryStream as Mock).mockImplementation(async (_w: string, _t: string, onEvent: Emit) => accept(onEvent));
+    await act(async () => {
+      await hook.result.current.handleRetry();
+      await flush();
+    });
+    expect(hook.result.current.pendingInterrupt).toBeNull();
+    expect(hook.result.current.activeTurnHold).toBeNull();
+  });
+  // DALTON-HOOK(multi-sender): end
 });

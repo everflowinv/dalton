@@ -1039,7 +1039,6 @@ class TestDaltonRoutesRegistrationGate:
 
         monkeypatch.setattr(sharing_mod, "list_team_workspaces", _forbid_table_read)
         monkeypatch.setattr(sharing_mod, "get_workspace_sharing", _forbid_table_read)
-        monkeypatch.setattr(sharing_mod, "get_user_cos_sharing", _forbid_table_read)
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_auth_enabled", lambda: False)
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_supabase_auth_enabled", lambda: False)
 
@@ -1072,7 +1071,6 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_team.json() == {
             "members": [],
             "caller_tier": "internal",
-            "colleague_dispatch_enabled": False,
         }
 
         # 2. GET /workspaces/{id}/sharing -> 200 neutral for own workspace & own Home, 404 for others/missing
@@ -1080,12 +1078,11 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_own.status_code == 200, resp_own.text
         assert resp_own.json() == {
             "workspace_id": "ws-own",
-            "cos_access": "hidden",
-            "web_access": "hidden",
+            "shared": False,
             "is_home": False,
             "can_edit": False,
+            "can_edit_team_memory": False,
             "owner_external": False,
-            "colleague_dispatch_enabled": False,
             "updated_by": None,
             "updated_at": None,
         }
@@ -1103,20 +1100,7 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_missing.status_code == 404
         assert resp_missing.json()["detail"] == "Workspace not found"
 
-        # 3. GET /sharing/user-settings -> 200 neutral (non-Supabase -> caller_tier="internal")
-        resp_user = client.get("/api/v1/dalton/sharing/user-settings")
-        assert resp_user.status_code == 200, resp_user.text
-        assert resp_user.json() == {
-            "user_id": "test-user-1",
-            "cos_rw_enabled": False,
-            "cos_access": "hidden",
-            "can_edit": False,
-            "caller_tier": "internal",
-            "colleague_dispatch_enabled": False,
-            "updated_at": None,
-        }
-
-        # 4. Multi-user auth (Supabase or local) enabled while colleague_sharing is off -> caller_tier resolved via get_user_tier
+        # 3. Multi-user auth (Supabase or local) enabled while colleague_sharing is off -> caller_tier resolved via get_user_tier
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_auth_enabled", lambda: True)
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_supabase_auth_enabled", lambda: True)
 
@@ -1134,33 +1118,19 @@ class TestDaltonRoutesRegistrationGate:
         assert resp_team_sb.json() == {
             "members": [],
             "caller_tier": "external",
-            "colleague_dispatch_enabled": False,
         }
 
-        resp_user_sb = client.get("/api/v1/dalton/sharing/user-settings")
-        assert resp_user_sb.status_code == 200
-        assert resp_user_sb.json()["caller_tier"] == "external"
-        assert resp_user_sb.json()["can_edit"] is False
-        assert resp_user_sb.json()["colleague_dispatch_enabled"] is False
-
-        # 5. Write endpoints remain 404 when colleague_sharing is off
+        # 4. Write endpoints remain 404 when colleague_sharing is off
         resp_put_ws = client.put(
             "/api/v1/dalton/workspaces/ws-own/sharing",
-            json={"web_access": "ro"},
+            json={"shared": True},
         )
         assert resp_put_ws.status_code == 404
 
-        resp_put_user = client.put(
-            "/api/v1/dalton/sharing/user-settings",
-            json={"cos_rw_enabled": True},
-        )
-        assert resp_put_user.status_code == 404
-
-        # 6. When colleague_sharing is enabled, all 3 GETs preserve normal sharing reads
+        # 5. When colleague_sharing is enabled, both GETs preserve normal sharing reads
         _clean_cap_env(monkeypatch, app_env="dalton")
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_auth_enabled", lambda: False)
         monkeypatch.setattr(dalton_settings_mod, "is_dalton_supabase_auth_enabled", lambda: False)
-        monkeypatch.setattr(dalton_settings_mod, "is_colleague_dispatch_enabled", lambda: True)
 
         async def _fake_list_team(_uid: str) -> list[dict[str, Any]]:
             return [{"user_id": "u-2", "workspaces": []}]
@@ -1168,38 +1138,25 @@ class TestDaltonRoutesRegistrationGate:
         async def _fake_get_ws_sharing(ws_id: str) -> dict[str, Any]:
             return {
                 "workspace_id": ws_id,
-                "cos_access": "ro",
-                "web_access": "rw",
+                "shared": True,
                 "updated_by": "test-user-1",
-                "updated_at": None,
-            }
-
-        async def _fake_get_user_cos(_uid: str) -> dict[str, Any]:
-            return {
-                "user_id": _uid,
-                "cos_rw_enabled": True,
-                "cos_access": "rw",
                 "updated_at": None,
             }
 
         monkeypatch.setattr(sharing_mod, "list_team_workspaces", _fake_list_team)
         monkeypatch.setattr(sharing_mod, "get_workspace_sharing", _fake_get_ws_sharing)
-        monkeypatch.setattr(sharing_mod, "get_user_cos_sharing", _fake_get_user_cos)
 
         resp_team_on = client.get("/api/v1/dalton/workspaces/team")
         assert resp_team_on.status_code == 200
         assert resp_team_on.json()["members"] == [{"user_id": "u-2", "workspaces": []}]
-        assert resp_team_on.json()["colleague_dispatch_enabled"] is True
+        assert "colleague_dispatch_enabled" not in resp_team_on.json()
 
         resp_ws_on = client.get("/api/v1/dalton/workspaces/ws-own/sharing")
         assert resp_ws_on.status_code == 200
-        assert resp_ws_on.json()["web_access"] == "rw"
+        assert resp_ws_on.json()["shared"] is True
         assert resp_ws_on.json()["can_edit"] is True
-
-        resp_user_on = client.get("/api/v1/dalton/sharing/user-settings")
-        assert resp_user_on.status_code == 200
-        assert resp_user_on.json()["cos_rw_enabled"] is True
-        assert resp_user_on.json()["can_edit"] is True
+        assert "web_access" not in resp_ws_on.json()
+        assert "cos_access" not in resp_ws_on.json()
 
     def test_capabilities_endpoint_in_core_and_everflow(
         self,

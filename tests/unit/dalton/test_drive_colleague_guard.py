@@ -655,7 +655,6 @@ def test_drive_kill_switch_blocks_when_colleague_access_or_cli_tokens_enabled(
     monkeypatch.setenv("APP_ENV", "core")
     monkeypatch.delenv("DALTON_PROFILE", raising=False)
     monkeypatch.delenv("DALTON_AUTH_MODE", raising=False)
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "false")
 
     app = FastAPI()
     app.include_router(drive_app.router)

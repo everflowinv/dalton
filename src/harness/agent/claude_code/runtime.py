@@ -828,11 +828,18 @@ class ClaudeTurn:
             return True
         return self.compaction.moves_mid_turn(state.get("claude_session") or {}, self.current_pin(), prompt_tokens(prompt))
 
+    def _reset_session(self, state: ClaudeCodeState) -> bool:  # DALTON-HOOK(multi-sender)
+        from src.dalton.multi_sender_memory import claude_session_needs_reset
+
+        return claude_session_needs_reset(state.get("claude_session"), shared=self.spec.shared)
+
     async def _briefed(self, state: ClaudeCodeState) -> ClaudeCodeState:
         """``state`` with the text of the brief it keeps, which it keeps none
         of where the brief is the thread itself (``kept``): the text the turn
         was handed, else the thread rendered again."""
-        brief = stored_brief(state)
+        from src.dalton.multi_sender_memory import opens_new_shared_session  # DALTON-HOOK(multi-sender)
+        force = opens_new_shared_session(state, self.spec.shared)  # DALTON-HOOK(multi-sender)
+        brief = stored_brief(state, force=force)  # DALTON-HOOK(multi-sender)
         if brief is None or "text" in brief:
             return state
         through, text = self._brief_text or (None, None)
@@ -841,7 +848,7 @@ class ClaudeTurn:
             # (a regenerate or an edit), which is handed no more of the
             # thread than half the context its own CLI compacts at.
             room = min(brief["room"], self.compaction.threshold // 2) if self.compaction.threshold else brief["room"]
-            rendered = await self.compaction.thread_brief(self.thread_key, state, room, self.checkpoint_ns)
+            rendered = await self.compaction.thread_brief(self.thread_key, state, room, self.checkpoint_ns, force=force)  # DALTON-HOOK(multi-sender)
             text = rendered.get("text") if rendered else None
             if text:
                 self._brief_text = (brief["through"], text)
@@ -863,13 +870,14 @@ class ClaudeTurn:
         Saved in a step of its own, so a launch that fails after it leaves
         the retry nothing to redo. Empty when none is due or it is saved.
         """
-        if (due := brief_due(state["messages"])) is None:
-            return {}
+        reset = self._reset_session(state)  # DALTON-HOOK(multi-sender)
+        if (due := brief_due(state["messages"], force=reset)) is None:  # DALTON-HOOK(multi-sender)
+            return {"claude_session": ENDED} if reset else {}
         update: dict[str, Any] = {}
-        if (brief := stored_brief(state)) is None:
+        if (brief := stored_brief(state, force=reset)) is None:  # DALTON-HOOK(multi-sender)
             given = (config.get("configurable") or {}).get(BRIEF_CONFIG_KEY)
             brief = given if given and given["through"] == due else await self.compaction.digest_brief(
-                self.thread_key, state, self.checkpoint_ns
+                self.thread_key, state, self.checkpoint_ns, force=reset  # DALTON-HOOK(multi-sender)
             )
             logger.info("[ClaudeCode] hand-off brief=%s", brief["source"])
             update[BRIEF_KEY] = kept(brief)
@@ -908,7 +916,7 @@ class ClaudeTurn:
         or a cold cache) and the CLI made it."""
         records = state.get("claude_session") or {}
         messages = state["messages"]
-        if not records.get("session_id") or not (messages and isinstance(messages[-1], HumanMessage)):
+        if not records.get("session_id") or self._reset_session(state) or not (messages and isinstance(messages[-1], HumanMessage)):  # DALTON-HOOK(multi-sender)
             return []
         if another_model_replied_last(messages):
             return []
@@ -1011,7 +1019,7 @@ class ClaudeTurn:
         at its next launch as after a compaction the CLI made mid-turn, and
         one with no pin of its own is not compacted."""
         records = state.get("claude_session") or {}
-        if not records.get("session_id") or not (self.spec.builds_pin or records.get("pinned")):
+        if not records.get("session_id") or self._reset_session(state) or not (self.spec.builds_pin or records.get("pinned")):  # DALTON-HOOK(multi-sender)
             return None
         writes = await self._compact(state)
         return SessionCompaction(records.get("entries") or [], writes) if writes else None
@@ -1042,7 +1050,7 @@ class ClaudeTurn:
         entries, answered = resume_from(records, state["messages"])
         pin = records.get("pinned")
         rules = claude_code_rules(state)
-        if answered or not pin or not records.get("session_id") or rules is None:
+        if answered or not pin or not records.get("session_id") or self._reset_session(state) or rules is None:  # DALTON-HOOK(multi-sender)
             raise CacheCold("no_answer")
         aside.unless_warm(records, rules, model=self.spec.model, effort=self.spec.effort, now=time.time())
         return await aside.ask(self.spec, pin, self.launcher, question, plan=await self.watch(), thread_key=self.run_key,
@@ -1094,11 +1102,11 @@ class ClaudeTurn:
         pin, kept = self._launch_pin(state, moves=prompt is not None)
         self._moving = bool(kept) and not same_pin(kept, pin)
         sent = {"baseline": key} if prompt is not None and block else {}
-        self._fresh = {"pinned": pin, **sent}
+        self._fresh = {"pinned": pin, **sent, **({"shared": True} if self.spec.shared else {})}  # DALTON-HOOK(multi-sender)
         # A session due to move that launches on this build's pin as its own (the build went back
         # to it) has the pin written again, which clears the due; on its old pin it stays due.
         back = bool(records.get("repin_due")) and same_pin(pin, self.current_pin())
-        self._owed = self._fresh if pin != kept or back else sent
+        self._owed = self._fresh if pin != kept or back or (self.spec.shared and not records.get("shared")) else sent  # DALTON-HOOK(multi-sender)
         return pin, prompt
 
     def current_pin(self) -> SessionPin:
@@ -1224,7 +1232,9 @@ def turn_prompt(
     (an API turn's, or one a hand-off wrote after its steer) is left out, as
     the send it follows is in the same window and gets the guidance again.
     """
-    brief = (stored_brief(state) or {}).get("text")
+    from src.dalton.multi_sender_memory import opens_new_shared_session  # DALTON-HOOK(multi-sender)
+    force = opens_new_shared_session(state, shared)  # DALTON-HOOK(multi-sender)
+    brief = (stored_brief(state, force=force) or {}).get("text")  # DALTON-HOOK(multi-sender)
     if brief is None and another_model_replied_last(state["messages"]):
         raise ClaudeTurnFailed("other_model_history", "the thread's last reply is another model's, which Claude's session does not hold")
     messages = state["messages"]
@@ -1251,7 +1261,7 @@ def turn_prompt(
     # Named outside the carrier, as the API path's naming step does: only a
     # shared workspace's member messages carry a writer, and only there is a
     # message with none escaped, so elsewhere every message passes as it is.
-    carried = compose_request(name_senders(added, shared=shared), "reminder").messages if added else []
+    carried = compose_request(name_senders(added, shared=shared), "reminder", strip_personal=shared).messages if added else []  # DALTON-HOOK(multi-sender)
     if baseline is None and brief is None and len(carried) == 1 and isinstance(carried[0].content, str):
         return carried[0].content
     blocks: list[dict[str, Any]] = [

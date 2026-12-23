@@ -26,7 +26,7 @@
 
 - [researchdata-connectors.md](./features/researchdata-connectors.md)：宿主机独立研究连接器架构——独立研究宿主（`:8951`）、独立转写服务（`:8965`）、宿主任务守护进程（`:8952`）、开源插件与扩展插件通用接入点及宿主机连接器运行边界。
 - [alphaengine-cache.md](./features/alphaengine-cache.md)：AlphaEngine 检索缓存与额度管理——双独立额度核算、团队级 v4 缓存键、单家公司一次检索与同词重搜软提醒、按页计额规则、熔断、7 天旧缓存兜底与用量日志分析。
-- [colleague-agent-access.md](./features/colleague-agent-access.md)：同事共享权限对工作区分析师生效——跨工作区读取与安全复制、受限轮次只读保护与自动外发待确认守卫。
+- [colleague-agent-access.md](./features/colleague-agent-access.md)：同事共享工作区权限对工作区分析师生效——跨工作区读取与安全复制、单开关共享协作与自动外发待确认守卫。
 - [google-workspace-official.md](./features/google-workspace-official.md)：个人日历与邮箱接入——个人 OAuth 底座、私密会话门禁、Google Workspace 官方接口迁移与飞书个人日历/邮箱通道。
 - [share-redaction.md](./features/share-redaction.md)：公开分享脱敏与两档分享——公开可见纯文字脱敏、内部可见带文件受控访问与链接预览标题规则。
 - [bots.md](./features/bots.md)：Bot（智能体机器人）与对话短名架构——形象反应、配置（`profile`）/语气/工具、开放「通用」配置与基础预设、`message_agent` 与回复转发到渠道私聊。

@@ -402,7 +402,6 @@ async def test_referencer_can_read_owner_uses_referencer_owner(
     monkeypatch.setattr(sharing_mod, "require_workspace_access", check)
     assert await cross_unit.referencer_can_read_owner(WS_REF_A, WS_OWNER) is True
     assert check.call_args.args[:2] == (WS_OWNER, "user-2")
-    assert check.call_args.kwargs["need"] == "read"
 
     from fastapi import HTTPException
 

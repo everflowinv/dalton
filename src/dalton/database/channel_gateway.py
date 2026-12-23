@@ -52,7 +52,6 @@ from src.dalton.capabilities import (
 from src.dalton.company_identity import reject_company_system_auth
 from src.dalton.database import weixin_multi_account as wx_db
 from src.dalton.notify.channel_transport import NON_RETRYABLE_DELIVERY_FAILURE_CODES
-from src.dalton.settings import is_colleague_dispatch_enabled
 from src.dalton.thread_handles import authorized_thread_handle
 from src.server.database import pool as db_pool
 from src.server.database.conversation.threads_read import lookup_thread_by_external_id
@@ -1046,14 +1045,12 @@ async def _verify_workspace_write_permission(
     owner_id = str(ws_row.get("user_id") or "").strip()
     if owner_id == str(user_id).strip():
         return True, None, ws_row
-    if not is_colleague_dispatch_enabled():
+    if not dalton_sharing._sharing_auth_enabled():
         return False, "colleague_dispatch_disabled", ws_row
     try:
         await dalton_sharing.require_workspace_access(
             ws_row,
             user_id,
-            channel="web",
-            need="write",
             workspace=ws_row,
             conn=conn,
         )

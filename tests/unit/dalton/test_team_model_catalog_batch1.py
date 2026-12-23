@@ -7241,7 +7241,7 @@ class TestR8Fixes:
             "resolve_colleague_turn_admission",
             create_autospec(
                 sharing_mod.resolve_colleague_turn_admission,
-                return_value=({"workspace_id": "ws-r9", "user_id": "u-r9-retry"}, "web", False),
+                return_value=({"workspace_id": "ws-r9", "user_id": "u-r9-retry"}, "web"),
             ),
         )
         mock_route = create_autospec(tr_mod.TurnRoute, instance=True)

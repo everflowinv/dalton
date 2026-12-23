@@ -60,7 +60,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 _REAL_IS_COV_ENABLED = dedup_mod.is_coverage_units_enabled
 _REAL_IS_SUPA_AUTH = dedup_mod.is_dalton_supabase_auth_enabled
 _REAL_IS_LOCAL_AUTH = dedup_mod.dalton_settings_mod.is_dalton_local_auth_enabled
-_REAL_IS_COLLEAGUE_DISPATCH = sharing_mod.is_colleague_dispatch_enabled
 _REAL_SHARING_AUTH_ENABLED = sharing_mod._sharing_auth_enabled
 _REAL_MULTIUSER_AUTH_ENABLED = sharing_mod._multiuser_auth_enabled
 _REAL_IS_COMPANY_USER = sharing_mod.is_company_system_user
@@ -1302,10 +1301,10 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
         async with conn.cursor() as cur:
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, web_access, cos_access, updated_by)
-                VALUES (%s::uuid, 'hidden', 'hidden', %s)
+                INSERT INTO dalton_workspace_sharing (workspace_id, web_access, cos_access, shared, updated_by)
+                VALUES (%s::uuid, 'hidden', 'hidden', FALSE, %s)
                 ON CONFLICT (workspace_id) DO UPDATE
-                SET web_access = 'hidden', cos_access = 'hidden', updated_by = EXCLUDED.updated_by
+                SET web_access = 'hidden', cos_access = 'hidden', shared = FALSE, updated_by = EXCLUDED.updated_by
                 """,
                 (ws_b_id, uid_b),
             )
@@ -1358,40 +1357,29 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
         create_autospec(_REAL_IS_COMPANY_USER, return_value=False),
     )
 
-    # Case 1: colleague_dispatch=False + hidden colleague workspace -> strips both IDs.
-    monkeypatch.setattr(
-        sharing_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(_REAL_IS_COLLEAGUE_DISPATCH, return_value=False),
-    )
+    # Case 1: unshared colleague workspace -> strips both IDs.
     rows, _ = await exec_db.list_executions(uid_a, limit=20)
     by_id = {str(r["automation_execution_id"]): r for r in rows}
     assert exec_id in by_id
     assert by_id[exec_id]["workspace_id"] is None
     assert by_id[exec_id]["conversation_thread_id"] is None
 
-    # Case 2: colleague workspace soft-deleted + colleague_dispatch=True ->
-    # initiator still has web read access to their own thread (keeps thread_id, clears workspace_id).
+    # Case 2: colleague workspace soft-deleted -> single shared rule returns 404 (strips both IDs).
     async with bundle7_live_pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 "UPDATE workspaces SET status = 'deleted' WHERE workspace_id = %s::uuid",
                 (ws_b_id,),
             )
-    monkeypatch.setattr(
-        sharing_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(_REAL_IS_COLLEAGUE_DISPATCH, return_value=True),
-    )
     rows_del, _ = await exec_db.list_executions(uid_a, limit=20)
     by_id_del = {str(r["automation_execution_id"]): r for r in rows_del}
     assert exec_id in by_id_del
-    assert str(by_id_del[exec_id]["conversation_thread_id"]) == thread_id
+    assert by_id_del[exec_id]["conversation_thread_id"] is None
     assert by_id_del[exec_id]["workspace_id"] is None
 
     # Case 3 (r3 Item 4): automation migrated to caller's own live workspace
-    # while colleague workspace stays soft-deleted -> MUST NOT pair the new
-    # workspace ID with the old readable thread (workspace_id stays None).
+    # while colleague workspace stays soft-deleted -> the old thread stays hidden
+    # and only the caller's own live workspace is linked.
     comp_a = await create_computer(
         uid_a,
         kind="docker",
@@ -1414,5 +1402,5 @@ async def test_o1_q1_execution_history_real_postgres_access_rules(
     rows_migrated, _ = await exec_db.list_executions(uid_a, limit=20)
     by_id_migrated = {str(r["automation_execution_id"]): r for r in rows_migrated}
     assert exec_id in by_id_migrated
-    assert str(by_id_migrated[exec_id]["conversation_thread_id"]) == thread_id
-    assert by_id_migrated[exec_id]["workspace_id"] is None
+    assert by_id_migrated[exec_id]["conversation_thread_id"] is None
+    assert str(by_id_migrated[exec_id]["workspace_id"]) == ws_a_id

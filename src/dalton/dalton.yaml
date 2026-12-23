@@ -16,9 +16,6 @@ public_config:
   # Everflow members get setup models only from the curated list; Core brings own keys.
   curated_empty_means_no_models: true
 
-colleague_dispatch:
-  enabled: false
-
 # artifact 发布、版本和划词评论（上游 #666）。代码默认 false；生产配置设为
 # true（用户 11-03 决定开放），开关留作应急关闭。关闭时七处拦截（hook：
 # artifact-publishing-off）：publish 与 set keep_updated=True 403、bind 403、

@@ -1073,8 +1073,7 @@ async def test_sharing_list_team_workspaces_forwards_conn_and_batches_local_role
             "owner_email": "int@team.local",
             "owner_name": "Internal",
             "owner_avatar_url": None,
-            "web_access": "ro",
-            "cos_access": "rw",
+            "shared": True,
         },
         {
             "workspace_id": "ws-ext",
@@ -1089,8 +1088,7 @@ async def test_sharing_list_team_workspaces_forwards_conn_and_batches_local_role
             "owner_email": "ext@team.local",
             "owner_name": "External",
             "owner_avatar_url": None,
-            "web_access": "ro",
-            "cos_access": "rw",
+            "shared": True,
         },
     ]
 
@@ -1144,10 +1142,9 @@ async def test_sharing_list_team_workspaces_forwards_conn_and_batches_local_role
     monkeypatch.setattr(sharing_mod, "get_db_connection", _fake_get_db)
 
     members = await sharing_mod.list_team_workspaces("admin-1", conn=sentinel_conn)
-    assert len(members) == 2
-    by_uid = {m["user_id"]: m for m in members}
-    assert by_uid["u-internal"]["workspaces"][0]["cos_access"] == "rw"
-    assert by_uid["u-external"]["workspaces"][0]["cos_access"] == "hidden"
+    # An external member's workspace is theirs alone, even with a leftover shared row.
+    assert [m["user_id"] for m in members] == ["u-internal"]
+    assert members[0]["workspaces"][0]["shared"] is True
 
     # Exactly ONE batch async role query on sentinel_conn, ZERO sync queries
     assert batch_calls == [(("u-external", "u-internal"), sentinel_conn)]
@@ -1348,14 +1345,14 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             "workspace_config": {},
         },
         {
-            "unit_id": "u-ro-2",
+            "unit_id": "u-private-2",
             "kind": "company",
             "owner_user_id": "owner-a",
             "created_by_user_id": "owner-a",
             "lead_analyst_user_id": "owner-a",
             "slug": "msft",
             "display_name": "Microsoft",
-            "workspace_id": "ws-ro-2",
+            "workspace_id": "ws-private-2",
             "ticker": "MSFT",
             "workspace_owner_id": "owner-a",
             "workspace_status": "active",
@@ -1443,9 +1440,9 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
         key = tuple(sorted(set(ws_ids)))
         batch_sharing_calls.append(key)
         return {
-            "ws-rw-1": {"workspace_id": "ws-rw-1", "web_access": "rw", "cos_access": "rw"},
-            "ws-ro-2": {"workspace_id": "ws-ro-2", "web_access": "ro", "cos_access": "rw"},
-            "ws-rw-3": {"workspace_id": "ws-rw-3", "web_access": "rw", "cos_access": "rw"},
+            "ws-rw-1": {"workspace_id": "ws-rw-1", "shared": True},
+            "ws-private-2": {"workspace_id": "ws-private-2", "shared": False},
+            "ws-rw-3": {"workspace_id": "ws-rw-3", "shared": True},
         }
 
     monkeypatch.setattr(local_roles, "get_user_role", create_autospec(local_roles.get_user_role, side_effect=_fake_get_role))
@@ -1461,13 +1458,13 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             return_value=(
                 {
                     "ws-rw-1": (True, True),
-                    "ws-ro-2": (True, True),
+                    "ws-private-2": (False, False),
                     "ws-rw-3": (True, True),
                     "ws-ext-4": (True, False),
                 },
                 {
                     "ws-rw-1": "rw",
-                    "ws-ro-2": "ro",
+                    "ws-private-2": "hidden",
                     "ws-rw-3": "rw",
                     "ws-ext-4": "rw",
                 },
@@ -1486,8 +1483,8 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
 
     assert by_unit["u-rw-1"]["can_unbind"] is True
     assert by_unit["u-rw-1"]["can_archive"] is True
-    assert by_unit["u-ro-2"]["can_unbind"] is False
-    assert by_unit["u-ro-2"]["can_archive"] is False
+    # A colleague's unit in an unshared workspace is not listed at all.
+    assert "u-private-2" not in by_unit
     assert by_unit["u-rw-3"]["can_unbind"] is True
     assert by_unit["u-rw-3"]["can_archive"] is True
     # External-owned bound unit is never writable by colleagues even when web_access=rw
@@ -1498,5 +1495,5 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
     assert caller_reader_calls == ["viewer-1"]
     assert batch_role_calls == [("owner-a", "owner-b", "owner-ext")]
     assert batch_reader_calls == [("owner-a", "owner-b")]
-    assert batch_sharing_calls == [("ws-ro-2", "ws-rw-1", "ws-rw-3")]
+    assert batch_sharing_calls == [("ws-private-2", "ws-rw-1", "ws-rw-3")]
     per_row_forbidden.assert_not_called()

@@ -13,7 +13,6 @@ import { TEST_SERVICE_TOKEN } from "./helpers.js";
 const SAMPLE_RUNTIME: LoadedDeploymentRuntimeCredentials = {
   revision: 3,
   webBaseUrl: "https://everflow.example.com",
-  colleagueDispatchEnabled: false,
   statusFeedback: {
     enabled: true,
     platforms: { feishu: true, discord: true, weixin: true },

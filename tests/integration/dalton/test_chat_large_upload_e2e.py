@@ -3213,7 +3213,6 @@ class TestChatLargeUploadRealInfra:
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
         monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         await set_user_role(owner["user_id"], "internal", granted_by="test")
         await set_user_role(colleague["user_id"], "internal", granted_by="test")
         get_dalton_settings.cache_clear()
@@ -4006,7 +4005,6 @@ class TestChatLargeUploadRealInfra:
 
         monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
         monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
         await set_user_role(owner["user_id"], "internal", granted_by="test")
         await set_user_role(colleague["user_id"], "internal", granted_by="test")
         get_dalton_settings.cache_clear()
@@ -5246,7 +5244,9 @@ class TestChatLargeUploadRealInfra:
 
             async def _e2e_ws_sharing(target_ws_id: str, *, conn=None):
                 del conn
-                return {"workspace_id": target_ws_id, "web_access": sharing_mode, "cos_access": "ro"}
+                is_shared = sharing_mode == "rw"
+                level = "rw" if is_shared else "hidden"
+                return {"workspace_id": target_ws_id, "shared": is_shared, "web_access": level, "cos_access": level}
 
             with (
                 patch.object(
@@ -5256,8 +5256,6 @@ class TestChatLargeUploadRealInfra:
                 ),
                 patch.object(dalton_settings, "is_dalton_supabase_auth_enabled", return_value=True),
                 patch.object(dalton_sharing, "is_dalton_supabase_auth_enabled", return_value=True),
-                patch.object(dalton_settings, "is_colleague_dispatch_enabled", return_value=False),
-                patch.object(dalton_sharing, "is_colleague_dispatch_enabled", return_value=False),
                 patch.object(dalton_sharing, "require_team_reader", side_effect=_e2e_team_reader),
                 patch.object(dalton_sharing, "get_user_tier", return_value="internal"),
                 patch.object(dalton_sharing, "classify_owner_tier", return_value="internal"),
@@ -5269,7 +5267,7 @@ class TestChatLargeUploadRealInfra:
                         x_user_id=colleague_ro["user_id"],
                         body=ws_crud.DeleteFilesRequest(paths=[ordinary_rel, rel_d]),
                     )
-                assert ro_del_exc.value.status_code == 403
+                assert ro_del_exc.value.status_code == 404
                 assert storage.object_size(key_d) == 1 * _MIB
 
                 sharing_mode = "rw"

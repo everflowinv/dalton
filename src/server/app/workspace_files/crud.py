@@ -1079,11 +1079,6 @@ async def download_workspace_file(
     workspace, _ = await reached_workspace_on_computer(workspace_id, x_user_id, need="read")
     is_shared_ws = is_holder(workspace.get("user_id"))
     is_non_owner = not is_shared_ws and workspace.get("user_id") != x_user_id
-    # The read gate stamps the caller's effective web level on the row
-    # (require_workspace_access), the same level a need="write" gate checks:
-    # an rw colleague downloads like the owner, so only a colleague without
-    # write stays under the read-only rules below.
-    is_non_owner_reader = is_non_owner and workspace.get("_caller_web_access") != "rw"
     # --- DALTON-HOOK(workspace-sharing-settings): end ---
     paths = RoutePaths.of(workspace, x_user_id)
 
@@ -1109,9 +1104,7 @@ async def download_workspace_file(
     async def live() -> Response:
         # Local, so a backup taking over after this still serves the range.
         live_range = byte_range
-        # DALTON-HOOK(team-sharing): ro colleagues never take a live Range answer;
-        # the checks inside the acquisition reject binary files with 403
-        if live_range is not None and not is_non_owner_reader:
+        if live_range is not None:
             candidate = contained_absolute_path(path, paths.work_dir, paths.previous_dirs)
             if candidate is not None and not is_text_content_type(
                 resolve_content_type(candidate.rsplit("/", 1)[-1])
@@ -1140,7 +1133,6 @@ async def download_workspace_file(
             disposition,
             sandbox_owner_id=sandbox_owner_id,
             is_non_owner=is_non_owner,
-            is_non_owner_reader=is_non_owner_reader,
         )
 
     async def backup(source: FromBackup) -> Response:
@@ -1158,7 +1150,6 @@ async def download_workspace_file(
                 request,
                 disposition,
                 is_non_owner=is_non_owner,
-                is_non_owner_reader=is_non_owner_reader,
             )
         # Bytes have no field for the marks a read carries, so a viewer is
         # told by header that these are the backup's, for a machine away.

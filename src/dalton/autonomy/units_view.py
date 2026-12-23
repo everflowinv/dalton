@@ -163,13 +163,10 @@ async def _load_colleague_workspace_state(
                 ws_id_c = str(cws.get("workspace_id") or "")
                 if not ws_id_c:
                     continue
-                web_acc = str(cws.get("web_access") or "hidden").strip().lower()
-                cos_acc = str(cws.get("cos_access") or "hidden").strip().lower()
-                colleague_access[ws_id_c] = (
-                    web_acc != "hidden",
-                    cos_acc == "rw",
-                )
-                web_levels[ws_id_c] = web_acc
+                is_shared = bool(cws.get("shared"))
+                level = "rw" if is_shared else "hidden"
+                colleague_access[ws_id_c] = (is_shared, is_shared)
+                web_levels[ws_id_c] = level
                 flat_rows.append(
                     {
                         **dict(cws),
@@ -177,7 +174,7 @@ async def _load_colleague_workspace_state(
                         "owner_user_id": str(cws.get("user_id") or member_uid),
                         "owner_name": cws.get("owner_name") or member_name,
                         "owner_email": cws.get("owner_email") or member_email,
-                        "web_access": web_acc,
+                        "shared": is_shared,
                     }
                 )
     except Exception as exc:
@@ -371,7 +368,7 @@ async def _batch_readable_workspaces(
                 continue
             try:
                 await require_workspace_access(
-                    ws, uid, channel="web", need="read", workspace=ws, conn=conn
+                    ws, uid, workspace=ws, conn=conn
                 )
                 readable.add(wid)
             except HTTPException:
@@ -676,7 +673,7 @@ async def list_unclassified_workspaces(user_id: str) -> list[dict[str, Any]]:
 
 
 async def list_bindable_workspaces(user_id: str) -> list[dict[str, Any]]:
-    """Workspaces the caller can write on web (own U colleague ``web_access='rw'``), unbound and non-duplicate."""
+    """Workspaces the caller can access (own U colleague ``shared=True``), unbound and non-duplicate."""
     own_unbound = await list_unclassified_workspaces(user_id)
     out: list[dict[str, Any]] = [
         {
@@ -694,7 +691,7 @@ async def list_bindable_workspaces(user_id: str) -> list[dict[str, Any]]:
     rw_colleague = [
         cws
         for cws in colleague_rows
-        if cws.get("web_access") == "rw"
+        if bool(cws.get("shared"))
         and not bool(cws.get("is_historical_duplicate"))
         and str(cws.get("status") or "") not in ("deleted", "unbound")
         and not bool(cws.get("is_home"))

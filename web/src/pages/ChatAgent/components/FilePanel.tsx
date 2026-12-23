@@ -353,12 +353,10 @@ function FilePanel({
   // read-only panel, or a share's, shows a file alone. Decided here once, and
   // what acts on it reads this rather than deciding again.
   const servePrefix = apiAdapter?.servePrefix;
-  // DALTON-HOOK(team-sharing): a teammate's workspace is read-only for
-  // artifact purposes whatever their web level — rw lifts file writes only,
-  // never publish/comment (the server refuses those too), and its HTML reads
-  // from the DB mirror: an rw colleague is no more the workspace's owner than
-  // a ro one, so the owner's file grant would only be refused. The owner
-  // alone (and never an external member) gets the owner access.
+  // DALTON-HOOK(team-sharing): a colleague's workspace stays read-only for
+  // artifact publish/versions and HTML reads from the sandboxed DB mirror (no
+  // owner file grant exists for their session). Non-HTML comments follow
+  // `useColleagueWorkspace`'s single write/comment gate.
   // DALTON-HOOK(external-share-guard): an external, unknown-tier, or revalidating member is
   // not granted owner artifact write/comment controls until identity is confirmed.
   const identity = useCallerIdentity();
@@ -401,8 +399,8 @@ function FilePanel({
   const commentUi = useCommentUi(onAddContext ? askAboutWords : null);
   // DALTON-HOOK(artifact-publishing-off): comments read-only (cleanup allowed) and pick mode off while artifact_publishing is off
   const commentSurface = useDaltonCommentSurface(commentUi);
-  // DALTON-HOOK(external-share-guard): single own-workspace comment gate (publish/share/auto-update stay on access.kind === 'owner')
-  const comments = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly, callerTier, readOnly: Boolean(servePrefix || readOnly || threadReadOnly || !workspaceId) }) ? commentUi : undefined;
+  // DALTON-HOOK(external-share-guard): confirmed shared internal colleagues can comment; publish/share/auto-update stay on access.kind === 'owner'
+  const comments = useCanCommentInOwnWorkspace({ isColleague: teamReadOnly && (readOnly || effectiveCallerTier === 'external'), callerTier, readOnly: Boolean(servePrefix || readOnly || threadReadOnly || !workspaceId) }) ? commentUi : undefined;
 
   const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript);
   useEffect(() => {
@@ -522,7 +520,8 @@ function FilePanel({
     workspaceId,
     tabId: activeTab.id,
     file: selectedFile,
-    commentViewer: documentFailed ? null : commentViewer(viewer, !!body),
+    // DALTON-HOOK(team-sharing): colleague HTML uses MirrorFrame with no comment bridge, so hide HTML comment button
+    commentViewer: documentFailed || (teamReadOnly && viewer === 'html') ? null : commentViewer(viewer, !!body),
     source: htmlView.source,
     active: isActive,
     readAt: readAt ?? null,
@@ -688,7 +687,8 @@ function FilePanel({
   }, [tabs, cancelPending]);
   // The person's Drive, from its root, where they have one and the panel is
   // theirs to browse from (not a share).
-  const driveLauncher: PanelLauncher | null = !readOnly && drive
+  // DALTON-HOOK(team-sharing): personal Drive and save-to-drive stay owner-only
+  const driveLauncher: PanelLauncher | null = !readOnly && !teamReadOnly && drive
     ? { key: 'drive', label: t('filePanel:tabs.drive'), icon: HardDrive, open: () => openDriveFolder('') }
     : null;
   // A workspace file copied into that Drive, from the tree's menu: the file the

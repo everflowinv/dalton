@@ -142,7 +142,6 @@ async def seeded_env(
     # never leak into subsequent tests in the same pytest session.
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
     monkeypatch.setenv(
         "INTERNAL_SERVICE_TOKEN",
         os.environ.get("INTERNAL_SERVICE_TOKEN", ""),
@@ -195,10 +194,10 @@ async def seeded_env(
                 await cur.execute(
                     """
                     INSERT INTO dalton_workspace_sharing (
-                        workspace_id, cos_access, web_access, updated_by, updated_at
+                        workspace_id, cos_access, web_access, shared, updated_by, updated_at
                     )
-                    VALUES (%s, 'rw', 'rw', %s, NOW()),
-                           (%s, 'hidden', 'hidden', %s, NOW())
+                    VALUES (%s, 'rw', 'rw', TRUE, %s, NOW()),
+                           (%s, 'hidden', 'hidden', FALSE, %s, NOW())
                     """,
                     (ws_b_shared_rw, user_b, ws_b_private, user_b),
                 )

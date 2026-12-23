@@ -1045,8 +1045,6 @@ async def _recheck_operator_authorization_in_tx(
                     await require_workspace_access(
                         dict(locked_ws_row),
                         effective_actor_id,
-                        channel="web",
-                        need="read" if actor_is_pm else "write",
                         conn=sql_conn,
                     )
                 except (HTTPException, ColleagueAccessRevokedError):
@@ -1068,8 +1066,6 @@ async def _recheck_operator_authorization_in_tx(
                 await require_workspace_access(
                     dict(locked_ws_row),
                     effective_actor_id,
-                    channel="web",
-                    need="write",
                     conn=sql_conn,
                 )
             except (HTTPException, ColleagueAccessRevokedError):
@@ -1636,9 +1632,7 @@ async def schedule_dalton_automation_helper(
     if resolved_action == "list":
         if ws_id_str and ws_id_str.lower() != "home":
             try:
-                ws_row = await verify_workspace_access(
-                    ws_id_str, user_id, need="read", channel="web"
-                )
+                ws_row = await verify_workspace_access(ws_id_str, user_id)
             except ColleagueAccessRevokedError as exc:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
             ws_id: str | None = ws_id_str
@@ -1653,12 +1647,7 @@ async def schedule_dalton_automation_helper(
             is_home_target = True
         else:
             try:
-                ws_row = await verify_workspace_access(
-                    ws_id_str,
-                    user_id,
-                    need="read" if caller_is_pm else "write",
-                    channel="web",
-                )
+                ws_row = await verify_workspace_access(ws_id_str, user_id)
             except ColleagueAccessRevokedError as exc:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
             ws_id = ws_id_str
@@ -1680,13 +1669,6 @@ async def schedule_dalton_automation_helper(
                             detail="External member workspace cannot be modified.",
                         )
                 unit_probe = await get_active_unit_by_workspace(ws_id, conn=conn)
-                if unit_probe is None:
-                    try:
-                        ws_row = await verify_workspace_access(
-                            ws_id_str, user_id, need="write", channel="web"
-                        )
-                    except ColleagueAccessRevokedError as exc:
-                        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     # Timezone the caller actually named; ``tz`` adds the deployment default for creation.
     # An update without one must keep the stored timezone, not reset it to the default.
@@ -1881,9 +1863,7 @@ async def schedule_dalton_automation_helper(
                     task_owner = probe_lead
                 else:
                     try:
-                        await verify_workspace_access(
-                            ws_id, user_id, need="write", channel="web"
-                        )
+                        await verify_workspace_access(ws_id, user_id)
                     except ColleagueAccessRevokedError as exc:
                         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

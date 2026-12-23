@@ -7,10 +7,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import type { OfferedPacks } from '@/packs/offered';
 // Circular with sections.ts (which re-exports this file); both are only called at render time.
 import { asSection, settingAt, type Section } from '../../sections';
-import {
-  canShowDaltonCosSharingCard,
-  type DaltonSettingVisibilityContext,
-} from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 import { canShowDaltonHomeTeamMemoryCard } from './DaltonHomeTeamMemoryCard';
 import { canShowDaltonInviteAdminCard } from './DaltonInvitesCard';
 import { canShowDaltonMembersCard } from '@/lib/dalton/budgetSettings';
@@ -88,7 +85,6 @@ export function canShowDaltonArtifactCommentSettings(
 }
 
 export {
-  canShowDaltonCosSharingCard,
   canShowDaltonHomeTeamMemoryCard,
   canShowDaltonInviteAdminCard,
   canShowDaltonMembersCard,

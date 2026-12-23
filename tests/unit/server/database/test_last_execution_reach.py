@@ -1053,10 +1053,9 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         )
         sq.commit()
 
-        # Case 1: sharing + colleague dispatch enabled -> owner's colleague thread is readable.
+        # Case 1: unshared colleague workspace (shared=False) -> strips colleague thread link and falls back to ws_a1.
         monkeypatch.setattr(sharing_mod, "_sharing_auth_enabled", lambda: True)
         monkeypatch.setattr(sharing_mod, "_multiuser_auth_enabled", lambda: True)
-        monkeypatch.setattr(sharing_mod, "is_colleague_dispatch_enabled", lambda: True)
         monkeypatch.setattr(
             sharing_mod,
             "require_team_reader",
@@ -1072,14 +1071,12 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
             "classify_owner_tier",
             create_autospec(sharing_mod.classify_owner_tier, return_value="internal"),
         )
-        monkeypatch.setattr(
-            sharing_mod,
-            "get_workspace_sharing",
-            create_autospec(
-                sharing_mod.get_workspace_sharing,
-                return_value={"web_access": "hidden", "cos_access": "hidden"},
-            ),
+        orig_get_ws_sharing = sharing_mod.get_workspace_sharing
+        ws_sharing_mock = create_autospec(
+            orig_get_ws_sharing,
+            return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
         )
+        monkeypatch.setattr(sharing_mod, "get_workspace_sharing", ws_sharing_mock)
 
         with (
             patch("src.server.database.automation_executions.get_db_connection", new=get_conn),
@@ -1096,10 +1093,10 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         session_by_id = {r["automation_execution_id"]: r for r in session_rows}
         comp_a_by_id = {r["automation_execution_id"]: r for r in comp_a_rows}
 
-        # Caller-owned thread in live colleague workspace keeps colleague's real workspace_id (not rewritten to ws_a1).
-        assert session_by_id[exec_colleague_run]["workspace_id"] == ids["ws_other_priv"]
-        assert session_by_id[exec_colleague_run]["conversation_thread_id"] == colleague_thread
-        assert comp_a_by_id[exec_colleague_run]["workspace_id"] == ids["ws_other_priv"]
+        # Unshared colleague workspace strips caller's thread link and falls back to ws_a1 (no creator shortcut).
+        assert session_by_id[exec_colleague_run]["workspace_id"] == ids["ws_a1"]
+        assert session_by_id[exec_colleague_run]["conversation_thread_id"] is None
+        assert comp_a_by_id[exec_colleague_run]["workspace_id"] == ids["ws_a1"]
         # Reused thread belonging to other in other's private workspace strips thread link and falls back to ws_a1.
         assert session_by_id[exec_reused_other]["workspace_id"] == ids["ws_a1"]
         assert session_by_id[exec_reused_other]["conversation_thread_id"] is None
@@ -1110,17 +1107,16 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         # Colleague's computer never becomes reachable via owner's computer token.
         assert comp_other_rows == []
 
-        # Case 2 (O1/Q1): colleague dispatch disabled + hidden colleague workspace ->
-        # strips colleague thread link and does not expose ws_other_priv.
-        monkeypatch.setattr(sharing_mod, "is_colleague_dispatch_enabled", lambda: False)
+        # Case 2: shared colleague workspace (shared=True) -> caller's colleague thread is readable.
+        ws_sharing_mock.return_value = {"shared": True, "web_access": "rw", "cos_access": "rw"}
         with (
             patch("src.server.database.automation_executions.get_db_connection", new=get_conn),
             patch("src.server.database.pool.get_db_connection", new=get_conn),
         ):
-            hidden_rows, _ = await exec_db.list_executions(ids["owner"], limit=50)
-        hidden_by_id = {r["automation_execution_id"]: r for r in hidden_rows}
-        assert hidden_by_id[exec_colleague_run]["workspace_id"] == ids["ws_a1"]
-        assert hidden_by_id[exec_colleague_run]["conversation_thread_id"] is None
+            shared_rows, _ = await exec_db.list_executions(ids["owner"], limit=50)
+        shared_by_id = {r["automation_execution_id"]: r for r in shared_rows}
+        assert shared_by_id[exec_colleague_run]["workspace_id"] == ids["ws_other_priv"]
+        assert shared_by_id[exec_colleague_run]["conversation_thread_id"] == colleague_thread
     finally:
         sq.close()
 

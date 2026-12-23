@@ -330,7 +330,7 @@ async def astream_agent_workflow(
     # stand-in while the machine Home lives on can't be reached, else the
     # thread's own. The thread, its admission and its records stay Home's.
     runs_in = route.runs_in
-    # DALTON-HOOK(colleague-dispatch): resolve workspace owner B and tail-turn / origin-channel metadata
+    # DALTON-HOOK(colleague-dispatch): resolve workspace owner B and origin-channel metadata
     workspace_owner_id = str(
         (extra_configurable or {}).get("workspace_owner_id")
         or (run_metadata or {}).get("workspace_owner_id")
@@ -344,11 +344,10 @@ async def astream_agent_workflow(
 
     sanitize_turn_watchlist_context(
         request,
-        own_data=not identity.shared,
+        own_data=identity.own_data,  # DALTON-HOOK(multi-sender): drop personal watchlist once thread has other senders
         user_id=user_id,
         workspace_owner_id=workspace_owner_id,
     )
-    tail_turn_no_new_work = bool((run_metadata or {}).get("tail_turn_no_new_work"))
     origin_channel = str((run_metadata or {}).get("origin_channel") or "web")
     start_time = time.time()
     handler = None
@@ -520,7 +519,7 @@ async def astream_agent_workflow(
                         request, dispatched=dispatched, steerable=steerable
                     ),
                     artifact_comments=request.artifact_comments,
-                    shared=identity.shared,
+                    shared=identity.checks_senders,  # DALTON-HOOK(multi-sender)
                     written_by=written_by,
                     checked_computer_id=request.checked_computer_id,
                     turn_sender_token=request.turn_sender_token,  # DALTON-HOOK(account-defaults)
@@ -1098,11 +1097,6 @@ async def astream_agent_workflow(
                     ),
                     runs_in=home.moved_off,
                 )
-                # DALTON-HOOK(colleague-dispatch): promote to tail_turn_no_new_work when START lock re-check admitted a tail turn after revocation
-                if getattr(run_handle, "tail_turn_no_new_work", False):
-                    tail_turn_no_new_work = True
-                    if isinstance(run_metadata, dict):
-                        run_metadata["tail_turn_no_new_work"] = True
                 upload_claims.mark_admitted()
                 await comments.admitted()
         if not is_checkpoint_replay:
@@ -1332,7 +1326,7 @@ async def astream_agent_workflow(
         # agent build mounts the workspace's memory off it, the post-turn
         # reconcile materialises that folder's skills, and the run's own task
         # binds it for the path layer.
-        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id and tail_turn_no_new_work to agent build
+        # DALTON-HOOK(colleague-dispatch): pass workspace_owner_id to agent build
         inputs = await AgentInputs.read(
             session,
             identity=identity,
@@ -1435,7 +1429,6 @@ async def astream_agent_workflow(
             hitl_resume=bool(request.hitl_response),
             latest_attempt=prior.latest,
         ) or bool(report_continuation)  # DALTON-HOOK(report-continuation): a continued report run keeps automation_report
-        # DALTON-HOOK(colleague-dispatch): strip Task/schedule_wakeup on post-revocation tail turn
         with bind_catalog_snapshot(_graph_snap) if _graph_snap is not None else nullcontext():
             agent_graph = await build_agent_graph_with_session(
                 session=session,
@@ -1466,11 +1459,6 @@ async def astream_agent_workflow(
                         run_id=run_id,
                         turn_index=run_handle.turn_index,
                     )
-                ),
-                **(
-                    {"tail_turn_no_new_work": True}
-                    if tail_turn_no_new_work
-                    else {}
                 ),
                 is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
                 turn_context=turn_context,
@@ -1755,7 +1743,6 @@ async def astream_agent_workflow(
                 else {}
             ),
             **({"dalton_unattended_turn": True} if _is_unattended_for_subagents else {}),
-            **({"tail_turn_no_new_work": True} if tail_turn_no_new_work else {}),
             **(
                 {"has_personal_integration_data": True}
                 if thread_is_personal_private

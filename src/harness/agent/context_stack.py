@@ -135,7 +135,7 @@ def build_context_middleware(
             is_cross_user=is_cross_user,  # DALTON-HOOK(colleague-access)
             turn_cli_available=turn_cli_available,  # DALTON-HOOK(computer-cli-guard)
         ),
-        tail=RowCarrierMiddleware(),
+        tail=RowCarrierMiddleware(shared=shared),  # DALTON-HOOK(multi-sender)
     )
 
 

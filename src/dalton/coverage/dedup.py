@@ -564,8 +564,6 @@ async def _check_workspace_readable(
         await sharing_mod.require_workspace_access(
             ws_id,
             uid,
-            channel=channel,
-            need="read",
             workspace=dict(workspace),
             conn=conn,
         )

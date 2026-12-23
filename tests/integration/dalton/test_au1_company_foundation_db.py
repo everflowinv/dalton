@@ -1659,7 +1659,6 @@ async def test_channels_endpoints_reject_company_identity_and_preserve_human_flo
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", svc_token)
     monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", svc_token)
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1")
 
     human_uid = "u-chan-human"
     colleague_uid = "u-chan-colleague"

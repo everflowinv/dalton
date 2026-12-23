@@ -219,9 +219,8 @@ export interface Workspace {
    *  order reads this, falling back to `updated_at`, which a rename, pin or
    *  reorder also bumps. */
   last_activity_at?: string | null;
-  // DALTON-HOOK(colleague-dispatch): effective web access level and master switch for colleague workspace
-  effective_web_access?: 'owner' | 'rw' | 'ro' | 'thread_only' | string | null;
-  colleague_dispatch_enabled?: boolean | null;
+  // DALTON-HOOK(colleague-sharing): whether the requesting user may write to this workspace
+  can_write?: boolean | null;
   // DALTON-HOOK(colleague-access): read-only auto-publish pause flag & CAS token for PublishDialog
   auto_publish_paused?: boolean;
   auto_publish_pause_token?: string | null;

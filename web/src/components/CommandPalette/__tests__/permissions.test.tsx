@@ -2,8 +2,9 @@
 // DALTON-HOOK(external-share-guard): external member isolation for colleague workspaces/threads
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { queryOptions } from '@tanstack/react-query';
+import { QueryClient, queryOptions } from '@tanstack/react-query';
 import { renderWithProviders } from '@/test/utils';
+import { queryKeys } from '@/lib/queryKeys';
 import { clientOs } from '@/lib/clientOs';
 import type { Workspace } from '@/types/api';
 import { CommandPaletteProvider } from '../CommandPaletteProvider';
@@ -16,16 +17,14 @@ const state = vi.hoisted(() => ({
   teamData: {
     members: [],
     caller_tier: 'internal' as 'admin' | 'internal' | 'external',
-    colleague_dispatch_enabled: true,
   } as {
     members: Array<{
       user_id: string;
       email: string;
       display_name: string;
-      workspaces: Array<{ workspace_id: string; user_id: string; owner_name: string; owner_email: string; name: string; web_access?: 'rw' | 'ro' | 'hidden'; status?: string }>;
+      workspaces: Array<{ workspace_id: string; user_id: string; owner_name: string; owner_email: string; name: string; shared?: boolean; status?: string }>;
     }>;
     caller_tier?: 'admin' | 'internal' | 'external';
-    colleague_dispatch_enabled?: boolean;
   } | undefined,
   teamLoading: false,
   wsDetails: {} as Record<string, Workspace>,
@@ -93,7 +92,7 @@ vi.mock('@/hooks/useCallerIdentity', () => ({
       isTeamCredentialsShared: true,
       canManageCredentials: isAdmin,
       isPm: isAdmin,
-      colleagueSharingEnabled: Boolean(state.teamData?.colleague_dispatch_enabled ?? true),
+      colleagueSharingEnabled: true,
     };
     return {
       ...snapshot,
@@ -113,6 +112,23 @@ vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', () => ({
     isLoading: state.teamLoading,
     isFetching: state.teamLoading,
   }),
+  // DALTON-HOOK(colleague-sharing): mirror useColleagueWorkspace detail/error/tier state for CommandPalette permission tests
+  useColleagueWorkspace: (workspaceId: string | null | undefined) => {
+    const ws = workspaceId ? state.wsDetails[workspaceId] : undefined;
+    const ownerId = ws?.user_id ?? null;
+    const isColleague = Boolean(ownerId && state.user?.user_id && ownerId !== state.user.user_id);
+    const tier = state.teamData?.caller_tier;
+    const isInternal = tier === 'admin' || tier === 'internal';
+    const isUnavailable = isColleague && (!isInternal || (ws as { can_write?: boolean } | undefined)?.can_write !== true);
+    return {
+      isColleague,
+      isUnavailable,
+      accessLost: isColleague && (ws as { can_write?: boolean } | undefined)?.can_write === false,
+      canComment: !isUnavailable,
+      ownerName: null,
+      ownerEmail: null,
+    };
+  },
 }));
 vi.mock('@/components/Sidebar/useChatRoute', () => ({
   useChatRoute: () => ({
@@ -211,16 +227,15 @@ beforeEach(() => {
         email: 'colleague@dalton.test',
         display_name: 'Colleague',
         workspaces: [
-          { workspace_id: 'ws-colleague-ro', user_id: 'u-colleague', owner_name: 'Colleague', owner_email: 'colleague@dalton.test', name: 'Colleague RO', web_access: 'ro', status: 'running' },
+          { workspace_id: 'ws-colleague-shared', user_id: 'u-colleague', owner_name: 'Colleague', owner_email: 'colleague@dalton.test', name: 'Colleague Shared', shared: true, status: 'running' },
         ],
       },
     ],
     caller_tier: 'internal',
-    colleague_dispatch_enabled: true,
   };
   state.recentThreads = [
     { thread_id: 't-own', title: 'Own Thread', workspace_id: 'ws-own', thread_user_id: 'u-self', updated_at: '2026-11-10T00:00:00Z' },
-    { thread_id: 't-colleague', title: 'Colleague Thread', workspace_id: 'ws-colleague-ro', user_id: 'u-colleague', workspace_owner_id: 'u-colleague', updated_at: '2026-11-11T00:00:00Z' },
+    { thread_id: 't-colleague', title: 'Colleague Thread', workspace_id: 'ws-colleague-shared', user_id: 'u-colleague', workspace_owner_id: 'u-colleague', updated_at: '2026-11-11T00:00:00Z' },
   ];
   state.workspaceThreads = {};
   state.searchThreads = [];
@@ -231,10 +246,17 @@ afterEach(() => {
 });
 
 function openPalette() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  for (const [id, ws] of Object.entries(state.wsDetails)) {
+    queryClient.setQueryData(queryKeys.workspaces.detail(id), ws);
+  }
   renderWithProviders(
     <CommandPaletteProvider>
       <div />
     </CommandPaletteProvider>,
+    { queryClient },
   );
   fireEvent.keyDown(document.activeElement ?? window, {
     key: 'k',
@@ -264,18 +286,17 @@ describe('CommandPalette permissions & loading gate', () => {
     });
   });
 
-  it('disables/hides create actions when viewing a read-only colleague workspace', async () => {
-    state.currentWorkspaceId = 'ws-colleague-ro';
-    state.wsDetails['ws-colleague-ro'] = {
-      workspace_id: 'ws-colleague-ro',
+  it('disables/hides create actions when viewing a colleague workspace where access is revoked (can_write: false)', async () => {
+    state.currentWorkspaceId = 'ws-colleague-shared';
+    state.wsDetails['ws-colleague-shared'] = {
+      workspace_id: 'ws-colleague-shared',
       user_id: 'u-colleague',
-      name: 'Colleague RO',
+      name: 'Colleague Shared',
       status: 'running',
       is_home: false,
       created_at: '',
       updated_at: '',
-      effective_web_access: 'ro',
-      colleague_dispatch_enabled: true,
+      can_write: false,
     } as unknown as Workspace;
 
     openPalette();
@@ -349,15 +370,24 @@ describe('CommandPalette permissions & loading gate', () => {
                 owner_name: 'Colleague',
                 owner_email: 'colleague@dalton.test',
                 name: 'Colleague RW',
-                web_access: 'rw',
+                shared: true,
                 status: 'running',
               },
             ],
           },
         ],
         caller_tier: 'internal',
-        colleague_dispatch_enabled: true,
       };
+      state.wsDetails['ws-colleague-rw'] = {
+        workspace_id: 'ws-colleague-rw',
+        user_id: 'u-colleague',
+        name: 'Colleague RW',
+        status: 'running',
+        is_home: false,
+        created_at: '',
+        updated_at: '',
+        can_write: true,
+      } as unknown as Workspace;
       // Real backend SQL for getRecentThreads never returns colleague-owned threads.
       state.recentThreads = [
         { thread_id: 't-own', title: 'Own Thread', workspace_id: 'ws-own', thread_user_id: 'u-self', updated_at: '2026-11-10T00:00:00Z' },
@@ -410,7 +440,7 @@ describe('CommandPalette permissions & loading gate', () => {
       ];
     });
 
-    it('hides Ask after drilling down into rw colleague workspace and Tab-scoping into a colleague thread', async () => {
+    it('shows Ask after drilling down into shared colleague workspace and Tab-scoping into a colleague thread', async () => {
       openPalette();
       const dialog = await screen.findByRole('dialog');
       const input = within(dialog).getByRole('combobox');
@@ -437,10 +467,12 @@ describe('CommandPalette permissions & loading gate', () => {
       });
 
       fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'follow up' } });
-      expect(within(dialog).queryByText(/Ask “follow up”|提问“follow up”/i)).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(dialog).getByText(/Ask “follow up”|提问“follow up”/i)).toBeInTheDocument();
+      });
     });
 
-    it('hides Ask when Tab-scoping into a colleague thread returned by server search', async () => {
+    it('shows Ask when Tab-scoping into a shared colleague thread returned by server search', async () => {
       openPalette();
       const dialog = await screen.findByRole('dialog');
       const input = within(dialog).getByRole('combobox');
@@ -458,7 +490,9 @@ describe('CommandPalette permissions & loading gate', () => {
       });
 
       fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'follow up' } });
-      expect(within(dialog).queryByText(/Ask “follow up”|提问“follow up”/i)).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(dialog).getByText(/Ask “follow up”|提问“follow up”/i)).toBeInTheDocument();
+      });
     });
 
     it('shows Ask inside own thread drilled down in an rw colleague workspace', async () => {
@@ -516,7 +550,7 @@ describe('CommandPalette permissions & loading gate', () => {
       });
     });
 
-    it('conservatively hides Ask in a colleague workspace thread when owner is unknown', async () => {
+    it('shows Ask in a shared colleague workspace thread even when thread owner is not in search hit', async () => {
       openPalette();
       const dialog = await screen.findByRole('dialog');
       const input = within(dialog).getByRole('combobox');
@@ -534,7 +568,9 @@ describe('CommandPalette permissions & loading gate', () => {
       });
 
       fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'follow up' } });
-      expect(within(dialog).queryByText(/Ask “follow up”|提问“follow up”/i)).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(dialog).getByText(/Ask “follow up”|提问“follow up”/i)).toBeInTheDocument();
+      });
     });
   });
 });

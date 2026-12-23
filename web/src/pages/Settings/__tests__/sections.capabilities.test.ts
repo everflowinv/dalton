@@ -37,8 +37,6 @@ describe('Settings sections & search capability gating', () => {
     callerTier: 'admin',
     canInvite: true,
     isPm: true,
-    colleagueDispatchEnabled: true,
-    cosSharingLoaded: true,
     discordChannelsAdmin: true,
     capabilities: CORE_DEFAULT_CAPABILITY_SET,
   };

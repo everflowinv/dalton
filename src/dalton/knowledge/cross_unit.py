@@ -329,7 +329,7 @@ async def actor_can_write_workspace(user_id: str, workspace_id: str) -> bool:
     from src.dalton.sharing import OwnerTierUnavailable
 
     try:
-        await verify_workspace_access(workspace_id, user_id, need="write", channel="cos")
+        await verify_workspace_access(workspace_id, user_id)
     except OwnerTierUnavailable:
         raise
     except HTTPException as exc:
@@ -896,7 +896,7 @@ async def referencer_can_read_owner(target_workspace_id: str, owner_workspace_id
         reader = str((target or {}).get("user_id") or "").strip()
         if not reader:
             return False
-        await require_workspace_access(owner_workspace_id, reader, channel="cos", need="read")
+        await require_workspace_access(owner_workspace_id, reader)
     except Exception as exc:
         logger.info(
             "[DALTON_CROSS_UNIT] %s cannot read models of %s; values omitted: %s",

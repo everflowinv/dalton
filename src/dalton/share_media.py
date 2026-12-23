@@ -1421,8 +1421,6 @@ async def _verify_viewer_thread_read(thread_id: str, viewer_id: str) -> None:
         await require_thread_access(
             thread_id,
             viewer_id,
-            channel="web",
-            need="read",
             owner_id=owner_id or None,
             workspace_owner_id=thread.get("workspace_owner_id"),
             workspace_id=thread.get("workspace_id"),

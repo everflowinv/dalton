@@ -20,7 +20,7 @@ import {
   type DaltonInviteStatus,
   type DaltonInviteTier,
 } from '@/pages/Settings/utils/daltonApi';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 import {
   DaltonActionConfirmButton,
   DaltonInlineNotice,

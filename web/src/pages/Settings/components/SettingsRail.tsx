@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { isNotFoundError } from '@/api/errors'; // DALTON-HOOK(external-share-guard)
 import { useCallerIdentity, type UseCallerIdentityOptions } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(settings-section)
 import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(standalone-core)
 import { useHasPersonalIntegrations } from '@/lib/dalton/personalIntegrationsApi'; // DALTON-HOOK(personal-integrations)
@@ -15,10 +14,7 @@ import type { OfferedPacks } from '@/packs/offered';
 import { isImeComposing } from '@/lib/ime';
 import { matchesAllWords, queryWords } from '@/lib/textMatch';
 // DALTON-HOOK(settings-section): filter searchable Dalton settings by live card visibility
-import {
-  useUserCosSharingQuery,
-  type DaltonSettingVisibilityContext,
-} from '../panels/dalton/DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from '../panels/dalton/visibilityContext';
 // DALTON-HOOK(standalone-core): import capability-aware settingLabelKey for rendered search titles
 import { GROUPS, SECTIONS, portalIndex, searchableSettings, sectionOffered, settingLabelKey, settingSearchText, type SettingEntry, type SettingsView } from '../sections';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
@@ -121,10 +117,6 @@ export function useDaltonSettingsVisibility(
   // DALTON-HOOK(artifact-comments-gate): forward artifactCommentsEnabled to hide comment settings & search entries when publishing is off
   const { capabilities, isLoading: capabilitiesLoading, hasCapability, artifactCommentsEnabled } = useCapabilities();
   const identity = useCallerIdentity(identityOptions);
-  const { data, error: cosSharingError } = useUserCosSharingQuery(
-    identity.isInternal && hasCapability('colleague_sharing'),
-  );
-  const cosSharingNotFound = isNotFoundError(cosSharingError);
   // DALTON-HOOK(weixin-multi-account): delegate external WeChat entry visibility to Dalton hook
   const weixinAllowExternal = useWeixinExternalVisibility(identity.isExternal, hasCapability);
   // DALTON-HOOK(personal-integrations): keep Integrations section visible when historical personal connections exist
@@ -138,8 +130,6 @@ export function useDaltonSettingsVisibility(
     callerTier: effectiveTier,
     callerTierPending: identity.status === 'loading',
     callerTierError: identity.status === 'error',
-    colleagueDispatchEnabled: cosSharingNotFound ? false : data?.colleague_dispatch_enabled,
-    cosSharingLoaded: data !== undefined || cosSharingNotFound,
     discordChannelsAdmin: identity.isAdmin,
     weixinAllowExternal,
     hasPersonalIntegrations,

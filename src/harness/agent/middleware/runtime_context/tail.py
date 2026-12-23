@@ -38,6 +38,10 @@ class RowCarrierMiddleware(AgentMiddleware):
     pins is the true tail of the request.
     """
 
+    def __init__(self, *, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
+        super().__init__()
+        self._shared = shared
+
     def wrap_model_call(
         self,
         request: ModelRequest,
@@ -58,7 +62,7 @@ class RowCarrierMiddleware(AgentMiddleware):
         model = getattr(request, "model", None)
         try:
             shape = resolve_carrier(model)
-            composed = compose_request(original, shape)
+            composed = compose_request(original, shape, strip_personal=self._shared)  # DALTON-HOOK(multi-sender)
         except Exception:  # noqa: BLE001 - context is never worth failing a turn for
             logger.warning(
                 "[Envelope] composing the request failed; sending it as it arrived",

@@ -7,6 +7,7 @@ import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { userSessionStorage } from '@/lib/userStorage';
 import { threadDetailQuery } from '../utils/threadQueries';
 import { useThreadFieldSave } from './useThreadFieldSave';
+import { useThreadWriteAccess } from '@/lib/dalton/useThreadWriteAccess'; // DALTON-HOOK(colleague-sharing)
 
 /** Per thread, for the session: closing the offer answers it for that thread,
  *  wherever the thread is open next. Its running out answers nothing. */
@@ -15,6 +16,7 @@ const OFFER_CLOSED_PREFIX = 'thread-subagents-offer-closed:';
 interface UseThreadSubagentsOptions {
   /** The view's thread; `__default__` until the first send creates one. */
   threadId: string | null | undefined;
+  workspaceId?: string | null; // DALTON-HOOK(colleague-sharing)
   /**
    * The navigation whose first send creates the thread, with the pick that
    * send carries, which the new row does not hold until then. A new chat's
@@ -45,15 +47,17 @@ interface UseThreadSubagentsOptions {
  * make that side the default, once the row holds the flip, shown while the
  * thread stays there.
  */
-export function useThreadSubagents({ threadId, landing = null }: UseThreadSubagentsOptions) {
+export function useThreadSubagents({ threadId, workspaceId = null, landing = null }: UseThreadSubagentsOptions) {
   const { t } = useTranslation();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const liveThreadId = threadId && threadId !== '__default__' ? threadId : null;
 
-  const { data: thread } = useQuery({
+  const { data: thread, isError: threadError } = useQuery({
     ...threadDetailQuery(liveThreadId ?? ''),
     enabled: !!liveThreadId,
   });
+  const writeAccess = useThreadWriteAccess({ workspaceId, liveThreadId, thread, threadError }); // DALTON-HOOK(colleague-sharing)
+  const readOnly = Boolean(liveThreadId && writeAccess.status !== 'writable'); // DALTON-HOOK(colleague-sharing)
   const fallback = readSubagentsDefault(preferences);
   // The default the user chose, once read, which the offer is measured
   // against. Before that the fallback is what no preference means, a default
@@ -118,11 +122,12 @@ export function useThreadSubagents({ threadId, landing = null }: UseThreadSubage
   useEffect(() => {
     if (shownBeforeRef.current === null && liveThreadId) createdRef.current = liveThreadId;
     shownBeforeRef.current = liveThreadId;
-    if (!liveThreadId || createdRef.current !== liveThreadId || rowValue === null) return;
+    if (!liveThreadId || readOnly) return; // DALTON-HOOK(colleague-sharing)
+    if (createdRef.current !== liveThreadId || rowValue === null) return;
     createdRef.current = null;
     if (held === null) return;
     void save({ threadId: liveThreadId, value: held, before: null });
-  }, [held, liveThreadId, rowValue, save]);
+  }, [held, liveThreadId, readOnly, rowValue, save]);
 
   // Which thread the composer shows now, for a save that lands after a move.
   const shownThreadRef = useRef(liveThreadId);
@@ -132,6 +137,7 @@ export function useThreadSubagents({ threadId, landing = null }: UseThreadSubage
 
   /** Resolves false only when this flip's own save failed. */
   const setAllowed = useCallback((next: boolean): Promise<boolean> => {
+    if (readOnly) return Promise.resolve(false); // DALTON-HOOK(colleague-sharing)
     const before = held;
     setHeld(next);
     const closedForThread = !!liveThreadId
@@ -149,7 +155,7 @@ export function useThreadSubagents({ threadId, landing = null }: UseThreadSubage
       if (saved && offerable && shownThreadRef.current === liveThreadId) setOffered(next);
       return saved;
     });
-  }, [held, liveThreadId, offerClosed, save]);
+  }, [held, liveThreadId, readOnly, offerClosed, save]);
 
   const closeOffer = useCallback(() => {
     setOfferClosed(true);
@@ -170,5 +176,5 @@ export function useThreadSubagents({ threadId, landing = null }: UseThreadSubage
     ? offered
     : null;
 
-  return { allowed, toSend, setAllowed, offer, closeOffer, expireOffer };
+  return { allowed, toSend, setAllowed, readOnly, offer, closeOffer, expireOffer }; // DALTON-HOOK(colleague-sharing)
 }

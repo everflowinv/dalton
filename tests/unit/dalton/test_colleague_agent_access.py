@@ -491,6 +491,7 @@ class TestColleagueWorkspaceTool:
                         "user_id": "user-c",
                         "name": "C Both",
                         "status": "stopped",
+                        "shared": True,
                         "cos_access": "ro",
                         "owner_name": "Carol",
                         "updated_at": ts_c,
@@ -501,6 +502,7 @@ class TestColleagueWorkspaceTool:
                         "user_id": "user-c",
                         "name": "C RW",
                         "status": "running",
+                        "shared": True,
                         "cos_access": "rw",
                         "owner_name": "Carol",
                         "last_activity_at": ts_rw,
@@ -511,6 +513,7 @@ class TestColleagueWorkspaceTool:
                         "user_id": "user-c",
                         "name": "C Only A",
                         "status": "running",
+                        "shared": True,
                         "cos_access": "rw",
                         "owner_name": "Carol",
                         "config": {},
@@ -531,6 +534,7 @@ class TestColleagueWorkspaceTool:
                     "user_id": "user-a",
                     "name": "A Shared",
                     "status": "running",
+                    "shared": True,
                     "cos_access": "ro",
                     "owner_name": "Alice",
                     "last_activity_at": ts_a,
@@ -541,6 +545,7 @@ class TestColleagueWorkspaceTool:
                     "user_id": "user-c",
                     "name": "C Both",
                     "status": "stopped",
+                    "shared": True,
                     "cos_access": "rw",
                     "owner_name": "Carol",
                     "updated_at": ts_c,
@@ -551,6 +556,7 @@ class TestColleagueWorkspaceTool:
                     "user_id": "user-c",
                     "name": "C RW",
                     "status": "running",
+                    "shared": True,
                     "cos_access": "rw",
                     "owner_name": "Carol",
                     "last_activity_at": ts_rw,
@@ -594,14 +600,13 @@ class TestColleagueWorkspaceTool:
         payload = _cmd_payload(cmd)
         assert payload["success"] is True
         by_id = {r["workspace_id"]: r for r in payload["workspaces"]}
-        # Only intersection: ws-shared-ab, ws-c-both (stopped preserved!), and ws-c-rw
+        # Only intersection: ws-shared-ab, ws-c-both (stopped preserved!), and ws-c-rw (all rw under single-switch rule)
         assert set(by_id.keys()) == {"ws-shared-ab", "ws-c-both", "ws-c-rw"}
-        # Stricter access taken & read_only reflects effective access level accurately
-        assert by_id["ws-shared-ab"]["access"] == "ro"
-        assert by_id["ws-shared-ab"]["read_only"] is True
+        assert by_id["ws-shared-ab"]["access"] == "rw"
+        assert by_id["ws-shared-ab"]["read_only"] is False
         assert by_id["ws-shared-ab"]["last_activity_at"] == ts_a.isoformat()
-        assert by_id["ws-c-both"]["access"] == "ro"
-        assert by_id["ws-c-both"]["read_only"] is True
+        assert by_id["ws-c-both"]["access"] == "rw"
+        assert by_id["ws-c-both"]["read_only"] is False
         assert by_id["ws-c-both"]["status"] == "stopped"
         assert by_id["ws-c-both"]["last_activity_at"] == ts_c.isoformat()
         assert by_id["ws-c-rw"]["access"] == "rw"
@@ -717,40 +722,6 @@ class TestColleagueWorkspaceTool:
         assert payload["success"] is expect_ok
         if not expect_ok:
             assert payload["error"] == "workspace not found"
-
-    @pytest.mark.asyncio
-    async def test_dual_verify_write_hidden_vs_readonly(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        orig_verify_ws = cw_mod.verify_workspace_owner
-        # One side hidden + one side ro -> unified not found
-        async def _v_mixed(wid: str, uid: str, tcid: str, *, need: str = "read", owner_only: bool = False):
-            if uid == "u-a":
-                return sec_commands_mod.error_command("该工作区对你只读", tcid)
-            return sec_commands_mod.error_command("workspace not found", tcid)
-
-        monkeypatch.setattr(
-            cw_mod,
-            "verify_workspace_owner",
-            create_autospec(orig_verify_ws, side_effect=_v_mixed),
-        )
-        cmd1 = await cw_mod._dual_verify_workspace("ws-t", ["u-a", "u-b"], "tc", need="write")
-        assert cmd1 is not None and _cmd_payload(cmd1)["error"] == "workspace not found"
-
-        # Both readable, one side ro -> read-only message
-        async def _v_ro(wid: str, uid: str, tcid: str, *, need: str = "read", owner_only: bool = False):
-            if uid == "u-a":
-                return sec_commands_mod.error_command("该工作区对你只读", tcid)
-            return None
-
-        monkeypatch.setattr(
-            cw_mod,
-            "verify_workspace_owner",
-            create_autospec(orig_verify_ws, side_effect=_v_ro),
-        )
-        cmd2 = await cw_mod._dual_verify_workspace("ws-t", ["u-a", "u-b"], "tc", need="write")
-        assert cmd2 is not None and "只读" in _cmd_payload(cmd2)["error"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1164,32 +1135,13 @@ class TestKnowledgeToolsRoleScope:
         assert "ERROR" in res_other and "只能更新当前工作区" in res_other
         verify_spy.assert_not_called()
 
-        # 2) Cross-user turn on W_cur does NOT skip via already_admitted; checks origin_channel="web"
-        with pytest.raises(HTTPException) as exc_info:
-            await _invoke_tool(
-                k_update,
-                {"doc": "thesis", "ops": [], "reason": "test"},
-                config={
-                    "configurable": {
-                        "user_id": "u-a",
-                        "workspace_id": "ws-cur",
-                        "turn_admitted_workspace_id": "ws-cur",
-                        "workspace_owner_id": "u-b",
-                        "origin_channel": "web",
-                    }
-                },
-            )
-        assert exc_info.value.status_code == 403
-        assert verify_spy.await_args_list[0].args == ("ws-cur", "u-a")
-        assert verify_spy.await_args_list[0].kwargs == {"need": "write", "channel": "web"}
-
-        # 2b) Non-readable 403 on write (both write and read 403) unifies to 404 Workspace not found
+        # 2) Cross-user turn on W_cur does NOT skip via already_admitted; checks verify_workspace_access without channel
         monkeypatch.setattr(
             kt_mod,
             "verify_workspace_access",
             create_autospec(
                 orig_verify_access,
-                side_effect=HTTPException(status_code=403, detail="Forbidden"),
+                side_effect=HTTPException(status_code=404, detail="Workspace not found"),
             ),
         )
         with pytest.raises(HTTPException) as exc_404:
@@ -1202,12 +1154,36 @@ class TestKnowledgeToolsRoleScope:
                         "workspace_id": "ws-cur",
                         "turn_admitted_workspace_id": "ws-cur",
                         "workspace_owner_id": "u-b",
-                        "origin_channel": "web",
                     }
                 },
             )
         assert exc_404.value.status_code == 404
         assert exc_404.value.detail == "Workspace not found"
+
+        # 2b) Legacy 403 on write also unifies to 404 Workspace not found
+        monkeypatch.setattr(
+            kt_mod,
+            "verify_workspace_access",
+            create_autospec(
+                orig_verify_access,
+                side_effect=HTTPException(status_code=403, detail="Forbidden"),
+            ),
+        )
+        with pytest.raises(HTTPException) as exc_404_b:
+            await _invoke_tool(
+                k_update,
+                {"doc": "thesis", "ops": [], "reason": "test"},
+                config={
+                    "configurable": {
+                        "user_id": "u-a",
+                        "workspace_id": "ws-cur",
+                        "turn_admitted_workspace_id": "ws-cur",
+                        "workspace_owner_id": "u-b",
+                    }
+                },
+            )
+        assert exc_404_b.value.status_code == 404
+        assert exc_404_b.value.detail == "Workspace not found"
 
         # 3) Same for knowledge_append_verdict
         res_v_other_msg = await _invoke_tool(
@@ -1226,10 +1202,10 @@ class TestKnowledgeToolsRoleScope:
         assert "ERROR" in res_v_other and "只能更新当前工作区" in res_v_other
 
         # 4) Cross-workspace knowledge_read checks BOTH A and B, wraps untrusted content, and unifies 403 -> 404
-        seen_reads: list[tuple[str, str, str]] = []
+        seen_reads: list[tuple[str, str]] = []
 
-        async def _verify_read(ws_id: str, uid: str, *, need: str = "read", channel: str = "cos"):
-            seen_reads.append((ws_id, uid, channel))
+        async def _verify_read(ws_id: str, uid: str, **_kwargs: Any):
+            seen_reads.append((ws_id, uid))
             return {"workspace_id": ws_id}
 
         monkeypatch.setattr(
@@ -1274,7 +1250,6 @@ class TestKnowledgeToolsRoleScope:
                 "workspace_id": "ws-cur",
                 "turn_admitted_workspace_id": "ws-cur",
                 "workspace_owner_id": "u-b",
-                "origin_channel": "cos",
                 "run_id": "run-kr-1",
             }
         }
@@ -1285,9 +1260,9 @@ class TestKnowledgeToolsRoleScope:
         assert _UNTRUSTED_WRAPPER_RE.match(out) is not None
         inner = out.split("---\n", 1)[1].rsplit("\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>", 1)[0]
         assert json.loads(inner)["ok"] is True
-        assert ("ws-cur", "u-a", "cos") in seen_reads
-        assert ("ws-target", "u-a", "cos") in seen_reads
-        assert ("ws-target", "u-b", "cos") in seen_reads
+        assert ("ws-cur", "u-a") in seen_reads
+        assert ("ws-target", "u-a") in seen_reads
+        assert ("ws-target", "u-b") in seen_reads
 
         # Same-workspace knowledge_read stays raw unwrapped JSON
         out_same = await k_read.ainvoke(

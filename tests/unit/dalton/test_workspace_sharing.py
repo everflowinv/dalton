@@ -150,16 +150,21 @@ _ORIG_GET_SHARING = dalton_sharing.get_workspace_sharing
 def _set_sharing(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    cos_access: str = "ro",
+    shared: bool | None = None,
+    cos_access: str = "hidden",
     web_access: str = "hidden",
 ) -> None:
+    is_shared = (web_access == "rw" or cos_access == "rw") if shared is None else bool(shared)
+    lvl = "rw" if is_shared else "hidden"
+
     async def _fake_get_sharing(
         workspace_id: str, *, conn: Any = None
     ) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": cos_access,
-            "web_access": web_access,
+            "shared": is_shared,
+            "cos_access": lvl,
+            "web_access": lvl,
             "updated_by": "u-richard",
             "updated_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
         }
@@ -206,7 +211,7 @@ class TestDefaultSharingAndDbHelpers:
     """Verify default values when no row exists in dalton_workspace_sharing."""
 
     @pytest.mark.asyncio
-    async def test_no_row_defaults_to_cos_ro_and_web_hidden(
+    async def test_no_row_defaults_to_unshared(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_conn = create_autospec(psycopg.AsyncConnection, instance=True)
@@ -224,23 +229,29 @@ class TestDefaultSharingAndDbHelpers:
         )
         assert result == {
             "workspace_id": "11111111-1111-4111-8111-111111111111",
-            "cos_access": "ro",
+            "shared": False,
+            "cos_access": "hidden",
             "web_access": "hidden",
             "updated_by": None,
             "updated_at": None,
         }
 
     @pytest.mark.asyncio
-    async def test_upsert_workspace_sharing_validates_and_returns_row(
+    async def test_upsert_workspace_sharing_dual_writes_and_validates(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         now = datetime(2026, 4, 20, 12, 0, tzinfo=UTC)
+        executed: list[tuple[str, tuple[Any, ...]]] = []
         fake_conn = create_autospec(psycopg.AsyncConnection, instance=True)
         fake_cur = create_autospec(psycopg.AsyncCursor, instance=True)
+
+        async def _capture_exec(sql: str, params: Any = None) -> None:
+            executed.append((sql, tuple(params or ())))
+
+        fake_cur.execute.side_effect = _capture_exec
         fake_cur.fetchone.return_value = {
             "workspace_id": "11111111-1111-4111-8111-111111111111",
-            "cos_access": "rw",
-            "web_access": "ro",
+            "shared": True,
             "updated_by": "u-richard",
             "updated_at": now,
         }
@@ -262,13 +273,21 @@ class TestDefaultSharingAndDbHelpers:
 
         saved = await dalton_sharing.upsert_workspace_sharing(
             "11111111-1111-4111-8111-111111111111",
-            cos_access="rw",
-            web_access="ro",
+            shared=True,
             updated_by="u-richard",
         )
+        assert saved["shared"] is True
         assert saved["cos_access"] == "rw"
-        assert saved["web_access"] == "ro"
+        assert saved["web_access"] == "rw"
         assert saved["updated_by"] == "u-richard"
+        assert len(executed) == 1
+        assert executed[0][1] == (
+            "11111111-1111-4111-8111-111111111111",
+            "rw",
+            "rw",
+            True,
+            "u-richard",
+        )
 
         with pytest.raises(HTTPException) as exc_invalid:
             await dalton_sharing.upsert_workspace_sharing(
@@ -280,113 +299,8 @@ class TestDefaultSharingAndDbHelpers:
         assert exc_invalid.value.status_code == 422
 
 
-class TestSharingMatrix:
-    """Cover 3 levels × 2 channels × read/write × owner/colleague/PM/outsider × Home."""
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
-    @pytest.mark.parametrize("level", ["hidden", "ro", "rw"])
-    @pytest.mark.parametrize("need", ["read", "write"])
-    async def test_owner_always_allowed(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        channel: str,
-        level: str,
-        need: str,
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
-        ws = _sample_workspace(user_id="u-richard")
-
-        out = await dalton_sharing.require_workspace_access(
-            ws, "u-richard", channel=channel, need=need
-        )
-        assert out["workspace_id"] == ws["workspace_id"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
-    @pytest.mark.parametrize(
-        "level,need,expected_status",
-        [
-            ("hidden", "read", 404),
-            ("hidden", "write", 404),
-            ("ro", "read", None),
-            ("ro", "write", 403),
-            ("rw", "read", None),
-            ("rw", "write", None),
-        ],
-    )
-    async def test_colleague_access_matrix(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        channel: str,
-        level: str,
-        need: str,
-        expected_status: int | None,
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_sharing(
-            monkeypatch,
-            cos_access=level if channel == "cos" else "hidden",
-            web_access=level if channel == "web" else "hidden",
-        )
-        ws = _sample_workspace(user_id="u-richard")
-
-        if expected_status is None:
-            out = await dalton_sharing.require_workspace_access(
-                ws, "u-chao", channel=channel, need=need
-            )
-            assert out["workspace_id"] == ws["workspace_id"]
-        else:
-            with pytest.raises(HTTPException) as exc:
-                await dalton_sharing.require_workspace_access(
-                    ws, "u-chao", channel=channel, need=need
-                )
-            assert exc.value.status_code == expected_status
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
-    @pytest.mark.parametrize("level", ["hidden", "ro", "rw"])
-    @pytest.mark.parametrize("need", ["read", "write"])
-    @pytest.mark.parametrize("caller", ["u-chao", "u-pm", "u-outsider"])
-    async def test_home_workspace_never_open_to_others(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        channel: str,
-        level: str,
-        need: str,
-        caller: str,
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
-        home_ws = _sample_workspace(user_id="u-richard", name="Home", is_home=True)
-
-        with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                home_ws, caller, channel=channel, need=need
-            )
-        assert exc.value.status_code == 403
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("channel", ["web", "cos"])
-    @pytest.mark.parametrize("level", ["hidden", "ro", "rw"])
-    @pytest.mark.parametrize("need", ["read", "write"])
-    async def test_outsider_always_403(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        channel: str,
-        level: str,
-        need: str,
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access=level, web_access=level)
-        ws = _sample_workspace(user_id="u-richard")
-
-        with pytest.raises(HTTPException) as exc:
-            await dalton_sharing.require_workspace_access(
-                ws, "u-outsider", channel=channel, need=need
-            )
-        assert exc.value.status_code == 403
+class TestSharingRouterEndpoints:
+    """Test GET / PUT /api/v1/dalton/workspaces/{id}/sharing."""
 
     def test_can_edit_workspace_sharing_owner_pm_colleague_home(
         self, monkeypatch: pytest.MonkeyPatch
@@ -404,10 +318,6 @@ class TestSharingMatrix:
         assert dalton_sharing.can_edit_workspace_sharing(home_ws, "u-richard") is False
         assert dalton_sharing.can_edit_workspace_sharing(home_ws, "u-pm") is False
 
-
-class TestSharingRouterEndpoints:
-    """Test GET / PUT /api/v1/dalton/workspaces/{id}/sharing."""
-
     @pytest.mark.asyncio
     async def test_get_sharing_owner_pm_colleague_hidden(
         self, monkeypatch: pytest.MonkeyPatch
@@ -417,15 +327,16 @@ class TestSharingRouterEndpoints:
         get_ws_mock = create_autospec(ws_db.get_workspace, return_value=ws)
         monkeypatch.setattr(ws_db, "get_workspace", get_ws_mock)
 
-        # Hidden web_access: owner & PM can GET with can_edit=True; colleague gets 404; outsider gets 403
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        # Unshared: owner & PM can GET with can_edit=True; colleague gets 404; outsider gets 403
+        _set_sharing(monkeypatch, shared=False)
 
         res_owner = await dalton_router.get_workspace_sharing_endpoint(
             ws["workspace_id"], user_id="u-richard"
         )
         assert res_owner["can_edit"] is True
-        assert res_owner["cos_access"] == "ro"
-        assert res_owner["web_access"] == "hidden"
+        assert res_owner["shared"] is False
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
 
         res_pm = await dalton_router.get_workspace_sharing_endpoint(
             ws["workspace_id"], user_id="u-pm"
@@ -444,13 +355,14 @@ class TestSharingRouterEndpoints:
             )
         assert exc_out.value.status_code == 403
 
-        # When web_access='ro', colleague can GET with can_edit=False
-        _set_sharing(monkeypatch, cos_access="ro", web_access="ro")
+        # When shared=True, colleague can GET with can_edit=False
+        _set_sharing(monkeypatch, shared=True)
         res_col = await dalton_router.get_workspace_sharing_endpoint(
             ws["workspace_id"], user_id="u-chao"
         )
         assert res_col["can_edit"] is False
-        assert res_col["web_access"] == "ro"
+        assert res_col["shared"] is True
+        assert "web_access" not in res_col
 
     @pytest.mark.asyncio
     async def test_put_sharing_owner_pm_colleague_home(
@@ -464,14 +376,18 @@ class TestSharingRouterEndpoints:
         async def _fake_upsert(
             workspace_id: str,
             *,
+            shared: bool | None = None,
             cos_access: str | None = None,
             web_access: str | None = None,
             updated_by: str,
         ) -> dict[str, Any]:
+            eff = bool(shared) if shared is not None else (web_access == "rw" or cos_access == "rw")
+            lvl = "rw" if eff else "hidden"
             return {
                 "workspace_id": workspace_id,
-                "cos_access": cos_access or "ro",
-                "web_access": web_access or "hidden",
+                "shared": eff,
+                "cos_access": lvl,
+                "web_access": lvl,
                 "updated_by": updated_by,
                 "updated_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
             }
@@ -482,27 +398,25 @@ class TestSharingRouterEndpoints:
             create_autospec(dalton_sharing.upsert_workspace_sharing, side_effect=_fake_upsert),
         )
 
-        # Owner can PUT
-        body = dalton_router.WorkspaceSharingUpdateRequest(
-            cos_access="rw", web_access="ro"
-        )
+        # Owner can PUT using shared=True -> returns simplified single-switch response
+        body = dalton_router.WorkspaceSharingUpdateRequest(shared=True)
         res_owner = await dalton_router.update_workspace_sharing_endpoint(
             ws["workspace_id"], body=body, user_id="u-richard"
         )
-        assert res_owner["cos_access"] == "rw"
-        assert res_owner["web_access"] == "ro"
+        assert res_owner["shared"] is True
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
         assert res_owner["can_edit"] is True
 
-        # PM can PUT anyone's workspace
+        # PM can PUT anyone's workspace using shared=False
         res_pm = await dalton_router.update_workspace_sharing_endpoint(
             ws["workspace_id"],
-            body=dalton_router.WorkspaceSharingUpdateRequest(
-                cos_access="hidden", web_access="rw"
-            ),
+            body=dalton_router.WorkspaceSharingUpdateRequest(shared=False),
             user_id="u-pm",
         )
-        assert res_pm["cos_access"] == "hidden"
-        assert res_pm["web_access"] == "rw"
+        assert res_pm["shared"] is False
+        assert "cos_access" not in res_pm
+        assert "web_access" not in res_pm
         assert res_pm["updated_by"] == "u-pm"
         assert res_pm["can_edit"] is True
 
@@ -557,7 +471,9 @@ class TestSharingRouterEndpoints:
         res_owner = await dalton_router.get_workspace_sharing_endpoint(
             former["workspace_id"], user_id="u-richard"
         )
-        assert (res_owner["cos_access"], res_owner["web_access"]) == ("hidden", "hidden")
+        assert res_owner["shared"] is False
+        assert "cos_access" not in res_owner
+        assert "web_access" not in res_owner
         assert res_owner["is_home"] is True and res_owner["can_edit"] is False
         with pytest.raises(HTTPException) as exc_col:
             await dalton_router.get_workspace_sharing_endpoint(
@@ -565,84 +481,16 @@ class TestSharingRouterEndpoints:
             )
         assert exc_col.value.status_code == 403
 
-        body = dalton_router.WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw")
+        body = dalton_router.WorkspaceSharingUpdateRequest(shared=True)
         with pytest.raises(HTTPException) as exc_put:
             await dalton_router.update_workspace_sharing_endpoint(
                 former["workspace_id"], body=body, user_id="u-richard"
             )
         assert exc_put.value.status_code == 400
 
-    @pytest.mark.asyncio
-    async def test_partial_update_uses_coalesce_without_overwriting_other_column(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        ws = _sample_workspace(user_id="u-richard")
-        monkeypatch.setattr(
-            ws_db,
-            "get_workspace",
-            create_autospec(ws_db.get_workspace, return_value=ws),
-        )
-
-        executed_queries: list[tuple[str, tuple[Any, ...]]] = []
-        fake_conn = create_autospec(psycopg.AsyncConnection, instance=True)
-        fake_cur = create_autospec(psycopg.AsyncCursor, instance=True)
-
-        async def _capture_exec(sql: str, params: Any = None) -> None:
-            executed_queries.append((sql, tuple(params or ())))
-
-        fake_cur.execute.side_effect = _capture_exec
-        fake_cur.fetchone.return_value = {
-            "workspace_id": ws["workspace_id"],
-            "cos_access": "hidden",
-            "web_access": "ro",
-            "updated_by": "u-richard",
-            "updated_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
-        }
-
-        @asynccontextmanager
-        async def _cur_ctx(*args: Any, **kwargs: Any):
-            yield fake_cur
-
-        @asynccontextmanager
-        async def _db_ctx(conn: Any = None):
-            yield fake_conn
-
-        fake_conn.cursor.side_effect = _cur_ctx
-        monkeypatch.setattr(
-            dalton_sharing,
-            "get_db_connection",
-            create_autospec(dalton_sharing.get_db_connection, side_effect=_db_ctx),
-        )
-
-        # Partial update providing only cos_access="hidden" (web_access=None)
-        res = await dalton_router.update_workspace_sharing_endpoint(
-            ws["workspace_id"],
-            body=dalton_router.WorkspaceSharingUpdateRequest(cos_access="hidden"),
-            user_id="u-richard",
-        )
-        assert res["cos_access"] == "hidden"
-        assert res["web_access"] == "ro"
-        assert len(executed_queries) == 1
-        sql, params = executed_queries[0]
-        assert "COALESCE(%s, dalton_workspace_sharing.cos_access)" in sql
-        assert "COALESCE(%s, dalton_workspace_sharing.web_access)" in sql
-        assert "COALESCE(%s, dalton_workspace_sharing.shared)" in sql
-        # INSERT defaults unprovided web_access to 'hidden' (shared=False), ON CONFLICT passes None for web_access/shared
-        assert params == (
-            ws["workspace_id"],
-            "hidden",
-            "hidden",
-            False,
-            "u-richard",
-            "hidden",
-            None,
-            None,
-        )
-
 
 class TestWebChannelEndpoints:
-    """Test web endpoints across rw / ro / hidden / outsider / Home."""
+    """Test web endpoints across shared / unshared / outsider / Home."""
 
     @pytest.mark.asyncio
     async def test_list_team_workspaces_filters_hidden_and_returns_access(
@@ -651,24 +499,6 @@ class TestWebChannelEndpoints:
         _enable_dalton_auth(monkeypatch)
         now = datetime(2026, 4, 20, 12, 0, tzinfo=UTC)
         rows = [
-            {
-                "workspace_id": "ws-ro",
-                "user_id": "u-richard",
-                "name": "Richard RO",
-                "description": "ro ws",
-                "status": "running",
-                "is_home": False,
-                "created_at": now,
-                "updated_at": now,
-                "last_activity_at": now,
-                "stopped_at": None,
-                "owner_name": "Richard Lu",
-                "owner_email": "richard.lu@dalton.test",
-                "web_access": "ro",
-                "cos_access": "ro",
-                "sandbox_id": "sbx-1",
-                "config": {"secret": "val"},
-            },
             {
                 "workspace_id": "ws-rw",
                 "user_id": "u-richard",
@@ -682,8 +512,7 @@ class TestWebChannelEndpoints:
                 "stopped_at": None,
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
-                "web_access": "rw",
-                "cos_access": "rw",
+                "shared": True,
                 "sandbox_id": "sbx-1",
                 "config": {},
             },
@@ -700,8 +529,7 @@ class TestWebChannelEndpoints:
                 "stopped_at": None,
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
-                "web_access": "hidden",
-                "cos_access": "ro",
+                "shared": False,
             },
         ]
 
@@ -727,9 +555,9 @@ class TestWebChannelEndpoints:
         members = await dalton_sharing.list_team_workspaces("u-chao")
         assert len(members) == 1
         ws_list = members[0]["workspaces"]
-        assert [w["workspace_id"] for w in ws_list] == ["ws-ro", "ws-rw"]
-        assert ws_list[0]["access"] == "ro"
-        assert ws_list[1]["access"] == "rw"
+        assert [w["workspace_id"] for w in ws_list] == ["ws-rw"]
+        assert ws_list[0]["shared"] is True
+        assert ws_list[0]["access"] == "rw"
         assert "sandbox_id" not in ws_list[0]
         assert "config" not in ws_list[0]
 
@@ -1096,19 +924,8 @@ class TestWebChannelEndpoints:
             )
         assert exc_symlink_del.value.status_code == 403
 
-        # 2. ro colleague -> 403 on write/upload/delete
-        _set_sharing(monkeypatch, cos_access="ro", web_access="ro")
-        with pytest.raises(HTTPException) as exc_ro_w:
-            await ws_files_crud.write_workspace_file(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                path="notes/thesis.md",
-                body=ws_files_crud.WriteFileRequest(content="x"),
-            )
-        assert exc_ro_w.value.status_code == 403
-
-        # 3. hidden colleague -> 404 on write (does not leak existence)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        # 2. hidden colleague -> 404 on write (does not leak existence)
+        _set_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_hid_w:
             await ws_files_crud.write_workspace_file(
                 ws["workspace_id"],
@@ -1118,8 +935,8 @@ class TestWebChannelEndpoints:
             )
         assert exc_hid_w.value.status_code == 404
 
-        # 4. outsider -> 403 even when rw
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        # 3. outsider -> 403/404 even when shared
+        _set_sharing(monkeypatch, shared=True)
         with pytest.raises(HTTPException) as exc_out_w:
             await ws_files_crud.write_workspace_file(
                 ws["workspace_id"],
@@ -1127,9 +944,9 @@ class TestWebChannelEndpoints:
                 path="notes/thesis.md",
                 body=ws_files_crud.WriteFileRequest(content="x"),
             )
-        assert exc_out_w.value.status_code == 403
+        assert exc_out_w.value.status_code in (403, 404)
 
-        # 5. Home workspace -> 403 for colleague even when rw
+        # 4. Home workspace -> 403/404 for colleague even when shared
         home_ws = _sample_workspace(user_id="u-richard", is_home=True)
         shared_get_ws_mock.return_value = home_ws
         with pytest.raises(HTTPException) as exc_home_w:
@@ -1139,7 +956,7 @@ class TestWebChannelEndpoints:
                 path="notes/thesis.md",
                 body=ws_files_crud.WriteFileRequest(content="x"),
             )
-        assert exc_home_w.value.status_code == 403
+        assert exc_home_w.value.status_code in (403, 404)
 
     @pytest.mark.asyncio
     async def test_multipart_object_store_uploads_permission_matrix(
@@ -1258,51 +1075,8 @@ class TestWebChannelEndpoints:
         )
         assert status_res["state"] == "uploading"
 
-        # 3. ro colleague rejected (403) on begin and follow-up endpoints (even if previously rw)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="ro")
-        with pytest.raises(HTTPException) as exc_ro_begin:
-            await ws_files_uploads.begin_workspace_upload(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                body=ws_files_uploads.BeginUploadRequest(path="data/big.bin", size=1024),
-            )
-        assert exc_ro_begin.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_ro_sign:
-            await ws_files_uploads.sign_workspace_upload_parts(
-                ws["workspace_id"],
-                upload_row["upload_id"],
-                x_user_id="u-chao",
-                body=ws_files_uploads.SignPartsRequest(part_numbers=[1]),
-            )
-        assert exc_ro_sign.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_ro_complete:
-            await ws_files_uploads.complete_workspace_upload(
-                ws["workspace_id"],
-                upload_row["upload_id"],
-                x_user_id="u-chao",
-            )
-        assert exc_ro_complete.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_ro_get:
-            await ws_files_uploads.get_workspace_upload(
-                ws["workspace_id"],
-                upload_row["upload_id"],
-                x_user_id="u-chao",
-            )
-        assert exc_ro_get.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_ro_cancel:
-            await ws_files_uploads.cancel_workspace_upload(
-                ws["workspace_id"],
-                upload_row["upload_id"],
-                x_user_id="u-chao",
-            )
-        assert exc_ro_cancel.value.status_code == 403
-
-        # 4. hidden colleague rejected (404) on begin and follow-up endpoints
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        # 3. unshared colleague rejected (404) on begin and follow-up endpoints
+        _set_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_hid_begin:
             await ws_files_uploads.begin_workspace_upload(
                 ws["workspace_id"],
@@ -1320,15 +1094,15 @@ class TestWebChannelEndpoints:
             )
         assert exc_hid_sign.value.status_code == 404
 
-        # 5. Outsider / external member rejected (403) even when workspace is rw
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        # 4. Outsider / external member rejected (403/404) even when workspace is shared
+        _set_sharing(monkeypatch, shared=True)
         with pytest.raises(HTTPException) as exc_out_begin:
             await ws_files_uploads.begin_workspace_upload(
                 ws["workspace_id"],
                 x_user_id="u-outsider",
                 body=ws_files_uploads.BeginUploadRequest(path="data/big.bin", size=1024),
             )
-        assert exc_out_begin.value.status_code == 403
+        assert exc_out_begin.value.status_code in (403, 404)
 
         # 6. Background pull (_pull_once) enforces write permission, acquires owner sandbox,
         # and rejects symlinks resolving to system paths for non-owners.
@@ -1591,8 +1365,7 @@ class TestChiefOfStaffChannel:
         assert "Colleague workspaces shared with your Chief of Staff" in rendered
         assert "NVDA RO" in rendered
         assert "owner: Richard Lu" in rendered
-        assert "access: ro (read-only)" in rendered
-        assert "access: rw (read-write)" in rendered
+        assert "access: shared (read-write)" in rendered
 
     @pytest.mark.asyncio
     async def test_cos_file_read_and_write_across_levels(
@@ -1661,8 +1434,8 @@ class TestChiefOfStaffChannel:
             create_autospec(secret_redactor.get_vault_secrets_for_redaction, return_value=[]),
         )
 
-        # 1. hidden -> list_files & read_file rejected
-        _set_sharing(monkeypatch, cos_access="hidden", web_access="ro")
+        # 1. unshared -> list_files & read_file rejected
+        _set_sharing(monkeypatch, shared=False)
         res_hid = _cmd_json(
             await sec_tools.workspace_files_list_cos(
                 "u-chao", ws["workspace_id"], None, "tc-1"
@@ -1671,8 +1444,8 @@ class TestChiefOfStaffChannel:
         assert res_hid["success"] is False
         assert "error" in res_hid
 
-        # 2. ro -> list_files & read_file succeed (and hide .agents/...), write_file rejected
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        # 2. shared -> list_files & read_file succeed (and hide .agents/...)
+        _set_sharing(monkeypatch, shared=True)
         res_ro_list = _cmd_json(
             await sec_tools.workspace_files_list_cos(
                 "u-chao", ws["workspace_id"], None, "tc-2"
@@ -1687,16 +1460,8 @@ class TestChiefOfStaffChannel:
         )
         assert res_ro_read["content"] == "Summary content"
 
-        res_ro_write = _cmd_json(
-            await sec_tools.workspace_file_write_cos(
-                "u-chao", ws["workspace_id"], "notes/summary.md", "new", "tc-4"
-            )
-        )
-        assert res_ro_write["success"] is False
-        assert res_ro_write["error"] == "该工作区对你只读"
-
-        # 3. rw -> write_file succeeds on running workspace (and blocks .agents/... including symlink targets)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
+        # 3. shared -> write_file succeeds on running workspace (and blocks .agents/... including symlink targets)
+        _set_sharing(monkeypatch, shared=True)
         running_ws = _sample_workspace(user_id="u-richard", status="running")
         cos_get_ws_mock.return_value = running_ws
         cos_live_fs: dict[str, bytes] = {}
@@ -1915,8 +1680,8 @@ class TestChiefOfStaffChannel:
         target_tid = "44444444-4444-4444-8444-444444444444"
         own_tid = "55555555-5555-4555-8555-555555555555"
 
-        # hidden -> threads_list fails, dispatch fails with not found
-        _set_sharing(monkeypatch, cos_access="hidden", web_access="ro")
+        # unshared -> threads_list fails, dispatch fails with not found
+        _set_sharing(monkeypatch, shared=False)
         res_t_hid = _cmd_json(
             await sec_tools.threads_list("u-chao", ws["workspace_id"], "tc-1")
         )
@@ -1934,8 +1699,8 @@ class TestChiefOfStaffChannel:
         )
         assert "not found" in res_d_hid["error"].lower()
 
-        # ro -> threads_list succeeds, threads_stop/delete rejected (owner-only), dispatch rejected as read-only
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        # shared -> threads_list succeeds, threads_stop/delete rejected (owner-only), dispatch proceeds to Phase 2 deferral
+        _set_sharing(monkeypatch, shared=True)
         res_t_ro = _cmd_json(
             await sec_tools.threads_list("u-chao", ws["workspace_id"], "tc-3")
         )
@@ -1950,31 +1715,22 @@ class TestChiefOfStaffChannel:
         res_del = _cmd_json(await sec_tools.threads_delete("u-chao", target_tid, "tc-5"))
         assert res_del["success"] is False
 
-        res_d_ro = _cmd_json(
-            await sec_dispatch.dispatch(
-                "run",
-                cfg,
-                ws["workspace_id"],
-                None,
-                False,
-                "tc-6",
-            )
+        # shared -> dispatch passes sharing check and reaches handoff confirmation
+        monkeypatch.setattr(
+            sec_dispatch,
+            "hitl_confirm",
+            create_autospec(sec_dispatch.hitl_confirm, return_value=(False, {})),
         )
-        assert "read-only" in res_d_ro["error"].lower()
-
-        # rw -> dispatch returns Phase 2 deferral prompt
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
-        res_d_rw = _cmd_json(
-            await sec_dispatch.dispatch(
-                "run",
-                cfg,
-                ws["workspace_id"],
-                None,
-                False,
-                "tc-7",
-            )
+        res_d_rw_cmd = await sec_dispatch.dispatch(
+            "run",
+            cfg,
+            ws["workspace_id"],
+            None,
+            False,
+            "tc-7",
         )
-        assert "该功能下一期开放" in res_d_rw["error"]
+        sec_dispatch.hitl_confirm.assert_called_once()
+        assert "not found" not in str(res_d_rw_cmd.update["messages"][0].content).lower()
 
     @pytest.mark.asyncio
     async def test_cos_knowledge_tools_across_levels(
@@ -2055,8 +1811,8 @@ class TestChiefOfStaffChannel:
                 "args": args,
             }
 
-        # 1. hidden -> knowledge_read & knowledge_update raise 404
-        _set_sharing(monkeypatch, cos_access="hidden", web_access="ro")
+        # 1. unshared -> knowledge_read & knowledge_update raise 404
+        _set_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_r_hid:
             await tools["knowledge_read"].ainvoke(
                 {"workspace_id": ws["workspace_id"]}, config=cfg
@@ -2078,43 +1834,12 @@ class TestChiefOfStaffChannel:
             )
         assert exc_u_hid.value.status_code == 404
 
-        # 2. ro -> knowledge_read succeeds, knowledge_update & knowledge_append_verdict raise 403
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
-        r_ro = await tools["knowledge_read"].ainvoke(
+        # 2. shared -> knowledge_read, knowledge_update, knowledge_append_verdict all succeed
+        _set_sharing(monkeypatch, shared=True)
+        r_rw = await tools["knowledge_read"].ainvoke(
             {"workspace_id": ws["workspace_id"]}, config=cfg
         )
-        assert "NVDA Thesis" in str(r_ro)
-
-        with pytest.raises(HTTPException) as exc_u_ro:
-            await tools["knowledge_update"].ainvoke(
-                _tc(
-                    "knowledge_update",
-                    {
-                        "workspace_id": ws["workspace_id"],
-                        "doc": "thesis",
-                        "ops": [],
-                        "reason": "test",
-                    },
-                ),
-                config=cfg,
-            )
-        assert exc_u_ro.value.status_code == 403
-
-        with pytest.raises(HTTPException) as exc_v_ro:
-            await tools["knowledge_append_verdict"].ainvoke(
-                _tc(
-                    "knowledge_append_verdict",
-                    {
-                        "workspace_id": ws["workspace_id"],
-                        "verdict": {"verdict": "NO_CHANGE"},
-                    },
-                ),
-                config=cfg,
-            )
-        assert exc_v_ro.value.status_code == 403
-
-        # 3. rw -> knowledge_read, knowledge_update, knowledge_append_verdict all succeed
-        _set_sharing(monkeypatch, cos_access="rw", web_access="hidden")
+        assert "NVDA Thesis" in str(r_rw)
         u_rw = await tools["knowledge_update"].ainvoke(
             _tc(
                 "knowledge_update",

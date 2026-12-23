@@ -188,7 +188,7 @@ async def get_skills(
         from src.dalton.sharing import require_workspace_access
 
         shared = await require_workspace_access(
-            workspace_id, user_id, channel="web", need="read"
+            workspace_id, user_id
         )
         read_user_id = str(shared["user_id"])
         # --- DALTON-HOOK(team-sharing): end ---
@@ -438,7 +438,7 @@ async def _skill_folder(
         from src.dalton.sharing import require_workspace_access
 
         shared = await require_workspace_access(
-            workspace_id, user_id, channel="web", need="read"
+            workspace_id, user_id
         )
         effective_user_id = str(shared["user_id"])
         # --- DALTON-HOOK(team-sharing): end ---

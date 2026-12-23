@@ -584,7 +584,7 @@ def build_ingest_company_wiki_tool(
 
         try:
             if not _turn_admitted_workspace(config, workspace_id):
-                await verify_workspace_access(workspace_id, user_id)
+                await verify_workspace_access(workspace_id, user_id, owner_only=True)
         except HTTPException as exc:
             return f"ERROR: {exc.detail}"
         except Exception as exc:

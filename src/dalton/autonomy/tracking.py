@@ -269,7 +269,7 @@ async def resolve_workspace_id_by_ticker_any_owner(
             if not ws:
                 continue
             await require_workspace_access(
-                ws, caller, channel="cos", need="read", workspace=ws
+                ws, caller, workspace=ws
             )
             return ws_id
         except Exception:
@@ -1075,7 +1075,7 @@ async def _filter_rows_by_viewer_web_read(
         readable = cache.get(r_ws)
         if readable is None:
             try:
-                await require_workspace_access(r_ws, viewer, channel="web", need="read")
+                await require_workspace_access(r_ws, viewer)
                 readable = True
             except Exception:
                 readable = False
@@ -1169,7 +1169,7 @@ async def get_tracking_status(
                 from src.dalton.sharing import require_workspace_access
 
                 await require_workspace_access(
-                    ws_id, effective_viewer, channel="web", need="read"
+                    ws_id, effective_viewer
                 )
             sector_rows = await _load_sector_automations(
                 uid,
@@ -1212,7 +1212,7 @@ async def get_tracking_status(
     if effective_viewer and is_coverage_units_enabled():
         from src.dalton.sharing import require_workspace_access
 
-        await require_workspace_access(ws_id, effective_viewer, channel="web", need="read")
+        await require_workspace_access(ws_id, effective_viewer)
         company_rows = await _filter_rows_by_viewer_web_read(
             company_rows,
             current_workspace_id=ws_id,
@@ -1260,7 +1260,7 @@ async def _enable_sector_tracking(
     if effective_viewer and is_coverage_units_enabled():
         from src.dalton.sharing import require_workspace_access
 
-        await require_workspace_access(ws_id, effective_viewer, channel="web", need="read")
+        await require_workspace_access(ws_id, effective_viewer)
     unit = sector["unit"]
     slug = str(unit.get("slug") or "").strip()
     unit_id = str(unit.get("unit_id") or "").strip()
@@ -1451,7 +1451,7 @@ async def _disable_sector_tracking(
     if effective_viewer and is_coverage_units_enabled():
         from src.dalton.sharing import require_workspace_access
 
-        await require_workspace_access(ws_id, effective_viewer, channel="web", need="read")
+        await require_workspace_access(ws_id, effective_viewer)
     unit = sector["unit"]
     slug = str(unit.get("slug") or "").strip()
     unit_id = str(unit.get("unit_id") or "").strip()
@@ -1625,7 +1625,7 @@ async def enable_tracking(
                 from src.dalton.sharing import require_workspace_access
 
                 await require_workspace_access(
-                    ws_id, effective_viewer, channel="web", need="read"
+                    ws_id, effective_viewer
                 )
             resolved_tier = await resolve_default_tier(ticker, tier, user_id=uid, conn=conn)
 
@@ -2019,7 +2019,7 @@ async def disable_tracking(
                     from src.dalton.sharing import require_workspace_access
 
                     await require_workspace_access(
-                        ws_id, effective_viewer, channel="web", need="read"
+                        ws_id, effective_viewer
                     )
                 resolved_tier = await resolve_default_tier(ticker, user_id=uid, conn=conn)
                 unit_id_for_specs: str | None = None

@@ -1050,11 +1050,8 @@
       "probeEmbeddingInvalidResponse": "接口可达，但返回体缺少有效向量数据，请核对模型与端点配置。",
       "llmCatalogUnavailableBadge": "目录暂时不可用",
       "llmCatalogUnavailableNotice": "团队模型目录正在恢复中，待目录恢复后刷新页面即可维护或测试模型厂商密钥；本页其余集成凭据仍可照常查看、保存与测试。",
-      "errModelCatalogUnavailable": "团队模型目录暂时不可用，请稍后刷新页面再维护或测试模型厂商密钥；其余非模型配置仍可照常保存。",
-      "colleagueDispatchEnvLockedDisableHint": "跨工作区派活开关当前由服务器环境变量锁定，请先在服务器 .env 中移除或调整 DALTON_COLLEAGUE_DISPATCH_ENABLED 后再调整同事工作区共享开关。"
+      "errModelCatalogUnavailable": "团队模型目录暂时不可用，请稍后刷新页面再维护或测试模型厂商密钥；其余非模型配置仍可照常保存。"
     },
-    "cosSharingLabel": "工作区协同共享",
-    "cosSharingDesc": "允许同事的研究总监向你的工作区派发研究任务或发起追问。",
     "homeTeamMemoryLabel": "共享团队历史研究记录",
     "homeTeamMemoryDesc": "允许研究总监在跨工作区统筹时，查阅团队过往的公开研究结论与对话记录。",
     "promptSuggestionsLabel": "下一条消息建议",

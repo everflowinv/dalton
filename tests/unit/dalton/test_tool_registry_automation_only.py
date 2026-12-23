@@ -345,7 +345,6 @@ async def _run_ptc_with_real_origin_classification(
         return SimpleNamespace(
             turn_index=1,
             finalized=False,
-            tail_turn_no_new_work=False,
             checkpointer=None,
             guard=None,
             origin=origin,

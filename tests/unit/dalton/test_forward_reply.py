@@ -52,7 +52,6 @@ _ORIG_GET_USER_TIER = cg_db.get_user_tier
 _ORIG_SHARING_TIER = dalton_sharing.get_user_tier
 _ORIG_MULTIUSER_AUTH = dalton_settings.is_dalton_multiuser_auth_enabled
 _ORIG_ROSTER_STATUS = cg_db.check_team_member_status_live
-_ORIG_COLL_DISPATCH = cg_db.is_colleague_dispatch_enabled
 _ORIG_ENSURE_WX_CFG = wx_db.ensure_and_lock_weixin_config_in_tx
 _ORIG_FIND_SOURCE = cg_db._find_current_conversation_source
 _ORIG_CG_GET_DB_CONNECTION = cg_db.get_db_connection
@@ -846,11 +845,6 @@ async def _run_scenario_c_claim(
         cg_db,
         "check_team_member_status_live",
         create_autospec(_ORIG_ROSTER_STATUS, return_value="active"),
-    )
-    monkeypatch.setattr(
-        cg_db,
-        "is_colleague_dispatch_enabled",
-        create_autospec(_ORIG_COLL_DISPATCH, return_value=True),
     )
     monkeypatch.setattr(
         wx_db,

@@ -50,6 +50,7 @@ from harness.agent.middleware.runtime_context.durable import (
     update_text,
 )
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
+from src.dalton.multi_sender_memory import strip_personal_update_text  # DALTON-HOOK(multi-sender)
 from harness.agent.middleware.runtime_context.turn import (
     LAST_STEP_ROW_KIND,
     MARKET_WATCH_KEPT_SINCE,
@@ -125,13 +126,15 @@ def operator_window(shape: CarrierShape) -> Iterator[None]:
         yield
 
 
-def compose_request(messages: list[Any], shape: CarrierShape) -> ComposedRequest:
+def compose_request(
+    messages: list[Any], shape: CarrierShape, *, strip_personal: bool = False  # DALTON-HOOK(multi-sender)
+) -> ComposedRequest:
     """The request this call sends: rows reshaped, pin site named.
 
     Neither the input list nor any input message is mutated: the rows stay
     provider-neutral in state and only the request copy takes a shape.
     """
-    carried = _carry(messages, shape)
+    carried = _carry(messages, shape, strip_personal=strip_personal)  # DALTON-HOOK(multi-sender)
     return ComposedRequest(messages=carried, pin=_pin_site(carried))
 
 
@@ -157,7 +160,9 @@ def apply_breakpoint(
     messages[site.message] = message.model_copy(update={"content": [*tagged, *rest]})
 
 
-def _carry(messages: list[Any], shape: CarrierShape) -> list[Any]:
+def _carry(
+    messages: list[Any], shape: CarrierShape, *, strip_personal: bool = False  # DALTON-HOOK(multi-sender)
+) -> list[Any]:
     """A new message list with every persisted durable row rewritten into
     *shape*.
 
@@ -180,6 +185,9 @@ def _carry(messages: list[Any], shape: CarrierShape) -> list[Any]:
             carried.append(message)
             continue
         text = update_text(message)
+        if strip_personal:  # DALTON-HOOK(multi-sender)
+            prov = _row_meta(message).get("provenance")
+            text = strip_personal_update_text(_row_kind(message), text, has_note=isinstance(prov, dict) and bool(prov.get("note")))
         if not text.strip() or sent_for_one_call(message):
             # A row with nothing to say is dropped rather than sent as an empty
             # message, which some providers reject outright.

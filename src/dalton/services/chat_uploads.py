@@ -662,7 +662,6 @@ async def resolve_and_verify_upload_workspace(
     ws_row = await requested_workspace(
         uid,
         target_ws,
-        channel="web",
         is_existing_colleague_thread=is_existing_colleague_thread,
     )
     route = turn_route(uid, ws_row)
@@ -673,11 +672,11 @@ async def resolve_and_verify_file_delete_workspace(
     user_id: str,
     workspace_id: str | None,
 ) -> str:
-    """Resolve ``workspace_id`` (including ``'home'``) and verify caller file-delete write access.
+    """Resolve ``workspace_id`` (including ``'home'``) and verify caller file-delete access.
 
-    Uses the file-access permission path (``channel="web"``, ``need="write"`` via
-    ``require_workspace_access``, matching ``owned_workspace_on_computer(..., need="write")``)
-    so shared writers (``web_access='rw'``) can delete files even when colleague
+    Uses the file-access permission path (``require_workspace_access`` via
+    ``owned_workspace_on_computer(..., need="write")``)
+    so shared writers (``shared=True``) can delete files even when colleague
     conversation dispatch is disabled, while read-only or no-access users are denied.
     """
     from src.dalton.settings import (
@@ -714,8 +713,6 @@ async def resolve_and_verify_file_delete_workspace(
         verified_ws = await require_workspace_access(
             target_ws,
             uid,
-            channel="web",
-            need="write",
             workspace=ws_row,
         )
     else:

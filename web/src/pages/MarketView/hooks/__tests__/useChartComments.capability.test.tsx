@@ -43,14 +43,12 @@ vi.mock('@/hooks/useCallerIdentity', async (importOriginal) => {
 });
 
 vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', () => ({
-  useTeamReadOnly: () => ({
-    access: state.isColleague ? 'rw' : 'owner',
+  useColleagueWorkspace: () => ({
     isColleague: state.isColleague,
-    isReadOnly: false,
-    canWriteFiles: true,
-    colleagueDispatchEnabled: false,
+    isUnavailable: false,
+    accessLost: false,
+    canComment: !state.isColleague || !state.isExternal,
     callerTier: state.isExternal ? 'external' : 'internal',
-    isThreadOnly: false,
     ownerName: null,
     ownerEmail: null,
   }),
@@ -143,12 +141,10 @@ describe('useChartComments under file-comments switch, caller identity, and work
     expect(setMode).toHaveBeenCalledWith('chart-tab', false);
   });
 
-  it('hides chart comment entry on colleague workspaces even for internal members', () => {
+  it('offers chart comment entry on shared colleague workspaces for internal members', () => {
     state.isColleague = true;
     const { result } = renderHook(() => useChartComments(host, true, where));
-    expect(result.current.tools).toBeFalsy();
-    expect(result.current.mode).toBe(false);
-    expect(result.current.layer(drawArg)).toBeFalsy();
-    expect(setMode).toHaveBeenCalledWith('chart-tab', false);
+    expect(result.current.tools).toBeTruthy();
+    expect(result.current.mode).toBe(true);
   });
 });

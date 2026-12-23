@@ -86,7 +86,6 @@ _VALID_ACTIONS = frozenset(
 
 _UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _WORKSPACE_LINK_RE = re.compile(rf"/chat/(?!t/)({_UUID_PATTERN})(?:[/?#]|$)", re.IGNORECASE)
-_READ_ONLY_DENIAL_TOKEN = "只读"
 
 
 def extract_workspace_id(raw: str | None) -> tuple[str | None, str | None]:
@@ -202,51 +201,18 @@ def _json_safe_ts(val: Any) -> str | None:
     return str(val)
 
 
-def _is_readonly_denial_command(cmd: Command) -> bool:
-    payload = _extract_command_payload(cmd)
-    if not payload:
-        return False
-    err = str(payload.get("error") or "")
-    return _READ_ONLY_DENIAL_TOKEN in err
-
-
-def _stricter_access(a: str, b: str) -> str:
-    """Return the stricter access tier between two visible non-hidden levels."""
-    rank = {"ro": 0, "rw": 1, "owner": 2}
-    ra = rank.get(a, 0)
-    rb = rank.get(b, 0)
-    if min(ra, rb) <= 0:
-        return "ro"
-    return "rw"
-
-
 async def _dual_verify_workspace(
     workspace_id: str,
     identities: list[str],
     tool_call_id: str,
-    *,
-    need: str = "read",
 ) -> Command | None:
-    """Verify every identity in ``identities`` passes ``verify_workspace_owner``.
-
-    If ANY identity receives a non-read-only denial (e.g. hidden/not found),
-    returns a unified ``workspace not found`` refusal. Returns a read-only
-    refusal ONLY when all identities are at least readable and at least one
-    was denied write access.
-    """
-    ro_denial: Command | None = None
+    """Verify every identity in ``identities`` passes ``verify_workspace_owner``."""
     for uid in identities:
         cmd = await verify_workspace_owner(
-            workspace_id, uid, tool_call_id, need=need
+            workspace_id, uid, tool_call_id
         )
-        if cmd is None:
-            continue
-        if need == "write" and _is_readonly_denial_command(cmd):
-            ro_denial = cmd
-            continue
-        return error_command("workspace not found", tool_call_id)
-    if ro_denial is not None:
-        return ro_denial
+        if cmd is not None:
+            return error_command("workspace not found", tool_call_id)
     return None
 
 
@@ -300,15 +266,14 @@ async def _list_visible_for_identity(uid: str) -> dict[str, dict[str, Any]]:
         wid = str(row.get("workspace_id") or "").strip()
         if not wid or wid in visible:
             continue
-        cos_acc = str(row.get("cos_access") or row.get("access") or "ro").strip().lower()
-        if cos_acc not in ("ro", "rw"):
+        if not bool(row.get("shared")):
             continue
         visible[wid] = {
             "workspace_id": wid,
             "name": row.get("name") or "Workspace",
             "description": row.get("description"),
             "status": row.get("status") or "stopped",
-            "access": cos_acc,
+            "access": "rw",
             "owner_user_id": str(row.get("user_id") or ""),
             "owner_name": row.get("owner_name"),
             "last_activity_at": _json_safe_ts(
@@ -363,19 +328,10 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
         w_cur = str(
             cfg.get("turn_admitted_workspace_id") or cfg.get("workspace_id") or ""
         ).strip()
-        origin_channel = str(cfg.get("origin_channel") or "web").strip().lower()
-        if origin_channel not in ("web", "cos"):
-            origin_channel = "web"
 
         if not caller_a or not w_cur or w_cur.lower() == "home":
             return error_command(
                 "colleague_workspace requires an active workspace other than Home",
-                tool_call_id,
-            )
-
-        if bool(cfg.get("tail_turn_no_new_work")):
-            return error_command(
-                "当前工作区的访问权限已变更，本轮仅可根据已有结果整理回复，无法访问其他工作区。",
                 tool_call_id,
             )
 
@@ -390,7 +346,6 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
             return error_command("workspace not found", tool_call_id)
 
         is_cross_user = caller_a != owner_b
-        cur_need = "write" if act == "copy_file" else "read"
 
         if is_cross_user:
             caller_tier = await get_user_tier(caller_a)
@@ -401,27 +356,9 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
                 await require_workspace_access(
                     w_cur,
                     caller_a,
-                    channel=origin_channel,
-                    need=cur_need,
                     workspace=cur_ws,
                 )
-            except HTTPException as exc:
-                if exc.status_code == 403 and cur_need == "write":
-                    try:
-                        await require_workspace_access(
-                            w_cur,
-                            caller_a,
-                            channel=origin_channel,
-                            need="read",
-                            workspace=cur_ws,
-                        )
-                    except HTTPException:
-                        return error_command("workspace not found", tool_call_id)
-                    return error_command(
-                        "当前工作区为只读权限，可使用 read_file 或 read_thread 读取其他工作区内容；"
-                        "如需复制文件，请在有写入权限的工作区操作。",
-                        tool_call_id,
-                    )
+            except HTTPException:
                 return error_command("workspace not found", tool_call_id)
 
         identities = [caller_a] if not is_cross_user else [caller_a, owner_b]
@@ -444,13 +381,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
                 rows: list[dict[str, Any]] = []
                 for wid in common_ids:
                     base = per_user[0][wid]
-                    if is_cross_user:
-                        eff_access = _stricter_access(
-                            str(per_user[0][wid]["access"]),
-                            str(per_user[1][wid]["access"]),
-                        )
-                    else:
-                        eff_access = str(base["access"])
+                    eff_access = "rw" if is_cross_user else str(base["access"])
                     rows.append(
                         {
                             "workspace_id": wid,
@@ -458,7 +389,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
                             "description": base["description"],
                             "status": base["status"],
                             "access": eff_access,
-                            "read_only": eff_access == "ro",
+                            "read_only": False,
                             **(
                                 {"owner_name": base["owner_name"]}
                                 if base.get("owner_name")
@@ -599,7 +530,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
             return error_command("workspace not found", tool_call_id)
 
         if err := await _dual_verify_workspace(
-            target_ws_id, identities, tool_call_id, need="read"
+            target_ws_id, identities, tool_call_id
         ):
             return err
 
@@ -701,7 +632,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
             if _is_disallowed_target_workspace(refreshed):
                 return error_command("workspace not found", tool_call_id)
             return await _dual_verify_workspace(
-                target_ws_id, identities, tool_call_id, need="read"
+                target_ws_id, identities, tool_call_id
             )
 
         async def _recheck_dest_access() -> Command | None:
@@ -717,27 +648,9 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
                     await require_workspace_access(
                         w_cur,
                         caller_a,
-                        channel=origin_channel,
-                        need="write",
                         workspace=refreshed_cur,
                     )
-                except HTTPException as exc:
-                    if exc.status_code == 403:
-                        try:
-                            await require_workspace_access(
-                                w_cur,
-                                caller_a,
-                                channel=origin_channel,
-                                need="read",
-                                workspace=refreshed_cur,
-                            )
-                        except HTTPException:
-                            return error_command("workspace not found", tool_call_id)
-                        return error_command(
-                            "当前工作区为只读权限，可使用 read_file 或 read_thread 读取其他工作区内容；"
-                            "如需复制文件，请在有写入权限的工作区操作。",
-                            tool_call_id,
-                        )
+                except HTTPException:
                     return error_command("workspace not found", tool_call_id)
             return None
 

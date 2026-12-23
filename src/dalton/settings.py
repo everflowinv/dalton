@@ -215,12 +215,6 @@ class DaltonConversationsConfig(BaseModel):
     recency_floor: float = Field(default=0.7, ge=0.0, le=1.0)
 
 
-class DaltonColleagueDispatchConfig(BaseModel):
-    """Master feature flag for colleague workspace task dispatch & questioning (d020)."""
-
-    enabled: bool = False
-
-
 class DaltonArtifactPublishingConfig(BaseModel):
     """Master flag for #666's artifact publishing, versions and file comments.
 
@@ -390,9 +384,6 @@ class DaltonConfig(BaseModel):
 
     pm_user_ids: list[str] = Field(default_factory=lambda: [LOCAL_DEV_USER_ID])
     timezone: str = "UTC"
-    colleague_dispatch: DaltonColleagueDispatchConfig = Field(
-        default_factory=DaltonColleagueDispatchConfig
-    )
     artifact_publishing: DaltonArtifactPublishingConfig = Field(
         default_factory=DaltonArtifactPublishingConfig
     )
@@ -632,18 +623,6 @@ def resolve_runtime_boolean_setting(
         cfg = get_profile_dalton_config(profile) if profile is not None else get_dalton_config()
         return bool(cfg.artifact_publishing.enabled)
 
-    if name == "DALTON_COLLEAGUE_DISPATCH_ENABLED":
-        from src.dalton.capabilities import CapabilityId, effective_capabilities
-
-        caps = effective_capabilities(profile=profile, environ=env)
-        if CapabilityId.COLLEAGUE_SHARING not in caps:
-            return False
-        env_flag = env.get("DALTON_COLLEAGUE_DISPATCH_ENABLED")
-        if env_flag is not None:
-            return parse_env_bool(env_flag)
-        cfg = get_profile_dalton_config(profile) if profile is not None else get_dalton_config()
-        return bool(cfg.colleague_dispatch.enabled)
-
     if name.startswith("DALTON_CAP_"):
         from src.dalton.capabilities import CapabilityId, effective_capabilities
 
@@ -670,15 +649,6 @@ def resolve_runtime_boolean_setting(
     if input_kind == "boolean_one":
         return raw is not None and raw.strip() == "1"
     return parse_env_bool(raw)
-
-
-def is_colleague_dispatch_enabled() -> bool:
-    """Whether colleague workspace task dispatch & questioning (d020) is enabled.
-
-    Requires ``CapabilityId.COLLEAGUE_SHARING`` to be active in addition to the
-    dispatch toggle (§2.3, §5.2.4).
-    """
-    return resolve_runtime_boolean_setting("DALTON_COLLEAGUE_DISPATCH_ENABLED")
 
 
 def is_artifact_publishing_enabled() -> bool:

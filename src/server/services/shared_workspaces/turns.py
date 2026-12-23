@@ -452,7 +452,8 @@ def refuse_crossing_workspaces(
 
 
 async def refuse_others_turns(
-    thread_id: str, request: Any, user_id: str, *, replaced: Optional[int]
+    thread_id: str, request: Any, user_id: str, *, replaced: Optional[int],
+    may_end_pause: bool = False,  # DALTON-HOOK(multi-sender): the workspace's owner
 ) -> None:
     """In a shared workspace's thread, an edit, regenerate or fork from turn
     n replaces every turn from n on, so it is the sender's only when every
@@ -470,7 +471,7 @@ async def refuse_others_turns(
         )
     if request.hitl_response and await senders.latest_turn_sender(thread_id) != user_id:
         raise _not_yours("Only the member whose turn this is can answer it.")
-    if not request.hitl_response:
+    if not request.hitl_response and not may_end_pause:  # DALTON-HOOK(multi-sender)
         # A new message would end the pause unanswered and take the thread
         # from them, so it waits as it would behind their running turn.
         paused = await senders.paused_turn_sender(thread_id)

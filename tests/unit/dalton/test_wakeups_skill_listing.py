@@ -98,7 +98,7 @@ async def test_a_shared_workspace_lists_by_the_visitors_flag(
     flags = _flags_stand_in({VISITOR: visitor_on, OWNER: owner_on})
     monkeypatch.setattr(features_svc, "effective_flags_for_user", flags)
 
-    async def _access(ws_id: str, uid: str, *, channel: str, need: str) -> dict[str, Any]:
+    async def _access(ws_id: str, uid: str) -> dict[str, Any]:
         return {"workspace_id": ws_id, "user_id": OWNER}
 
     async def _none(*args: Any, **kwargs: Any) -> Any:

@@ -147,7 +147,7 @@ describe('useChartComments with real useTeamReadOnly on empty detail cache', () 
     expect(mockApiGet).toHaveBeenCalledWith('/api/v1/workspaces/ws-other-1');
   });
 
-  it('keeps chart comments hidden after workspace detail loads a colleague workspace', async () => {
+  it('keeps chart comments hidden after workspace detail loads a revoked colleague workspace (can_write: false)', async () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(queryKeys.user.me(), {
       user_id: 'u-owner-1',
@@ -162,6 +162,7 @@ describe('useChartComments with real useTeamReadOnly on empty detail cache', () 
             user_id: 'u-colleague-2',
             name: 'Colleague WS',
             is_home: false,
+            can_write: false,
           },
         });
       }

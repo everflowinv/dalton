@@ -469,6 +469,7 @@ export function IconToggle({
   tooltip,
   children,
   measureOnly = false,
+  disabled = false, // DALTON-HOOK(colleague-sharing)
   buttonRef,
 }: {
   active: boolean;
@@ -479,6 +480,7 @@ export function IconToggle({
   tooltip: string;
   children: ReactNode;
   measureOnly?: boolean;
+  disabled?: boolean; // DALTON-HOOK(colleague-sharing)
   /** For a notice anchored to the toggle. */
   buttonRef?: RefObject<HTMLButtonElement | null>;
 }) {
@@ -496,8 +498,9 @@ export function IconToggle({
           <button
             ref={buttonRef}
             type="button"
+            disabled={disabled} // DALTON-HOOK(colleague-sharing)
             // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on 32px composer icon toggles (Subagents / Market Watch)
-            className={cn(className, 'tap-target hover:bg-(--color-border-muted) cursor-pointer')}
+            className={cn(className, 'tap-target', disabled ? 'opacity-45 cursor-default' : 'hover:bg-(--color-border-muted) cursor-pointer')}
             style={style}
             onClick={(e) => { e.stopPropagation(); onToggle(); }}
             aria-label={label}

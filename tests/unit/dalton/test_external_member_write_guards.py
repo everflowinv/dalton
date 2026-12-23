@@ -324,14 +324,6 @@ def test_capability_registry_decision_11() -> None:
         is CORE_CAPABILITY
     )
     assert (
-        DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "get_user_sharing_settings_endpoint")]
-        is CORE_CAPABILITY
-    )
-    assert (
-        DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "update_user_sharing_settings_endpoint")]
-        == CapabilityId.COLLEAGUE_SHARING
-    )
-    assert (
         DALTON_ROUTE_CAPABILITY_REGISTRY[("router.py", "get_user_settings_endpoint")]
         == CapabilityId.CONVERSATION_ARCHIVE
     )
@@ -1215,15 +1207,12 @@ async def test_thread_access_external_isolation_and_home_classification(
 
     for sharing_on in (False, True):
         monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda _on=sharing_on: _on)
-        monkeypatch.setattr(dalton_sharing, "is_colleague_dispatch_enabled", lambda: True)
 
         # 1) External member accessing own historical thread in another user's workspace -> 404
         with pytest.raises(HTTPException) as exc_ext_hist:
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "ext-1",
-                channel="web",
-                need="read",
                 owner_id="ext-1",
                 workspace_owner_id="int-1",
                 workspace_id={"workspace_id": WS_ID, "user_id": "int-1", "config": {}},
@@ -1241,8 +1230,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "adm-1",
-                channel="web",
-                need="read",
                 owner_id="int-1",
                 workspace_owner_id="int-1",
                 workspace_id=stand_in_ws,
@@ -1261,8 +1248,6 @@ async def test_thread_access_external_isolation_and_home_classification(
                 await dalton_sharing.require_thread_access(
                     THREAD_ID,
                     "adm-1",
-                    channel="web",
-                    need="read",
                     owner_id=ext_or_unk,
                     workspace_owner_id=ext_or_unk,
                     workspace_id=ext_home_ws,
@@ -1280,8 +1265,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "adm-1",
-                channel="web",
-                need="read",
                 owner_id="int-1",
                 workspace_owner_id="int-1",
                 workspace_id=int_home_ws,
@@ -1302,8 +1285,6 @@ async def test_thread_access_external_isolation_and_home_classification(
             await dalton_sharing.require_thread_access(
                 THREAD_ID,
                 "int-1",
-                channel="web",
-                need="read",
                 owner_id=t_owner,
                 workspace_owner_id="adm-1",
                 workspace_id=reg_ws,
@@ -1316,23 +1297,10 @@ async def test_thread_access_external_isolation_and_home_classification(
 async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     auth_mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R8 review item #3: explicitly contrast the two `need='write'` callers under `web_access='hidden'`.
-
-    1) When `colleague_sharing=on` and workspace `web_access='hidden'`:
-       - Non-owner colleague C (`caller == 'colleague-c'`) attempting `need='write'` on a thread
-         enters `require_workspace_access` (`sharing.py:1549 -> 1342`) and receives HTTP 404 first.
-       - When workspace `web_access='rw'`, colleague C passes `require_workspace_access` and hits
-         `sharing.py:1565-1569`, receiving HTTP 403 (`该对话由同事发起，仅创建者可继续提问`).
-    2) When `colleague_sharing=on` and workspace `web_access='hidden'`:
-       - Workspace owner B (`caller == 'ws-owner-b'`) attempting `need='write'` on a thread
-         initiated by colleague A (`thread_owner == 'colleague-a'`) inside B's workspace
-         directly hits `sharing.py:1533-1545` BEFORE `require_workspace_access` and receives
-         HTTP 403 (`该对话由同事发起，工作区所有者仅可查看`).
-    """
+    """R8 review item #3: explicitly contrast the two `need='write'` callers under `shared=False` / `shared=True`."""
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     monkeypatch.setattr(dalton_sharing, "_sharing_auth_enabled", lambda: True)
-    monkeypatch.setattr(dalton_sharing, "is_colleague_dispatch_enabled", lambda: True)
 
     tiers = {
         "colleague-a": "internal",
@@ -1373,20 +1341,18 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
         "config": {},
     }
 
-    # --- Under web_access='hidden' ---
+    # --- Under shared=False ---
     ws_sharing_spy = create_autospec(
         dalton_sharing.get_workspace_sharing,
-        return_value={"web_access": "hidden", "cos_access": "hidden"},
+        return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
     )
     monkeypatch.setattr(dalton_sharing, "get_workspace_sharing", ws_sharing_spy)
 
-    # Caller 1: Non-owner colleague C writing to thread in hidden workspace -> 404
+    # Caller 1: Non-owner colleague C accessing thread in hidden workspace -> 404
     with pytest.raises(HTTPException) as exc_colleague_hidden:
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "colleague-c",
-            channel="web",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
@@ -1394,36 +1360,32 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     assert exc_colleague_hidden.value.status_code == 404
     assert exc_colleague_hidden.value.detail == "Thread not found"
 
-    # Caller 2: Workspace owner B writing to colleague A's thread in B's hidden workspace -> 403
-    with pytest.raises(HTTPException) as exc_owner_hidden:
+    # Caller 2: Workspace owner B accessing colleague A's shareable thread in B's hidden workspace -> admitted (Step 2a)
+    assert (
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "ws-owner-b",
-            channel="web",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
         )
-    assert exc_owner_hidden.value.status_code == 403
-    assert exc_owner_hidden.value.detail == "该对话由同事发起，工作区所有者仅可查看"
+        == "colleague-a"
+    )
 
-    # --- Under web_access='rw' ---
-    ws_sharing_spy.return_value = {"web_access": "rw", "cos_access": "rw"}
+    # --- Under shared=True ---
+    ws_sharing_spy.return_value = {"shared": True, "web_access": "rw", "cos_access": "rw"}
 
-    # Caller 1 (under rw): Non-owner colleague C passes workspace check and hits :1565-1569 -> 403
-    with pytest.raises(HTTPException) as exc_colleague_rw:
+    # Caller 1 (under shared=True): Non-owner colleague C admitted to continue asking (Step 2a)
+    assert (
         await dalton_sharing.require_thread_access(
             THREAD_ID,
             "colleague-c",
-            channel="web",
-            need="write",
             owner_id="colleague-a",
             workspace_owner_id="ws-owner-b",
             workspace_id=ws_row,
         )
-    assert exc_colleague_rw.value.status_code == 403
-    assert exc_colleague_rw.value.detail == "该对话由同事发起，仅创建者可继续提问"
+        == "colleague-a"
+    )
 
 
 @pytest.mark.asyncio
@@ -1705,21 +1667,21 @@ async def test_workspace_settings_and_sharing_two_phase_verification(
     # Owner GET /sharing and GET /settings return 200 with all can_edit* flags False
     sh_unk = await dalton_router.get_workspace_sharing_endpoint(WS_ID, user_id="owner-1")
     assert sh_unk["can_edit"] is False
-    assert sh_unk["can_edit_web_access"] is False
-    assert sh_unk["can_edit_cos_access"] is False
     assert sh_unk["can_edit_team_memory"] is False
+    assert "can_edit_web_access" not in sh_unk
+    assert "can_edit_cos_access" not in sh_unk
 
     st_unk = await dalton_router.get_workspace_settings_endpoint(WS_ID, user_id="owner-1")
     assert st_unk["can_edit"] is False
-    assert st_unk["can_edit_web_access"] is False
-    assert st_unk["can_edit_cos_access"] is False
     assert st_unk["can_edit_team_memory"] is False
+    assert "can_edit_web_access" not in st_unk
+    assert "can_edit_cos_access" not in st_unk
 
-    # Owner PUT /sharing (even with only web_access='ro') and PUT /settings return 403 without DB write
+    # Owner PUT /sharing and PUT /settings return 403 without DB write
     with pytest.raises(HTTPException) as exc_put_sh_unk:
         await dalton_router.update_workspace_sharing_endpoint(
             WS_ID,
-            dalton_router.WorkspaceSharingUpdateRequest(web_access="ro"),
+            dalton_router.WorkspaceSharingUpdateRequest(shared=True),
             user_id="owner-1",
         )
     assert exc_put_sh_unk.value.status_code == 403
@@ -1736,19 +1698,20 @@ async def test_workspace_settings_and_sharing_two_phase_verification(
     assert exc_put_st_unk.value.detail["code"] == "external_member_forbidden"
     upsert_settings_spy.assert_not_awaited()
 
-    # External owner on own non-Home workspace: can_edit_web_access=True, cos/team_memory=False
+    # Under the single-switch rule, external owners have NO sharing switch at all
     owner_tier_spy.return_value = "external"
     sh_ext = await dalton_router.get_workspace_sharing_endpoint(WS_ID, user_id="owner-1")
-    assert sh_ext["can_edit"] is True
-    assert sh_ext["can_edit_web_access"] is True
-    assert sh_ext["can_edit_cos_access"] is False
+    assert sh_ext["can_edit"] is False
+    assert sh_ext["shared"] is False
     assert sh_ext["can_edit_team_memory"] is False
     assert sh_ext["owner_external"] is True
+    assert "can_edit_web_access" not in sh_ext
+    assert "can_edit_cos_access" not in sh_ext
 
     with pytest.raises(HTTPException) as exc_put_cos_ext:
         await dalton_router.update_workspace_sharing_endpoint(
             WS_ID,
-            dalton_router.WorkspaceSharingUpdateRequest(cos_access="ro"),
+            dalton_router.WorkspaceSharingUpdateRequest(shared=True),
             user_id="owner-1",
         )
     assert exc_put_cos_ext.value.status_code == 403
@@ -1831,14 +1794,13 @@ async def test_external_owner_workspace_settings_hidden_when_colleague_sharing_d
     assert exc_put_off.value.status_code == 404
     sharing_spy.assert_not_awaited()
 
-    # 2. colleague_sharing enabled -> stored web_access='ro' preserves 200 GET and 403 PUT
+    # 2. colleague_sharing enabled -> under single-switch rule, external-owned workspace stays 404 to non-owners
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "true")
     dalton_settings.get_dalton_config.cache_clear()
 
-    res_on = await dalton_router.get_workspace_settings_endpoint(WS_ID, user_id="caller-1")
-    assert res_on["owner_external"] is True
-    assert res_on["can_edit"] is False
-    assert res_on["can_edit_web_access"] is False
+    with pytest.raises(HTTPException) as exc_get_on:
+        await dalton_router.get_workspace_settings_endpoint(WS_ID, user_id="caller-1")
+    assert exc_get_on.value.status_code == 404
 
     with pytest.raises(HTTPException) as exc_put_on:
         await dalton_router.update_workspace_settings_endpoint(
@@ -1846,9 +1808,7 @@ async def test_external_owner_workspace_settings_hidden_when_colleague_sharing_d
             dalton_router.WorkspaceSettingsUpdateRequest(team_memory_enabled=True),
             user_id="caller-1",
         )
-    assert exc_put_on.value.status_code == 403
-    assert exc_put_on.value.detail["code"] == "external_member_forbidden"
-    assert sharing_spy.await_count == 2
+    assert exc_put_on.value.status_code == 404
 
 
 # ---------------------------------------------------------------------------

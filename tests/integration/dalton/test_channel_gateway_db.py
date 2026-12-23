@@ -1568,8 +1568,8 @@ async def test_handoff_liveness_real_sql_owner_colleague_stranger(
             )
             await cur.execute(
                 """
-                INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, updated_by, updated_at)
-                VALUES (%s, 'rw', 'rw', %s, NOW())
+                INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, shared, updated_by, updated_at)
+                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW())
                 """,
                 (ws_id, ws_owner),
             )
@@ -1606,9 +1606,9 @@ async def test_handoff_liveness_real_sql_owner_colleague_stranger(
             )
 
     monkeypatch.setattr(
-        handoff_liveness,
-        "is_colleague_dispatch_enabled",
-        create_autospec(handoff_liveness.is_colleague_dispatch_enabled, return_value=True),
+        handoff_liveness.dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(handoff_liveness.dalton_sharing._sharing_auth_enabled, return_value=True),
     )
 
     async def _tier_lookup(uid: str) -> str:
@@ -1756,8 +1756,7 @@ async def test_ch1_dm_default_home_switch_new_main_ambiguous_and_real_permission
 
     # Configure real internal team roles so real `get_user_tier`, `dalton_sharing`, and `_get_writable_workspace_names` run without mocks
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
-    monkeypatch.setenv("DALTON_SUPABASE_AUTH_ENABLED", "true")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
 
     ws_cn = uuid4()
     ws_dup_1 = uuid4()
@@ -2469,7 +2468,6 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
 
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
 
     ws_upper = str(uuid4())
     ws_lower = str(uuid4())
@@ -2500,9 +2498,9 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
             await cur.execute(
                 """
                 INSERT INTO dalton_workspace_sharing (
-                    workspace_id, cos_access, web_access, updated_by, updated_at
+                    workspace_id, cos_access, web_access, shared, updated_by, updated_at
                 )
-                VALUES (%s, 'rw', 'rw', %s, NOW())
+                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW())
                 """,
                 (ws_shared, user_b),
             )
@@ -2815,7 +2813,7 @@ async def test_ch1_stop_pinning_reauth_hitl_source_delivery_immutability_and_con
             await cur.execute(
                 """
                 UPDATE dalton_workspace_sharing
-                SET web_access = 'hidden', updated_at = NOW()
+                SET web_access = 'hidden', cos_access = 'hidden', shared = FALSE, updated_at = NOW()
                 WHERE workspace_id = %s
                 """,
                 (ws_shared,),
@@ -3597,10 +3595,7 @@ def _create_real_http_test_app(
         workspace id on the request must match the thread. An in-progress response
         is the running admission conflict.
         """
-        from src.dalton.settings import (
-            is_colleague_dispatch_enabled,
-            is_dalton_supabase_auth_enabled,
-        )
+        from src.dalton.settings import is_dalton_supabase_auth_enabled
         from src.server.database.conversation.threads_read import get_thread_auth_meta
         from src.server.database.runs.lifecycle import get_active_run
         from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -3613,22 +3608,9 @@ def _create_real_http_test_app(
             if is_dalton_supabase_auth_enabled():
                 from src.dalton.sharing import require_thread_access
 
-                if not is_colleague_dispatch_enabled():
-                    await require_thread_access(
-                        thread_id,
-                        user_id,
-                        channel="web",
-                        need="read",
-                        owner_id=str(owner_id),
-                        workspace_owner_id=meta.get("workspace_owner_id"),
-                        workspace_id=meta.get("workspace_id"),
-                    )
-                    raise HTTPException(status_code=403, detail="该功能尚未开放")
                 await require_thread_access(
                     thread_id,
                     user_id,
-                    channel="web",
-                    need="write",
                     owner_id=str(owner_id),
                     workspace_owner_id=meta.get("workspace_owner_id"),
                     workspace_id=meta.get("workspace_id"),
@@ -4408,6 +4390,7 @@ async def _run_ephemeral_fastapi_server(app: FastAPI):
 
 async def _seed_real_http_e2e_fixture(
     pool: AsyncConnectionPool,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     prefix: str,
     user_a: str,
@@ -4418,8 +4401,8 @@ async def _seed_real_http_e2e_fixture(
 ) -> dict[str, Any]:
     """Seed users, workspaces (Chinese + space, duplicate names, literal 'main', private B), bindings, and default notification settings."""
     service_token = "0123456789abcdef0123456789abcdef_real_http_token"
-    os.environ["INTERNAL_SERVICE_TOKEN"] = service_token
-    os.environ["DALTON_COLLEAGUE_DISPATCH_ENABLED"] = "true"
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", service_token)
+    monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
 
     ws_cn = str(uuid4())
@@ -4556,7 +4539,6 @@ async def test_ch1_harness_thread_routes_keep_access_workspace_and_run_checks(
     ws_a1 = db_env["ws_a1"]
     ws_a2 = db_env["ws_a2"]
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
     await _seed_user_roles(pool, {user_a: "internal", user_b: "internal"})
 
     tid_idle = str(uuid4())
@@ -4779,6 +4761,7 @@ async def test_ch1_real_http_gateway_orchestrator_to_fastapi_and_postgres(
     pool: AsyncConnectionPool = db_env["pool"]
     bootstrap = await _seed_real_http_e2e_fixture(
         pool,
+        monkeypatch,
         prefix=db_env["prefix"],
         user_a=db_env["user_a"],
         user_b=db_env["user_b"],
@@ -4918,6 +4901,7 @@ async def _serve_cli_harness_main() -> None:
 
         bootstrap = await _seed_real_http_e2e_fixture(
             pool,
+            pytest.MonkeyPatch(),
             prefix=prefix,
             user_a=user_a,
             user_b=user_b,

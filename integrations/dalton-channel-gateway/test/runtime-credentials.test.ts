@@ -20,7 +20,6 @@ import { TEST_SERVICE_TOKEN } from "./helpers.js";
 const SAMPLE_RUNTIME_PAYLOAD = {
   revision: 7,
   web_base_url: "https://everflow.example.com/",
-  colleague_dispatch_enabled: false,
   status_feedback: {
     enabled: true,
     platforms: {
@@ -178,7 +177,6 @@ describe("Deployment runtime credentials bootstrap (Batch 3 Step 3a)", () => {
     expect(loaded).toEqual({
       revision: 7,
       webBaseUrl: "https://everflow.example.com",
-      colleagueDispatchEnabled: false,
       statusFeedback: {
         enabled: true,
         platforms: {
@@ -282,7 +280,6 @@ describe("Deployment runtime credentials bootstrap (Batch 3 Step 3a)", () => {
     });
     expect(fetchCalls).toBe(1);
     expect(runtime.config.webBaseUrl).toBe("https://everflow.example.com");
-    expect(runtime.config.colleagueDispatchEnabled).toBe(false);
     expect(runtime.config.statusFeedback).toEqual({
       enabled: true,
       platforms: { feishu: true, discord: false, weixin: true },
@@ -303,12 +300,10 @@ describe("Deployment runtime credentials bootstrap (Batch 3 Step 3a)", () => {
         DALTON_DISCORD_ENABLED: "false",
         DALTON_WEIXIN_ENABLED: "false",
         DALTON_DISCORD_STATUS_FEEDBACK_ENABLED: "true",
-        DALTON_COLLEAGUE_DISPATCH_ENABLED: "true",
       },
       fetchImpl,
     });
     expect(overridden.config.webBaseUrl).toBe("https://override.example.com");
-    expect(overridden.config.colleagueDispatchEnabled).toBe(true);
     expect(overridden.config.statusFeedback?.platforms.discord).toBe(true);
     expect(overridden.adapters.has("feishu")).toBe(true);
     expect(overridden.adapters.has("discord")).toBe(true);
@@ -325,7 +320,6 @@ describe("Deployment runtime credentials bootstrap (Batch 3 Step 3a)", () => {
       {
         revision: 7,
         webBaseUrl: "https://everflow.example.com",
-        colleagueDispatchEnabled: true,
         statusFeedback: {
           enabled: true,
           platforms: { feishu: true, discord: true, weixin: true },

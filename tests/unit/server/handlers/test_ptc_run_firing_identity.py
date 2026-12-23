@@ -100,7 +100,6 @@ async def _capture_graph_config(
     run_handle = SimpleNamespace(
         turn_index=2,
         finalized=False,
-        tail_turn_no_new_work=False,
         checkpointer=None,
         guard=None,
     )

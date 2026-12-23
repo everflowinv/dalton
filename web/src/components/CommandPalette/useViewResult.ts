@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
-import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dispatch)
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { localDayStart, mediumDate } from '@/lib/format';
 import { inBounds, readDates, type DateBounds } from '@/lib/searchDates';
@@ -9,10 +8,9 @@ import { queryWords } from '@/lib/textMatch';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useServerPacks } from '@/hooks/useServerPacks';
-// DALTON-HOOK(colleague-dispatch): palette recent threads follow the sidebar's open and isolation rules
+// DALTON-HOOK(colleague-sharing): single colleague workspace permission gate (subscribes to detail + errors + identity)
 import {
   resolveNavThreadPermissions,
-  resolveNavWorkspacePermissions,
 } from '@/lib/dalton/navPermissions';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import type { Thread, Workspace } from '@/types/api';
@@ -30,7 +28,7 @@ import {
   turnRow,
   type Verbs,
 } from './rows';
-import { usePaletteAccess } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
+import { usePaletteAccess, usePaletteAskAllowed } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
 import { searchWithin } from './scope';
 import { arrangeSearch, daltonDocGroup, findItems, mergeThreads, serverGroup } from './search';
 import type { LocalSources } from './useLocalSources';
@@ -441,25 +439,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-dispatch): judge thread-scope Ask from Place ownerUserId and workspace
-  // permissions instead of recent.threads. When ownerUserId is missing on a hit, allow own workspaces
-  // and conservatively hide Ask in colleague or unresolved workspaces.
-  let threadAskBlocked = false;
-  if (place?.kind === 'thread') {
-    const ws = workspaceById.get(place.workspaceId);
-    const wsPerms = resolveNavWorkspacePermissions(ws ?? { workspace_id: place.workspaceId }, access);
-    if (place.ownerUserId) {
-      const threadPerms = resolveNavThreadPermissions(
-        { thread_id: place.threadId, workspace_id: place.workspaceId, user_id: place.ownerUserId },
-        ws,
-        access,
-      );
-      threadAskBlocked = !threadPerms.canMutateThread;
-    } else if (wsPerms.isColleagueWorkspace || (isDaltonAuth && !ws)) {
-      threadAskBlocked = true;
-    }
-  }
-  const ask = lens?.via === 'prefix' || threadAskBlocked ? null : askRow(place, typed, v);
+  const askAllowed = usePaletteAskAllowed(place, v.newWork); // DALTON-HOOK(colleague-sharing)
+  const ask = lens?.via === 'prefix' ? null : askRow(place, typed, v, askAllowed);
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.
   // DALTON-HOOK(global-search): include content timeout note and keep Ask leading when only trigger row exists

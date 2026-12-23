@@ -22,6 +22,20 @@ from src.server.services.automation_executor import AutomationExecutor
 from src.server.services.automation_settlement import Outcome
 from src.server.services.turn_runtime import TurnRoute
 
+
+@pytest.fixture(autouse=True)
+def _one_sender(monkeypatch):
+    """The run asks the thread's row who has spoken in it; here only its owner has."""
+    from src.dalton import sharing_hooks
+    from src.server.database import conversation
+
+    monkeypatch.setattr(
+        conversation, "get_thread_auth_meta", create_autospec(conversation.get_thread_auth_meta, return_value=None)
+    )
+    monkeypatch.setattr(
+        sharing_hooks, "checks_thread_senders", create_autospec(sharing_hooks.checks_thread_senders, return_value=False)
+    )
+
 _EXEC_MOD = "src.server.services.automation_executor"
 _EXEC_ID = "00000000-0000-0000-0000-00000000d037"
 

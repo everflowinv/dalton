@@ -44,6 +44,7 @@ from src.server.auth.jwt_bearer import AuthInfo
 from src.server.database.pool import get_db_connection as _REAL_GET_DB_CONNECTION
 from src.server.services import account as account_service
 from src.server.services import membership as membership_service
+from src.server.services.shared_workspaces.access import Access
 from src.server.utils import api as api_utils
 from src.utils.cache import redis_cache as redis_cache_mod
 
@@ -1493,7 +1494,7 @@ async def test_reconnect_and_watch_sse_routes_close_immediately_when_idle_on_bro
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=Access(owner_id=MEMBER_ID),
         ),
     )
     monkeypatch.setattr(
@@ -1818,7 +1819,7 @@ async def test_broadcast_during_initial_sse_check_rechecks_and_blocks_replay_fra
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=Access(owner_id=MEMBER_ID),
         ),
     )
     monkeypatch.setattr(
@@ -2001,7 +2002,7 @@ async def test_local_logout_broadcasts_invalidation_and_wakes_idle_watch_stream(
         "thread_access",
         create_autospec(
             messaging_mod.thread_access,
-            return_value=SimpleNamespace(kind="owner", is_shared=False),
+            return_value=Access(owner_id=MEMBER_ID),
         ),
     )
 

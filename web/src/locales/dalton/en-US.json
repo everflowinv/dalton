@@ -15,16 +15,6 @@
     "saved": "Saved",
     "saving": "Saving…"
   },
-  "cosSharing": {
-    "disabledBadge": "Private",
-    "enabledBadge": "Sharing enabled",
-    "notice1": "Dispatched research runs directly inside your workspace; you can inspect results or disable sharing at any time.",
-    "notice2": "Only active internal team members can dispatch tasks, and each request records the caller's identity.",
-    "notice3": "Tasks run under the caller's or team quota and never modify your personal preferences.",
-    "noticeTitle": "Before enabling:",
-    "toggleDesc": "When enabled, teammates can dispatch cross-workspace research follow-ups into your workspaces.",
-    "toggleLabel": "Allow teammates' Chief of Staff to assign tasks to my workspaces"
-  },
   "discordChannels": {
     "addButton": "Add channel",
     "adding": "Verifying…",
@@ -409,22 +399,11 @@
     "verifiedBreakdownValue": "Footnote {{footnote}} · AI Semantic Check {{llm_judge}} · Derived {{derived}}"
   },
   "sharing": {
-    "cosLabel": "Others' Chief of Staff",
-    "cosManagedInSettingsHint": "Access for others' Chief of Staff is managed globally in Settings.",
-    "cosUserToggleLabel": "Allow internal colleagues' Chief of Staff to access my workspaces and dispatch tasks",
-    "cosUserToggleScopeHint": "Applies to all workspaces except Home (enabled by default for internal members; external members cannot access others' workspaces, and others cannot dispatch tasks to or ask questions in external members' workspaces).",
-    "cosUserToggleTitle": "Others' Chief of Staff",
-    "cosUserToggleTrustNotice": "Enabling this means trusting internal colleagues to run tasks on your computer:\n• Full-machine read/write: Tasks can read and write all workspaces and Home, personal memory, profile, and automations on your computer.\n• Connections & external effects: Tasks use your data connections, MCP servers, and secrets; data is sent to the colleague's chosen model service or external endpoints, and linked external accounts may be written to or incur charges.\n• Resources & quotas: Tasks consume your machine resources and third-party API quotas (LLM token costs are billed to the dispatcher's daily budget).\n• Thread visibility & retention: You (and members with workspace access) can view dispatched threads read-only; if you delete the workspace, the dispatcher can still view their thread history read-only.\n• Revocation limits: Turning this off immediately blocks new dispatches while running tasks finish; revocation cannot recall data already read or undo effects already made.",
     "dispatchedByBadge": "Dispatched by {{name}}",
-    "externalOwnerNote": "External members' workspaces are hidden from others by default; once the owner turns on web sharing, internal members and admins get the access level it grants",
-    "homeNote": "The Chief of Staff (global) workspace is never open to others",
-    "levelHidden": "Hidden",
-    "nextPhaseNotice": "Available in the next phase",
-    "title": "Sharing Settings",
-    "webDescRw": "Internal colleagues can browse this workspace and start new threads on the web",
-    "webLabel": "Others' Web UI",
-    "webRwWarningBody": "With web Read & Write enabled, threads started here by internal colleagues run on your computer:\n• Machine & knowledge base read/write: Threads can read and write all workspaces and Home, personal memory, and automations on this machine, and write to this workspace's knowledge base (verdicts, agenda, files).\n• Connections & external effects: Threads use your data connections and secrets; data is sent to the questioner's chosen model service, and linked external accounts may be written to or incur charges.\n• Resources & quotas: Threads consume your machine resources and third-party API quotas (LLM costs are billed to the questioner's daily budget).\n• Thread visibility & retention: You and members with workspace access can view these threads read-only; if you delete the workspace, the questioner can still view their thread history read-only.\n• Revocation limits: Reverting to Read Only or Hidden immediately blocks new questions while running tasks finish; revocation cannot recall data already read or undo effects already made.",
-    "webRwWarningTitle": "Colleagues asking questions here will run on your computer, which equals trusting this computer"
+    "ownerCanEndPause": "{{name}}'s question is waiting for confirmation. Sending a new message will end it.",
+    "shareWithColleaguesDesc": "When turned on, internal colleagues can view and edit files in this workspace and continue conversations here. Each question is billed to the person who asks it.",
+    "shareWithColleaguesTitle": "Share with colleagues",
+    "title": "Sharing Settings"
   },
   "sources": {
     "copyId": "Copy source ID: {{id}}",

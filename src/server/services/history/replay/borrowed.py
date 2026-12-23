@@ -73,11 +73,11 @@ class ThreadPage:
         its turns belong to, and return the page in wire order. A share keeps
         a failed task's reason off and names no senders."""
         from src.server.services.shared_workspaces.viewer import name_turn_senders
-        from src.dalton.sharing_hooks import checks_thread_senders  # DALTON-HOOK(multi-sender)
+        from src.dalton.sharing_hooks import should_name_turn_senders  # DALTON-HOOK(multi-sender)
 
         for part in self.parts:
             await replay.finish_lines(part.thread_id, part.lines, status_only=for_share)
-            if not for_share and await checks_thread_senders(part.rows or {"user_id": part.owner_id}):  # DALTON-HOOK(multi-sender)
+            if not for_share and await should_name_turn_senders(part.thread_id, part.rows or {"user_id": part.owner_id}):  # DALTON-HOOK(multi-sender)
                 await name_turn_senders(part.thread_id, part.lines)
         return self.lines()
 

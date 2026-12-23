@@ -450,6 +450,10 @@ async def thread_access(
         else await _dalton_external_outside(meta, caller)
     ):
         raise _not_found("Thread")
+    # DALTON-HOOK(colleague-sharing): unified Dalton workspace admission before owner shortcut
+    from src.dalton.sharing_hooks import enforce_thread_workspace_access
+    if (_dalton_acc := await enforce_thread_workspace_access(thread_id, meta, caller, conn=conn)) is not None:
+        return _dalton_acc
     if owner == caller:
         # DALTON-HOOK(colleague-access): refuse thread-initiator shortcut when the thread lives in another user's Home stand-in
         ws_owner = meta.get("workspace_owner_id")
@@ -571,19 +575,27 @@ class ThreadWatch:
     caller: str
     _checked: float = field(default_factory=time.monotonic)
     _rule_checked: float = field(default_factory=time.monotonic)
+    # DALTON-HOOK(colleague-access): skip upstream thread_reach.hidden() for Dalton workspaces
+    check_thread_rule: bool = True
 
     @classmethod
     def of(cls, thread_id: str, caller: str, access: Access) -> Optional[ThreadWatch]:
         """None for a thread only its owner reads, which costs a stream nothing."""
-        return cls(thread_id, caller) if access.is_shared else None
+        # DALTON-HOOK(colleague-access): also watch Dalton-admitted cross-owner streams
+        if access.is_shared:
+            return cls(thread_id, caller)
+        return cls(thread_id, caller, check_thread_rule=False) if access.multi_sender and access.owner_id != caller else None
 
     async def ok(self, *, force: bool = False) -> bool:
         now = time.monotonic()
         try:
             if force or now - self._checked >= STREAM_RECHECK_S:
                 self._checked = self._rule_checked = now
-                return await verdict(thread_access(self.thread_id, self.caller)) != "not"
-            if now - self._rule_checked >= THREAD_RECHECK_S:
+                if self.check_thread_rule:
+                    return await verdict(thread_access(self.thread_id, self.caller)) != "not"
+                # DALTON-HOOK(colleague-access): Dalton access has no SharedAccess, so recheck thread_access directly
+                return await _dalton_watch_ok(self.thread_id, self.caller)
+            if self.check_thread_rule and now - self._rule_checked >= THREAD_RECHECK_S:
                 self._rule_checked = now
                 return not await thread_reach.hidden([self.thread_id], self.caller)
         except Exception:
@@ -591,6 +603,17 @@ class ThreadWatch:
                 "[shared] stream access check failed thread=%s", self.thread_id, exc_info=True
             )
         return True
+
+
+# DALTON-HOOK(colleague-access): stream recheck helper for Dalton cross-owner threads
+async def _dalton_watch_ok(thread_id: str, caller: str) -> bool:
+    try:
+        await thread_access(thread_id, caller)
+    except (NoAccess, account.AccountSuspended):
+        return False
+    except account.AccountUnknown:
+        return True
+    return True
 
 
 async def computer_access(

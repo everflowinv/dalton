@@ -33,8 +33,6 @@ from src.server.database.conversation.threads_read import (
     fenced_workspace_thread_prefixes,
     get_workspace_thread_prefixes,
     lookup_thread_by_external_id,
-    # DALTON-HOOK(colleague-dispatch): re-export user_has_threads_in_workspace.
-    user_has_threads_in_workspace,
 )
 from src.server.database.conversation.thread_existence import (
     _EXISTS_TTL,
@@ -130,8 +128,6 @@ __all__ = [
     "update_thread_title_cas",
     "stamp_thread_seen",
     "upsert_feedback",
-    # DALTON-HOOK(colleague-dispatch): export user_has_threads_in_workspace
-    "user_has_threads_in_workspace",
     "ws_exists_key",
     "forget_workspace_exists",
 ]

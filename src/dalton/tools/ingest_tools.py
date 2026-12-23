@@ -160,7 +160,7 @@ async def _resolve_ingest_identity(
     if not workspace_id or workspace_id.strip().lower() == "home":
         return user_id, "", "ERROR: user_id and workspace_id are required in RunnableConfig.", None
     try:
-        await verify_workspace_access(workspace_id, user_id)
+        await verify_workspace_access(workspace_id, user_id, owner_only=True)
     except HTTPException as exc:
         return user_id, workspace_id, f"ERROR: {exc.detail}", None
     return user_id, workspace_id, thread_id, None
@@ -425,7 +425,7 @@ async def _ingest_workspace_identity(
         # DALTON-HOOK(colleague-dispatch): the turn's admitted workspace passed
         # START admission already; the ingest stays attributed to the caller.
         if not _turn_admitted_workspace(config, workspace_id):
-            await verify_workspace_access(workspace_id, user_id)
+            await verify_workspace_access(workspace_id, user_id, owner_only=True)
     except HTTPException as exc:
         return "", thread_id, f"ERROR: {exc.detail}"
     except Exception as exc:

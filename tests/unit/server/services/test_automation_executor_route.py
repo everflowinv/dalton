@@ -344,8 +344,7 @@ async def test_phase1_colleague_executor_web_write_precreate_and_revoked_errors(
 
     resolved_ws = await exec_mod._stored_workspace(auto)
     assert resolved_ws["workspace_id"] == _WS
-    assert req_mock.await_args.kwargs["channel"] == "web"
-    assert req_mock.await_args.kwargs["need"] == "write"
+    assert req_mock.await_args.args[:2] == (_WS, "colleague-a")
 
     # Sharing enabled: read-only / external map to ValueError with original message prefix
     monkeypatch.setattr(

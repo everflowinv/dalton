@@ -931,7 +931,6 @@ def upload_env(monkeypatch: pytest.MonkeyPatch):
         workspace_id: str | None,
         *,
         channel: str = "web",
-        is_tail_turn: bool = False,
         is_existing_colleague_thread: bool = False,
     ) -> dict[str, Any] | None:
         if not workspace_id:
@@ -4267,8 +4266,15 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
     )
     from src.dalton import settings as dalton_settings
     from src.dalton import sharing as dalton_sharing
+    from src.dalton import sharing_hooks
     from src.server.database import conversation as conv_db
     from src.server.services import thread_status as ts_mod
+
+    monkeypatch.setattr(
+        sharing_hooks,
+        "thread_has_other_senders",
+        create_autospec(sharing_hooks.thread_has_other_senders, return_value=False),
+    )
 
     orig_get_thread_auth_meta = conv_db.get_thread_auth_meta
     monkeypatch.setattr(
@@ -4299,7 +4305,7 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
         "read_thread_runtime_status",
         create_autospec(
             ts_mod.read_thread_runtime_status,
-            return_value={"thread_id": tid, "can_reconnect": False, "status": "completed", "latest_turn_index": 0},
+            side_effect=lambda *a, **kw: {"thread_id": tid, "can_reconnect": False, "status": "completed", "latest_turn_index": 0},
         ),
     )
     owner_status = await messaging_app.get_thread_status(tid, x_user_id=owner_id, fields=None)
@@ -4313,21 +4319,10 @@ async def test_parked_steer_failure_after_run_end_surfaces_via_status_and_wakes_
             return_value={"user_id": owner_id, "is_shared": True, "workspace_owner_id": owner_id, "workspace_id": str(uuid.uuid4())},
         ),
     )
-    monkeypatch.setattr(
-        tl_db,
-        "get_latest_attempt",
-        create_autospec(
-            orig_get_latest_attempt,
-            return_value={"status": "completed", "created_at": datetime.now(timezone.utc)},
-        ),
-    )
-    monkeypatch.setattr(
-        conv_db,
-        "get_latest_turn_index",
-        create_autospec(conv_db.get_latest_turn_index, return_value=0),
-    )
     non_owner_status = await messaging_app.get_thread_status(tid, x_user_id="colleague-viewer", fields=None)
-    assert non_owner_status["failed_steers"] == []
+    assert non_owner_status["failed_steers"] == expected_failed
+    assert non_owner_status["token_totals"] is None
+    assert non_owner_status["owed_threads"] == []
 
 
 @pytest.mark.asyncio
@@ -5768,7 +5763,7 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
     from src.dalton import sharing as dalton_sharing
     from src.server.app.workspace_files import crud as ws_crud
     from src.server.database import workspace as ws_db
-    from src.server.services import turn_runtime, workspace_files
+    from src.server.services import workspace_files
 
     # ------------------------------------------------------------------
     # Part 1: Real claim_cleanup_batch SQL check + sweeper time-advance check
@@ -5907,7 +5902,6 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
 
     # ------------------------------------------------------------------
     # Part 2: Route-level delete_workspace_files with Dalton Supabase auth enabled
-    #         and colleague dispatch disabled (is_colleague_dispatch_enabled() == False)
     # ------------------------------------------------------------------
     @asynccontextmanager
     async def _fake_acquire_sandbox(_ws_id: str, _owner_id: str):
@@ -5957,16 +5951,6 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
         "is_dalton_supabase_auth_enabled",
         create_autospec(dalton_sharing.is_dalton_supabase_auth_enabled, return_value=True),
     )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=False),
-    )
-    monkeypatch.setattr(
-        dalton_sharing,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_sharing.is_colleague_dispatch_enabled, return_value=False),
-    )
 
     async def _fake_team_reader(uid: str | None) -> str:
         if uid in (owner, colleague_rw, colleague_ro):
@@ -5989,12 +5973,18 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
         create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
     )
 
-    current_web_access = "rw"
+    current_shared = True
 
     async def _fake_get_ws_sharing(target_ws_id: str, *, conn: Any = None) -> dict[str, Any]:
         del conn
         assert target_ws_id == ws_id
-        return {"workspace_id": ws_id, "web_access": current_web_access, "cos_access": "ro"}
+        lvl = "rw" if current_shared else "hidden"
+        return {
+            "workspace_id": ws_id,
+            "shared": current_shared,
+            "web_access": lvl,
+            "cos_access": lvl,
+        }
 
     monkeypatch.setattr(
         dalton_sharing,
@@ -6002,47 +5992,28 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
         create_autospec(dalton_sharing.get_workspace_sharing, side_effect=_fake_get_ws_sharing),
     )
 
-    # Restore real requested_workspace on svc to verify upload admission / conversation dispatch
-    # still blocks non-owners when colleague dispatch is disabled!
-    monkeypatch.setattr(svc, "requested_workspace", turn_runtime.requested_workspace)
-    with pytest.raises(HTTPException) as dispatch_disabled_exc:
-        await svc.initiate_chat_upload(
-            user_id=colleague_rw,
-            workspace_id=ws_id,
-            filename="blocked_upload.bin",
-            size_bytes=128,
-        )
-    assert dispatch_disabled_exc.value.status_code == 403
-    assert dispatch_disabled_exc.value.detail == "该功能尚未开放"
-
     # Create an ordinary workspace file alongside the retained chat attachment
     ordinary_rel = "work/notes/summary.md"
     ordinary_abs = f"{layout.workspace}/{ordinary_rel}"
     os.makedirs(os.path.dirname(ordinary_abs), exist_ok=True)
     Path(ordinary_abs).write_text("shared notes", encoding="utf-8")
 
-    # 1. Read-only caller (web_access='ro') is denied (403) on delete_workspace_files
-    current_web_access = "ro"
-    with pytest.raises(HTTPException) as ro_exc:
+    # 1. Unshared workspace (shared=False) is denied with 404 on delete/begin/retire
+    current_shared = False
+    with pytest.raises(HTTPException) as hidden_del_exc:
         await ws_crud.delete_workspace_files(
             workspace_id=ws_id,
             x_user_id=colleague_ro,
             body=ws_crud.DeleteFilesRequest(paths=[ordinary_rel, rel_retained]),
         )
-    assert ro_exc.value.status_code == 403
-    with pytest.raises(HTTPException) as ro_svc_exc:
+    assert hidden_del_exc.value.status_code == 404
+    with pytest.raises(HTTPException) as hidden_svc_exc:
         await svc.begin_delete_workspace_chat_uploads(
             workspace_id=ws_id,
             caller_user_id=colleague_ro,
             candidate_client_paths=[rel_retained],
         )
-    assert ro_svc_exc.value.status_code == 403
-    assert os.path.exists(ordinary_abs)
-    assert os.path.exists(abs_retained)
-    assert key_retained in upload_env["store"].objects
-
-    # 2. Hidden workspace access (web_access='hidden') is denied with 404
-    current_web_access = "hidden"
+    assert hidden_svc_exc.value.status_code == 404
     with pytest.raises(HTTPException) as hidden_exc:
         await svc.retire_deleted_workspace_chat_uploads(
             workspace_id=ws_id,
@@ -6050,10 +6021,12 @@ async def test_delete_pending_not_swept_by_time_and_shared_writer_deletes_with_c
             deleted_client_paths=[rel_retained],
         )
     assert hidden_exc.value.status_code == 404
+    assert os.path.exists(ordinary_abs)
+    assert os.path.exists(abs_retained)
+    assert key_retained in upload_env["store"].objects
 
-    # 3. Shared writer (web_access='rw') with colleague dispatch disabled:
-    #    First verify abort_delete_workspace_chat_uploads clears the fence when rm fails
-    current_web_access = "rw"
+    # 2. Shared workspace (shared=True): colleague can abort fence and delete files
+    current_shared = True
     cleared_count = await svc.abort_delete_workspace_chat_uploads(
         workspace_id=ws_id,
         caller_user_id=colleague_rw,

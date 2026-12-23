@@ -4,11 +4,8 @@ Active only when Dalton multi-user auth is enabled and the caller is
 a team member in the database roster.
 
 External members (``get_user_tier == 'external'``, roster-fixed) are fully
-isolated: they see no colleague workspace on either channel, whatever the owner
-shared. Their own workspaces are hidden from everyone else by default, admins
-included; on the web channel the external owner's own ``web_access`` setting
-decides whether internal members and admins see it, and an external-owned
-workspace is never reachable from another member's Chief of Staff.
+isolated: they see no colleague workspace, and their own workspaces are private
+to themselves only (no sharing switch, hidden from admins and colleagues alike).
 """
 
 from __future__ import annotations
@@ -29,11 +26,10 @@ from src.dalton.invites import (
     get_team_member_emails,
     is_team_member,
 )
+from src.dalton import settings as dalton_settings
 from src.dalton.settings import (
-    is_colleague_dispatch_enabled,
     is_dalton_local_auth_enabled,
     is_dalton_multiuser_auth_enabled,
-    is_dalton_sharing_auth_enabled,
     is_dalton_supabase_auth_enabled as _default_is_dalton_supabase_auth_enabled,
 )
 from src.server.database import conversation as conv_db
@@ -67,7 +63,7 @@ def _sharing_auth_enabled() -> bool:
         return False
     if is_dalton_supabase_auth_enabled is not _default_is_dalton_supabase_auth_enabled:
         return bool(is_dalton_supabase_auth_enabled())
-    return is_dalton_sharing_auth_enabled()
+    return dalton_settings.is_dalton_sharing_auth_enabled()
 
 
 logger = logging.getLogger(__name__)
@@ -84,10 +80,9 @@ def is_former_home_row(workspace: Mapping[str, Any] | None) -> bool:
     return isinstance(config, Mapping) and bool(config.get(FORMER_HOME_KEY))
 
 VALID_ACCESS_LEVELS: frozenset[str] = frozenset({"rw", "ro", "hidden"})
-VALID_CHANNELS: frozenset[str] = frozenset({"web", "cos"})
-VALID_NEEDS: frozenset[str] = frozenset({"read", "write"})
 
-DEFAULT_COS_ACCESS: str = "ro"
+DEFAULT_SHARED: bool = False
+DEFAULT_COS_ACCESS: str = "hidden"
 DEFAULT_WEB_ACCESS: str = "hidden"
 
 # Tracking on an external member's workspace stays under the owner's control:
@@ -173,13 +168,6 @@ def _display_name(name: str | None, email: str | None) -> str:
     return cleaned_email or "Teammate"
 
 
-def _normalize_access_level(value: Any, default: str) -> str:
-    cleaned = str(value or "").strip().lower()
-    if cleaned in VALID_ACCESS_LEVELS:
-        return cleaned
-    return default
-
-
 def can_edit_workspace_sharing(
     workspace: Mapping[str, Any] | None,
     user_id: str | None,
@@ -207,32 +195,61 @@ def can_edit_workspace_sharing(
     return is_admin_user_sync(uid, include_config_defaults=True)
 
 
+def _sharing_payload_from_row(
+    workspace_id: str,
+    row: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Build sharing payload strictly from the single ``shared`` boolean column.
+
+    Legacy ``cos_access`` / ``web_access`` keys are derived from ``shared``
+    (``'rw'`` when shared, ``'hidden'`` when not) so existing API consumers
+    work until the single-switch UI lands.
+    """
+    if not row:
+        return {
+            "workspace_id": workspace_id,
+            "shared": DEFAULT_SHARED,
+            "cos_access": DEFAULT_COS_ACCESS,
+            "web_access": DEFAULT_WEB_ACCESS,
+            "updated_by": None,
+            "updated_at": None,
+        }
+    shared = bool(row.get("shared", DEFAULT_SHARED))
+    level = "rw" if shared else "hidden"
+    updated_at = row.get("updated_at")
+    return {
+        "workspace_id": str(row.get("workspace_id") or workspace_id),
+        "shared": shared,
+        "cos_access": level,
+        "web_access": level,
+        "updated_by": row.get("updated_by"),
+        "updated_at": (
+            updated_at.isoformat()
+            if hasattr(updated_at, "isoformat")
+            else updated_at
+        ),
+    }
+
+
 async def get_workspace_sharing(
     workspace_id: str,
     *,
     conn: Any = None,
 ) -> dict[str, Any]:
-    """Fetch ``(cos_access, web_access, updated_by, updated_at)`` from ``dalton_workspace_sharing``.
+    """Fetch ``shared`` (plus derived legacy keys) from ``dalton_workspace_sharing``.
 
-    Missing row returns the default policy: ``cos_access='ro'``, ``web_access='hidden'``.
+    Missing row returns ``shared=False`` (``cos_access='hidden'``, ``web_access='hidden'``).
     """
     cleaned_ws = str(workspace_id or "").strip()
-    default_row: dict[str, Any] = {
-        "workspace_id": cleaned_ws,
-        "cos_access": DEFAULT_COS_ACCESS,
-        "web_access": DEFAULT_WEB_ACCESS,
-        "updated_by": None,
-        "updated_at": None,
-    }
     if not cleaned_ws:
-        return default_row
+        return _sharing_payload_from_row("", None)
 
     try:
         async with get_db_connection(conn) as owned_conn:
             async with owned_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     """
-                    SELECT workspace_id, cos_access, web_access, updated_by, updated_at
+                    SELECT workspace_id, shared, updated_by, updated_at
                     FROM dalton_workspace_sharing
                     WHERE workspace_id = %s
                     """,
@@ -252,25 +269,7 @@ async def get_workspace_sharing(
             detail="Workspace sharing settings unavailable",
         ) from exc
 
-    if not row:
-        return default_row
-
-    updated_at = row.get("updated_at")
-    return {
-        "workspace_id": str(row.get("workspace_id") or cleaned_ws),
-        "cos_access": _normalize_access_level(
-            row.get("cos_access"), DEFAULT_COS_ACCESS
-        ),
-        "web_access": _normalize_access_level(
-            row.get("web_access"), DEFAULT_WEB_ACCESS
-        ),
-        "updated_by": row.get("updated_by"),
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
+    return _sharing_payload_from_row(cleaned_ws, row)
 
 
 async def get_workspaces_sharing_batch(
@@ -278,23 +277,16 @@ async def get_workspaces_sharing_batch(
     *,
     conn: Any = None,
 ) -> dict[str, dict[str, Any]]:
-    """Batch-fetch ``dalton_workspace_sharing`` rows for multiple workspaces in one query.
+    """Batch-fetch ``dalton_workspace_sharing.shared`` for multiple workspaces in one query.
 
-    Missing rows default to ``cos_access=DEFAULT_COS_ACCESS`` and
-    ``web_access=DEFAULT_WEB_ACCESS`` (identical to :func:`get_workspace_sharing`).
+    Missing rows default to ``shared=False`` (identical to :func:`get_workspace_sharing`).
     """
     unique_ids = sorted({str(wid or "").strip() for wid in workspace_ids if str(wid or "").strip()})
     if not unique_ids:
         return {}
 
     result: dict[str, dict[str, Any]] = {
-        wid: {
-            "workspace_id": wid,
-            "cos_access": DEFAULT_COS_ACCESS,
-            "web_access": DEFAULT_WEB_ACCESS,
-            "updated_by": None,
-            "updated_at": None,
-        }
+        wid: _sharing_payload_from_row(wid, None)
         for wid in unique_ids
     }
 
@@ -303,7 +295,7 @@ async def get_workspaces_sharing_batch(
             async with owned_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     """
-                    SELECT workspace_id::text AS workspace_id, cos_access, web_access, updated_by, updated_at
+                    SELECT workspace_id::text AS workspace_id, shared, updated_by, updated_at
                     FROM dalton_workspace_sharing
                     WHERE workspace_id = ANY(%s::uuid[])
                     """,
@@ -327,41 +319,32 @@ async def get_workspaces_sharing_batch(
         wid = str(row.get("workspace_id") or "").strip()
         if not wid:
             continue
-        updated_at = row.get("updated_at")
-        result[wid] = {
-            "workspace_id": wid,
-            "cos_access": _normalize_access_level(
-                row.get("cos_access"), DEFAULT_COS_ACCESS
-            ),
-            "web_access": _normalize_access_level(
-                row.get("web_access"), DEFAULT_WEB_ACCESS
-            ),
-            "updated_by": row.get("updated_by"),
-            "updated_at": (
-                updated_at.isoformat()
-                if hasattr(updated_at, "isoformat")
-                else updated_at
-            ),
-        }
+        result[wid] = _sharing_payload_from_row(wid, row)
     return result
 
 
 async def upsert_workspace_sharing(
     workspace_id: str,
     *,
+    shared: bool | None = None,
     cos_access: str | None = None,
     web_access: str | None = None,
     updated_by: str,
 ) -> dict[str, Any]:
-    """Insert or partially update ``dalton_workspace_sharing`` for ``workspace_id``."""
+    """Insert or update ``dalton_workspace_sharing`` with dual-write to legacy columns.
+
+    Accepts either ``shared`` (preferred) or legacy ``web_access`` / ``cos_access``.
+    Writes ``shared`` plus ``web_access = 'rw'|'hidden'`` and ``cos_access = 'rw'|'hidden'``
+    so rollback to the previous release keeps sharing scope consistent.
+    """
     cleaned_ws = str(workspace_id or "").strip()
     if not cleaned_ws:
         raise HTTPException(status_code=400, detail="workspace_id is required")
 
-    if cos_access is None and web_access is None:
+    if shared is None and cos_access is None and web_access is None:
         raise HTTPException(
             status_code=400,
-            detail="At least one of cos_access or web_access must be provided",
+            detail="At least one of shared, web_access, or cos_access must be provided",
         )
 
     cleaned_cos: str | None = None
@@ -382,10 +365,14 @@ async def upsert_workspace_sharing(
                 detail=f"Invalid web_access '{web_access}'; must be one of rw, ro, hidden",
             )
 
-    insert_cos = cleaned_cos if cleaned_cos is not None else DEFAULT_COS_ACCESS
-    insert_web = cleaned_web if cleaned_web is not None else DEFAULT_WEB_ACCESS
-    insert_shared = insert_web == "rw"
-    update_shared = (cleaned_web == "rw") if cleaned_web is not None else None
+    if shared is not None:
+        eff_shared = bool(shared)
+    elif cleaned_web is not None:
+        eff_shared = cleaned_web == "rw"
+    else:
+        eff_shared = False
+
+    dual_level = "rw" if eff_shared else "hidden"
     cleaned_updated_by = (updated_by or "").strip() or None
 
     async with get_db_connection() as conn:
@@ -399,12 +386,12 @@ async def upsert_workspace_sharing(
                         )
                         VALUES (%s, %s, %s, %s, %s, NOW())
                         ON CONFLICT (workspace_id) DO UPDATE SET
-                            cos_access = COALESCE(%s, dalton_workspace_sharing.cos_access),
-                            web_access = COALESCE(%s, dalton_workspace_sharing.web_access),
-                            shared = COALESCE(%s, dalton_workspace_sharing.shared),
+                            cos_access = EXCLUDED.cos_access,
+                            web_access = EXCLUDED.web_access,
+                            shared = EXCLUDED.shared,
                             updated_by = EXCLUDED.updated_by,
                             updated_at = NOW()
-                        RETURNING workspace_id, cos_access, web_access, updated_by, updated_at
+                        RETURNING workspace_id, shared, updated_by, updated_at
                     ),
                     locked_ws AS (
                         SELECT w.workspace_id
@@ -412,19 +399,16 @@ async def upsert_workspace_sharing(
                         JOIN ins ON w.workspace_id = ins.workspace_id
                         FOR UPDATE
                     )
-                    SELECT ins.workspace_id, ins.cos_access, ins.web_access, ins.updated_by, ins.updated_at
+                    SELECT ins.workspace_id, ins.shared, ins.updated_by, ins.updated_at
                     FROM ins
                     LEFT JOIN locked_ws ON TRUE
                     """,
                     (
                         cleaned_ws,
-                        insert_cos,
-                        insert_web,
-                        insert_shared,
+                        dual_level,
+                        dual_level,
+                        eff_shared,
                         cleaned_updated_by,
-                        cleaned_cos,
-                        cleaned_web,
-                        update_shared,
                     ),
                 )
                 row = await cur.fetchone()
@@ -432,152 +416,14 @@ async def upsert_workspace_sharing(
     if not row:
         return {
             "workspace_id": cleaned_ws,
-            "cos_access": insert_cos,
-            "web_access": insert_web,
+            "shared": eff_shared,
+            "cos_access": dual_level,
+            "web_access": dual_level,
             "updated_by": cleaned_updated_by,
             "updated_at": None,
         }
 
-    updated_at = row.get("updated_at")
-    return {
-        "workspace_id": str(row.get("workspace_id") or cleaned_ws),
-        "cos_access": _normalize_access_level(
-            row.get("cos_access"), insert_cos
-        ),
-        "web_access": _normalize_access_level(
-            row.get("web_access"), insert_web
-        ),
-        "updated_by": row.get("updated_by"),
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
-
-
-async def get_user_cos_sharing(
-    user_id: str,
-    *,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Fetch user-level Chief of Staff sharing setting from ``dalton_user_sharing``.
-
-    Defaults to ``cos_rw_enabled=True`` (``cos_access='rw'``) when no row exists.
-    """
-    cleaned_uid = str(user_id or "").strip()
-    default_row: dict[str, Any] = {
-        "user_id": cleaned_uid,
-        "cos_rw_enabled": True,
-        "cos_access": "rw",
-        "updated_at": None,
-    }
-    if not cleaned_uid:
-        return default_row
-
-    try:
-        async with get_db_connection(conn) as owned_conn:
-            async with owned_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT user_id, cos_rw_enabled, updated_at
-                    FROM dalton_user_sharing
-                    WHERE user_id = %s
-                    """,
-                    (cleaned_uid,),
-                )
-                row = await cur.fetchone()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(
-            "Failed to read dalton_user_sharing for user_id=%s: %s",
-            cleaned_uid,
-            exc,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="User sharing settings unavailable",
-        ) from exc
-
-    if not row:
-        return default_row
-
-    cos_rw = bool(row.get("cos_rw_enabled", True))
-    updated_at = row.get("updated_at")
-    return {
-        "user_id": str(row.get("user_id") or cleaned_uid),
-        "cos_rw_enabled": cos_rw,
-        "cos_access": "rw" if cos_rw else "hidden",
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
-
-
-async def upsert_user_cos_sharing(
-    user_id: str,
-    *,
-    cos_rw_enabled: bool,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Upsert ``dalton_user_sharing`` while locking the user's workspaces ``FOR UPDATE``."""
-    cleaned_uid = str(user_id or "").strip()
-    if not cleaned_uid:
-        raise HTTPException(status_code=400, detail="user_id is required")
-
-    cos_rw = bool(cos_rw_enabled)
-    async with get_db_connection(conn) as owned_conn:
-        async with owned_conn.transaction():
-            async with owned_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    SELECT workspace_id
-                    FROM workspaces
-                    WHERE user_id = %s
-                      AND status != 'deleted'
-                    ORDER BY created_at, workspace_id
-                    FOR UPDATE
-                    """,
-                    (cleaned_uid,),
-                )
-                await cur.execute(
-                    """
-                    INSERT INTO dalton_user_sharing (
-                        user_id, cos_rw_enabled, updated_at
-                    )
-                    VALUES (%s, %s, NOW())
-                    ON CONFLICT (user_id) DO UPDATE SET
-                        cos_rw_enabled = EXCLUDED.cos_rw_enabled,
-                        updated_at = NOW()
-                    RETURNING user_id, cos_rw_enabled, updated_at
-                    """,
-                    (cleaned_uid, cos_rw),
-                )
-                row = await cur.fetchone()
-
-    if not row:
-        return {
-            "user_id": cleaned_uid,
-            "cos_rw_enabled": cos_rw,
-            "cos_access": "rw" if cos_rw else "hidden",
-            "updated_at": None,
-        }
-
-    saved_rw = bool(row.get("cos_rw_enabled", cos_rw))
-    updated_at = row.get("updated_at")
-    return {
-        "user_id": str(row.get("user_id") or cleaned_uid),
-        "cos_rw_enabled": saved_rw,
-        "cos_access": "rw" if saved_rw else "hidden",
-        "updated_at": (
-            updated_at.isoformat()
-            if hasattr(updated_at, "isoformat")
-            else updated_at
-        ),
-    }
+    return _sharing_payload_from_row(cleaned_ws, row)
 
 
 def can_edit_workspace_settings(
@@ -1184,37 +1030,26 @@ async def batch_check_team_readers(
 async def require_workspace_access(
     workspace_id: str | dict[str, Any] | None,
     user_id: str | None,
-    channel: str = "web",
-    need: str = "read",
     *,
     workspace: dict[str, Any] | None = None,
     conn: Any = None,
 ) -> dict[str, Any]:
-    """Verify caller has ``need`` ('read' | 'write') access to workspace on ``channel`` ('web' | 'cos').
+    """Single canonical Dalton workspace admission rule.
 
-    - Owner always has full read/write access (including their own Home workspace).
-    - When ``is_dalton_supabase_auth_enabled()`` is False, enforces strict owner check.
-    - Non-owner team members:
-      - Home or deleted/unbound workspaces -> HTTP 403.
-      - ``hidden`` on ``channel`` -> HTTP 404 (does not leak existence).
-      - ``ro`` on ``channel`` -> allows ``need='read'``, rejects ``need='write'`` with HTTP 403.
-      - ``rw`` on ``channel`` -> allows both ``need='read'`` and ``need='write'``.
-    - External-member isolation (roster-fixed tiers, checked before the
-      Home/status checks, the owner membership check, and any sharing row):
-      a non-owner external caller gets HTTP 404 on every colleague workspace;
-      an external-owned workspace is HTTP 404 on the ``cos`` channel for every
-      non-owner, and on ``web`` follows the owner's ``web_access`` like any
-      other workspace (hidden by default, admins included); an unresolvable
-      owner tier (``unknown``) is HTTP 404 for everyone.
-    Owners keep full access regardless of their own tier.
+    - Owner always has full read/write access (except deleted workspaces).
+    - When ``_sharing_auth_enabled()`` is False, enforces strict owner check
+      (with Home stand-in returning 404 to non-owners).
+    - External members (``caller_tier == 'external'``) get 404 on every foreign
+      workspace.
+    - External-owned workspaces (``owner_tier == 'external'``) have no sharing
+      switch and return 404 to every non-owner (admins included).
+    - Unresolvable owner tier (``unknown``) returns 404 (``OwnerTierUnavailable``).
+    - Home stand-ins return 404 to non-owners; ``Home``, ``former_home``,
+      ``unbound``, and ``deleted`` workspaces return 403 to internal non-owners.
+    - Internal non-``Home`` workspaces admit non-owner active internal/admin
+      members (including thread creators) if and only if ``shared = TRUE``;
+      otherwise 404. Read and write share the same rule (no read-only tier).
     """
-    cleaned_channel = str(channel or "web").strip().lower()
-    if cleaned_channel not in VALID_CHANNELS:
-        raise ValueError(f"Unsupported channel: {channel!r}")
-    cleaned_need = str(need or "read").strip().lower()
-    if cleaned_need not in VALID_NEEDS:
-        raise ValueError(f"Unsupported need: {need!r}")
-
     uid = (user_id or "").strip()
     if not uid:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -1258,8 +1093,6 @@ async def require_workspace_access(
         ):
             raise HTTPException(status_code=404, detail="Workspace not found")
         auth_api.require_workspace_owner(ws, user_id=uid)
-        ws["_caller_web_access"] = "owner"
-        ws["_caller_cos_access"] = "owner"
         return ws
 
     if not owner_id:
@@ -1273,13 +1106,9 @@ async def require_workspace_access(
     if owner_id == uid:
         if ws.get("status") == "deleted":
             raise HTTPException(status_code=404, detail="Workspace not found")
-        ws["_caller_web_access"] = "owner"
-        ws["_caller_cos_access"] = "owner"
         return ws
 
-    # External-member isolation, decided before anything else — the Home
-    # 403, the owner membership check, the sharing row — so no caller state
-    # or owner-tier failure can leak a colleague workspace's existence.
+    # External-member isolation, decided before Home / owner membership / sharing.
     caller_tier = (
         await get_user_tier(uid, conn=conn)
         if conn is not None
@@ -1305,69 +1134,33 @@ async def require_workspace_access(
     if owner_tier == "company":
         raise HTTPException(status_code=403, detail="Forbidden")
     if owner_tier == "external":
-        if (
-            is_reserved_row(ws)
-            or bool(ws.get("is_home"))
-            or ws.get("status") in ("unbound", "deleted")
-        ):
-            raise HTTPException(status_code=404, detail="Workspace not found")
-        if cleaned_channel == "cos":
-            raise HTTPException(status_code=404, detail="Workspace not found")
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    # Home stand-ins never leak existence to non-owners (in-memory check first;
-    # any DB re-lookup for partial dicts missing ``config`` runs after the
-    # ``hidden`` / ``ro`` checks below so existing 404/403 refusals do not turn
-    # into 503 on lookup timeouts).
     if await _is_home_stand_in_workspace(
         ws, fetch_if_missing_config=False, conn=conn
     ):
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    # Personal Home workspaces (a former Home included) and deleted/unbound
-    # workspaces are never shared with colleagues.
+    if ws.get("status") == "deleted":
+        raise HTTPException(status_code=404, detail="Workspace not found")
+
     if (
         is_reserved_row(ws)
         or bool(ws.get("is_home"))
         or is_former_home_row(ws)
-        or ws.get("status") in ("unbound", "deleted")
+        or ws.get("status") == "unbound"
     ):
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    # Resource owner must also be an allowlisted team member.
-    try:
-        if conn is not None:
-            await require_team_reader(owner_id, conn=conn)
-        else:
-            await require_team_reader(owner_id)
-    except HTTPException:
-        if owner_tier == "external":
-            raise HTTPException(status_code=404, detail="Workspace not found")
-        raise
+    if conn is not None:
+        await require_team_reader(owner_id, conn=conn)
+    else:
+        await require_team_reader(owner_id)
 
     ws_id = str(ws.get("workspace_id") or "").strip()
-    if cleaned_channel == "cos":
-        if is_colleague_dispatch_enabled():
-            user_sharing = await get_user_cos_sharing(owner_id, conn=conn)
-            level = (
-                "rw"
-                if bool(user_sharing.get("cos_rw_enabled", True))
-                else "hidden"
-            )
-        else:
-            sharing = await get_workspace_sharing(ws_id, conn=conn)
-            level = _normalize_access_level(
-                sharing.get("cos_access"), DEFAULT_COS_ACCESS
-            )
-    else:
-        sharing = await get_workspace_sharing(ws_id, conn=conn)
-        level = _normalize_access_level(
-            sharing.get("web_access"), DEFAULT_WEB_ACCESS
-        )
-
-    if level == "hidden":
+    sharing = await get_workspace_sharing(ws_id, conn=conn)
+    if not bool(sharing.get("shared", False)):
         raise HTTPException(status_code=404, detail="Workspace not found")
-    if level == "ro" and cleaned_need == "write":
-        raise HTTPException(status_code=403, detail="Forbidden")
 
     if caller_passed_dict and "config" not in ws:
         if await _is_home_stand_in_workspace(
@@ -1382,11 +1175,7 @@ async def require_workspace_access(
         if is_former_home_row(fetched):
             raise HTTPException(status_code=403, detail="Forbidden")
 
-    ws[f"_caller_{cleaned_channel}_access"] = level
     return ws
-
-
-verify_workspace_access = require_workspace_access
 
 
 async def check_borrowed_thread_readable(
@@ -1402,8 +1191,8 @@ async def check_borrowed_thread_readable(
     - Outside Dalton multiuser auth: delegates directly to ``upstream_access`` (``thread_access``).
     - Under Dalton multiuser auth (``supabase`` / ``local``): upstream shared-workspace
       holders use ``upstream_access``; Dalton workspaces reuse
-      ``require_thread_access(..., channel="web", need="read")`` (covering thread owner,
-      workspace owner, and colleague read access).
+      ``require_thread_access(...)`` (covering thread owner,
+      workspace owner, and colleague access).
     """
     from src.server.database.shared_workspaces import is_holder
     from src.server.services.shared_workspaces.access import (
@@ -1446,8 +1235,6 @@ async def check_borrowed_thread_readable(
         await require_thread_access(
             thread_id,
             viewer,
-            channel="web",
-            need="read",
             conn=conn,
             owner_id=owner_id or None,
             workspace_owner_id=ws_owner_id,
@@ -1462,35 +1249,23 @@ async def check_borrowed_thread_readable(
 async def require_thread_access(
     thread_id: str,
     user_id: str | None,
-    channel: str = "web",
-    need: str = "read",
     *,
     conn: Any = None,
     owner_id: str | None = None,
     workspace_owner_id: str | None = None,
     workspace_id: str | dict[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
-    is_tail_turn: bool = False,
 ) -> str:
-    """Verify caller has ``need`` ('read' | 'write') access to ``thread_id`` on ``channel`` ('web' | 'cos').
+    """Verify caller has access to ``thread_id``.
 
-    Distinguishes three actors:
-    1. Thread owner A (`caller == thread_owner_id`): always allowed to read (even if B
-       later sets workspace to `hidden` or soft-deletes it); write on a colleague's
-       workspace checks workspace write access.
-    2. Workspace owner B (`caller == workspace_owner_id != thread_owner_id`): allowed to
-       read (`need='read'`), rejected on write (`need='write'`, 403).
-    3. Other colleague C: allowed to read if workspace allows read on `channel`,
-       rejected on write (`need='write'`, 403/404).
+    Workspace admission is delegated to :func:`require_workspace_access` for
+    every actor (including thread creators — no creator fast path when a
+    workspace is unshared). Admitted members may both read and continue
+    asking in the same thread (multi-sender checks guard per-turn actions).
     """
     uid = (user_id or "").strip()
     if not uid:
         raise HTTPException(status_code=401, detail="Authentication required")
-
-    cleaned_need = str(need or "read").strip().lower()
-    if cleaned_need not in VALID_NEEDS:
-        raise ValueError(f"Unsupported need: {need!r}")
-    cleaned_channel = str(channel or "web").strip().lower()
 
     if not _multiuser_auth_enabled() and not _sharing_auth_enabled():
         if owner_id is not None:
@@ -1557,10 +1332,8 @@ async def require_thread_access(
         if not ws_owner:
             ws_owner = str(meta.get("workspace_owner_id") or "").strip()
 
-    # Personal integration & side-chat private thread gate (§4.4 item 3): non-owners always
-    # get 404 across both web and cos channels (read and write). Reuses the authoritative
-    # ``get_thread_auth_meta`` query (``is_shareable_thread`` from upstream ``_sql.shareable_thread``)
-    # and fails closed (treated as private) when DB is unavailable or metadata is unreadable.
+    # Personal integration & side-chat private thread gate: non-owners always
+    # get 404 (read and write), including the workspace owner.
     if uid != thread_owner:
         if meta is None:
             try:
@@ -1610,128 +1383,25 @@ async def require_thread_access(
         )
         raise HTTPException(status_code=403, detail="Forbidden")
 
-    if conn is not None:
-        await require_team_reader(uid, conn=conn)
-    else:
-        await require_team_reader(uid)
-
-    is_colleague_thread = bool(
-        thread_owner
-        and ws_owner
-        and thread_owner != ws_owner
-        and _sharing_auth_enabled()
-        and is_colleague_dispatch_enabled()
-    )
-
-    # 1. Colleague thread owner A (`uid == thread_owner != ws_owner`):
-    #    Read access is exempt from workspace revocation/deletion only on the web channel;
-    #    Chief of Staff ('cos') still requires workspace access on 'cos'.
-    if is_colleague_thread and uid == thread_owner:
-        if cleaned_need == "read" and cleaned_channel == "web":
-            # Check workspace ownership and Home / stand-in status before the web
-            # thread-initiator fast path, covering any pre-existing cross-user thread.
-            await _guard_thread_not_foreign_home_stand_in(
-                thread_id,
-                uid,
-                workspace_id=resolved_workspace_id,
-                workspace_owner_id=ws_owner,
-                meta=meta,
-                conn=conn,
-            )
-            return thread_owner
-        if is_tail_turn:
-            ws_obj = await _resolve_thread_workspace_for_guard(
-                resolved_workspace_id, conn=conn
-            )
-            if ws_obj and (
-                is_home_stand_in_row(ws_obj)
-                or is_home_stand_in_id(ws_obj.get("user_id"), ws_obj.get("workspace_id"))
-            ):
-                raise HTTPException(status_code=404, detail="Thread not found")
-            if not ws_obj or is_reserved_row(ws_obj) or ws_obj.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=403, detail="Forbidden")
-            return thread_owner
-        if cleaned_need == "read":
-            try:
-                await require_workspace_access(
-                    resolved_workspace_id,
-                    uid,
-                    channel=channel,
-                    need="read",
-                    conn=conn,
-                )
-            except HTTPException as exc:
-                if exc.status_code == 404:
-                    raise HTTPException(status_code=404, detail="Thread not found") from exc
-                raise
-            return thread_owner
-        try:
-            await require_workspace_access(
-                resolved_workspace_id,
-                uid,
-                channel=channel,
-                need="write",
-                conn=conn,
-            )
-        except HTTPException as exc:
-            if exc.status_code not in (403, 404):
-                raise
-            ws_obj = await _resolve_thread_workspace_for_guard(
-                resolved_workspace_id, conn=conn
-            )
-            if ws_obj and (
-                is_home_stand_in_row(ws_obj)
-                or is_home_stand_in_id(ws_obj.get("user_id"), ws_obj.get("workspace_id"))
-            ):
-                raise HTTPException(status_code=404, detail="Thread not found") from exc
-            if not ws_obj or is_reserved_row(ws_obj) or ws_obj.get("status") in ("unbound", "deleted"):
-                raise HTTPException(status_code=403, detail="Forbidden") from exc
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": COLLEAGUE_ACCESS_REVOKED_CODE,
-                    "message": "工作区所有者已收回访问权限",
-                },
-            ) from exc
-        return thread_owner
-
-    # 2. Workspace owner B viewing a colleague's thread inside B's workspace
-    if (
-        ws_owner
-        and uid == ws_owner
-        and thread_owner
-        and thread_owner != uid
-    ):
-        if cleaned_need == "read":
-            return thread_owner
-        raise HTTPException(
-            status_code=403,
-            detail="该对话由同事发起，工作区所有者仅可查看",
-        )
-
-    # 3. Other colleague C (or when ws_owner was not yet resolved)
+    # Single canonical workspace admission check for all actors (owner, thread
+    # creator, and other colleagues alike).
+    if isinstance(meta, Mapping) and meta.get("workspace_status") == "deleted":
+        raise HTTPException(status_code=404, detail="Thread not found")
     try:
         ws = await require_workspace_access(
             resolved_workspace_id,
             uid,
-            channel=channel,
-            need=cleaned_need,
             conn=conn,
         )
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Thread not found") from exc
         raise
+
     resolved_ws_owner = str(ws.get("user_id") or ws_owner or "").strip()
     resolved_thread_owner = thread_owner or resolved_ws_owner
     if not resolved_thread_owner:
         raise HTTPException(status_code=403, detail="Forbidden")
-
-    if cleaned_need == "write" and uid != resolved_thread_owner:
-        raise HTTPException(
-            status_code=403,
-            detail="该对话由同事发起，仅创建者可继续提问",
-        )
 
     return resolved_thread_owner
 
@@ -1742,12 +1412,10 @@ async def require_workspace_reader(
     *,
     workspace: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Verify caller can read the workspace on the web channel."""
+    """Verify caller can access the workspace (read and write share one rule)."""
     return await require_workspace_access(
         workspace_id,
         user_id,
-        channel="web",
-        need="read",
         workspace=workspace,
     )
 
@@ -1761,12 +1429,10 @@ async def require_thread_reader(
     workspace_owner_id: str | None = None,
     workspace_id: str | dict[str, Any] | None = None,
 ) -> str:
-    """Verify caller can read the thread on the web channel."""
+    """Verify caller can read the thread."""
     return await require_thread_access(
         thread_id,
         user_id,
-        channel="web",
-        need="read",
         conn=conn,
         owner_id=owner_id,
         workspace_owner_id=workspace_owner_id,
@@ -1811,383 +1477,12 @@ async def build_dispatched_by_meta(
     }
 
 
-def _extract_report_source_info(report_source: Any) -> tuple[str | None, str | None]:
-    """Return ``(kind, id)`` from a ``ReportSource`` model or dict."""
-    if report_source is None:
-        return None, None
-    if isinstance(report_source, Mapping):
-        kind = str(report_source.get("kind") or "").strip().lower() or None
-        item_id = (
-            str(
-                report_source.get("command_id")
-                or report_source.get("task_id")
-                or report_source.get("id")
-                or ""
-            ).strip()
-            or None
-        )
-        return kind, item_id
-    kind = str(getattr(report_source, "kind", "") or "").strip().lower() or None
-    item_id = (
-        str(
-            getattr(report_source, "command_id", None)
-            or getattr(report_source, "task_id", None)
-            or getattr(report_source, "id", None)
-            or ""
-        ).strip()
-        or None
-    )
-    return kind, item_id
-
-
-def _fallback_thread_channel(thread_metadata: Mapping[str, Any] | None) -> str:
-    if isinstance(thread_metadata, Mapping):
-        inner = thread_metadata.get("metadata")
-        meta = inner if isinstance(inner, Mapping) else thread_metadata
-        disp = meta.get("dispatched_by")
-        if isinstance(disp, Mapping):
-            ch = str(disp.get("channel") or "").strip().lower()
-            if ch in ("cos", "web"):
-                return ch
-    return "web"
-
-
-def _normalize_report_source_kind(kind: str | None) -> str | None:
-    if not kind:
-        return None
-    cleaned = str(kind).strip().lower()
-    if cleaned in ("command", "command_report"):
-        return "command"
-    if cleaned in ("task", "task_report_back", "subagent"):
-        return "task"
-    return cleaned or None
-
-
-async def resolve_turn_origin_channel(
-    conn_or_pool: Any = None,
-    *,
-    conn: Any = None,
-    thread_id: str | None = None,
-    request: Any = None,
-    thread_meta: Mapping[str, Any] | None = None,
-    thread_metadata: Mapping[str, Any] | None = None,
-    is_internal: bool = False,
-    is_dispatch: bool = False,
-    is_internal_dispatch: bool = False,
-    request_origin: Any = None,
-    query_type: str | None = None,
-    report_source: Any = None,
-    report_source_kind: str | None = None,
-    report_source_id: str | None = None,
-    retry_of_run_id: str | None = None,
-    retry_run_id: str | None = None,
-    restart_from_run_id: str | None = None,
-    wakeup_id: str | None = None,
-    is_resume: bool = False,
-    explicit_channel: str | None = None,
-    raise_on_error: bool = False,
-) -> str:
-    """Resolve effective ``origin_channel`` ('cos' | 'web') by inheriting from the parent run."""
-    if explicit_channel in ("cos", "web"):
-        return explicit_channel
-    # Support positional thread_id when called as resolve_turn_origin_channel(thread_id, ...)
-    if isinstance(conn_or_pool, str) and thread_id is None:
-        thread_id = conn_or_pool
-        conn_or_pool = None
-    db_conn = conn if conn is not None else conn_or_pool
-
-    eff_meta = thread_metadata if thread_metadata is not None else thread_meta
-    eff_internal_dispatch = bool(is_internal_dispatch or is_internal or is_dispatch)
-    if request is not None:
-        if request_origin is None and eff_internal_dispatch:
-            request_origin = (
-                getattr(request, "origin_thread_meta", None)
-                or getattr(request, "origin", None)
-                or getattr(request, "origin_home_thread_id", None)
-                or getattr(request, "origin_dispatch_gen", None)
-            )
-        if query_type is None:
-            query_type = getattr(request, "query_type", None)
-        if report_source is None:
-            report_source = getattr(request, "report_source", None)
-        if retry_of_run_id is None:
-            retry_of_run_id = getattr(request, "retry_of_run_id", None)
-        if restart_from_run_id is None:
-            restart_from_run_id = getattr(request, "restart_from_run_id", None)
-        if wakeup_id is None:
-            wakeup_id = getattr(request, "wakeup_id", None)
-            if wakeup_id is None:
-                wakeup_payload = getattr(request, "wakeup", None)
-                if isinstance(wakeup_payload, Mapping):
-                    wakeup_id = wakeup_payload.get("wakeup_id") or wakeup_payload.get(
-                        "id"
-                    )
-                    if wakeup_id is None:
-                        notices = wakeup_payload.get("notices")
-                        if isinstance(notices, (list, tuple)) and notices:
-                            first_notice = notices[0]
-                            if isinstance(first_notice, Mapping):
-                                wakeup_id = first_notice.get(
-                                    "wakeup_id"
-                                ) or first_notice.get("id")
-                            elif hasattr(first_notice, "wakeup_id"):
-                                wakeup_id = getattr(first_notice, "wakeup_id", None)
-        if not is_resume and getattr(request, "hitl_response", None):
-            is_resume = True
-
-    eff_retry_id = retry_of_run_id or retry_run_id or restart_from_run_id
-    rs_kind, rs_id = _extract_report_source_info(report_source)
-    if report_source_kind:
-        rs_kind = _normalize_report_source_kind(report_source_kind)
-    else:
-        rs_kind = _normalize_report_source_kind(rs_kind)
-    if report_source_id:
-        rs_id = str(report_source_id).strip() or None
-    qtype = str(query_type or "").strip().lower()
-
-    # 1. Direct Chief of Staff dispatch (server-authenticated internal dispatch only;
-    # client-supplied ChatRequest.origin on a web request is never trusted)
-    from src.server.contracts.turn_kinds import is_notification_type
-
-    if (
-        eff_internal_dispatch
-        and bool(request_origin)
-        and rs_kind is None
-        and not wakeup_id
-        and not is_notification_type(qtype or None)
-    ):
-        return "cos"
-
-    tid = str(thread_id or "").strip()
-
-    try:
-        # 2. Background command completion notice -> inherit from command_runs.run_id
-        if rs_kind == "command" and rs_id and tid:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT r.metadata->>'origin_channel' AS origin_channel,
-                               ct.metadata->'dispatched_by'->>'channel' AS thread_channel
-                        FROM command_runs cr
-                        LEFT JOIN conversation_responses r
-                          ON r.conversation_response_id = cr.run_id
-                        LEFT JOIN conversation_threads ct
-                          ON ct.conversation_thread_id = cr.conversation_thread_id
-                        WHERE cr.command_id = %s
-                          AND cr.conversation_thread_id = %s
-                        LIMIT 1
-                        """,
-                        (rs_id, tid),
-                    )
-                    row = await cur.fetchone()
-            if row:
-                ch = str(row.get("origin_channel") or "").strip().lower()
-                if ch in ("cos", "web"):
-                    return ch
-                tch = str(row.get("thread_channel") or "").strip().lower()
-                if tch in ("cos", "web"):
-                    return tch
-            return _fallback_thread_channel(eff_meta)
-
-        # 3. Subagent completion report-back -> inherit from subagent_runs.parent_run_id
-        if rs_kind == "task" and rs_id and tid:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT r.metadata->>'origin_channel' AS origin_channel,
-                               ct.metadata->'dispatched_by'->>'channel' AS thread_channel
-                        FROM subagent_runs sr
-                        LEFT JOIN conversation_responses r
-                          ON r.conversation_response_id = sr.parent_run_id
-                        LEFT JOIN conversation_threads ct
-                          ON ct.conversation_thread_id = sr.thread_id
-                        WHERE sr.thread_id = %s
-                          AND sr.task_id = %s
-                        ORDER BY sr.started_at DESC
-                        LIMIT 1
-                        """,
-                        (tid, rs_id),
-                    )
-                    row = await cur.fetchone()
-            if row:
-                ch = str(row.get("origin_channel") or "").strip().lower()
-                if ch in ("cos", "web"):
-                    return ch
-                tch = str(row.get("thread_channel") or "").strip().lower()
-                if tch in ("cos", "web"):
-                    return tch
-            return _fallback_thread_channel(eff_meta)
-
-        # 4. Retry (/retry) or restart resume (/messages with restart_from_run_id) -> inherit from source run
-        if eff_retry_id:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT r.metadata->>'origin_channel' AS origin_channel,
-                               ct.metadata->'dispatched_by'->>'channel' AS thread_channel
-                        FROM conversation_responses r
-                        LEFT JOIN conversation_threads ct
-                          ON ct.conversation_thread_id = r.conversation_thread_id
-                        WHERE r.conversation_response_id = %s
-                        LIMIT 1
-                        """,
-                        (str(eff_retry_id),),
-                    )
-                    row = await cur.fetchone()
-            if row:
-                ch = str(row.get("origin_channel") or "").strip().lower()
-                if ch in ("cos", "web"):
-                    return ch
-                tch = str(row.get("thread_channel") or "").strip().lower()
-                if tch in ("cos", "web"):
-                    return tch
-            return _fallback_thread_channel(eff_meta)
-
-        # 5. Wakeup turn -> inherit from wakeups.created_by_run_id (or nearest preceding run)
-        if wakeup_id:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT COALESCE(
-                                   r.metadata->>'origin_channel',
-                                   (
-                                       SELECT r_prev.metadata->>'origin_channel'
-                                       FROM conversation_responses r_prev
-                                       WHERE r_prev.conversation_thread_id = w.conversation_thread_id
-                                         AND r_prev.created_at <= w.created_at
-                                       ORDER BY r_prev.turn_index DESC, r_prev.created_at DESC
-                                       LIMIT 1
-                                   )
-                               ) AS origin_channel,
-                               ct.metadata->'dispatched_by'->>'channel' AS thread_channel
-                        FROM wakeups w
-                        LEFT JOIN conversation_responses r
-                          ON r.conversation_response_id = w.created_by_run_id
-                        LEFT JOIN conversation_threads ct
-                          ON ct.conversation_thread_id = w.conversation_thread_id
-                        WHERE w.wakeup_id = %s
-                        LIMIT 1
-                        """,
-                        (str(wakeup_id),),
-                    )
-                    row = await cur.fetchone()
-            if row:
-                ch = str(row.get("origin_channel") or "").strip().lower()
-                if ch in ("cos", "web"):
-                    return ch
-                tch = str(row.get("thread_channel") or "").strip().lower()
-                if tch in ("cos", "web"):
-                    return tch
-            return _fallback_thread_channel(eff_meta)
-
-        # 6. Interrupt resume (awaiting_resume / resume_feedback) -> inherit from latest interrupted run
-        if (is_resume or qtype == "resume_feedback") and tid:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT r.metadata->>'origin_channel' AS origin_channel,
-                               ct.metadata->'dispatched_by'->>'channel' AS thread_channel
-                        FROM conversation_responses r
-                        LEFT JOIN conversation_threads ct
-                          ON ct.conversation_thread_id = r.conversation_thread_id
-                        WHERE r.conversation_thread_id = %s
-                          AND r.status = 'interrupted'
-                        ORDER BY r.turn_index DESC, r.created_at DESC
-                        LIMIT 1
-                        """,
-                        (tid,),
-                    )
-                    row = await cur.fetchone()
-            if row:
-                ch = str(row.get("origin_channel") or "").strip().lower()
-                if ch in ("cos", "web"):
-                    return ch
-                tch = str(row.get("thread_channel") or "").strip().lower()
-                if tch in ("cos", "web"):
-                    return tch
-            return _fallback_thread_channel(eff_meta)
-    except Exception as exc:
-        if raise_on_error:
-            raise
-        logger.warning(
-            "Failed to resolve parent run origin_channel for thread_id=%s: %s",
-            tid,
-            exc,
-        )
-        return _fallback_thread_channel(eff_meta)
-
-    # 7. Ordinary web message (no parent run)
-    return "web"
-
-
 def _extract_notice_wakeup_id(notice: Any) -> str | None:
     if isinstance(notice, Mapping):
         val = notice.get("wakeup_id") or notice.get("id")
     else:
         val = getattr(notice, "wakeup_id", None) or getattr(notice, "id", None)
     return str(val).strip() if val else None
-
-
-def _filter_wakeup_message_lines(
-    request: Any, total_notices: int, kept_indices: list[int]
-) -> None:
-    """Strip revoked notice lines from ``request.messages[-1].content`` when it is a ``<wakeup>`` block."""
-    messages = getattr(request, "messages", None)
-    if not isinstance(messages, list) or not messages:
-        return
-    last_msg = messages[-1]
-    content = (
-        last_msg.get("content")
-        if isinstance(last_msg, dict)
-        else getattr(last_msg, "content", None)
-    )
-    if not isinstance(content, str) or "<wakeup>" not in content:
-        return
-    try:
-        from src.tools.wakeups.wording import (
-            WAKE_CLOSE,
-            WAKE_NOTE,
-            WAKE_OPEN,
-            WAKE_QUIET_HINT,
-            WAKE_REPLY_LANGUAGE,
-            render_wake_block,
-        )
-
-        raw_lines = content.splitlines()
-        if (
-            len(raw_lines) >= 3 + total_notices
-            and raw_lines[0] == WAKE_OPEN
-            and raw_lines[1] == WAKE_NOTE
-            and raw_lines[-1] == WAKE_CLOSE
-        ):
-            # A started turn's footer is quiet hint, then the reply-language
-            # line (R4/21), then the close; the footer's length varies with
-            # which of those are present.
-            footer_lines = 1  # WAKE_CLOSE
-            if len(raw_lines) >= 2 and raw_lines[-2] == WAKE_REPLY_LANGUAGE:
-                footer_lines += 1
-            started_turn = False
-            if raw_lines[-1 - footer_lines] == WAKE_QUIET_HINT:
-                footer_lines += 1
-                started_turn = True
-            body_end = -footer_lines if footer_lines > 1 else -1
-            notice_lines = raw_lines[2:body_end]
-            if len(notice_lines) == total_notices:
-                kept_lines = [notice_lines[i] for i in kept_indices]
-                new_content = render_wake_block(
-                    kept_lines, started_turn=started_turn
-                )
-                if isinstance(last_msg, dict):
-                    last_msg["content"] = new_content
-                else:
-                    last_msg.content = new_content
-    except Exception:
-        pass
 
 
 async def terminate_revoked_wakeup(
@@ -2235,8 +1530,8 @@ async def is_wakeup_notice_revoked(
     wakeup_row: Mapping[str, Any] | None = None,
     conn: Any = None,
 ) -> bool:
-    """Return True when ``wakeup_id`` belongs to a colleague thread whose origin channel write access has been revoked."""
-    if not _sharing_auth_enabled():
+    """Return True when ``wakeup_id`` belongs to a colleague thread whose workspace sharing is revoked."""
+    if not _multiuser_auth_enabled():
         return False
     tid = str(thread_id or "").strip()
     wid = str(wakeup_id or "").strip()
@@ -2275,23 +1570,10 @@ async def is_wakeup_notice_revoked(
     if not is_colleague_thread:
         return False
 
-    if not is_colleague_dispatch_enabled():
-        return True
-
-    ch = await resolve_turn_origin_channel(
-        thread_id=tid,
-        wakeup_id=wid,
-        thread_meta=thread_meta,
-        query_type="wakeup",
-        conn=conn,
-        raise_on_error=True,
-    )
     try:
         await require_workspace_access(
             ws if isinstance(ws, dict) else ws_id,
             uid,
-            channel=ch,
-            need="write",
             workspace=ws if isinstance(ws, dict) else None,
             conn=conn,
         )
@@ -2349,77 +1631,31 @@ async def filter_wakeup_notices_by_access(
     workspace_id: str | dict[str, Any] | None,
     request: Any,
     *,
-    thread_meta: Mapping[str, Any] | None = None,
     conn: Any = None,
-) -> str | None:
-    """Filter merged ``request.wakeup.notices`` by per-notice ``origin_channel`` write access.
-
-    Inspects every notice in ``request.wakeup.notices``, resolves its
-    ``origin_channel`` from ``wakeups.created_by_run_id``, and checks write
-    access on that channel via ``require_workspace_access``. Terminates and
-    removes revoked notices in-place from ``request.wakeup`` (and strips their
-    corresponding lines from the ``<wakeup>`` user message when present). Raises
-    ``ColleagueAccessRevokedError`` only when all notices in the batch are
-    revoked. Returns the effective ``origin_channel`` of the first surviving
-    notice, or ``None`` when ``request`` carries no wakeup notices.
-    """
+) -> None:
+    """Terminate all ``request.wakeup.notices`` and raise when workspace sharing is revoked."""
     if request is None:
-        return None
+        return
     wakeup_payload = getattr(request, "wakeup", None)
     if not isinstance(wakeup_payload, Mapping):
-        return None
+        return
     notices = wakeup_payload.get("notices")
     if not isinstance(notices, (list, tuple)) or not notices:
-        return None
+        return
 
-    kept_notices: list[Any] = []
-    kept_indices: list[int] = []
-    kept_channels: list[str] = []
-
-    for idx, notice in enumerate(notices):
-        notice_wid = _extract_notice_wakeup_id(notice)
-        ch = await resolve_turn_origin_channel(
-            thread_id=thread_id,
-            wakeup_id=notice_wid,
-            thread_meta=thread_meta,
-            query_type="wakeup",
+    try:
+        await require_workspace_access(
+            workspace_id,
+            user_id,
+            workspace=workspace_id if isinstance(workspace_id, dict) else None,
             conn=conn,
         )
-        try:
-            await require_workspace_access(
-                workspace_id,
-                user_id,
-                channel=ch,
-                need="write",
-                workspace=workspace_id if isinstance(workspace_id, dict) else None,
-                conn=conn,
-            )
-        except HTTPException as exc:
-            if exc.status_code in (403, 404):
-                await terminate_revoked_wakeup(thread_id, notice_wid)
-                continue
+    except (HTTPException, ColleagueAccessRevokedError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code not in (403, 404):
             raise
-        except ColleagueAccessRevokedError:
-            await terminate_revoked_wakeup(thread_id, notice_wid)
-            continue
-        kept_notices.append(notice)
-        kept_indices.append(idx)
-        kept_channels.append(ch)
-
-    if not kept_notices:
-        raise ColleagueAccessRevokedError()
-
-    if len(kept_notices) != len(notices):
-        updated_wakeup = dict(wakeup_payload)
-        updated_wakeup["notices"] = kept_notices
-        try:
-            request.wakeup = updated_wakeup
-        except Exception:
-            if isinstance(wakeup_payload, dict):
-                wakeup_payload["notices"] = kept_notices
-        _filter_wakeup_message_lines(request, len(notices), kept_indices)
-
-    return kept_channels[0]
+        for notice in notices:
+            await terminate_revoked_wakeup(thread_id, _extract_notice_wakeup_id(notice))
+        raise ColleagueAccessRevokedError() from exc
 
 
 async def verify_locked_wakeup_notices(
@@ -2429,49 +1665,24 @@ async def verify_locked_wakeup_notices(
     turn_user_id: str,
     workspace: dict[str, Any],
     wakeup_notice_ids: list[str] | tuple[str, ...],
-    thread_meta: Mapping[str, Any] | None = None,
 ) -> None:
-    """Re-verify every wakeup notice's ``origin_channel`` inside START under ``FOR SHARE OF w``.
-
-    If any notice in ``wakeup_notice_ids`` fails the write check under the lock,
-    terminates every revoked notice via ``terminate_revoked_wakeup`` and raises
-    ``ColleagueAccessRevokedError`` so the batch does not execute with a revoked
-    notice while surviving notices remain pending for re-delivery.
-    """
-    revoked_wids: list[str] = []
-    for raw_wid in wakeup_notice_ids:
-        wid = str(raw_wid or "").strip()
-        if not wid:
-            continue
-        ch = await resolve_turn_origin_channel(
-            thread_id=thread_id,
-            wakeup_id=wid,
-            thread_meta=thread_meta,
-            query_type="wakeup",
+    """Re-verify workspace sharing inside START under lock; disable all notices if revoked."""
+    wids = [str(w or "").strip() for w in wakeup_notice_ids if str(w or "").strip()]
+    if not wids:
+        return
+    try:
+        await require_workspace_access(
+            dict(workspace),
+            turn_user_id,
+            workspace=dict(workspace),
             conn=conn,
         )
-        try:
-            await require_workspace_access(
-                dict(workspace),
-                turn_user_id,
-                channel=ch,
-                need="write",
-                workspace=dict(workspace),
-                conn=conn,
-            )
-        except HTTPException as exc:
-            if exc.status_code in (403, 404):
-                revoked_wids.append(wid)
-                continue
+    except (HTTPException, ColleagueAccessRevokedError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code not in (403, 404):
             raise
-        except ColleagueAccessRevokedError:
-            revoked_wids.append(wid)
-            continue
-
-    if revoked_wids:
-        for wid in revoked_wids:
+        for wid in wids:
             await terminate_revoked_wakeup(thread_id, wid)
-        raise ColleagueAccessRevokedError()
+        raise ColleagueAccessRevokedError() from exc
 
 
 async def resolve_colleague_turn_admission(
@@ -2480,236 +1691,57 @@ async def resolve_colleague_turn_admission(
     workspace_id: str | None,
     thread_id: str | None,
     request: Any,
-    thread_meta: Mapping[str, Any] | None,
     is_existing_colleague_thread: bool,
     is_internal: bool,
     is_dispatch: bool,
     requested_workspace_fn: Any,
-) -> tuple[dict[str, Any] | None, str, bool]:
-    """Admit a turn's workspace, treating a turn as a tool-trimmed tail turn ONLY when normal write access was revoked."""
-    origin_channel = "web"
-    is_retry = bool(getattr(request, "retry_of_run_id", None))
-    is_verified_retry_tail = False
-    if is_existing_colleague_thread and is_retry:
-        is_verified_retry_tail = await verify_server_tail_turn(
-            thread_id=thread_id,
-            request=request,
-            is_internal=is_internal,
-            is_dispatch=is_dispatch,
+) -> tuple[dict[str, Any] | None, str]:
+    """Admit a turn's workspace under the single sharing rule (no tail turns)."""
+    if is_existing_colleague_thread:
+        await filter_wakeup_notices_by_access(
+            thread_id,
+            user_id,
+            workspace_id,
+            request,
         )
 
-    if is_existing_colleague_thread or is_dispatch or is_internal:
-        filtered_wakeup_channel = (
-            await filter_wakeup_notices_by_access(
-                thread_id,
-                user_id,
-                workspace_id,
-                request,
-                thread_meta=thread_meta,
-            )
-            if is_existing_colleague_thread and not is_verified_retry_tail
-            else None
-        )
-        origin_channel = (
-            filtered_wakeup_channel
-            if filtered_wakeup_channel is not None
-            else await resolve_turn_origin_channel(
-                thread_id=thread_id,
-                request=request,
-                thread_meta=thread_meta,
-                is_internal=is_internal,
-                is_dispatch=is_dispatch,
-            )
-        )
+    request_origin = (
+        getattr(request, "origin_thread_meta", None)
+        or getattr(request, "origin", None)
+        or getattr(request, "origin_home_thread_id", None)
+        or getattr(request, "origin_dispatch_gen", None)
+        if request is not None and (is_internal or is_dispatch)
+        else None
+    )
+    origin_channel = "cos" if request_origin else "web"
 
-    if origin_channel != "web" or is_existing_colleague_thread:
-        try:
-            workspace = await requested_workspace_fn(
-                user_id,
-                workspace_id,
-                channel=origin_channel,
-                is_tail_turn=False,
-                is_existing_colleague_thread=is_existing_colleague_thread,
-            )
-            return workspace, origin_channel, False
-        except ColleagueAccessRevokedError:
-            if is_existing_colleague_thread and (
-                is_verified_retry_tail
-                or await verify_server_tail_turn(
-                    thread_id=thread_id,
-                    request=request,
-                    is_internal=is_internal,
-                    is_dispatch=is_dispatch,
-                )
-            ):
-                workspace = await requested_workspace_fn(
-                    user_id,
-                    workspace_id,
-                    channel=origin_channel,
-                    is_tail_turn=True,
-                    is_existing_colleague_thread=True,
-                )
-                return workspace, origin_channel, True
-            raise
+    if is_existing_colleague_thread:
+        workspace = await requested_workspace_fn(
+            user_id,
+            workspace_id,
+            is_existing_colleague_thread=True,
+        )
+        return workspace, origin_channel
 
     workspace = await requested_workspace_fn(user_id, workspace_id)
-    return workspace, origin_channel, False
+    return workspace, origin_channel
 
 
-async def verify_server_tail_turn(
-    conn_or_pool: Any = None,
-    *,
-    conn: Any = None,
-    thread_id: str | None = None,
-    request: Any = None,
-    is_internal: bool = False,
-    is_dispatch: bool = False,
-    is_internal_dispatch: bool = False,
-    query_type: str | None = None,
-    report_source: Any = None,
-    report_source_kind: str | None = None,
-    report_source_id: str | None = None,
-    retry_of_run_id: str | None = None,
-    retry_run_id: str | None = None,
-) -> bool:
-    """Verify from Postgres ledger whether a request is one of the 3 allowed post-revocation tail turns:
-    (1) background command completion notice (`command_runs.run_id`);
-    (2) background subagent completion report-back (`subagent_runs.parent_run_id`);
-    (3) resumable failure (`worker_lost` / `RESUMABLE`) `/retry` (`retry_of_run_id`).
-    Never trusts client-supplied flags.
-    """
-    if isinstance(conn_or_pool, str) and thread_id is None:
-        thread_id = conn_or_pool
-        conn_or_pool = None
-    db_conn = conn if conn is not None else conn_or_pool
-
-    tid = str(thread_id or "").strip()
-    if not tid:
-        return False
-
-    eff_internal_dispatch = bool(is_internal_dispatch or is_internal or is_dispatch)
-    if request is not None:
-        if query_type is None:
-            query_type = getattr(request, "query_type", None)
-        if report_source is None:
-            report_source = getattr(request, "report_source", None)
-        if retry_of_run_id is None:
-            retry_of_run_id = getattr(request, "retry_of_run_id", None)
-
-    eff_retry_id = retry_of_run_id or retry_run_id
-    rs_kind, rs_id = _extract_report_source_info(report_source)
-    if report_source_kind:
-        rs_kind = _normalize_report_source_kind(report_source_kind)
-        if rs_id is None and report_source_id:
-            rs_id = str(report_source_id).strip() or None
-        # When called directly with explicit report_source_kind + report_source_id in unit tests,
-        # treat as internal system report unless explicitly overridden.
-        if query_type is None:
-            query_type = "system"
-        if not is_internal_dispatch and not is_internal and not is_dispatch and request is None:
-            eff_internal_dispatch = True
-    else:
-        rs_kind = _normalize_report_source_kind(rs_kind)
-        if report_source_id:
-            rs_id = str(report_source_id).strip() or None
-        if rs_kind in ("command", "task") and rs_id and request is None:
-            if query_type is None:
-                query_type = "system"
-            if not is_internal_dispatch and not is_internal and not is_dispatch:
-                eff_internal_dispatch = True
-    qtype = str(query_type or "").strip().lower()
-
+async def admit_turn_workspace(
+    *, thread_id: str | None, request: Any, **admission: Any
+) -> tuple[dict[str, Any] | None, str]:
+    """:func:`resolve_colleague_turn_admission` as the send path answers it."""
     try:
-        # (1) Background command completion notice
-        if eff_internal_dispatch and qtype == "system" and rs_kind == "command" and rs_id:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT 1 AS ok
-                        FROM command_runs cr
-                        JOIN conversation_responses r
-                          ON r.conversation_response_id = cr.run_id
-                        WHERE cr.command_id = %s
-                          AND cr.conversation_thread_id = %s
-                          AND r.conversation_thread_id = %s
-                          AND cr.result_delivered_at IS NULL
-                          AND (
-                              cr.status IN ('completed', 'failed')
-                              OR (cr.status = 'stopped' AND cr.stopped_by = 'user')
-                          )
-                        LIMIT 1
-                        """,
-                        (rs_id, tid, tid),
-                    )
-                    row = await cur.fetchone()
-            return bool(row)
-
-        # (2) Background subagent completion report-back
-        if eff_internal_dispatch and qtype == "system" and rs_kind == "task" and rs_id:
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT 1 AS ok
-                        FROM subagent_runs sr
-                        JOIN conversation_responses r
-                          ON r.conversation_response_id = sr.parent_run_id
-                        WHERE sr.thread_id = %s
-                          AND sr.task_id = %s
-                          AND r.conversation_thread_id = %s
-                          AND sr.result_delivered_at IS NULL
-                          AND sr.status IN ('completed', 'error')
-                        LIMIT 1
-                        """,
-                        (tid, rs_id, tid),
-                    )
-                    row = await cur.fetchone()
-            return bool(row)
-
-        # (3) Resumable failure /retry
-        if eff_retry_id:
-            from src.server.services.report_back.notify_turn import is_resumable_failure
-
-            async with get_db_connection(db_conn) as owned_conn:
-                async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        """
-                        SELECT conversation_response_id, status, errors, metadata
-                        FROM conversation_responses
-                        WHERE conversation_thread_id = %s
-                        ORDER BY turn_index DESC, created_at DESC
-                        LIMIT 1
-                        """,
-                        (tid,),
-                    )
-                    row = await cur.fetchone()
-            if not row:
-                return False
-            if str(row.get("conversation_response_id") or "") != str(eff_retry_id):
-                return False
-            if str(row.get("status") or "") != "error":
-                return False
-            meta = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
-            errors = row.get("errors") or meta.get("errors")
-            return bool(is_resumable_failure(errors))
-    except Exception as exc:
-        logger.warning(
-            "Failed to verify server tail turn for thread_id=%s: %s",
-            tid,
-            exc,
+        return await resolve_colleague_turn_admission(
+            thread_id=thread_id, request=request, **admission
         )
-        return False
-
-    return False
-
-
-resolve_verified_tail_turn = verify_server_tail_turn
+    except ColleagueAccessRevokedError as e:
+        raise HTTPException(status_code=403, detail={"code": e.code, "message": e.message}) from e
 
 
 # DALTON-HOOK(coverage-units): accept optional snapshot connection for REPEATABLE READ readers.
 async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> list[dict[str, Any]]:
-    """Return colleagues' visible web workspaces grouped by user, excluding caller's own, Home, and hidden workspaces."""
+    """Return colleagues' shared workspaces (``shared = TRUE``) grouped by user."""
     if not _sharing_auth_enabled():
         return []
 
@@ -2718,7 +1750,6 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
         if conn is not None
         else await require_team_reader(current_user_id)
     )
-    # Fully isolated environment: external members see no colleague workspace.
     caller_tier = (
         await get_user_tier(uid, conn=conn)
         if conn is not None
@@ -2732,98 +1763,50 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
         else await get_team_member_emails()
     )
 
-    dispatch_enabled = is_colleague_dispatch_enabled()
     owner_tiers: dict[str, str] = {}
     async with get_db_connection(conn) as owned_conn:
         async with owned_conn.cursor(row_factory=dict_row) as cur:
-            if dispatch_enabled:
-                await cur.execute(
-                    """
-                    SELECT
-                        w.workspace_id,
-                        w.user_id,
-                        w.name,
-                        w.description,
-                        w.status,
-                        w.config,
-                        w.created_at,
-                        w.updated_at,
-                        w.last_activity_at,
-                        u.email AS owner_email,
-                        u.name AS owner_name,
-                        u.avatar_url AS owner_avatar_url,
-                        COALESCE(s.web_access, 'hidden') AS web_access,
-                        CASE
-                            WHEN us.cos_rw_enabled IS FALSE THEN 'hidden'
-                            ELSE 'rw'
-                        END AS cos_access
-                    FROM workspaces w
-                    JOIN users u ON w.user_id = u.user_id
-                    LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
-                    LEFT JOIN dalton_user_sharing us ON us.user_id = w.user_id
-                    WHERE w.user_id <> %s
-                      AND w.status <> 'deleted'
-                      AND w.status <> 'unbound'
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM dalton_user_roles dr
-                              WHERE dr.user_id = w.user_id
-                          )
-                          OR LOWER(BTRIM(u.email)) = ANY(%s)
-                          OR EXISTS (
-                              SELECT 1 FROM dalton_members dm
-                              WHERE LOWER(BTRIM(dm.email)) = LOWER(BTRIM(u.email))
-                          )
+            await cur.execute(
+                """
+                SELECT
+                    w.workspace_id,
+                    w.user_id,
+                    w.name,
+                    w.description,
+                    w.status,
+                    w.config,
+                    w.created_at,
+                    w.updated_at,
+                    w.last_activity_at,
+                    u.email AS owner_email,
+                    u.name AS owner_name,
+                    u.avatar_url AS owner_avatar_url,
+                    COALESCE(s.shared, FALSE) AS shared
+                FROM workspaces w
+                JOIN users u ON w.user_id = u.user_id
+                LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
+                WHERE w.user_id <> %s
+                  AND w.status <> 'deleted'
+                  AND w.status <> 'unbound'
+                  AND COALESCE(s.shared, FALSE) IS TRUE
+                  AND (
+                      EXISTS (
+                          SELECT 1 FROM dalton_user_roles dr
+                          WHERE dr.user_id = w.user_id
                       )
-                    ORDER BY
-                        COALESCE(NULLIF(BTRIM(u.name), ''), LOWER(BTRIM(u.email))) ASC,
-                        COALESCE(w.last_activity_at, w.updated_at) DESC,
-                        w.updated_at DESC
-                    """,
-                    (uid, allowed_emails),
-                )
-            else:
-                await cur.execute(
-                    """
-                    SELECT
-                        w.workspace_id,
-                        w.user_id,
-                        w.name,
-                        w.description,
-                        w.status,
-                        w.config,
-                        w.created_at,
-                        w.updated_at,
-                        w.last_activity_at,
-                        u.email AS owner_email,
-                        u.name AS owner_name,
-                        u.avatar_url AS owner_avatar_url,
-                        COALESCE(s.web_access, 'hidden') AS web_access,
-                        COALESCE(s.cos_access, 'ro') AS cos_access
-                    FROM workspaces w
-                    JOIN users u ON w.user_id = u.user_id
-                    LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
-                    WHERE w.user_id <> %s
-                      AND w.status <> 'deleted'
-                      AND w.status <> 'unbound'
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM dalton_user_roles dr
-                              WHERE dr.user_id = w.user_id
-                          )
-                          OR LOWER(BTRIM(u.email)) = ANY(%s)
-                          OR EXISTS (
-                              SELECT 1 FROM dalton_members dm
-                              WHERE LOWER(BTRIM(dm.email)) = LOWER(BTRIM(u.email))
-                          )
+                      OR LOWER(BTRIM(u.email)) = ANY(%s)
+                      OR EXISTS (
+                          SELECT 1 FROM dalton_members dm
+                          WHERE LOWER(BTRIM(dm.email)) = LOWER(BTRIM(u.email))
                       )
-                    ORDER BY
-                        COALESCE(NULLIF(BTRIM(u.name), ''), LOWER(BTRIM(u.email))) ASC,
-                        COALESCE(w.last_activity_at, w.updated_at) DESC,
-                        w.updated_at DESC
-                    """,
-                    (uid, allowed_emails),
-                )
+                  )
+                ORDER BY
+                    COALESCE(NULLIF(BTRIM(u.name), ''), LOWER(BTRIM(u.email))) ASC,
+                    COALESCE(w.last_activity_at, w.updated_at) DESC,
+                    w.updated_at DESC
+                """,
+                (uid, allowed_emails),
+            )
             rows = [dict(r) for r in await cur.fetchall()]
         if _multiuser_auth_enabled() and rows:
             from src.dalton.access_tiers import classify_owner_tiers_batch
@@ -2840,16 +1823,17 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
             )
 
     grouped: dict[str, dict[str, Any]] = {}
-    default_cos = "rw" if dispatch_enabled else DEFAULT_COS_ACCESS
     for row in rows:
         if is_reserved_row(row) or bool(row.get("is_home")) or is_former_home_row(row):
+            continue
+        if not bool(row.get("shared", False)):
             continue
         owner_uid = str(row["user_id"])
         owner_tier = owner_tiers.get(owner_uid)
         if owner_tier is None:
             owner_tier = _classify_owner_row_tier(owner_uid, row.get("owner_email"))
             owner_tiers[owner_uid] = owner_tier
-        if owner_tier in ("unknown", "company"):
+        if owner_tier in ("unknown", "company", "external"):
             if owner_tier == "unknown":
                 logger.warning(
                     "Skipping workspace row with unresolvable owner tier "
@@ -2858,17 +1842,6 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
                     row.get("workspace_id"),
                 )
             continue
-        external_owned = owner_tier == "external"
-        raw_web_access = row.get("web_access")
-        web_access = _normalize_access_level(raw_web_access, DEFAULT_WEB_ACCESS)
-        if web_access == "hidden":
-            continue
-        if external_owned:
-            cos_access = "hidden"
-        elif dispatch_enabled and row.get("cos_rw_enabled") is not None:
-            cos_access = "rw" if bool(row.get("cos_rw_enabled")) else "hidden"
-        else:
-            cos_access = _normalize_access_level(row.get("cos_access"), default_cos)
 
         owner_email = str(row.get("owner_email") or "").strip()
         member_ok = (
@@ -2905,9 +1878,11 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
             "description": row.get("description"),
             "status": row.get("status") or "stopped",
             "is_home": False,
-            "web_access": web_access,
-            "cos_access": cos_access,
-            "access": web_access,
+            "shared": True,
+            "web_access": "rw",
+            "cos_access": "rw",
+            "access": "rw",
+            "read_only": False,
             "updated_at": (
                 updated_at.isoformat()
                 if hasattr(updated_at, "isoformat")
@@ -2934,198 +1909,9 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
 async def list_colleague_cos_workspaces(
     current_user_id: str,
 ) -> list[dict[str, Any]]:
-    """Return colleagues' Chief of Staff visible workspaces (``cos_access`` in ``('ro', 'rw')``)."""
-    if not _sharing_auth_enabled():
-        return []
-
-    try:
-        uid = await require_team_reader(current_user_id)
-    except HTTPException:
-        return []
-
-    # Fully isolated environment: external members see no colleague workspace.
-    caller_tier = await get_user_tier(uid)
-    if caller_tier in ("external", "company"):
-        return []
-    allowed_emails = sorted(await get_team_member_emails())
-
-    dispatch_enabled = is_colleague_dispatch_enabled()
-    owner_tiers: dict[str, str] = {}
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            if dispatch_enabled:
-                await cur.execute(
-                    """
-                    SELECT
-                        w.workspace_id,
-                        w.user_id,
-                        w.name,
-                        w.description,
-                        w.status,
-                        w.config,
-                        w.created_at,
-                        w.updated_at,
-                        w.last_activity_at,
-                        u.email AS owner_email,
-                        u.name AS owner_name,
-                        CASE
-                            WHEN us.cos_rw_enabled IS FALSE THEN 'hidden'
-                            ELSE 'rw'
-                        END AS cos_access,
-                        COALESCE(s.web_access, 'hidden') AS web_access
-                    FROM workspaces w
-                    JOIN users u ON w.user_id = u.user_id
-                    LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
-                    LEFT JOIN dalton_user_sharing us ON us.user_id = w.user_id
-                    WHERE w.user_id <> %s
-                      AND w.status <> 'deleted'
-                      AND w.status <> 'unbound'
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM dalton_user_roles dr
-                              WHERE dr.user_id = w.user_id
-                          )
-                          OR LOWER(BTRIM(u.email)) = ANY(%s)
-                          OR EXISTS (
-                              SELECT 1 FROM dalton_members dm
-                              WHERE LOWER(BTRIM(dm.email)) = LOWER(BTRIM(u.email))
-                          )
-                      )
-                    ORDER BY
-                        COALESCE(NULLIF(BTRIM(u.name), ''), LOWER(BTRIM(u.email))) ASC,
-                        COALESCE(w.last_activity_at, w.updated_at) DESC,
-                        w.updated_at DESC
-                    """,
-                    (uid, allowed_emails),
-                )
-            else:
-                await cur.execute(
-                    """
-                    SELECT
-                        w.workspace_id,
-                        w.user_id,
-                        w.name,
-                        w.description,
-                        w.status,
-                        w.config,
-                        w.created_at,
-                        w.updated_at,
-                        w.last_activity_at,
-                        u.email AS owner_email,
-                        u.name AS owner_name,
-                        COALESCE(s.cos_access, 'ro') AS cos_access,
-                        COALESCE(s.web_access, 'hidden') AS web_access
-                    FROM workspaces w
-                    JOIN users u ON w.user_id = u.user_id
-                    LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
-                    WHERE w.user_id <> %s
-                      AND w.status <> 'deleted'
-                      AND w.status <> 'unbound'
-                      AND (
-                          EXISTS (
-                              SELECT 1 FROM dalton_user_roles dr
-                              WHERE dr.user_id = w.user_id
-                          )
-                          OR LOWER(BTRIM(u.email)) = ANY(%s)
-                          OR EXISTS (
-                              SELECT 1 FROM dalton_members dm
-                              WHERE LOWER(BTRIM(dm.email)) = LOWER(BTRIM(u.email))
-                          )
-                      )
-                    ORDER BY
-                        COALESCE(NULLIF(BTRIM(u.name), ''), LOWER(BTRIM(u.email))) ASC,
-                        COALESCE(w.last_activity_at, w.updated_at) DESC,
-                        w.updated_at DESC
-                    """,
-                    (uid, allowed_emails),
-                )
-            rows = [dict(r) for r in await cur.fetchall()]
-        if _multiuser_auth_enabled() and rows:
-            from src.dalton.access_tiers import classify_owner_tiers_batch
-
-            owner_ids = [
-                str(r["user_id"])
-                for r in rows
-                if not (
-                    is_reserved_row(r) or bool(r.get("is_home")) or is_former_home_row(r)
-                )
-            ]
-            owner_tiers = dict(
-                await classify_owner_tiers_batch(owner_ids, conn=conn)
-            )
-
-    items: list[dict[str, Any]] = []
-    # An external-owned workspace never appears in another member's Chief of
-    # Staff list, whatever its sharing row says. In local mode owner tiers are
-    # batch-loaded above via one async query; in Supabase mode classified from
-    # the joined email (no per-owner lookup).
-    default_cos = "rw" if dispatch_enabled else DEFAULT_COS_ACCESS
-    for row in rows:
-        if is_reserved_row(row) or bool(row.get("is_home")) or is_former_home_row(row):
-            continue
-        owner_uid = str(row["user_id"])
-        owner_tier = owner_tiers.get(owner_uid)
-        if owner_tier is None:
-            owner_tier = _classify_owner_row_tier(owner_uid, row.get("owner_email"))
-            owner_tiers[owner_uid] = owner_tier
-        if owner_tier in ("unknown", "company"):
-            if owner_tier == "unknown":
-                logger.warning(
-                    "Skipping colleague CoS workspace row with unresolvable owner "
-                    "tier (owner_user_id=%s, workspace_id=%s)",
-                    owner_uid,
-                    row.get("workspace_id"),
-                )
-            continue
-        external_owned = owner_tier == "external"
-        if external_owned:
-            continue
-        cos_access = _normalize_access_level(
-            row.get("cos_access"), default_cos
-        )
-        if cos_access == "hidden":
-            continue
-        web_access = _normalize_access_level(
-            row.get("web_access"), DEFAULT_WEB_ACCESS
-        )
-        owner_email = str(row.get("owner_email") or "").strip()
-        owner_display = _display_name(row.get("owner_name"), owner_email)
-        updated_at = row.get("updated_at")
-        last_activity_at = row.get("last_activity_at")
-        created_at = row.get("created_at")
-        items.append(
-            {
-                "workspace_id": str(row["workspace_id"]),
-                "user_id": owner_uid,
-                "owner_name": owner_display,
-                "owner_email": owner_email,
-                "name": row.get("name") or "Workspace",
-                "description": row.get("description"),
-                "status": row.get("status") or "stopped",
-                "is_home": False,
-                "access": cos_access,
-                "cos_access": cos_access,
-                "web_access": web_access,
-                "read_only": cos_access != "rw",
-                "updated_at": (
-                    updated_at.isoformat()
-                    if hasattr(updated_at, "isoformat")
-                    else updated_at
-                ),
-                "last_activity_at": (
-                    last_activity_at.isoformat()
-                    if hasattr(last_activity_at, "isoformat")
-                    else last_activity_at
-                ),
-                "created_at": (
-                    created_at.isoformat()
-                    if hasattr(created_at, "isoformat")
-                    else created_at
-                ),
-            }
-        )
-
-    return items
+    """Return colleagues' shared workspaces (single rule: ``shared = TRUE``)."""
+    groups = await list_team_workspaces(current_user_id)
+    return [ws for member in groups for ws in (member.get("workspaces") or [])]
 
 
 def is_agent_message_recipient_allowed(
@@ -3203,10 +1989,9 @@ def turn_reports_back_own_data(
     workspace_owner_id: str | None,
     user_id: str | None,
 ) -> bool:
-    """Return ``own_data`` for ``build_turn_context`` (False on shared or colleague turns)."""
-    shared = bool(getattr(identity, "shared", False))
-    return not shared and not is_colleague_workspace_turn(
-        shared=shared,
+    """Return ``own_data`` for ``build_turn_context`` (False on shared, multi-sender, or colleague turns)."""
+    return identity.own_data and not is_colleague_workspace_turn(
+        shared=identity.shared,
         sender_id=user_id,
         workspace_owner_id=workspace_owner_id,
     )

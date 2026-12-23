@@ -789,11 +789,8 @@ async def test_dispatch_result_reports_actual_model_separately_from_requested_mo
                     "workspace_id": target_ws,
                     "user_id": owner_id,
                     "name": "Semis",
-                    "_colleague_cos_access": "rw",
                 }
             ),
-        ), patch(
-            "src.dalton.settings.is_colleague_dispatch_enabled", return_value=True
         ), patch(
             "src.dalton.sharing.require_workspace_access", AsyncMock(return_value={})
         ), patch(

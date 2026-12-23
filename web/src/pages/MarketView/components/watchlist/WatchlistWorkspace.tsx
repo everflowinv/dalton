@@ -55,7 +55,7 @@ import {
   type WatchlistViewPreset,
   type WatchlistViewsResponse,
 } from '@/lib/dalton/watchlist';
-import { useTeamReadOnly } from '../../../ChatAgent/components/dalton/TeamSharing';
+import { useColleagueWorkspace } from '../../../ChatAgent/components/dalton/TeamSharing';
 import { buildMarketViewUrl } from '../../utils/marketRoute';
 import MarketChatPanel from '../MarketChatPanel';
 import { WatchlistColumnPicker } from './WatchlistColumnPicker';
@@ -759,11 +759,11 @@ export function WatchlistWorkspace({
   // Privacy boundary: ONLY inject personal watchlist context in private sessions
   // (Chief of Staff Home scope === 'all', or the user's own non-shared workspace).
   const { data: activeWorkspace } = useWorkspace(activeWorkspaceId);
-  const teamReadOnly = useTeamReadOnly(activeWorkspaceId, activeWorkspace);
+  const colleagueWs = useColleagueWorkspace(activeWorkspaceId, activeWorkspace);
   const isPrivateChatSession =
     scope === 'all' ||
     (Boolean(activeWorkspace) &&
-      !teamReadOnly.isColleague &&
+      !colleagueWs.isColleague &&
       !(activeWorkspace as { is_shared?: boolean } | null)?.is_shared);
 
   const watchlistContextText = useMemo(() => {

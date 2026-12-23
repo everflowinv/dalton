@@ -219,7 +219,7 @@ async def _caller_can_read_workspace(
     try:
         async with _isolated_tx_step(conn):
             await require_workspace_access(
-                wid, uid, channel="web", need="read", conn=conn
+                wid, uid, conn=conn
             )
         return True
     except HTTPException as exc:

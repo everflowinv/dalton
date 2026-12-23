@@ -323,9 +323,7 @@ async def verify_creator_workspace_access(
 ) -> None:
     """Verify the job creator currently has read access to `workspace_id` (always live, never skipped)."""
     try:
-        await verify_workspace_access(
-            workspace_id, user_id, need="read", channel="cos"
-        )
+        await verify_workspace_access(workspace_id, user_id)
     except HTTPException as exc:
         if exc.status_code in (403, 404):
             raise HTTPException(
@@ -338,16 +336,14 @@ async def verify_creator_workspace_access(
 async def authorize_job_access(
     job: dict[str, Any],
     caller_user_id: str,
-    *,
-    need: str = "read",
 ) -> None:
     """Authorize `caller_user_id` against `job`.
 
     - Always re-checks that `caller_user_id` is currently `admin` or `internal`.
     - When `caller_user_id == job["created_by_user_id"]`, verifies the creator still
       holds access to `job["workspace_id"]` (revoked workspace access -> 403).
-    - When `caller_user_id != job["created_by_user_id"]`, verifies the caller is the
-      workspace owner or holds explicit `web` access on `job["workspace_id"]`;
+    - When ``caller_user_id != job["created_by_user_id"]``, verifies the caller is the
+      workspace owner or has shared access on ``job["workspace_id"]``;
       otherwise raises 404 Not Found so cross-user job IDs are invisible.
     """
     await require_internal_transcription_caller(caller_user_id)
@@ -357,9 +353,7 @@ async def authorize_job_access(
 
     if caller_user_id == creator_id:
         try:
-            await verify_workspace_access(
-                workspace_id, caller_user_id, need="read", channel="cos"
-            )
+            await verify_workspace_access(workspace_id, caller_user_id)
         except HTTPException as exc:
             if exc.status_code in (403, 404):
                 raise HTTPException(
@@ -369,11 +363,9 @@ async def authorize_job_access(
             raise
         return
 
-    # Non-creator: only workspace owner or explicit web-channel reader/writer may see the job
+    # Non-creator: only workspace owner or internal member with shared access may see the job
     try:
-        await verify_workspace_access(
-            workspace_id, caller_user_id, need=need, channel="web"
-        )
+        await verify_workspace_access(workspace_id, caller_user_id)
     except HTTPException as exc:
         if exc.status_code in (403, 404):
             raise HTTPException(
@@ -1088,7 +1080,7 @@ async def _load_job_for_ticket_upload(
     if job is None:
         raise HTTPException(status_code=404, detail="Transcription job not found")
 
-    await authorize_job_access(job, clean_caller, need="read")
+    await authorize_job_access(job, clean_caller)
     if str(job.get("created_by_user_id") or "") != clean_caller:
         raise HTTPException(
             status_code=403,
@@ -1943,7 +1935,7 @@ async def submit_transcription_job(
         job = await db.get_transcription_job(str(job_id).strip())
         if job is None:
             raise HTTPException(status_code=404, detail="Transcription job not found")
-        await authorize_job_access(job, clean_caller, need="read")
+        await authorize_job_access(job, clean_caller)
         if str(job.get("created_by_user_id") or "") != clean_caller:
             raise HTTPException(
                 status_code=403,
@@ -2066,7 +2058,7 @@ async def get_transcription_job_status(
     if job is None:
         raise HTTPException(status_code=404, detail="Transcription job not found")
 
-    await authorize_job_access(job, caller_user_id, need="read")
+    await authorize_job_access(job, caller_user_id)
 
     bridge_sync_status = "settled"
     if str(job.get("status") or "") not in TERMINAL_TRANSCRIPTION_STATUSES and str(
@@ -2208,7 +2200,7 @@ async def retry_transcription_job(
     if str(job.get("created_by_user_id") or "").strip() != clean_caller:
         raise HTTPException(status_code=404, detail="Transcription job not found")
 
-    await authorize_job_access(job, clean_caller, need="read")
+    await authorize_job_access(job, clean_caller)
 
     cur_status = str(job.get("status") or "")
     if _is_restored_no_resume_job(job):
@@ -2285,7 +2277,7 @@ async def resubmit_transcription_job(
     if str(job.get("created_by_user_id") or "").strip() != clean_caller:
         raise HTTPException(status_code=404, detail="Transcription job not found")
 
-    await authorize_job_access(job, clean_caller, need="read")
+    await authorize_job_access(job, clean_caller)
 
     cur_status = str(job.get("status") or "")
     if cur_status not in RETRYABLE_TRANSCRIPTION_STATUSES:
@@ -2603,7 +2595,7 @@ async def cancel_transcription_job(
     if job is None:
         raise HTTPException(status_code=404, detail="Transcription job not found")
 
-    await authorize_job_access(job, caller_user_id, need="write")
+    await authorize_job_access(job, caller_user_id)
 
     cur_status = str(job.get("status") or "")
     if cur_status == TranscriptionJobStatus.SUCCEEDED.value:

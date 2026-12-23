@@ -38,12 +38,9 @@ async def test_colleague_workspace_skills_reads_owner_config_and_filters_audienc
         "user_skills": [],
     }
 
-    async def _fake_require_workspace_access(
-        ws_id: str, uid: str, *, channel: str, need: str
-    ) -> dict[str, Any]:
+    async def _fake_require_workspace_access(ws_id: str, uid: str) -> dict[str, Any]:
         assert ws_id == workspace_id
         assert uid == visitor_id
-        assert need == "read"
         return {"workspace_id": ws_id, "user_id": owner_id}
 
     async def _fake_skill_audience(

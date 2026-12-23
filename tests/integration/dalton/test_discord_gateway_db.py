@@ -415,7 +415,6 @@ async def db_env(
 
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "true")
 
     async with channel_gateway_db_pool.connection() as conn:
         async with conn.cursor() as cur:
@@ -477,10 +476,10 @@ async def db_env(
             await cur.execute(
                 """
                 INSERT INTO dalton_workspace_sharing (
-                    workspace_id, cos_access, web_access, updated_by, updated_at
+                    workspace_id, cos_access, web_access, shared, updated_by, updated_at
                 )
-                VALUES (%s, 'rw', 'rw', %s, NOW()),
-                       (%s, 'hidden', 'hidden', %s, NOW())
+                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW()),
+                       (%s, 'hidden', 'hidden', FALSE, %s, NOW())
                 """,
                 (ws_b_shared_rw, user_b, ws_b_private, user_b),
             )
@@ -1183,10 +1182,10 @@ async def test_discord_thread_delivery_claim_recovery_and_real_permissions(
         assert r_unauth.json()["claim_status"] == "denied"
         assert r_unauth.json()["code"] == "not_allowed"
 
-        # Real workspace write revocation: downgrade `ws_b_shared_rw` to `ro` in `dalton_workspace_sharing`
+        # Real workspace revocation: set `ws_b_shared_rw` to `shared=False` in `dalton_workspace_sharing`
         # and verify `I-6` immediately denies delivery to `other_allowed_addr` via real `require_workspace_access`!
         await dalton_sharing.upsert_workspace_sharing(
-            ws_b_shared_rw, cos_access="ro", web_access="ro", updated_by=user_b
+            ws_b_shared_rw, shared=False, updated_by=user_b
         )
         r_revoked = await client.post(
             "/api/v1/dalton/channels/internal/deliveries/authorize-and-claim",
@@ -1875,7 +1874,6 @@ async def _seed_real_http_discord_fixture(
     service_token = "0123456789abcdef0123456789abcdef_real_http_token"
     os.environ["INTERNAL_SERVICE_TOKEN"] = service_token
     os.environ["DALTON_AUTH_MODE"] = "supabase"
-    os.environ["DALTON_COLLEAGUE_DISPATCH_ENABLED"] = "true"
     app_settings.HOST_MODE = "oss"
     async with pool.connection() as conn:
         async with conn.cursor() as cur:

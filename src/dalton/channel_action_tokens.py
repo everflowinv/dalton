@@ -35,7 +35,6 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from src.dalton import sharing as dalton_sharing
 from src.dalton.access_tiers import (
     check_team_member_status_live,
     evaluate_weixin_member_access,
@@ -675,30 +674,11 @@ async def _classify_ptc_agent_workspace_tier(
         return "L3"
     if str(ws_row.get("user_id") or "") == str(dalton_user_id):
         return "L1"
-    # Check colleague shared writable access (cos_access == "rw")
-    explicit_access = str(action_req.get("cos_access") or "").strip().lower()
-    if explicit_access == "rw":
-        ok, _, _ = await cg_db._verify_workspace_write_permission(
-            cur, ws_id, dalton_user_id, conn=conn
-        )
-        return "L2" if ok else "L3"
-    try:
-        access = await dalton_sharing.resolve_workspace_access(
-            workspace_id=ws_id,
-            user_id=dalton_user_id,
-            conn=conn,
-        )
-        if getattr(access, "can_write", False) or (
-            isinstance(access, Mapping) and access.get("cos_access") == "rw"
-        ):
-            return "L2"
-    except Exception:
-        ok, _, _ = await cg_db._verify_workspace_write_permission(
-            cur, ws_id, dalton_user_id, conn=conn
-        )
-        if ok:
-            return "L2"
-    return "L3"
+    # Shared internal workspace: single rule checks access (no read-only tier).
+    ok, _, _ = await cg_db._verify_workspace_write_permission(
+        cur, ws_id, dalton_user_id, conn=conn
+    )
+    return "L2" if ok else "L3"
 
 
 async def classify_interrupt_for_channel(

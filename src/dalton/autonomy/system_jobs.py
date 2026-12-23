@@ -639,7 +639,7 @@ async def _discover_company_workspaces(
             continue
         if wid not in own_ws_ids:
             try:
-                await require_workspace_access(wid, user_id, channel="web", need="read")
+                await require_workspace_access(wid, user_id)
             except Exception:
                 continue
         seen.add(wid)
@@ -2193,7 +2193,7 @@ async def list_system_jobs(user_id: str) -> dict[str, Any]:
             continue
         try:
             s_ws_row = await require_workspace_access(
-                s_ws, uid, channel="web", need="read"
+                s_ws, uid
             )
         except HTTPException as exc:
             if exc.status_code >= 500:
@@ -2370,7 +2370,7 @@ async def get_system_job_status(
         s_ws = str(s_unit.get("workspace_id") or "").strip()
         try:
             s_ws_row = await require_workspace_access(
-                s_ws, effective_viewer, channel="web", need="read"
+                s_ws, effective_viewer
             )
         except HTTPException as exc:
             raise ValueError(f"未找到行业自动跟踪任务: {key}") from exc
@@ -2412,7 +2412,7 @@ async def get_system_job_status(
     ):
         try:
             await require_workspace_access(
-                ws_id, effective_viewer, channel="web", need="read"
+                ws_id, effective_viewer
             )
         except HTTPException as exc:
             raise ValueError(f"未找到公司自动跟踪任务: {key}") from exc

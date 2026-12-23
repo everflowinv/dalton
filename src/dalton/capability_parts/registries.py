@@ -118,8 +118,6 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("router.py", "update_workspace_sharing_endpoint"): CapabilityId.COLLEAGUE_SHARING,
         ("router.py", "get_workspace_settings_endpoint"): CORE_CAPABILITY,
         ("router.py", "update_workspace_settings_endpoint"): CORE_CAPABILITY,
-        ("router.py", "get_user_sharing_settings_endpoint"): CORE_CAPABILITY,
-        ("router.py", "update_user_sharing_settings_endpoint"): CapabilityId.COLLEAGUE_SHARING,
         ("router.py", "get_user_settings_endpoint"): CapabilityId.CONVERSATION_ARCHIVE,
         ("router.py", "update_user_settings_endpoint"): CapabilityId.CONVERSATION_ARCHIVE,
         ("router.py", "get_team_credentials_status_endpoint"): CORE_CAPABILITY,

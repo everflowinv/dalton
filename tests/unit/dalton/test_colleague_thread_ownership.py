@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from src.config import settings as app_settings
 from src.dalton import sharing as dalton_sharing
 from src.dalton.sharing import (
-    COLLEAGUE_ACCESS_REVOKED_CODE,
     build_dispatched_by_meta,
     require_thread_access,
 )
@@ -48,23 +47,18 @@ _ORIG_GET_USER = user_db.get_user
 _ORIG_GET_USER_TIER = dalton_sharing.get_user_tier
 _ORIG_CLASSIFY_OWNER_TIER = dalton_sharing.classify_owner_tier
 _ORIG_IS_TEAM_MEMBER = dalton_sharing.is_team_member
-_ORIG_GET_USER_COS_SHARING = dalton_sharing.get_user_cos_sharing
 _ORIG_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
 def _setup_internal_team(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    dispatch_enabled: bool = True,
     cos_sharing_by_owner: dict[str, bool] | None = None,
     web_sharing_by_ws: dict[str, str] | None = None,
 ) -> None:
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setattr(app_settings, "SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv(
-        "DALTON_COLLEAGUE_DISPATCH_ENABLED", "true" if dispatch_enabled else "false"
-    )
 
     async def _fake_get_user(uid: str) -> dict[str, Any] | None:
         return USERS_BY_ID.get(uid)
@@ -111,32 +105,19 @@ def _setup_internal_team(
         holder_user_id="u-alice",
     )
 
-    cos_map = cos_sharing_by_owner or {}
-
-    async def _fake_get_user_cos(
-        owner_user_id: str, *, conn: Any | None = None
-    ) -> dict[str, Any]:
-        return {
-            "user_id": owner_user_id,
-            "cos_rw_enabled": cos_map.get(owner_user_id, True),
-            "updated_at": None,
-        }
-
-    monkeypatch.setattr(
-        dalton_sharing,
-        "get_user_cos_sharing",
-        create_autospec(_ORIG_GET_USER_COS_SHARING, side_effect=_fake_get_user_cos),
-    )
-
     web_map = web_sharing_by_ws or {}
 
     async def _fake_get_ws_sharing(
         workspace_id: str, *, conn: Any | None = None
     ) -> dict[str, Any]:
+        val = web_map.get(workspace_id, "rw")
+        is_shared = val == "rw"
+        level = "rw" if is_shared else "hidden"
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
-            "web_access": web_map.get(workspace_id, "ro"),
+            "shared": is_shared,
+            "cos_access": level,
+            "web_access": level,
             "updated_by": None,
             "updated_at": None,
         }
@@ -157,9 +138,7 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
     """Verify thread owner A, workspace owner B, and colleague C access matrix + soft-delete retention."""
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-bob": True},
-        web_sharing_by_ws={"ws-bob": "ro"},
+        web_sharing_by_ws={"ws-bob": "rw"},
     )
 
     thread_id = str(uuid4())
@@ -213,80 +192,35 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
         create_autospec(ws_db.get_workspace, side_effect=_fake_get_ws),
     )
 
-    # Actor A (thread owner): can read and write when Bob's cos_rw_enabled is True
-    t_read_a = await require_thread_access(
-        thread_id, "u-alice", need="read", channel="cos"
-    )
-    assert t_read_a == "u-alice"
+    # Actor A (thread owner), B (workspace owner), C (other colleague): all admitted when shared=True (Step 2a)
+    assert await require_thread_access(thread_id, "u-alice") == "u-alice"
+    assert await require_thread_access(thread_id, "u-bob") == "u-alice"
+    assert await require_thread_access(thread_id, "u-carol") == "u-alice"
 
-    t_write_a = await require_thread_access(
-        thread_id, "u-alice", need="write", channel="cos"
-    )
-    assert t_write_a == "u-alice"
-
-    # Actor B (workspace owner): can read Alice's thread, but CANNOT write/mutate it
-    t_read_b = await require_thread_access(
-        thread_id, "u-bob", need="read", channel="web"
-    )
-    assert t_read_b == "u-alice"
-
-    with pytest.raises(HTTPException) as exc_b_write:
-        await require_thread_access(thread_id, "u-bob", need="write", channel="web")
-    assert exc_b_write.value.status_code == 403
-    assert "工作区所有者仅可查看" in str(exc_b_write.value.detail)
-
-    # Actor C (other colleague): can read when web_access is 'ro', cannot write
-    t_read_c = await require_thread_access(
-        thread_id, "u-carol", need="read", channel="web"
-    )
-    assert t_read_c == "u-alice"
-
-    with pytest.raises(HTTPException) as exc_c_write:
-        await require_thread_access(thread_id, "u-carol", need="write", channel="web")
-    assert exc_c_write.value.status_code == 403
-
-    # Bob revokes cos_rw_enabled -> Alice can still read her thread, but new write fails with colleague_access_revoked
+    # Bob flips shared=False -> EVERYONE except owner B gets 404 (no creator fast path, no tail turn).
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-bob": False},
         web_sharing_by_ws={"ws-bob": "hidden"},
     )
-    await require_thread_access(thread_id, "u-alice", need="read", channel="web")
+    for actor in ("u-alice", "u-carol"):
+        with pytest.raises(HTTPException) as exc_revoked:
+            await require_thread_access(thread_id, actor)
+        assert exc_revoked.value.status_code == 404
 
-    with pytest.raises(HTTPException) as exc_a_revoked:
-        await require_thread_access(thread_id, "u-alice", need="write", channel="cos")
-    assert exc_a_revoked.value.status_code == 403
-    assert isinstance(exc_a_revoked.value.detail, dict)
-    assert exc_a_revoked.value.detail["code"] == COLLEAGUE_ACCESS_REVOKED_CODE
+    # Owner B can still access Alice's thread inside B's unshared workspace.
+    assert await require_thread_access(thread_id, "u-bob") == "u-alice"
 
-    # Verified tail turn for Alice still passes even after revocation
-    await require_thread_access(
-        thread_id, "u-alice", need="write", channel="cos", is_tail_turn=True
-    )
-
-    # Bob soft-deletes workspace -> Alice STILL retains read-only access to her historical thread,
-    # while write (even tail turn) is rejected because the workspace is deleted.
+    # Bob soft-deletes workspace -> Alice gets 404 (no retention bypass) and Bob gets 404 on own thread.
     ws_state["status"] = "deleted"
-    t_after_delete = await require_thread_access(
-        thread_id, "u-alice", need="read", channel="web"
-    )
-    assert t_after_delete == "u-alice"
+    with pytest.raises(HTTPException) as exc_after_delete:
+        await require_thread_access(thread_id, "u-alice")
+    assert exc_after_delete.value.status_code == 404
 
-    with pytest.raises(HTTPException) as exc_write_deleted:
-        await require_thread_access(
-            thread_id, "u-alice", need="write", channel="cos", is_tail_turn=True
-        )
-    assert exc_write_deleted.value.status_code == 403
-
-    # Bob's OWN thread in Bob's deleted workspace is rejected with 404 (baseline behavior preserved)
     bob_own_thread_id = str(uuid4())
     with pytest.raises(HTTPException) as exc_bob_own_deleted:
         await require_thread_access(
             bob_own_thread_id,
             "u-bob",
-            need="read",
-            channel="web",
             owner_id="u-bob",
             workspace_owner_id="u-bob",
             workspace_id="ws-bob",
@@ -295,15 +229,13 @@ async def test_require_thread_access_three_actor_matrix_and_soft_delete_retentio
 
 
 @pytest.mark.asyncio
-async def test_get_workspace_returns_thread_only_shell_when_reverted_to_hidden(
+async def test_get_workspace_returns_404_when_reverted_to_unshared(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When workspace is reverted to hidden (or soft-deleted), a colleague with historical threads gets thread_only shell."""
+    """When workspace is unshared (shared=False), all non-owners (including thread creators) get 404 (no thread_only shell)."""
     ws_id = str(uuid4())
     _setup_internal_team(
         monkeypatch,
-        dispatch_enabled=True,
-        cos_sharing_by_owner={"u-bob": False},
         web_sharing_by_ws={ws_id: "hidden"},
     )
 
@@ -329,27 +261,10 @@ async def test_get_workspace_returns_thread_only_shell_when_reverted_to_hidden(
         create_autospec(workspaces_app.db_get_workspace, return_value=ws_row),
     )
 
-    # Alice has threads in ws-bob -> gets minimal shell with effective_web_access="thread_only"
-    has_threads_mock = create_autospec(
-        conv_db.user_has_threads_in_workspace, return_value=True
-    )
-    monkeypatch.setattr(conv_db, "user_has_threads_in_workspace", has_threads_mock)
-    shell = await workspaces_app.get_workspace(
-        ws_row["workspace_id"], x_user_id="u-alice"
-    )
-    assert shell.effective_web_access == "thread_only"
-    assert shell.name == "Bob Workspace"
-    assert shell.description is None
-    assert shell.dir_name is None
-    assert shell.previous_dir_names == []
-    assert shell.root_dir is None
-    assert shell.previous_root_dirs == []
-
-    # Carol has NO threads in ws-bob -> gets 404 (hidden workspace not found)
-    has_threads_mock.return_value = False
-    with pytest.raises(HTTPException) as exc_carol:
-        await workspaces_app.get_workspace(ws_row["workspace_id"], x_user_id="u-carol")
-    assert exc_carol.value.status_code in (403, 404)
+    for caller in ("u-alice", "u-carol"):
+        with pytest.raises(HTTPException) as exc:
+            await workspaces_app.get_workspace(ws_row["workspace_id"], x_user_id=caller)
+        assert exc.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -520,114 +435,43 @@ async def test_ensure_thread_writes_dispatched_by_with_workspace_owner_id(
 
 
 @pytest.mark.asyncio
-async def test_soft_deleted_workspace_returns_thread_only_shell_and_lists_colleague_threads(
+async def test_soft_deleted_workspace_returns_404_for_colleague(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When workspace is soft-deleted (db_get_workspace returns None unless include_deleted=True), colleague with threads gets shell and thread list."""
+    """Soft-deleted colleague workspace returns 404 on both workspace detail and thread listing."""
     from src.server.app.threads import crud as threads_crud
 
     ws_id = str(uuid4())
-    thread_id = str(uuid4())
-    _setup_internal_team(monkeypatch, dispatch_enabled=True)
-
-    now = datetime.now(UTC)
-    deleted_ws_row = {
-        "workspace_id": ws_id,
-        "user_id": "u-bob",
-        "name": "Deleted Bob Workspace",
-        "description": "Secret",
-        "status": "deleted",
-        "is_home": False,
-        "created_at": now,
-        "updated_at": now,
-    }
-
-    async def _fake_get_ws(
-        wid: str, *, include_deleted: bool = False
-    ) -> dict[str, Any] | None:
-        if wid != ws_id:
-            return None
-        if not include_deleted:
-            return None
-        return deleted_ws_row
+    _setup_internal_team(monkeypatch)
 
     monkeypatch.setattr(
         workspaces_app,
         "db_get_workspace",
-        create_autospec(workspaces_app.db_get_workspace, side_effect=_fake_get_ws),
+        create_autospec(workspaces_app.db_get_workspace, return_value=None),
     )
     monkeypatch.setattr(
         ws_db,
         "get_workspace",
-        create_autospec(ws_db.get_workspace, side_effect=_fake_get_ws),
-    )
-    monkeypatch.setattr(
-        conv_db,
-        "user_has_threads_in_workspace",
-        create_autospec(conv_db.user_has_threads_in_workspace, return_value=True),
+        create_autospec(ws_db.get_workspace, return_value=None),
     )
 
-    # 1. GET /workspaces/{id} returns thread_only shell for soft-deleted workspace
-    shell = await workspaces_app.get_workspace(ws_id, x_user_id="u-alice")
-    assert shell.effective_web_access == "thread_only"
-    assert shell.name == "Deleted Bob Workspace"
-    assert shell.description is None
+    with pytest.raises(HTTPException) as exc_ws:
+        await workspaces_app.get_workspace(ws_id, x_user_id="u-alice")
+    assert exc_ws.value.status_code == 404
 
-    # 2. GET /threads?workspace_id={id} returns Alice's historical threads with owner_user_id="u-alice"
-    captured_ws_threads_kwargs: list[dict[str, Any]] = []
-
-    async def _fake_get_ws_threads(**kwargs: Any) -> tuple[list[dict[str, Any]], int]:
-        captured_ws_threads_kwargs.append(kwargs)
-        return (
-            [
-                {
-                    "conversation_thread_id": thread_id,
-                    "workspace_id": ws_id,
-                    "user_id": "u-alice",
-                    "thread_index": 1,
-                    "current_status": "completed",
-                    "msg_type": "ptc",
-                    "title": "Historical Thread",
-                    "first_query_content": "hello",
-                    "platform": None,
-                    "metadata": {},
-                    "is_shared": False,
-                    "is_pinned": False,
-                    "archived_at": None,
-                    "llm_model": "gpt-5",
-                    "subagents_allowed": True,
-                    "reasoning_effort": None,
-                    "fast_mode": False,
-                    "turn_count": 1,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            ],
-            1,
+    with pytest.raises(HTTPException) as exc_list:
+        await threads_crud.list_threads(
+            principal=Principal(user_id="u-alice", auth="session"),
+            workspace_id=ws_id,
+            limit=20,
+            offset=0,
+            sort_by="updated_at",
+            sort_order="desc",
+            platform_prefix=None,
+            archived=False,
+            group_chats=False,
         )
-
-    monkeypatch.setattr(
-        threads_crud,
-        "get_workspace_threads",
-        create_autospec(
-            threads_crud.get_workspace_threads, side_effect=_fake_get_ws_threads
-        ),
-    )
-
-    res = await threads_crud.list_threads(
-        principal=Principal(user_id="u-alice", auth="session"),
-        workspace_id=ws_id,
-        limit=20,
-        offset=0,
-        sort_by="updated_at",
-        sort_order="desc",
-        platform_prefix=None,
-        archived=False,
-        group_chats=False,
-    )
-    assert res.total == 1
-    assert res.threads[0].thread_id == thread_id
-    assert captured_ws_threads_kwargs[0].get("owner_user_id") == "u-alice"
+    assert exc_list.value.status_code == 404
 
 
 @pytest.mark.asyncio

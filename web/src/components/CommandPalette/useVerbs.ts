@@ -4,11 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { useChatRoute } from '@/components/Sidebar/useChatRoute';
 import { toast } from '@/components/ui/use-toast';
-import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dispatch)
 import { botsQuery } from '@/hooks/useBots';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { useWorkspace } from '@/hooks/useWorkspace'; // DALTON-HOOK(colleague-dispatch)
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { copyText } from '@/lib/clipboard';
 import { relativeTime } from '@/lib/format';
@@ -19,9 +17,7 @@ import { useRemoveThread } from '@/pages/ChatAgent/hooks/useRemoveThread';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { foundPath } from '@/pages/ChatAgent/utils/findRoute';
 // DALTON-HOOK(colleague-dispatch): shared palette & desktop-menu permission helpers
-import { resolveNavWorkspacePermissions } from '@/lib/dalton/navPermissions';
 import { usePaletteAccess } from '@/lib/dalton/paletteAccess';
-import type { Workspace } from '@/types/api';
 import { useNewThread, usePlace, useWorkspaces } from './newWork';
 import { fileHref, type Names, type ThreadRef, type Verbs } from './rows';
 
@@ -79,9 +75,8 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
   const label = useWorkspaceLabel();
   const { currentWorkspaceId, currentThreadId } = useChatRoute();
   const { byId } = useWorkspaces();
-  // DALTON-HOOK(colleague-dispatch): subscribe to identity/team permissions and live workspace access
-  const { data: currentWsDetail } = useWorkspace(currentWorkspaceId);
-  const { access, permissionsLoading } = usePaletteAccess();
+  // DALTON-HOOK(colleague-dispatch): subscribe to identity/team permissions loading state
+  const { permissionsLoading } = usePaletteAccess();
   const names = useNames();
   const newWork = usePlace();
   const newThread = useNewThread(newWork.workspaceId);
@@ -91,20 +86,8 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
     ...names,
     t,
     newWork,
-    // DALTON-HOOK(colleague-dispatch): expose reactive creation permission gate to Ask and target workspace rows
+    // DALTON-HOOK(colleague-dispatch): expose reactive loading state for Ask
     permissionsLoading,
-    canCreateThreadIn: (targetWorkspaceId) => {
-      if (permissionsLoading) return false;
-      const targetId = targetWorkspaceId ?? newWork.workspaceId;
-      if (!targetId) return newWork.canStartThread;
-      const cached = byId.get(targetId);
-      const ws =
-        targetId === currentWorkspaceId && currentWsDetail
-          ? ({ ...cached, ...currentWsDetail } as Workspace)
-          : cached;
-      if (!ws) return !isDaltonAuth;
-      return resolveNavWorkspacePermissions(ws, access).canCreateThread;
-    },
     // A thread opens in its workspace without looking it up, as a restored
     // session does; what was found in it is in the address (findRoute).
     openThread: (threadId, workspaceId, also = {}) => navigate(threadPath(threadId), { state: { workspaceId, ...also } }),

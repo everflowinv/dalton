@@ -17,7 +17,6 @@ from src.dalton.services import automation_thread_model, purge_fence
 from src.dalton.share_redaction import StrictNoFilesShareRedactor
 from src.dalton.sharing import (
     is_agent_message_recipient_allowed,
-    resolve_turn_origin_channel,
 )
 from src.dalton.tools import calendar_tools
 from src.dalton.turn_origin import is_in_app_only_notification
@@ -892,11 +891,10 @@ def test_purge_fence_search_rows_blank_user_text_for_notification_types(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent_message", "automation_stopped"])
 async def test_turn_source_default_branches_are_conservative(kind: str) -> None:
-    """Verify sharing, automation_thread_model, calendar_tools, and
+    """Verify automation_thread_model, calendar_tools, and
     thread_model_dalton handle ``agent_message`` and ``automation_stopped``
-    conservatively (web channel, no borrowed automation model, calendar
-    refused, non-user origin preserved)."""
-    # 1. sharing.resolve_turn_origin_channel -> "web" (never inherits "cos")
+    conservatively (no borrowed automation model, calendar refused,
+    non-user origin preserved)."""
     req = SimpleNamespace(
         query_type="system",
         report_source={"kind": kind},
@@ -908,14 +906,8 @@ async def test_turn_source_default_branches_are_conservative(kind: str) -> None:
         wakeup=None,
         hitl_response=None,
     )
-    channel = await resolve_turn_origin_channel(
-        thread_id=SENDER_THREAD,
-        request=req,
-        is_internal_dispatch=True,
-    )
-    assert channel == "web"
 
-    # 2. automation_thread_model._resolve_source_execution -> (None, "none")
+    # 1. automation_thread_model._resolve_source_execution -> (None, "none")
     #    even when allow_running_fallback=True (never borrows unrelated automation)
     exec_row, src_label = await automation_thread_model._resolve_source_execution(
         req,

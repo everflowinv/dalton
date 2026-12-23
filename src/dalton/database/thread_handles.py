@@ -20,7 +20,7 @@ two-row ambiguity rule:
    nothing, even if a later row would be readable.
 3. ``filter_visible_rows`` verifies every row that is neither in the caller's
    own workspace nor in ``shared_workspace_ids`` via
-   ``sharing.require_thread_access(..., channel="web", need="read")``. Only
+   ``sharing.require_thread_access(...)``. Only
    403/404 denials skip a row; transient failures (such as 503) propagate.
    At most 2 readable rows are returned in SQL order.
 """
@@ -135,8 +135,6 @@ async def filter_visible_rows(
                 await sharing.require_thread_access(
                     clean["thread_id"],
                     caller,
-                    channel="web",
-                    need="read",
                     conn=conn,
                 )
             except HTTPException as exc:

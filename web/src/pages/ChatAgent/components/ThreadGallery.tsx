@@ -51,9 +51,9 @@ import { motion, AnimatePresence } from '@/lib/framer';
 // DALTON-HOOK(team-sharing): read-only state, banner, and disabled composer for colleague workspaces
 import { isDaltonAuth } from '@/config/daltonAuth';
 import {
-  TeamReadOnlyBanner,
-  TeamReadOnlyComposer,
-  useTeamReadOnly,
+  ColleagueWorkspaceBanner,
+  UnavailableWorkspaceComposer,
+  useColleagueWorkspace,
   useTeamWorkspaces,
 } from './dalton/TeamSharing';
 // DALTON-HOOK(colleague-dispatch): thread action permissions live in lib/dalton/navPermissions
@@ -124,8 +124,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   // Home runs the full agent with a folder of its own, so its files show. It
   // still has no machine controls of its own.
   const isHome = isHomeWorkspace(wsData);
-  // DALTON-HOOK(team-sharing): detect read-only colleague workspace
-  const teamReadOnly = useTeamReadOnly(workspaceId, wsData);
+  // DALTON-HOOK(team-sharing): resolve colleague workspace, owner name, and lost-access state
+  const colleagueWs = useColleagueWorkspace(workspaceId, wsData);
   // DALTON-HOOK(external-share-guard): unified caller identity for gallery thread/file permissions; fail closed to unknown while confirming
   const identity = useCallerIdentity();
   const resolvedCallerTier = identity.isPlatform
@@ -141,7 +141,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const sharedEntry = useSharedEntry(workspaceId);
   const { machineSettings } = useWorkspaceCapabilities(workspaceId);
   // DALTON-HOOK(workspace-sharing-settings): disable computer settings on colleague shared workspaces
-  const openComputer = workspaceComputerAction(wsData, machineSettings && !teamReadOnly.isColleague);
+  const openComputer = workspaceComputerAction(wsData, machineSettings && !colleagueWs.isColleague);
   // Latched: losing the workspace drops it from the list too, and leaving
   // still has to say why.
   const [wasShared, setWasShared] = useState(false);
@@ -252,9 +252,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     workspaceId,
     workspaceName,
     isHome,
-    // DALTON-HOOK(workspace-sharing-settings): allow file write for rw colleagues, keep colleague identity separate
-    readOnly: !teamReadOnly.canWriteFiles,
-    isColleague: teamReadOnly.isColleague,
+    // DALTON-HOOK(workspace-sharing-settings): allow file write for shared colleagues, keep colleague identity separate
+    readOnly: colleagueWs.isUnavailable,
+    isColleague: colleagueWs.isColleague,
     // DALTON-HOOK(external-share-guard): external and unknown-tier members cannot create public file share links
     callerTier: resolvedCallerTier,
   });
@@ -540,9 +540,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               >
                 {workspaceName || (wsError ? '\u00a0' : <SkeletonBar className="w-40" />)}
               </h1>
-              {teamReadOnly.isColleague && (
+              {colleagueWs.isColleague && (
                 <div className="mt-2">
-                  <TeamReadOnlyBanner ownerName={teamReadOnly.ownerName} access={teamReadOnly.access} />
+                  <ColleagueWorkspaceBanner ownerName={colleagueWs.ownerName} />
                 </div>
               )}
               <div className="flex items-center gap-2 mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -564,12 +564,12 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                   <WorkspaceTrackingToggle
                     workspaceId={workspaceId}
-                    readOnly={teamReadOnly.isColleague}
+                    readOnly={colleagueWs.isColleague}
                   />
                   {workspaceSharingEntryReady && (
                     <WorkspaceSharingModal
                       workspaceId={workspaceId}
-                      readOnly={teamReadOnly.isColleague}
+                      readOnly={colleagueWs.isColleague}
                     />
                   )}
                 </div>
@@ -579,16 +579,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
 
             {/* Chat Input */}
             <div className="w-full relative z-20">
-              {/* DALTON-HOOK(workspace-sharing-settings): replace writable ChatInput with disabled colleague composer when read-only */}
-              {/* DALTON-HOOK(colleague-dispatch): allow starting new threads when colleague_dispatch_enabled is true and colleague workspace has web_access === 'rw' */}
-              {teamReadOnly.isColleague &&
-              (teamReadOnly.isReadOnly || !teamReadOnly.colleagueDispatchEnabled) ? (
-                <TeamReadOnlyComposer
-                  ownerName={teamReadOnly.ownerName}
-                  access={teamReadOnly.access}
-                  colleagueDispatchEnabled={teamReadOnly.colleagueDispatchEnabled}
-                  revoked={teamReadOnly.isThreadOnly}
-                />
+              {/* DALTON-HOOK(workspace-sharing-settings): show disabled composer only when access is lost */}
+              {colleagueWs.accessLost ? (
+                <UnavailableWorkspaceComposer />
               ) : (
                 <ChatInput
                   // Each workspace keeps its own new thread's draft.
@@ -596,7 +589,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   ref={chatInputRef}
                   draftKey={draftKeys.newThread(workspaceId)}
                   onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
-                  disabled={isSendingMessage || !workspaceId}
+                  // DALTON-HOOK(team-sharing): disable new-thread composer while workspace is unavailable
+                  disabled={isSendingMessage || !workspaceId || colleagueWs.isUnavailable}
                   files={ownFiles}
                   dropdownDirection="down"
                   // The turn this composer sends lands in this workspace, so the
@@ -756,7 +750,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                                   currentUserId: currentUser?.user_id ?? null,
                                   // DALTON-HOOK(external-share-guard): source callerTier from useCallerIdentity instead of teamData
                                   callerTier: resolvedCallerTier,
-                                  colleagueDispatchEnabled: teamReadOnly.colleagueDispatchEnabled,
                                   teamMembers: teamData?.members,
                                 },
                               );
@@ -811,7 +804,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             onClose={() => setShowFilePanel(false)}
             expanded={panelExpanded}
             onToggleExpanded={isMobile ? null : handleTogglePanelExpanded}
-            onAddContext={teamReadOnly.isColleague ? null : (handleAddContext as any)} // DALTON-HOOK(workspace-sharing-settings)
+            onAddContext={colleagueWs.isUnavailable ? null : (handleAddContext as any)} // DALTON-HOOK(workspace-sharing-settings)
             agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
             browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
           />,

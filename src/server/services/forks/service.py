@@ -91,7 +91,6 @@ async def check_colleague_workspace_write(
     await authorize_colleague_turn_workspace(
         str(source["workspace_id"]),
         caller,
-        channel="web",
         conn=conn,
         fallback_workspace={"workspace_id": str(source["workspace_id"]), "user_id": ws_owner},
     )

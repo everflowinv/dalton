@@ -217,7 +217,7 @@ async def _verify_tracking_workspace_owner(workspace_id: str, user_id: str) -> s
         if units_on:
             try:
                 ws_row = await require_workspace_access(
-                    workspace_id, uid, channel="web", need="read"
+                    workspace_id, uid
                 )
             except ColleagueAccessRevokedError as exc:
                 raise HTTPException(
@@ -255,7 +255,7 @@ async def _verify_tracking_workspace_owner(workspace_id: str, user_id: str) -> s
                     )
                 try:
                     await require_workspace_access(
-                        workspace_id, uid, channel="web", need="write", workspace=ws_row
+                        workspace_id, uid, workspace=ws_row
                     )
                 except ColleagueAccessRevokedError as exc:
                     raise HTTPException(
@@ -270,7 +270,7 @@ async def _verify_tracking_workspace_owner(workspace_id: str, user_id: str) -> s
                 return lead_uid
 
     try:
-        ws_row = await verify_workspace_access(workspace_id, uid)
+        ws_row = await verify_workspace_access(workspace_id, uid, owner_only=True)
     except HTTPException as exc:
         if exc.status_code == 403:
             raise HTTPException(
@@ -290,10 +290,9 @@ async def _resolve_system_job_owner_ws(
     """``(workspace_id, owner_id)`` for a company/sector system-job key's
     workspace when the caller can READ it (round-4 decision 3).
 
-    Every candidate passes a real ``verify_workspace_access(need='read',
-    channel='cos')`` — an unreadable workspace is skipped silently, never
-    raised, so to an unauthorized caller it is indistinguishable from a
-    nonexistent one. ``None`` means "no readable match" and the caller answers
+    Every candidate passes a real ``verify_workspace_access`` check — an
+    unreadable workspace is skipped silently, never raised, so to an
+    unauthorized caller it is indistinguishable from a nonexistent one. ``None`` means "no readable match" and the caller answers
     the same "not found" it would for a missing key."""
     from src.server.database import workspace as ws_db
 
@@ -313,12 +312,10 @@ async def _resolve_system_job_owner_ws(
             owner = str(ws.get("user_id") or "").strip()
             if not resolved_id or not owner:
                 return None
-            await verify_workspace_access(
-                resolved_id, user_id, need="read", channel="cos"
-            )
+            await verify_workspace_access(resolved_id, user_id)
             if is_coverage_units_enabled():
                 await require_workspace_access(
-                    resolved_id, user_id, channel="web", need="read"
+                    resolved_id, user_id
                 )
             from src.dalton.autonomy.tracking import resolve_workspace_tracking_owner
 
@@ -562,7 +559,9 @@ def build_director_tools(
             raise ValueError("user_id is required")
         for d in dispatches or []:
             if isinstance(d, dict) and ("workspace_id" in d or d.get("workspace_id")):
-                await verify_workspace_access(str(d.get("workspace_id") or ""), user_id)
+                await verify_workspace_access(
+                    str(d.get("workspace_id") or ""), user_id, owner_only=True
+                )
             if isinstance(d, dict):
                 if not resolve_decision_impact(d):
                     return json.dumps(
@@ -723,7 +722,7 @@ def build_director_tools(
                         "invalid_sector_unit",
                         f"sector 单元 {clean} 属于他人且未绑定工作区，无法核实访问权。",
                     )
-                await verify_workspace_access(bound_ws, user_id, need="read")
+                await verify_workspace_access(bound_ws, user_id)
 
         async def _verify_dispatch_thread(raw_thread_id: str, effective_target: str) -> None:
             """codex r1 #11：dispatch_thread_id 必须是确实属于目标工作区的线程。"""
@@ -775,14 +774,13 @@ def build_director_tools(
                     )
                 if sector_workspace_id and str(sector_workspace_id).strip():
                     await verify_workspace_access(
-                        str(sector_workspace_id).strip(), user_id, need="read"
+                        str(sector_workspace_id).strip(), user_id
                     )
                 await _verify_sector_unit(sector_unit_id or "")
                 if target_workspace_id and str(target_workspace_id).strip():
                     # 目标必须是调用者有权委派的工作区（codex r1 #11）
                     await verify_workspace_access(
-                        str(target_workspace_id).strip(), user_id,
-                        need="write", channel="cos",
+                        str(target_workspace_id).strip(), user_id
                     )
                 row = await cur_db.insert_request(
                     owner_user_id=user_id,
@@ -862,9 +860,7 @@ def build_director_tools(
                 touches_dispatch = bool(new_target or new_thread or clean_status == "dispatched")
                 if touches_dispatch:
                     if eff_target:
-                        await verify_workspace_access(
-                            eff_target, user_id, need="write", channel="cos"
-                        )
+                        await verify_workspace_access(eff_target, user_id)
                     if eff_thread:
                         if not eff_target:
                             return json.dumps(
@@ -1106,9 +1102,7 @@ def build_director_tools(
                 ws_val = str(entry.get("workspace_id") or "").strip()
                 if ws_val:
                     try:
-                        await verify_workspace_access(
-                            ws_val, user_id, channel="web", need="read"
-                        )
+                        await verify_workspace_access(ws_val, user_id)
                         entry["readable"] = True
                     except HTTPException:
                         clear_unreadable_unit_identity(entry)
@@ -1149,7 +1143,7 @@ def build_director_tools(
         user_id = str(configurable.get("user_id") or "").strip()
         if not user_id:
             raise ValueError("user_id is required")
-        await verify_workspace_access(workspace_id, user_id, need="write", channel="cos")
+        await verify_workspace_access(workspace_id, user_id)
         try:
             from src.dalton.database.knowledge import latest_version
             from src.dalton.knowledge.service import apply_update
@@ -1233,20 +1227,12 @@ def build_director_tools(
         user_id = str(configurable.get("user_id") or "").strip()
         if not user_id:
             raise ValueError("user_id is required")
-        from src.dalton.settings import is_dalton_auth_enabled
         from src.dalton.sharing import ColleagueAccessRevokedError
 
-        access_channel = "cos"
         try:
-            await verify_workspace_access(workspace_id, user_id, need="write", channel="cos")
-        except HTTPException as exc:
-            if exc.status_code not in (403, 404) or not is_dalton_auth_enabled():
-                raise
-            try:
-                await verify_workspace_access(workspace_id, user_id, need="write", channel="web")
-            except ColleagueAccessRevokedError as rev_exc:
-                raise HTTPException(status_code=403, detail=str(rev_exc)) from rev_exc
-            access_channel = "web"
+            await verify_workspace_access(workspace_id, user_id)
+        except ColleagueAccessRevokedError as rev_exc:
+            raise HTTPException(status_code=403, detail=str(rev_exc)) from rev_exc
         try:
             from src.dalton.database import knowledge as db_knowledge
             from src.dalton.knowledge import service as knowledge_service
@@ -1389,8 +1375,6 @@ def build_director_tools(
                     "backend": None,
                     "thread_id": str(configurable.get("thread_id")) if configurable.get("thread_id") else None,
                 }
-                if access_channel != "cos":
-                    apply_kwargs["access_channel"] = access_channel
                 res = await knowledge_service.apply_update(**apply_kwargs)
                 if isinstance(res, dict):
                     if res.get("ok"):
@@ -1843,7 +1827,7 @@ def build_director_tools(
 
                 try:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 except HTTPException:
                     return json.dumps(
@@ -1987,15 +1971,13 @@ def build_director_tools(
             from src.dalton.coverage.identity import CoverageIdentityUnavailableError
             from src.dalton.sharing import require_workspace_access
 
-            status_ws_row = await verify_workspace_access(
-                target_ws_id, user_id, need="read", channel="cos"
-            )
+            status_ws_row = await verify_workspace_access(target_ws_id, user_id)
             from src.dalton.autonomy.tracking import resolve_workspace_tracking_owner
 
             units_enabled = is_coverage_units_enabled()
             if units_enabled:
                 await require_workspace_access(
-                    target_ws_id, user_id, channel="web", need="read"
+                    target_ws_id, user_id
                 )
             status_owner = (
                 await resolve_workspace_tracking_owner(target_ws_id, status_ws_row)
@@ -2300,7 +2282,7 @@ def build_director_tools(
 
                 try:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 except HTTPException:
                     return json.dumps(
@@ -2368,9 +2350,7 @@ def build_director_tools(
                     from src.dalton.autonomy.tracking import resolve_workspace_tracking_owner
                     from src.dalton.coverage.identity import CoverageIdentityUnavailableError
 
-                    status_ws_row = await verify_workspace_access(
-                        current_ws, user_id, need="read", channel="cos"
-                    )
+                    status_ws_row = await verify_workspace_access(current_ws, user_id)
                     status_owner = (
                         await resolve_workspace_tracking_owner(
                             current_ws,
@@ -2514,13 +2494,11 @@ def build_director_tools(
 
                 from src.dalton.autonomy.tracking import resolve_workspace_tracking_owner
 
-                status_ws_row = await verify_workspace_access(
-                    current_ws, user_id, need="read", channel="cos"
-                )
+                status_ws_row = await verify_workspace_access(current_ws, user_id)
                 units_enabled = is_coverage_units_enabled()
                 if units_enabled:
                     await require_workspace_access(
-                        current_ws, user_id, channel="web", need="read"
+                        current_ws, user_id
                     )
                 status_owner = (
                     await resolve_workspace_tracking_owner(current_ws, status_ws_row)

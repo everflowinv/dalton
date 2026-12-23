@@ -113,6 +113,7 @@ class SessionRecords(TypedDict, total=False):
     pinned: SessionPin
     baseline: str
     repin_due: bool
+    shared: bool  # DALTON-HOOK(multi-sender)
 
 
 class SessionWrite(TypedDict):
@@ -125,6 +126,7 @@ class SessionWrite(TypedDict):
     pinned: NotRequired[SessionPin | None]
     baseline: NotRequired[str]
     repin_due: NotRequired[bool]
+    shared: NotRequired[bool]  # DALTON-HOOK(multi-sender)
 
 
 #: The write that ends the session held, so the next run starts one of its own.
@@ -162,12 +164,15 @@ def session_records_reducer(
     session_id = state.get("session_id")
     entries = list(state.get("entries") or [])
     pinned, baseline, due = state.get("pinned"), state.get("baseline"), state.get("repin_due", False)
+    shared = bool(state.get("shared"))  # DALTON-HOOK(multi-sender)
     seen = {e["uuid"] for e in entries if e.get("uuid")}
     for w in (w for item in writes for w in ([item] if isinstance(item, dict) else item)):
         if session_id and w["session_id"] != session_id:
-            entries, seen, pinned, baseline, due = [], set(), None, None, False
+            entries, seen, pinned, baseline, due, shared = [], set(), None, None, False, False  # DALTON-HOOK(multi-sender)
         session_id = w["session_id"]
         pinned, baseline = w.get("pinned", pinned), w.get("baseline", baseline)
+        if "shared" in w:  # DALTON-HOOK(multi-sender)
+            shared = bool(w["shared"])
         if "pinned" in w:
             due = w.get("repin_due", False)
         for entry in w["entries"]:
@@ -188,6 +193,8 @@ def session_records_reducer(
         out["baseline"] = baseline
     if due:
         out["repin_due"] = True
+    if shared:  # DALTON-HOOK(multi-sender)
+        out["shared"] = True
     return out
 
 

@@ -219,7 +219,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 ### 2.3 Drive 功能（默认关闭）与对象存储生命周期规则
 
 - **默认关闭与启动硬门禁**：合并上游 `#872`（Drive）后，Everflow 生产（`config.dalton.yaml`）与独立核心安装（`config.core.yaml`）均默认设置 `features.drive.enabled: false`。关闭状态下，设置页实验开关、侧栏 `/drive` 入口、前端 `/drive` 路由、计算机 `.agents/drive` 挂载与智能体文件工具中的 Drive 路由均保持隐藏或关闭，后端 `/api/v1/drive/*` 与 `/api/v1/livefs/drive/*` 在入口最先校验部署级开关并统一返回 `404`。
-  - 当部署同时配置了 `features.drive.enabled: true` 且 Dalton 同事访问（`colleague_sharing` / `colleague_dispatch`）或电脑 CLI 凭据（`computer_cli_tokens`）任一处于开启状态时，后端会在启动时记录明确错误日志并强制将 Drive 视为关闭（`DALTON-HOOK(drive-kill-switch)`）；已有的同事隔离防护（不挂载、`mount_guard`、挂载接口拦截）继续保留作为第二层。
+  - 当部署同时配置了 `features.drive.enabled: true` 且 Dalton 同事工作区共享（`colleague_sharing`）或电脑 CLI 凭据（`computer_cli_tokens`）任一处于开启状态时，后端会在启动时记录明确错误日志并强制将 Drive 视为关闭（`DALTON-HOOK(drive-kill-switch)`）；已有的同事隔离防护（不挂载、`mount_guard`、挂载接口拦截）继续保留作为第二层。
 - **在 Dalton 打开 Drive 前必须完成的三项前置改造**：
   1. 跨用户回合在交回会话前 `await` 卸挂载（覆盖温路径、慢路径与初始化中提前返回，确保跨用户命令开始前主机上不再挂载属主的 Drive）；
   2. `converge_soon`（及 `_load_livefs` / `_keep_drive` / `_drive_soon` 等后台收敛调用）携带真实调用者身份（`caller_user_id`），防止异步收敛任务将属主 Drive 重新挂回；
@@ -269,7 +269,7 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
 > 安全提醒：在网页 **「设置 → 团队管理 → 集成凭据」** 修改飞书应用凭据（`DALTON_FEISHU_APP_ID` / `DALTON_FEISHU_APP_SECRET`）、Discord 机器人凭据、渠道能力开关或渠道网关运行期开关后，当网关已采用新版启动配置（`DALTON_FEISHU_CREDENTIAL_SOURCE=deployment`）时，需在确认无进行中推送后执行 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway` 重启网关以拉取最新配置。
 >
 > 模板切换步骤：发布脚本不会自动改写现网已安装的 `~/Library/LaunchAgents/com.dalton.channel-gateway.plist`。新版模板（`scripts/dalton/launchd/com.dalton.channel-gateway.plist.template`）已改为 `DALTON_FEISHU_CREDENTIAL_SOURCE=deployment` 并移除原有的 B5 开关与 `WEB_BASE_URL`。将现有宿主机切换至新版 plist 时，请严格按以下顺序操作：
-> 1. 打开现网 `~/Library/LaunchAgents/com.dalton.channel-gateway.plist` 与 `~/.config/dalton/channel-gateway.env`，在网页 **「设置 → 团队管理 → 集成凭据」** 按其中的当前值逐项填写并保存：渠道卡片里各渠道的能力开关（`DALTON_CAP_CHANNEL_FEISHU`、`DALTON_CAP_CHANNEL_DISCORD`、`DALTON_CAP_CHANNEL_WEIXIN`，各渠道由渠道能力开关直接控制）与 `WEB_BASE_URL`；卡片 D 的「研究总监向同事工作区派活开关」（对应 `DALTON_COLLEAGUE_DISPATCH_ENABLED`，旧模板为 `true`，网页默认关闭，需要明确打开）；以及从 env 文件复制的 Discord 机器人令牌（`DALTON_DISCORD_BOT_TOKEN`）。进度反馈开关（`DALTON_STATUS_FEEDBACK_ENABLED` 及三个子开关）默认已开启，保持原样即可。保存后，开关与地址的来源徽标显示「已在网页配置」，Discord 令牌显示「已设置 · 网页已保存」；
+> 1. 打开现网 `~/Library/LaunchAgents/com.dalton.channel-gateway.plist` 与 `~/.config/dalton/channel-gateway.env`，在网页 **「设置 → 团队管理 → 集成凭据」** 按其中的当前值逐项填写并保存：渠道卡片里各渠道的能力开关（`DALTON_CAP_CHANNEL_FEISHU`、`DALTON_CAP_CHANNEL_DISCORD`、`DALTON_CAP_CHANNEL_WEIXIN`，各渠道由渠道能力开关直接控制）与 `WEB_BASE_URL`；以及从 env 文件复制的 Discord 机器人令牌（`DALTON_DISCORD_BOT_TOKEN`）。进度反馈开关（`DALTON_STATUS_FEEDBACK_ENABLED` 及三个子开关）默认已开启，保持原样即可。保存后，开关与地址的来源徽标显示「已在网页配置」，Discord 令牌显示「已设置 · 网页已保存」；
 > 2. 在同一页面确认飞书应用凭据（`DALTON_FEISHU_APP_ID` / `DALTON_FEISHU_APP_SECRET`）显示「已设置 · 网页已保存」（d068 会把主管理员 Vault 中的成对凭据迁入；未显示时先在网页填写），然后只从 `~/.config/dalton/channel-gateway.env` 删除这三行明文凭据：`DALTON_FEISHU_APP_ID`、`DALTON_FEISHU_APP_SECRET`、`DALTON_DISCORD_BOT_TOKEN`，文件里的其他设置保持原样（新版 `deployment` 启动配置遇到这三项明文会拒绝启动）；
 > 3. 使用 `launchctl bootout gui/$(id -u)/com.dalton.channel-gateway` 卸下旧服务，按新版模板更新 `~/Library/LaunchAgents/com.dalton.channel-gateway.plist` 后，执行 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.dalton.channel-gateway.plist` 加载新 plist（`kickstart` 不会重新读取 plist 服务定义）；
 > 4. 查看网关启动日志（`~/Library/Logs/dalton-channel-gateway.out.log` 与 `.err.log`），确认已从后端拉取运行期凭据，第 1 步中设为开启的渠道适配器都已连接，并让机器人回复一条带工作区文件的消息，核对其中的网页链接指向 `WEB_BASE_URL`。

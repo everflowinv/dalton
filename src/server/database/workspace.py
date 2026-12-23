@@ -1945,21 +1945,10 @@ async def lock_run_workspace(
     thread_id: str,
     *,
     turn_user_id: Optional[str] = None,
-    origin_channel: Optional[str] = None,
-    is_tail_turn: bool = False,
     check_colleague_access: bool = True,
     wakeup_notice_ids: Optional[list[str] | tuple[str, ...]] = None,
-    query_type: Optional[str] = None,
-    report_source: Any = None,
-    report_source_kind: Optional[str] = None,
-    report_source_id: Optional[str] = None,
-    retry_of_run_id: Optional[str] = None,
-    is_internal: bool = False,
-    is_dispatch: bool = False,
-    is_internal_dispatch: bool = False,
-    request: Any = None,
     run_metadata: Optional[dict] = None,
-) -> bool:
+) -> None:
     """Serialize admission with deletion and moves across workers until START
     commits. A group chat is refused here, whatever the route checked: no
     path may leave it a run, and a thread never becomes one once made."""
@@ -1994,7 +1983,7 @@ async def lock_run_workspace(
         )
         workspace = await cur.fetchone()
         if not workspace:
-            return False
+            return
         if workspace["status"] == "deleted":
             raise ValueError("Cannot start work in a deleted workspace")
         refuse_turn(workspace)  # DALTON-HOOK(colleague-dispatch)
@@ -2006,27 +1995,14 @@ async def lock_run_workspace(
         raise WorkspaceMovingError(str(workspace["workspace_id"]))
     # DALTON-HOOK(colleague-dispatch): verify colleague access atomically under lock
     from src.dalton.sharing_hooks import verify_locked_colleague_access
-    if check_colleague_access and await verify_locked_colleague_access(
-        conn=conn,
-        workspace=workspace,
-        thread_id=thread_id,
-        turn_user_id=turn_user_id,
-        is_tail_turn=is_tail_turn,
-        run_metadata=run_metadata,
-        retry_of_run_id=retry_of_run_id,
-        request=request,
-        wakeup_notice_ids=wakeup_notice_ids,
-        is_internal=is_internal,
-        is_dispatch=is_dispatch,
-        is_internal_dispatch=is_internal_dispatch,
-        query_type=query_type,
-        report_source=report_source,
-        report_source_kind=report_source_kind,
-        report_source_id=report_source_id,
-        origin_channel=origin_channel,
-    ):
-        return True
-    return False
+    if check_colleague_access:
+        await verify_locked_colleague_access(
+            conn=conn,
+            workspace=workspace,
+            thread_id=thread_id,
+            turn_user_id=turn_user_id,
+            wakeup_notice_ids=wakeup_notice_ids,
+        )
 
 
 async def refuse_moved_off(

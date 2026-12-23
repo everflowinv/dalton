@@ -140,8 +140,6 @@ async def _can_read_workspace(
         await require_workspace_access(
             cleaned_ws,
             actor_user_id,
-            channel="web",
-            need="read",
             workspace=dict(workspace) if workspace is not None else None,
             conn=conn,
         )
@@ -246,8 +244,6 @@ async def _require_ws_write(
         await require_workspace_access(
             ws_row,
             uid,
-            channel="web",
-            need="write",
             workspace=ws_row,
             conn=conn,
         )
@@ -301,7 +297,7 @@ async def can_write_bound_unit_workspaces_batch(
     """Batch-evaluate :func:`can_write_bound_unit_workspace` across many bound workspaces.
 
     Enforces the exact same authorization rules as ``_require_ws_write`` and
-    ``require_workspace_access(channel="web", need="write")``, while querying caller
+    ``require_workspace_access``, while querying caller
     membership/tier once, owner tiers/membership in batches by owner, and workspace
     sharing rows in one batch query instead of repeating ~5 queries per row.
     """
@@ -421,7 +417,7 @@ async def can_write_bound_unit_workspaces_batch(
     if not eligible_ws_ids:
         return result
 
-    # Workspace web_access is checked once in batch for all remaining workspaces.
+    # Workspace sharing is checked once in batch for all remaining workspaces.
     try:
         sharing_by_ws = await get_workspaces_sharing_batch(eligible_ws_ids, conn=conn)
     except HTTPException:
@@ -431,7 +427,7 @@ async def can_write_bound_unit_workspaces_batch(
 
     for ws_id in eligible_ws_ids:
         sharing = sharing_by_ws.get(ws_id) or {}
-        result[ws_id] = str(sharing.get("web_access") or "").strip().lower() == "rw"
+        result[ws_id] = bool(sharing.get("shared", False))
 
     return result
 

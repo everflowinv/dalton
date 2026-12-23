@@ -92,8 +92,7 @@ export interface Verbs extends Names {
    */
   archiveThread: (thread: ThreadRef) => void;
   unarchiveThread: (thread: ThreadRef) => void;
-  // DALTON-HOOK(colleague-dispatch): workspace-level thread-creation permission & loading state for Ask
-  canCreateThreadIn?: (workspaceId?: string) => boolean;
+  // DALTON-HOOK(colleague-dispatch): expose reactive loading state for Ask
   permissionsLoading?: boolean;
 }
 
@@ -465,11 +464,10 @@ export function searchFileContentRow(query: string, v: Verbs): PaletteItem {
  * thread in the workspace, or the thread's own composer; the place is known,
  * so nothing waits). Nothing to ask with no words.
  */
-export function askRow(place: Place | null, text: string, v: Verbs): PaletteItem | null {
+export function askRow(place: Place | null, text: string, v: Verbs, allowed = place ? true : v.newWork.canStartThread): PaletteItem | null { // DALTON-HOOK(colleague-sharing)
   const words = text.trim();
-  // DALTON-HOOK(colleague-dispatch): hide Ask while identity/permissions load or on a read-only workspace/thread place
-  if (!words || v.permissionsLoading || (!place && !v.newWork.canStartThread)) return null;
-  if (place && v.canCreateThreadIn && !v.canCreateThreadIn(place.workspaceId)) return null;
+  // DALTON-HOOK(colleague-dispatch): hide Ask while identity/permissions load or when caller cannot ask target
+  if (!words || v.permissionsLoading || !allowed) return null;
   const row = (meta: string | undefined, action: PaletteAction): PaletteItem => ({
     id: 'ask',
     icon: Sparkles,

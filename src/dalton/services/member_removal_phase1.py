@@ -63,7 +63,6 @@ from src.dalton.auth.sessions import (
 from src.dalton.company_identity import is_company_system_user
 from src.dalton.database import member_removals as member_removals_db
 from src.dalton.database.member_transfer_sql import home_handback_pending
-from src.dalton.database.members import disable_user_cos_sharing
 from src.dalton.database.team_model_catalog import acquire_catalog_shared_lock
 from src.dalton.database.user_integrations import (
     LocalPurgeStatus,
@@ -1029,10 +1028,7 @@ async def execute_member_removal_phase1(
                     keep_machine_access=mode == "transfer_to_admin",
                 )
 
-                # 6c. Disable Chief of Staff read/write sharing toggle.
-                await disable_user_cos_sharing(target_uid, conn=conn)
-
-                # 6d. Insert authoritative ledger row in dalton_member_removals.
+                # 6c. Insert authoritative ledger row in dalton_member_removals.
                 removal_row = await member_removals_db.insert_member_removal(
                     target_user_id=target_uid,
                     actor_user_id=actor_uid,
@@ -1052,7 +1048,7 @@ async def execute_member_removal_phase1(
                     conn=conn,
                 )
 
-                # 6e. Append tamper-proof role audit entry.
+                # 6d. Append tamper-proof role audit entry.
                 await record_role_audit(
                     target_user_id=target_uid,
                     actor_user_id=actor_uid,

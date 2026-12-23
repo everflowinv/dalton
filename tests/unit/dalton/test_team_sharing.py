@@ -132,8 +132,9 @@ def _enable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
-            "web_access": "ro",
+            "shared": True,
+            "cos_access": "rw",
+            "web_access": "rw",
             "updated_by": None,
             "updated_at": None,
         }
@@ -142,11 +143,6 @@ def _enable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
         dalton_sharing.get_workspace_sharing, side_effect=_fake_get_sharing
     )
     monkeypatch.setattr(dalton_sharing, "get_workspace_sharing", get_sharing_mock)
-    monkeypatch.setattr(
-        conv_db,
-        "user_has_threads_in_workspace",
-        create_autospec(conv_db.user_has_threads_in_workspace, return_value=False),
-    )
 
 
 def _disable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,13 +175,16 @@ _REAL_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
 def _set_web_sharing(monkeypatch: pytest.MonkeyPatch, *, web_access: str) -> None:
-    """Point the sharing lookup at one fixed web level (fixture default: ro)."""
+    """Point the sharing lookup at shared/unshared (fixture default: shared)."""
+    is_shared = web_access == "rw"
+    lvl = "rw" if is_shared else "hidden"
 
     async def _fake(workspace_id: str, *, conn: Any | None = None) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
-            "cos_access": "ro",
-            "web_access": web_access,
+            "shared": is_shared,
+            "cos_access": lvl,
+            "web_access": lvl,
             "updated_by": None,
             "updated_at": None,
         }
@@ -322,12 +321,12 @@ class TestPermissionPrimitives:
         # Owner can still read their own Home thread
         assert await require_thread_reader(thread_id, "u-richard") == "u-richard"
 
-        # 2. Colleague reading a deleted workspace thread -> 403
+        # 2. Colleague reading a deleted workspace thread -> 404
         deleted_ws = _sample_workspace(user_id="u-richard", status="deleted")
         get_ws_mock.return_value = deleted_ws
         with pytest.raises(HTTPException) as exc_del_th:
             await require_thread_reader(thread_id, "u-chao")
-        assert exc_del_th.value.status_code == 403
+        assert exc_del_th.value.status_code == 404
 
         # 3. Colleague reading a thread owned by a non-allowlisted user -> 404
         #    (external-owned: hidden, no existence leak)
@@ -390,7 +389,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": "ro",
+                "shared": True,
             },
             {
                 "workspace_id": "ws-rex-1",
@@ -404,7 +403,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "rex.yuan@dalton.test",
                 "owner_name": "",
                 "owner_avatar_url": None,
-                "web_access": "ro",
+                "shared": True,
             },
         ]
 
@@ -455,8 +454,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": None,
-                "cos_access": None,
+                "shared": False,
             },
             {
                 "workspace_id": "ws-shared-ro",
@@ -470,8 +468,7 @@ class TestTeamWorkspacesEndpoint:
                 "owner_email": "richard.lu@dalton.test",
                 "owner_name": "Richard Lu",
                 "owner_avatar_url": None,
-                "web_access": "ro",
-                "cos_access": "rw",
+                "shared": True,
             },
         ]
 
@@ -607,6 +604,18 @@ class TestReadEndpointsAllowColleagues:
         assert list_resp.total == 1
         assert list_resp.threads[0].thread_id == thread_id
 
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+        )
+        monkeypatch.setattr(
+            threads_crud,
+            "name_thread_senders",
+            create_autospec(threads_crud.name_thread_senders, return_value=None),
+        )
         detail_resp = await threads_crud.get_thread(thread_id, x_user_id="u-chao")
         assert detail_resp.thread_id == thread_id
 
@@ -745,6 +754,13 @@ class TestReadEndpointsAllowColleagues:
                 "server": ("127.0.0.1", 8000),
             }
         )
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+        )
         replay_resp = await threads_messaging.replay_thread_messages(
             thread_id=thread_id,
             x_user_id="u-rex",
@@ -768,47 +784,71 @@ class TestReadEndpointsAllowColleagues:
             "workspace_id": ws["workspace_id"],
             "llm_model": None,
         }
-        from src.server.database.runs import lifecycle as tl_db
+        from src.server.database import user as user_db
+        from src.server.database.conversation import senders as senders_db
         from src.server.database.runs import steers as steers_db
         from src.server.services import thread_status as ts_mod
         from src.server.services.report_back.handoff import status as rb_status_mod
 
-        runtime_status_spy = create_autospec(ts_mod.read_thread_runtime_status)
+        runtime_status_spy = create_autospec(
+            ts_mod.read_thread_runtime_status,
+            return_value={
+                "thread_id": thread_id,
+                "run_id": "run-secret-1",
+                "status": "running",
+                "can_reconnect": True,
+                "latest_turn_index": 3,
+                "token_totals": {"total_tokens": 999},
+                "pending_report_back": True,
+                "report_back_run_id": "rb-1",
+                "recent_report_back_run_ids": ["rb-0"],
+                "owed_threads": [{"thread_id": "secret-cos"}],
+                "active_tasks": [],
+                "is_shared": False,
+            },
+        )
         report_back_spy = create_autospec(rb_status_mod.read_report_back_slice)
-        pending_steers_spy = create_autospec(steers_db.list_pending_steers)
+        pending_steers_spy = create_autospec(steers_db.list_pending_steers, return_value=[])
         monkeypatch.setattr(ts_mod, "read_thread_runtime_status", runtime_status_spy)
         monkeypatch.setattr(rb_status_mod, "read_report_back_slice", report_back_spy)
         monkeypatch.setattr(steers_db, "list_pending_steers", pending_steers_spy)
         monkeypatch.setattr(
-            tl_db,
-            "get_latest_attempt",
-            create_autospec(
-                tl_db.get_latest_attempt,
-                return_value={
-                    "conversation_response_id": "run-secret-1",
-                    "status": "in_progress",
-                    "cancel_requested_at": None,
-                    "created_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
-                },
-            ),
+            steers_db,
+            "list_failed_steers_for_status",
+            create_autospec(steers_db.list_failed_steers_for_status, return_value=[]),
         )
         monkeypatch.setattr(
-            conv_db,
-            "get_latest_turn_index",
-            create_autospec(conv_db.get_latest_turn_index, return_value=3),
+            threads_messaging.prompt_suggestion_store,
+            "read",
+            create_autospec(threads_messaging.prompt_suggestion_store.read, return_value=None),
+        )
+        monkeypatch.setattr(
+            senders_db,
+            "latest_turn_sender",
+            create_autospec(senders_db.latest_turn_sender, return_value="u-richard"),
+        )
+        monkeypatch.setattr(
+            user_db,
+            "names_of",
+            create_autospec(user_db.names_of, return_value={"u-richard": "Richard"}),
         )
 
+        # Step 2a: admitted colleague sees live run status & active turn sender,
+        # while owner-only report_back slices and token_totals stay hidden.
         status_resp = await threads_messaging.get_thread_status(
             thread_id=thread_id, x_user_id="u-rex", fields=None
         )
         assert status_resp["status"] == "running"
-        assert status_resp["can_reconnect"] is False
-        assert status_resp["run_id"] is None
+        assert status_resp["can_reconnect"] is True
+        assert status_resp["run_id"] == "run-secret-1"
         assert status_resp["token_totals"] is None
         assert status_resp["owed_threads"] == []
+        assert status_resp["pending_report_back"] is False
         assert status_resp["pending_steers"] == []
         assert status_resp["active_tasks"] == []
         assert status_resp["is_shared"] is False
+        assert status_resp["can_send"] is False
+        assert status_resp["active_turn_sender"] == {"user_id": "u-richard", "name": "Richard"}
 
         rb_resp = await threads_messaging.get_thread_status(
             thread_id=thread_id, x_user_id="u-rex", fields="report_back"
@@ -816,9 +856,8 @@ class TestReadEndpointsAllowColleagues:
         assert rb_resp["owed_threads"] == []
         assert rb_resp["pending_report_back"] is False
 
-        runtime_status_spy.assert_not_called()
+        runtime_status_spy.assert_awaited_once()
         report_back_spy.assert_not_called()
-        pending_steers_spy.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_provenance_and_subagent_tasks_allow_colleague(
@@ -1036,22 +1075,6 @@ class TestReadEndpointsAllowColleagues:
                 )
             assert exc_dl_hidden.value.status_code == 404
 
-        # 7. Binary file downloads are rejected with 403 for non-owner readers
-        get_file_content_mock.return_value = {
-            "file_name": "model.pdf",
-            "mime_type": "application/pdf",
-            "is_binary": True,
-        }
-        with pytest.raises(HTTPException) as exc_bin_dl:
-            await ws_files_crud.download_workspace_file(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                request=_make_request(),
-                path="results/model.pdf",
-                attachment=True,
-            )
-        assert exc_bin_dl.value.status_code == 403
-
         # Sandbox was never acquired across any of the file operations
         acquire_spy.assert_not_called()
 
@@ -1197,25 +1220,25 @@ class TestWriteEndpointsRejectColleagues:
     """Every write endpoint must continue to reject requests targeting a colleague's resource."""
 
     @pytest.mark.asyncio
-    async def test_send_message_and_create_thread_rejected_on_colleague_resources(
+    async def test_send_message_and_create_thread_rejected_when_unshared_or_foreign_thread(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
+        _set_web_sharing(monkeypatch, web_access="hidden")
         ws = _sample_workspace(user_id="u-richard")
         thread_id = "33333333-3333-4333-8333-333333333333"
 
-        # 1. Creating a new thread / turn in a colleague's workspace -> 403 via requested_workspace
+        # 1. Creating a new thread / turn in an unshared colleague workspace -> 404 via requested_workspace
         get_ws_mock = create_autospec(ws_db.get_workspace, return_value=ws)
         monkeypatch.setattr(ws_db, "get_workspace", get_ws_mock)
         with pytest.raises(HTTPException) as exc_new_thread:
             await requested_workspace(
                 user_id="u-chao", workspace_id=ws["workspace_id"]
             )
-        assert exc_new_thread.value.status_code == 403
-        assert exc_new_thread.value.detail == "该功能尚未开放"
+        assert exc_new_thread.value.status_code == 404
         get_ws_mock.assert_called_once_with(ws["workspace_id"])
 
-        # Route-level send_new_thread_message also rejects creating a thread in colleague's workspace
+        # Route-level send_new_thread_message also rejects creating a thread in unshared colleague workspace
         auth_ctx = ChatAuthResult(
             user_id="u-chao", is_byok=False, burst_slot_id=None
         )
@@ -1237,10 +1260,11 @@ class TestWriteEndpointsRejectColleagues:
                 ),
                 raw_request=_make_request(),
             )
-        assert exc_route_new.value.status_code == 403
-        assert exc_route_new.value.detail == "该功能尚未开放"
+        assert exc_route_new.value.status_code == 404
 
-        # 2. Route-level send_thread_message to an existing colleague thread -> 403
+        # 2. Step 2a: when shared=True, colleague CAN continue in owner's thread (passes precheck & admission);
+        #    when shared=False, colleague is rejected with 404 before branch/sender checks.
+        _set_web_sharing(monkeypatch, web_access="rw")
         auth_meta_mock.return_value = {
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
@@ -1250,7 +1274,16 @@ class TestWriteEndpointsRejectColleagues:
             "workspace_id": ws["workspace_id"],
             "llm_model": None,
         }
-        with pytest.raises(HTTPException) as exc_send:
+        from src.dalton import sharing_hooks
+
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
+        )
+
+        _set_web_sharing(monkeypatch, web_access="hidden")
+        with pytest.raises(HTTPException) as exc_send_unshared:
             await threads_messaging.send_thread_message(
                 turn=threads_messaging.AdmittedTurn(
                     thread_id=thread_id,
@@ -1259,14 +1292,32 @@ class TestWriteEndpointsRejectColleagues:
                 ),
                 raw_request=_make_request(),
             )
-        assert exc_send.value.status_code == 403
-        assert exc_send.value.detail == "该功能尚未开放"
+        assert exc_send_unshared.value.status_code == 404
+
+        _set_web_sharing(monkeypatch, web_access="rw")
+        sentinel = HTTPException(status_code=418, detail="past_admission")
+        monkeypatch.setattr(
+            threads_messaging,
+            "_settle_against_branch",
+            create_autospec(threads_messaging._settle_against_branch, side_effect=sentinel),
+        )
+        with pytest.raises(HTTPException) as exc_admitted:
+            await threads_messaging.send_thread_message(
+                turn=threads_messaging.AdmittedTurn(
+                    thread_id=thread_id,
+                    body=ChatRequest(workspace_id=ws["workspace_id"], messages=[]),
+                    auth=auth_ctx,
+                ),
+                raw_request=_make_request(),
+            )
+        assert exc_admitted.value.status_code == 418
 
     @pytest.mark.asyncio
-    async def test_file_write_delete_upload_backup_rejected_on_colleague_workspace(
+    async def test_file_write_delete_upload_rejected_when_unshared_and_backup_owner_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
+        _set_web_sharing(monkeypatch, web_access="hidden")
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             ws_files_service,
@@ -1274,7 +1325,7 @@ class TestWriteEndpointsRejectColleagues:
             create_autospec(ws_files_service.db_get_workspace, return_value=ws),
         )
 
-        # Write file -> 403
+        # Write file on unshared workspace -> 404
         with pytest.raises(HTTPException) as exc_write:
             await ws_files_crud.write_workspace_file(
                 ws["workspace_id"],
@@ -1282,18 +1333,18 @@ class TestWriteEndpointsRejectColleagues:
                 path="results/memo.md",
                 body=ws_files_crud.WriteFileRequest(content="hack"),
             )
-        assert exc_write.value.status_code == 403
+        assert exc_write.value.status_code == 404
 
-        # Delete files -> 403
+        # Delete files on unshared workspace -> 404
         with pytest.raises(HTTPException) as exc_del:
             await ws_files_crud.delete_workspace_files(
                 ws["workspace_id"],
                 x_user_id="u-chao",
                 body=ws_files_crud.DeleteFilesRequest(paths=["results/memo.md"]),
             )
-        assert exc_del.value.status_code == 403
+        assert exc_del.value.status_code == 404
 
-        # Upload file -> 403
+        # Upload file on unshared workspace -> 404
         from starlette.requests import Request as StarletteRequest
 
         plain_req = StarletteRequest(
@@ -1308,9 +1359,10 @@ class TestWriteEndpointsRejectColleagues:
                 path="results/new.txt",
                 file=fake_upload,
             )
-        assert exc_up.value.status_code == 403
+        assert exc_up.value.status_code == 404
 
-        # Backup files -> 403
+        # Backup files stays owner-only (403) even when shared=True
+        _set_web_sharing(monkeypatch, web_access="rw")
         with pytest.raises(HTTPException) as exc_bak:
             await ws_files_crud.backup_workspace_files(
                 ws["workspace_id"],
@@ -1419,7 +1471,7 @@ class TestWriteEndpointsRejectColleagues:
                 Principal(user_id="u-chao", auth="session"),
                 Request({"type": "http", "headers": []}),
             )
-        assert exc_del.value.status_code == 403
+        assert exc_del.value.status_code == 404
 
         with pytest.raises(HTTPException) as exc_upd:
             await threads_crud.update_thread_endpoint(
@@ -1427,7 +1479,7 @@ class TestWriteEndpointsRejectColleagues:
                 ThreadUpdateRequest(title="Hijack"),
                 x_user_id="u-chao",
             )
-        assert exc_upd.value.status_code == 403
+        assert exc_upd.value.status_code == 404
 
     @pytest.mark.asyncio
     async def test_switch_off_owner_mirror_reads_always_hidden_path_unchanged(
@@ -1624,56 +1676,6 @@ class TestRangeDownloadPermissionMatrix:
         assert response.body == pdf[:100]
 
     @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_mirror_binary_is_403_not_206(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        row = {
-            "file_name": "report.pdf",
-            "mime_type": "application/pdf",
-            "is_binary": True,
-        }
-        self._mirror_patches(monkeypatch, row=row)
-        ranged_spy = create_autospec(ws_files_backup._stored_range_response)
-        monkeypatch.setattr(ws_files_backup, "_stored_range_response", ranged_spy)
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                "11111111-1111-4111-8111-111111111111",
-                x_user_id="u-chao",
-                request=_make_request({"range": "bytes=0-99"}),
-                path="report.pdf",
-                attachment=False,
-            )
-        assert exc.value.status_code == 403
-        ranged_spy.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_mirror_text_goes_whole_and_redacted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        row = {
-            "file_name": "memo.md",
-            "mime_type": "text/markdown",
-            "is_binary": False,
-        }
-        self._mirror_patches(
-            monkeypatch, row=row, file_bytes=b"# Thesis\nStrong buy"
-        )
-        ranged_spy = create_autospec(ws_files_backup._stored_range_response)
-        monkeypatch.setattr(ws_files_backup, "_stored_range_response", ranged_spy)
-        response = await ws_files_crud.download_workspace_file(
-            "11111111-1111-4111-8111-111111111111",
-            x_user_id="u-chao",
-            request=_make_request({"range": "bytes=0-9"}),
-            path="memo.md",
-            attachment=False,
-        )
-        assert response.status_code == 200
-        assert b"Strong buy" in response.body
-        ranged_spy.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_ro_colleague_range_of_hidden_path_is_404(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1740,77 +1742,6 @@ class TestRangeDownloadPermissionMatrix:
             )
         assert exc.value.status_code == 404
 
-    @pytest.mark.asyncio
-    async def test_ro_colleague_range_of_live_binary_never_reaches_range_helpers(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Running workspace: the warm and live range reads are both skipped
-        for a colleague, and the whole-file rules reject the binary with 403."""
-        _enable_dalton_auth(monkeypatch)
-        ws = _sample_workspace(user_id="u-richard", status="running")
-        monkeypatch.setattr(
-            ws_files_crud,
-            "db_get_workspace",
-            create_autospec(ws_files_crud.db_get_workspace, return_value=ws),
-        )
-        monkeypatch.setattr(
-            ws_files_service,
-            "db_get_workspace",
-            create_autospec(ws_files_service.db_get_workspace, return_value=ws),
-        )
-        monkeypatch.setattr(
-            ws_files_shared,
-            "owner_work_dir",
-            create_autospec(
-                ws_files_shared.owner_work_dir,
-                return_value="/home/workspace/NVDA_Deep_Dive",
-            ),
-        )
-        warm_spy = create_autospec(ws_files_crud._warm_range_response)
-        live_spy = create_autospec(ws_files_crud._live_range_response)
-        monkeypatch.setattr(ws_files_crud, "_warm_range_response", warm_spy)
-        monkeypatch.setattr(ws_files_crud, "_live_range_response", live_spy)
-
-        sandbox = create_autospec(Sandbox, instance=True)
-        sandbox.validate_path = lambda _p: True
-
-        @asynccontextmanager
-        async def _acquire(*_args):
-            yield sandbox, ws
-
-        monkeypatch.setattr(ws_files_crud, "acquire_sandbox_to_change", _acquire)
-
-        read_mock = create_autospec(ws_files_crud.read_contained_sandbox_file_versioned)
-        read_mock.return_value = ContainedFile(
-            canonical="/home/workspace/NVDA_Deep_Dive/report.pdf",
-            size=len(b"%PDF-1.7 binary"),
-            stamp=FileStamp.from_line("9000000 1 2 3"),
-            settled=True,
-            content=b"%PDF-1.7 binary",
-        )
-        monkeypatch.setattr(
-            ws_files_crud, "read_contained_sandbox_file_versioned", read_mock
-        )
-        monkeypatch.setattr(
-            ws_files_crud,
-            "contained_absolute_path",
-            create_autospec(
-                ws_files_crud.contained_absolute_path,
-                return_value="/home/workspace/NVDA_Deep_Dive/report.pdf",
-            ),
-        )
-
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                ws["workspace_id"],
-                x_user_id="u-chao",
-                request=_make_request({"range": "bytes=0-99"}),
-                path="report.pdf",
-                attachment=False,
-            )
-        assert exc.value.status_code == 403
-        warm_spy.assert_not_called()
-        live_spy.assert_not_called()
 
 
 WS_ID = "11111111-1111-4111-8111-111111111111"
@@ -1971,31 +1902,6 @@ class TestRwColleagueFileDownloads:
                 )
             assert exc.value.status_code == 404
         FilePersistenceService.get_file_content.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_ro_colleague_mirror_binary_still_403(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="ro")
-        self._mirror_patches(
-            monkeypatch,
-            row={
-                "file_name": "Anthropic_sheet_updated_20261102.xlsx",
-                "mime_type": XLSX_MIME,
-                "is_binary": True,
-            },
-        )
-        with pytest.raises(HTTPException) as exc:
-            await ws_files_crud.download_workspace_file(
-                WS_ID,
-                x_user_id="u-chao",
-                request=_make_request(),
-                path="ant_sheet_update/Anthropic_sheet_updated_20261102.xlsx",
-                attachment=True,
-            )
-        assert exc.value.status_code == 403
-        assert "read-only" in str(exc.value.detail)
 
     @pytest.mark.asyncio
     async def test_rw_colleague_download_url_still_falls_back_to_download(
@@ -3107,13 +3013,11 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
     from src.dalton.tools import director_tools as dt_mod
 
     ws_id = "11111111-1111-1111-1111-111111111111"
-    vwa_calls: list[tuple[str, str, str, str]] = []
+    vwa_calls: list[tuple[str, str]] = []
 
-    async def _vwa(wid, uid, *, need="read", channel="cos", conn=None):
-        vwa_calls.append((str(wid), str(uid), str(need), str(channel)))
-        if channel == "cos" and need == "write":
-            raise HTTPException(status_code=403, detail="cos read-only")
-        if channel == "web" and need == "write":
+    async def _vwa(wid, uid, *, owner_only=False):
+        vwa_calls.append((str(wid), str(uid)))
+        if dalton_settings.is_dalton_supabase_auth_enabled():
             return {"workspace_id": str(wid), "user_id": "owner-b"}
         raise HTTPException(status_code=403, detail="forbidden")
 
@@ -3127,10 +3031,7 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
         "latest_version",
         create_autospec(db_knowledge.latest_version, return_value=None),
     )
-    captured_channels: list[str] = []
-
     async def _fake_apply(**kwargs):
-        captured_channels.append(str(kwargs.get("access_channel", "cos")))
         return {"ok": True, "version": 1}
 
     orig_apply_update = knowledge_service.apply_update
@@ -3152,21 +3053,20 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
     }
     cfg = {"configurable": {"user_id": "colleague-a", "thread_id": "t-cos"}}
 
-    # G3: auth disabled -> no web fallback, fails closed 403
+    # G3: auth disabled -> fails closed 403
     monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: False)
     with pytest.raises(HTTPException) as exc_off:
         await watch_tool.ainvoke(payload, config=cfg)
     assert exc_off.value.status_code == 403
 
-    # Auth enabled: falls back to channel='web', need='write' and forwards access_channel='web'
+    # Auth enabled: single verify_workspace_access(ws_id, user_id) check
     vwa_calls.clear()
     monkeypatch.setattr(dalton_settings, "is_dalton_supabase_auth_enabled", lambda: True)
     res = json.loads(await watch_tool.ainvoke(payload, config=cfg))
     assert res["ok"] is True
-    assert captured_channels == ["web"]
-    assert ("11111111-1111-1111-1111-111111111111", "colleague-a", "write", "web") in vwa_calls
+    assert vwa_calls == [("11111111-1111-1111-1111-111111111111", "colleague-a")]
 
-    # knowledge_service.apply_update itself verifies access_channel when called with access_channel='web'
+    # apply_update itself runs the same check
     ks_vwa = create_autospec(knowledge_service.verify_workspace_access, return_value={"workspace_id": ws_id})
     monkeypatch.setattr(knowledge_service, "verify_workspace_access", ks_vwa)
     monkeypatch.setattr(
@@ -3182,7 +3082,5 @@ async def test_phase1_c4_dalton_watch_event_and_apply_update_support_web_write_a
         reason="dry",
         base_version=None,
         dry_run=True,
-        access_channel="web",
     )
-    assert ks_vwa.await_args.kwargs["channel"] == "web"
-    assert ks_vwa.await_args.kwargs["need"] == "write"
+    ks_vwa.assert_awaited_once_with(ws_id, "colleague-a")

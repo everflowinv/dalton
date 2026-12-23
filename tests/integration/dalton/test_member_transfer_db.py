@@ -102,14 +102,16 @@ async def live_conn(test_db_uri: str, dalton_schema, patched_get_db_connection):
             stack.enter_context(patch.object(module, "get_db_connection", _live_conn))
         async with _live_conn() as conn:
             await conn.execute(
-                "DELETE FROM dalton_member_removals WHERE phase = 'transferring'"
+                "DELETE FROM dalton_member_removals"
+                " WHERE phase = 'transferring' OR target_user_id LIKE 't357-%'"
             )
         try:
             yield _live_conn
         finally:
             async with _live_conn() as conn:
                 await conn.execute(
-                    "DELETE FROM dalton_member_removals WHERE phase = 'transferring'"
+                    "DELETE FROM dalton_member_removals"
+                " WHERE phase = 'transferring' OR target_user_id LIKE 't357-%'"
                 )
             await local_pool.close()
 
@@ -182,6 +184,10 @@ async def _seed(live_conn: Any) -> SimpleNamespace:
         await _user(cur, s.other_holder, None, holder=True)
         await _workspace(cur, s.own_ws, s.target, "Research")
         await _workspace(cur, s.admin_ws, s.admin, "Research")
+        await cur.execute(
+            "INSERT INTO dalton_workspace_sharing (workspace_id, shared) VALUES (%s::uuid, TRUE)",
+            (s.admin_ws,),
+        )
         await _workspace(cur, s.home, s.target, "Home", status="unbound")
         await _workspace(cur, s.colleague_ws, s.colleague, "Desk")
         await _workspace(cur, s.shared_ws, s.holder, "Semis", status="running")
@@ -285,7 +291,7 @@ def seats(monkeypatch: pytest.MonkeyPatch):
 
 
 def _set_sharing(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
-    """A multi-user deployment, with colleague sharing on or off (dispatch off)."""
+    """A multi-user deployment, with colleague sharing on or off."""
     from src.dalton import settings as dalton_settings
     from src.dalton import sharing
 
@@ -293,11 +299,6 @@ def _set_sharing(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
         dalton_settings,
         "is_dalton_sharing_auth_enabled",
         create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=on),
-    )
-    monkeypatch.setattr(
-        sharing,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing.is_colleague_dispatch_enabled, return_value=False),
     )
 
     monkeypatch.setattr(
@@ -348,8 +349,6 @@ async def _replay_gate(thread_id: str, who: str) -> None:
     await require_thread_access(
         thread_id,
         who,
-        channel="web",
-        need="read",
         owner_id=rows.owner_id,
         workspace_owner_id=rows.workspace_owner_id,
         workspace_id=rows.thread.get("workspace_id"),
@@ -475,20 +474,13 @@ async def test_transfer_db_hands_data_to_admin_and_opens_only_what_it_should(
     assert await _replay(s.shared_personal, s.admin) != 200
 
     if sharing_on:
-        # A colleague's Chief of Staff cannot reach the former Home, so lists none
-        # of its threads; Ada's other workspace keeps the default read access.
+        # A colleague cannot reach the former Home under the single shared rule;
+        # Ada's other workspace stays reachable when shared=True.
+        from src.dalton import sharing
         from src.tools.secretary._commands import verify_workspace_owner
 
         assert await verify_workspace_owner(s.home, s.colleague, "tc-1") is not None
         assert await verify_workspace_owner(s.admin_ws, s.colleague, "tc-2") is None
-
-        # With colleague dispatch on, which reads the owner's own setting rather than
-        # the workspace's, the former Home still stays the owner's alone.
-        from src.dalton import sharing
-
-        sharing.is_colleague_dispatch_enabled.return_value = True  # mocked by _set_sharing
-        assert await verify_workspace_owner(s.home, s.colleague, "tc-3") is not None
-        assert await verify_workspace_owner(s.admin_ws, s.colleague, "tc-4") is None
         listed = {
             str(w["workspace_id"])
             for w in await sharing.list_colleague_cos_workspaces(s.colleague)

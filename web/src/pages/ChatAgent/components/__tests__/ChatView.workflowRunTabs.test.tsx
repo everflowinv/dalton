@@ -131,6 +131,7 @@ vi.mock('../../hooks/useChatMessages', async (importOriginal) => ({
     threadModels: [],
     marketWatch: null,
     isShared: false,
+    activeTurnHold: null, // DALTON-HOOK(multi-sender)
     insertNotification: vi.fn(),
     handleEditMessage: vi.fn(),
     handleRegenerate: vi.fn(),

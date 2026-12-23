@@ -1,5 +1,5 @@
 import { hasRequiredCapability } from '@/hooks/useCapabilities';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 
 /**
  * Append channel-specific search terms to the Deployment Credentials entry strictly

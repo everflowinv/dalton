@@ -15,7 +15,7 @@ import {
 } from '@/pages/Settings/utils/daltonApi';
 import { SettingRow } from '@/pages/Settings/components/SettingsLayout';
 import { ToggleSwitch } from '@/components/ui/switch';
-import type { DaltonSettingVisibilityContext } from './DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from './visibilityContext';
 import {
   DaltonInlineNotice,
   DaltonLoadingRow,

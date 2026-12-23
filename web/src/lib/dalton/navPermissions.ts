@@ -11,13 +11,10 @@ import type { ThreadEntry } from '@/pages/ChatAgent/components/navThreadRow';
 export interface NavAccessContext {
   currentUserId?: string | null;
   callerTier?: 'admin' | 'internal' | 'external' | string | null;
-  colleagueDispatchEnabled?: boolean;
   teamMembers?: Array<{
     user_id: string;
     workspaces: Array<{
       workspace_id: string;
-      web_access?: string | null;
-      access?: string | null;
     }>;
   }>;
 }
@@ -32,11 +29,34 @@ export interface NavWorkspacePermissions {
 export interface NavThreadPermissions {
   isColleagueWorkspace: boolean;
   isForeignThread: boolean;
-  isDispatcherOwnThread: boolean;
   isIsolatedExternal: boolean;
   canMutateThread: boolean;
   canShareThread: boolean;
   canCopyOrOpen: boolean;
+}
+
+/** Whether a resolved caller tier belongs to an internal team writer (internal or admin). */
+export function isConfirmedTeamWriterTier(
+  callerTier: string | null | undefined,
+  isConfirming = false,
+): boolean {
+  return !isConfirming && (callerTier === 'internal' || callerTier === 'admin');
+}
+
+/**
+ * Single rule for whether a caller may write in a colleague's workspace:
+ * confirmed internal/admin caller AND workspace detail explicitly returned `can_write === true`.
+ */
+export function canWriteColleagueWorkspace({
+  callerTier,
+  canWrite,
+  isConfirming = false,
+}: {
+  callerTier: string | null | undefined;
+  canWrite: boolean | null | undefined;
+  isConfirming?: boolean;
+}): boolean {
+  return isConfirmedTeamWriterTier(callerTier, isConfirming) && canWrite === true;
 }
 
 export function resolveNavWorkspacePermissions(
@@ -53,27 +73,23 @@ export function resolveNavWorkspacePermissions(
   }
   const wsId = ws.workspace_id ?? '';
   const wsOwnerId = ((ws as Record<string, unknown>).user_id as string | null | undefined) ?? null;
+  const canWrite = (ws as Record<string, unknown>).can_write as boolean | null | undefined;
   const currentUserId = ctx?.currentUserId ?? null;
   const callerTier = ctx?.callerTier ?? null;
-  const effectiveAccess =
-    ((ws as Record<string, unknown>).effective_web_access as string | null | undefined) ?? null;
 
-  let matchedTeamWs: { workspace_id: string; web_access?: string | null; access?: string | null } | undefined;
+  let matchedTeamWs = false;
   for (const member of ctx?.teamMembers ?? []) {
     if (currentUserId && member.user_id === currentUserId) continue;
-    const found = member.workspaces.find((item) => item.workspace_id === wsId);
-    if (found) {
-      matchedTeamWs = found;
+    if (member.workspaces.some((item) => item.workspace_id === wsId)) {
+      matchedTeamWs = true;
       break;
     }
   }
 
   const isColleagueWorkspace = Boolean(
-    (effectiveAccess && effectiveAccess !== 'owner') ||
-      (wsOwnerId && currentUserId && wsOwnerId !== currentUserId) ||
-      matchedTeamWs,
+    (wsOwnerId && currentUserId && wsOwnerId !== currentUserId) || matchedTeamWs,
   );
-  // Treat unknown caller tier fail-closed alongside external on colleague workspaces
+  // Treat unknown caller tier fail-closed alongside external on colleague workspaces.
   const isIsolatedExternal = Boolean(
     (callerTier === 'external' || callerTier === 'unknown') && isColleagueWorkspace,
   );
@@ -85,31 +101,28 @@ export function resolveNavWorkspacePermissions(
       canCreateThread: false,
     };
   }
+  // When the workspace names an owner but currentUser has not loaded yet, stay fail-closed.
+  if (wsOwnerId && !currentUserId) {
+    return {
+      isColleagueWorkspace,
+      isIsolatedExternal: false,
+      canManageWorkspace: false,
+      canCreateThread: false,
+    };
+  }
   if (isColleagueWorkspace) {
-    const rawAccess =
-      (effectiveAccess === 'rw' || effectiveAccess === 'ro' || effectiveAccess === 'thread_only'
-        ? effectiveAccess
-        : null) ??
-      matchedTeamWs?.web_access ??
-      matchedTeamWs?.access ??
-      'ro';
-    const dispatchEnabled = Boolean(
-      ((ws as Record<string, unknown>).colleague_dispatch_enabled as boolean | null | undefined) ??
-        ctx?.colleagueDispatchEnabled ??
-        false,
-    );
     return {
       isColleagueWorkspace: true,
       isIsolatedExternal: false,
       canManageWorkspace: false,
-      canCreateThread: Boolean(dispatchEnabled && rawAccess === 'rw'),
+      canCreateThread: canWriteColleagueWorkspace({ callerTier, canWrite }),
     };
   }
   return {
     isColleagueWorkspace: false,
     isIsolatedExternal: false,
     canManageWorkspace: !isHomeWorkspace(ws as NavWorkspace),
-    canCreateThread: true,
+    canCreateThread: canWrite !== false,
   };
 }
 
@@ -143,6 +156,11 @@ export function resolveNavThreadPermissions(
   const isColleagueWorkspace = Boolean(
     wsPerms.isColleagueWorkspace || (wsOwnerId && currentUserId && wsOwnerId !== currentUserId),
   );
+  const isCreator = Boolean(
+    currentUserId &&
+      ((threadUserId && threadUserId === currentUserId) ||
+        (dispatchedByUserId && dispatchedByUserId === currentUserId)),
+  );
   const isForeignThread = Boolean(
     (effectiveThreadOwnerId && currentUserId && effectiveThreadOwnerId !== currentUserId) ||
       (dispatchedByUserId && (!currentUserId || dispatchedByUserId !== currentUserId)) ||
@@ -151,7 +169,7 @@ export function resolveNavThreadPermissions(
         wsOwnerId &&
         effectiveThreadOwnerId !== wsOwnerId),
   );
-  // Treat unknown caller tier fail-closed alongside external on colleague/foreign threads
+  // Treat unknown caller tier fail-closed alongside external on colleague/foreign threads.
   const isIsolatedExternal = Boolean(
     (callerTier === 'external' || callerTier === 'unknown') &&
       (isColleagueWorkspace ||
@@ -163,69 +181,67 @@ export function resolveNavThreadPermissions(
     return {
       isColleagueWorkspace,
       isForeignThread: true,
-      isDispatcherOwnThread: false,
       isIsolatedExternal: true,
       canMutateThread: false,
       canShareThread: false,
       canCopyOrOpen: false,
     };
   }
-  const effectiveAccess =
-    ((ws as Record<string, unknown> | null | undefined)?.effective_web_access as
-      | string
-      | null
-      | undefined) ?? null;
-  const isColleagueRo = effectiveAccess === 'ro' || effectiveAccess === 'thread_only';
-  const isDispatcherOwnThread = Boolean(
-    isColleagueWorkspace &&
-      !isColleagueRo &&
-      currentUserId &&
-      ((threadUserId && threadUserId === currentUserId) ||
-        (dispatchedByUserId && dispatchedByUserId === currentUserId)),
-  );
+  if (wsOwnerId && !currentUserId) {
+    return {
+      isColleagueWorkspace,
+      isForeignThread,
+      isIsolatedExternal: false,
+      canMutateThread: false,
+      canShareThread: false,
+      canCopyOrOpen: true,
+    };
+  }
+  const canWrite = (ws as Record<string, unknown> | null | undefined)?.can_write as
+    | boolean
+    | null
+    | undefined;
   if (isColleagueWorkspace) {
-    if (isDispatcherOwnThread) {
-      return {
-        isColleagueWorkspace: true,
-        isForeignThread: false,
-        isDispatcherOwnThread: true,
-        isIsolatedExternal: false,
-        canMutateThread: true,
-        canShareThread: false,
-        canCopyOrOpen: true,
-      };
-    }
     return {
       isColleagueWorkspace: true,
-      isForeignThread: true,
-      isDispatcherOwnThread: false,
+      isForeignThread: !isCreator,
       isIsolatedExternal: false,
-      canMutateThread: false,
+      canMutateThread: isCreator && canWriteColleagueWorkspace({ callerTier, canWrite }),
       canShareThread: false,
       canCopyOrOpen: true,
     };
   }
-  if (isForeignThread) {
-    return {
-      isColleagueWorkspace: false,
-      isForeignThread: true,
-      isDispatcherOwnThread: false,
-      isIsolatedExternal: false,
-      canMutateThread: false,
-      canShareThread: false,
-      canCopyOrOpen: true,
-    };
-  }
+  // Workspace owner may rename, archive, and delete any thread in their own workspace.
   return {
     isColleagueWorkspace: false,
-    isForeignThread: false,
-    isDispatcherOwnThread: false,
+    isForeignThread,
     isIsolatedExternal: false,
     canMutateThread: true,
-    // Unknown-tier callers stay fail-closed unless closing an existing share; external members may publicly share their own threads
+    // Unknown-tier callers stay fail-closed unless closing an existing share; external members may publicly share their own threads.
     canShareThread: callerTier === 'unknown' ? Boolean(thread?.is_shared) : true,
     canCopyOrOpen: true,
   };
+}
+
+/**
+ * Decide whether the Command Palette should hide place-scope (workspace or
+ * thread) Ask for `place`, using the live `useColleagueWorkspace` state
+ * (detail fetch + errors + identity confirmation).
+ */
+export function isPaletteThreadAskBlocked(
+  place: { kind: string; threadId?: string; workspaceId?: string; ownerUserId?: string | null } | null | undefined,
+  colleagueWs: { isUnavailable: boolean },
+  access: NavAccessContext,
+  daltonAuth: boolean,
+): boolean {
+  if (daltonAuth && colleagueWs.isUnavailable) return true;
+  if (place?.kind !== 'thread' || !place.workspaceId) return false;
+  const threadPerms = resolveNavThreadPermissions(
+    { thread_id: place.threadId ?? '', workspace_id: place.workspaceId, user_id: place.ownerUserId },
+    { workspace_id: place.workspaceId },
+    access,
+  );
+  return threadPerms.isIsolatedExternal;
 }
 
 export function useNavAccessContext(
@@ -253,7 +269,6 @@ export function useNavAccessContext(
       currentUserIdProp !== undefined ? currentUserIdProp : (resolvedUser?.user_id ?? null),
     callerTier:
       callerTierProp !== undefined ? callerTierProp : resolvedIdentityTier,
-    colleagueDispatchEnabled: cachedTeam?.colleague_dispatch_enabled,
     teamMembers: cachedTeam?.members,
   };
 }
@@ -309,7 +324,7 @@ export function useNavThreadRowActions<
     effectiveRenameThread: threadPerms.canMutateThread ? callbacks.onRenameThread : undefined,
     effectiveShareThread: threadPerms.canShareThread ? callbacks.onShareThread : undefined,
     effectiveDeleteThread: threadPerms.canMutateThread ? callbacks.onDeleteThread : undefined,
-    canOpenMenu: threadPerms.canCopyOrOpen && !threadPerms.isIsolatedExternal,
+    canOpenMenu: !threadPerms.isIsolatedExternal,
     isIsolatedExternal: threadPerms.isIsolatedExternal,
   };
 }

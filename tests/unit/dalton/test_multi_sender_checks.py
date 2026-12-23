@@ -149,19 +149,19 @@ class TestSharedDoubleWrite:
         await dalton_sharing.upsert_workspace_sharing(WS_NORMAL, web_access="rw", updated_by=OWNER_B)
         sql, params = executed[-1]
         assert "shared" in sql
-        assert "shared = COALESCE(%s, dalton_workspace_sharing.shared)" in sql
-        assert params == (WS_NORMAL, "ro", "rw", True, OWNER_B, None, "rw", True)
+        assert "shared = EXCLUDED.shared" in sql
+        assert params == (WS_NORMAL, "rw", "rw", True, OWNER_B)
 
         await dalton_sharing.upsert_workspace_sharing(
             WS_NORMAL, web_access="hidden", updated_by=OWNER_B
         )
         _, params = executed[-1]
-        assert params == (WS_NORMAL, "ro", "hidden", False, OWNER_B, None, "hidden", False)
+        assert params == (WS_NORMAL, "hidden", "hidden", False, OWNER_B)
 
-        # Updating cos_access only leaves shared untouched (None in COALESCE).
+        # Legacy request carrying only cos_access does NOT open sharing (sets shared=False).
         await dalton_sharing.upsert_workspace_sharing(WS_NORMAL, cos_access="rw", updated_by=OWNER_B)
         _, params = executed[-1]
-        assert params == (WS_NORMAL, "rw", "hidden", False, OWNER_B, "rw", None, None)
+        assert params == (WS_NORMAL, "hidden", "hidden", False, OWNER_B)
 
     def test_member_transfer_former_home_writes_shared_false(self) -> None:
         src = Path("src/dalton/database/member_transfer_sql.py").read_text(encoding="utf-8")
@@ -258,11 +258,12 @@ class TestSubagentSteerAttribution:
             "get_thread_auth_meta",
             create_autospec(conv_db.get_thread_auth_meta, return_value=meta),
         )
+        orig_turn_access = tasks_app.turn_access
         monkeypatch.setattr(
             tasks_app,
             "turn_access",
             create_autospec(
-                tasks_app.turn_access, return_value=Access(OWNER_B, multi_sender=True)
+                orig_turn_access, return_value=Access(OWNER_B, multi_sender=True)
             ),
         )
         monkeypatch.setattr(
@@ -272,11 +273,19 @@ class TestSubagentSteerAttribution:
         )
         refuse_spy = create_autospec(tasks_app.refuse_others_task, return_value=None)
         monkeypatch.setattr(tasks_app, "refuse_others_task", refuse_spy)
-        member_sender_spy = create_autospec(shared_turn.member_sender)
+        member_sender_spy = create_autospec(
+            shared_turn.member_sender,
+            return_value=shared_turn.MemberSender(OWNER_B, "Owner (abc123)"),
+        )
         monkeypatch.setattr(shared_turn, "member_sender", member_sender_spy)
         steer_spy = create_autospec(chat_handlers.steer_subagent, return_value={"ok": True})
         monkeypatch.setattr(chat_handlers, "steer_subagent", steer_spy)
 
+        monkeypatch.setattr(
+            sharing_hooks,
+            "thread_has_other_senders",
+            create_autospec(sharing_hooks.thread_has_other_senders, return_value=False),
+        )
         res = await tasks_app.send_subagent_message(
             thread_id=THREAD_ID,
             task_id="t1",
@@ -285,6 +294,28 @@ class TestSubagentSteerAttribution:
         )
         assert res == {"ok": True}
         refuse_spy.assert_awaited_once_with(THREAD_ID, "t1", OWNER_B)
+        member_sender_spy.assert_not_awaited()
+        assert steer_spy.await_args.kwargs["written_by"] is None
+
+        # Non-multi-sender personal thread keeps written_by=None and skips refuse_others_task.
+        refuse_spy.reset_mock()
+        member_sender_spy.reset_mock()
+        steer_spy.reset_mock()
+        monkeypatch.setattr(
+            tasks_app,
+            "turn_access",
+            create_autospec(
+                orig_turn_access, return_value=Access(OWNER_B, multi_sender=False)
+            ),
+        )
+        res2 = await tasks_app.send_subagent_message(
+            thread_id=THREAD_ID,
+            task_id="t1",
+            request=SubagentMessageRequest(content="continue"),
+            x_user_id=OWNER_B,
+        )
+        assert res2 == {"ok": True}
+        refuse_spy.assert_not_awaited()
         member_sender_spy.assert_not_awaited()
         assert steer_spy.await_args.kwargs["written_by"] is None
 
@@ -699,6 +730,11 @@ class TestSingleUserAndCrossUserGuards:
                 replay_pages,
                 "finish_lines",
                 create_autospec(replay_pages.finish_lines, return_value=None),
+            ),
+            patch.object(
+                sharing_hooks,
+                "thread_has_other_senders",
+                create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
             ),
             patch.object(shared_viewer, "name_turn_senders", name_mock),
         ):

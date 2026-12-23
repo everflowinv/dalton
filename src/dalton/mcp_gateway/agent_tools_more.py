@@ -645,7 +645,7 @@ def register_more_agent_tools(server: MCPServer) -> None:
                 )
 
             await require_workspace_access(
-                ws_id, principal.user_id, channel="web", need="write"
+                ws_id, principal.user_id
             )
 
             token = resolved_write_check.set(_validate_resolved_write_path)
@@ -729,7 +729,7 @@ def register_more_agent_tools(server: MCPServer) -> None:
                 )
 
             ws = await require_workspace_access(
-                ws_arg, uid, channel="web", need="write"
+                ws_arg, uid
             )
             if (
                 is_home_row(ws)

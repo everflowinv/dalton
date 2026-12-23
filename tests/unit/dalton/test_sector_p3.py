@@ -3026,14 +3026,6 @@ async def test_sector_tracking_enable_disable_and_director_status_respect_web_re
 
     orig_req_ws = sharing_mod.require_workspace_access
     monkeypatch.setattr(sharing_mod, "require_workspace_access", create_autospec(orig_req_ws, side_effect=_req_ws))
-    monkeypatch.setattr(
-        sharing_mod,
-        "verify_workspace_access",
-        create_autospec(
-            sharing_mod.verify_workspace_access,
-            side_effect=lambda wid, uid, **k: _req_ws(wid, uid, **k),
-        ),
-    )
 
     app = FastAPI()
     app.dependency_overrides[get_current_user_id] = lambda: pm_id
@@ -3249,11 +3241,6 @@ async def test_toggle_sector_system_job_three_entrypoints_filter_hidden_stale_ta
         return await _req_ws(wid, uid, **k)
 
     monkeypatch.setattr(sharing_mod, "require_workspace_access", create_autospec(sharing_mod.require_workspace_access, side_effect=_req_ws))
-    monkeypatch.setattr(
-        sharing_mod,
-        "verify_workspace_access",
-        create_autospec(sharing_mod.verify_workspace_access, side_effect=_verify_ws),
-    )
     monkeypatch.setattr(
         dt_mod,
         "verify_workspace_access",

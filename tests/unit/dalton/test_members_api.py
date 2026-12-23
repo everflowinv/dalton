@@ -361,7 +361,6 @@ def test_patch_member_tier_updates_role_writes_audit_and_invalidates_after_commi
         assert kwargs["conn"] is conn
         assert tx_state["committed"] == 0
 
-    disable_cos_spy = create_autospec(members_db.disable_user_cos_sharing)
     invalidate_spy = create_autospec(access_tiers.invalidate_role_cache)
 
     async def _fake_publish(user_id: str | None = None) -> None:
@@ -384,7 +383,6 @@ def test_patch_member_tier_updates_role_writes_audit_and_invalidates_after_commi
         "record_role_audit",
         create_autospec(auth_roles.record_role_audit, side_effect=_fake_audit),
     )
-    monkeypatch.setattr(members_db, "disable_user_cos_sharing", disable_cos_spy)
     monkeypatch.setattr(access_tiers, "invalidate_role_cache", invalidate_spy)
     monkeypatch.setattr(access_tiers, "publish_user_roles_changed", publish_spy)
 
@@ -400,17 +398,16 @@ def test_patch_member_tier_updates_role_writes_audit_and_invalidates_after_commi
     assert resp.json()["member"]["updated_at"] == now.isoformat()
     assert events == ["set_user_role", "record_role_audit", "publish"]
     assert tx_state == {"entered": 1, "committed": 1, "rolled_back": 0}
-    disable_cos_spy.assert_not_awaited()
     invalidate_spy.assert_called_once_with(EXTERNAL_UID)
     publish_spy.assert_awaited_once_with(EXTERNAL_UID)
 
 
-def test_patch_member_demote_to_external_disables_cos_rw_in_same_tx(
+def test_patch_member_demote_to_external_updates_role_and_audits_in_same_tx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _setup_supabase_session(monkeypatch, caller_uid=ADMIN_UID, is_admin=True)
     now = datetime(2026, 12, 5, 11, 30, tzinfo=timezone.utc)
-    get_conn_mock, conn, tx_state = _make_autospec_tx_db()
+    get_conn_mock, _conn, tx_state = _make_autospec_tx_db()
     monkeypatch.setattr(db_pool_mod, "get_db_connection", get_conn_mock)
 
     existing = {
@@ -447,17 +444,6 @@ def test_patch_member_demote_to_external_disables_cos_rw_in_same_tx(
     publish_spy = create_autospec(access_tiers.publish_user_roles_changed)
     monkeypatch.setattr(access_tiers, "publish_user_roles_changed", publish_spy)
 
-    # Let the real disable_user_cos_sharing execute SQL on the autospecced cursor
-    # so we verify the exact upsert SQL runs inside the same transaction.
-    cur = conn.cursor.return_value
-    executed_sqls: list[tuple[str, Any]] = []
-
-    async def _capture_exec(sql: str, params: Any = None) -> None:
-        assert tx_state["committed"] == 0
-        executed_sqls.append((" ".join(sql.split()), params))
-
-    cur.execute.side_effect = _capture_exec
-
     client = TestClient(_make_test_app())
     resp = client.patch(
         f"/api/v1/dalton/members/{INTERNAL_UID}",
@@ -471,16 +457,6 @@ def test_patch_member_demote_to_external_disables_cos_rw_in_same_tx(
     assert audit_spy.await_args.kwargs["previous_tier"] == "internal"
     assert audit_spy.await_args.kwargs["new_tier"] == "external"
     assert audit_spy.await_args.kwargs["action"] == "set_tier"
-    cos_sqls = [
-        (sql_text, params)
-        for sql_text, params in executed_sqls
-        if "dalton_user_sharing" in sql_text
-    ]
-    assert len(cos_sqls) == 1
-    sql_text, params = cos_sqls[0]
-    assert "INSERT INTO dalton_user_sharing" in sql_text
-    assert "cos_rw_enabled = FALSE" in sql_text
-    assert params == (INTERNAL_UID,)
     publish_spy.assert_awaited_once_with(INTERNAL_UID)
 
 

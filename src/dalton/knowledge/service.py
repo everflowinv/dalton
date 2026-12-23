@@ -819,7 +819,6 @@ async def apply_update(
     # 可做，但保留这个显式标记，任何将来重新引入 agenda 侧钩子的人必须先
     # 处理它，而不是让联动写静默递归。
     skip_linkage_retry: bool = False,
-    access_channel: str = "cos",
 ) -> dict[str, Any]:
     """Execute the full PK.4 knowledge update pipeline: validate -> DB version -> write files.
 
@@ -829,12 +828,7 @@ async def apply_update(
     docs validate against the same schemas and invariants in both profiles.
     """
     if not skip_access_check:
-        await verify_workspace_access(
-            workspace_id,
-            user_id,
-            need="write",
-            channel=access_channel,
-        )
+        await verify_workspace_access(workspace_id, user_id)
     if profile is None:
         try:
             profile = await resolve_workspace_profile(workspace_id)
@@ -1535,7 +1529,7 @@ async def append_verdict(
 ) -> dict[str, Any]:
     """Validate and record an event verdict, update agenda, and render ``verdicts.md`` (PK.4)."""
     if not skip_access_check:
-        await verify_workspace_access(workspace_id, user_id, need="write", channel="cos")
+        await verify_workspace_access(workspace_id, user_id)
     v_copy = copy.deepcopy(verdict)
     normalized_proxy_from = _normalize_proxy_from(proxy_from)
     if normalized_proxy_from is not None:
@@ -1792,7 +1786,7 @@ async def import_knowledge_doc(
     backend: Any = None,
 ) -> dict[str, Any]:
     """Import an initial company knowledge document with ``source='import'`` (PK.7)."""
-    await verify_workspace_access(workspace_id, user_id)
+    await verify_workspace_access(workspace_id, user_id, owner_only=True)
     doc_copy = copy.deepcopy(content)
     if doc_key == "thesis":
         doc_copy["official"] = None

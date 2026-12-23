@@ -404,7 +404,7 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
     )
 
     b2_catalog_names = {spec.name for spec in BATCH2_FIELD_SPECS}
-    assert len(b2_catalog_names) == 27
+    assert len(b2_catalog_names) == 26
     assert b2_catalog_names.issubset(inv["B2_B4"]), (
         f"Batch 2 catalog keys missing from §1.3 B2-B4: {sorted(b2_catalog_names - inv['B2_B4'])}"
     )

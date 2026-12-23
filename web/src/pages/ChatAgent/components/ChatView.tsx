@@ -1,5 +1,5 @@
 import { RuleRow } from '@/components/organization/RuleRow';
-import { othersTurnWords } from '@/lib/turnRefusal';
+import { othersTurnComposerFlags, othersTurnNoticeWords } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { SharedThreadContext } from './messageList/SharedThreadContext';
 import { useSharedThreadView } from '../hooks/useSharedThreadView';
 import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
@@ -203,13 +203,12 @@ import { useChannelDeepLinks } from './chatView/useChannelDeepLinks';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
-// DALTON-HOOK(team-sharing): read-only state, banner, and disabled composer for colleague threads
+// DALTON-HOOK(team-sharing): colleague workspace state, banner, and revoked composer
 import {
-  TeamReadOnlyBanner,
-  TeamReadOnlyComposer,
-  useTeamReadOnly,
+  ColleagueWorkspaceBanner,
+  UnavailableWorkspaceComposer,
+  useColleagueWorkspace,
 } from './dalton/TeamSharing';
-import { useUser } from '@/hooks/useUser';
 // DALTON-HOOK(coverage-tracking): company workspace auto-tracking toggle in thread top bar
 import { WorkspaceTrackingToggle } from './dalton/WorkspaceTrackingToggle';
 import { usePickThenRetry } from './chatView/usePickThenRetry';
@@ -280,8 +279,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const isHome = isHomeWorkspace(workspaceRecord);
   // Home is named for what it stands for.
   const workspaceName = (isHome ? t('agents.chiefOfStaff') : workspaceRecord?.name) || initialWorkspaceName || '';
-  // DALTON-HOOK(team-sharing): detect read-only colleague workspace/thread
-  const teamReadOnly = useTeamReadOnly(workspaceId, workspaceRecord);
+  // DALTON-HOOK(team-sharing): resolve colleague workspace, owner name, and lost-access state
+  const colleagueWs = useColleagueWorkspace(workspaceId, workspaceRecord);
   // DALTON-HOOK(external-share-guard): unified caller identity for publish and file panel gating; fail closed to unknown while confirming
   const identity = useCallerIdentity();
   const resolvedCallerTier = identity.isPlatform
@@ -289,8 +288,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     : (identity.status === 'ready' && !identity.isConfirming ? identity.tier : 'unknown');
   // DALTON-HOOK(workspace-share-entry): capabilities kept for skill gating (workspace sharing entry moved to sidebar menu)
   const { marketWatchSkill } = useCapabilities();
-  // DALTON-HOOK(colleague-dispatch): current user for thread ownership check
-  const { user: currentUser } = useUser({ enabled: Boolean(workspaceId) });
 
   // The model a navigation's first message goes out with, captured at mount:
   // ChatAgent keeps up to five ChatViews rendered at once (display:none, not
@@ -383,9 +380,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     workspaceId,
     workspaceName,
     includeSystem: showSystemFiles,
-    // DALTON-HOOK(workspace-sharing-settings): allow file write for rw colleagues, keep colleague identity separate
-    readOnly: !teamReadOnly.canWriteFiles,
-    isColleague: teamReadOnly.isColleague,
+    // DALTON-HOOK(workspace-sharing-settings): colleagues may edit files in shared workspaces; lock while loading or revoked
+    readOnly: colleagueWs.isUnavailable,
+    isColleague: colleagueWs.isColleague,
     // DALTON-HOOK(external-share-guard): external and unknown-tier members cannot create public file share links
     callerTier: resolvedCallerTier,
   });
@@ -521,7 +518,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // What each turn on screen ran, for the composer's persistent rule.
   const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
-  const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt);
+  const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, currentThreadId); // DALTON-HOOK(multi-sender)
+  const othersComposer = othersTurnComposerFlags(othersTurn, pendingInterrupt); // DALTON-HOOK(multi-sender)
   const capabilities = useWorkspaceCapabilities(workspaceId);
   const sharedWorkspace = useSharedEntry(workspaceId) != null;
   // Who sees the conversation, in a shared workspace; null in one's own.
@@ -542,86 +540,16 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     ...(isDaltonBuild ? { createdThreadId: chat.createdThreadId } : {}),
   });
   threadModelSeqRef.current = threadModel;
-  const { pickModel: pickThreadModel, thread: threadRecord } = threadModel;
-  // DALTON-HOOK(colleague-dispatch): determine whether the active thread is read-only for the caller
-  const effectiveThreadRecord = useMemo(() => {
-    if (threadRecord) return threadRecord as Record<string, unknown>;
-    if (!activeThreadId || activeThreadId === '__default__') return null;
-    const cachedDetail = queryClient.getQueryData<Record<string, unknown>>(
-      queryKeys.threads.detail(activeThreadId),
-    );
-    if (cachedDetail) return cachedDetail;
-    if (workspaceId) {
-      const entries = queryClient.getQueriesData<unknown>({
-        queryKey: queryKeys.threads.byWorkspace(workspaceId),
-      });
-      for (const [, data] of entries) {
-        if (!data || typeof data !== 'object') continue;
-        const directThreads = (data as { threads?: Array<Record<string, unknown>> }).threads;
-        if (Array.isArray(directThreads)) {
-          const match = directThreads.find(
-            (t) => (t.thread_id || t.conversation_thread_id) === activeThreadId,
-          );
-          if (match) return match;
-        }
-        const pages = (
-          data as { pages?: Array<{ threads?: Array<Record<string, unknown>> }> }
-        ).pages;
-        if (Array.isArray(pages)) {
-          for (const page of pages) {
-            const match = page?.threads?.find(
-              (t) => (t.thread_id || t.conversation_thread_id) === activeThreadId,
-            );
-            if (match) return match;
-          }
-        }
-      }
-    }
-    return null;
-  }, [threadRecord, activeThreadId, workspaceId, queryClient]);
-  const workspaceOwnerId =
-    (effectiveThreadRecord?.workspace_owner_id as string | null | undefined) ??
-    (workspaceRecord?.user_id as string | null | undefined) ??
-    null;
-  const currentUserId =
-    currentUser?.user_id ?? (!teamReadOnly.isColleague ? workspaceOwnerId : null);
-  const threadUserId =
-    (effectiveThreadRecord?.thread_user_id as string | null | undefined) ??
-    (effectiveThreadRecord?.user_id as string | null | undefined) ??
-    null;
-  const rawMetadata =
-    (effectiveThreadRecord?.metadata as Record<string, unknown> | null | undefined) ?? null;
-  const dispatchedBy =
-    ((effectiveThreadRecord?.dispatched_by ?? rawMetadata?.dispatched_by) as
-      | { user_id?: string; name?: string | null; channel?: string }
-      | null
-      | undefined) ?? null;
-  const isForeignThreadOwner = Boolean(
-    (threadUserId && currentUserId && threadUserId !== currentUserId) ||
-      (dispatchedBy?.user_id &&
-        (!currentUserId || dispatchedBy.user_id !== currentUserId)) ||
-      (!teamReadOnly.isColleague &&
-        threadUserId &&
-        workspaceOwnerId &&
-        threadUserId !== workspaceOwnerId),
-  );
-  const isOwnThreadInRwColleagueWs =
-    teamReadOnly.isColleague &&
-    teamReadOnly.colleagueDispatchEnabled &&
-    !teamReadOnly.isReadOnly &&
-    (threadId === '__default__' ||
-      Boolean(threadUserId && currentUserId && threadUserId === currentUserId));
-  const isThreadReadOnly =
-    isForeignThreadOwner || (teamReadOnly.isColleague && !isOwnThreadInRwColleagueWs);
-  const dispatchedByName = isForeignThreadOwner
-    ? dispatchedBy?.name || dispatchedBy?.user_id || teamReadOnly.ownerName || '同事'
-    : null;
+  const { pickModel: pickThreadModel } = threadModel;
+  // DALTON-HOOK(team-sharing): shared colleagues can continue threads; lock only while loading or after access loss
+  const isThreadReadOnly = colleagueWs.isUnavailable;
   const newestReply = useCallback(
     () => liveMessages.get().findLast((m) => m.role === 'assistant')?.id,
     [liveMessages],
   );
   const threadSubagents = useThreadSubagents({
     threadId: currentThreadId,
+    workspaceId, // DALTON-HOOK(colleague-sharing)
     landing: subagentsLanding,
   });
   const { toSend: subagentsToSend } = threadSubagents;
@@ -900,9 +828,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     computer: chatComputer ?? null,
     shared: sharedWorkspace,
     browserOn,
-    // DALTON-HOOK(workspace-sharing-settings): suppress preview sandbox startup for colleagues (ro and rw)
-    readOnly: teamReadOnly.isColleague,
-    isColleague: teamReadOnly.isColleague,
+    // DALTON-HOOK(workspace-sharing-settings): suppress preview sandbox startup for colleagues
+    readOnly: colleagueWs.isColleague,
+    isColleague: colleagueWs.isColleague,
     resolveSubagentModel,
   });
 
@@ -1407,10 +1335,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const composerDeck = {
     hasExternalContext: commentDeck.ready.length > 0,
     placeholder: commentDeck.placeholder ?? chatPlaceholder,
-    // DALTON-HOOK(team-sharing): a colleague's workspace or a read-only
-    // thread shows no docked comment box — comments are sent into the thread
-    // from the owner's own chat.
-    deck: teamReadOnly.isColleague || isThreadReadOnly ? null : <QueuedCommentDeck deck={commentDeck} running={isLoading} compact={isMobile && dockOpen} onOpen={openArtifactComment}
+    // DALTON-HOOK(team-sharing): colleagues in a shared workspace may queue comments; hide only while unavailable
+    deck: isThreadReadOnly ? null : <QueuedCommentDeck deck={commentDeck} running={isLoading} compact={isMobile && dockOpen} onOpen={openArtifactComment}
       {...deckComposer} />,
   };
 
@@ -1473,7 +1399,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     contents: floatingTray,
     getScroller: getMainScrollRoot,
     docked: composerDock.docked,
-    covered: !!othersTurn,
+    covered: othersComposer.blocksSend, // DALTON-HOOK(multi-sender)
   });
   // Where the tray sits: above the composer with its dock in the toolbar, or
   // as the composer's strip.
@@ -1659,7 +1585,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
   const threadMessage = useThreadMessageAction({
-    workspaceId: isActive && activeAgentId === 'main' && !othersTurn && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)
+    workspaceId: isActive && activeAgentId === 'main' && !othersComposer.blocksSend && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)/(multi-sender)
     chat,
     handleSendMessage: (...args) => {
       if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
@@ -1684,10 +1610,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onDownloadFile: handleDownloadFileFromChat,
     onPublishFile,
     // DALTON-HOOK(external-share-guard)/(team-sharing): the transcript's file
-    // cards offer Publish to the workspace's own owner only — a colleague
-    // (rw or ro), an external/unknown member, or a read-only thread gets no entry.
+    // cards offer Publish to the workspace's own owner only — a colleague,
+    // an external/unknown member, or a read-only thread gets no entry.
     publishAllowed:
-      !teamReadOnly.isColleague
+      !colleagueWs.isColleague
       && identity.canActAsOwner
       && !identity.isConfirming
       && !isThreadReadOnly,
@@ -1811,8 +1737,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   useEffect(() => {
     // Hidden views must not send initial messages (R7 — all views share useLocation)
     if (!isActive) return;
-    // DALTON-HOOK(workspace-sharing-settings): never auto-send initialMessage or onboarding kickoff on read-only colleague workspaces
-    // DALTON-HOOK(colleague-dispatch): allow auto-send when colleague starts a new thread on a web_access === 'rw' workspace
+    // DALTON-HOOK(workspace-sharing-settings): never auto-send initialMessage while workspace is unavailable or access lost
     if (isThreadReadOnly) return;
     // Only proceed if we have the required IDs
     if (!workspaceId || !threadId) {
@@ -2155,10 +2080,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             {!botChat && !isMobile && activeAgentId === 'main' && (
               <ThreadHandle threadId={currentThreadId} />
             )}
-            {/* DALTON-HOOK(workspace-sharing-settings): display colleague access banner in top bar */}
-            {/* DALTON-HOOK(mobile-web): move TeamReadOnlyBanner below top bar on mobile */}
-            {teamReadOnly.isColleague && !isMobile && (
-              <TeamReadOnlyBanner ownerName={teamReadOnly.ownerName} access={teamReadOnly.access} />
+            {/* DALTON-HOOK(workspace-sharing-settings): display colleague workspace label in top bar */}
+            {/* DALTON-HOOK(mobile-web): move ColleagueWorkspaceBanner below top bar on mobile */}
+            {colleagueWs.isColleague && !isMobile && (
+              <ColleagueWorkspaceBanner ownerName={colleagueWs.ownerName} />
             )}
             {activeAgentId === 'main' && (
               <ForkedFromLink threadId={currentThreadId} onOpen={leaveToThread} />
@@ -2194,14 +2119,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 <div className="flex items-center shrink-0 gap-2.5 empty:hidden">
                   <WorkspaceTrackingToggle
                     workspaceId={workspaceId}
-                    readOnly={teamReadOnly.isColleague}
+                    readOnly={colleagueWs.isColleague}
                     compact
                   />
                 </div>
               ) : (
                 <WorkspaceTrackingToggle
                   workspaceId={workspaceId}
-                  readOnly={teamReadOnly.isColleague}
+                  readOnly={colleagueWs.isColleague}
                 />
               )
             )}
@@ -2217,13 +2142,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               <BotHeaderMenu
                 botId={botChat.botId}
                 name={botChat.name}
-                threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !teamReadOnly.isColleague ? currentThreadId : null}
+                threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !colleagueWs.isColleague ? currentThreadId : null}
                 workspaceId={workspaceId}
               />
             ) : (
               <>
                 {botChat && <BotSettingsButton botId={botChat.botId} />}
-                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !teamReadOnly.isColleague && (
+                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !colleagueWs.isColleague && (
                   <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} />
                 )}
               </>
@@ -2250,10 +2175,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           </div>
         </div>
 
-        {/* DALTON-HOOK(mobile-web): dedicated sub-row for colleague access banner on phones */}
-        {isMobile && teamReadOnly.isColleague && (
+        {/* DALTON-HOOK(mobile-web): dedicated sub-row for colleague workspace banner on phones */}
+        {isMobile && colleagueWs.isColleague && (
           <div className="px-3 py-1.5 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
-            <TeamReadOnlyBanner ownerName={teamReadOnly.ownerName} access={teamReadOnly.access} compact />
+            <ColleagueWorkspaceBanner ownerName={colleagueWs.ownerName} compact />
           </div>
         )}
 
@@ -2507,16 +2432,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   rounder corner needs it. The same rows elsewhere keep their own. */}
               <DockableComposer home={composerDock.home} host={composerDock.host}>
               <div className="w-full max-w-3xl sibling-space-y-3 relative pointer-events-auto [--composer-h:initial] [--stack-row-radius:var(--cs-composer-stack-radius,16px)] [--stack-row-pad:var(--cs-composer-row-pad)]">
-                {/* DALTON-HOOK(workspace-sharing-settings): replace writable composer with disabled colleague composer */}
-                {/* DALTON-HOOK(colleague-dispatch): also show disabled composer on foreign-owned threads or revoked workspaces */}
-                {isThreadReadOnly ? (
-                  <TeamReadOnlyComposer
-                    ownerName={teamReadOnly.ownerName}
-                    access={teamReadOnly.access}
-                    colleagueDispatchEnabled={teamReadOnly.colleagueDispatchEnabled}
-                    dispatchedByName={dispatchedByName}
-                    revoked={teamReadOnly.isThreadOnly}
-                  />
+                {/* DALTON-HOOK(workspace-sharing-settings): replace composer only when workspace access is lost */}
+                {colleagueWs.accessLost ? (
+                  <UnavailableWorkspaceComposer />
                 ) : activeAgentId === 'main' ? (
                   <>
                     {/* Only rows with a surface of their own sit here: the
@@ -2538,7 +2456,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     {othersTurn && (
                       <RuleRow
                         icon={Users}
-                        title={othersTurnWords(t, othersTurn.name, othersTurn.waiting)}
+                        title={othersTurnNoticeWords(t, othersTurn)} // DALTON-HOOK(multi-sender)
                       />
                     )}
                     <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
@@ -2550,10 +2468,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           retryTargetId={retryTargetId}
                           onSend={handleSendWithAttachments}
                           {...composerDeck}
-                          disabled={isLoadingHistory || !workspaceId || !!pendingInterrupt}
-                          sendHeld={!!othersTurn}
+                          // DALTON-HOOK(multi-sender): shared composer flags (owner keeps composer open on a colleague's paused turn)
+                          disabled={isLoadingHistory || !workspaceId || othersComposer.interruptDisables || colleagueWs.isUnavailable}
+                          sendHeld={othersComposer.blocksSend} // DALTON-HOOK(multi-sender)
                           onStop={handleStopButton}
-                          isLoading={isLoading}
+                          isLoading={isLoading || othersComposer.showsStop} // DALTON-HOOK(multi-sender)
                           isCompacting={!!isCompacting}
                           {...suggestedMessage}
                           files={mentionFiles}
@@ -2571,7 +2490,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           threadModels={threadModels}
                           threadTurnModels={threadTurnModels}
                           subagentsAllowed={threadSubagents.allowed}
-                          onToggleSubagents={threadSubagents.setAllowed}
+                          onToggleSubagents={threadSubagents.readOnly ? null : threadSubagents.setAllowed} // DALTON-HOOK(colleague-sharing)
                           tuning={threadTuning.tuning}
                           onPickReasoningEffort={threadTuning.setReasoningEffort}
                           onPickFastMode={threadTuning.setFastMode}

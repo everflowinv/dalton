@@ -3134,8 +3134,9 @@ async def test_board_units_colleague_unit_readable_not_delegatable(
                 "workspaces": [
                     {
                         "workspace_id": colleague_ws,
-                        "web_access": "ro",
-                        "cos_access": "ro",
+                        "shared": True,
+                        "web_access": "rw",
+                        "cos_access": "rw",
                     }
                 ],
             }
@@ -3160,9 +3161,9 @@ async def test_board_units_colleague_unit_readable_not_delegatable(
     board = await board_mod.build_coverage_board(user_id=_U1)
     units = board["units"]
     assert len(units) == 1
-    # 可见（资料来源）但不可委派、不纳入本人调度
+    # 单开关下共享即读写：可见且可委派、不纳入本人调度
     assert units[0]["readable"] is True
-    assert units[0]["delegatable"] is False
+    assert units[0]["delegatable"] is True
     assert units[0]["auto_tracked"] is False
 
 
@@ -3184,7 +3185,7 @@ async def test_board_member_workspace_id_respects_visibility(
         return [
             {
                 "user_id": "user-2",
-                "workspaces": [{"workspace_id": colleague_sector_ws, "web_access": "ro", "cos_access": "ro"}],
+                "workspaces": [{"workspace_id": colleague_sector_ws, "shared": True, "web_access": "rw", "cos_access": "rw"}],
             }
         ]
 

@@ -301,7 +301,9 @@ async def cancel_workflow(
         ) from e
 
 
-async def _task_returned_steers(thread_id: str, task_id: str) -> list:
+async def _task_returned_steers(
+    thread_id: str, task_id: str, *, user_id: str | None = None
+) -> list:
     """The user's messages the task's latest run gave back, which its cancel
     stamp settles: ``[{content, input_id, timestamp}]``."""
     from src.server.database.runs import task_steers as task_steers_db
@@ -311,7 +313,9 @@ async def _task_returned_steers(thread_id: str, task_id: str) -> list:
     latest = (task or {}).get("latest_run_id")
     if not latest:
         return []
-    return await task_steers_db.list_returned_task_steers(thread_id, task_id, str(latest))
+    return await task_steers_db.list_returned_task_steers(
+        thread_id, task_id, str(latest), user_id=user_id  # DALTON-HOOK(multi-sender)
+    )
 
 
 async def _await_task_holds(thread_id: str, task_id: str) -> None:
@@ -344,7 +348,11 @@ async def _await_task_holds(thread_id: str, task_id: str) -> None:
 
 
 async def cancel_subagent_task(
-    thread_id: str, task_id: str, *, task_run_id: str | None = None
+    thread_id: str,
+    task_id: str,
+    *,
+    task_run_id: str | None = None,
+    caller_user_id: str | None = None,  # DALTON-HOOK(multi-sender)
 ) -> dict:
     """Targeted stop for one background task (e.g. a workflow run).
 
@@ -361,7 +369,9 @@ async def cancel_subagent_task(
     try:
         if outcome.get("cancelled"):
             await _await_task_holds(thread_id, task_id)
-        outcome["returned_steers"] = await _task_returned_steers(thread_id, task_id)
+        outcome["returned_steers"] = await _task_returned_steers(
+            thread_id, task_id, user_id=caller_user_id  # DALTON-HOOK(multi-sender)
+        )
     except Exception:
         logger.exception(
             f"[cancel-task] reading returned steers failed thread={thread_id} "

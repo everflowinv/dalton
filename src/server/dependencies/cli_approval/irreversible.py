@@ -46,6 +46,10 @@ async def thread_delete(
         row = await get_thread_auth_meta(target_id) if target_id is not None else None
         if row is None or row["user_id"] != principal.user_id:
             raise HTTPException(status_code=404, detail="Thread not found")
+        # DALTON-HOOK(colleague-access): recheck current workspace sharing after approval
+        from src.dalton.sharing_hooks import authorize_thread_write_or_share
+        from src.server.services.shared_workspaces.access import thread_access
+        await authorize_thread_write_or_share(str(target_id), principal.user_id, meta=row, thread_access_fn=thread_access)
         return _ask(
             "thread_delete",
             path={"thread_id": target_id},

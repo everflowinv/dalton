@@ -387,6 +387,8 @@ class BaselineEpoch:
     # None for an epoch stored before the value was, which was frozen
     # unscoped (``release.configuration_of``).
     configuration: str | None = None
+    # DALTON-HOOK(multi-sender): true once frozen without personal profile/memory
+    shared: bool = False
     # False for the empty epoch of a thread's first turn, which is what tells
     # the first turn apart from an epoch that happens to carry no sources.
     stored: bool = False
@@ -436,6 +438,7 @@ class BaselineEpoch:
             channels_enabled=channels if isinstance(channels, bool) else None,
             wakeups_enabled=wakeups if isinstance(wakeups, bool) else None,
             configuration=configuration if isinstance(configuration, str) else None,
+            shared=bool(data.get("shared")),  # DALTON-HOOK(multi-sender)
             stored=bool(data),
         )
 
@@ -467,6 +470,8 @@ class BaselineEpoch:
             state["wakeups_enabled"] = self.wakeups_enabled
         if self.configuration is not None:
             state["configuration"] = self.configuration
+        if self.shared:  # DALTON-HOOK(multi-sender)
+            state["shared"] = True
         if self.cursor.profile is not None and self.cursor.profile != self.profile:
             # Left out when it is the frozen copy, which the hash then names.
             state["profile_seen"] = self.cursor.profile.to_state()
@@ -554,6 +559,8 @@ class Observations:
     # The role this turn's agent runs in, for the rows whose wording differs
     # by role.
     role: AgentRole = "analyst"
+    # DALTON-HOOK(multi-sender): true when no sender's personal profile or memory may appear
+    shared: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -651,6 +658,8 @@ def _plan(epoch: BaselineEpoch, obs: Observations) -> tuple[Plan, str | None]:
     reason = _rebuild_reason(epoch, obs)
     if reason is None:
         return "observe", None
+    if reason == "shared":  # DALTON-HOOK(multi-sender): always drop personal baseline even with bound thinking
+        return "rebuild", reason
     if not (epoch.stored and obs.thinking_bound):
         return "rebuild", reason
     if _summarized(epoch, obs):
@@ -677,7 +686,7 @@ def _rebuild(
     if folded:
         still = sorted({kind for kind in obs.retained_rows if kind in carried})
         rows.append(_rebuilt_row(obs.now, folded, still))
-    if not obs.profile_available:
+    if not obs.shared and not obs.profile_available:  # DALTON-HOOK(multi-sender)
         # The rebuilt block states this turn's own keys, but a profile row
         # it leaves in force can still state the ones before them.
         profile_row, seen = _profile_step(rebuilt, obs)
@@ -720,7 +729,7 @@ def compaction_fingerprint(event: Any) -> str | None:
 def _carried_row_kinds(obs: Observations) -> set[str]:
     """The row kinds whose source this turn's rebuild carries forward unread."""
     kinds = {read.update_kind for read in obs.reads if not read.available}
-    if not obs.profile_available:
+    if not obs.shared and not obs.profile_available:  # DALTON-HOOK(multi-sender)
         kinds.add("profile_changed")
     if obs.workspace_configured and not obs.workspace_available:
         kinds.add("workspace_changed")
@@ -756,6 +765,8 @@ def _rebuilt_row(now: datetime, folded: list[str], still: list[str]) -> DurableU
 def _rebuild_reason(epoch: BaselineEpoch, obs: Observations) -> str | None:
     if not epoch.stored:
         return "first_turn"
+    if obs.shared and not epoch.shared:  # DALTON-HOOK(multi-sender)
+        return "shared"
     if epoch.incomplete:
         return "incomplete"
     if any(read.available and epoch.source_entry(read.kind) is None for read in obs.reads):
@@ -823,9 +834,9 @@ def _freeze(
         workspace = previous.workspace
     else:
         workspace = Workspace()
-    profile = obs.profile
-    identity = obs.identity
-    profile_carried = not obs.profile_available and previous.profile is not None
+    profile = ProfileSnapshot() if obs.shared else obs.profile  # DALTON-HOOK(multi-sender)
+    identity = Identity() if obs.shared else obs.identity  # DALTON-HOOK(multi-sender)
+    profile_carried = not obs.shared and not obs.profile_available and previous.profile is not None  # DALTON-HOOK(multi-sender)
     if profile_carried:
         profile = previous.profile.with_turn_keys_of(obs.profile)
         # The identity block is derived from the same read, so a read that
@@ -875,6 +886,7 @@ def _freeze(
         channels_enabled=obs.channels_enabled,
         wakeups_enabled=obs.wakeups_enabled,
         configuration=obs.configuration,
+        shared=obs.shared,  # DALTON-HOOK(multi-sender)
         stored=True,
     )
 

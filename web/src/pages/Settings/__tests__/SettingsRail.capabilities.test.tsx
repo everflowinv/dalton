@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { queryOptions } from '@tanstack/react-query';
-import { ApiError } from '@/api/client'; // DALTON-HOOK(external-share-guard)
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import type { CapabilityId } from '@/hooks/useCapabilities';
@@ -13,10 +12,6 @@ let mockCallerStatus: 'ready' | 'loading' | 'error' = 'ready';
 let mockWeixinDenyReason: string | null = null;
 let mockWeixinChannelEnabled = true;
 let mockWeixinAllowExternal = true;
-// DALTON-HOOK(external-share-guard): allow simulating 200 neutral and 404 responses on /sharing/user-settings
-let mockCosSharingQuery: { data: { colleague_dispatch_enabled?: boolean } | undefined; error?: unknown } = {
-  data: undefined,
-};
 
 vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/useCapabilities')>();
@@ -140,14 +135,6 @@ vi.mock('@/lib/dalton/coverage', () => ({
   useDaltonCoverageUnits: () => ({ data: { units: [], unclassified: [] }, isLoading: false }),
 }));
 
-vi.mock('@/pages/Settings/panels/dalton/DaltonCosSharingCard', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/pages/Settings/panels/dalton/DaltonCosSharingCard')>();
-  return {
-    ...actual,
-    useUserCosSharingQuery: () => mockCosSharingQuery,
-  };
-});
-
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getRecentThreads: vi.fn(async () => ({ threads: [] })),
   getWorkspaceThreads: vi.fn(async () => ({ threads: [] })),
@@ -234,7 +221,6 @@ afterEach(async () => {
   mockWeixinDenyReason = null;
   mockWeixinChannelEnabled = true;
   mockWeixinAllowExternal = true;
-  mockCosSharingQuery = { data: undefined };
   await i18n.changeLanguage('en-US');
 });
 
@@ -288,42 +274,6 @@ describe('Discord-only settings search and CommandPalette omit Feishu text', () 
       .queryAllByRole('option')
       .filter((el) => el.textContent?.includes('设置'));
     expect(settingOptions).toHaveLength(0);
-  });
-
-  // DALTON-HOOK(external-share-guard): 404 or 200 neutral on /sharing/user-settings hides CoS sharing cleanly
-  it('marks CoS sharing as disabled when /sharing/user-settings returns 404 or 200 neutral payload', () => {
-    mockCapabilities = new Set<CapabilityId>(['colleague_sharing']);
-    mockCosSharingQuery = {
-      data: undefined,
-      error: new ApiError('Request failed with status code 404', 'ERR_BAD_REQUEST', {
-        status: 404,
-        statusText: 'Not Found',
-        headers: {},
-        data: { detail: 'Not found' },
-      }),
-    };
-
-    function Probe() {
-      const ctx = useDaltonSettingsVisibility();
-      return (
-        <div
-          data-testid="vis-probe"
-          data-loaded={String(ctx.cosSharingLoaded)}
-          data-dispatch={String(ctx.colleagueDispatchEnabled)}
-        />
-      );
-    }
-
-    const { rerender } = renderWithProviders(<Probe />);
-    expect(screen.getByTestId('vis-probe')).toHaveAttribute('data-loaded', 'true');
-    expect(screen.getByTestId('vis-probe')).toHaveAttribute('data-dispatch', 'false');
-
-    mockCosSharingQuery = {
-      data: { colleague_dispatch_enabled: false },
-    };
-    rerender(<Probe />);
-    expect(screen.getByTestId('vis-probe')).toHaveAttribute('data-loaded', 'true');
-    expect(screen.getByTestId('vis-probe')).toHaveAttribute('data-dispatch', 'false');
   });
 
   // DALTON-HOOK(weixin-multi-account): hide personal WeChat search entry for external members when allow_external is false even if channel_enabled is also false

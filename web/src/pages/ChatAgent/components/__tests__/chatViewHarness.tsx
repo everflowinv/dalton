@@ -122,6 +122,7 @@ const baseChatState = () => ({
   threadModels: [] as string[],
   marketWatch: null,
   isShared: false,
+  activeTurnHold: null, // DALTON-HOOK(multi-sender)
   insertNotification: vi.fn(),
   handleEditMessage: vi.fn(),
   handleRegenerate: vi.fn(),

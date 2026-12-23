@@ -52,5 +52,5 @@ async def test_external_members_own_thread_in_their_own_workspace_passes():
 
 
 @pytest.mark.asyncio
-async def test_internal_member_keeps_the_403_for_a_foreign_thread():
-    assert await _status("int", "internal", _meta("other", "other")) == 403
+async def test_internal_member_gets_404_for_an_unshared_foreign_thread():
+    assert await _status("int", "internal", _meta("other", "other")) == 404

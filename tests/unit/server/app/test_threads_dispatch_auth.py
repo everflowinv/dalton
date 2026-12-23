@@ -408,6 +408,7 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
     monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
     app = _app()
+    from src.server.database.conversation import get_thread_owner_id  # DALTON-HOOK(multi-sender)
 
     def _dup_gen(**kwargs):
         async def _gen():
@@ -422,6 +423,9 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
 
     with _stub_workflow() as stubs, patch(
         "src.server.handlers.chat.astream_agent_workflow", new=_dup_gen
+    ), patch(  # DALTON-HOOK(multi-sender): the run is adopted only for its own sender
+        f"{THREADS_MOD}.get_thread_owner_id",
+        new=create_autospec(get_thread_owner_id, return_value=USER),
     ):
         resp = await _post(
             app,

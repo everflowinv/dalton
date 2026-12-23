@@ -18,7 +18,7 @@ import type {
 import type { CapabilityId } from '@/hooks/useCapabilities';
 import { searchableSettings } from '../../../sections';
 import type { DaltonBudgetSettings, DaltonBudgetToday } from '../../../utils/daltonApi';
-import type { DaltonSettingVisibilityContext } from '../DaltonCosSharingCard';
+import type { DaltonSettingVisibilityContext } from '../visibilityContext';
 import { DaltonBudgetCard } from '../DaltonBudgetCard';
 import { DaltonTeamBudgetCard } from '../DaltonTeamBudgetCard';
 

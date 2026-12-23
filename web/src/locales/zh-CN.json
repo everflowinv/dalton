@@ -1903,22 +1903,14 @@
       "adjust": "调整日预算"
     },
     "sharing": {
-      "menuItem": "工作区分享",
-      "levelRw": "可读写",
-      "levelRo": "仅可读",
-      "dispatchedThreadReadonlyHint": "由 {{name}} 派发 · 仅创建者可继续提问",
-      "revokedThreadReadonlyHint": "工作区所有者已收回写入权限 · 当前仅可只读查看历史对话",
+      "menuItem": "工作区共享",
+      "revokedThreadReadonlyHint": "已失去该工作区的访问权限",
       "colleagueFallback": "同事",
       "teamSectionTitle": "团队",
       "teamEmpty": "暂无同事工作区",
-      "bannerLabel": "{{mode}} · 来自 {{name}}",
-      "rwReadonlyHint": "可读写（文件） · 来自 {{name}}（同事可浏览和修改本工作区文件）",
-      "rwDispatchReadonlyHint": "可读写（文件） · 来自 {{name}}（仅对话创建者可继续提问）",
-      "roReadonlyHint": "只读 · 来自 {{name}}（无法发送消息或新建对话）",
-      "readonlyInputLabel": "只读模式输入框",
+      "bannerLabel": "{{name}} 的工作区",
       "sendLabel": "发送",
-      "readonlySendTitle": "只读模式下不可发送",
-      "rwSendDisabledTitle": "当前仅开放文件协作，暂不支持在此直接发送消息"
+      "unavailableInputLabel": "当前不可输入"
     },
     "coverage": {
       "title": "覆盖结构管理",

@@ -50,8 +50,6 @@ export interface GatewayConfig {
    * Read from the merged process and env-file configuration. Empty when unset.
    */
   opsAlertsFile?: string;
-  /** Whether colleague workspace dispatch is enabled (`DALTON_COLLEAGUE_DISPATCH_ENABLED`). */
-  colleagueDispatchEnabled: boolean;
   /**
    * Interval in milliseconds for periodically flushing pending automation run finalizations
    * (`DALTON_PENDING_FINALIZE_FLUSH_INTERVAL_MS`, default `30000`; `0` disables the periodic timer).
@@ -312,10 +310,6 @@ export function loadConfig(
     backendUrl,
     webBaseUrl,
     opsAlertsFile: (mergedEnv.DALTON_OPS_ALERTS_FILE ?? "").trim(),
-    colleagueDispatchEnabled: parseBool(
-      mergedEnv.DALTON_COLLEAGUE_DISPATCH_ENABLED,
-      true,
-    ),
     pendingFinalizeFlushIntervalMs,
     statusFeedback,
     channels: {
@@ -425,13 +419,6 @@ export function applyDeploymentRuntimeCredentials<
       ? runtime.webBaseUrl
       : config.webBaseUrl;
 
-  const colleagueDispatchEnabled = hasExplicitEnvValue(
-    explicitEnv,
-    "DALTON_COLLEAGUE_DISPATCH_ENABLED",
-  )
-    ? config.colleagueDispatchEnabled
-    : runtime.colleagueDispatchEnabled;
-
   const statusFeedback: StatusFeedbackConfig = {
     enabled: hasExplicitEnvValue(explicitEnv, "DALTON_STATUS_FEEDBACK_ENABLED")
       ? config.statusFeedback.enabled
@@ -468,7 +455,6 @@ export function applyDeploymentRuntimeCredentials<
   return {
     ...config,
     webBaseUrl,
-    colleagueDispatchEnabled,
     statusFeedback,
     channels: {
       feishu: {

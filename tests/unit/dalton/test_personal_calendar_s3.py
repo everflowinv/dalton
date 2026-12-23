@@ -301,32 +301,27 @@ async def test_private_surface_rejects_default_cos_ro_and_colleague_dispatch_rw_
     monkeypatch.setattr(guard_mod, "is_home_row", lambda ws: False)
     monkeypatch.setattr(guard_mod, "is_home_stand_in_row", lambda ws: False)
     monkeypatch.setattr(guard_mod, "is_holder", lambda uid: False)
-    monkeypatch.setattr(guard_mod, "is_colleague_dispatch_enabled", lambda: False)
+    monkeypatch.setattr("src.dalton.sharing._sharing_auth_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.dalton.access_tiers.classify_owner_tier",
+        create_autospec(
+            __import__("src.dalton.access_tiers", fromlist=["classify_owner_tier"]).classify_owner_tier,
+            return_value="internal",
+        ),
+    )
     monkeypatch.setattr(guard_mod.db, "get_connection", create_autospec(db_mod.get_connection, return_value=_sample_conn()))
     monkeypatch.setattr(guard_mod.db, "has_running_local_purge_for_service", create_autospec(db_mod.has_running_local_purge_for_service, return_value=False))
 
-    # Scripted rows: thread+ws row, shared_workspaces=None, dalton_workspace_sharing=None
-    with pytest.raises(PersonalSurfaceDeniedError) as exc_ro:
+    # shared=True -> NOT private -> rejected
+    with pytest.raises(PersonalSurfaceDeniedError) as exc_shared:
         await verify_personal_integration_surface(
             base_cfg,
             provider="google",
             service="calendar",
             record_touch_now=False,
-            conn=_ScriptedConn([ws_thread_row, None, None]),
+            conn=_ScriptedConn([ws_thread_row, None, {"shared": True}]),
         )
-    assert exc_ro.value.code == "non_private_surface"
-
-    # Colleague dispatch enabled with absent dalton_user_sharing -> default cos_rw_enabled=True -> rejected
-    monkeypatch.setattr(guard_mod, "is_colleague_dispatch_enabled", lambda: True)
-    with pytest.raises(PersonalSurfaceDeniedError) as exc_rw:
-        await verify_personal_integration_surface(
-            base_cfg,
-            provider="google",
-            service="calendar",
-            record_touch_now=False,
-            conn=_ScriptedConn([ws_thread_row, None, {"cos_access": "hidden", "web_access": "hidden"}, None]),
-        )
-    assert exc_rw.value.code == "non_private_surface"
+    assert exc_shared.value.code == "non_private_surface"
 
     # Organization shared_workspaces row present -> rejected
     with pytest.raises(PersonalSurfaceDeniedError) as exc_shared_ws:
@@ -369,8 +364,14 @@ async def test_private_surface_allows_double_hidden_personal_workspace_and_block
         "ws_config": {},
         "ws_status": "running",
     }
-    monkeypatch.setattr(guard_mod, "is_dalton_sharing_auth_enabled", lambda: True)
-    monkeypatch.setattr(guard_mod, "is_colleague_dispatch_enabled", lambda: True)
+    monkeypatch.setattr("src.dalton.sharing._sharing_auth_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.dalton.access_tiers.classify_owner_tier",
+        create_autospec(
+            __import__("src.dalton.access_tiers", fromlist=["classify_owner_tier"]).classify_owner_tier,
+            return_value="internal",
+        ),
+    )
     monkeypatch.setattr(guard_mod, "is_home_row", lambda ws: False)
     monkeypatch.setattr(guard_mod, "is_home_stand_in_row", lambda ws: False)
     monkeypatch.setattr(guard_mod, "is_holder", lambda uid: False)
@@ -383,7 +384,7 @@ async def test_private_surface_allows_double_hidden_personal_workspace_and_block
     monkeypatch.setattr(guard_mod.db, "has_running_local_purge_for_service", create_autospec(db_mod.has_running_local_purge_for_service, return_value=False))
     monkeypatch.setattr(guard_mod.db, "record_touch", create_autospec(db_mod.record_touch, return_value=True))
 
-    # cos_rw_enabled=False and web_access='hidden' -> allowed
+    # shared=False -> private -> allowed
     res = await verify_personal_integration_surface(
         cfg,
         provider="google",
@@ -394,8 +395,7 @@ async def test_private_surface_allows_double_hidden_personal_workspace_and_block
             [
                 ws_thread_row,
                 None,
-                {"cos_access": "hidden", "web_access": "hidden"},
-                {"cos_rw_enabled": False},
+                {"shared": False},
             ]
         ),
     )
@@ -510,10 +510,9 @@ async def test_require_thread_access_and_thread_access_return_404_for_non_owner_
             }
         ),
     )
-    for ch in ("web", "cos"):
-        with pytest.raises(HTTPException) as exc_ch:
-            await sharing_mod.require_thread_access(tid, "colleague-2", channel=ch, need="read")
-        assert exc_ch.value.status_code == 404
+    with pytest.raises(HTTPException) as exc_ch:
+        await sharing_mod.require_thread_access(tid, "colleague-2")
+    assert exc_ch.value.status_code == 404
 
 
 # ===========================================================================

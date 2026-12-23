@@ -26,7 +26,7 @@ export interface MessageActionSources {
   /**
    * DALTON-HOOK(external-share-guard)/(team-sharing): whether this chat's
    * file cards may offer Publish at all — the workspace's own owner only. A
-   * colleague (rw or ro), an external member, or a read-only thread gets no
+   * colleague, an external member, or a read-only thread gets no
    * entry; the server refuses them regardless.
    */
   publishAllowed?: boolean;

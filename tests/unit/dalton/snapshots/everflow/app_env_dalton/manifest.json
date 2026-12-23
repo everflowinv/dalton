@@ -58,9 +58,6 @@
       "part_read_idle_timeout_s": 30.0,
       "part_read_total_timeout_s": 180.0
     },
-    "colleague_dispatch": {
-      "enabled": false
-    },
     "conversations": {
       "embedding_dimensions": 3072,
       "embedding_model": "gemini-embedding-2-preview",

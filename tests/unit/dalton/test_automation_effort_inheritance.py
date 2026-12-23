@@ -23,6 +23,20 @@ from src.server.services.llm import user_models
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.turn_runtime import TurnRoute
 
+
+@pytest.fixture(autouse=True)
+def _one_sender(monkeypatch):
+    """The run asks the thread's row who has spoken in it; here only its owner has."""
+    from src.dalton import sharing_hooks
+    from src.server.database import conversation
+
+    monkeypatch.setattr(
+        conversation, "get_thread_auth_meta", create_autospec(conversation.get_thread_auth_meta, return_value=None)
+    )
+    monkeypatch.setattr(
+        sharing_hooks, "checks_thread_senders", create_autospec(sharing_hooks.checks_thread_senders, return_value=False)
+    )
+
 USER = "user-exec-1"
 WS = "11111111-1111-4111-8111-111111111111"
 THREAD = "22222222-2222-4222-8222-222222222222"
@@ -60,7 +74,7 @@ async def test_executor_first_turn_passes_effort_and_stamps_two_state_metadata(m
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
@@ -829,7 +843,7 @@ async def test_executor_restart_redispatch_preserves_recorded_first_turn_effort_
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
@@ -909,7 +923,7 @@ async def test_executor_ignores_stale_effort_on_builtin_antigravity_but_keeps_cu
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
@@ -1326,11 +1340,6 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
     )
     monkeypatch.setattr(
         sharing_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(sharing_mod.is_colleague_dispatch_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        sharing_mod,
         "require_team_reader",
         create_autospec(sharing_mod.require_team_reader, return_value=None),
     )
@@ -1348,21 +1357,19 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
     authorized_owner = await sharing_mod.require_thread_access(
         THREAD,
         verdict.user_id,
-        need="write",
         owner_id=colleague_a,
         workspace_owner_id=ws_owner_b,
         workspace_id=ws_obj,
     )
     assert authorized_owner == colleague_a
 
-    with pytest.raises(HTTPException) as owner_exc:
-        await sharing_mod.require_thread_access(
-            THREAD,
-            ws_owner_b,
-            need="write",
-            owner_id=colleague_a,
-            workspace_owner_id=ws_owner_b,
-            workspace_id=ws_obj,
-            meta={"is_shareable_thread": True, "has_personal_integration_data": False},
-        )
-    assert owner_exc.value.status_code == 403
+    # Step 2a: workspace owner may continue asking in colleague's shareable thread too
+    owner_authorized = await sharing_mod.require_thread_access(
+        THREAD,
+        ws_owner_b,
+        owner_id=colleague_a,
+        workspace_owner_id=ws_owner_b,
+        workspace_id=ws_obj,
+        meta={"is_shareable_thread": True, "has_personal_integration_data": False},
+    )
+    assert owner_authorized == colleague_a

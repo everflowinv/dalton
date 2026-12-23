@@ -1039,11 +1039,7 @@ async def test_dalton_mail_automation_turn_surface_guard_home_private_vs_shared(
         if "FROM shared_workspaces" in sql:
             return {"?column?": 1} if in_shared_table else None
         if "FROM dalton_workspace_sharing" in sql:
-            if is_colleague_visible:
-                return {"cos_access": "ro", "web_access": "hidden"}
-            return {"cos_access": "hidden", "web_access": "hidden"}
-        if "FROM dalton_user_sharing" in sql:
-            return {"cos_rw_enabled": False}
+            return {"shared": bool(is_colleague_visible)}
         if "FROM conversation_responses" in sql or "FROM conversation_queries" in sql:
             return {"max_turn": 0, "turn_index": 0}
         return None
@@ -1074,14 +1070,15 @@ async def test_dalton_mail_automation_turn_surface_guard_home_private_vs_shared(
         create_autospec(guard_mod.is_holder, return_value=False),
     )
     monkeypatch.setattr(
-        guard_mod,
-        "is_dalton_sharing_auth_enabled",
-        create_autospec(guard_mod.is_dalton_sharing_auth_enabled, return_value=True),
+        "src.dalton.sharing._sharing_auth_enabled",
+        lambda: True,
     )
     monkeypatch.setattr(
-        guard_mod,
-        "is_colleague_dispatch_enabled",
-        create_autospec(guard_mod.is_colleague_dispatch_enabled, return_value=False),
+        "src.dalton.access_tiers.classify_owner_tier",
+        create_autospec(
+            __import__("src.dalton.access_tiers", fromlist=["classify_owner_tier"]).classify_owner_tier,
+            return_value="internal",
+        ),
     )
     monkeypatch.setattr(
         guard_mod,

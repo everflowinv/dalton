@@ -6,8 +6,8 @@ Enforces the same caller-identity and effective privacy policy for both
 - Analyst turns blocked by ``colleague_outbound_guard`` are denied.
 - Group chats / channels (``chat_type == 'group'``) and organization shared
   workspaces (``shared_workspaces`` / holder-owned) short-circuit with private guidance.
-- Non-Home personal workspaces must have effective ``cos_access == 'hidden'`` AND
-  ``web_access == 'hidden'`` under the active sharing configuration.
+- Non-Home personal workspaces must not be shared with colleagues
+  (``shared`` is false; legacy dual-write columns remain hidden).
 - Threads with ``is_shared`` or ``workspace_shared_at IS NOT NULL`` are refused.
 - Threads with ``personal_purge_in_progress`` or connections in
   ``disconnect_pending`` / ``revoked_purging`` pause admission.
@@ -44,7 +44,6 @@ from src.dalton.services.purge_fence import (
     PURGE_IN_PROGRESS_MESSAGE,
 )
 from src.dalton.settings import (
-    is_colleague_dispatch_enabled,
     is_dalton_sharing_auth_enabled,
 )
 from src.server.database import pool as _db_pool
@@ -558,6 +557,12 @@ async def _is_workspace_effectively_private_tx(
     if is_home_row(ws_stub) or is_home_stand_in_row(ws_stub) or is_former_home_row(ws_stub):
         return True
 
+    # External members' workspaces have no sharing switch and stay owner-only.
+    from src.dalton.access_tiers import classify_owner_tier
+
+    if await classify_owner_tier(ws_owner, conn=conn) == "external":
+        return True
+
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             "SELECT 1 FROM shared_workspaces WHERE workspace_id = %s::uuid LIMIT 1",
@@ -566,48 +571,21 @@ async def _is_workspace_effectively_private_tx(
         if await cur.fetchone() is not None:
             return False
 
-        if not is_dalton_sharing_auth_enabled():
+        from src.dalton.sharing import _sharing_auth_enabled
+
+        if not _sharing_auth_enabled():
             return True
 
         await cur.execute(
             """
-            SELECT cos_access, web_access
+            SELECT shared
             FROM dalton_workspace_sharing
             WHERE workspace_id = %s::uuid
             """,
             (workspace_id,),
         )
         ws_share = await cur.fetchone()
-
-        if is_colleague_dispatch_enabled():
-            await cur.execute(
-                """
-                SELECT cos_rw_enabled
-                FROM dalton_user_sharing
-                WHERE user_id = %s
-                """,
-                (ws_owner,),
-            )
-            user_share = await cur.fetchone()
-            cos_rw_enabled = (
-                bool(user_share["cos_rw_enabled"])
-                if user_share is not None and user_share.get("cos_rw_enabled") is not None
-                else True
-            )
-            effective_cos = "hidden" if not cos_rw_enabled else "rw"
-            effective_web = (
-                str(ws_share.get("web_access") or "hidden").strip().lower()
-                if ws_share is not None
-                else "hidden"
-            )
-            return effective_cos == "hidden" and effective_web == "hidden"
-
-        # Colleague dispatch disabled: absent row defaults to cos_access='ro' (§4.4 item 2.2)
-        if ws_share is None:
-            return False
-        effective_cos = str(ws_share.get("cos_access") or "ro").strip().lower()
-        effective_web = str(ws_share.get("web_access") or "hidden").strip().lower()
-        return effective_cos == "hidden" and effective_web == "hidden"
+        return not (ws_share is not None and bool(ws_share.get("shared", False)))
 
 
 async def _resolve_turn_index_tx(

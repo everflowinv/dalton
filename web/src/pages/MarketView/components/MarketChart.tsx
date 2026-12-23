@@ -89,8 +89,7 @@ interface MarketChartProps {
   workspace?: {
     user_id?: string | null;
     name?: string | null;
-    effective_web_access?: string | null;
-    colleague_dispatch_enabled?: boolean | null;
+    can_write?: boolean | null;
   } | null;
   onIntervalChange?: (interval: string) => void;
   onCapture?: () => void;

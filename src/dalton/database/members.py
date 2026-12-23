@@ -223,28 +223,6 @@ async def list_member_personal_credentials_summary(
     return summary
 
 
-async def disable_user_cos_sharing(
-    user_id: str,
-    *,
-    conn: Any,
-) -> None:
-    """Set ``dalton_user_sharing.cos_rw_enabled = FALSE`` inside an existing transaction."""
-    uid = str(user_id or "").strip()
-    if not uid:
-        return
-    async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            """
-            INSERT INTO dalton_user_sharing (user_id, cos_rw_enabled, updated_at)
-            VALUES (%s, FALSE, NOW())
-            ON CONFLICT (user_id) DO UPDATE
-            SET cos_rw_enabled = FALSE,
-                updated_at = NOW()
-            """,
-            (uid,),
-        )
-
-
 async def list_member_emails(*, conn: Any = None) -> set[str]:
     """Return all lowercase member emails stored in ``dalton_members``."""
     async with get_db_connection(conn) as c:

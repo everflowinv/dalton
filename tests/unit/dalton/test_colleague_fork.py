@@ -96,8 +96,13 @@ async def test_fork_refused_after_colleague_sharing_revoked(
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -130,114 +135,12 @@ async def test_fork_refused_after_colleague_sharing_revoked(
 
     assert exc_info.value.status_code == 404
     req_ws_access.assert_awaited_once_with(
-        WORKSPACE_ID, COLLEAGUE_ID, channel="web", need="write", conn=None
+        {"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID, "status": "running"},
+        COLLEAGUE_ID,
+        conn=None,
     )
     take_snap.assert_not_awaited()
     create_thr.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_fork_refused_when_colleague_workspace_downgraded_to_read_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Downgrading a colleague's workspace sharing to read-only (403) refuses fork
-    without writing a thread row."""
-    source_meta = _colleague_source_meta()
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_dalton_sharing_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
-    )
-    req_ws_access = create_autospec(
-        dalton_sharing.require_workspace_access,
-        side_effect=HTTPException(status_code=403, detail="Forbidden"),
-    )
-    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_access)
-
-    take_snap = create_autospec(fork_service.take_snapshot)
-    create_thr = create_autospec(fork_service.create_thread)
-
-    with (
-        patch.object(
-            threads_read,
-            "get_thread_auth_meta",
-            create_autospec(threads_read.get_thread_auth_meta, return_value=source_meta),
-        ),
-        patch.object(
-            sw_access,
-            "_dalton_external_outside",
-            create_autospec(sw_access._dalton_external_outside, return_value=False),
-        ),
-        patch.object(fork_service, "take_snapshot", take_snap),
-        patch.object(fork_service, "create_thread", create_thr),
-    ):
-        with pytest.raises(HTTPException) as exc_info:
-            await fork_service.fork_thread(
-                ForkRequest(
-                    source_thread_id=SOURCE_THREAD_ID,
-                    cut=ThroughTurn(0),
-                    user_id=COLLEAGUE_ID,
-                )
-            )
-
-    assert exc_info.value.status_code == 403
-    take_snap.assert_not_awaited()
-    create_thr.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_fork_refused_when_colleague_dispatch_disabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When colleague_dispatch is disabled, forking in a colleague's workspace
-    checks read access first and raises 403 matching turn_runtime."""
-    source_meta = _colleague_source_meta()
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_dalton_sharing_auth_enabled",
-        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
-    )
-    monkeypatch.setattr(
-        dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=False),
-    )
-    req_ws_access = create_autospec(
-        dalton_sharing.require_workspace_access,
-        return_value={"workspace_id": WORKSPACE_ID, "user_id": OWNER_ID},
-    )
-    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_ws_access)
-
-    with (
-        patch.object(
-            threads_read,
-            "get_thread_auth_meta",
-            create_autospec(threads_read.get_thread_auth_meta, return_value=source_meta),
-        ),
-        patch.object(
-            sw_access,
-            "_dalton_external_outside",
-            create_autospec(sw_access._dalton_external_outside, return_value=False),
-        ),
-    ):
-        with pytest.raises(HTTPException) as exc_info:
-            await fork_service.fork_thread(
-                ForkRequest(
-                    source_thread_id=SOURCE_THREAD_ID,
-                    cut=ThroughTurn(0),
-                    user_id=COLLEAGUE_ID,
-                )
-            )
-
-    assert exc_info.value.status_code == 403
-    req_ws_access.assert_awaited_once_with(
-        WORKSPACE_ID, COLLEAGUE_ID, channel="web", need="read", conn=None
-    )
 
 
 @pytest.mark.asyncio
@@ -254,8 +157,13 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -376,7 +284,7 @@ async def test_fork_with_write_permission_records_caller_as_user_id(
         )
 
     assert result.thread_id
-    assert req_ws_access.await_count == 2
+    assert req_ws_access.await_count == 4
     create_thr.assert_awaited_once()
     kwargs = create_thr.await_args.kwargs
     assert kwargs["user_id"] == COLLEAGUE_ID
@@ -399,8 +307,13 @@ async def test_fork_aborts_if_colleague_sharing_revoked_mid_copy(
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -541,8 +454,13 @@ async def test_fork_admit_rejects_revoked_colleague_before_credit_gate(
     )
     monkeypatch.setattr(
         dalton_settings,
-        "is_colleague_dispatch_enabled",
-        create_autospec(dalton_settings.is_colleague_dispatch_enabled, return_value=True),
+        "is_dalton_multiuser_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_multiuser_auth_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "_sharing_auth_enabled",
+        create_autospec(dalton_sharing._sharing_auth_enabled, return_value=True),
     )
     req_ws_access = create_autospec(
         dalton_sharing.require_workspace_access,
@@ -589,7 +507,6 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_ALLOWED_EMAILS", f"{owner_email},{colleague_email}")
-    monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1")
     dalton_invites.invalidate_team_members_cache()
 
     source_meta = _colleague_source_meta()
@@ -615,6 +532,7 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
     }
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
+        "shared": True,
         "cos_access": "rw",
         "web_access": "rw",
         "updated_by": OWNER_ID,
@@ -995,7 +913,6 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
     if auth_mode == "supabase":
         monkeypatch.setenv("DALTON_ALLOWED_EMAILS", f"{owner_email},{colleague_email}")
-        monkeypatch.setenv("DALTON_COLLEAGUE_DISPATCH_ENABLED", "1")
     dalton_invites.invalidate_team_members_cache()
 
     source_meta = _colleague_source_meta(
@@ -1024,6 +941,7 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
     }
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
+        "shared": True,
         "cos_access": "rw",
         "web_access": "rw",
         "updated_by": OWNER_ID,
@@ -1052,7 +970,7 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
                 self._one = {"tier": "internal"} if self._is_dict else ("internal",)
             elif "from users" in norm:
                 uid = str(params[-1]) if params else ""
-                self._one = dict(users_by_id[uid]) if uid in users_by_id else None
+                self._one = {**users_by_id[uid], "tier": "internal"} if uid in users_by_id else None
             elif "from workspaces" in norm:
                 self._one = dict(workspace_row)
             elif "from dalton_workspace_sharing" in norm:

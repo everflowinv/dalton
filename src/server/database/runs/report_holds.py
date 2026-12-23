@@ -32,11 +32,20 @@ _NOT_THE_CALLS_SQL = (
 
 
 async def list_steerable_report_jobs(
-    thread_id: str, *, limit: int = 10
+    thread_id: str, *, limit: int = 10, match_sender_of_run: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Report-backs and alerts owed to a thread that no executor or turn
     holds, oldest first: only alerts something here delivers."""
     alerts = alert_table()
+    # DALTON-HOOK(multi-sender): optional sender filter shared with hold_steered_report_jobs
+    sender_clause = ""
+    params: list[Any] = [str(thread_id), alerts.ordering_keys(thread_id, running=True)]
+    if match_sender_of_run:
+        from src.dalton.sharing_hooks import report_sender_filter_sql
+
+        sender_clause = report_sender_filter_sql("%s::uuid")
+        params.append(str(match_sender_of_run))
+    params.append(limit)
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -49,10 +58,11 @@ async def list_steerable_report_jobs(
                        OR (ordering_key = ANY(%s)
                            AND hook_type IN {alerts.running_types_sql}))
                   AND {alerts.steerable_report_sql}
+                  {sender_clause}
                 ORDER BY created_at, hook_outbox_id
                 LIMIT %s
                 """,
-                (str(thread_id), alerts.ordering_keys(thread_id, running=True), limit),
+                tuple(params),
             )
             return [dict(row) for row in await cur.fetchall()]
 
@@ -152,7 +162,11 @@ class HeldWatch:
 
 
 async def hold_steered_report_jobs(
-    job_ids: List[str], *, run_id: str, watch: Optional[HeldWatch] = None
+    job_ids: List[str],
+    *,
+    run_id: str,
+    watch: Optional[HeldWatch] = None,
+    match_sender: bool = False,  # DALTON-HOOK(multi-sender)
 ) -> List[str]:
     """Park report-backs and alerts a live turn is taking in as a steer,
     stamped with its run; returns the ids won.
@@ -184,6 +198,11 @@ async def hold_steered_report_jobs(
     if not job_ids:
         return []
     watched = list(watch.job_ids) if watch else []
+    # DALTON-HOOK(multi-sender): keep upstream SQL/params unchanged unless match_sender=True
+    from src.dalton.sharing_hooks import report_sender_filter_sql
+
+    sender_clause = report_sender_filter_sql("%s::uuid") if match_sender else ""
+    sender_params: tuple[Any, ...] = (run_id,) if match_sender else ()
     async with pool.get_db_connection() as conn:
         async with conn.transaction(), conn.cursor() as cur:
             await cur.execute(
@@ -204,6 +223,7 @@ async def hold_steered_report_jobs(
                     WHERE hook_outbox_id = ANY(%s::uuid[])
                       AND {alert_table().steerable_report_sql}
                       AND EXISTS (SELECT 1 FROM owner)
+                      {sender_clause}
                       AND (NOT hook_outbox_id = ANY(%s::uuid[])
                            OR COALESCE((SELECT home FROM owner), %s) = %s)
                     RETURNING hook_outbox_id, hook_type, run_id
@@ -220,6 +240,7 @@ async def hold_steered_report_jobs(
                     run_id,
                     run_id,
                     job_ids,
+                    *sender_params,
                     watched,
                     watch.home if watch else None,
                     watch.home if watch else None,
