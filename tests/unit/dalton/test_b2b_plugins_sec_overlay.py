@@ -34,6 +34,7 @@ from src.dalton.capabilities import (
     CapabilityId,
     has_capability,
 )
+from src.dalton import team_connectors
 from src.dalton.database import plugin_disable_overrides as pdo_mod
 from src.dalton.llm import overlay as overlay_mod
 from src.dalton.migrations.versions import d045_plugin_disable_overrides as d045
@@ -477,6 +478,16 @@ class TestPluginToggleThreeWayConsistency:
             roles_db,
             "get_owner_tier_row",
             create_autospec(roles_db.get_owner_tier_row, return_value=("internal", "member@example.com", True)),
+        )
+
+        # No team connectors configured; the real loader needs a database.
+        monkeypatch.setattr(
+            team_connectors,
+            "_load_manifest_and_overrides_from_db",
+            create_autospec(
+                team_connectors._load_manifest_and_overrides_from_db,
+                return_value=team_connectors.TeamConnectorsSnapshot(connectors=(), external_overrides={}),
+            ),
         )
 
         async def _record_bump(_cur: Any, uid: str) -> None:

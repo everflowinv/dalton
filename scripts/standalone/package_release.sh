@@ -244,6 +244,7 @@ ALLOWLIST_OPTIONAL=(
   "scripts/dalton/data_assets/everflow_only.txt"
   "plugins/dalton_sec"
   "plugins/dalton_macro"
+  "plugins/dalton_dev_ecosystem"
   "plugins/dalton_company_wiki"
   "plugins/dalton_research_all"
   "plugins/dalton_discord_history"

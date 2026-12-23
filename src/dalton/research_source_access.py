@@ -609,11 +609,34 @@ async def write_research_source_overrides(
     )
 
     if result.changed_sources:
+        from src.dalton.team_connectors import (
+            invalidate_team_connectors_cache,
+            is_team_connector_id,
+        )
+
+        touches_research_host = any(
+            not is_team_connector_id(sid) for sid in result.changed_sources
+        )
+        touches_team_connectors = any(
+            is_team_connector_id(sid) for sid in result.changed_sources
+        )
         get_backend_external_access_cache().update_overrides(result.overrides)
         invalidate_live_source_catalog_cache()
+        if touches_team_connectors:
+            invalidate_team_connectors_cache()
         if conn is None:
             await _bump_workspaces_mcp_config_version()
-        if notify_host:
+            if touches_team_connectors:
+                from src.server.services.setup_settings import follow as setup_follow
+
+                try:
+                    await setup_follow.publish_changed()
+                except Exception as exc:
+                    logger.warning(
+                        "Cross-worker team connector cache invalidation failed (%s)",
+                        type(exc).__name__,
+                    )
+        if notify_host and touches_research_host:
             await notify_research_host_external_access_refresh(result.overrides)
 
     return result

@@ -816,14 +816,14 @@ class TestDataMapD046AndFiltering:
                 capabilities=frozenset(),
             )
         ]
-        assert ef_no_subsources == ["sec", "fred", "treasury"]
+        assert ef_no_subsources == ["sec", "fred", "treasury", "dev-ecosystem"]
         ef_ae_only = [
             r["id"]
             for r in map_builder.merge_catalog_routes(
                 capabilities=frozenset({CapabilityId.ALPHAENGINE}),
             )
         ]
-        assert ef_ae_only == ["all", "alphaengine", "transcript", "sec", "fred", "treasury"]
+        assert ef_ae_only == ["all", "alphaengine", "transcript", "sec", "fred", "treasury", "dev-ecosystem"]
 
     @pytest.mark.asyncio
     async def test_d046_upgrade_backfills_scoped_cache_from_recent_health_without_reprobing(

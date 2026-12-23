@@ -16,6 +16,12 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from plugins.dalton_dev_ecosystem import github_collector as _gc  # noqa: E402
+
 try:
     from .ai_finance_github_momentum import (
         REPORT_LIMIT,
@@ -305,21 +311,8 @@ def upstream_clusters(
 
 
 def github_repo(full_name: str, timeout: int = 20) -> dict[str, Any]:
-    data = github_json(f"repos/{full_name}")
-    return {
-        "full_name": data.get("full_name", full_name),
-        "description": data.get("description") or "",
-        "stars": data.get("stargazers_count"),
-        "forks": data.get("forks_count"),
-        "open_issues": data.get("open_issues_count"),
-        "created_at": data.get("created_at"),
-        "updated_at": data.get("updated_at"),
-        "pushed_at": data.get("pushed_at"),
-        "homepage": data.get("homepage"),
-        "license": (data.get("license") or {}).get("spdx_id"),
-        "topics": data.get("topics") or [],
-        "archived": bool(data.get("archived")),
-    }
+    del timeout
+    return _gc.github_repo(full_name, fetch_json=github_json)
 
 
 def velocity_bucket(gain: int, gain_pct: float) -> str:

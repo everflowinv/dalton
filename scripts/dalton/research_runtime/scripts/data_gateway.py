@@ -565,7 +565,12 @@ def fetch_transcripts(reg, args, fallback_cmd):
     start = args.start or date.fromordinal(date.fromisoformat(end).toordinal() - 400).isoformat()
     ae_args = argparse.Namespace(operation="search_library", query=search_query,
                                  start=start, end=end, limit=50, timeout=args.timeout,
-                                 params_json=json.dumps({"type_ids": [TRANSCRIPT_TYPE_ID], "include_snippets": False}))
+                                 params_json=json.dumps({"type_ids": [TRANSCRIPT_TYPE_ID], "include_snippets": False, "search_in": "title"}))
+    # 标题须含名称；只看 companies 标签会把错标的他家电话会（如 SEA 标成 Meta）带进来。
+    # 名称后紧跟季度/年份/业绩字样算紧匹配；有紧匹配就丢掉宽松匹配（Apple Hospitality REIT、Tencent Music）。
+    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    loose = re.compile(r"(?<![A-Za-z])(?:" + alt + r")(?![A-Za-z])", re.I)
+    tight = re.compile(r"(?<![A-Za-z])(?:" + alt + r")\s*[-–:,(（]?\s*(?:[1-4]Q|Q[1-4]|FY|H[12]\b|20\d\d|\d{2}年|第|业绩|earnings)", re.I)
     items, cursors, warnings, page_errors = [], set(), [], []
     pages_succeeded = 0
     cursor = None
@@ -612,7 +617,14 @@ def fetch_transcripts(reg, args, fallback_cmd):
             break
         pages_succeeded += 1
         payload = (primary.get("data") or {}).get("structuredContent") or {}
-        items.extend(payload.get("results") or [])
+        page_rows = payload.get("results") or []
+        items.extend(page_rows)
+        if not any(
+            isinstance(item, dict) and loose.search(str(item.get("title") or ""))
+            for item in page_rows
+        ):
+            last_page_cursor = None
+            break
         nxt_cursor = payload.get("cursor")
         last_page_cursor = str(nxt_cursor) if isinstance(nxt_cursor, str) and nxt_cursor else None
         if not payload.get("has_more"):
@@ -642,11 +654,6 @@ def fetch_transcripts(reg, args, fallback_cmd):
         base_continuation=json.loads(ae_args.params_json),
     )
     warnings = list(coverage.get("warnings") or [])
-    # 标题须含名称；只看 companies 标签会把错标的他家电话会（如 SEA 标成 Meta）带进来。
-    # 名称后紧跟季度/年份/业绩字样算紧匹配；有紧匹配就丢掉宽松匹配（Apple Hospitality REIT、Tencent Music）。
-    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    loose = re.compile(r"(?<![A-Za-z])(?:" + alt + r")(?![A-Za-z])", re.I)
-    tight = re.compile(r"(?<![A-Za-z])(?:" + alt + r")\s*[-–:,(（]?\s*(?:[1-4]Q|Q[1-4]|FY|H[12]\b|20\d\d|\d{2}年|第|业绩|earnings)", re.I)
     candidates, seen = [], set()
     for item in items:
         title = item.get("title") or ""

@@ -446,6 +446,9 @@ async def on_deployment_settings_refreshed(
 ) -> None:
     """Post-refresh hook invoked before ``_unapplied`` is cleared in ``apply.refresh()``."""
     _ = (rows, revision)
+    from src.dalton.team_connectors import invalidate_team_connectors_cache
+
+    invalidate_team_connectors_cache()
     if changed & _DALTON_CONFIG_CACHE_KEYS:
         get_dalton_config.cache_clear()
     if changed & _APNS_KEYS:

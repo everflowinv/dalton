@@ -113,6 +113,10 @@
   - **记录范围**：仅记录团队范围检索（`search_library`、`transcript` 及 `route="all"` 的 AlphaEngine 子腿）的查询文本与规范化参数；命中 `_is_personal_scope_request` 的个人会议请求完全跳过文本日志。
   - **存储、轮转与保留期**：默认按北京时间日粒度轮转写入 `~/Library/Logs/alphaengine_search_queries/YYYY-MM-DD.jsonl`（支持环境变量 `DALTON_ALPHAENGINE_QUERY_LOG_DIR` 覆盖），每次写入自动清理超过 **7 天**的历史日志文件。
   - **权限与可见范围**：目录权限设为 `0700`，日志文件权限设为 `0600`；仅宿主机管理员与 `alphaengine_usage_report.py` 报告脚本读取，桥接 HTTP 状态接口与沙箱工具均保持不可见。
+- **AlphaEngine 桥接程序上游请求日志（`alphaengine-mcp/server.mjs`）**：
+  - 每次真正发往 AlphaEngine 上游的请求（含公众号同步等直连 `:8950` 的调用）在 `~/Library/Logs/alphaengine_requests/YYYY-MM-DD.jsonl`（香港时间日期，目录可用 `ALPHAENGINE_REQUEST_LOG_DIR` 覆盖；目录 `0700`、文件 `0600`；换日时清理超过 **30 天**的旧文件）追加一行 JSON。
+  - 字段：`ts`、`request_id`（同一次调用跨账号重试共享）、`attempt`（1、2、3…）、`account`（昵称加手机尾号，缺省回退 `user_id`）、`quota_type`、`method`、`path`、`request`（检索/读取记参数原文；写操作仅记 `path`，不记正文）、`queue_ms`、`duration_ms`、`http_status`、`ok`；失败另记 `error_kind` 与脱敏后的 `error`（上游报错原文，上限 4000 字；网络错误附 `err.cause` 的 code / message）；成功另记 `result_count`（返回条数，不记返回正文）。
+  - 令牌、cookie（含纯文本 `Cookie:` / `Set-Cookie:`）、口令等敏感信息复用 `redactSecrets` / `sanitizeErrorValue` 脱敏，写操作失败另走 `sanitizeBookingErrorForLog`，写盘失败仅告警、不影响请求。
 
 ### 7.2 统计报告口径（`alphaengine_usage_report.py`）
 
@@ -127,7 +131,7 @@ python3 scripts/dalton/alphaengine_usage_report.py ~/Library/Logs/alphaengine_us
 报告输出以下核心维度：
 
 - **双额度核算（按天）**：
-  - **检索（search）**：按天区分「检索次数」（search 调用总数）、「检索消耗额度」（实际请求上游的 search，带 `pages_scanned` 多页扫描时按实际页数累计，未带该字段按 1 计）、「失败次数」（`ok=false` 的调用数）以及命中缓存或单飞节省次数（`search.cache_saved`）。
+  - **检索（search）**：按天区分「检索次数」（search 调用总数）、「检索消耗额度」（优先按实际请求上游的 `upstream_requests` 累计；旧行无该字段时按 `pages_scanned` 累计，未带该字段按 1 计）、「失败次数」（`ok=false` 的调用数）以及命中缓存或单飞节省次数（`search.cache_saved`）。
   - **文档读取（`get_document`）**：按天区分首次打开新文档次数（`read.first_open`，计入阅读额度）与重复打开次数（`read.repeat`，复用已读文档）。
 - **可缓存检索命中率**：剔除 `bypass`、个人会议及未进入缓存层的调用，统计 `(hit + coalesced) / 可缓存检索总数`。
 - **按天的失败类别分布与熔断统计**：按北京时间汇总每天各类 `error_category` 分布、当日 `breaker_trips` 次数与总拦截次数。

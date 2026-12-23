@@ -13,8 +13,10 @@
     },
     "connectors": {
       "title": "Organization",
+      "teamTitle": "Team",
       "setUpBy": "Set up by {{organization}}",
       "setUpByUnnamed": "Set up by your organization",
+      "setUpByTeamAdmin": "Set up by your team admin",
       "offIn_one": "Off in {{count}} workspace",
       "offIn_other": "Off in {{count}} workspaces",
       "shared": "Shared access",
@@ -28,6 +30,7 @@
       "signInFailed": "Couldn't start the sign-in",
       "signOutFailed": "Couldn't sign out",
       "unreadable": "Your organization's connectors can't be read right now.",
+      "teamUnreadable": "Team connectors can't be read right now.",
       "heldBack": "Held back",
       "ownOff": "{{who}} doesn't allow your own connectors. They're kept, and work again if it does.",
       "heldBackReason": "{{who}} doesn't allow your own connectors. It installs on the plugin's next update once that changes."

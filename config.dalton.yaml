@@ -87,15 +87,13 @@ features:
   # SYNC22a (#1012/#1028): keep macOS Finder sync off alongside Drive.
   finder_sync:
     enabled: false
-  # Keep upstream teams / shared workspaces / org connectors off in Dalton
-  # production; Dalton uses colleague sharing instead. org_library is turned on
-  # automatically under multi-user org identity (src/config/features.py) and
-  # stays gated by drive (knows_kb).
+  # Keep upstream teams / shared workspaces off in Dalton production; Dalton
+  # uses colleague sharing instead. org_library is turned on automatically
+  # under multi-user org identity (src/config/features.py) and stays gated by
+  # drive (knows_kb).
   teams:
     enabled: false
   shared_workspaces:
-    enabled: false
-  org_connectors:
     enabled: false
 
 

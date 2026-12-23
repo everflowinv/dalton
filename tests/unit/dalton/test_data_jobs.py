@@ -246,7 +246,7 @@ def _parse_task_baseline_markdown() -> dict[str, dict[str, object]]:
 
 def test_manifest_matches_baseline_and_approved_changes() -> None:
     manifest = load_data_task_manifest()
-    assert len(manifest.tasks) == 41
+    assert len(manifest.tasks) == 44
 
     baseline_rows = _parse_task_baseline_markdown()
     assert len(baseline_rows) == 19
@@ -264,7 +264,7 @@ def test_manifest_matches_baseline_and_approved_changes() -> None:
     }
     batch4_codes = {"T2", "T23", "T24", "T35", "T38", "T41", "T43"}
     batch5_codes = {"T34", "T60", "T61"}
-    monitor_feed_codes = {"T84", "T85", "T86", "T87"}
+    monitor_feed_codes = {"T84", "T85", "T86", "T87", "T88", "T89", "T90"}
     assert set(baseline_rows).issubset(by_code)
     assert set(by_code) - set(baseline_rows) == batch3_codes | batch4_codes | batch5_codes | monitor_feed_codes
 
@@ -393,8 +393,8 @@ async def test_sync_manifest_to_db_restores_redacted_python() -> None:
     manifest = load_data_task_manifest()
     conn, state = _make_autospec_db()
     count = await sync_manifest_to_db(conn, manifest)
-    assert count == 41
-    assert len(state["executed"]) == 41
+    assert count == 44
+    assert len(state["executed"]) == 44
 
     # T28 syncs active baseline cron/timezone ("40 9 * * 1-5" / "America/New_York"), not cutover values
     t28_params = next(p for _, p in state["executed"] if p["job_key"] == "tw-leverage-daily")
@@ -7001,7 +7001,7 @@ async def test_pr12_round2_overlay_redaction_and_manifest_sync_preserves_schedul
     manifest = load_data_task_manifest()
     conn, state = _make_autospec_db()
     count = await sync_manifest_to_db(conn, manifest)
-    assert count == 41
+    assert count == 44
     sql_executed, params_executed = state["executed"][0]
     insert_clause, conflict_clause = sql_executed.split(
         "ON CONFLICT (job_key) DO UPDATE SET", 1

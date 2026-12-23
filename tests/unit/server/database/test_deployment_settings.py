@@ -25,7 +25,8 @@ class _Cursor:
 
     async def execute(self, sql, params=None):
         if params is None:
-            self._result = [("A_KEY",), ("B_KEY",), ("C_KEY",)]
+            # DALTON-HOOK(team-connectors): use known catalog/setup keys after pre-decrypt filtering
+            self._result = [("FMP_API_KEY",), ("MONID_API_KEY",), ("SETUP_COMPLETED",)]
             return
         name = params[1]
         if name in self._fail:
@@ -56,13 +57,15 @@ def _read(monkeypatch, fail: dict[str, Exception]):
 
 @pytest.mark.asyncio
 async def test_a_row_that_does_not_decrypt_is_skipped(monkeypatch):
+    # DALTON-HOOK(team-connectors): use known catalog/setup keys after pre-decrypt filtering
     settings = await _read(
-        monkeypatch, {"B_KEY": ExternalRoutineInvocationException("Wrong key or corrupt data")}
+        monkeypatch, {"MONID_API_KEY": ExternalRoutineInvocationException("Wrong key or corrupt data")}
     )
-    assert settings == {"A_KEY": "value-of-A_KEY", "C_KEY": "value-of-C_KEY"}
+    assert settings == {"FMP_API_KEY": "value-of-FMP_API_KEY", "SETUP_COMPLETED": "value-of-SETUP_COMPLETED"}
 
 
 @pytest.mark.asyncio
 async def test_a_lost_connection_fails_the_read(monkeypatch):
     with pytest.raises(psycopg.OperationalError):
-        await _read(monkeypatch, {"B_KEY": psycopg.OperationalError("connection lost")})
+        # DALTON-HOOK(team-connectors): use known catalog/setup key after pre-decrypt filtering
+        await _read(monkeypatch, {"MONID_API_KEY": psycopg.OperationalError("connection lost")})

@@ -16,6 +16,7 @@ scripts/feishu_send_card.py
 scripts/sentiment_dashboard_digest.sh
 
 # Everflow internal watchlists, Gmail/AlphaEngine/GS Prime feeds & Discord/Feishu digests
+scripts/company_signals_seed.yaml
 scripts/e_watch_monitor.py
 scripts/etf_monthly_flows_tracker.py
 scripts/fde_hiring_discord_digest.py

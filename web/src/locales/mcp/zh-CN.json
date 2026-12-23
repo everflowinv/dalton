@@ -42,6 +42,7 @@
   "row": {
     "builtin": "内置",
     "account": "账户",
+    "team": "团队",
     "accountHint": "已安装在你的账户中。在此关闭只影响当前工作区。",
     "userDisabled": "已在插件页停用",
     "toolCount_other": "{{count}} 个工具",
@@ -49,6 +50,7 @@
     "manageInPlugins": "在插件页管理",
     "removeHint": "关闭即可在此停用。如需从账户中移除，请前往插件页。",
     "reconnectInPlugins": "在插件页重新连接",
+    "signInInPlugins": "在插件页登录",
     "edit": "编辑",
     "testConnection": "测试连接",
     "delete": "删除",

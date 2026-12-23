@@ -1,0 +1,43 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dalton-dev-ecosystem",
+  "version": "0.1.0",
+  "description": "Public keyless developer ecosystem metrics: npm and PyPI package downloads, npm per-version/platform breakdown, and GitHub repository star history and releases.",
+  "author": {
+    "name": "Dalton"
+  },
+  "license": "Apache-2.0",
+  "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "dalton_dev_ecosystem": {
+          "description": "Public keyless developer ecosystem data (anonymous HTTPS): npm/PyPI package downloads with batch share, npm last-week per-version download breakdown (separating platform-suffixed versions), and GitHub repo stars/star history/releases.",
+          "tool_exposure_mode": "summary",
+          "tool_word": "market_data",
+          "instruction": "Use `package_downloads(packages, registry='npm'|'pypi', start=None, end=None, granularity='day'|'week', include_mirrors=False)` to compare downloads and batch share (default end is UTC yesterday; UTC today is flagged in `pending_recent_dates` and excluded; npm scoped packages fetched individually; PyPI canonicalizes names, excludes mirrors by default, HTTP 429 returns `rate_limited`, never 0). Shares are given only when all packages succeed with identical observed dates. Use `npm_version_downloads(package)` to separate platform-suffixed versions (e.g. `-darwin-arm64.1`, `-aarch64-apple-darwin`, `-x86_64-unknown-linux-gnu`) from base versions. Use `github_repo_stats(repos, start=None, end=None)` over anonymous HTTPS for stars, completed-day star history, and recent releases (rate-limited releases do not fail star stats). Always note caveats: downloads include automated CI/builds and are not user counts; other install channels are undercounted; interdependent core packages double-count; missing dates are never treated as 0."
+        }
+      }
+    },
+    "ai.dalton": {
+      "capability": null,
+      "connector_tier": "direct",
+      "trusted_provenance_servers": ["dalton_dev_ecosystem"],
+      "data_map": [
+        {
+          "id": "dev-ecosystem",
+          "category": "research",
+          "title": "开发者生态",
+          "rules": "",
+          "description": "npm/PyPI下载量、版本拆解、GitHub星数与发布。",
+          "include_in_all": false,
+          "order": 130,
+          "core_section2": false,
+          "probe": {
+            "target": "dalton_dev_ecosystem",
+            "unprobed_reason": "外部公开接口按需查询，跳过定时探测"
+          }
+        }
+      ]
+    }
+  }
+}

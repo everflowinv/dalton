@@ -21,6 +21,8 @@ import {
 import { PluginOriginBadge } from '@/pages/Plugins/components/PluginBadges';
 import { isHostDiscovered, showsWorkspaceDetail } from './mcpState';
 import { isOauthBroken } from './oauthState';
+// DALTON-HOOK(team-connectors)
+import { TeamConnectorBadge, TeamConnectorSignInAction } from '@/lib/dalton/TeamConnectorRow';
 import type { EffectiveServer } from '../../utils/api';
 
 /**
@@ -92,6 +94,8 @@ function McpServerRowImpl({
   const { t } = useTranslation();
   const isBuiltin = server.origin === 'builtin';
   const isAccount = server.origin === 'user';
+  // DALTON-HOOK(team-connectors): team badge and member sign-in link for org rows
+  const isOrg = server.origin === 'org';
   // Account-level disable: a workspace cannot undo it, and the backend 409s
   // an attempt, so the toggle is inert here and the badge says where to go.
   const lockedByUserTier = server.disabled_scope === 'user';
@@ -111,9 +115,14 @@ function McpServerRowImpl({
       main={
         <>
           <ServerNameLine name={server.name}>
-            <TagBadge title={isAccount ? t('mcp:row.accountHint') : undefined}>
-              {isBuiltin ? t('mcp:row.builtin') : t('mcp:row.account')}
-            </TagBadge>
+            {/* DALTON-HOOK(team-connectors): team badge for org rows in Dalton multi-user mode */}
+            {isOrg ? (
+              <TeamConnectorBadge />
+            ) : (
+              <TagBadge title={isAccount ? t('mcp:row.accountHint') : undefined}>
+                {isBuiltin ? t('mcp:row.builtin') : t('mcp:row.account')}
+              </TagBadge>
+            )}
             <PluginOriginBadge plugin={server.plugin_name} />
             {lockedByUserTier && <TagBadge soft>{t('mcp:row.userDisabled')}</TagBadge>}
           </ServerNameLine>
@@ -162,6 +171,11 @@ function McpServerRowImpl({
                 {t('mcp:row.reconnectInPlugins')}
               </button>
             </div>
+          )}
+
+          {/* DALTON-HOOK(team-connectors): sign-in link for never-connected member team connectors */}
+          {isOrg && server.enabled && !server.oauth_status && onManageInPlugins && (
+            <TeamConnectorSignInAction server={server} onManageInPlugins={onManageInPlugins} />
           )}
 
           {/* needs_secret → "Set up NAME" affordance(s) */}

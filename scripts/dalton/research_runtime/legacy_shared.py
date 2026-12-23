@@ -1976,6 +1976,7 @@ def build_alphaengine_usage_entry(
     date_from: str | None = None,
     date_to: str | None = None,
     pages_scanned: int | None = None,
+    upstream_requests: int | None = None,
     breaker_tripped: bool = False,
     breaker_open: bool = False,
     first_open: bool | None = None,
@@ -2044,6 +2045,13 @@ def build_alphaengine_usage_entry(
     }
     if pages_scanned is not None and isinstance(pages_scanned, int) and not isinstance(pages_scanned, bool):
         entry["pages_scanned"] = pages_scanned
+    if (
+        upstream_requests is not None
+        and isinstance(upstream_requests, int)
+        and not isinstance(upstream_requests, bool)
+        and upstream_requests >= 0
+    ):
+        entry["upstream_requests"] = upstream_requests
     if breaker_tripped:
         entry["breaker_tripped"] = True
     if breaker_open:

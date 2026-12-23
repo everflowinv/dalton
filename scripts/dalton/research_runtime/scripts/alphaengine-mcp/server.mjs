@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   closeSync,
   mkdirSync,
@@ -124,6 +126,12 @@ const KEYCHAIN_ACCOUNT_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
 const SECURITY_CLI_TIMEOUT_MS = 5000;
 const MAX_SECURITY_INTERACTIVE_BYTES = 4000;
 const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_MAX_CONCURRENCY = 2;
+const DEFAULT_MIN_INTERVAL_MS = 500;
+const UPSTREAM_TIMEOUT_MS = 120000;
+const REQUEST_LOG_RETENTION_DAYS = 30;
+const REQUEST_LOG_ERROR_MAX_CHARS = 4000;
+const TOKEN_EXPIRY_BUFFER_SECONDS = 30;
 const EXPIRY_ALERT_WINDOW_SECONDS = 3 * 24 * 60 * 60;
 const EXPIRY_ALERT_GRACE_SECONDS = 7 * 24 * 60 * 60;
 const GATEWAY_ENV_FILE = process.env.DALTON_CHANNEL_GATEWAY_ENV_FILE || path.join(homedir(), ".config", "dalton", "channel-gateway.env");
@@ -245,6 +253,296 @@ function accountDisplayLabel(account) {
   return `账号${account?.userId || "unknown"}`;
 }
 
+function accountLogLabel(account) {
+  const nick = typeof account?.nickname === "string" && account.nickname.trim() ? account.nickname.trim() : "";
+  const last4 = typeof account?.phoneLast4 === "string" && account.phoneLast4.trim() ? account.phoneLast4.trim() : "";
+  if (nick && last4) return `${nick}(${last4})`;
+  if (nick) return nick;
+  if (last4) return `尾号${last4}`;
+  return String(account?.userId || "unknown");
+}
+
+function resolveRequestLogDir() {
+  if (process.env.ALPHAENGINE_REQUEST_LOG_DIR) {
+    return path.resolve(process.env.ALPHAENGINE_REQUEST_LOG_DIR);
+  }
+  return path.join(homedir(), "Library", "Logs", "alphaengine_requests");
+}
+
+function isAccountTokenValid(account, nowSec) {
+  return Boolean(account && account.exp > nowSec + TOKEN_EXPIRY_BUFFER_SECONDS);
+}
+
+const callerAbortStorage = new AsyncLocalStorage();
+const upstreamRequestCountStorage = new AsyncLocalStorage();
+
+// Counts real upstream HTTP sends (including failed and rotated ones) made while fn runs.
+async function withUpstreamRequestCount(fn) {
+  const counter = { count: 0 };
+  return upstreamRequestCountStorage.run(counter, async () => {
+    try {
+      return { result: await fn(), count: counter.count };
+    } catch (error) {
+      return { error, count: counter.count };
+    }
+  });
+}
+
+function currentCallerSignal() {
+  return callerAbortStorage.getStore() || null;
+}
+
+function buildQueueSignal(callerSignal, fetchSignal) {
+  if (callerSignal && fetchSignal) {
+    return typeof AbortSignal.any === "function"
+      ? AbortSignal.any([callerSignal, fetchSignal])
+      : callerSignal;
+  }
+  return callerSignal || fetchSignal || null;
+}
+
+function createAbortError(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  const err = new Error(typeof signal?.reason === "string" && signal.reason ? signal.reason : "The operation was aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+function createRequestQueue({
+  maxConcurrency = DEFAULT_MAX_CONCURRENCY,
+  minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  nowMs = () => Date.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (id) => clearTimeout(id),
+} = {}) {
+  const limit = Math.max(1, Number(maxConcurrency) || DEFAULT_MAX_CONCURRENCY);
+  const interval = Math.max(0, Number(minIntervalMs) || 0);
+  const pending = [];
+  let inFlight = 0;
+  let lastDispatchMs = null;
+  let timerId = null;
+
+  function scheduleDrain() {
+    if (timerId !== null || pending.length === 0 || inFlight >= limit) return;
+    const waitMs = lastDispatchMs === null ? 0 : Math.max(0, lastDispatchMs + interval - nowMs());
+    if (waitMs === 0) {
+      drain();
+      return;
+    }
+    timerId = setTimer(() => {
+      timerId = null;
+      drain();
+    }, waitMs);
+  }
+
+  function drain() {
+    while (pending.length > 0 && inFlight < limit) {
+      const now = nowMs();
+      const waitMs = lastDispatchMs === null ? 0 : Math.max(0, lastDispatchMs + interval - now);
+      if (waitMs > 0) {
+        scheduleDrain();
+        return;
+      }
+      const next = pending.shift();
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener("abort", next.onAbort);
+      }
+      if (next.signal?.aborted) {
+        next.reject(createAbortError(next.signal));
+        continue;
+      }
+      inFlight += 1;
+      lastDispatchMs = now;
+      next.resolve({
+        enqueuedAtMs: next.enqueuedAtMs,
+        dispatchedAtMs: now,
+        queueMs: Math.max(0, now - next.enqueuedAtMs),
+      });
+    }
+    if (pending.length === 0 && timerId !== null) {
+      clearTimer(timerId);
+      timerId = null;
+    }
+  }
+
+  function acquire(signal) {
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError(signal));
+    }
+    const enqueuedAtMs = nowMs();
+    return new Promise((resolve, reject) => {
+      const entry = { enqueuedAtMs, resolve, reject, signal: signal || null, onAbort: null };
+      if (signal) {
+        entry.onAbort = () => {
+          const idx = pending.indexOf(entry);
+          if (idx >= 0) pending.splice(idx, 1);
+          if (pending.length === 0 && timerId !== null) {
+            clearTimer(timerId);
+            timerId = null;
+          }
+          reject(createAbortError(signal));
+        };
+        signal.addEventListener("abort", entry.onAbort, { once: true });
+      }
+      pending.push(entry);
+      drain();
+    });
+  }
+
+  function release() {
+    if (inFlight > 0) inFlight -= 1;
+    drain();
+  }
+
+  return {
+    async run(fn, { signal } = {}) {
+      const slot = await acquire(signal);
+      try {
+        return await fn(slot);
+      } finally {
+        release();
+      }
+    },
+    stats: () => ({ inFlight, pending: pending.length }),
+  };
+}
+
+function createRequestLogger({
+  logDir,
+  retentionDays = REQUEST_LOG_RETENTION_DAYS,
+  nowMs = () => Date.now(),
+  logWarning = defaultLogWarning,
+} = {}) {
+  let lastPruneDate = null;
+  let lastWarnedDirError = null;
+
+  function pruneOldLogs(dir, todayStr) {
+    const todayUtcMs = Date.parse(`${todayStr}T00:00:00Z`);
+    const cutoffMs = todayUtcMs - retentionDays * 86400 * 1000;
+    for (const name of readdirSync(dir)) {
+      const match = name.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/);
+      if (!match) continue;
+      const fileMs = Date.parse(`${match[1]}T00:00:00Z`);
+      if (Number.isFinite(fileMs) && fileMs < cutoffMs) {
+        try {
+          unlinkSync(path.join(dir, name));
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    }
+  }
+
+  function write(entry, secrets = []) {
+    try {
+      const dir = logDir !== undefined ? path.resolve(logDir) : resolveRequestLogDir();
+      const currentMs = nowMs();
+      const dateStr = shanghaiDateKey(currentMs);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      if (dateStr !== lastPruneDate) {
+        lastPruneDate = dateStr;
+        try {
+          pruneOldLogs(dir, dateStr);
+        } catch {
+          // Best-effort pruning; never block logging.
+        }
+      }
+      const filePath = path.join(dir, `${dateStr}.jsonl`);
+      const safeEntry = sanitizeErrorValue(entry, secrets);
+      const line = `${JSON.stringify(safeEntry)}\n`;
+      appendFileSync(filePath, line, { encoding: "utf8", mode: 0o600 });
+      chmodSync(filePath, 0o600);
+      lastWarnedDirError = null;
+    } catch (err) {
+      const code = err?.code || "write_error";
+      if (lastWarnedDirError !== code) {
+        lastWarnedDirError = code;
+        logWarning(`[alphaengine-mcp] failed to write request log (${code})`);
+      }
+    }
+  }
+
+  return { write };
+}
+
+const defaultRequestQueue = createRequestQueue();
+const defaultRequestLogger = createRequestLogger();
+
+function extractRequestParamsForLog(apiPath, fetchOptions, quotaType, secrets) {
+  if (quotaType === "write") return undefined;
+  let queryObj = null;
+  const qIdx = String(apiPath || "").indexOf("?");
+  if (qIdx >= 0) {
+    try {
+      const params = new URL(apiPath, "https://www.alphaengine.top").searchParams;
+      const obj = {};
+      for (const [k, v] of params.entries()) {
+        obj[k] = v;
+      }
+      if (Object.keys(obj).length > 0) queryObj = sanitizeErrorValue(obj, secrets);
+    } catch {
+      queryObj = null;
+    }
+  }
+  let bodyVal = null;
+  if (fetchOptions?.body !== undefined && fetchOptions?.body !== null && fetchOptions?.body !== "") {
+    if (typeof fetchOptions.body === "string") {
+      try {
+        bodyVal = sanitizeErrorValue(JSON.parse(fetchOptions.body), secrets);
+      } catch {
+        bodyVal = redactSecrets(fetchOptions.body, secrets).slice(0, REQUEST_LOG_ERROR_MAX_CHARS);
+      }
+    } else {
+      bodyVal = sanitizeErrorValue(fetchOptions.body, secrets);
+    }
+  }
+  if (queryObj && bodyVal !== null) return { query: queryObj, body: bodyVal };
+  if (bodyVal !== null) return bodyVal;
+  if (queryObj) return queryObj;
+  return null;
+}
+
+function countResponseItems(data) {
+  if (Array.isArray(data)) return data.length;
+  if (data && typeof data === "object") {
+    if (Array.isArray(data.results)) return data.results.length;
+    if (Array.isArray(data.list)) return data.list.length;
+    if (Array.isArray(data.items)) return data.items.length;
+    return 1;
+  }
+  return data === null || data === undefined ? 0 : 1;
+}
+
+function extractBookingSecrets(fetchOptions, quotaType) {
+  if (quotaType !== "write" || typeof fetchOptions?.body !== "string") return null;
+  try {
+    const parsed = JSON.parse(fetchOptions.body);
+    const content = typeof parsed?.content === "string" ? parsed.content : "";
+    const lines = content.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    return {
+      link: lines.find((l) => /^https?:\/\//i.test(l)) || "",
+      note: content,
+      businessId: typeof parsed?.business_id === "string" ? parsed.business_id : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatNetworkErrorForLog(err, secrets) {
+  const base = String(err?.message || err);
+  const cause = err?.cause;
+  let detail = "";
+  if (cause && typeof cause === "object") {
+    const parts = [cause.code, cause.message].filter((v) => typeof v === "string" && v.trim());
+    if (parts.length) detail = ` (cause: ${parts.join(": ")})`;
+  } else if (typeof cause === "string" && cause.trim()) {
+    detail = ` (cause: ${cause.trim()})`;
+  }
+  return redactSecrets(`${base}${detail}`, secrets).slice(0, REQUEST_LOG_ERROR_MAX_CHARS);
+}
+
 function redactSecrets(text, secrets = []) {
   let out = String(text || "");
   for (const secret of secrets) {
@@ -252,11 +550,12 @@ function redactSecrets(text, secrets = []) {
       out = out.split(secret).join("[REDACTED]");
     }
   }
-  out = out.replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [REDACTED]");
-  out = out.replace(/--alphaclaw-token=[^\s"',}]+/gi, "--alphaclaw-token=[REDACTED]");
+  out = out.replace(/Bearer\s+[^\s"',}\\]+/gi, "Bearer [REDACTED]");
+  out = out.replace(/--alphaclaw-token=[^\s"',}\\]+/gi, "--alphaclaw-token=[REDACTED]");
   out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "[REDACTED]");
+  out = out.replace(/\b((?:set-)?cookie\s*:\s*)[^\r\n"'}\\]+/gi, "$1[REDACTED]");
   out = out.replace(
-    /("(?:refresh_?token|access_?token|token|authorization|cookie|password|passcode|secret)"\s*:\s*)"[^"]*"/gi,
+    /("(?:refresh_?token|access_?token|token|authorization|cookie|password|passcode|secret)"\s*:\s*)"(?:\\.|[^"\\])*"/gi,
     '$1"[REDACTED]"',
   );
   return out;
@@ -637,7 +936,7 @@ function classifyUpstreamErrorUnsafe(errorOrInfo) {
       return "quota";
     }
 
-    if (msgText.includes("无查看权限或额度已达上限")) {
+    if (msgText.includes("无查看权限")) {
       return "ambiguous_retry";
     }
 
@@ -669,7 +968,7 @@ function classifyUpstreamErrorUnsafe(errorOrInfo) {
   if (httpStatus === 429 || /^E_UPSTREAM_HTTP:\s*HTTP\s+429\b/i.test(text)) {
     return "quota";
   }
-  if (text.includes("无查看权限或额度已达上限")) {
+  if (text.includes("无查看权限")) {
     return "ambiguous_retry";
   }
   if (
@@ -685,10 +984,6 @@ function classifyUpstreamErrorUnsafe(errorOrInfo) {
     return "auth";
   }
   return "none";
-}
-
-function isQuotaOrRateLimitError(errorOrInfo) {
-  return classifyUpstreamError(errorOrInfo) === "quota";
 }
 
 const DESKTOP_STATUS = {
@@ -726,7 +1021,13 @@ function createAccountManager({
   const effectiveKeychain = keychain || createMacOsKeychain({ logWarning });
   const inFlightAlerts = new Set();
   const ephemeralSecrets = new Set();
-  let memoryState = { version: 1, last_used_user_id: null, accounts: {} };
+  let memoryState = {
+    version: 1,
+    last_used_user_id: null,
+    active_search_user_id: null,
+    active_read_user_id: null,
+    accounts: {},
+  };
   const memoryClearMap = {};
   let requestSeq = 0;
   const lastSuccessSeqByAccount = new Map();
@@ -863,7 +1164,9 @@ function createAccountManager({
     }
     return {
       version: 1,
-      last_used_user_id: incState?.last_used_user_id || baseState?.last_used_user_id || null,
+      last_used_user_id: baseState?.last_used_user_id || incState?.last_used_user_id || null,
+      active_search_user_id: baseState?.active_search_user_id || incState?.active_search_user_id || null,
+      active_read_user_id: baseState?.active_read_user_id || incState?.active_read_user_id || null,
       accounts,
     };
   }
@@ -876,6 +1179,14 @@ function createAccountManager({
     return {
       version: 1,
       last_used_user_id: typeof state?.last_used_user_id === "string" ? state.last_used_user_id : null,
+      active_search_user_id:
+        typeof state?.active_search_user_id === "string" && state.active_search_user_id
+          ? state.active_search_user_id
+          : null,
+      active_read_user_id:
+        typeof state?.active_read_user_id === "string" && state.active_read_user_id
+          ? state.active_read_user_id
+          : null,
       accounts: cleanAccounts,
     };
   }
@@ -900,7 +1211,7 @@ function createAccountManager({
 
   let unsavedState = false;
 
-  function saveState(state, clearMap) {
+  function saveState(state, clearMap, pointerPatch = {}) {
     if (clearMap) {
       for (const [uid, buckets] of Object.entries(clearMap)) {
         memoryClearMap[uid] = { ...(memoryClearMap[uid] || {}) };
@@ -917,7 +1228,19 @@ function createAccountManager({
     // call's: a clear whose own write failed must not be undone by a later
     // write that merges the stale timestamp back from disk. A clear only drops
     // marks older than its cutoff, so newer marks survive.
-    const merged = disk ? mergeStates(disk, cleanIncoming, memoryClearMap) : cleanIncoming;
+    const baseMerged = disk ? mergeStates(disk, cleanIncoming, memoryClearMap) : cleanIncoming;
+    const merged = {
+      ...baseMerged,
+      active_search_user_id: Object.hasOwn(pointerPatch, "active_search_user_id")
+        ? pointerPatch.active_search_user_id || null
+        : disk?.active_search_user_id || memoryState?.active_search_user_id || null,
+      active_read_user_id: Object.hasOwn(pointerPatch, "active_read_user_id")
+        ? pointerPatch.active_read_user_id || null
+        : disk?.active_read_user_id || memoryState?.active_read_user_id || null,
+      last_used_user_id: Object.hasOwn(pointerPatch, "last_used_user_id")
+        ? pointerPatch.last_used_user_id || null
+        : disk?.last_used_user_id || memoryState?.last_used_user_id || null,
+    };
     memoryState = cloneCleanState(merged);
     // Set until a write succeeds, so a record kept only in memory after a
     // failed write is written once the file is writable again.
@@ -1057,12 +1380,32 @@ function createAccountManager({
     keychainOnly.sort((a, b) => b.exp - a.exp || b.updatedAtMs - a.updatedAtMs);
 
     const orderedAccounts = [...appOrdered, ...keychainOnly];
+    const accountByUser = new Map();
+    for (const entry of resolvedAppEntries) {
+      accountByUser.set(entry.userId, entry);
+    }
+    for (const entry of keychainOnly) {
+      accountByUser.set(entry.userId, entry);
+    }
+    const registeredAccounts = [];
+    for (const uid of Object.keys(state.accounts)) {
+      const entry = accountByUser.get(uid);
+      if (entry) registeredAccounts.push(entry);
+    }
+    for (const entry of anonymousAppCandidates) {
+      registeredAccounts.push({
+        ...entry,
+        inDesktopApp: true,
+        inKeychain: false,
+      });
+    }
     return {
       nowMs: currentNowMs,
       nowSec: Math.floor(currentNowMs / 1000),
       appRunning,
       desktopCandidates: candidates,
       orderedAccounts,
+      registeredAccounts,
       state,
     };
   }
@@ -1088,12 +1431,13 @@ function createAccountManager({
     saveState(state);
   }
 
-  function clearQuotaExhausted(userId, quotaType, requestStartMs) {
+  function markAccountSucceeded(userId, quotaType, requestStartMs, { advanceFromUserId = null, validUserIds = null, updateActivePointer = false } = {}) {
     if (!userId) return;
     const state = loadState();
     const record = state.accounts[userId];
     let dirty = false;
     let clearMap;
+    const pointerPatch = {};
     const exhaustedAt = record?.quota?.[quotaType]?.exhausted_at;
     if (exhaustedAt) {
       const exhaustedMs = Date.parse(exhaustedAt);
@@ -1104,15 +1448,37 @@ function createAccountManager({
         dirty = true;
       }
     }
-    if (state.last_used_user_id !== userId) {
+    if (updateActivePointer && (quotaType === "search" || quotaType === "read") && userId !== advanceFromUserId) {
+      const field = quotaType === "read" ? "active_read_user_id" : "active_search_user_id";
+      const currentActive = state[field];
+      const currentUnavailable =
+        !currentActive || (validUserIds instanceof Set && !validUserIds.has(currentActive));
+      if (currentUnavailable || currentActive === advanceFromUserId) {
+        state[field] = userId;
+        pointerPatch[field] = userId;
+        pointerPatch.last_used_user_id = userId;
+        dirty = true;
+      }
+    } else if (quotaType === "write" && state.last_used_user_id !== userId) {
       state.last_used_user_id = userId;
+      pointerPatch.last_used_user_id = userId;
       dirty = true;
     }
-    if (dirty) saveState(state, clearMap);
+    if (dirty) saveState(state, clearMap, pointerPatch);
+  }
+
+  function rotationOrderFor(snapshot, quotaType) {
+    const valid = snapshot.registeredAccounts.filter((acc) => isAccountTokenValid(acc, snapshot.nowSec));
+    if (!valid.length) return [];
+    const storedUserId =
+      quotaType === "read" ? snapshot.state.active_read_user_id : snapshot.state.active_search_user_id;
+    const startIdx = storedUserId ? valid.findIndex((acc) => acc.userId === storedUserId) : -1;
+    if (startIdx <= 0) return valid;
+    return [...valid.slice(startIdx), ...valid.slice(0, startIdx)];
   }
 
   function selectCandidates(snapshot, quotaType) {
-    const validAccounts = snapshot.orderedAccounts.filter((acc) => acc.exp > snapshot.nowSec + 30);
+    const validAccounts = snapshot.orderedAccounts.filter((acc) => isAccountTokenValid(acc, snapshot.nowSec));
     const available = validAccounts.filter(
       (acc) => !isInCooldown(snapshot.state, acc.userId, quotaType, snapshot.nowMs),
     );
@@ -1130,11 +1496,10 @@ function createAccountManager({
   function statusSummary({ readOnly = false } = {}) {
     const snapshot = syncAccounts({ readOnly });
     const { nowMs: currentNowMs, nowSec, appRunning, desktopCandidates, orderedAccounts, state } = snapshot;
-    const { validAccounts, available: availableSearch } = selectCandidates(snapshot, "search");
-    const { available: availableRead } = selectCandidates(snapshot, "read");
+    const { validAccounts } = selectCandidates(snapshot, "search");
     const primaryValid = validAccounts[0] || null;
-    const activeSearchUserId = availableSearch[0]?.userId || null;
-    const activeReadUserId = availableRead[0]?.userId || null;
+    const activeSearchUserId = rotationOrderFor(snapshot, "search")[0]?.userId || null;
+    const activeReadUserId = rotationOrderFor(snapshot, "read")[0]?.userId || null;
     const desktopUserId = orderedAccounts.find((acc) => acc.inDesktopApp)?.userId || null;
     const currentUserId =
       activeSearchUserId ||
@@ -1185,7 +1550,7 @@ function createAccountManager({
         phone_last4: acc.phoneLast4 || null,
         token_expires_at: acc.exp ? new Date(acc.exp * 1000).toISOString() : null,
         token_seconds_remaining: acc.exp ? Math.max(0, acc.exp - nowSec) : 0,
-        token_expired: !(acc.exp > nowSec + 30),
+        token_expired: !isAccountTokenValid(acc, nowSec),
         is_current: Boolean(currentUserId && acc.userId === currentUserId),
         in_desktop_app: acc.inDesktopApp,
         in_keychain: acc.inKeychain,
@@ -1337,8 +1702,11 @@ function createAccountManager({
   }
 
   async function executeWithFailover(quotaType, invokeWithToken, options = {}) {
+    const isRotationBucket = quotaType === "search" || quotaType === "read";
     const allowFailover = options.allowFailover !== undefined ? Boolean(options.allowFailover) : quotaType !== "write";
     const preferredUserId = options.preferredUserId ? String(options.preferredUserId).trim() : null;
+    const useRotation = isRotationBucket && allowFailover && !preferredUserId;
+    const requestId = options.requestId || randomUUID();
     const requestStartMs = nowMs();
     const statusInfo = statusSummary();
     const snapshot = statusInfo._snapshot;
@@ -1350,85 +1718,125 @@ function createAccountManager({
     if (!validAccounts.length) {
       throw new Error(`${statusInfo.error}。${statusInfo.hint}`);
     }
-    let primary = null;
-    if (preferredUserId) {
-      primary = available.find((acc) => acc.userId === preferredUserId) || null;
-      if (!primary) {
-        const quotaLabel = quotaType === "read" ? "阅读额度" : quotaType === "write" ? "预约写操作额度" : "检索额度";
-        throw new Error(`E_UPSTREAM_API: 指定 AlphaEngine 账号当前${quotaLabel}不可用或处于冷却期（quota_exceeded）`);
-      }
-    } else {
-      if (!available.length) {
-        const quotaLabel = quotaType === "read" ? "阅读额度" : quotaType === "write" ? "预约写操作额度" : "检索额度";
-        throw new Error(`E_UPSTREAM_API: 额度已达上限（所有已保存 AlphaEngine 账号当前${quotaLabel}均处于冷却期，quota_exceeded）`);
-      }
-      primary = available[0];
-    }
-    const primarySeq = nextRequestSeq();
-    const primaryCredFp = tokenFingerprint(primary.token);
-    const primaryOnAuthError = () => {
-      markUpstreamAuthRejected(primary.userId, primarySeq, primaryCredFp, nowMs());
-    };
-    try {
-      const result = await invokeWithToken(primary.token, primary, secrets, {
-        onAuthError: primaryOnAuthError,
-      });
-      clearQuotaExhausted(primary.userId, quotaType, requestStartMs);
-      clearUpstreamAuthRejected(primary.userId, primarySeq, primaryCredFp);
-      return result;
-    } catch (primaryErr) {
-      const safePrimaryErr = primaryErr instanceof Error ? primaryErr : new Error(String(primaryErr));
-      safePrimaryErr.message = redactSecrets(safePrimaryErr.message, secrets);
 
-      const errKind = classifyUpstreamError(safePrimaryErr);
-      if (errKind === "quota") {
-        markQuotaExhausted(primary.userId, quotaType, nowMs());
-      } else if (errKind === "auth") {
-        primaryOnAuthError();
+    if (!useRotation) {
+      const pool = isRotationBucket ? validAccounts : available;
+      let target = null;
+      if (preferredUserId) {
+        target = pool.find((acc) => acc.userId === preferredUserId) || null;
+        if (!target) {
+          if (isRotationBucket) {
+            throw new Error("E_UPSTREAM_API: 指定 AlphaEngine 账号当前不可用");
+          }
+          throw new Error("E_UPSTREAM_API: 指定 AlphaEngine 账号当前预约写操作额度不可用或处于冷却期（quota_exceeded）");
+        }
+      } else {
+        if (!pool.length) {
+          if (isRotationBucket) {
+            throw new Error("E_UPSTREAM_API: 当前没有可用的 AlphaEngine 账号");
+          }
+          throw new Error("E_UPSTREAM_API: 额度已达上限（所有已保存 AlphaEngine 账号当前预约写操作额度均处于冷却期，quota_exceeded）");
+        }
+        target = isRotationBucket ? rotationOrderFor(snapshot, quotaType)[0] : pool[0];
       }
-      if (errKind === "none" || errKind === "auth" || !allowFailover) {
-        throw safePrimaryErr;
-      }
-
-      // Re-evaluate retry candidates against current marks and 30s expiry buffer.
-      const retrySnapshot = syncAccounts();
-      const retrySecrets = collectAllSecrets(retrySnapshot);
-      const { available: retryAvailable } = selectCandidates(retrySnapshot, quotaType);
-      const fallback = retryAvailable.find((acc) => acc.userId && acc.userId !== primary.userId);
-      if (!fallback) {
-        throw safePrimaryErr;
-      }
-
-      const fallbackSeq = nextRequestSeq();
-      const fallbackCredFp = tokenFingerprint(fallback.token);
-      const fallbackOnAuthError = () => {
-        markUpstreamAuthRejected(fallback.userId, fallbackSeq, fallbackCredFp, nowMs());
+      const callSeq = nextRequestSeq();
+      const credFp = tokenFingerprint(target.token);
+      const onAuthError = () => {
+        markUpstreamAuthRejected(target.userId, callSeq, credFp, nowMs());
       };
       try {
-        const retryResult = await invokeWithToken(fallback.token, fallback, retrySecrets, {
-          onAuthError: fallbackOnAuthError,
+        const result = await invokeWithToken(target.token, target, secrets, {
+          onAuthError,
+          requestId,
+          attempt: 1,
+          account: accountLogLabel(target),
+          quotaType,
         });
-        clearQuotaExhausted(fallback.userId, quotaType, requestStartMs);
-        clearUpstreamAuthRejected(fallback.userId, fallbackSeq, fallbackCredFp);
-        return retryResult;
-      } catch (fallbackErr) {
-        const safeFallbackErr = fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr));
-        safeFallbackErr.message = redactSecrets(safeFallbackErr.message, retrySecrets);
-        const fallbackKind = classifyUpstreamError(safeFallbackErr);
-        if (fallbackKind === "quota") {
-          markQuotaExhausted(fallback.userId, quotaType, nowMs());
-          // Return the original error when both accounts fail.
-          throw safePrimaryErr;
+        markAccountSucceeded(target.userId, quotaType, requestStartMs, { updateActivePointer: false });
+        clearUpstreamAuthRejected(target.userId, callSeq, credFp);
+        return result;
+      } catch (err) {
+        const safeErr = err instanceof Error ? err : new Error(String(err));
+        safeErr.message = redactSecrets(safeErr.message, secrets);
+        const errKind = classifyUpstreamError(safeErr);
+        if (errKind === "quota") {
+          markQuotaExhausted(target.userId, quotaType, nowMs());
+        } else if (errKind === "auth") {
+          onAuthError();
         }
-        if (fallbackKind === "auth") {
-          fallbackOnAuthError();
-        }
-        if (errKind === "ambiguous_retry") {
-          throw safePrimaryErr;
-        }
-        throw safeFallbackErr;
+        throw safeErr;
       }
     }
+
+    const plan = rotationOrderFor(snapshot, quotaType);
+    const startUserId = plan[0]?.userId || null;
+    let firstError = null;
+    let attempt = 0;
+
+    for (let i = 0; i < plan.length; i += 1) {
+      const planned = plan[i];
+      let curAcc = planned;
+      let curSecrets = secrets;
+      let curSnapshot = snapshot;
+      if (i > 0) {
+        // Re-check 30s expiry buffer and latest credentials before each failover attempt.
+        curSnapshot = syncAccounts();
+        curSecrets = collectAllSecrets(curSnapshot);
+        const retryValid = curSnapshot.registeredAccounts.filter((acc) => isAccountTokenValid(acc, curSnapshot.nowSec));
+        curAcc = planned.userId
+          ? retryValid.find((acc) => acc.userId === planned.userId) || null
+          : retryValid.find((acc) => !acc.userId && tokenFingerprint(acc.token) === tokenFingerprint(planned.token)) || null;
+        if (!curAcc) continue;
+      }
+
+      attempt += 1;
+      const callSeq = nextRequestSeq();
+      const credFp = tokenFingerprint(curAcc.token);
+      const onAuthError = () => {
+        markUpstreamAuthRejected(curAcc.userId, callSeq, credFp, nowMs());
+      };
+
+      try {
+        const result = await invokeWithToken(curAcc.token, curAcc, curSecrets, {
+          onAuthError,
+          requestId,
+          attempt,
+          account: accountLogLabel(curAcc),
+          quotaType,
+        });
+        const switched = Boolean(curAcc.userId && curAcc.userId !== startUserId);
+        const validUserIds = switched
+          ? new Set(
+              curSnapshot.registeredAccounts
+                .filter((acc) => isAccountTokenValid(acc, Math.floor(nowMs() / 1000)))
+                .map((acc) => acc.userId)
+                .filter(Boolean),
+            )
+          : null;
+        markAccountSucceeded(curAcc.userId, quotaType, requestStartMs, {
+          updateActivePointer: switched,
+          advanceFromUserId: startUserId,
+          validUserIds,
+        });
+        clearUpstreamAuthRejected(curAcc.userId, callSeq, credFp);
+        return result;
+      } catch (err) {
+        const safeErr = err instanceof Error ? err : new Error(String(err));
+        safeErr.message = redactSecrets(safeErr.message, curSecrets);
+        const errKind = classifyUpstreamError(safeErr);
+        if (errKind === "quota") {
+          markQuotaExhausted(curAcc.userId, quotaType, nowMs());
+        } else if (errKind === "auth") {
+          onAuthError();
+        }
+        if (errKind === "none") {
+          throw safeErr;
+        }
+        if (firstError === null) firstError = safeErr;
+      }
+    }
+
+    throw firstError || new Error(`${statusInfo.error}。${statusInfo.hint}`);
   }
 
   function selectPrimaryUserId(quotaType) {
@@ -1450,85 +1858,168 @@ function createAccountManager({
 
 const defaultAccountManager = createAccountManager();
 
-async function fetchWithToken(apiPath, options = {}, token, knownSecrets = []) {
-  const { quotaType: _quotaType, ...fetchOptions } = options;
+async function fetchWithToken(apiPath, options = {}, token, knownSecrets = [], requestContext = {}) {
+  const { quotaType: optQuotaType, ...fetchOptions } = options;
   const secrets = [token, ...knownSecrets].filter(Boolean);
+  const quotaType = requestContext.quotaType || optQuotaType || resolveEndpointQuotaType(apiPath);
+  const method = String(fetchOptions.method || "GET").toUpperCase();
+  const requestId = requestContext.requestId || randomUUID();
+  const attempt = Number.isInteger(requestContext.attempt) && requestContext.attempt > 0 ? requestContext.attempt : 1;
+  const account = requestContext.account || null;
+  const queue = requestContext.queue || defaultRequestQueue;
+  const logger = requestContext.logger || defaultRequestLogger;
+  const clock = requestContext.nowMs || (() => Date.now());
+  const timeoutMs = Number.isFinite(requestContext.timeoutMs) ? requestContext.timeoutMs : UPSTREAM_TIMEOUT_MS;
+  const reqParams = extractRequestParamsForLog(apiPath, fetchOptions, quotaType, secrets);
+  const bookingSecrets = extractBookingSecrets(fetchOptions, quotaType);
+  const safePath = redactSecrets(String(apiPath || ""), secrets);
+  const callerSignal = quotaType === "write" ? null : requestContext.callerSignal || currentCallerSignal();
+  const queueSignal = buildQueueSignal(callerSignal, fetchOptions.signal);
+
   // Additional fixed dictionary endpoints live under kmpadmin/kmpstock, and meeting assistant endpoints live under /alphameeting/.
   const url =
     apiPath.startsWith("/api/v1/") || apiPath.startsWith("/alphameeting/")
       ? `https://www.alphaengine.top${apiPath}`
       : `${API_BASE}${apiPath}`;
-  const response = await fetch(url, {
-    ...fetchOptions,
-    headers: {
-      Accept: "application/json, text/plain, */*",
-      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-      Authorization: `Bearer ${token}`,
-      Origin: "https://www.alphaengine.top",
-      Referer: "https://www.alphaengine.top/",
-      "User-Agent": `AlphaEngine-MCP/${VERSION}`,
-      ...(fetchOptions.body ? { "Content-Type": "application/json" } : {}),
-      ...(fetchOptions.headers || {}),
-    },
-    signal: fetchOptions.signal || AbortSignal.timeout(120000),
-  });
-  let responseText;
-  try {
-    responseText = await response.text();
-  } catch (readErr) {
-    const err = new Error(redactSecrets(`E_UPSTREAM_RESPONSE: HTTP ${response.status}, body read failed`, secrets));
-    err.httpStatus = response.status;
-    err.transportStatus = response.status;
-    err.cause = readErr;
-    throw err;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(responseText);
-  } catch {
-    const err = new Error(redactSecrets(`E_UPSTREAM_RESPONSE: HTTP ${response.status}, non-JSON response`, secrets));
-    err.httpStatus = response.status;
-    err.transportStatus = response.status;
-    throw err;
-  }
-  const bodyStatusCode = firstStatusCode(parsed?.status_code, parsed?.error?.status_code);
-  if (!response.ok || bodyStatusCode >= 400) {
-    const effectiveStatus = bodyStatusCode >= 400 ? bodyStatusCode : response.status;
-    const snippet = formatSanitizedErrorSnippet(parsed, secrets, 600);
-    const err = new Error(`E_UPSTREAM_HTTP: HTTP ${effectiveStatus}: ${snippet}`);
-    err.httpStatus = effectiveStatus;
-    err.transportStatus = response.status;
-    err.upstreamBody = sanitizeErrorValue(parsed, secrets);
-    throw err;
-  }
-  if (parsed?.success === false || (parsed?.code && ![0, 200, "0", "200"].includes(parsed.code))) {
-    const rawMsg = parsed.message || parsed.msg;
-    const snippet =
-      typeof rawMsg === "string" && rawMsg
-        ? redactSecrets(rawMsg, secrets).slice(0, 600)
-        : formatSanitizedErrorSnippet(parsed, secrets, 600);
-    const err = new Error(`E_UPSTREAM_API: ${snippet}`);
-    err.httpStatus = response.status;
-    err.transportStatus = response.status;
-    err.upstreamBody = sanitizeErrorValue(parsed, secrets);
-    throw err;
-  }
-  if (parsed && typeof parsed === "object") {
-    const structuredKind = classifyUpstreamError({
-      httpStatus: response.status,
-      transportStatus: response.status,
-      upstreamBody: parsed,
-    });
-    if (structuredKind !== "none") {
-      const snippet = formatSanitizedErrorSnippet(parsed, secrets, 600);
-      const err = new Error(`E_UPSTREAM_API: ${snippet}`);
-      err.httpStatus = response.status;
-      err.transportStatus = response.status;
-      err.upstreamBody = sanitizeErrorValue(parsed, secrets);
+
+  return queue.run(async (slot) => {
+    const dispatchedAtMs = clock();
+    let httpStatus = null;
+    let logged = false;
+
+    const writeLog = (fields) => {
+      logged = true;
+      const sanitizedFields = { ...fields };
+      if (quotaType === "write" && typeof sanitizedFields.error === "string") {
+        sanitizedFields.error = sanitizeBookingErrorForLog(sanitizedFields.error, {
+          secrets,
+          ...(bookingSecrets || {}),
+        });
+      }
+      logger.write(
+        {
+          ts: new Date(dispatchedAtMs).toISOString(),
+          request_id: requestId,
+          attempt,
+          account,
+          quota_type: quotaType,
+          method,
+          path: safePath,
+          ...(reqParams !== undefined ? { request: reqParams } : {}),
+          queue_ms: slot.queueMs,
+          duration_ms: Math.max(0, clock() - dispatchedAtMs),
+          http_status: httpStatus,
+          ...sanitizedFields,
+        },
+        secrets,
+      );
+    };
+
+    try {
+      const reqCounter = upstreamRequestCountStorage.getStore();
+      if (reqCounter) reqCounter.count += 1;
+      const response = await fetch(url, {
+        ...fetchOptions,
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+          Authorization: `Bearer ${token}`,
+          Origin: "https://www.alphaengine.top",
+          Referer: "https://www.alphaengine.top/",
+          "User-Agent": `AlphaEngine-MCP/${VERSION}`,
+          ...(fetchOptions.body ? { "Content-Type": "application/json" } : {}),
+          ...(fetchOptions.headers || {}),
+        },
+        signal: fetchOptions.signal || AbortSignal.timeout(timeoutMs),
+      });
+      httpStatus = response.status;
+      let responseText;
+      try {
+        responseText = await response.text();
+      } catch (readErr) {
+        const err = new Error(redactSecrets(`E_UPSTREAM_RESPONSE: HTTP ${response.status}, body read failed`, secrets));
+        err.httpStatus = response.status;
+        err.transportStatus = response.status;
+        err.cause = readErr;
+        writeLog({ ok: false, error_kind: classifyUpstreamError(err), error: formatNetworkErrorForLog(err, secrets) });
+        throw err;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        const err = new Error(redactSecrets(`E_UPSTREAM_RESPONSE: HTTP ${response.status}, non-JSON response`, secrets));
+        err.httpStatus = response.status;
+        err.transportStatus = response.status;
+        writeLog({
+          ok: false,
+          error_kind: classifyUpstreamError(err),
+          error: redactSecrets(responseText || err.message, secrets).slice(0, REQUEST_LOG_ERROR_MAX_CHARS),
+        });
+        throw err;
+      }
+      const bodyStatusCode = firstStatusCode(parsed?.status_code, parsed?.error?.status_code);
+      if (!response.ok || bodyStatusCode >= 400) {
+        const effectiveStatus = bodyStatusCode >= 400 ? bodyStatusCode : response.status;
+        const snippet = formatSanitizedErrorSnippet(parsed, secrets, 600);
+        const err = new Error(`E_UPSTREAM_HTTP: HTTP ${effectiveStatus}: ${snippet}`);
+        err.httpStatus = effectiveStatus;
+        err.transportStatus = response.status;
+        err.upstreamBody = sanitizeErrorValue(parsed, secrets);
+        writeLog({
+          ok: false,
+          error_kind: classifyUpstreamError(err),
+          error: formatSanitizedErrorSnippet(parsed, secrets, REQUEST_LOG_ERROR_MAX_CHARS),
+        });
+        throw err;
+      }
+      if (parsed?.success === false || (parsed?.code && ![0, 200, "0", "200"].includes(parsed.code))) {
+        const rawMsg = parsed.message || parsed.msg;
+        const snippet =
+          typeof rawMsg === "string" && rawMsg
+            ? redactSecrets(rawMsg, secrets).slice(0, 600)
+            : formatSanitizedErrorSnippet(parsed, secrets, 600);
+        const err = new Error(`E_UPSTREAM_API: ${snippet}`);
+        err.httpStatus = response.status;
+        err.transportStatus = response.status;
+        err.upstreamBody = sanitizeErrorValue(parsed, secrets);
+        writeLog({
+          ok: false,
+          error_kind: classifyUpstreamError(err),
+          error: formatSanitizedErrorSnippet(parsed, secrets, REQUEST_LOG_ERROR_MAX_CHARS),
+        });
+        throw err;
+      }
+      if (parsed && typeof parsed === "object") {
+        const structuredKind = classifyUpstreamError({
+          httpStatus: response.status,
+          transportStatus: response.status,
+          upstreamBody: parsed,
+        });
+        if (structuredKind !== "none") {
+          const snippet = formatSanitizedErrorSnippet(parsed, secrets, 600);
+          const err = new Error(`E_UPSTREAM_API: ${snippet}`);
+          err.httpStatus = response.status;
+          err.transportStatus = response.status;
+          err.upstreamBody = sanitizeErrorValue(parsed, secrets);
+          writeLog({
+            ok: false,
+            error_kind: structuredKind,
+            error: formatSanitizedErrorSnippet(parsed, secrets, REQUEST_LOG_ERROR_MAX_CHARS),
+          });
+          throw err;
+        }
+      }
+      const data = parsed?.data ?? parsed?.body ?? parsed;
+      writeLog({ ok: true, result_count: countResponseItems(data) });
+      return data;
+    } catch (err) {
+      if (!logged) {
+        writeLog({ ok: false, error_kind: classifyUpstreamError(err), error: formatNetworkErrorForLog(err, secrets) });
+      }
       throw err;
     }
-  }
-  return parsed?.data ?? parsed?.body ?? parsed;
+  }, { signal: queueSignal });
 }
 
 async function apiRequest(apiPath, options = {}, manager = defaultAccountManager) {
@@ -1536,7 +2027,7 @@ async function apiRequest(apiPath, options = {}, manager = defaultAccountManager
   const { allowFailover, preferredUserId, ...fetchOpts } = options;
   return manager.executeWithFailover(
     quotaType,
-    (token, _acc, secrets) => fetchWithToken(apiPath, fetchOpts, token, secrets),
+    (token, _acc, secrets, ctx) => fetchWithToken(apiPath, fetchOpts, token, secrets, ctx),
     { allowFailover, preferredUserId },
   );
 }
@@ -1874,7 +2365,6 @@ async function searchLibrary(args, request = apiRequest) {
   let seen = new Set();
   let mustFetchInitialPage = true;
   let distinctIds = [];
-  let upstreamPages = 0;
 
   if (parsedCursor.localToken) {
     const state = takeSearchCursorState(parsedCursor.localToken, signature);
@@ -1916,7 +2406,6 @@ async function searchLibrary(args, request = apiRequest) {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    upstreamPages += 1;
     const results = data?.results || data?.list || (Array.isArray(data) ? data : []);
     upstreamTotal ??= data?.total ?? results.length;
     for (const item of results) {
@@ -1969,7 +2458,6 @@ async function searchLibrary(args, request = apiRequest) {
     results: collected.map((item) => compactSearchResult(item, args.include_snippets)),
     cursor: nextCursor,
     has_more: hasMore,
-    upstream_pages_fetched: upstreamPages,
     pagination_note: "继续使用 cursor，直到 has_more=false；total_upstream 是上游匹配数，可能含被本地精确条件过滤的记录。",
     next_step: "对需要深入引用的结果调用 get_document(doc_id, offset, max_chars)。",
   };
@@ -2393,7 +2881,7 @@ async function getRecordingStatus(args, request = apiRequest, manager = defaultA
   const [counts, preview] =
     request === apiRequest
       ? await manager.executeWithFailover("search", (token, _acc, secrets, ctx) =>
-          runPair((apiPath, opts = {}) => fetchWithToken(apiPath, opts, token, secrets), ctx?.onAuthError),
+          runPair((apiPath, opts = {}) => fetchWithToken(apiPath, opts, token, secrets, ctx), ctx?.onAuthError),
         )
       : await runPair(request);
   return { meeting_scope: args.meeting_scope || "institution", counts, preview: safeMetadata(preview),
@@ -2788,8 +3276,17 @@ function sanitizeBookingErrorForLog(rawText, { secrets = [], link = "", note = "
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 3);
-  const allSecrets = [...secrets, link, note, ...noteParts, businessId].filter(Boolean);
-  let out = redactSecrets(String(rawText || ""), allSecrets);
+  // Sort longest first so a shorter booking line never leaves fragments of a longer line.
+  // Request bodies are JSON, so also match the escaped form of values with quotes or newlines.
+  const bookingParts = [link, note, ...noteParts, businessId]
+    .filter((s) => typeof s === "string" && s.length >= 3)
+    .flatMap((s) => [...new Set([s, JSON.stringify(s).slice(1, -1)])])
+    .sort((a, b) => b.length - a.length);
+  let out = redactSecrets(String(rawText || ""), [...secrets, ...bookingParts]);
+  // redactSecrets skips strings shorter than 8 chars; also strip short booking lines (topics, passcodes).
+  for (const part of bookingParts) {
+    out = out.split(part).join("[REDACTED]");
+  }
   // Strip ALL http(s) URLs down to hostname so even truncated URLs with query tokens never leak.
   out = out.replace(/https?:\/\/[^\s"',}\]]+/gi, (matchedUrl) => {
     try {
@@ -3690,24 +4187,21 @@ async function handleRpc(message) {
   if (method === "tools/call") {
     const tool = TOOLS[params?.name];
     if (!tool) return rpcError(id, -32601, `Tool not found: ${params?.name || ""}`);
-    try {
-      const result = await tool.call(params?.arguments || {});
+    const { result, error, count } = await withUpstreamRequestCount(() => tool.call(params?.arguments || {}));
+    if (error) {
+      const safeMsg = redactSecrets(String(error.message || error), defaultAccountManager.getKnownSecrets());
       return rpcSuccess(id, {
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        structuredContent: result,
-        isError: false,
-      });
-    } catch (error) {
-      return rpcSuccess(id, {
-        content: [
-          {
-            type: "text",
-            text: redactSecrets(String(error.message || error), defaultAccountManager.getKnownSecrets()),
-          },
-        ],
+        content: [{ type: "text", text: safeMsg }],
+        structuredContent: { ok: false, error: safeMsg, upstream_pages_fetched: count },
         isError: true,
       });
     }
+    const counted = { ...result, upstream_pages_fetched: count };
+    return rpcSuccess(id, {
+      content: [{ type: "text", text: JSON.stringify(counted) }],
+      structuredContent: counted,
+      isError: false,
+    });
   }
   return rpcError(id, -32601, `Method not found: ${method}`);
 }
@@ -3746,14 +4240,30 @@ function createHttpHandler(manager = defaultAccountManager) {
       if (request.method !== "POST" || request.url !== "/mcp") {
         return writeJson(response, 404, { error: "Not found" });
       }
-      const body = await readJsonBody(request);
-      if (Array.isArray(body)) {
-        const results = (await Promise.all(body.map(handleRpc))).filter(Boolean);
-        return writeJson(response, results.length ? 200 : 204, results.length ? results : null);
+      const abortController = new AbortController();
+      const onClose = () => {
+        if (!response.writableEnded) {
+          abortController.abort(new Error("E_CLIENT_DISCONNECTED: 调用方已断开连接"));
+        }
+      };
+      if (typeof response.once === "function") response.once("close", onClose);
+      try {
+        return await callerAbortStorage.run(abortController.signal, async () => {
+          const body = await readJsonBody(request);
+          if (Array.isArray(body)) {
+            const results = (await Promise.all(body.map(handleRpc))).filter(Boolean);
+            if (response.writableEnded || response.destroyed) return;
+            return writeJson(response, results.length ? 200 : 204, results.length ? results : null);
+          }
+          const result = await handleRpc(body);
+          if (response.writableEnded || response.destroyed) return;
+          return writeJson(response, result ? 200 : 204, result);
+        });
+      } finally {
+        if (typeof response.removeListener === "function") response.removeListener("close", onClose);
       }
-      const result = await handleRpc(body);
-      return writeJson(response, result ? 200 : 204, result);
     } catch (error) {
+      if (response.writableEnded || response.destroyed) return;
       return writeJson(response, 400, rpcError(null, -32700, String(error.message || error)));
     }
   };
@@ -3786,7 +4296,7 @@ function startStdio() {
 function isValidDocumentId(id) { return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/.test(id); }
 
 // Local ingestion reuses the authenticated reader; importing must not start a server.
-export { isValidDocumentId, fetchDocumentDetail, searchLibrary, listFilters, listRecordingTasks, getRecordingStatus, getRecordingTask,
+export { isValidDocumentId, fetchDocumentDetail, searchLibrary, withUpstreamRequestCount, listFilters, listRecordingTasks, getRecordingStatus, getRecordingTask,
   bookInstitutionMeeting, formatInstitutionMeetingContent, parseMeetingStartTime, parseMeetingLink, bookingTaskMatches,
   evaluateBookingConfirmation, buildBookingSnapshot, isUncertainWriteError, sanitizeBookingErrorForLog,
   createBookingDedupStore, defaultBookingDedupStateFile,
@@ -3794,7 +4304,8 @@ export { isValidDocumentId, fetchDocumentDetail, searchLibrary, listFilters, lis
   getDocument, extractImageUrlsFromHtml, getDocumentInfo, listAttachments, selectDocumentText, documentFileCandidates, extensionFor, compactSearchResult,
   documentMetadata, resultMatches, requireDatePair, TOOLS, handleRpc,
   createAccountManager, createMacOsKeychain, isValidKeychainAccount, quoteSecurityInteractiveArg,
-  classifyUpstreamError, isQuotaOrRateLimitError, resolveEndpointQuotaType, ENDPOINT_QUOTA_RULES,
+  createRequestQueue, createRequestLogger, resolveRequestLogDir, accountLogLabel,
+  classifyUpstreamError, resolveEndpointQuotaType, ENDPOINT_QUOTA_RULES,
   formatSanitizedErrorSnippet, sanitizeErrorValue, fetchWithToken, apiRequest, downloadDocument,
   authStatus, createHttpHandler, redactSecrets, sendDefaultOpsAlert };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

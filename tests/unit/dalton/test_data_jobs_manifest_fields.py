@@ -66,12 +66,15 @@ EXPECTED: dict[str, tuple[str, tuple[str, ...], str | None, bool]] = {
     "cn-intraday": ("none", (), None, False),
     "hk-momentum": ("none", (), None, False),
     "model-availability-watch": ("none", (), None, False),
+    "company-signals-collect-am": ("none", (), None, False),
+    "company-signals-collect-pm": ("none", (), None, False),
+    "company-signals-domains-weekly": ("none", (), None, False),
 }
 
 
 def test_manifest_fields_match_the_removed_name_tables() -> None:
     tasks = load_data_task_manifest().tasks
-    assert len(tasks) == 41
+    assert len(tasks) == 44
     assert {t.job_key for t in tasks} == set(EXPECTED)
     for task in tasks:
         payload_source, suffixes, evaluator_fn, bridge_command = EXPECTED[task.job_key]
