@@ -301,7 +301,12 @@ async def turn_identity_flags(
 
 
 async def thread_turn_identity(
-    thread_id: str, thread_meta: Mapping[str, Any], *, user_id: str, owner_id: str
+    thread_id: str,
+    thread_meta: Mapping[str, Any],
+    *,
+    user_id: str,
+    owner_id: str,
+    carried: str | None = None,
 ) -> Any:
     """Who a run outside a posted message acts as, with the thread's other senders counted."""
     from src.server.services.shared_workspaces.turn import TurnIdentity
@@ -314,7 +319,9 @@ async def thread_turn_identity(
         workspace_id=str(thread_meta.get("workspace_id") or "") or None,
         workspace=None,
     )
-    return await TurnIdentity.of(user_id, owner_id, multi_sender=checks, has_other_senders=others)
+    return await TurnIdentity.of(
+        user_id, owner_id, carried=carried, multi_sender=checks, has_other_senders=others
+    )
 
 
 async def should_disclose_duplicate_run(

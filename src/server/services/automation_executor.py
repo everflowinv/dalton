@@ -36,7 +36,7 @@ from src.server.services.automation_settlement import plan_message, publish_auto
 from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automation_handoff_job
 from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
-from src.server.services.shared_workspaces.turn import TurnIdentity, carried_recorded_as
+from src.server.services.shared_workspaces.turn import carried_recorded_as
 from src.server.services.turn_runtime import TurnRoute, turn_route
 from src.server.services.webhook_client import WebhookClient
 from src.observability.tracing import hash_id as _obs_hash_id, tracer as _otel_tracer
@@ -1177,6 +1177,10 @@ class AutomationExecutor:
             # BTM / persistence / Redis stream.
             firing.run_id = str(uuid4())
             firing.admitted = admission_known = False
+            # DALTON-HOOK(multi-sender): count prior senders on resumed automation threads
+            from src.dalton.sharing_hooks import thread_turn_identity
+            from src.server.database.conversation import get_thread_auth_meta
+            _auto_meta = await get_thread_auth_meta(firing.thread_id) or {}
             turn = astream_agent_workflow(
                 request=request,
                 thread_id=firing.thread_id,
@@ -1184,7 +1188,7 @@ class AutomationExecutor:
                 user_input=instruction,
                 user_id=user_id,
                 route=firing.route,
-                identity=await TurnIdentity.of(user_id, firing.route.owner_id, carried=recorded_as),
+                identity=await thread_turn_identity(firing.thread_id, _auto_meta, user_id=user_id, owner_id=firing.route.owner_id, carried=recorded_as),  # DALTON-HOOK(multi-sender)
                 is_byok=has_byok,
                 from_server=True,
                 steerable=False,

@@ -50,7 +50,7 @@ from harness.agent.middleware.runtime_context.durable import (
     update_text,
 )
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
-from harness.agent.middleware.runtime_context.personal_rows import strip_personal_update_text  # DALTON-HOOK(multi-sender)
+from src.dalton.multi_sender_memory import strip_personal_update_text  # DALTON-HOOK(multi-sender)
 from harness.agent.middleware.runtime_context.turn import (
     LAST_STEP_ROW_KIND,
     MARKET_WATCH_KEPT_SINCE,

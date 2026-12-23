@@ -55,12 +55,7 @@ from harness.agent.middleware.runtime_context.durable import (
     messages_in_view,
     rows_in_view,
 )
-from harness.agent.middleware.thinking_binding import (
-    UNSENT_THINKING_KEY,  # DALTON-HOOK(multi-sender)
-    _left_out_when_invalid,  # DALTON-HOOK(multi-sender)
-    holds_bound_thinking,
-)
-from harness.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN  # DALTON-HOOK(multi-sender)
+from harness.agent.middleware.thinking_binding import holds_bound_thinking
 from harness.agent.middleware.runtime_context.epoch import (
     MEMORY_TIERS,
     OTHER_COMPUTERS,
@@ -396,11 +391,8 @@ class BaselineContextMiddleware(AgentMiddleware):
                     advanced.reason, advanced.epoch, thread_id, agent,
                 )
             written: dict[str, Any] = {STATE_BASELINE: advanced.to_state()}
-            if advanced.reason == "shared" and not self._subagent:  # DALTON-HOOK(multi-sender)
-                written[STATE_SYSTEM_PIN] = {}
-                invalidated = {m.id for m in (state_get(state, "messages") or ()) if getattr(m, "id", None) and _left_out_when_invalid(m)}
-                if invalidated:
-                    written[UNSENT_THINKING_KEY] = invalidated
+            from src.dalton.multi_sender_memory import switch_state_update  # DALTON-HOOK(multi-sender)
+            written.update(switch_state_update(state, shared=self._shared))  # DALTON-HOOK(multi-sender)
             if rows:
                 # No ids: the Pregel path stamps them, and minting one here
                 # would re-roll a different uuid on every replay.
@@ -670,6 +662,8 @@ class BaselineContextMiddleware(AgentMiddleware):
             )
 
         for tier in MEMORY_TIERS:
+            if self._shared and tier == "user":  # DALTON-HOOK(multi-sender)
+                continue
             entry = epoch.memory.get(tier)
             if entry is None:
                 continue

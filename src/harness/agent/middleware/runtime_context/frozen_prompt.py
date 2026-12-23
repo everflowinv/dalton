@@ -55,7 +55,7 @@ from harness.agent.middleware.runtime_context.state import (
     state_get,
 )
 from harness.agent.middleware.model_resilience import answering_as_fallback, answering_for
-from harness.agent.middleware.thinking_binding import binds_reasoning, holds_bound_thinking
+from harness.agent.middleware.thinking_binding import binds_reasoning, holds_bound_thinking, without_thinking  # DALTON-HOOK(multi-sender)
 from harness.agent.prompts import release
 
 logger = logging.getLogger(__name__)
@@ -257,6 +257,10 @@ class SystemPinMiddleware(AgentMiddleware):
 
     state_schema = SystemPinState
 
+    def __init__(self, *, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
+        super().__init__()
+        self._shared = shared
+
     def wrap_model_call(
         self,
         request: ModelRequest,
@@ -270,6 +274,11 @@ class SystemPinMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse | ExtendedModelResponse:
+        # DALTON-HOOK(multi-sender): ignore old personal pin & strip bound thinking when switching to shared between turns
+        from src.dalton.multi_sender_memory import bound_thinking_ids_in_view, is_switching_to_shared
+        state = getattr(request, "state", None)
+        if is_switching_to_shared(state, self._shared):
+            return await handler(request.override(messages=without_thinking(request.messages, bound_thinking_ids_in_view(state))))
         try:
             pinned, update, change = _pin(request)
         except Exception:  # noqa: BLE001 - the stack's message is still a whole one

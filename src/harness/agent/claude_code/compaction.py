@@ -401,6 +401,9 @@ class CompactionRules:
         session is compacted. Only on a session whose newest cache entries
         live an hour, under the threshold, where the CLI compacts at its next
         request anyway."""
+        from src.dalton.multi_sender_memory import claude_session_needs_reset  # DALTON-HOOK(multi-sender)
+        if claude_session_needs_reset(records, shared=self.shared):  # DALTON-HOOK(multi-sender)
+            return False, "session_reset"
         if not records.get("pinned") or not self.threshold:
             return False, "off"
         entries = records.get("entries") or []

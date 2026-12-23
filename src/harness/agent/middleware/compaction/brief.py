@@ -85,7 +85,7 @@ class BriefState(TypedDict):
     _handoff_brief: Annotated[NotRequired[HandOffBrief | None], PrivateStateAttr]
 
 
-def brief_due(messages: Sequence[BaseMessage]) -> str | None:
+def brief_due(messages: Sequence[BaseMessage], *, force: bool = False) -> str | None:  # DALTON-HOOK(multi-sender)
     """The id of the message a Claude Code turn's brief has to end on: the
     thread's last reply, when another model wrote it, else, with no reply
     left, the summary the thread opens on, which only another model's
@@ -93,7 +93,7 @@ def brief_due(messages: Sequence[BaseMessage]) -> str | None:
     wrote that reply, or there is neither."""
     if (at := last_reply_index(messages)) is None:
         return _anchor(messages, 0) if messages and is_summary_message(messages[0]) else None
-    return _anchor(messages, at) if another_model_replied_last(messages) else None
+    return _anchor(messages, at) if force or another_model_replied_last(messages) else None  # DALTON-HOOK(multi-sender)
 
 
 def _anchor(messages: Sequence[BaseMessage], at: int) -> str:
@@ -128,10 +128,10 @@ def brief_cut(messages: Sequence[BaseMessage]) -> int:
     return end
 
 
-def stored_brief(values: Mapping[str, Any]) -> HandOffBrief | None:
+def stored_brief(values: Mapping[str, Any], *, force: bool = False) -> HandOffBrief | None:  # DALTON-HOOK(multi-sender)
     """The brief ``values`` keep, while it ends on the reply one is due for."""
     brief = values.get(BRIEF_KEY)
-    due = brief_due(values.get("messages") or [])
+    due = brief_due(values.get("messages") or [], force=force)  # DALTON-HOOK(multi-sender)
     return brief if due and brief and brief["through"] == due else None
 
 
