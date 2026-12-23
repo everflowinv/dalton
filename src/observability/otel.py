@@ -212,7 +212,7 @@ def _instrumentor_installers() -> dict[str, callable]:
             HTTPXClientInstrumentor,
         )
 
-        # The model SDKs (OpenAI, Anthropic, google-genai) send on httpx2, and
+        # The OpenAI and google-genai SDKs send on httpx2, Anthropic on httpx, and
         # each instrumentor sees only its own library's clients.
         for instrumentor in (HTTPXClientInstrumentor, HTTPX2ClientInstrumentor):
             instrumentor().instrument(

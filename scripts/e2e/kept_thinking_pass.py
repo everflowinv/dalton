@@ -304,7 +304,7 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
 def _recorder():
     """A Wire that records every request the project's clients send, and the
     HTTP body each went out with (what the SDK serialized)."""
-    import httpx2
+    import httpx
     from langchain_anthropic import ChatAnthropic
 
     from tests.unit.harness.agent.prefix_stability import Wire
@@ -312,7 +312,7 @@ def _recorder():
     sent = Wire()
     sent.answers = []
     acreate = ChatAnthropic._acreate
-    send = httpx2.AsyncClient.send
+    send = httpx.AsyncClient.send
 
     async def recording(model, payload):
         sent.payloads.append(json.loads(json.dumps(payload, default=str)))
@@ -328,7 +328,7 @@ def _recorder():
         return response
 
     ChatAnthropic._acreate = recording
-    httpx2.AsyncClient.send = sending
+    httpx.AsyncClient.send = sending
     return sent
 
 

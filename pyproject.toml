@@ -24,10 +24,11 @@ dependencies = [
     "langchain-openai>=1.8.11",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
     "openai>=3.74.1",
-    "langchain-anthropic>=1.9.3",
-    # Ceiling: 2.x sends an API key as ``Authorization: Bearer``, where 1.x sends
-    # ``X-Api-Key``, the header every Anthropic-compatible host here is known to take.
-    "anthropic>=1.17.0,<2",
+    # DALTON-HOOK(claude-sdk-hold): held below upstream's anthropic 2.x and
+    # langchain-anthropic 1.9. With those, subscription sign-in is refused for
+    # Claude Opus 5.5 and Fable 5.2 ("Claude Code version too old").
+    "langchain-anthropic>=1.7.11,<1.8",
+    "anthropic>=0.120.2,<1",
     "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
     "langchain-openrouter>=0.2.9",
