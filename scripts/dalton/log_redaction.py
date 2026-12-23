@@ -134,10 +134,10 @@ STDERR_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 # prefix visible (it names the route) and lose the token.
 MCP_PATH_RE = re.compile(r"/mcp/[^/\s\"'?&#]+")
 
-# /wsfiles/g/<grant>/... — a file grant (``v1.<workspace>.<exp>.<sig>``) is a
+# /wsfiles/g/<grant>/... and /drive-pages/<grant>/... — a file grant (``v1.<workspace>.<exp>.<sig>``) is a
 # bearer credential in the path; its dots keep it out of the generic
 # long-string pattern, so it gets its own rule (sync3 B9 review).
-WSFILES_GRANT_PATH_RE = re.compile(r"/wsfiles/g/[^/\s\"'?&#]+")
+WSFILES_GRANT_PATH_RE = re.compile(r"/(wsfiles/g|drive-pages)/[^/\s\"'?&#]+")
 
 # AWS access-key ids and Slack bot/user tokens (fixed-shape, no key name
 # beside them, so the key-value patterns never see them).
@@ -146,7 +146,7 @@ SLACK_TOKEN_RE = re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{8,}\b")
 
 _EXPORT_EXTRA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (MCP_PATH_RE, "/mcp/<redacted>"),
-    (WSFILES_GRANT_PATH_RE, "/wsfiles/g/<redacted>"),
+    (WSFILES_GRANT_PATH_RE, r"/\1/<redacted>"),
     (AWS_KEY_ID_RE, "[REDACTED]"),
     (SLACK_TOKEN_RE, "[REDACTED]"),
 )
@@ -220,7 +220,7 @@ def sanitize_log_path(raw_path: object, *, max_len: int = 200) -> str:
     text = FAILURE_LOG_URL_RE.sub(lambda m: redact_url_query(m.group(0)), text)
     text = FAILURE_LOG_QUERY_PAIR_RE.sub(lambda m: m.group(1) + "…", text)
     text = MCP_PATH_RE.sub("/mcp/<redacted>", text)
-    text = WSFILES_GRANT_PATH_RE.sub("/wsfiles/g/<redacted>", text)
+    text = WSFILES_GRANT_PATH_RE.sub(r"/\1/<redacted>", text)
     text = FAILURE_LOG_EMAIL_RE.sub("[REDACTED]", text)
     text = FAILURE_LOG_PHONE_RE.sub("[REDACTED]", text)
     for pattern, replacement in _PATH_TOKEN_PATTERNS:

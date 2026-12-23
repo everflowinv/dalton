@@ -9,7 +9,7 @@ import {
 } from 'react';
 import * as z from 'zod/mini';
 import { useUser } from '@/hooks/useUser';
-import type { ComposerDraft, ComposerSend, QuoteMention } from '@/components/ui/chat-input.types';
+import type { ComposerDraft, ComposerSend, QuoteMention, ReturnedDraft } from '@/components/ui/chat-input.types';
 import { draftContentKey, flushDrafts, readDraft, scheduleDraftSave } from '@/lib/composerDrafts';
 import { storageUser } from '@/lib/userStorage';
 
@@ -1161,7 +1161,7 @@ export function filterUnsentForGiveBack<T extends ParkedUnsentEntry>(unsent: rea
 }
 
 /** Merges a returned `ComposerDraft` onto any draft already queued for the composer. */
-export function mergeComposerDrafts(prev: ComposerDraft | null, next: ComposerDraft): ComposerDraft {
+export function mergeComposerDrafts(prev: ReturnedDraft | null, next: ReturnedDraft): ReturnedDraft {
   if (!prev) return next;
   return {
     text: [prev.text, next.text].filter(Boolean).join('\n'),
@@ -1194,7 +1194,7 @@ export function settleDroppedParkedSends(
     setReturnedDraft,
   }: {
     returnDraft: boolean;
-    setReturnedDraft: Dispatch<SetStateAction<ComposerDraft | null>>;
+    setReturnedDraft: Dispatch<SetStateAction<ReturnedDraft | null>>;
   },
 ): void {
   if (queued) {

@@ -102,17 +102,18 @@ function refusedBefore(m: MessageRecord, turn: number): boolean {
 }
 
 /**
- * The row a replayed turn opens with, or null for empty content and HITL
- * resume pairs. A system query, a report-back's invocation, is written for
- * the model: it shows only as the label naming what it reports, and stays
- * hidden when the row names nothing (an older row, or a share's replay). A
- * price alert or a wakeup that woke the agent is written for the model too,
- * and heads its turn as its row, which still draws when it names nothing.
+ * The row a replayed turn opens with, or null for a HITL resume pair and a
+ * message with no words and no card (`carries`). A system query, a
+ * report-back's invocation, is written for the model: it shows only as the
+ * label naming what it reports, and stays hidden when the row names nothing
+ * (an older row, or a share's replay). A price alert or a wakeup that woke
+ * the agent is written for the model too, and heads its turn as its row,
+ * which still draws when it names nothing.
  * A type this build does not know is written for the model as well, so its
  * row is a fixed label with the text behind the expander.
  */
 // DALTON-HOOK(chat-large-upload): accept opensHidden to distinguish onboarding kickoffs from file-only turns
-function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, timestamp: Date, opensHidden = false): MessageRecord | null {
+function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, carries: boolean, timestamp: Date, opensHidden = false): MessageRecord | null {
   // Deterministic id keyed only on pairIndex (the server-side turn_index,
   // unique per turn). Earlier code suffixed `Date.now()` here as
   // speculative collision defense, but that made the same logical bubble
@@ -146,9 +147,9 @@ function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string, tim
   // DALTON-HOOK(chat-large-upload): keep explicit onboarding kickoffs hidden while rendering file-only user turns
   if (opensHidden) return null;
   const attachments = normalizeAttachments(event.metadata?.attachments);
-  if (!text && !attachments) return null;
+  if (!text && !attachments && !carries) return null;
   const row: MessageRecord = {
-    id, role: 'user', content: event.content, contentType: 'text', timestamp,
+    id, role: 'user', content: event.content ?? '', contentType: 'text', timestamp,
     isStreaming: false, isHistory: true, turnIndex: pairIndex,
     ...(attachments ? { attachments } : {}),
   };
@@ -229,6 +230,11 @@ export function handleHistoryUserMessage({
       return entry?.type === 'skills' && entry.name === 'onboarding';
     });
 
+  const { attachments, widget_contexts, chart_selections } = event.metadata ?? {};
+  // A card can be the whole message.
+  // DALTON-HOOK(chat-large-upload): so can a file
+  const carries = (Array.isArray(widget_contexts) && widget_contexts.length > 0) || !!normalizeAttachments(attachments);
+
   // An answer to a pause (an approval, a question) runs as a turn with no
   // words of its own, which names the pauses it answered.
   const resumesPause = !messageContent && !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
@@ -244,7 +250,7 @@ export function handleHistoryUserMessage({
   const matchText = openerMatchText(messageContent, artifactComments);
 
   // Check if this message was recently sent (to avoid duplicates)
-  const isDuplicate = messageContent && recentlySentTracker.isRecentlySent(matchText);
+  const isDuplicate = (messageContent || carries) && recentlySentTracker.isRecentlySent(matchText);
 
   // A turn a stream is still writing keeps its live bubbles, and the replay
   // maps onto them. Any other copy on screen gives way to the replay's below.
@@ -274,12 +280,11 @@ export function handleHistoryUserMessage({
   }
 
   // DALTON-HOOK(chat-large-upload): pass opensHidden and normalize persisted attachments
-  const userMessage = turnOpenerRow(event, pairIndex, messageContent, time.timestamp, opensHidden);
+  const userMessage = turnOpenerRow(event, pairIndex, messageContent, carries, time.timestamp, opensHidden);
   if (userMessage) {
     if (replayRunId) userMessage.replayRunId = replayRunId;
     if (time.timestampEstimated) userMessage.timestampEstimated = true;
-    const { widget_contexts, chart_selections } = event.metadata ?? {};
-    const normalized = normalizeAttachments(event.metadata?.attachments);
+    const normalized = normalizeAttachments(attachments);
     if (normalized) userMessage.attachments = normalized;
     if (Array.isArray(widget_contexts) && widget_contexts.length) userMessage.widgetSnapshots = widget_contexts;
     if (Array.isArray(chart_selections) && chart_selections.length) userMessage.chartSelections = chart_selections;

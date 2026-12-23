@@ -21,6 +21,8 @@ from fastapi import FastAPI, HTTPException
 import httpx
 import pytest
 
+from harness.agent.claude_code.mid_turn import mid_turn_messages
+from harness.agent.middleware.steering import _steering_message
 from harness.core.paths import WorkspaceLayout
 from harness.core.project_context import ProjectContext
 from harness.core.sandbox.sandbox import Sandbox
@@ -7135,8 +7137,12 @@ async def test_staged_attachment_steer_end_to_end_reaches_model(upload_env, tmp_
         model_reminder=reminder,
         attachments=attachments,
     )
-    assert "Inspect this steered chart" in offer.content
-    assert "work/uploads/" in offer.content
+    assert offer.content == "Inspect this steered chart"
+    assert "work/uploads/" in offer.attached
+    # Claude Code reads the words and what is beside them from the same record.
+    message, _ = _steering_message([offer], "run-steer-1", 0.0)
+    assert "work/uploads/" in message.text
+    assert "work/uploads/" in mid_turn_messages(message)[0]
     assert offer.shown["attachments"] == attachments
 
 
@@ -7705,3 +7711,19 @@ async def test_cancelled_thread_result_is_not_held_by_the_traceback() -> None:
             assert tb.tb_frame.f_locals.get("task") is None
             assert tb.tb_frame.f_locals.get("result") is None
         tb = tb.tb_next
+
+
+def test_a_listed_or_failed_steer_keeps_a_cards_text_and_leaves_its_raw_data():
+    """DALTON-HOOK(chat-large-upload): only the sender's own give-back carries what a card was made from."""
+    from src.server.database.runs import steers as steers_db
+    from src.server.services.history.replay import items
+
+    card = {"widget_id": "w1", "text": "picked 2024", "data": {"rows": [1, 2]}}
+    bare = {"widget_id": "w2", "data": {"rows": [3]}}
+    row = {"hook_outbox_id": "j1", "payload": {"content": "", "request_key": "k", "widget_contexts": [card, bare]}}
+
+    shown = [{"widget_id": "w1", "text": "picked 2024"}, bare]
+    assert steers_db._listed_entry(row)["widget_contexts"] == shown
+    assert steers_db._returned_entry(row)["widget_contexts"] == [card, bare]
+    failed = items._failed_steer_item("t1", steers_db._failed_steer_entry(row))
+    assert failed["data"]["widget_contexts"] == shown

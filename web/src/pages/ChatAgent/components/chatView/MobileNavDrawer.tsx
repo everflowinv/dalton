@@ -10,7 +10,8 @@ import NavDisplayOptions from '../NavDisplayOptions';
 import { useNavTreeProps } from '../../hooks/useNavTreeProps';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import type { NavWorkspace } from '../../hooks/useNavigationData';
-import { useBotsLead } from '../bots/useBotsLead';
+import { NavSectionHeader } from '../NavSection';
+import { useNavLead } from '../useNavLead';
 // DALTON-HOOK(mobile-web): mount Dalton coverage tree & team shared workspaces in the mobile drawer
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -108,9 +109,7 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
     </>
   ), [onMinimize, t]);
 
-  // The drawer has no section headers of its own, so with bots on it names
-  // both groups: Bots on top, then the workspaces.
-  const lead = useBotsLead(WORKSPACES_TITLE, threadId, onMinimize);
+  const lead = useNavLead(WORKSPACES_TITLE, threadId, onMinimize);
 
   // DALTON-HOOK(workspace-share-entry): close the drawer (and unmount any portaled modal inside NavigationPanel) when the cached ChatView loses active state
   const open = visible && isActive;
@@ -206,11 +205,7 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
 
 function WorkspacesTitle() {
   const { t } = useTranslation();
-  return (
-    <div className="sidebar-section-header is-sticky-foot">
-      <h2 className="sidebar-section-title is-static">{t('sidebar.workspaces')}</h2>
-    </div>
-  );
+  return <NavSectionHeader section="workspaces" title={t('sidebar.workspaces')} foot />;
 }
 
 // One element, so the lead it heads keeps its identity across renders.

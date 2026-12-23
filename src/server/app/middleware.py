@@ -136,6 +136,7 @@ def _gzip_exempt(path: str) -> bool:
     return (
         path.endswith("/files/download")
         or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
+        or path.startswith("/api/v1/drive-pages/")
         or path.startswith(f"{LIVEFS_PREFIX}/")
         or path.startswith(_pack_gzip_exempt)
     )
@@ -158,7 +159,7 @@ class _SelectiveGZip(GZipMiddleware):
 # DALTON-HOOK(external-share-guard): exclude session-bound `t1.` member grants from URL-credential
 # CORS so trusted frontend origins pass `Authorization` preflight while `tf1.`/public iframes keep `*`.
 _URL_CREDENTIAL_ROUTES = re.compile(
-    r"/api/v1/(?:wsfiles/g/|artifacts/g/|dalton/monitors/(?:g|public)/|public/shared/(?!t1\.)[^/]+/files/serve/)"
+    r"/api/v1/(?:wsfiles/g/|artifacts/g/|drive-pages/|dalton/monitors/(?:g|public)/|public/shared/(?!t1\.)[^/]+/files/serve/)"
 )
 _SERVE_GRANT_ROUTE = re.compile(r"/api/v1/public/shared/tf1\.[^/]+/files/serve/")
 

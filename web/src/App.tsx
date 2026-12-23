@@ -53,6 +53,7 @@ import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
 import { appSectionOf, openingPathFor } from './lib/appRoutes';
+import { publicSharePath } from './lib/sharedLinks';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
@@ -553,8 +554,18 @@ function AppearanceSync() {
   return null;
 }
 
+/** Where an app address goes signed out: the entry, but a shared link opened
+ *  in the app still has a public page, so its address passed on still opens.
+ *  Someone who was signed in here (`left`) goes to the entry from there too. */
+function SignedOutRedirect({ left, entry }: { left: boolean; entry: string }) {
+  const shared = publicSharePath(useLocation());
+  return <Navigate to={(!left && shared) || entry} replace />;
+}
+
 function App() {
   const { isLoggedIn, isInitialized, userId, needsBootstrap } = useAuth(); // DALTON-HOOK(standalone-core): route unbootstrapped local deployments to /setup/admin
+  const [wasLoggedIn, setWasLoggedIn] = useState(isLoggedIn);
+  if (isLoggedIn && !wasLoggedIn) setWasLoggedIn(true);
   useFinderSync(isInitialized, isLoggedIn ? userId : null);
   const packPublicRoutes = usePackPublicRoutes();
   // DALTON-HOOK(channel-links): preserve validated in-app deep link (?redirect=) across login redirect
@@ -708,7 +719,7 @@ function App() {
       {packPublicRoutes}
       <Route path="/*" element={
         /* DALTON-HOOK(standalone-core): redirect unauthenticated users to bootstrap or login target */
-        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={unauthenticatedTarget} replace />
+        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <SignedOutRedirect left={wasLoggedIn || !!needsBootstrap} entry={unauthenticatedTarget} />
       } />
     </Routes>
     </AriaLocale>

@@ -98,6 +98,8 @@ _API_PROTECTED_PREFIXES: tuple[str, ...] = (
     "/api/v1/dalton/monitors/g/",
     "/api/v1/dalton/monitors/public/",
     "/api/v1/share-links/",
+    "/api/v1/shared-with-me/",
+    "/api/v1/drive-pages/",
     "/api/v1/pairings/",
     "/api/v1/attachments",
     "/api/v1/dalton/chat-uploads",
@@ -148,7 +150,7 @@ _INLINE_URL_RE = re.compile(
 
 _API_REL_URL_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])(?:"
-    r"/api/v1/(?:threads|public/shared|workspaces|wsfiles|artifacts|dalton/monitors/(?:g|public)|share-links|pairings|attachments|dalton/chat-uploads)[^\s<>\"'`)\]}（）「」『』【】，《》。；：！？]*"
+    r"/api/v1/(?:threads|public/shared|workspaces|wsfiles|artifacts|dalton/monitors/(?:g|public)|share-links|shared-with-me|drive-pages|pairings|attachments|dalton/chat-uploads)[^\s<>\"'`)\]}（）「」『』【】，《》。；：！？]*"
     r"|__wsref__/[^\s<>\"'`)\]}（）「」『』【】，《》。；：！？]*"
     r"|/?(?:" + "|".join(map(re.escape, _STORAGE_SENSITIVE_SEGMENTS)) + r")/[^\s<>\"'`)\]}（）「」『』【】，《》。；：！？]*"
     r")",

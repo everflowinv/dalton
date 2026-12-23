@@ -158,6 +158,24 @@ async def test_d093_upgrade_backfill_switch_and_downgrade(
             assert updated[ws_normal_ro] is True
             assert updated[ws_normal_rw] is False
 
+            # d095 drops the old level columns and its downgrade restores them from ``shared``
+            def _levels() -> dict[str, dict[str, object]]:
+                with psycopg.connect(iso_dsn, autocommit=True, row_factory=dict_row) as conn:
+                    rows = conn.execute(
+                        "SELECT * FROM dalton_workspace_sharing WHERE workspace_id = ANY(%s::uuid[])",
+                        ([ws_normal_ro, ws_normal_rw],),
+                    ).fetchall()
+                return {str(r["workspace_id"]): r for r in rows}
+
+            await asyncio.to_thread(command.upgrade, dalton_cfg, "d095")
+            dropped = _levels()
+            assert not {"web_access", "cos_access"} & set(dropped[ws_normal_ro])
+            assert (dropped[ws_normal_ro]["shared"], dropped[ws_normal_rw]["shared"]) == (True, False)
+            await asyncio.to_thread(command.downgrade, dalton_cfg, "d093")
+            restored = _levels()
+            assert restored[ws_normal_ro]["web_access"] == "rw"
+            assert restored[ws_normal_rw]["web_access"] == "hidden"
+
             # Downgrade d093 -> d092 drops the column cleanly
             await asyncio.to_thread(command.downgrade, dalton_cfg, "d092")
             with psycopg.connect(iso_dsn, autocommit=True) as conn:

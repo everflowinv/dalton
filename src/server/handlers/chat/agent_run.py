@@ -497,6 +497,7 @@ async def astream_agent_workflow(
                 # Who wrote this send, fixed now: the turn it opens and the steer
                 # it may become both name them by it.
                 written_by = await identity.message_sender(request)
+                widget_ctxs = parse_widget_contexts(request.additional_context)
                 # Admit a fresh turn, steer the running one, or 409 — see
                 # ``wait_or_steer``; who may steer at all is ``steer_allowed``.
                 # DALTON-HOOK(chat-large-upload): carry full ordered attachments and claim key on steers
@@ -519,6 +520,7 @@ async def astream_agent_workflow(
                         request, dispatched=dispatched, steerable=steerable
                     ),
                     artifact_comments=request.artifact_comments,
+                    widget_contexts=serialize_widget_contexts_for_metadata(widget_ctxs),
                     shared=identity.checks_senders,  # DALTON-HOOK(multi-sender)
                     written_by=written_by,
                     checked_computer_id=request.checked_computer_id,
@@ -730,7 +732,6 @@ async def astream_agent_workflow(
                 turn_attachments = TurnAttachments()
                 # The history's entries and the files they were built from.
                 attachment_history: tuple[list, list] | None = None
-                widget_ctxs = parse_widget_contexts(request.additional_context)
                 pack_added = pack_context.read(request)
                 if request.additional_context and not request.hitl_response:
                     # Resolved once, for this user, before anything reads them; a

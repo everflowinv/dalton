@@ -672,6 +672,10 @@ export interface SharedArtifactVisitorMetadata {
   folders_dropped?: number;
   /** The Drive the viewer can open the file in, by its space's folder. */
   drive?: { space: string; path: string };
+  /** The shared workspace the viewer is in and can open the file in. */
+  workspace?: { id: string; path: string };
+  /** DALTON-HOOK(monitors): false for a document shared with colleagues, which the link's Save a copy does not open. */
+  copyable?: boolean;
 }
 
 export type SharedArtifactMetadata = SharedArtifactOwnerMetadata | SharedArtifactVisitorMetadata;

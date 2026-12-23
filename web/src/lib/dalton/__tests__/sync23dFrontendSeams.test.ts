@@ -11,7 +11,7 @@ import {
   settleDroppedParkedSends,
   type UseComposerDraftResult,
 } from '@/lib/dalton/chatDrafts';
-import type { ComposerDraft, ComposerSend, ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { ComposerDraft, ComposerSend, ReadyAttachment, ReturnedDraft } from '@/components/ui/chat-input.types';
 
 vi.mock('@/pages/ChatAgent/utils/attachmentUpload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/attachmentUpload')>()),
@@ -118,8 +118,8 @@ describe('sync23d frontend seams', () => {
       ],
       commands: [],
     };
-    let returned: ComposerDraft | null = null;
-    const setReturnedDraft = (action: ComposerDraft | null | ((prev: ComposerDraft | null) => ComposerDraft | null)) => {
+    let returned: ReturnedDraft | null = null;
+    const setReturnedDraft = (action: ReturnedDraft | null | ((prev: ReturnedDraft | null) => ReturnedDraft | null)) => {
       returned = typeof action === 'function' ? action(returned) : action;
     };
     const onReturnedUnsent = vi.fn();

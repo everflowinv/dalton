@@ -9,6 +9,7 @@ import {
   isDeliveredNotice, isDeliveredReport, isDeliveredSteer,
   type DeliveredReport, type DeliveredSteer, type SteeringDeliveredEntry,
 } from '@/types/sse';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { deliveredNoticeRow } from '../wakeupEvents';
 import { reportRow, senderProvenance } from '../provenance';
 import { readArtifactCommentsShown } from '../../components/artifactComments/artifactCommentSend';
@@ -72,10 +73,11 @@ export function deliveredEntryRow(
       ...(turnIndex !== undefined ? { turnIndex } : {}),
     });
   }
-  // A comment send's note may be empty: its comments are the message.
+  // A comment send's note may be empty, its comments being the message; so may
+  // the words of one that is its card.
   // DALTON-HOOK(chat-large-upload): render file-only steers and normalize verified attachment metadata
   const attachments = normalizeAttachments(entry.attachments);
-  if (!entry.content && !entry.artifact_comments && !attachments) return null;
+  if (!entry.content && !entry.artifact_comments && !attachments && !entry.widget_contexts?.length) return null;
   const provenance = senderProvenance({ origin: entry.origin, platform: entry.platform });
   return {
     id: rowId('user'),
@@ -93,6 +95,7 @@ export function deliveredEntryRow(
     ...(entry.request_key ? { requestKey: entry.request_key } : {}),
     ...(entry.artifact_comments ? { artifactComments: entry.artifact_comments } : {}),
     ...(attachments ? { attachments } : {}),
+    ...(entry.widget_contexts?.length ? { widgetSnapshots: entry.widget_contexts } : {}),
   };
 }
 
@@ -275,7 +278,8 @@ export function failedSteerRow(
     : undefined;
   const content = shownComments ? shownComments.note : String(event.content ?? '');
   const attachments = normalizeAttachments(event.attachments);
-  if (!content && !shownComments && !attachments) return null;
+  const cards = Array.isArray(event.widget_contexts) ? event.widget_contexts as WidgetContextSnapshot[] : [];
+  if (!content && !shownComments && !attachments && !cards.length) return null;
   const rawTs = event.timestamp;
   const timestamp = typeof rawTs === 'number'
     ? new Date(rawTs * 1000)
@@ -300,6 +304,7 @@ export function failedSteerRow(
     ...(requestKey ? { requestKey } : {}),
     ...(shownComments ? { artifactComments: shownComments } : {}),
     ...(attachments ? { attachments } : {}),
+    ...(cards.length ? { widgetSnapshots: cards } : {}),
   };
 }
 

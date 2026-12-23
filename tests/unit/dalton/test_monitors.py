@@ -430,7 +430,7 @@ async def test_checklist_3_public_downgrade_unshares_and_invalidates_old_grant(
         artifact=_make_artifact(shared_at=shared_state["shared_at"], revision=2),
     )
     with pytest.raises(HTTPException) as exc_public:
-        await public_app._latest_shared_version(unshared_link.artifact)
+        await public_app.latest_shared_version(unshared_link.artifact)
     assert exc_public.value.status_code == 404
 
     # Old grant (acl_revision=1) is immediately rejected (403) against downgraded monitor (acl_revision=2)

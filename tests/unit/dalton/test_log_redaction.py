@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone, timedelta
@@ -570,3 +571,34 @@ def test_export_script_hands_docker_rfc3339_with_local_offset(
     assert "since: 2026-10-27 09:00" in header
     assert "stdout line" in header
     assert "stderr line" in header
+
+
+def test_a_drive_page_grant_and_an_in_app_share_code_are_redacted():
+    from log_redaction import sanitize_log_path
+    from src.dalton.log_redaction import redact_dalton_log_text
+
+    assert sanitize_log_path("/api/v1/drive-pages/d1.GRANT.s3cret/Q3/a.html") == (
+        "/api/v1/drive-pages/<redacted>/Q3/a.html"
+    )
+    assert "Tok3nCode" not in redact_dalton_log_text('"GET /shared/Tok3nCode HTTP/1.1" 200')
+
+
+@pytest.mark.parametrize("path", ["deploy/dalton/Caddyfile", "deploy/standalone/Caddyfile"])
+def test_the_edge_log_hides_what_opening_a_share_in_the_app_carries(path):
+    text = (SCRIPTS_DALTON.parents[1] / path).read_text(encoding="utf-8")
+    for rule in re.findall(r"request>uri regexp `([^`]+)`", text):
+        for uri in (
+            "/api/v1/drive-pages/GRANTs3cret/Q3/a.html",
+            "/api/v1/shared-with-me/GRANTs3cret",
+            "/shared/GRANTs3cret?path=/x",
+            "/drive?shared=1&link=GRANTs3cret",
+            "/chat/t/T1?drive=shared%3D1%26link%3DGRANTs3cret",
+        ):
+            assert "GRANTs3cret" not in re.sub(rule, "", uri), uri
+
+
+def test_the_backend_log_hides_a_share_code_on_the_drive_and_chat_addresses():
+    from src.observability.private_query import redact_url
+
+    for url in ("/drive?shared=1&link=GRANTs3cret", "/chat/t/T1?drive=shared%3D1%26link%3DGRANTs3cret"):
+        assert "GRANTs3cret" not in redact_url(url), url

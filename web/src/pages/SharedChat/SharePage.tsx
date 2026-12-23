@@ -1,27 +1,19 @@
-import React, { Suspense, useEffect, useState } from 'react'; // DALTON-HOOK(share-redaction)
+import React, { Suspense, useEffect } from 'react';
 import { useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
-import { Navigate, useParams, useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
 import { Loader } from '@/components/ui/loader';
-import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
-import { driveHref } from '@/lib/driveLinks';
-import { queryKeys } from '@/lib/queryKeys';
-import { useAuth } from '../../contexts/AuthContext';
-import { apiErrorObject, apiErrorStatus, retryUnlessClientError } from '@/api/errors'; // DALTON-HOOK(colleague-access)
+import { driveHref, sectionOf } from '@/lib/driveLinks';
 import { isHtmlFile } from '../ChatAgent/utils/filePaths';
-import { getSharedMetadata, type ShareMetadata } from './api';
+import type { ShareMetadata } from './api';
+import { useShareMetadata } from './useShareMetadata';
+import { workspaceFilePath } from '../ChatAgent/utils/chatRoutes';
 import ShareUnavailable from './ShareUnavailable';
 import SharedAppView from './SharedAppView';
 import { withCopy } from '@/i18n';
-// DALTON-HOOK(share-redaction): revocation unmount, initial-revalidation gate, and localized title helpers
-import {
-  advanceShareRevalidationGate,
-  createShareRevalidationGate,
-  getStaleThreadFilesGate,
-  isShareRevalidated,
-  resolveShareDocumentTitle,
-  shouldUnmountShareView,
-} from '@/lib/dalton/shareFileGuard';
+import { resolveShareDocumentTitle } from '@/lib/dalton/shareFileGuard'; // DALTON-HOOK(i18n)
+import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
+import { cn } from '@/lib/utils';
+import { useShareInApp } from './shareInApp';
 
 // A file or app page never loads the chat replay, and an app page never loads
 // the file viewers.
@@ -38,35 +30,6 @@ const OwnerArtifactView = React.lazy(withCopy(() => import('./OwnerArtifactView'
   'chatView', 'filePanel', 'monitors', 'org', 'pageViewer', 'publish', 'workspaces',
 ]));
 
-/** An app's signed URL lasts an hour; swapping it reloads the running app, so only near the end. */
-const APP_URL_MARGIN_MS = 5 * 60_000;
-
-/** How long until the page's credential is due for renewal, or null for a link that has none. */
-function renewalDelay({ data, dataUpdatedAt }: { data?: ShareMetadata; dataUpdatedAt: number }): number | null {
-  if (data?.kind === 'app') return msUntilRenewal(data.expires_in, dataUpdatedAt, APP_URL_MARGIN_MS);
-  if (data?.kind === 'file') return msUntilRenewal(data.expires_in, dataUpdatedAt, GRANT_RENEW_MARGIN_MS);
-  // A member's grant on a thread link; a link open to anyone carries none.
-  if (data?.kind === 'thread' && data.grant && data.expires_in != null) {
-    return msUntilRenewal(data.expires_in, dataUpdatedAt, GRANT_RENEW_MARGIN_MS);
-  }
-  return null;
-}
-
-/**
- * A visitor's link is read again whenever its tab comes back, once the last
- * read is a minute old: an Update since moves the view to the new version,
- * and a link stopped since takes the page away. Neither reloads the version
- * on screen otherwise, since the view keeps its frame across a new grant.
- */
-function followsLink(data?: ShareMetadata): boolean {
-  return data?.kind === 'file' && data.access === 'public';
-}
-
-// DALTON-HOOK(share-redaction): public thread links carry no member grant and revalidate on focus/reconnect/visibility
-function isPublicThreadShare(data?: ShareMetadata): boolean {
-  return data?.kind === 'thread' && !data.grant;
-}
-
 function titleOf(data: ShareMetadata): string {
   switch (data.kind) {
     case 'thread':
@@ -76,6 +39,7 @@ function titleOf(data: ShareMetadata): string {
     case 'app':
       return data.title;
     case 'drive':
+    case 'workspace':
       return data.name;
     default:
       data satisfies never;
@@ -83,10 +47,11 @@ function titleOf(data: ShareMetadata): string {
   }
 }
 
-function Loading() {
+export function Loading() {
+  const inApp = useShareInApp();
   return (
     // DALTON-HOOK(mobile-web): use dynamic viewport height on standalone share loading view
-    <div className="flex items-center justify-center min-h-dvh" style={{ backgroundColor: 'var(--color-bg-page)' }}>
+    <div className={cn('flex items-center justify-center', inApp ? 'h-full' : 'min-h-dvh')} style={{ backgroundColor: 'var(--color-bg-page)' }}>
       <Loader size={24} className="text-(--color-text-tertiary)" />
     </div>
   );
@@ -95,48 +60,21 @@ function Loading() {
 /**
  * `/s/` (chats) and `/a/` (files and apps). One metadata read decides what
  * the code is and the page hands off to the view for it, so either prefix
- * opens any code. The read waits for the session, because the owner of a
- * private link is only told apart from a visitor by the bearer.
+ * opens any code, and so does `/shared/` in the app's shell (`SharedInApp`).
  */
 export default function SharePage(): React.ReactElement {
   const { t } = useTranslation(); // DALTON-HOOK(i18n)
   const { shareToken = '' } = useParams<{ shareToken: string }>();
   const [search] = useSearchParams();
+  const { hash } = useLocation();
   const asVisitor = search.get('as') === 'visitor';
   // An app opened at a page other than its entry: an old preview URL's suffix.
   const path = search.get('path');
-  const { isInitialized, userId } = useAuth();
-
-  const metadata = useQuery({
-    // The answer depends on who asks. A sign-in that reaches this tab from the
-    // OAuth popup or another tab keeps the page mounted, so without the viewer
-    // in the key a signed-out 404 would stay on screen with its Sign in gone.
-    queryKey: queryKeys.share.metadata(shareToken, userId, asVisitor, path),
-    queryFn: () => getSharedMetadata(shareToken, { asVisitor, path }),
-    enabled: !!shareToken && isInitialized,
-    // DALTON-HOOK(share-redaction): always revalidate share metadata on mount; public thread links revalidate on focus/reconnect while org grant links keep renewal-only schedule
-    staleTime: 0,
-    refetchOnMount: 'always',
-    refetchInterval: (query) => {
-      const delay = renewalDelay(query.state);
-      return delay === null ? false : Math.max(delay, MIN_RENEW_INTERVAL_MS);
-    },
-    // The interval sleeps with a hidden tab, so one that comes back past its
-    // renewal asks at once rather than on the next tick. Any earlier read
-    // would mint a new grant and reload the page the owner is reading.
-    refetchOnWindowFocus: (query) => isPublicThreadShare(query.state.data) || followsLink(query.state.data) || renewalDelay(query.state) === 0,
-    refetchOnReconnect: (query) => isPublicThreadShare(query.state.data) || followsLink(query.state.data) || renewalDelay(query.state) === 0,
-    // DALTON-HOOK(colleague-access): skip auto-retry on 503 auto_publish_paused so visitor sees readable pause copy immediately
-    retry: (failureCount, err) => {
-      if (apiErrorStatus(err) === 503 && apiErrorObject(err)?.code === 'auto_publish_paused') {
-        return false;
-      }
-      return retryUnlessClientError(failureCount, err);
-    },
-  });
+  const { data, dataUpdatedAt, refused, paused, failed, refetch } = useShareMetadata(shareToken, { asVisitor, path });
 
   // DALTON-HOOK(i18n): localize empty shared thread title for document.title
-  const title = resolveShareDocumentTitle(metadata.data, metadata.data ? titleOf(metadata.data) : '', t('publish:sharedChat.defaultTitle'));
+  const title = resolveShareDocumentTitle(data, data ? titleOf(data) : '', t('publish:sharedChat.defaultTitle'));
+  usePageTabTitle(title);
   useEffect(() => {
     if (!title) return;
     const previous = document.title;
@@ -144,66 +82,12 @@ export default function SharePage(): React.ReactElement {
     return () => { document.title = previous; };
   }, [title]);
 
-  // DALTON-HOOK(share-redaction): revalidate public thread shares on visibilitychange and hold stale cached allow_files=true behind <Loading /> until initial revalidation settles
-  const isPublicThread = isPublicThreadShare(metadata.data);
-  const refetchMetadata = metadata.refetch;
-  useEffect(() => {
-    if (!isPublicThread) return;
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void refetchMetadata({ cancelRefetch: false });
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [isPublicThread, refetchMetadata]);
-
-  // DALTON-HOOK(share-redaction): require a fresh successful revalidation on this mount before painting cached allow_files=true
-  const mountKey = `${shareToken}:${userId ?? ''}:${asVisitor}:${path ?? ''}`;
-  const { isFetching, isSuccess, isError, dataUpdatedAt } = metadata;
-  const [mountGate, setMountGate] = useState(() =>
-    createShareRevalidationGate(mountKey, { isFetching, isSuccess, isError, dataUpdatedAt }),
-  );
-  const hasRevalidated = isShareRevalidated(mountGate, mountKey, { isFetching, isSuccess, isError, dataUpdatedAt });
-  useEffect(() => {
-    setMountGate((prev) =>
-      advanceShareRevalidationGate(prev, mountKey, { isFetching, isSuccess, isError, dataUpdatedAt }),
-    );
-  }, [mountKey, isFetching, isSuccess, isError, dataUpdatedAt]);
-
-  // A failed refetch keeps the last answer, and the page it drew keeps working
-  // until that answer's own credential lapses. A visitor's link answering 404
-  // is a stop, not a failure: its files already refuse the grant on screen.
-  const data = metadata.data;
-  const gone = metadata.isError && apiErrorStatus(metadata.error) === 404;
-  // A link that opens to members only, asked for signed out.
-  const membersOnly = metadata.isError && apiErrorStatus(metadata.error) === 401
-    && apiErrorObject(metadata.error)?.type === 'members_only';
+  if (refused === 'gone') return <ShareUnavailable />;
+  if (refused === 'membersOnly') return <ShareUnavailable variant="membersOnly" />;
   // DALTON-HOOK(colleague-access): legacy shared link paused pending owner confirmation (HTTP 503)
-  const paused = metadata.isError && apiErrorStatus(metadata.error) === 503
-    && apiErrorObject(metadata.error)?.code === 'auto_publish_paused';
-  // DALTON-HOOK(share-redaction): unmount shared thread and public file views on 404 or 401 members_only
-  if (!data || shouldUnmountShareView(data, gone || membersOnly)) {
-    if (!metadata.isError) return <Loading />;
-    if (gone) return <ShareUnavailable />;
-    if (membersOnly) return <ShareUnavailable variant="membersOnly" />;
-    if (paused) {
-      return (
-        <ShareUnavailable
-          variant="paused"
-          onRetry={() => void metadata.refetch()}
-        />
-      );
-    }
-    return <ShareUnavailable variant="failed" onRetry={() => void metadata.refetch()} />;
-  }
-
-  // DALTON-HOOK(share-redaction): gate stale cached allow_files=true until initial mount revalidation succeeds
-  const staleGate = getStaleThreadFilesGate(data, { isFetching, isError }, hasRevalidated);
-  if (staleGate === 'loading') return <Loading />;
-  if (staleGate === 'failed') {
-    return <ShareUnavailable variant="failed" onRetry={() => void metadata.refetch()} />;
-  }
+  if (paused) return <ShareUnavailable variant="paused" onRetry={refetch} />;
+  if (failed) return <ShareUnavailable variant="failed" onRetry={refetch} />;
+  if (!data) return <Loading />;
 
   switch (data.kind) {
     case 'thread':
@@ -214,8 +98,8 @@ export default function SharePage(): React.ReactElement {
             shareToken={shareToken}
             access={data.grant}
             metadata={data}
-            refreshStamp={metadata.dataUpdatedAt}
-            onPermissionForbidden={() => void metadata.refetch({ cancelRefetch: false })}
+            refreshStamp={dataUpdatedAt}
+            onPermissionForbidden={refetch}
           />
         </Suspense>
       );
@@ -228,7 +112,7 @@ export default function SharePage(): React.ReactElement {
                 key={shareToken}
                 code={shareToken}
                 metadata={data}
-                onStale={() => void metadata.refetch({ cancelRefetch: false })}
+                onStale={refetch}
               />
             )
             : isHtmlFile(data.path)
@@ -239,7 +123,9 @@ export default function SharePage(): React.ReactElement {
     case 'app':
       return <SharedAppView key={shareToken} code={shareToken} metadata={data} />;
     case 'drive':
-      return <Navigate to={driveHref({ space: data.drive.space, file: data.drive.path })} replace />;
+      return <Navigate to={driveHref({ space: data.drive.space, file: data.drive.path, section: sectionOf(hash.slice(1)) })} replace />;
+    case 'workspace':
+      return <Navigate to={workspaceFilePath(data.workspace.id, data.workspace.path, hash.slice(1))} replace />;
     default:
       // A kind from a newer server than this tab: say so rather than crash.
       data satisfies never;

@@ -17,6 +17,8 @@ export const BASE_SECTIONS = [
   'plugins',
   'settings',
   'connectors',
+  // A share link opened in the app; its public pages are `/s/` and `/a/`.
+  'shared',
 ] as const;
 
 export type BaseSection = (typeof BASE_SECTIONS)[number];

@@ -24,6 +24,7 @@ describe('navPrefs', () => {
       coverageOrderBy: 'custom',
       standaloneLimit: 'all',
       standaloneOrderBy: 'custom',
+      foldedSections: [],
     });
   });
 
@@ -75,6 +76,7 @@ describe('navPrefs', () => {
       coverageOrderBy: 'custom',
       standaloneLimit: 'all',
       standaloneOrderBy: 'custom',
+      foldedSections: [],
     });
   });
 

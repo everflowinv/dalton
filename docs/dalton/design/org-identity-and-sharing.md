@@ -115,7 +115,7 @@
 
 1. **甲次上线（迁移 `d093` + 历史归属检查先行，用户看不到变化）**：`d093` 给 `dalton_workspace_sharing` 加 `shared BOOLEAN NOT NULL DEFAULT FALSE`，把 `web_access = 'rw'` 且不是 `Home` / `former_home` 的行回填为 `TRUE`；现有共享弹窗保存时同步写 `shared`。§3.2 的 `checks_senders` 归属检查随本次上线。访问规则此时仍读旧列。
 2. **乙次上线与回退**：全部访问入口（`get_workspace_sharing(_batch)`、`require_workspace_access`、`require_thread_access` / `reader`、`thread_access` 前置钩子、`list_team_workspaces`、`list_colleague_cos_workspaces`、派活与启动事务复核、`personal_integration_guard.py`）改读 `shared` 一列；同批切单开关界面、去个人页卡、启用多人发言与 §3.3 的跨人永久去个人记忆，更新 `settings-map.md` 与 `settings_registry.yaml`。保存时继续双写旧列（共享写 `'rw'`，不共享写 `'hidden'`）。**回退**：退回甲次代码即可，访问范围恢复为今天的规则，乙次留下的跨人轮次仍受 `checks_senders` 保护。
-3. **稳定后清理（`d094`）**：删 `dalton_user_sharing` 与 `cos_access`/`web_access`，切净 `sharing.py`、`member_transfer_sql.py`、`members.py`、`member_purge_sql.py` 并整删 `merge_duplicate_company_workspace.py`。
+3. **稳定后清理（`d095`）**：删 `dalton_user_sharing` 与 `cos_access`/`web_access`，切净 `sharing.py`、`member_transfer_sql.py`、`members.py`、`member_purge_sql.py` 并整删 `merge_duplicate_company_workspace.py`。
 
 **重复公司工作区提醒照旧**：同事新建公司工作区时，不论已有的那个是否共享，都提醒工作区名称与所有者；没有权限时提示请所有者开放共享（`src/dalton/coverage/dedup.py:351-377` 已是这样，候选范围由 `is_colleague_dedup_enabled()` 决定，不看共享状态）。乙次用测试固定这条，提醒只含名称与所有者，不含内容。
 
@@ -128,7 +128,7 @@
 | **第 1 步：组织身份与云盘发布顺序** | 同步 33 | 内部见组织名与组织链接受众；外部与单用户无组织信息 | `check_hooks.sh` 不增；`ACCOUNT_CONTRACT == 6`；账本 `previous_tier` 停用/外部移除无组织/故障语义；普通内部成员发组织云盘链接互访 |
 | **第 2 步（甲次）：`d093` 与历史归属** | 无 | 无变化 | `d093` 升降级与回填数量（生产 37 行）；弹窗保存双写；`checks_senders` 单人对话无感通过 |
 | **第 3 步（乙次）：单开关与多人发言** | 第 2 步 + lane 839 | 单开关弹窗、默认不共享、去个人页卡、同一对话里多人接力各记各账 | `pnpm typecheck` 与 `vitest`；未共享工作区全路径拒绝（含创建者捷径与研究总监列表）；重复工作区提醒对未共享的仍出现；双顺序测流断流/`status`/确认卡/重试/停止/同事选模不落库/跨人后主人回问永久无个人记忆（混模型+派生+`baseline_restated`）/退回甲次 |
-| **第 4 步（收尾）：`d094` 清理** | 第 3 步稳定 | 无变化 | 升降级；全仓零残留旧表旧列、死开关与 `merge_duplicate_company_workspace.py`；跑通 §7 矩阵 |
+| **第 4 步（收尾）：`d095` 清理** | 第 3 步稳定 | 无变化 | 升降级；全仓零残留旧表旧列、死开关与 `merge_duplicate_company_workspace.py`；跑通 §7 矩阵 |
 
 ## 7. 越权与回归测试矩阵
 

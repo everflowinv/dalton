@@ -144,6 +144,26 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     return state;
   }
 
+  // DALTON-HOOK(chat-large-upload): a send of files alone is matched as a send of cards alone is
+  it('maps a files-only turn still streaming onto its live bubbles', () => {
+    const { state, setMessages } = makeStore([
+      live({ id: 'user-1', role: 'user', content: '', turnIndex: 1 }),
+      live({ id: 'assistant-1', content: 'Reading', turnIndex: 1 }),
+    ]);
+    const refs = makeRefs();
+    refs.recentlySentTracker = { isRecentlySent: () => true };
+    refs.currentMessageRef.current = 'assistant-1';
+    handleHistoryUserMessage({
+      event: { event: 'user_message', role: 'user', content: '', turn_index: 1, metadata: { attachments: [{ name: 'a.csv', type: 'text/csv' }] } },
+      pairIndex: 1,
+      assistantMessagesByPair: new Map(),
+      pairStateByPair: new Map(),
+      refs,
+      setMessages,
+    });
+    expect(state.map((m) => m.id)).toEqual(['user-1', 'assistant-1']);
+  });
+
   it('gives way to the replay when the reconnect was refused', () => {
     // A send streamed partway, its reconnect bubble came after, and the
     // reconnect was refused, so nothing marked either for the replay.

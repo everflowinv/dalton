@@ -282,6 +282,8 @@ _DALTON_HARNESS_INTERNAL_DELTA: Counter[tuple[str, str]] = Counter({
     ("server", "core.sandbox"): 1,
     # workflow-resume: restart_resume.py no longer singles out workflow tasks.
     ("server", "agent.middleware"): -1,
+    # chat-large-upload: report_back/steer.py puts the attachment note beside the words.
+    ("server", "agent.transcript"): 1,
     ("tools", "agent.limits"): 2,
     # channel-chart-snapshot: chart_annotation/layers.py reads the outbox turn
     # identity from harness.agent.tools.turn_identity.
