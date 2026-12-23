@@ -228,6 +228,22 @@ async def test_multi_sender_step2a_real_postgres(
             """,
             (run_owner_next, thread_id, owner_id),
         )
+    # A fork inherits the other senders of the turns it borrows, and only of those.
+    fork_with, fork_before = str(uuid.uuid4()), str(uuid.uuid4())
+    async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
+        for idx, (fork_id, through) in enumerate(((fork_with, 1), (fork_before, 0))):
+            borrow = {"ancestors": [{"thread_id": thread_id, "first_turn": 0, "through_turn": through}]}
+            await conn.execute(
+                """
+                INSERT INTO conversation_threads
+                    (conversation_thread_id, workspace_id, current_status, thread_index, metadata)
+                VALUES (%s, %s, 'completed', %s, %s::jsonb)
+                """,
+                (fork_id, ws_owner, 90 + idx, json.dumps({"fork": {"borrow": borrow}})),
+            )
+    assert await sharing_hooks.thread_has_other_senders(fork_with, workspace_owner_id=owner_id) is True
+    assert await sharing_hooks.thread_has_other_senders(fork_before, workspace_owner_id=owner_id) is False
+
     owner_visible_reports = await report_holds.list_steerable_report_jobs(
         thread_id, match_sender_of_run=run_owner_next
     )

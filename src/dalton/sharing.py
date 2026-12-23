@@ -1984,9 +1984,10 @@ def turn_reports_back_own_data(
     workspace_owner_id: str | None,
     user_id: str | None,
 ) -> bool:
-    """Return ``own_data`` for ``build_turn_context`` (False on shared or colleague turns)."""
+    """Return ``own_data`` for ``build_turn_context`` (False on shared, multi-sender, or colleague turns)."""
     shared = bool(getattr(identity, "shared", False))
-    return not shared and not is_colleague_workspace_turn(
+    own_data = bool(getattr(identity, "own_data", not shared))
+    return own_data and not is_colleague_workspace_turn(
         shared=shared,
         sender_id=user_id,
         workspace_owner_id=workspace_owner_id,

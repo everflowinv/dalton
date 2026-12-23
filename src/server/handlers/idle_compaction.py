@@ -300,23 +300,23 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
     from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
     from src.server.models.bot import conversation_bot_id
     from src.server.services.agent_profiles import read_turn_scope
-    from src.server.services.shared_workspaces.turn import TurnIdentity
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
     thread_id, user_id = row["thread_id"], row["user_id"]
+    from src.dalton.sharing_hooks import thread_turn_identity  # DALTON-HOOK(multi-sender)
     graph = session_graph(get_checkpointer())
     state, transcripts, previous, identity, scope = await asyncio.gather(
         asyncio.wait_for(graph.aget_state(build_checkpoint_config(thread_id, row["base_checkpoint_id"])), timeout=10.0),
         _transcripts(thread_id, thread.computer),
         _previous_run(thread_id),
-        TurnIdentity.of(user_id, thread.route.owner_id),
+        thread_turn_identity(thread_id, thread.meta, user_id=user_id, owner_id=thread.route.owner_id),  # DALTON-HOOK(multi-sender)
         # A bot's conversation compacts with the parts its turns run with.
         read_turn_scope(conversation_bot_id(thread.meta), user_id=thread.route.owner_id),
     )
     messages = (state.values or {}).get("messages") or []
     if not messages:
         raise _Skip("skip", "moved")
-    rules = CompactionRules.of(config.compaction, previous, backend=transcripts, workspace_id=thread.runs_in)
+    rules = CompactionRules.of(config.compaction, previous, backend=transcripts, workspace_id=thread.runs_in, shared=not identity.own_data)  # DALTON-HOOK(multi-sender)
     spec = RuntimeSpec.detached(config.llm_client)
 
     def turn(**run: str) -> ClaudeTurn:
