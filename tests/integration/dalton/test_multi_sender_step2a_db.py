@@ -128,8 +128,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 0, 1, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 0, 1, 'in_progress', %s, NOW())
             """,
             (run_owner, thread_id, owner_id),
         )
@@ -148,8 +148,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 1, 1, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 1, 1, 'in_progress', %s, NOW())
             """,
             (run_colleague, thread_id, colleague_id),
         )
@@ -221,8 +221,8 @@ async def test_multi_sender_step2a_real_postgres(
         await conn.execute(
             """
             INSERT INTO conversation_responses
-                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
-            VALUES (%s, %s, 2, 1, 'in_progress', %s)
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id, created_at)
+            VALUES (%s, %s, 2, 1, 'in_progress', %s, NOW())
             """,
             (run_owner_next, thread_id, owner_id),
         )
