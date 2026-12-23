@@ -118,7 +118,7 @@ async def thread_has_other_senders(
     from src.server.database import pool
 
     async with pool.get_db_connection(conn) as owned_conn:
-        async with owned_conn.cursor() as cur:
+        async with owned_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT EXISTS (
@@ -131,12 +131,12 @@ async def thread_has_other_senders(
                     WHERE r.conversation_thread_id = %s::uuid
                       AND r.user_id IS NOT NULL
                       AND r.user_id IS DISTINCT FROM w.user_id
-                )
+                ) AS others_sent
                 """,
                 (cleaned_tid,),
             )
             row = await cur.fetchone()
-    return bool(row and row[0])
+    return bool(row and row["others_sent"])
 
 
 async def should_name_turn_senders(
