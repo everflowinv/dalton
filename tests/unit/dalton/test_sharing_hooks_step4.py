@@ -78,13 +78,12 @@ async def test_sharing_on_colleague_write_matrix(
         "classify_owner_tier",
         create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
     )
-    level = "rw" if shared else "hidden"
     monkeypatch.setattr(
         dalton_sharing,
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"shared": shared, "web_access": level, "cos_access": level},
+            return_value={"shared": shared},
         ),
     )
 

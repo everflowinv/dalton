@@ -124,7 +124,7 @@ async def test_owned_workspace_on_computer_respects_dalton_sharing_need(monkeypa
             "get_workspace_sharing",
             create_autospec(
                 orig_get_sharing,
-                return_value={"workspace_id": WS, "shared": True, "cos_access": "rw", "web_access": "rw"},
+                return_value={"workspace_id": WS, "shared": True},
             ),
         )
         out = await owned_workspace_on_computer(WS, "u-peer", need="write")
@@ -136,23 +136,10 @@ async def test_owned_workspace_on_computer_respects_dalton_sharing_need(monkeypa
             "get_workspace_sharing",
             create_autospec(
                 orig_get_sharing,
-                return_value={"workspace_id": WS, "shared": False, "cos_access": "hidden", "web_access": "hidden"},
+                return_value={"workspace_id": WS, "shared": False},
             ),
         )
         with pytest.raises(HTTPException) as exc_ro:
             await owned_workspace_on_computer(WS, "u-peer", need="write")
         assert exc_ro.value.status_code == 404
-
-        # hidden rejects with 404
-        monkeypatch.setattr(
-            dalton_sharing,
-            "get_workspace_sharing",
-            create_autospec(
-                orig_get_sharing,
-                return_value={"workspace_id": WS, "cos_access": "ro", "web_access": "hidden"},
-            ),
-        )
-        with pytest.raises(HTTPException) as exc_hid:
-            await owned_workspace_on_computer(WS, "u-peer", need="write")
-        assert exc_hid.value.status_code == 404
 # --- DALTON-HOOK(workspace-sharing-settings): end ---

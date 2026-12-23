@@ -476,10 +476,10 @@ async def db_env(
             await cur.execute(
                 """
                 INSERT INTO dalton_workspace_sharing (
-                    workspace_id, cos_access, web_access, shared, updated_by, updated_at
+                    workspace_id, shared, updated_by, updated_at
                 )
-                VALUES (%s, 'rw', 'rw', TRUE, %s, NOW()),
-                       (%s, 'hidden', 'hidden', FALSE, %s, NOW())
+                VALUES (%s, TRUE, %s, NOW()),
+                       (%s, FALSE, %s, NOW())
                 """,
                 (ws_b_shared_rw, user_b, ws_b_private, user_b),
             )
@@ -1208,7 +1208,7 @@ async def test_discord_thread_delivery_claim_recovery_and_real_permissions(
 
         # Restore `rw` sharing on `ws_b_shared_rw`
         await dalton_sharing.upsert_workspace_sharing(
-            ws_b_shared_rw, cos_access="rw", web_access="rw", updated_by=user_b
+            ws_b_shared_rw, shared=True, updated_by=user_b
         )
 
         # 9. Background run & thread watch current-conversation resolution + I-7 recovery
@@ -2226,10 +2226,10 @@ async def serve_discord_http_harness(*, dalton_revision: str = "head") -> None:
                 await cur.execute(
                     """
                     INSERT INTO dalton_workspace_sharing (
-                        workspace_id, cos_access, web_access, updated_by, updated_at
+                        workspace_id, shared, updated_by, updated_at
                     )
-                    VALUES (%s, 'rw', 'rw', %s, NOW()),
-                           (%s, 'hidden', 'hidden', %s, NOW())
+                    VALUES (%s, TRUE, %s, NOW()),
+                           (%s, FALSE, %s, NOW())
                     """,
                     (ws_b_shared_rw, user_b, ws_b_private, user_b),
                 )

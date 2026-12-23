@@ -132,12 +132,9 @@ def _setup_roles(
         workspace_id: str, *, conn: Any | None = None
     ) -> dict[str, Any]:
         is_shared = shared_map.get(workspace_id, False)
-        lvl = "rw" if is_shared else "hidden"
         return {
             "workspace_id": workspace_id,
             "shared": is_shared,
-            "cos_access": lvl,
-            "web_access": lvl,
             "updated_by": None,
             "updated_at": None,
         }

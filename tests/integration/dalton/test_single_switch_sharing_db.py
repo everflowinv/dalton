@@ -22,10 +22,10 @@ pytestmark = [
 
 
 @pytest.mark.asyncio
-async def test_single_switch_sharing_roundtrip_and_dual_write(
+async def test_single_switch_sharing_roundtrip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify real Postgres `shared` reads, dual-write to legacy columns, and revocation."""
+    """Verify real Postgres `shared` reads, writes and revocation."""
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_PROFILE", "core")
     monkeypatch.setenv("DALTON_AUTH_MODE", "local")
@@ -69,35 +69,33 @@ async def test_single_switch_sharing_roundtrip_and_dual_write(
             await dalton_sharing.require_workspace_access(ws_id, colleague_id)
         assert exc_closed.value.status_code == 404
 
-        # 2. Enable via shared=True -> dual-writes web_access='rw', cos_access='rw'
+        # 2. Enable via shared=True
         saved_on = await dalton_sharing.upsert_workspace_sharing(
             ws_id, shared=True, updated_by=owner_id
         )
         assert saved_on["shared"] is True
-        assert saved_on["web_access"] == "rw"
-        assert saved_on["cos_access"] == "rw"
+        assert set(saved_on.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
         assert (await dalton_sharing.require_workspace_access(ws_id, colleague_id))["workspace_id"] == ws_id
         with pytest.raises(HTTPException) as exc_ext:
             await dalton_sharing.require_workspace_access(ws_id, ext_id)
         assert exc_ext.value.status_code == 404
 
-        # 3. Verify raw DB columns match dual-write contract
+        # 3. Verify raw DB column
         async with get_db_connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT shared, web_access, cos_access FROM dalton_workspace_sharing WHERE workspace_id = %s::uuid",
+                    "SELECT shared FROM dalton_workspace_sharing WHERE workspace_id = %s::uuid",
                     (ws_id,),
                 )
                 row = await cur.fetchone()
-        assert row == (True, "rw", "rw")
+        assert row == (True,)
 
-        # 4. Revoke via shared=False -> dual-writes 'hidden', colleague immediately gets 404
+        # 4. Revoke via shared=False -> colleague immediately gets 404
         saved_off = await dalton_sharing.upsert_workspace_sharing(
             ws_id, shared=False, updated_by=owner_id
         )
         assert saved_off["shared"] is False
-        assert saved_off["web_access"] == "hidden"
-        assert saved_off["cos_access"] == "hidden"
+        assert set(saved_off.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
         with pytest.raises(HTTPException) as exc_revoked:
             await dalton_sharing.require_workspace_access(ws_id, colleague_id)
         assert exc_revoked.value.status_code == 404
@@ -105,11 +103,11 @@ async def test_single_switch_sharing_roundtrip_and_dual_write(
         async with get_db_connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "SELECT shared, web_access, cos_access FROM dalton_workspace_sharing WHERE workspace_id = %s::uuid",
+                    "SELECT shared FROM dalton_workspace_sharing WHERE workspace_id = %s::uuid",
                     (ws_id,),
                 )
                 row2 = await cur.fetchone()
-        assert row2 == (False, "hidden", "hidden")
+        assert row2 == (False,)
     finally:
         async with get_db_connection() as conn:
             async with conn.transaction():

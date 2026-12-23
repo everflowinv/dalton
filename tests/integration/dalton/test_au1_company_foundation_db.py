@@ -1678,8 +1678,7 @@ async def test_channels_endpoints_reject_company_identity_and_preserve_human_flo
 
     await dalton_sharing.upsert_workspace_sharing(
         ws_colleague,
-        cos_access="rw",
-        web_access="rw",
+        shared=True,
         updated_by=colleague_uid,
     )
 
@@ -2103,8 +2102,7 @@ async def test_channels_endpoints_reject_company_identity_and_preserve_human_flo
         # Revoke colleague write sharing -> inbound message on overridden workspace is denied!
         await dalton_sharing.upsert_workspace_sharing(
             ws_colleague,
-            cos_access="ro",
-            web_access="ro",
+            shared=False,
             updated_by=colleague_uid,
         )
 

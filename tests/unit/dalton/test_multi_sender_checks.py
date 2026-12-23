@@ -1,4 +1,4 @@
-"""Unit tests for Dalton batch A (step 2): ``d093``, ``shared`` double-write,
+"""Unit tests for Dalton batch A (step 2): ``d093``, ``shared`` writes,
 ``checks_thread_senders``, ``Access.checks_senders``, and per-turn sender
 verification across single-user, cross-user, and non-human/system turns.
 """
@@ -105,9 +105,9 @@ class TestD093MigrationShape:
             dalton_settings.get_home_workspace_aliases.cache_clear()
 
 
-class TestSharedDoubleWrite:
+class TestSharedWrite:
     @pytest.mark.asyncio
-    async def test_upsert_writes_shared_true_for_rw_and_false_for_hidden(
+    async def test_upsert_writes_shared_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         executed: list[tuple[str, tuple[Any, ...]]] = []
@@ -120,8 +120,7 @@ class TestSharedDoubleWrite:
         fake_cur.execute.side_effect = _exec
         fake_cur.fetchone.return_value = {
             "workspace_id": WS_NORMAL,
-            "cos_access": "ro",
-            "web_access": "rw",
+            "shared": True,
             "updated_by": OWNER_B,
             "updated_at": datetime(2026, 12, 23, tzinfo=UTC),
         }
@@ -146,22 +145,17 @@ class TestSharedDoubleWrite:
             create_autospec(dalton_sharing.get_db_connection, side_effect=_db_ctx),
         )
 
-        await dalton_sharing.upsert_workspace_sharing(WS_NORMAL, web_access="rw", updated_by=OWNER_B)
+        await dalton_sharing.upsert_workspace_sharing(WS_NORMAL, shared=True, updated_by=OWNER_B)
         sql, params = executed[-1]
         assert "shared" in sql
         assert "shared = EXCLUDED.shared" in sql
-        assert params == (WS_NORMAL, "rw", "rw", True, OWNER_B)
+        assert params == (WS_NORMAL, True, OWNER_B)
 
         await dalton_sharing.upsert_workspace_sharing(
-            WS_NORMAL, web_access="hidden", updated_by=OWNER_B
+            WS_NORMAL, shared=False, updated_by=OWNER_B
         )
         _, params = executed[-1]
-        assert params == (WS_NORMAL, "hidden", "hidden", False, OWNER_B)
-
-        # Legacy request carrying only cos_access does NOT open sharing (sets shared=False).
-        await dalton_sharing.upsert_workspace_sharing(WS_NORMAL, cos_access="rw", updated_by=OWNER_B)
-        _, params = executed[-1]
-        assert params == (WS_NORMAL, "hidden", "hidden", False, OWNER_B)
+        assert params == (WS_NORMAL, False, OWNER_B)
 
     def test_member_transfer_former_home_writes_shared_false(self) -> None:
         src = Path("src/dalton/database/member_transfer_sql.py").read_text(encoding="utf-8")

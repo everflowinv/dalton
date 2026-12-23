@@ -133,8 +133,6 @@ def _enable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
         return {
             "workspace_id": workspace_id,
             "shared": True,
-            "cos_access": "rw",
-            "web_access": "rw",
             "updated_by": None,
             "updated_at": None,
         }
@@ -174,17 +172,14 @@ def _disable_dalton_auth(monkeypatch: pytest.MonkeyPatch) -> None:
 _REAL_GET_WORKSPACE_SHARING = dalton_sharing.get_workspace_sharing
 
 
-def _set_web_sharing(monkeypatch: pytest.MonkeyPatch, *, web_access: str) -> None:
+def _set_web_sharing(monkeypatch: pytest.MonkeyPatch, *, shared: bool) -> None:
     """Point the sharing lookup at shared/unshared (fixture default: shared)."""
-    is_shared = web_access == "rw"
-    lvl = "rw" if is_shared else "hidden"
+    is_shared = bool(shared)
 
     async def _fake(workspace_id: str, *, conn: Any | None = None) -> dict[str, Any]:
         return {
             "workspace_id": workspace_id,
             "shared": is_shared,
-            "cos_access": lvl,
-            "web_access": lvl,
             "updated_by": None,
             "updated_at": None,
         }
@@ -1224,7 +1219,7 @@ class TestWriteEndpointsRejectColleagues:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="hidden")
+        _set_web_sharing(monkeypatch, shared=False)
         ws = _sample_workspace(user_id="u-richard")
         thread_id = "33333333-3333-4333-8333-333333333333"
 
@@ -1264,7 +1259,7 @@ class TestWriteEndpointsRejectColleagues:
 
         # 2. Step 2a: when shared=True, colleague CAN continue in owner's thread (passes precheck & admission);
         #    when shared=False, colleague is rejected with 404 before branch/sender checks.
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         auth_meta_mock.return_value = {
             "user_id": "u-richard",
             "workspace_owner_id": "u-richard",
@@ -1282,7 +1277,7 @@ class TestWriteEndpointsRejectColleagues:
             create_autospec(sharing_hooks.thread_has_other_senders, return_value=True),
         )
 
-        _set_web_sharing(monkeypatch, web_access="hidden")
+        _set_web_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_send_unshared:
             await threads_messaging.send_thread_message(
                 turn=threads_messaging.AdmittedTurn(
@@ -1294,7 +1289,7 @@ class TestWriteEndpointsRejectColleagues:
             )
         assert exc_send_unshared.value.status_code == 404
 
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sentinel = HTTPException(status_code=418, detail="past_admission")
         monkeypatch.setattr(
             threads_messaging,
@@ -1317,7 +1312,7 @@ class TestWriteEndpointsRejectColleagues:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="hidden")
+        _set_web_sharing(monkeypatch, shared=False)
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             ws_files_service,
@@ -1362,7 +1357,7 @@ class TestWriteEndpointsRejectColleagues:
         assert exc_up.value.status_code == 404
 
         # Backup files stays owner-only (403) even when shared=True
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         with pytest.raises(HTTPException) as exc_bak:
             await ws_files_crud.backup_workspace_files(
                 ws["workspace_id"],
@@ -1806,7 +1801,7 @@ class TestRwColleagueFileDownloads:
         """The reported case: an rw colleague saving the owner's xlsx from a
         stopped workspace's DB mirror."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         # Not valid UTF-8, like a real xlsx's zip body, so the route serves it
         # verbatim rather than through the text redaction path.
         xlsx = b"PK\x03\x04\xff\xfe\x00\xb2sheet-bytes"
@@ -1838,7 +1833,7 @@ class TestRwColleagueFileDownloads:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         pdf = b"%PDF-1.7" + bytes(range(256)) * 4
         self._mirror_patches(
             monkeypatch,
@@ -1879,7 +1874,7 @@ class TestRwColleagueFileDownloads:
         """Write access lifts the binary limits only: the owner's private
         data (virtual DB files, system/hidden paths) stays invisible."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         self._mirror_patches(
             monkeypatch,
             row={
@@ -1911,7 +1906,7 @@ class TestRwColleagueFileDownloads:
         owner-only; an rw colleague gets ``url: null`` and downloads through
         /files/download, where the text bodies stay redacted."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             ws_files_crud,
@@ -1995,7 +1990,7 @@ class TestRwColleagueFileDownloads:
     ) -> None:
         """Running workspace: the same download straight off the sandbox."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         # A real xlsx's zip body is not valid UTF-8; neither may this be, or
         # the route would (correctly) treat it as redactable text.
         xlsx = b"PK\x03\x04\xff\xfe\x00\xb2live-sheet"
@@ -2015,7 +2010,7 @@ class TestRwColleagueFileDownloads:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         self._live_patches(monkeypatch, returns=b"%PDF-1.7", name="report.pdf")
         monkeypatch.setattr(
             ws_files_crud,
@@ -2128,7 +2123,7 @@ class TestSkillsListingAccess:
             "get_workspace",
             create_autospec(ws_db.get_workspace, return_value=ws),
         )
-        _set_web_sharing(monkeypatch, web_access="hidden")
+        _set_web_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_hidden:
             await skills_app.get_skills(
                 user_id="u-chao",
@@ -2138,7 +2133,7 @@ class TestSkillsListingAccess:
             )
         assert exc_hidden.value.status_code == 404
 
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         # An off-allowlist caller fails the team check itself (403), the same
         # answer require_workspace_reader gives them on any read route.
         with pytest.raises(HTTPException) as exc_outsider:
@@ -2176,7 +2171,7 @@ class TestSkillsListingAccess:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard")
         monkeypatch.setattr(
             skills_app,
@@ -2286,7 +2281,7 @@ class TestSkillContentAccess:
 
     @pytest.mark.asyncio
     async def test_content_allows_read_colleague(self, monkeypatch, tmp_path) -> None:
-        # The fixture's default sharing row is web_access="ro": read is enough.
+        # The fixture's default sharing row is shared=True.
         _enable_dalton_auth(monkeypatch)
         self._content_patches(monkeypatch, tmp_path)
         response = await self._read_content(self._sample_ws(monkeypatch), "u-chao")
@@ -2300,12 +2295,12 @@ class TestSkillContentAccess:
         _enable_dalton_auth(monkeypatch)
         self._content_patches(monkeypatch, tmp_path)
         ws = self._sample_ws(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="hidden")
+        _set_web_sharing(monkeypatch, shared=False)
         with pytest.raises(HTTPException) as exc_hidden:
             await self._read_content(ws, "u-chao")
         assert exc_hidden.value.status_code == 404
 
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         # An off-roster caller fails the team check itself (403), the same
         # answer the listing gives them.
         with pytest.raises(HTTPException) as exc_outsider:
@@ -2433,7 +2428,7 @@ class TestRwColleagueLargeFileStreams:
         """A text-typed name refuses before any sniff: the streamed body could
         not be redacted."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sniff_mock, stream_spy = self._too_large_patches(
             monkeypatch, name="transcript.md", head=b"# notes\n"
         )
@@ -2456,7 +2451,7 @@ class TestRwColleagueLargeFileStreams:
     ) -> None:
         """An unknown extension refuses on the sniff: a UTF-8 head is text."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sniff_mock, stream_spy = self._too_large_patches(
             monkeypatch, name="export.xyz", head="收益说明与持仓 notes".encode()
         )
@@ -2479,7 +2474,7 @@ class TestRwColleagueLargeFileStreams:
         """A large UTF-8 text renamed to .xlsx is sniffed and refused: the name
         alone must not let an unredactable body stream."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sniff_mock, stream_spy = self._too_large_patches(
             monkeypatch, name="export.xlsx", head=b"API_KEY=sk-live-secret\nrow,1,2\n"
         )
@@ -2502,7 +2497,7 @@ class TestRwColleagueLargeFileStreams:
         """A real binary under a binary name streams, after the head is sniffed:
         the name alone is never trusted."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sniff_mock, stream_spy = self._too_large_patches(
             monkeypatch, name="sheet.xlsx", head=b"PK\x03\x04\xff\xfe\x00\xb2"
         )
@@ -2524,7 +2519,7 @@ class TestRwColleagueLargeFileStreams:
     ) -> None:
         """An unknown extension streams when the head rules out UTF-8."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         sniff_mock, stream_spy = self._too_large_patches(
             monkeypatch, name="export.xyz", head=b"\xff\xfe\x00\xfa\xfbbinary"
         )
@@ -2677,7 +2672,7 @@ class TestRwColleagueRangeBlockedPaths:
         canonical target sits under .agents/ dies with 404 on the acquisition
         path, with the whole-file read never reached."""
         _enable_dalton_auth(monkeypatch)
-        _set_web_sharing(monkeypatch, web_access="rw")
+        _set_web_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             ws_files_crud,

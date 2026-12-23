@@ -7,7 +7,7 @@ Enforces the same caller-identity and effective privacy policy for both
 - Group chats / channels (``chat_type == 'group'``) and organization shared
   workspaces (``shared_workspaces`` / holder-owned) short-circuit with private guidance.
 - Non-Home personal workspaces must not be shared with colleagues
-  (``shared`` is false; legacy dual-write columns remain hidden).
+  (``shared`` is false).
 - Threads with ``is_shared`` or ``workspace_shared_at IS NOT NULL`` are refused.
 - Threads with ``personal_purge_in_progress`` or connections in
   ``disconnect_pending`` / ``revoked_purging`` pause admission.

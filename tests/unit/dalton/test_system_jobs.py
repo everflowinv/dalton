@@ -1910,7 +1910,7 @@ async def test_data_jobs_visibility_permissions_http_and_service_and_cos_tool(
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"workspace_id": WS_NVDA, "web_access": "ro", "cos_access": "ro"},
+            return_value={"workspace_id": WS_NVDA, "shared": True},
         ),
     )
     analyst_sys_tool = {t.name: t for t in build_director_tools(role="analyst")}["dalton_system_jobs"]

@@ -3135,8 +3135,6 @@ async def test_board_units_colleague_unit_readable_not_delegatable(
                     {
                         "workspace_id": colleague_ws,
                         "shared": True,
-                        "web_access": "rw",
-                        "cos_access": "rw",
                     }
                 ],
             }
@@ -3185,7 +3183,7 @@ async def test_board_member_workspace_id_respects_visibility(
         return [
             {
                 "user_id": "user-2",
-                "workspaces": [{"workspace_id": colleague_sector_ws, "shared": True, "web_access": "rw", "cos_access": "rw"}],
+                "workspaces": [{"workspace_id": colleague_sector_ws, "shared": True}],
             }
         ]
 

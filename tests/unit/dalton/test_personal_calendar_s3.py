@@ -285,7 +285,7 @@ async def test_private_surface_rejects_default_cos_ro_and_colleague_dispatch_rw_
         )
     assert exc_group.value.code == "non_private_surface"
 
-    # Non-Home workspace with no dalton_workspace_sharing row -> default cos_access='ro' -> rejected
+    # Non-Home workspace shared with colleagues -> rejected
     ws_thread_row = {
         "conversation_thread_id": tid,
         "workspace_id": ws_id,

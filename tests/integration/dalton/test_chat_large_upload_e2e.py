@@ -3241,8 +3241,7 @@ class TestChatLargeUploadRealInfra:
 
         await dalton_sharing.upsert_workspace_sharing(
             ws_shared_id,
-            cos_access="rw",
-            web_access="rw",
+            shared=True,
             updated_by=owner["user_id"],
         )
 
@@ -3321,11 +3320,10 @@ class TestChatLargeUploadRealInfra:
             assert row_col is not None and row_col["used_at"] is not None
             rel_col = build_sandbox_upload_rel_path(row_col)
 
-            # Owner revokes colleague write access (`web_access='ro'`) AND colleague later leaves allowlist
+            # Owner revokes colleague write access (`shared=False`) AND colleague later leaves allowlist
             await dalton_sharing.upsert_workspace_sharing(
                 ws_shared_id,
-                cos_access="ro",
-                web_access="ro",
+                shared=False,
                 updated_by=owner["user_id"],
             )
             colleague_headers = {"x-test-user-id": colleague["user_id"]}
@@ -4017,7 +4015,7 @@ class TestChatLargeUploadRealInfra:
         )
         ws_id = str(ws["workspace_id"])
         await dalton_sharing.upsert_workspace_sharing(
-            ws_id, cos_access="rw", web_access="rw", updated_by=owner["user_id"]
+            ws_id, shared=True, updated_by=owner["user_id"]
         )
 
         col_headers = {"x-test-user-id": colleague["user_id"]}
@@ -4056,7 +4054,7 @@ class TestChatLargeUploadRealInfra:
         with patch.object(storage, "upload_part_bytes", spy_upload_part):
             # 1. Revoke BEFORE part request -> 403, zero MinIO upload_part_bytes calls
             await dalton_sharing.upsert_workspace_sharing(
-                ws_id, cos_access="ro", web_access="ro", updated_by=owner["user_id"]
+                ws_id, shared=False, updated_by=owner["user_id"]
             )
             r_pre = await chat_upload_infra.client.put(
                 f"/api/v1/dalton/chat-uploads/{uid_pre}/parts/1",
@@ -4069,7 +4067,7 @@ class TestChatLargeUploadRealInfra:
 
             # Restore rw, saturate semaphore slots, revoke WHILE waiting for slot -> 403, zero MinIO calls
             await dalton_sharing.upsert_workspace_sharing(
-                ws_id, cos_access="rw", web_access="rw", updated_by=owner["user_id"]
+                ws_id, shared=True, updated_by=owner["user_id"]
             )
             sem = asyncio.Semaphore(1)
             monkeypatch.setattr(cu_svc, "_PART_UPLOAD_SEMAPHORE", sem)
@@ -4085,7 +4083,7 @@ class TestChatLargeUploadRealInfra:
                 )
                 await asyncio.sleep(0.05)
                 await dalton_sharing.upsert_workspace_sharing(
-                    ws_id, cos_access="ro", web_access="ro", updated_by=owner["user_id"]
+                    ws_id, shared=False, updated_by=owner["user_id"]
                 )
             finally:
                 sem.release()
@@ -4096,7 +4094,7 @@ class TestChatLargeUploadRealInfra:
 
             # 3. Restore rw, revoke MID-STREAM during slow chunked body -> 403, zero MinIO calls, slot freed
             await dalton_sharing.upsert_workspace_sharing(
-                ws_id, cos_access="rw", web_access="rw", updated_by=owner["user_id"]
+                ws_id, shared=True, updated_by=owner["user_id"]
             )
             first_chunk_sent = asyncio.Event()
             allow_second_chunk = asyncio.Event()
@@ -4117,7 +4115,7 @@ class TestChatLargeUploadRealInfra:
             )
             await asyncio.wait_for(first_chunk_sent.wait(), timeout=5.0)
             await dalton_sharing.upsert_workspace_sharing(
-                ws_id, cos_access="ro", web_access="ro", updated_by=owner["user_id"]
+                ws_id, shared=False, updated_by=owner["user_id"]
             )
             allow_second_chunk.set()
             r_mid = await mid_task
@@ -5212,7 +5210,7 @@ class TestChatLargeUploadRealInfra:
 
             # (e) Route-level delete_workspace_files with Dalton Supabase auth enabled and
             #     colleague dispatch disabled: read-only colleague is denied (403), while
-            #     shared writer (web_access='rw') deletes both an ordinary file and rel_d,
+            #     shared writer (shared=True) deletes both an ordinary file and rel_d,
             #     retiring the DB row to aborted and removing the MinIO object!
             from src.dalton import settings as dalton_settings
             from src.dalton import sharing as dalton_sharing
@@ -5245,8 +5243,7 @@ class TestChatLargeUploadRealInfra:
             async def _e2e_ws_sharing(target_ws_id: str, *, conn=None):
                 del conn
                 is_shared = sharing_mode == "rw"
-                level = "rw" if is_shared else "hidden"
-                return {"workspace_id": target_ws_id, "shared": is_shared, "web_access": level, "cos_access": level}
+                return {"workspace_id": target_ws_id, "shared": is_shared}
 
             with (
                 patch.object(

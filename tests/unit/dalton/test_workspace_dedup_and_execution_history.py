@@ -2200,7 +2200,7 @@ async def test_o1_q1_execution_history_strips_inaccessible_colleague_workspace_a
             "get_workspace_sharing",
             create_autospec(
                 sharing_mod.get_workspace_sharing,
-                return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
+                return_value={"shared": False},
             ),
         )
 
@@ -2265,7 +2265,7 @@ async def test_o1_q1_execution_history_keeps_accessible_colleague_thread_when_we
             "get_workspace_sharing",
             create_autospec(
                 sharing_mod.get_workspace_sharing,
-                return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
+                return_value={"shared": True},
             ),
         )
 
@@ -2473,7 +2473,7 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
             "get_workspace_sharing",
             create_autospec(
                 _REAL_GET_WS_SHARING,
-                return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
+                return_value={"shared": False},
             ),
         )
         with (
@@ -2503,7 +2503,7 @@ async def test_o1_q1_execution_history_does_not_pair_migrated_task_workspace_wit
             "get_workspace_sharing",
             create_autospec(
                 _REAL_GET_WS_SHARING,
-                return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
+                return_value={"shared": True},
             ),
         )
         with (

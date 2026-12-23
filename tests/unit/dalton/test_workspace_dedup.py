@@ -911,8 +911,6 @@ async def test_unshared_colleague_company_workspace_still_reminds_with_name_and_
             return_value={
                 "workspace_id": WS_1,
                 "shared": False,
-                "cos_access": "hidden",
-                "web_access": "hidden",
                 "updated_by": None,
                 "updated_at": None,
             },

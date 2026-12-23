@@ -150,12 +150,9 @@ _ORIG_GET_SHARING = dalton_sharing.get_workspace_sharing
 def _set_sharing(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    shared: bool | None = None,
-    cos_access: str = "hidden",
-    web_access: str = "hidden",
+    shared: bool = False,
 ) -> None:
-    is_shared = (web_access == "rw" or cos_access == "rw") if shared is None else bool(shared)
-    lvl = "rw" if is_shared else "hidden"
+    is_shared = bool(shared)
 
     async def _fake_get_sharing(
         workspace_id: str, *, conn: Any = None
@@ -163,8 +160,6 @@ def _set_sharing(
         return {
             "workspace_id": workspace_id,
             "shared": is_shared,
-            "cos_access": lvl,
-            "web_access": lvl,
             "updated_by": "u-richard",
             "updated_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
         }
@@ -230,14 +225,12 @@ class TestDefaultSharingAndDbHelpers:
         assert result == {
             "workspace_id": "11111111-1111-4111-8111-111111111111",
             "shared": False,
-            "cos_access": "hidden",
-            "web_access": "hidden",
             "updated_by": None,
             "updated_at": None,
         }
 
     @pytest.mark.asyncio
-    async def test_upsert_workspace_sharing_dual_writes_and_validates(
+    async def test_upsert_workspace_sharing_writes_shared_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         now = datetime(2026, 4, 20, 12, 0, tzinfo=UTC)
@@ -276,27 +269,18 @@ class TestDefaultSharingAndDbHelpers:
             shared=True,
             updated_by="u-richard",
         )
-        assert saved["shared"] is True
-        assert saved["cos_access"] == "rw"
-        assert saved["web_access"] == "rw"
-        assert saved["updated_by"] == "u-richard"
+        assert saved == {
+            "workspace_id": "11111111-1111-4111-8111-111111111111",
+            "shared": True,
+            "updated_by": "u-richard",
+            "updated_at": now.isoformat(),
+        }
         assert len(executed) == 1
         assert executed[0][1] == (
             "11111111-1111-4111-8111-111111111111",
-            "rw",
-            "rw",
             True,
             "u-richard",
         )
-
-        with pytest.raises(HTTPException) as exc_invalid:
-            await dalton_sharing.upsert_workspace_sharing(
-                "11111111-1111-4111-8111-111111111111",
-                cos_access="invalid",
-                web_access="ro",
-                updated_by="u-richard",
-            )
-        assert exc_invalid.value.status_code == 422
 
 
 class TestSharingRouterEndpoints:
@@ -335,8 +319,16 @@ class TestSharingRouterEndpoints:
         )
         assert res_owner["can_edit"] is True
         assert res_owner["shared"] is False
-        assert "cos_access" not in res_owner
-        assert "web_access" not in res_owner
+        assert set(res_owner.keys()) == {
+            "workspace_id",
+            "shared",
+            "is_home",
+            "can_edit",
+            "can_edit_team_memory",
+            "owner_external",
+            "updated_by",
+            "updated_at",
+        }
 
         res_pm = await dalton_router.get_workspace_sharing_endpoint(
             ws["workspace_id"], user_id="u-pm"
@@ -362,7 +354,6 @@ class TestSharingRouterEndpoints:
         )
         assert res_col["can_edit"] is False
         assert res_col["shared"] is True
-        assert "web_access" not in res_col
 
     @pytest.mark.asyncio
     async def test_put_sharing_owner_pm_colleague_home(
@@ -376,18 +367,12 @@ class TestSharingRouterEndpoints:
         async def _fake_upsert(
             workspace_id: str,
             *,
-            shared: bool | None = None,
-            cos_access: str | None = None,
-            web_access: str | None = None,
+            shared: bool,
             updated_by: str,
         ) -> dict[str, Any]:
-            eff = bool(shared) if shared is not None else (web_access == "rw" or cos_access == "rw")
-            lvl = "rw" if eff else "hidden"
             return {
                 "workspace_id": workspace_id,
-                "shared": eff,
-                "cos_access": lvl,
-                "web_access": lvl,
+                "shared": bool(shared),
                 "updated_by": updated_by,
                 "updated_at": datetime(2026, 4, 20, 12, 0, tzinfo=UTC),
             }
@@ -404,8 +389,16 @@ class TestSharingRouterEndpoints:
             ws["workspace_id"], body=body, user_id="u-richard"
         )
         assert res_owner["shared"] is True
-        assert "cos_access" not in res_owner
-        assert "web_access" not in res_owner
+        assert set(res_owner.keys()) == {
+            "workspace_id",
+            "shared",
+            "is_home",
+            "can_edit",
+            "can_edit_team_memory",
+            "owner_external",
+            "updated_by",
+            "updated_at",
+        }
         assert res_owner["can_edit"] is True
 
         # PM can PUT anyone's workspace using shared=False
@@ -415,8 +408,6 @@ class TestSharingRouterEndpoints:
             user_id="u-pm",
         )
         assert res_pm["shared"] is False
-        assert "cos_access" not in res_pm
-        assert "web_access" not in res_pm
         assert res_pm["updated_by"] == "u-pm"
         assert res_pm["can_edit"] is True
 
@@ -463,7 +454,7 @@ class TestSharingRouterEndpoints:
         monkeypatch.setattr(
             ws_db, "get_workspace", create_autospec(ws_db.get_workspace, return_value=former)
         )
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
 
         assert dalton_sharing.can_edit_workspace_sharing(former, "u-richard") is False
         assert dalton_sharing.can_edit_workspace_sharing(former, "u-pm") is False
@@ -472,8 +463,6 @@ class TestSharingRouterEndpoints:
             former["workspace_id"], user_id="u-richard"
         )
         assert res_owner["shared"] is False
-        assert "cos_access" not in res_owner
-        assert "web_access" not in res_owner
         assert res_owner["is_home"] is True and res_owner["can_edit"] is False
         with pytest.raises(HTTPException) as exc_col:
             await dalton_router.get_workspace_sharing_endpoint(
@@ -557,7 +546,8 @@ class TestWebChannelEndpoints:
         ws_list = members[0]["workspaces"]
         assert [w["workspace_id"] for w in ws_list] == ["ws-rw"]
         assert ws_list[0]["shared"] is True
-        assert ws_list[0]["access"] == "rw"
+        assert "access" not in ws_list[0]
+        assert "read_only" not in ws_list[0]
         assert "sandbox_id" not in ws_list[0]
         assert "config" not in ws_list[0]
 
@@ -566,7 +556,7 @@ class TestWebChannelEndpoints:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="hidden")
+        _set_sharing(monkeypatch, shared=False)
         ws = _sample_workspace(user_id="u-richard")
 
         monkeypatch.setattr(
@@ -809,7 +799,7 @@ class TestWebChannelEndpoints:
         )
 
         # 1. rw colleague -> write, then immediately read & list from live sandbox
-        _set_sharing(monkeypatch, cos_access="ro", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
 
         res_write = await ws_files_crud.write_workspace_file(
             ws["workspace_id"],
@@ -990,7 +980,7 @@ class TestWebChannelEndpoints:
         )
 
         # 1. Owner and rw colleague allowed on normal path (falls back to relay when store disabled)
-        _set_sharing(monkeypatch, cos_access="ro", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         owner_begin = await ws_files_uploads.begin_workspace_upload(
             ws["workspace_id"],
             x_user_id="u-richard",
@@ -1172,7 +1162,7 @@ class TestWebChannelEndpoints:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _enable_dalton_auth(monkeypatch)
-        _set_sharing(monkeypatch, cos_access="rw", web_access="rw")
+        _set_sharing(monkeypatch, shared=True)
         ws = _sample_workspace(user_id="u-richard", status="running")
         monkeypatch.setattr(
             workspaces_app,
@@ -1229,7 +1219,7 @@ class TestWebChannelEndpoints:
 
 
 class TestChiefOfStaffChannel:
-    """Test Chief of Staff tools across cos_access = hidden / ro / rw."""
+    """Test Chief of Staff tools across shared / unshared workspaces."""
 
     @pytest.mark.asyncio
     async def test_cos_workspaces_list_and_activity_include_visible_colleagues(
@@ -1254,32 +1244,26 @@ class TestChiefOfStaffChannel:
         ]
         colleague_ws = [
             {
-                "workspace_id": "ws-col-ro",
+                "workspace_id": "ws-col-1",
                 "user_id": "u-richard",
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
-                "name": "NVDA RO",
+                "name": "NVDA Shared",
                 "description": "semi",
                 "status": "running",
-                "access": "ro",
-                "cos_access": "ro",
-                "web_access": "hidden",
-                "read_only": True,
+                "shared": True,
                 "updated_at": now,
                 "last_activity_at": now,
             },
             {
-                "workspace_id": "ws-col-rw",
+                "workspace_id": "ws-col-2",
                 "user_id": "u-richard",
                 "owner_name": "Richard Lu",
                 "owner_email": "richard.lu@dalton.test",
-                "name": "TSM RW",
+                "name": "TSM Shared",
                 "description": "foundry",
                 "status": "stopped",
-                "access": "rw",
-                "cos_access": "rw",
-                "web_access": "ro",
-                "read_only": False,
+                "shared": True,
                 "updated_at": now,
                 "last_activity_at": now,
             },
@@ -1345,10 +1329,8 @@ class TestChiefOfStaffChannel:
         assert res["success"] is True
         assert len(res["workspaces"]) == 1
         assert len(res["colleague_workspaces"]) == 2
-        assert res["colleague_workspaces"][0]["access"] == "ro"
-        assert res["colleague_workspaces"][0]["read_only"] is True
-        assert res["colleague_workspaces"][1]["access"] == "rw"
-        assert res["colleague_workspaces"][1]["read_only"] is False
+        assert res["colleague_workspaces"][0]["shared"] is True
+        assert res["colleague_workspaces"][1]["shared"] is True
 
         # Activity rendering includes colleague workspaces with owner and access annotations
         rendered = sec_activity.render_activity(
@@ -1363,7 +1345,7 @@ class TestChiefOfStaffChannel:
             colleague_workspaces=colleague_ws,
         )
         assert "Colleague workspaces shared with your Chief of Staff" in rendered
-        assert "NVDA RO" in rendered
+        assert "NVDA Shared" in rendered
         assert "owner: Richard Lu" in rendered
         assert "access: shared (read-write)" in rendered
 
