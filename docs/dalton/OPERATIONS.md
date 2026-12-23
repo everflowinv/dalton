@@ -91,6 +91,7 @@ bash scripts/dalton/ops/prod/deploy_main.sh --no-wait-long-tasks
       - `DALTON_PYPI_MIRROR`（同 `docker_build_backend.sh`）
       - `INSTALL_FULL_CHROMIUM`（`Dockerfile.dalton` 默认 `true` 安装完整 Chromium；显式设为 `false` 时仅装 `--only-shell` 无头浏览器）
       - `DALTON_REMOTE_RSYNC_RETRIES`（默认 `3`）、`DALTON_REMOTE_SSH_CONNECT_TIMEOUT`（默认 `15` 秒）、`DALTON_REMOTE_BUILD_KEEP_STAGING`（设为 `1` 保留本机暂存归档）、`DALTON_ENV_FILE`（默认 `<repo>/.env`）、`DALTON_REMOTE_BUILD_VITE_WHITELIST`（默认 `scripts/dalton/ops/prod/remote_build_vite_whitelist.txt`）
+  - **构建机旧镜像清理**：重建过后端镜像的部署成功后，`deploy_main.sh` 自动运行 `remote_build.sh --prune-keep <本次候选标签>`，删除构建机上更早的候选镜像和只有它们用到的中间层；最新一版后端镜像、各构建阶段最新的缓存、基础镜像和数据卷保留。生产回滚用的镜像在生产机上，不受影响。构建机上有其他后端构建在跑时跳过，下次部署再清理。清理失败只提示，不影响部署结果。
   - **单独调用远程构建示例**（按构建机实际用户名替换 `/Users/<构建机用户>/...`）：
     ```bash
     DALTON_REMOTE_BUILD_HOST="everflow-builder" \

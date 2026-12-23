@@ -144,6 +144,8 @@ def test_dockerfile_dalton_compose_and_dockerignore_configs() -> None:
     assert "playwright-cache" not in dalton_df
 
     assert "RUN pnpm install --frozen-lockfile\n" in dalton_df
+    # A README edit must not invalidate the dependency layers.
+    assert dalton_df.index("uv sync --no-cache") < dalton_df.index("README.md ./\n") < dalton_df.index("COPY src/ src/")
     assert 'ARG DALTON_PYPI_MIRROR=""' in dalton_df
     assert re.search(
         r'if \[ -n "\$DALTON_PYPI_MIRROR" \]; then.*?'
