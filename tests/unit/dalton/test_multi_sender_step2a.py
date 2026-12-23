@@ -433,6 +433,27 @@ class TestSingleOwnerActionsAndParity:
         assert st["owed_report_kinds"] == []
         assert st["token_totals"] is None
 
+        # A member's pause leaves the workspace's owner able to send; their running turn does not.
+        monkeypatch.setattr(
+            senders_db,
+            "latest_turn_sender",
+            create_autospec(senders_db.latest_turn_sender, return_value=COLLEAGUE),
+        )
+        for raw, expected in (("interrupted", True), ("running", False)):
+            owner_st = await sharing_hooks.project_thread_status_for_viewer(
+                {"status": raw},
+                thread_id=THREAD_ID,
+                meta=meta,
+                viewer=OWNER,
+                is_non_owner_reader=False,
+            )
+            assert owner_st["can_send"] is expected
+        monkeypatch.setattr(
+            senders_db,
+            "latest_turn_sender",
+            create_autospec(senders_db.latest_turn_sender, return_value=OWNER),
+        )
+
         monkeypatch.setattr(
             sharing_hooks,
             "thread_has_other_senders",

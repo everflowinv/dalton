@@ -635,6 +635,8 @@ async def project_thread_status_for_viewer(
             raw_status in ("running", "stopping", "interrupted")
             and active_sender_id is not None
             and active_sender_id != viewer
+            # The owner's next message ends another member's pause (``may_end_pause``).
+            and not (raw_status == "interrupted" and viewer == ws_owner)
         )
     return status
 
