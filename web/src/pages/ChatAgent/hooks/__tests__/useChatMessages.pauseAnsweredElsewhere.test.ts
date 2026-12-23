@@ -28,14 +28,14 @@ vi.mock('../utils/threadStorage', () => ({
 
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
-import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream, sendRetryStream } from '../../utils/api';
+import { getWorkflowStatus, reconnectToWorkflowStream, replayThreadHistory, sendChatMessageStream } from '../../utils/api';
+import { sendRetryStream } from '../../utils/api'; // DALTON-HOOK(multi-sender)
 import { useChatMessages } from '../useChatMessages';
 
 const mockStatus = getWorkflowStatus as Mock;
 const mockReconnect = reconnectToWorkflowStream as Mock;
 const mockReplay = replayThreadHistory as Mock;
 const mockSendStream = sendChatMessageStream as Mock;
-const mockRetryStream = sendRetryStream as Mock;
 
 type Emit = (e: Record<string, unknown>) => void;
 
@@ -191,7 +191,7 @@ describe('useChatMessages: a question this view shows, and another run of its th
       return { disconnected: false, aborted: false };
     };
     mockSendStream.mockImplementation(async (_m: string, _w: string, _t: string, { onEvent }: { onEvent: Emit }) => accept(onEvent));
-    mockRetryStream.mockImplementation(async (_w: string, _t: string, onEvent: Emit) => accept(onEvent));
+    (sendRetryStream as Mock).mockImplementation(async (_w: string, _t: string, onEvent: Emit) => accept(onEvent));
     await act(async () => {
       await hook.result.current.handleRetry();
       await flush();
