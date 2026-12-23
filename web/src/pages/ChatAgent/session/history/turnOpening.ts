@@ -17,6 +17,7 @@ import { historyTime, type HistoryEvent } from './historyEvent';
 interface HistoryUserMessageRefs {
   recentlySentTracker: { isRecentlySent: (content: string) => boolean };
   currentMessageRef: { current: string | null };
+  currentRunId?: string | null;
   newMessagesStartIndexRef: { current: number };
   [key: string]: unknown;
 }
@@ -184,6 +185,7 @@ export function handleHistoryUserMessage({
   // count, which may have been behind. The replay names the run's turn here,
   // ahead of the delivery that finds the steer by it.
   const runId = typeof event.run_id === 'string' ? event.run_id : null;
+  const replayRunId = typeof event.open_run_id === 'string' ? event.open_run_id : runId;
   if (runId) {
     setMessages((prev: MessageRecord[]) => (
       prev.some((m) => !m.isHistory && m.steeredRunId === runId && m.turnIndex !== pairIndex)
@@ -246,7 +248,10 @@ export function handleHistoryUserMessage({
 
   // A turn a stream is still writing keeps its live bubbles, and the replay
   // maps onto them. Any other copy on screen gives way to the replay's below.
-  if (isDuplicate && currentMessageRef.current) {
+  // A repeat of the same words can be a separate request. Keep distinct
+  // runs apart and never infer a live row's identity from the text match.
+  const canReuse = !replayRunId || replayRunId === refs.currentRunId;
+  if (isDuplicate && currentMessageRef.current && canReuse) {
     // Map turn_index to the streaming assistant message ID
     const liveId = currentMessageRef.current;
     assistantMessagesByPair.set(pairIndex, liveId);
@@ -271,6 +276,7 @@ export function handleHistoryUserMessage({
   // DALTON-HOOK(chat-large-upload): pass opensHidden and normalize persisted attachments
   const userMessage = turnOpenerRow(event, pairIndex, messageContent, time.timestamp, opensHidden);
   if (userMessage) {
+    if (replayRunId) userMessage.replayRunId = replayRunId;
     if (time.timestampEstimated) userMessage.timestampEstimated = true;
     const { widget_contexts, chart_selections } = event.metadata ?? {};
     const normalized = normalizeAttachments(event.metadata?.attachments);
@@ -292,13 +298,13 @@ export function handleHistoryUserMessage({
     // turn, replaces it. A report's row is found by its run, and a wake's
     // alert row by its id, which the live one shares. Live rows sit past the
     // insert point, so it holds.
-    const runId = userMessage.runId;
+    const reportRunId = userMessage.runId;
     const rowId = userMessage.id;
     // A stream writing now may be writing this turn, with the tracker past
     // its window: its bubbles are not the replay's to take.
     const streaming = !!currentMessageRef.current;
     setMessages((prev: MessageRecord[]) => {
-      const kept = prev.filter((m) => m.isHistory || (m.id !== rowId && !(runId && m.runId === runId)));
+      const kept = prev.filter((m) => m.isHistory || (m.id !== rowId && !(reportRunId && m.runId === reportRunId)));
       const { rest, removedAbove } = streaming
         ? { rest: kept, removedAbove: 0 }
         : dropLiveCopy(kept, String(userMessage.content ?? '').trim(), pairIndex, newMessagesStartIndexRef.current);
@@ -335,6 +341,7 @@ export function handleHistoryUserMessage({
     isStreaming: false,
     isHistory: true,
     turnIndex: pairIndex,
+    ...(replayRunId && { replayRunId }),
     contentSegments: [],
     reasoningProcesses: {},
     toolCallProcesses: {},

@@ -60,8 +60,7 @@ async def attempt(db_conn, users):
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def wait_on(db_conn, test_db_pool):
-    """Arms a wakeup on a watch, in a thread of its own."""
+async def history_thread(test_db_pool):
     from src.server.database.conversation import create_thread
     from src.server.database.user import create_user
     from src.server.database.workspace import create_workspace
@@ -71,15 +70,8 @@ async def wait_on(db_conn, test_db_pool):
     workspace = str((await create_workspace(user_id=owner, name="Orders", status="running"))["workspace_id"])
     await create_thread(conversation_thread_id=thread, workspace_id=workspace, current_status="completed")
 
-    async def arm(attempt_id):
-        await db_conn.execute(
-            "INSERT INTO wakeups (short_id, conversation_thread_id, user_id, kind, attempt_id, expires_at)"
-            " VALUES ('w1', %s, %s, 'order', %s, NOW() + INTERVAL '1 day')",
-            (thread, owner, attempt_id),
-        )
-
     try:
-        yield arm
+        yield owner, thread
     finally:
         async with test_db_pool.connection() as conn:
             await conn.execute("DELETE FROM conversation_threads WHERE workspace_id = %s", (workspace,))
@@ -87,9 +79,51 @@ async def wait_on(db_conn, test_db_pool):
             await conn.execute("DELETE FROM users WHERE user_id = %s", (owner,))
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def wait_on(db_conn, history_thread):
+    """Arms a wakeup on a watch, in a thread of its own."""
+    owner, thread = history_thread
+
+    async def arm(attempt_id):
+        await db_conn.execute(
+            "INSERT INTO wakeups (short_id, conversation_thread_id, user_id, kind, attempt_id, expires_at)"
+            " VALUES ('w1', %s, %s, 'order', %s, NOW() + INTERVAL '1 day')",
+            (thread, owner, attempt_id),
+        )
+
+    return arm
+
+
 async def _listed(user, **filters):
     rows, _ = await order_history.list_orders(user, **filters)
     return [attempt_row_to_response(row) for row in rows]
+
+
+@pytest.mark.parametrize(("turn", "status"), [(0, "proposed"), (7, "cancelled")])
+async def test_only_focus_the_original_placement_turn(users, attempt, history_thread, db_conn, turn, status):
+    _, thread = history_thread
+    run = uuid.uuid4()
+    insert = (
+        "INSERT INTO conversation_responses (conversation_response_id, conversation_thread_id, turn_index, status, created_at)"
+        " VALUES (%s, %s, %s, 'in_progress', NOW())"
+    )
+    await db_conn.execute(insert, (run, thread, turn))
+    placed = await attempt(
+        "place", status, days_ago=1, turn_index=turn, thread_id=thread, conversation_response_id=run,
+    )
+    if status == "cancelled":
+        await attempt("cancel", "cancelled", parent_attempt_id=placed, turn_index=10, order={"target_ref": "9"})
+
+    async def check(expected):
+        [order] = await _listed(users[0])
+        detail = attempt_row_to_response(await order_history.get_order(users[0], placed))
+        assert order.turn_index == detail.turn_index == expected
+
+    await check(turn)
+    # An edit replaces the response and reuses its turn number.
+    await db_conn.execute("DELETE FROM conversation_responses WHERE conversation_response_id = %s", (run,))
+    await db_conn.execute(insert, (uuid.uuid4(), thread, turn))
+    await check(None)
 
 
 async def test_an_order_changed_and_filled_is_one_filled_row(users, attempt):
@@ -136,6 +170,152 @@ async def test_a_fill_only_the_cancel_reports_is_the_orders(users, attempt):
     [order] = await _listed(users[0], state="filled")
     assert (order.attempt_id, order.filled_qty, order.avg_fill_price) == (placed, "4", "169")
     assert await _listed(users[0], state="unfilled") == []
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def changed(attempt):
+    """An order whose broker gave it a new id, ``10``, when its price was changed."""
+    placed = await attempt("place", "cancelled", days_ago=3, completed_at=NOW - timedelta(days=2))
+    change = await attempt(
+        "replace", "working", vendor_id="10", days_ago=2, parent_attempt_id=placed,
+        order={"target_ref": "9", "limit_price": "175"},
+    )
+    return placed, change
+
+
+# The link is missing on a cancel recorded before the lookup followed a change.
+@pytest.mark.parametrize("linked", [True, False])
+async def test_a_cancel_of_a_changed_order_is_told_by_the_change(users, attempt, changed, linked):
+    placed, change = changed
+    cancel = await attempt(
+        "cancel", "cancelled", vendor_id="10", parent_attempt_id=placed if linked else None,
+        order={"target_ref": "10"}, filled_qty=4, avg_fill_price=174, completed_at=NOW,
+    )
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert set(listed) == {placed, change}
+    assert [a.attempt_id for a in listed[change].amendments] == [cancel]
+    # A broker can stop listing the order once it ends, so no read may ever settle the change.
+    assert (listed[change].status, listed[change].completed_at) == ("cancelled", NOW)
+    assert await _listed(users[0], state="open") == []
+    # What the cancel alone learned is the changed order's, never the old id's.
+    assert (listed[change].filled_qty, listed[placed].filled_qty) == ("4", None)
+    assert listed[change].target_order.instrument["symbol"] == "AAPL"
+
+
+async def test_an_order_changed_twice_keeps_a_row_per_id(users, attempt, changed):
+    placed, change = changed
+    again = await attempt(
+        "replace", "working", vendor_id="11", days_ago=1, parent_attempt_id=placed, order={"target_ref": "10"},
+    )
+    cancel = await attempt("cancel", "cancelled", vendor_id="11", parent_attempt_id=placed, order={"target_ref": "11"})
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert set(listed) == {placed, change, again}
+    assert [a.attempt_id for a in listed[again].amendments] == [cancel]
+    assert listed[change].amendments == []
+
+
+async def test_a_changed_orders_new_id_leads_back_to_its_placement(users, attempt, changed, monkeypatch):
+    from src.packs.finance.database import order_attempts
+    from src.server.database import pool
+    from tests.integration.thread_fixtures import app_rows
+
+    app_rows(monkeypatch)  # the lookup reads the application pool's tuple rows
+    monkeypatch.setattr(order_attempts, "get_db_connection", pool.get_db_connection)
+
+    async def parent(order_id, *, user=users[0], account="1", follow_changes=True):
+        return await order_attempts.latest_attempt_for_vendor_order(
+            user, "moomoo", order_id, account_ref=account, follow_changes=follow_changes
+        )
+
+    placed, _ = changed
+    await attempt("replace", "working", vendor_id="11", parent_attempt_id=placed, order={"target_ref": "10"})
+    assert [await parent(i) for i in ("9", "10", "11", "12")] == [placed, placed, placed, None]
+    assert await parent("10", account="2") is None and await parent("10", user=users[1]) is None
+
+    # The placement of the old id is no answer to who a confirm of the new one releases.
+    assert await parent("10", follow_changes=False) is None
+
+    # An id that came round again names whichever order had it last.
+    await attempt("place", "filled", vendor_id="10", days_ago=8, completed_at=NOW - timedelta(days=7))
+    assert await parent("10") == placed and await parent("10", follow_changes=False) is None
+    # A change the broker may not have taken has not got the id.
+    another = await attempt("place", "working", vendor_id="20", days_ago=1)
+    await attempt("replace", "unknown", vendor_id="10", parent_attempt_id=another, order={"target_ref": "20"})
+    assert await parent("10") == placed
+    later = await attempt("place", "working", vendor_id="10")
+    assert await parent("10") == later
+
+
+async def test_a_cancel_counts_for_one_of_two_orders_that_had_the_id(users, attempt, changed):
+    """The change can read as working for good, so its lifetime alone rules nothing out."""
+    _, change = changed
+    later = await attempt("place", "working", vendor_id="10", days_ago=1)
+    cancel = await attempt(
+        "cancel", "cancelled", vendor_id="10", parent_attempt_id=later, order={"target_ref": "10"}, filled_qty=4,
+    )
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert [a.attempt_id for a in listed[later].amendments] == [cancel] and listed[later].filled_qty == "4"
+    assert listed[change].amendments == [] and listed[change].filled_qty is None
+    assert listed[change].status == "working"
+
+
+async def test_a_change_borrows_nothing_from_a_later_order_with_its_id(users, attempt, changed):
+    _, change = changed
+    later = await attempt(
+        "place", "filled", vendor_id="10", days_ago=1, filled_qty=12, avg_fill_price=170, completed_at=NOW,
+    )
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert (listed[later].status, listed[later].filled_qty) == ("filled", "12")
+    assert (listed[change].status, listed[change].filled_qty) == ("working", None)
+
+
+async def test_a_cancel_linked_to_a_placement_is_not_about_a_change_with_no_link(users, attempt):
+    old = await attempt("place", "filled", vendor_id="10", days_ago=8, completed_at=NOW - timedelta(days=7))
+    change = await attempt("replace", "working", vendor_id="10", days_ago=2, order={"target_ref": "9"})
+    cancel = await attempt("cancel", "cancelled", vendor_id="10", parent_attempt_id=old, order={"target_ref": "10"})
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert [a.attempt_id for a in listed[old].amendments] == [cancel] and listed[change].amendments == []
+
+
+@pytest.mark.parametrize("status", ["pending_confirm", "unknown"])
+async def test_a_change_the_broker_did_not_take_stands_for_no_order(users, attempt, status):
+    placed = await attempt("place", "working", days_ago=2)
+    change = await attempt(
+        "replace", status, vendor_id="10", days_ago=1, parent_attempt_id=placed,
+        order={"target_ref": "9"},
+    )
+    cancel = await attempt("cancel", "cancelled", vendor_id="10", parent_attempt_id=placed, order={"target_ref": "10"})
+
+    listed = {o.attempt_id: o for o in await _listed(users[0])}
+    assert set(listed) == {placed, change, cancel} and listed[change].status == status
+    assert change in {o.attempt_id for o in await _listed(users[0], state="open")}
+    assert change not in {o.attempt_id for o in await _listed(users[0], state="unfilled")}
+
+
+async def test_a_question_about_a_changed_order_ends_with_the_order(users, attempt, changed, db_conn):
+    _, change = changed
+    await db_conn.execute(
+        "UPDATE order_attempts SET route = %s WHERE attempt_id = %s", (Json({"confirm_token": "q-1"}), change)
+    )
+    sent = await attempt("cancel", "working", vendor_id="10", days_ago=1, order={"target_ref": "10"})
+    [asking] = [o for o in await _listed(users[0], state="open") if o.attempt_id == change]
+    assert asking.status == "pending_confirm" and [a.attempt_id for a in asking.amendments] == [sent]
+
+    await attempt("cancel", "cancelled", vendor_id="10", order={"target_ref": "10"}, completed_at=NOW)
+    [ended] = [o for o in await _listed(users[0], state="unfilled") if o.attempt_id == change]
+    assert ended.status == "cancelled"
+
+
+async def test_a_question_about_a_changed_order_stays_on_the_list(users, attempt, changed):
+    question = await attempt(
+        "confirm", "pending_confirm", vendor_id=None, order={"target_ref": "10"}, route=Json({"confirm_token": "q-2"}),
+    )
+    assert question in {o.attempt_id for o in await _listed(users[0], state="open")}
 
 
 async def test_a_question_about_a_change_outlives_a_read_of_the_order(users, attempt):

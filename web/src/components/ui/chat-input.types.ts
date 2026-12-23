@@ -194,6 +194,8 @@ export interface ComposerDraft {
   files: ReadyAttachment[];
   mentions: MentionedFile[];
   commands: SlashCommand[];
+  /** The cards in its deck. */
+  widgetSnapshots?: WidgetContextSnapshot[];
 }
 
 /**

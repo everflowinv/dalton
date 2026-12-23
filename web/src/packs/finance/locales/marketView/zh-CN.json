@@ -341,8 +341,8 @@
   },
   "chart": {
     "modeLabel": "模式",
-    "light": "简版",
-    "advanced": "高级",
+    "builtIn": "内置",
+    "tradingView": "TradingView",
     "log": "对数",
     "more": "更多",
     "fourHourNeedsProvider": "需要接入支持该周期的行情数据源（如 FMP）",

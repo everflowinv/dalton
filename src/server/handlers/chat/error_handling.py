@@ -26,9 +26,14 @@ from harness.core.sandbox.runtime import (
 
 from src.config.settings import get_max_workflow_retries
 from src.dalton.llm.run_model import adopted_run_llm_model  # DALTON-HOOK(antigravity-series)
+from src.llms.provider_errors import is_terminal_refusal
 from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
-from src.server.services.runs.stream_errors import unreachable_failure, unreachable_kind
+from src.server.services.runs.stream_errors import (
+    classify_stream_exception,
+    unreachable_failure,
+    unreachable_kind,
+)
 from src.server.services.runs.pending_input import (
     can_retry,
     needs_resend,
@@ -151,18 +156,18 @@ def classify_error(e: Exception) -> dict:
         "internal server error",
         "api_error",
         "system error",
-        "error code: 500",
-        "error code: 502",
-        "error code: 503",
-        "error code: 429",
         "rate limit",
         "service unavailable",
         "bad gateway",
         "gateway timeout",
     ]
 
+    # By status: the model SDKs do not all print it, or print it alike.
+    upstream = classify_stream_exception(e)
+
     is_api_error = (
-        any(indicator in error_str for indicator in api_error_indicators)
+        (upstream["kind"] == "upstream" and upstream["status_code"] in (429, 500, 502, 503))
+        or any(indicator in error_str for indicator in api_error_indicators)
         or "internal" in error_type_name
         or "api" in error_type_name
         or "server" in error_type_name
@@ -180,7 +185,7 @@ def classify_error(e: Exception) -> dict:
         or is_network_issue
         or is_api_error
         or is_transient_storage
-    ) and not is_non_recoverable
+    ) and not is_non_recoverable and not is_terminal_refusal(e)
 
     # Determine specific error_type label
     if is_recoverable:

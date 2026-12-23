@@ -21,7 +21,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { isImeComposing } from '@/lib/ime';
 import { focusWithoutRing } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
-import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
 // DALTON-HOOK(composer-drafts): QuoteMention and sameMention restore a draft's quotes beside the given-back text
@@ -81,9 +81,12 @@ export interface ChatInputHandle {
    * this does NOT publish to ContextBus. Use this when re-seeding the deck
    * from `location.state` after a navigate (e.g. dashboard → chat handoff).
    * Use `ContextBus.attach` when the user clicks "+" on a widget so every
-   * mounted chat input sees it.
+   * mounted chat input sees it. A card already here for the same id stays
+   * as it is, unless `replace` puts this newer one in its place.
    */
-  addWidgetSnapshot: (snapshot: WidgetContextSnapshot) => boolean;
+  addWidgetSnapshot: (snapshot: WidgetContextSnapshot, options?: { replace?: boolean }) => boolean; // DALTON-HOOK(chat-attachment-count)
+  /** Takes a card out of the deck and returns it, for a message the box does not send itself. */
+  takeWidgetSnapshot: (widgetId: string) => WidgetContextSnapshot | null;
   /** Replaces the text: pills it no longer names drop, and `commands` are picked beside it. */
   setValue: (text: string, commands?: SlashCommand[]) => void;
   /**
@@ -96,7 +99,7 @@ export interface ChatInputHandle {
   giveBack: (
     text: string,
     files?: ReadyAttachment[],
-    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands'>> & { focus?: boolean },
+    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands' | 'widgetSnapshots'>> & { focus?: boolean },
   ) => void;
   /** Sends what is written, as Enter does. Returns whether it went: false
    *  when there was nothing to send, or files hold it (`holdsSend`). */
@@ -393,8 +396,11 @@ function ChatInput({
   const attachedCountRef = useRef(attachedFiles.length);
   attachedCountRef.current = attachedFiles.length;
   // DALTON-HOOK(chat-attachment-count): guard widget snapshot attachments against MAX_FILES
-  const tryAttachWidgetSnapshot = useCallback((snapshot: WidgetContextSnapshot): boolean => {
-    if (widgetSnapshotsRef.current.some((s) => s.widget_id === snapshot.widget_id)) return true;
+  const tryAttachWidgetSnapshot = useCallback((snapshot: WidgetContextSnapshot, { replace = false } = {}): boolean => {
+    if (widgetSnapshotsRef.current.some((s) => s.widget_id === snapshot.widget_id)) {
+      if (replace) commitWidgetSnapshots((prev) => prev.map((s) => (s.widget_id === snapshot.widget_id ? snapshot : s)));
+      return true;
+    }
     if (snapshot.image_jpeg_data_url) {
       const currentWidgetImages = widgetSnapshotsRef.current.filter((s) => Boolean(s.image_jpeg_data_url)).length;
       if (attachedCountRef.current + currentWidgetImages + externalSlotsRef.current >= MAX_FILES) {
@@ -793,9 +799,14 @@ function ChatInput({
       // Focus the textarea
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    addWidgetSnapshot(snapshot) {
+    addWidgetSnapshot(snapshot, options) {
       // DALTON-HOOK(chat-attachment-count): reject image-bearing snapshots past MAX_FILES with toast
-      return tryAttachWidgetSnapshot(snapshot);
+      return tryAttachWidgetSnapshot(snapshot, options);
+    },
+    takeWidgetSnapshot(widgetId) {
+      const card = widgetSnapshotsRef.current.find((s) => s.widget_id === widgetId) ?? null;
+      if (card) commitWidgetSnapshots((prev) => prev.filter((s) => s !== card));
+      return card;
     },
     setValue(text, commands = []) {
       // Dictation rewrites the draft from what it held when it started.
@@ -809,7 +820,7 @@ function ChatInput({
       // click) carries on that action, so it draws no keyboard ring.
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    giveBack(text, files = [], { mentions = [], commands = [], focus = true } = {}) {
+    giveBack(text, files = [], { mentions = [], commands = [], widgetSnapshots: cards = [], focus = true } = {}) {
       // DALTON-HOOK(composer-drafts): handed-back draft waits for an open IME composition
       const preview = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
       const previewQuotes = preview.mentions.filter((m): m is QuoteMention => m.kind === 'quote');
@@ -838,6 +849,9 @@ function ChatInput({
           restoreFiles(files);
           if (back.mentions.length > 0) setMentionedFiles((prev) => [...prev, ...back.mentions]);
           restoreSlash(commands);
+          // One card a widget, the newest: one put here since stays.
+          const latest = [...new Map(cards.map((c) => [c.widget_id, c])).values()];
+          commitWidgetSnapshots((prev) => [...prev, ...latest.filter((c) => !prev.some((s) => s.widget_id === c.widget_id))]);
           // Handed back by the app, not reached by a key: no keyboard ring.
           if (focus) setTimeout(() => focusWithoutRing(textareaRef.current), 0);
           return back.text;
@@ -858,7 +872,7 @@ function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }), [sentModel, hostSendModelSeq, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, ownTuning.fastMode, hostTuning, isLoading, retryTargetId, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening, setMessage, giveBackDraft, tryAttachWidgetSnapshot]);
+  }), [sentModel, hostSendModelSeq, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, ownTuning.fastMode, hostTuning, isLoading, retryTargetId, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening, setMessage, giveBackDraft, tryAttachWidgetSnapshot, commitWidgetSnapshots]);
 
   // Subscribe to ContextBus so this input mirrors the global widget-context
   // deck. Multiple chat inputs can be visible simultaneously (hero card +
@@ -875,11 +889,15 @@ function ChatInput({
           prev.filter((s) => (event.only ? s !== event.only : s.widget_id !== event.widgetId)),
         );
       } else if (event.type === 'clear') {
-        commitWidgetSnapshots(() => []);
+        commitWidgetSnapshots((prev) => prev.filter(isChatCard));
       }
     });
     return off;
   }, [tryAttachWidgetSnapshot, commitWidgetSnapshots]);
+  const clearDeck = useCallback(() => {
+    commitWidgetSnapshots(() => []);
+    ContextBus.clear();
+  }, [commitWidgetSnapshots]);
 
   // Register this chat input's root element so the global ContextOverflowPill
   // can probe visibility via IntersectionObserver and only show when zero
@@ -1044,11 +1062,13 @@ function ChatInput({
       const blocks = chips.map((f) => formatContextBlock(f, t));
       finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
     }
+    const cards = !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined;
     const send: ComposerSend = {
       text: message,
       files: readyAttachments,
       mentions: bareSideChat ? [] : heldMentions,
       commands: slashCommands,
+      widgetSnapshots: cards,
       message: finalMessage,
       modelOptions: withDaltonComposerMeta({
         model: sentModel,
@@ -1057,7 +1077,7 @@ function ChatInput({
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
-        widgetSnapshots: !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined,
+        widgetSnapshots: cards,
       }, {
         displayModel: pillModel,
         antigravitySeriesId: pillSeriesMatch?.series.series_id ?? null,
@@ -1085,10 +1105,9 @@ function ChatInput({
     }
     resetSlash();
     // Clear widget deck on send. Other mounted chat inputs hear the same
-    // clear via ContextBus so the deck empties everywhere — single source
-    // of truth.
+    // clear via ContextBus and drop the dashboard's cards too.
     if (!bareSideChat && widgetSnapshots.length > 0) {
-      ContextBus.clear();
+      clearDeck();
     }
     setDeckFanned(false);
     settleAfterSend(textareaRef.current);
@@ -1134,7 +1153,7 @@ function ChatInput({
       discardFiles();
       resetMentions();
       if (widgetSnapshots.length > 0) {
-        ContextBus.clear();
+        clearDeck();
       }
       setDeckFanned(false);
       settleAfterSend(textareaRef.current);
@@ -1350,7 +1369,7 @@ function ChatInput({
                 ContextBus.detach(widgetId);
               }}
               onClear={() => {
-                ContextBus.clear();
+                clearDeck();
                 setDeckFanned(false);
               }}
             />

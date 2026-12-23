@@ -16,15 +16,13 @@ from langchain_core.language_models.chat_models import (
 )
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
+from langchain_openai import ChatOpenAI
 
-import src.llms.extension.codex  # noqa: F401 — ensure null-output guard is installed
 from src.dalton.llm.providers.xai_grok.oauth import (
     XAI_PROVIDER,
     XAI_PROXY_BASE_URL,
 )
 from src.dalton.settings import get_xai_grok_client_version
-from src.llms.extension.codex import _ArgumentsSentWhole
-from src.llms.extension.responses_stream import ScopedResponsesStream
 
 _XAI_BILLING_MARKERS: tuple[str, ...] = (
     "used all credits",
@@ -292,7 +290,7 @@ def flatten_tool_outputs_in_input(items: list[Any]) -> list[Any]:
     return out
 
 
-class ChatGrokOpenAI(ScopedResponsesStream):
+class ChatGrokOpenAI(ChatOpenAI):
     """Responses API client for `https://cli-chat-proxy.grok.com/v1/responses`."""
 
     supports_reasoning_effort: bool = True
@@ -332,9 +330,6 @@ class ChatGrokOpenAI(ScopedResponsesStream):
         self.default_headers = headers
 
         super().model_post_init(__context)
-
-    def _new_rescue(self):
-        return _ArgumentsSentWhole()
 
     def _stream(self, *args: Any, **kwargs: Any):
         chunks_yielded = 0

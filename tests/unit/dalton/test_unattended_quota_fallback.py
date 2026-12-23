@@ -817,7 +817,7 @@ async def test_pre_dispatch_all_cooled_down_plain_429_refresh_unavailable_and_sw
 
 @pytest.mark.asyncio
 async def test_preserves_retry_verify_resume_route_error_classification_and_snapshot() -> None:
-    # 1) classify_error keeps 429 rate/quota error recoverable as in base
+    # 1) a used-up plan is terminal: repeating the same call cannot clear it
     now = datetime.now(timezone.utc)
     quota_exc = _RemoteQuotaExhaustedError(
         "Rate limit 429 reached",
@@ -826,7 +826,7 @@ async def test_preserves_retry_verify_resume_route_error_classification_and_snap
         provider_refusal=ProviderRefusal("plan_limit", until=now + timedelta(minutes=30)),
     )
     cls_res = classify_error(quota_exc)
-    assert cls_res["is_recoverable"] is True
+    assert cls_res["is_recoverable"] is False
 
     # 2) verify_resume_route verifies primary run model cleanly without active_fallback_route drift
     run_row = {

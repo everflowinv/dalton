@@ -341,8 +341,8 @@
   },
   "chart": {
     "modeLabel": "Mode",
-    "light": "Light",
-    "advanced": "Advanced",
+    "builtIn": "Built-in",
+    "tradingView": "TradingView",
     "log": "Log",
     "more": "More",
     "fourHourNeedsProvider": "Requires a market data provider that supports this timeframe (e.g. FMP)",

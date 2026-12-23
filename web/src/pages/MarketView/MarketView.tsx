@@ -850,6 +850,7 @@ function MarketViewInner() {
       liveTick={wsPrices.get(selectedStock)?.barData || null}
       wsStatus={wsStatus}
       marketStatus={marketStatus}
+      modeSwitcher
       comments={chartComments}
       toolbarLead={lead}
       toolbarLeadKey={isMobile ? undefined : legend.toolbarLeadKey}

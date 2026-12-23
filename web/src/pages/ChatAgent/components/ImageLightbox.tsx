@@ -1,8 +1,7 @@
-import { useEffect, type Ref } from 'react';
-import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import { useBackdropDismiss, useDialogA11y } from '@/hooks/useDialogA11y';
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useBackdropDismiss } from '@/hooks/useDialogA11y';
 import { cn } from '@/lib/utils';
 
 interface ImageLightboxProps {
@@ -11,60 +10,45 @@ interface ImageLightboxProps {
   fileName?: string;
   open: boolean;
   onClose: () => void;
-  /**
-   * DALTON-HOOK(composer-attachment-preview): run the lightbox's own dialog
-   * focus trap — focus in on open, Tab held in, focus handed back to the
-   * opener on close. Only the composer's attachment preview passes it: a
-   * lightbox opened inside a Radix dialog (a tool call's Markdown image, the
-   * file panel) must leave focus management to the layer that owns it, so the
-   * default keeps plain Esc-and-backdrop dismissal with no focus movement.
-   */
-  trapFocus?: boolean;
 }
 
-// DALTON-HOOK(composer-attachment-preview): one frame behind both behaviors —
-// only the trap variant (the composer's preview) carries the dialog ref and
-// aria-modal.
-function LightboxFrame({
-  src,
-  alt,
-  fileName,
-  onClose,
-  dialogRef,
-  ariaModal,
-}: Omit<ImageLightboxProps, 'open' | 'trapFocus'> & {
-  dialogRef?: Ref<HTMLDivElement>;
-  ariaModal?: boolean;
-}) {
+/**
+ * An image over the whole window. A dialog, because the image may itself sit in
+ * one: Radix stacks the two, so this one is on top, takes the clicks, and
+ * closes alone on Escape.
+ *
+ * A lightbox is a deliberately dark surface, not a dialog scrim: the close
+ * button sits on white at 70% and the image is meant to be the only lit thing
+ * on screen, so the ground stays black in both themes rather than following
+ * the overlay token, which lightens to 45% black under the light palette.
+ */
+function ImageLightbox({ src, alt, fileName, open, onClose }: ImageLightboxProps) {
   const { t } = useTranslation();
   const backdrop = useBackdropDismiss<HTMLDivElement>(onClose);
 
-  // A lightbox is a deliberately dark surface, not a dialog scrim: the close
-  // button sits on white at 70% and the image is meant to be the only lit thing
-  // on screen, so the ground stays black in both themes rather than following
-  // the overlay token, which lightens to 45% black under the light palette.
   return (
-    <OverlayPortal everywhere>
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal={ariaModal || undefined}
-        aria-label={alt ?? fileName ?? t('chatView:chat.composer.previewImage')}
-        className={cn('fixed inset-0 z-1020 flex items-center justify-center bg-black/90 scrim-in', fileName && 'pt-12 pb-4')}
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        variant="lightbox"
+        className={cn(fileName && 'pt-12 pb-4')}
         {...backdrop}
+        // Its keys are its own: through the portal they would bubble up the React
+        // tree, and the Escape that closes it would act on the panel behind too.
+        onKeyDown={(e) => e.stopPropagation()}
       >
-        {fileName && (
-          <span className="absolute inset-x-16 top-3.5 truncate text-center text-sm leading-5 font-medium text-white/90" title={fileName}>
-            {fileName}
-          </span>
-        )}
-        <button
-          onClick={onClose}
+        <DialogTitle
+          className={fileName ? 'absolute inset-x-16 top-3.5 truncate text-center text-sm leading-5 font-medium tracking-normal text-white/90' : 'sr-only'}
+          title={fileName}
+          data-bracket={undefined}
+        >
+          {fileName || alt}
+        </DialogTitle>
+        <DialogClose
           className={cn('tap-target absolute right-4 z-10 rounded-full p-2 text-white/70 hover:text-white hover:bg-white/10 transition-colors', fileName ? 'top-1' : 'top-4')}
           aria-label={t('common.close')}
         >
           <X className="h-6 w-6" />
-        </button>
+        </DialogClose>
         <img
           src={src}
           alt={alt ?? fileName}
@@ -74,43 +58,9 @@ function LightboxFrame({
           // tree into the chat message that rendered it.
           onClick={(e) => e.stopPropagation()}
         />
-      </div>
-    </OverlayPortal>
+      </DialogContent>
+    </Dialog>
   );
-}
-
-/**
- * DALTON-HOOK(composer-attachment-preview): the composer's attachment
- * thumbnails open the lightbox this way, and a preview that leaves focus in
- * the composer would send the attachment on Enter and edit the draft behind
- * the scrim — so it mounts as a real dialog: `useDialogA11y` moves focus in,
- * traps Tab, answers Escape, and hands focus back to the opener on close.
- */
-function ImageLightboxDialog(props: Omit<ImageLightboxProps, 'open' | 'trapFocus'>) {
-  const dialogRef = useDialogA11y<HTMLDivElement>(props.onClose);
-  return <LightboxFrame {...props} dialogRef={dialogRef} ariaModal />;
-}
-
-/** The default: no focus movement, just Escape and backdrop dismissal. */
-function ImageLightboxPlain(props: Omit<ImageLightboxProps, 'open' | 'trapFocus'>) {
-  const { onClose } = props;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return <LightboxFrame {...props} />;
-}
-
-// DALTON-HOOK(composer-attachment-preview): the subtree mounts only while
-// open, so whichever behavior is chosen arms per open, not once for a
-// lightbox that sits mounted as null.
-function ImageLightbox({ src, alt, fileName, open, onClose, trapFocus = false }: ImageLightboxProps) {
-  if (!open) return null;
-  const body = { src, alt, fileName, onClose };
-  return trapFocus ? <ImageLightboxDialog {...body} /> : <ImageLightboxPlain {...body} />;
 }
 
 export default ImageLightbox;

@@ -20,6 +20,7 @@ from src.server.services.tool_binding import (
     BindingInputs,
     Resolved,
     allowed_bindings,
+    app_tools,
     inputs_from_row,
     merge_overrides,
     order_approval_map,
@@ -930,3 +931,22 @@ class TestOrderToolsAreNeverBound:
                     by_server=by_server,
                 )
                 assert [t.name for t in binding.tools] == ["mcp__ibkr__get_positions"]
+
+
+APPS = app_tools([{"name": "create_view", "app_uri": "ui://x/view.html"}, {"name": "read_me"}])
+
+
+def test_a_tool_with_a_page_is_bound_both_ways_unless_the_row_says_otherwise():
+    """Only a call the chat sees can show the page, and a script keeps the wrapper."""
+    plan = resolve_plan(None, (), BindingInputs(apps=APPS))
+    assert APPS == {"create_view"}
+    assert "create_view" in plan.direct
+    assert resolve_tool(None, "create_view", BindingInputs(apps=APPS)).binding == "both"
+    assert resolve_tool(None, "read_me", BindingInputs(apps=APPS)).binding == "computer"
+
+
+@pytest.mark.parametrize(
+    "row", [{"binding_preset": PRESET_COMPUTER_ONLY}, {"tool_binding": {"create_view": "computer"}}]
+)
+def test_what_the_user_set_for_a_tool_with_a_page_stands(row):
+    assert resolve_tool(None, "create_view", inputs_from_row(row, APPS)).binding == "computer"

@@ -459,8 +459,8 @@ def _race_sync(hc, host, port, ips, timeout, local_address, socket_options) -> s
 
 def _held_transport_class(hx: Any, hc: Any) -> type:
     """The held transport for one httpx line and the httpcore under it (the
-    OpenAI and google-genai SDKs are on httpx2 and httpcore2, the others on
-    httpx and httpcore). One object serves a sync and an async client, as
+    OpenAI, Anthropic and google-genai SDKs are on httpx2 and httpcore2, the
+    others on httpx and httpcore). One object serves a sync and an async client, as
     each SDK hands the same one to both."""
     # httpcore exports no way to wrap a socket it did not open, and the sync
     # race opens its own; this is the stream its own sync backend returns.
@@ -635,7 +635,7 @@ def _core_sdk_policy_transport(family: str, ip_policy: str):
     if family == "openai":
         return _HeldHttpx2(_OpenAIEndpointRefused, shared=True, ip_policy=ip_policy)
     if family == "anthropic":
-        return _HeldHttpx(_AnthropicEndpointRefused, shared=True, ip_policy=ip_policy)
+        return _HeldHttpx2(_AnthropicEndpointRefused, shared=True, ip_policy=ip_policy)
     if family == "gemini":
         if os.environ.get("GOOGLE_GENAI_HTTP_CLIENT", "").strip().lower() == "httpx":
             return _HeldHttpx(EndpointRefused, shared=True, ip_policy=ip_policy)
@@ -728,7 +728,7 @@ def core_sdk_transport_factory(saved_team_endpoints: Mapping[str, str] | None = 
                 transport_for_policy=provider_for_policy,
             )
         if family == "anthropic":
-            return _PolicyHeldHttpx(
+            return _PolicyHeldHttpx2(
                 _AnthropicEndpointRefused,
                 saved_team_endpoints=saved_map,
                 credential_scope=credential_scope,
@@ -777,7 +777,7 @@ def sdk_transport(family: str):
     if family == "openai":
         return _HeldHttpx2(_OpenAIEndpointRefused, shared=True)
     if family == "anthropic":
-        return _HeldHttpx(_AnthropicEndpointRefused, shared=True)
+        return _HeldHttpx2(_AnthropicEndpointRefused, shared=True)
     if family == "gemini":
         # google-genai builds its client on the httpx line of the transport it
         # is handed, unless GOOGLE_GENAI_HTTP_CLIENT names one first, and a
