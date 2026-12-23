@@ -65,6 +65,7 @@ def _patch_langchain_anthropic_usage_metadata():
             return
 
         def _patched(anthropic_usage: BaseModel):
+            # DALTON-HOOK(claude-sdk-hold): 1.7 fails on a null cache_creation count.
             anthropic_usage = _billed_usage(anthropic_usage)
             cache_creation = getattr(anthropic_usage, "cache_creation", None)
             if cache_creation is not None:
@@ -354,7 +355,7 @@ def _patch_langchain_anthropic_header_betas():
     """Keep the client's own betas on a request that names betas.
 
     A request's ``betas`` replace the ``anthropic-beta`` header the client was
-    built with (anthropic 0.120 sends them as that header), and
+    built with (the SDK sends them as that header), and
     langchain-anthropic 1.7.6 adds one there by itself for some tools, content
     and settings. Either way the header's betas would be gone from the call:
     on the OAuth route what authenticates it, and the manifest's, which let

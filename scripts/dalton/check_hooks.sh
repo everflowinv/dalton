@@ -104,6 +104,8 @@ AUDIT_EXEMPT_FILES = {
     # after a full diff proved that was the sole delta (see the
     # DALTON-HOOK(extended-hours-quotes) note in test_provider_isolation.py).
     "tests/unit/llms/golden/thread_render.json",
+    # DALTON-HOOK(claude-sdk-hold): recorded with the older SDK, whose beta calls carry ?beta=true.
+    "tests/unit/llms/golden/thread_render.base.json",
     # sync2 B15: the request lock regenerated wholesale for Dalton (48 models),
     # per the regeneration contract in test_request_lock.py. JSON carries no
     # inline markers; every class of delta vs upstream is provenance-mapped in

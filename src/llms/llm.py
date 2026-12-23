@@ -1,6 +1,6 @@
 import copy
-import functools
-import inspect
+import functools  # DALTON-HOOK(claude-sdk-hold)
+import inspect  # DALTON-HOOK(claude-sdk-hold)
 import logging
 import os
 import json
@@ -582,13 +582,13 @@ class ModelConfig:
 
 _UNSET = object()  # Sentinel to distinguish "no override" from "override to None"
 
-# How long an OpenAI-SDK stream may go without a chunk before the call fails.
-# The SDK's own default is 120s, and a model can be silent that long while it
-# writes one large tool call whose arguments its provider does not stream, so
-# real calls failed at it, and failed again on every retry. 600s matches the
-# read timeout, which keepalive frames reset and so cannot catch this alone.
-# It bounds the wait for the first chunk too, so a timeout is retried once
-# rather than the full count (``is_stalled_stream``).
+# How long a stream may go without a chunk before the call fails.
+# langchain-openai and langchain-anthropic default to 120s, and a model can be
+# silent that long while it writes one large tool call whose arguments its
+# provider does not stream, so real calls failed at it, and failed again on
+# every retry. 600s matches the read timeout, which keepalive frames reset and
+# so cannot catch this alone. It bounds the wait for the first chunk too, so a
+# timeout is retried once rather than the full count (``is_stalled_stream``).
 STREAM_CHUNK_TIMEOUT_S = 600.0
 
 

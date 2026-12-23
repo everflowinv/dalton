@@ -83,3 +83,42 @@ async def test_a_streamed_response_is_one_span_whatever_its_event_count():
 
     (span,) = exporter.get_finished_spans()
     assert span.kind is SpanKind.SERVER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sdk", ["anthropic", "openai"])
+async def test_a_model_call_is_one_span(sdk, otel_capture, monkeypatch):
+    import anthropic
+    import httpx
+    import httpx2
+    import openai
+
+    httpx_instrumentation = pytest.importorskip(
+        "opentelemetry.instrumentation.httpx",
+        reason="observability extra not installed",
+    )
+    from src.observability import otel
+
+    hx = httpx if sdk == "anthropic" else httpx2  # DALTON-HOOK(claude-sdk-hold)
+
+    async def refuse(self, request):
+        raise hx.ConnectError("refused", request=request)
+
+    # Under the instrumentor, which wraps whatever the class holds.
+    monkeypatch.setattr(hx.AsyncHTTPTransport, "handle_async_request", refuse)
+    client_args = {"api_key": "test", "base_url": "http://model.test", "max_retries": 0}
+    call = {"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
+    otel._instrumentor_installers()["httpx"]()
+    try:
+        if sdk == "anthropic":
+            with pytest.raises(anthropic.APIConnectionError):
+                await anthropic.AsyncAnthropic(**client_args).messages.create(**call)
+        else:
+            with pytest.raises(openai.APIConnectionError):
+                await openai.AsyncOpenAI(**client_args).chat.completions.create(**call)
+    finally:
+        httpx_instrumentation.HTTPXClientInstrumentor().uninstrument()
+        httpx_instrumentation.HTTPX2ClientInstrumentor().uninstrument()
+
+    (span,) = otel_capture.span_exporter.get_finished_spans()
+    assert "httpx" in span.instrumentation_scope.name

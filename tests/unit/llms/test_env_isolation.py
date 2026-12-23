@@ -10,7 +10,7 @@ the ones the built SDK client puts on every request.
 
 from __future__ import annotations
 
-import httpx
+import httpx  # DALTON-HOOK(claude-sdk-hold)
 import pytest
 
 from src.llms.llm import create_llm, create_llm_from_custom
@@ -136,6 +136,7 @@ def test_anthropic_clients_held_to_egress_are_cleaned_too():
         "claude-fable-5-2",
         api_key=USER_KEY,
         base_url=USER_HOST,
+        # DALTON-HOOK(claude-sdk-hold)
         egress_transport=lambda _family: httpx.MockTransport(lambda request: httpx.Response(500)),
     )
     for sdk_client in (llm._client, llm._async_client):

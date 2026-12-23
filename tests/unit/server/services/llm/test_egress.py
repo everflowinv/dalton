@@ -230,6 +230,7 @@ def network(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    # DALTON-HOOK(claude-sdk-hold)
     "hx, family", [(httpx, "anthropic"), (httpx2, "gemini"), (httpx2, "openai")]
 )
 async def test_a_connection_is_opened_on_the_validated_address_under_its_name(dns, network, hx, family):
@@ -381,7 +382,7 @@ async def test_clients_share_one_transport_per_family_and_closing_one_keeps_it(d
     assert egress.sdk_transport("anthropic") is egress.sdk_transport("anthropic")
     assert egress.sdk_transport("openai") is not egress.sdk_transport("anthropic")
     dns.table["gateway.test"] = [PUBLIC]
-    transport = egress.sdk_transport.__wrapped__("anthropic")
+    transport = egress.sdk_transport.__wrapped__("anthropic")  # DALTON-HOOK(claude-sdk-hold)
     for _ in range(2):
         async with httpx.AsyncClient(transport=transport) as client:
             await client.get("https://gateway.test/v1")
@@ -607,7 +608,8 @@ def test_without_a_hold_a_client_is_built_as_before():
 
 
 @pytest.mark.parametrize("provider, oauth", [("deepseek", False), ("claude-oauth", True)])
-def test_an_anthropic_client_is_seeded_with_held_sdk_clients(provider, oauth):
+def test_an_anthropic_client_is_seeded_with_held_sdk_clients(monkeypatch, provider, oauth):  # DALTON-HOOK(claude-sdk-hold)
+    monkeypatch.setenv("ANTHROPIC_PROXY", "http://127.0.0.1:3128")
     llm = create_llm_from_custom(
         _custom(provider), api_key="sk-ant-test-key", base_url="https://gateway.test",
         egress_transport=egress.sdk_transport,

@@ -1,5 +1,6 @@
 """ChatAnthropic variant that uses OAuth Bearer auth (auth_token) instead of API key (X-Api-Key)."""
 
+# DALTON-HOOK(claude-sdk-hold): this file is upstream's from before sync 35.
 from functools import cached_property
 from typing import Any, ClassVar
 
@@ -33,6 +34,7 @@ class ChatAnthropicOAuth(ChatAnthropic):
     #: hour keeps it.
     cache_ttl: ClassVar[str] = "1h"
 
+    # DALTON-HOOK(claude-sdk-hold)
     @property
     def _client_params(self) -> dict[str, Any]:
         # A copy: the parent caches its dict, and moving the key out of that

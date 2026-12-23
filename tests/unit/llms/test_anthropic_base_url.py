@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from src.llms.endpoints import anthropic_sdk_base_url
-from src.llms.llm import LLM
+from src.llms.llm import LLM  # DALTON-HOOK(claude-sdk-hold)
 
 
 class TestAnthropicSdkBaseUrl:
@@ -73,6 +73,7 @@ class TestClientBuilder:
         client = self._llm(saved).get_llm()
         assert client.anthropic_api_url == "https://example.test/anthropic"
         # What the SDK joins its /v1/messages onto.
+        # DALTON-HOOK(claude-sdk-hold)
         assert client._client.base_url == httpx.URL("https://example.test/anthropic/")
 
     def test_stored_value_and_route_identity_are_untouched(self):

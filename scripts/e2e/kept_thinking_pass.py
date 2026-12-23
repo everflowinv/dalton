@@ -144,6 +144,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
 
     summarized, kept_turns = history[:2], history[2:]
     history = summarized
+    # DALTON-HOOK(claude-sdk-hold)
     # anthropic 0.120 has no ``compaction`` parameter, so it rides the body.
     summary = send(extra_body={"compaction": {"type": "summarize"}})
     if summary.stop_reason != "compaction":
@@ -304,7 +305,7 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
 def _recorder():
     """A Wire that records every request the project's clients send, and the
     HTTP body each went out with (what the SDK serialized)."""
-    import httpx
+    import httpx  # DALTON-HOOK(claude-sdk-hold)
     from langchain_anthropic import ChatAnthropic
 
     from tests.unit.harness.agent.prefix_stability import Wire

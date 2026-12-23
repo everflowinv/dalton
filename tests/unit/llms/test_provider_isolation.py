@@ -598,6 +598,7 @@ def _leaks(call: _Call) -> list[str]:
     found = []
     header = call.headers.get("anthropic-beta", "")
     found += [f"anthropic-beta header carries {b}" for b in CLAUDE_ONLY_BETAS if b in header]
+    # DALTON-HOOK(claude-sdk-hold)
     if "beta=true" in call.url:
         found.append("sent to the beta Messages endpoint")
     raw = json.dumps(call.body)

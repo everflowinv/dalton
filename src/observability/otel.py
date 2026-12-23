@@ -212,7 +212,7 @@ def _instrumentor_installers() -> dict[str, callable]:
             HTTPXClientInstrumentor,
         )
 
-        # The OpenAI and google-genai SDKs send on httpx2, Anthropic on httpx, and
+        # DALTON-HOOK(claude-sdk-hold): Anthropic sends on httpx, the OpenAI and google-genai SDKs on httpx2, and
         # each instrumentor sees only its own library's clients.
         for instrumentor in (HTTPXClientInstrumentor, HTTPX2ClientInstrumentor):
             instrumentor().instrument(
