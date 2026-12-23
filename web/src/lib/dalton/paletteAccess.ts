@@ -4,10 +4,11 @@ import { useCapabilities } from '@/hooks/useCapabilities';
 import { useUser } from '@/hooks/useUser';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import {
+  isPaletteThreadAskBlocked,
   resolveNavWorkspacePermissions,
   useNavAccessContext,
 } from '@/lib/dalton/navPermissions';
-import { useTeamWorkspaces } from '@/pages/ChatAgent/components/dalton/TeamSharing';
+import { useColleagueWorkspace, useTeamWorkspaces } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import type { Workspace } from '@/types/api';
 
 /**
@@ -70,6 +71,17 @@ export function usePaletteAccess() {
     }
   }
   return { access, permissionsLoading, teamWorkspaceById };
+}
+
+/** Whether the palette's Ask row may ask `place`, or start new work when there is none. */
+export function usePaletteAskAllowed(
+  place: Parameters<typeof isPaletteThreadAskBlocked>[0],
+  newWork: { workspaceId?: string | null; canStartThread: boolean },
+): boolean {
+  const { access } = usePaletteAccess();
+  const target = useColleagueWorkspace(place?.workspaceId ?? newWork.workspaceId ?? null);
+  if (isDaltonAuth && isPaletteThreadAskBlocked(place, target, access, true)) return false;
+  return place ? true : newWork.canStartThread;
 }
 
 /** Merge Dalton colleague workspaces into the user's own workspace lookup map. */

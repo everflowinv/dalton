@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
-import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dispatch)
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { localDayStart, mediumDate } from '@/lib/format';
 import { inBounds, readDates, type DateBounds } from '@/lib/searchDates';
@@ -10,9 +9,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useServerPacks } from '@/hooks/useServerPacks';
 // DALTON-HOOK(colleague-sharing): single colleague workspace permission gate (subscribes to detail + errors + identity)
-import { useColleagueWorkspace } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import {
-  isPaletteThreadAskBlocked,
   resolveNavThreadPermissions,
 } from '@/lib/dalton/navPermissions';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
@@ -31,7 +28,7 @@ import {
   turnRow,
   type Verbs,
 } from './rows';
-import { usePaletteAccess } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
+import { usePaletteAccess, usePaletteAskAllowed } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
 import { searchWithin } from './scope';
 import { arrangeSearch, daltonDocGroup, findItems, mergeThreads, serverGroup } from './search';
 import type { LocalSources } from './useLocalSources';
@@ -442,12 +439,7 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-sharing): single hook owns detail fetch, 403/404, and identity revalidation for Ask's actual target
-  const askTargetWorkspaceId = place?.workspaceId ?? v.newWork.workspaceId ?? null;
-  const targetColleagueWs = useColleagueWorkspace(askTargetWorkspaceId);
-  const askAllowed = isDaltonAuth
-    ? !isPaletteThreadAskBlocked(place, targetColleagueWs, access, true) && (place ? true : v.newWork.canStartThread)
-    : place ? true : v.newWork.canStartThread;
+  const askAllowed = usePaletteAskAllowed(place, v.newWork); // DALTON-HOOK(colleague-sharing)
   const ask = lens?.via === 'prefix' ? null : askRow(place, typed, v, askAllowed);
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.

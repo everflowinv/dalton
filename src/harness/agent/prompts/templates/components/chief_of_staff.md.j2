@@ -49,7 +49,7 @@ Analysts are not your subagents: `Task` runs a temporary helper in Home, while `
 {% if colleague_sharing_enabled | default(false) %}
 
 {# DALTON-HOOK(workspace-sharing-settings): shared colleague workspaces use a single share switch #}
-Colleague-shared workspaces (`colleague_workspaces` from `manage_workspaces`) are open to internal colleagues: you can read files and threads, create threads, continue existing threads, and hand off work with `delegate_to_analyst`. Each message is billed to and uses the credentials of the member who sends it. Home, external members' workspaces, and threads that read personal email or calendar stay private to their owner.
+Colleague-shared workspaces (`colleague_workspaces` from `manage_workspaces`) are open to internal colleagues: you can read files and threads, create threads, continue existing threads, and hand off work with `delegate_to_analyst`. Each message is billed to and uses the credentials of the member who sends it. Home and external members' workspaces stay private to their owner; a thread that read personal email or calendar stays private to the member who created it.
 {% endif %}
 
 {# DALTON-HOOK(workspace-dedup): check existing workspaces before create, pass coverage fields, and respect company_workspace_exists / coverage_suggestion #}

@@ -417,7 +417,7 @@ def is_dalton_single_user_oss_mode() -> bool:
        - **不可见资源 404 隐藏**（GET 与 PUT 一致）：非属主外部成员访问他人工作区、非管理员访问隐藏的外部工作区、任意非属主访问 `owner_tier == "unknown"` 或外部 Home 工作区，全部返回 `404 Workspace not found`；
        - **属主自身 `owner_tier == "unknown"`**（调用者已通过阶段一校验，但 `classify_owner_tier(owner_id)` 单独因查库异常或 `supabase` 用户资料缺失返回 `"unknown"`；单人 `oss` 已短路为 `"admin"` 不会进入此分支）：`GET /sharing` 与 `GET /settings` 均返回 `200` 且 `can_edit: false`、`can_edit_team_memory: false`；**`PUT /workspaces/{id}/sharing`（仅接受 `shared`）与 `PUT /workspaces/{id}/settings` 均整体返回 `403 external_member_forbidden` 且不改写数据库记录**；
        - **外部属主管理自己非 Home 工作区**：`/sharing` GET 返回 `owner_external: true`、`can_edit: false`、`shared: false`（外部成员工作区始终保持私有，无共享开关），`/settings` GET 返回 `can_edit: false`、`can_edit_team_memory: false`；`PUT /sharing` 与 `PUT /settings` 均返回 `403 external_member_forbidden`；
-       - **管理员管理他人工作区**：目标属主为 `internal`/`admin` 时，`PUT /sharing` 允许修改 `shared`，`PUT /settings` 维持仅属主可改（返回 `403`）；目标属主为 `external` 时，隐藏或 Home 返回 `404`，可见非 Home 返回 `403`。
+       - **管理员管理他人工作区**：目标属主为 `internal`/`admin` 时，`PUT /sharing` 允许修改 `shared`，`PUT /settings` 维持仅属主可改（返回 `403`）；目标属主为 `external` 时返回 `404`。
 
 5. **邀请与团队渠道管理写接口（已决 11）**
    - `src/dalton/invites.py:229-246,467-530`：

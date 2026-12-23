@@ -18,7 +18,9 @@ export interface ActiveTurnHold {
  *
  * Invalidates automatically in two ways without touching stream `lifecycle.ts`:
  * - When `isLoading` transitions from `true` to `false` (covers both normal
- *   completion and reconnected-stream completion).
+ *   completion and reconnected-stream completion), unless the paused run it
+ *   names is still the one on screen: a send refused before its run started
+ *   leaves the colleague's question, and this hold, standing.
  * - When `threadId` changes (drops the previous thread's hold and resets
  *   streaming memory so A -> B -> A never flashes a stale hold).
  * Also cleared explicitly by `clear()` when the user presses Stop.
@@ -26,6 +28,7 @@ export interface ActiveTurnHold {
 export function useActiveTurnHold(
   threadId: string | null | undefined,
   isLoading: boolean,
+  pausedRunId?: string | null,
 ) {
   const [rawHold, setRawHold] = useState<ActiveTurnHold | null>(null);
   const prevThreadRef = useRef(threadId);
@@ -41,9 +44,9 @@ export function useActiveTurnHold(
     const ended = wasLoadingRef.current && !isLoading;
     wasLoadingRef.current = isLoading;
     if (ended) {
-      setRawHold(null);
+      setRawHold((prev) => (prev?.waiting && prev.runId && prev.runId === pausedRunId ? prev : null));
     }
-  }, [threadId, isLoading]);
+  }, [threadId, isLoading, pausedRunId]);
 
   const recordStatus = useCallback((tid: string, status: WorkflowStatusResponse) => {
     if (status.can_send === false || status.active_turn_sender) {

@@ -477,7 +477,7 @@ export function useChatMessages(
     nextSummaryOwedRef.current = true;
   };
   const [isShared, setIsShared] = useState(false);
-  const { activeTurnHold, recordStatus: recordActiveTurnHold, clear: clearActiveTurnHold } = useActiveTurnHold(threadId, isLoading); // DALTON-HOOK(multi-sender)
+  const { activeTurnHold, recordStatus: recordActiveTurnHold, clear: clearActiveTurnHold } = useActiveTurnHold(threadId, isLoading, pendingInterrupt?.runId); // DALTON-HOOK(multi-sender)
 
   // Bridge: handler modules define their own local SetMessages accepting Record<string, unknown>[]
   const setMessagesForHandlers = setMessages as unknown as (

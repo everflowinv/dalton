@@ -180,6 +180,8 @@ describe('useChatMessages: a question this view shows, and another run of its th
     expect(mockSendStream).toHaveBeenCalled();
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
     expect(hook.result.current.pendingInterrupt?.interruptId).toBe('int-1');
+    // The hold stands with the question, so the owner can still send again.
+    expect(hook.result.current.activeTurnHold).toMatchObject({ canSend: true, waiting: true, runId: 'run-1' });
   });
   // DALTON-HOOK(multi-sender): end
 });
