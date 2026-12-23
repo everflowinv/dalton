@@ -639,11 +639,6 @@
         "gate": "opt_in",
         "min_tier": null
       },
-      "org_connectors": {
-        "enabled": false,
-        "gate": null,
-        "min_tier": null
-      },
       "shared_workspaces": {
         "enabled": false,
         "gate": null,

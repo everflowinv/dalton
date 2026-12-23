@@ -1206,8 +1206,9 @@ async def write_settings(
                 await cur.execute("SELECT name FROM deployment_settings ORDER BY name")
                 existing_name_rows = await cur.fetchall()
                 existing_names = {str(_col(r, 0, "name")) for r in (existing_name_rows or ())}
+                allowed = allowed_db_setting_names()
                 existing_values, _failed = await _decrypt_rows_in_transaction(
-                    conn, cur, sorted(existing_names)
+                    conn, cur, sorted(name for name in existing_names if name in allowed)
                 )
 
                 # Build merged DB rows & candidate env snapshot for owner and cross-setting checks.
