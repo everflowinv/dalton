@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import UserDict
 from pathlib import Path
 from typing import Any
 
@@ -1069,7 +1070,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import anthropic
-    import httpx
+    import httpx2
     from langchain_anthropic import ChatAnthropic
     from src.llms.llm import create_llm
 
@@ -1111,7 +1112,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     assert pinfo["env_key"] == "ZAI_CN_CODING_API_KEY"
     assert pinfo["access_type"] == "coding_plan"
 
-    # Platform key resolution from .env (ZAI_CN_CODING_API_KEY) without BYOK, intercepted by httpx.MockTransport
+    # Platform key resolution from .env (ZAI_CN_CODING_API_KEY) without BYOK, intercepted by httpx2.MockTransport
     dummy_token = "unit-test-zai-coding-token"
     monkeypatch.setenv("ZAI_CN_CODING_API_KEY", dummy_token)
     client = create_llm("glm-5.3-plan")
@@ -1119,7 +1120,7 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
     assert client.model == "glm-5.3"
     assert client.anthropic_api_url == "https://open.bigmodel.cn/api/anthropic"
 
-    captured_requests: list[httpx.Request] = []
+    captured_requests: list[httpx2.Request] = []
 
     def _make_sse(text: str, in_tok: int = 12, out_tok: int = 6) -> bytes:
         events = [
@@ -1193,16 +1194,16 @@ async def test_glm_coding_models_overlay_provider_and_httpx_mock_transport(
             for ev, data in events
         ).encode("utf-8")
 
-    async def _handler(request: httpx.Request) -> httpx.Response:
+    async def _handler(request: httpx2.Request) -> httpx2.Response:
         captured_requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             headers={"content-type": "text/event-stream"},
             content=_make_sse("PONG", in_tok=12, out_tok=6),
         )
 
-    mock_http = httpx.AsyncClient(
-        transport=httpx.MockTransport(_handler),
+    mock_http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(_handler),
         base_url="https://open.bigmodel.cn/api/anthropic",
     )
     client.__dict__["_async_client"] = anthropic.AsyncAnthropic(
@@ -3194,3 +3195,82 @@ def test_gemini_25_pro_oauth_notional_ref_resolves_without_missing_pricing_warni
     }
     assert "gemini-3.1-pro-preview" not in caplog.text
     assert ref not in caplog.text
+
+
+async def _anthropic_request_headers(model: str | dict[str, Any], headers: dict[str, str] | None = None):
+    import anthropic
+    import httpx2
+
+    from src.llms.llm import create_llm, create_llm_from_custom
+
+    captured: list[httpx2.Request] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(
+            400,
+            json={"type": "error", "error": {"type": "invalid_request_error", "message": "stop"}},
+        )
+
+    def transport(_family: str):
+        return httpx2.MockTransport(_handler)
+
+    if isinstance(model, dict):
+        client = create_llm_from_custom(model, api_key="fake-credential", egress_transport=transport)
+    else:
+        client = create_llm(model, api_key="fake-credential", default_headers=headers, egress_transport=transport)
+    with pytest.raises(anthropic.BadRequestError):
+        await client.ainvoke([HumanMessage(content="ping")])
+
+    assert len(captured) == 1
+    return captured[0].headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["claude-opus-5-5-oauth", "claude-fable-5-2-oauth"])
+async def test_claude_oauth_uses_sdk_user_agent_and_keeps_auth_and_betas(model: str) -> None:
+    from langchain_anthropic import __version__ as sdk_version
+
+    provider = LLM.get_model_config().get_provider_info("claude-oauth")
+    defaults = dict(provider["default_headers"])
+    headers = await _anthropic_request_headers(model)
+
+    assert provider["default_headers"] == defaults
+    assert headers.get_list("user-agent") == [f"langchain-anthropic/{sdk_version}"]
+    assert headers["authorization"] == "Bearer fake-credential"
+    assert "x-api-key" not in headers
+    assert headers["x-app"] == defaults["x-app"]
+    assert set(defaults["anthropic-beta"].split(",")) <= set(headers["anthropic-beta"].split(","))
+
+
+@pytest.mark.asyncio
+async def test_anthropic_non_oauth_preserves_explicit_user_agent() -> None:
+    headers = await _anthropic_request_headers("claude-fable-5-2", {"User-Agent": "explicit-caller/1.0"})
+    assert headers.get_list("user-agent") == ["explicit-caller/1.0"]
+    assert headers["x-api-key"] == "fake-credential"
+    assert "authorization" not in headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extra_params, expected_ua",
+    [
+        ({"api_key": "param-key", "default_headers": {"User-Agent": "Claude-CLI/0.0.1"}}, None),
+        ({"anthropic_api_key": "param-key"}, None),
+        ({"model_kwargs": {"api_key": "param-key", "anthropic_api_key": "param-key-2"}}, None),
+        ({"model_kwargs": UserDict({"anthropic_api_key": "param-key"})}, None),
+        ({"default_headers": {"User-Agent": "custom-caller/1.0"}}, "custom-caller/1.0"),
+    ],
+)
+async def test_claude_oauth_from_custom_pins_token_and_drops_stale_cli_ua(
+    extra_params: dict[str, Any],
+    expected_ua: str | None,
+) -> None:
+    from langchain_anthropic import __version__ as sdk_version
+
+    headers = await _anthropic_request_headers(
+        {"model_id": "claude-fable-5-2", "provider": "claude-oauth", "parameters": extra_params}
+    )
+    assert headers["authorization"] == "Bearer fake-credential"
+    assert "x-api-key" not in headers
+    assert headers.get_list("user-agent") == [expected_ua or f"langchain-anthropic/{sdk_version}"]

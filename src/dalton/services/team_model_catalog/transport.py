@@ -325,9 +325,9 @@ def make_catalog_variant_transport_factory(
     tag = catalog_variant_source_tag(provider_slug)
 
     def _build(family: str) -> Any:
-        if family == "openai":
+        if family in ("openai", "anthropic"):
             cls = CatalogVariantHttpx2Transport
-        elif family in ("anthropic", "openrouter"):
+        elif family == "openrouter":
             cls = CatalogVariantHttpxTransport
         elif family == "gemini":
             cls = (

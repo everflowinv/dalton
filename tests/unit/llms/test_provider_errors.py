@@ -5,7 +5,6 @@ import functools
 from datetime import datetime, timezone
 
 import anthropic
-import httpx  # DALTON-HOOK(claude-sdk-hold)
 import httpx2
 import openai
 import pytest
@@ -13,6 +12,7 @@ import pytest
 from src.llms.claude_code import ClaudeTurnFailed
 from src.llms.provider_errors import is_terminal_refusal, read_refusal
 
+_REQUEST = httpx2.Request("POST", "https://provider.example/v1/responses")
 RESET = 1793116811
 
 
@@ -22,9 +22,7 @@ def _refused(sdk, status: int, body: dict | str, headers: dict | None = None):
     import src.llms  # noqa: F401  # installs the SDK patches
 
     kind = {"text": body} if isinstance(body, str) else {"json": body}
-    hx = httpx2 if sdk is openai else httpx  # DALTON-HOOK(claude-sdk-hold)
-    request = hx.Request("POST", "https://provider.example/v1/responses")
-    response = hx.Response(status, request=request, headers=headers or {}, **kind)
+    response = httpx2.Response(status, request=_REQUEST, headers=headers or {}, **kind)
     client = (openai.OpenAI if sdk is openai else anthropic.Anthropic)(api_key="k")
     return client._make_status_error_from_response(response)
 
@@ -263,5 +261,5 @@ def test_a_body_with_no_message_is_read_whole():
 
 def test_a_field_that_quotes_the_request_names_no_reason():
     body = {"error": {"type": "rate_limit_error", "message": "Slow down", "input": "insufficient balance, maximum context length"}}
-    # DALTON-HOOK(claude-sdk-hold): anthropic 0.120 prints the whole body in its message.
-    assert read_refusal(_openai(429, body)).reason == "rate_limited"
+    for refused in (_openai, _anthropic):
+        assert read_refusal(refused(429, body)).reason == "rate_limited"
