@@ -91,6 +91,10 @@ async def _thread(
             "A bot's own conversation cannot be published to the knowledge base. "
             "Publish a Drive file holding what should be kept instead.",
         )
+    # DALTON-HOOK(company-knowledge): owner/creator-only publish and block personal-data threads/sources
+    from src.dalton.services.company_knowledge import require_thread_publishable
+
+    await require_thread_publishable(principal.user_id, reached, thread_id, thread)
     # Read before the page is rendered from them.
     borrowed = await thread_reach.shared_since(thread_page.borrowed_threads(thread))
     return knowledge.ThreadSource(thread_id, thread, {**borrowed, **shared_at})

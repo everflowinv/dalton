@@ -1,18 +1,18 @@
 # 个人云盘（Drive）开放设计稿
 
-状态：第 3 轮定稿，与 `docs/dalton/design/computer-cli.md` 同步，只写设计不改代码
+状态：已开放（第 5 步已落地，待 lead 完成真实环境隔离实测），与 `docs/dalton/design/computer-cli.md` 同步
 
 ## 1. 现状与删减清单
 
 ### 1.1 现状
-1. **开关与启动守卫**：Everflow 覆盖层配置 `config.dalton.yaml:94-95` 与独立核心配置 `config.core.yaml:36-37` 当前均设 `features.drive.enabled: false`；`src/dalton/capability_parts/guards.py:251-314` 在同事共享、同事派发（`:267-268`）或电脑命令行开关（`:269-270`）开启时强制关闭个人云盘。
-2. **已落地基线**：① 无挂载句柄 `UnmountedDriveMount` 与 `/api/v1/livefs/drive/*` 的 404 门控已在 `src/dalton/drive_support.py:1-58` 合入；② 成员删除「转交管理员」的个人云盘原地改绑已由 `#1144` 在 `src/dalton/database/member_drive_transfer.py:215` 合入；③ 跨人回合在 `src/harness/agent/agent.py:590-622` 与 `src/harness/agent/filesystem_routes.py:246-274` 已关闭 `gates.drive` 并切为 `NothingHere`，见 `src/server/agent_files/routes.py:90`；④ 分享链接表结构已在 `migrations/versions/183_drive_links.py:15-53` 就位。
+1. **开关与默认开放**：Everflow 覆盖层配置 `config.dalton.yaml` 与独立核心配置 `config.core.yaml` 均默认设 `features.drive.enabled: true`、`gate: none`（`finder_sync` 保持 `enabled: false`）；旧启动硬阻断 `drive_disabled_reasons` / `is_drive_blocked_by_dalton` / `check_drive_startup_guard` 已移除。应急关盘仅通过 `features.drive.enabled: false` 控制。
+2. **已落地基线**：① 无挂载句柄 `UnmountedDriveMount` 与 `/api/v1/livefs/drive/*` 的 404 门控已在 `src/dalton/drive_support.py` 合入；② 成员删除「转交管理员」的个人云盘原地改绑已由 `#1144` 在 `src/dalton/database/member_drive_transfer.py` 合入；③ 跨人回合在 `src/harness/agent/agent.py` 与 `src/harness/agent/filesystem_routes.py` 已关闭 `gates.drive` 并切为 `NothingHere`，见 `src/server/agent_files/routes.py`；④ 分享链接表结构已在 `migrations/versions/183_drive_links.py` 就位；⑤ `langalpha-doc/references/drive.md` 已恢复上游原文，Dalton 差异（无电脑挂载、普通文件 30 天 / 10 个旧版本）集中在 `src/dalton/content_assembly.py` 覆盖层。
 3. **分离与插件化边界**：部署形态（Profile）只用 `src.dalton.profile`，能力开关（Capability）只用 `src.dalton.capabilities` 与前端 `web/src/hooks/useCapabilities.ts`；上游文件只留 1–3 行 `DALTON-HOOK(<名>)` 注释调用，逻辑放在 `src/dalton/` 或 `web/src/lib/dalton/`。
 
 ### 1.2 删掉与保留的代码
-- **待删掉**：
-  1. `src/dalton/capability_parts/guards.py:267-270` 中针对 `colleague_sharing`、`colleague_dispatch` 与 `computer_cli_tokens` 的云盘启动阻断，随电脑命令行跨人隔离落地一并移除。
-  2. `src/dalton/content_assembly.py:403-435` 对 `drive.md` 的命令行关闭态 `.replace()` 裁剪随 `computer-cli.md` 第 3 步删除；`content_assembly.py:392-402` 的云盘关闭态头部截断与 `plugins/langalpha_service/skills/langalpha-doc/references/drive.md:3-10` 的 `DALTON-HOOK(drive-guidance)` 说明块留到本稿第 5 步开盘时删除，恢复上游 `drive.md` 原文。
+- **已删掉**：
+  1. `src/dalton/capability_parts/guards.py` 中的 `drive_disabled_reasons`、`is_drive_blocked_by_dalton`、`check_drive_startup_guard`，以及 `src/dalton/capabilities.py`、`src/config/features.py`、`src/server/app/lifespan.py` 里的对应引用。
+  2. `src/dalton/content_assembly.py` 中对 `langalpha-doc` 的云盘开关裁剪，以及 `plugins/langalpha_service/skills/langalpha-doc/references/drive.md` 顶部的 `DALTON-HOOK(drive-guidance)` 管理员启用说明块，已恢复上游 `drive.md` 原文。
 - **保留及原因**：
   1. `src/server/app/drive.py:85-103` 与 `src/server/app/drive_memo.py:50` 的 `_DriveGateRoute`，以及 `src/server/app/drive_mount.py:60-79` 的 `_DriveMountGateRoute`，用于应急关盘与永久关闭沙箱磁盘挂载；`src/server/app/artifacts/drive_links.py` 已由 `drive.open` 内部特性校验拦截，无需再挂 `_DriveGateRoute`。
   2. `src/config/models.py:619-628` 与 `src/config/features.py:286` 的 `DALTON-HOOK(drive-long-history)`，保留普通文件 30 天与最多 10 个旧二进制版本的窗口。
@@ -45,16 +45,16 @@
 2. **云盘分享管理与外链访问**：`/api/v1/drive/{space}/links` 与 `/api/v1/artifacts/{id}*` 中的云盘条目经 `drive.open` 与 `drive.enabled` 查用户 `drive` 特性返回 404，见 `drive_links.py:51,74`、`records.py:181,206`、`src/server/services/drive/service.py:134,148`；已发出的分享页 `/s/{code}` 与预览代理经 `drive_links.drive_on` 关闭访问，评论投递经 `drive.sends_comments` 与 `SENDABLE_SQL` 暂停，见 `src/server/app/share_access.py:453`、`src/server/preview_proxy/artifacts.py:302`、`src/server/services/artifacts/drive_links.py:89`、`service.py:139`、`src/server/database/artifacts/records.py:82`。
 3. **智能体与后台任务**：提示词停发 `<drive_system>` 且文件工具 `DriveRoute` 关闭，旧备忘录归档 `former_memos.settle` 与回收站清理 `DriveTrashSweep` 停止，仅关盘前已签发的二进制对象存储直链在最长 `LINK_TTL_S = 300` 秒内自然过期，见 `agent.py:610`、`filesystem_routes.py:246`、`src/server/handlers/chat/agent_run.py:1299`、`lifespan.py:1064`、`service.py:446`。
 
-## 5. 分步计划与实测清单（仅第 5 步开盘）
+## 5. 分步计划与实测清单（第 5 步已开盘）
 
-第 1–4 步均保持 `features.drive.enabled: false`，只在第 5 步正式开盘：
+第 1–4 步均保持 `features.drive.enabled: false`，第 5 步已完成默认开盘：
 
 | 步骤 | 状态与依赖 | 上线可见变化 | 验收方法与范围 |
 |---|---|---|---|
 | **1. 无挂载句柄与关挂载接口** | 已合入 `d8956a4e9` | 云盘仍关 | `src/dalton/drive_support.py`、`_livefs.py`、`app/drive_mount.py`、`test_drive_colleague_guard.py` 已上线 |
-| **2. 依赖电脑命令行打开** | 依赖 `computer-cli.md` 第 1–3 步 | 电脑内 `la` 可用，**云盘仍关** | 按 `docs/dalton/design/computer-cli.md` §6 验收跨人启动作废令牌、移除 `guards.py:269-270` 阻断并删 `content_assembly.py:403-435`（保留 `392-402` 与 `drive.md:3-10`） |
+| **2. 依赖电脑命令行打开** | 已合入（`COMPUTER_CLI` 默认开启） | 电脑内 `la` 可用，云盘仍关 | 按 `docs/dalton/design/computer-cli.md` §6 验收跨人启动作废令牌 |
 | **3. 成员删除云盘过户** | 已合入 `#1144` | 云盘仍关，删人兼容云盘 | `src/dalton/database/member_drive_transfer.py`、`member_transfer_sql.py`、`drive/spaces.py`、`test_member_drive_transfer_db.py` 已覆盖 |
-| **4. 同事界面与分享自动更新** | 依赖第 33 次同步与 838 线 | 同事面板补 `memory` 拦截，**云盘仍关** | 前后端验证同事工作区隐藏云盘与「存到云盘」、外部成员分享 403、停止分享与 `artifact_following.py` 自动更新 |
-| **5. 存储生效、去共享阻断并开盘** | 依赖第 1–4 步与下方实测通过 | **个人云盘全员开放** | 改两份 Compose 的 MinIO `1g / 168h`，删 `guards.py:267-268` 共享阻断，删 `content_assembly.py:392-402` 与 `references/drive.md:3-10` 恢复上游 `drive.md`，在 `config.dalton.yaml:94-95` 与 `config.core.yaml:36-37` 打开 `features.drive.enabled: true`（`gate: none`）、更新 `OPERATIONS.md` 并完成下方云盘读写与跨人隔离实测 |
+| **4. 同事界面与分享自动更新** | 已合入 | 同事面板隐藏云盘与「存到云盘」，云盘仍关 | 前后端验证同事工作区隐藏云盘与「存到云盘」、外部成员分享 403、停止分享与 `artifact_following.py` 自动更新 |
+| **5. 存储生效、去共享阻断并开盘** | **已落地（857 线；待 lead 执行真实环境隔离实测）** | **个人云盘与公司共用云盘全员默认开放（仅核心无团队登录时仅个人空间）** | 已移除 `drive_disabled_reasons` / `is_drive_blocked_by_dalton` / `check_drive_startup_guard`，已删除 `content_assembly.py` 云盘开关裁剪与 `references/drive.md` 管理员启用说明（恢复上游原文，Dalton 差异写在 `content_assembly.py` 覆盖层），`config.dalton.yaml` 与 `config.core.yaml` 均设 `features.drive.enabled: true`，已核对备份与清理覆盖全部 12 张 `drive_*` 表与 `blobs/` 前缀并更新 `OPERATIONS.md`；隔离实测项目见表下 |
 
 **隔离环境实测**：① 主人 A 用文件工具读写文本、用 `la drive put / get` 传二进制、`la drive checkout` 加 `Edit` 更新备忘录，调 `/api/v1/livefs/drive/spaces` 回 404；② 同事 B 在共享工作区发回合（含子代理与后台命令），无 `<drive_system>` 与 `la`，期间容器内 `la drive ls` 回 401，任务前或期间复制出的令牌在任务结束后再用仍回 401，读不到主人云盘；③ 外部成员 E 分享回 403，删除 B 转交管理员 M 后不刷新可见 `来自 B` 且原分享链接继续有效。

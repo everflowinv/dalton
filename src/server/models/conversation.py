@@ -698,6 +698,8 @@ class ThreadShareResponse(BaseModel):
     )
     # DALTON-HOOK(share-redaction): optional DB-only redaction summary populated on share panel open & update
     redaction_summary: Optional[ShareRedactionSummary] = None
+    # DALTON-HOOK(company-knowledge): whether thread or shown fork source read personal email/calendar
+    has_personal_integration_data: bool = False
 
 
 # ==================== Feedback Models ====================

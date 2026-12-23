@@ -1,6 +1,6 @@
 {
   "title": "Knowledge base",
-  "description": "Standards, procedures and documents everyone at {{org}} shares. Members publish work here once it is settled; drafts stay in their own Drive.",
+  "description": "Standards, procedures and documents everyone at {{org}} shares. Members publish work here once it is settled; drafts stay in their own Drive. Only the publisher or an admin can update or unpublish an entry.",
   "descriptionTeam": "Standards, procedures and documents {{team}} shares. Members publish work here once it is settled; drafts stay in their own Drive.",
   "kinds": {
     "file": "File",
@@ -76,7 +76,8 @@
     "managersOnly": "Only a manager of this conversation's workspace can publish its work to a knowledge base.",
     "policyOrganization": "Your organization doesn't let you publish to its knowledge base.",
     "policyDeployment": "This deployment doesn't let you publish to the organization's knowledge base.",
-    "forbiddenUpdate": "Only whoever published this entry, or a manager of the knowledge base, can publish an update of it.",
+    "forbiddenUpdate": "Only whoever published this entry, or an admin, can update or unpublish it.",
+    "ownerOrCreatorOnly": "Only the workspace owner or the conversation's starter can publish it to the knowledge base.",
     "sourceMoved": "What you published this from has moved or been replaced since. Close this and publish the update again.",
     "sourceMovedTo": "What you published this from has moved to {{path}}. Close this and publish the update from there.",
     "exists": "The knowledge base already has an entry by this name. Rename what you publish.",
@@ -91,6 +92,7 @@
   "share": {
     "label": "Knowledge base",
     "publish": "Publish…",
-    "hint": "Publish a copy of this conversation for your organization or a team to read. Its link stays as it is."
+    "hint": "Publish a copy of this conversation for your organization or a team to read. Its link stays as it is.",
+    "personalPrivate": "This conversation read your personal email or calendar, so it can't be published to the knowledge base. Save the conclusions you want to share as a file and publish that instead."
   }
 }

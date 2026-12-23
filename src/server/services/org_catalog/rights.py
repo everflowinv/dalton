@@ -19,7 +19,7 @@ from src.server.services.features import Member, org_member
 from src.server.services.org_catalog.errors import CatalogRefusal, not_found
 from src.server.services.policy import ORG_LIBRARY_PUBLISH
 
-FEATURE = "org_library"
+FEATURE = "org_catalog"  # DALTON-HOOK(company-knowledge)
 #: The rule's own act names the knowledge base, which it also gates.
 PUBLISH_ACT = "Publishing a skill to the organization"
 

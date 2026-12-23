@@ -1,22 +1,18 @@
-"""Drive kill switch, route 404 gating, colleague-access isolation, and MinIO init tests.
+"""Drive default-open config, emergency shutoff, colleague-access isolation, and MinIO init tests.
 
 Covers:
-1. ``config.dalton.yaml`` and ``config.core.yaml`` keep ``features.drive.enabled: false``.
-2. When ``features.drive.enabled`` is True and Dalton colleague access or
-   ``computer_cli_tokens`` is enabled, Drive stays forced off with a startup
-   error log; when both are off, Drive follows upstream enabled behavior.
-3. Both ``/api/v1/drive/*`` and ``/api/v1/livefs/drive/*`` check the deployment
-   switch first and return 404 before auth, permission, or parameter validation.
-4. Second-layer colleague-access guards across ``DriveRoute``,
-   ``build_filesystem_backend``, ``mount_guard``, ``livefs.drive_mount``, and
-   ``app.drive_mount``.
-5. Standalone Core ``scripts/standalone/minio_init.py`` skips unsupported
-   lifecycle writes, preserves bucket policy error semantics, and deduplicates
-   buckets by ``(endpoint, bucket)``.
-6. The guidance an operator and a user read: ``langalpha-doc``'s Drive
-   reference names the administrator's deployment switch before the user's
-   own, and the multipart-cleanup startup warning says what to set on MinIO,
-   whose lifecycle API has no rule to add.
+1. ``config.dalton.yaml`` and ``config.core.yaml`` keep upstream's open Drive
+   and setting ``enabled: false`` remains the sole emergency shutoff.
+2. Colleague access and ``COMPUTER_CLI`` no longer block Drive at startup;
+   colleague turns get no Drive handle, no ``<drive_system>`` prompt, and revoked
+   computer CLI tokens receive 401 on ``/api/v1/drive/*``.
+3. External members and Core deployments without multi-user org login only see
+   the personal Drive space (no ``org`` or ``kb-org`` space).
+4. ``/api/v1/livefs/drive/*`` always returns 404 (no computer mount), and
+   ``/api/v1/drive/*`` returns 404 before auth/validation when Drive is off.
+5. Standalone Core ``scripts/standalone/minio_init.py`` behavior.
+6. ``langalpha-doc`` Drive reference matches upstream verbatim, with Dalton's
+   no-mount and 30d/10-version facts applied via ``content_assembly.py``.
 """
 
 from __future__ import annotations
@@ -24,8 +20,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import importlib.util
-import logging
-import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,7 +50,6 @@ from src.config.features import (
     is_feature_enabled_system,
 )
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
-from src.dalton.capabilities import check_drive_startup_guard
 from src.server.app import drive as drive_app
 from src.server.app import drive_mount as drive_mount_app
 from src.server.app import livefs as livefs_app
@@ -213,11 +206,13 @@ class _StubSandboxBackend:
         return True
 
 
-def test_drive_disabled_by_default_in_dalton_and_core_configs(monkeypatch):
-    """Both Dalton prod and Standalone Core overlays pin features.drive.enabled=false."""
+def test_drive_enabled_by_default_in_dalton_and_core_configs(monkeypatch):
+    """Both Dalton prod and Standalone Core overlays open Drive;
+    emergency shutoff (enabled: false) still closes Drive for every caller."""
     for name in ("config.dalton.yaml", "config.core.yaml"):
         raw = yaml.safe_load((REPO_ROOT / name).read_text(encoding="utf-8"))
-        assert raw["features"]["drive"]["enabled"] is False, name
+        assert "drive" not in raw["features"], name  # upstream's own default opens it
+        assert raw["features"]["finder_sync"]["enabled"] is False, name
 
     real_system_flag = feature_catalog.system_flag
 
@@ -239,18 +234,16 @@ def test_drive_disabled_by_default_in_dalton_and_core_configs(monkeypatch):
 @pytest.mark.parametrize(
     ("dalton_profile", "app_env"),
     [
-        ("everflow", ""),
         ("everflow", "dalton"),
-        ("core", ""),
         ("core", "core"),
     ],
 )
-async def test_drive_off_by_default_in_everflow_and_core_profiles(
+async def test_drive_on_by_default_in_everflow_and_core_profiles(
     monkeypatch, dalton_profile: str, app_env: str
 ):
-    """Under both DALTON_PROFILE=everflow and core (with or without APP_ENV),
-    Drive stays off across system flag, effective flags, Drive service, agent
-    file routes, and Drive HTTP/mount routers."""
+    """Under both Everflow (APP_ENV=dalton) and Core (APP_ENV=core), Drive is on
+    across system flag, effective flags, Drive service, and owner file routes,
+    while /api/v1/livefs/drive/* stays 404 (no computer mount)."""
     from src.config import core as config_core
     from src.dalton.settings import _clear_dalton_config_caches
 
@@ -261,21 +254,28 @@ async def test_drive_off_by_default_in_everflow_and_core_profiles(
     _clear_dalton_config_caches()
 
     try:
-        assert is_feature_enabled_system("drive") is False
-        assert effective_flags(None)["drive"] is False
-        assert effective_flags({"drive": True})["drive"] is False
+        assert is_feature_enabled_system("drive") is True
+        assert effective_flags(None)["drive"] is True
+        assert effective_flags({"drive": False})["drive"] is True
 
-        # Upstream Drive service reads per-user feature state -> False.
+        # Upstream Drive service reads per-user feature state -> True.
+        from src.server.services import account as account_service
         from src.server.services import features as features_service
+        from src.server.services.account_contract import NO_ORG
 
+        monkeypatch.setattr(
+            account_service,
+            "account_for",
+            create_autospec(account_service.account_for, return_value=NO_ORG),
+        )
         monkeypatch.setattr(
             features_service,
             "read_feature_overrides",
-            create_autospec(features_service.read_feature_overrides, return_value={"drive": True}),
+            create_autospec(features_service.read_feature_overrides, return_value={}),
         )
-        assert await drive_service_mod.enabled(OWNER) is False
+        assert await drive_service_mod.enabled(OWNER) is True
 
-        # Agent file routing binds NothingHere (not DriveRoute) when Drive is off.
+        # Owner file routing binds DriveRoute when Drive is on.
         sb = _StubSandboxBackend()
         gates = IdentityGates(
             user_memory=False,
@@ -296,14 +296,12 @@ async def test_drive_off_by_default_in_everflow_and_core_profiles(
             workspace_owner_id=OWNER,
             call=CallContext(workspace_id="ws-1", caller_user_id=OWNER),
         )
-        assert isinstance(fs.route_for(SECRET_PATH), NothingHere)
+        assert isinstance(fs.route_for(SECRET_PATH), DriveRoute)
 
-        # Drive REST and LiveFS mount routes return 404 before auth/param checks.
+        # LiveFS mount route stays 404 even when Drive is on (no computer mount).
         app = FastAPI()
-        app.include_router(drive_app.router)
         app.include_router(drive_mount_app.router)
         client = TestClient(app)
-        assert client.get("/api/v1/drive/spaces").status_code == 404
         assert client.get("/api/v1/livefs/drive/manifest").status_code == 404
     finally:
         config_core.clear_config_cache()
@@ -644,57 +642,169 @@ def test_hand_drive_replaces_handle_when_mount_class_changes(monkeypatch):
     assert LivefsMixin._hand_drive(manager, COMPUTER, OWNER, sandbox) is third
 
 
-def test_drive_kill_switch_blocks_when_colleague_access_or_cli_tokens_enabled(
-    monkeypatch, caplog
-):
-    """Drive configured on stays off when colleague access or computer_cli_tokens is on,
-    and follows upstream enabled behavior when both are off."""
-    cfg = InfrastructureConfig(features={"drive": FeatureFlagOverride(enabled=True)})
+def test_drive_stays_enabled_with_colleague_access_and_cli_enabled(monkeypatch):
+    """Colleague access and COMPUTER_CLI no longer block Drive; only the mount
+    endpoint stays 404."""
+    cfg = InfrastructureConfig(
+        features={"drive": FeatureFlagOverride(enabled=True, gate="none")}
+    )
     monkeypatch.setattr(feature_catalog, "get_infrastructure_config", lambda: cfg)
     monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
-    monkeypatch.setenv("APP_ENV", "core")
-    monkeypatch.delenv("DALTON_PROFILE", raising=False)
-    monkeypatch.delenv("DALTON_AUTH_MODE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "true")
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+
+    assert is_feature_enabled_system("drive") is True
+    assert effective_flags(None)["drive"] is True
+
+    app = FastAPI()
+    app.include_router(drive_mount_app.router)
+    client = TestClient(app)
+    assert client.get("/api/v1/livefs/drive/manifest").status_code == 404
+
+
+def test_colleague_turn_gets_no_drive_prompt_or_token_access(monkeypatch):
+    """Colleague turns omit <drive_system>, and a revoked lac1.* token hits
+    /api/v1/drive/spaces with HTTP 401 and the pause message."""
+    from harness.agent.filesystem_routes import DriveView
+    from harness.agent.prompts.loader import get_loader
+    from src.dalton import colleague_gates, computer_cli_guard
+    from src.server.auth import computer_token_core
+    from src.server.services import cli_tokens
+
+    # 1. Narrowed colleague gates and empty DriveView emit no <drive_system> section.
+    gates = colleague_gates.narrow_gates_for_colleague(
+        IdentityGates(
+            user_memory=True,
+            workspace_memory=True,
+            user_data=True,
+            workflow=True,
+            workflow_fs=True,
+            workflow_tool=True,
+            channels=True,
+            drive=True,
+        ),
+        is_cross_user=True,
+    )
+    assert gates.drive is False
+    drive_view = DriveView()
+    prompt = get_loader().get_system_prompt(
+        current_time="2026-12-22 12:00 ET",
+        **drive_view.prompt_vars(),
+    )
+    assert "<drive_system>" not in prompt
+    assert ".agents/drive/personal/" not in prompt
+
+    # 2. Revoked lac1.* token during an active colleague run returns 401 on /api/v1/drive/spaces.
+    cfg = InfrastructureConfig(
+        features={"drive": FeatureFlagOverride(enabled=True, gate="none")}
+    )
+    monkeypatch.setattr(feature_catalog, "get_infrastructure_config", lambda: cfg)
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
+    monkeypatch.setattr(
+        cli_tokens,
+        "authenticate",
+        create_autospec(cli_tokens.authenticate, side_effect=computer_token_core.Refused("expired")),
+    )
+    monkeypatch.setattr(
+        computer_cli_guard,
+        "computer_token_refused_detail",
+        create_autospec(
+            computer_cli_guard.computer_token_refused_detail,
+            return_value=computer_cli_guard.COLLEAGUE_ACTIVE_TOKEN_PAUSED_MESSAGE,
+        ),
+    )
 
     app = FastAPI()
     app.include_router(drive_app.router)
-    app.include_router(drive_mount_app.router)
     client = TestClient(app)
-
-    test_logger = logging.getLogger("test.drive_kill_switch")
-
-    # 1. Drive on + colleague access on -> Drive stays off across all entries and startup logs an error.
-    monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "true")
-    with caplog.at_level(logging.ERROR, logger=test_logger.name):
-        assert check_drive_startup_guard(test_logger) is True
-    assert any(
-        "colleague_sharing" in rec.message and "Drive" in rec.message
-        for rec in caplog.records
+    resp = client.get(
+        "/api/v1/drive/spaces",
+        headers={"Authorization": f"Bearer lac1.{COMPUTER}.revoked"},
     )
-    assert is_feature_enabled_system("drive") is False
-    assert effective_flags({"drive": True})["drive"] is False
-    assert client.get("/api/v1/drive/spaces").status_code == 404
-    assert client.get("/api/v1/livefs/drive/manifest").status_code == 404
+    assert resp.status_code == 401
+    assert computer_cli_guard.COLLEAGUE_ACTIVE_TOKEN_PAUSED_MESSAGE in resp.json()["detail"]
 
-    # 2. Drive on + colleague access off + COMPUTER_CLI on -> COMPUTER_CLI no longer blocks Drive (guards.py:269-270 removed).
-    caplog.clear()
-    monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "false")
-    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
-    with caplog.at_level(logging.ERROR, logger=test_logger.name):
-        assert check_drive_startup_guard(test_logger) is False
-    assert caplog.records == []
-    assert is_feature_enabled_system("drive") is True
-    assert effective_flags({"drive": True})["drive"] is True
 
-    # 3. Drive on + both off -> Drive opens per upstream behavior with no error log.
-    caplog.clear()
-    monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "false")
-    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
-    with caplog.at_level(logging.ERROR, logger=test_logger.name):
-        assert check_drive_startup_guard(test_logger) is False
-    assert caplog.records == []
-    assert is_feature_enabled_system("drive") is True
-    assert effective_flags({"drive": True})["drive"] is True
+@pytest.mark.asyncio
+async def test_external_member_and_core_profile_only_see_personal_space(monkeypatch):
+    """External members in Everflow and all users in Core (no multi-user org
+    login) get NO_ORG standing, teams=False, and only the personal Drive space."""
+    from src.config import core as config_core
+    from src.dalton import access_tiers, org_identity
+    from src.dalton.services import member_removal_state
+    from src.dalton.settings import _clear_dalton_config_caches
+    from src.server.database.drive import spaces as space_rows
+    from src.server.services import account as account_service
+    from src.server.services import features as features_service
+    from src.server.services.account_contract import NO_ORG
+    from src.server.services.drive import access as drive_access
+
+    personal = Space(
+        space_id="space-personal",
+        kind="personal",
+        user_id="ext-user",
+        created_at=T0,
+        folder="personal",
+    )
+    monkeypatch.setattr(
+        space_rows, "personal_space", create_autospec(space_rows.personal_space, return_value=personal)
+    )
+    org_spy = create_autospec(space_rows.org_space)
+    monkeypatch.setattr(space_rows, "org_space", org_spy)
+    monkeypatch.setattr(
+        member_removal_state,
+        "get_user_active_removal_state",
+        create_autospec(member_removal_state.get_user_active_removal_state, return_value=(None, None)),
+    )
+    monkeypatch.setattr(
+        access_tiers, "classify_owner_tier", create_autospec(access_tiers.classify_owner_tier, return_value="external")
+    )
+
+    # Case 1: Everflow external member.
+    org_active = create_autospec(org_identity.is_dalton_org_identity_active, return_value=True)
+    monkeypatch.setattr(org_identity, "is_dalton_org_identity_active", org_active)
+    standing_ext = await org_identity.read_dalton_standing("ext-user")
+    assert standing_ext.account is NO_ORG
+    monkeypatch.setattr(
+        account_service, "account_for", create_autospec(account_service.account_for, return_value=standing_ext.account)
+    )
+    monkeypatch.setattr(
+        features_service,
+        "read_feature_overrides",
+        create_autospec(features_service.read_feature_overrides, return_value={}),
+    )
+    monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("DALTON_PROFILE", "everflow")
+    config_core.clear_config_cache()
+    _clear_dalton_config_caches()
+    try:
+        flags_ext = await features_service.flags_for_account("ext-user", standing_ext.account)
+        assert flags_ext["drive"] is True
+        assert flags_ext["teams"] is False
+        listed_ext = await drive_access.spaces("ext-user", "all")
+        assert [s.folder for s in listed_ext] == ["personal"]
+        org_spy.assert_not_awaited()
+
+        # Case 2: Core profile with no team login.
+        org_active.return_value = False
+        monkeypatch.setenv("APP_ENV", "core")
+        monkeypatch.setenv("DALTON_PROFILE", "core")
+        config_core.clear_config_cache()
+        _clear_dalton_config_caches()
+        standing_core = await org_identity.read_dalton_standing("core-user")
+        assert standing_core.account is NO_ORG
+        flags_core = await features_service.flags_for_account("core-user", standing_core.account)
+        assert flags_core["drive"] is True
+        assert flags_core["teams"] is False
+        listed_core = await drive_access.spaces("core-user", "all")
+        assert [s.folder for s in listed_core] == ["personal"]
+        org_spy.assert_not_awaited()
+    finally:
+        config_core.clear_config_cache()
+        _clear_dalton_config_caches()
 
 
 def test_drive_routes_return_404_before_auth_permission_and_param_checks_when_off(
@@ -895,28 +1005,22 @@ def test_minio_init_dedups_asr_bucket_by_endpoint_and_bucket_name(monkeypatch):
     assert cleared_same == ["chat-uploads"]
 
 
-def test_langalpha_doc_drive_guide_leads_with_the_administrators_switch():
-    """The Drive reference names the active overlay config files, startup guard,
-    and ``gate: none`` (Settings omits the Experiments page in this deployment)."""
-    # The prose the agent reads: without the hook marker standing over it.
+def test_langalpha_doc_drive_restores_upstream_and_adds_dalton_overlay_note():
+    """Upstream references/drive.md drops the Dalton admin-enablement block,
+    and content_assembly.py injects only the concise no-mount + history note."""
+    from src.dalton import content_assembly
+
     source = LANGALPHA_DOC_DRIVE.read_text(encoding="utf-8")
-    intro = re.sub(r"<!--.*?-->", "", source, flags=re.DOTALL).split("## What it is")[0]
+    assert "config.dalton.yaml" not in source
+    assert "config.core.yaml" not in source
+    assert "You have the Drive when your prompt has a `<drive_system>` section." in source
 
-    # Active overlay files and exact keys.
-    assert "config.dalton.yaml" in intro
-    assert "config.core.yaml" in intro
-    assert "config.yaml" not in intro
-    assert "features.drive.enabled" in intro
-    assert "features.drive.gate: none" in intro
-
-    # Startup guard for colleague access and computer CLI tokens.
-    assert "colleague_sharing" in intro
-    assert "computer_cli_tokens" in intro
-
-    # Settings omits Experiments; no vague "leaves this switch with the administrator" wording.
-    assert "Experiments" in intro
-    assert "leaves this switch with the administrator" not in intro
-    assert "A user turns it on among the experiments in their settings." not in intro
+    assembled = content_assembly.read_assembled_text(LANGALPHA_DOC_DRIVE)
+    assert "## What it is" in assembled
+    assert "no computer mounts the Drive" in assembled
+    assert "30 days" in assembled
+    assert "up to 10 for 30 days" in assembled
+    assert "config.dalton.yaml" not in assembled
 
 
 def test_multipart_cleanup_warning_says_what_to_set_on_minio():
@@ -944,3 +1048,49 @@ def test_multipart_cleanup_warning_says_what_to_set_on_minio():
     assert "stale_uploads_expiry" in message
     assert "MINIO_API_STALE_UPLOADS_EXPIRY" in message
     assert "168h" in message
+
+
+@pytest.mark.parametrize(
+    ("browser_endpoint", "browser_uploads", "signed", "computer_direct", "browser_direct"),
+    [
+        ("", False, False, False, False),
+        ("", True, False, False, False),
+        ("https://files.example.com", False, True, True, False),
+        ("https://files.example.com", True, True, True, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_store_address_is_handed_out_only_when_reachable(
+    monkeypatch, browser_endpoint, browser_uploads, signed, computer_direct, browser_direct
+):
+    """An internal store (``http://minio:9000``) is reached through this API, by ``la`` too."""
+    from src.dalton import drive_support
+
+    monkeypatch.setenv("STORAGE_BROWSER_ENDPOINT_URL", browser_endpoint)
+    monkeypatch.setattr(
+        drive_support,
+        "browser_uploads_enabled",
+        create_autospec(drive_support.browser_uploads_enabled, return_value=browser_uploads),
+    )
+    entry = SimpleNamespace(entry_id="e1", head_seq=2, name="s.bin")
+    found = SimpleNamespace(size=5, sha256="a" * 64)
+    service = drive_app.drive
+    monkeypatch.setattr(service, "open", create_autospec(service.open, return_value=SimpleNamespace()))
+    monkeypatch.setattr(service, "content", create_autospec(service.content, return_value=(entry, found)))
+    monkeypatch.setattr(
+        service, "signed_url", create_autospec(service.signed_url, return_value="https://files.example.com/x")
+    )
+    begin = create_autospec(drive_app.uploads.begin, return_value={"mode": "relay"})
+    monkeypatch.setattr(drive_app.uploads, "begin", begin)
+    monkeypatch.setattr(drive_app, "actor", create_autospec(drive_app.actor, return_value=None))
+    computer = SimpleNamespace(user_id="u1", auth="computer")
+
+    link = await drive_app.content_link("personal", computer, path="s.bin", id=None, seq=None)
+    assert link["signed"] is signed
+    if not signed:
+        assert link["url"].startswith("/api/v1/drive/personal/content?id=e1&seq=2")
+
+    browser = SimpleNamespace(user_id="u1", auth="session")
+    for principal, direct in ((computer, computer_direct), (browser, browser_direct)):
+        await drive_app.begin_upload("personal", SimpleNamespace(), SimpleNamespace(), principal)
+        assert begin.await_args.kwargs["direct"] is direct

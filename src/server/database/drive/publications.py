@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.dalton.services.company_knowledge import SHARED_WORKSPACE_SQL  # DALTON-HOOK(company-knowledge)
 from src.server.database.activity_events import decode_cursor, encode_cursor
 from src.server.database.conversation import _sql
 from src.server.database.conversation.thread_reach import visible_sql
@@ -597,20 +598,25 @@ async def publishable_threads(thread_ids: list[str]) -> set[str]:
     """Check the source and borrowed pages before staging any bytes outside
     their workspace. The publishing transaction checks again under lock."""
     spelled = {str(u): t for t in thread_ids if (u := _uuid(t)) is not None}
+    # DALTON-HOOK(company-knowledge): exclude personal-data threads before staging bytes
     rows = await fetch(
         f"""SELECT conversation_thread_id::text AS id FROM conversation_threads t
              WHERE conversation_thread_id = ANY(%(ids)s::uuid[])
+               AND NOT COALESCE(t.has_personal_integration_data, FALSE)
                AND {_sql.shareable_thread("t")}""",
         {"ids": list(spelled)},
     )
     return {spelled[row["id"]] for row in rows}
 
 
+# DALTON-HOOK(company-knowledge): a colleague reaches a shared workspace's threads; select owner/creator/personal flag under lock
 _HELD_THREADS_SQL = f"""
     SELECT t.conversation_thread_id::text AS thread_id, t.workspace_shared_at AS shared_at,
            w.status IS DISTINCT FROM 'deleted' AS live,
-           {visible_sql("t", "w.user_id", "%(reader)s")} AS reached,
+           ({visible_sql("t", "w.user_id", "%(reader)s")} OR {SHARED_WORKSPACE_SQL}) AS reached,
+           w.user_id AS workspace_owner_id, COALESCE(t.created_by, t.user_id) AS creator_id,
            COALESCE(NOT s.everyone AND s.share_out = 'none', false) AS kept_in,
+           COALESCE(t.has_personal_integration_data, FALSE) AS personal_private,
            CASE WHEN NOT s.everyone THEN s.share_out END AS rule,
            ARRAY(SELECT m.user_id FROM shared_workspace_members m
                   WHERE m.workspace_id = t.workspace_id AND m.role = 'manager'

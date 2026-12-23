@@ -13,6 +13,8 @@ describe('knowledgeRefusal', () => {
     ['the organization\'s rule', refused(403, { type: 'policy_denied', rule: 'org_library.publish', set_by: 'organization' }), /Your organization doesn't let you/],
     ['the deployment\'s rule', refused(403, { type: 'policy_denied', rule: 'org_library.publish', set_by: 'deployment' }), /This deployment doesn't let you/],
     ['a forbidden base', refused(403, { type: 'forbidden' }), /can't publish to this knowledge base/],
+    // DALTON-HOOK(company-knowledge)
+    ['neither workspace owner nor thread starter', refused(403, { type: 'forbidden', code: 'thread_publish_owner_or_creator_only' }), /workspace owner or the conversation's starter/],
     ['a source that moved', refused(409, { type: 'source_moved' }), /moved or been replaced/],
     ['a source that moved, with where it is now', refused(409, { type: 'source_moved', current_path: 'notes/new.md' }), /moved to notes\/new\.md/],
     ['a name taken', refused(409, { type: 'exists' }), /already has an entry by this name/],

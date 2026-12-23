@@ -276,6 +276,9 @@ def _requires_teams(key: str) -> bool:
     def under_teams(key: str) -> bool:
         return key == "teams" or any(under_teams(p) for p in feature_catalog()[key].requires)
 
+    # DALTON-HOOK(company-knowledge): org_catalog is Dalton's local split of org_library, not an upstream auth contract key
+    if key == "org_catalog":
+        return False
     return under_teams(key) and feature_catalog()[key].gate is not FeatureGate.NONE
 
 

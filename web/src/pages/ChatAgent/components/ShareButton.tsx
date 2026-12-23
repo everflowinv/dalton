@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 // DALTON-HOOK(external-share-guard): hide share trigger for external members unless an active share exists to close, and gate unknown identity fail-closed
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useSharedLinks } from '@/hooks/useShareLink';
+import { useCanPublishKnowledge } from '@/hooks/useKnowledge'; // DALTON-HOOK(company-knowledge)
 import { useThreadShareStatus } from '../hooks/useThreadShareStatus';
 import { ThreadSharePanel } from './ThreadSharePanel';
 
@@ -16,13 +17,15 @@ interface ThreadShareProps {
   botConversation?: boolean;
   // DALTON-HOOK(external-share-guard): pass popover open state for identity revalidation
   open?: boolean;
+  // DALTON-HOOK(company-knowledge): colleague who started a thread sees only the KB publish row
+  knowledgeOnly?: boolean;
 }
 
 /**
  * The share popover's body, for a `Popover` whose trigger or anchor is the
  * caller's: this file's button, or a phone header's overflow menu.
  */
-export function ThreadSharePopoverContent({ threadId, workspaceId = null, botConversation = false, open }: ThreadShareProps) {
+export function ThreadSharePopoverContent({ threadId, workspaceId = null, botConversation = false, open, knowledgeOnly = false }: ThreadShareProps) {
   return (
     <PopoverContent
       align="end"
@@ -41,6 +44,7 @@ export function ThreadSharePopoverContent({ threadId, workspaceId = null, botCon
         workspaceId={workspaceId}
         botConversation={botConversation}
         open={open}
+        knowledgeOnly={knowledgeOnly} // DALTON-HOOK(company-knowledge)
       />
     </PopoverContent>
   );
@@ -57,17 +61,19 @@ export default function ShareButton({
   const [open, setOpen] = useState(false); // DALTON-HOOK(external-share-guard)
   // The thread's cached status, shared with every share panel; the thread
   // load's answer stands in until it arrives.
-  const { data } = useThreadShareStatus(share.threadId);
-  const isShared = data ? data.is_shared === true : initialIsShared;
+  const canPublishKb = useCanPublishKnowledge(); // DALTON-HOOK(company-knowledge)
+  const { data } = useThreadShareStatus(share.threadId, { enabled: !share.knowledgeOnly }); // DALTON-HOOK(company-knowledge)
+  const isShared = !share.knowledgeOnly && (data ? data.is_shared === true : initialIsShared); // DALTON-HOOK(company-knowledge)
   // DALTON-HOOK(external-share-guard): external members may create public thread shares; unknown identity stays disabled unless stopping an active share
   const identity = useCallerIdentity();
   const isIdentityUnknown = identity.status !== 'ready';
   const { data: sharedLinks } = useSharedLinks(
-    isIdentityUnknown ? (share.workspaceId ?? null) : null,
+    isIdentityUnknown && !share.knowledgeOnly ? (share.workspaceId ?? null) : null, // DALTON-HOOK(company-knowledge)
   );
   const hasActiveShare = isShared || Boolean(sharedLinks?.length);
 
   const triggerDisabled = isIdentityUnknown && !hasActiveShare;
+  if (share.knowledgeOnly && !canPublishKb) return null; // DALTON-HOOK(company-knowledge)
 
   // Radix owns dismissal: Escape and an outside press close it, and a keyboard
   // close hands focus back to the trigger.

@@ -948,7 +948,7 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
         # 2. Skill pages pruned via Dalton content assembly (skills.md keeps `la skills save` now that COMPUTER_CLI is on)
         skill_md = content_assembly.read_assembled_text(LANGALPHA_DOC_DIR / "SKILL.md")
         assert "brokerage" not in skill_md.lower()
-        assert "references/drive.md" not in skill_md
+        assert "references/drive.md" in skill_md
 
         skills_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "skills.md"
@@ -966,9 +966,10 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
         drive_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "drive.md"
         )
-        assert "config.dalton.yaml" in drive_md
-        assert "la drive" not in drive_md
-        assert "## What it is" not in drive_md
+        assert "config.dalton.yaml" not in drive_md
+        assert "la drive" in drive_md
+        assert "## What it is" in drive_md
+        assert "no computer mounts the Drive" in drive_md
 
         files_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "files.md"

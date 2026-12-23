@@ -77,7 +77,7 @@ def state(monkeypatch):
         return Standing(s.account, s.account)
 
     async def feature(user_id, key, account):
-        assert key == "org_library"
+        assert key == "org_catalog"  # DALTON-HOOK(company-knowledge)
         return s.flag
 
     monkeypatch.setattr("src.server.services.membership.teams_door_open", lambda: True)

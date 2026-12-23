@@ -253,6 +253,7 @@
   "trash": {
     "title": "Trash",
     "adminsOnly": "Only the team's admins can delete for good here.",
+    "orgAdminsOnly": "Only organization admins can delete for good here.",
     "expiresOnly": "Items here are deleted for good when their time in the trash ends.",
     "description_one": "Deleted files stay here for {{count}} day, then are removed for good.",
     "description_other": "Deleted files stay here for {{count}} days, then are removed for good.",

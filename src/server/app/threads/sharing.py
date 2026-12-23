@@ -211,6 +211,9 @@ async def update_thread_share(
     _record_share_change(x_user_id, thread_id, thread, updated)
     share_token = updated.get("share_token")
 
+    # DALTON-HOOK(company-knowledge): expose personal-data flag for disabling KB publish button
+    from src.dalton.services.company_knowledge import is_thread_or_shown_source_personal_private
+    has_personal = await is_thread_or_shown_source_personal_private(thread_id, thread, reader=x_user_id)
     return ThreadShareResponse(
         is_shared=updated["is_shared"],
         share_token=share_token if updated["is_shared"] else None,
@@ -218,6 +221,7 @@ async def update_thread_share(
         permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
         audiences=await offered(owner_id, thread_audience(_perms(perms))),
         redaction_summary=ShareRedactionSummary(**summary_dict) if summary_dict is not None else None,
+        has_personal_integration_data=has_personal,
     )
 
 
@@ -256,6 +260,9 @@ async def get_thread_share(
     summary_dict = await maybe_summarize_thread_share_redaction(thread_id, include_summary)
     summary_obj = ShareRedactionSummary(**summary_dict) if summary_dict is not None else None
 
+    # DALTON-HOOK(company-knowledge): expose personal-data flag for disabling KB publish button
+    from src.dalton.services.company_knowledge import is_thread_or_shown_source_personal_private
+    has_personal = await is_thread_or_shown_source_personal_private(thread_id, thread, reader=x_user_id)
     return ThreadShareResponse(
         is_shared=is_shared,
         share_token=share_token if is_shared else None,
@@ -263,4 +270,5 @@ async def get_thread_share(
         permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
         audiences=await offered(owner_id, thread_audience(_perms(perms))),
         redaction_summary=summary_obj,
+        has_personal_integration_data=has_personal,
     )

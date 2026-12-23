@@ -13,6 +13,10 @@ export function sharedRuleWords(t: TFunction, rule: 'none' | 'managers'): string
  * the rest are a publish's own.
  */
 export function knowledgeRefusal(err: unknown, t: TFunction, update: boolean): string {
+  const detail = apiErrorObject(err);
+  // DALTON-HOOK(company-knowledge): show localized reason for personal-data and owner/creator publish refusals
+  if (detail?.code === 'personal_integration_thread_not_publishable') return t('knowledge:share.personalPrivate');
+  if (detail?.code === 'thread_publish_owner_or_creator_only') return t('knowledge:publish.ownerOrCreatorOnly');
   switch (driveErrorType(err)) {
     case 'forbidden': return update ? t('knowledge:publish.forbiddenUpdate') : t('knowledge:publish.forbidden');
     case 'exists': return t('knowledge:publish.exists');
@@ -22,7 +26,6 @@ export function knowledgeRefusal(err: unknown, t: TFunction, update: boolean): s
     case 'invalid':
     case 'invalid_path': return t('knowledge:publish.invalidName');
   }
-  const detail = apiErrorObject(err);
   switch (detail?.type) {
     // A conversation is published as its finished turns; one still on its first has none yet.
     case 'not_ready': return t('knowledge:publish.notReady');

@@ -716,6 +716,10 @@ async def _hold_threads(
             if shown == thread_id:
                 raise DriveError("not_found", "No such thread")
             raise _borrowed_changed()
+    # DALTON-HOOK(company-knowledge): re-check owner/creator and personal-data flag under commit lock
+    from src.dalton.services.company_knowledge import check_held_threads_publishable
+
+    check_held_threads_publishable(found, publisher, thread_id, [thread_id, *threads])
     for shown in dict.fromkeys([thread_id, *threads]):
         if shown in shared_at and found[shown]["shared_at"] != shared_at[shown]:
             if shown != thread_id:

@@ -6,6 +6,8 @@ skills:
     requires_turn_cli: true
   chart-layout:
     requires_turn_cli: true
+  knowledge-base:
+    requires_turn_cli: true
   org-catalog:
     requires_turn_cli: true
   org-admin:

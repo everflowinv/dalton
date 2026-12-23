@@ -13,11 +13,22 @@ import { PublishForm } from './PublishToKnowledgeDialog';
  * or let only managers take it out, a member is told so in place of the way
  * in, in the words a refused publish uses.
  */
-export default function KnowledgeShareRow({ target, workspaceId }: { target: KnowledgeTarget; workspaceId: string | null }) {
+// DALTON-HOOK(company-knowledge): disable publish button with reason when personalPrivate is true
+export default function KnowledgeShareRow({
+  target,
+  workspaceId,
+  personalPrivate = false,
+}: {
+  target: KnowledgeTarget;
+  workspaceId: string | null;
+  personalPrivate?: boolean;
+}) {
   const { t } = useTranslation();
   const shareOut = useShareOut(workspaceId);
   const [open, setOpen] = useState(false);
-  const held = shareOut && !shareOut.canShareOut ? sharedRuleWords(t, shareOut.rule === 'none' ? 'none' : 'managers') : null;
+  const held = personalPrivate
+    ? t('knowledge:share.personalPrivate')
+    : shareOut && !shareOut.canShareOut ? sharedRuleWords(t, shareOut.rule === 'none' ? 'none' : 'managers') : null;
   return (
     <div className="pt-3 mt-1 border-t space-y-2" style={{ borderColor: 'var(--color-border-muted)' }}>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -25,11 +36,13 @@ export default function KnowledgeShareRow({ target, workspaceId }: { target: Kno
           <LibraryBig aria-hidden="true" className="h-3.5 w-3.5 shrink-0 mt-px" style={{ color: 'var(--color-icon-muted)' }} />
           <span className="min-w-0 wrap-break-word">{t('knowledge:share.label')}</span>
         </span>
-        {!open && !held && (
+        {/* DALTON-HOOK(company-knowledge): keep the button, disabled, for a personal-data thread */}
+        {!open && (!held || personalPrivate) && (
           <button
             type="button"
+            disabled={personalPrivate}
             onClick={() => setOpen(true)}
-            className="tap-target text-xs px-2 py-1 rounded-md shrink-0 transition-colors hover:bg-foreground/10"
+            className="tap-target text-xs px-2 py-1 rounded-md shrink-0 transition-colors enabled:hover:bg-foreground/10 disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ color: 'var(--color-text-primary)', border: '1px solid var(--color-border-muted)' }}
           >
             {t('knowledge:share.publish')}

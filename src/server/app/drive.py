@@ -33,6 +33,7 @@ from src.config.cli import CLI_COMMAND
 from src.config.core import get_infrastructure_config
 from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-kill-switch)
 from src.server import runtime
+from src.dalton.drive_support import reachable_signed_url, sends_parts_to_store  # DALTON-HOOK(drive-store-reach)
 from src.server.app.drive_http import Errors, actor, byte_range, etag_of, http_error, receive
 from src.server.database import artifacts as artifacts_db
 from src.server.dependencies import cli_approval
@@ -75,7 +76,6 @@ from src.server.services.drive import extract, former_memos, knowledge, uploads
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject
 from src.server.utils.uploads import read_body
-from src.utils.storage import browser_uploads_enabled
 from src.server.utils.http_headers import content_disposition
 
 logger = logging.getLogger(__name__)
@@ -598,7 +598,7 @@ async def begin_upload(
             sp,
             actor(principal, request),
             body,
-            direct=principal.auth != "session" or browser_uploads_enabled(),
+            direct=sends_parts_to_store(browser=principal.auth == "session"),  # DALTON-HOOK(drive-store-reach)
         )
     return await _upload_json(principal.user_id, out)
 
@@ -669,7 +669,8 @@ async def content_link(
     with Errors("link a Drive file"):
         sp = await drive.open(principal.user_id, space)
         entry, found = await drive.content(sp, path, entry_id=id, seq=seq)
-        url = await drive.signed_url(found, disposition=content_disposition(entry.name))
+        # DALTON-HOOK(drive-store-reach): None for a store only the server reaches.
+        url = await reachable_signed_url(found, disposition=content_disposition(entry.name))
     signed = url is not None
     if url is None:
         query = urlencode({"id": entry.entry_id, "seq": seq or entry.head_seq, "download": "true"})

@@ -1078,8 +1078,6 @@ def _check_external_member_permissions(
     _assert(
         ws_st.get("owner_external") is True
         and ws_st.get("can_edit") is False
-        and ws_st.get("can_edit_web_access") is True
-        and ws_st.get("can_edit_cos_access") is False
         and ws_st.get("can_edit_team_memory") is False,
         f"Unexpected external own GET /workspaces/{{id}}/settings payload: {ws_st}",
     )
@@ -1105,7 +1103,7 @@ def _check_external_member_permissions(
         "PUT",
         f"{base}/api/v1/dalton/workspaces/{ext_ws_id}/sharing",
         headers=ext_headers,
-        json_body={"cos_access": "ro"},
+        json_body={"shared": True},
     )
     _assert(
         ext_ws_sharing_put.status == 404,

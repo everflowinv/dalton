@@ -84,9 +84,8 @@ def reached(space: Space, user_id: str, member: Member | None) -> Space | None:
     if member is None or member.org.id != space.org_id:
         return None
     if space.kind == "org":
-        # No one manages the organization's spaces in langalpha: nothing
-        # tells the server who its admins are.
-        return dataclasses.replace(space, manager=False)
+        # DALTON-HOOK(company-knowledge): org admins manage org files and kb-org
+        return dataclasses.replace(space, manager=member.org.admin)
     if space.team_id not in member.account.team_ids:
         return None
     teams = member.account.teams
@@ -101,6 +100,9 @@ def managing(space: Space) -> None:
         return
     if space.kind == "team":
         raise DriveError("forbidden", "Only the team's admins can delete for good here.")
+    # DALTON-HOOK(company-knowledge): org admins delete for good in org spaces
+    if space.kind == "org":
+        raise DriveError("forbidden", "Only organization admins can delete for good here.")
     raise DriveError(
         "forbidden", "Files here are deleted for good only when their time in the trash ends."
     )
@@ -317,11 +319,11 @@ async def spaces(user_id: str, listing: Listing = "files") -> list[Space]:
         return found
     if listing != "knowledge":
         org = await rows.org_space(member.org.id, member.org.name)
-        found += [dataclasses.replace(org, manager=False), *await _team_spaces(user_id, member)]
+        found += [dataclasses.replace(org, manager=member.org.admin), *await _team_spaces(user_id, member)]  # DALTON-HOOK(company-knowledge)
     if listing != "files" and await knows(user_id, member):
         kb = await rows.org_space(member.org.id, member.org.name, purpose="knowledge")
         found += [
-            dataclasses.replace(kb, manager=False),
+            dataclasses.replace(kb, manager=member.org.admin),  # DALTON-HOOK(company-knowledge)
             *await _team_spaces(user_id, member, "knowledge"),
         ]
     return found

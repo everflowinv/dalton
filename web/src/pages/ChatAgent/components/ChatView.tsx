@@ -21,6 +21,7 @@ import { isDaltonBuild } from '@/config/brand';
 import { attachComposerModelPickSeq } from '@/lib/dalton/threadModelDalton';
 import { takeCrossPageSendRunner } from '@/lib/dalton/crossPageSend'; // DALTON-HOOK(composer-drafts)
 import { FreshEyesProvider } from '@/lib/dalton/freshEyesStore'; // DALTON-HOOK(fresh-eyes)
+import { useThreadShareMode } from '@/lib/dalton/threadShareMode'; // DALTON-HOOK(company-knowledge)
 // DALTON-HOOK(antigravity-series): clear local thread effort on Antigravity switch without extra PATCH
 import { useAllModels } from '@/hooks/useAllModels';
 import { inspectSavedAntigravityModel } from '@/lib/antigravitySeries';
@@ -543,6 +544,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { pickModel: pickThreadModel } = threadModel;
   // DALTON-HOOK(team-sharing): shared colleagues can continue threads; lock only while loading or after access loss
   const isThreadReadOnly = colleagueWs.isUnavailable;
+  const shareMode = useThreadShareMode(currentThreadId).mode ?? 'none'; // DALTON-HOOK(company-knowledge)
   const newestReply = useCallback(
     () => liveMessages.get().findLast((m) => m.role === 'assistant')?.id,
     [liveMessages],
@@ -2142,14 +2144,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               <BotHeaderMenu
                 botId={botChat.botId}
                 name={botChat.name}
-                threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !colleagueWs.isColleague ? currentThreadId : null}
+                threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && shareMode === 'full' ? currentThreadId : null}
                 workspaceId={workspaceId}
               />
             ) : (
               <>
                 {botChat && <BotSettingsButton botId={botChat.botId} />}
-                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !colleagueWs.isColleague && (
-                  <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} />
+                {/* DALTON-HOOK(company-knowledge): a thread started in a colleague's workspace offers its two owners the KB publish row only */}
+                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && shareMode !== 'none' && (
+                  <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} knowledgeOnly={shareMode === 'knowledge'} />
                 )}
               </>
             )}

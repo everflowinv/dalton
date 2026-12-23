@@ -22,6 +22,8 @@ vi.mock('@/hooks/useSharedWorkspaces', () => ({
 vi.mock('@/hooks/useUser', () => ({
   useUser: () => ({ user: { user_id: 'u-1', organization: { id: 'org-1', name: 'Northfield' }, policy: null } }),
 }));
+// DALTON-HOOK(company-knowledge)
+vi.mock('@/hooks/useKnowledge', async (importOriginal) => ({ ...(await importOriginal<object>()), useCanPublishKnowledge: () => true }));
 vi.mock('../../hooks/useThreadShareStatus', () => ({
   useThreadShareStatus: () => ({
     data: { is_shared: false, permissions: { allow_files: false, allow_download: false }, audiences: shared.value ? ['organization'] : ['public', 'organization'] },
@@ -73,5 +75,12 @@ describe('ThreadSharePanel in a shared workspace', () => {
     expect(toggle).toBeDisabled();
     await userEvent.click(toggle);
     expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  // DALTON-HOOK(company-knowledge): creator in a colleague's workspace sees only KB publish row
+  it('shows only the knowledge base row when knowledgeOnly is true', async () => {
+    renderWithProviders(<ThreadSharePanel threadId="th-1" workspaceId="ws-shared" knowledgeOnly />);
+    expect(await screen.findByRole('button', { name: /^Publish/ })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Share conversation' })).toBeNull();
   });
 });
