@@ -1494,7 +1494,7 @@ describe('Dalton Team Sharing', () => {
     expect(dialog).toBeInTheDocument();
     expect(control.contains(roleDialog)).toBe(false);
     const backdrop = roleDialog.parentElement as HTMLElement;
-    expect(backdrop.parentElement).toBe(document.body);
+    expect(backdrop.parentElement?.parentElement).toBe(document.body);
     expect(backdrop.style.backgroundColor).toBe('var(--color-bg-overlay-strong)');
 
     fireEvent.keyDown(document, { key: 'Escape' });
