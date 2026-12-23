@@ -182,7 +182,7 @@ export function useToolbarItems({
         <>
           <DropdownMenuItem
             disabled={subagentsDisabled} // DALTON-HOOK(colleague-sharing)
-            onSelect={(e) => { e.preventDefault(); if (!subagentsDisabled) onToggleSubagents(!subagentsOn); }}
+            onSelect={(e) => { e.preventDefault(); onToggleSubagents(!subagentsOn); }}
           >
             <SubagentsGlyph
               on={subagentsOn}

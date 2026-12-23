@@ -340,6 +340,7 @@
   },
   "sharing": {
     "dispatchedByBadge": "由 {{name}} 派发",
+    "ownerCanEndPause": "{{name}} 的提问还在等确认，你发新消息会结束它",
     "shareWithColleaguesDesc": "打开后，内部同事可以查看和修改这个工作区的文件，并在对话里接着提问，费用算在提问的人名下。",
     "shareWithColleaguesTitle": "与同事共享",
     "title": "共享设置"

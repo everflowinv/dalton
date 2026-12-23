@@ -234,9 +234,8 @@ export function isPaletteThreadAskBlocked(
   access: NavAccessContext,
   daltonAuth: boolean,
 ): boolean {
-  if (!place || !place.workspaceId) return false;
   if (daltonAuth && colleagueWs.isUnavailable) return true;
-  if (place.kind !== 'thread') return false;
+  if (place?.kind !== 'thread' || !place.workspaceId) return false;
   const threadPerms = resolveNavThreadPermissions(
     { thread_id: place.threadId ?? '', workspace_id: place.workspaceId, user_id: place.ownerUserId },
     { workspace_id: place.workspaceId },

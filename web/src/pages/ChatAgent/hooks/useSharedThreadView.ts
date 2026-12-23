@@ -25,13 +25,13 @@ export function useSharedThreadView(
   pause: PendingInterrupt | null,
   activeTurnHold?: ActiveTurnHold | null, // DALTON-HOOK(multi-sender)
   threadId?: string | null, // DALTON-HOOK(multi-sender)
-): { view: SharedThreadView | undefined; othersTurn: OthersTurnState | null } {
+): { view: SharedThreadView | undefined; othersTurn: OthersTurnState | null } { // DALTON-HOOK(multi-sender)
   const waitsOnAnswer = !!pause && pause.type !== 'credit_pause';
   const running = streaming || waitsOnAnswer;
   const entry = useSharedEntry(workspaceId);
   const { user } = useUser();
   const { data: members } = useWorkspaceMembers(workspaceId, !!entry);
-  const dalton = useDaltonMultiSenderView(!entry && !!workspaceId, messages, user, streaming, waitsOnAnswer, activeTurnHold, threadId); // DALTON-HOOK(multi-sender)
+  const dalton = useDaltonMultiSenderView(!entry && !!workspaceId, workspaceId, messages, user, streaming, waitsOnAnswer, activeTurnHold, threadId); // DALTON-HOOK(multi-sender)
   const meId = entry && user ? user.user_id : null;
   const turns = useMemo(() => (meId ? threadTurns(messages, meId, running) : null), [messages, meId, running]);
   const lastOthersTurn = turns?.lastOthersTurn ?? -1;

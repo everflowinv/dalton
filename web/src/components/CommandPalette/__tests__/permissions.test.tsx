@@ -112,6 +112,7 @@ vi.mock('@/pages/ChatAgent/components/dalton/TeamSharing', () => ({
     isLoading: state.teamLoading,
     isFetching: state.teamLoading,
   }),
+  // DALTON-HOOK(colleague-sharing): mirror useColleagueWorkspace detail/error/tier state for CommandPalette permission tests
   useColleagueWorkspace: (workspaceId: string | null | undefined) => {
     const ws = workspaceId ? state.wsDetails[workspaceId] : undefined;
     const ownerId = ws?.user_id ?? null;

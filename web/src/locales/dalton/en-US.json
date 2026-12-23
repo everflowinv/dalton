@@ -341,6 +341,7 @@
   },
   "sharing": {
     "dispatchedByBadge": "Dispatched by {{name}}",
+    "ownerCanEndPause": "{{name}}'s question is waiting for confirmation. Sending a new message will end it.",
     "shareWithColleaguesDesc": "When turned on, internal colleagues can view and edit files in this workspace and continue conversations here. Each question is billed to the person who asks it.",
     "shareWithColleaguesTitle": "Share with colleagues",
     "title": "Sharing Settings"

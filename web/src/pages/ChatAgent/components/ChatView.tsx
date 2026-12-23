@@ -1,5 +1,5 @@
 import { RuleRow } from '@/components/organization/RuleRow';
-import { othersTurnWords } from '@/lib/turnRefusal';
+import { othersTurnComposerFlags, othersTurnNoticeWords } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { SharedThreadContext } from './messageList/SharedThreadContext';
 import { useSharedThreadView } from '../hooks/useSharedThreadView';
 import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
@@ -514,6 +514,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
   const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, currentThreadId); // DALTON-HOOK(multi-sender)
+  const othersComposer = othersTurnComposerFlags(othersTurn, pendingInterrupt); // DALTON-HOOK(multi-sender)
   const capabilities = useWorkspaceCapabilities(workspaceId);
   const sharedWorkspace = useSharedEntry(workspaceId) != null;
   // Who sees the conversation, in a shared workspace; null in one's own.
@@ -1370,7 +1371,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     contents: floatingTray,
     getScroller: getMainScrollRoot,
     docked: composerDock.docked,
-    covered: !!othersTurn,
+    covered: othersComposer.blocksSend, // DALTON-HOOK(multi-sender)
   });
   // Where the tray sits: above the composer with its dock in the toolbar, or
   // as the composer's strip.
@@ -1555,7 +1556,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
   const threadMessage = useThreadMessageAction({
-    workspaceId: isActive && activeAgentId === 'main' && !othersTurn && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)
+    workspaceId: isActive && activeAgentId === 'main' && !othersComposer.blocksSend && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)/(multi-sender)
     chat,
     handleSendMessage: (...args) => {
       if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
@@ -2428,7 +2429,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                     {othersTurn && (
                       <RuleRow
                         icon={Users}
-                        title={othersTurnWords(t, othersTurn.name, othersTurn.waiting)}
+                        title={othersTurnNoticeWords(t, othersTurn)} // DALTON-HOOK(multi-sender)
                       />
                     )}
                     <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
@@ -2440,11 +2441,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           retryTargetId={retryTargetId}
                           onSend={handleSendWithAttachments}
                           {...composerDeck}
-                          // DALTON-HOOK(multi-sender): disable while unavailable; owner keeps composer open on a colleague's paused turn
-                          disabled={isLoadingHistory || !workspaceId || (!!pendingInterrupt && !othersTurn?.canSend) || colleagueWs.isUnavailable}
-                          sendHeld={!!othersTurn && othersTurn.canSend !== true} // DALTON-HOOK(multi-sender)
+                          // DALTON-HOOK(multi-sender): shared composer flags (owner keeps composer open on a colleague's paused turn)
+                          disabled={isLoadingHistory || !workspaceId || othersComposer.interruptDisables || colleagueWs.isUnavailable}
+                          sendHeld={othersComposer.blocksSend} // DALTON-HOOK(multi-sender)
                           onStop={handleStopButton}
-                          isLoading={isLoading || (!!othersTurn && !othersTurn.waiting)} // DALTON-HOOK(multi-sender)
+                          isLoading={isLoading || othersComposer.showsStop} // DALTON-HOOK(multi-sender)
                           isCompacting={!!isCompacting}
                           {...suggestedMessage}
                           files={mentionFiles}

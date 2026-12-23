@@ -80,6 +80,7 @@ export function usePaletteAccess() {
             description: ws.description ?? undefined,
             status: (ws.status as Workspace['status']) ?? 'stopped',
             is_home: Boolean(ws.is_home),
+            can_write: ws.shared === true, // DALTON-HOOK(colleague-sharing): team list returns shared workspaces only
             created_at: ws.created_at ?? '',
             updated_at: ws.updated_at ?? '',
           } as unknown as Workspace);
@@ -228,9 +229,8 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
   const label = useWorkspaceLabel();
   const { currentWorkspaceId, currentThreadId } = useChatRoute();
   const { byId } = useWorkspaces();
-  // DALTON-HOOK(colleague-dispatch): subscribe to identity/team permissions and live workspace access
-  const { data: currentWsDetail } = useWorkspace(currentWorkspaceId);
-  const { access, permissionsLoading } = usePaletteAccess();
+  // DALTON-HOOK(colleague-dispatch): subscribe to identity/team permissions loading state
+  const { permissionsLoading } = usePaletteAccess();
   const names = useNames();
   const newWork = usePlace();
   const newThread = useNewThread(newWork.workspaceId);
@@ -240,20 +240,8 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
     ...names,
     t,
     newWork,
-    // DALTON-HOOK(colleague-dispatch): expose reactive creation permission gate to Ask and target workspace rows
+    // DALTON-HOOK(colleague-dispatch): expose reactive loading state for Ask
     permissionsLoading,
-    canCreateThreadIn: (targetWorkspaceId) => {
-      if (permissionsLoading) return false;
-      const targetId = targetWorkspaceId ?? newWork.workspaceId;
-      if (!targetId) return newWork.canStartThread;
-      const cached = byId.get(targetId);
-      const ws =
-        targetId === currentWorkspaceId && currentWsDetail
-          ? ({ ...cached, ...currentWsDetail } as Workspace)
-          : cached;
-      if (!ws) return !isDaltonAuth;
-      return resolveNavWorkspacePermissions(ws, access).canCreateThread;
-    },
     // A thread opens in its workspace without looking it up, as a restored
     // session does; a match opens it at the turn (ChatView reads `focusTurn`).
     openThread: (threadId, workspaceId, also = {}) => navigate(`/chat/t/${threadId}`, { state: { workspaceId, ...also } }),

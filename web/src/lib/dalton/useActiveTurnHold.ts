@@ -8,7 +8,7 @@ export interface ActiveTurnHold {
   runId: string | null;
   /** Whether the viewer may send right now (owner gets `true` on a colleague's paused turn). */
   canSend: boolean;
-  /** True when `/status` reports the turn is waiting on a confirmation/question (`interrupted`). */
+  /** True when `/status` shows another member's turn paused for confirmation (backend masks status as `running` with `can_reconnect: false`). */
   waiting: boolean;
   sender: { user_id: string; name?: string | null } | null;
 }
@@ -19,7 +19,8 @@ export interface ActiveTurnHold {
  * Invalidates automatically in two ways without touching stream `lifecycle.ts`:
  * - When `isLoading` transitions from `true` to `false` (covers both normal
  *   completion and reconnected-stream completion).
- * - Immediately during render when `threadId` changes (or becomes `__default__`).
+ * - When `threadId` changes (drops the previous thread's hold and resets
+ *   streaming memory so A -> B -> A never flashes a stale hold).
  * Also cleared explicitly by `clear()` when the user presses Stop.
  */
 export function useActiveTurnHold(
@@ -27,15 +28,22 @@ export function useActiveTurnHold(
   isLoading: boolean,
 ) {
   const [rawHold, setRawHold] = useState<ActiveTurnHold | null>(null);
+  const prevThreadRef = useRef(threadId);
   const wasLoadingRef = useRef(isLoading);
 
   useEffect(() => {
+    if (prevThreadRef.current !== threadId) {
+      prevThreadRef.current = threadId;
+      wasLoadingRef.current = isLoading;
+      setRawHold((prev) => (prev && prev.threadId !== threadId ? null : prev));
+      return;
+    }
     const ended = wasLoadingRef.current && !isLoading;
     wasLoadingRef.current = isLoading;
     if (ended) {
       setRawHold(null);
     }
-  }, [isLoading]);
+  }, [threadId, isLoading]);
 
   const recordStatus = useCallback((tid: string, status: WorkflowStatusResponse) => {
     if (status.can_send === false || status.active_turn_sender) {
@@ -43,7 +51,7 @@ export function useActiveTurnHold(
         threadId: tid,
         runId: status.run_id ?? null,
         canSend: status.can_send !== false,
-        waiting: status.status === 'interrupted',
+        waiting: Boolean(status.active_turn_sender) && status.can_reconnect === false,
         sender: status.active_turn_sender ?? null,
       });
     } else {

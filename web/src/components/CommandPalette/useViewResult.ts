@@ -405,10 +405,13 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  // DALTON-HOOK(colleague-sharing): single hook owns detail fetch, 403/404, and identity revalidation for Ask
-  const targetColleagueWs = useColleagueWorkspace(place?.workspaceId ?? null);
-  const placeAskBlocked = isPaletteThreadAskBlocked(place, targetColleagueWs, access, isDaltonAuth);
-  const ask = lens?.via === 'prefix' || placeAskBlocked ? null : askRow(place, text, v, isDaltonAuth && place ? !placeAskBlocked : undefined);
+  // DALTON-HOOK(colleague-sharing): single hook owns detail fetch, 403/404, and identity revalidation for Ask's actual target
+  const askTargetWorkspaceId = place?.workspaceId ?? v.newWork.workspaceId ?? null;
+  const targetColleagueWs = useColleagueWorkspace(askTargetWorkspaceId);
+  const askAllowed = isDaltonAuth
+    ? !isPaletteThreadAskBlocked(place, targetColleagueWs, access, true) && (place ? true : v.newWork.canStartThread)
+    : place ? true : v.newWork.canStartThread;
+  const ask = lens?.via === 'prefix' ? null : askRow(place, text, v, askAllowed);
   const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.

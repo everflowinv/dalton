@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, RefreshCw, MessageSquare, Users } from 'lucide-react'; // DALTON-HOOK(multi-sender)
 import { RuleRow } from '@/components/organization/RuleRow'; // DALTON-HOOK(multi-sender)
-import { othersTurnWords } from '@/lib/turnRefusal'; // DALTON-HOOK(multi-sender)
+import { othersTurnComposerFlags, othersTurnNoticeWords } from '@/lib/dalton/multiSenderThread'; // DALTON-HOOK(multi-sender)
 import { queryKeys } from '@/lib/queryKeys';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { Loader } from '@/components/ui/loader';
@@ -43,6 +43,7 @@ import { WorkspaceProvider } from '../../ChatAgent/contexts/WorkspaceContext';
 import { computerFolders } from '../../ChatAgent/utils/agentPaths';
 import { useChatMessages } from '../../ChatAgent/hooks/useChatMessages';
 import { useSharedThreadView } from '../../ChatAgent/hooks/useSharedThreadView';
+import { SharedThreadContext } from '../../ChatAgent/components/messageList/SharedThreadContext'; // DALTON-HOOK(multi-sender)
 import { useComputerRoots } from '../../ChatAgent/hooks/useComputers';
 import { useThreadModel } from '../../ChatAgent/hooks/useThreadModel';
 import { useThreadSubagents } from '../../ChatAgent/hooks/useThreadSubagents';
@@ -757,11 +758,12 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const identity = useCallerIdentity();
   const publishAllowed =
     !colleagueWs.isColleague && identity.canActAsOwner && !identity.isConfirming;
-  const { othersTurn } = useSharedThreadView(
+  const { view: sharedThreadView, othersTurn } = useSharedThreadView(
     activeWorkspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, threadId, // DALTON-HOOK(multi-sender)
   );
+  const othersComposer = othersTurnComposerFlags(othersTurn, pendingInterrupt); // DALTON-HOOK(multi-sender)
   const threadMessage = useThreadMessageAction({
-    workspaceId: othersTurn || colleagueWs.isUnavailable || !publishAllowed ? null : activeWorkspaceId, // DALTON-HOOK(team-sharing)
+    workspaceId: othersComposer.blocksSend || colleagueWs.isUnavailable || !publishAllowed ? null : activeWorkspaceId, // DALTON-HOOK(team-sharing)/(multi-sender)
     chat,
     handleSendMessage,
     readOptions: () => ({ ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
@@ -926,13 +928,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <SubagentTelemetryContext value={subagentTelemetry}>
                 <MessageActionsProvider actions={messageActions}>
                   <DispatchStatusProvider>
-                    <LiveMessageList
-                      store={liveMessages}
-                      isLoading={isLoading}
-                      isLoadingHistory={isLoadingHistory}
-                      feedbackByTurn={feedbackByTurn}
-                      dispatcherContext={dispatcherContext}
-                    />
+                    <SharedThreadContext value={sharedThreadView}> {/* DALTON-HOOK(multi-sender) */}
+                      <LiveMessageList
+                        store={liveMessages}
+                        isLoading={isLoading}
+                        isLoadingHistory={isLoadingHistory}
+                        feedbackByTurn={feedbackByTurn}
+                        dispatcherContext={dispatcherContext}
+                      />
+                    </SharedThreadContext>
                   </DispatchStatusProvider>
                 </MessageActionsProvider>
                 <ThreadMessageContext value={threadMessage}>
@@ -1014,20 +1018,20 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
       {captureStatus}
       {/* DALTON-HOOK(multi-sender): show waiting hint and hold send while another member's turn runs */}
-      {othersTurn && <RuleRow icon={Users} title={othersTurnWords(t, othersTurn.name, othersTurn.waiting)} />}
+      {othersTurn && <RuleRow icon={Users} title={othersTurnNoticeWords(t, othersTurn)} />}
       <ChatInput
         threadTurnModels={threadTurnModels}
-        sendHeld={!!captureStatus || (!!othersTurn && othersTurn.canSend !== true)} // DALTON-HOOK(multi-sender)
+        sendHeld={!!captureStatus || othersComposer.blocksSend} // DALTON-HOOK(multi-sender)
         ref={chatInputRef}
         draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}
         // DALTON-HOOK(automation-effort): scope explicit retry effort picks to the active failed reply
         retryTargetId={retryTargetId}
         onSend={handleSend}
-        // DALTON-HOOK(team-sharing)/(multi-sender): disable while unavailable; owner keeps composer open on a colleague's paused turn
-        disabled={isLoadingHistory || (!!pendingInterrupt && !othersTurn?.canSend) || colleagueWs.isUnavailable}
+        // DALTON-HOOK(team-sharing)/(multi-sender): shared composer flags (owner keeps composer open on a colleague's paused turn)
+        disabled={isLoadingHistory || othersComposer.interruptDisables || colleagueWs.isUnavailable}
         onStop={handleStop}
         onAction={handleAction}
-        isLoading={isLoading || (!!othersTurn && !othersTurn.waiting)} // DALTON-HOOK(multi-sender)
+        isLoading={isLoading || othersComposer.showsStop} // DALTON-HOOK(multi-sender)
         scope={scope}
         onScopeChange={onScopeChange}
         model={threadModel.model}

@@ -3,7 +3,9 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { queryKeys } from '@/lib/queryKeys';
-import type { TeamWorkspacesResponse } from '@/pages/ChatAgent/components/dalton/TeamSharing';
+import { personLabel } from '@/lib/sharedThreads';
+import { othersTurnWords } from '@/lib/turnRefusal';
+import { useColleagueWorkspace, type TeamWorkspacesResponse } from '@/pages/ChatAgent/components/dalton/TeamSharing';
 import { threadTurns, type SharedThreadView } from '@/pages/ChatAgent/session/sharedThread';
 import type { User } from '@/types/api';
 import type { ChatMessage, MessageSender } from '@/types/chat';
@@ -13,7 +15,7 @@ export type { ActiveTurnHold };
 
 export interface OthersTurnState extends MessageSender {
   waiting: boolean;
-  /** True when `/status` explicitly lets the viewer send (workspace owner on a colleague's paused turn). */
+  /** True when the workspace owner may send to end a colleague's paused turn. */
   canSend?: boolean;
 }
 
@@ -22,22 +24,56 @@ export interface MultiSenderResult {
   othersTurn: OthersTurnState | null;
 }
 
+export interface OthersTurnComposerFlags {
+  /** True when another member's turn blocks sending/actions (false for the workspace owner ending a pause). */
+  blocksSend: boolean;
+  /** True when another member's active (non-waiting) turn shows the Stop button. */
+  showsStop: boolean;
+  /** True when a pending interrupt still disables the composer. */
+  interruptDisables: boolean;
+}
+
+/** Shared composer/action flags for ChatView and MarketChatPanel. */
+export function othersTurnComposerFlags(
+  othersTurn: OthersTurnState | null,
+  pendingInterrupt: unknown,
+): OthersTurnComposerFlags {
+  const canOverridePause = Boolean(othersTurn?.canSend);
+  return {
+    blocksSend: Boolean(othersTurn) && !canOverridePause,
+    showsStop: Boolean(othersTurn) && !othersTurn!.waiting,
+    interruptDisables: Boolean(pendingInterrupt) && !canOverridePause,
+  };
+}
+
+/** Wait-row copy: owners ending a colleague's paused turn see a dedicated notice. */
+export function othersTurnNoticeWords(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  othersTurn: OthersTurnState,
+): string {
+  if (othersTurn.canSend) {
+    return t('dalton:sharing.ownerCanEndPause', {
+      name: personLabel(t, { name: othersTurn.name, mine: false }),
+    });
+  }
+  return othersTurnWords(t, othersTurn.name, othersTurn.waiting);
+}
+
 /**
  * Derive upstream's `SharedThreadView` (rewrite/review/pause guards + captions)
  * and `othersTurn` (wait hint + send lock) for Dalton threads when upstream
  * `useSharedEntry` is absent.
  *
- * - Action guards (`view`) activate whenever ANY other sender appears in
- *   `messages` (even if only the owner has spoken so a colleague cannot edit,
- *   regenerate, or answer the owner's confirmation card).
+ * - Action guards (`view`) activate when ANY other sender appears in `messages`
+ *   OR when viewing a colleague's workspace (owner-only history omits `sender`).
  * - Captions (`view.hideCaptions`) show ONLY when more than one distinct
  *   sender appears in `messages`.
- * - Wait hint (`othersTurn`) follows `/status`'s `activeTurnHold` first
- *   (including `canSend: true` for the workspace owner on a colleague's paused
- *   turn, so history `waitsOnAnswer` never locks the owner out).
+ * - Wait hint (`othersTurn`) follows `/status`'s `activeTurnHold` first, and
+ *   when absent infers `canSend: waiting && isOwner` from `useColleagueWorkspace`.
  */
 export function useDaltonMultiSenderView(
   active: boolean,
+  workspaceId: string | null | undefined,
   messages: readonly ChatMessage[],
   user: User | null | undefined,
   streaming: boolean,
@@ -49,10 +85,15 @@ export function useDaltonMultiSenderView(
   const { hasCapability } = useCapabilities({ enabled: active && isDaltonAuth });
   const enabled = active && isDaltonAuth && Boolean(user?.user_id) && hasCapability('colleague_sharing');
   const meId = enabled ? user!.user_id : null;
+  const colleagueWs = useColleagueWorkspace(enabled ? workspaceId : null);
+  const isColleague = enabled && colleagueWs.isColleague;
+  const isOwner = enabled && !colleagueWs.isColleague && !colleagueWs.isUnavailable;
 
   const holdMatchesThread = Boolean(
     activeTurnHold &&
-      (!threadId || (threadId !== '__default__' && activeTurnHold.threadId === threadId)),
+      threadId &&
+      threadId !== '__default__' &&
+      activeTurnHold.threadId === threadId,
   );
   const holdHasOtherSender = Boolean(
     meId &&
@@ -75,7 +116,8 @@ export function useDaltonMultiSenderView(
     return { hasOther, multi: senders.size > 1 };
   }, [meId, messages]);
 
-  const needTurns = Boolean(meId && (senderSummary.hasOther || streaming || waitsOnAnswer || holdHasOtherSender));
+  const needView = Boolean(senderSummary.hasOther || isColleague);
+  const needTurns = Boolean(meId && (needView || streaming || waitsOnAnswer || holdHasOtherSender));
 
   const turns = useMemo(
     () => (needTurns && meId ? threadTurns(messages, meId, streaming || waitsOnAnswer) : null),
@@ -118,7 +160,7 @@ export function useDaltonMultiSenderView(
   }, [needTurns, user, teamData, messages, holdMatchesThread, activeTurnHold]);
 
   const view = useMemo<SharedThreadView | undefined>(() => {
-    if (!senderSummary.hasOther || !user) return undefined;
+    if (!needView || !user) return undefined;
     return {
       me: { userId: user.user_id, name: user.name ?? null },
       avatars: namesAndAvatars.avatars,
@@ -128,7 +170,7 @@ export function useDaltonMultiSenderView(
       ownTurns: new Set(ownKey ? ownKey.split(',').map(Number) : []),
       hideCaptions: !senderSummary.multi,
     };
-  }, [senderSummary.hasOther, senderSummary.multi, user, namesAndAvatars, lastOthersTurn, ownKey]);
+  }, [needView, senderSummary.multi, user, namesAndAvatars, lastOthersTurn, ownKey]);
 
   const othersTurn = useMemo<OthersTurnState | null>(() => {
     if (!meId) return null;
@@ -153,15 +195,16 @@ export function useDaltonMultiSenderView(
       };
     }
     if (turns?.othersTurn && turns.othersTurn.userId !== meId) {
+      const waiting = !streaming && waitsOnAnswer;
       return {
         ...turns.othersTurn,
         name: turns.othersTurn.name ?? namesAndAvatars.names[turns.othersTurn.userId] ?? null,
-        waiting: !streaming && waitsOnAnswer,
-        canSend: false,
+        waiting,
+        canSend: waiting && isOwner,
       };
     }
     return null;
-  }, [meId, holdMatchesThread, activeTurnHold, namesAndAvatars, streaming, waitsOnAnswer, turns]);
+  }, [meId, holdMatchesThread, activeTurnHold, namesAndAvatars, streaming, waitsOnAnswer, turns, isOwner]);
 
   return { view, othersTurn };
 }

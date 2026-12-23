@@ -3148,7 +3148,7 @@ export function useChatMessages(
     }
 
     // DALTON-HOOK(multi-sender): the owner's new message ends a colleague's paused turn, so its question no longer holds the composer
-    if (activeTurnHold?.canSend && activeTurnHold.waiting) { pause.clear(); clearActiveTurnHold(); }
+    if (pendingInterrupt) { pause.clear(); clearActiveTurnHold(); }
 
     // Store model options so HITL resume can forward them
     lastModelOptionsRef.current = { model: model || null, reasoningEffort: reasoningEffort || null, fastMode: fastMode ?? null };

@@ -502,7 +502,7 @@ export function IconToggle({
             // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on 32px composer icon toggles (Subagents / Market Watch)
             className={cn(className, 'tap-target', disabled ? 'opacity-45 cursor-default' : 'hover:bg-(--color-border-muted) cursor-pointer')}
             style={style}
-            onClick={(e) => { e.stopPropagation(); if (!disabled) onToggle(); }}
+            onClick={(e) => { e.stopPropagation(); onToggle(); }}
             aria-label={label}
             aria-pressed={active}
           >
