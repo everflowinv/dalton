@@ -459,7 +459,7 @@ async def test_owner_enables_workspace_team_memory_mounts_all_three(
 async def test_colleague_cannot_modify_workspace_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Colleagues (even with rw web/cos access or PM status) cannot modify another owner's workspace settings."""
+    """Colleagues (even in a shared workspace or with PM status) cannot modify another owner's workspace settings."""
     _enable_dalton_auth(monkeypatch)
     ws = _sample_workspace(user_id="u-richard")
     monkeypatch.setattr(
@@ -474,8 +474,7 @@ async def test_colleague_cannot_modify_workspace_settings(
             dalton_sharing.get_workspace_sharing,
             return_value={
                 "workspace_id": ws["workspace_id"],
-                "cos_access": "rw",
-                "web_access": "rw",
+                "shared": True,
                 "updated_by": "u-richard",
                 "updated_at": None,
             },
@@ -497,7 +496,7 @@ async def test_colleague_cannot_modify_workspace_settings(
     upsert_spy = create_autospec(dalton_sharing.upsert_workspace_settings)
     monkeypatch.setattr(dalton_sharing, "upsert_workspace_settings", upsert_spy)
 
-    # Colleague with web_access='rw' can GET (with can_edit=False), but PUT raises 403
+    # Colleague in a shared workspace can GET (with can_edit=False), but PUT raises 403
     colleague_get = await dalton_router.get_workspace_settings_endpoint(
         workspace_id=ws["workspace_id"],
         user_id="u-chao",
