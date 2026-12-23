@@ -33,6 +33,7 @@ from fastapi import HTTPException
 import pytest
 
 from src.config import features as config_features
+from src.config.env import LOCAL_DEV_USER_ID
 from src.dalton import access_tiers, org_identity
 from src.dalton.auth import roles as roles_db
 from src.dalton.company_identity import COMPANY_SYSTEM_USER_ID
@@ -165,13 +166,15 @@ async def test_single_user_oss_mode_is_no_org_without_db_reads(
 
 
 @pytest.mark.asyncio
-async def test_company_system_user_returns_no_org_without_db_reads(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("system_id", [COMPANY_SYSTEM_USER_ID, LOCAL_DEV_USER_ID])
+async def test_system_identities_run_work_without_db_reads(
+    monkeypatch: pytest.MonkeyPatch, system_id: str
 ) -> None:
     _enable_multiuser(monkeypatch)
     removal_spy, role_spy = _wire_roles(monkeypatch, {})
 
-    standing = await account.read_standing(COMPANY_SYSTEM_USER_ID)
+    standing = await account.read_standing(system_id)
+    assert standing.require_policy() is not None
     assert standing.account is NO_ORG
     assert standing.account.org is None
     assert standing.suspended is False

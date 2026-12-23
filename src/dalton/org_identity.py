@@ -4,7 +4,8 @@ The entire Dalton deployment acts as a single organization (``dalton-org``)
 whenever multi-user auth (``supabase`` or ``local``) is active:
 
 - ``admin`` and ``internal`` members belong to the organization.
-- ``external`` members and the non-human company system user do not.
+- ``external`` members, the company system user and the deployment's own
+  account (``LOCAL_DEV_USER_ID``, which scheduled market briefs run as) do not.
 - Single-user OSS mode keeps the door shut with zero DB reads.
 
 Removed users are classified strictly from ``dalton_member_removals``'s
@@ -18,6 +19,7 @@ import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from src.config.env import LOCAL_DEV_USER_ID
 from src.dalton import settings as dalton_settings
 from src.dalton.company_identity import is_company_system_user
 from src.server.services.account_contract import NO_ORG, Account, Org
@@ -61,8 +63,8 @@ async def read_dalton_standing(
     """Resolve ``user_id``'s upstream ``Standing`` from Dalton's roster.
 
     Order and failure semantics (design §2.2):
-    1. Gate off (single-user OSS) or company system user -> ``Standing(NO_ORG, NO_ORG)``
-       with zero DB reads.
+    1. Gate off (single-user OSS), company system user or the deployment's own account
+       -> ``Standing(NO_ORG, NO_ORG)`` with zero DB reads.
     2. Removal ledger (single cached ``(phase, previous_tier)`` read):
        - DB error -> ``Standing(None, None)``.
        - Removed ``admin``/``internal`` -> suspended org standing (no role query).
@@ -79,7 +81,7 @@ async def read_dalton_standing(
         return Standing(NO_ORG, NO_ORG)
 
     uid = str(user_id or "").strip()
-    if is_company_system_user(uid):
+    if is_company_system_user(uid) or uid == LOCAL_DEV_USER_ID:
         return Standing(NO_ORG, NO_ORG)
     if not uid:
         return Standing(None, None)
