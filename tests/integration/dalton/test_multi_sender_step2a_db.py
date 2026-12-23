@@ -30,6 +30,7 @@ from src.server.database.conversation.threads_read import get_thread_auth_meta
 from src.server.database.conversation import thread_settings
 from src.server.database.runs import report_holds, task_steers
 from src.server.database.runs.command_runs import notice_ordering_key
+from tests.integration.thread_fixtures import app_rows
 
 pytestmark = pytest.mark.integration
 
@@ -52,6 +53,7 @@ async def test_multi_sender_step2a_real_postgres(
     test_db_uri: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    app_rows(monkeypatch)
     monkeypatch.setattr(
         dalton_settings,
         "is_dalton_multiuser_auth_enabled",
