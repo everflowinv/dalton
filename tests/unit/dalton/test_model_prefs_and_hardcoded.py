@@ -190,7 +190,7 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("services/provider_status.py", "-oauth"): "OAuth suffix check in provider_status",
     # OAuth protocol User-Agent headers & Redis cache key prefixes (not model names)
     ("database/muse_tokens.py", "muse-api-key:invalid"): "Redis invalidation flag key for Muse API key",
-    ("llm/providers/claude_oauth/oauth.py", "claude-cli/2.1.63 (external, cli)"): "Required Claude CLI OAuth User-Agent header",
+    ("llm/providers/__init__.py", "claude-cli/"): "Claude Code User-Agent prefix in subscription request headers",
     ("llm/providers/muse/client.py", "muse-build/1.4.12 (non-interactive; macos-aarch64; "): "Required Meta Muse CLI User-Agent header prefix",
     ("llm/providers/muse/oauth.py", "muse-api-key:invalid"): "Redis invalidation flag key for Muse API key",
     ("llm/providers/muse/oauth.py", "muse-api-key:v1"): "Redis cache key for minted Muse API key",
