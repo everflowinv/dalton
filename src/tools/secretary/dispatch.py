@@ -855,10 +855,10 @@ async def dispatch(
     if handle and thread_handles.is_placeholder(handle):
         # Said here, where it happens: a later report-back shows the thread by
         # the words that replaced this handle.
-        # DALTON-HOOK(computer-cli-tokens-off): direct placeholder handle lookup to manage_threads when la CLI is off.
+        # DALTON-HOOK(cos-settings-tools): direct placeholder handle lookup to manage_threads.
         from src.dalton.thread_handles import placeholder_note
 
-        result["handle_note"] = placeholder_note(PLACEHOLDER_NOTE)
+        result["handle_note"] = placeholder_note()
     # The steer's row names the run that takes the hand-off in if ``run_id``
     # ends before reading it, and ``runs_on`` the model and level the turn it
     # started runs on. The view reads them from the artifact, which the model

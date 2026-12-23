@@ -249,13 +249,11 @@ async def _principal(
         return Principal(user_id=service_user, auth="service")
     token = credentials.credentials if credentials is not None else ""
     if cli_tokens.is_cli_token(token):
-        from src.dalton.settings import is_computer_cli_tokens_enabled
+        from src.dalton.computer_cli_guard import is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
-        # DALTON-HOOK(computer-cli-tokens-off): with the switch off (Dalton's
-        # default, sync3 B9) a computer's token never authenticates — refused
-        # before ``_computer_principal`` runs, so a stale file left in a
-        # sandbox from when the switch was on reaches nothing either.
-        if not is_computer_cli_tokens_enabled():
+        # DALTON-HOOK(computer-cli-guard): refuse before reading the 5m Redis mirror
+        # when COMPUTER_CLI is disabled.
+        if not is_computer_cli_enabled():
             raise _invalid_token("Computer CLI tokens are disabled")
         return await _computer_principal(request, token)
     if pats.is_pat(token):

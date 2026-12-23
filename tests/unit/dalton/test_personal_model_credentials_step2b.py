@@ -428,6 +428,7 @@ async def test_main_roles_fallbacks_and_dynamic_task_resolve_ownership_independe
         claude_code=None,
         claude_code_admitted=None,
         claude_code_pins={},
+        turn_cli_available=False,
         subagents=SimpleNamespace(resolved=SimpleNamespace(definitions={})),
     )
     subagent_roles = [clients_mod.LLMRole("subagent:researcher", "claude-sonnet-5-5", own_client=True)]

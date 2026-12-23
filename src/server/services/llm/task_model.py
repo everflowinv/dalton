@@ -33,19 +33,15 @@ from .clients import is_own_key_turn, resolve_model_client, subscription_route
 from .subagents import card_model
 from src.server.services.policy import MODELS_ALLOWED, Policy, _by  # DALTON-HOOK(antigravity-series)
 
-# DALTON-HOOK(computer-cli-tokens-off): omit `la models list` when CLI tokens are off.
-def _list_hint() -> str:
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
+# DALTON-HOOK(computer-cli-guard): omit `la models list` when turn CLI is unavailable.
+def _list_hint(*, turn_cli_available: bool = False) -> str:
+    if turn_cli_available:
         return "Pick another from `la models list`, or leave model out."
     return "Pick another available model, or leave model out."
 
 
-def _unknown(name: str) -> TaskModelRefused:
-    from src.dalton.settings import is_computer_cli_tokens_enabled
-
-    if is_computer_cli_tokens_enabled():
+def _unknown(name: str, *, turn_cli_available: bool = False) -> TaskModelRefused:
+    if turn_cli_available:
         msg = (
             f'Error: there is no model named "{name}". Run `la models list` for the names '
             "you can pass, or leave model out to use the subagent's own."
@@ -58,9 +54,10 @@ def _unknown(name: str) -> TaskModelRefused:
     return TaskModelRefused(msg, "there is no model of that name")
 
 
-def _off_plan(name: str) -> TaskModelRefused:
+def _off_plan(name: str, *, turn_cli_available: bool = False) -> TaskModelRefused:
     return TaskModelRefused(
-        f"Error: {name} is not on the user's plan. {_list_hint()}", "it is not on the user's plan",
+        f"Error: {name} is not on the user's plan. {_list_hint(turn_cli_available=turn_cli_available)}",
+        "it is not on the user's plan",
     )
 
 
@@ -71,11 +68,11 @@ def _unchecked(name: str) -> TaskModelRefused:
     )
 
 
-# DALTON-HOOK(computer-cli-tokens-off): omit `la models list` when CLI tokens are off.
-def _needs_key(name: str, provider: str) -> TaskModelRefused:
+# DALTON-HOOK(computer-cli-guard): omit `la models list` when turn CLI is unavailable.
+def _needs_key(name: str, provider: str, *, turn_cli_available: bool = False) -> TaskModelRefused:
     return TaskModelRefused(
         f"Error: {name} needs the user's own API key for {provider}, which they have not "
-        f"added. {_list_hint()}",
+        f"added. {_list_hint(turn_cli_available=turn_cli_available)}",
         f"it needs the user's own API key for {provider}",
     )
 
@@ -96,23 +93,29 @@ def _no_claude_code(name: str, why: str) -> TaskModelRefused:
     )
 
 
-# DALTON-HOOK(computer-cli-tokens-off): omit `la models list` when CLI tokens are off.
-def _cannot_run(name: str, why: str) -> TaskModelRefused:
-    return TaskModelRefused(f"Error: {name} cannot run now: {why} {_list_hint()}", why.rstrip("."))
+# DALTON-HOOK(computer-cli-guard): omit `la models list` when turn CLI is unavailable.
+def _cannot_run(name: str, why: str, *, turn_cli_available: bool = False) -> TaskModelRefused:
+    return TaskModelRefused(
+        f"Error: {name} cannot run now: {why} {_list_hint(turn_cli_available=turn_cli_available)}",
+        why.rstrip("."),
+    )
 
 
 # DALTON-HOOK(antigravity-series): mirror primary-turn policy refusal for Task models/variants.
-def _policy_denied(policy: Policy, rule: str, name: str) -> TaskModelRefused:
+def _policy_denied(
+    policy: Policy, rule: str, name: str, *, turn_cli_available: bool = False
+) -> TaskModelRefused:
     setter = policy.set_by(rule, name)
+    hint = _list_hint(turn_cli_available=turn_cli_available)
     if rule == MODELS_ALLOWED:
         by = _by(setter)
         return TaskModelRefused(
-            f"Error: {name} is not allowed: {by} limits which models can be used. {_list_hint()}",
+            f"Error: {name} is not allowed: {by} limits which models can be used. {hint}",
             f"{by} does not allow {name}",
         )
     why = policy.reason(rule)
     return TaskModelRefused(
-        f"Error: {name} cannot be used: {why}. {_list_hint()}",
+        f"Error: {name} cannot be used: {why}. {hint}",
         why.rstrip("."),
     )
 
@@ -165,6 +168,12 @@ class TaskModelGate:
             config.claude_code_admitted if config.claude_code else config.claude_code_pins
         )
         self._resolved: dict[tuple[str, str, str | None], TaskModel] = {}
+
+    # DALTON-HOOK(computer-cli-guard): expose precomputed per-turn CLI flag from AgentConfig.
+    @property
+    def turn_cli_available(self) -> bool:
+        """Return the precomputed per-turn CLI flag from ``AgentConfig``."""
+        return bool(self._config.turn_cli_available)
 
     async def resolve(
         self, ask: TaskAsk, subagent_type: str
@@ -245,6 +254,7 @@ class TaskModelGate:
         The turn already admitted it, a deployment's pin past the user's
         plan included (``plan_gated``), so the plan is not read again."""
         user_id, model_pref = self._user_id, self._model_pref
+        cli_ok = self.turn_cli_available
         original_name = name
         source, entry = await user_models.classify_model(user_id, name, _pref_cache=model_pref)
         if (
@@ -257,7 +267,7 @@ class TaskModelGate:
                 ) is None
             )
         ):
-            return _unknown(name)
+            return _unknown(name, turn_cli_available=cli_ok)
 
         # DALTON-HOOK(antigravity-series): resolve call-vs-saved effort priority
         # first (explicit call effort > saved subagent reasoning_effort), then map
@@ -302,7 +312,7 @@ class TaskModelGate:
         if self._policy is not None and (
             rule := policy_refuses(self._policy, model_pref, name)
         ):
-            return _policy_denied(self._policy, rule, name)
+            return _policy_denied(self._policy, rule, name, turn_cli_available=cli_ok)
 
         claude_code: Admitted | None = None
         # A custom model of the same name shadows the row, and its client is
@@ -321,7 +331,7 @@ class TaskModelGate:
             if covered is None:
                 return _unchecked(name)
             if not covered:
-                return _off_plan(name)
+                return _off_plan(name, turn_cli_available=cli_ok)
 
         platform_ok = not is_own_key_turn(self._config)
         # DALTON-HOOK(antigravity-series): do not forward raw reasoning_effort to
@@ -346,17 +356,25 @@ class TaskModelGate:
             )
             if detail.get("type") in _SIGN_IN_AGAIN and route is not None:
                 return _sign_in(name, route.subscription.account_name)
-            return _cannot_run(name, str(detail.get("message") or "its sign-in refused it."))
+            return _cannot_run(
+                name,
+                str(detail.get("message") or "its sign-in refused it."),
+                turn_cli_available=cli_ok,
+            )
         except Exception:
             logger.warning(f"[CHAT] No client for a Task on {name} for user={user_id}", exc_info=True)
-            return _cannot_run(name, "its client could not be built.")
+            return _cannot_run(name, "its client could not be built.", turn_cli_available=cli_ok)
         if resolved.client is None:
             provider = _provider_name(model_pref, entry, mc, fallback=name)
             # A catalog model the platform's key may pay for got no client
             # only because the server holds no key for its provider.
             if platform_ok and source == user_models.ModelSource.SYSTEM:
-                return _cannot_run(name, f"this server has no API key for {provider}.")
-            return _needs_key(name, provider)
+                return _cannot_run(
+                    name,
+                    f"this server has no API key for {provider}.",
+                    turn_cli_available=cli_ok,
+                )
+            return _needs_key(name, provider, turn_cli_available=cli_ok)
 
         guidance = user_models.guidance_for(model_pref, name)
         stamp_call_metadata(

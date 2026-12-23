@@ -498,7 +498,7 @@ async def test_a_shared_turn_reads_its_holders_features_through_its_sender(needs
             "src.server.services.user_skills.load_user_skill_bundle", _bundle_v1
         ))
 
-        config = types.SimpleNamespace()
+        config = types.SimpleNamespace(turn_cli_available=False)  # DALTON-HOOK(computer-cli-guard)
         await llm_config.load_user_context(
             config, "s", "w", {}, owner_id=HOLDER, shared=SHARED
         )
@@ -594,7 +594,7 @@ async def test_the_turn_and_the_signature_follow_the_owners_features(needs, monk
     monkeypatch.setattr(user_skills, "load_user_skill_bundle", _bundle_v1)
 
     async def turn(flags):
-        config = types.SimpleNamespace()
+        config = types.SimpleNamespace(turn_cli_available=False)  # DALTON-HOOK(computer-cli-guard)
         with patch.object(llm_config, "effective_flags_for_user", AsyncMock(return_value=flags)):
             await llm_config.load_user_context(config, USER, None, {})
         return config, config.skills_signature

@@ -99,9 +99,9 @@ async def _named(rows: list[dict]) -> list[Chat]:
 
 @pytest.fixture(autouse=True)
 def _computer_cli_tokens_on(monkeypatch):
-    # DALTON-HOOK(computer-cli-tokens-off): opt into CLI tokens so upstream
+    # DALTON-HOOK(computer-cli-guard): enable COMPUTER_CLI capability so upstream
     # GROUP_HEAD assertions stay exact.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
 
 
 @pytest.fixture

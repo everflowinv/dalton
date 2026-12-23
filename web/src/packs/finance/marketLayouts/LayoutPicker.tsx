@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Activity, ChartBar, Sunrise, Shrink, ChartNoAxesCombined, ChartSpline, Check, ChevronDown, Columns2, GalleryVerticalEnd, LayoutGrid, Lightbulb, PanelTop, Sparkles, TrendingDown, Upload } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { apiErrorDetail, apiValidationErrors } from '@/api/errors';
-import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(computer-cli-tokens-off)
+import { useCapabilities } from '@/hooks/useCapabilities'; // DALTON-HOOK(computer-cli-guard)
 import { layoutKey } from './builtins';
 import { useLayoutHistory, type Library } from './useMarketLayouts';
 import { staleLayout, type Entry } from './library';
@@ -34,7 +34,7 @@ export function LayoutPicker(props: PickerProps) {
 
 function AccountPicker({ library, ask }: PickerProps) {
   const { layout, select, entry, entries, examples, local, refresh } = library;
-  const { computerCliTokensEnabled } = useCapabilities(); // DALTON-HOOK(computer-cli-tokens-off)
+  const { hasCapability } = useCapabilities(); // DALTON-HOOK(computer-cli-guard)
   const { t } = useTranslation('marketView', { keyPrefix: 'layouts' });
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
@@ -169,8 +169,8 @@ function AccountPicker({ library, ask }: PickerProps) {
               else setError(t('forgetFailed'));
             }}>{t('forgetLocal')}</button>}
         </form> : <>
-          {/* DALTON-HOOK(computer-cli-tokens-off): hide agent layout actions when CLI tokens are off */}
-          {ask && computerCliTokensEnabled === true && <><button type="button" className="layout-choice layout-ask" onClick={() => { change(false); ask(); }}>
+          {/* DALTON-HOOK(computer-cli-guard): hide agent layout actions when computer_cli is off */}
+          {ask && hasCapability('computer_cli') && <><button type="button" className="layout-choice layout-ask" onClick={() => { change(false); ask(); }}>
             <Sparkles size={15} />{layout ? t('refine') : t('ask')}
           </button>
           <button type="button" className="layout-choice" onClick={() => { change(false); ask(true); }}>

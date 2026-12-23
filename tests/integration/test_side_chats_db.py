@@ -240,9 +240,7 @@ def _threads_client(user_id: str):
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/threads/")
 
 
-async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, transcript_rows, db_conn, monkeypatch):
-    # DALTON-HOOK(computer-cli-tokens-off): pin the Dalton default (tokens off).
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
+async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, transcript_rows, db_conn):
     from src.server.database import thread_handles
     from src.server.database.conversation.threads_read import get_thread_by_id
     from src.server.services.history.reader import CheckpointHistoryReader
@@ -659,8 +657,7 @@ async def test_forks_of_a_side_chat_only_borrow_visible_files(
 async def test_attachment_stops_at_last_readable_turn(
     thread, seed_user, transcript_rows, monkeypatch, limit, spare
 ):
-    # DALTON-HOOK(computer-cli-tokens-off): pin the Dalton default (tokens off).
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
+    # DALTON-HOOK(computer-cli-guard): COMPUTER_CLI defaults on.
     from src.server.services import transcripts, transcript_output as output
     from src.server.services.forks import ForkRequest, fork_thread
     from src.server.services.forks.model import SIDE_CHAT, LatestStep

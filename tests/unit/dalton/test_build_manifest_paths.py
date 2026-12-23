@@ -25,3 +25,15 @@ def test_chartkit_is_watched_and_image_only_render_page_excluded():
     assert "libs/chartkit" in DOCKER_MANIFEST_WATCHED_PATHS
     assert "libs/edgar-engine" in DOCKER_MANIFEST_WATCHED_PATHS
     assert "! -path 'libs/chartkit/chartkit/render/*'" in text
+
+
+def test_cli_bundle_is_built_and_watched_in_manifest():
+    text = (ROOT / "scripts/dalton/Dockerfile.dalton").read_text(encoding="utf-8")
+    assert "cli" in DOCKER_MANIFEST_WATCHED_PATHS
+    assert "cli" in _manifest_find_roots()
+    for artifact in (
+        "/app/cli/dist/la.mjs",
+        "/app/cli/sandbox/shim",
+        "/app/cli/sandbox/identity.json",
+    ):
+        assert artifact in text

@@ -123,7 +123,6 @@ def get_capabilities_payload() -> dict[str, Any]:
     from src.dalton.settings import (
         get_brand_name,
         is_artifact_publishing_enabled,
-        is_computer_cli_tokens_enabled,
     )
 
     profile = resolve_profile()
@@ -143,8 +142,6 @@ def get_capabilities_payload() -> dict[str, Any]:
         "market_enabled": True,
         # File and chart comments share the publishing switch; the UI hides them when off.
         "artifact_comments": bool(is_artifact_publishing_enabled()),
-        # Per-computer CLI tokens (`la` in sandbox); hides CLI-dependent agent actions when off.
-        "computer_cli_tokens": bool(is_computer_cli_tokens_enabled()),
         # Completed-run delivery-failure dismiss is backed by Dalton's execution delivery hook.
         "delivery_dismiss_supported": True,
         # The skill the chat's market-watch toggle sends, from the skills' declared feature.

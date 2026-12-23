@@ -678,22 +678,20 @@ def test_drive_kill_switch_blocks_when_colleague_access_or_cli_tokens_enabled(
     assert client.get("/api/v1/drive/spaces").status_code == 404
     assert client.get("/api/v1/livefs/drive/manifest").status_code == 404
 
-    # 2. Drive on + computer_cli_tokens on -> Drive stays off and startup logs an error.
+    # 2. Drive on + colleague access off + COMPUTER_CLI on -> COMPUTER_CLI no longer blocks Drive (guards.py:269-270 removed).
     caplog.clear()
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "false")
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
     with caplog.at_level(logging.ERROR, logger=test_logger.name):
-        assert check_drive_startup_guard(test_logger) is True
-    assert any("computer_cli_tokens" in rec.message for rec in caplog.records)
-    assert is_feature_enabled_system("drive") is False
-    assert effective_flags({"drive": True})["drive"] is False
-    assert client.get("/api/v1/drive/spaces").status_code == 404
-    assert client.get("/api/v1/livefs/drive/manifest").status_code == 404
+        assert check_drive_startup_guard(test_logger) is False
+    assert caplog.records == []
+    assert is_feature_enabled_system("drive") is True
+    assert effective_flags({"drive": True})["drive"] is True
 
     # 3. Drive on + both off -> Drive opens per upstream behavior with no error log.
     caplog.clear()
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "false")
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
     with caplog.at_level(logging.ERROR, logger=test_logger.name):
         assert check_drive_startup_guard(test_logger) is False
     assert caplog.records == []

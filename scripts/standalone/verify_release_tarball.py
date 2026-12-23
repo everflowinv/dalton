@@ -72,6 +72,7 @@ CORE_SCRIPTS_DALTON_ALLOWED: frozenset[str] = frozenset(
         "docker_entrypoint_dalton.sh",
         "configure_minio.sh",
         "log_redaction.py",
+        "revoke_computer_cli_tokens.py",
         "seed_openclaw_data.sh",
         "sql/personal_integrations_restore_reset.sql",
         "monitor_feeds/market_holidays.json",

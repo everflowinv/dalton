@@ -975,9 +975,11 @@ def test_package_release_core_strict_scan_and_end_to_end_core_seed(tmp_path: Pat
         "scripts/dalton/docker_entrypoint_dalton.sh",
         "scripts/dalton/configure_minio.sh",
         "scripts/dalton/log_redaction.py",
+        "scripts/dalton/revoke_computer_cli_tokens.py",
         "scripts/dalton/sql/personal_integrations_restore_reset.sql",
         "scripts/dalton/monitor_feeds/market_holidays.json",
         "web/package.json",
+        "cli/package.json",
         "docs-site/package.json",
     ]
     for rel in required_files:
@@ -2019,9 +2021,11 @@ def test_package_release_real_repo_passes_zero_leak_gate_and_rejects_injected_le
         "scripts/dalton/docker_entrypoint_dalton.sh",
         "scripts/dalton/configure_minio.sh",
         "scripts/dalton/log_redaction.py",
+        "scripts/dalton/revoke_computer_cli_tokens.py",
         "scripts/dalton/sql/personal_integrations_restore_reset.sql",
         "scripts/dalton/monitor_feeds/market_holidays.json",
         "web/package.json",
+        "cli/package.json",
         "docs-site/package.json",
     ):
         p = leaky_repo / rel

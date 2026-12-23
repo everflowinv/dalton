@@ -1014,10 +1014,7 @@ async def test_company_budget_idempotency_and_external_auth_rejection_real_db(
                 self.scopes = ("agent:read",)
                 self.computer_id = comp_for_cli
 
-        monkeypatch.setattr(
-            "src.dalton.settings.is_computer_cli_tokens_enabled",
-            lambda: True,
-        )
+        monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
         monkeypatch.setattr(
             cli_tokens,
             "is_cli_token",

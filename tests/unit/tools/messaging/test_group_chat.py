@@ -567,17 +567,14 @@ def test_send_message_for_a_seated_bot_names_group_chats_and_quote(gateway, role
     tool = _send(gateway=gateway, role=role, groups=True)
     props = _schema(tool)["properties"]
     target = props["target"]["description"]
-    from src.dalton.thread_handles import message_targets_ref  # DALTON-HOOK(computer-cli-tokens-off)
-
-    expected_ref = message_targets_ref("`la message targets`")
     assert "`group:<handle>`" in target and "`#<number>` to comment" in target
-    assert expected_ref in target
+    assert "`la message targets`" in target
     assert props["quote"]["description"]
     # Which group chats is the listing's to say: a seat covers ones the bot
     # was never called in, and it cannot tell that it is "in" those.
-    assert f"group chat {expected_ref} lists" in tool.description
+    assert "group chat `la message targets` lists" in tool.description
     if gateway:
-        assert tool.description == message_targets_ref(conv.CONVERSATION_APPS_OR_GROUP_DESCRIPTION)
+        assert tool.description == conv.CONVERSATION_APPS_OR_GROUP_DESCRIPTION
 
 
 @pytest.mark.parametrize("gateway, role", [(False, "analyst"), (True, "analyst"), (True, "chief_of_staff")])
@@ -665,9 +662,7 @@ def test_a_seat_adds_a_group_target_and_quote_and_moves_nothing_else(gateway, ro
     messages."""
     plain = _tool_list(gateway=gateway, role=role, messages=messages, seated=False)
     seated = _tool_list(gateway=gateway, role=role, messages=messages, seated=True)
-    # DALTON-HOOK(prompt-audit-text): list_message_targets mentions messaging-app group chats; send_message has no group:<handle> wording when unseated
-    assert all("group" not in str(t) for t in plain if t["name"] != "list_message_targets")
-    assert all("group:<handle>" not in str(t) for t in plain)
+    assert all("group" not in str(t) for t in plain)
     # Only a bot that answers in messages quotes, in its own conversation.
     assert [t["name"] for t in plain if "quote" in t["schema"]["properties"]] == (
         ["send_message"] if messages else []
@@ -706,10 +701,7 @@ def test_a_bot_with_no_seat_keeps_its_send_message(gateway, role, messages):
             assert "send_message" not in tools
         return
     if messages:
-        # DALTON-HOOK(computer-cli-tokens-off): target wording follows la CLI switch.
-        from src.dalton.thread_handles import message_targets_ref
-
-        assert tools["send_message"]["schema"]["properties"]["target"]["description"] == message_targets_ref(
+        assert tools["send_message"]["schema"]["properties"]["target"]["description"] == (
             "An address from `la message targets`, to send to a messaging app instead. Omit "
             "it to post in this conversation. Address a channel or chat, never a thread: where "
             "the chat has threads, this conversation's messages to it go in its thread there "

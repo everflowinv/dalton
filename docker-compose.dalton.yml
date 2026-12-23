@@ -27,9 +27,9 @@ services:
         all_proxy: ""
         DALTON_PYPI_MIRROR: ${DALTON_PYPI_MIRROR:-}
     # sync3 B9 (#656): upstream's backend waits on the `cli` build service
-    # (`service_completed_successfully`); Dalton does not build or ship the
-    # `la` CLI, and the service below is parked on a profile nothing enables,
-    # so the inherited dependency is reset to nothing.
+    # (`service_completed_successfully`); Dalton's image builds the `la` CLI
+    # itself (Dockerfile.dalton, `cli` stage), so the service below is parked
+    # and the inherited dependency is reset to nothing.
     depends_on: !reset []
     entrypoint: ["/usr/bin/tini", "-s", "--", "/app/scripts/dalton/docker_entrypoint_dalton.sh"]
     # No --reload: src is bind-mounted, so with it a git pull on the deploy checkout restarts
@@ -55,21 +55,30 @@ services:
       # so per-IP rate limiting keys on real client IPs instead of the edge container IP.
       DALTON_TRUSTED_PROXIES: "${DALTON_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}"
       DALTON_TRUSTED_PROXY_HOPS: "${DALTON_TRUSTED_PROXY_HOPS:-2}"
-    volumes:
+    volumes: !override
+      # Preserve every mount from docker-compose.yml and Dalton overlays,
+      # omitting `./cli:/app/cli:ro` and the old tmpfs shadow so the
+      # image-built `/app/cli/` bundle is served.
+      - ./src:/app/src
+      - ./libs/market-protocol:/app/libs/market-protocol
+      - ./libs/chartkit:/app/libs/chartkit
+      - ./libs/edgar-engine:/app/libs/edgar-engine
+      - ./server.py:/app/server.py
+      - ./agent_config.yaml:/app/agent_config.yaml
+      - ./Dockerfile.sandbox:/app/Dockerfile.sandbox:ro
+      - ${DOCKER_HOST_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - ./config.yaml:/app/config.yaml
+      - ./mcp_servers:/app/mcp_servers
+      - ./plugins:/app/plugins
+      - ./examples:/app/examples:ro
+      - ./scripts:/app/scripts
+      - ./alembic.ini:/app/alembic.ini
+      - ./migrations:/app/migrations
       - ./agent_config.dalton.yaml:/app/agent_config.dalton.yaml:ro
       - ./config.dalton.yaml:/app/config.dalton.yaml:ro
       - ./workflows:/app/workflows:ro
       - ./config/dalton:/app/config/dalton:ro
       - ./var/dalton:/app/var/dalton
-      # sync3 B9 (#656): a tmpfs over /app/cli replaces the inherited
-      # `./cli:/app/cli:ro` bind (Compose merges service volumes by target, so
-      # one long-syntax entry with the same target wins). Without it a
-      # cli/dist/la.mjs built on the host would ride the bind into the
-      # container and _shared.py would ship it into every sandbox. Must be the
-      # long syntax here in `backend.volumes` — a service-level `tmpfs:` entry
-      # fails with "target /app/cli already mounted".
-      - type: tmpfs
-        target: /app/cli
 
   # sync3 B9 (#656): upstream's one-shot `cli` build service, parked on a
   # profile nothing enables (`docker compose --profile cli-disabled` opts in

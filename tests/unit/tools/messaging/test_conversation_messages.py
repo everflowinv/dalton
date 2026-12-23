@@ -98,13 +98,10 @@ class TestWhichToolsATurnGets:
         ],
     )
     def test_with_a_gateway_a_target_sends_to_an_app(self, gateway, role, props):
-        from src.dalton.thread_handles import message_targets_ref  # DALTON-HOOK(computer-cli-tokens-off)
-
         tools = _tools(role)
-        # DALTON-HOOK(message-targets-tool): Dalton keeps list_message_targets alongside send_message.
-        assert list(tools) == ["send_message", "list_message_targets"]
+        assert list(tools) == ["send_message"]
         send = tools["send_message"]
-        assert send.description == message_targets_ref(CONVERSATION_AND_APPS_DESCRIPTION)
+        assert send.description == CONVERSATION_AND_APPS_DESCRIPTION
         # No reply: this conversation is no chat app's.
         assert set(send.tool_call_schema.model_json_schema()["properties"]) == props
 
@@ -118,8 +115,7 @@ class TestWhichToolsATurnGets:
         [
             (False, True, ("send_message",)),
             (True, False, ("send_message",)),
-            # DALTON-HOOK(message-targets-tool): list_message_targets needs no computer.
-            (True, True, ("list_message_targets",)),
+            (True, True, ()),
         ],
     )
     def test_only_a_send_that_attaches_files_needs_a_computer(

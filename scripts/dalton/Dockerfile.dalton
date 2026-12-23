@@ -25,6 +25,18 @@ FROM chart-render AS widget-render
 COPY web/widget-render.html web/vite.widget-render.config.js ./
 RUN WIDGET_RENDER_OUT_DIR=/widget-render pnpm run build:widget-render
 
+# Single built `la` CLI artifact shipped into `/app/cli/` (dist/la.mjs, sandbox/shim, sandbox/identity.json).
+FROM node:24-alpine AS cli
+WORKDIR /cli
+COPY cli/package.json cli/pnpm-lock.yaml cli/pnpm-workspace.yaml ./
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
+RUN pnpm install --frozen-lockfile
+COPY cli/build.mjs cli/tsconfig.json ./
+COPY cli/scripts/ scripts/
+COPY cli/sandbox/ sandbox/
+COPY cli/src/ src/
+RUN pnpm run build
+
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1
@@ -40,9 +52,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./
-# sync3 B9: no COPY of libs/ptc-cli — Dalton does not ship the `la` CLI (the
-# feature is off; cli/ is neither built nor packaged, and computer_cli_tokens
-# never mint). The backend imports nothing from it; pnpm builds it in cli/.
+# The `la` CLI bundle is built in the `cli` stage above and copied to /app/cli/.
 COPY libs/market-protocol/ libs/market-protocol/
 # sync5: libs/chartkit is a path dependency in pyproject.toml, so uv sync needs it here.
 COPY libs/chartkit/ libs/chartkit/
@@ -168,6 +178,9 @@ RUN uv pip install --no-deps --editable . \
 COPY --from=chart-render /chart-render/ libs/chartkit/chartkit/render/
 COPY --from=chart-render /chart-render/ /opt/chart-render/
 COPY --from=widget-render /widget-render/ src/server/services/widget_render_page/
+COPY --from=cli /cli/dist/la.mjs /app/cli/dist/la.mjs
+COPY --from=cli /cli/sandbox/shim /app/cli/sandbox/shim
+COPY --from=cli /cli/sandbox/identity.json /app/cli/sandbox/identity.json
 ENV CHARTKIT_RENDER_DIR=/opt/chart-render
 COPY server.py .
 COPY scripts/ scripts/
@@ -200,7 +213,7 @@ RUN if [ -z "$BUILD_GIT_SHA" ] || [ "$BUILD_GIT_SHA" = "unknown" ]; then \
     && printf '%s\n' "$BUILD_GIT_DIRTY" > /app/.build_git_dirty \
     && set -- \
     && for p in server.py config.yaml config.dalton.yaml config.core.yaml agent_config.yaml agent_config.dalton.yaml agent_config.core.yaml alembic.ini \
-            config/dalton libs/market-protocol libs/chartkit libs/edgar-engine src scripts migrations mcp_servers plugins workflows; do \
+            config/dalton libs/market-protocol libs/chartkit libs/edgar-engine src scripts migrations mcp_servers plugins workflows cli; do \
         if [ -e "$p" ]; then set -- "$@" "$p"; fi; \
     done \
     && find "$@" \

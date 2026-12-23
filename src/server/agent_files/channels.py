@@ -104,10 +104,6 @@ class ChannelsBackend(DbJsonRoute):
     files = CHANNEL_FILES
     read_only_files = frozenset({AVAILABLE_FILE})
     readme_content = _README_CONTENT
-
-    async def _readme(self) -> str:
-        from src.dalton.thread_handles import message_targets_ref  # DALTON-HOOK(computer-cli-tokens-off)
-        return message_targets_ref(self.readme_content)
     mountable = False
 
     source = "channels_backend"
