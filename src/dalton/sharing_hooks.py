@@ -879,7 +879,6 @@ async def authorize_workspace_detail(
         return {
             **workspace,
             "can_write": True,
-            "colleague_dispatch_enabled": False,
         }
 
     workspace = await dalton_sharing.require_workspace_access(workspace, user_id)
@@ -887,14 +886,12 @@ async def authorize_workspace_detail(
         return {
             **workspace,
             "can_write": True,
-            "colleague_dispatch_enabled": True,
         }
     return {
         **workspace,
         "sandbox_id": None,
         "computer_id": None,
         "can_write": True,
-        "colleague_dispatch_enabled": True,
     }
 
 

@@ -219,7 +219,7 @@ docker compose -f docker-compose.yml -f docker-compose.dalton.yml exec -T \
 ### 2.3 Drive 功能（默认关闭）与对象存储生命周期规则
 
 - **默认关闭与启动硬门禁**：合并上游 `#872`（Drive）后，Everflow 生产（`config.dalton.yaml`）与独立核心安装（`config.core.yaml`）均默认设置 `features.drive.enabled: false`。关闭状态下，设置页实验开关、侧栏 `/drive` 入口、前端 `/drive` 路由、计算机 `.agents/drive` 挂载与智能体文件工具中的 Drive 路由均保持隐藏或关闭，后端 `/api/v1/drive/*` 与 `/api/v1/livefs/drive/*` 在入口最先校验部署级开关并统一返回 `404`。
-  - 当部署同时配置了 `features.drive.enabled: true` 且 Dalton 同事访问（`colleague_sharing` / `colleague_dispatch`）或电脑 CLI 凭据（`computer_cli_tokens`）任一处于开启状态时，后端会在启动时记录明确错误日志并强制将 Drive 视为关闭（`DALTON-HOOK(drive-kill-switch)`）；已有的同事隔离防护（不挂载、`mount_guard`、挂载接口拦截）继续保留作为第二层。
+  - 当部署同时配置了 `features.drive.enabled: true` 且 Dalton 同事工作区共享（`colleague_sharing`）或电脑 CLI 凭据（`computer_cli_tokens`）任一处于开启状态时，后端会在启动时记录明确错误日志并强制将 Drive 视为关闭（`DALTON-HOOK(drive-kill-switch)`）；已有的同事隔离防护（不挂载、`mount_guard`、挂载接口拦截）继续保留作为第二层。
 - **在 Dalton 打开 Drive 前必须完成的三项前置改造**：
   1. 跨用户回合在交回会话前 `await` 卸挂载（覆盖温路径、慢路径与初始化中提前返回，确保跨用户命令开始前主机上不再挂载属主的 Drive）；
   2. `converge_soon`（及 `_load_livefs` / `_keep_drive` / `_drive_soon` 等后台收敛调用）携带真实调用者身份（`caller_user_id`），防止异步收敛任务将属主 Drive 重新挂回；

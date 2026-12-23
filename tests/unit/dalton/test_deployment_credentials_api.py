@@ -4586,7 +4586,6 @@ class TestBatch3Step3aDeploymentCredentials:
             assert r_ok.json() == {
                 "revision": 9,
                 "web_base_url": "https://fallback.example.com",
-                "colleague_dispatch_enabled": True,
                 "status_feedback": {
                     "enabled": True,
                     "platforms": {

@@ -44,7 +44,7 @@
 
 1. **上下文与当前工作区复核**：从 `config["configurable"]` 读取 `A = user_id`、`W_cur = turn_admitted_workspace_id or workspace_id`、实际 `origin_channel`（派发轮次为 `"cos"`，网页轮次为 `"web"`，`ptc_run.py:281,1189`）及 `tail_turn_no_new_work`（为真即拒）。`A != B` 时核验 A、B 均为内部/管理员，并调 `require_workspace_access(W_cur, A, channel=origin_channel, need=cur_need)`（捕获 `HTTPException(403/404)` 转为拒绝 `Command`）。
 2. **逐目标 `Command | None` 判定**：先查目标工作区（`read_thread` 先由 `thread_id` 反查工作区），排除缺失、`deleted`、`unbound` 及 `is_home_row` / `is_reserved_row` / `is_home`；再对 `{A, B}` 去重后的每个 `u` 逐次调 `verify_workspace_owner`（`read_thread` 调 `verify_thread_owner`），检查返回值 `cmd is None` 为通过；任一方返回非只读拒绝则整次返回未找到。
-3. **`list_workspaces` 双人交集步骤**：对 `{A, B}` 去重后的每个身份 `u`，分别取“本人工作区 `get_workspaces_for_user(u)` ∪ 同事可见工作区 `list_colleague_cos_workspaces(u)`”，按 `workspace_id` 取**交集**（`A != B` 时访问级别取 `ro` 与 `rw` 中较严一档），最后统一过滤掉 `W_cur`、主 `Home` 与替代工作区（`is_home_row` / `is_reserved_row` / `is_home`）、`deleted` 及 `unbound`。
+3. **`list_workspaces` 双人交集步骤**：对 `{A, B}` 去重后的每个身份 `u`，分别取“本人工作区 `get_workspaces_for_user(u)` ∪ 同事已共享工作区 `list_colleague_cos_workspaces(u)`”，按 `workspace_id` 取**交集**，最后统一过滤掉 `W_cur`、主 `Home` 与替代工作区（`is_home_row` / `is_reserved_row` / `is_home`）、`deleted` 及 `unbound`。
 
 ### 3.2 文本与二进制服务端 `copy_file` 规则（研究总监与分析师共用源检查）
 
@@ -62,13 +62,13 @@
 
 ### 3.3 链接识别与来源标注
 
-- `colleague_workspace` 自动提取 `/chat/<workspace_id>` 与 `/chat/t/<thread_id>` 中的 UUID（Universally Unique Identifier，通用唯一识别码）；在 `ProvenanceMiddleware._extractors`（`middleware.py:366`）显式注册 `"colleague_workspace"` 登记脱敏来源摘要；链接在浏览器打开继续按 `web_access`（`crud.py:245`）判断。
+- `colleague_workspace` 自动提取 `/chat/<workspace_id>` 与 `/chat/t/<thread_id>` 中的 UUID（Universally Unique Identifier，通用唯一识别码）；在 `ProvenanceMiddleware._extractors`（`middleware.py:366`）显式注册 `"colleague_workspace"` 登记脱敏来源摘要；链接在浏览器打开统一按工作区的「与同事共享」开关（`shared`）判断。
 
 ---
 
 ## 4. 与独立核心版本的兼容性
 
-1. **能力开关**：登记 **`CapabilityId.COLLEAGUE_SHARING = "colleague_sharing"`**（环境变量 `DALTON_CAP_COLLEAGUE_SHARING`；Batch 2 前由 `colleague_sharing_gate.py` 承接），**`everflow_default = True`、`core_default = False`**（核心安装默认关，由客户管理员开启；需跨人发消息或派活再设 `DALTON_COLLEAGUE_DISPATCH_ENABLED=true`）。关闭时不挂工具、`DALTON_ROUTE_CAPABILITY_REGISTRY` 中 5 个共享路由返回 `404`、提示词与前端隐藏共享入口。
+1. **能力开关**：登记 **`CapabilityId.COLLEAGUE_SHARING = "colleague_sharing"`**（环境变量 `DALTON_CAP_COLLEAGUE_SHARING`），**`everflow_default = True`、`core_default = False`**（核心安装默认关，由客户管理员开启）。每个工作区只有一个「与同事共享」开关（默认关闭；打开后公司内部同事可以查看与修改文件、新建对话或在已有对话里接着提问，费用和凭据按发消息的人计算）。关闭该能力时不挂跨区工具、`DALTON_ROUTE_CAPABILITY_REGISTRY` 中相关共享路由返回 `404`、提示词与前端隐藏共享入口。
 2. **门禁分离与 `sandbox-net`**：同事跨工作区访问走 **`is_dalton_sharing_auth_enabled()`**（Batch 4 接入 `dalton_user_roles` 与 `require_team_reader` 前，`local` 模式在此入口保持 `False` 仅所有者访问）；公开分享与产物发布角色限制（`share_links.py:74`、`share_access.py:117`、`artifacts/records.py:267`、`snapshot.py:941`）走 **`is_dalton_multiuser_auth_enabled()`**。跨区读写与复制全在 `backend` 进程内完成，零跨沙箱直连，文案与提示词零专有词。
 
 ---

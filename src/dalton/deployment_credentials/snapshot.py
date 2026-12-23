@@ -824,8 +824,6 @@ def build_channel_gateway_runtime_credentials() -> dict[str, Any]:
     )
     web_base_url = web_base_raw.strip().rstrip("/")
 
-    colleague_dispatch_enabled = CapabilityId.COLLEAGUE_SHARING in caps
-
     status_feedback = {
         "enabled": _resolve_snapshot_bool(
             DALTON_STATUS_FEEDBACK_ENABLED_KEY,
@@ -892,7 +890,6 @@ def build_channel_gateway_runtime_credentials() -> dict[str, Any]:
     return {
         "revision": snap.revision,
         "web_base_url": web_base_url,
-        "colleague_dispatch_enabled": colleague_dispatch_enabled,
         "status_feedback": status_feedback,
         "feishu": feishu_payload,
         "discord": discord_payload,

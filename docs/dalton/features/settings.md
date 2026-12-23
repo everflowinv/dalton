@@ -12,7 +12,7 @@
 | | `preferences` | **投资画像**：投资偏好问答与重置 | 所有登录用户 |
 | | `general` | **通用与外观**：语言、时区、主题、字号、顶部页面标签、卡片样式、使用引导（及桌面端专属选项） | 所有登录用户 |
 | | `general`（`#restore-page-tabs`） | **重新打开时恢复上次的标签页**（`DaltonRestorePageTabsToggle`）：位于「设置 → 通用与外观 → 显示」，开启时重新打开网页恢复上次的标签页，关闭后重新打开 Dalton 从单个新标签开始（刷新保持该单标签），待用户新开或关闭标签后再更新保存的标签页；仅当前设备生效，研究总监仅指引设置路径，由用户在网页端自行切换 | 开启顶部页面标签（`page_tabs`）的桌面端用户 |
-| | `chat` | **对话与助手**：对话展示/滚动/工具布局、输出格式、自动交接审批、研究总监协同共享（`DaltonCosSharingCard`，受 `colleague_sharing` 能力控制）与 Home 团队记忆个人开关（`DaltonHomeTeamMemoryCard`，受 `conversation_archive` 能力控制） | 所有登录用户（部分卡片按能力与权限显隐） |
+| | `chat` | **对话与助手**：对话展示/滚动/工具布局、输出格式、自动交接审批与 Home 团队记忆个人开关（`DaltonHomeTeamMemoryCard`，受 `conversation_archive` 能力控制） | 所有登录用户（部分卡片按能力与权限显隐） |
 | | `model` | **模型**：个人默认模型、常用模型、备用列表，以及折叠块「高级：账户默认值与按模型设置」（`ModelAccessSection`）；数据核验、文字审校等后台任务使用系统默认模型 | 所有登录用户（团队共享模式下凭据读写受限） |
 | | `budget` | **用量与预算**：每日美元预算限额与当前消费水位（`DaltonBudgetPanel` / `DaltonBudgetCard`） | 所有登录用户 |
 | | `integrations` | **消息与渠道**：个人日历与邮箱连接（`PersonalIntegrationsCard`，受个人日历/邮箱能力控制）、远程 MCP 授权与个人访问令牌（`DaltonMcpGrantsCard` / `DaltonMcpPatsCard`，受 `mcp_gateway` 控制）、个人推送总开关与目标（`DaltonNotifyTargetsCard`）、飞书/Discord 账号绑定（`DaltonChannelBindingsCard`）、我的微信扫码连接（`DaltonWeixinBindCard`） | 上一级分组在 `channel_gateway`、任一渠道、个人连接器能力开启或存在历史连接时显示（仅单开 `mcp_gateway` 且上述均关闭时该分组隐藏） |
@@ -43,7 +43,7 @@
 | `DaltonMembersCard` | `teamMembers`（`DaltonTeamMembersPanel`） | **仅 `admin` 可见**，调用 `GET /api/v1/dalton/members` 与 `PATCH /api/v1/dalton/members/{user_id}` 仅认交互式管理员网页会话，调整档位时受末位管理员与凭据持有人保护（409）。 |
 | `DaltonDataSourceAccessPanel` / `DaltonDeploymentCredentialsPanel` | `dataSourceAccess` / `deploymentCredentials` | **仅 `admin` 可见和操作**；服务器 `.env` 已配置的部署凭据在页面自动标为「由服务器环境变量提供（只读）」，不可在网页覆盖。 |
 | `DaltonOpsNotifyTargetsCard` / `DaltonWeixinBotCard` / `DaltonDiscordChannelsCard` | `teamChannels`（`DaltonTeamOpsPanel`） | **仅 `admin` 可见和操作**，并受对应渠道与网关能力开关门控；`DaltonFeishuGroupsCard` 对 `internal`/`admin` 可见。 |
-| `DaltonCosSharingCard` & `DaltonHomeTeamMemoryCard` | `chat`（`ChatPanel`） | 按后端下发的权限标志与能力开关控制显隐与可编辑态：`!canEdit` 时只显示只读状态，禁用修改开关。 |
+| `DaltonHomeTeamMemoryCard` | `chat`（`ChatPanel`） | 按后端下发的权限标志与能力开关控制显隐与可编辑态：无编辑权限时展示当前状态并禁用开关。 |
 | `DaltonBudgetCard` | `budget`（`DaltonBudgetPanel`） | 成员在这里仅设置本人的每日预算、单任务默认上限和现金保底上限；提交时只发送个人字段。每日预算留空保存会清除个人值并跟随团队的新成员默认日预算，显式填 `0` 会提示暂停所有付费调用（闸门关闭时注明当前仅记账）；预算闸门关闭时，多用户管理员提示指引前往「团队管理 → 集成凭据」开启开关，单人 `oss` 模式提示在 `.env` 配置 `DALTON_BUDGET_GATE=1` 并重启后端。 |
 | `DaltonTeamBudgetCard` | `teamMembers`（多用户）/ `budget`（单人 `oss`） | **仅管理员（或单人 `oss` 本机所有者）可见和操作**，集中管理「新成员默认日预算」（填 `0` 警示未设个人上限的成员将被暂停付费调用）和「公司自动任务每日现金上限」，拥有独立保存按钮；多用户模式下位于「团队管理 → 成员与权限」，单人 `oss` 模式下因无团队管理页而唯一展示在「用量与预算」个人卡下方。`PUT /api/v1/dalton/budget` 写这两项时认交互式管理员网页会话（单人模式认本机网页会话）。 |
 | `FeishuReadScopesCard` | `teamMembers`（`DaltonTeamMembersPanel`） | 仅 `admin` 且开启 `feishu_docs` 能力时可见并管理飞书知识库/文档读取范围授权。 |

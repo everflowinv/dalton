@@ -175,7 +175,6 @@ async def _load_colleague_workspace_state(
                         "owner_name": cws.get("owner_name") or member_name,
                         "owner_email": cws.get("owner_email") or member_email,
                         "shared": is_shared,
-                        "web_access": level,
                     }
                 )
     except Exception as exc:
