@@ -13,8 +13,10 @@
     },
     "connectors": {
       "title": "组织",
+      "teamTitle": "团队",
       "setUpBy": "由{{organization}}设置",
       "setUpByUnnamed": "由你所在的组织设置",
+      "setUpByTeamAdmin": "由团队管理员设置",
       "offIn_other": "在 {{count}} 个工作区中已关闭",
       "shared": "共享访问",
       "yourSignIn": "你的登录",
@@ -27,6 +29,7 @@
       "signInFailed": "无法开始登录",
       "signOutFailed": "无法退出登录",
       "unreadable": "暂时无法读取你所在组织的连接器。",
+      "teamUnreadable": "暂时无法读取团队连接器。",
       "heldBack": "已暂停",
       "ownOff": "{{who}}不允许使用你自己的连接器。它们会保留，规则放开后即可再次使用。",
       "heldBackReason": "{{who}}不允许使用你自己的连接器。规则放开后，插件下次更新时会安装它。"

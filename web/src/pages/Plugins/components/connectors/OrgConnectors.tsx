@@ -6,6 +6,8 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/use-toast';
 import { useAccount } from '@/hooks/useAccount';
 import { useOrgConnectors } from '@/hooks/useMcpServers';
+// DALTON-HOOK(team-connectors)
+import { getTeamConnectorSectionCopy, useTeamConnectorsMode } from '@/lib/dalton/teamConnectors';
 import { queryKeys } from '@/lib/queryKeys';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import {
@@ -49,15 +51,18 @@ function orgCellState(c: OrgConnector): OrgCellState {
 export function OrgConnectorsSection() {
   const { t } = useTranslation();
   const { organization, orgT } = useAccount();
+  // DALTON-HOOK(team-connectors): render team connectors (incl. external members without org) with team copy in multi-user mode
+  const isTeamMode = useTeamConnectorsMode();
+  const sectionCopy = getTeamConnectorSectionCopy({ isTeamMode, hasOrganizationName: !!organization?.name, orgT, t });
   const query = useOrgConnectors();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
 
-  if (!organization) return null;
+  if (!organization && !isTeamMode) return null;
   if (query.isError && !query.data) {
     return (
       <div className="connector-notes">
-        <RetryNote text={t('org:organization.connectors.unreadable')} onRetry={() => void query.refetch()} />
+        <RetryNote text={sectionCopy.unreadable} onRetry={() => void query.refetch()} />
       </div>
     );
   }
@@ -88,10 +93,11 @@ export function OrgConnectorsSection() {
   };
 
   return (
+    // DALTON-HOOK(team-connectors)
     <SurfaceSection
-      title={t('org:organization.connectors.title')}
+      title={sectionCopy.title}
       count={connectors.length}
-      note={orgT('org:organization.connectors.setUpBy')}
+      note={sectionCopy.note}
     >
       <SurfaceGrid>
         {connectors.map((c) => {

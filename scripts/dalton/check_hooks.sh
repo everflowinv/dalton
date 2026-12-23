@@ -164,6 +164,9 @@ AUDIT_EXEMPT_FILES = {
     "web/src/locales/models/zh-CN.json",
     "web/src/locales/org/en-US.json",
     "web/src/locales/org/zh-CN.json",
+    # Lane 865 (team-connectors step 4): team badge and sign-in copy for workspace MCP rows; JSON carries no inline markers.
+    "web/src/locales/mcp/en-US.json",
+    "web/src/locales/mcp/zh-CN.json",
     "web/src/locales/welcome/en-US.json",
     "web/src/locales/welcome/zh-CN.json",
     "web/src/locales/workspaces/en-US.json",
