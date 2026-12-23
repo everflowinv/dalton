@@ -232,17 +232,6 @@ class DaltonArtifactPublishingConfig(BaseModel):
     enabled: bool = False
 
 
-class DaltonWidgetRenderConfig(BaseModel):
-    """Master flag for #893's ShowWidget server-side headless Chromium render check.
-
-    Off (the default in both Everflow and Core): ShowWidget skips the backend
-    Chromium render/screenshot check while keeping frontend streaming and widget
-    thread communication active.
-    """
-
-    enabled: bool = False
-
-
 class DaltonDataJobsConfig(BaseModel):
     """Memory admission threshold for OC-1 deterministic data tasks (`d029`)."""
 
@@ -386,9 +375,6 @@ class DaltonConfig(BaseModel):
     timezone: str = "UTC"
     artifact_publishing: DaltonArtifactPublishingConfig = Field(
         default_factory=DaltonArtifactPublishingConfig
-    )
-    widget_render: DaltonWidgetRenderConfig = Field(
-        default_factory=DaltonWidgetRenderConfig
     )
     data_jobs: DaltonDataJobsConfig = Field(
         default_factory=DaltonDataJobsConfig
@@ -659,14 +645,6 @@ def is_artifact_publishing_enabled() -> bool:
 def get_preview_same_site_accepted_host() -> str:
     """The one preview host an operator accepts on the app's own site ('' when unset)."""
     return os.getenv("DALTON_PREVIEW_SAME_SITE_ACCEPTED", "").strip().lower().rstrip(".")
-
-
-def is_widget_ssr_enabled() -> bool:
-    """Whether #893's ShowWidget server-side Chromium render check is enabled (default False)."""
-    env_flag = os.getenv("DALTON_WIDGET_SSR_ENABLED")
-    if env_flag is not None:
-        return parse_env_bool(env_flag)
-    return get_dalton_config().widget_render.enabled
 
 
 def is_coverage_units_enabled() -> bool:

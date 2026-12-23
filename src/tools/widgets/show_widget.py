@@ -211,11 +211,6 @@ async def _render(
     The user already has the widget by now; this only tells the agent whether
     it works, so any failure here costs the report, never the widget.
     """
-    # DALTON-HOOK(widget-ssr-off): server-side widget Chromium render check is off by default.
-    from src.dalton.settings import is_widget_ssr_enabled
-
-    if not is_widget_ssr_enabled():
-        return _UNCHECKED
     # Imported here: the tool module stays importable without the server's
     # render stack loaded.
     from src.server.services.widget_render import (

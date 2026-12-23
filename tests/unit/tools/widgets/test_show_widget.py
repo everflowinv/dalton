@@ -196,8 +196,6 @@ class TestShowWidgetTool:
     ):
         from src.server.services import widget_render
 
-        # DALTON-HOOK(widget-ssr-off): widget SSR defaults off in Dalton; enable to exercise _render
-        monkeypatch.setenv("DALTON_WIDGET_SSR_ENABLED", "true")
         monkeypatch.setattr(_mod, "_render", _REAL_RENDER)
         monkeypatch.setattr(_mod, "configurable", lambda: {})
         monkeypatch.setattr(
@@ -220,8 +218,6 @@ class TestShowWidgetTool:
     async def test_other_render_errors_still_just_go_unchecked(self, tool, monkeypatch):
         from src.server.services import widget_render
 
-        # DALTON-HOOK(widget-ssr-off): widget SSR defaults off in Dalton; enable to exercise _render
-        monkeypatch.setenv("DALTON_WIDGET_SSR_ENABLED", "true")
         monkeypatch.setattr(_mod, "_render", _REAL_RENDER)
         monkeypatch.setattr(_mod, "configurable", lambda: {})
         monkeypatch.setattr(
