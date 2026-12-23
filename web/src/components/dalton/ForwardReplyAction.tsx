@@ -15,7 +15,6 @@ import { useCapabilities } from '@/hooks/useCapabilities';
 import { queryKeys } from '@/lib/queryKeys';
 import { randomUUID } from '@/lib/randomUUID';
 import { forwardReply, type ForwardReplyPlatform } from '@/lib/dalton/forwardReplyApi';
-import { runForTurn } from '@/lib/dalton/turnRuns';
 import { isWeixinAccountUsable } from '@/lib/dalton/weixinUsable';
 import { fetchDaltonChannelBindings } from '@/pages/Settings/utils/daltonApi';
 
@@ -32,8 +31,10 @@ interface ForwardReplyOption {
 
 export interface ForwardReplyActionProps {
   threadId: string;
-  turnIndex: number;
-  messageId: string;
+  /** When set, forwards that completed independent answer instead of the main turn reply. */
+  freshEyesId?: string;
+  /** Explicit parent response ID when forwarding an independent answer. */
+  responseId: string;
   buttonClassName: string;
   iconClassName: string;
   iconStyle: React.CSSProperties;
@@ -64,8 +65,8 @@ function errorKeyForCode(code: string | null): string {
 
 export function ForwardReplyAction({
   threadId,
-  turnIndex,
-  messageId,
+  freshEyesId,
+  responseId,
   buttonClassName,
   iconClassName,
   iconStyle,
@@ -86,21 +87,18 @@ export function ForwardReplyAction({
     if (sentTimerRef.current) clearTimeout(sentTimerRef.current);
   }, []);
 
-  const responseId =
-    messageId === `history-assistant-${turnIndex}` ? runForTurn(threadId, turnIndex) : null;
-
   const bindingsQuery = useQuery({
     queryKey: queryKeys.dalton.channelBindings(),
     queryFn: () =>
       typeof fetchDaltonChannelBindings === 'function'
         ? fetchDaltonChannelBindings()
         : Promise.resolve(null),
-    enabled: canAny && responseId !== null,
+    enabled: canAny,
     staleTime: BINDINGS_STALE_MS,
     retry: false,
   });
 
-  if (!responseId || !canAny) return null;
+  if (!canAny) return null;
 
   const data = bindingsQuery.data;
   const options: ForwardReplyOption[] = [];
@@ -147,6 +145,7 @@ export function ForwardReplyAction({
         response_id: responseId,
         platform: option.platform,
         request_id: randomUUID(),
+        ...(freshEyesId ? { fresh_eyes_id: freshEyesId } : {}),
       });
       if (result.status === 'sent') {
         setSent(true);

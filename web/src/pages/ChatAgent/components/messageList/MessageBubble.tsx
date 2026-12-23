@@ -64,6 +64,7 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 import { useSessionLoadingStoreContext } from '@/lib/dalton/sessionLoadingStore';
 import { LoadingGate } from '@/lib/dalton/LoadingGate';
 import { ForwardReplySlot } from '@/lib/dalton/ForwardReplySlot'; // DALTON-HOOK(forward-reply)
+import { FreshEyesActionSlot, FreshEyesCardsSlot } from '@/lib/dalton/FreshEyesSlots'; // DALTON-HOOK(fresh-eyes)
 
 // --- MessageBubble ---
 
@@ -500,8 +501,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         ? (bot
           // A bot's chat shows them on hover or focus, and on touch after a
           // long press, never as a row standing under every message.
-          ? (revealed === 'actions' ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
-          : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100')
+          ? (revealed === 'actions' ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100') // DALTON-HOOK(fresh-eyes): keep row visible on touch devices
+          : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100') // DALTON-HOOK(fresh-eyes): keep row visible on touch tablets
         : 'opacity-0 pointer-events-none',
       'has-[[data-state=open]]:opacity-100', // DALTON-HOOK(forward-reply): keep the row shown while its menu is open
       atEnd ? 'justify-end' : 'justify-start',
@@ -539,7 +540,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       />
     </button>
     )}
-    {/* DALTON-HOOK(forward-reply) */}{visible.copy && isAssistant && isTurnTail && !!message.isHistory && !readOnly && !isSubagentView && !borrowedFrom && (!hasError || hasBody) && !unloaded && <ForwardReplySlot threadId={reportThreadId} turnIndex={turnIndex} messageId={messageId} buttonClassName={ACTION_BUTTON} iconClassName={ICON} iconStyle={QUIET_INK} doneIcon={<Check className={ICON} style={{ color: 'var(--color-text-primary)' }} />} />}
+    {/* DALTON-HOOK(forward-reply) */}{visible.copy && <ForwardReplySlot threadId={reportThreadId} turnIndex={turnIndex} messageRunId={message.runId as string | undefined} isAssistant={isAssistant} isTurnTail={isTurnTail} turnLive={!!turnLive} readOnly={readOnly} isSubagentView={isSubagentView} borrowedFrom={borrowedFrom} hasError={hasError} hasBody={hasBody} unloaded={unloaded} isSteering={isSteering} isStopped={!!message.stopped} buttonClassName={ACTION_BUTTON} iconClassName={ICON} iconStyle={QUIET_INK} doneIcon={<Check className={ICON} style={{ color: 'var(--color-text-primary)' }} />} />}
     {visible.thumbUp && (
       <button
         onClick={handleThumbUpClick}
@@ -568,6 +569,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         />
       </button>
     )}
+    {/* DALTON-HOOK(fresh-eyes) */}{<FreshEyesActionSlot threadId={reportThreadId} turnIndex={turnIndex} messageRunId={message.runId as string | undefined} turnModel={turnModel} isAssistant={isAssistant} isTurnTail={isTurnTail} turnLive={!!turnLive} readOnly={readOnly} isSubagentView={isSubagentView} borrowedFrom={borrowedFrom} hasError={hasError} hasBody={hasBody} unloaded={unloaded} isSteering={isSteering} isStopped={!!message.stopped} buttonClassName={ACTION_BUTTON} iconClassName={ICON} iconStyle={QUIET_INK} />}
     {visible.regenerate && (
       <button
         onClick={() => onRegenerate?.(messageId)}
@@ -881,6 +883,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             onOpenSources={() => onOpenSources?.(messageId)}
           />
         ))}
+        {/* DALTON-HOOK(fresh-eyes) */}{isAssistant && isTurnTail && !isSubagentView && !!reportThreadId && turnIndex !== null && <FreshEyesCardsSlot threadId={reportThreadId} turnIndex={turnIndex} messageRunId={message.runId as string | undefined} mainTurnLive={!!turnLive} readOnly={!!readOnly || !!borrowedFrom} />}
 
         {/* Attachment preview cards -- standalone below the bubble */}
         {hasAttachments && (

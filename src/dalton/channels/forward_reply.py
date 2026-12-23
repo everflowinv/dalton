@@ -104,6 +104,7 @@ async def forward_reply_to_dm(
     response_id: str,
     platform: str,
     request_id: str,
+    fresh_eyes_id: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Validate, extract, defuse images, and forward a settled reply to ``<platform>:@me``."""
     cleaned_platform = str(platform or "").strip().lower()
@@ -142,27 +143,41 @@ async def forward_reply_to_dm(
     if not personal_ok:
         return 403, {"status": "failed", "code": "personal_integration_outbound_blocked"}
 
-    # 5. Extract deliverable text from the selected attempt without resolving images.
-    try:
-        turn = await CheckpointHistoryReader.get_instance().aget_run_turn(
-            thread_id, response_id
-        )
-    except Exception:
-        logger.warning(
-            "[forward_reply] failed to read turn for thread=%s response=%s",
-            thread_id,
-            response_id,
-            exc_info=True,
-        )
-        return 503, {"status": "failed", "code": "reply_unavailable"}
-    if turn is None:
-        return 409, {"status": "failed", "code": "reply_replaced"}
+    # 5. Extract deliverable text (fresh-eyes row or main-turn checkpoint).
+    if fresh_eyes_id:
+        from src.dalton.fresh_eyes.store import get_run as get_fresh_eyes_run
 
-    settled = await settled_run(response_id)
-    if settled.posted_nothing:
-        return 409, {"status": "failed", "code": "nothing_to_forward"}
+        fe_row = await get_fresh_eyes_run(fresh_eyes_id)
+        if (
+            fe_row is None
+            or str(fe_row.get("parent_thread_id") or "") != str(thread_id)
+            or str(fe_row.get("parent_response_id") or "") != str(response_id)
+        ):
+            return 404, {"status": "failed", "code": "fresh_eyes_not_found"}
+        if fe_row.get("status") != "completed":
+            return 409, {"status": "failed", "code": "fresh_eyes_not_completed"}
+        raw_text = str(fe_row.get("reply_text") or "")
+    else:
+        try:
+            turn = await CheckpointHistoryReader.get_instance().aget_run_turn(
+                thread_id, response_id
+            )
+        except Exception:
+            logger.warning(
+                "[forward_reply] failed to read turn for thread=%s response=%s",
+                thread_id,
+                response_id,
+                exc_info=True,
+            )
+            return 503, {"status": "failed", "code": "reply_unavailable"}
+        if turn is None:
+            return 409, {"status": "failed", "code": "reply_replaced"}
 
-    raw_text = extract_deliverable_text_from_messages(turn.messages).text
+        settled = await settled_run(response_id)
+        if settled.posted_nothing:
+            return 409, {"status": "failed", "code": "nothing_to_forward"}
+
+        raw_text = extract_deliverable_text_from_messages(turn.messages).text
     text = defuse_images(raw_text)
     if not text.strip():
         return 409, {"status": "failed", "code": "nothing_to_forward"}

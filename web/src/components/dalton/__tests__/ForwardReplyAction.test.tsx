@@ -8,7 +8,6 @@ import '@testing-library/jest-dom';
 import i18n from '@/i18n';
 import type { CapabilityId } from '@/hooks/useCapabilities';
 import { queryKeys } from '@/lib/queryKeys';
-import { noteTurnRun, runForTurn } from '@/lib/dalton/turnRuns';
 import type { ForwardReplyResponse } from '@/lib/dalton/forwardReplyApi';
 import { DEFAULT_TRANSCRIPT_DISPLAY, TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import { MessageActionsProvider } from '@/pages/ChatAgent/components/messageList/MessageActionsContext';
@@ -128,8 +127,7 @@ function renderAction(
     <QueryClientProvider client={client}>
       <ForwardReplyAction
         threadId="thread-1"
-        turnIndex={0}
-        messageId="history-assistant-0"
+        responseId="run-0"
         buttonClassName="tap-target"
         iconClassName="h-3.5 w-3.5"
         iconStyle={{ color: 'var(--color-text-tertiary)' }}
@@ -148,6 +146,7 @@ function makeAssistantMessage(overrides: Partial<Record<string, unknown>> = {}):
     content: 'Here is the analysis.',
     contentType: 'text',
     turnIndex: 0,
+    runId: 'run-0',
     isHistory: true,
     isStreaming: false,
     timestamp: new Date('2026-12-20T00:00:00Z'),
@@ -161,7 +160,6 @@ function makeAssistantMessage(overrides: Partial<Record<string, unknown>> = {}):
 describe('ForwardReplyAction', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('zh-CN');
-    noteTurnRun('thread-1', 0, undefined);
     h.capabilities = new Set<CapabilityId>([
       'channel_gateway',
       'channel_feishu',
@@ -174,7 +172,6 @@ describe('ForwardReplyAction', () => {
     h.forwardReply.mockReset().mockResolvedValue({ status: 'sent', code: null } satisfies ForwardReplyResponse);
     h.toast.mockReset();
     h.replayThreadHistory.mockReset();
-    noteTurnRun('thread-1', 0, 'run-0');
   });
 
   it('① renders nothing when no channel is bound', async () => {
@@ -383,13 +380,6 @@ describe('ForwardReplyAction', () => {
     );
   });
 
-  it('⑥ renders nothing when runForTurn returns null', () => {
-    noteTurnRun('thread-1', 0, undefined);
-    renderAction();
-    expect(screen.queryByRole('button', { name: '发送到…' })).toBeNull();
-    expect(h.fetchBindings).not.toHaveBeenCalled();
-  });
-
   it('⑦ renders no Chinese text in English locale', async () => {
     await i18n.changeLanguage('en-US');
     h.bindings = makeBindings({
@@ -447,7 +437,6 @@ describe('ForwardReplyAction', () => {
 describe('ForwardReply integration with replay and MessageBubble', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('zh-CN');
-    noteTurnRun('thread-1', 0, undefined);
     h.capabilities = new Set<CapabilityId>(['channel_gateway', 'channel_feishu']);
     h.isInternal = true;
     h.bindings = makeBindings();
@@ -490,9 +479,9 @@ describe('ForwardReply integration with replay and MessageBubble', () => {
     });
 
     await loadConversationHistory(rt, makeDeps());
-    expect(runForTurn('thread-1', 0)).toBe('run-replayed-0');
     const assistant = read().find((m) => m.role === 'assistant') as MessageRecord;
     expect(assistant.id).toBe('history-assistant-0');
+    expect(assistant.runId).toBe('run-replayed-0');
 
     const user = userEvent.setup();
     renderBubble(assistant);
@@ -509,32 +498,67 @@ describe('ForwardReply integration with replay and MessageBubble', () => {
     );
   });
 
-  it('clears a stale run_id and hides the button when replay sees a running turn without run_id', async () => {
-    noteTurnRun('thread-1', 0, 'run-stale');
+  it('inherits runId onto history-assistant-steering continuation bubbles during replay', async () => {
+    const { rt, read } = buildRuntime();
+    h.replayThreadHistory.mockImplementationOnce(async (_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
+      onEvent({ event: 'user_message', thread_id: 'thread-1', turn_index: 0, run_id: 'run-steered-0', content: 'Hi' });
+      onEvent({ event: 'message_chunk', role: 'assistant', turn_index: 0, content: 'Part 1.' });
+      onEvent({
+        event: 'steering_delivered',
+        turn_index: 0,
+        batch_id: 'b1',
+        messages: [{ content: 'Follow up' }],
+      });
+      onEvent({ event: 'message_chunk', role: 'assistant', turn_index: 0, content: 'Part 2.' });
+    });
+
+    await loadConversationHistory(rt, makeDeps());
+    const assistants = read().filter((m) => m.role === 'assistant') as MessageRecord[];
+    expect(assistants.length).toBeGreaterThanOrEqual(2);
+    const tail = assistants[assistants.length - 1];
+    expect(tail.id).toContain('history-assistant-steering-');
+    expect(tail.runId).toBe('run-steered-0');
+
+    const user = userEvent.setup();
+    renderBubble(tail);
+    const trigger = await screen.findByRole('button', { name: '发送到…' });
+    await user.click(trigger);
+    await user.click(await screen.findByRole('menuitem', { name: '飞书私聊' }));
+    await waitFor(() =>
+      expect(h.forwardReply).toHaveBeenCalledWith(
+        expect.objectContaining({ thread_id: 'thread-1', response_id: 'run-steered-0', platform: 'feishu' }),
+      ),
+    );
+  });
+
+  it('hides the button when replay sees a running turn without run_id', async () => {
     const { rt, read } = buildRuntime();
     h.replayThreadHistory.mockImplementationOnce(async (_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
       onEvent({ event: 'user_message', thread_id: 'thread-1', turn_index: 0, content: 'Still running' });
     });
 
     await loadConversationHistory(rt, makeDeps());
-    expect(runForTurn('thread-1', 0)).toBeNull();
     const assistant = read().find((m) => m.role === 'assistant') as MessageRecord;
+    expect(assistant.runId).toBeUndefined();
     renderBubble(assistant);
     expect(screen.queryByRole('button', { name: '发送到…' })).toBeNull();
   });
 
-  it('hides the button on live, regenerated-before-reload, borrowed, empty-error, and unloaded bubbles', () => {
-    noteTurnRun('thread-1', 0, 'run-0');
-
-    // Live bubble (no isHistory)
-    const live = renderBubble(makeAssistantMessage({ id: 'live-assistant-0', isHistory: false }));
+  it('hides the button on bubbles without runId, borrowed, empty-error, and unloaded bubbles; shows on bubbles carrying runId', async () => {
+    // Bubble without runId (no stale thread map fallback)
+    const noRunId = renderBubble(makeAssistantMessage({ id: 'live-assistant-0', runId: undefined, isHistory: false }));
     expect(screen.queryByRole('button', { name: '发送到…' })).toBeNull();
-    live.unmount();
+    noRunId.unmount();
 
-    // Regenerated bubble after markTranscriptPersisted (isHistory: true, id is NOT history-assistant-0)
-    const regenerated = renderBubble(makeAssistantMessage({ id: 'assistant-regen-123', isHistory: true }));
-    expect(screen.queryByRole('button', { name: '发送到…' })).toBeNull();
+    // Regenerated bubble carrying its own new runId is immediately actionable
+    const regenerated = renderBubble(makeAssistantMessage({ id: 'assistant-regen-123', runId: 'run-regen-123', isHistory: true }));
+    expect(await screen.findByRole('button', { name: '发送到…' })).toBeInTheDocument();
     regenerated.unmount();
+
+    // Regenerated bubble without a runId does NOT fall back to any stale ID
+    const regeneratedNoRunId = renderBubble(makeAssistantMessage({ id: 'assistant-regen-456', runId: undefined, isHistory: true }));
+    expect(screen.queryByRole('button', { name: '发送到…' })).toBeNull();
+    regeneratedNoRunId.unmount();
 
     // Borrowed turn from a fork
     const borrowed = renderBubble(makeAssistantMessage(), { borrowedFrom: 'origin-thread' });
@@ -555,7 +579,6 @@ describe('ForwardReply integration with replay and MessageBubble', () => {
   });
 
   it('shows the button on a bot conversation history reply and for external members', async () => {
-    noteTurnRun('thread-1', 0, 'run-bot-0');
     h.isInternal = false;
     const botTurn = {
       turnIndex: 0,
@@ -566,12 +589,11 @@ describe('ForwardReply integration with replay and MessageBubble', () => {
       said: 'Bot reply',
       posted: true,
     } as unknown as BotTurnInfo;
-    renderBubble(makeAssistantMessage(), { bot: true, botTurn });
+    renderBubble(makeAssistantMessage({ runId: 'run-bot-0' }), { bot: true, botTurn });
     expect(await screen.findByRole('button', { name: '发送到…' })).toBeInTheDocument();
   });
 
-  it('keeps the bot action row visible when picking a channel on touch', async () => {
-    noteTurnRun('thread-1', 0, 'run-touch-0');
+  it('keeps the bot action row visible on touch devices and when picking a channel', async () => {
     let resolveSend!: (res: ForwardReplyResponse) => void;
     h.forwardReply.mockReturnValueOnce(
       new Promise<ForwardReplyResponse>((resolve) => {
@@ -588,11 +610,12 @@ describe('ForwardReply integration with replay and MessageBubble', () => {
       said: 'Bot reply',
       posted: true,
     } as unknown as BotTurnInfo;
-    const { container } = renderBubble(makeAssistantMessage(), { bot: true, botTurn });
+    const { container } = renderBubble(makeAssistantMessage({ runId: 'run-touch-0' }), { bot: true, botTurn });
     const trigger = await screen.findByRole('button', { name: '发送到…' });
     const row = trigger.parentElement as HTMLElement;
     const touchTarget = container.querySelector('.w-full.min-w-0') as HTMLElement;
     expect(row.className).toContain('opacity-0');
+    expect(row.className).toContain('[@media(pointer:coarse)]:opacity-100');
 
     // Long press reveals the action row on touch.
     fireEvent.pointerDown(touchTarget, { pointerType: 'touch', clientX: 10, clientY: 10 });

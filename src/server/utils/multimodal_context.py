@@ -182,12 +182,12 @@ async def build_attachment_metadata(
         meta: Dict[str, Any] = {"name": att.name, "type": att.kind, "size": att.size}
         source = att.source
         if not isinstance(source, InlineSource):
-            if source.object_key:
-                attach_private_attachment_ref(
-                    meta,
-                    object_key=source.object_key,
-                    attachment_id=source.attachment_id,
-                )
+            # DALTON-HOOK(fresh-eyes): without a bucket, attachment_id alone finds the bytes
+            attach_private_attachment_ref(
+                meta,
+                object_key=source.object_key,
+                attachment_id=source.attachment_id,
+            )
             return meta
         if is_storage_enabled():
             # The key's extension comes off the type as a data URL states it.

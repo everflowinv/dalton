@@ -16,6 +16,7 @@ import { readHomeFallback, stampHomeFallback } from './turnPlacement';
 import { continuationChain } from './continuedBubbles';
 import { readRetryNotice } from './autoRetry';
 import { noteLiveRun } from '../latestRun';
+import { withContinuedRunId } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(fresh-eyes)
 import type { StructuredError } from '@/utils/rateLimitError';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
@@ -583,7 +584,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       const newAssistantId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       rt.setMessages((prev) => {
         const turn = turnOf(prev, steeredId);
-        return withContinuation(prev, { ...createAssistantMessage(newAssistantId, turn), isSteering: true }, turn);
+        return withContinuation(prev, withContinuedRunId(prev, steeredId, { ...createAssistantMessage(newAssistantId, turn), isSteering: true }), turn); // DALTON-HOOK(fresh-eyes)
       });
 
       // 4. Switch closure & refs to new assistant message

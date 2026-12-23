@@ -1,42 +1,67 @@
 import { describe, expect, it } from 'vitest';
-import { noteTurnRun, runForTurn } from '../turnRuns';
+import { continuedRunId, replyRunIdForAction, withContinuedRunId } from '../turnRuns';
 
 describe('turnRuns', () => {
-  it('records a runId and overwrites the previous value for the same turn', () => {
-    const threadId = 'turn-runs-overwrite';
-    noteTurnRun(threadId, 2, 'run-old');
-    expect(runForTurn(threadId, 2)).toBe('run-old');
+  it('continuedRunId and withContinuedRunId copy runId directly from the referenced assistant bubble', () => {
+    const messages = [
+      { id: 'user-0', role: 'user', content: 'Hi' },
+      { id: 'history-assistant-0', role: 'assistant', runId: 'run-0' },
+      { id: 'history-assistant-1', role: 'assistant' },
+    ];
 
-    noteTurnRun(threadId, 2, 'run-new');
-    expect(runForTurn(threadId, 2)).toBe('run-new');
-    noteTurnRun(threadId, 2, undefined);
+    expect(continuedRunId(messages, 'history-assistant-0')).toBe('run-0');
+    expect(continuedRunId(messages, 'history-assistant-1')).toBeUndefined();
+    expect(continuedRunId(messages, 'user-0')).toBeUndefined();
+    expect(continuedRunId(messages, 'missing')).toBeUndefined();
+    expect(continuedRunId(messages, null)).toBeUndefined();
+
+    expect(
+      withContinuedRunId(messages, 'history-assistant-0', { id: 'history-assistant-steering-0-1', isSteering: true }),
+    ).toEqual({
+      id: 'history-assistant-steering-0-1',
+      isSteering: true,
+      runId: 'run-0',
+    });
+
+    const plain = { id: 'history-assistant-steering-1-1', isSteering: true };
+    expect(withContinuedRunId(messages, 'history-assistant-1', plain)).toBe(plain);
   });
 
-  it('deletes the record when runId is undefined', () => {
-    const threadId = 'turn-runs-delete';
-    noteTurnRun(threadId, 0, 'run-0');
-    noteTurnRun(threadId, 1, 'run-1');
+  it('replyRunIdForAction reads strictly the bubble row runId with no message-id or thread-map fallback', () => {
+    const threadId = 'turn-runs-gate';
 
-    noteTurnRun(threadId, 0, undefined);
+    // Any assistant bubble carrying runId is actionable when not gated out
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'run-replayed-1' })).toBe('run-replayed-1');
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'run-live-new' })).toBe('run-live-new');
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'run-regen-new' })).toBe('run-regen-new');
 
-    expect(runForTurn(threadId, 0)).toBeNull();
-    expect(runForTurn(threadId, 1)).toBe('run-1');
-    noteTurnRun(threadId, 1, undefined);
-  });
+    // Missing runId never falls back
+    expect(replyRunIdForAction({ threadId, turnIndex: 1 })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: null })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: '' })).toBeNull();
 
-  it('keeps threads isolated and returns null for missing inputs', () => {
-    const threadA = 'turn-runs-iso-a';
-    const threadB = 'turn-runs-iso-b';
-    noteTurnRun(threadA, 0, 'run-a');
-    noteTurnRun(threadB, 0, 'run-b');
+    // Stopped or errored WITH body is actionable; with NO body is not
+    expect(
+      replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'run-stop', isStopped: true, hasBody: true }),
+    ).toBe('run-stop');
+    expect(
+      replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'run-stop', isStopped: true, hasBody: false }),
+    ).toBeNull();
+    expect(
+      replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', hasError: true, hasBody: false }),
+    ).toBeNull();
+    expect(
+      replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', hasError: true, hasBody: true }),
+    ).toBe('r');
 
-    expect(runForTurn(threadA, 0)).toBe('run-a');
-    expect(runForTurn(threadB, 0)).toBe('run-b');
-    expect(runForTurn('turn-runs-missing', 0)).toBeNull();
-    expect(runForTurn(null, 0)).toBeNull();
-    expect(runForTurn(threadA, null)).toBeNull();
-
-    noteTurnRun(threadA, 0, undefined);
-    noteTurnRun(threadB, 0, undefined);
+    // Blocked states
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', isAssistant: false })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', turnLive: true })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', isSteering: true })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', isTurnTail: false })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', isSubagentView: true })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', borrowedFrom: 'origin' })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', readOnly: true })).toBeNull();
+    expect(replyRunIdForAction({ threadId, turnIndex: 1, messageRunId: 'r', unloaded: true })).toBeNull();
   });
 });

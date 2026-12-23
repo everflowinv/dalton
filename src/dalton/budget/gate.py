@@ -377,6 +377,7 @@ def build_local_run_gate(
     unattended_fallback_model: Optional[str] = None,
     credential_scope: Optional[str] = None,
     enforce_team_cash: Optional[bool] = None,
+    kind: str = "run",
 ) -> Optional[CreditGateState]:
     """Construct a `CreditGateState` bound to `LOCAL_PORT` with a `DaltonCreditLease` (P0.8 §2)."""
     if not user_id:
@@ -414,7 +415,7 @@ def build_local_run_gate(
         lease._record(initial_verdict)
     return CreditGateState(
         run_ref=run_id,
-        kind="run",
+        kind=kind,
         port=LOCAL_PORT,
         lease=lease,
         tracker=token_callback,
@@ -436,6 +437,7 @@ def maybe_build_local_run_gate(
     initial_verdict: Any = None,
     dormant_until_cash_fallback: bool = False,
     unattended_fallback_model: Optional[str] = None,
+    kind: str = "run",
 ) -> Optional[CreditGateState]:
     """Select and construct a Dalton local/personal/dormant run gate when active, else None."""
     if dormant_until_cash_fallback:
@@ -450,6 +452,7 @@ def maybe_build_local_run_gate(
             is_unattended_fallback=False,
             initial_verdict=None,
             dormant_until_cash_fallback=True,
+            kind=kind,
         )
     if (
         local_gate_enabled(include_personal=True)
@@ -468,6 +471,7 @@ def maybe_build_local_run_gate(
             initial_verdict=initial_verdict,
             dormant_until_cash_fallback=False,
             unattended_fallback_model=unattended_fallback_model,
+            kind=kind,
         )
     return None
 

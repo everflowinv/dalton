@@ -11,6 +11,7 @@ import { finalizeAssistantMessage } from './finalizeMessage';
 import { holdsContent } from './continuedBubbles';
 import type { StreamEventProcessor } from './processStreamEvent';
 import { noteLiveRun } from '../latestRun';
+import { withContinuedRunId } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(fresh-eyes)
 import {
   reconnectToWorkflowStream, getWorkflowStatus, getReportBackStatus,
   type ReportBackStatusResponse,
@@ -262,10 +263,8 @@ export const reconnectToStream = async (
   const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
   // The new bubble names it, so what lands on the turn as a whole, its failure
   // above all, finds the bubble that holds the turn (continuedBubbles.ts).
-  const reconnectBubble = (turnIndex: number | undefined) => ({
-    ...createAssistantMessage(assistantMessageId, turnIndex),
-    ...(continuedId ? { continues: continuedId } : {}),
-  });
+  const reconnectBubble = (turnIndex: number | undefined, messages: Parameters<typeof withContinuedRunId>[0]) =>
+    withContinuedRunId(messages, continuedId, { ...createAssistantMessage(assistantMessageId, turnIndex), ...(continuedId ? { continues: continuedId } : {}) }); // DALTON-HOOK(fresh-eyes)
   {
     // Replace trailing empty history assistant message (created by history replay for the
     // in-progress pair) to avoid a duplicate bubble. If the last message is a non-empty
@@ -294,7 +293,7 @@ export const reconnectToStream = async (
           lastMsg.completedAt === undefined &&
           lastMsg.completionObservedAt === undefined
         ) {
-          return [...prev.slice(0, tail), reconnectBubble(turnOf(prev, lastMsg.id)), ...prev.slice(tail + 1)];
+          return [...prev.slice(0, tail), reconnectBubble(turnOf(prev, lastMsg.id), current), ...prev.slice(tail + 1)]; // DALTON-HOOK(fresh-eyes)
         }
       }
       // A run attached fresh (a report-back) starts unstamped: it is a turn the
@@ -302,7 +301,7 @@ export const reconnectToStream = async (
       // until the run's metadata frame names it. So a bubble continuing one may
       // have no stamp to copy and takes its turn from the projection.
       const turnIndex = continuedId ? turnOf(prev, continuedId) : undefined;
-      return appendMessage(prev, reconnectBubble(turnIndex));
+      return appendMessage(prev, reconnectBubble(turnIndex, current)); // DALTON-HOOK(fresh-eyes)
     });
     rt.currentMessageRef.current = assistantMessageId;
   }

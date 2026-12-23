@@ -794,6 +794,8 @@ async def _cancel_and_drain_thread(
     Raises on cancellation failure or drain timeout so the ledger stays ``running``
     and the thread stays blocked until the resume loop retries.
     """
+    from src.dalton.fresh_eyes import store as fe_store, stream as fe_stream
+
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -822,6 +824,9 @@ async def _cancel_and_drain_thread(
                 (thread_id, min_turn, max_turn),
             )
             suffix_tasks = [dict(r) for r in await cur.fetchall()]
+        turn_range_fresh_eyes = await fe_store.list_for_turn_range(
+            thread_id, min_turn, max_turn, conn=conn
+        )
 
     for rid in live_runs:
         await run_lifecycle.request_run_cancel(
@@ -847,7 +852,15 @@ async def _cancel_and_drain_thread(
                 )
     suffix_task_ids = sorted(set(suffix_task_ids))
 
-    # Wait until exclusive T(thread) can be acquired AND no suffix task namespace is held.
+    fresh_eyes_ids: list[str] = []
+    for fid, aid, fe_status in turn_range_fresh_eyes:
+        fresh_eyes_ids.append(fid)
+        if fe_status == "in_progress":
+            await fe_store.request_cancel(fid, expected_attempt_id=aid)
+            assert_no_advisory_lock_held("purge.publish_cancel_nudge")
+            await fe_stream.publish_cancel(fid, aid)
+
+    # Wait until exclusive T(thread) can be acquired AND no suffix task or fresh-eyes lock is held.
     # Hold T(thread) on a dedicated out-of-pool session so held_task_namespaces() can still
     # borrow a pooled connection under POSTGRES_CONVERSATION_POOL_MAX=1 and closing the
     # session on exit guarantees T(thread) is released even under repeated cancellation.
@@ -863,9 +876,16 @@ async def _cancel_and_drain_thread(
                     held = await writer_guard.held_task_namespaces(
                         thread_id, suffix_task_ids
                     )
+                    fe_held = False
+                    if held is not None and len(held) == 0 and fresh_eyes_ids:
+                        for fid in fresh_eyes_ids:
+                            probe = await fe_store.is_advisory_lock_held(fid)
+                            if probe is not False:
+                                fe_held = True
+                                break
                 finally:
                     await session_lock.release_session_lock(lock_conn, tkey)
-                if held is not None and len(held) == 0:
+                if held is not None and len(held) == 0 and not fe_held:
                     return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -2076,8 +2096,24 @@ async def _purge_single_thread_layers(
                         )
                         report.steerings_redacted += 1
 
-            # Layer 2a: turn_slices, task_run_slices, provenance_records, replay_facts
+            # Layer 2a: turn_slices, task_run_slices, provenance_records, replay_facts, fresh_eyes
             if suffix_run_ids:
+                await cur.execute(
+                    """
+                    DELETE FROM dalton_fresh_eyes_runs
+                    WHERE parent_response_id = ANY(%s::uuid[])
+                    RETURNING current_attempt_id::text
+                    """,
+                    (suffix_run_ids,),
+                )
+                fe_rows = await cur.fetchall()
+                if fe_rows:
+                    from src.dalton.fresh_eyes.stream import stream_key as fresh_eyes_stream_key
+
+                    for fe_row in fe_rows:
+                        aid = fe_row[0] if isinstance(fe_row, (tuple, list)) else fe_row.get("current_attempt_id")
+                        if aid:
+                            redis_keys_to_delete.append(fresh_eyes_stream_key(str(aid)))
                 await cur.execute(
                     "DELETE FROM turn_slices WHERE conversation_response_id = ANY(%s::uuid[])",
                     (suffix_run_ids,),

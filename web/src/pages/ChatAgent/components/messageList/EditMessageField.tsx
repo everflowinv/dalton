@@ -21,11 +21,12 @@ function read(value: string): Reading {
 }
 
 /** The box a sent message is edited in. Its host reads and writes the message as sent. */
-export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
+export function EditMessageField({ textareaRef, value, onChange, onKeyDown, id }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
   onChange: (value: string) => void;
   onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
+  id?: string; // DALTON-HOOK(fresh-eyes)
 }) {
   const [reading, setReading] = useState(() => read(value));
   // An edit the session could not take comes back from the host.
@@ -59,6 +60,7 @@ export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
         className="inset-0 text-sm leading-relaxed"
       />
       <textarea
+        id={id} // DALTON-HOOK(fresh-eyes)
         ref={textareaRef}
         value={draft}
         onChange={(e) => change(whole.keepWhole(e.target.value, e.target.selectionStart))}

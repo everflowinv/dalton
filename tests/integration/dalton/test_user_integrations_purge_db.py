@@ -57,6 +57,8 @@ from src.dalton.database.user_integrations import (
     TriggerReason,
     extract_google_project,
 )
+from src.dalton.fresh_eyes import store as fresh_eyes_store
+from src.dalton.fresh_eyes.stream import stream_key as fresh_eyes_stream_key
 from src.dalton.services import integration_data_purge as purge_mod
 from src.dalton.services import integration_revoke as revoke_mod
 from src.dalton.services import purge_fence as fence_mod
@@ -1095,6 +1097,21 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
         steering_inputs=[{"content": "steer about private dinner"}],
     )
 
+    kept_attempt, purged_attempt = str(uuid.uuid4()), str(uuid.uuid4())
+    for turn, response_id, attempt in ((0, r0, kept_attempt), (1, r1, purged_attempt)):
+        await fresh_eyes_store.create_run(
+            fresh_eyes_id=str(uuid.uuid4()),
+            parent_thread_id=tid,
+            parent_response_id=response_id,
+            parent_turn_index=turn,
+            user_id=uid,
+            question="asked again",
+            question_modified=False,
+            model_name="model-a",
+            reasoning_effort=None,
+            attempt_id=attempt,
+        )
+
     cal = await ui_db.upsert_connection(
         user_id=uid,
         provider="google",
@@ -1338,6 +1355,10 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
     assert report.tracker_reconcile_needed is True
     assert f"workflow:stream:{tid}:{r1}" in deleted_redis_keys
     assert f"workflow:events:meta:{tid}:{r1}" in deleted_redis_keys
+    assert fresh_eyes_stream_key(purged_attempt) in deleted_redis_keys
+    assert fresh_eyes_stream_key(kept_attempt) not in deleted_redis_keys
+    left = await fresh_eyes_store.list_runs_for_thread(tid)
+    assert [r["current_attempt_id"] for r in left] == [kept_attempt]
 
     async with gws_live_pool.connection() as conn:
         t_final = await (

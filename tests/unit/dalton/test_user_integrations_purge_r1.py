@@ -1205,6 +1205,7 @@ async def test_cancel_and_drain_calls_real_cancel_apis_and_checks_task_namespace
         fetchall_seq=[
             [{"run_id": rid}],
             [{"task_id": "task-1", "task_run_id": trid, "status": "in_progress"}],
+            [],
         ],
         fetchone_seq=[(True,)],
     )
@@ -1240,6 +1241,7 @@ async def test_cancel_and_drain_calls_real_cancel_apis_and_checks_task_namespace
         fetchall_seq=[
             [{"run_id": rid}],
             [{"task_id": "task-1", "task_run_id": trid, "status": "in_progress"}],
+            [],
         ],
         fetchone_seq=[(True,), (True,), (True,)],
     )
@@ -1519,7 +1521,7 @@ async def test_purge_mutex_incomplete_layers_all_services_guard_and_resume_loop(
         local_purge_status=LocalPurgeStatus.RUNNING,
         purged_max_turn_by_thread={tid: {"min_turn": 0, "max_turn": 0}},
     )
-    cp_missing_conn = _FakeConn(_FakeCursor(fetchone_seq=[(True,)], fetchall_seq=[[], [], []]))
+    cp_missing_conn = _FakeConn(_FakeCursor(fetchone_seq=[(True,)], fetchall_seq=[[], [], [], []]))
 
     @asynccontextmanager
     async def _cp_missing_get_conn(_conn=None):
@@ -1852,7 +1854,7 @@ async def test_partial_failures_decode_and_same_db_missing_checkpoints():
                 {"personal_purge_in_progress": True},
                 {"tbl": None},
             ],
-            fetchall_seq=[[], [], [], []],
+            fetchall_seq=[[], [], [], [], []],
         )
     )
 
