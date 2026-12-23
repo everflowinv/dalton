@@ -88,8 +88,8 @@ async def test_a_streamed_response_is_one_span_whatever_its_event_count():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sdk", ["anthropic", "openai"])
 async def test_a_model_call_is_one_span(sdk, otel_capture, monkeypatch):
+    """The Anthropic SDK opens a span of its own by default, over the request's."""
     import anthropic
-    import httpx
     import httpx2
     import openai
 
@@ -99,13 +99,15 @@ async def test_a_model_call_is_one_span(sdk, otel_capture, monkeypatch):
     )
     from src.observability import otel
 
-    hx = httpx if sdk == "anthropic" else httpx2  # DALTON-HOOK(claude-sdk-hold)
+    # Set first, so undo removes what the installer leaves behind.
+    monkeypatch.setenv("ANTHROPIC_OPEN_TELEMETRY", "")
+    monkeypatch.delenv("ANTHROPIC_OPEN_TELEMETRY")
 
     async def refuse(self, request):
-        raise hx.ConnectError("refused", request=request)
+        raise httpx2.ConnectError("refused", request=request)
 
     # Under the instrumentor, which wraps whatever the class holds.
-    monkeypatch.setattr(hx.AsyncHTTPTransport, "handle_async_request", refuse)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", refuse)
     client_args = {"api_key": "test", "base_url": "http://model.test", "max_retries": 0}
     call = {"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
     otel._instrumentor_installers()["httpx"]()

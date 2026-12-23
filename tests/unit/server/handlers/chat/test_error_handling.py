@@ -85,14 +85,12 @@ class TestClassifyError:
     def test_a_model_refusal_is_retried_by_its_status(self, sdk, status, offered):
         """Built by the SDK: each words a refusal its own way, and changes it."""
         import anthropic
-        import httpx
         import httpx2
         import openai
 
         client = {"openai": openai.OpenAI, "anthropic": anthropic.Anthropic}[sdk](api_key="k")
-        hx = httpx if sdk == "anthropic" else httpx2  # DALTON-HOOK(claude-sdk-hold)
-        response = hx.Response(
-            status, request=hx.Request("POST", "https://model.test"), json={"error": {"message": "no"}}
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "https://model.test"), json={"error": {"message": "no"}}
         )
         result = self._classify(client._make_status_error_from_response(response))
         assert result["is_recoverable"] is offered

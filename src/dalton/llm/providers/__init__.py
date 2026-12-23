@@ -17,6 +17,34 @@ SdkBuilder = Callable[[Any, str | None], Any]
 DALTON_OAUTH_PROVIDERS: frozenset[str] = frozenset(
     {"antigravity-oauth", "muse-oauth", "xai-oauth"}
 )
+_ANTHROPIC_CREDENTIAL_KEYS: frozenset[str] = frozenset(
+    {"api_key", "anthropic_api_key", "auth_token", "anthropic_auth_token"}
+)
+
+
+def prepare_claude_oauth_params(params: dict[str, Any], auth_token: str) -> dict[str, Any]:
+    """Use the resolved subscription token and let LangChain identify its own requests."""
+    from src.llms.llm import param_levels
+
+    # LangChain promotes constructor fields saved in model_kwargs (including UserDict).
+    out: dict[str, Any] = {}
+    for prefix, level in param_levels(params):
+        cleaned = {k: v for k, v in level.items() if k not in _ANTHROPIC_CREDENTIAL_KEYS}
+        if prefix:
+            out["model_kwargs"] = cleaned
+        else:
+            out = cleaned
+    # An empty key keeps LangChain from reading ANTHROPIC_API_KEY from the environment.
+    out["api_key"] = ""
+    out["auth_token"] = auth_token
+
+    headers = params.get("default_headers")
+    if headers:
+        out["default_headers"] = {
+            name: value for name, value in headers.items()
+            if not (name.lower() == "user-agent" and str(value).strip().lower().startswith("claude-cli/"))
+        }
+    return out
 
 
 class ProviderDisabledError(RuntimeError):
