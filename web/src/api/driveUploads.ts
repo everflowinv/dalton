@@ -137,6 +137,8 @@ export interface DriveContentLink {
   size: number;
   sha256: string;
   name: string;
+  // DALTON-HOOK(drive-download-ticket): set for a large file only the server reaches
+  dl_token?: string | null;
 }
 
 export async function getContentLink(space: string, entryId: string, seq?: number | null): Promise<DriveContentLink> {

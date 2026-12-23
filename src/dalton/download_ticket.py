@@ -36,6 +36,7 @@ DOWNLOAD_TICKET_VERSION = 1
 DOWNLOAD_TICKET_TYP = "wsfile_dl"
 DOWNLOAD_TICKET_TTL_SECONDS = 60
 DOWNLOAD_TICKET_CLOCK_SKEW_SECONDS = 5
+DRIVE_DOWNLOAD_TICKET_TYP = "drive_dl"
 DOWNLOAD_TICKET_HMAC_DOMAIN = b"dalton-wsfile-download-ticket-v1"
 DOWNLOAD_TICKET_MIN_BYTES = 8 * 1024 * 1024  # matches download_link.LIVE_LINK_MIN_BYTES
 INVALID_DOWNLOAD_TICKET_DETAIL = "Invalid or expired download ticket"
@@ -117,32 +118,36 @@ def issue_download_ticket(
     return signed_ticket.sign(payload, key=hmac_key, purpose=DOWNLOAD_TICKET_TYP)
 
 
+def _reject() -> HTTPException:
+    return HTTPException(status_code=401, detail=INVALID_DOWNLOAD_TICKET_DETAIL)
+
+
+def _verified_payload(token: str, *, purpose: str, now: int | None) -> dict[str, Any]:
+    """The claims of a ticket signed for ``purpose``; the uniform 401 otherwise."""
+    hmac_key = _derive_ticket_hmac_key()
+    if hmac_key is None:
+        raise _reject()
+    # Accepted up to DOWNLOAD_TICKET_CLOCK_SKEW_SECONDS past ``exp`` (``now <= exp + skew``).
+    payload = signed_ticket.verify(
+        str(token or "").strip(),
+        key=hmac_key,
+        purpose=purpose,
+        now=now,
+        grace_s=DOWNLOAD_TICKET_CLOCK_SKEW_SECONDS + 1,
+    )
+    if payload is None:
+        raise _reject()
+    return payload
+
+
 def verify_download_ticket(
     token: str,
     *,
     now: int | None = None,
 ) -> DownloadTicketClaims:
     """Verify ``dl_token`` and return claims; raise uniform 401 on any failure."""
-    def _reject() -> HTTPException:
-        return HTTPException(status_code=401, detail=INVALID_DOWNLOAD_TICKET_DETAIL)
-
-    cleaned = str(token or "").strip()
-    if not cleaned:
-        raise _reject()
-
-    hmac_key = _derive_ticket_hmac_key()
-    if hmac_key is None:
-        raise _reject()
-
-    # Accepted up to DOWNLOAD_TICKET_CLOCK_SKEW_SECONDS past ``exp`` (``now <= exp + skew``).
-    payload = signed_ticket.verify(
-        cleaned,
-        key=hmac_key,
-        purpose=DOWNLOAD_TICKET_TYP,
-        now=now,
-        grace_s=DOWNLOAD_TICKET_CLOCK_SKEW_SECONDS + 1,
-    )
-    if payload is None or payload.get("v") != DOWNLOAD_TICKET_VERSION:
+    payload = _verified_payload(token, purpose=DOWNLOAD_TICKET_TYP, now=now)
+    if payload.get("v") != DOWNLOAD_TICKET_VERSION:
         raise _reject()
 
     uid = payload.get("uid")
@@ -254,3 +259,39 @@ async def maybe_attach_backup_download_ticket(
     if not token:
         return response_payload
     return {**response_payload, "dl_token": token}
+
+
+def issue_drive_download_ticket(
+    *, user_id: str, space: str, entry_id: str, seq: int, size: int, now: int | None = None
+) -> str | None:
+    """Mint a 60-second ticket for one version of a Drive file ``> 8 MiB``, else ``None``."""
+    hmac_key = _derive_ticket_hmac_key()
+    if hmac_key is None or size <= DOWNLOAD_TICKET_MIN_BYTES:
+        return None
+    issued_at = int(time.time()) if now is None else int(now)
+    payload = {
+        "uid": user_id,
+        "space": space,
+        "id": entry_id,
+        "seq": seq,
+        "exp": issued_at + DOWNLOAD_TICKET_TTL_SECONDS,
+    }
+    return signed_ticket.sign(payload, key=hmac_key, purpose=DRIVE_DOWNLOAD_TICKET_TYP)
+
+
+def with_drive_download_ticket(
+    link: dict[str, Any], *, principal: Any, space: str, entry_id: str, seq: int
+) -> dict[str, Any]:
+    """``link`` with a ``dl_token`` when a signed-in browser must fetch a large
+    file through the server. A computer's or an app's token never gets one."""
+    if link["signed"] or principal.auth != "session":
+        return link
+    token = issue_drive_download_ticket(
+        user_id=principal.user_id, space=space, entry_id=entry_id, seq=seq, size=link["size"]
+    )
+    return {**link, "dl_token": token} if token else link
+
+
+def verify_drive_download_ticket(token: str, *, now: int | None = None) -> dict[str, Any]:
+    """The claims of a Drive ticket; 401 when it is forged, expired or for another use."""
+    return _verified_payload(token, purpose=DRIVE_DOWNLOAD_TICKET_TYP, now=now)

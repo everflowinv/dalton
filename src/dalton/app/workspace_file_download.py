@@ -13,7 +13,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, Request, Response
 
 from src.dalton.company_identity import reject_company_system_auth
-from src.dalton.download_ticket import verify_download_ticket
+from src.dalton.download_ticket import verify_download_ticket, verify_drive_download_ticket
+from src.server.dependencies.principal import Principal
 from src.server.utils.api import (
     admit_caller,
     note_caller,
@@ -26,6 +27,13 @@ router = APIRouter(
 )
 
 
+async def _admit_ticket_holder(request: Request, user_id: str) -> None:
+    reject_company_system_auth(user_id)
+    refuse_holder_credential(user_id)
+    await admit_caller(request, user_id)
+    note_caller(request, user_id, "download_ticket")
+
+
 @router.get("/download")
 async def download_workspace_file_with_ticket(
     request: Request,
@@ -35,10 +43,7 @@ async def download_workspace_file_with_ticket(
     from src.server.app.workspace_files.crud import download_workspace_file
 
     claims = verify_download_ticket(dl_token)
-    reject_company_system_auth(claims.user_id)
-    refuse_holder_credential(claims.user_id)
-    await admit_caller(request, claims.user_id)
-    note_caller(request, claims.user_id, "download_ticket")
+    await _admit_ticket_holder(request, claims.user_id)
     return await download_workspace_file(
         workspace_id=claims.workspace_id,
         x_user_id=claims.user_id,
@@ -46,4 +51,26 @@ async def download_workspace_file_with_ticket(
         path=claims.path,
         attachment=True,
         backup_ok=claims.backup_ok,
+    )
+
+
+# Under ``/download`` so the log redaction of that path's query covers this one too.
+@router.get("/download/drive")
+async def download_drive_file_with_ticket(
+    request: Request,
+    dl_token: str = Query(default="", description="Short-lived HMAC download ticket."),
+) -> Response:
+    """Redeem a Drive ``dl_token`` and stream that version as an attachment."""
+    from src.server.app.drive import get_content
+
+    claims = verify_drive_download_ticket(dl_token)
+    await _admit_ticket_holder(request, claims["uid"])
+    return await get_content(
+        claims["space"],
+        request,
+        Principal(user_id=claims["uid"], auth="session"),
+        path=None,
+        id=claims["id"],
+        seq=claims["seq"],
+        download=True,
     )

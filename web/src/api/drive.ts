@@ -1,6 +1,7 @@
 import { api, ApiError, delay, type TransferProgress } from '@/api/client';
 import { apiErrorDetailMessage, apiErrorObject, apiErrorStatus } from '@/api/errors';
 import { DriveUploadFailed, getContentLink } from '@/api/driveUploads';
+import { driveTicketUrl } from '@/lib/dalton/driveTicketUrl'; // DALTON-HOOK(drive-download-ticket)
 import { authSessionCheck } from '@/lib/authResets';
 import { clickDownload, downloadBlob, imageUrl } from '@/lib/inertUrl';
 import {
@@ -437,6 +438,8 @@ export async function downloadFile(space: string, entry: DriveEntry, seq?: numbe
     clickDownload(link.url, entry.name);
     return;
   }
+  // DALTON-HOOK(drive-download-ticket): a large file streams to disk through a short-lived ticket
+  if (link.dl_token) return clickDownload(driveTicketUrl(link.dl_token), entry.name);
   // DALTON-HOOK(drive-store-reach): the link names the version found above, so a save
   // between the two requests does not change which one arrives.
   const res = await api.get<Blob>(link.url, { responseType: 'blob' });

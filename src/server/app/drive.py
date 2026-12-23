@@ -33,6 +33,7 @@ from src.config.cli import CLI_COMMAND
 from src.config.core import get_infrastructure_config
 from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-kill-switch)
 from src.server import runtime
+from src.dalton.download_ticket import with_drive_download_ticket  # DALTON-HOOK(drive-download-ticket)
 from src.dalton.drive_support import reachable_signed_url, sends_parts_to_store  # DALTON-HOOK(drive-store-reach)
 from src.server.app.drive_http import Errors, actor, asked_part, etag_of, http_error, receive
 from src.server.database import artifacts as artifacts_db
@@ -626,7 +627,7 @@ async def content_link(
     if url is None:
         query = urlencode({"id": entry.entry_id, "seq": seq or entry.head_seq, "download": "true"})
         url = f"{router.prefix}/{space}/content?{query}"
-    return {
+    link = {
         "url": url,
         "signed": signed,
         "expires_in": drive.LINK_TTL_S,
@@ -634,3 +635,5 @@ async def content_link(
         "sha256": found.sha256,
         "name": entry.name,
     }
+    # DALTON-HOOK(drive-download-ticket): a browser streams a large file to disk through the server
+    return with_drive_download_ticket(link, principal=principal, space=space, entry_id=entry.entry_id, seq=seq or entry.head_seq)
