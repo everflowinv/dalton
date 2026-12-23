@@ -23,6 +23,20 @@ from src.server.services.llm import user_models
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.turn_runtime import TurnRoute
 
+
+@pytest.fixture(autouse=True)
+def _one_sender(monkeypatch):
+    """The run asks the thread's row who has spoken in it; here only its owner has."""
+    from src.dalton import sharing_hooks
+    from src.server.database import conversation
+
+    monkeypatch.setattr(
+        conversation, "get_thread_auth_meta", create_autospec(conversation.get_thread_auth_meta, return_value=None)
+    )
+    monkeypatch.setattr(
+        sharing_hooks, "checks_thread_senders", create_autospec(sharing_hooks.checks_thread_senders, return_value=False)
+    )
+
 USER = "user-exec-1"
 WS = "11111111-1111-4111-8111-111111111111"
 THREAD = "22222222-2222-4222-8222-222222222222"
@@ -60,7 +74,7 @@ async def test_executor_first_turn_passes_effort_and_stamps_two_state_metadata(m
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
@@ -829,7 +843,7 @@ async def test_executor_restart_redispatch_preserves_recorded_first_turn_effort_
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
@@ -909,7 +923,7 @@ async def test_executor_ignores_stale_effort_on_builtin_antigravity_but_keeps_cu
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=USER)),
     )
