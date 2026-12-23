@@ -65,12 +65,9 @@ def _wire_tiers(
 
     async def _get_sharing(ws_id: str, *, conn: Any = None) -> dict[str, Any]:
         is_shared = bool(shared_map.get(ws_id, False))
-        level = "rw" if is_shared else "hidden"
         return {
             "workspace_id": ws_id,
             "shared": is_shared,
-            "cos_access": level,
-            "web_access": level,
             "updated_by": None,
             "updated_at": None,
         }
@@ -270,7 +267,7 @@ class TestSingleSwitchAdmissionMatrix:
         assert exc_ext.value.status_code == 404
 
 
-class TestSharingStorageAndDualWrite:
+class TestSharingStorage:
     @pytest.mark.asyncio
     async def test_get_workspace_sharing_reads_only_shared_column(
         self,
@@ -292,39 +289,22 @@ class TestSharingStorageAndDualWrite:
 
         res = await dalton_sharing.get_workspace_sharing("ws-1")
         assert res["shared"] is True
-        assert res["web_access"] == "rw"
-        assert res["cos_access"] == "rw"
+        assert set(res.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
         sql = executed[0][0]
-        assert "shared" in sql
-        assert "cos_access" not in sql
-        assert "web_access" not in sql
+        assert "SELECT workspace_id, shared, updated_by, updated_at" in sql
 
         # Missing row defaults to shared=False
         cur.fetchone.return_value = None
         missing = await dalton_sharing.get_workspace_sharing("ws-missing")
         assert missing["shared"] is False
-        assert missing["web_access"] == "hidden"
-        assert missing["cos_access"] == "hidden"
+        assert set(missing.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "kwargs,expected_shared,expected_legacy",
-        [
-            ({"shared": True}, True, "rw"),
-            ({"shared": False}, False, "hidden"),
-            ({"web_access": "rw"}, True, "rw"),
-            ({"web_access": "hidden"}, False, "hidden"),
-            ({"web_access": "ro"}, False, "hidden"),
-            ({"cos_access": "rw"}, False, "hidden"),
-            ({"cos_access": "hidden"}, False, "hidden"),
-        ],
-    )
-    async def test_upsert_workspace_sharing_dual_writes_legacy_columns(
+    @pytest.mark.parametrize("expected_shared", [True, False])
+    async def test_upsert_workspace_sharing_writes_shared_only(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        kwargs: dict[str, Any],
         expected_shared: bool,
-        expected_legacy: str,
     ) -> None:
         executed: list[tuple[str, Any]] = []
 
@@ -341,14 +321,13 @@ class TestSharingStorageAndDualWrite:
         monkeypatch.setattr(dalton_sharing, "get_db_connection", get_conn)
 
         res = await dalton_sharing.upsert_workspace_sharing(
-            "ws-1", updated_by="u-owner", **kwargs
+            "ws-1", shared=expected_shared, updated_by="u-owner"
         )
         assert res["shared"] is expected_shared
-        assert res["web_access"] == expected_legacy
-        assert res["cos_access"] == expected_legacy
+        assert set(res.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
         _, params = executed[0]
-        # (ws_id, cos_access, web_access, shared, updated_by)
-        assert params == ("ws-1", expected_legacy, expected_legacy, expected_shared, "u-owner")
+        # (ws_id, shared, updated_by)
+        assert params == ("ws-1", expected_shared, "u-owner")
 
 
 class TestPersonalGuardAndRouter:

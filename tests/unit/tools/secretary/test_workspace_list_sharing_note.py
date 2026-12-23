@@ -76,7 +76,7 @@ async def test_colleague_workspaces_come_with_read_only_note(
     _install_list_seams(
         monkeypatch,
         colleague_workspaces=[
-            {"workspace_id": "ws-colleague", "name": "RW 实验仓", "shared": True, "cos_access": "rw"}
+            {"workspace_id": "ws-colleague", "name": "RW 实验仓", "shared": True}
         ],
     )
     payload = _payload(await workspaces_list("u-1", "tc-1"))

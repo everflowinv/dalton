@@ -1040,7 +1040,7 @@ settings:
       - cap_usd
 
   - key: dalton.workspace.sharing
-    stored_in: dalton_workspace_sharing（shared；保存时双写旧列以兼容回退，后续迁移清理）
+    stored_in: dalton_workspace_sharing（shared）
     web_entry: 对应工作区对话列表顶部 → 共享设置 → 与同事共享开关
     cos: excluded:工作区共享开关由工作区主人或管理员在网页端操作
     profiles: [everflow]

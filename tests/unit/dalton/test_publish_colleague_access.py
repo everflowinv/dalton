@@ -87,14 +87,12 @@ def _pm_workspace() -> dict[str, Any]:
 def _install_real_access_chain(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    cos_access: str = "rw",
+    shared: bool = True,
 ) -> dict[str, Any]:
     """Drive the REAL ``verify_workspace_access`` -> ``require_workspace_access``
     chain against a PM-owned workspace row and a mutable sharing row.
 
-    Dispatch is off so the workspace sharing row (not the owner's user-level
-    cos switch) decides colleague access; the returned holder lets one test
-    flip ``cos_access`` between scenarios.
+    The returned holder lets one test flip ``shared`` between scenarios.
     """
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
@@ -129,9 +127,7 @@ def _install_real_access_chain(
 
     holder: dict[str, Any] = {
         "workspace_id": WS_ID,
-        "shared": cos_access != "hidden",
-        "cos_access": cos_access,
-        "web_access": "hidden",
+        "shared": bool(shared),
         "updated_by": None,
         "updated_at": None,
     }
@@ -215,7 +211,7 @@ async def test_check_draft_access_matrix_owner_rw_ro_outsider(
     outsider are refused by the real sharing chain (403)."""
     from src.dalton.publish import service as publish_svc
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="rw")
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     _install_check_draft_stubs(monkeypatch)
     backend = _memory_backend({"drafts/meta.md": DRAFT})
 
@@ -238,7 +234,6 @@ async def test_check_draft_access_matrix_owner_rw_ro_outsider(
     assert rw_res["ok"] is True, rw_res
 
     holder["shared"] = False
-    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await publish_svc.run_check_draft(
             workspace_id=WS_ID,
@@ -268,7 +263,7 @@ async def test_check_language_access_matrix_owner_rw_ro_outsider(
     an outsider are refused by the real sharing chain (403)."""
     from src.dalton.publish import language as language_mod
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="rw")
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     sentinel = {"ok": True, "message": "locked-body-ran"}
     monkeypatch.setattr(
         language_mod,
@@ -301,7 +296,6 @@ async def test_check_language_access_matrix_owner_rw_ro_outsider(
     )
 
     holder["shared"] = False
-    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await language_mod.run_check_language(
             workspace_id=WS_ID,
@@ -332,7 +326,7 @@ async def test_run_publish_access_matrix_owner_rw_ro_outsider(
     are refused by the real sharing chain (403)."""
     from src.dalton.publish import service as publish_svc
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="rw")
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     backend = _memory_backend()  # no draft file on purpose
 
     for uid in (PM_USER_ID, COLLEAGUE_USER_ID):
@@ -352,7 +346,6 @@ async def test_run_publish_access_matrix_owner_rw_ro_outsider(
         assert "Draft file not found" in res["message"]
 
     holder["shared"] = False
-    holder["cos_access"] = "hidden"
     with pytest.raises(HTTPException) as exc_ro:
         await publish_svc.run_publish(
             user_id=COLLEAGUE_USER_ID,
@@ -411,7 +404,7 @@ async def _install_publish_state_stubs(
     from src.dalton.publish.review import ReviewResult, ReviewVerdict
     from src.server.database import conversation as conv_db
 
-    _install_real_access_chain(monkeypatch, cos_access="rw")
+    _install_real_access_chain(monkeypatch, shared=True)
 
     calls: dict[str, Any] = {
         "get_or_create": {},
@@ -1043,8 +1036,7 @@ async def test_auto_tracking_refusal_names_owner_only_rule(
         build_director_tools,
     )
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="rw")
-    holder["web_access"] = "ro"
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     assert holder  # rw colleague is still not enough: tracking is owner-only
 
     cos_tool = {
@@ -1118,8 +1110,7 @@ async def test_tracking_status_open_to_read_colleague_reported_for_owner(
     import src.dalton.tools.director_tools as dt_mod
     from src.dalton.tools.director_tools import build_director_tools
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="ro")
-    holder["web_access"] = "ro"
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     assert holder
 
     analyst_tool = {
@@ -1167,8 +1158,7 @@ async def test_tracking_by_ticker_refuses_colleague_with_owner_reason(
         build_director_tools,
     )
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="ro")
-    holder["web_access"] = "ro"
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     assert holder
 
     # The caller-scoped resolver sees nothing (PM's workspace); the any-owner
@@ -1237,8 +1227,7 @@ async def test_system_jobs_owner_only_wording_and_toggle_conversion(
         build_director_tools,
     )
 
-    holder = _install_real_access_chain(monkeypatch, cos_access="rw")
-    holder["web_access"] = "ro"
+    holder = _install_real_access_chain(monkeypatch, shared=True)
     assert holder
 
     tools = {t.name: t for t in build_director_tools(role="analyst")}
@@ -1723,7 +1712,7 @@ async def test_any_owner_ticker_resolution_requires_readable_workspace(
         )
 
     # External member: candidate exists but the caller is off-roster.
-    _install_real_access_chain(monkeypatch, cos_access="rw")
+    _install_real_access_chain(monkeypatch, shared=True)
     _fake_ticker_candidate_conn(monkeypatch)
     import src.dalton.tools.director_tools as dt_mod
 
@@ -1738,7 +1727,7 @@ async def test_any_owner_ticker_resolution_requires_readable_workspace(
     assert outsider["error"] == "workspace_not_found"
 
     # Readable-in-principle colleague with the workspace hidden on cos.
-    holder = _install_real_access_chain(monkeypatch, cos_access="hidden")
+    holder = _install_real_access_chain(monkeypatch, shared=False)
     _fake_ticker_candidate_conn(monkeypatch)
     hidden_raw = await _invoke_ticker_enable(COLLEAGUE_USER_ID)
     hidden = json.loads(hidden_raw)
@@ -1748,8 +1737,6 @@ async def test_any_owner_ticker_resolution_requires_readable_workspace(
     # ro colleague: the candidate IS readable, so it resolves — and the
     # owner-only wording is then the (correct) refusal for enable.
     holder["shared"] = True
-    holder["cos_access"] = "rw"
-    holder["web_access"] = "rw"
     _fake_ticker_candidate_conn(monkeypatch)
     with pytest.raises(HTTPException) as exc_ro:
         await _invoke_ticker_enable(COLLEAGUE_USER_ID)
@@ -1963,12 +1950,9 @@ def _two_same_ticker_workspaces(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     async def _sharing(workspace_id: str, *, conn: Any = None) -> dict[str, Any]:
-        level = "hidden" if str(workspace_id) == WS_HIDDEN_ID else "rw"
         return {
             "workspace_id": workspace_id,
-            "shared": level != "hidden",
-            "cos_access": level,
-            "web_access": level,
+            "shared": str(workspace_id) != WS_HIDDEN_ID,
             "updated_by": None,
             "updated_at": None,
         }
@@ -1993,7 +1977,7 @@ async def test_system_jobs_status_reported_for_owner_across_branches(
     import src.dalton.tools.director_tools as dt_mod
     from src.dalton.tools.director_tools import build_director_tools
 
-    _install_real_access_chain(monkeypatch, cos_access="ro")
+    _install_real_access_chain(monkeypatch, shared=True)
     _two_same_ticker_workspaces(monkeypatch)
 
     tools = {t.name: t for t in build_director_tools(role="analyst")}
@@ -2075,7 +2059,7 @@ async def test_system_jobs_owner_ws_resolution_never_leaks_unreadable(
     import src.dalton.tools.director_tools as dt_mod
     from src.dalton.tools.director_tools import build_director_tools
 
-    _install_real_access_chain(monkeypatch, cos_access="ro")
+    _install_real_access_chain(monkeypatch, shared=True)
     _two_same_ticker_workspaces(monkeypatch)
 
     cos_jobs = {
@@ -2195,7 +2179,7 @@ async def test_sector_resolution_skips_unreadable_candidates(
     import src.dalton.tools.director_tools as dt_mod
     from src.dalton.tools.director_tools import _resolve_system_job_owner_ws
 
-    _install_real_access_chain(monkeypatch, cos_access="ro")
+    _install_real_access_chain(monkeypatch, shared=True)
     _two_same_ticker_workspaces(monkeypatch)
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "true")
     monkeypatch.setattr(

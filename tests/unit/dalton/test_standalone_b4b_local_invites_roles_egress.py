@@ -1487,7 +1487,7 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
     assert "u-private-2" not in by_unit
     assert by_unit["u-rw-3"]["can_unbind"] is True
     assert by_unit["u-rw-3"]["can_archive"] is True
-    # External-owned bound unit is never writable by colleagues even when web_access=rw
+    # External-owned bound unit is never writable by colleagues even when shared=True
     assert by_unit["u-ext-4"]["can_unbind"] is False
     assert by_unit["u-ext-4"]["can_archive"] is False
 

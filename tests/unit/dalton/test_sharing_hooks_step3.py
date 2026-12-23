@@ -180,7 +180,7 @@ async def test_full_upload_route_rejected_after_sharing_turned_off(
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"shared": True, "web_access": "rw", "cos_access": "rw"},
+            return_value={"shared": True},
         ),
     )
 
@@ -311,13 +311,12 @@ async def test_full_delete_route_local_sharing_on(
         "classify_owner_tier",
         create_autospec(dalton_sharing.classify_owner_tier, return_value="internal"),
     )
-    level = "rw" if shared else "hidden"
     monkeypatch.setattr(
         dalton_sharing,
         "get_workspace_sharing",
         create_autospec(
             dalton_sharing.get_workspace_sharing,
-            return_value={"shared": shared, "web_access": level, "cos_access": level},
+            return_value={"shared": shared},
         ),
     )
     monkeypatch.setattr(

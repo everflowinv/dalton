@@ -1344,7 +1344,7 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     # --- Under shared=False ---
     ws_sharing_spy = create_autospec(
         dalton_sharing.get_workspace_sharing,
-        return_value={"shared": False, "web_access": "hidden", "cos_access": "hidden"},
+        return_value={"shared": False},
     )
     monkeypatch.setattr(dalton_sharing, "get_workspace_sharing", ws_sharing_spy)
 
@@ -1373,7 +1373,7 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
     )
 
     # --- Under shared=True ---
-    ws_sharing_spy.return_value = {"shared": True, "web_access": "rw", "cos_access": "rw"}
+    ws_sharing_spy.return_value = {"shared": True}
 
     # Caller 1 (under shared=True): Non-owner colleague C admitted to continue asking (Step 2a)
     assert (
@@ -1647,8 +1647,7 @@ async def test_workspace_settings_and_sharing_two_phase_verification(
             dalton_sharing.get_workspace_sharing,
             return_value={
                 "workspace_id": WS_ID,
-                "cos_access": "ro",
-                "web_access": "ro",
+                "shared": False,
                 "updated_by": None,
                 "updated_at": None,
             },
@@ -1727,8 +1726,8 @@ async def test_external_owner_workspace_settings_hidden_when_colleague_sharing_d
     caller_tier: str,
 ) -> None:
     """When colleague_sharing is off, non-owner GET/PUT /workspaces/{id}/settings on an
-    external-owned workspace with stored web_access='ro' must both return 404 (matching
-    /sharing); when colleague_sharing is on, existing 200 GET / 403 PUT behavior is kept.
+    external-owned workspace with stored shared=True must both return 404 (matching
+    /sharing); when it is on, the external owner still hides the workspace.
     """
     monkeypatch.setattr(app_settings, "HOST_MODE", "oss")
     monkeypatch.setenv("DALTON_AUTH_MODE", auth_mode)
@@ -1769,8 +1768,7 @@ async def test_external_owner_workspace_settings_hidden_when_colleague_sharing_d
         dalton_sharing.get_workspace_sharing,
         return_value={
             "workspace_id": WS_ID,
-            "cos_access": "hidden",
-            "web_access": "ro",
+            "shared": True,
             "updated_by": "ext-owner",
             "updated_at": None,
         },

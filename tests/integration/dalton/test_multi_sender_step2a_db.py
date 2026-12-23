@@ -113,8 +113,8 @@ async def test_multi_sender_step2a_real_postgres(
         )
         await conn.execute(
             """
-            INSERT INTO dalton_workspace_sharing (workspace_id, cos_access, web_access, shared)
-            VALUES (%s, 'rw', 'rw', TRUE)
+            INSERT INTO dalton_workspace_sharing (workspace_id, shared)
+            VALUES (%s, TRUE)
             """,
             (ws_owner,),
         )
@@ -284,7 +284,7 @@ async def test_multi_sender_step2a_real_postgres(
     # Revoke sharing -> colleague denied 404, owner allowed, checks_senders stays True
     async with await psycopg.AsyncConnection.connect(test_db_uri, autocommit=True) as conn:
         await conn.execute(
-            "UPDATE dalton_workspace_sharing SET shared = FALSE, web_access = 'hidden', cos_access = 'hidden' WHERE workspace_id = %s",
+            "UPDATE dalton_workspace_sharing SET shared = FALSE WHERE workspace_id = %s",
             (ws_owner,),
         )
     with pytest.raises(HTTPException) as exc_revoked:

@@ -533,8 +533,6 @@ async def test_colleague_fork_succeeds_with_single_connection_pool(
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
         "shared": True,
-        "cos_access": "rw",
-        "web_access": "rw",
         "updated_by": OWNER_ID,
         "updated_at": None,
     }
@@ -942,8 +940,6 @@ async def test_colleague_fork_task_resume_succeeds_with_single_connection_pool(
     sharing_row = {
         "workspace_id": WORKSPACE_ID,
         "shared": True,
-        "cos_access": "rw",
-        "web_access": "rw",
         "updated_by": OWNER_ID,
         "updated_at": None,
     }

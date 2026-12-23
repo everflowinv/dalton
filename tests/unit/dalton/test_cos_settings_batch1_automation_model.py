@@ -1975,7 +1975,7 @@ async def test_in_tx_coverage_unit_rechecks_web_access_for_pm_and_non_owner_lead
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Decision 3: coverage-unit in-tx auth rechecks web read for PM and web write for non-owner
-    lead analyst, refusing if workspace owner flipped web_access to hidden before the lock."""
+    lead analyst, refusing if workspace owner flipped shared to False before the lock."""
     from src.dalton import access_tiers, sharing as sharing_mod
     from src.dalton.database import coverage_units as units_db
 
@@ -2021,7 +2021,7 @@ async def test_in_tx_coverage_unit_rechecks_web_access_for_pm_and_non_owner_lead
     )
 
     orig_check_admin = schedule_mod._check_active_admin_in_tx
-    # (a) PM editing unit automation when owner switched web_access to hidden -> refused with web/read check
+    # (a) PM editing unit automation when owner switched shared to False -> refused with web/read check
     monkeypatch.setattr(
         schedule_mod,
         "_check_active_admin_in_tx",
@@ -2799,7 +2799,7 @@ async def test_pause_and_resume_recheck_workspace_web_access_in_tx(
             create_autospec(orig_update, side_effect=_run_reconciler),
         )
 
-        # (a) PM: entry passed web/read, then owner flipped web_access to hidden before lock
+        # (a) PM: entry passed web/read, then owner flipped shared to False before lock
         monkeypatch.setattr("src.dalton.autonomy.system_jobs.is_pm_user", lambda uid: uid == PM)
         res_pm = await schedule_mod.schedule_dalton_automation_helper(
             "dalton-nvda-watch",

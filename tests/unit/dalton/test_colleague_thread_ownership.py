@@ -112,12 +112,9 @@ def _setup_internal_team(
     ) -> dict[str, Any]:
         val = web_map.get(workspace_id, "rw")
         is_shared = val == "rw"
-        level = "rw" if is_shared else "hidden"
         return {
             "workspace_id": workspace_id,
             "shared": is_shared,
-            "cos_access": level,
-            "web_access": level,
             "updated_by": None,
             "updated_at": None,
         }

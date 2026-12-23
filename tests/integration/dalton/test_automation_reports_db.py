@@ -292,8 +292,8 @@ async def _seed(pool: AsyncConnectionPool, world: World, metadata: dict[str, Any
             await cur.execute(
                 """
                 INSERT INTO dalton_workspace_sharing
-                    (workspace_id, cos_access, web_access, updated_by)
-                VALUES (%s::uuid, 'rw', 'rw', %s)
+                    (workspace_id, shared, updated_by)
+                VALUES (%s::uuid, TRUE, %s)
                 """,
                 (world.workspace_id, world.owner),
             )
