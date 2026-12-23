@@ -615,11 +615,11 @@ describe('useCapabilities status, capabilityState and saved answer', () => {
     expect(window.localStorage.getItem('dalton.capabilities.fpNew')).not.toBeNull();
   });
 
-  it('exposes computerCliTokensEnabled as fail-closed when missing and true only when explicitly enabled', async () => {
+  it('exposes computer_cli capability as fail-closed when missing and true only when explicitly enabled', async () => {
     vi.stubEnv('VITE_DALTON_UI', 'true');
     vi.stubEnv('VITE_DALTON_PROFILE', 'everflow');
     vi.resetModules();
-    // Missing field (e.g. old cache or server response without computer_cli_tokens) fails closed.
+    // Missing capability (e.g. old cache or server response without computer_cli) fails closed.
     mockApiGet.mockResolvedValue({
       data: {
         profile: 'everflow',
@@ -633,7 +633,7 @@ describe('useCapabilities status, capabilityState and saved answer', () => {
       return (
         <>
           <span data-testid="cli-status">{caps.status}</span>
-          <span data-testid="cli-flag">{String(caps.computerCliTokensEnabled)}</span>
+          <span data-testid="cli-flag">{String(caps.hasCapability('computer_cli'))}</span>
         </>
       );
     }
@@ -641,17 +641,16 @@ describe('useCapabilities status, capabilityState and saved answer', () => {
     // Loading with nothing cached -> false (fail-closed)
     expect(screen.getByTestId('cli-flag')).toHaveTextContent('false');
     await waitFor(() => expect(screen.getByTestId('cli-status')).toHaveTextContent('ready'));
-    // Field absent in response -> still false
+    // Capability absent in response -> still false
     expect(screen.getByTestId('cli-flag')).toHaveTextContent('false');
     first.unmount();
 
-    // Explicit true in response -> true
+    // Explicit capability in response -> true
     mockApiGet.mockResolvedValue({
       data: {
         profile: 'everflow',
-        capabilities: [],
+        capabilities: ['computer_cli'],
         fingerprint: 'fpCliOn',
-        computer_cli_tokens: true,
       },
     } as Awaited<ReturnType<typeof api.get>>);
     render(<CliProbe />, { wrapper: createWrapper() });

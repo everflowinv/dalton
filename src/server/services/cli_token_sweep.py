@@ -55,15 +55,12 @@ class CliTokenSweeper:
         cls._instance = None
 
     def start(self) -> None:
-        from src.dalton.settings import is_computer_cli_tokens_enabled
+        from src.dalton.computer_cli_guard import is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
-        # DALTON-HOOK(computer-cli-tokens-off): with the switch off (Dalton's
-        # default, sync3 B9) the sweep loop never starts, so no worker claims
-        # a row or prunes call records. A flip on takes effect at restart.
-        if not is_computer_cli_tokens_enabled():
-            logger.info(
-                "[CliTokenSweeper] not started (dalton.computer_cli_tokens.enabled=false)"
-            )
+        # DALTON-HOOK(computer-cli-guard): single capability gate; sweep loop
+        # never starts while COMPUTER_CLI is off.
+        if not is_computer_cli_enabled():
+            logger.info("[CliTokenSweeper] not started (COMPUTER_CLI capability disabled)")
             return
         if self._loop_task is not None and not self._loop_task.done():
             return
@@ -101,14 +98,11 @@ class CliTokenSweeper:
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many sandboxes took a fresh token."""
-        from src.dalton.settings import is_computer_cli_tokens_enabled
+        from src.dalton.computer_cli_guard import is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
-        # DALTON-HOOK(computer-cli-tokens-off): first line, ahead of
-        # ``_prune_calls`` and ``claim_due`` — a claim would stamp
-        # ``attempted_at`` and the prune would touch ``computer_cli_calls``,
-        # so a disabled deployment must reach neither (sync3 B9). This also
-        # stops an already-started loop the moment the switch goes off.
-        if not is_computer_cli_tokens_enabled():
+        # DALTON-HOOK(computer-cli-guard): single capability gate ahead of
+        # ``_prune_calls`` and ``claim_due``.
+        if not is_computer_cli_enabled():
             return 0
 
         from src.server.database import computer_cli_tokens as db

@@ -69,6 +69,7 @@ def _make_agent_config(
     cfg.user_skill_dir = None
     cfg.disabled_skills = ()
     cfg.llm_definition = None
+    cfg.turn_cli_available = False
     cfg.claude_code_admitted = None
     cfg.claude_code = False
     sub_cfg = create_autospec(SubagentsConfig, instance=True)

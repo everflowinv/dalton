@@ -99,6 +99,7 @@ async def test_research_writing_prompt_switch_on_and_off(
     fake_config.prompt_guidance_for_role.return_value = "detailed"
     fake_config.feature_enabled.return_value = False
     fake_config.client_for_role.return_value = None
+    fake_config.turn_cli_available = False
 
     all_defs = _dalton_subagent_definitions()
 

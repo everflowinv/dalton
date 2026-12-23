@@ -1971,11 +1971,16 @@ def should_omit_agent_messages_tool(
     workspace_owner_id: str | None,
     owner_id: str | None = None,
 ) -> bool:
-    """Return True iff ``tool_set_name`` is ``agent_messages`` on a colleague turn."""
-    return tool_set_name == "agent_messages" and is_colleague_workspace_turn(
-        shared=not own_data,
-        sender_id=sender_id,
-        workspace_owner_id=workspace_owner_id or owner_id,
+    """Return True for ``agent_messages`` on a colleague's turn or a company job, neither of which has ``la``."""
+    from src.dalton.company_identity import is_company_system_user
+
+    return tool_set_name == "agent_messages" and (
+        is_company_system_user(sender_id)
+        or is_colleague_workspace_turn(
+            shared=not own_data,
+            sender_id=sender_id,
+            workspace_owner_id=workspace_owner_id or owner_id,
+        )
     )
 
 

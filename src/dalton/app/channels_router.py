@@ -592,6 +592,7 @@ class ForwardReplyRequest(BaseModel):
     response_id: UUID
     platform: str
     request_id: UUID
+    fresh_eyes_id: UUID | None = None
 
     @field_validator("platform")
     @classmethod
@@ -2410,6 +2411,7 @@ async def web_forward_reply_endpoint(
         response_id=str(body.response_id),
         platform=body.platform,
         request_id=str(body.request_id),
+        fresh_eyes_id=str(body.fresh_eyes_id) if body.fresh_eyes_id is not None else None,
     )
     return JSONResponse(status_code=status_code, content=payload)
 

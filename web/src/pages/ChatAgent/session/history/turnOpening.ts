@@ -339,6 +339,7 @@ export function handleHistoryUserMessage({
     reasoningProcesses: {},
     toolCallProcesses: {},
     ...(turnModel && { turnModel }),
+    ...(runId ? { runId } : {}), // DALTON-HOOK(fresh-eyes)
     ...(opensHidden ? { hiddenOpener: true } : {}),
     ...(resumesPause ? { resumesPause: true } : {}),
     ...(postedNothing !== undefined ? { postedNothing } : {}),

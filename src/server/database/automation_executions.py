@@ -1186,6 +1186,7 @@ async def list_executions(
     scope: Optional[str] = None,
     computer_id: Optional[str] = None,  # DALTON-HOOK(history-computer-scope)
     conn: Any = None,  # DALTON-HOOK(watchlist)
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> tuple[List[Dict[str, Any]], bool]:
     """A page of a user's executions newest first, narrowed to one
     automation, thread, status or wait reason when given, and whether more
@@ -1230,6 +1231,13 @@ async def list_executions(
     if scope is not None:
         task_where_parts.append("a.scope = %s")
         task_params.append(scope)
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration executions before pagination
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_automation_sql, computer_token_execution_thread_sql
+        task_where_parts.append(computer_token_automation_sql("a", "%s"))
+        task_params.extend([user_id, user_id, user_id])
+        exec_where_parts.append(computer_token_execution_thread_sql("e", "%s"))
+        exec_params.extend([user_id, user_id])
     where_parts = [*task_where_parts, *exec_where_parts]
     params = [*task_params, *exec_params]
     where_clause = " AND ".join(where_parts)

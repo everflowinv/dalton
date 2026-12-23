@@ -8117,6 +8117,7 @@ class TestR12AllowlistSourceAndPluginOverrideValidation:
             claude_code_pins=None,
             compaction=SimpleNamespace(profile="default"),
             llm_client=team_client,
+            turn_cli_available=False,
         )
         monkeypatch.setattr(
             task_model_mod,

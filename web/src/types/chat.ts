@@ -858,6 +858,8 @@ export type AssistantMessage = {
   isHistory?: boolean;
   /** The backend turn this bubble belongs to (see UserMessage.turnIndex). */
   turnIndex?: number;
+  /** The backend response/run id assigned to this live turn's bubbles. */
+  runId?: string; // DALTON-HOOK(fresh-eyes)
   /** The bubble a reconnect's bubble continues: where the same run's stream
    *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
   continues?: string;

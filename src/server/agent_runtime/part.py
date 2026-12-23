@@ -127,7 +127,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         )
     elif build.own_data:
         messaging = build_messaging_tools(build.role, computers=build.computers)
-        free = tuple(tool.name for tool in messaging if tool.name == "list_message_targets")  # DALTON-HOOK(message-targets-tool)
+        free = ()
     if messaging is not None:
         sets.append(
             ToolSet(
@@ -188,15 +188,14 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         from src.server.services.turn_origin import message_agent_bound
 
         if message_agent_bound(own_data=build.own_data):
-            from src.dalton.messaging_targets import agent_message_tools  # DALTON-HOOK(message-agents-tool)
             from src.tools.agent_messages.tool import build_message_agent_tool
 
-            tools = agent_message_tools(build_message_agent_tool(build.role))
+            tool = build_message_agent_tool(build.role)
             sets.append(
                 ToolSet(
                     name="agent_messages",
-                    tools=tools,
-                    free_of_computer=tuple(tool.name for tool in tools),
+                    tools=(tool,),
+                    free_of_computer=(tool.name,),
                     main_only=True,
                     place=AFTER_PLAN,
                 )
@@ -205,7 +204,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     # goes to a workspace, never to a subagent of its own.
     if build.role == "chief_of_staff":
         from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
-        # DALTON-HOOK(computer-cli-tokens-off): rewrite delegate_to_analyst handle wording when la CLI is off.
+        # DALTON-HOOK(cos-settings-tools): keep delegate_to_analyst handle wording on agent_output / manage_threads.
         from src.dalton.thread_handles import chief_of_staff_tools
 
         sets.append(

@@ -904,6 +904,7 @@ def _make_ptc_agent_config(model_name: str):
     cfg.llm_definition = None
     cfg.claude_code_admitted = None
     cfg.claude_code = False
+    cfg.turn_cli_available = False
     sub_cfg = create_autospec(AgentConfig, instance=True)
     sub_cfg.enabled = False
     cfg.subagents = sub_cfg

@@ -9,6 +9,7 @@ export interface ForwardReplyRequest {
   response_id: string;
   platform: ForwardReplyPlatform;
   request_id: string;
+  fresh_eyes_id?: string;
 }
 
 export interface ForwardReplyResponse {

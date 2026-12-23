@@ -137,6 +137,7 @@ async def test_list_and_detail_bind_reach_before_the_existing_predicates(db):
         *expected_reach,
         "auto-1",
         "user-1",
+        *("user-1",) * 3,  # computer_token_automation_sql
     )
 
 
@@ -163,11 +164,13 @@ async def test_scoped_list_keeps_owner_filters_and_reaches_last_execution(db):
     assert "automations.workspace_id <> %s::uuid" in page_sql
     for alias in ("u", "c", "n"):
         _assert_reached_probe(page_sql, alias, "automations")
-    assert count_params == ("user-1", "personal", home_id, "comp-b", "active")
+    guard = ("user-1",) * 3  # computer_token_automation_sql
+    assert count_params == ("user-1", "personal", *guard, home_id, "comp-b", "active")
     assert page_params == (
         *expected_reach,
         "user-1",
         "personal",
+        *guard,
         home_id,
         "comp-b",
         "active",
@@ -225,7 +228,10 @@ def _build_sqlite_history_world() -> tuple[sqlite3.Connection, dict[str, str]]:
             trigger_type TEXT NOT NULL,
             workspace_id TEXT,
             scope TEXT NOT NULL,
-            deleted_at TEXT
+            deleted_at TEXT,
+            -- read by the computer-token predicates
+            conversation_thread_id TEXT,
+            metadata TEXT NOT NULL DEFAULT '{}'
         );
         CREATE INDEX idx_automations_user_id
             ON automations(user_id);
@@ -236,7 +242,8 @@ def _build_sqlite_history_world() -> tuple[sqlite3.Connection, dict[str, str]]:
         CREATE TABLE conversation_threads (
             conversation_thread_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
-            user_id TEXT
+            user_id TEXT,
+            has_personal_integration_data INTEGER
         );
         CREATE INDEX idx_conversation_threads_workspace
             ON conversation_threads(workspace_id);
@@ -385,7 +392,7 @@ def _sqlite_async_db(sq: sqlite3.Connection):
 
     async def _execute(sql: str, params=()):
         nonlocal last_rows
-        sqlite_sql = sql.replace("::uuid", "").replace("%s", "?")
+        sqlite_sql = sql.replace("::uuid", "").replace("::text", "").replace("%s", "?")
         executed.append((sqlite_sql, tuple(params)))
         sq_cur = sq.execute(sqlite_sql, tuple(params))
         last_rows = [dict(row) for row in sq_cur.fetchall()]
@@ -417,7 +424,7 @@ def _run_detail_probe_sqlite(
 ) -> str | None:
     probe_sql = auto_db._reached_execution_probe("automations", "n", "").replace(
         "::uuid", ""
-    ).replace("%s", "?")
+    ).replace("::text", "").replace("%s", "?")
     home_id = get_home_workspace_id(user_id)
     row = sq.execute(
         f"SELECT {probe_sql} AS last_exec_id "
@@ -880,6 +887,7 @@ async def test_detail_last_execution_probe_uses_same_computer_ownership_rules():
             *auto_db._last_execution_computer_params(ids["owner"], ids["comp_b"]),
             ids["auto_a"],
             ids["owner"],
+            *(ids["owner"],) * 3,  # computer_token_automation_sql
         )
 
         # 2. Execute the real generated probe SQL in SQLite for each scenario.
@@ -980,7 +988,7 @@ def _run_full_last_execution_probe_sqlite(
         f"SELECT COALESCE({unsettled}, {eligible}, {newest}) AS last_exec_id "
         "FROM automations "
         "WHERE automation_id = ? AND user_id = ? AND deleted_at IS NULL"
-    ).replace("::uuid", "").replace("%s", "?")
+    ).replace("::uuid", "").replace("::text", "").replace("%s", "?")
     params = (*auto_db._last_execution_computer_params(user_id, computer_id), automation_id, user_id)
     row = sq.execute(sql, params).fetchone()
     return None if row is None else row["last_exec_id"]
@@ -1007,7 +1015,6 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         ALTER TABLE conversation_threads ADD COLUMN fast_mode INTEGER DEFAULT 0;
         ALTER TABLE conversation_threads ADD COLUMN title TEXT;
         ALTER TABLE conversation_threads ADD COLUMN created_at TEXT;
-        ALTER TABLE conversation_threads ADD COLUMN has_personal_integration_data INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE conversation_threads ADD COLUMN bot_id TEXT;
         ALTER TABLE conversation_threads ADD COLUMN bot_role TEXT;
         ALTER TABLE conversation_threads ADD COLUMN group_chat INTEGER NOT NULL DEFAULT 0;
@@ -1180,9 +1187,10 @@ async def test_soft_deleted_workspace_thread_excluded_from_computer_scope_and_wo
         assert comp_b_by_id[exec_deleted_colleague_ws]["workspace_id"] == ids["ws_b1"]
         assert session_by_id[exec_deleted_ws]["workspace_id"] == ids["ws_b1"]
         assert session_by_id[exec_deleted_colleague_ws]["workspace_id"] == ids["ws_b1"]
-        # Detail/list last_execution probe on comp_a ignores deleted ws_a1; comp_b picks newest via ws_b1.
+        # Detail/list last_execution probe on comp_a ignores deleted ws_a1; comp_b picks the newest run
+        # outside a colleague's workspace, which a computer token never reads.
         assert _run_detail_probe_sqlite(sq, auto_moved, ids["owner"], ids["comp_a"]) is None
-        assert _run_detail_probe_sqlite(sq, auto_moved, ids["owner"], ids["comp_b"]) == exec_deleted_colleague_ws
+        assert _run_detail_probe_sqlite(sq, auto_moved, ids["owner"], ids["comp_b"]) == exec_deleted_ws
     finally:
         sq.close()
 

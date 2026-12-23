@@ -220,6 +220,7 @@
 | `SSH_GATEWAY_DIAL_LISTEN` | `.env.example`, `src/server/ssh_gateway/` | SSH 隧道网关供后端回拨的内部监听地址 | `src/server/ssh_gateway/` | 容器启动一次 | 重建 `ssh-gateway` 容器 | 选填 |
 | `SSH_GATEWAY_WSS_LISTEN` | `.env.example`, `src/config/settings.py` | SSH 隧道网关的本机 WebSocket 监听开关，供受限网络经 443 端口接入 | `src/config/settings.py` | 容器启动一次 | 重建 `ssh-gateway` 容器 | 选填 |
 | `SSH_GATEWAY_WSS` | `.env.example`, `src/config/settings.py` | 向 `langalpha-helper` 公布 WebSocket 接入方式，TLS 反向代理配好后再打开 | `src/config/settings.py` | 启动一次 | 重建 `backend` 与 `ssh-gateway` 容器 | 选填 |
+| `SSH_GATEWAY_WSS_HOST` | `.env.example`, `src/config/settings.py` | 向 `langalpha-helper` 公布的 WebSocket 接入主机名，与 SSH 主机名不同时填写 | `src/config/settings.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `SSH_GATEWAY_PORT` | `.env.example`, `docker-compose.yml` | SSH 隧道网关宿主机暴露端口 | `docker-compose.yml` | 容器编排启动一次 | 执行 `docker compose up -d ssh-gateway` 重建容器 | 选填 |
 | `SSH_GATEWAY_DB_POOL_MAX` | `.env.example`, `docker-compose.core.yml` | SSH 隧道网关专用数据库连接池上限 | `src/server/ssh_gateway/` | 容器启动一次 | 重建 `ssh-gateway` 容器 | 选填 |
 | `SSH_GATEWAY_MEM_LIMIT` | `.env.example`, `docker-compose.yml` | SSH 隧道网关容器内存上限 | `docker-compose.yml` | 容器编排启动一次 | 执行 `docker compose up -d ssh-gateway` 重建容器 | 选填 |

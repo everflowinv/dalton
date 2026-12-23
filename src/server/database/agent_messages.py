@@ -108,13 +108,22 @@ async def read_thread(thread_id: str) -> Optional[dict[str, Any]]:
 
 
 async def read_reached_bots(
-    user_id: str, *, sender_thread_id: str, workspace_id: Optional[str]
+    user_id: str,
+    *,
+    sender_thread_id: str,
+    workspace_id: Optional[str],
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> list[dict[str, Any]]:
     """The user's bots whose conversation a send reaches, oldest first, never
     the one whose conversation is ``sender_thread_id``, only
     ``workspace_id``'s when it is given: each one's ``handle``, ``name`` and
     ``description``, with that conversation as :func:`read_thread` reads
     it."""
+    # DALTON-HOOK(computer-cli-guard): exclude colleague & personal-integration threads for computer tokens
+    extra_where = ""
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_thread_sql
+        extra_where = f" AND {computer_token_thread_sql('t', 'w', '%(user)s')}"
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -123,7 +132,7 @@ async def read_reached_bots(
                 FROM bots b
                 JOIN conversation_threads t ON {conversation_of('b.bot_id')}
                 {_THREAD_JOINS}
-                WHERE b.user_id = %(user)s AND {_RECEIVER_SQL}
+                WHERE b.user_id = %(user)s AND {_RECEIVER_SQL}{extra_where}
                   AND t.conversation_thread_id <> %(sender)s::uuid
                   AND (%(workspace)s::uuid IS NULL
                        OR t.workspace_id = %(workspace)s::uuid)
@@ -147,6 +156,7 @@ async def read_reached_page(
     workspace_id: Optional[str],
     limit: int,
     offset: int,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> tuple[list[dict[str, Any]], int]:
     """One page of the user's threads a send reaches, never
     ``sender_thread_id`` nor a bot's conversation, and how many there are in
@@ -158,6 +168,11 @@ async def read_reached_page(
     thread first; latest active first within each part and workspace.
     ``workspace_id`` keeps one workspace's. A side chat still in its
     parent's panel is left out, as thread lists leave it out."""
+    # DALTON-HOOK(computer-cli-guard): exclude colleague & personal-integration threads before pagination/count
+    extra_where = ""
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_thread_sql
+        extra_where = f" AND {computer_token_thread_sql('t', 'w', '%(user)s')}"
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -171,7 +186,7 @@ async def read_reached_page(
                     FROM conversation_threads t
                     {_THREAD_JOINS}
                     {CURRENT_HANDLE_JOIN}
-                    WHERE {_RECEIVER_SQL}
+                    WHERE {_RECEIVER_SQL}{extra_where}
                       AND t.conversation_thread_id <> %(sender)s::uuid
                       AND ({bot_conversation('t')}) IS NOT TRUE
                       AND {not_side_chat('t')}

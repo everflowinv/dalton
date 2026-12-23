@@ -61,7 +61,10 @@ def register(registry: Any, config: Any) -> None:
         )
 
     async def _sn_read(document: str, params: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.to_thread(md_store.read, "sales-notes", document, params)
+        try:
+            return await asyncio.to_thread(md_store.read, "sales-notes", document, params)
+        except ValueError as exc:
+            return {"ok": False, "status": "error", "error": str(exc)}
 
     registry.register_federated_source(
         "sales-notes",

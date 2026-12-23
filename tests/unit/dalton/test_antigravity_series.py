@@ -493,6 +493,7 @@ async def test_task_model_gate_variant_policy_and_effort_priority(monkeypatch):
             claude_code_pins=None,
             subsidiary_llm_clients={},
             subagents=None,
+            turn_cli_available=False,
         )
         return tm.TaskModelGate(
             cfg,
@@ -862,6 +863,7 @@ async def test_task_model_gate_maps_antigravity_effort_to_variant_and_omits_raw_
         claude_code_pins=None,
         subsidiary_llm_clients={},
         subagents=None,
+        turn_cli_available=False,
     )
     gate = tm.TaskModelGate(
         cfg,

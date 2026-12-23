@@ -33,6 +33,7 @@ from typing import Any
 
 from src.server.auth import computer_token_core as core
 from src.server.database import computer_cli_tokens as db
+from src.server.services.livefs import cache as livefs_cache  # DALTON-HOOK(computer-cli-guard)
 from src.utils.cache.redis_cache import get_cache_client
 from src.server.database.shared_workspaces import is_holder
 
@@ -73,6 +74,7 @@ KIND = core.Kind(
     burst=60,
     ttl=timedelta(hours=1),
     client=lambda: _client(),
+    invalidation_client=livefs_cache.invalidation_client,  # DALTON-HOOK(computer-cli-guard)
 )
 
 #: Writes the token file into a sandbox; True only once the write is confirmed.
@@ -140,13 +142,15 @@ async def keep(
     """Write a fresh token into ``sandbox_id``, the computer's own sandbox on
     ``provider``, when it is owed one; True once one is written. Never
     raises: a computer without the CLI's token still runs every turn."""
-    from src.dalton.settings import is_computer_cli_tokens_enabled
+    from src.dalton.computer_cli_guard import is_computer_cli_enabled  # DALTON-HOOK(computer-cli-guard)
 
-    # DALTON-HOOK(computer-cli-tokens-off): deployment switch for the whole
-    # token pipeline (sync3 B9). Off — Dalton's default — no token file is
-    # written and no row minted, from acquire/start/reconnect and the sweep
-    # alike; checked before anything dials the database or the sandbox.
-    if not is_computer_cli_tokens_enabled():
+    # DALTON-HOOK(computer-cli-guard): single capability gate for the token pipeline;
+    # system identity never receives a computer CLI token (§3.3).
+    if not is_computer_cli_enabled():
+        return False
+    from src.dalton.company_identity import is_company_system_user  # DALTON-HOOK(computer-cli-guard)
+
+    if is_company_system_user(user_id):
         return False
 
     from src.server.services.egress.reachability import effective_relay_base_url
@@ -172,6 +176,10 @@ async def keep(
         if minted is None:
             # The computer is leaving service, or another mint replaced the
             # row since it was read and writes its own token.
+            return False
+        # DALTON-HOOK(computer-cli-guard): abort mint and expire only this digest if a cross-user run is active
+        from src.dalton.computer_cli_guard import abort_mint_if_cross_user_run
+        if await abort_mint_if_cross_user_run(computer_id=computer_id, owner_user_id=user_id, token=minted.token):
             return False
         if not await write(payload(minted, computer_id, base_url)):
             return False

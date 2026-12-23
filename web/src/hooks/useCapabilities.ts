@@ -47,6 +47,8 @@ export const CAPABILITY_IDS = [
   'upstream_research_skills',
   // DALTON-HOOK(mcp-gateway): remote MCP gateway (OAuth 2.1 + /mcp, default off in both profiles)
   'mcp_gateway',
+  // DALTON-HOOK(computer-cli-guard): computer CLI (`la` in the sandbox)
+  'computer_cli',
 ] as const;
 
 export type KnownCapabilityId = (typeof CAPABILITY_IDS)[number];
@@ -112,8 +114,6 @@ export interface CapabilitiesApiResponse {
   market_enabled?: boolean;
   /** Whether file and chart comments are on (`dalton.artifact_publishing`). */
   artifact_comments?: boolean;
-  /** Whether per-computer CLI tokens are on (`dalton.computer_cli_tokens.enabled`). */
-  computer_cli_tokens?: boolean;
   /** Whether completed-run delivery failures can be dismissed on the server. */
   delivery_dismiss_supported?: boolean;
   /** The skill the chat's market-watch toggle sends (`null`: none is on). */
@@ -125,7 +125,7 @@ export interface CapabilitiesApiResponse {
 /** The deployment switches saved beside the capability list. */
 type SavedSwitches = Pick<
   CapabilitiesApiResponse,
-  'ticker_logos' | 'market_enabled' | 'artifact_comments' | 'computer_cli_tokens' | 'delivery_dismiss_supported' | 'market_watch_skill'
+  'ticker_logos' | 'market_enabled' | 'artifact_comments' | 'delivery_dismiss_supported' | 'market_watch_skill'
 >;
 
 export async function fetchDaltonCapabilities(): Promise<CapabilitiesApiResponse> {
@@ -150,6 +150,7 @@ export type CapabilityState = 'on' | 'off' | 'unknown';
 /** Features the upstream build already ships; Dalton-only capabilities are off there. */
 const UPSTREAM_CAPABILITY_SET: ReadonlySet<CapabilityId> = new Set<CapabilityId>([
   'native_oauth_sync',
+  'computer_cli',
 ]);
 
 const CACHE_POINTER_KEY = 'dalton.capabilities.last';
@@ -207,7 +208,6 @@ function saveCapabilities(data: CapabilitiesApiResponse): void {
       ticker_logos: data.ticker_logos,
       market_enabled: data.market_enabled,
       artifact_comments: data.artifact_comments,
-      computer_cli_tokens: data.computer_cli_tokens,
       delivery_dismiss_supported: data.delivery_dismiss_supported,
       market_watch_skill: data.market_watch_skill,
     },
@@ -248,8 +248,6 @@ export interface UseCapabilitiesResult {
   marketEnabled?: boolean;
   /** Whether file and chart comments are on for this deployment (`dalton.artifact_publishing`). */
   artifactCommentsEnabled: boolean;
-  /** Whether per-computer CLI tokens are on (`dalton.computer_cli_tokens.enabled`). */
-  computerCliTokensEnabled?: boolean;
   /** Whether the server supports dismissing completed runs whose delivery failed. */
   deliveryDismissSupported?: boolean;
   /**
@@ -339,7 +337,6 @@ export function useCapabilities(options: { enabled?: boolean } = {}): UseCapabil
   const tickerLogosEnabled = upstream || switches.ticker_logos === true;
   const marketEnabled = switches.market_enabled !== false;
   const artifactCommentsEnabled = switches.artifact_comments !== false;
-  const computerCliTokensEnabled = upstream || switches.computer_cli_tokens === true; // DALTON-HOOK(computer-cli-tokens-off)
   const deliveryDismissSupported = switches.delivery_dismiss_supported === true;
   const marketWatchSkill = query.data || saved?.switches ? switches.market_watch_skill : undefined;
   // DALTON-HOOK(bot-presets): expose presets only from a live ready response, never cached fallback
@@ -379,7 +376,6 @@ export function useCapabilities(options: { enabled?: boolean } = {}): UseCapabil
     tickerLogosEnabled,
     marketEnabled,
     artifactCommentsEnabled,
-    computerCliTokensEnabled,
     deliveryDismissSupported,
     marketWatchSkill,
     // DALTON-HOOK(bot-presets): expose live preset list

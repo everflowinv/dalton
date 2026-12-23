@@ -516,3 +516,40 @@ def test_deploy_main_invokes_backend_build_without_proxies_and_with_everflow_mir
         'DALTON_PYPI_MIRROR="${DALTON_PYPI_MIRROR-https://pypi.tuna.tsinghua.edu.cn/simple}"'
         in text
     )
+
+
+def _compose_backend_volume_targets(path: Path) -> set[str]:
+    """Return container mount targets from ``services.backend.volumes``."""
+    import yaml
+
+    class _ComposeLoader(yaml.SafeLoader):
+        pass
+
+    def _passthrough(loader: yaml.SafeLoader, node: yaml.Node) -> object:
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node)
+        if isinstance(node, yaml.MappingNode):
+            return loader.construct_mapping(node)
+        return loader.construct_scalar(node)
+
+    _ComposeLoader.add_constructor("!override", _passthrough)
+    _ComposeLoader.add_constructor("!reset", _passthrough)
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader)
+    targets: set[str] = set()
+    for entry in data["services"]["backend"]["volumes"]:
+        if isinstance(entry, str):
+            spec = entry
+            if spec.rsplit(":", 1)[-1] in {"ro", "rw", "z", "Z", "cached", "delegated", "consistent"}:
+                spec = spec.rsplit(":", 1)[0]
+            targets.add(spec.rsplit(":", 1)[-1])
+        elif isinstance(entry, dict) and "target" in entry:
+            targets.add(str(entry["target"]))
+    return targets
+
+
+def test_compose_dalton_backend_volumes_cover_upstream_except_cli() -> None:
+    """``volumes: !override`` in docker-compose.dalton.yml must keep every upstream mount except /app/cli."""
+    upstream_targets = _compose_backend_volume_targets(_REPO_ROOT / "docker-compose.yml")
+    dalton_targets = _compose_backend_volume_targets(_COMPOSE_DALTON)
+    missing = (upstream_targets - {"/app/cli"}) - dalton_targets
+    assert not missing, f"docker-compose.dalton.yml is missing upstream backend mounts: {sorted(missing)}"

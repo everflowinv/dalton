@@ -59,8 +59,8 @@ def test_registry_and_slash_commands_leave_them_out():
     # A skill that requires one still stays; only the withheld one goes.
     assert "interactive-dashboard" in shared
 
-    assert turn_skill_names(types.SimpleNamespace(), EVERY_PART) == set(personal)
-    assert turn_skill_names(types.SimpleNamespace(withheld_skills=OWN_DATA), EVERY_PART) == set(shared)
+    assert turn_skill_names(types.SimpleNamespace(turn_cli_available=True), EVERY_PART) == set(personal)  # DALTON-HOOK(computer-cli-guard)
+    assert turn_skill_names(types.SimpleNamespace(withheld_skills=OWN_DATA, turn_cli_available=True), EVERY_PART) == set(shared)  # DALTON-HOOK(computer-cli-guard)
 
 
 @pytest.mark.asyncio

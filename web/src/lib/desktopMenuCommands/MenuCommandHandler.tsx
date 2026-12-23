@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import shellParts from 'virtual:packs/shell';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
-import { useNewThread, usePlace } from '@/components/CommandPalette/useVerbs';
+import { useNewThread, usePlace } from '@/components/CommandPalette/newWork';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { useDesktopPacks } from '@/hooks/useDesktopPacks';
 import { useServerPacks } from '@/hooks/useServerPacks';
@@ -100,7 +100,8 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
         // Where the command palette's New thread goes: the workspace on
         // screen, else Home and its Chief of Staff. Until a linked thread's
         // workspace is known, the chat home, where the user picks.
-        if (place.pending || !place.workspaceId) navigate('/chat');
+        // DALTON-HOOK(colleague-dispatch): read-only or pending-permission workspaces fall back to /chat
+        if (place.pending || !place.workspaceId || !place.canStartThread) navigate('/chat');
         else newThread(place.workspaceId);
         return;
       case 'new-workspace':

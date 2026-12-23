@@ -167,6 +167,9 @@ async def computer_client(monkeypatch):
 
     app = create_test_app(router)
     act_as_computer(app, call_thread=THREAD)
+    # DALTON-HOOK(computer-cli-guard): stub DB boundary check in pure route unit tests
+    from src.dalton import computer_cli_guard
+    monkeypatch.setattr(computer_cli_guard, "enforce_computer_token_boundary", create_autospec(computer_cli_guard.enforce_computer_token_boundary))
     ReachWorld(monkeypatch)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
@@ -322,6 +325,7 @@ async def test_list_automations_with_filters(client):
         limit=10,
         offset=5,
         include_deleted=False,
+        for_computer_token=False,  # DALTON-HOOK(computer-cli-guard)
     )
 
 
@@ -1536,6 +1540,7 @@ async def test_computer_scope_routes_forward_computer_id_and_keep_owner_auth(
         limit=20,
         offset=0,
         computer_id=COMPUTER,
+        for_computer_token=True,  # DALTON-HOOK(computer-cli-guard)
     )
 
     list_runs.reset_mock()
@@ -1552,6 +1557,7 @@ async def test_computer_scope_routes_forward_computer_id_and_keep_owner_auth(
         offset=0,
         scope="personal",
         computer_id=COMPUTER,
+        for_computer_token=True,  # DALTON-HOOK(computer-cli-guard)
     )
 
     list_runs.reset_mock()
@@ -1563,6 +1569,7 @@ async def test_computer_scope_routes_forward_computer_id_and_keep_owner_auth(
         limit=20,
         offset=0,
         computer_id=COMPUTER,
+        for_computer_token=True,  # DALTON-HOOK(computer-cli-guard)
     )
 
     detail_resp = await computer_client.get(f"/api/v1/automations/{AUTO_ID}")

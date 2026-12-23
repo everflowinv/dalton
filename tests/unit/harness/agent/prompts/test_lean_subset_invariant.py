@@ -44,6 +44,8 @@ class _PinnedConfig:
     surface only needs both levels rendered from the same definition.
     """
 
+    turn_cli_available = False  # DALTON-HOOK(computer-cli-guard)
+
     llm = None
 
     def __init__(self, guidance: str) -> None:

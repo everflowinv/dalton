@@ -667,6 +667,7 @@ async def test_feed_accepts_raw_script_status_and_default_list_stays_owner_scope
             limit=50,
             offset=0,
             include_deleted=False,
+            for_computer_token=False,
         )
         company_list.assert_not_awaited()
 
@@ -706,6 +707,7 @@ async def test_single_execution_history_passes_computer_id(
         limit=5,
         offset=1,
         computer_id=COMPUTER,
+        for_computer_token=True,
     )
 
     listed.reset_mock()

@@ -304,6 +304,8 @@ class AgentBuilder:
         colleague_sharing_enabled: bool = False,
         colleague_workspace_enabled: bool = False,
         langalpha_doc_enabled: bool = False,
+        # DALTON-HOOK(computer-cli-guard): precomputed turn CLI availability
+        turn_cli_available: bool = False,
         part_build: PromptBuild | None = None,
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
@@ -375,6 +377,7 @@ class AgentBuilder:
             colleague_sharing_enabled=colleague_sharing_enabled,
             colleague_workspace_enabled=colleague_workspace_enabled,
             langalpha_doc_enabled=langalpha_doc_enabled,
+            turn_cli_available=turn_cli_available,  # DALTON-HOOK(computer-cli-guard)
         )
         part_vars = (
             part_prompt_vars(part_build, taken=dict.fromkeys(own, "the agent"))
@@ -583,6 +586,7 @@ class AgentBuilder:
         from src.dalton.colleague_gates import is_cross_user_turn as _is_cross_user_turn, narrow_gates_for_colleague
         fs_owner_id = workspace_owner_id or owner_id
         is_cross_user_turn = _is_cross_user_turn(user_id, fs_owner_id)
+        turn_cli_available = bool(self.config.turn_cli_available)  # DALTON-HOOK(computer-cli-guard)
         # A shared workspace's knowledge bases are its holder's, open as its
         # organization grants them, as the Drive reaches them for it: not as
         # the sender set their own Drive.
@@ -1494,6 +1498,7 @@ class AgentBuilder:
             colleague_sharing_enabled=colleague_sharing_enabled,  # DALTON-HOOK(colleague-access)
             colleague_workspace_enabled=colleague_workspace_enabled,  # DALTON-HOOK(colleague-access)
             langalpha_doc_enabled=langalpha_doc,
+            turn_cli_available=turn_cli_available,  # DALTON-HOOK(computer-cli-guard)
             part_build=part_build_prompt,
         )
         from src.dalton.data_map import freeze_turn_data_map_for_render  # DALTON-HOOK(data-map)
@@ -1696,6 +1701,7 @@ class AgentBuilder:
             shared=not own_data,
             colleague_workspace_enabled=colleague_workspace_enabled,  # DALTON-HOOK(colleague-access)
             is_cross_user=is_cross_user_turn,  # DALTON-HOOK(colleague-access)
+            turn_cli_available=turn_cli_available,  # DALTON-HOOK(computer-cli-guard)
         )
         if main_compaction is not None:
             main_compaction = main_compaction.with_baseline(context.baseline.sent_sections)
@@ -1854,6 +1860,8 @@ class AgentBuilder:
 
         # The parts' main-only sets placed before the plan.
         for tool_set in placed_tool_sets[BEFORE_PLAN]:
+            if is_cross_user_turn and own_data and tool_set.name == "messaging":  # DALTON-HOOK(computer-cli-guard)
+                continue
             tools.extend(tool_set.tools)
             asset_gate.free_of_computer(tool_set.free_of_computer)
 

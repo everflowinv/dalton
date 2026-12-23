@@ -11,6 +11,7 @@ import re
 import sqlite3
 import sys
 import threading
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,43 @@ CODE_ROOT, DATA_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)
 ROOT = DATA_ROOT
 SOURCES = ('company-wiki', 'sales-notes', 'tmtb', 'funda-ai')
 KEY_SQL = "COALESCE(NULLIF(message_id,''),NULLIF(email_id,''),'row:' || id)"
+
+
+def sales_notes_raw_only() -> bool:
+    """True when an active research-host caller identity is non-internal."""
+    auth_mod = sys.modules.get("src.dalton.research_host.auth")
+    var = getattr(auth_mod, "CURRENT_CALLER_IDENTITY", None) if auth_mod is not None else None
+    caller = var.get() if var is not None else None
+    return caller is not None and not bool(getattr(caller, "is_internal_or_admin", False))
+
+
+def sales_notes_doc_key_clause(source: str, *, raw_only: bool, sender_domains: Iterable[str] = ()) -> str:
+    """Single SQL predicate partitioning ``email_chunks`` for ``sales-notes`` / ``tmtb``.
+
+    ``raw_only`` keeps original broker mail: a colleague's hand-forwarded note, or
+    a reply of ours an MBOX import picked up, is internal material.
+    """
+    if source == "tmtb":
+        return f"{KEY_SQL} LIKE 'alphaengine:%'"
+    clause = f"{KEY_SQL} NOT LIKE 'alphaengine:%'"
+    if not raw_only:
+        return clause
+    # The address's own domain or a subdomain of it, never a name that mentions one.
+    quoted = [str(d).strip().lower().lstrip("@").replace("'", "''") for d in sender_domains if str(d).strip()]
+    senders = " OR ".join(
+        f"instr(lower(COALESCE(sender,''))||'>','{sep}{d}>')>0" for d in quoted for sep in "@."
+    ) or "0"
+    return f"{clause} AND {KEY_SQL} NOT LIKE 'manual:%' AND ({senders})"
+
+
+def sales_notes_effective_layers(source: str, requested_layer: str | None, *, raw_only: bool) -> list[str]:
+    """Resolve effective table layers for ``sales-notes`` / ``tmtb`` queries."""
+    if source == "tmtb":
+        return ["raw"]
+    layer = str(requested_layer or "raw")
+    if raw_only:
+        return [] if layer == "digest" else ["raw"]
+    return ["raw", "digest"] if layer == "all" else [layer]
 
 
 _DOTENV_DISABLED_VALUES = frozenset({"1", "true", "t", "yes", "y"})
@@ -514,19 +552,21 @@ class Library:
             self._modules[name]=load_module('research_'+name.replace('-','_'),self.code_root/'skills'/name/'scripts'/filename)
         return self._modules[name]
 
+    def market_digest_config(self):
+        candidates=(
+            self.data_root/'config/config.json',
+            self.data_root/'skills/market-digest/config.json',
+            self.code_root/'skills/market-digest/config.json',
+        )
+        return json.loads(next((c for c in candidates if c.is_file()),candidates[0]).read_text())
+
     def embed(self, source, query):
         name='company-wiki' if source=='company-wiki' else 'market-digest'
         key=(source if source=='funda-ai' else name,query)
         if key not in self._embeddings:
             mod=self.module(source)
             if name=='market-digest':
-                cfg_candidates=(
-                    self.data_root/'config/config.json',
-                    self.data_root/'skills/market-digest/config.json',
-                    self.code_root/'skills/market-digest/config.json',
-                )
-                cfg_file=next((c for c in cfg_candidates if c.is_file()),cfg_candidates[0])
-                config=json.loads(cfg_file.read_text())
+                config=self.market_digest_config()
             else:
                 config=json.loads((self.code_root/'skills'/name/'config.json').read_text())
             if source=='funda-ai':
@@ -655,10 +695,19 @@ class Library:
                         original_completeness='stored_file' if entry.get('path') else 'unknown_cached_chunks')
         return meta
 
+    def mail_partition_clause(self, source, *, raw_only):
+        domains=()
+        if raw_only:
+            try:domains=self.market_digest_config()['email_sources']['domains']
+            except (OSError,ValueError,KeyError,TypeError):domains=()
+        return sales_notes_doc_key_clause(source,raw_only=raw_only,sender_domains=domains if isinstance(domains,list) else ())
+
     def mail_read(self, conn, source, document, p):
         conn.row_factory=sqlite3.Row
+        raw_only=source=='sales-notes' and sales_notes_raw_only()
         if re.fullmatch(r'digest:\d+',document):
             if source!='sales-notes':raise ValueError('摘要仅属于 sales-notes')
+            if raw_only:raise ValueError('摘要不存在')
             row=conn.execute('SELECT * FROM chunks WHERE id=?',(int(document.split(':')[1]),)).fetchone()
             if row is None:raise ValueError('摘要不存在')
             result=self.digest_meta(row);result.update(page(row['content'],p))
@@ -669,12 +718,12 @@ class Library:
         elif re.fullmatch(r'mail:\d+',document):
             if source!='sales-notes':raise ValueError('文档属于 sales-notes')
             vis=self._email_chunks_visibility_clause(conn)
-            row=conn.execute('SELECT '+KEY_SQL+' AS doc_key FROM email_chunks WHERE id=? AND '+vis,(int(document.split(':')[1]),)).fetchone()
-            if row is None or row['doc_key'].startswith('alphaengine:'):raise ValueError('邮件不存在或来源不符')
+            row=conn.execute('SELECT '+KEY_SQL+' AS doc_key FROM email_chunks WHERE id=? AND '+vis+' AND '+self.mail_partition_clause(source,raw_only=raw_only),(int(document.split(':')[1]),)).fetchone()
+            if row is None:raise ValueError('邮件不存在或来源不符')
             key=row['doc_key']
         else:raise ValueError('需要搜索返回的 mail:/tmtb:/digest: 文档 ID')
         # 按 KEY_SQL 表达式比较走不了索引，1.5GB 的库每次读都要全表扫（实测 20–50 秒）；拆成可走索引的等价条件
-        vis=self._email_chunks_visibility_clause(conn)
+        vis=self._email_chunks_visibility_clause(conn)+' AND '+self.mail_partition_clause(source,raw_only=raw_only)
         sel='SELECT *, '+KEY_SQL+' AS doc_key FROM email_chunks WHERE '+vis+' AND '
         rows=conn.execute(sel+'message_id=? UNION ALL '+sel+"email_id=? AND COALESCE(message_id,'')='' "
                           +("UNION ALL "+sel+"id=? AND COALESCE(message_id,'')='' AND COALESCE(email_id,'')='' " if key.startswith('row:') else '')
@@ -741,13 +790,14 @@ class Library:
                     vec=vec/norm
                 except (Exception,SystemExit):
                     vec=None;warnings.append('语义检索不可用，已降为关键词检索')
-            layers=['raw'] if source=='tmtb' else (['raw','digest'] if p.get('layer')=='all' else [p.get('layer','raw')])
+            raw_only=source=='sales-notes' and sales_notes_raw_only()
+            layers=sales_notes_effective_layers(source,p.get('layer'),raw_only=raw_only)
             coverage={}; mismatched=0; unindexed=0
             for layer in layers:
                 raw=layer=='raw'; table='email_chunks' if raw else 'chunks'
                 clauses=[];params=[]
                 if raw:
-                    clauses.append(KEY_SQL+(' LIKE ' if source=='tmtb' else ' NOT LIKE ')+"'alphaengine:%'")
+                    clauses.append(self.mail_partition_clause(source,raw_only=raw_only))
                     clauses.append(self._email_chunks_visibility_clause(conn))
                 if start:clauses.append('date>=?');params.append(start)
                 if end:clauses.append('date<=?');params.append(end)
@@ -805,6 +855,9 @@ class Library:
         if op=='read' and (start or end):raise ValueError('read 不接受日期筛选')
         if op=='read' and document.startswith('image:'):
             if p.get('offset') or p.get('max_chars'):raise ValueError('图片读取不使用正文分页参数')
+            if sales_notes_raw_only():
+                sources=[s for s in sources if s!='sales-notes']
+                if not sources:raise ValueError('图片不存在或来源不符')
             result=self._images.read(document,sources)
             return {**result,'retrieved_at':datetime.now(timezone.utc).isoformat(),'local_only':True}
         if op=='read' and route=='all':
@@ -829,22 +882,29 @@ class Library:
                 batches[source]={'ok':False,'status':'error','results':[],
                     'error':str(exc) if isinstance(exc,ValueError) else type(exc).__name__,
                     'hint':'核对来源数据库、索引与既有 embedding 配置；本入口不自动创建库、同步或重建。'}
+            raw_only=source=='sales-notes' and sales_notes_raw_only()
             if op=='read' and batches[source].get('document',{}).get('evidence_role')=='source_document':
                 doc=batches[source]['document']
                 key=doc['document_id'] if source=='company-wiki' else doc['original_document_id']
-                try:doc['images']=self._images.related(source,key)
-                except Exception:doc['images']={'status':'unavailable','hint':'原文可读；图片索引暂时不可用'}
+                if raw_only:
+                    doc['images']={'results':[],'coverage':{'status':'disabled_for_external'}}
+                else:
+                    try:doc['images']=self._images.related(source,key)
+                    except Exception:doc['images']={'status':'unavailable','hint':'原文可读；图片索引暂时不可用'}
             if op!='read' and p.get('media','all')!='text':
-                try:
-                    ip=dict(p)
-                    if source=='company-wiki':
-                        config=json.loads((self.code_root/'skills/company-wiki/config.json').read_text())
-                        for key in ('company','sector'):
-                            if ip.get(key):ip[key]=self.module(source).resolve_category_name(ip[key],key,config)
-                        if op=='topic':ip['tag']=ip.get('tag') or query
-                    visual=self._images.search(source,query,start,end,limit,ip,op)
-                except Exception as exc:
-                    visual={'ok':False,'status':'error','results':[],'warnings':['图片索引读取失败：'+type(exc).__name__]}
+                if raw_only:
+                    visual={'ok':True,'status':'empty','results':[],'warnings':[]}
+                else:
+                    try:
+                        ip=dict(p)
+                        if source=='company-wiki':
+                            config=json.loads((self.code_root/'skills/company-wiki/config.json').read_text())
+                            for key in ('company','sector'):
+                                if ip.get(key):ip[key]=self.module(source).resolve_category_name(ip[key],key,config)
+                            if op=='topic':ip['tag']=ip.get('tag') or query
+                        visual=self._images.search(source,query,start,end,limit,ip,op)
+                    except Exception as exc:
+                        visual={'ok':False,'status':'error','results':[],'warnings':['图片索引读取失败：'+type(exc).__name__]}
                 text_batch=batches[source]
                 if p.get('media')=='images':batches[source]=visual
                 else:

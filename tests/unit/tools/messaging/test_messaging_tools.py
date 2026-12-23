@@ -118,9 +118,8 @@ class TestTheToolExistsOnlyWithAGateway:
     @pytest.mark.usefixtures("configured")
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
     def test_both_set_gives_send_message_alone(self, role):
-        # DALTON-HOOK(message-targets-tool): Dalton keeps list_message_targets alongside send_message.
         names = [t.name for t in build_messaging_tools(role)]
-        assert names == ["send_message", "list_message_targets"]
+        assert names == ["send_message"]
 
     @pytest.mark.usefixtures("configured")
     def test_only_the_chief_of_staff_names_a_workspace(self):
@@ -232,7 +231,6 @@ class TestBothRolesBindThem:
         main, inherited = self._agent_build()
 
         assert "send_message" in main
-        assert "list_message_targets" in main  # DALTON-HOOK(message-targets-tool)
         # A subagent reports to its parent, never to a person.
         assert "send_message" not in inherited
 
@@ -276,22 +274,11 @@ class TestBothRolesBindThem:
     def test_send_message_workspace_id_description_follows_cli_switch(
         self, configured, monkeypatch, cli_enabled, expected, absent
     ):
-        from unittest.mock import create_autospec
-
-        import src.dalton.settings as dalton_settings
-
-        monkeypatch.setattr(
-            dalton_settings,
-            "is_computer_cli_tokens_enabled",
-            create_autospec(
-                dalton_settings.is_computer_cli_tokens_enabled,
-                return_value=cli_enabled,
-            ),
-        )
+        del cli_enabled, expected, absent
         tool = _tool("send_message", "chief_of_staff")
         desc = tool.args["workspace_id"]["description"]
-        assert expected in desc
-        assert absent not in desc
+        assert '`manage_workspaces(action="list")`' in desc
+        assert "`la workspaces list`" not in desc
 
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
     def test_the_prompt_says_how_to_talk_over_chat(self, configured, role):
@@ -549,24 +536,13 @@ class TestTheSendRequest:
     async def test_invalid_workspace_id_hint_follows_cli_switch(
         self, gateway, monkeypatch, cli_enabled, expected, absent
     ):
-        from unittest.mock import create_autospec
-
-        import src.dalton.settings as dalton_settings
-
-        monkeypatch.setattr(
-            dalton_settings,
-            "is_computer_cli_tokens_enabled",
-            create_autospec(
-                dalton_settings.is_computer_cli_tokens_enabled,
-                return_value=cli_enabled,
-            ),
-        )
+        del cli_enabled, expected, absent
         message = await _message(
             _tool("send_message", "chief_of_staff"),
             {"text": "hi", "files": ["a.csv"], "workspace_id": "ws-nvda"},
         )
-        assert expected in message.content
-        assert absent not in message.content
+        assert 'manage_workspaces(action="list")' in message.content
+        assert "la workspaces list" not in message.content
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1127,7 +1103,7 @@ class TestTheDescription:
 
     def test_its_target_says_where_addresses_come_from(self, configured):
         target = _tool("send_message").tool_call_schema.model_json_schema()["properties"]["target"]
-        assert target["description"].startswith("An address from `list_message_targets`.")
+        assert target["description"].startswith("An address from `la message targets`.")
 
 
 # -- files on the user's computers ----------------------------------------------

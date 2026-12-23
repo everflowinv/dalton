@@ -2,7 +2,7 @@
 - skips image rebuild when Dockerfile build inputs are unchanged (including regular web/src/ edits)
 - triggers rebuild for Python, Dockerfile, and chart-render stage inputs (web/package.json,
   web/pnpm-lock.yaml, web/pnpm-workspace.yaml, web/patches/, web/postcss.config.js,
-  web/tsconfig*.json, web/scripts/react-plugins.ts)
+  web/tsconfig*.json, web/scripts/react-plugins.ts) and the `la` CLI stage inputs (cli/)
 - uses one explicit Compose project & file set (-p <proj> -f docker-compose.yml -f docker-compose.dalton.yml)
   across build, import check, pre-recreate config check, forward recreate, and revert recreate
 - verifies backend & crawler resolved images via `docker compose config --format json` over stdin
@@ -784,6 +784,8 @@ def test_image_rebuilt_for_python_and_chart_render_inputs_with_candidate_tag_and
             {"web/postcss.config.js": "export default { plugins: {} };\n"},
             {"web/tsconfig.json": '{"compilerOptions":{}}\n'},
             {"web/scripts/react-plugins.ts": "export const plugins = ['react'];\n"},
+            {"cli/src/main.ts": "export {};\n"},
+            {"cli/pnpm-lock.yaml": "lockfileVersion: '9.0'\n# dep bump\n"},
         )
     ):
         case_dir = tmp_path / f"case_{idx}"

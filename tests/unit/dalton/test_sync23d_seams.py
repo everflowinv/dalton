@@ -19,7 +19,6 @@ import psycopg
 import pytest
 from fastapi import HTTPException
 
-from src.dalton import settings as dalton_settings
 from src.dalton import share_redaction, sharing
 from src.dalton.services import personal_integration_trace, purge_fence
 from src.server.database import conversation as conv_db
@@ -371,10 +370,21 @@ async def test_side_chat_attachment_falls_back_to_quote_when_cli_tokens_off(
         ),
     )
 
-    cli_toggle = create_autospec(
-        dalton_settings.is_computer_cli_tokens_enabled, return_value=False
+    from src.dalton import computer_cli_guard
+    from src.server.database.conversation import threads_read
+
+    monkeypatch.setattr(
+        threads_read,
+        "get_thread_auth_meta",
+        create_autospec(
+            threads_read.get_thread_auth_meta,
+            return_value={"has_personal_integration_data": False},
+        ),
     )
-    monkeypatch.setattr(dalton_settings, "is_computer_cli_tokens_enabled", cli_toggle)
+    cli_toggle = create_autospec(
+        computer_cli_guard.is_computer_cli_enabled, return_value=False
+    )
+    monkeypatch.setattr(computer_cli_guard, "is_computer_cli_enabled", cli_toggle)
     quoted = await transcript_output.side_chat_attachment(parent_id, side_id, reader)
     assert isinstance(quoted, Quote)
     assert "assistant: hello" in quoted.text
@@ -382,6 +392,112 @@ async def test_side_chat_attachment_falls_back_to_quote_when_cli_tokens_off(
     cli_toggle.return_value = True
     referenced = await transcript_output.side_chat_attachment(parent_id, side_id, reader)
     assert isinstance(referenced, Reference)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["colleague_other_workspace", "own_personal_integration"])
+async def test_side_chat_context_route_quotes_cross_user_and_private_threads(
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """Through POST /{thread_id}/side-chats/{side_id}/context, both a colleague's
+    side chat in another user's workspace and an owner's personal-integration side
+    chat inline Quote text even when COMPUTER_CLI is enabled."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.dalton import computer_cli_guard
+    from src.server.app.threads import crud
+    from src.server.database.conversation import threads_read
+    from src.server.utils.api import get_current_user_id
+
+    parent_id = str(uuid4())
+    side_id = str(uuid4())
+    reader = "u-colleague" if case == "colleague_other_workspace" else "u-owner"
+    ws_owner = "u-owner"
+    is_private = case == "own_personal_integration"
+    lineage = _side_chat_lineage(parent_id=parent_id, turn_index=1, checkpoint_id="cp-1", by=reader)
+    row = transcript_db.ThreadCheckpoint(
+        workspace_id=str(uuid4()),
+        checkpoint_id="cp-side-ctx",
+        fork=lineage.model_dump(mode="json"),
+    )
+
+    monkeypatch.setattr(
+        computer_cli_guard,
+        "is_computer_cli_enabled",
+        create_autospec(computer_cli_guard.is_computer_cli_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        transcript_output,
+        "thread_access",
+        create_autospec(
+            transcript_output.thread_access,
+            return_value=Access(owner_id=reader, shared=None),
+        ),
+    )
+    monkeypatch.setattr(
+        transcript_output.db,
+        "thread_checkpoint",
+        create_autospec(transcript_output.db.thread_checkpoint, return_value=row),
+    )
+    monkeypatch.setattr(
+        transcript_output,
+        "get_thread_by_id",
+        create_autospec(
+            transcript_output.get_thread_by_id,
+            return_value={"current_status": "completed", "workspace_owner_id": ws_owner},
+        ),
+    )
+    auth_meta_spy = create_autospec(
+        threads_read.get_thread_auth_meta,
+        return_value={"has_personal_integration_data": is_private},
+    )
+    monkeypatch.setattr(threads_read, "get_thread_auth_meta", auth_meta_spy)
+    monkeypatch.setattr(
+        transcript_output,
+        "_entries",
+        create_autospec(
+            transcript_output._entries,
+            return_value=[
+                {"turn": 1, "file": "0001.jsonl", "sha256": "abc", "bytes": 32, "through": "d1"}
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        transcript_db,
+        "own_agent_files",
+        create_autospec(
+            transcript_db.own_agent_files,
+            return_value=[
+                transcript_db.ListedFile(side_id, side_id[:8], "0001.jsonl", "abc", 32, ws_owner)
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        transcript_output,
+        "_read_prefix",
+        create_autospec(
+            transcript_output._read_prefix,
+            return_value=["Turn 1\nuser: check\nassistant: quoted body"],
+        ),
+    )
+
+    app = FastAPI()
+    app.include_router(crud.router)
+    app.dependency_overrides[get_current_user_id] = lambda: reader
+    resp = TestClient(app).post(
+        f"/api/v1/threads/{parent_id}/side-chats/{side_id}/context",
+        json={"share_keys": []},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "quote"
+    assert "quoted body" in body["text"]
+    if case == "own_personal_integration":
+        auth_meta_spy.assert_awaited_once_with(side_id)
+    else:
+        auth_meta_spy.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -454,10 +570,12 @@ async def test_colleague_side_chat_and_transcript_read_use_stored_blob_namespace
         return_value=["Turn 1\nuser: hi\nassistant: large blob"],
     )
     monkeypatch.setattr(transcript_output, "_read_prefix", read_prefix_spy)
+    from src.dalton import computer_cli_guard
+
     monkeypatch.setattr(
-        dalton_settings,
-        "is_computer_cli_tokens_enabled",
-        create_autospec(dalton_settings.is_computer_cli_tokens_enabled, return_value=False),
+        computer_cli_guard,
+        "is_computer_cli_enabled",
+        create_autospec(computer_cli_guard.is_computer_cli_enabled, return_value=False),
     )
 
     quoted = await transcript_output.side_chat_attachment(parent_id, side_id, colleague_a)

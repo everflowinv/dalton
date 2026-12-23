@@ -275,6 +275,7 @@ def test_request_model_has_no_text_or_target_fields(
         "response_id",
         "platform",
         "request_id",
+        "fresh_eyes_id",
     }
     _enable_channel_caps(monkeypatch)
     client = _make_client()

@@ -293,6 +293,7 @@ async def list_automations(
         )
     user_id = principal.user_id
     saved_from = str(saved_from_thread_id) if saved_from_thread_id else None
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration linked automations before pagination/count
     automations, total = await auto_db.list_automations(
         principal.user_id,
         status=status,
@@ -300,6 +301,7 @@ async def list_automations(
         limit=limit,
         offset=offset,
         include_deleted=include_deleted,
+        for_computer_token=principal.computer_id is not None,
     )
     items = [AutomationResponse.model_validate(a) for a in automations]
     # DALTON-HOOK(dalton-notify): populate user-specific notify effective value and source
@@ -378,6 +380,7 @@ async def list_automation_runs(
         }
         if principal.computer_id is not None:
             filters["computer_id"] = principal.computer_id
+            filters["for_computer_token"] = True  # DALTON-HOOK(computer-cli-guard)
         return await _runs_page(principal.user_id, **filters)
     if principal.computer_id is not None:
         return await _runs_page(
@@ -388,6 +391,7 @@ async def list_automation_runs(
             limit=limit,
             offset=offset,
             computer_id=principal.computer_id,
+            for_computer_token=True,  # DALTON-HOOK(computer-cli-guard)
         )
     # DALTON-HOOK(company-automations): retain the principal owner for the default execution feed
     return await _runs_page(
@@ -781,7 +785,9 @@ async def update_automation(
             resp.instruction, resp.metadata, automation=automation
         )
         resp.route_warning = route_warning
-        return resp
+        # DALTON-HOOK(computer-cli-guard): a computer's write reply carries no last run
+        from src.dalton.computer_cli_guard import write_response_for
+        return write_response_for(principal, resp)
     # DALTON-HOOK(company-automations): a miss on the caller may be an existing company row
     from src.dalton.services.company_agent_writes import update_company_agent
 
@@ -844,15 +850,19 @@ async def restore_automation(
     automation_id: str,
     principal: WorkspaceWritePrincipal,
     body: RecycleVersionRequest,
+    http_request: Request,
 ):
     """Restore a soft-deleted automation or data task."""
     version = _positive_recycle_version(
         body.expected_config_version,
         "expected_config_version",
     )
+    # DALTON-HOOK(computer-cli-guard): enforce outbound-block, personal-thread, and stored target guards on restore
+    from src.dalton.computer_cli_guard import enforce_computer_dispatch_guards, write_response_for
+    await enforce_computer_dispatch_guards(http_request, principal, automation_id=automation_id)
     from src.dalton.services.automation_recycle import restore_task
 
-    return await restore_task(principal, automation_id, version)
+    return write_response_for(principal, await restore_task(principal, automation_id, version))
 
 
 @router.post("/automations/{automation_id}/rollback", response_model=AutomationReadResponse)
@@ -861,6 +871,7 @@ async def rollback_automation(
     automation_id: str,
     principal: WorkspaceWritePrincipal,
     body: AutomationRollbackRequest,
+    http_request: Request,
 ):
     """Roll an automation or data task back one configuration version."""
     version = _positive_recycle_version(
@@ -868,14 +879,17 @@ async def rollback_automation(
         "expected_config_version",
     )
     target = _positive_recycle_version(body.target_version, "target_version")
+    # DALTON-HOOK(computer-cli-guard): enforce outbound-block, personal-thread, and stored target guards on rollback
+    from src.dalton.computer_cli_guard import enforce_computer_dispatch_guards, write_response_for
+    await enforce_computer_dispatch_guards(http_request, principal, automation_id=automation_id)
     from src.dalton.services.automation_recycle import rollback_task
 
-    return await rollback_task(
+    return write_response_for(principal, await rollback_task(
         principal,
         automation_id,
         expected_config_version=version,
         target_version=target,
-    )
+    ))
 
 
 # =============================================================================
@@ -944,7 +958,9 @@ async def pause_automation(
         from src.dalton.notify.dispatch import populate_automation_notify_state
 
         await populate_automation_notify_state(user_id, [resp])
-        return resp
+        # DALTON-HOOK(computer-cli-guard): a computer's write reply carries no last run
+        from src.dalton.computer_cli_guard import write_response_for
+        return write_response_for(principal, resp)
     # DALTON-HOOK(company-automations): a miss on the caller may be an existing company row
     from src.dalton.services.company_agent_writes import pause_company_agent
 
@@ -1002,7 +1018,9 @@ async def resume_automation(
         from src.dalton.notify.dispatch import populate_automation_notify_state
 
         await populate_automation_notify_state(user_id, [resp])
-        return resp
+        # DALTON-HOOK(computer-cli-guard): a computer's write reply carries no last run
+        from src.dalton.computer_cli_guard import write_response_for
+        return write_response_for(principal, resp)
     # DALTON-HOOK(company-automations): a miss on the caller may be an existing company row
     from src.dalton.services.company_agent_writes import resume_company_agent
 
@@ -1075,7 +1093,9 @@ async def dismiss_execution(
     from src.dalton.notify.dispatch import populate_automation_notify_state
 
     await populate_automation_notify_state(user_id, [resp])
-    return resp
+    # DALTON-HOOK(computer-cli-guard): a computer's write reply carries no last run
+    from src.dalton.computer_cli_guard import write_response_for
+    return write_response_for(principal, resp)
 
 
 # =============================================================================
@@ -1135,6 +1155,7 @@ async def list_executions(
     }
     if principal.computer_id is not None:
         filters["computer_id"] = principal.computer_id
+        filters["for_computer_token"] = True  # DALTON-HOOK(computer-cli-guard)
     return await _runs_page(principal.user_id, **filters)
 
 

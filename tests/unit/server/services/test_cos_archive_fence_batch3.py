@@ -56,6 +56,16 @@ FAKE_SECRET_BODY = (
 )
 
 
+# DALTON-HOOK(computer-cli-guard): these route tests have no database; the boundary has its own tests
+@pytest.fixture(autouse=True)
+def _computer_boundary(monkeypatch):
+    from src.dalton import computer_cli_guard as guard
+
+    monkeypatch.setattr(
+        guard, "enforce_computer_token_boundary", create_autospec(guard.enforce_computer_token_boundary)
+    )
+
+
 @asynccontextmanager
 async def _held_stop_heartbeat(*_a, **_kw):
     """The correction takes the stop heartbeat itself (upstream #959)."""

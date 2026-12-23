@@ -935,17 +935,18 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
 
     clear_config_cache()
     try:
-        # 1. Prompt component omits `la skills save` and `brokerage connection` by default in Dalton
+        # 1. Prompt component keeps `la skills save` when turn_cli_available=True and omits `brokerage connection`
         prompt = get_loader().get_system_prompt(
             current_time="2026-11-27 12:00 ET",
             langalpha_doc_enabled=True,
+            turn_cli_available=True,
         )
         section = prompt[prompt.index("<langalpha_doc>") : prompt.index("</langalpha_doc>")]
-        assert "la skills save" not in section
+        assert "la skills save" in section
         assert "brokerage connection" not in section
         assert "MCP server or plugin" in section
 
-        # 2. Skill pages pruned via Dalton content assembly
+        # 2. Skill pages pruned via Dalton content assembly (skills.md keeps `la skills save` now that COMPUTER_CLI is on)
         skill_md = content_assembly.read_assembled_text(LANGALPHA_DOC_DIR / "SKILL.md")
         assert "brokerage" not in skill_md.lower()
         assert "references/drive.md" not in skill_md
@@ -953,7 +954,7 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
         skills_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "skills.md"
         )
-        assert "la skills save" not in skills_md
+        assert "la skills save" in skills_md
 
         plugins_md = content_assembly.read_assembled_text(
             LANGALPHA_DOC_DIR / "references" / "plugins.md"

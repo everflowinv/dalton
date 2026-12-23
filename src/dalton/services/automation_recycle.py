@@ -1223,6 +1223,15 @@ async def rollback_automation(
             )
             if rollback_warning is not None:
                 snapshot["conversation_thread_id"] = None
+            if principal is not None and principal.computer_id is not None:
+                from src.dalton.computer_cli_guard import enforce_computer_token_boundary
+
+                await enforce_computer_token_boundary(
+                    principal.user_id,
+                    workspace_id=target_workspace_id,
+                    thread_id=snapshot.get("conversation_thread_id"),
+                    conn=db,
+                )
             trigger = str(snapshot["trigger_type"])
             once_iso = (
                 snapshot.get("once_run_at") if trigger == "once" else None

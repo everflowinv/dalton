@@ -247,6 +247,7 @@ class _Config:
     """A turn config whose only resolved client is the one a test pins."""
 
     llm = None
+    turn_cli_available = False  # DALTON-HOOK(computer-cli-guard)
 
     def __init__(self, client=None) -> None:
         self._client = client

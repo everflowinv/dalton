@@ -1338,30 +1338,8 @@
     "dismiss": "Dismiss"
   },
   "palette": {
-    "copyFailed": "Couldn't copy to the clipboard",
-    "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
-    "askTitle": "Ask “{{query}}”",
-    "kind": {
-      "bot": "Bot"
-    },
-    "do": {
-      "open": "Open",
-      "openInNewTab": "Open in new tab",
-      "copyLink": "Copy link",
-      "ask": "Ask",
-      "openAtTurn": "Open at this turn",
-      "openThread": "Open thread",
-      "copyPath": "Copy path"
-    },
-    "search": "Commands & jump",
-    "inThisThread": "{{agent}}, in this thread",
-    "you": "You",
-    "pinned": "Pinned",
-    "unpinned": "Unpinned",
-    "rename": {
-      "placeholder": "New title"
-    }
+    "search": "Commands & jump"
   },
   "report": {
     "menuItem": "Report a problem",
@@ -1736,6 +1714,8 @@
       "workspaceCreate": "Create workspace “{{name}}”?",
       "automationDelete": "Delete automation “{{name}}”?",
       "computerRemove": "Remove computer “{{name}}”?",
+      "computerArchive": "Archive computer “{{name}}”?",
+      "computerArchiveUnnamed": "Archive this computer?",
       "threadSend": "Send a message to “{{name}}”?",
       "threadSendUnnamed": "Send a message to this thread?",
       "threadRetry": "Retry the failed turn in “{{name}}”?",
@@ -1782,6 +1762,7 @@
       "automationDelete": "delete this automation",
       "computerRemove": "remove this computer",
       "computerRemoveWorkspaces": "remove this computer and delete the workspaces on it",
+      "computerArchive": "archive this computer",
       "threadSend": "send a message to this thread",
       "threadSendOn": "send a message to this thread on “{{computer}}”",
       "threadRetry": "run this thread's failed turn again",
@@ -1843,6 +1824,7 @@
       "computerFiles": "{{brand}}'s files on the machine are deleted too.",
       "computerKey": "Our key is removed from ~/.ssh/authorized_keys too.",
       "computerWorkspaces": "Its workspaces are deleted with it: {{names}}.",
+      "computerArchiveWorkspaces": "Its workspaces are archived with it: {{names}}.",
       "secretReplaces": "This replaces the value saved now.",
       "secretReadable": "Code on any of your computers can read this value. Save it only if you expected this request.",
       "secretsFromFile": "These values come from a file on the computer, which the agent can write. Code on any of your computers can read them.",
@@ -1871,6 +1853,7 @@
     "expiresIn": "Expires in {{time}}",
     "more": "+{{count}} more waiting",
     "remove": "Remove",
+    "archive": "Archive",
     "failed": "Couldn't send your answer. Try again.",
     "send": "Send",
     "start": "Start",

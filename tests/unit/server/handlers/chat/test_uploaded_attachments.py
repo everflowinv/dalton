@@ -270,7 +270,7 @@ async def test_history_links_a_stored_upload_without_storing_it_again():
     upload.assert_not_called()
     assert meta == [
         {"name": "prices.csv", "type": "file", "size": 40, "url": f"https://cdn.invalid/attachments/{CSV_ID}/prices.csv"},
-        {"name": "memo.pdf", "type": "pdf", "size": 9},
+        {"name": "memo.pdf", "type": "pdf", "size": 9, "attachment_id": IMAGE_ID},  # DALTON-HOOK(fresh-eyes)
         {"name": "gone.png", "type": "image", "size": 0, "missing": True},
     ]
 

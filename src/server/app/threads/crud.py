@@ -189,6 +189,7 @@ async def list_threads(
                     archived=archived,
                     hide_bot_work_of=hide,
                     viewer_user_id=x_user_id,
+                    for_computer_token=principal.computer_id is not None,  # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration threads before pagination/count
                     **page,
                 )
         else:
@@ -201,7 +202,8 @@ async def list_threads(
             if shared_ids:
                 threads, total = await threads_with_shared(x_user_id, shared_ids, team_ids=reach.team_ids, **page)
             else:
-                threads, total = await get_threads_for_user(user_id=x_user_id, **page)
+                # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration threads before pagination/count
+                threads, total = await get_threads_for_user(user_id=x_user_id, for_computer_token=principal.computer_id is not None, **page)
 
         # DALTON-HOOK(colleague-dispatch): preserve viewer vs thread-owner lifecycle state
         thread_items = [thread_list_item(t, current_user_id=x_user_id) for t in threads]
@@ -263,6 +265,10 @@ async def get_thread_by_handle(
     from src.server.services.thread_handles import HANDLE_WAIT_S, handle_now, resolve
 
     found = await resolve(principal.user_id, handle, shared=principal.computer_id is None)
+    # DALTON-HOOK(computer-cli-guard): refuse colleague & personal-integration threads on by-handle lookup for computer tokens
+    if principal.computer_id is not None and found is not None:
+        from src.dalton.computer_cli_guard import enforce_computer_token_boundary
+        await enforce_computer_token_boundary(principal.user_id, workspace_id=found.workspace_id, thread_id=found.thread_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Thread not found")
     current = found.handle

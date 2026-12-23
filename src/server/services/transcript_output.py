@@ -222,11 +222,15 @@ async def side_chat_attachment(
         # Prove which shorter replacements this one extends.
         reset_prefixes=[e["through"] for e in pending[:len(blocks) - 1]] if after and not offset else None,
     )
-    # DALTON-HOOK(computer-cli-tokens-off): fall back to Quote when computer CLI tokens are disabled
+    # DALTON-HOOK(computer-cli-guard): fall back to Quote for shared/cross-user/private threads or when COMPUTER_CLI is off
     from src.dalton.thread_handles import should_quote_side_chat_attachment
 
-    # Computer tokens cannot read a member's private thread.
-    if should_quote_side_chat_attachment(access.is_shared):
+    if await should_quote_side_chat_attachment(
+        thread_id,
+        is_shared_access=access.is_shared,
+        reader_id=reader,
+        workspace_owner_id=thread.get("workspace_owner_id"),
+    ):
         return Quote(**selected, text="\n\n".join(blocks))
     return Reference(**selected)
 

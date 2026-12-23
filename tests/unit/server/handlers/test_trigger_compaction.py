@@ -1520,7 +1520,8 @@ async def test_a_claude_code_model_that_fails_to_resolve_is_answered_without_the
     with caplog.at_level("WARNING"):
         _, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-6-code", resolve=resolve)
     assert (outcome.status_code, outcome.detail) == (500, "Failed to trigger compaction")
-    assert leaked in caplog.text
+    # DALTON-HOOK(log-redaction): the log keeps the failure; its credentials are masked once Dalton's filter is installed
+    assert "db.example.internal:5432/app refused" in caplog.text
 
 
 @pytest.mark.asyncio

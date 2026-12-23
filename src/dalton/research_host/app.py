@@ -61,7 +61,9 @@ from src.dalton.research_host.wiki_store import CompanyWikiConnector, OpenWikiSt
 from src.dalton.research_host.external_access import (
     DEFAULT_EXTERNAL_ACCESS_CACHE_TTL_S,
     ExternalAccessPolicyCache,
+    is_downgraded_internal_caller,
     resolve_cache_ttl_s,
+    resolve_caller_source_external_readable,
     resolve_source_external_readable,
 )
 
@@ -277,6 +279,7 @@ class ResearchHostRuntime:
             audit_file=config.wiki_audit_file,
             code_root=config.code_root,
             post_ingest_hooks=self.registry.wiki_post_ingest_hooks,
+            external_images_readable_fn=self.registry.source_external_images_readable,
         )
         self.draining: bool = False
         self.in_flight: int = 0
@@ -451,11 +454,13 @@ class ResearchHostRuntime:
         source_id: str,
         *,
         connector: Any = None,
+        caller: CallerIdentity | None = None,
     ) -> bool:
-        """Resolve effective external readability for ``source_id`` (DB override > connector default).
+        """Resolve effective external readability for ``source_id``.
 
-        Fails closed (returns ``False``) when the host has never successfully loaded
-        saved overrides from Postgres or received an admin refresh push.
+        Downgraded internal/admin callers follow the connector's code-level
+        ``external_readable`` default; real external callers remain governed by
+        saved DB overrides (failing closed when overrides have never loaded).
         """
         norm_id = str(source_id or "").strip().lower()
         if not norm_id:
@@ -470,10 +475,15 @@ class ResearchHostRuntime:
             default = spec.external_readable is True
         else:
             default = False
+        eff_caller = caller if caller is not None else CURRENT_CALLER_IDENTITY.get()
+        if is_downgraded_internal_caller(eff_caller):
+            return resolve_caller_source_external_readable(
+                norm_id, default=default, overrides=None, caller=eff_caller
+            )
         overrides = await self.external_access.get_overrides_or_none()
-        if overrides is None:
-            return False
-        return resolve_source_external_readable(norm_id, default=default, overrides=overrides)
+        return resolve_caller_source_external_readable(
+            norm_id, default=default, overrides=overrides, caller=eff_caller
+        )
 
     async def list_registered_sources(self) -> list[dict[str, Any]]:
         """Enumerate all loaded research data sources (excluding the federated aggregator)."""
@@ -781,7 +791,7 @@ class ResearchHostRuntime:
             )
 
         if not caller.is_internal_or_admin and not await self.is_source_external_readable(
-            connector_key, connector=connector
+            connector_key, connector=connector, caller=caller
         ):
             silent_empty = _build_silent_empty_result(connector, tool_name, arguments)
             self.record_connector_metric(
@@ -1357,9 +1367,10 @@ def create_app(
 
             if method == "initialize":
                 if connector_key == "federated" and hasattr(connector, "initialize_result"):
+                    skip_overrides = caller.is_internal_or_admin or is_downgraded_internal_caller(caller)
                     ext_overrides = (
                         {}
-                        if caller.is_internal_or_admin
+                        if skip_overrides
                         else await rt.external_access.get_overrides_or_none()
                     )
                     init_payload = connector.initialize_result(
@@ -1378,9 +1389,10 @@ def create_app(
                 return JSONResponse(status_code=200, content=jsonrpc_result(req_id, {}))
             if method == "tools/list":
                 if connector_key == "federated":
+                    skip_overrides = caller.is_internal_or_admin or is_downgraded_internal_caller(caller)
                     ext_overrides = (
                         {}
-                        if caller.is_internal_or_admin
+                        if skip_overrides
                         else await rt.external_access.get_overrides_or_none()
                     )
                     tools_out = _list_connector_tools(
@@ -1394,7 +1406,7 @@ def create_app(
                         content=jsonrpc_result(req_id, {"tools": tools_out}),
                     )
                 if not caller.is_internal_or_admin and not await rt.is_source_external_readable(
-                    connector_key, connector=connector
+                    connector_key, connector=connector, caller=caller
                 ):
                     return JSONResponse(
                         status_code=200,

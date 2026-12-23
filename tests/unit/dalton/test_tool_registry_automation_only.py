@@ -364,6 +364,7 @@ async def _run_ptc_with_real_origin_classification(
     config.user_skill_dir = None
     config.disabled_skills = set()
     config.withheld_skills = set()
+    config.turn_cli_available = False
     config.skills_signature = "sig"
     config.filesystem = SimpleNamespace(enabled_tools=None)
     config.feature_enabled.return_value = False

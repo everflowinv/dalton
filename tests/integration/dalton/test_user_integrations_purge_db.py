@@ -57,6 +57,8 @@ from src.dalton.database.user_integrations import (
     TriggerReason,
     extract_google_project,
 )
+from src.dalton.fresh_eyes import store as fresh_eyes_store
+from src.dalton.fresh_eyes.stream import stream_key as fresh_eyes_stream_key
 from src.dalton.services import integration_data_purge as purge_mod
 from src.dalton.services import integration_revoke as revoke_mod
 from src.dalton.services import purge_fence as fence_mod
@@ -1095,6 +1097,21 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
         steering_inputs=[{"content": "steer about private dinner"}],
     )
 
+    kept_attempt, purged_attempt = str(uuid.uuid4()), str(uuid.uuid4())
+    for turn, response_id, attempt in ((0, r0, kept_attempt), (1, r1, purged_attempt)):
+        await fresh_eyes_store.create_run(
+            fresh_eyes_id=str(uuid.uuid4()),
+            parent_thread_id=tid,
+            parent_response_id=response_id,
+            parent_turn_index=turn,
+            user_id=uid,
+            question="asked again",
+            question_modified=False,
+            model_name="model-a",
+            reasoning_effort=None,
+            attempt_id=attempt,
+        )
+
     cal = await ui_db.upsert_connection(
         user_id=uid,
         provider="google",
@@ -1338,6 +1355,10 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
     assert report.tracker_reconcile_needed is True
     assert f"workflow:stream:{tid}:{r1}" in deleted_redis_keys
     assert f"workflow:events:meta:{tid}:{r1}" in deleted_redis_keys
+    assert fresh_eyes_stream_key(purged_attempt) in deleted_redis_keys
+    assert fresh_eyes_stream_key(kept_attempt) not in deleted_redis_keys
+    left = await fresh_eyes_store.list_runs_for_thread(tid)
+    assert [r["current_attempt_id"] for r in left] == [kept_attempt]
 
     async with gws_live_pool.connection() as conn:
         t_final = await (
@@ -1437,8 +1458,34 @@ async def test_search_closed_range_truncate_and_fork_boundaries(gws_live_pool):
         user_id=uid,
         provider_account_id="ou_s",
     )
+    # "early" starts before the purged range and is only resumed inside it; "late" starts inside.
+    async with gws_live_pool.connection() as conn:
+        for task_id, parents in (("early", (r0, r1)), ("late", (r1,))):
+            await conn.execute(
+                "INSERT INTO subagent_tasks (thread_id, task_id, description, subagent_type)"
+                " VALUES (%s::uuid, %s, %s, 'research')",
+                (tid, task_id, f"{task_id} title"),
+            )
+            for order, parent in enumerate(parents):
+                run_id = str(uuid.uuid4())
+                await conn.execute(
+                    "INSERT INTO subagent_runs (task_run_id, thread_id, task_id, parent_run_id, cause, user_id, started_at)"
+                    " VALUES (%s::uuid, %s::uuid, %s, %s::uuid, %s, %s, NOW() + %s * INTERVAL '1 second')",
+                    (run_id, tid, task_id, parent, "resume" if order else "init", uid, order),
+                )
+                await conn.execute(
+                    "UPDATE subagent_runs SET status = 'completed', finalized_at = NOW() WHERE task_run_id = %s::uuid",
+                    (run_id,),
+                )
     purge_id = await begin_disconnect(uid, "feishu", "calendar")
     await finish_disconnect(purge_id)
+    async with gws_live_pool.connection() as conn:
+        titles = await (
+            await conn.execute(
+                "SELECT task_id, description FROM subagent_tasks WHERE thread_id = %s::uuid ORDER BY task_id", (tid,)
+            )
+        ).fetchall()
+    assert titles == [("early", "early title"), ("late", "")]
 
     # Fork ThroughTurn(2) -> keeps [1, 2]; Fork BeforeTurn(2) -> keeps [1, 1]
     _, _, fork_through = await _seed_user_ws_thread(gws_live_pool, user_id=uid, workspace_id=wid)

@@ -92,9 +92,9 @@ async def test_session_token_absent_from_la_cli_payload_and_non_session_tokens_r
     assert SESSION_SENTINEL not in json.dumps(cli_file)
     assert set(cli_file.keys()) == {"token", "iat_ms", "computer_id", "base_url", "expires_at"}
 
-    # With computer_cli_tokens disabled (Dalton default), lac1.* is refused with 401
+    # With COMPUTER_CLI disabled, lac1.* is refused with 401
     # before ever reaching session auth.
-    monkeypatch.setattr("src.dalton.settings.is_computer_cli_tokens_enabled", lambda: False)
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "false")
     req = Request(
         {
             "type": "http",
@@ -108,8 +108,8 @@ async def test_session_token_absent_from_la_cli_payload_and_non_session_tokens_r
         await principal_dep._principal(req, creds)  # type: ignore[arg-type]
     assert exc_disabled.value.status_code == 401
 
-    # Even if computer_cli_tokens is enabled, lac1.* authenticates as auth="computer", never "session".
-    monkeypatch.setattr("src.dalton.settings.is_computer_cli_tokens_enabled", lambda: True)
+    # Even if COMPUTER_CLI is enabled, lac1.* authenticates as auth="computer", never "session".
+    monkeypatch.setenv("DALTON_CAP_COMPUTER_CLI", "true")
     monkeypatch.setattr(
         cli_tokens,
         "authenticate",

@@ -5,7 +5,7 @@ import type {
   AutomationReadPageQuery,
   AutomationRunReadQuery,
 } from '@/types/automation';
-import type { SearchKind } from '@/api/search';
+import type { SearchKind, SearchPreviewTarget } from '@/api/search';
 import type { DriveMemoQuery } from '@/types/drive';
 import type { ArtifactKind } from '@/types/artifacts';
 import { targetKeyPart } from '@/lib/artifactKind';
@@ -334,11 +334,13 @@ export const queryKeys = {
     // so a rename, archive or delete rereads the results already on screen.
     searchAll:   () => [...queryKeys.threads.all, 'search'],
     // `workspaceId` / `threadId` narrow it to one workspace or one thread.
-    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string }) =>
+    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string; since?: string; until?: string }) =>
       [...queryKeys.threads.searchAll(), params],
-    // One turn as the palette's preview shows it; null is the newest turn.
-    searchPreview: (threadId: string, turnIndex: number | null) =>
-      [...queryKeys.threads.searchAll(), 'preview', threadId, turnIndex],
+    // Every turn of one thread that matches, for the thread's find bar.
+    find:        (threadId: string, q: string) => [...queryKeys.threads.searchAll(), 'find', threadId, q],
+    // What the palette's preview shows of a row.
+    searchPreview: (target: SearchPreviewTarget) =>
+      [...queryKeys.threads.searchAll(), 'preview', target],
     // DALTON-HOOK(global-search): Dalton workspace file-content search merged into Command Palette.
     daltonDocuments: (q: string, limit = 20, workspaceId = '') =>
       [...queryKeys.threads.searchAll(), 'dalton-documents', q, limit, workspaceId],

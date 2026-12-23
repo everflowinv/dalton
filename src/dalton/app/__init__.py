@@ -30,6 +30,7 @@ from src.dalton.monitors.router import router as _monitors_router
 # DALTON-HOOK(personal-integrations): mount personal calendar/mail OAuth & revocation endpoints
 from src.dalton.app.integrations_router import router as _integrations_router
 from src.dalton.app.feedback_router import router as _feedback_router
+from src.dalton.fresh_eyes.router import router as _fresh_eyes_router
 from src.dalton.app.report_profiles_router import router as _report_profiles_router
 from src.dalton.app.thread_seen_router import router as _thread_seen_router
 from src.dalton.app.web_push_router import router as _web_push_router
@@ -56,6 +57,7 @@ dalton_router.include_router(_deployment_credentials_router)
 # DALTON-HOOK(personal-integrations): include personal integrations router on dalton_router
 dalton_router.include_router(_integrations_router)
 dalton_router.include_router(_feedback_router)
+dalton_router.include_router(_fresh_eyes_router)
 dalton_router.include_router(_report_profiles_router)
 dalton_router.include_router(_web_push_router)
 dalton_router.include_router(_thread_seen_router)

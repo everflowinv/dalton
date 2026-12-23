@@ -275,6 +275,8 @@ class BaselineContextMiddleware(AgentMiddleware):
         # DALTON-HOOK(colleague-access): gate workspace block colleague_workspace hint & cross-user profile wording
         colleague_workspace_enabled: bool = False,
         is_cross_user: bool = False,
+        # DALTON-HOOK(computer-cli-guard): per-turn CLI availability for model block wording
+        turn_cli_available: bool = False,
     ) -> None:
         super().__init__()
         self._subagent = subagent
@@ -285,6 +287,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         self._switches = switches
         self._colleague_workspace_enabled = bool(colleague_workspace_enabled)
         self._is_cross_user = bool(is_cross_user)
+        self._turn_cli_available = bool(turn_cli_available)
         # None is a read that did not answer; an empty name is a workspace
         # with no name. Only the first is kept out of change detection.
         self._workspace_available = workspace is not None
@@ -643,10 +646,8 @@ class BaselineContextMiddleware(AgentMiddleware):
                 continue
             extra: dict[str, Any] = {}
             if kind == MODEL_BLOCK:
-                # DALTON-HOOK(computer-cli-tokens-off): omit `la models list` when CLI tokens are off.
-                from src.dalton.settings import is_computer_cli_tokens_enabled
-
-                extra["cli_tokens"] = is_computer_cli_tokens_enabled()
+                # DALTON-HOOK(computer-cli-guard): omit `la models list` when turn CLI is unavailable.
+                extra["cli_tokens"] = self._turn_cli_available
             parts[kind] = render_template(
                 HARNESS_BLOCKS[kind].template,
                 content=entry.text,

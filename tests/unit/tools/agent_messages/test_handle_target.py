@@ -55,11 +55,9 @@ async def test_an_id_reaches_its_thread_and_the_result_shows_its_handle():
 
 
 @pytest.mark.asyncio
-async def test_a_handle_that_names_nothing_is_refused_with_the_fix(monkeypatch):
+async def test_a_handle_that_names_nothing_is_refused_with_the_fix():
     """The send is still asked, with no target, in case the call is a retry
     of one that went through; one that did not is refused."""
-    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off; unknown handle hint is neutral.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     send = AsyncMock(return_value=agent_messages.SendResult(None, "bad_target"))
     with patch(
         "src.server.services.thread_handles.resolve", AsyncMock(return_value=None)
@@ -68,7 +66,7 @@ async def test_a_handle_that_names_nothing_is_refused_with_the_fix(monkeypatch):
 
     assert send.await_args.kwargs["target_thread_id"] is None
     assert content == (
-        'Not sent: no thread has the handle "ghost-thread-9999"; use a handle or thread id from the thread list.'
+        'Not sent: no thread has the handle "ghost-thread-9999"; `la threads list` shows each thread\'s handle.'
     )
     assert artifact["status"] == "not_sent"
 

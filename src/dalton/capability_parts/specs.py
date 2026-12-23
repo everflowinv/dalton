@@ -100,6 +100,7 @@ class CapabilityId(StrEnum):
     GOOGLE_GMAIL = "google_gmail"  # 个人 Gmail OAuth 连接与对话工具
     UPSTREAM_RESEARCH_SKILLS = "upstream_research_skills"  # 上游 langalpha-research 技能包与上游 onboarding（Core 默认开，Everflow 默认关）
     MCP_GATEWAY = "mcp_gateway"  # 远程 MCP 网关（OAuth 2.1 授权层与 /mcp 端点，默认关闭）
+    COMPUTER_CLI = "computer_cli"  # 沙箱内 la 命令行（第 1 步仅注册守卫，两种形态默认关闭）
 
 
 @dataclass(frozen=True)
@@ -310,6 +311,13 @@ _RAW_CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
         depends_on=(),
         everflow_default=False,
         core_default=False,
+    ),
+    CapabilitySpec(
+        id=CapabilityId.COMPUTER_CLI,
+        description="沙箱内 la 命令行（两种形态默认开启；应急设为 DALTON_CAP_COMPUTER_CLI=false）",
+        depends_on=(),
+        everflow_default=True,
+        core_default=True,
     ),
 )
 

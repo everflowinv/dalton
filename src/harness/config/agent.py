@@ -707,6 +707,8 @@ class AgentConfig(BaseModel):
     # leaves out those whose work is a person's own data). Not a disable: a
     # skill another one requires still goes, and the filesystem scan skips it.
     withheld_skills: frozenset[str] = Field(default_factory=frozenset, exclude=True)
+    # DALTON-HOOK(computer-cli-guard): computed once per turn at resolve_llm_config
+    turn_cli_available: bool = Field(default=False, exclude=True)
     skills_signature: str | None = Field(default=None, exclude=True)
     skill_servers: dict[str, frozenset[str]] = Field(default_factory=dict, exclude=True)
     user_skill_dir: str | None = Field(default=None, exclude=True)

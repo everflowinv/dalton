@@ -39,6 +39,13 @@ def test_verifier_allowlist_matches_packager_allowlist() -> None:
     assert set(verifier.CORE_SCRIPTS_DALTON_ALLOWED) == _packager_allowlist_scripts_dalton()
 
 
+def test_packager_includes_cli_and_revoke_script() -> None:
+    pkg_text = PACKAGER.read_text(encoding="utf-8")
+    block = pkg_text.split("ALLOWLIST_OPTIONAL=(")[0]
+    assert '"cli"' in block
+    assert '"scripts/dalton/revoke_computer_cli_tokens.py"' in block
+
+
 def test_scripts_dalton_default_deny() -> None:
     verifier = _load_verifier()
     match = verifier._matches_forbidden_subpath

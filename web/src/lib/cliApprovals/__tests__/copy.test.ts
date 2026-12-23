@@ -434,4 +434,24 @@ describe('cliApprovals copy', () => {
       expect(approvalPreview(newer)).toBe('');
     });
   });
+
+  // DALTON-HOOK(computer-cli-guard)
+  it('words computer_archive requests in English and Chinese', () => {
+    const en = i18n.getFixedT('en-US');
+    const zh = i18n.getFixedT('zh-CN');
+    const req: CliApproval = {
+      ...base,
+      action: 'computer_archive',
+      target: { id: 'c-1', name: 'Cloud Box' },
+      details: { workspace_id: null, workspace_ids: ['w-1', 'w-2'], workspace_names: ['NVDA', 'AMD'] },
+      requester: { ...base.requester, kind: 'command', thread_id: null, thread_title: null, computer_name: 'Cloud Box' },
+    };
+    expect(variant(req)).toBe('computerArchive');
+    expect(approvalTitle(en, req)).toBe('Archive computer “Cloud Box”?');
+    expect(approvalNotes(en, req)).toEqual(['Its workspaces are archived with it: NVDA, AMD.']);
+    expect(requestSentenceText(en, req)).toBe('A command on “Cloud Box” asked to archive this computer.');
+    expect(approvalTitle(zh, req)).toBe('归档计算机“Cloud Box”？');
+    expect(approvalNotes(zh, req)).toEqual(['它上面的工作区会一并归档：NVDA, AMD。']);
+    expect(requestSentenceText(zh, req)).toBe('“Cloud Box”上运行的命令请求归档这台计算机。');
+  });
 });

@@ -1690,13 +1690,19 @@ class TestRound2Fixes:
         store = BackgroundRegistryStore()
         store._registries["thread-wf-hb"] = mw.registry
         monkeypatch.setattr(BackgroundRegistryStore, "get_instance", classmethod(lambda cls: store))
-        monkeypatch.setattr(subagent_collection, "get_cache_client", lambda: cache)
+        monkeypatch.setattr(subagent_archive, "get_cache_client", lambda: cache)
 
         archived_batches: list[list[dict[str, Any]]] = []
         billed_task_ids: list[str] = []
 
         async def _fake_replay_into(buf: Any, task: Any) -> None:
-            buf.unwritten.append({"event": "subagent_done", "task_id": task.task_id})
+            await buf.add(
+                subagent_archive.RunCapture(
+                    task.task_id,
+                    task.task_run_id,
+                    [{"event": "subagent_done", "task_id": task.task_id}],
+                )
+            )
 
         async def _fake_persist_collected(
             events: list[dict[str, Any]],
@@ -1705,9 +1711,9 @@ class TestRound2Fixes:
             workspace_id: str,
             *,
             sandbox: Any = None,
-        ) -> bool:
+        ) -> subagent_archive.LaneWrite:
             archived_batches.append(list(events))
-            return True
+            return subagent_archive.LaneWrite.WHOLE
 
         async def _fake_persist_usage(
             resp_id: str,
@@ -1740,11 +1746,11 @@ class TestRound2Fixes:
             ),
         )
         monkeypatch.setattr(
-            subagent_collection,
-            "delete_task_keys_if_owned",
+            subagent_archive,
+            "mark_captures_archived",
             create_autospec(
-                subagent_collection.delete_task_keys_if_owned,
-                return_value=None,
+                subagent_archive.mark_captures_archived,
+                return_value=[],
             ),
         )
         monkeypatch.setattr(

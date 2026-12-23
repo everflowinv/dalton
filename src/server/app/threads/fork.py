@@ -78,8 +78,9 @@ async def list_side_chats(thread_id: str, principal: ReadPrincipal):
     """Only the caller's own asides, even when the parent is shared."""
     meta = await threads_read.get_thread_auth_meta(thread_id)
     await thread_access(thread_id, principal.user_id, meta=meta)
+    # DALTON-HOOK(computer-cli-guard): filter colleague & personal-integration side chats for computer tokens
     return await threads_read.get_side_chats(
-        thread_id, str(meta["workspace_id"]), principal.user_id
+        thread_id, str(meta["workspace_id"]), principal.user_id, for_computer_token=principal.computer_id is not None
     )
 
 

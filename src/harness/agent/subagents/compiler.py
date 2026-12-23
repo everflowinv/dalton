@@ -426,6 +426,8 @@ class SubagentCompiler:
             template_kwargs.update(
                 self._prompt_vars,
                 **self._drive.prompt_vars(),
+                # DALTON-HOOK(computer-cli-guard): read precomputed turn CLI flag from config
+                turn_cli_available=bool(self._config.turn_cli_available) if self._config is not None else False,
             )
             # Resolve the turn's own folder so workspace_paths renders it
             if self._sandbox is not None and hasattr(self._sandbox, "config"):
