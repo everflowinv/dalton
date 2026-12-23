@@ -82,6 +82,7 @@ async def test_multi_sender_step2a_real_postgres(
     colleague_own_thread = str(uuid.uuid4())
     run_owner = str(uuid.uuid4())
     run_colleague = str(uuid.uuid4())
+    run_owner_next = str(uuid.uuid4())
     report_owner = str(uuid.uuid4())
     cmd_notice_id = str(uuid.uuid4())
     cmd_id = f"bg-{uuid.uuid4().hex[:12]}"
@@ -218,15 +219,19 @@ async def test_multi_sender_step2a_real_postgres(
             (run_colleague,),
         )
         await conn.execute(
-            "UPDATE conversation_responses SET status = 'in_progress' WHERE conversation_response_id = %s",
-            (run_owner,),
+            """
+            INSERT INTO conversation_responses
+                (conversation_response_id, conversation_thread_id, turn_index, attempt_no, status, user_id)
+            VALUES (%s, %s, 2, 1, 'in_progress', %s)
+            """,
+            (run_owner_next, thread_id, owner_id),
         )
     owner_visible_reports = await report_holds.list_steerable_report_jobs(
-        thread_id, match_sender_of_run=run_owner
+        thread_id, match_sender_of_run=run_owner_next
     )
     assert {str(r["hook_outbox_id"]) for r in owner_visible_reports} >= {cmd_notice_id}
     held_by_owner = await report_holds.hold_steered_report_jobs(
-        [cmd_notice_id], run_id=run_owner, match_sender=True
+        [cmd_notice_id], run_id=run_owner_next, match_sender=True
     )
     assert held_by_owner == [cmd_notice_id]
 
