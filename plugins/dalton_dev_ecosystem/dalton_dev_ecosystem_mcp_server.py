@@ -17,6 +17,7 @@ Emits top-level `_sources` provenance compatible with
 from __future__ import annotations
 
 import re
+import statistics
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
@@ -356,6 +357,8 @@ def _fetch_pypi_clickhouse_daily_range(
             continue
         if start_iso <= day <= end_iso:
             by_day[day] = by_day.get(day, 0) + count
+    if not by_day:
+        raise UpstreamHttpError(404, f"No PyPI downloads recorded for {package} in this range; check the name and dates")
     return by_day, [url]
 
 
@@ -371,6 +374,7 @@ def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has
         "last_28d": None,
         "prior_28d": None,
         "change_28d_pct": None,
+        "median_day_change_28d_pct": None,
         "same_28d_year_ago": None,
         "change_yoy_pct": None,
         "peak_day": None,
@@ -390,6 +394,14 @@ def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has
         if last_28d is not None and prior_28d is not None and prior_28d > 0
         else None
     )
+    median_day_change_28d_pct: float | None = None
+    if last_28d is not None and prior_28d is not None:
+        recent, before = (
+            statistics.median(by_day[(effective_end - timedelta(days=offset)).isoformat()] for offset in span)
+            for span in (range(28), range(28, 56))
+        )
+        if before > 0:
+            median_day_change_28d_pct = round(100.0 * (recent - before) / before, 2)
     change_yoy_pct = (
         round(100.0 * (last_28d - same_28d_year_ago) / same_28d_year_ago, 2)
         if last_28d is not None and same_28d_year_ago is not None and same_28d_year_ago > 0
@@ -413,6 +425,7 @@ def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has
         "last_28d": last_28d,
         "prior_28d": prior_28d,
         "change_28d_pct": change_28d_pct,
+        "median_day_change_28d_pct": median_day_change_28d_pct,
         "same_28d_year_ago": same_28d_year_ago,
         "change_yoy_pct": change_yoy_pct,
         "peak_day": peak_day,
@@ -1139,14 +1152,15 @@ def package_downloads(
         registry: `'npm'` or `'pypi'`.
         start: `YYYY-MM-DD` (default: 29d before `end`; 28d change needs a 56d+ window, YoY 392d+).
         end: `YYYY-MM-DD` (default: UTC yesterday; UTC today excluded).
-        granularity: `'day'` or `'week'`.
+        granularity: `'day'` or `'week'` (ISO weeks; an incomplete one has `partial: true`).
         include_mirrors: Count mirror downloads; PyPI windows within 179 days only (default `False`).
 
     Returns:
         dict: `{data, count, source, provider, include_mirrors, as_of, batch_total, missing_dates,
             pending_recent_dates, source_urls, warnings, reading, _sources}`.
             Each row has `ok`, `package`, `total`, `share_pct`, `series`, `metrics`:
-            `last_28d`, `prior_28d`, `change_28d_pct`, `same_28d_year_ago` (364 days back),
+            `last_28d`, `prior_28d`, `change_28d_pct`, `median_day_change_28d_pct` (spike-resistant),
+            `same_28d_year_ago` (364 days back),
             `change_yoy_pct`, `peak_day`, `peak_day_share_pct`, `share_last_28d_pct`,
             `share_prior_28d_pct`, `share_change_pp`; null when a day in the window is missing.
             Error: `{ok: false, error, detail}`.
