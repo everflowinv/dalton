@@ -1094,6 +1094,7 @@ def test_deploy_main_default_uses_remote_build_only_for_needed_artifacts(tmp_pat
     assert "--frontend-out-dir" in recorded_a
     assert "--backend-tag" not in recorded_a
     assert "--gateway-out-dir" not in recorded_a
+    assert "--prune-keep" not in recorded_a
     events_a = Path(ctx_a["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "frontend_build:start" not in events_a
     assert not any(e.startswith("docker:compose_build:") for e in events_a)
@@ -1123,12 +1124,13 @@ def test_deploy_main_default_uses_remote_build_only_for_needed_artifacts(tmp_pat
     )
     assert res_b.returncode == 0, res_b.stdout + res_b.stderr
     assert "image_rebuilt=1" in res_b.stdout
-    assert head_during_remote_b.read_text(encoding="utf-8").strip() == ctx_b["v1"]
+    assert head_during_remote_b.read_text(encoding="utf-8").splitlines()[0] == ctx_b["v1"]
     recorded_b = calls_b.read_text(encoding="utf-8")
     assert f"--commit {ctx_b['v2']}" in recorded_b
     assert "--backend-tag" in recorded_b
     assert "--skip-import-check" in recorded_b
     assert "--frontend-out-dir" in recorded_b
+    assert recorded_b.splitlines()[-1].startswith("--prune-keep dalton-langalpha-backend:candidate-")
     events_b = Path(ctx_b["events_trace"]).read_text(encoding="utf-8").splitlines()
     assert "frontend_build:start" not in events_b
     assert not any(e.startswith("docker:compose_build:") for e in events_b)
@@ -1361,3 +1363,86 @@ exit 0
     assert len(up_lines) == 2
     assert "up -d --no-deps --no-build backend" in up_lines[0]
     assert "up -d --no-deps --no-build --force-recreate backend crawler" in up_lines[1]
+
+
+def test_prune_keep_removes_only_older_builds_and_keeps_stage_caches(tmp_path: Path) -> None:
+    repo = "dalton-langalpha-backend"
+    state = tmp_path / "images.json"
+    # id -> [workdir, created, parent, tag]; each build step is an image of its own.
+    state.write_text(
+        json.dumps(
+            {
+                "base": ["", "01", None, "python:3.13-slim"],
+                "old1": ["/app", "02", "base", None],
+                "old2": ["/app", "03", "old1", f"{repo}:candidate-old"],
+                "web1": ["/web", "02", None, None],
+                "web2": ["/web", "04", None, None],
+                "cli1": ["/cli", "02", None, None],
+                "cur1": ["/app", "05", "base", None],
+                "cur2": ["/app", "06", "cur1", f"{repo}:candidate-cur"],
+                "new1": ["/app", "07", "cur1", f"{repo}:candidate-new"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(
+        f"""#!{sys.executable}
+import json, sys
+path, a = {str(state)!r}, sys.argv[1:]
+im = json.load(open(path))
+parents = {{v[2] for v in im.values()}}
+if a[:2] == ["image", "inspect"]:
+    for ref in a[4:]:
+        k = next(k for k, v in im.items() if ref in (k, v[3]))
+        print(f"wd={{im[k][0]}}" if ref.count(":") else f"wd={{im[k][0]}} {{im[k][1]}} {{k}}")
+elif a[0] == "images" and "dangling=true" in a:
+    print("\\n".join(k for k, v in im.items() if not v[3] and k not in parents))
+elif a[0] == "images" and "--filter" in a:
+    keep = a[a.index("--filter") + 1].removeprefix("before=")
+    cut = next(v[1] for v in im.values() if v[3] == keep)
+    print("\\n".join(v[3] for v in im.values() if v[3] and v[1] < cut))
+elif a[0] == "images":
+    print("\\n".join(im))
+elif a[0] == "rmi":
+    for ref in a[1:]:
+        k = next(k for k, v in im.items() if ref in (k, v[3]))
+        im[k][3] = None
+        if k == ref:
+            del im[k]
+    json.dump(im, open(path, "w"))
+elif a[0] == "system":
+    print("Images: 1GB")
+""",
+        encoding="utf-8",
+    )
+    (bin_dir / "ssh").write_text('#!/bin/bash\nfor last; do :; done\nexec /bin/bash -c "$last"\n', encoding="utf-8")
+    pgrep = bin_dir / "pgrep"
+    pgrep.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    for f in bin_dir.iterdir():
+        f.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "DALTON_REPO_ROOT": str(tmp_path),
+        "DALTON_REMOTE_BUILD_HOST": "fake",
+        "DALTON_REMOTE_BUILD_DIR": "/fake",
+        "DALTON_REMOTE_STAGING_DIR": str(tmp_path / "staging"),
+    }
+
+    def prune() -> set[str]:
+        res = subprocess.run(
+            ["bash", str(_REMOTE_BUILD_SCRIPT), "--prune-keep", f"{repo}:candidate-cur"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+        return set(json.loads(state.read_text(encoding="utf-8")))
+
+    before = set(json.loads(state.read_text(encoding="utf-8")))
+    assert prune() == before  # another build is running
+    pgrep.write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    assert prune() == {"base", "web2", "cli1", "cur1", "cur2", "new1"}

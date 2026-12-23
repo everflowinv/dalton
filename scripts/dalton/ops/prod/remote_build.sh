@@ -34,6 +34,9 @@
 #     [--backend-tag <image:tag>] [--project-name <name>] [--skip-import-check] \
 #     [--frontend-out-dir <path>] [--frontend-release-id <id>] [--no-require-supabase] \
 #     [--gateway-out-dir <path>]
+#   remote_build.sh --prune-keep <image:tag>
+#     Builds nothing: deletes older candidate images of the same repository, and the layers
+#     only they used, on the remote builder.
 
 set -euo pipefail
 
@@ -54,9 +57,10 @@ FRONTEND_OUT_DIR=""
 FRONTEND_RELEASE_ID=""
 REQUIRE_SUPABASE=1
 GATEWAY_OUT_DIR=""
+PRUNE_KEEP=""
 
 usage() {
-  sed -n '2,35p' "${BASH_SOURCE[0]}"
+  sed -n '2,39p' "${BASH_SOURCE[0]}"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -129,6 +133,11 @@ while [ "$#" -gt 0 ]; do
       [ -n "$GATEWAY_OUT_DIR" ] || { echo "ERROR: --gateway-out-dir requires a non-empty value" >&2; exit 2; }
       shift
       ;;
+    --prune-keep)
+      [ "$#" -ge 2 ] && [ -n "${2:-}" ] || { echo "ERROR: --prune-keep requires an image:tag reference" >&2; exit 2; }
+      PRUNE_KEEP="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -148,7 +157,7 @@ NEED_GATEWAY=0
 [ -n "$FRONTEND_OUT_DIR" ] && NEED_FRONTEND=1
 [ -n "$GATEWAY_OUT_DIR" ] && NEED_GATEWAY=1
 
-if [ "$NEED_BACKEND" -eq 0 ] && [ "$NEED_FRONTEND" -eq 0 ] && [ "$NEED_GATEWAY" -eq 0 ]; then
+if [ -z "$PRUNE_KEEP" ] && [ "$NEED_BACKEND" -eq 0 ] && [ "$NEED_FRONTEND" -eq 0 ] && [ "$NEED_GATEWAY" -eq 0 ]; then
   echo "ERROR: specify at least one of --backend-tag, --frontend-out-dir, or --gateway-out-dir" >&2
   usage >&2
   exit 2
@@ -233,6 +242,43 @@ if ! [[ "$RSYNC_RETRIES" =~ ^[1-9][0-9]*$ ]]; then
 fi
 if ! [[ "$SSH_CONNECT_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
   SSH_CONNECT_TIMEOUT=15
+fi
+
+SSH_OPTS=(
+  -o BatchMode=yes
+  -o "ConnectTimeout=${SSH_CONNECT_TIMEOUT}"
+  -o ServerAliveInterval=15
+)
+
+# Every build step is an image of its own on the builder, so removing a tag frees almost
+# nothing: its steps are left dangling one at a time and are removed from the top down.
+# The other build stages (web, cli) are dangling too; the newest of each is the next
+# build's cache and stays. A stage is told apart by its WORKDIR.
+if [ -n "$PRUNE_KEEP" ]; then
+  PRUNE_SCRIPT="$(cat <<'EOF'
+set -euo pipefail
+keep="$1"
+repo="${keep%:*}"
+building() { pgrep -f '[d]ocker_build_backend.sh' >/dev/null; }
+if building; then echo "another backend build is running; nothing removed"; exit 0; fi
+app_dir="$(docker image inspect -f 'wd={{.Config.WorkingDir}}' "$keep")"
+old="$(docker images --filter "before=$keep" --format '{{.Repository}}:{{.Tag}}' | grep "^${repo}:candidate-" || true)"
+[ -z "$old" ] || printf '%s\n' "$old" | xargs docker rmi >/dev/null || true
+end=$((SECONDS + 300))
+while [ "$SECONDS" -lt "$end" ] && ! building; do
+  old="$(docker images -f dangling=true -q --no-trunc | sort -u | xargs docker image inspect -f 'wd={{.Config.WorkingDir}} {{.Created}} {{.Id}}' 2>/dev/null \
+    | sort -r | awk -v app="$app_dir" '$1 == app || seen[$1]++ {print $NF}' || true)"
+  [ -n "$old" ] || break
+  before="$(docker images -aq | wc -l)"
+  printf '%s\n' "$old" | xargs docker rmi >/dev/null 2>&1 || true
+  [ "$(docker images -aq | wc -l)" -lt "$before" ] || break
+done
+docker system df --format '{{.Type}}: {{.Size}}' | head -1
+EOF
+)"
+  echo "[remote_build] Removing older backend images on ${REMOTE_HOST} (keeping ${PRUNE_KEEP})"
+  ssh "${SSH_OPTS[@]}" "$REMOTE_HOST" "bash -c $(printf '%q' "$PRUNE_SCRIPT") prune $(printf '%q' "$PRUNE_KEEP")" </dev/null
+  exit
 fi
 
 TARGET_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "${COMMIT_REF}^{commit}" 2>/dev/null)" || {
@@ -661,12 +707,6 @@ _rsync_with_retries() {
   done
   return "$rc"
 }
-
-SSH_OPTS=(
-  -o BatchMode=yes
-  -o "ConnectTimeout=${SSH_CONNECT_TIMEOUT}"
-  -o ServerAliveInterval=15
-)
 
 RUN_ID="${SHORT_SHA}-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 LOCAL_RUN_DIR="${STAGING_DIR}/${RUN_ID}"

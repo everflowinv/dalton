@@ -10487,6 +10487,10 @@ run_deploy_main() {
     exit 1
   fi
   _check_post_deploy_data_assets_drift || true
+  if [ "${IMAGE_REBUILT:-0}" = "1" ] && [ "${REMOTE_BUILD_DONE:-0}" = "1" ]; then
+    DALTON_REPO_ROOT="$REPO_ROOT" bash "$(_resolve_remote_build_script)" --prune-keep "$IMAGE_CANDIDATE_TAG" \
+      || echo "WARN: 远程构建机旧镜像清理未完成（不影响本次部署），下次部署会再清理" >&2
+  fi
 }
 
 _resolve_first_rollout_pre_ff() {

@@ -51,7 +51,9 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-COPY pyproject.toml uv.lock README.md ./
+# README.md is package metadata only; the real file is copied with the source below, so a
+# docs-only edit keeps the dependency layers cached.
+COPY pyproject.toml uv.lock ./
 # The `la` CLI bundle is built in the `cli` stage above and copied to /app/cli/.
 COPY libs/market-protocol/ libs/market-protocol/
 # sync5: libs/chartkit is a path dependency in pyproject.toml, so uv sync needs it here.
@@ -63,6 +65,7 @@ ARG INSTALL_OBSERVABILITY=false
 ARG UV_CONCURRENT_DOWNLOADS=4
 ARG DALTON_PYPI_MIRROR=""
 RUN set -e; \
+    touch README.md; \
     extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ -n "$DALTON_PYPI_MIRROR" ]; then \
@@ -168,6 +171,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -s /app/.venv/bin/python /opt/homebrew/bin/python3 \
     && ln -s /app/.venv/bin/python /opt/homebrew/bin/python3.14
 
+COPY README.md ./
 COPY src/ src/
 # The project, editable, now that its packages are here (as deploy/Dockerfile.backend does):
 # an install made before them records no package folders and leaves `harness` unimportable.
