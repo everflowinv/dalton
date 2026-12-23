@@ -50,7 +50,12 @@ def _billed_usage(anthropic_usage):
 
 
 def _patch_langchain_anthropic_usage_metadata():
-    """Count usage reported per iteration (``_billed_usage``)."""
+    """Fix TypeError when cache_creation fields are None, and count usage
+    reported per iteration.
+
+    langchain-anthropic v1.4.0 crashes on dict.get(k, 0) returning None
+    when third-party providers return null for cache token fields.
+    """
     try:
         import langchain_anthropic.chat_models as chat_models
         from pydantic import BaseModel
@@ -60,11 +65,21 @@ def _patch_langchain_anthropic_usage_metadata():
             return
 
         def _patched(anthropic_usage: BaseModel):
-            return original_fn(_billed_usage(anthropic_usage))
+            # DALTON-HOOK(claude-sdk-hold): 1.7 fails on a null cache_creation count.
+            anthropic_usage = _billed_usage(anthropic_usage)
+            cache_creation = getattr(anthropic_usage, "cache_creation", None)
+            if cache_creation is not None:
+                for field in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+                    if isinstance(cache_creation, dict):
+                        if cache_creation.get(field) is None:
+                            cache_creation[field] = 0
+                    elif getattr(cache_creation, field, None) is None:
+                        object.__setattr__(cache_creation, field, 0)
+            return original_fn(anthropic_usage)
 
         _patched._is_patched = True
         chat_models._create_usage_metadata = _patched
-        logger.debug("Patched langchain_anthropic._create_usage_metadata for iterations")
+        logger.debug("Patched langchain_anthropic._create_usage_metadata for None cache values")
     except Exception as e:
         logger.warning(f"Failed to patch langchain_anthropic: {e}")
 
@@ -334,32 +349,6 @@ def _patch_openai_error_text():
         BaseClient._parse_status_error_response = staticmethod(_patched)
     except Exception as e:
         logger.warning(f"Failed to patch the openai error text: {e}")
-
-
-def _patch_anthropic_api_key_header():
-    """Send an API key as ``X-Api-Key``, as anthropic 1.x did.
-
-    From 2.0 the SDK sends it as ``Authorization: Bearer``. Anthropic's own API
-    takes either, but the same client also serves every other host that speaks
-    this API, a user's own gateway among them, and one that reads only
-    ``X-Api-Key`` would refuse every call. A subscription's token is an
-    ``auth_token`` and keeps ``Authorization``.
-    """
-
-    def _api_key_auth(self) -> dict[str, str]:
-        return {} if self.api_key is None else {"X-Api-Key": self.api_key}
-
-    try:
-        import anthropic
-
-        clients = (anthropic.Anthropic, anthropic.AsyncAnthropic)
-        # Both or neither, so the two never sign differently.
-        if not all("_api_key_auth" in vars(client) for client in clients):
-            raise AttributeError("the SDK's clients have no _api_key_auth")
-        for client in clients:
-            client._api_key_auth = property(_api_key_auth)
-    except Exception as e:
-        logger.warning(f"Failed to patch the anthropic API key header: {e}")
 
 
 def _patch_langchain_anthropic_header_betas():
