@@ -15,9 +15,6 @@ public_config:
   onboarding_auto_start: false
   curated_empty_means_no_models: false
 
-computer_cli_tokens:
-  enabled: false
-
 # Standalone Core ships interactive monitor/artifact publishing enabled by default
 # while src/dalton/dalton.yaml keeps the Everflow code default (false) unchanged.
 artifact_publishing:

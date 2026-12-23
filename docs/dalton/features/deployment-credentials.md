@@ -339,7 +339,7 @@
 | `PERPLEXITY_API_KEY` | `.env.example`, `web_providers.json`, `catalog.py`, `key_test.py` | **[网页开放]** Perplexity 网页搜索接口密钥（支持 `fast` / `standard` 档位与时间、站点、国家、语言过滤，配置后作为可选搜索服务商就绪并支持在线测通） | `src/tools/web/providers/perplexity.py`, `src/server/services/setup_settings/key_test.py` | 后端每次执行搜索与每轮组装工具时动态读取 | 网页保存后**下一轮对话生效** | 选填 |
 | `SEARCH_PROVIDER_MIN_TIER` | `src/config/env.py`, `src/tools/web/manifest.py` | **[剔除网页编辑 · 留归 `.env`]** 上游 `HOST_MODE=platform` 计费套餐搜索档位门槛（Everflow 与核心安装均运行于 `HOST_MODE=oss` 免套餐门禁模式，详见 §5.2.2） | `src/config/env.py`, `src/tools/web/manifest.py` | 仅 `HOST_MODE=platform` 生效 | 留归 `.env` | 否 |
 
-#### B4. 部署级通用显示、团队策略、异常监控与可选外部扩展（第 2 批定稿，35 项：网页开放 18 项、明确留归 `.env` 17 项）
+#### B4. 部署级通用显示、团队策略、异常监控与可选外部扩展（第 2 批定稿，34 项：网页开放 18 项、明确留归 `.env` 16 项）
 
 | 变量名 | 来源 | 用途与第 2 批定稿处置 | 谁读取 | 读取时机 | 改动后生效方式 | 核心安装是否需要 |
 |---|---|---|---|---|---|---|
@@ -350,7 +350,6 @@
 | `DALTON_DISABLED_PROVIDERS` | `src/dalton/settings.py` | **[网页开放]** 部署级全局熔断禁用的模型供应商标识列表（逗号分隔） | `src/dalton/settings.py:get_disabled_providers` | 每次组装可用模型列表与发起模型调用时读取 | 当前进程**立即生效**，其余进程经 Redis 通知收敛 | 选填 |
 | `DALTON_ASSIST_FALLBACK_MODEL` | `src/dalton/settings.py`, `src/dalton/llm/assist.py` | **[网页开放]** 轻量结构化辅助任务的部署级兜底模型标识列表（逗号分隔，保存时限定系统非 `contributor` 变体） | `src/dalton/settings.py:get_assist_fallback_models`, `assist.py` | 每次辅助任务模型路由时读取 | 当前进程**立即生效**，其余进程经 Redis 通知收敛 | 选填 |
 | `DALTON_BUDGET_GATE` | `src/dalton/settings.py`, `src/dalton/budget/gate.py` | **[网页开放]** 团队每日美元费用上限硬门禁开关（`boolean_one` 控件：开启写 `"1"`，关闭或恢复默认删行） | `src/dalton/settings.py`, `src/dalton/budget/gate.py` | 每次回合准入检查时动态读取 | 当前进程**立即生效**，其余进程经 Redis 通知收敛 | 选填（开启每日费用强控时打开） |
-| `DALTON_COMPUTER_CLI_TOKENS_ENABLED` | `src/dalton/settings.py`, `src/dalton/dalton.yaml` | **[剔除网页编辑 · 留归 `.env`]** 沙箱内 `la` 命令行 `lac1.*` 令牌开关（架构定案保持关闭以隔离跨人派活同机身份，且关停需配套执行宿主机吊销脚本，详见 §5.2.2） | `src/dalton/settings.py` | 签发/核验 CLI 令牌时读取 | 保持关闭，仅运维 `.env` 控制 | 否 |
 | `DALTON_ARTIFACT_PUBLISHING_ENABLED` | `src/dalton/settings.py` | **[网页开放]** 产物发布、版本与划词评论总开关（三态布尔：核心安装默认 `true`、Everflow 代码默认 `false`） | `src/dalton/settings.py`, `/api/v1/dalton/capabilities` | 接口权限每次读取，主智能体 `reply_to_comment` 工具按轮次注册 | 接口与界面刷新经 Redis 通知收敛，智能体工具**下一轮对话生效** | 选填（核心默认开启） |
 | `DALTON_CAP_COLLEAGUE_SHARING` | `src/dalton/capabilities.py` | **[网页开放]** 同事工作区共享与智能体跨区访问能力开关（三态布尔：Everflow 默认 `true`、核心安装默认 `false`） | `src/dalton/capabilities.py` | 每次能力求值与每轮构建智能体时读取 | 共享权限刷新经 Redis 通知收敛，跨区工具与 `<activity>` **下一轮对话生效** | 选填 |
 | `DALTON_COLLEAGUE_DISPATCH_ENABLED` | —（已并入 `DALTON_CAP_COLLEAGUE_SHARING`） | **[已退役]** 工作区共享现统一由 `DALTON_CAP_COLLEAGUE_SHARING` 与每工作区单一「与同事共享」开关控制，不再单独提供派活开关 | — | — | 见 `DALTON_CAP_COLLEAGUE_SHARING` | 已退役 |
@@ -1190,7 +1189,6 @@ sequenceDiagram
 | **B4** | `DALTON_DISABLED_PROVIDERS` | `None`（团队管理 → 模型与供应商 → 高级，下拉选择） | 否 | 空（全部已配置供应商可用） | 展示于「团队管理 → 模型与供应商 → 高级」（`{EVERFLOW, CORE}`） | 展示于「团队管理 → 模型与供应商 → 高级」（`{EVERFLOW, CORE}`） | 蓝色只读徽标，以已选标签回显环境锁定的禁用供应商并禁用下拉 | **立即**（当前进程立即更新、其余进程经 Redis 通知收敛） | 本地供应商标识校验（无远程探测） |
 | **B4** | `DALTON_ASSIST_FALLBACK_MODEL` | `None`（团队管理 → 模型与供应商 → 高级，下拉选择） | 否 | 空（按内置辅助模型链自动选择） | 展示于「团队管理 → 模型与供应商 → 高级」（`{EVERFLOW, CORE}`） | 展示于「团队管理 → 模型与供应商 → 高级」（`{EVERFLOW, CORE}`） | 蓝色只读徽标，以已选标签回显环境锁定的兜底模型并禁用下拉 | **立即**（当前进程立即更新、其余进程经 Redis 通知收敛） | 本地校验团队目录中可用于辅助任务的模型（排除 `forbidden_for_roles` 与 Claude Code 模型，无远程探测） |
 | **B4** | `DALTON_BUDGET_GATE` | `None`（`boolean_one` 开关） | 否 | 关闭（未设置；开启写入 `"1"`，关闭删行） | 展示（`{EVERFLOW, CORE}`） | 展示（`{EVERFLOW, CORE}`） | 蓝色只读徽标，按启动环境值只读展示开/关状态 | **立即**（当前进程立即更新、其余进程经 Redis 通知收敛，下一次对话回合准入即按新状态检查） | 无远程探测 |
-| **B4** | `DALTON_COMPUTER_CLI_TOKENS_ENABLED` | —（剔除网页编辑，留归 `.env`） | 否 | `false` | 隐藏（多用户同机身份隔离边界，见 §5.2.2） | 隐藏（多用户同机身份隔离边界，见 §5.2.2） | 网页隐藏此字段 | — | 无远程探测 |
 | **B4** | `DALTON_ARTIFACT_PUBLISHING_ENABLED` | `None`（三态 `boolean`） | 否 | Everflow：`false`（生产 `.env` 常开 `true`）；核心安装：`true` | 展示（`{EVERFLOW, CORE}`） | 展示（`{EVERFLOW, CORE}`） | 蓝色只读徽标，三态开关锁定展示环境生效态 | **下一轮对话**（接口与 `capabilities` 经 Redis 通知收敛，主智能体 `reply_to_comment` 工具在下一轮对话更新挂载） | 无远程探测 |
 | **B4** | `DALTON_CAP_COLLEAGUE_SHARING` | `None`（三态 `boolean`） | 否 | Everflow：`true`；核心安装：`false`（由 `CapabilityId.COLLEAGUE_SHARING` 定义） | 展示（`{EVERFLOW, CORE}`） | 展示（`{EVERFLOW, CORE}`） | 蓝色只读徽标，三态开关锁定展示环境生效态 | **下一轮对话**（共享接口与 `capabilities` 经 Redis 通知收敛，跨区工具与 `<activity>` 在下一轮对话更新） | 无远程探测 |
 | **B4** | `DALTON_COLLEAGUE_DISPATCH_ENABLED` | —（已退役） | 否 | 已并入 `DALTON_CAP_COLLEAGUE_SHARING` | 已退役 | 已退役 | 已退役 | — | 无远程探测 |
@@ -1219,22 +1217,21 @@ sequenceDiagram
 | **B4** | `LANGSMITH_PROJECT` | —（剔除网页编辑，留归 `.env`） | 否 | `langalpha` | 隐藏（随 `langsmith` 组留归 `.env`，见 §5.2.2） | 隐藏（随 `langsmith` 组留归 `.env`，见 §5.2.2） | 网页隐藏此字段 | —（修改 `.env` 后重建 `backend` 容器） | 无远程探测 |
 | **B4** | `LANGSMITH_ENDPOINT` | —（剔除网页编辑，留归 `.env`） | 否 | `https://api.smith.langchain.com` | 隐藏（全实例对话轨迹与密钥去向边界，见 §5.2.2） | 隐藏（全实例对话轨迹与密钥去向边界，见 §5.2.2） | 网页隐藏此字段 | —（修改 `.env` 后重建 `backend` 容器） | 无远程探测 |
 
-#### 5.2.2 第 2 批剔除网页编辑项（21 项）与兼容别名合并（2 项）理由汇总
+#### 5.2.2 第 2 批剔除网页编辑项（20 项）与兼容别名合并（2 项）理由汇总
 
-为聚焦真实有效的团队应用层配置，并严守全实例外发数据目的地控制、私密会话零外泄保障、宿主机网络隔离与文件系统安全边界，第 2 批将以下 **21 项明确留归服务器 `.env` 或个人密钥库**（B2 2 项 + B3 2 项 + B4 17 项）、将 **2 项兼容别名合并至主字段**：
+为聚焦真实有效的团队应用层配置，并严守全实例外发数据目的地控制、私密会话零外泄保障、宿主机网络隔离与文件系统安全边界，第 2 批将以下 **20 项明确留归服务器 `.env` 或个人密钥库**（B2 2 项 + B3 2 项 + B4 16 项）、将 **2 项兼容别名合并至主字段**：
 
 1. **`FIRECRAWL_BASE_URL`（B3 · 1 项留归 `.env`）**：该地址决定已保存或由运维 `.env` 锁定的 `FIRECRAWL_API_KEY*` 认证请求头及抓取请求发往何处（`src/dalton/web/firecrawl_dalton.py` 的 `request`），且运行期客户端缺乏逐跳重定向凭据剥离机制。独立核心安装直连官方默认端点 `https://api.firecrawl.dev` 即可完整使用 Firecrawl 抓取能力；自建私有 Firecrawl 服务属于容器宿主机运维拓扑，与 `E2B_DOMAIN` / `E2B_API_URL` 采用一致口径固定在服务器 `.env` 管理。
 2. **`AUTOMATION_WEBHOOK_URL`、`AUTOMATION_WEBHOOK_SECRET`（B4 · 2 项留归 `.env`）**：`AUTOMATION_WEBHOOK_URL` 决定全实例所有成员自动化任务执行结果的外发目的地（`src/server/services/webhook_client.py:18`），请求链路缺乏逐跳公网校验且常见入站 Webhook 地址在路径中直接携带渠道机密令牌；独立核心安装已内置工作区结果归档与多渠道通知，无需依赖全局回调地址即可正常使用自动化能力。配套签名密钥 `AUTOMATION_WEBHOOK_SECRET` 仅服务于该回调请求，二者成对留在服务器 `.env` 维护。
 3. **`SENTRY_DSN`、`SENTRY_ENVIRONMENT`、`SENTRY_ORG`（B4 · 3 项留归 `.env`）**：`SENTRY_DSN` 内含上报凭证并直接指定全实例后端异常堆栈的外发接收端，属于服务器运维级遥测底座（独立核心安装无需配置即可完整运行）；固定在服务器 `.env` 并由工作进程启动 `lifespan` 单一入口 `src/server/telemetry/sentry.py:init_sentry()` 初始化，可天然保持 `send_default_pii=False`、`include_local_variables=False`、`auto_enabling_integrations=False`、显式集成白名单及 `_before_send` 脱敏规则恒定生效。仅在 `SENTRY_DSN` 启用后才起作用的 `SENTRY_ENVIRONMENT` 与 `SENTRY_ORG` 随同组一并留归 `.env`。
 4. **`LANGSMITH_TRACING`、`LANGSMITH_API_KEY`、`LANGSMITH_PROJECT`、`LANGSMITH_ENDPOINT`（B4 · 4 项留归 `.env`）**：① `LANGSMITH_ENDPOINT` 与 `LANGSMITH_API_KEY` 决定全实例对话完整提示词、工具输入输出及用户反馈的外发去向（开启追踪时还会联动暂停 **Google 日历与飞书日历**两类个人日历连接器就绪态，`src/dalton/capabilities.py:608`）；② 现行 `src/observability/langsmith_tracer.py:487-506` 在 `NonRetainingTracer` 构造失败时返回 `None`，会触发 `langchain_core` 回退构造缺少 `_personal_private` 隐私屏蔽能力的默认 `LangChainTracer`；③ `langsmith.utils`（`get_env_var`、`get_tracer_project` 的 `lru_cache`）、`langsmith.run_trees._CLIENT` 全局客户端单例以及 `src/server/telemetry/langsmith_feedback.py:36` 的 `@functools.cache` 进程级项目缓存各自独立持有状态，同时还存在 `LANGCHAIN_TRACING_V2` / `LANGSMITH_TRACING_V2` / `LANGCHAIN_TRACING` 等多层环境变量别名。在完成「隐私判断异常即强制停传 + 追踪器与反馈客户端按同一配置修订原子切换」专项改造前，第 2 批将 4 项统一留在服务器 `.env` 由运维管控。
 5. **`DALTON_OPERATOR_LLM_ENDPOINTS`（B4 · 1 项留归 `.env`）**：该变量是宿主机运维授予内网私有推理地址豁免公网单播检查的底层网络信任锚点（`src/dalton/llm/egress_policy.py` 的 `core_internal` 策略）。固定在服务器 `.env` 可确保容器宿主机内网与管理员应用层权限物理分离；团队共享网关与自定义供应商统一在「设置 → 团队管理 → 模型与供应商」界面管理。
-6. **`DALTON_COMPUTER_CLI_TOKENS_ENABLED`（B4 · 1 项留归 `.env`）**：在开启同事工作区共享或跨人派活的部署中，多成员可共用同一工作区沙箱，保持沙箱内 `lac1.*` 令牌关闭可确保容器内命令仅访问当前工作区资源；且从开启切回关闭需运维在宿主机执行 `scripts/dalton/revoke_computer_cli_tokens.py` 批量吊销存量令牌，留在 `.env` 配合运维流程执行最为稳妥。
-7. **`E2B_DOMAIN`、`E2B_API_URL`、`E2B_SANDBOX_URL`（B4 · 3 项留归 `.env`）**：三者定义自托管私有 E2B 集群的底层控制面与数据面拓扑，且后端在调用与探测时会向该地址发送 `E2B_API_KEY`。将其固定在服务器 `.env` 可确保云沙箱平台密钥始终只发往运维锁定的官方或授信集群地址，网页仅收纳 `E2B_API_KEY` 本身。
-8. **`DAYTONA_SECRET_NAMESPACE`、`E2B_SECRET_NAMESPACE`、`SEARCH_PROVIDER_MIN_TIER`（B4 2 项 + B3 1 项 · 留归 `.env`）**：`DAYTONA_SECRET_NAMESPACE` 与 `E2B_SECRET_NAMESPACE` 由部署运维管理——当部署在配置中声明 `sandbox.platform_secrets` 时（含自托管模式经 `apply.py:_mint_namespaces` 初始化的场景），云沙箱提供商按该命名空间在同一云账号下隔离并绑定云端 Secret 句柄，命名空间一旦建立须保持固定以维持存量句柄稳定，归口部署运维在服务器 `.env` 管理；`SEARCH_PROVIDER_MIN_TIER` 则供上游 `HOST_MODE=platform` 多租户套餐档位门禁使用，同样留在 `.env`。
-9. **`APNS_PRIVATE_KEY_PATH`（B4 · 1 项留归 `.env`）**：网页端统一通过多行密文框直接录入内联私钥 `APNS_PRIVATE_KEY` 以隔离宿主机文件系统路径读取面；若运维已在 `.env` 配置 `APNS_PRIVATE_KEY_PATH`，网页 `apns` 组自动识别为环境变量只读锁定，并原样保留 `src/server/services/push/config.py:37` 按需读取该私钥文件的既有行为。
-10. **`ALPHA_VANTAGE_API_KEY`（B2 · 1 项留归 `.env`）**：全仓 `src/` 与内置 `plugins/` 当前无读取该变量的内置数据源客户端，省去网页空置输入框可确保管理面板每一项配置均有明确生效路径；用户自装第三方插件直接通过「插件 → 密钥」个人密钥库注入。
-11. **`X_BEARER_TOKEN`（B2 · 1 项归口个人密钥库）**：`plugins/alternative_data/mcp.json` 默认 `env: {}` 主路径通过个人 Vault（`vault.get("X_BEARER_TOKEN")`）读取当前成员个人令牌（Everflow 对话内 `x_search` 另走平台 `xai-oauth` 通道），同时内置 `plugins/alternative_data/x_mcp_server.py:136` 仍保留对宿主机运维显式配置的 `X_BEARER_TOKEN` 环境变量回退兼容，成员日常按需在「插件 → 密钥」维护即可。
-12. **`EDGAR_IDENTITY`（B2 · 1 项合并至 `SEC_USER_AGENT`）**：与主字段表达同一份 SEC 合规身份（上游与 `edgartools` 直接读取它，纳入锁定与回退解析链，优先级 `SEC_USER_AGENT > EDGAR_IDENTITY`），网页收敛为单一 `SEC_USER_AGENT` 输入框并在页面、后端、数据任务容器与沙箱同步写入同一解析值。
+6. **`E2B_DOMAIN`、`E2B_API_URL`、`E2B_SANDBOX_URL`（B4 · 3 项留归 `.env`）**：三者定义自托管私有 E2B 集群的底层控制面与数据面拓扑，且后端在调用与探测时会向该地址发送 `E2B_API_KEY`。将其固定在服务器 `.env` 可确保云沙箱平台密钥始终只发往运维锁定的官方或授信集群地址，网页仅收纳 `E2B_API_KEY` 本身。
+7. **`DAYTONA_SECRET_NAMESPACE`、`E2B_SECRET_NAMESPACE`、`SEARCH_PROVIDER_MIN_TIER`（B4 2 项 + B3 1 项 · 留归 `.env`）**：`DAYTONA_SECRET_NAMESPACE` 与 `E2B_SECRET_NAMESPACE` 由部署运维管理——当部署在配置中声明 `sandbox.platform_secrets` 时（含自托管模式经 `apply.py:_mint_namespaces` 初始化的场景），云沙箱提供商按该命名空间在同一云账号下隔离并绑定云端 Secret 句柄，命名空间一旦建立须保持固定以维持存量句柄稳定，归口部署运维在服务器 `.env` 管理；`SEARCH_PROVIDER_MIN_TIER` 则供上游 `HOST_MODE=platform` 多租户套餐档位门禁使用，同样留在 `.env`。
+8. **`APNS_PRIVATE_KEY_PATH`（B4 · 1 项留归 `.env`）**：网页端统一通过多行密文框直接录入内联私钥 `APNS_PRIVATE_KEY` 以隔离宿主机文件系统路径读取面；若运维已在 `.env` 配置 `APNS_PRIVATE_KEY_PATH`，网页 `apns` 组自动识别为环境变量只读锁定，并原样保留 `src/server/services/push/config.py:37` 按需读取该私钥文件的既有行为。
+9. **`ALPHA_VANTAGE_API_KEY`（B2 · 1 项留归 `.env`）**：全仓 `src/` 与内置 `plugins/` 当前无读取该变量的内置数据源客户端，省去网页空置输入框可确保管理面板每一项配置均有明确生效路径；用户自装第三方插件直接通过「插件 → 密钥」个人密钥库注入。
+10. **`X_BEARER_TOKEN`（B2 · 1 项归口个人密钥库）**：`plugins/alternative_data/mcp.json` 默认 `env: {}` 主路径通过个人 Vault（`vault.get("X_BEARER_TOKEN")`）读取当前成员个人令牌（Everflow 对话内 `x_search` 另走平台 `xai-oauth` 通道），同时内置 `plugins/alternative_data/x_mcp_server.py:136` 仍保留对宿主机运维显式配置的 `X_BEARER_TOKEN` 环境变量回退兼容，成员日常按需在「插件 → 密钥」维护即可。
+11. **`EDGAR_IDENTITY`（B2 · 1 项合并至 `SEC_USER_AGENT`）**：与主字段表达同一份 SEC 合规身份（上游与 `edgartools` 直接读取它，纳入锁定与回退解析链，优先级 `SEC_USER_AGENT > EDGAR_IDENTITY`），网页收敛为单一 `SEC_USER_AGENT` 输入框并在页面、后端、数据任务容器与沙箱同步写入同一解析值。
 
 #### 5.2.3 研究总监（CoS）设置覆盖核对与注册表对齐规范
 

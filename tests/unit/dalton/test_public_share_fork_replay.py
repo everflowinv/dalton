@@ -929,7 +929,6 @@ def test_langalpha_doc_prompt_and_skill_pruning_for_dalton(
     """langalpha_doc.md.j2 and langalpha-doc skill assembly prune features disabled in Dalton."""
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.delenv("DALTON_PROFILE", raising=False)
-    monkeypatch.delenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", raising=False)
 
     from src.config.core import clear_config_cache
 

@@ -353,15 +353,6 @@ def substitute_feature_skill(name: str, allowed: set[str] | None = None) -> str:
     return active_feature_skill(skill.feature, allowed) or name
 
 
-def runtime_switch_enabled(name: str) -> bool:
-    """Evaluate a named deployment runtime switch declared in ``skill_overrides.yaml``."""
-    if name == "computer_cli_tokens":
-        from src.dalton.settings import is_computer_cli_tokens_enabled
-
-        return is_computer_cli_tokens_enabled()
-    raise ValueError(f"Unknown runtime switch in skill_overrides.yaml: {name!r}")
-
-
 def apply_service_dotenv_entries(
     merged: MutableMapping[str, str],
     parsed_svc: Mapping[str, str],

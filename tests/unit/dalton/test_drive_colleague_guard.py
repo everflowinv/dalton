@@ -665,7 +665,6 @@ def test_drive_kill_switch_blocks_when_colleague_access_or_cli_tokens_enabled(
 
     # 1. Drive on + colleague access on -> Drive stays off across all entries and startup logs an error.
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "true")
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     with caplog.at_level(logging.ERROR, logger=test_logger.name):
         assert check_drive_startup_guard(test_logger) is True
     assert any(

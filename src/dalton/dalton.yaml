@@ -16,14 +16,6 @@ public_config:
   # Everflow members get setup models only from the curated list; Core brings own keys.
   curated_empty_means_no_models: true
 
-# 电脑 CLI token（上游 #656：`la` 在电脑沙箱里调用 API 用的 lac1.* token）。
-# 默认关闭。关闭时三处拦截（hook：computer-cli-tokens-off）：cli_tokens.keep()
-# 不写 token 文件、不写 computer_cli_tokens 行；CliTokenSweeper 不启动、
-# sweep_once 在 _prune_calls/claim_due 之前就返回；get_principal 的 lac1 分支
-# 直接 401。从开改成关时按运维约定跑一次 scripts/dalton/revoke_computer_cli_tokens.py。
-computer_cli_tokens:
-  enabled: false
-
 # artifact 发布、版本和划词评论（上游 #666）。代码默认 false；生产配置设为
 # true（用户 11-03 决定开放），开关留作应急关闭。关闭时七处拦截（hook：
 # artifact-publishing-off）：publish 与 set keep_updated=True 403、bind 403、

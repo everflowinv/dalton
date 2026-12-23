@@ -215,20 +215,6 @@ class DaltonConversationsConfig(BaseModel):
     recency_floor: float = Field(default=0.7, ge=0.0, le=1.0)
 
 
-class DaltonComputerCliTokensConfig(BaseModel):
-    """Master flag for #656's per-computer CLI tokens (`lac1.*`, what the ``la``
-    CLI presents from inside a sandbox).
-
-    Off (the default): no token file is written into a sandbox, no
-    ``computer_cli_tokens`` row is minted, the sweep never claims or prunes,
-    and a presented token authenticates nothing (401). Turning it from on to
-    off also calls for the one-shot full-table revocation
-    (``scripts/dalton/revoke_computer_cli_tokens.py``).
-    """
-
-    enabled: bool = False
-
-
 class DaltonArtifactPublishingConfig(BaseModel):
     """Master flag for #666's artifact publishing, versions and file comments.
 
@@ -398,9 +384,6 @@ class DaltonConfig(BaseModel):
 
     pm_user_ids: list[str] = Field(default_factory=lambda: [LOCAL_DEV_USER_ID])
     timezone: str = "UTC"
-    computer_cli_tokens: DaltonComputerCliTokensConfig = Field(
-        default_factory=DaltonComputerCliTokensConfig
-    )
     artifact_publishing: DaltonArtifactPublishingConfig = Field(
         default_factory=DaltonArtifactPublishingConfig
     )
@@ -666,14 +649,6 @@ def resolve_runtime_boolean_setting(
     if input_kind == "boolean_one":
         return raw is not None and raw.strip() == "1"
     return parse_env_bool(raw)
-
-
-def is_computer_cli_tokens_enabled() -> bool:
-    """Whether #656's per-computer CLI tokens (`lac1.*`) are enabled (sync3 B9)."""
-    env_flag = os.getenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED")
-    if env_flag is not None:
-        return parse_env_bool(env_flag)
-    return get_dalton_config().computer_cli_tokens.enabled
 
 
 def is_artifact_publishing_enabled() -> bool:
