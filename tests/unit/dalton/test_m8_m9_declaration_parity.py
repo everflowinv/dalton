@@ -160,6 +160,7 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
         "dalton-presets",
         "dalton-sec",
         "dalton-macro",
+        "dalton-dev-ecosystem",
         "dalton-company-wiki",
         "dalton-research-all",
         "dalton-discord-history",
@@ -169,6 +170,7 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
         {
             "dalton_sec",
             "dalton_macro",
+            "dalton_dev_ecosystem",
             "dalton_company_wiki",
             "dalton_research_all",
             "dalton_discord_history",
@@ -205,7 +207,7 @@ def test_parity_with_sources_yaml_provenance_and_health_probes(
         if decl.capability_declared
         for srv in decl.trusted_provenance_servers
     )
-    assert len(derived_trusted) == 16
+    assert len(derived_trusted) == 17
     _reset_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))

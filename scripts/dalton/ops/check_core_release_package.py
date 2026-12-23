@@ -71,6 +71,7 @@ PUBLIC_MIGRATED_SOURCE_DIRS: tuple[str, ...] = (
     "plugins/dalton_research_all",
     "plugins/dalton_sec",
     "plugins/dalton_macro",
+    "plugins/dalton_dev_ecosystem",
     "plugins/dalton_discord_history",
 )
 

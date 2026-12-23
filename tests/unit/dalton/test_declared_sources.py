@@ -359,6 +359,7 @@ class TestExpandDeclaredSources:
                 "dalton_cnhk",
                 "dalton_community",
                 "dalton_company_wiki",
+                "dalton_dev_ecosystem",
                 "dalton_discord_history",
                 "dalton_estimates",
                 "dalton_funda_ai",

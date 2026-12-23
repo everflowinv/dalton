@@ -903,6 +903,23 @@
       "args": [
         "run",
         "python",
+        "plugins/dalton_dev_ecosystem/dalton_dev_ecosystem_mcp_server.py"
+      ],
+      "call_timeout_s": null,
+      "command": "uv",
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [],
+      "name": "dalton_dev_ecosystem",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "stdio",
+      "url": null
+    },
+    {
+      "args": [
+        "run",
+        "python",
         "plugins/dalton_macro/dalton_macro_mcp_server.py"
       ],
       "call_timeout_s": null,
