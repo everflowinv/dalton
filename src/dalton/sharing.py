@@ -1881,6 +1881,7 @@ async def resolve_turn_origin_channel(
     report_source_id: str | None = None,
     retry_of_run_id: str | None = None,
     retry_run_id: str | None = None,
+    restart_from_run_id: str | None = None,
     wakeup_id: str | None = None,
     is_resume: bool = False,
     explicit_channel: str | None = None,
@@ -1911,6 +1912,8 @@ async def resolve_turn_origin_channel(
             report_source = getattr(request, "report_source", None)
         if retry_of_run_id is None:
             retry_of_run_id = getattr(request, "retry_of_run_id", None)
+        if restart_from_run_id is None:
+            restart_from_run_id = getattr(request, "restart_from_run_id", None)
         if wakeup_id is None:
             wakeup_id = getattr(request, "wakeup_id", None)
             if wakeup_id is None:
@@ -1932,7 +1935,7 @@ async def resolve_turn_origin_channel(
         if not is_resume and getattr(request, "hitl_response", None):
             is_resume = True
 
-    eff_retry_id = retry_of_run_id or retry_run_id
+    eff_retry_id = retry_of_run_id or retry_run_id or restart_from_run_id
     rs_kind, rs_id = _extract_report_source_info(report_source)
     if report_source_kind:
         rs_kind = _normalize_report_source_kind(report_source_kind)
@@ -2017,7 +2020,7 @@ async def resolve_turn_origin_channel(
                     return tch
             return _fallback_thread_channel(eff_meta)
 
-        # 4. Retry (/retry) -> inherit from retry_of_run_id
+        # 4. Retry (/retry) or restart resume (/messages with restart_from_run_id) -> inherit from source run
         if eff_retry_id:
             async with get_db_connection(db_conn) as owned_conn:
                 async with owned_conn.cursor(row_factory=dict_row) as cur:

@@ -36,6 +36,10 @@ class _World:
 
 @pytest.fixture
 def world(monkeypatch) -> _World:
+    # DALTON-HOOK(computer-cli-guard): stub DB boundary check in pure route unit tests
+    from unittest.mock import create_autospec
+    from src.dalton import computer_cli_guard
+    monkeypatch.setattr(computer_cli_guard, "enforce_computer_token_boundary", create_autospec(computer_cli_guard.enforce_computer_token_boundary))
     state = _World()
     monkeypatch.setattr(service, "listing", state.listing)
     return state
@@ -60,8 +64,9 @@ async def test_it_lists_for_the_thread_the_command_filed(client, world):
     resp = await client.get("/api/v1/message-agents")
 
     assert (resp.status_code, resp.json()) == (200, {"text": TEXT})
+    # DALTON-HOOK(computer-cli-guard): computer-token route requests filtered listing
     world.listing.assert_awaited_once_with(
-        USER, "thread-1", workspace_id=None, limit=service.PAGE, offset=0
+        USER, "thread-1", workspace_id=None, limit=service.PAGE, offset=0, for_computer_token=True
     )
 
 
@@ -74,7 +79,8 @@ async def test_it_passes_the_page_and_the_workspace(client, world):
     )
 
     assert resp.status_code == 200
-    world.listing.assert_awaited_once_with(USER, "thread-1", workspace_id=ws, limit=50, offset=20)
+    # DALTON-HOOK(computer-cli-guard): computer-token route requests filtered listing
+    world.listing.assert_awaited_once_with(USER, "thread-1", workspace_id=ws, limit=50, offset=20, for_computer_token=True)
 
 
 @pytest.mark.asyncio

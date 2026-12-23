@@ -638,14 +638,15 @@ async def clear_pending_outbound_confirm(
 async def computer_has_active_cross_user_run(
     computer_id: str,
     owner_user_id: str,
+    *,
+    fail_closed: bool = True,
 ) -> bool:
-    """Return True if Postgres shows any ``in_progress`` cross-user run on ``computer_id``.
+    """Return True if Postgres shows any ``in_progress``/``running`` cross-user run on ``computer_id``.
 
-    Used as LiveFS's fail-closed fallback when ``CallContext`` is missing
-    (e.g. Redis outage or expired context key): if a colleague currently has an
-    active root or subagent run on this computer, user-data mutations are locked
-    read-only; when no cross-user run is active, owner mutations proceed normally.
-    DB errors fail closed (return True) for valid computer UUIDs.
+    Covers ``conversation_responses``, ``subagent_runs``, and handed-off
+    ``command_runs``. Used as LiveFS's fail-closed fallback and by
+    ``cli_tokens.keep()``'s post-mint race guard; ``fail_closed=False`` is
+    reserved for non-security UX hints (such as the 401 pause message).
     """
     comp_uid = normalize_uuid(str(computer_id or "").strip())
     owner = str(owner_user_id or "").strip()
@@ -676,9 +677,16 @@ async def computer_has_active_cross_user_run(
                           AND w.computer_id = %s
                           AND COALESCE(s.user_id::text, '') <> ''
                           AND s.user_id::text <> %s
+                        UNION ALL
+                        SELECT 1
+                        FROM command_runs cr
+                        WHERE cr.computer_id = %s
+                          AND cr.status = 'running'
+                          AND cr.user_id <> ''
+                          AND cr.user_id <> %s
                     )
                     """,
-                    (comp_uid, owner, comp_uid, owner),
+                    (comp_uid, owner, comp_uid, owner, comp_uid, owner),
                 )
                 row = await cur.fetchone()
                 if not row:
@@ -686,8 +694,9 @@ async def computer_has_active_cross_user_run(
                 return bool(row[0] if not isinstance(row, Mapping) else next(iter(row.values())))
     except Exception as exc:
         logger.warning(
-            "[colleague_outbound_guard] Failed checking active cross-user runs on computer %s; failing closed: %s",
+            "[colleague_outbound_guard] Failed checking active cross-user runs on computer %s; failing_closed=%s: %s",
             comp_uid,
+            fail_closed,
             type(exc).__name__,
         )
-        return True
+        return fail_closed

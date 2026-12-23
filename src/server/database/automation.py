@@ -127,7 +127,10 @@ def _reached_execution_probe(outer: str, alias: str, predicate: str) -> str:
     """
     # DALTON-HOOK(company-automations): computer tokens read each last-run probe on that computer only
     # DALTON-HOOK(history-computer-scope): split task-side and owned thread-side probes without cross-table OR
+    # DALTON-HOOK(computer-cli-guard): exclude executions on colleague/personal-integration threads
+    from src.dalton.computer_cli_guard import last_run_filter_sql
     narrowed = f" AND {predicate}" if predicate else ""
+    ct_exec_filter = last_run_filter_sql(alias, outer, True)
     task_ws_pred = target_computer_workspace_predicate_sql("task_ws", f"{outer}.user_id")
     thread_ws_pred = target_computer_workspace_predicate_sql("thread_ws", f"{outer}.user_id")
     return (
@@ -142,7 +145,7 @@ def _reached_execution_probe(outer: str, alias: str, predicate: str) -> str:
         f"                             SELECT {alias}.automation_execution_id\n"
         f"                             FROM automation_executions {alias}\n"
         f"                             WHERE {alias}.automation_id = {outer}.automation_id"
-        f"{narrowed}\n"
+        f"{narrowed}{ct_exec_filter}\n"
         f"                             ORDER BY {alias}.created_at DESC, {alias}.automation_execution_id DESC\n"
         f"                             LIMIT 1\n"
         f"                         )\n"
@@ -156,7 +159,7 @@ def _reached_execution_probe(outer: str, alias: str, predicate: str) -> str:
         f"                             WHERE {thread_ws_pred}\n"
         f"                               AND {alias}.conversation_thread_id IS NOT NULL\n"
         f"                               AND {alias}.automation_id = {outer}.automation_id"
-        f"{narrowed}\n"
+        f"{narrowed}{ct_exec_filter}\n"
         f"                             ORDER BY {alias}.created_at DESC, {alias}.automation_execution_id DESC\n"
         f"                             LIMIT 1\n"
         f"                         )\n"
@@ -176,7 +179,12 @@ def _last_execution_computer_params(
     return (home_id, computer_id) * 6
 
 
-def _last_execution_join(outer: str, *, computer_id: Optional[str] = None) -> str:
+def _last_execution_join(
+    outer: str,
+    *,
+    computer_id: Optional[str] = None,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
+) -> str:
     """A LEFT JOIN LATERAL giving the automation row ``outer`` its
     ``last_execution``: the newest firing still in flight, else the newest
     that is not a skip the user never chose, else the newest.
@@ -197,6 +205,9 @@ def _last_execution_join(outer: str, *, computer_id: Optional[str] = None) -> st
     user-wide selection and has no extra placeholders.
     """
     if computer_id is None:
+        # DALTON-HOOK(computer-cli-guard): filter last_execution for computer tokens even without computer_id reach filter
+        from src.dalton.computer_cli_guard import last_run_filter_sql
+        ct_u, ct_c, ct_n = (last_run_filter_sql(x, outer, for_computer_token) for x in "ucn")
         return f"""
         LEFT JOIN LATERAL (
             SELECT to_jsonb(le_row) AS last_execution
@@ -207,18 +218,18 @@ def _last_execution_join(outer: str, *, computer_id: Optional[str] = None) -> st
                     (SELECT u.automation_execution_id
                      FROM automation_executions u
                      WHERE u.automation_id = {outer}.automation_id
-                       AND u.status IN {UNSETTLED_STATUSES}
+                       AND u.status IN {UNSETTLED_STATUSES}{ct_u}
                      ORDER BY u.created_at DESC, u.automation_execution_id DESC
                      LIMIT 1),
                     (SELECT c.automation_execution_id
                      FROM automation_executions c
                      WHERE c.automation_id = {outer}.automation_id
-                       AND {not_a_server_skip("c")}
+                       AND {not_a_server_skip("c")}{ct_c}
                      ORDER BY c.created_at DESC, c.automation_execution_id DESC
                      LIMIT 1),
                     (SELECT n.automation_execution_id
                      FROM automation_executions n
-                     WHERE n.automation_id = {outer}.automation_id
+                     WHERE n.automation_id = {outer}.automation_id{ct_n}
                      ORDER BY n.created_at DESC, n.automation_execution_id DESC
                      LIMIT 1)
                 )
@@ -508,17 +519,23 @@ async def get_automation(
     """
     # DALTON-HOOK(company-automations): optional computer reach for last_execution; omitted stays user-wide
     reach_params: tuple[str, ...] = ()
+    ct_where = ""
+    ct_params: tuple[str, ...] = ()
     if computer_id is not None:
+        from src.dalton.computer_cli_guard import computer_token_automation_sql
         reach_params = _last_execution_computer_params(user_id, computer_id)
+        ct_where = f" AND {computer_token_automation_sql('automations', '%s')}"
+        ct_params = (user_id, user_id, user_id)
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             # DALTON-HOOK(company-automations): hide soft-deleted rows and order deterministically
+            # DALTON-HOOK(computer-cli-guard): exclude colleague/personal-linked automations on computer-token detail reads
             await cur.execute(f"""
                 SELECT {AUTOMATION_COLUMNS}, le.last_execution, {_OWNS_THREAD}
                 FROM automations
                 {_last_execution_join("automations", computer_id=computer_id)}
-                WHERE automation_id = %s AND user_id = %s AND deleted_at IS NULL
-            """, (*reach_params, automation_id, user_id))
+                WHERE automation_id = %s AND user_id = %s AND deleted_at IS NULL{ct_where}
+            """, (*reach_params, automation_id, user_id, *ct_params))
 
             result = await cur.fetchone()
             return dict(result) if result else None
@@ -578,6 +595,7 @@ async def list_automations(
     # DALTON-HOOK(company-automations): optional computer_id reach and soft-delete recycle filter
     computer_id: Optional[str] = None,
     include_deleted: bool = False,
+    for_computer_token: bool = False,  # DALTON-HOOK(computer-cli-guard)
 ) -> tuple[List[Dict[str, Any]], int]:
     """List automations for a user with optional status filter, or only
     those saved from one thread (``metadata.saved_from_thread_id``).
@@ -611,6 +629,11 @@ async def list_automations(
     if saved_from_thread_id:
         where_parts.append("metadata->>%s = %s")
         params.extend([SAVED_FROM_THREAD_KEY, saved_from_thread_id])
+    # DALTON-HOOK(computer-cli-guard): exclude automations linked to colleague workspaces or personal/colleague source threads
+    if for_computer_token:
+        from src.dalton.computer_cli_guard import computer_token_automation_sql
+        where_parts.append(computer_token_automation_sql("automations", "%s"))
+        params.extend([user_id, user_id, user_id])
 
     where_clause = " AND ".join(where_parts)
     # DALTON-HOOK(company-automations): last_execution reach binds before the task WHERE placeholders
@@ -633,7 +656,7 @@ async def list_automations(
             await cur.execute(f"""
                 SELECT {AUTOMATION_COLUMNS}, le.last_execution
                 FROM automations
-                {_last_execution_join("automations", computer_id=computer_id)}
+                {_last_execution_join("automations", computer_id=computer_id, for_computer_token=for_computer_token)}
                 WHERE {where_clause}
                 ORDER BY created_at DESC, automation_id DESC
                 LIMIT %s OFFSET %s

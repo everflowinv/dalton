@@ -557,6 +557,11 @@ HOME_WORKSPACE = "a1100000-0000-4000-8000-0000000000ff"
 
 @pytest.fixture
 def rows(monkeypatch) -> SimpleNamespace:
+    # DALTON-HOOK(computer-cli-guard): stub DB-backed Dalton guards in pure cli_approval unit tests
+    from unittest.mock import create_autospec
+    from src.dalton import computer_cli_guard
+    monkeypatch.setattr(computer_cli_guard, "enforce_computer_token_boundary", create_autospec(computer_cli_guard.enforce_computer_token_boundary))
+    monkeypatch.setattr(computer_cli_guard, "enforce_computer_dispatch_guards", create_autospec(computer_cli_guard.enforce_computer_dispatch_guards))
     world = SimpleNamespace(
         threads={
             THREAD: {

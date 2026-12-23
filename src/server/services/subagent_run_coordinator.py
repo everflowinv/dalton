@@ -236,6 +236,10 @@ class SubagentRunCoordinator:
                 existing=e.successor,
             ) from e
 
+        # DALTON-HOOK(computer-cli-guard): revoke computer CLI token after start_task_run and before sandbox entry on cross-user runs
+        from src.dalton.computer_cli_guard import revoke_or_reject_subagent_run
+        await revoke_or_reject_subagent_run(self, thread_id=self.thread_id, task_run_id=task_run_id, run_row=run_row)
+
         try:
             await self._append_v2_frame(
                 task_run_id,
