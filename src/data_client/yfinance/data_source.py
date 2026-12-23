@@ -43,6 +43,7 @@ from .yahoo import (
     yahoo_symbol,
     yahoo_ticker,
 )
+from src.dalton.isolated_threads import MARKET_QUOTES, run_in  # DALTON-HOOK(isolated-threads)
 from src.dalton.extended_hours import (  # DALTON-HOOK(extended-hours-quotes)
     apply_single_pre_market_overlay,
     enrich_yfinance_snapshot_extended_hours,
@@ -257,8 +258,8 @@ def _print_time_ms(t: Any) -> int | None:
 async def _pre_market_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     if not symbols or get_calendar("XNYS").phase_at(datetime.now(_ET)) is not MarketPhase.PRE:
         return {}
-    return await asyncio.to_thread(  # DALTON-HOOK(extended-hours-quotes)
-        fetch_pre_market_quotes_with_fallback, list(dict.fromkeys(symbols)), yahoo_quotes, quote_price=_quoted,
+    return await run_in(  # DALTON-HOOK(extended-hours-quotes)
+        MARKET_QUOTES, fetch_pre_market_quotes_with_fallback, list(dict.fromkeys(symbols)), yahoo_quotes, quote_price=_quoted,
     )
 
 
@@ -561,7 +562,7 @@ class YFinanceDataSource:
         ]
         quotes, *results = await asyncio.gather(
             _pre_market_quotes(eligible),
-            *(asyncio.to_thread(_fetch_single_snapshot, api, ref) for _, api, ref in prepared),
+            *(run_in(MARKET_QUOTES, _fetch_single_snapshot, api, ref) for _, api, ref in prepared),  # DALTON-HOOK(isolated-threads)
         )
         now = datetime.now(_ET)
         # gather preserves order, so results[i] maps back to prepared[i]. Restore

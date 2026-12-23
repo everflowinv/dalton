@@ -24,6 +24,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID, SUPABASE_URL
+from src.dalton.isolated_threads import LOGIN_KEYS, run_in  # DALTON-HOOK(isolated-threads)
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,8 @@ class _SigningKeys:
 
     async def _refresh(self) -> None:
         try:
-            self._keys = await asyncio.to_thread(self._fetch)
+            # DALTON-HOOK(isolated-threads): never queued behind other work, since every signed-in request waits on it
+            self._keys = await run_in(LOGIN_KEYS, self._fetch)
             self._fetched_at = time.monotonic()
             self._last_failed = False
         except Exception as exc:
