@@ -44,6 +44,20 @@ from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.turn_runtime import TurnRoute
 from tests.fakes.db_conn import install_fake_pool_connection
 
+
+@pytest.fixture(autouse=True)
+def _one_sender(monkeypatch):
+    """The run asks the thread's row who has spoken in it; here only its owner has."""
+    from src.dalton import sharing_hooks
+    from src.server.database import conversation
+
+    monkeypatch.setattr(
+        conversation, "get_thread_auth_meta", create_autospec(conversation.get_thread_auth_meta, return_value=None)
+    )
+    monkeypatch.setattr(
+        sharing_hooks, "checks_thread_senders", create_autospec(sharing_hooks.checks_thread_senders, return_value=False)
+    )
+
 OWNER = "11111111-1111-4111-8111-111111111101"
 PM = "11111111-1111-4111-8111-111111111102"
 WS = "22222222-2222-4222-8222-222222222201"
@@ -809,7 +823,7 @@ async def test_executor_stamps_system_only_and_classifies_antigravity_via_system
         create_autospec(chat_handler_mod.astream_agent_workflow, side_effect=_fake_astream),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=SimpleNamespace(recorded_as=OWNER)),
     )
@@ -4563,7 +4577,7 @@ async def test_r6_executor_uses_execution_snapshot_after_wait_and_stale_price_ca
         create_autospec(exec_mod._handed_thread_holds, return_value=True),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER)),
     )
@@ -5865,7 +5879,7 @@ async def test_r8_rolling_upgrade_snapshot_taken_false_lazily_backfills_on_first
     monkeypatch.setattr(exec_mod, "_verify_thread_matches_automation", create_autospec(exec_mod._verify_thread_matches_automation, return_value=None))
     monkeypatch.setattr(exec_mod, "_handed_thread_holds", create_autospec(exec_mod._handed_thread_holds, return_value=True))
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(TurnIdentity.of, return_value=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER)),
     )
