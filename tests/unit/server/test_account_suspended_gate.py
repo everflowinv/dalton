@@ -111,6 +111,7 @@ NO_USER_CREDENTIAL = {
     # Large workspace-file download: authenticated by a short-lived HMAC ticket
     # in its handler, which then calls ``admit_caller`` for the ticket's user.
     ("GET", "/api/v1/dalton/workspace-files/download"),
+    ("GET", "/api/v1/dalton/workspace-files/download/drive"),  # DALTON-HOOK(drive-download-ticket)
     # DALTON-HOOK(external-share-guard): share replay, media and file routes now
     # read the viewer's session (organization-tier shares check it on every
     # request), so they pass the suspended-account gate instead of being listed here.

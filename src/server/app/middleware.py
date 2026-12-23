@@ -11,6 +11,7 @@ from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipMiddleware
 
 from harness.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
+from src.dalton.log_redaction import is_download_ticket_path  # DALTON-HOOK(drive-download-ticket)
 from src.packs import HttpPart
 from src.server.preview_proxy import install_preview_proxy
 from src.config.settings import get_allowed_origins
@@ -138,6 +139,8 @@ def _gzip_exempt(path: str) -> bool:
         or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
         or path.startswith("/api/v1/drive-pages/")
         or path.startswith(f"{LIVEFS_PREFIX}/")
+        # DALTON-HOOK(drive-download-ticket): the ticketed workspace and Drive downloads, for the same reasons
+        or is_download_ticket_path(path)
         or path.startswith(_pack_gzip_exempt)
     )
 
