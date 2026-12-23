@@ -51,7 +51,7 @@ _BIGINT_MAX = 2**63 - 1
 # so responses with >1000 sources are archived in full within one transaction,
 # while keeping a 10000-row runaway ceiling.
 _INSERT_BATCH_SIZE = 1000
-_MAX_RECORDS_PER_RESPONSE = 10000
+MAX_RECORDS_PER_RESPONSE = 10000
 
 # The columns a read returns: what ``provenance_row_to_event`` maps, plus the
 # turn, thread and arrival keys the REST and replay readers group and place by.
@@ -269,7 +269,7 @@ def _extract_provenance_with_stats(
             deduped_count += 1  # DALTON-HOOK(provenance-full-archive)
             continue
 
-        if len(records) >= _MAX_RECORDS_PER_RESPONSE:  # DALTON-HOOK(provenance-full-archive)
+        if len(records) >= MAX_RECORDS_PER_RESPONSE:  # DALTON-HOOK(provenance-full-archive)
             dropped_count += 1
             continue
         seen[dedup_key] = (record, {event_id} if event_id else set())
@@ -286,7 +286,7 @@ def extract_provenance(  # DALTON-HOOK(provenance-full-archive)
         logger.warning(
             "[provenance] capped at %d records for one response; "
             "dropped %d excess records",
-            _MAX_RECORDS_PER_RESPONSE,
+            MAX_RECORDS_PER_RESPONSE,
             dropped_count,  # DALTON-HOOK(provenance-full-archive)
         )
     return records

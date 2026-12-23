@@ -170,10 +170,13 @@ interface MessageListProps {
    *  a bot's chat, those it draws once every turn has settled; null where
    *  every message counts. */
   onCountedRows?: (ids: ReadonlySet<string> | null) => void;
+  /** A turn whose folded work a jump asks to see open, as its row's press
+   *  would. A new object asks again. */
+  openWork?: { turn: number } | null;
 }
 
-// DALTON-HOOK(perf-streaming): internal slice renderer wrapped by SplitMessageList
-function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans, holding, holdLine, forkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, _slice }: MessageListProps & { _slice?: MessageListSliceConfig }): React.ReactElement | null {
+// DALTON-HOOK(perf-streaming): internal slice renderer wrapped by SplitMessageList (which holds history during loads)
+function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans, holding, holdLine, forkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null, _slice }: MessageListProps & { _slice?: MessageListSliceConfig }): React.ReactElement | null {
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -192,7 +195,13 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
       return next;
     });
   }, []);
-  // DALTON-HOOK(perf-streaming): share expandedTurns across prefix and tail slices
+  const [openedWork, setOpenedWork] = React.useState(openWork);
+  // DALTON-HOOK(perf-streaming): in split mode SplitMessageList owns openWork expansion across slices
+  if (!_slice && openWork !== openedWork) {
+    setOpenedWork(openWork);
+    if (openWork) setExpandedTurns((prev) => new Set(prev).add(openWork.turn));
+  }
+  // DALTON-HOOK(perf-streaming): share expandedTurns across prefix and tail slices (SplitMessageList handles openWork)
   const expandedTurns = _slice ? _slice.expandedTurns : ownExpandedTurns;
   const toggleTurn = _slice ? _slice.toggleTurn : ownToggleTurn;
 
@@ -645,7 +654,8 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
   const renderedRows = arrange(rows.map(({ entry }) => {
         const item = items[entry.item];
         if (item.kind === 'quiet') {
-          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
+          const ids = item.checks.flatMap(({ turnIndex: turn }) => (spans.get(turn)?.replies ?? []).map((at) => visible[at].message.id as string));
+          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} messageIds={ids.join(' ')} />;
         }
         const i = item.index;
         const { message, turnIndex } = visible[i];

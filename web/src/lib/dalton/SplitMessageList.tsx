@@ -26,6 +26,7 @@ export interface SplitMessageListBaseProps {
   isSubagentView?: boolean;
   plans?: ReadonlyMap<string, ShownPlan>;
   forkDivider?: ForkDividerEvent | null;
+  openWork?: { turn: number } | null;
 }
 
 interface HeldTranscript {
@@ -52,6 +53,7 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
       isSubagentView,
       plans: latestPlans,
       forkDivider: latestForkDivider = null,
+      openWork = null,
     } = props;
 
     // Preserve upstream history-load hold semantics so a mid-load replay never
@@ -79,6 +81,7 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
       sharedView: sharedView ?? null,
       plans,
       typing,
+      openWork,
     });
 
     if (!enabled || chunks.length === 0) {

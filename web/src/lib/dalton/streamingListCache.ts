@@ -40,6 +40,7 @@ export const PREFIX_STATIC_PROPS = {
   waitingOnReader: false,
   currentSteps: undefined,
   onCountedRows: undefined,
+  openWork: null,
 } as const;
 
 const EMPTY_TURNS: ReadonlySet<number> = new Set();
@@ -379,6 +380,7 @@ export function useMessageListChunks({
   sharedView,
   plans,
   typing,
+  openWork = null,
 }: {
   messages: MessageRecord[];
   enabled: boolean;
@@ -388,8 +390,14 @@ export function useMessageListChunks({
   sharedView: SharedThreadView | null;
   plans?: ReadonlyMap<string, ShownPlan>;
   typing: ProseTyping;
+  openWork?: { turn: number } | null;
 }): MessageListChunksResult {
   const [expandedTurns, setExpandedTurns] = React.useState<Set<number>>(() => new Set());
+  const [openedWork, setOpenedWork] = React.useState(openWork);
+  if (openWork !== openedWork) {
+    setOpenedWork(openWork);
+    if (openWork) setExpandedTurns((prev) => new Set(prev).add(openWork.turn));
+  }
   const toggleTurn = React.useCallback((turnIndex: number) => {
     setExpandedTurns((prev) => {
       const next = new Set(prev);

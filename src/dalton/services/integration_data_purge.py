@@ -2219,6 +2219,7 @@ async def _purge_single_thread_layers(
                 UPDATE thread_search_turns
                 SET user_text = '',
                     answer_text = '',
+                    sent_during = '[]'::jsonb,
                     answer_read = TRUE,
                     read_failures = 0,
                     retry_at = NULL,
@@ -2235,12 +2236,12 @@ async def _purge_single_thread_layers(
                 INSERT INTO thread_search_turns (
                     conversation_thread_id, turn_index,
                     conversation_response_id, attempt_no,
-                    user_text, answer_text, answer_read,
+                    user_text, answer_text, sent_during, answer_read,
                     read_failures, retry_at, turn_at, read_at
                 )
                 SELECT r.conversation_thread_id, r.turn_index,
                        r.conversation_response_id, r.attempt_no,
-                       '', '', TRUE,
+                       '', '', '[]'::jsonb, TRUE,
                        0, NULL, r.created_at, clock_timestamp()
                 FROM conversation_responses r
                 WHERE r.conversation_thread_id = %s::uuid
@@ -2258,6 +2259,7 @@ async def _purge_single_thread_layers(
                     attempt_no = EXCLUDED.attempt_no,
                     user_text = '',
                     answer_text = '',
+                    sent_during = '[]'::jsonb,
                     answer_read = TRUE,
                     read_failures = 0,
                     retry_at = NULL,
@@ -2266,6 +2268,40 @@ async def _purge_single_thread_layers(
                 (tid, min_turn, max_turn),
             )
             report.search_rows_cleared += max(cleared_here, int(cur.rowcount or 0))
+
+            # Clear background task search reports launched in [min_turn, max_turn]
+            await cur.execute(
+                """
+                UPDATE thread_search_tasks
+                SET report = '',
+                    read_at = clock_timestamp()
+                WHERE conversation_thread_id = %s::uuid
+                  AND turn_index BETWEEN %s AND %s
+                """,
+                (tid, min_turn, max_turn),
+            )
+            report.search_rows_cleared += int(cur.rowcount or 0)
+
+            # Search preview reads subagent_tasks.description, written at launch: clear it
+            # only for tasks whose first run is in the suffix. A resume keeps the task.
+            if suffix_task_run_ids:
+                await cur.execute(
+                    """
+                    UPDATE subagent_tasks
+                    SET description = '',
+                        updated_at = NOW()
+                    WHERE thread_id = %s::uuid
+                      AND (
+                          SELECT sr.task_run_id::text
+                          FROM subagent_runs sr
+                          WHERE sr.thread_id = subagent_tasks.thread_id
+                            AND sr.task_id = subagent_tasks.task_id
+                          ORDER BY sr.started_at, sr.task_run_id
+                          LIMIT 1
+                      ) = ANY(%s::text[])
+                    """,
+                    (tid, suffix_task_run_ids),
+                )
 
         # Layer 5a: dalton_conversation_cards fallback registration (sandbox digest redraw
         # runs strictly AFTER releasing thread advisory lock and DB connection)

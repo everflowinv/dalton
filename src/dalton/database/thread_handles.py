@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -48,7 +49,10 @@ class _SearchFn(Protocol):
         cursor: str | None = None,
         workspace_id: str | None = None,
         thread_id: str | None = None,
+        tasks: bool = True,
         shared: Sequence[str] = (),
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> SearchResponse: ...
 
 #: Hard cap on SQL candidates fetched before per-row read-access filtering.
@@ -67,6 +71,18 @@ def colleague_handle_scope(*, shared: bool) -> Iterator[None]:
         yield
     finally:
         _colleague_handles_allowed.reset(token)
+
+
+def personal_visibility_sql(
+    thread: str = "t",
+    workspace_owner: str = "w.user_id",
+    caller_param: str = "%(user_id)s",
+) -> str:
+    """SQL predicate keeping personal-integration threads visible only to their owner."""
+    return (
+        f"(COALESCE({thread}.user_id, {workspace_owner}) = {caller_param}"
+        f" OR NOT COALESCE({thread}.has_personal_integration_data, FALSE))"
+    )
 
 
 def visible_sql_parts(
@@ -141,6 +157,8 @@ async def _query_colleague_handle_candidates(
     needed: int,
     workspace_id: str | None = None,
     shared: Sequence[str] = (),
+    since: datetime | None = None,
+    until: datetime | None = None,
     after: Sequence[Any] | None = None,
 ) -> list[dict[str, Any]]:
     from psycopg.rows import dict_row
@@ -148,6 +166,7 @@ async def _query_colleague_handle_candidates(
     from src.server.database import pool
     from src.server.database.conversation import _sql
     from src.server.database.search import read as search_db
+    from src.server.database.search.sql import between
 
     with colleague_handle_scope(shared=True):
         colleague_select, colleague_where, _ = visible_sql_parts(
@@ -170,6 +189,7 @@ async def _query_colleague_handle_candidates(
     if workspace_id is not None:
         base_params["workspace_id"] = workspace_id
         extra_where += " AND w.workspace_id = %(workspace_id)s::uuid"
+    dated = between(search_db._THREAD_RECENCY, since, until, base_params)
 
     kept: list[dict[str, Any]] = []
     batch_after = after
@@ -177,7 +197,9 @@ async def _query_colleague_handle_candidates(
         while len(kept) < needed:
             params = dict(base_params)
             keyset = search_db._THREAD_PAGE.after(batch_after, params)
-            # Keep EXISTS handle-match clause consistent with upstream src/server/database/search/read.py.
+            # Keep EXISTS handle-match clause and keyset ordering consistent with
+            # upstream src/server/database/search/read.py (archived threads kept out
+            # of colleague handles, so live is TRUE).
             sql = f"""
                 SELECT t.conversation_thread_id::text AS thread_id,
                        t.workspace_id::text AS workspace_id, w.name AS workspace_name,
@@ -186,7 +208,8 @@ async def _query_colleague_handle_candidates(
                        {search_db._THREAD_RECENCY} AS updated_at,
                        t.is_pinned, NULLIF(t.title, '') IS NOT NULL AS has_title,
                        h.handle,
-                       t.bot_id::text AS bot_id, t.bot_role{colleague_select}
+                       t.bot_id::text AS bot_id, t.bot_role,
+                       {search_db._THREAD_LIVE} AS live{colleague_select}
                 FROM conversation_threads t
                 JOIN workspaces w ON w.workspace_id = t.workspace_id
                 LEFT JOIN LATERAL ({_sql.first_query(untitled_only=True)}) first_query ON TRUE
@@ -196,8 +219,7 @@ async def _query_colleague_handle_candidates(
                   AND t.archived_at IS NULL
                   AND NOT {_sql.group_chat('t')}
                   AND {_sql.not_side_chat()}
-                  AND (COALESCE(t.user_id, w.user_id) = %(user_id)s
-                       OR NOT COALESCE(t.has_personal_integration_data, FALSE))
+                  AND {personal_visibility_sql('t', 'w.user_id', '%(user_id)s')}
                   {extra_where}
                   AND EXISTS (
                       SELECT 1 FROM thread_handles th
@@ -205,6 +227,7 @@ async def _query_colleague_handle_candidates(
                         AND th.handle LIKE %(handle_like)s
                         AND (th.handle = %(handle_start)s
                              OR (th.is_current AND NOT th.placeholder)))
+                  {dated}
                   {keyset}
                 ORDER BY {search_db._THREAD_PAGE.order_by}
                 LIMIT %(fetch_limit)s
@@ -231,7 +254,7 @@ async def _query_colleague_handle_candidates(
             if len(kept) >= needed or len(raw_rows) < batch_size:
                 break
             last_raw = raw_rows[-1]
-            batch_after = (last_raw["updated_at"], last_raw["thread_id"])
+            batch_after = (bool(last_raw["live"]), last_raw["updated_at"], last_raw["thread_id"])
     return kept[:needed]
 
 
@@ -246,6 +269,8 @@ async def merge_colleague_handle_hits(
     workspace_id: str | None = None,
     thread_id: str | None = None,
     shared: Sequence[str] = (),
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> SearchResponse:
     """Merge visible colleague-workspace thread handle prefix hits into a search response."""
     if thread_id is not None or "threads" not in kinds or "threads" in response.failed:
@@ -283,6 +308,8 @@ async def merge_colleague_handle_hits(
             needed=limit + 1,
             workspace_id=workspace_id,
             shared=shared,
+            since=since,
+            until=until,
             after=after,
         )
     except psycopg.errors.QueryCanceled:
@@ -292,6 +319,20 @@ async def merge_colleague_handle_hits(
         return response
 
     terms = split_terms(q)
+    if response.corrected:
+        # The raw ``q`` does match something, so answer it alone: later pages then
+        # search the same word instead of the correction.
+        response = response.model_copy(
+            update={
+                "threads": [],
+                "turns": [],
+                "files": [],
+                "next_cursor": type(response.next_cursor)(),
+                "corrected": None,
+                "failed": [],
+            }
+        )
+
     by_id: dict[str, Any] = {hit.thread_id: hit for hit in response.threads}
     added = False
     for row in visible_rows:
@@ -310,6 +351,7 @@ async def merge_colleague_handle_hits(
             handle=row.get("handle"),
             bot_id=row.get("bot_id"),
             bot_role=row.get("bot_role"),
+            live=bool(row.get("live", True)),
         )
         by_id[tid] = search_service._thread(match, terms)
         added = True
@@ -319,14 +361,14 @@ async def merge_colleague_handle_hits(
 
     merged = sorted(
         by_id.values(),
-        key=lambda hit: (hit.updated_at, hit.thread_id),
+        key=lambda hit: (not hit.archived, hit.updated_at, hit.thread_id),
         reverse=True,
     )
     page = merged[:limit]
     if len(merged) > limit:
         last = page[-1]
         next_threads_cursor = encode_cursor(
-            Cursor("threads", (last.updated_at, last.thread_id))
+            Cursor("threads", (not last.archived, last.updated_at, last.thread_id))
         )
     else:
         next_threads_cursor = response.next_cursor.threads
@@ -350,7 +392,10 @@ async def search_with_colleague_handles(
     cursor: str | None = None,
     workspace_id: str | None = None,
     thread_id: str | None = None,
+    tasks: bool = True,
     shared: Sequence[str] = (),
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> SearchResponse:
     """Run upstream search and merge visible colleague-workspace handle matches."""
     response = await search_fn(
@@ -361,7 +406,10 @@ async def search_with_colleague_handles(
         cursor=cursor,
         workspace_id=workspace_id,
         thread_id=thread_id,
+        tasks=tasks,
         shared=shared,
+        since=since,
+        until=until,
     )
     return await merge_colleague_handle_hits(
         user_id,
@@ -373,4 +421,6 @@ async def search_with_colleague_handles(
         workspace_id=workspace_id,
         thread_id=thread_id,
         shared=shared,
+        since=since,
+        until=until,
     )

@@ -15,6 +15,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from src.server.services.runs import subagent_archive
+from src.server.services.runs.subagent_archive import LaneWrite
 
 
 def _source(agent: str, tool_call_id: str, identifier: str) -> dict:
@@ -72,10 +73,10 @@ async def _persist(events, task_messages, *, write=None):
             create_autospec(subagent_archive.asyncio.sleep, return_value=None),
         ),
     ):
-        ok = await subagent_archive.persist_collected_events(
+        outcome = await subagent_archive.persist_collected_events(
             events, "resp-1", "thread-1", "ws-1"
         )
-    return ok, write, reader
+    return outcome, write, reader
 
 
 @pytest.mark.asyncio
@@ -88,11 +89,11 @@ async def test_a_failed_subagent_keeps_only_its_saved_calls_sources():
     ]
     events = [failed_saved, failed_unsaved, _chunk("task:k1"), *normal, _chunk("task:k2")]
 
-    ok, write, reader = await _persist(
+    outcome, write, reader = await _persist(
         events, {"k1": _saved("tc-a"), "k2": _saved("tc-c", "tc-d")}
     )
 
-    assert ok is True
+    assert outcome is LaneWrite.WHOLE
     write.assert_awaited_once_with(
         "resp-1", [failed_saved, *normal], {"task:k1": "k1", "task:k2": "k2"}
     )
@@ -106,9 +107,9 @@ async def test_a_failed_subagent_keeps_only_its_saved_calls_sources():
 async def test_a_lane_without_provenance_is_rewritten_without_a_checkpoint_read():
     # Its lane still names the rows the write replaces, so an earlier write's
     # rows for it go.
-    ok, write, reader = await _persist([_chunk("task:k1")], {})
+    outcome, write, reader = await _persist([_chunk("task:k1")], {})
 
-    assert ok is True
+    assert outcome is LaneWrite.WHOLE
     write.assert_awaited_once_with("resp-1", [], {"task:k1": "k1"})
     reader.aget_task_history.assert_not_awaited()
 
@@ -124,11 +125,11 @@ async def test_a_lane_whose_checkpoint_read_fails_keeps_every_source():
         _source("task:k2", "tc-d", "https://d.test"),
     ]
 
-    ok, write, _ = await _persist(
+    outcome, write, _ = await _persist(
         [*unread, *read], {"k1": RuntimeError("pool closed"), "k2": _saved("tc-c")}
     )
 
-    assert ok is True
+    assert outcome is LaneWrite.WHOLE
     write.assert_awaited_once_with(
         "resp-1", [*unread, read[0]], {"task:k1": "k1", "task:k2": "k2"}
     )
@@ -138,19 +139,19 @@ async def test_a_lane_whose_checkpoint_read_fails_keeps_every_source():
 async def test_a_failed_write_is_retried_then_keeps_the_streams():
     events = [_source("task:k1", "tc-a", "https://a.test")]
 
-    ok, write, _ = await _persist(
+    outcome, write, _ = await _persist(
         events, {"k1": _saved("tc-a")}, write=AsyncMock(side_effect=RuntimeError("down"))
     )
 
-    assert ok is False
+    assert outcome is LaneWrite.FAILED
     assert write.await_count == 2
 
 
 @pytest.mark.asyncio
 async def test_events_outside_a_task_lane_write_nothing():
-    ok, write, _ = await _persist([_chunk("main")], {})
+    outcome, write, _ = await _persist([_chunk("main")], {})
 
-    assert ok is True
+    assert outcome is LaneWrite.PARTIAL
     write.assert_not_awaited()
 
 
@@ -172,7 +173,7 @@ async def test_persist_logs_actual_written_and_deduped_count_and_handles_zero_an
             {"k1": _saved("tc-a")},
             write=write_pos,
         )
-    assert ok_pos is True
+    assert ok_pos is subagent_archive.LaneWrite.WHOLE
     assert write_pos.await_count == 1
     assert any(
         "Recorded 2 provenance entries (deduped=1)" in rec.message
@@ -188,19 +189,19 @@ async def test_persist_logs_actual_written_and_deduped_count_and_handles_zero_an
             {},
             write=write_zero,
         )
-    assert ok_zero is True
+    assert ok_zero is subagent_archive.LaneWrite.WHOLE
     assert write_zero.await_count == 1
     assert any(
         "Recorded 0 provenance entries for 1 lanes" in rec.message
         for rec in caplog.records
     )
 
-    # Case 3: None return value (response row missing) triggers retry and returns False
+    # Case 3: None return value (response row missing) triggers retry and returns LaneWrite.FAILED
     write_none = create_autospec(subagent_archive.replace_lane_provenance, return_value=None)
     ok_none, _, _ = await _persist(
         events,
         {"k1": _saved("tc-a")},
         write=write_none,
     )
-    assert ok_none is False
+    assert ok_none is subagent_archive.LaneWrite.FAILED
     assert write_none.await_count == 2
