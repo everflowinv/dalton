@@ -61,9 +61,6 @@
     "colleague_dispatch": {
       "enabled": false
     },
-    "computer_cli_tokens": {
-      "enabled": false
-    },
     "conversations": {
       "embedding_dimensions": 3072,
       "embedding_model": "gemini-embedding-2-preview",

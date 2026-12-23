@@ -2277,10 +2277,8 @@ _H = (
 
 
 @pytest.mark.asyncio
-async def test_a_message_before_more_work_points_the_report_at_the_result(monkeypatch):
+async def test_a_message_before_more_work_points_the_report_at_the_result():
     """Case 2: wording H, verbatim."""
-    # DALTON-HOOK(computer-cli-tokens-off): pin CLI off so report-back wording matches _H.
-    monkeypatch.setenv("DALTON_COMPUTER_CLI_TOKENS_ENABLED", "false")
     assert await _told(_owed(messaged_before=True)) == _H
 
 
