@@ -37,6 +37,7 @@ from src.dalton.fresh_eyes import stream as fe_stream
 from src.dalton.fresh_eyes import tools as fe_tools
 from src.dalton.mcp_gateway.research_client import ResearchHostClient
 from src.dalton.research_source_access import DeclaredSource, SourceCatalog
+from src.server.services.shared_workspaces.access import Access
 from src.server.services.runs import restart_drain
 from src.server.utils.api import get_current_user_id
 
@@ -707,7 +708,7 @@ def test_options_and_attachment_boundaries_and_claude_code_unavailable(
     monkeypatch.setattr(
         fe_router,
         "_authorize_read",
-        create_autospec(fe_router._authorize_read, return_value=SimpleNamespace(is_shared=False)),
+        create_autospec(fe_router._authorize_read, return_value=Access("u-owner")),
     )
     monkeypatch.setattr(
         fe_router,
@@ -865,7 +866,7 @@ def test_stream_immediately_after_create_is_not_marked_interrupted(
     monkeypatch.setattr(
         fe_router,
         "_authorize_read",
-        create_autospec(fe_router._authorize_read, return_value=SimpleNamespace(is_shared=False)),
+        create_autospec(fe_router._authorize_read, return_value=Access("u-owner")),
     )
     monkeypatch.setattr(
         fe_store,
@@ -1417,7 +1418,7 @@ def test_options_and_create_reject_notification_and_unknown_turns(
     monkeypatch.setattr(
         fe_router,
         "_authorize_read",
-        create_autospec(fe_router._authorize_read, return_value=SimpleNamespace(is_shared=False)),
+        create_autospec(fe_router._authorize_read, return_value=Access("u-owner")),
     )
     monkeypatch.setattr(
         fe_router,

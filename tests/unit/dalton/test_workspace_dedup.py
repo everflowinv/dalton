@@ -1519,9 +1519,9 @@ def test_chief_of_staff_prompt_non_contradictory() -> None:
         role="chief_of_staff",
         colleague_sharing_enabled=True,
     )
-    assert "only when colleague dispatch is enabled for this deployment and the workspace's access is `rw`" in prompt
+    assert "`rw`" not in prompt and "colleague dispatch" not in prompt
     assert "company_workspace_exists" in prompt
-    assert "仅在部署已启用同事派发且该工作区权限为 `rw`（读写）时才可派发" in prompt
+    assert "本人工作区或已共享的同事工作区可直接交由其分析师" in prompt
     assert "除非派发工具允许" not in prompt
     assert "allow_duplicate_company" in prompt
 

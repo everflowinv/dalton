@@ -525,8 +525,6 @@ class TestSharingSettingsEndpoints:
         assert res["owner_external"] is True
         assert res["can_edit"] is False
         assert res["shared"] is False
-        assert res["cos_access"] == "hidden"
-        assert res["web_access"] == "hidden"
 
         from src.dalton.app.router import WorkspaceSharingUpdateRequest
 
@@ -606,7 +604,7 @@ class TestSharingSettingsEndpoints:
             with pytest.raises(HTTPException) as exc:
                 await dalton_router.update_workspace_sharing_endpoint(
                     ws["workspace_id"],
-                    WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                    WorkspaceSharingUpdateRequest(shared=True),
                     user_id=caller,
                 )
             assert exc.value.status_code == 404
@@ -1076,7 +1074,7 @@ class TestSharingPutExistenceLeak:
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-ext2",
             )
         assert exc.value.status_code == 404
@@ -1098,7 +1096,7 @@ class TestSharingPutExistenceLeak:
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-chao",
             )
         assert exc.value.status_code == 404
@@ -1119,7 +1117,7 @@ class TestSharingPutExistenceLeak:
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-chao",
             )
         assert exc.value.status_code == 403
@@ -1329,7 +1327,7 @@ class TestSingleOwnerClassificationPerRequest:
         with pytest.raises(HTTPException) as exc:
             await dalton_router.update_workspace_sharing_endpoint(
                 ws["workspace_id"],
-                WorkspaceSharingUpdateRequest(cos_access="rw", web_access="rw"),
+                WorkspaceSharingUpdateRequest(shared=True),
                 user_id="u-pm",
             )
         assert exc.value.status_code == 404

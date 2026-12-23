@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from src.dalton import colleague_outbound_guard, computer_cli_guard, sharing
+from src.dalton import colleague_outbound_guard, computer_cli_guard
 from src.dalton.automations import stop_notice_guard
 from src.dalton.capabilities import CapabilityId, effective_capabilities, has_capability
 from src.dalton.database import company_automations as company_auto_db

@@ -358,7 +358,7 @@ class TestHomeStandInRefusal:
                 dalton_router_mod.update_workspace_sharing_endpoint,
                 (
                     STAND_IN_WS_ID,
-                    dalton_router_mod.WorkspaceSharingUpdateRequest(web_access="ro"),
+                    dalton_router_mod.WorkspaceSharingUpdateRequest(shared=False),
                     COLLEAGUE_ID,
                 ),
             ),
