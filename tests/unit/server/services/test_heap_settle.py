@@ -60,6 +60,66 @@ async def test_a_cycle_that_dies_after_a_freeze_is_freed_at_the_next(thawed):
     assert dead() is None
 
 
+# DALTON-HOOK(heap-settle-window): verify incremental settles skip unfreeze and full settle runs every 6h
+@pytest.mark.asyncio
+async def test_incremental_settle_skips_unfreeze_until_full_interval(caplog):
+    import logging
+    from unittest.mock import create_autospec
+
+    executor = SimpleNamespace(runs_started=0, has_live_runs=lambda: False)
+    tasks = SimpleNamespace(has_live_tasks=lambda: False)
+    clock = [0.0]
+    unfreeze_calls = 0
+    collect_calls = 0
+    freeze_calls = 0
+
+    def fake_unfreeze() -> None:
+        nonlocal unfreeze_calls
+        unfreeze_calls += 1
+
+    def fake_collect() -> int:
+        nonlocal collect_calls
+        collect_calls += 1
+        return 0
+
+    def fake_freeze() -> None:
+        nonlocal freeze_calls
+        freeze_calls += 1
+
+    async def fake_sleep(_s: float) -> None:
+        executor.runs_started += 1
+        if executor.runs_started == 1:
+            clock[0] = 1800.0
+        elif executor.runs_started == 2:
+            clock[0] = 3600.0
+        elif executor.runs_started == 3:
+            clock[0] = 1800.0 + 21600.0
+        else:
+            raise asyncio.CancelledError()
+
+    with (
+        caplog.at_level(logging.INFO, logger=heap_settle.__name__),
+        patch.object(heap_settle, "_INTERVAL_S", 1800.0),
+        patch.object(heap_settle, "_FULL_INTERVAL_S", 21600.0),
+        patch.object(heap_settle.asyncio, "sleep", side_effect=fake_sleep),
+        patch.object(heap_settle.time, "monotonic", side_effect=lambda: clock[0]),
+        patch.object(heap_settle.gc, "unfreeze", create_autospec(gc.unfreeze, side_effect=fake_unfreeze)),
+        patch.object(heap_settle.gc, "collect", create_autospec(gc.collect, side_effect=fake_collect)),
+        patch.object(heap_settle.gc, "freeze", create_autospec(gc.freeze, side_effect=fake_freeze)),
+        patch.object(heap_settle.LocalRunExecutor, "get_instance", return_value=executor),
+        patch.object(heap_settle.BackgroundRegistryStore, "get_instance", return_value=tasks),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await heap_settle.run()
+
+    assert (unfreeze_calls, collect_calls, freeze_calls) == (2, 3, 3)
+    modes = [r.getMessage() for r in caplog.records if "Froze " in r.getMessage()]
+    assert len(modes) == 3
+    assert "(full)" in modes[0]
+    assert "(incremental)" in modes[1]
+    assert "(full)" in modes[2]
+
+
 @pytest.mark.asyncio
 async def test_nothing_is_frozen_while_a_turn_runs(thawed):
     executor = SimpleNamespace(runs_started=0, has_live_runs=lambda: True)

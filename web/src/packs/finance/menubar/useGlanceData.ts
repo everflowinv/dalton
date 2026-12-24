@@ -11,6 +11,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isLastingRefusal } from '@/api/errors';
 import { portfolioHoldingsQuery, watchlistItemsByIdQuery, watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
+import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
 import type { MarketStatusData } from '@/lib/marketUtils';
 import { stockKey, type QuoteRow } from '@/lib/quotes';
 import { splitQuote, type SplitQuote } from '@/lib/quotes/splitQuote';
@@ -103,19 +104,28 @@ export function useWatchlistGlance(
   marketStatus: MarketStatusData | null,
 ) {
   const { items, loaded } = useWatchlistEntries(watchlistId, active);
-  const all = useMemo(() => (items ?? []).map((i) => stockKey(i.symbol)).filter(Boolean), [items]);
-  // Quotes only for the rows on screen.
-  const symbols = useMemo(() => all.slice(0, shown), [all, shown]);
-  const { quotes, pending } = useStockQuotes(symbols, active);
+  const all = useMemo(() => (items ?? []).filter((i) => Boolean(stockKey(i.symbol))), [items]);
+  // Quotes only for the listed rows on screen.
+  const shownItems = useMemo(() => all.slice(0, shown), [all, shown]);
+  const symbols = useMemo(
+    () => shownItems.filter((i) => !isPrivateInstrument(i)).map((i) => stockKey(i.symbol)), // DALTON-HOOK(private-ticker-quotes)
+    [shownItems],
+  );
+  const { quotes, pending } = useStockQuotes(symbols, active && symbols.length > 0);
   const rows = useMemo<WatchGlanceRow[]>(
     () =>
-      symbols.map((symbol) => ({
-        ...splitQuote(symbol, quotes[symbol], marketStatus),
-        symbol,
-        assetClass: quotes[symbol]?.asset_class ?? null,
-        pending: quotes[symbol] === undefined && pending[symbol] !== false,
-      })),
-    [symbols, quotes, pending, marketStatus],
+      shownItems.map((i) => {
+        const symbol = stockKey(i.symbol);
+        const isPrivate = isPrivateInstrument(i);
+        const row = isPrivate ? undefined : quotes[symbol];
+        return {
+          ...splitQuote(symbol, row, marketStatus),
+          symbol,
+          assetClass: row?.asset_class ?? null,
+          pending: !isPrivate && row === undefined && pending[symbol] !== false,
+        };
+      }),
+    [shownItems, quotes, pending, marketStatus],
   );
   return { rows, total: all.length, loaded };
 }

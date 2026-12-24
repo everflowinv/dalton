@@ -26,6 +26,7 @@ from src.dalton.market_calendar import previous_market_trading_day
 
 # Market calendar timezone for Everflow's China/HK data-task refresh checks.
 _CN_MARKET_TIMEZONE = ZoneInfo("Asia/Shanghai")
+_US_MARKET_TIMEZONE = ZoneInfo("America/New_York")
 
 SENTIMENT_DASHBOARD_PANEL_SLUGS: tuple[str, ...] = (
     "market-overview",
@@ -328,7 +329,8 @@ def evaluate_t18_megacap_relative_signal_monitor(
 
     Parses ``stdout`` as a whole text to extract the last complete JSON object
     (supporting both single-line and multi-line ``indent=2`` JSON), verifies
-    ``"ok": true``, and checks that the output chart PNG exists on disk.
+    ``"ok": true``, that ``date`` is the last US session before the run, and
+    that the output chart PNG exists on disk.
     """
     payload = extract_last_json_object(ctx.stdout)
     if not isinstance(payload, dict):
@@ -342,6 +344,21 @@ def evaluate_t18_megacap_relative_signal_monitor(
             ok=False,
             status="failed",
             failure_reason=f"t18_json_ok_false:{payload.get('error') or payload.get('ok')}",
+        )
+
+    # Yahoo sometimes publishes a daily bar late; the signal would then be a day old.
+    run_day = ctx.reference_date
+    if run_day is None:
+        base_dt = ctx.started_at or datetime.now(timezone.utc)
+        if base_dt.tzinfo is None:
+            base_dt = base_dt.replace(tzinfo=timezone.utc)
+        run_day = base_dt.astimezone(_US_MARKET_TIMEZONE).date()
+    expected = previous_market_trading_day("us", run_day)
+    if expected is not None and str(payload.get("date") or "") < expected.isoformat():
+        return TaskEvaluationResult(
+            ok=False,
+            status="failed",
+            failure_reason=f"t18_missing_daily_bar:{expected.isoformat()} (latest {payload.get('date')})",
         )
 
     chart_raw = payload.get("chart") or payload.get("chart_path")

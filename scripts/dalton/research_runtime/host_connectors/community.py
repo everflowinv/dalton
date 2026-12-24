@@ -64,6 +64,30 @@ _EXTRA_STRIPPED_SECRET_KEYS: tuple[str, ...] = (
     "ALPHAENGINE_TOKEN",
 )
 
+_HTTP_STATUS_RE = re.compile(r"\bHTTP\s+([1-5]\d{2})\b")
+_XUEQIU_REJECT_CODE_RE = re.compile(r"雪球拒绝请求[（(](\d{3,8})[)）]")
+_SAFE_EXC_TYPE_RE = re.compile(
+    r"\b(HTTPError|URLError|TimeoutError|JSONDecodeError|SSLError|ConnectionError|ValueError|RuntimeError|OSError)\b"
+)
+
+
+def _extract_script_error_hint(err_b: bytes) -> str | None:
+    """Extract only safe error category / HTTP status / code from script stderr."""
+    text = (err_b or b"").decode("utf-8", errors="replace")
+    if not text:
+        return None
+    parts: list[str] = []
+    if m := _HTTP_STATUS_RE.search(text):
+        parts.append(f"HTTP {m.group(1)}")
+    if m := _XUEQIU_REJECT_CODE_RE.search(text):
+        parts.append(f"code {m.group(1)}")
+    if "WAF" in text:
+        parts.append("WAF")
+    if m := _SAFE_EXC_TYPE_RE.search(text):
+        parts.append(m.group(1))
+    return ", ".join(parts) if parts else None
+
+
 ExecRunner = Callable[..., Awaitable[tuple[int, bytes, bytes]]]
 
 
@@ -245,7 +269,7 @@ class CommunityConnector:
         return [
             {
                 "name": "xueqiu",
-                "description": "Xueqiu investor community (`posts`, `post`, `comments`, `search`, `user`).",
+                "description": "Xueqiu investor community (`posts`, `post`, `comments`, `search`, `user`). `post`/`user` take `url`; `comments` takes `post_id` (a string of digits); `pages` applies to `posts`/`comments`/`search`/`user` (not `post`).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -590,7 +614,7 @@ class CommunityConnector:
                     rem_run = deadline - time.monotonic()
                     if rem_run <= 0:
                         raise asyncio.TimeoutError()
-                    rc, out_b, _err_b = await self._exec(route, cmd, rem_run, env=subproc_env)
+                    rc, out_b, err_b = await self._exec(route, cmd, rem_run, env=subproc_env)
                 finally:
                     sem.release()
             except asyncio.TimeoutError:
@@ -628,14 +652,25 @@ class CommunityConnector:
 
         if rc != 0:
             # Never return or log raw stderr (may contain cookies/tokens/URLs).
-            logger.warning("community script_error route=%s op=%s exit_code=%s", route, op, rc)
-            return {
+            hint = _extract_script_error_hint(err_b)
+            logger.warning(
+                "community script_error route=%s op=%s exit_code=%s%s",
+                route,
+                op,
+                rc,
+                f" hint={hint}" if hint else "",
+            )
+            err_msg = f"community/{route} exited with code {rc}" + (f" ({hint})" if hint else "")
+            payload: dict[str, Any] = {
                 "ok": False,
                 "status": "script_error",
                 "error_code": "community_script_failed",
                 "exit_code": rc,
-                "error": f"community/{route} exited with code {rc}",
+                "error": err_msg,
             }
+            if hint:
+                payload["error_detail"] = hint
+            return payload
 
         stdout_text = out_b.decode("utf-8", errors="replace").strip()
         parsed: Any = None

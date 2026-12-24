@@ -12,6 +12,7 @@ import { getPortfolio, listWatchlistItems, listWatchlists } from '@/pages/Dashbo
 export interface WatchlistItem {
   watchlist_item_id: string;
   symbol: string;
+  instrument_type?: string | null; // DALTON-HOOK(private-ticker-quotes)
   name?: string | null;
   exchange?: string | null;
   [key: string]: unknown;

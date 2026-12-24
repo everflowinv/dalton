@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Grid2x2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useDashboardContext } from '../framework/DashboardDataContext';
+import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
@@ -125,7 +126,10 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
   const effectiveSymbols = useMemo(() => {
     const configured = (instance.config.symbols ?? []).filter(Boolean);
     if (configured.length > 0) return configured.slice(0, MAX_SYMBOLS);
-    const fromWatchlist = watchlist.rows.map((r) => r.symbol).filter(Boolean);
+    const fromWatchlist = watchlist.rows
+      .filter((r) => !isPrivateInstrument(r)) // DALTON-HOOK(private-ticker-quotes)
+      .map((r) => r.symbol)
+      .filter(Boolean);
     if (fromWatchlist.length > 0) return fromWatchlist.slice(0, 12);
     return DEFAULT_BLUE_CHIPS;
   }, [instance.config.symbols, watchlist.rows]);
@@ -325,7 +329,10 @@ function MiniChartGridSettings({
   // list as the starting edit state.
   const displayedSymbols = (() => {
     if (config.symbols?.length) return config.symbols;
-    const fromWatchlist = watchlist.rows.map((r) => r.symbol).filter(Boolean);
+    const fromWatchlist = watchlist.rows
+      .filter((r) => !isPrivateInstrument(r)) // DALTON-HOOK(private-ticker-quotes)
+      .map((r) => r.symbol)
+      .filter(Boolean);
     if (fromWatchlist.length > 0) return fromWatchlist.slice(0, 12);
     return DEFAULT_BLUE_CHIPS;
   })();
@@ -357,7 +364,10 @@ registerWidget<MiniChartGridConfig>({
   defaultSize: { w: 12, h: 16 },
   minSize: { w: 6, h: 10 },
   initConfig: (ctx) => {
-    const fromWatchlist = ctx.watchlist.rows.map((r) => r.symbol).filter(Boolean);
+    const fromWatchlist = ctx.watchlist.rows
+      .filter((r) => !isPrivateInstrument(r)) // DALTON-HOOK(private-ticker-quotes)
+      .map((r) => r.symbol)
+      .filter(Boolean);
     if (fromWatchlist.length > 0) return { symbols: fromWatchlist.slice(0, 12) };
     return { symbols: DEFAULT_BLUE_CHIPS };
   },

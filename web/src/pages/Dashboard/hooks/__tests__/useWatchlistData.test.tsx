@@ -7,6 +7,10 @@ import { listWatchlistItems, listWatchlists } from '../../utils/api';
 import { addWatchlistItem } from '../../utils/watchlistItems';
 import { useWatchlistData } from '../useWatchlistData';
 
+// DALTON-HOOK(private-ticker-quotes)
+const fetchSnapshotBatchMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: fetchSnapshotBatchMock }));
+
 vi.mock('../../utils/api', () => ({
   listWatchlists: vi.fn(),
   listWatchlistItems: vi.fn(async () => ({ items: [] })),
@@ -78,4 +82,55 @@ it('keeps a cached list measurable when a refresh fails', async () => {
   expect(queryClient.getQueryState(queryKey)?.status).toBe('error');
   rerender();
   expect(result.current.loaded).toBe(true);
+});
+
+// DALTON-HOOK(private-ticker-quotes)
+it('skips private watchlist items when requesting quotes and keeps their rows without a quote', async () => {
+  vi.clearAllMocks();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(listWatchlists).mockResolvedValue({ watchlists: [{ watchlist_id: 'wl-main' }] });
+  vi.mocked(listWatchlistItems).mockResolvedValue({
+    items: [
+      { watchlist_item_id: '1', symbol: 'AAPL', instrument_type: 'stock' },
+      { watchlist_item_id: '2', symbol: 'PRIVCO', instrument_type: 'private' },
+    ],
+  });
+  fetchSnapshotBatchMock.mockResolvedValue({
+    snapshots: [{ symbol: 'AAPL', price: 200, previous_close: 198, currency: 'USD' }],
+  });
+
+  const { result } = renderHookWithProviders(useWatchlistData, { queryClient });
+  await waitFor(() => expect(result.current.rows).toHaveLength(2));
+  await waitFor(() => expect(fetchSnapshotBatchMock).toHaveBeenCalledTimes(1));
+
+  expect(fetchSnapshotBatchMock).toHaveBeenCalledWith('stocks', ['AAPL']);
+  await waitFor(() => {
+    const bySym = Object.fromEntries(result.current.rows.map((r) => [r.symbol, r]));
+    expect(bySym.AAPL.quoteAvailable).toBe(true);
+    expect(bySym.PRIVCO.quoteAvailable).toBe(false);
+    expect(bySym.PRIVCO.price).toBe(0);
+  });
+});
+
+// DALTON-HOOK(private-ticker-quotes)
+it('sends no quote request when every watchlist item is private while keeping the rows', async () => {
+  vi.clearAllMocks();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(listWatchlists).mockResolvedValue({ watchlists: [{ watchlist_id: 'wl-main' }] });
+  vi.mocked(listWatchlistItems).mockResolvedValue({
+    items: [
+      { watchlist_item_id: '1', symbol: 'PRIV1', instrument_type: 'private' },
+      { watchlist_item_id: '2', symbol: 'PRIV2', instrument_type: 'PRIVATE' },
+    ],
+  });
+
+  const { result } = renderHookWithProviders(useWatchlistData, { queryClient });
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  // Wait past the 50ms quoteBatcher coalescing window to confirm nothing was queued.
+  await new Promise((r) => setTimeout(r, 80));
+
+  expect(fetchSnapshotBatchMock).not.toHaveBeenCalled();
+  expect(result.current.rows).toHaveLength(2);
+  expect(result.current.rows.every((r) => r.quoteAvailable === false)).toBe(true);
 });

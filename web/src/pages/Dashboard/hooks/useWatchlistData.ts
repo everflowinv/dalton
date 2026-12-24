@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import { addWatchlistItem, deleteWatchlistItem, type AddWatchlistItemPayload } from '../utils/watchlistItems';
 import { watchlistItemsQuery, watchlistsQuery } from '@/packs/finance/hooks/membershipQueries';
+import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import {
@@ -19,6 +20,7 @@ type MarketStatusData = MarketStatusInput;
 export interface WatchlistRow {
   watchlist_item_id: string;
   symbol: string;
+  instrument_type?: string | null; // DALTON-HOOK(private-ticker-quotes)
   price: number;
   change: number;
   changePercent: number;
@@ -97,13 +99,18 @@ export function useWatchlistData() {
   const { items, currentWatchlistId } = itemsData ?? { items: [], currentWatchlistId: null };
 
   const symbols = useMemo(
-    () => items.map((i) => String(i.symbol || '').trim().toUpperCase()).filter(Boolean),
+    () =>
+      items
+        .filter((i) => !isPrivateInstrument(i)) // DALTON-HOOK(private-ticker-quotes)
+        .map((i) => String(i.symbol || '').trim().toUpperCase())
+        .filter(Boolean),
     [items]
   );
 
   const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
+    enabled: symbols.length > 0, // DALTON-HOOK(private-ticker-quotes)
   });
 
   const rows = useMemo<WatchlistRow[]>(() => {
@@ -113,14 +120,16 @@ export function useWatchlistData() {
     );
     return items.map((i) => {
       const sym = String(i.symbol || '').trim().toUpperCase();
-      const p = bySym[sym] || {} as Partial<StockPrice>;
-      const quoteAvailable = p.quoteAvailable !== false && p.price != null;
+      const isPrivate = isPrivateInstrument(i); // DALTON-HOOK(private-ticker-quotes)
+      const p = isPrivate ? ({} as Partial<StockPrice>) : (bySym[sym] || {} as Partial<StockPrice>);
+      const quoteAvailable = !isPrivate && p.quoteAvailable !== false && p.price != null;
       const price = quoteAvailable ? p.price ?? 0 : 0;
       const currency = p.currency ?? null;
-      const assetClass = quotes[sym]?.asset_class ?? null;
+      const assetClass = isPrivate ? null : (quotes[sym]?.asset_class ?? null);
       return {
         watchlist_item_id: i.watchlist_item_id,
         symbol: sym,
+        instrument_type: i.instrument_type, // DALTON-HOOK(private-ticker-quotes)
         price,
         change: quoteAvailable ? p.change ?? 0 : 0,
         changePercent: quoteAvailable ? p.changePercent ?? 0 : 0,

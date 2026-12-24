@@ -428,7 +428,7 @@ class ResearchHostRuntime:
             dsn = resolve_pg_dsn(env=env, default_host="localhost")
             pool = AsyncConnectionPool(
                 conninfo=dsn,
-                min_size=0,
+                min_size=1,
                 max_size=2,
                 configure=_configure_conn,
                 check=AsyncConnectionPool.check_connection,

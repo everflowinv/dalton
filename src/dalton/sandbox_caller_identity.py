@@ -382,7 +382,7 @@ async def _clamp_live_tier_for_user(
         from src.dalton.access_tiers import get_user_tier
 
         if pool is not None and not getattr(pool, "closed", True):
-            async with pool.connection(timeout=1.5) as conn:
+            async with pool.connection(timeout=3.0) as conn:
                 live_tier = await get_user_tier(uid, conn=conn)
         else:
             live_tier = await get_user_tier(uid)
