@@ -30,7 +30,7 @@ export function useWorkspacePanel({ workspaceId, workspaceName, isHome, onLand, 
   // Show system files in FilePanel (.agents/, code/, tools/, etc.)
   const [showSystemFiles, setShowSystemFiles] = useState(() => localStorage.getItem('filePanel.showSystemFiles') === 'true');
   const files = usePanelFiles({ isHome, workspaceId, workspaceName, includeSystem: showSystemFiles, readOnly, isColleague, callerTier });
-  const { override, setOverride, shownWorkspaceId, panelAccess } = files;
+  const { override, setOverride, shownWorkspaceId, panelOrigin, panelAccess } = files;
   // A path names a sibling by its folder from the workspace it was written
   // in: the view's own for the link router, the shown one's for the
   // documents the panel renders.
@@ -73,21 +73,19 @@ export function useWorkspacePanel({ workspaceId, workspaceName, isHome, onLand, 
         return !v;
       });
     },
+    ...panelOrigin,
     readOnly: panelAccess.readOnly,
     // DALTON-HOOK(team-sharing): pass teamReadOnly separately from sibling readOnly
     teamReadOnly: panelAccess.teamReadOnly,
     // DALTON-HOOK(external-share-guard): pass callerTier to gate FilePanel publish entry
     callerTier: panelAccess.callerTier,
     singleFileMode: panelAccess.singleFileMode,
-    onReturnHome: panelAccess.onReturnHome,
-    returnLabel: panelAccess.returnLabel,
-    // The listing's backup says so here as in a thread's panel.
-    filesSource: panelAccess.filesSource,
+    pending: panelAccess.pending,
   };
   const scope = (panel: ReactNode) => (
     <WorkspaceProvider workspaceId={shownWorkspaceId} downloadFile={null} folders={panelFolders}>
       <LinkActionsContext value={links}>{panel}</LinkActionsContext>
     </WorkspaceProvider>
   );
-  return { files, showSystemFiles, askPanel, leaveFiles, openInPanel, handleOpenFile, props, scope };
+  return { files, folders, showSystemFiles, askPanel, leaveFiles, openInPanel, handleOpenFile, props, scope };
 }

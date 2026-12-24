@@ -1,6 +1,7 @@
-import { useArtifactRecord, useOwnedArtifact } from '@/hooks/useArtifact';
+import { useArtifactRecord, useOwnedArtifact } from '@/hooks/useArtifact'; // DALTON-HOOK(external-share-guard)
 import { targetFor } from '@/lib/artifactTarget';
 import { useWorkspaceFileGrant } from '@/hooks/useWorkspaceFileGrant';
+import { existingArtifactLookupWorkspaceId } from '@/lib/dalton/panelAccess'; // DALTON-HOOK(external-share-guard)
 import { useScopedShareServePrefix } from '@/lib/dalton/useScopedShareServePrefix'; // DALTON-HOOK(external-share-guard)
 import { useWorkspaceFolders } from '../../../contexts/WorkspaceContext';
 import type { PanelAccess } from '../../filePanel/types';
@@ -22,8 +23,6 @@ export interface ServedHtml {
  * The owner's ride the workspace's signed grant, and a new tab opens the
  * file's own `/a/` page instead, since the served URL carries the grant; that
  * page is the file's record, made here if it has none (`useOwnedArtifact`). A
- * read-only look at a sibling's file is served the same way but makes no
- * record, so it offers the page only for a file that already has one. A
  * share passes the prefix its page was handed, which is already scoped to
  * what it shares, so the served URL is what opens there. A null `filePath`
  * asks for nothing.
@@ -43,7 +42,8 @@ export function useServedHtml(
   const scopedShare = useScopedShareServePrefix(sharePrefix, filePath, root);
   const target = filePath ? targetFor('file', filePath, root) : null;
   const owned = useOwnedArtifact(access.kind === 'owner' ? workspaceId : null, target);
-  const found = useArtifactRecord(access.kind === 'readOnly' ? workspaceId : null, target);
+  // DALTON-HOOK(external-share-guard): read existing published record without creating one for external/read-only owners
+  const found = useArtifactRecord(existingArtifactLookupWorkspaceId(workspaceId, access), target);
   const record = owned.record ?? found.data ?? undefined;
 
   const prefix = sharePrefix ?? grant.data?.prefix;

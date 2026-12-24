@@ -279,7 +279,8 @@ vi.mock('../../FilePanel', () => ({
       <div
         data-testid="captured-file-panel"
         data-caller-tier={String(props.callerTier)}
-        data-can-share={String(props.canShare)}
+        data-read-only={String(props.readOnly)}
+        data-team-read-only={String(props.teamReadOnly)}
       />
     );
   },
@@ -356,7 +357,7 @@ beforeEach(() => {
 });
 
 describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on the same tick revalidate() sets isConfirming', () => {
-  it('usePanelFiles falls back to unknown and canShare=false synchronously when identity.revalidate() begins', async () => {
+  it('usePanelFiles falls back to unknown synchronously when identity.revalidate() begins', async () => {
     const client = makeClient();
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <AuthContext.Provider value={TEST_AUTH}>
@@ -379,7 +380,6 @@ describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on
     await waitFor(() => {
       expect(result.current.identity.status).toBe('ready');
       expect(result.current.panel.panelAccess.callerTier).toBe('admin');
-      expect(result.current.panel.panelAccess.canShare).toBe(true);
     });
 
     // Keep the revalidation request pending so we inspect the synchronous confirming tick.
@@ -391,7 +391,6 @@ describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on
     expect(result.current.identity.status).toBe('ready');
     expect(result.current.identity.isConfirming).toBe(true);
     expect(result.current.panel.panelAccess.callerTier).toBe('unknown');
-    expect(result.current.panel.panelAccess.canShare).toBe(false);
   });
 
   it('ThreadGallery passes callerTier="unknown" to FilePanel on the same tick revalidate() begins', async () => {
@@ -434,7 +433,7 @@ describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on
     expect(screen.getByTestId('captured-file-panel')).toHaveAttribute('data-caller-tier', 'unknown');
   });
 
-  it('ChatView passes callerTier="unknown" and canShare=false to FilePanel on the same tick revalidate() begins', async () => {
+  it('ChatView passes callerTier="unknown" to FilePanel on the same tick revalidate() begins', async () => {
     const client = makeClient();
     let triggerRevalidate: () => Promise<void> = async () => {};
 
@@ -465,7 +464,6 @@ describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on
     await waitFor(() => {
       const panel = screen.getByTestId('captured-file-panel');
       expect(panel).toHaveAttribute('data-caller-tier', 'admin');
-      expect(panel).toHaveAttribute('data-can-share', 'true');
     });
 
     h.fetchStatus.mockImplementationOnce(() => new Promise<TeamCredentialsStatus>(() => {}));
@@ -477,6 +475,5 @@ describe('ChatView / ThreadGallery / usePanelFiles drop callerTier to unknown on
     expect(screen.getByTestId('identity-bridge')).toHaveAttribute('data-confirming', 'true');
     const panel = screen.getByTestId('captured-file-panel');
     expect(panel).toHaveAttribute('data-caller-tier', 'unknown');
-    expect(panel).toHaveAttribute('data-can-share', 'false');
   });
 });

@@ -1,16 +1,17 @@
-import { useState } from 'react';
-import { useCallerIdentity } from '@/hooks/useCallerIdentity'; // DALTON-HOOK(external-share-guard)
+import { useCallback, useState } from 'react';
+import { useDaltonPanelAccess } from '@/lib/dalton/panelAccess'; // DALTON-HOOK(workspace-sharing-settings)
 import { useWorkspaceFiles } from '../../hooks/useWorkspaceFiles';
 
 /**
- * Which workspace's files the chat's file panel shows, and what it may do
- * with them. A view shows its own unless a link named a sibling's, which it
- * shows read-only: each agent works only in its own folder.
+ * Which workspace's files the chat's file panel shows. A view shows its own
+ * unless a link named another workspace's. Those are the reader's own files
+ * too, so the panel does with them all it does with the view's (comments,
+ * versions, edits, the tree), and only says whose they are and how to get back.
  *
- * `refreshOwn` is for after the agent writes, and lists the view's own files
- * even while a sibling's are on screen: the turn wrote its own, and listing
- * the sibling's would start its computer. It never starts the view's own
- * either: a write replayed into a thread opened later finds it stopped.
+ * `refreshAfterWrite` lists the view's own files again, and another
+ * workspace's while they are on screen, since a turn can write in either. It
+ * starts neither computer: a write replayed into a thread opened later finds
+ * it stopped.
  */
 export function usePanelFiles({
   isHome,
@@ -34,28 +35,21 @@ export function usePanelFiles({
   // DALTON-HOOK(external-share-guard): external members cannot create public file share links
   callerTier?: string | null;
 }) {
-  const identity = useCallerIdentity();
-  // DALTON-HOOK(external-share-guard): fail closed while caller identity is loading/error/confirming; external and unknown members cannot create public file share links
-  const effectiveCallerTier =
-    callerTier !== undefined && callerTier !== null
-      ? callerTier
-      : identity.isPlatform
-        ? null
-        : identity.status === 'ready' && !identity.isConfirming
-          ? identity.tier
-          : 'unknown';
-  const canShareByTier =
-    effectiveCallerTier === null ||
-    effectiveCallerTier === 'admin' ||
-    effectiveCallerTier === 'internal';
   const [override, setOverride] = useState<string | null>(null);
   const shownId = override ?? workspaceId;
   const showsSibling = !!override && override !== workspaceId;
+  // DALTON-HOOK(workspace-sharing-settings): two-state access for sibling workspaces; fail-closed on colleague/loading/external tier
+  const panelAccess = useDaltonPanelAccess({ showsSibling, workspaceId, override, readOnly, isColleague, callerTier });
   const shown = useWorkspaceFiles(shownId, { includeSystem });
   // An @-mention is a bare path the agent reads in its own folder, so the
   // composer offers the view's own files even while the panel shows a sibling's.
   const own = useWorkspaceFiles(showsSibling ? workspaceId : null, { includeSystem });
   const workspace = showsSibling ? own : shown;
+  const refreshShown = shown.refreshInBackground;
+  const refreshOwn = own.refreshInBackground;
+  const refreshAfterWrite = useCallback(async () => {
+    await Promise.all([refreshShown(), refreshOwn()]);
+  }, [refreshShown, refreshOwn]);
 
   return {
     override,
@@ -69,21 +63,14 @@ export function usePanelFiles({
     refresh: shown.refresh,
     mentionFiles: workspace.files,
     mentionFilesLoading: workspace.loading,
-    refreshOwn: workspace.refreshInBackground,
-    /** FilePanel's access props, spread onto every mount. */
-    panelAccess: showsSibling
-      ? {
-          // DALTON-HOOK(workspace-sharing-settings): teamReadOnly follows isColleague; readOnly is file write lock; canShare is owner-only
-          readOnly: true, teamReadOnly: isColleague, singleFileMode: true, canShare: false, isHome: false,
-          onReturnHome: () => setOverride(null), returnLabel: isHome ? null : workspaceName,
-          filesSource: shown.source,
-        }
-      : {
-          // DALTON-HOOK(workspace-sharing-settings): teamReadOnly follows isColleague; readOnly is file write lock
-          // DALTON-HOOK(external-share-guard): external/unknown members get no publish entry; canShare is owner-only
-          readOnly, teamReadOnly: isColleague, singleFileMode: false, canShare: !isColleague && !readOnly && canShareByTier, callerTier: effectiveCallerTier, isHome,
-          onReturnHome: null, returnLabel: null,
-          filesSource: shown.source,
-        },
+    refreshAfterWrite,
+    /** What every `FilePanel` mount takes of whose files it shows. */
+    panelOrigin: {
+      onReturnHome: showsSibling ? () => setOverride(null) : null,
+      returnLabel: showsSibling && !isHome ? workspaceName : null,
+      filesSource: shown.source,
+    },
+    // DALTON-HOOK(workspace-sharing-settings): FilePanel's access props
+    panelAccess,
   };
 }

@@ -40,6 +40,7 @@ vi.mock('@/pages/ChatAgent/utils/workspaceUpload', async (importOriginal) => {
 import { uploadToWorkspace } from '@/pages/ChatAgent/utils/workspaceUpload';
 import { NOT_AWAY } from '../../filePanel/useComputerAway';
 import { useFileUpload } from '../../filePanel/useFileUpload';
+import { usePanelWork } from '../../filePanel/usePanelWork';
 
 const mockUpload = vi.mocked(uploadToWorkspace);
 
@@ -87,7 +88,7 @@ describe('useFileUpload — multi-file upload', () => {
     });
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     await act(async () => {
       result.current.handleDrop(dropEvent([
@@ -118,7 +119,7 @@ describe('useFileUpload — multi-file upload', () => {
     });
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     await act(async () => {
       result.current.handleDrop(dropEvent([
@@ -149,7 +150,7 @@ describe('useFileUpload — multi-file upload', () => {
     }));
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     act(() => {
       result.current.handleDrop(dropEvent([
@@ -183,7 +184,7 @@ describe('useFileUpload — multi-file upload', () => {
     mockUpload.mockRejectedValue(new Error('nope'));
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     await act(async () => {
       result.current.handleDrop(dropEvent([makeFile('a.txt'), makeFile('b.txt')]) as React.DragEvent);
@@ -198,7 +199,7 @@ describe('useFileUpload — multi-file upload', () => {
     mockUpload.mockResolvedValue({ path: 'uploaded' });
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     await act(async () => {
       result.current.handleFileInputChange(changeEvent([
@@ -217,7 +218,7 @@ describe('useFileUpload — multi-file upload', () => {
       release = () => resolve({ path: 'uploaded' });
     }));
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), away: NOT_AWAY }));
 
     let batch: Promise<void> = Promise.resolve();
     act(() => {
@@ -251,7 +252,7 @@ describe('useFileUpload — multi-file upload', () => {
     }));
     const onRefreshFiles = vi.fn();
     const { result } = renderHookWithProviders(() =>
-      useFileUpload({ workspaceId: 'ws-1', onRefreshFiles, away: NOT_AWAY }));
+      useFileUpload({ workspaceId: 'ws-1', work: usePanelWork(), onRefreshFiles, away: NOT_AWAY }));
 
     act(() => {
       result.current.handleDrop(dropEvent([
@@ -308,12 +309,12 @@ describe('useFileUpload — workspace switch / unmount guard', () => {
   function renderUploadHook(initial: { ws: string; refresh: () => void }) {
     return renderHook(
       (p: { ws: string; refresh: () => void }) =>
-        useFileUpload({ workspaceId: p.ws, onRefreshFiles: p.refresh, away: NOT_AWAY }),
+        useFileUpload({ workspaceId: p.ws, work: usePanelWork(), onRefreshFiles: p.refresh, away: NOT_AWAY }),
       { initialProps: initial },
     );
   }
 
-  it('switching mid-flight: files dropped for the new workspace upload to it at once, the old run refreshes only its own list', async () => {
+  it('switching mid-flight: files dropped for the new workspace upload to it at once while the old batch finishes in the background', async () => {
     // One resolver per upload, in call order: a1.txt's must stay reachable
     // after b1.txt starts, so the test can land them independently.
     const releases: Array<() => void> = [];
@@ -348,14 +349,14 @@ describe('useFileUpload — workspace switch / unmount guard', () => {
     }));
     expect(result.current.uploadStatus).toMatchObject({ current: 1, total: 1, fileName: 'b1.txt' });
 
-    // a1.txt lands: A's loop abandons, refreshes A's own list once (the
-    // callback it captured at start), and writes no state — B's progress
-    // line is untouched, a2.txt never starts.
+    // a1.txt lands: A's batch continues in PanelWork (a2.txt starts for ws-A),
+    // refreshes A's own list once, and leaves B's progress line untouched.
     await act(async () => {
       releases[0]();
       await settle();
     });
-    expect(mockUpload).toHaveBeenCalledTimes(2);
+    expect(mockUpload).toHaveBeenCalledTimes(3);
+    expect(mockUpload).toHaveBeenNthCalledWith(3, 'ws-A', expect.objectContaining({ name: 'a2.txt' }), expect.anything());
     expect(result.current.uploadStatus).toMatchObject({ current: 1, total: 1, fileName: 'b1.txt' });
     expect(result.current.uploadError).toBeNull();
     expect(refreshA).toHaveBeenCalledTimes(1);
@@ -369,6 +370,16 @@ describe('useFileUpload — workspace switch / unmount guard', () => {
     expect(result.current.uploadStatus).toBeNull();
     expect(result.current.uploadError).toBeNull();
     expect(refreshA).toHaveBeenCalledTimes(1);
+    expect(refreshB).toHaveBeenCalledTimes(1);
+
+    // a2.txt lands while viewing B: A refreshes its own list and B stays clean.
+    await act(async () => {
+      releases[2]();
+      await settle();
+    });
+    expect(result.current.uploadStatus).toBeNull();
+    expect(result.current.uploadError).toBeNull();
+    expect(refreshA).toHaveBeenCalledTimes(2);
     expect(refreshB).toHaveBeenCalledTimes(1);
   });
 
@@ -420,13 +431,16 @@ describe('useFileUpload — workspace switch / unmount guard', () => {
     expect(refreshA).not.toHaveBeenCalled();
   });
 
-  it('unmounting mid-upload: queued files dropped, the landed file still refreshes its own list', async () => {
-    let release: (() => void) | null = null;
-    mockUpload.mockImplementation(() => new Promise<{ path: string }>((resolve) => {
-      release = () => resolve({ path: 'uploaded' });
+  it('unmounting the panel keeps the batch draining in PanelWork and reports errors when returning', async () => {
+    const settlers: Array<{ ok: () => void; fail: (err: unknown) => void }> = [];
+    mockUpload.mockImplementation(() => new Promise<{ path: string }>((resolve, reject) => {
+      settlers.push({
+        ok: () => resolve({ path: 'uploaded' }),
+        fail: (err) => reject(err),
+      });
     }));
-    const onRefreshFiles = vi.fn();
-    const { result, unmount } = renderUploadHook({ ws: 'ws-A', refresh: onRefreshFiles });
+    const refreshA = vi.fn();
+    const { result, rerender } = renderUploadHook({ ws: 'ws-A', refresh: refreshA });
 
     act(() => {
       result.current.handleDrop(dropEvent([
@@ -436,16 +450,26 @@ describe('useFileUpload — workspace switch / unmount guard', () => {
     });
     expect(mockUpload).toHaveBeenCalledTimes(1);
 
-    unmount();
-
+    // Switch away to ws-B (ws-A's WorkspacePanel unmounts while PanelWork lives).
+    rerender({ ws: 'ws-B', refresh: vi.fn() });
     await act(async () => {
-      release?.();
+      settlers[0].ok();
       await settle();
     });
-    // a2.txt never started; a1 landed, so its loop's captured refresh ran —
-    // a cache refresh for that workspace, no state written anywhere.
-    expect(mockUpload).toHaveBeenCalledTimes(1);
-    expect(onRefreshFiles).toHaveBeenCalledTimes(1);
+    expect(mockUpload).toHaveBeenCalledTimes(2);
+    expect(mockUpload).toHaveBeenNthCalledWith(2, 'ws-A', expect.objectContaining({ name: 'a2.txt' }), expect.anything());
+    expect(result.current.uploadError).toBeNull();
+
+    await act(async () => {
+      settlers[1].fail(new Error('disk full'));
+      await settle();
+    });
+    expect(refreshA).toHaveBeenCalledTimes(2);
+    expect(result.current.uploadError).toBeNull();
+
+    // Returning to ws-A shows the failure summary recorded while away.
+    rerender({ ws: 'ws-A', refresh: refreshA });
+    expect(result.current.uploadError).toBe('1 个文件上传失败：a2.txt (disk full)');
   });
 
   it('holds stale-build reload across an entire multi-file upload batch, then reloads on the next switch', async () => {
