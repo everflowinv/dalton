@@ -25,6 +25,8 @@
 @import 'tailwindcss/utilities.css' source(none);
 /* DALTON-HOOK(native-clients): safe-area-inset-top handling strictly in standalone display mode */
 @import './lib/dalton/pwaStandalone.css';
+/* DALTON-HOOK(frame-color-scheme): framed documents follow the app's theme in Safari */
+@import './lib/dalton/frameColorScheme.css';
 
 /* The app's own files, as v3's `content` listed them. Automatic detection would
    also read e2e/, scripts/ and the docs, and v4 reads more words as classes
