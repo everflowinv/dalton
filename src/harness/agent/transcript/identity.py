@@ -29,6 +29,7 @@ from langchain_core.messages import AnyMessage
 from typing_extensions import NotRequired, TypedDict
 
 from harness.agent.transcript.render import split_runs, turn_map
+from src.dalton.attachment_bytes import strip_attachment_bytes  # DALTON-HOOK(slice-attachment-bytes): slices hold no attachment data
 
 # The index lists the newest turns by request and one line stands for the
 # rest, so a long thread does not grow every summary without bound.
@@ -39,9 +40,10 @@ _INDEX_LIMIT = 20
 _REQUEST_CHARS = 1_000
 _NO_REQUEST = "(no request)"
 
+# DALTON-HOOK(slice-attachment-bytes): 3 leaves attachment data out, as slices do
 #: How a digest is hashed: 2 takes a batch of tool answers in call-id order,
 #: 1 (a window trimmed before it) in the order they loaded in.
-DIGEST_VERSION = 2
+DIGEST_VERSION = 3
 
 
 def _kind(message: AnyMessage) -> str:
@@ -94,7 +96,8 @@ def extend(digest: str, messages: Iterable[AnyMessage]) -> str:
     head's carried on over the rest, so a trim adds to the digest the trims
     before it left instead of needing what they dropped; a head ends where a
     run starts, never inside a batch of tool answers."""
-    return _chain(digest, _call_ordered(messages))
+    # DALTON-HOOK(slice-attachment-bytes): the same message hashes alike with and without its data
+    return _chain(digest, map(strip_attachment_bytes, _call_ordered(messages)))
 
 
 class WindowState(TypedDict):
@@ -226,7 +229,8 @@ class Window:
         return head if start._extend(start.digest, later) == head.digest else None
 
     def _extend(self, digest: str, messages: Iterable[AnyMessage]) -> str:
-        if self.version == DIGEST_VERSION:
+        # DALTON-HOOK(slice-attachment-bytes): 2 carries on as 3 does, so a fork's window under it still trims
+        if self.version >= 2:
             return extend(digest, messages)
         return _chain(digest, messages)
 
