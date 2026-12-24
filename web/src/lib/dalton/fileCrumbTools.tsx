@@ -1,5 +1,6 @@
 import React from 'react';
 import { CommentTools } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
+import { FileBotChip } from '@/pages/ChatAgent/components/filePanel/FileBotChip';
 import type { CommentUi } from '@/pages/ChatAgent/components/viewers/html/comments/useCommentUi';
 import type { HtmlFrameDocState } from '@/pages/ChatAgent/components/viewers/html/pageProtocol';
 
@@ -49,14 +50,17 @@ export function resolveFileCrumbControls({
   }
   if (htmlDocState?.kind === 'linked') {
     const tools = hasCommentsPath && comments ? (
-      <CommentTools
-        tabId={tabId}
-        workspaceId={workspaceId}
-        target={{ kind: 'file', path: htmlDocState.path }}
-        ui={comments}
-        variant="crumb"
-        modeDisabled={modeDisabled}
-      />
+      <>
+        <FileBotChip workspaceId={workspaceId} path={htmlDocState.path} />
+        <CommentTools
+          tabId={tabId}
+          workspaceId={workspaceId}
+          target={{ kind: 'file', path: htmlDocState.path }}
+          ui={comments}
+          variant="crumb"
+          modeDisabled={modeDisabled}
+        />
+      </>
     ) : defaultTools;
     return { artifact: null, tools };
   }

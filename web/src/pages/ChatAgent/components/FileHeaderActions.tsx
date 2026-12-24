@@ -705,7 +705,7 @@ export function useArtifactMenuState({
   const sender = useArtifactCommentSender();
   const { beside } = sender;
   const besideThreadId = threadOf(beside);
-  const { choices, canBind, targetFor } = useCommentDestinations(
+  const { choices, bots, canBind, targetFor } = useCommentDestinations(
     enabled ? workspaceId : '',
     target,
   );
@@ -744,6 +744,7 @@ export function useArtifactMenuState({
     hasPublicMonitor,
     sender,
     targetFor,
+    bots,
     goesLine,
     showBind,
     showUnbind,
@@ -757,7 +758,8 @@ export function useArtifactMenuState({
  * box would send to (`useCommentDestinations`), said once the server has
  * answered for the file. Binding to the thread beside makes it the file's
  * destination from anywhere, the standalone view included, until it is
- * unbound. `path` is the document the frame shows, so after a link inside it
+ * unbound. A person with bots does that from `FileBotChip`, so theirs is
+ * Publish alone. `path` is the document the frame shows, so after a link inside it
  * the menu is about the file being commented on, not the one the tab opened.
  */
 function ArtifactMenu({ workspaceId, path, onPublish, disabled = false }: {
@@ -770,6 +772,17 @@ function ArtifactMenu({ workspaceId, path, onPublish, disabled = false }: {
   const { t } = useTranslation();
   // DALTON-HOOK(mobile-web): reuse shared ArtifactMenu state hook with MobileHtmlOverflowMenu
   const menu = useArtifactMenuState({ workspaceId, path });
+
+  // With bots, the header says whose the file is and moves it (`FileBotChip`).
+  if (menu.bots.length > 0) {
+    // DALTON-HOOK(monitors): Manage also for historical public monitors
+    const title = menu.artifact?.shared || menu.hasPublicMonitor ? t('filePanel:artifact.manage') : t('filePanel:artifact.publish');
+    return (
+      <button onClick={() => onPublish(path)} className="file-panel-icon-btn" title={title} aria-label={title} disabled={disabled}>
+        <Link2 className="h-4 w-4" />
+      </button>
+    );
+  }
 
   return (
     <DropdownMenu modal={false}>

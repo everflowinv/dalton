@@ -78,7 +78,7 @@ def owner_routes(monkeypatch: pytest.MonkeyPatch):
     )
     comment_counts = create_autospec(
         artifacts_db.comment_counts,
-        return_value=SimpleNamespace(open=0, unread=0),
+        return_value=artifacts_db.CommentCounts(open=0, unread=0, total=0),
     )
     monkeypatch.setattr(artifacts_db, "comment_counts", comment_counts)
     monkeypatch.setattr(

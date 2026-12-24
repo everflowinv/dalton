@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { CommentTools } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
+import { FileBotChip } from '@/pages/ChatAgent/components/filePanel/FileBotChip';
 import type { CommentUi } from '@/pages/ChatAgent/components/viewers/html/comments/useCommentUi';
 import { resolveFileCrumbControls } from '../fileCrumbTools';
 
@@ -9,6 +10,8 @@ const stubUi: CommentUi = {
   setMode: vi.fn(),
   listTab: null,
   setList: vi.fn(),
+  draftTabs: new Set(),
+  showDraft: vi.fn(),
   focus: null,
   requestFocus: vi.fn(),
   focusHandled: vi.fn(),
@@ -54,7 +57,7 @@ describe('resolveFileCrumbControls', () => {
     ).toEqual({ artifact: null, tools: null });
   });
 
-  it('on a linked document hides the artifact and binds CommentTools to the linked path', () => {
+  it('on a linked document hides the artifact and binds the bot chip and CommentTools to the linked path', () => {
     const { artifact, tools } = resolveFileCrumbControls({
       ...base,
       ...defaults,
@@ -66,7 +69,11 @@ describe('resolveFileCrumbControls', () => {
 
     expect(artifact).toBeNull();
     expect(React.isValidElement(tools)).toBe(true);
-    const element = tools as React.ReactElement<React.ComponentProps<typeof CommentTools>>;
+    const [chip, element] = React.Children.toArray(
+      (tools as React.ReactElement<{ children: React.ReactNode }>).props.children,
+    ) as [React.ReactElement, React.ReactElement];
+    expect(chip.type).toBe(FileBotChip);
+    expect(chip.props).toMatchObject({ workspaceId: 'ws-2', path: 'reports/linked.html' });
     expect(element.type).toBe(CommentTools);
     expect(element.props).toMatchObject({
       tabId: 'tab-2',

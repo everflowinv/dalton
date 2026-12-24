@@ -9,7 +9,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import type { ArtifactComment } from '@/types/api';
 
-const caps = vi.hoisted(() => ({ artifactCommentsEnabled: true }));
+const caps = vi.hoisted(() => ({ artifactCommentsEnabled: true, comments: [] as ArtifactComment[] }));
 
 vi.mock('@/hooks/useCapabilities', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/useCapabilities')>();
@@ -76,7 +76,7 @@ vi.mock('@/hooks/useArtifact', async (importOriginal) => {
       error: null,
     }),
     useArtifactComments: () => ({
-      data: [],
+      data: caps.comments,
       isError: false,
       isSuccess: true,
       isFetching: false,
@@ -113,6 +113,7 @@ import { CommentSurfaceContext, type CommentSurface } from '@/pages/ChatAgent/co
 beforeEach(() => {
   localStorage.clear();
   caps.artifactCommentsEnabled = true;
+  caps.comments = [];
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -200,6 +201,7 @@ describe('FilePanel PDF comments under artifact_publishing switch', () => {
 
   it('hides the PDF point-and-click Comment entry when artifact_publishing is disabled, while keeping historical comment list access', async () => {
     caps.artifactCommentsEnabled = false;
+    caps.comments = [HISTORICAL_COMMENT];
     renderWithProviders(
       <FilePanel
         workspaceId="ws"
@@ -212,11 +214,11 @@ describe('FilePanel PDF comments under artifact_publishing switch', () => {
 
     const viewer = await screen.findByTestId('pdf-viewer-stub');
     // Historical comment list button remains available for reading/cleanup.
-    const listBtn = document.querySelector('.page-comment-list-btn');
+    const listBtn = document.querySelector('.comment-tools-list');
     expect(listBtn).not.toBeNull();
     // Point-and-click Comment mode entry is hidden.
     expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull();
-    expect(document.querySelector('.page-comment-mode-btn')).toBeNull();
+    expect(document.querySelector('.comment-tools-half:not(.comment-tools-list)')).toBeNull();
 
     // Keyboard shortcut 'c' cannot enter point-and-click mode.
     fireEvent.keyDown(document, { key: 'c' });

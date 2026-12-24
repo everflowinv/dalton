@@ -16,6 +16,8 @@ export function makeMinimalCommentUi(): CommentUi {
     setMode: () => {},
     listTab: null,
     setList: () => {},
+    draftTabs: new Set<string>(),
+    showDraft: () => {},
     focus: null,
     requestFocus: () => {},
     focusHandled: () => {},

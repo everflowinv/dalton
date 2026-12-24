@@ -3404,6 +3404,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                     "keep_updated": False,
                     "latest_seq": 1,
                     "bound_thread_id": None,
+                    "comment_count": 0,
                     "open_comments": 0,
                     "unread": 0,
                     "created_at": datetime.now(UTC),

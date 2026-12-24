@@ -123,6 +123,8 @@ function setupLayer({
     focusHandled: vi.fn(),
     sends: new Map(),
     showDoc: () => () => {},
+    draftTabs: new Set<string>(),
+    showDraft: vi.fn(),
     setList: vi.fn(),
     setMode: vi.fn(),
     registerWordsTaker: vi.fn(() => () => {}),

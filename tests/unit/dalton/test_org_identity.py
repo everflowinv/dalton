@@ -464,6 +464,7 @@ async def test_org_drive_publish_order_requires_admin_only_for_public(
             bound_thread_id=None,
             open_comments=0,
             unread=0,
+            comment_count=0,
             created_at=art.created_at,
             legacy_refused=None,
             audience=share_audience.link_audience(art.audience),

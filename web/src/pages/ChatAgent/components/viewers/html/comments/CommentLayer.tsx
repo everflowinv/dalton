@@ -205,6 +205,14 @@ function Layer({
   // preserving box state and localStorage draft so re-enabling comments restores the words.
   const visibleBoxDraft = readOnly ? null : boxDraft;
   const visibleDraft = readOnly ? null : draft;
+  // Shut, the list still holds words written there, and only it leads back to them.
+  // DALTON-HOOK(artifact-publishing-off): a draft hidden while read-only opens no way to an empty list
+  const draftWaits = !readOnly && box.listed !== null && box.text.trim() !== '';
+  const { showDraft } = ui;
+  useEffect(() => {
+    showDraft(tabId, draftWaits);
+    return () => showDraft(tabId, false);
+  }, [showDraft, tabId, draftWaits]);
   useKeptDraft({ ...place, box, draft, dispatchBox, askedHere });
   // The live file's hash, stored with a new comment. Read only once one is
   // being written: each read copies the file's whole list off the computer.

@@ -105,6 +105,9 @@ vi.mock('@/hooks/useOnboardingProgress', () => ({
 vi.mock('@/pages/ChatAgent/components/viewers/html/comments/CommentTools', () => ({
   CommentTools: () => <div data-testid="file-comment-tools" />,
 }));
+vi.mock('@/pages/ChatAgent/components/filePanel/FileBotChip', () => ({
+  FileBotChip: () => null,
+}));
 vi.mock('@/pages/ChatAgent/components/filePanel/ArtifactCrumbs', () => ({
   ArtifactCrumbs: () => <div data-testid="artifact-crumbs" />,
 }));

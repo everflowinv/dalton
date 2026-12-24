@@ -60,6 +60,7 @@ vi.mock('../artifactComments/useCommentDestinations', async (importOriginal) => 
     useCommentDestinations: (workspaceId: string | null | undefined, docPath: { kind: 'file' | 'chart'; path: string } | null) => {
       if (commentDestState.canBind && workspaceId && docPath) {
         return {
+          bots: [], // DALTON-HOOK(mobile-web)
           choices: [
             {
               key: 'thread:th-old',
@@ -127,6 +128,8 @@ function makeCommentUi() {
     listTab: null,
     setMode: vi.fn(),
     setList: vi.fn(),
+    draftTabs: new Set<string>(),
+    showDraft: vi.fn(),
     docOf: (_tabId: string, fallback: string) => fallback,
     sends: {
       get: () => undefined,
