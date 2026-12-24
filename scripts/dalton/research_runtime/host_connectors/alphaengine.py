@@ -514,6 +514,36 @@ def _format_os_error_detail(exc: OSError, *, fallback_path: object = None) -> st
     return " ".join(parts)
 
 
+#: Refusals the AlphaEngine server makes before it calls out: the caller can
+#: only fix the argument if it is told which one is wrong. The category and
+#: scope refusals stay out: they list values external members are not offered.
+_ARGUMENT_ERRORS = (
+    "E_BAD_ARGS:",
+    "E_BAD_CURSOR:",
+    "E_BAD_DATE",
+    "E_BAD_LINK:",
+    "E_BAD_SORT:",
+    "E_BAD_START_TIME:",
+    "E_CURSOR_",
+    "E_QUERY_SORT:",
+)
+
+
+def _default_range_start(end: str) -> str:
+    try:
+        return date.fromordinal(date.fromisoformat(end).toordinal() - 400).isoformat()
+    except ValueError:
+        return end
+
+
+def _complete_date_range(params: dict[str, Any]) -> None:
+    """Fill the missing side of a one-sided range, which the server refuses."""
+    if params.get("date_from") and not params.get("date_to"):
+        params["date_to"] = _ae_cache.default_bridge_today()
+    elif params.get("date_to") and not params.get("date_from"):
+        params["date_from"] = _default_range_start(str(params["date_to"]))
+
+
 class FairConcurrencyLimiter:
     """In-process fair concurrency limiter (global ceiling, per-caller cap, automation reserve)."""
 
@@ -1308,17 +1338,17 @@ class AlphaEngineConnector:
             err_status = verdict["status"]
             err_code = verdict["error_code"]
             err_message = verdict["error_message"]
-            if operation == "book_institution_meeting" and isinstance(result_obj, Mapping):
+            if isinstance(result_obj, Mapping):
                 raw_tool_text = ""
                 for blk in result_obj.get("content") or []:
                     if isinstance(blk, Mapping) and isinstance(blk.get("text"), str) and blk["text"].strip():
                         raw_tool_text = blk["text"].strip()
                         break
-                if raw_tool_text.startswith("E_MISSING_CONFIG:"):
+                if operation == "book_institution_meeting" and raw_tool_text.startswith("E_MISSING_CONFIG:"):
                     err_status = "error"
                     err_code = "missing_config"
                     err_message = raw_tool_text
-                elif raw_tool_text.startswith(("E_BAD_START_TIME:", "E_BAD_LINK:", "E_BAD_ARGS:")):
+                elif raw_tool_text.startswith(_ARGUMENT_ERRORS):
                     err_status = "invalid_arguments"
                     err_code = "invalid_arguments"
                     err_message = raw_tool_text
@@ -1558,6 +1588,7 @@ class AlphaEngineConnector:
             params["date_from"] = str(arguments["start"]).strip()
         if arguments.get("end") and "date_to" not in params:
             params["date_to"] = str(arguments["end"]).strip()
+        _complete_date_range(params)
         if arguments.get("limit") is not None and "limit" not in params:
             params["limit"] = max(1, min(50, int(arguments["limit"])))
         has_q = bool(str(params.get("query") or "").strip())
@@ -1786,12 +1817,7 @@ class AlphaEngineConnector:
             company_name_resolver=self._company_name_resolver,
         )
         end = str(arguments.get("end") or "").strip() or _ae_cache.default_bridge_today()
-        start = str(arguments.get("start") or "").strip()
-        if not start:
-            try:
-                start = date.fromordinal(date.fromisoformat(end).toordinal() - 400).isoformat()
-            except ValueError:
-                start = end
+        start = str(arguments.get("start") or "").strip() or _default_range_start(end)
         limit = max(1, min(50, int(arguments.get("limit") or 4)))
 
         tr_args = {
