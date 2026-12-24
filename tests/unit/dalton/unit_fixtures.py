@@ -104,6 +104,15 @@ def _dalton_reset_yahoo_cooldown():
     _clear_yahoo_cooldown()
 
 
+@pytest.fixture(autouse=True)
+def _dalton_forget_fmp_no_data():
+    """An empty FMP answer remembered by one test would answer the same request in the next."""
+    yield
+    module = sys.modules.get("src.dalton.fmp_no_data")
+    if module is not None:
+        module._answers._entries.clear()
+
+
 @pytest.fixture
 def clean_search_env(monkeypatch: pytest.MonkeyPatch):
     """Clear every registered web provider's key so search_api autodetect ignores the host shell."""

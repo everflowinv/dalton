@@ -20,6 +20,11 @@ from ..retry import retry_after as _retry_after
 from . import walk
 from .walk import Walk
 
+try:  # DALTON-HOOK(market-data-fallback): absent in the sandbox
+    from src.dalton import fmp_no_data as _fmp_no_data
+except ModuleNotFoundError:
+    _fmp_no_data = None
+
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX_SIZE = 512
@@ -510,6 +515,10 @@ class FMPClient:
                 current._cache.move_to_end(cache_key)
                 _last_fmp_client_var.set(current)
                 return current._cache[cache_key]
+            # DALTON-HOOK(market-data-fallback): the same request was just answered "no rows" or 402
+            if _fmp_no_data is not None and (known := _fmp_no_data.recall(cache_key, FMPRequestError)) is not None:
+                _last_fmp_client_var.set(current)
+                return known
 
             # DALTON-HOOK(market-data-fallback): the shared quota marker gates
             # every request here — a tripped marker fails fast instead of paying
@@ -592,6 +601,8 @@ class FMPClient:
                     if attempt == _RETRIES:
                         raise
                 else:
+                    # DALTON-HOOK(market-data-fallback): one line per request shows what spends the daily quota
+                    logger.info("fmp.request | path=%s status=%s", httpx.URL(url).path, response.status_code)
                     if response.status_code not in _TRANSIENT or attempt == _RETRIES:
                         break
                 await asyncio.sleep(_BACKOFF_S * 2**attempt)
@@ -620,6 +631,8 @@ class FMPClient:
                     reset_at,
                     retry_after=_retry_after(response.headers.get("Retry-After")),
                 ) from None
+            if _fmp_no_data is not None:  # DALTON-HOOK(market-data-fallback)
+                _fmp_no_data.remember(cache_key, response.status_code, data)
             response.raise_for_status()
             if data is None:
                 data = _own_symbol_rows(response.json())

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
 import { portfolioHoldingsQuery, watchlistItemsQuery, type PortfolioHolding, type WatchlistItem } from '@/packs/finance/hooks/membershipQueries';
 import type { RecentTicker } from '@/lib/recentTickers';
 import type { StockSearchHit } from '@/lib/marketUtils';
@@ -26,5 +27,9 @@ const hitOf = ({ symbol, name, exchange }: PortfolioHolding | WatchlistItem): St
 export function useOwnTickers(enabled: boolean, recent: readonly RecentTicker[]): StockSearchHit[] {
   const { data: holdings } = useQuery({ ...portfolioHoldingsQuery, enabled, staleTime: OWN_STALE_MS });
   const { data: watchlist } = useQuery({ ...watchlistItemsQuery, enabled, staleTime: OWN_STALE_MS });
-  return [...(holdings ?? []).map(hitOf), ...(watchlist?.items ?? []).map(hitOf), ...recent.map(({ symbol }) => ({ symbol }))];
+  return [
+    ...(holdings ?? []).map(hitOf),
+    ...(watchlist?.items ?? []).filter((item) => !isPrivateInstrument(item)).map(hitOf), // DALTON-HOOK(private-ticker-quotes)
+    ...recent.map(({ symbol }) => ({ symbol })),
+  ];
 }
