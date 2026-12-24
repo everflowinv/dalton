@@ -11,6 +11,7 @@ import type { CommentUi } from '../viewers/html/comments/useCommentUi';
 import type { CommentViewer } from '../viewers/comments/commentViewer';
 import type { ViewerCommentsTarget } from '../viewers/comments/ViewerComments';
 import { ArtifactCrumbs } from './ArtifactCrumbs';
+import { FileBotChip } from './FileBotChip';
 import type { FileQuoteAnchor } from './types';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { pageActionsFor } from './packActions';
@@ -109,27 +110,32 @@ export function useFileComments({
     if (layered) void LazyCommentLayer.preload();
   }, [layered]);
 
+  const doc = path && ui ? ui.docOf(tabId, artifactPathKey(path, root)) : null;
   // DALTON-HOOK(monitors): allow opening the Monitor Publish dialog even when comment UI is withheld for external members
   const openPublish = (canPublishMonitor ?? !!ui)
     ? (target: string) => setPublishing({ path: target, open: true })
     : null;
   return {
     path,
-    doc: path && ui ? ui.docOf(tabId, artifactPathKey(path, root)) : null,
+    doc,
     crumbs: path && openPublish && ownerArtifactActions && (
       <ArtifactCrumbs view={versionView} onReview={() => openPublish(path)} readAt={readAt} updateDisabled={updateDisabled} />
     ),
     tools: target ? (
-      <CommentTools
-        tabId={tabId}
-        workspaceId={workspaceId}
-        target={target}
-        ui={target.ui}
-        variant="crumb"
-        modeTitle={t('pageViewer:comments.modeTitleFile')}
-      />
+      <>
+        <FileBotChip workspaceId={workspaceId} path={target.path} />
+        <CommentTools
+          tabId={tabId}
+          workspaceId={workspaceId}
+          target={target}
+          ui={target.ui}
+          variant="crumb"
+          modeTitle={t('pageViewer:comments.modeTitleFile')}
+        />
+      </>
     ) : path && ui && (
       <>
+        <FileBotChip workspaceId={workspaceId} path={doc ?? path} />
         <CommentTools
           tabId={tabId}
           workspaceId={workspaceId}

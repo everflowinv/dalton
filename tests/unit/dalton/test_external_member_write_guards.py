@@ -374,7 +374,7 @@ async def test_platform_mode_artifact_audience_kept_comments_binding_unaffected(
         "comment_counts",
         create_autospec(
             artifacts_db.comment_counts,
-            return_value=CommentCounts(open=0, unread=0),
+            return_value=CommentCounts(open=0, unread=0, total=0),
         ),
     )
     monkeypatch.setattr(

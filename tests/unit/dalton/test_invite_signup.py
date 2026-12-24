@@ -2283,7 +2283,7 @@ async def test_p2_external_member_public_sharing_blocked_while_close_and_public_
         "comment_counts",
         create_autospec(
             artifacts_db.comment_counts,
-            return_value=SimpleNamespace(open=0, unread=0),
+            return_value=artifacts_db.CommentCounts(open=0, unread=0, total=0),
         ),
     )
     monkeypatch.setattr(

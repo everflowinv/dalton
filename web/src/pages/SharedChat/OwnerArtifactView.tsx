@@ -19,10 +19,12 @@ import { targetFor } from '@/lib/artifactTarget';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
 import { getMonitorByArtifact, type MonitorSummary } from '@/pages/Monitors/api'; // DALTON-HOOK(monitors)
 import PublishDialog from '../ChatAgent/components/PublishDialog';
+import { FileBotChip } from '../ChatAgent/components/filePanel/FileBotChip';
 import {
   useArtifactVersionView, versionReducer, type VersionAction, type VersionStore,
 } from '../ChatAgent/components/filePanel/useArtifactVersionView';
 import HtmlViewer from '../ChatAgent/components/viewers/HtmlViewer'; // DALTON-HOOK(external-share-guard)
+import { useAnsweredElsewhere } from '../ChatAgent/components/filePanel/useAnsweredElsewhere';
 import { ArtifactFrames } from '../ChatAgent/components/viewers/html/ArtifactFrames';
 import { ArtifactVersionPicker } from '../ChatAgent/components/viewers/html/ArtifactVersionPicker';
 import { CommentSurfaceContext } from '../ChatAgent/components/viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
@@ -30,6 +32,7 @@ import { CommentTools } from '../ChatAgent/components/viewers/html/comments/Comm
 import { useCommentUi } from '../ChatAgent/components/viewers/html/comments/useCommentUi';
 import { exportServedPdf } from '../ChatAgent/components/viewers/html/useHtmlActions';
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
+import { readWorkspaceFile } from '../ChatAgent/utils/api/files';
 import { shareLinkHref } from '../ChatAgent/utils/api/shareLinks';
 import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
 import type { SharedOwnerFileMetadata } from './api';
@@ -70,7 +73,7 @@ function useAddressVersionStore(): VersionStore {
  *
  * No chat sits beside it, so a comment sent from here starts a turn on its
  * destination (the bound thread, else the one whose agent wrote the file,
- * else a new one) and the card links there.
+ * else a new one) and the card links there. The page reloads on its answer.
  */
 export default function OwnerArtifactView({ code, metadata }: {
   code: string;
@@ -90,6 +93,16 @@ export default function OwnerArtifactView({ code, metadata }: {
   const ui = useCommentUi();
   // DALTON-HOOK(external-share-guard): single own-workspace comment gate; versions and publish stay internal/admin only
   const { canComment: canUseOwnerComments, commentSurface, canShowVersionPicker, versionView: effectiveVersionView, canShowPublish, publishDisabled } = useOwnerArtifactAccess(ui, versionView);
+  const reload = () => setReloads((n) => n + 1);
+  // No panel here reads the file's bytes to notice an agent's edits: they
+  // show once its answer comes, or on Reload page. An answer comes before its
+  // turn ends, and the backup, which the frame's route serves until the
+  // server is on the file's computer, is made after. This read puts it there.
+  const [openedAt] = useState(() => Date.now());
+  // DALTON-HOOK(external-share-guard): only confirmed own-workspace callers follow the answers
+  useAnsweredElsewhere({
+    workspaceId, path: canUseOwnerComments ? path : null, threadId: null, readAt: openedAt, onAnswer: () => void readWorkspaceFile(workspaceId, path).catch(() => {}).then(reload),
+  });
   const artifactId = versionView.record?.artifact_id ?? metadata.artifact_id ?? '';
   const { data: existingMonitor } = useQuery<MonitorSummary | null>({
     queryKey: queryKeys.daltonMonitors.byArtifact(artifactId),
@@ -153,6 +166,7 @@ export default function OwnerArtifactView({ code, metadata }: {
         actions={(
           <>
             {/* DALTON-HOOK(external-share-guard): show CommentTools for confirmed own-workspace callers; version picker stays internal/admin only */}
+            {canUseOwnerComments && <FileBotChip workspaceId={workspaceId} path={path} bar />}
             {canUseOwnerComments && (
               <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} target={{ kind: 'file', path }} ui={ui} variant="bar" modeDisabled={effectiveVersionView.version !== null} />
             )}
@@ -183,7 +197,7 @@ export default function OwnerArtifactView({ code, metadata }: {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" sideOffset={4}>
-                    <DropdownMenuItem onSelect={() => setReloads((n) => n + 1)}>
+                    <DropdownMenuItem onSelect={reload}>
                       <RefreshCw className="h-3.5 w-3.5" />
                       {t('filePanel:reloadPage')}
                     </DropdownMenuItem>
@@ -196,7 +210,7 @@ export default function OwnerArtifactView({ code, metadata }: {
               </>
             ) : (
               <>
-                <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={() => setReloads((n) => n + 1)} />
+                <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={reload} />
                 <ShareTopBarAction icon={FileDown} label={t('filePanel:saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
                 {/* DALTON-HOOK(external-share-guard): standalone stop-share entry stays enabled for shared files and historical public monitors even while identity is unknown/confirming */}
                 {canShowUnshareOnly && (

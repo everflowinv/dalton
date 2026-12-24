@@ -794,7 +794,7 @@ test.describe('Mobile 390x844 interactive flows (HTML crumbs + Publish 2x2, Bott
     await expect(mdItem).toBeVisible({ timeout: 10000 });
     await mdItem.click();
 
-    const commentModeBtn = page.locator('.page-comment-mode-btn').first();
+    const commentModeBtn = page.locator('.comment-tools-half:not(.comment-tools-list)').first();
     await expect(commentModeBtn).toBeVisible({ timeout: 10000 });
     await commentModeBtn.click();
     // Wait until LazyCommentLayer + ViewerPage attach and enter comment mode before clicking a paragraph

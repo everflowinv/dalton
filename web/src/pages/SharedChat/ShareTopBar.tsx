@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ShareTopBarBack } from '@/components/dalton/ShareTopBarBack'; // DALTON-HOOK(native-clients)
+import { BrandMark } from '@/components/brand/BrandMark'; // DALTON-HOOK(brand)
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useShareInApp } from './shareInApp';
 
@@ -22,7 +23,11 @@ export function ShareTopBar({ name, actions }: ShareTopBarProps): React.ReactEle
       {inApp ? <SidebarReveal titlebar /> : (
         <>
           <ShareTopBarBack /> {/* DALTON-HOOK(native-clients) */}
-          <Link to="/" className="share-topbar-brand title-font">{BRAND_NAME}</Link>
+          <Link to="/" className="share-topbar-brand tap-target title-font" aria-label={BRAND_NAME}>
+            {/* DALTON-HOOK(brand) */}
+            <BrandMark className="share-topbar-mark" />
+            <span className="share-topbar-brand-name">{BRAND_NAME}</span>
+          </Link>
           <span className="share-topbar-sep" aria-hidden="true">/</span>
         </>
       )}
