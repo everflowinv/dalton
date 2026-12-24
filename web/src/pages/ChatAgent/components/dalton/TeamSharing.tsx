@@ -101,6 +101,8 @@ export interface ColleagueWorkspaceState {
   isColleague: boolean;
   /** True when the caller cannot write (identity/detail loading, external/unknown on colleague workspace, or access lost). */
   isUnavailable: boolean;
+  /** True while ownership/user queries needed to confirm this workspace are still in flight. */
+  isPending?: boolean;
   /** True when the server denied access (403/404 or `can_write === false`). */
   accessLost: boolean;
   /** Single gate for whether the caller may comment in this workspace. */
@@ -131,7 +133,7 @@ export function useColleagueWorkspace(
   const queryClient = contextClient ?? FALLBACK_QUERY_CLIENT;
   const active = Boolean(workspaceId) && isDaltonAuth;
   const identity = useCallerIdentity({ enabled: active });
-  const { user: currentUser } = useUser({ enabled: active });
+  const { user: currentUser, isLoading: userLoading, isError: userError } = useUser({ enabled: active });
   const { data: teamData } = useTeamWorkspaces(active);
   // DALTON-HOOK(team-sharing): subscribe to workspace detail when callers omit workspaceRecord
   // or when the passed record lacks `can_write` on a colleague workspace.
@@ -146,7 +148,7 @@ export function useColleagueWorkspace(
       Boolean(workspaceRecord?.user_id && currentUser?.user_id && workspaceRecord.user_id !== currentUser.user_id));
   const shouldFetchDetail =
     active && Boolean(contextClient) && (!workspaceRecord || passedLacksWriteFlag) && !cachedHome?.user_id;
-  const { data: queriedWorkspaceRecord, error: detailError } = useQuery(
+  const { data: queriedWorkspaceRecord, error: detailError, isPending: detailPending } = useQuery(
     {
       ...workspaceDetailQuery(workspaceId ?? ''),
       enabled: shouldFetchDetail,
@@ -164,6 +166,7 @@ export function useColleagueWorkspace(
     return {
       isColleague: false,
       isUnavailable: false,
+      isPending: false,
       accessLost: false,
       canComment: true,
       ownerName: null,
@@ -283,9 +286,17 @@ export function useColleagueWorkspace(
 
   // Fail closed for writes while ownership/user is still loading, without
   // flagging `isColleague` so an owner never flashes a colleague banner.
+  // Once the query settles with an error, `isPending` turns false.
+  const isPending =
+    active &&
+    Boolean(contextClient) &&
+    activeError === null &&
+    !userError &&
+    ((shouldFetchDetail && detailPending) || (!currentUserId && userLoading));
   return {
     isColleague: false,
     isUnavailable: true,
+    isPending,
     accessLost: false,
     canComment: false,
     ownerName: null,

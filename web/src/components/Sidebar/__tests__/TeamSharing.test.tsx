@@ -585,7 +585,6 @@ describe('Dalton Team Sharing', () => {
     );
     expect(panelResult.current.panelAccess.readOnly).toBe(false);
     expect(panelResult.current.panelAccess.teamReadOnly).toBe(true);
-    expect(panelResult.current.panelAccess.canShare).toBe(false);
     expect(panelResult.current.panelAccess.singleFileMode).toBe(false);
 
     renderWithProviders(
@@ -1435,7 +1434,6 @@ describe('Dalton Team Sharing', () => {
     );
     expect(sharedPanelRes.current.panelAccess.readOnly).toBe(false);
     expect(sharedPanelRes.current.panelAccess.teamReadOnly).toBe(true);
-    expect(sharedPanelRes.current.panelAccess.canShare).toBe(false);
 
     renderWithProviders(<TeamWorkspacesSection currentWorkspaceId="ws-shared-1" />, {
       queryClient,

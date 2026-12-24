@@ -23,6 +23,7 @@ from urllib.parse import unquote
 
 from psycopg.rows import dict_row
 
+from harness.core.paths import WSREF_PREFIX
 from src.dalton.share_media import strip_configured_storage_urls_from_text
 from src.dalton.share_redaction import extract_main_turn_confirmed_posts
 from src.server.app.workspace_files._shared import previous_roots_of
@@ -37,7 +38,6 @@ from src.server.services.thread_output import (
     _CODE_RE,
     _SCHEME_RE,
     _SEP_RE,
-    _WSREF_PREFIX,
     _split_location,
 )
 from src.server.services.workspace_files import previous_dir_names_of
@@ -249,7 +249,7 @@ def _extract_prose_links(prose: str) -> list[str]:
     for m in _BARE_WSREF_RE.finditer(remainder):
         wid, rest = m.group(1), _strip_trailing_bare_punct(m.group(2))
         if rest:
-            found.append(f"{_WSREF_PREFIX}/{wid}/{rest}")
+            found.append(f"{WSREF_PREFIX}/{wid}/{rest}")
     return found
 
 
@@ -291,7 +291,7 @@ def extract_referenced_files_from_text(
                 for ws_m in _BARE_WSREF_RE.finditer(code_span):
                     wid, rest = ws_m.group(1), _strip_trailing_bare_punct(ws_m.group(2))
                     if rest:
-                        raw_candidates.append(f"{_WSREF_PREFIX}/{wid}/{rest}")
+                        raw_candidates.append(f"{WSREF_PREFIX}/{wid}/{rest}")
         last = m.end()
     _process_prose(cleaned_text[last:])
 
