@@ -46,6 +46,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+try:  # 只在沙箱命令里有；没有时照常运行，不显示进度条
+    import job_progress
+except ImportError:
+    job_progress = None  # type: ignore[assignment]
+
 TRANSCRIPTIONS_API_PREFIX = "/api/v1/dalton/transcriptions"
 UPLOAD_PART_BYTES: int = 16 * 1024 * 1024  # 16 MiB
 MAX_UPLOAD_PARTS: int = 128  # 128 * 16 MiB = 2 GiB
@@ -1065,6 +1070,8 @@ def upload_source_audio_if_needed(
                     ticket_secret=ticket_secret,
                     stream=stream,
                 )
+                if job_progress is not None:
+                    job_progress.update(label="上传录音", done=parts_seen, total=part_count)
                 continue
 
             for retry_idx in range(UPLOAD_PART_MAX_RETRIES + 1):
@@ -1118,6 +1125,8 @@ def upload_source_audio_if_needed(
                 ticket_secret=ticket_secret,
                 stream=stream,
             )
+            if job_progress is not None:
+                job_progress.update(label="上传录音", done=parts_seen, total=part_count)
 
     expected_sha256 = str(ticket_data.get("source_sha256") or "").strip().lower()
     computed_sha256 = hasher.hexdigest().lower()
@@ -1666,6 +1675,13 @@ def _poll_until_done_and_save(
                     ticket_secret=ticket_secret,
                     stream=stream,
                 )
+                if job_progress is not None:
+                    # 总段数未知时只显示标签，不编造进度
+                    job_progress.update(
+                        label="转写录音",
+                        done=comp_cnt if seg_cnt else None,
+                        total=seg_cnt or None,
+                    )
 
             if cur_status == "succeeded":
                 return cmd_result(
