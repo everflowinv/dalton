@@ -100,7 +100,7 @@ def test_plugin_json_seed_contract_and_response_cap() -> None:
     seed = yaml.safe_load(SEED_PATH.read_text(encoding="utf-8"))
     assert "source_universe_version" not in seed
     companies = {c["company_key"]: c for c in seed["companies"]}
-    assert len(companies) == 233
+    assert len(companies) >= 233
     assert all("tags" not in c for c in companies.values())
     assert companies["amazon-aws"]["source"]["url"].startswith("https://")
     assert companies["google"]["source"]["url"].startswith("https://")

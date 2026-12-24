@@ -23,6 +23,7 @@
 - `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)
 - `dev-ecosystem`[research/开发者生态|未体检|`dalton_dev_ecosystem`]:开源包下载安装量、GitHub星标与发布。
 - `market-regime`[macro/市场状态与拥挤度|未体检|`dalton_market_regime`]:大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读(operation=snapshot|us_topbottom|crowding|cn_leverage)
+- `company-signals`[research/企业信号|未体检|`dalton_company_signals`]:招聘趋势、岗位检索、域名验证厂商。
 - `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读
 - `xueqiu`[community/雪球讨论|未体检|`dalton_community`]:港A股与中概散户及KOL观点。(posts/post/comments/search/user,pages≤3)
 - `employee`[community/员工评论|未体检|`dalton_community`]:员工侧情绪与组织变化。(blind/summary免费;付费须allow_paid=True)

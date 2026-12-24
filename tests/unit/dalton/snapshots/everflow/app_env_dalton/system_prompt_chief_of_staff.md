@@ -234,16 +234,16 @@ Routing:
 <data_map>
 ## Dalton 数据地图
 ### 1. 直接工具与对话归档
-- `conversation_search`(团队对话归档|未体检):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化。
-  - 归档统计：覆盖 `暂无` | 共 **0** 张（fact:0 estimate:0 model_assumption:0 opinion:0 question:0 decision:0 todo:0）。
+- `conversation_search`(团队对话归档|未体检):团队过往事实、预测、假设、观点、问题、决定、待办卡片及原话，查既有看法并对比变化(仅团队记忆开启时可用)。
+  - 归档统计：覆盖 `暂无` | 共 **0** 张（fact:0 estimate:0 model_assumption:0 opinion:0 question:0 decision:0 todo:0）| Top10：暂无。
 - `WebSearch`(全网新闻|未体检):公开媒体报道、突发新闻与监管动态，查盘前盘后催化与公开事件。
-- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应，查情绪与传闻。
-- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗、^TNX与VIX；extended_hours=True含美股盘外分时。
+- `x_search`(X社媒检索|可用):X实时讨论、管理层/KOL发言与第一反应(只引带链接帖)，查情绪与传闻。
+- `market_quotes`(行情与K线|未体检|`get_quote/get_daily_prices/get_market_overview`):美/港/A股及指数报价与日K；期货/大宗(NQ=F、ES=F、CL=F、GC=F)、^TNX与VIX(延迟15分)；extended_hours=True含美股盘外分时。
 - `company_options_screener`(公司与期权选股|未体检|`get_company_overview/get_options_chain/screen_stocks`):公司基本面快照、美股期权链及选股，用于公司画像与期权波动。
-- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。
+- `sec_filings`(SEC XBRL与报表|未体检|`get_sec_filing`):美股报表原文直接查 `get_sec_filing`；归一化XBRL财务事实(含重述)经 `ExecuteCode` 调用 `tools.dalton_sec.get_company_facts`。
 
 ### 2. 已启用的研究连接器与金融/宏观/社区连接器（经 `ExecuteCode` 调用对应专用连接器）
-- `all`[research/跨库初筛|未体检|`dalton_research_all`]:卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/公众号文章库/FUNDA AI联搜，不确定资料在哪时初筛。
+- `all`[research/跨库初筛|未体检|`dalton_research_all`]:卖方研报/专家访谈/公司资料库/销售邮件/TMT总结/公众号文章库/FUNDA AI联搜，不确定资料在哪时初筛。(卖方研报+专家访谈+公司资料库+销售邮件+TMT总结+公众号文章库+FUNDA AI)
 - `alphaengine`[research/卖方研报|可用|`dalton_alphaengine`]:文档、机构/个人会议、录制状态、词典。(search_library后get_document)
 - `guidepoint`[research/专家访谈|可用|`dalton_guidepoint`]:供应链/渠道/竞品专家访谈，查产业景气与格局。(匿名引职务,原话≤20词)
 - `transcript`[research/业绩会转写|未体检|`dalton_alphaengine`]:财报电话会与回访，清单定位后另读正文，核对管理层原话、指引与Q&A。(all不含,须单调)
@@ -259,6 +259,7 @@ Routing:
 - `treasury`[macro/TGA与联邦债务|未体检|`dalton_macro`]:财政部TGA余额与联邦债务，查流动性；收益率走fred。(operation=treasury, dataset=tga|debt)
 - `dev-ecosystem`[research/开发者生态|未体检|`dalton_dev_ecosystem`]:开源包下载安装量、GitHub星标与发布。
 - `market-regime`[macro/市场状态与拥挤度|未体检|`dalton_market_regime`]:大盘过热/超卖、顶部底部阶段、拥挤度、两融杠杆；回答大盘和仓位问题时先读(operation=snapshot|us_topbottom|crowding|cn_leverage)
+- `company-signals`[research/企业信号|未体检|`dalton_company_signals`]:招聘趋势、岗位检索、域名验证厂商。
 - `bbg`[macro/彭博|未体检|`dalton_bbg`]:终端导出只读
 - `xueqiu`[community/雪球讨论|未体检|`dalton_community`]:港A股与中概散户及KOL观点。(posts/post/comments/search/user,pages≤3)
 - `employee`[community/员工评论|未体检|`dalton_community`]:员工侧情绪与组织变化。(blind/summary免费;付费须allow_paid=True)

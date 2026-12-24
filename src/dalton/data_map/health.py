@@ -73,6 +73,7 @@ _INVALID_PROBE_STATUSES: tuple[str, ...] = (
     "invalid_source",
     "unavailable",
     "no_data",
+    "missing_data",
 )
 _RECORD_SEQUENCE_KEYS: tuple[str, ...] = ("items", "posts", "reviews", "results", "rows")
 

@@ -16,6 +16,7 @@ from src.dalton.config_env import parse_and_resolve_dotenv
 from src.dalton.research_host.connector_registry import ConnectorRegistry
 
 from .ai_finance_internal import AiFinanceInternalRoutes
+from .company_signals import CompanySignalsConnector
 from .market_digest_internal import MarketDigestInternalRoutes
 from .wiki_images import make_wiki_image_post_ingest_hook
 
@@ -160,3 +161,6 @@ def register(
                 host_env_file=host_env_file,
             )
         )
+
+    if CapabilityId.DATA_JOBS in caps:
+        registry.register_connector(CompanySignalsConnector(environ=cfg_env))

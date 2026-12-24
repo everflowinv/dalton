@@ -188,6 +188,16 @@ def compress_body(body_text: str) -> tuple[str, int, bytes] | tuple[None, 0, Non
     return hashlib.sha256(raw).hexdigest(), len(cleaned), zlib.compress(raw, level=6)
 
 
+def decompress_body(body_zlib: bytes | bytearray | memoryview | None) -> str:
+    """Decompress stored JD body text, returning empty string on missing or corrupt blobs."""
+    if not body_zlib:
+        return ""
+    try:
+        return zlib.decompress(bytes(body_zlib)).decode("utf-8", errors="replace")
+    except zlib.error:
+        return ""
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
     conn.execute(
@@ -781,6 +791,9 @@ def record_company_success(
             opened_reqs = None if needs_baseline else len(open_req_keys - prev_open_req_keys)
             closed_reqs = None
             active_reqs = len(open_req_keys)
+        if meta.get("total_only"):
+            opened_reqs = active_reqs = None
+            category_counts = {}
 
         stored_total = (
             reported_total
