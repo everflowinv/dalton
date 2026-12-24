@@ -7,6 +7,7 @@ import collections
 import dataclasses
 import hashlib
 import hmac
+import importlib
 import json
 import logging
 import re
@@ -14,11 +15,6 @@ import time
 from typing import Any
 
 from src.dalton.heavy_compute import HeavyComputeTimeout, run_in_heavy_subprocess
-from src.dalton.llm.model_prefs import (
-    resolve_dalton_audit_fallback_models,
-    resolve_dalton_audit_model,
-    resolve_dalton_audit_timeout_s,
-)
 from src.dalton.profile import is_core_profile
 from src.dalton.publish.match import (
     UNIT_BASE,
@@ -62,15 +58,35 @@ from src.dalton.publish.numbers import (
 )
 from src.dalton.settings import get_dalton_audit_cache_hmac_key, get_dalton_config
 
-try:
-    from src.dalton.llm.assist import assist_json
-except ImportError:  # pragma: no cover
-    assist_json = None  # type: ignore[assignment]
+# Lazy module-level exports keep spawn subprocesses (which unpickle audit
+# callables by importing this module) from pulling in src.dalton.llm, src.llms,
+# and src.server (~3.8s / ~230 MB) when they never invoke the LLM judge.
+_LAZY_EXPORTS: dict[str, tuple[str, str, bool]] = {
+    "resolve_dalton_audit_model": ("src.dalton.llm.model_prefs", "resolve_dalton_audit_model", False),
+    "resolve_dalton_audit_fallback_models": ("src.dalton.llm.model_prefs", "resolve_dalton_audit_fallback_models", False),
+    "resolve_dalton_audit_timeout_s": ("src.dalton.llm.model_prefs", "resolve_dalton_audit_timeout_s", False),
+    "assist_json": ("src.dalton.llm.assist", "assist_json", True),
+    "mark_journal_response_non_replayable": ("src.dalton.database.llm_journal", "mark_journal_response_non_replayable", True),
+}
 
-try:
-    from src.dalton.database.llm_journal import mark_journal_response_non_replayable
-except ImportError:  # pragma: no cover
-    mark_journal_response_non_replayable = None  # type: ignore[assignment]
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_EXPORTS.get(name)
+    if spec is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name, optional = spec
+    try:
+        return getattr(importlib.import_module(mod_name), attr_name)
+    except ImportError:
+        if not optional:
+            raise
+        return None
+
+
+def _lazy_attr(name: str) -> Any:
+    """Read a lazy export, honouring a replacement set on this module."""
+    return globals()[name] if name in globals() else __getattr__(name)
+
 
 logger = logging.getLogger(__name__)
 
@@ -391,7 +407,7 @@ def compute_audit_config_fingerprint(
 
 
 async def _resolve_effective_audit_model(user_id: str) -> str:
-    model = (await resolve_dalton_audit_model(user_id)).strip()
+    model = (await _lazy_attr("resolve_dalton_audit_model")(user_id)).strip()
     if model or not is_core_profile():
         return model
     from src.dalton.llm.role_policy import resolve_effective_role_model
@@ -404,8 +420,8 @@ async def resolve_audit_config_fingerprint(
     return compute_audit_config_fingerprint(
         use_llm_judge=use_llm_judge, prompt_version=prompt_version,
         audit_model=await _resolve_effective_audit_model(user_id),
-        audit_fallback_models=await resolve_dalton_audit_fallback_models(user_id),
-        audit_timeout_s=float(await resolve_dalton_audit_timeout_s(user_id)),
+        audit_fallback_models=await _lazy_attr("resolve_dalton_audit_fallback_models")(user_id),
+        audit_timeout_s=float(await _lazy_attr("resolve_dalton_audit_timeout_s")(user_id)),
     )
 
 
@@ -2841,10 +2857,11 @@ _JUDGE_INSTRUCTIONS = (
 
 
 async def _mark_journal_non_replayable(invocation_id: str | None, *, reason: str) -> None:
-    if not invocation_id or mark_journal_response_non_replayable is None:
+    mark_fn = _lazy_attr("mark_journal_response_non_replayable")
+    if not invocation_id or mark_fn is None:
         return
     try:
-        await mark_journal_response_non_replayable(invocation_id, reason=reason)
+        await mark_fn(invocation_id, reason=reason)
     except Exception as exc:
         logger.debug("Could not mark audit journal %s non-replayable: %s", invocation_id, exc)
 
@@ -2930,13 +2947,14 @@ async def _judge_single_batch_call(
         return {}, False
     if deadline is not None and time.monotonic() >= deadline:
         return {idx: ("uncertain", {"reason": "uncertain", "hint": _MATCH_DEADLINE_HINT, "incomplete_reason": "deadline"}) for idx, _, _ in batch_items}, False
-    if assist_json is None:
+    assist_fn = _lazy_attr("assist_json")
+    if assist_fn is None:
         return {idx: ("uncertain", {"reason": "uncertain", "hint": "无法判断（assist_json 不可用）— 交由 PM 决定", "incomplete_reason": "llm_error"}) for idx, _, _ in batch_items}, False
 
     payload, local_map = _build_judge_batch_payload(batch_items, section_title=section_title)
     eff_model = audit_model if audit_model is not None else await _resolve_effective_audit_model(user_id)
-    eff_fallbacks = audit_fallbacks if audit_fallbacks is not None else await resolve_dalton_audit_fallback_models(user_id)
-    eff_timeout_s = batch_timeout_s if batch_timeout_s is not None else min(float(await resolve_dalton_audit_timeout_s(user_id)), _JUDGE_BATCH_TIMEOUT_S)
+    eff_fallbacks = audit_fallbacks if audit_fallbacks is not None else await _lazy_attr("resolve_dalton_audit_fallback_models")(user_id)
+    eff_timeout_s = batch_timeout_s if batch_timeout_s is not None else min(float(await _lazy_attr("resolve_dalton_audit_timeout_s")(user_id)), _JUDGE_BATCH_TIMEOUT_S)
     now_mono = time.monotonic()
     batch_deadline = now_mono + eff_timeout_s
     if deadline is not None:
@@ -2944,7 +2962,7 @@ async def _judge_single_batch_call(
     rem_timeout_s = max(0.0, batch_deadline - now_mono)
 
     try:
-        res = await assist_json(
+        res = await assist_fn(
             task="audit.judge", instructions=_JUDGE_INSTRUCTIONS, payload=payload, schema=BATCH_JUDGE_SCHEMA,
             user_id=user_id, workspace_id=workspace_id, thread_id=thread_id,
             timeout_s=rem_timeout_s, model=eff_model, fallback_models=eff_fallbacks, deadline=batch_deadline,
@@ -3591,7 +3609,7 @@ async def aaudit_draft(
         judge_timing: dict[str, Any] = {"verify_ms": 0.0, "splits": 0, "timeouts": 0}
 
         if section_batches:
-            batch_timeout_s = min(float(await resolve_dalton_audit_timeout_s(user_id)), _JUDGE_BATCH_TIMEOUT_S)
+            batch_timeout_s = min(float(await _lazy_attr("resolve_dalton_audit_timeout_s")(user_id)), _JUDGE_BATCH_TIMEOUT_S)
             work_queue: collections.deque[tuple[str, list[tuple[int, ExtractedFigure, list[dict[str, Any]]]], bool]] = collections.deque(
                 (sec_title, b_items, True) for sec_title, b_items in section_batches
             )

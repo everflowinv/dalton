@@ -229,3 +229,111 @@ async def test_loop_lag_log_marks_heap_settle_pause(
     assert snap["over_300ms_count_60s"] == 0
     assert snap["settle_pause_ms"] >= 300.0
 
+
+def test_gc_callback_register_idempotent_and_unregister() -> None:
+    import gc
+
+    cb = loop_lag_window._gc_callback
+    loop_lag_window.unregister_gc_callback()
+    assert cb not in gc.callbacks
+    try:
+        loop_lag_window.register_gc_callback()
+        loop_lag_window.register_gc_callback()
+        assert gc.callbacks.count(cb) == 1
+    finally:
+        loop_lag_window.unregister_gc_callback()
+    assert cb not in gc.callbacks
+
+
+def test_gc_callback_records_generation_and_excludes_settle_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ())
+    monkeypatch.setattr(loop_lag_window, "_gc_windows", ())
+    monkeypatch.setattr(loop_lag_window, "_gc_in_flight", None)
+
+    from types import SimpleNamespace
+
+    now_val = [10.0]
+    monkeypatch.setattr(
+        loop_lag_window,
+        "time",
+        SimpleNamespace(monotonic=lambda: now_val[0]),
+    )
+    loop_lag_window._gc_callback("start", {"generation": 2})
+    assert loop_lag_window._gc_in_flight == (10.0, 2)
+    now_val[0] = 10.35
+    loop_lag_window._gc_callback("stop", {"generation": 2})
+    assert loop_lag_window._gc_in_flight is None
+    assert loop_lag_window._gc_windows == ((10.0, 10.35, 2),)
+
+    # A short pass is not kept, so many of them cannot push out the long one
+    loop_lag_window._gc_callback("start", {"generation": 0})
+    now_val[0] = 10.351
+    loop_lag_window._gc_callback("stop", {"generation": 0})
+    assert loop_lag_window._gc_windows == ((10.0, 10.35, 2),)
+
+    # Malformed info must never raise
+    loop_lag_window._gc_callback("start", None)  # type: ignore[arg-type]
+
+    # Pure GC pause (no settle overlap)
+    win = LoopLagRingWindow()
+    settle_ms = win.record(400.0, expected_wake=9.9, actual_wake=10.4)
+    assert settle_ms == 0.0
+    assert win.last_gc_ms == pytest.approx(350.0, abs=0.1)
+    assert (
+        stall_note(
+            400.0,
+            stall_threshold_s=1.5,
+            watchdog_enabled=True,
+            settle_ms=settle_ms,
+            gc_ms=win.last_gc_ms,
+        )
+        == "；对象回收 350 ms；低于栈阈值 1.5 s，未采集"
+    )
+
+    # Settle covers [10.0, 10.2]; overlapping 200 ms must not be double-counted.
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((10.0, 10.2),))
+    settle_ms2 = win.record(400.0, expected_wake=9.9, actual_wake=10.4)
+    assert settle_ms2 == pytest.approx(200.0, abs=0.1)
+    assert win.last_gc_ms == pytest.approx(150.0, abs=0.1)
+    assert (
+        stall_note(
+            400.0,
+            stall_threshold_s=1.5,
+            watchdog_enabled=True,
+            settle_ms=settle_ms2,
+            gc_ms=win.last_gc_ms,
+        )
+        == "；内存整理；对象回收 150 ms；低于栈阈值 1.5 s，未采集"
+    )
+
+    # Settle fully covers GC -> no 对象回收 suffix at all.
+    monkeypatch.setattr(loop_lag_window, "_settle_windows", ((9.95, 10.4),))
+    settle_ms3 = win.record(400.0, expected_wake=9.9, actual_wake=10.4)
+    assert settle_ms3 == pytest.approx(400.0, abs=0.1)
+    assert win.last_gc_ms == 0.0
+    assert "对象回收" not in stall_note(
+        400.0,
+        stall_threshold_s=1.5,
+        watchdog_enabled=True,
+        settle_ms=settle_ms3,
+        gc_ms=win.last_gc_ms,
+    )
+
+
+@pytest.mark.asyncio
+async def test_monitor_start_stop_manages_gc_callback() -> None:
+    import gc
+
+    cb = loop_lag_window._gc_callback
+    loop_lag_window.unregister_gc_callback()
+    monitor = EventLoopLagMonitor(stall_cooldown_s=60.0, interval_s=0.05)
+    try:
+        monitor.start()
+        monitor.start()
+        assert gc.callbacks.count(cb) == 1
+    finally:
+        await monitor.stop()
+    assert cb not in gc.callbacks
+

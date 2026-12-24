@@ -18,6 +18,7 @@ import asyncio
 import base64
 import json
 import sys
+import time
 import traceback
 from typing import Any
 
@@ -64,7 +65,8 @@ def _serialize_page(page: Any) -> dict[str, Any]:
     }
 
 
-async def _fetch(job: dict[str, Any]) -> dict[str, Any]:
+async def _fetch(job: dict[str, Any], *, started_at: float | None = None) -> dict[str, Any]:
+    t0 = time.monotonic() if started_at is None else started_at
     from mcp_servers._browser import fetch_with_session, make_session
     from src.dalton.network import allow_fake_ip_url
     from src.tools.web.inhouse.egress_proxy import egress_proxy
@@ -85,6 +87,7 @@ async def _fetch(job: dict[str, Any]) -> dict[str, Any]:
         if isinstance(e, EgressResolutionError) or not await allow_fake_ip_url(url):
             raise
 
+    timings: dict[str, float] = {}
     timeout_ms = int(job.get("timeout_ms") or 30000)
     async with egress_proxy() as proxy:
         if job.get("tier") == "browser":
@@ -106,6 +109,40 @@ async def _fetch(job: dict[str, Any]) -> dict[str, Any]:
             fetch_kwargs = {
                 "solve_cloudflare": bool(job.get("solve_cloudflare"))
             }
+        # Wrap session lifecycle methods in place so fetch_with_session keeps
+        # its exact start/fetch/shielded-close behavior without touching
+        # upstream mcp_servers/_browser.py. Scrapling bundles page.goto and
+        # _wait_for_page_stability (network_idle) inside session.fetch, so
+        # they are timed together as fetch_ms.
+        orig_start = session.start
+        orig_fetch = session.fetch
+        orig_close = session.close
+
+        async def _timed_start(*args: Any, **kwargs: Any) -> Any:
+            s0 = time.monotonic()
+            try:
+                return await orig_start(*args, **kwargs)
+            finally:
+                timings["launch_ms"] = round((time.monotonic() - s0) * 1000, 1)
+
+        async def _timed_fetch(*args: Any, **kwargs: Any) -> Any:
+            f0 = time.monotonic()
+            try:
+                return await orig_fetch(*args, **kwargs)
+            finally:
+                timings["fetch_ms"] = round((time.monotonic() - f0) * 1000, 1)
+
+        async def _timed_close(*args: Any, **kwargs: Any) -> Any:
+            c0 = time.monotonic()
+            try:
+                return await orig_close(*args, **kwargs)
+            finally:
+                timings["close_ms"] = round((time.monotonic() - c0) * 1000, 1)
+
+        timings["import_ms"] = round((time.monotonic() - t0) * 1000, 1)
+        session.start = _timed_start
+        session.fetch = _timed_fetch
+        session.close = _timed_close
         try:
             page, html_body, status = await fetch_with_session(
                 session, url, **fetch_kwargs
@@ -120,13 +157,14 @@ async def _fetch(job: dict[str, Any]) -> dict[str, Any]:
             and _not_the_sites_page(page, html_body)
         ):
             raise proxy.refusal from None
-    return {"ok": True, "page": _serialize_page(page)}
+    return {"ok": True, "page": _serialize_page(page), "timings": timings}
 
 
 def main() -> None:
+    started_at = time.monotonic()
     try:
         job = json.loads(sys.stdin.read())
-        reply = asyncio.run(_fetch(job))
+        reply = asyncio.run(_fetch(job, started_at=started_at))
     except BaseException as e:  # noqa: BLE001 - the reply channel is the only reporter
         reply = {
             "ok": False,

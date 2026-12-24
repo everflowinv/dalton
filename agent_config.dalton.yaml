@@ -36,6 +36,23 @@ sandbox:
   docker:
     memory_limit: "3g"
     cpu_count: 2.0
+    # code_slots_for_tier reads cpu from the tier preset (standard defaults to 1),
+    # while cpu_count: 2.0 already gives Docker containers 2 vCPUs. Overriding
+    # resource_tiers replaces the whole default map, so all three tiers are listed
+    # with only standard.cpu raised from 1 to 2.
+    resource_tiers:
+      standard:
+        cpu: 2
+        memory: 2
+        disk: 5
+      performance:
+        cpu: 2
+        memory: 4
+        disk: 10
+      max:
+        cpu: 2
+        memory: 8
+        disk: 10
     # Upstream #789 stopped subtracting the 600s lead from docker computers
     # (only SELF_STOPPING_KINDS = daytona/e2b subtract 600s), which raised the
     # effective docker idle threshold from 50 min (3600 - 600) to 60 min.

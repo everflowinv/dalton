@@ -151,6 +151,12 @@ def resolvers(monkeypatch):
     monkeypatch.setattr("src.dalton.network.get_fake_ip_real_resolvers", lambda: [R1, R2])
 
 
+def _browser_session():
+    from scrapling.engines._browsers._controllers import AsyncDynamicSession
+
+    return create_autospec(AsyncDynamicSession, instance=True)
+
+
 async def _fetch(url: str, dns: list[str], doh):
     sentinel = httpx.Response(200, content=b"ok")
     with patch("src.utils.guarded_fetch._resolve", autospec=True, return_value=dns), patch.object(
@@ -683,7 +689,7 @@ async def test_crawl_worker_fake_ip_allows_public_dials_real_and_refuses_interna
 
     def fake_make_session(mode, *, timeout_ms, disable_resources=True, network_idle=True, proxy=None):
         seen_proxy_urls.append(proxy)
-        return ("session", mode, proxy)
+        return _browser_session()
 
     async def public_fetch_with_session(session, url, **kwargs):
         # Browser opens tunnel to public host via egress_proxy -> dials real IP.
@@ -796,7 +802,7 @@ async def test_all_three_dialers_call_the_same_resolve_guarded_ips(
         patch.object(
             _browser,
             "make_session",
-            create_autospec(_browser.make_session, return_value="session"),
+            create_autospec(_browser.make_session, return_value=_browser_session()),
         ),
         patch.object(
             _browser,
@@ -1090,7 +1096,7 @@ async def test_crawl_worker_28_fake_ip_refused_by_proxy_and_public_dials_real(
         )()
         return page, page.body.decode(), 200
 
-    make_sess_mock = create_autospec(_browser.make_session, return_value="session")
+    make_sess_mock = create_autospec(_browser.make_session, return_value=_browser_session())
 
     with (
         patch.object(dalton_network, "doh_query", doh),

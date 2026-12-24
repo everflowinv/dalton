@@ -382,3 +382,22 @@ async def test_past_deadline_a_successful_primary_is_kept(monkeypatch):
     )
     assert res.ok and res.model == SUB and res.data == {"items": [{"id": "P-001"}]}
     assert calls == [SUB]
+
+
+def test_importing_audit_in_fresh_process_skips_model_prefs():
+    """Spawning an audit helper imports src.dalton.publish.audit without loading model_prefs."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, src.dalton.publish.audit; "
+        "loaded = {'src.dalton.llm.model_prefs', 'src.server', 'src.llms'} & set(sys.modules); "
+        "assert not loaded, loaded"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr}"

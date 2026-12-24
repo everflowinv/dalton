@@ -95,6 +95,7 @@ class EventLoopLagMonitor:
         self._stopping.clear()
         self._loop_thread_id = threading.get_ident()
         self._touch_heartbeat()
+        self._lag_window.start()  # DALTON-HOOK(loop-stall-stack)
         self._task = asyncio.create_task(self._run(), name="event-loop-lag")
         watchdog_enabled = _is_watchdog_enabled()
         if watchdog_enabled and (
@@ -124,6 +125,7 @@ class EventLoopLagMonitor:
 
     async def stop(self) -> None:
         self._stopping.set()
+        self._lag_window.stop()  # DALTON-HOOK(loop-stall-stack)
         self._watchdog_stop.set()
         watchdog, self._watchdog_thread = self._watchdog_thread, None
         if watchdog is not None and watchdog.is_alive():
@@ -251,7 +253,7 @@ class EventLoopLagMonitor:
                 if now - self._last_warn >= _WARN_COOLDOWN_S:
                     self._last_warn = now
                     from src.dalton.observability.loop_lag_window import stall_note  # DALTON-HOOK(loop-stall-stack)
-                    stack_note = stall_note(lag_ms, stall_threshold_s=self._effective_stall_threshold_s(), watchdog_enabled=_is_watchdog_enabled(), settle_ms=settle_ms)  # DALTON-HOOK(loop-stall-stack)
+                    stack_note = stall_note(lag_ms, stall_threshold_s=self._effective_stall_threshold_s(), watchdog_enabled=_is_watchdog_enabled(), settle_ms=settle_ms, gc_ms=self._lag_window.last_gc_ms)  # DALTON-HOOK(loop-stall-stack)
                     logger.warning(
                         "[loop-lag] event loop stalled %.0f ms "
                         "(sample interval %.0f ms) — Redis/SSE timeouts in this "
