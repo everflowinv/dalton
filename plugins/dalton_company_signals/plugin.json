@@ -8,8 +8,36 @@
   },
   "license": "Apache-2.0",
   "extensions": {
+    "ai.langalpha": {
+      "servers": {
+        "dalton_company_signals": {
+          "description": "Public hiring trends, full-text job posting search, and domain TXT vendor verification changes (`hiring_trend`, `search_postings`, `domain_vendor_changes`), plus adding companies to collection (`track_company`).",
+          "tool_exposure_mode": "summary",
+          "instruction": "Company signals from collected career boards and domain TXT scans. Use `hiring_trend` for company series or cross-company net-change rankings, `search_postings` (whole-word match; `group_by='company'` for deduped rollups) to find tech/product mentions, and `domain_vendor_changes` for TXT verification prefixes (`vendor='cursor'` lists up to 500 companies carrying it; `total_company_count` is the full count). When the user asks to track an uncovered company, pass its job-board link to `track_company`. Always apply each response's `reading` notes."
+        }
+      }
+    },
     "ai.dalton": {
-      "capability": "data_jobs"
+      "capability": "data_jobs",
+      "connector_tier": "research_host",
+      "trusted_provenance_servers": ["dalton_company_signals"],
+      "research_connector": {
+        "route_id": "company-signals",
+        "required_any_tools": ["hiring_trend", "search_postings", "domain_vendor_changes"]
+      },
+      "data_map": {
+        "id": "company-signals",
+        "category": "research",
+        "title": "企业信号",
+        "rules": "",
+        "description": "招聘趋势、岗位检索、域名验证厂商。",
+        "include_in_all": false,
+        "order": 135,
+        "probe": {
+          "operation": "hiring_trend",
+          "args": { "limit": 1 }
+        }
+      }
     }
   }
 }

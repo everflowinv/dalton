@@ -890,6 +890,21 @@
       "header_keys": [
         "Authorization"
       ],
+      "name": "dalton_company_signals",
+      "source": "builtin",
+      "tool_exposure_mode": "summary",
+      "transport": "http",
+      "url": "http://127.0.0.1:8951/mcp/company-signals"
+    },
+    {
+      "args": [],
+      "call_timeout_s": null,
+      "command": null,
+      "enabled": true,
+      "env_keys": [],
+      "header_keys": [
+        "Authorization"
+      ],
       "name": "dalton_company_wiki",
       "source": "builtin",
       "tool_exposure_mode": "summary",

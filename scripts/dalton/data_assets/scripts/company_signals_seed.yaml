@@ -1,4 +1,4 @@
-# Everflow company-signals seed: 233 tracked companies with §5.2 fixes (2026-12-23).
+# Everflow company-signals seed: 233 tracked companies with §5.2 fixes (2026-12-23), plus verified core/watch names (2026-12-24).
 # Excluded from Standalone Core releases via everflow_only.txt.
 version: 1
 default_search_terms:
@@ -743,7 +743,7 @@ companies:
     slug: gongio
 - company_key: nebius
   name: Nebius
-  ticker: null
+  ticker: NBIS
   status: active
   source:
     type: greenhouse
@@ -785,7 +785,7 @@ companies:
     slug: chalk
 - company_key: coreweave
   name: CoreWeave
-  ticker: null
+  ticker: CRWV
   status: active
   source:
     type: greenhouse
@@ -1106,7 +1106,7 @@ companies:
     slug: lio
 - company_key: okta
   name: Okta
-  ticker: null
+  ticker: OKTA
   status: active
   source:
     type: greenhouse
@@ -1141,7 +1141,7 @@ companies:
     slug: litellm
 - company_key: natera
   name: Natera
-  ticker: null
+  ticker: NTRA
   status: active
   source:
     type: greenhouse
@@ -1183,7 +1183,7 @@ companies:
     slug: floqast
 - company_key: nice
   name: NICE
-  ticker: null
+  ticker: NICE
   status: active
   source:
     type: greenhouse
@@ -1381,7 +1381,7 @@ companies:
     slug: gigs
 - company_key: instacart
   name: Instacart
-  ticker: null
+  ticker: CART
   status: active
   source:
     type: greenhouse
@@ -1592,7 +1592,7 @@ companies:
     slug: nexus-cognitive
 - company_key: omada-health
   name: Omada Health
-  ticker: null
+  ticker: OMDA
   status: active
   source:
     type: greenhouse
@@ -1641,7 +1641,7 @@ companies:
     slug: probablygenetic
 - company_key: pubmatic
   name: Pubmatic
-  ticker: null
+  ticker: PUBM
   status: active
   source:
     type: greenhouse
@@ -1725,7 +1725,7 @@ companies:
     slug: tamarindbio
 - company_key: the-trade-desk
   name: The Trade Desk
-  ticker: null
+  ticker: TTD
   status: active
   source:
     type: greenhouse
@@ -1804,3 +1804,311 @@ companies:
   source:
     type: greenhouse
     slug: helsing
+- company_key: upstart
+  name: Upstart
+  ticker: UPST
+  status: active
+  source:
+    type: greenhouse
+    slug: upstart
+- company_key: dropbox
+  name: Dropbox
+  ticker: DBX
+  status: active
+  source:
+    type: greenhouse
+    slug: dropbox
+- company_key: applovin
+  name: AppLovin
+  ticker: APP
+  status: active
+  source:
+    type: greenhouse
+    slug: applovin
+- company_key: planet-labs
+  name: Planet Labs
+  ticker: PL
+  status: active
+  source:
+    type: greenhouse
+    slug: planetlabs
+- company_key: verisign
+  name: VeriSign
+  ticker: VRSN
+  status: active
+  source:
+    type: greenhouse
+    slug: verisign
+- company_key: pinterest
+  name: Pinterest
+  ticker: PINS
+  status: active
+  source:
+    type: greenhouse
+    slug: pinterest
+- company_key: doximity
+  name: Doximity
+  ticker: DOCS
+  status: active
+  source:
+    type: greenhouse
+    slug: doximity
+- company_key: rocket-lab
+  name: Rocket Lab
+  ticker: RKLB
+  status: active
+  source:
+    type: greenhouse
+    slug: rocketlab
+- company_key: roblox
+  name: Roblox
+  ticker: RBLX
+  status: active
+  source:
+    type: greenhouse
+    slug: roblox
+- company_key: toast
+  name: Toast
+  ticker: TOST
+  status: active
+  source:
+    type: greenhouse
+    slug: toast
+- company_key: weride
+  name: WeRide
+  ticker: WRD
+  status: active
+  source:
+    type: lever
+    slug: weride
+- company_key: wise
+  name: Wise
+  ticker: WSE
+  status: active
+  source:
+    type: smartrecruiters
+    slug: wise
+- company_key: netskope
+  name: Netskope
+  ticker: NTSK
+  status: active
+  source:
+    type: greenhouse
+    slug: netskope
+- company_key: xometry
+  name: Xometry
+  ticker: XMTR
+  status: active
+  source:
+    type: greenhouse
+    slug: xometry
+- company_key: appfolio
+  name: AppFolio
+  ticker: APPF
+  status: active
+  source:
+    type: ashby
+    slug: appfolio
+- company_key: jfrog
+  name: JFrog
+  ticker: FROG
+  status: active
+  source:
+    type: greenhouse
+    slug: jfrog
+- company_key: credo-technology
+  name: Credo Technology
+  ticker: CRDO
+  status: active
+  source:
+    type: ashby
+    slug: credo
+- company_key: block
+  name: Block
+  ticker: XYZ
+  status: active
+  source:
+    type: greenhouse
+    slug: block
+- company_key: lyft
+  name: Lyft
+  ticker: LYFT
+  status: active
+  source:
+    type: greenhouse
+    slug: lyft
+- company_key: duolingo
+  name: Duolingo
+  ticker: DUOL
+  status: active
+  source:
+    type: greenhouse
+    slug: duolingo
+- company_key: affirm
+  name: Affirm
+  ticker: AFRM
+  status: active
+  source:
+    type: greenhouse
+    slug: affirm
+- company_key: sofi
+  name: SoFi
+  ticker: SOFI
+  status: active
+  source:
+    type: greenhouse
+    slug: sofi
+- company_key: commvault
+  name: Commvault
+  ticker: CVLT
+  status: active
+  source:
+    type: greenhouse
+    slug: commvault
+- company_key: rubrik
+  name: Rubrik
+  ticker: RBRK
+  status: active
+  source:
+    type: greenhouse
+    slug: rubrik
+- company_key: coupang
+  name: Coupang
+  ticker: CPNG
+  status: active
+  source:
+    type: greenhouse
+    slug: coupang
+- company_key: take-two-interactive
+  name: Take-Two Interactive
+  ticker: TTWO
+  status: active
+  source:
+    type: greenhouse
+    slug: taketwo
+- company_key: airbnb
+  name: Airbnb
+  ticker: ABNB
+  status: active
+  source:
+    type: greenhouse
+    slug: airbnb
+- company_key: zscaler
+  name: Zscaler
+  ticker: ZS
+  status: active
+  source:
+    type: greenhouse
+    slug: zscaler
+- company_key: chime
+  name: Chime
+  ticker: CHYM
+  status: active
+  source:
+    type: greenhouse
+    slug: chime
+- company_key: astera-labs
+  name: Astera Labs
+  ticker: ALAB
+  status: active
+  source:
+    type: greenhouse
+    slug: asteralabs
+- company_key: figure-technology-solutions
+  name: Figure Technology Solutions
+  ticker: FIGR
+  status: active
+  source:
+    type: greenhouse
+    slug: figure
+- company_key: robinhood
+  name: Robinhood
+  ticker: HOOD
+  status: active
+  source:
+    type: greenhouse
+    slug: robinhood
+- company_key: servicetitan
+  name: ServiceTitan
+  ticker: TTAN
+  status: active
+  source:
+    type: ashby
+    slug: servicetitan
+- company_key: zeta-global
+  name: Zeta Global
+  ticker: ZETA
+  status: active
+  source:
+    type: greenhouse
+    slug: zetaglobal
+- company_key: reddit
+  name: Reddit
+  ticker: RDDT
+  status: active
+  source:
+    type: greenhouse
+    slug: reddit
+- company_key: sezzle
+  name: Sezzle
+  ticker: SEZL
+  status: active
+  source:
+    type: greenhouse
+    slug: sezzle
+- company_key: digitalocean
+  name: DigitalOcean
+  ticker: DOCN
+  status: active
+  source:
+    type: greenhouse
+    slug: digitalocean98
+- company_key: navan
+  name: Navan
+  ticker: NAVN
+  status: active
+  source:
+    type: greenhouse
+    slug: tripactions
+- company_key: sentinelone
+  name: SentinelOne
+  ticker: S
+  status: active
+  source:
+    type: greenhouse
+    slug: sentinellabs
+- company_key: box
+  name: Box
+  ticker: BOX
+  status: active
+  source:
+    type: greenhouse
+    slug: boxinc
+- company_key: doordash
+  name: DoorDash
+  ticker: DASH
+  status: active
+  source:
+    type: greenhouse
+    slug: doordashusa
+- company_key: nasdaq
+  name: Nasdaq
+  ticker: NDAQ
+  status: active
+  source:
+    type: greenhouse
+    slug: nasdaq
+- company_key: spacex
+  name: SpaceX
+  ticker: SPCX
+  status: active
+  source:
+    type: greenhouse
+    slug: spacex
+- company_key: match-group
+  name: Match Group
+  ticker: MTCH
+  status: active
+  source:
+    type: lever
+    slug: matchgroup

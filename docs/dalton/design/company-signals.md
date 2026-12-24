@@ -1,6 +1,6 @@
 # 「企业信号」插件设计稿：招聘岗位与公司技术栈（`dalton_company_signals`）
 
-状态：设计稿第 3 版（2026-12-23 定稿）｜顺序：① 宿主机采集存储 → ② 域名 TXT 扫描 → ③ 连接器查询与加公司 → ④ 5 天对账切周报、自愈与扩池 → ⑤ TheirStack 补充。
+状态：设计稿第 3 版（2026-12-23 定稿）｜顺序：① 宿主机采集存储 → ② 域名 TXT 扫描 → ③ 连接器查询与加公司 → ④ 扩充名单、按需加公司、旧数据导入与旧任务停用 → ⑤ TheirStack 补充。
 
 ## 0. 定位、分工与插件化边界
 
@@ -9,13 +9,13 @@
 ### 0.1 插件启用、内置连接器加载与归属
 
 1. **只看 `CapabilityId.DATA_JOBS`**：`plugin.json` 声明 `"capability": "data_jobs"` + `"connector_tier": "research_host"`，由 `_is_declaration_enabled()`（`src/dalton/capability_parts/plugins.py:91-191`）按 `CapabilityId.DATA_JOBS`（`src/dalton/capability_parts/specs.py:92, 243-248`）判定。插件进开源仓库并登记在 `scripts/dalton/dalton_paths.txt:1-8`；独立核心安装默认不启用（`scripts/standalone/release_exclusions.py:334`）。启用时直接注册 `/mcp/company-signals`，库未生成时查询返 `missing_data`。
-2. **第 2 步加载内置 `connector.py` 最小改法**：`src/dalton/plugin_loader.py:1317-1318` 已解析 `connector.py`，但现有加载器把内置 `route_id` 作保留名跳过且只取 `extra_only=True`。改三处：① `src/dalton/capability_parts/plugins.py:268, 335-353` 加 `builtin_research_connector_specs()`；② `src/dalton/research_host/connector_registry.py:540-558` 先以 `frozenset({"all", "federated"} | set(registry.connectors))` 保留集加载内置插件，再并入内置 `route_id` 后加载外部插件；③ `src/dalton/research_source_access.py:905-920` 合并内置规格。
+2. **不改插件加载器，复用研究宿主运行时注册**：连接器薄层放 `scripts/dalton/research_runtime/host_connectors/company_signals.py`，由 `shared_runtime.py` 按 `CapabilityId.DATA_JOBS` 注册到 `/mcp/company-signals`；只读查询逻辑放 `plugins/dalton_company_signals/company_signals/queries.py`；元数据、数据地图与探针声明写在 `plugins/dalton_company_signals/{plugin.json,mcp.json}`。
 
 | 路径 | 独立核心安装 | 说明 |
 |---|---|---|
-| `plugins/dalton_company_signals/**`、`src/dalton/**` | **包含**（默认不启用） | 通用采集、存储、自愈、DoH、TheirStack 与连接器，零名单/任务名/频道硬编码 |
-| `plugins/dalton_data/data_jobs/{manifest.yaml,builders.py}` | **不包含**（`scripts/standalone/release_exclusions.py:217`） | Everflow 任务声明（`T88`–`T91`）与 `T73` 周报配置 |
-| `scripts/dalton/data_assets/scripts/{company_signals_seed.yaml,company_signals_fde_weekly.py}` | **入 `scripts/dalton/data_assets/everflow_only.txt`** | 233 家种子、`fde` 规则与 `tier1b` 裁定、周报脚本 |
+| `plugins/dalton_company_signals/**`、`src/dalton/**` | **包含**（默认不启用） | 通用采集、存储、DoH、TheirStack 与连接器，零名单/任务名/频道硬编码 |
+| `plugins/dalton_data/data_jobs/{manifest.yaml,builders.py}` | **不包含**（`scripts/standalone/release_exclusions.py:217`） | Everflow 任务声明（`T88`–`T90`） |
+| `scripts/dalton/data_assets/scripts/company_signals_seed.yaml` | **入 `scripts/dalton/data_assets/everflow_only.txt`** | 277 家种子、`fde` 规则与 `tier1b` 裁定 |
 
 ### 0.2 平台机制复用表
 
@@ -23,7 +23,7 @@
 |---|---|---|
 | 形态与能力 | `src/dalton/profile.py:48-95`、`src/dalton/capability_parts/eval.py:55-90` | 单层 `CapabilityId.DATA_JOBS` |
 | 鉴权与身份 | `src/dalton/research_host/app.py:1049-1056`、`src/dalton/research_host/auth.py:49-50, 89-121` | `_require_mcp_token` + `resolve_verified_caller_identity` |
-| 外部可读与额度 | `src/dalton/research_host/external_access.py:22, 74-86`、`src/dalton/research_host/connector_quota.py:36, 49-60` | `external_readable = False`；`ConnectorDailyQuotaSpec(500, 100)` |
+| 外部可读 | `src/dalton/research_host/external_access.py:22, 74-86` | `external_readable = False` |
 | 数据地图与体检 | `src/dalton/plugin_loader.py:1346-1353`、`src/dalton/data_map/health.py:105-152` | `plugin.json` 声明 `data_map` 与 `probe` |
 | 公网防 SSRF | `src/utils/egress_guard.py:409-482`、`src/server/services/mcp_oauth/http.py:267-288` | `pin_public_url` + `pinned_stream_client` |
 | 调度与密钥 | `src/dalton/data_jobs/scheduler.py:272-304, 5346-5371`、`src/dalton/ops_notify_targets.py:48` | `runner: "host"`、Vault `secret_names`、失败告警 |
@@ -87,7 +87,6 @@
 | 2 | `domain_pool` | `(domain, pool)` | `name`, `ticker`（可空）, `added_date`, `removed_date`（可空）；与 `companies` 互不关联，名单文件未再出现的 `pool` 内域名写 `removed_date`，重新出现则清空 |
 | 2 | `domain_scans` | `(domain, scan_date)` | `status`（`ok`\|`nxdomain`\|`failed`）, `error_detail`, `is_baseline`, `record_count` |
 | 2 | `domain_txt` | `(domain, value_sha256)` | `value`（完整原文，不截断、不改大小写）, `first_seen_date`, `last_seen_date`, `removed_date`（可空）, `is_baseline`（首次 `ok` 扫描记录记 `1`） |
-| 3 | `postings_fts` | `rowid = posting_id` | `USING fts5(title, department, location, body_text, content='')`；取 `rowid`/`bm25`，解压 `body_zlib` 出摘要 |
 | 3 | `product_mentions` | `(posting_id, product_id)` | `relation`（`adopt`\|`gtm_partner`）, `evidence_snippet`（`<= 200` 字） |
 | 5 | `tech_signals` | `(company_key, source, product_id, raw_evidence)` | `source`（`dns_txt`\|`theirstack`）, `first_seen_date`, `last_seen_date`, `removed_date` |
 
@@ -101,15 +100,14 @@
 
 ## 3. 连接器接口与权限
 
-走 `/mcp/company-signals`，默认 `external_readable = False`：外部成员在研究宿主入口即被拦下（`tools/list` 返 `[]` `src/dalton/research_host/app.py:1399-1405`；`tools/call` 拦截 `src/dalton/research_host/app.py:791-810`）。打开外部可读后，`list_tools(is_internal=False)`（`src/dalton/research_host/app.py:1300-1311, 1409-1417`）不列 `track_company`，且 `call_tool` 查 `CURRENT_CALLER_IDENTITY.get().is_internal_or_admin`（`src/dalton/research_host/auth.py:49-50`、`src/dalton/research_host/app.py:812-859`）返 `403`，外部成员看不到也不能调用 `track_company`。
+走 `/mcp/company-signals`，默认 `external_readable = False`，本地只读查询不设每日额度：外部成员在研究宿主入口即被拦下（`tools/list` 返 `[]` `src/dalton/research_host/app.py:1399-1405`；`tools/call` 拦截 `src/dalton/research_host/app.py:791-810`）。库以 `?mode=ro` 打开；库缺失、表为空、公司不在名单返 `missing_data` 加原因。每条返回附 `reading`。不做产品词表，按产品反查走全文检索加按公司汇总。
 
 | 工具 | 权限 | 参数 | 返回要点 |
 |---|---|---|---|
-| `hiring_trend` | 随外部可读 | `company`, `start_date`, `end_date`, `granularity='week'`, `category` | 总量/`req`、开关岗、`baseline_reset`、职能时序；缺数据返 `missing_data`/`null` |
-| `search_postings` | 随外部可读 | `query`, `company`, `category`, `role_bucket`, `active_only=True`, `since_date`, `limit=25` | 标题、部门、地点、URL、首末次日、在招状态与摘要 |
-| `adoption_by_product` | 随外部可读 | `product`, `relation='adopt'`, `active_only=False`, `since_date`, `limit=50` | 采用公司（`req_key` 去重数、首末次日、DNS 印证、样板岗）与月趋势 |
-| `company_tech_stack` | 随外部可读 | `company`, `include_gtm=False` | 按产品汇总 `jd_adopt`、`dns_*`（含 `removed_date`）与 `theirstack` |
-| `track_company` | **仅内部/管理员** | `name`, `ticker`, `domain`, `careers_url` | 写事务外经 `pin_public_url` 寻源后入 `companies`（`active`/`no_source`），永久保留 |
+| `hiring_trend` | 随外部可读 | `company`, `category`, `start_date`, `end_date`, `granularity='week'`, `limit=50` | 给公司返时序；不给公司返净增排序（换源/基准落窗口单列），缺数据为 `null` |
+| `search_postings` | 随外部可读 | `query`, `company`, `category`, `role_bucket`, `active_only=True`, `since_date`, `group_by`, `limit=25` | 整词匹配、忽略大小写，直接扫描压缩正文（2 万余份约 0.7 秒，不建全文索引：索引会让库从 121 MB 增到 566 MB，且子串匹配误报多）；岗位详情与 `<=200` 字摘要，或 `group_by='company'` 按 `req_key` 去重 |
+| `domain_vendor_changes` | 随外部可读 | `window_days=91`, `min_companies=1`, `pool`, `company`, `vendor`, `include_existing=False`, `limit=50` | TXT 前缀与随机后缀归并、排除基准（或存量盘点）、基准/最新日期与成败域名数 |
+| `track_company` | 仅内部成员 | `name`, `board_url`, `ticker` | 是否已在采集、当前岗位总数、样例岗位 |
 
 ```json
 {"ok": true, "status": "missing_data", "as_of_date": "2026-12-23", "full_collection_start_date": "2026-12-24",
@@ -131,13 +129,13 @@
 
 非 Workday 约 2m 跑完，与 Workday 单队列并行，**早班总耗时 `8–10m`**；晚班仅补未 `ok` 公司，约 `0–3m`。
 
-## 5. 寻源校验、自愈扩池与 20 家实测结论
+## 5. 名单维护、按需加公司与 20 家实测结论
 
-### 5.1 公网校验、自动换源与扩池
+### 5.1 扩充名单与按需加公司
 
-- **寻源抓取**：`track_company` 与自动换源的每个网址（含每次跳转）均在写事务外走 `pin_public_url()`（`src/utils/egress_guard.py:409-482`）及 `pinned_stream_client()`（`src/server/services/mcp_oauth/http.py:267-288`，同 `src/server/services/plugins/fetch.py:610-650`），不另写。
-- **换源只认官网证据**：连续非 429 失败 `>= 3` 天或连续 `7` 天为 0 查官网；仅官网直链新板、或官网跳新域名后由新官网直链新板才自动换源（旧岗标 `source_switched`、置 `baseline_pending = 1`）。名字猜中的进 `pending_candidate_json` 待周报确认；不用标题重合。
-- **先入名单再找来源**：每周 `T91` 用 `secret_names: ["INTERNAL_SERVICE_TOKEN"]` 调内部端点，只返 `get_company_coverage()`（`src/dalton/coverage/service.py:749-838`）中 `core`/`watch` 的 `(ticker, market, name)`（不限市场，不并 `list_coverage_units()`，不露关注人）。先入 `companies`，找到设 `active`，否则 `no_source` 每月重试；移出 `core`/`watch` 续采，初始 233 家保留。
+- **名单在种子文件里维护**：`core`/`watch` 公司由维护者逐家核实招聘接口后写入 `company_signals_seed.yaml`；A 股和港股公司基本没有公开招聘接口，暂不收录。
+- **按需加公司（`track_company`，仅内部成员）**：传公司名和招聘页（或任一岗位）链接。只接受 Greenhouse、Ashby、Lever、SmartRecruiters、Recruitee、Breezy、Workday 的固定域名，由链接解析出来源配置，用采集同一套接口取一次，有岗位才写入 `companies`，返回样例岗位供核对；下一次每日采集开始有数据。不抓任意网页。
+- **只记总数**：来源配置 `search_terms: []` 表示每天只取岗位总数，在招数与分类数留空；新加的 Workday 公司用这种方式，每家每天 1 次请求。换源由维护者改种子文件，旧岗标 `source_switched`。
 
 ### 5.2 20 家异常来源实测结论（12-23，第 1 步写入种子）
 
@@ -161,17 +159,17 @@
 | Cursor | 官网写明已并入 Grok，不再挂岗；停采，标「已并入 xAI」，保留历史 | — |
 | Accenture、PwC、Zendesk、Palo Alto Networks | 来源未变，系限流；**所有 Workday 排成一个队列、间隔 2.5 秒**，4 家 16 次全成功 | 正常 |
 
-## 6. FDE 周报（`T73`）切换与 `T9` 退役
+## 6. 旧招聘任务（`T9`、`T73`）停用
 
-- **5 天对账同步上线**：与旧每日快照 `T9`（`plugins/dalton_data/data_jobs/manifest.yaml:632-657`）并行 **5 天**，未变源一致即切换；自动换源和扩池（`T91`）与周报切换同在第 4 步上线。旧 126 天快照一次性导入，`full_collection_start_date` 标断点。
-- **保留 `T73` 与三项契约**：`T73`（`fde-hiring-weekly-report`，`plugins/dalton_data/data_jobs/manifest.yaml:659-681`）保留任务号与通知约定，改 `runner: "host"`, `host_mode: "run"`, `cwd: "var/dalton/openclaw-data"` 调 `scripts/company_signals_fde_weekly.py` 读新库；保留 `company_signals_seed.yaml` 内 `tier1b` 裁定文件、写 `research-outputs/fde-hiring/${DATE}.md`、失败前缀 `⚠️ FDE 周报生成失败（${DATE}），最后 15 行错误：`（`plugins/dalton_data/data_jobs/builders.py:81-87, 144-146`）。
-- **停用 `T9`**：`T73` 试跑成功后调 `soft_delete_data_task("fde-hiring-snapshot-daily", ...)`（`src/dalton/services/automation_recycle.py:1498-1595`）停 `T9`，再删 `T9`、旧脚本与导入分支。
+- **对账**：与旧每日快照 `T9` 并行 5 天，未变源的公司岗位总数一致后停用 `T9` 和 `T73`（`soft_delete_data_task`，`src/dalton/services/automation_recycle.py:1498-1595`），再删任务声明与旧脚本。
+- **旧快照导入**：2026-08-17 起的 126 份旧快照一次性导入 `company_daily`，只含岗位总数与 FDE 去重岗位数，`is_complete = 0`，在招数与开关岗数留空。
+- **FDE 内容并入《AI 应用周报》**，由周报技能直接查 `hiring_trend(category="fde")`。
 
 ## 7. 域名 TXT 扫描与 TheirStack 补充
 
 - **域名 TXT 扫描（第 2 步，`T90`）**：只查 **TXT（type 16）**，不查 MX/CNAME。`httpx` 并发 8 调 `https://dns.google/resolve?name=<域名>&type=TXT`（429 按 `Retry-After` 等待，5xx/超时最多重试 3 次）；CNAME 链后的 TXT 仍计入，`value` 保存完整原文（不截断、不改大小写）。`Status=0` 记 `ok`（无应答为 0 条），`Status=3` 记 `nxdomain`，其余或 `TC: true` 记 `failed`。仅 `ok` 更新 `domain_txt`（未见写 `removed_date`，再现清空）；`nxdomain` 和 `failed` 只写 `domain_scans`，不动 `domain_txt`。每域名首次 `ok` 记 `is_baseline=1`（当天记录同记 `1`），后续新出现记 `0`。同一天重跑跳过当天已 `ok` 的域名。
 - **厂商识别（第 3 步查询时计算，原文表不变）**：从 TXT 原文提取厂商前缀，去掉末尾随机后缀后归并（`giga-domain-verification-p1ztr7` 归为 `giga`），兼容 `-verification`、`_verification`、`-domain-verify`、`-site-validation` 等写法。不设厂商白名单：查询直接返回每个前缀的公司数、首次出现日期和当周新增公司。带 6 位随机后缀的写法单独标记，新兴 AI 厂商多见于此。前缀对应哪家公司由周报核实后再写，查询只返回前缀原文。
-- **TheirStack（第 5 步）**：条款已确认可用。主管理员 Vault 存可选 `THEIRSTACK_API_KEY`，由 `T91` `secret_names` 注入（`src/dalton/data_jobs/scheduler.py:272-304, 5346-5371`，未配跳过）。每周对无正文公司按最久未查优先、间隔 `6.5s` 查技术栈（`3` 积分/家），`X-Credits-Remaining < 20` 即停。
+- **TheirStack（第 5 步）**：条款已确认可用。主管理员 Vault 存可选 `THEIRSTACK_API_KEY`，由每周任务 `secret_names` 注入（`src/dalton/data_jobs/scheduler.py:272-304, 5346-5371`，未配跳过）。每周对无正文公司按最久未查优先、间隔 `6.5s` 查技术栈（`3` 积分/家），`X-Credits-Remaining < 20` 即停。
 
 ## 8. 分步计划（每步独立合并）
 
@@ -179,9 +177,9 @@
 |---|---|---|---|
 | **1** | §5.2 修复、`T88`/`T89` 采集、5 表必需列、正文去重、Workday 单队列 `2.5s`、完整关岗、7 天假零 | 增：`plugins/dalton_company_signals/{plugin.json,cli.py}`、`plugins/dalton_company_signals/company_signals/{__init__.py,db.py,adapters.py,classify.py}`、`scripts/dalton/data_assets/scripts/company_signals_seed.yaml`、`tests/unit/dalton/test_company_signals_collect.py`；改：`scripts/dalton/dalton_paths.txt`、`scripts/dalton/data_assets/everflow_only.txt`、`plugins/dalton_data/data_jobs/manifest.yaml` | 试跑 `T88` 产出 `signals.sqlite3` 并启用 `T88`/`T89`；§5.2 恢复；次日零重复正文，RSS `< 150 MiB` |
 | **2** | 每周扫描公司域名 TXT 原文（`domain_pool` / `domain_scans` / `domain_txt`）、`domains-import` / `domains-scan`、`T90`（周日 `02:30 ET`，`enabled: false`） | 增：`plugins/dalton_company_signals/company_signals/domains.py`、`tests/unit/dalton/test_company_signals_domains.py`；改：`plugins/dalton_company_signals/company_signals/db.py`、`plugins/dalton_company_signals/cli.py`、`plugins/dalton_data/data_jobs/manifest.yaml`、`docs/dalton/design/company-signals.md` | 首扫为基准；次周新增/消失准确；失败/截断不改记录；长 TXT 原样保存；名单移除保留历史 |
-| **3** | 内置 `connector.py` 加载、4 查询 + `track_company`、FTS5、`data/products.yaml` 回填 | 增：`plugins/dalton_company_signals/{mcp.json,connector.py,data/products.yaml}`、`tests/unit/dalton/test_company_signals_connector.py`；改：`src/dalton/capability_parts/plugins.py`、`src/dalton/research_host/connector_registry.py`、`src/dalton/research_source_access.py` | 查询与 `track_company` 跑通；缺库/失败返 `missing_data`；外部成员入口被拦，开外部可读后仍不可见不可调 `track_company` |
-| **4** | 5 天对账、旧快照导入、`T73` 改宿主任务、停 `T9` 删旧码、同步上线 `T91` 自愈扩池 | 增：`scripts/dalton/data_assets/scripts/company_signals_fde_weekly.py`、`plugins/dalton_company_signals/company_signals/discovery.py`、`src/dalton/app/` 覆盖端点、单测；改：`plugins/dalton_data/data_jobs/manifest.yaml`、`scripts/dalton/data_assets/everflow_only.txt`；删旧脚本 | 5 天对账一致；`T73` 试跑后 `soft_delete_data_task` 停 `T9`；端点只返 `(ticker, market, name)`，换源标 `source_switched`、基线落首次完整成功日 |
-| **5** | `T91` 加管理员 Vault `THEIRSTACK_API_KEY` 补充 | 增：`plugins/dalton_company_signals/company_signals/theirstack.py`、单测；改：`plugins/dalton_data/data_jobs/manifest.yaml` | 未配跳过；配后按最久未查补齐，`< 20` 积分停 |
+| **3（上）** | `queries.py` 3 个只读查询、`CompanySignalsConnector` 经 `shared_runtime.py` 注册、`plugin.json`/`mcp.json` 声明与 `connector_transport.py` 路由 | 增：`plugins/dalton_company_signals/{mcp.json,company_signals/queries.py}`、`scripts/dalton/research_runtime/host_connectors/company_signals.py`、`tests/unit/dalton/test_company_signals_queries.py`；改：`plugins/dalton_company_signals/{plugin.json,company_signals/db.py}`、`scripts/dalton/research_runtime/host_connectors/shared_runtime.py`、`plugins/dalton/skills/dalton-conventions/scripts/connector_transport.py`、`docs/dalton/design/company-signals.md` | 整词匹配、特殊字符安全、换源不进排序、失败为 `null`、前缀归并与多域名去重、库缺失返 `missing_data`、外部成员被拦 |
+| **4** | 种子扩充、`track_company`、只记总数的来源、旧快照导入，对账后停 `T9`/`T73` | 增：`plugins/dalton_company_signals/company_signals/tracking.py`、`tests/unit/dalton/test_company_signals_tracking.py`；改：`adapters.py`、`db.py`、`company_signals_seed.yaml`、`scripts/dalton/research_runtime/host_connectors/company_signals.py` | 链接解析只认固定域名；空招聘页不入库；对账一致后旧任务停用 |
+| **5** | 每周任务加管理员 Vault `THEIRSTACK_API_KEY` 补充 | 增：`plugins/dalton_company_signals/company_signals/theirstack.py`、单测；改：`plugins/dalton_data/data_jobs/manifest.yaml` | 未配跳过；配后按最久未查补齐，`< 20` 积分停 |
 
 ## 9. 明确不做的事
 

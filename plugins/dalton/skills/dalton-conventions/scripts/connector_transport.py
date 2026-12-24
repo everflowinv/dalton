@@ -38,6 +38,7 @@ ROUTE_TO_DEDICATED_SERVER: dict[str, str] = {
     "estimates": "dalton_estimates",
     "cn-hk": "dalton_cnhk",
     "market-regime": "dalton_market_regime",
+    "company-signals": "dalton_company_signals",
     "xueqiu": "dalton_community",
     "employee": "dalton_community",
     "last30days": "dalton_community",

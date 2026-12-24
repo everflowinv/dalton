@@ -666,6 +666,9 @@ def fetch_workday(
     limiter = rate_limiter or RateLimiter(WORKDAY_MIN_INTERVAL_SECONDS)
 
     total, basis = _workday_total(base, rate_limiter=limiter)
+    if cfg.get("search_terms") == []:
+        # `search_terms: []` tracks the posting total only, one request per run.
+        return [], {**_meta(total, basis, "search", is_complete=False), "total_only": True}
     terms = _resolve_terms(cfg, default_search_terms)
     pager = _Pager(is_relevant)
     truncated = False

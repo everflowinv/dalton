@@ -169,6 +169,7 @@ def test_builtin_dalton_declarations_parse_cleanly_without_extra_plugins() -> No
     assert all(d.capability_declared for d in dalton_builtins)
     assert idx.trusted_provenance_servers() == frozenset(
         {
+            "dalton_company_signals",
             "dalton_sec",
             "dalton_macro",
             "dalton_dev_ecosystem",
@@ -208,7 +209,7 @@ def test_parity_with_sources_yaml_provenance_and_health_probes(
         if decl.capability_declared
         for srv in decl.trusted_provenance_servers
     )
-    assert len(derived_trusted) == 17
+    assert len(derived_trusted) == 18
     _reset_env(monkeypatch)
     monkeypatch.setenv("APP_ENV", "dalton")
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
