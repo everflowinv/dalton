@@ -554,6 +554,18 @@ def test_pypi_long_history_switches_to_clickhouse_with_bound_params() -> None:
     # Long history always includes mirrors, whatever was asked, and says so
     assert res["include_mirrors"] is True
 
+    # An unknown name is an error row and does not blank the rest of the batch
+    mixed = srv.fetch_package_downloads(
+        ["no-such", "requests"],
+        registry="pypi",
+        start="2026-06-01",
+        end="2026-12-22",
+        today=FIXED_TODAY,
+        fetch_json=lambda url: {"data": []} if "param_p=no-such" in url else fake_ch(url),
+    )
+    assert mixed["packages"][0]["error"] == "not_found"
+    assert mixed["packages"][1]["total"] == 114455
+
 
 def test_pypi_breakdown_total_includes_rows_beyond_top_20_and_normalizes_empty() -> None:
     seen_urls: list[str] = []
@@ -740,6 +752,8 @@ def test_metrics_28d_yoy_share_delta_and_missing_day_nulls() -> None:
     assert ma["last_28d"] == 400
     assert ma["prior_28d"] == 280
     assert ma["change_28d_pct"] == round(100.0 * (400 - 280) / 280, 2)
+    assert ma["median_day_change_28d_pct"] == 0.0  # the whole gain is one spike day
+    assert mb["median_day_change_28d_pct"] == 200.0
     assert ma["same_28d_year_ago"] == 140
     assert ma["change_yoy_pct"] == round(100.0 * (400 - 140) / 140, 2)
     assert ma["peak_day"] == (eff_end - timedelta(days=2)).isoformat()
