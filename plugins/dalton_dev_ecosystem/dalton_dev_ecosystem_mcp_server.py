@@ -9,6 +9,7 @@ Anonymous, keyless stdio MCP server providing:
 - `npm_version_downloads`: trailing 7-day npm downloads per version, separating platform suffixes.
 - `install_channel_stats`: Homebrew, Docker Hub, Conda, and GitHub release asset download stats.
 - `github_repo_stats`: GitHub repository stars, completed-day star history/velocity, and releases.
+- `ecosystem_rankings`: Public ranking/trending snapshots (PyPI, npm, VS Code, Homebrew, Hugging Face, GitHub).
 
 Emits top-level `_sources` provenance compatible with
 `src.dalton.provenance.declared_sources.expand_declared_sources`.
@@ -19,7 +20,7 @@ from __future__ import annotations
 import re
 import statistics
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -36,6 +37,10 @@ try:
         fetch_github_repo_stats,
         github_public_json,
         http_get_json,
+        http_get_text,
+        http_post_json,
+        parse_comma_int,
+        parse_github_trending_html,
         validate_iso_date,
     )
 except ImportError:
@@ -45,6 +50,10 @@ except ImportError:
         fetch_github_repo_stats,
         github_public_json,
         http_get_json,
+        http_get_text,
+        http_post_json,
+        parse_comma_int,
+        parse_github_trending_html,
         validate_iso_date,
     )
 
@@ -70,6 +79,40 @@ _CLICKHOUSE_API_BASE = "https://sql-clickhouse.clickhouse.com/"
 _HOMEBREW_API_BASE = "https://formulae.brew.sh/api"
 _DOCKER_HUB_API_BASE = "https://hub.docker.com/v2/repositories"
 _ANACONDA_API_BASE = "https://api.anaconda.org/package"
+_TOP_PYPI_URL = "https://hugovk.github.io/top-pypi-packages/top-pypi-packages-30-days.min.json"
+_NPM_SEARCH_URL = "https://registry.npmjs.org/-/v1/search"
+_VSCODE_QUERY_URL = "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery"
+_HF_MODELS_URL = "https://huggingface.co/api/models"
+_GITHUB_TRENDING_WEEKLY_URL = "https://github.com/trending?since=weekly"
+_GITHUB_NEW_LOOKBACK_DAYS = 90
+_GITHUB_NEW_MAX_LIMIT = 100
+
+_RANKINGS_DEFAULT_LIMIT = 50
+_RANKINGS_MAX_LIMIT = 200
+_RANKINGS_READING_KEYS: dict[str, str] = {
+    "pypi": "rankings_pypi",
+    "npm": "rankings_npm",
+    "vscode": "rankings_vscode",
+    "homebrew_cask": "rankings_homebrew",
+    "homebrew_formula": "rankings_homebrew",
+    "huggingface": "rankings_huggingface",
+    "github_trending": "rankings_github",
+    "github_new": "rankings_github",
+}
+_RANKINGS_PUBLISHERS: dict[str, str] = {
+    "pypi": "top_pypi_packages",
+    "npm": "npm",
+    "vscode": "vscode_marketplace",
+    "homebrew_cask": "homebrew",
+    "homebrew_formula": "homebrew",
+    "huggingface": "huggingface",
+    "github_trending": "GitHub",
+    "github_new": "GitHub",
+}
+_VSCODE_QUERY_FLAGS = 768  # IncludeStatistics (256) | IncludeLatestVersionOnly (512)
+_VSCODE_QUERY_HEADERS: dict[str, str] = {
+    "Accept": "application/json;api-version=3.0-preview.1",
+}
 
 _NPM_MAX_WINDOW_DAYS = 365
 _PYPISTATS_HISTORY_DAYS = 179
@@ -210,20 +253,23 @@ def _make_source(
     title: str,
     as_of: str | None,
     url: str,
+    as_of_basis: str = "observation_date",
+    identity: str = "official_data",
+    detail: str | None = None,
 ) -> dict[str, Any]:
     return {
         "document_id": identifier[:200],
         "identifier": identifier[:200],
         "route": "dev-ecosystem",
         "source_type": "data_api",
-        "identity": "official_data",
-        "detail": "official_data",
+        "identity": identity,
+        "detail": detail or identity,
         "tier": 1,
         "publisher": publisher,
         "provider": f"dalton_dev_ecosystem:{publisher}",
         "title": title[:300],
         "as_of": (as_of or "")[:10],
-        "as_of_basis": "observation_date",
+        "as_of_basis": as_of_basis,
         "url": url,
         "private": False,
         "independent": True,
@@ -254,13 +300,504 @@ def _clickhouse_pypi_url(sql: str, package: str, start_date: date, end_date: dat
     return f"{_CLICKHOUSE_API_BASE}?{urlencode(params)}"
 
 
-def _parse_int_count(raw: Any) -> int | None:
-    if isinstance(raw, bool) or raw is None:
+def _previous_calendar_month(ref_date: date) -> tuple[date, date]:
+    last_day = ref_date.replace(day=1) - timedelta(days=1)
+    first_day = last_day.replace(day=1)
+    return first_day, last_day
+
+
+def _extract_vscode_stats(raw_stats: Any) -> dict[str, Any]:
+    stats: dict[str, Any] = {}
+    if isinstance(raw_stats, list):
+        for entry in raw_stats:
+            if not isinstance(entry, dict):
+                continue
+            stat_name = entry.get("statisticName")
+            if isinstance(stat_name, str):
+                stats[stat_name] = entry.get("value")
+    return stats
+
+
+def _stat_int(stats: Mapping[str, Any], key: str) -> int | None:
+    val = stats.get(key)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
+    return int(round(val))
+
+
+def _stat_float(stats: Mapping[str, Any], key: str) -> float | None:
+    val = stats.get(key)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
+    return float(val)
+
+
+def _fetch_rankings_pypi(
+    query: str | None,
+    limit: int,
+    getter: Callable[[str], Any],
+) -> tuple[
+    list[dict[str, Any]],
+    int,
+    bool,
+    str | None,
+    str | None,
+    str | None,
+    list[str],
+    list[str],
+    dict[str, dict[str, str | None]] | None,
+]:
+    payload = getter(_TOP_PYPI_URL)
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        raise RuntimeError("Unexpected top-pypi-packages response")
+    needle = query.lower() if query else None
+    matched: list[dict[str, Any]] = []
+    for rank, row in enumerate(payload["rows"], start=1):
+        if not isinstance(row, dict):
+            continue
+        project = str(row.get("project") or "").strip()
+        if not project:
+            continue
+        if needle and needle not in project.lower():
+            continue
+        matched.append(
+            {
+                "rank": rank,
+                "name": project,
+                "downloads_month": parse_comma_int(row.get("download_count")),
+            }
+        )
+    generated_at = str(payload.get("last_update") or "").strip() or None
+    as_of: str | None = None
+    source_date: str | None = None
+    windows: dict[str, dict[str, str | None]] | None = None
+    warnings: list[str] = []
+    if generated_at and len(generated_at) >= 10:
+        try:
+            gen_date = date.fromisoformat(generated_at[:10])
+            win_start, win_end = _previous_calendar_month(gen_date)
+            as_of = win_end.isoformat()
+            source_date = f"{win_start.isoformat()}..{win_end.isoformat()}"
+            windows = {
+                "month": {
+                    "start_date": win_start.isoformat(),
+                    "end_date": win_end.isoformat(),
+                }
+            }
+            warnings.extend(known_break_warnings("pypi", win_start, win_end))
+        except ValueError:
+            pass
+    truncated = len(matched) > limit
+    return (
+        matched[:limit],
+        len(matched),
+        truncated,
+        as_of,
+        source_date,
+        generated_at,
+        [_TOP_PYPI_URL],
+        warnings,
+        windows,
+    )
+
+
+def _fetch_rankings_npm(
+    query: str | None,
+    limit: int,
+    getter: Callable[[str], Any],
+) -> tuple[list[dict[str, Any]], int | None, bool, str | None, str | None, list[str], list[str]]:
+    if not query:
+        raise ValueError("query is required for source='npm'")
+    url = f"{_NPM_SEARCH_URL}?{urlencode({'text': query, 'size': limit})}"
+    payload = getter(url)
+    if not isinstance(payload, dict) or not isinstance(payload.get("objects"), list):
+        raise RuntimeError("Unexpected npm search response")
+    rows: list[dict[str, Any]] = []
+    for rank, obj in enumerate(payload["objects"][:limit], start=1):
+        if not isinstance(obj, dict):
+            continue
+        pkg = obj.get("package") if isinstance(obj.get("package"), dict) else {}
+        name = str(pkg.get("name") or "").strip()
+        if not name:
+            continue
+        dl = obj.get("downloads") if isinstance(obj.get("downloads"), dict) else {}
+        links = pkg.get("links") if isinstance(pkg.get("links"), dict) else {}
+        row: dict[str, Any] = {
+            "rank": rank,
+            "name": name,
+            "version": pkg.get("version"),
+            "downloads_weekly": parse_comma_int(dl.get("weekly")),
+            "downloads_monthly": parse_comma_int(dl.get("monthly")),
+            "latest_published_at": pkg.get("date"),
+            "search_score": obj.get("searchScore"),
+            "description": pkg.get("description") or "",
+            "url": links.get("npm") or f"https://www.npmjs.com/package/{name}",
+        }
+        dependents = parse_comma_int(obj.get("dependents"))
+        if dependents is not None:
+            row["dependents"] = dependents
+        rows.append(row)
+    total_matched = parse_comma_int(payload.get("total"))
+    truncated = (
+        total_matched > len(rows)
+        if total_matched is not None
+        else len(payload["objects"]) > limit
+    )
+    # npm search `time` is response timestamp, not a stats observation date.
+    return rows, total_matched, truncated, None, None, [url], []
+
+
+def _fetch_rankings_vscode(
+    query: str | None,
+    limit: int,
+    poster: Callable[..., Any],
+) -> tuple[list[dict[str, Any]], int | None, bool, str | None, str | None, list[str], list[str]]:
+    criteria: list[dict[str, Any]] = [
+        {"filterType": 8, "value": "Microsoft.VisualStudio.Code"},
+    ]
+    if query:
+        criteria.append({"filterType": 10, "value": query})
+    criteria.append({"filterType": 12, "value": "4096"})
+    body = {
+        "filters": [
+            {
+                "criteria": criteria,
+                "pageNumber": 1,
+                "pageSize": limit,
+                "sortBy": 4,
+                "sortOrder": 0,
+            }
+        ],
+        "assetTypes": [],
+        "flags": _VSCODE_QUERY_FLAGS,
+    }
+    payload = poster(_VSCODE_QUERY_URL, body, headers=_VSCODE_QUERY_HEADERS)
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list) or not payload["results"]:
+        raise RuntimeError("Unexpected VS Code Marketplace response")
+    result0 = payload["results"][0]
+    if not isinstance(result0, dict) or not isinstance(result0.get("extensions"), list):
+        raise RuntimeError("Unexpected VS Code Marketplace results shape")
+    exts = result0["extensions"]
+    rows: list[dict[str, Any]] = []
+    for rank, ext in enumerate(exts[:limit], start=1):
+        if not isinstance(ext, dict):
+            continue
+        pub_obj = ext.get("publisher") if isinstance(ext.get("publisher"), dict) else {}
+        publisher = str(pub_obj.get("publisherName") or "").strip()
+        ext_name = str(ext.get("extensionName") or "").strip()
+        full_name = f"{publisher}.{ext_name}" if publisher and ext_name else (ext_name or publisher)
+        if not full_name:
+            continue
+        stats = _extract_vscode_stats(ext.get("statistics"))
+        versions = ext.get("versions") if isinstance(ext.get("versions"), list) else []
+        latest_version = versions[0].get("version") if versions and isinstance(versions[0], dict) else None
+        rows.append(
+            {
+                "rank": rank,
+                "name": full_name,
+                "display_name": ext.get("displayName") or ext_name or full_name,
+                "publisher": publisher or None,
+                "extension_name": ext_name or None,
+                "version": latest_version,
+                "installs": _stat_int(stats, "install"),
+                "update_count": _stat_int(stats, "updateCount"),
+                "download_count": _stat_int(stats, "downloadCount"),
+                "trending_daily": _stat_float(stats, "trendingdaily"),
+                "trending_weekly": _stat_float(stats, "trendingweekly"),
+                "trending_monthly": _stat_float(stats, "trendingmonthly"),
+                "average_rating": _stat_float(stats, "averagerating"),
+                "rating_count": _stat_int(stats, "ratingcount"),
+                "last_updated": ext.get("lastUpdated"),
+                "published_date": ext.get("publishedDate"),
+                "description": ext.get("shortDescription") or "",
+                "url": f"https://marketplace.visualstudio.com/items?itemName={full_name}",
+            }
+        )
+    total_matched: int | None = None
+    metadata = result0.get("resultMetadata")
+    if isinstance(metadata, list):
+        for group in metadata:
+            if not isinstance(group, dict) or group.get("metadataType") != "ResultCount":
+                continue
+            for item in group.get("metadataItems") or []:
+                if isinstance(item, dict) and item.get("name") == "TotalCount":
+                    total_matched = parse_comma_int(item.get("count"))
+                    break
+    truncated = total_matched > len(rows) if total_matched is not None else len(exts) > limit
+    return rows, total_matched, truncated, None, None, [_VSCODE_QUERY_URL], []
+
+
+def _fetch_rankings_homebrew(
+    src_key: str,
+    query: str | None,
+    limit: int,
+    getter: Callable[[str], Any],
+) -> tuple[list[dict[str, Any]], int, bool, str | None, str | None, list[str], list[str], dict[str, dict[str, str | None]]]:
+    category, name_field = (
+        ("cask-install", "cask") if src_key == "homebrew_cask" else ("install", "formula")
+    )
+    urls = {
+        period: f"{_HOMEBREW_API_BASE}/analytics/{category}/{period}.json"
+        for period in ("30d", "90d", "365d")
+    }
+    payloads: dict[str, dict[str, Any]] = {}
+    windows: dict[str, dict[str, str | None]] = {}
+    for period, url in urls.items():
+        data = getter(url)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise RuntimeError(f"Unexpected Homebrew analytics response for {category}/{period}")
+        payloads[period] = data
+        windows[period] = {
+            "start_date": str(data.get("start_date") or "").strip() or None,
+            "end_date": str(data.get("end_date") or "").strip() or None,
+        }
+
+    def _index_counts(period: str) -> dict[str, int | None]:
+        counts: dict[str, int | None] = {}
+        for item in payloads[period]["items"]:
+            if not isinstance(item, dict):
+                continue
+            item_name = str(item.get(name_field) or "").strip()
+            if item_name:
+                counts[item_name] = parse_comma_int(item.get("count"))
+        return counts
+
+    counts_90d = _index_counts("90d")
+    counts_365d = _index_counts("365d")
+    needle = query.lower() if query else None
+    matched: list[dict[str, Any]] = []
+    for idx, item in enumerate(payloads["30d"]["items"], start=1):
+        if not isinstance(item, dict):
+            continue
+        item_name = str(item.get(name_field) or "").strip()
+        if not item_name:
+            continue
+        if needle and needle not in item_name.lower():
+            continue
+        rank_raw = parse_comma_int(item.get("number"))
+        raw_pct = item.get("percent")
+        try:
+            pct_30d = float(raw_pct) if raw_pct is not None and not isinstance(raw_pct, bool) else None
+        except (TypeError, ValueError):
+            pct_30d = None
+        matched.append(
+            {
+                "rank": rank_raw if rank_raw is not None else idx,
+                "name": item_name,
+                "installs_30d": parse_comma_int(item.get("count")),
+                "installs_90d": counts_90d.get(item_name),
+                "installs_365d": counts_365d.get(item_name),
+                "percent_30d": pct_30d,
+            }
+        )
+    end_30d = windows["30d"]["end_date"]
+    truncated = len(matched) > limit
+    return matched[:limit], len(matched), truncated, end_30d, end_30d, list(urls.values()), [], windows
+
+
+def _fetch_rankings_huggingface(
+    query: str | None,
+    limit: int,
+    getter: Callable[[str], Any],
+) -> tuple[list[dict[str, Any]], int | None, bool, str | None, str | None, list[str], list[str]]:
+    params: dict[str, Any] = {"sort": "trendingScore", "direction": -1, "limit": limit}
+    if query:
+        params["search"] = query
+    url = f"{_HF_MODELS_URL}?{urlencode(params)}"
+    payload = getter(url)
+    if not isinstance(payload, list):
+        raise RuntimeError("Unexpected Hugging Face models response")
+    rows: list[dict[str, Any]] = []
+    for rank, item in enumerate(payload[:limit], start=1):
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id") or item.get("modelId") or "").strip()
+        if not model_id:
+            continue
+        rows.append(
+            {
+                "rank": rank,
+                "name": model_id,
+                "downloads_30d": parse_comma_int(item.get("downloads")),
+                "likes": parse_comma_int(item.get("likes")),
+                "trending_score": item.get("trendingScore"),
+                "pipeline_tag": item.get("pipeline_tag"),
+                "library_name": item.get("library_name"),
+                "created_at": item.get("createdAt"),
+                "url": f"https://huggingface.co/{model_id}",
+            }
+        )
+    # The API omits a total count; a full page may have more rows behind it.
+    truncated = len(payload) >= limit
+    return rows, None, truncated, None, None, [url], []
+
+
+def _fetch_rankings_github_trending(
+    query: str | None,
+    limit: int,
+    text_getter: Callable[[str], str],
+) -> tuple[list[dict[str, Any]], int, bool, str | None, str | None, list[str], list[str]]:
+    page_html = text_getter(_GITHUB_TRENDING_WEEKLY_URL)
+    all_rows, warnings = parse_github_trending_html(page_html)
+    needle = query.lower() if query else None
+    if needle:
+        matched = [
+            row
+            for row in all_rows
+            if needle in row["name"].lower() or needle in row["description"].lower()
+        ]
+    else:
+        matched = all_rows
+    truncated = len(matched) > limit
+    return matched[:limit], len(matched), truncated, None, None, [_GITHUB_TRENDING_WEEKLY_URL], warnings
+
+
+def _fetch_rankings_github_new(
+    query: str | None,
+    limit: int,
+    today: date,
+    getter: Callable[[str], Any],
+) -> tuple[list[dict[str, Any]], int | None, bool, str | None, str | None, list[str], list[str]]:
+    cutoff = (today - timedelta(days=_GITHUB_NEW_LOOKBACK_DAYS)).isoformat()
+    q_expr = f"{query} created:>{cutoff}" if query else f"created:>{cutoff}"
+    endpoint = f"search/repositories?{urlencode({'q': q_expr, 'sort': 'stars', 'order': 'desc', 'per_page': limit})}"
+    url = f"https://api.github.com/{endpoint}"
+    payload = getter(endpoint)
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        raise RuntimeError("Unexpected GitHub search repositories response")
+    items = payload["items"]
+    rows: list[dict[str, Any]] = []
+    for rank, item in enumerate(items[:limit], start=1):
+        if not isinstance(item, dict):
+            continue
+        full_name = str(item.get("full_name") or "").strip()
+        if not full_name:
+            continue
+        raw_topics = item.get("topics")
+        topics = [str(t) for t in raw_topics if t] if isinstance(raw_topics, list) else []
+        rows.append(
+            {
+                "rank": rank,
+                "name": full_name,
+                "description": item.get("description") or "",
+                "created_at": item.get("created_at"),
+                "stars": parse_comma_int(item.get("stargazers_count")),
+                "language": item.get("language"),
+                "topics": topics,
+                "url": item.get("html_url") or f"https://github.com/{full_name}",
+            }
+        )
+    total_matched = parse_comma_int(payload.get("total_count"))
+    warnings: list[str] = []
+    incomplete = payload.get("incomplete_results") is True
+    if incomplete:
+        warnings.append("GitHub search marked results as incomplete (upstream timeout/cap).")
+    truncated = incomplete or (
+        total_matched > len(rows) if total_matched is not None else len(items) > limit
+    )
+    return rows, total_matched, truncated, None, None, [url], warnings
+
+
+def fetch_ecosystem_rankings(
+    source: str,
+    query: str | None = None,
+    limit: int = _RANKINGS_DEFAULT_LIMIT,
+    *,
+    now: datetime | None = None,
+    fetch_json: Callable[[str], Any] | None = None,
+    post_json: Callable[..., Any] | None = None,
+    fetch_text: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Fetch stateless public developer ecosystem rankings/trending lists."""
+    src_key = str(source or "").strip().lower()
+    if src_key not in _RANKINGS_READING_KEYS:
+        raise ValueError(
+            f"source must be one of {list(_RANKINGS_READING_KEYS)}, got {source!r}"
+        )
+    if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= _RANKINGS_MAX_LIMIT):
+        raise ValueError(f"limit must be an integer between 1 and {_RANKINGS_MAX_LIMIT}, got {limit!r}")
+    if src_key == "github_new" and limit > _GITHUB_NEW_MAX_LIMIT:
+        raise ValueError(
+            f"limit must be at most {_GITHUB_NEW_MAX_LIMIT} for source='github_new', got {limit!r}"
+        )
+    cleaned_query = str(query).strip() or None if query is not None else None
+    getter = fetch_json if fetch_json is not None else http_get_json
+    poster = post_json if post_json is not None else http_post_json
+    text_getter = fetch_text if fetch_text is not None else http_get_text
+    fetched_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    fetched_at = fetched_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    windows: dict[str, dict[str, str | None]] | None = None
+    source_generated_at: str | None = None
+    if src_key == "pypi":
+        rows, total_matched, truncated, as_of, source_date, source_generated_at, urls, warnings, windows = (
+            _fetch_rankings_pypi(cleaned_query, limit, getter)
+        )
+    elif src_key == "npm":
+        rows, total_matched, truncated, as_of, source_date, urls, warnings = _fetch_rankings_npm(
+            cleaned_query, limit, getter
+        )
+    elif src_key == "vscode":
+        rows, total_matched, truncated, as_of, source_date, urls, warnings = _fetch_rankings_vscode(
+            cleaned_query, limit, poster
+        )
+    elif src_key in ("homebrew_cask", "homebrew_formula"):
+        rows, total_matched, truncated, as_of, source_date, urls, warnings, windows = _fetch_rankings_homebrew(
+            src_key, cleaned_query, limit, getter
+        )
+    elif src_key == "github_trending":
+        rows, total_matched, truncated, as_of, source_date, urls, warnings = _fetch_rankings_github_trending(
+            cleaned_query, limit, text_getter
+        )
+    elif src_key == "github_new":
+        gh_getter = fetch_json if fetch_json is not None else github_public_json
+        rows, total_matched, truncated, as_of, source_date, urls, warnings = _fetch_rankings_github_new(
+            cleaned_query, limit, fetched_dt.date(), gh_getter
+        )
+    else:
+        rows, total_matched, truncated, as_of, source_date, urls, warnings = _fetch_rankings_huggingface(
+            cleaned_query, limit, getter
+        )
+
+    publisher = _RANKINGS_PUBLISHERS[src_key]
+    src_identity = "derived" if src_key == "pypi" else "official_data"
+    src_detail = "third_party_derived" if src_key == "pypi" else "official_data"
+    src_as_of_basis = "observation_date" if as_of else "request_date"
+    sources = [
+        _make_source(
+            identifier=f"rankings:{src_key}:{cleaned_query or 'all'}:{as_of or fetched_at[:10]}",
+            publisher=publisher,
+            title=f"{publisher} rankings" + (f" ({cleaned_query})" if cleaned_query else ""),
+            as_of=as_of or fetched_at[:10],
+            url=urls[0],
+            as_of_basis=src_as_of_basis,
+            identity=src_identity,
+            detail=src_detail,
+        )
+    ]
+    result: dict[str, Any] = {
+        "_sources": sources,
+        "ok": True,
+        "status": "ok",
+        "ranking_source": src_key,
+        "provider": publisher,
+        "query": cleaned_query,
+        "limit": limit,
+        "fetched_at": fetched_at,
+        "as_of": as_of,
+        "source_date": source_date,
+        "total_matched": total_matched,
+        "truncated": bool(truncated),
+        "source_urls": urls,
+        "warnings": warnings,
+        "reading": get_reading(_RANKINGS_READING_KEYS[src_key]),
+        "rows": rows,
+    }
+    if source_generated_at is not None:
+        result["source_generated_at"] = source_generated_at
+    if windows is not None:
+        result["windows"] = windows
+    return result
 
 
 def _fetch_npm_daily_range(
@@ -352,7 +889,7 @@ def _fetch_pypi_clickhouse_daily_range(
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             continue
         day = str(row[0] or "").strip()
-        count = _parse_int_count(row[1])
+        count = parse_comma_int(row[1])
         if not day or count is None:
             continue
         if start_iso <= day <= end_iso:
@@ -715,7 +1252,7 @@ def fetch_pypi_download_breakdown(
             if not isinstance(row, (list, tuple)) or len(row) < 3:
                 continue
             val = str(row[0] if row[0] is not None else "").strip() or "unknown"
-            count = _parse_int_count(row[1])
+            count = parse_comma_int(row[1])
             if count is None:
                 continue
             totals[val] += count
@@ -1405,6 +1942,58 @@ def github_repo_stats(
             "ok": False,
             "status": "error",
             "source": "dalton_dev_ecosystem:github",
+            **make_error("upstream_error", str(exc)),
+        }
+
+
+@mcp.tool()
+def ecosystem_rankings(
+    source: str,
+    query: str | None = None,
+    limit: int = _RANKINGS_DEFAULT_LIMIT,
+) -> _RecordsOut:
+    """Fetch public developer ecosystem rankings and trending lists (anonymous HTTPS).
+
+    Stateless, keyless snapshots (`limit` 1..200; `'github_new'` max 100, anonymous
+    10 req/min, 1 request per call). `query` is required for `'npm'`.
+
+    Args:
+        source: `'pypi'`, `'npm'`, `'vscode'`, `'homebrew_cask'`, `'homebrew_formula'`,
+            `'huggingface'`, `'github_trending'` (weekly), or `'github_new'` (90d).
+        query: Filter (`pypi`/Homebrew name; `github_trending` name/desc, not language)
+            or search text (`npm`/`vscode`/`huggingface`/`github_new`).
+        limit: Max rows to return (1..200; max 100 for `'github_new'`, default 50).
+
+    Returns:
+        dict: `{data, count, source, ranking_source, query, limit, fetched_at, as_of,
+            source_date, total_matched, truncated, source_urls, warnings, reading,
+            _sources}`. Each row has `rank`, `name`, and source metrics.
+            Error: `{ok: false, error, detail}`.
+    """
+    try:
+        res = fetch_ecosystem_rankings(source=source, query=query, limit=limit)
+        rows = res.pop("rows")
+        env = make_response(
+            data=rows,
+            source=f"dalton_dev_ecosystem:{res['ranking_source']}",
+            count=len(rows),
+            truncated=res["truncated"],
+        )
+        return {**res, **env}
+    except UpstreamHttpError as exc:
+        return _error_envelope_from_http(exc, f"dalton_dev_ecosystem:{source}")
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "source": f"dalton_dev_ecosystem:{source}",
+            **make_error("invalid_argument", str(exc)),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": "error",
+            "source": f"dalton_dev_ecosystem:{source}",
             **make_error("upstream_error", str(exc)),
         }
 

@@ -24,6 +24,21 @@ _DOWNLOAD_LIMITS: tuple[str, ...] = (
     "是否领先公司业绩没有经过回测，适合当线索，与产品、客户或公司披露互相印证。",
 )
 
+# A break day mixes both definitions, so any window that contains it is not comparable.
+KNOWN_BREAKS: tuple[dict[str, str], ...] = (
+    {
+        "source": "pypi",
+        "date": "2026-08-24",
+        "warning": (
+            "PyPI 从 2026-08-24 起不再把元数据请求计入下载（官方估计此前约占 40%），之后的数字更低也更准确。"
+            "跨这一天比较会低估增长；各包受影响程度不同，份额也不可比。"
+            "说明：https://blog.pypi.org/posts/2026-08-31-download-counts/"
+        ),
+    },
+)
+
+_PYPI_BREAK_DATES = "、".join(item["date"] for item in KNOWN_BREAKS if item["source"] == "pypi")
+
 READING_GUIDE: dict[str, dict[str, Any]] = {
     "npm_downloads": {
         "reflects": _DOWNLOAD_REFLECTS,
@@ -98,20 +113,55 @@ READING_GUIDE: dict[str, dict[str, Any]] = {
             "top_asset_share_pct 是下载最多的附件占所列全部发布下载量的比例。占比高可能是自动化程序在反复下载，也可能只是主力平台或文件很少，对比其他版本里同一平台的附件可以帮助分辨。",
         ),
     },
-}
-
-# A break day mixes both definitions, so any window that contains it is not comparable.
-KNOWN_BREAKS: tuple[dict[str, str], ...] = (
-    {
-        "source": "pypi",
-        "date": "2026-08-24",
-        "warning": (
-            "PyPI 从 2026-08-24 起不再把元数据请求计入下载（官方估计此前约占 40%），之后的数字更低也更准确。"
-            "跨这一天比较会低估增长；各包受影响程度不同，份额也不可比。"
-            "说明：https://blog.pypi.org/posts/2026-08-31-download-counts/"
+    "rankings_pypi": {
+        "reflects": "第三方每月整理一次的 PyPI 上一自然月前 15,000 个包下载榜。",
+        "value": "每月更新一次，看相对同类和连续几个月的变化，适合追踪名次变化和持续性。",
+        "limits": (
+            "榜单多为间接依赖，不能直接当成终端用户选型。",
+            f"{_PYPI_BREAK_DATES} 起官方不再计入元数据请求，跨该日期的下载量不可直接比较。",
         ),
     },
-)
+    "rankings_npm": {
+        "reflects": "npm 按查询词返回的相关包及周 / 月下载。",
+        "value": "看相对同类和连续几周的变化。适合在给定主题下发现活跃候选包。",
+        "limits": (
+            "搜索结果按相关性和热度返回，不是全站榜。",
+            "下载含自动化构建和测试，不能换算成用户数。",
+        ),
+    },
+    "rankings_vscode": {
+        "reflects": "VS Code 扩展市场始终按累计安装量排序的列表。",
+        "value": "看相对同类和连续几周的变化。installs 为累计安装，update_count 为累计更新，download_count 为下载次数。",
+        "limits": (
+            "安装数是累计值，更新会影响近月增速。",
+            "只反映 VS Code 这一个编辑器，不含其他编辑器。",
+        ),
+    },
+    "rankings_homebrew": {
+        "reflects": "Homebrew 官方按 30 天安装量排名的榜单。",
+        "value": "看相对同类和连续几周的变化。90 天和 365 天数字包含 30 天，可对照近期是否加速。",
+        "limits": (
+            "安装次数含升级和重装，发版会推高；公式榜（formula）含作为依赖被连带安装的部分。",
+            "只反映 Mac 和 Linux 上用 Homebrew 的人，不含 Windows。",
+        ),
+    },
+    "rankings_huggingface": {
+        "reflects": "Hugging Face 公开模型按热度分排序的列表，downloads_30d 为近 30 天下载量。",
+        "value": "看相对同类和连续几周的变化。热度分反映近期关注，适合发现新升温的模型。",
+        "limits": (
+            "下载含自动化拉取，不能直接等同于真实部署量。",
+            "接口不返回全站总数和统计截止日期，截断判断偏保守。",
+        ),
+    },
+    "rankings_github": {
+        "reflects": "GitHub 官方本周趋势榜（约 25 条，在其中按关键词筛）或近 90 天新建仓库按总星数排序的新仓库榜。",
+        "value": "看相对同类和连续几周的变化。适合发现新出现的开源项目，增星的逐日历史用 github_repo_stats 查。",
+        "limits": (
+            "星标反映关注，与实际使用是两回事。",
+            "短期猛增常来自单条新闻或推广，要看连续几周和同类对比。",
+        ),
+    },
+}
 
 
 def get_reading(key: str) -> dict[str, Any]:

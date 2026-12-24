@@ -1,4 +1,5 @@
-"""Shared HTTP/date helpers, anonymous GitHub API fetch, star-history parsing, and velocity math.
+"""Shared HTTP/date helpers, anonymous GitHub API fetch, GitHub Trending HTML parsing,
+star-history parsing, and velocity math.
 
 Used by `dalton_dev_ecosystem_mcp_server.py` (anonymous HTTPS only) and the
 AI-finance daily scripts under `scripts/dalton/ai_finance/` (which pass their own fetch function).
@@ -6,6 +7,7 @@ AI-finance daily scripts under `scripts/dalton/ai_finance/` (which pass their ow
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 import time
@@ -66,23 +68,26 @@ def validate_iso_date(value: str, *, today: date) -> date:
     return parsed
 
 
-def http_get_json(
+def _http_request_bytes(
     url: str,
     *,
+    method: str = "GET",
+    data: bytes | None = None,
     headers: Mapping[str, str] | None = None,
     timeout: float = _DEFAULT_TIMEOUT_S,
-) -> Any:
-    """Fetch JSON over anonymous HTTPS and classify 429 / 403 rate-limit responses."""
+    accept: str = "application/json",
+) -> bytes:
+    """Fetch raw bytes over anonymous HTTPS and classify 429 / 403 rate-limit responses."""
     if not url.startswith("https://"):
         raise ValueError("Only HTTPS official endpoints are permitted")
     deadline = time.monotonic() + float(timeout)
     req_headers = {
         "User-Agent": "DaltonDevEcosystem/0.1",
-        "Accept": "application/json",
+        "Accept": accept,
     }
     if headers:
         req_headers.update(headers)
-    req = Request(url, headers=req_headers, method="GET")
+    req = Request(url, data=data, headers=req_headers, method=method)
     try:
         with urlopen(req, timeout=float(timeout)) as resp:
             chunks: list[bytes] = []
@@ -95,9 +100,11 @@ def http_get_json(
                     break
                 total += len(chunk)
                 if total > _MAX_RESPONSE_BYTES:
-                    raise ValueError("Response exceeded maximum allowed size")
+                    raise RuntimeError(
+                        f"Upstream response from {url} exceeded maximum allowed size ({_MAX_RESPONSE_BYTES} bytes)"
+                    )
                 chunks.append(chunk)
-            return json.loads(b"".join(chunks).decode("utf-8"))
+            return b"".join(chunks)
     except urllib.error.HTTPError as exc:
         body = ""
         try:
@@ -121,6 +128,153 @@ def http_get_json(
             retry_after=retry_after,
             rate_limited=is_rate_limit,
         ) from exc
+
+
+def _http_request_json(
+    url: str,
+    *,
+    method: str = "GET",
+    data: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_S,
+) -> Any:
+    """Fetch JSON over anonymous HTTPS and classify 429 / 403 rate-limit responses."""
+    raw = _http_request_bytes(
+        url,
+        method=method,
+        data=data,
+        headers=headers,
+        timeout=timeout,
+        accept="application/json",
+    )
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise RuntimeError(f"Non-JSON response from {url}: {exc}") from exc
+
+
+def http_get_text(
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_S,
+) -> str:
+    """GET UTF-8 text/HTML over anonymous HTTPS with shared size cap and rate-limit handling."""
+    raw = _http_request_bytes(
+        url,
+        method="GET",
+        headers=headers,
+        timeout=timeout,
+        accept="text/html,application/xhtml+xml,*/*;q=0.8",
+    )
+    return raw.decode("utf-8", errors="replace")
+
+
+_TRENDING_ARTICLE_RE = re.compile(r'<article\s+class="Box-row">(.*?)</article>', re.DOTALL)
+_TRENDING_REPO_RE = re.compile(r'<h2[^>]*>.*?<a[^>]*href="/([^"/]+/[^"/]+)"', re.DOTALL)
+_TRENDING_DESC_RE = re.compile(r'<p\s+class="col-9[^"]*"[^>]*>(.*?)</p>', re.DOTALL)
+_TRENDING_LANG_RE = re.compile(r'itemprop="programmingLanguage"[^>]*>([^<]+)<')
+_TRENDING_STARS_RE = re.compile(r'href="/[^"]+/stargazers"[^>]*>(.*?)</a>', re.DOTALL)
+_TRENDING_STATS_SPAN_RE = re.compile(r'<span[^>]*class="[^"]*float-sm-right[^"]*"[^>]*>(.*?)</span>', re.DOTALL)
+_TRENDING_GAINED_RE = re.compile(r"([\d,]+)\s+stars?\s+this\s+week", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def parse_comma_int(raw: Any) -> int | None:
+    """Parse an integer or comma-grouped integer string; return None otherwise."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = raw.replace(",", "").strip()
+        if not raw:
+            return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _strip_html_text(fragment: str) -> str:
+    return " ".join(html_lib.unescape(_HTML_TAG_RE.sub("", fragment)).split())
+
+
+def parse_github_trending_html(page_html: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse GitHub Trending weekly HTML into ``(rows, warnings)``.
+
+    Preserves each card's original page position as ``rank`` and only extracts
+    weekly star gains from the ``float-sm-right`` stats element. Raises
+    ``RuntimeError`` when the page structure no longer matches.
+    """
+    articles = _TRENDING_ARTICLE_RE.findall(page_html or "")
+    if not articles:
+        raise RuntimeError(
+            'GitHub Trending page structure changed: no repository rows found (<article class="Box-row">)'
+        )
+    rows: list[dict[str, Any]] = []
+    skipped = 0
+    for pos, article in enumerate(articles, start=1):
+        repo_match = _TRENDING_REPO_RE.search(article)
+        if not repo_match:
+            skipped += 1
+            continue
+        full_name = repo_match.group(1).strip()
+        if not _REPO_RE.fullmatch(full_name):
+            skipped += 1
+            continue
+        desc_match = _TRENDING_DESC_RE.search(article)
+        lang_match = _TRENDING_LANG_RE.search(article)
+        stars_match = _TRENDING_STARS_RE.search(article)
+        stats_span_match = _TRENDING_STATS_SPAN_RE.search(article)
+        gained_match = (
+            _TRENDING_GAINED_RE.search(_strip_html_text(stats_span_match.group(1)))
+            if stats_span_match
+            else None
+        )
+        stars_text = _strip_html_text(stars_match.group(1)) if stars_match else None
+        rows.append(
+            {
+                "rank": pos,
+                "name": full_name,
+                "description": _strip_html_text(desc_match.group(1)) if desc_match else "",
+                "language": html_lib.unescape(lang_match.group(1)).strip() if lang_match else None,
+                "stars": parse_comma_int(stars_text),
+                "stars_this_week": parse_comma_int(gained_match.group(1)) if gained_match else None,
+                "url": f"https://github.com/{full_name}",
+            }
+        )
+    if not rows:
+        raise RuntimeError(
+            "GitHub Trending page structure changed: failed to parse any repository entries"
+        )
+    warnings: list[str] = []
+    if skipped:
+        warnings.append(f"GitHub Trending: skipped {skipped} card(s) that could not be parsed.")
+    return rows, warnings
+
+
+def http_get_json(
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_S,
+) -> Any:
+    """GET JSON over anonymous HTTPS and classify 429 / 403 rate-limit responses."""
+    return _http_request_json(url, method="GET", headers=headers, timeout=timeout)
+
+
+def http_post_json(
+    url: str,
+    body: Any,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_S,
+) -> Any:
+    """POST JSON over anonymous HTTPS and classify 429 / 403 rate-limit responses."""
+    payload = json.dumps(body).encode("utf-8")
+    post_headers: dict[str, str] = {"Content-Type": "application/json"}
+    if headers:
+        post_headers.update(headers)
+    return _http_request_json(url, method="POST", data=payload, headers=post_headers, timeout=timeout)
 
 
 def github_public_json(endpoint: str) -> Any:

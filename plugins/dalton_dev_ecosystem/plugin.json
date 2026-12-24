@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dalton-dev-ecosystem",
-  "version": "0.2.0",
-  "description": "Public keyless developer ecosystem metrics: npm and PyPI downloads (incl. 2017+ ClickHouse PyPI history), PyPI/npm breakdowns, Homebrew/Docker/Conda/GitHub release channel stats, and GitHub star history.",
+  "version": "0.3.0",
+  "description": "Public keyless developer ecosystem metrics: npm and PyPI downloads (incl. 2017+ ClickHouse PyPI history), PyPI/npm breakdowns, Homebrew/Docker/Conda/GitHub release channel stats, GitHub star history, and public rankings/trending lists.",
   "author": {
     "name": "Dalton"
   },
@@ -11,10 +11,10 @@
     "ai.langalpha": {
       "servers": {
         "dalton_dev_ecosystem": {
-          "description": "Public keyless developer ecosystem data (anonymous HTTPS): npm/PyPI downloads (with 2017+ ClickHouse PyPI history and 28d/YoY metrics), PyPI breakdowns (installer/system/country/version), npm per-version breakdown, Homebrew/Docker/Conda/GitHub release download stats, and GitHub star history and recent releases.",
+          "description": "Public keyless developer ecosystem data (anonymous HTTPS): npm/PyPI downloads (with 2017+ ClickHouse PyPI history and 28d/YoY metrics), PyPI breakdowns (installer/system/country/version), npm per-version breakdown, Homebrew/Docker/Conda/GitHub release download stats, GitHub star history and recent releases, and public rankings across PyPI, npm, VS Code, Homebrew, Hugging Face, and GitHub.",
           "tool_exposure_mode": "summary",
           "tool_word": "market_data",
-          "instruction": "Pick `package_downloads` for npm/PyPI time series and batch share, `pypi_download_breakdown` for PyPI installer/system/country/version splits, `npm_version_downloads` for npm platform-suffix version splits, `install_channel_stats` for Homebrew/Docker Hub/Conda/GitHub release downloads, and `github_repo_stats` for GitHub star history and recent releases. Each response carries `reading` (what the numbers reflect, what they are useful for, their limits) and `warnings` (definition changes, gaps): use both when interpreting. Changes relative to peers say more than absolute counts, which automation inflates; stars show attention, not use. When concluding that adoption or competition has shifted, say what supports it (another channel, product or customer evidence) and which limits matter. Counts do not convert into users or revenue."
+          "instruction": "Pick `package_downloads` for npm/PyPI time series and batch share, `pypi_download_breakdown` for PyPI installer/system/country/version splits, `npm_version_downloads` for npm platform-suffix version splits, `install_channel_stats` for Homebrew/Docker Hub/Conda/GitHub release downloads, `github_repo_stats` for GitHub star history and recent releases, and `ecosystem_rankings` for stateless public rankings/trending snapshots (PyPI, npm, VS Code, Homebrew, Hugging Face, GitHub weekly trending, and newly created GitHub repos). Each response carries `reading` (what the numbers reflect, what they are useful for, their limits) and `warnings` (definition changes, gaps): use both when interpreting. Changes relative to peers say more than absolute counts, which automation inflates; stars show attention, not use. When concluding that adoption or competition has shifted, say what supports it (another channel, product or customer evidence) and which limits matter. Counts do not convert into users or revenue."
         }
       }
     },

@@ -900,3 +900,625 @@ def test_every_tool_returns_matching_reading_guide(monkeypatch: pytest.MonkeyPat
     for out in (out_pkg, out_bd, out_nv, out_ic, out_gh):
         assert "caveats" not in out
         assert set(out["reading"].keys()) == {"reflects", "value", "limits"}
+
+
+def test_ecosystem_rankings_pypi_filter_rank_and_break_warning() -> None:
+    payload = {
+        "last_update": "2026-12-01 06:58:41",
+        "rows": [
+            {"download_count": 2441414355, "project": "boto3"},
+            {"download_count": 1960895939, "project": "packaging"},
+            {"download_count": 836336898, "project": "httpx"},
+            {"download_count": 500000000, "project": "aiohttp"},
+        ],
+    }
+    res_all = srv.fetch_ecosystem_rankings(
+        "pypi", limit=2, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: payload)
+    )
+    assert res_all["ranking_source"] == "pypi"
+    assert res_all["fetched_at"] == "2026-12-23T14:00:00Z"
+    assert res_all["as_of"] == "2026-11-30"
+    assert res_all["source_date"] == "2026-11-01..2026-11-30"
+    assert res_all["source_generated_at"] == "2026-12-01 06:58:41"
+    assert res_all["windows"] == {"month": {"start_date": "2026-11-01", "end_date": "2026-11-30"}}
+    assert res_all["_sources"][0]["identity"] == "derived"
+    assert res_all["_sources"][0]["detail"] == "third_party_derived"
+    assert res_all["_sources"][0]["as_of_basis"] == "observation_date"
+    assert res_all["total_matched"] == 4
+    assert res_all["truncated"] is True
+    assert [r["rank"] for r in res_all["rows"]] == [1, 2]
+    assert res_all["rows"][0] == {"rank": 1, "name": "boto3", "downloads_month": 2441414355}
+    assert res_all["warnings"] == []
+    assert res_all["reading"] == rg.get_reading("rankings_pypi")
+    assert "连续几周" not in res_all["reading"]["value"]
+    assert "连续几个月" in res_all["reading"]["value"]
+
+    res_filtered = srv.fetch_ecosystem_rankings(
+        "pypi", query="HTTP", limit=10, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: payload)
+    )
+    assert res_filtered["total_matched"] == 2
+    assert res_filtered["truncated"] is False
+    assert [(r["rank"], r["name"]) for r in res_filtered["rows"]] == [(3, "httpx"), (4, "aiohttp")]
+
+    # September 1 dump covers previous calendar month (2026-08-01..2026-08-31), crossing 2026-08-24.
+    crossing = srv.fetch_ecosystem_rankings(
+        "pypi",
+        now=FIXED_NOW,
+        fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: {"last_update": "2026-09-01 06:58:00", "rows": payload["rows"]}),
+    )
+    assert crossing["source_date"] == "2026-08-01..2026-08-31"
+    assert any("2026-08-24" in w for w in crossing["warnings"])
+
+
+def test_ecosystem_rankings_npm_shape_and_optional_dependents() -> None:
+    seen: list[str] = []
+    payload = {
+        "total": 220294,
+        "time": "2026-12-24T07:35:52.114Z",
+        "objects": [
+            {
+                "downloads": {"weekly": 3155308, "monthly": 11106099},
+                "dependents": 2,
+                "searchScore": 291.2032,
+                "package": {
+                    "name": "@scalar/agent-chat",
+                    "version": "0.12.69",
+                    "date": "2026-12-18T13:04:19.444Z",
+                    "description": "Agent chat components",
+                    "links": {"npm": "https://www.npmjs.com/package/@scalar/agent-chat"},
+                },
+            },
+            {
+                "downloads": {"weekly": 100, "monthly": 400},
+                "searchScore": 12.5,
+                "package": {
+                    "name": "tiny-agent",
+                    "version": "0.1.0",
+                    "date": "2026-12-01T00:00:00.000Z",
+                    "description": "",
+                    "links": {},
+                },
+            },
+        ],
+    }
+
+    def fake_get(url: str) -> dict[str, object]:
+        seen.append(url)
+        return payload
+
+    res = srv.fetch_ecosystem_rankings("npm", query="agent", limit=2, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=fake_get))
+    qs = parse_qs(urlparse(seen[0]).query)
+    assert qs["text"] == ["agent"]
+    assert qs["size"] == ["2"]
+    assert res["total_matched"] == 220294
+    assert res["truncated"] is True
+    assert res["as_of"] is None
+    assert res["source_date"] is None
+    assert res["_sources"][0]["as_of_basis"] == "request_date"
+    assert res["_sources"][0]["as_of"] == "2026-12-23"
+    assert res["rows"][0]["downloads_weekly"] == 3155308
+    assert res["rows"][0]["downloads_monthly"] == 11106099
+    assert res["rows"][0]["dependents"] == 2
+    assert res["rows"][0]["latest_published_at"] == "2026-12-18T13:04:19.444Z"
+    assert "dependents" not in res["rows"][1]
+    assert res["reading"] == rg.get_reading("rankings_npm")
+
+
+def test_ecosystem_rankings_vscode_empty_and_query_payload() -> None:
+    captured_bodies: list[dict[str, object]] = []
+
+    def fake_post(url: str, body: dict[str, object], *, headers: dict[str, str] | None = None) -> dict[str, object]:
+        assert url == srv._VSCODE_QUERY_URL
+        assert headers is not None and "api-version=3.0-preview.1" in headers["Accept"]
+        captured_bodies.append(body)
+        return {
+            "results": [
+                {
+                    "extensions": [
+                        {
+                            "publisher": {"publisherName": "ms-python"},
+                            "extensionName": "python",
+                            "displayName": "Python",
+                            "shortDescription": "Python language support",
+                            "lastUpdated": "2026-12-17T11:12:47.69Z",
+                            "publishedDate": "2016-01-21T00:00:00Z",
+                            "versions": [{"version": "2026.15.2026121701"}],
+                            "statistics": [
+                                {"statisticName": "install", "value": 250212035.0},
+                                {"statisticName": "updateCount", "value": 1267069616.0},
+                                {"statisticName": "downloadCount", "value": 3681653.0},
+                                {"statisticName": "trendingdaily", "value": 0.00090367},
+                                {"statisticName": "trendingweekly", "value": 0.2459169},
+                                {"statisticName": "trendingmonthly", "value": 1.3749522},
+                                {"statisticName": "averagerating", "value": 4.2156},
+                                {"statisticName": "ratingcount", "value": 640.0},
+                            ],
+                        }
+                    ],
+                    "resultMetadata": [
+                        {"metadataType": "ResultCount", "metadataItems": [{"name": "TotalCount", "count": 132220}]}
+                    ],
+                }
+            ]
+        }
+
+    res_empty = srv.fetch_ecosystem_rankings("vscode", limit=1, now=FIXED_NOW, post_json=create_autospec(srv.http_post_json, side_effect=fake_post))
+    criteria_empty = captured_bodies[0]["filters"][0]["criteria"]  # type: ignore[index]
+    assert all(c["filterType"] != 10 for c in criteria_empty)
+    assert captured_bodies[0]["filters"][0]["sortBy"] == 4  # type: ignore[index]
+    assert res_empty["total_matched"] == 132220
+    assert res_empty["truncated"] is True
+    row0 = res_empty["rows"][0]
+    assert row0["rank"] == 1
+    assert row0["name"] == "ms-python.python"
+    assert row0["version"] == "2026.15.2026121701"
+    assert row0["installs"] == 250212035
+    assert row0["trending_monthly"] == 1.3749522
+    assert row0["rating_count"] == 640
+    assert res_empty["source_date"] is None
+    assert res_empty["reading"] == rg.get_reading("rankings_vscode")
+
+    srv.fetch_ecosystem_rankings("vscode", query="copilot", limit=5, now=FIXED_NOW, post_json=create_autospec(srv.http_post_json, side_effect=fake_post))
+    criteria_q = captured_bodies[1]["filters"][0]["criteria"]  # type: ignore[index]
+    assert {"filterType": 10, "value": "copilot"} in criteria_q
+
+
+def test_ecosystem_rankings_homebrew_cask_and_formula_merge_windows() -> None:
+    def fake_cask(url: str) -> dict[str, object]:
+        if "/30d.json" in url:
+            return {
+                "start_date": "2026-11-24",
+                "end_date": "2026-12-24",
+                "items": [
+                    {"number": 1, "cask": "codex", "count": "515,884", "percent": "8.82"},
+                    {"number": 2, "cask": "claude-code", "count": "292,755", "percent": "5"},
+                ],
+            }
+        if "/90d.json" in url:
+            return {
+                "start_date": "2026-09-25",
+                "end_date": "2026-12-24",
+                "items": [
+                    {"number": 1, "cask": "codex", "count": "1,283,055", "percent": "11.25"},
+                    {"number": 2, "cask": "claude-code", "count": "442,601", "percent": "3.88"},
+                ],
+            }
+        return {
+            "start_date": "2025-12-24",
+            "end_date": "2026-12-24",
+            "items": [{"number": 1, "cask": "codex", "count": "2,002,681", "percent": "6.44"}],
+        }
+
+    cask = srv.fetch_ecosystem_rankings(
+        "homebrew_cask", query="code", limit=10, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=fake_cask)
+    )
+    assert cask["total_matched"] == 2
+    assert cask["truncated"] is False
+    assert cask["source_date"] == "2026-12-24"
+    assert cask["windows"]["30d"] == {"start_date": "2026-11-24", "end_date": "2026-12-24"}
+    assert cask["rows"][0] == {
+        "rank": 1,
+        "name": "codex",
+        "installs_30d": 515884,
+        "installs_90d": 1283055,
+        "installs_365d": 2002681,
+        "percent_30d": 8.82,
+    }
+    assert cask["rows"][1]["installs_365d"] is None
+    assert cask["reading"] == rg.get_reading("rankings_homebrew")
+
+    def fake_formula(url: str) -> dict[str, object]:
+        assert "/analytics/install/" in url
+        count = "611,685" if "/30d.json" in url else ("1,647,494" if "/90d.json" in url else "5,574,145")
+        return {
+            "start_date": "2026-11-24",
+            "end_date": "2026-12-24",
+            "items": [
+                {"number": 1, "formula": "ca-certificates", "count": count, "percent": "1.85"},
+                {"number": 2, "formula": "openssl@4", "count": "563,124", "percent": "1.71"},
+            ],
+        }
+
+    formula = srv.fetch_ecosystem_rankings(
+        "homebrew_formula", query="ssl", limit=5, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=fake_formula)
+    )
+    assert [(r["rank"], r["name"]) for r in formula["rows"]] == [(2, "openssl@4")]
+    assert formula["reading"] == rg.get_reading("rankings_homebrew")
+
+
+def test_ecosystem_rankings_huggingface_shape_and_search() -> None:
+    seen: list[str] = []
+    payload = [
+        {
+            "id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+            "likes": 2577,
+            "trendingScore": 2209,
+            "downloads": 34632,
+            "pipeline_tag": "image-text-to-text",
+            "library_name": "transformers",
+            "createdAt": "2026-12-16T13:29:19.000Z",
+        },
+        {
+            "modelId": "meta-models/Muse-Glimmer-1.5-30B",
+            "likes": 1698,
+            "trendingScore": 1426,
+            "downloads": 45627,
+            "pipeline_tag": "image-text-to-text",
+            "createdAt": "2026-12-10T21:32:05.000Z",
+        },
+    ]
+
+    def fake_get(url: str) -> list[dict[str, object]]:
+        seen.append(url)
+        return payload
+
+    res = srv.fetch_ecosystem_rankings("huggingface", query="qwen", limit=2, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=fake_get))
+    qs = parse_qs(urlparse(seen[0]).query)
+    assert qs["sort"] == ["trendingScore"]
+    assert qs["direction"] == ["-1"]
+    assert qs["limit"] == ["2"]
+    assert qs["search"] == ["qwen"]
+    assert res["total_matched"] is None
+    assert res["truncated"] is True
+    assert res["rows"][0]["downloads_30d"] == 34632
+    assert "downloads" not in res["rows"][0]
+    assert res["rows"][0]["trending_score"] == 2209
+    assert res["rows"][0]["pipeline_tag"] == "image-text-to-text"
+    assert res["rows"][1]["name"] == "meta-models/Muse-Glimmer-1.5-30B"
+    assert res["reading"] == rg.get_reading("rankings_huggingface")
+
+
+def test_ecosystem_rankings_validation_empty_and_upstream_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Parameter validation
+    bad_src = srv.ecosystem_rankings(source="unknown")
+    assert bad_src["ok"] is False and bad_src["error"] == "invalid_argument"
+
+    missing_q = srv.ecosystem_rankings(source="npm", query="   ")
+    assert missing_q["ok"] is False and missing_q["error"] == "invalid_argument"
+
+    for bad_limit in (0, -5, 201, True, "10"):
+        out = srv.ecosystem_rankings(source="pypi", limit=bad_limit)  # type: ignore[arg-type]
+        assert out["ok"] is False and out["error"] == "invalid_argument"
+
+    # Empty results across every source
+    empty_pypi = srv.fetch_ecosystem_rankings(
+        "pypi", query="zzz-no-match", now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: {"last_update": "2026-12-01 00:00:00", "rows": []})
+    )
+    empty_npm = srv.fetch_ecosystem_rankings(
+        "npm", query="zzz-no-match", now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: {"total": 0, "time": "2026-12-24T00:00:00Z", "objects": []})
+    )
+    empty_vs = srv.fetch_ecosystem_rankings(
+        "vscode",
+        query="zzz-no-match",
+        now=FIXED_NOW,
+        post_json=create_autospec(srv.http_post_json, side_effect=lambda _u, _b, headers=None: {"results": [{"extensions": [], "resultMetadata": [{"metadataType": "ResultCount", "metadataItems": [{"name": "TotalCount", "count": 0}]}]}]}),
+    )
+    empty_hb = srv.fetch_ecosystem_rankings(
+        "homebrew_cask", query="zzz-no-match", now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: {"start_date": "2026-11-24", "end_date": "2026-12-24", "items": []})
+    )
+    empty_hf = srv.fetch_ecosystem_rankings(
+        "huggingface", query="zzz-no-match", limit=10, now=FIXED_NOW, fetch_json=create_autospec(srv.http_get_json, side_effect=lambda _u: [])
+    )
+    for out in (empty_pypi, empty_npm, empty_vs, empty_hb, empty_hf):
+        assert out["rows"] == []
+        assert out["truncated"] is False
+        assert "看相对同类和连续" in out["reading"]["value"]
+
+    # Upstream 429 and 5xx envelopes
+    def fake_429(_url: str) -> dict[str, object]:
+        raise gc.UpstreamHttpError(429, "HTTP 429 rate limited", retry_after=9.0, rate_limited=True)
+
+    monkeypatch.setattr(srv, "http_get_json", create_autospec(srv.http_get_json, side_effect=fake_429))
+    err_429 = srv.ecosystem_rankings(source="pypi")
+    assert err_429["ok"] is False
+    assert err_429["error"] == "rate_limited"
+    assert err_429["retry_after_seconds"] == 9
+    assert "_sources" not in err_429
+
+    def fake_503(_url: str, _body: object, *, headers: object = None) -> dict[str, object]:
+        del headers
+        raise gc.UpstreamHttpError(503, "HTTP 503 service unavailable")
+
+    monkeypatch.setattr(srv, "http_post_json", create_autospec(srv.http_post_json, side_effect=fake_503))
+    err_503 = srv.ecosystem_rankings(source="vscode")
+    assert err_503["ok"] is False
+    assert err_503["error"] == "upstream_error"
+    assert "_sources" not in err_503
+
+
+def test_http_post_json_sends_json_and_classifies_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+    orig_urlopen = gc.urlopen
+
+    def fake_open(req: object, timeout: object = None) -> io.BytesIO:
+        del timeout
+        captured["method"] = req.get_method()  # type: ignore[attr-defined]
+        captured["content_type"] = req.get_header("Content-type")  # type: ignore[attr-defined]
+        captured["data"] = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]
+        return io.BytesIO(b'{"ok": true}')
+
+    monkeypatch.setattr(gc, "urlopen", create_autospec(orig_urlopen, side_effect=fake_open))
+    assert gc.http_post_json("https://example.com/q", {"a": 1}) == {"ok": True}
+    assert captured == {"method": "POST", "content_type": "application/json", "data": {"a": 1}}
+
+    def fake_429(_req: object, timeout: object = None) -> io.BytesIO:
+        del timeout
+        raise urllib.error.HTTPError(
+            url="https://example.com/q",
+            code=429,
+            msg="Too Many Requests",
+            hdrs={"Retry-After": "7"},  # type: ignore[arg-type]
+            fp=io.BytesIO(b"slow down"),
+        )
+
+    monkeypatch.setattr(gc, "urlopen", create_autospec(orig_urlopen, side_effect=fake_429))
+    with pytest.raises(gc.UpstreamHttpError) as exc_info:
+        gc.http_post_json("https://example.com/q", {"a": 1})
+    assert exc_info.value.rate_limited is True
+    assert exc_info.value.retry_after == 7.0
+
+
+_RECORDED_TRENDING_HTML = """
+<html><body>
+<article class="Box-row">
+  <h2 class="h3 lh-condensed">
+    <a href="/Leonxlnx/cinetic" class="Link">
+      <span class="text-normal">Leonxlnx /</span> cinetic
+    </a>
+  </h2>
+  <p class="col-9 color-fg-muted my-1 tmp-pr-4">
+    Cinematic launch films &amp; motion design from code (gained 100 stars this week? no).
+  </p>
+  <div class="f6 color-fg-muted mt-2">
+    <span itemprop="programmingLanguage">TypeScript</span>
+    <a href="/Leonxlnx/cinetic/stargazers" class="Link"> 11,890</a>
+    <span class="d-inline-block float-sm-right">9,219 stars this week</span>
+  </div>
+</article>
+<article class="Box-row">
+  <h2>Broken card without repo link</h2>
+</article>
+<article class="Box-row">
+  <h2 class="h3 lh-condensed">
+    <a href="/deepseek-ai/3FS" class="Link">
+      <span class="text-normal">deepseek-ai /</span> 3FS
+    </a>
+  </h2>
+  <p class="col-9 color-fg-muted my-1 tmp-pr-4">100 stars this week mentioned in desc only.</p>
+  <div class="f6 color-fg-muted mt-2">
+    <span itemprop="programmingLanguage">C++</span>
+    <a href="/deepseek-ai/3FS/stargazers" class="Link"> 12,612</a>
+  </div>
+</article>
+</body></html>
+"""
+
+
+def test_ecosystem_rankings_github_trending_parse_filter_and_markup_errors() -> None:
+    seen_urls: list[str] = []
+
+    def fake_text(url: str) -> str:
+        seen_urls.append(url)
+        return _RECORDED_TRENDING_HTML
+
+    res = srv.fetch_ecosystem_rankings("github_trending", limit=10, now=FIXED_NOW, fetch_text=create_autospec(srv.http_get_text, side_effect=fake_text))
+    assert seen_urls == ["https://github.com/trending?since=weekly"]
+    assert res["total_matched"] == 2
+    assert res["truncated"] is False
+    assert res["source_date"] is None
+    assert res["_sources"][0]["as_of_basis"] == "request_date"
+    assert any("skipped 1 card" in w for w in res["warnings"])
+    assert res["rows"][0] == {
+        "rank": 1,
+        "name": "Leonxlnx/cinetic",
+        "description": "Cinematic launch films & motion design from code (gained 100 stars this week? no).",
+        "language": "TypeScript",
+        "stars": 11890,
+        "stars_this_week": 9219,
+        "url": "https://github.com/Leonxlnx/cinetic",
+    }
+    # Original card position (3, skipping broken card #2) preserved, and desc text never leaks into stars_this_week.
+    assert res["rows"][1]["rank"] == 3
+    assert res["rows"][1]["stars_this_week"] is None
+    assert res["rows"][1]["language"] == "C++"
+    assert res["reading"] == rg.get_reading("rankings_github")
+    assert "星标反映关注" in " ".join(res["reading"]["limits"])
+    assert "github_repo_stats" in res["reading"]["value"]
+
+    # Substring query matches name/description, NOT programming language, and keeps original rank.
+    by_desc = srv.fetch_ecosystem_rankings("github_trending", query="launch films", now=FIXED_NOW, fetch_text=create_autospec(srv.http_get_text, side_effect=fake_text))
+    assert [(r["rank"], r["name"]) for r in by_desc["rows"]] == [(1, "Leonxlnx/cinetic")]
+
+    by_name = srv.fetch_ecosystem_rankings("github_trending", query="3fs", now=FIXED_NOW, fetch_text=create_autospec(srv.http_get_text, side_effect=fake_text))
+    assert [(r["rank"], r["name"]) for r in by_name["rows"]] == [(3, "deepseek-ai/3FS")]
+
+    by_lang = srv.fetch_ecosystem_rankings("github_trending", query="TypeScript", now=FIXED_NOW, fetch_text=create_autospec(srv.http_get_text, side_effect=fake_text))
+    assert by_lang["rows"] == []
+    assert by_lang["total_matched"] == 0
+    assert by_lang["truncated"] is False
+
+    # Broken/changed page structure raises RuntimeError (not ValueError).
+    with pytest.raises(RuntimeError, match="page structure changed"):
+        gc.parse_github_trending_html("<html><body><div>New layout</div></body></html>")
+    with pytest.raises(RuntimeError, match="page structure changed"):
+        gc.parse_github_trending_html('<article class="Box-row"><h2>no repo link</h2></article>')
+
+
+def test_ecosystem_rankings_github_new_single_request_and_fields() -> None:
+    seen_endpoints: list[str] = []
+
+    def fake_get(endpoint: str) -> dict[str, object]:
+        seen_endpoints.append(endpoint)
+        return {
+            "total_count": 29163252,
+            "incomplete_results": True,
+            "items": [
+                {
+                    "full_name": "storytold/photocraft",
+                    "description": "PhotoCraft: An open-source photo editor",
+                    "created_at": "2026-09-30T13:37:48Z",
+                    "stargazers_count": 85770,
+                    "language": "Rust",
+                    "topics": ["image-editor", "rust"],
+                    "html_url": "https://github.com/storytold/photocraft",
+                },
+                {
+                    "full_name": "ccch1mneyyy/dsh-Go",
+                    "description": None,
+                    "created_at": "2026-10-25T08:09:52Z",
+                    "stargazers_count": 73538,
+                    "language": "Dart",
+                    "topics": [],
+                },
+            ],
+        }
+
+    res = srv.fetch_ecosystem_rankings(
+        "github_new", query="agent", limit=2, now=FIXED_NOW, fetch_json=create_autospec(srv.github_public_json, side_effect=fake_get)
+    )
+    assert len(seen_endpoints) == 1
+    parsed = urlparse(seen_endpoints[0])
+    assert parsed.path == "search/repositories"
+    qs = parse_qs(parsed.query)
+    expected_cutoff = (FIXED_TODAY - timedelta(days=90)).isoformat()
+    assert qs["q"] == [f"agent created:>{expected_cutoff}"]
+    assert qs["sort"] == ["stars"]
+    assert qs["order"] == ["desc"]
+    assert qs["per_page"] == ["2"]
+    assert res["total_matched"] == 29163252
+    assert res["truncated"] is True
+    assert any("incomplete" in w for w in res["warnings"])
+    assert res["rows"][0] == {
+        "rank": 1,
+        "name": "storytold/photocraft",
+        "description": "PhotoCraft: An open-source photo editor",
+        "created_at": "2026-09-30T13:37:48Z",
+        "stars": 85770,
+        "language": "Rust",
+        "topics": ["image-editor", "rust"],
+        "url": "https://github.com/storytold/photocraft",
+    }
+    assert res["rows"][1]["description"] == ""
+    assert res["rows"][1]["url"] == "https://github.com/ccch1mneyyy/dsh-Go"
+    assert res["reading"] == rg.get_reading("rankings_github")
+
+    # Empty query omits prefix, empty items -> truncated False.
+    empty_seen: list[str] = []
+    empty_res = srv.fetch_ecosystem_rankings(
+        "github_new",
+        limit=10,
+        now=FIXED_NOW,
+        fetch_json=create_autospec(srv.github_public_json, side_effect=lambda ep: empty_seen.append(ep) or {"total_count": 0, "incomplete_results": False, "items": []}),
+    )
+    assert parse_qs(urlparse(empty_seen[0]).query)["q"] == [f"created:>{expected_cutoff}"]
+    assert empty_res["rows"] == []
+    assert empty_res["truncated"] is False
+
+    # incomplete_results=True forces truncated=True even when total_count == len(items).
+    inc_res = srv.fetch_ecosystem_rankings(
+        "github_new",
+        limit=10,
+        now=FIXED_NOW,
+        fetch_json=create_autospec(srv.github_public_json, side_effect=lambda _ep: {
+            "total_count": 1,
+            "incomplete_results": True,
+            "items": [{"full_name": "a/b", "stargazers_count": 5, "created_at": "2026-12-01T00:00:00Z"}],
+        }),
+    )
+    assert inc_res["truncated"] is True
+    assert any("incomplete" in w for w in inc_res["warnings"])
+
+    # github_new caps limit at 100 (invalid_argument at tool boundary).
+    too_big = srv.ecosystem_rankings(source="github_new", limit=101)
+    assert too_big["ok"] is False and too_big["error"] == "invalid_argument"
+    assert "100" in too_big["detail"]
+
+
+def test_ecosystem_rankings_github_rate_limits_and_http_get_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_429_text(_url: str) -> str:
+        raise gc.UpstreamHttpError(429, "HTTP 429 rate limited", retry_after=30.0, rate_limited=True)
+
+    monkeypatch.setattr(srv, "http_get_text", create_autospec(srv.http_get_text, side_effect=fake_429_text))
+    err_tr = srv.ecosystem_rankings(source="github_trending")
+    assert err_tr["ok"] is False
+    assert err_tr["error"] == "rate_limited"
+    assert err_tr["retry_after_seconds"] == 30
+    assert "_sources" not in err_tr
+
+    def fake_403_search(_ep: str) -> dict[str, object]:
+        raise gc.UpstreamHttpError(403, "HTTP 403 rate limit exceeded", retry_after=60.0, rate_limited=True)
+
+    monkeypatch.setattr(srv, "github_public_json", create_autospec(srv.github_public_json, side_effect=fake_403_search))
+    err_new = srv.ecosystem_rankings(source="github_new")
+    assert err_new["ok"] is False
+    assert err_new["error"] == "rate_limited"
+    assert err_new["retry_after_seconds"] == 60
+    assert "_sources" not in err_new
+
+    orig_urlopen = gc.urlopen
+    monkeypatch.setattr(
+        gc,
+        "urlopen",
+        create_autospec(orig_urlopen, side_effect=lambda _req, timeout=None: io.BytesIO(b"<html>ok</html>")),
+    )
+    assert gc.http_get_text("https://github.com/trending?since=weekly") == "<html>ok</html>"
+    with pytest.raises(ValueError, match="HTTPS"):
+        gc.http_get_text("http://example.com/")
+
+
+def test_ecosystem_rankings_tool_entrypoint_success_and_upstream_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_get_text = srv.http_get_text
+    # Tool entrypoint success path
+    monkeypatch.setattr(
+        srv,
+        "http_get_text",
+        create_autospec(orig_get_text, return_value=_RECORDED_TRENDING_HTML),
+    )
+    ok_out = srv.ecosystem_rankings(source="github_trending", limit=1)
+    assert ok_out["ok"] is True
+    assert ok_out["status"] == "ok"
+    assert ok_out["source"] == "dalton_dev_ecosystem:github_trending"
+    assert ok_out["ranking_source"] == "github_trending"
+    assert ok_out["count"] == 1
+    assert len(ok_out["data"]) == 1
+    assert ok_out["truncated"] is True
+    assert ok_out["fetched_at"]
+    assert ok_out["reading"] == rg.get_reading("rankings_github")
+    assert ok_out["_sources"][0]["as_of_basis"] == "request_date"
+
+    # Tool entrypoint upstream_error on changed Trending HTML structure (never invalid_argument)
+    monkeypatch.setattr(
+        srv,
+        "http_get_text",
+        create_autospec(orig_get_text, return_value="<html><body>changed</body></html>"),
+    )
+    bad_html = srv.ecosystem_rankings(source="github_trending")
+    assert bad_html["ok"] is False
+    assert bad_html["error"] == "upstream_error"
+    assert "page structure changed" in bad_html["detail"]
+
+    # Non-JSON response and oversized response raise RuntimeError -> upstream_error
+    orig_urlopen = gc.urlopen
+    monkeypatch.setattr(
+        gc,
+        "urlopen",
+        create_autospec(orig_urlopen, side_effect=lambda _req, timeout=None: io.BytesIO(b"not json")),
+    )
+    with pytest.raises(RuntimeError, match="Non-JSON response"):
+        gc.http_get_json("https://example.com/bad")
+
+    monkeypatch.setattr(
+        gc,
+        "urlopen",
+        create_autospec(
+            orig_urlopen,
+            side_effect=lambda _req, timeout=None: io.BytesIO(b"x" * (gc._MAX_RESPONSE_BYTES + 1)),
+        ),
+    )
+    with pytest.raises(RuntimeError, match="exceeded maximum allowed size"):
+        gc.http_get_json("https://example.com/huge")
+
+    # Shared comma integer helper
+    assert gc.parse_comma_int("1,283,055") == 1283055
+    assert gc.parse_comma_int(True) is None
+    assert gc.parse_comma_int("") is None
