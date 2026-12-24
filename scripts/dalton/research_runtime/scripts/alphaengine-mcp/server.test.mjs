@@ -972,6 +972,13 @@ test('GLM-6) classifyUpstreamError upstreamBody/httpStatus branches, single-acco
   assert.equal(classifyUpstreamError({ httpStatus: 200, upstreamBody: { error: { error_code: 'rate_limited' } } }), 'quota');
   assert.equal(classifyUpstreamError({ httpStatus: 200, upstreamBody: { error: { message: '额度不足' } } }), 'quota');
   assert.equal(classifyUpstreamError({ httpStatus: 200, upstreamBody: { message: '无查看权限或额度已达上限' } }), 'ambiguous_retry');
+  assert.equal(
+    classifyUpstreamError({
+      httpStatus: 200,
+      upstreamBody: { code: 450, msg: '无查看权限或额度已达上限', data: { code: 'REFRESH_LIMIT' }, success: false },
+    }),
+    'quota',
+  );
   assert.equal(classifyUpstreamError({ httpStatus: 400, upstreamBody: { error_code: 'E_BAD_ARGS', message: 'quota_exceeded' } }), 'none');
 
   // Single-account compatibility + corrupt state file degradation
