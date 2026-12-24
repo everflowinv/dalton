@@ -62,7 +62,9 @@ def owner_routes(monkeypatch: pytest.MonkeyPatch):
     from src.server.app.artifacts import comments as comments_app
     from src.server.app.artifacts import records as records_app
     from src.server.database import artifacts as artifacts_db
+    from tests.unit.dalton.shared_document_test_helpers import stub_no_shared_documents
 
+    stub_no_shared_documents(monkeypatch)
     artifact = _artifact()
     monkeypatch.setattr(
         artifacts_db,

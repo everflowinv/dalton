@@ -796,12 +796,16 @@ export const queryKeys = {
     watchlistTierPolicies: () => [...queryKeys.dalton.all, 'watchlist', 'tier-policies'],
     // DALTON-HOOK(personal-integrations): personal calendar & mail OAuth connections and active purges
     personalIntegrations: () => [...queryKeys.dalton.all, 'personal-integrations'],
+    // DALTON-HOOK(shared-file-comments): shared file comments query key scoped by artifact and user
+    sharedFileComments: (artifactId: string, userId?: string | null) =>
+      [...queryKeys.dalton.all, 'shared-file-comments', artifactId, userId ?? 'current'],
   },
   // DALTON-HOOK(monitors): query keys for Dalton Monitors list, detail, artifact lookup, shared documents, and company members
   daltonMonitors: {
     all: ['daltonMonitors'],
     list: () => [...queryKeys.daltonMonitors.all, 'list'],
     detail: (slug: string) => [...queryKeys.daltonMonitors.all, 'detail', slug],
+    publicDetail: (slug: string) => [...queryKeys.daltonMonitors.all, 'public', slug],
     byArtifact: (artifactId: string) => [...queryKeys.daltonMonitors.all, 'byArtifact', artifactId],
     sharedDocuments: () => [...queryKeys.daltonMonitors.all, 'sharedDocuments'],
     sharedDocumentByArtifact: (artifactId: string) => [...queryKeys.daltonMonitors.all, 'sharedDocumentByArtifact', artifactId],

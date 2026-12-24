@@ -440,6 +440,8 @@ async def _read_durable_active_work(user_id: str) -> tuple[int, int, int, int]:
 
     Returns ``(remaining_runs, remaining_tasks, remaining_commands, remaining_computers)``.
     """
+    from src.dalton.shared_comments.agent import count_active_member_comment_runs
+
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -470,10 +472,11 @@ async def _read_durable_active_work(user_id: str) -> tuple[int, int, int, int]:
                 {"u": user_id},
             )
             row = await cur.fetchone()
+        comment_runs = await count_active_member_comment_runs(user_id, conn=conn)
     if not row:
-        return 0, 0, 0, 0
+        return comment_runs, 0, 0, 0
     return (
-        int(row.get("remaining_runs") or 0),
+        int(row.get("remaining_runs") or 0) + comment_runs,
         int(row.get("remaining_tasks") or 0),
         int(row.get("remaining_commands") or 0),
         int(row.get("remaining_computers") or 0),
@@ -568,6 +571,25 @@ async def stop_removed_member_work(
             exc_info=True,
         )
         report.errors.append(f"tasks: {type(exc).__name__}: {exc}")
+
+    # 4b. Cancel in-progress shared file comment agent runs (asked by or on files owned by member).
+    if not await check_active():
+        report.aborted = True
+        return report
+    try:
+        from src.dalton.shared_comments.agent import cancel_member_comment_runs
+
+        report.cancelled_turns += await cancel_member_comment_runs(uid)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "%s cancelling comment agent runs failed user=%s",
+            _LOG,
+            uid,
+            exc_info=True,
+        )
+        report.errors.append(f"comment_runs: {type(exc).__name__}: {exc}")
 
     # 5. Stop ALL running background commands (started_before=None).
     if not await check_active():

@@ -524,11 +524,13 @@ async def test_drain_signals_event_without_cancel_even_on_timeout_and_post_lock_
         create_autospec(fe_router.pool.open_session_connection, return_value=lock_conn),
     )
 
-    async def _lock_then_drain(conn, fid):
+    async def _lock_then_drain(conn, fid, *, namespace=fe_store.FRESH_EYES_LOCK_NAMESPACE):
+        _ = namespace
         draining_state[0] = True
         return True
 
-    async def _rel(conn, fid):
+    async def _rel(conn, fid, *, namespace=fe_store.FRESH_EYES_LOCK_NAMESPACE):
+        _ = namespace
         released.append(fid)
 
     monkeypatch.setattr(
@@ -608,11 +610,13 @@ def test_create_acquires_lock_before_insert_and_closes_on_spawn_error(
         order.append("open_conn")
         return lock_conn
 
-    async def _try_lock(conn, fid):
+    async def _try_lock(conn, fid, *, namespace=fe_store.FRESH_EYES_LOCK_NAMESPACE):
+        _ = namespace
         order.append("acquire_lock")
         return True
 
-    async def _release_lock(conn, fid):
+    async def _release_lock(conn, fid, *, namespace=fe_store.FRESH_EYES_LOCK_NAMESPACE):
+        _ = namespace
         order.append("release_lock")
 
     async def _create_run(

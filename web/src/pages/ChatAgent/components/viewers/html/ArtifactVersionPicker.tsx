@@ -11,7 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { sharedSeq } from '@/hooks/useArtifact';
+import { useDaltonSharedSeq } from '@/lib/dalton/headerUnshare'; // DALTON-HOOK(monitors)
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
 import { useLocale } from '@/hooks/useLocale';
 import { shortMonthDay } from '@/lib/format';
@@ -45,7 +45,7 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
   // An unshared file keeps its versions, and a shared one's visitors may sit
   // behind the latest, on the version the owner last published.
   const shared = !!record?.shared;
-  const visitorsAt = sharedSeq(record);
+  const visitorsAt = useDaltonSharedSeq(record); // DALTON-HOOK(monitors): regular shares and dashboards count as shared
   const announcing = updatedTo !== null;
 
   // A pick closes the menu, which hands focus back to the trigger; an open

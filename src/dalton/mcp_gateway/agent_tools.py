@@ -1042,6 +1042,16 @@ async def read_visible_report_or_card(
             monitor = await monitor_db.get_monitor_by_id(target_id)
             if monitor is None:
                 monitor = await monitor_db.get_monitor_by_slug(target_id)
+            if (
+                monitor is not None
+                and await shared_documents.get_shared_document_by_artifact_id(
+                    monitor.artifact_id
+                )
+                is not None
+            ):
+                # Regular-share HTML takes precedence over its deactivated monitor row.
+                target_id = monitor.artifact_id
+                monitor = None
         if monitor is not None:
             vis = str(getattr(monitor, "visibility", "") or "").strip().lower()
             if not is_elevated and vis not in _EXTERNAL_ALLOWED_VISIBILITIES:
@@ -1075,17 +1085,36 @@ async def read_visible_report_or_card(
             published_seq = int(doc.get("published_seq") or 0)
             art_code = str(doc.get("artifact_code") or "")
             title = str(doc.get("title") or entry_path or target_id)
-            summary = entry_path[:300]
-            full_text = await _read_artifact_entry_text(
-                artifact_id=art_id,
-                published_seq=published_seq,
-                entry_path=entry_path,
-            )
             url = (
                 _dalton_url(f"/a/{quote(art_code, safe='')}")
                 if art_code
                 else _dalton_url("/chat")
             )
+            from src.dalton.shared_comments import db as comments_db
+            from src.dalton.shared_link_reader import (
+                ShareLinkReadError,
+                read_commentable_document_comments_text,
+                read_entry_content_text,
+            )
+
+            entry_path = await comments_db.get_published_entry_path(
+                art_id, published_seq, fallback=entry_path
+            )
+            summary = entry_path[:300]
+            try:
+                full_text, _file_kind = await read_entry_content_text(
+                    artifact_id=art_id,
+                    version_seq=published_seq,
+                    entry_path=entry_path,
+                    share_url=url,
+                )
+            except ShareLinkReadError as exc:
+                raise McpToolError("not_found", exc.message) from exc
+            can_comment, comments_text = await read_commentable_document_comments_text(
+                art_id, identities=[user_id]
+            )
+            if can_comment and comments_text:
+                full_text = f"{full_text}\n\n---\n\n评论：\n{comments_text}"
     else:
         raise McpToolError(
             "invalid_argument",

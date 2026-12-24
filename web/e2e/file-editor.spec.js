@@ -205,7 +205,7 @@ test.describe('file editor', () => {
     await page.getByRole('treeitem', { name: other }).dispatchEvent('click');
     const ask = page.getByRole('dialog', { name: 'Discard changes' });
     const requestFix = async () => {
-      await page.getByTitle('Publish', { exact: true }).click();
+      await page.getByTitle('Share', { exact: true }).click(); // DALTON-HOOK(monitors)
       await page.getByRole('button', { name: 'Ask agent to fix' }).click();
       await expect(ask).toBeVisible();
     };

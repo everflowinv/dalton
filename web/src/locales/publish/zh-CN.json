@@ -1,6 +1,6 @@
 {
-  "title": "发布 {{file}}",
-  "description": "访问者看到的是你发布的版本，仅可查看。你的评论和对话保持私密。",
+  "title": "分享 {{file}}",
+  "description": "有权限的人看到的是你分享的这一版。同事可以在分享页上评论，也可以让 Agent 回答，不会改动原文件。",
   "copy": "复制",
   "copied": "已复制",
   "linkFailed": "无法打开此文件的链接，请重试。",
@@ -62,9 +62,9 @@
   "label": "备注",
   "labelPlaceholder": "可选，显示在版本列表中",
   "viewAsVisitor": "以访问者身份查看",
-  "publish": "发布",
+  "publish": "分享",
   "update": "更新",
-  "failed": "发布失败，请重试。",
+  "failed": "分享失败，请重试。",
   "changeFailed": "无法更改分享设置，请重试。",
   "sharedChat": {
     "backToBrand": "返回 {{brand}}",

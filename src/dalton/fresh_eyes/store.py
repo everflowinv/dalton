@@ -34,14 +34,22 @@ _COLUMNS = (
 _PUBLIC_ATTACHMENT_KEYS = ("index", "name", "mime_type", "size", "kind")
 
 
-def advisory_lock_key(fresh_eyes_id: str) -> int:
-    """Signed bigint key for the per-card session advisory lock."""
-    return advisory_key("fresh_eyes", str(fresh_eyes_id))
+FRESH_EYES_LOCK_NAMESPACE = "fresh_eyes"
+SHARED_COMMENT_LOCK_NAMESPACE = "shared_comment"
 
 
-def _advisory_lock_pair(fresh_eyes_id: str) -> tuple[int, int]:
+def advisory_lock_key(
+    fresh_eyes_id: str, *, namespace: str = FRESH_EYES_LOCK_NAMESPACE
+) -> int:
+    """Signed bigint key for the per-run session advisory lock."""
+    return advisory_key(namespace, str(fresh_eyes_id))
+
+
+def _advisory_lock_pair(
+    fresh_eyes_id: str, *, namespace: str = FRESH_EYES_LOCK_NAMESPACE
+) -> tuple[int, int]:
     """Unsigned ``(classid, objid)`` halves matching ``pg_locks`` for an advisory key."""
-    unsigned = advisory_lock_key(fresh_eyes_id) & 0xFFFFFFFFFFFFFFFF
+    unsigned = advisory_lock_key(fresh_eyes_id, namespace=namespace) & 0xFFFFFFFFFFFFFFFF
     return unsigned >> 32, unsigned & 0xFFFFFFFF
 
 
@@ -273,11 +281,18 @@ async def list_for_turn_range(
 
 
 async def count_live_claude_code_runs(user_id: str, *, conn: Any = None) -> int:
-    """Count Claude Code fresh-eyes attempts currently holding their lock for ``user_id``."""
-    sql = """
+    """Count live Claude Code runs (fresh eyes + shared comments) holding locks for ``user_id``."""
+    fe_sql = """
         SELECT fresh_eyes_id::text, model_name
         FROM dalton_fresh_eyes_runs
         WHERE current_attempt_user_id = %s AND status = 'in_progress'
+    """
+    comment_sql = """
+        SELECT message_id::text, model_name
+        FROM dalton_shared_file_comment_messages
+        WHERE author = 'agent'
+          AND written_by_user_id = %s
+          AND run_status = 'in_progress'
     """
     locks_sql = """
         SELECT classid::bigint, objid::bigint FROM pg_locks
@@ -290,13 +305,21 @@ async def count_live_claude_code_runs(user_id: str, *, conn: Any = None) -> int:
 
     async def _run_on(db_conn: Any) -> int:
         async with db_conn.cursor() as cur:
-            await cur.execute(sql, (user_id,))
-            rows = await cur.fetchall()
+            await cur.execute(fe_sql, (user_id,))
+            fe_rows = await cur.fetchall()
         cc_pairs = {
-            _advisory_lock_pair(str(r[0]))
-            for r in rows
+            _advisory_lock_pair(str(r[0]), namespace=FRESH_EYES_LOCK_NAMESPACE)
+            for r in fe_rows
             if is_claude_code_model(r[1])
         }
+        async with db_conn.cursor() as cur:
+            await cur.execute(comment_sql, (user_id,))
+            comment_rows = await cur.fetchall()
+        cc_pairs.update(
+            _advisory_lock_pair(str(r[0]), namespace=SHARED_COMMENT_LOCK_NAMESPACE)
+            for r in comment_rows
+            if is_claude_code_model(r[1])
+        )
         if not cc_pairs:
             return 0
         async with db_conn.cursor() as cur:
@@ -473,23 +496,35 @@ async def start_retry_attempt(
             return _serialize_row(raw)
 
 
-async def try_acquire_session_lock(conn: Any, fresh_eyes_id: str) -> bool:
+async def try_acquire_session_lock(
+    conn: Any, fresh_eyes_id: str, *, namespace: str = FRESH_EYES_LOCK_NAMESPACE
+) -> bool:
     """Try acquiring the session advisory lock on ``conn`` without blocking."""
     async with conn.cursor() as cur:
-        await cur.execute("SELECT pg_try_advisory_lock(%s)", (advisory_lock_key(fresh_eyes_id),))
+        await cur.execute(
+            "SELECT pg_try_advisory_lock(%s)",
+            (advisory_lock_key(fresh_eyes_id, namespace=namespace),),
+        )
         row = await cur.fetchone()
     return bool(row and row[0])
 
 
-async def release_session_lock(conn: Any, fresh_eyes_id: str) -> None:
+async def release_session_lock(
+    conn: Any, fresh_eyes_id: str, *, namespace: str = FRESH_EYES_LOCK_NAMESPACE
+) -> None:
     """Best-effort release of the session advisory lock on ``conn``."""
     async with conn.cursor() as cur:
-        await cur.execute("SELECT pg_advisory_unlock(%s)", (advisory_lock_key(fresh_eyes_id),))
+        await cur.execute(
+            "SELECT pg_advisory_unlock(%s)",
+            (advisory_lock_key(fresh_eyes_id, namespace=namespace),),
+        )
 
 
-async def is_advisory_lock_held(fresh_eyes_id: str) -> bool | None:
+async def is_advisory_lock_held(
+    fresh_eyes_id: str, *, namespace: str = FRESH_EYES_LOCK_NAMESPACE
+) -> bool | None:
     """Read-only ``pg_locks`` probe matching ``writer_guard.held_task_namespaces``."""
-    high32, low32 = _advisory_lock_pair(fresh_eyes_id)
+    high32, low32 = _advisory_lock_pair(fresh_eyes_id, namespace=namespace)
     try:
         async with pool.get_db_connection() as conn:
             async with conn.cursor() as cur:
@@ -509,6 +544,6 @@ async def is_advisory_lock_held(fresh_eyes_id: str) -> bool | None:
                 return (await cur.fetchone()) is not None
     except Exception:
         logger.warning(
-            "[fresh_eyes] pg_locks probe failed for %s", fresh_eyes_id, exc_info=True
+            "[%s] pg_locks probe failed for %s", namespace, fresh_eyes_id, exc_info=True
         )
         return None

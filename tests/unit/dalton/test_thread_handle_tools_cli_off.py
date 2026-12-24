@@ -438,7 +438,7 @@ def test_extract_thread_id_prefers_upstream_thread_ref_before_workspace_query_pa
 
 def test_tool_descriptions_document_handle_support() -> None:
     cw_tool = cw_mod.create_colleague_workspace_tools()[0]
-    assert "by handle or thread id" in cos_mod.agent_output.description
+    assert "by handle, thread id, or a site share link" in cos_mod.agent_output.description
     assert "by handle or thread id" in cos_mod.chief_of_staff_threads.description
     assert "短名（handle）" in cw_tool.description
 

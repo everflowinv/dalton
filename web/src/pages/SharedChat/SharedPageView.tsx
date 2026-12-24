@@ -3,6 +3,8 @@ import { Code, Download, Eye, FolderOpen, HardDrive } from 'lucide-react'; // DA
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { isMarkdownFile } from '@/lib/dalton/sharedMarkdown'; // DALTON-HOOK(monitors)
+import { SharedAskAgentAction } from '@/components/dalton/SharedAskAgentAction'; // DALTON-HOOK(shared-ask-agent)
+import { SharedPageWithComments, type SharedPageRender } from '@/components/dalton/sharedComments/SharedPageWithComments'; // DALTON-HOOK(shared-file-comments)
 import { withCopy } from '@/i18n';
 import { driveHref } from '@/lib/driveLinks';
 import { workspaceFilePath } from '../ChatAgent/utils/chatRoutes';
@@ -42,11 +44,12 @@ export default function SharedPageView({ code, metadata, onStale }: SharedPageVi
   const isMarkdown = isMarkdownFile(metadata.path); // DALTON-HOOK(monitors)
   const [rawSource, setRawSource] = useState(false); // DALTON-HOOK(monitors)
 
-  return (
+  // DALTON-HOOK(shared-file-comments): drawn inside the comment shell where the viewer may comment
+  const page: SharedPageRender = (tools, comments, onEntryChange) => (
     <div className="share-page">
       <ShareTopBar
         name={label}
-        actions={(drive || workspace || copies || !isHtml) && (
+        actions={( // DALTON-HOOK(shared-ask-agent)
           <>
             {drive && (
               <ShareTopBarAction
@@ -63,15 +66,38 @@ export default function SharedPageView({ code, metadata, onStale }: SharedPageVi
               />
             )}
             {copies && <Suspense fallback={null}><SaveCopyAction code={code} name={name} /></Suspense>}
+            {tools}
             {/* DALTON-HOOK(monitors): View raw / View rendered toggle for Markdown files */}
             {!isHtml && isMarkdown && (
               <ShareTopBarAction icon={rawSource ? Eye : Code} label={rawSource ? t('filePanel:viewRendered') : t('filePanel:viewRaw')} onClick={() => setRawSource((v) => !v)} />
             )}
             {!isHtml && <ShareTopBarAction icon={Download} label={t('filePanel:download')} onClick={download} disabled={downloading} />}
+            <SharedAskAgentAction kind="file" code={code} variant="topbar" /> {/* DALTON-HOOK(shared-ask-agent) */}
           </>
         )}
       />
-      <SharedVersion code={code} metadata={metadata} version={version} title={label} onStale={onStale} rawSource={isMarkdown && rawSource} />
+      <SharedVersion
+        code={code}
+        metadata={metadata}
+        version={version}
+        title={label}
+        onStale={onStale}
+        rawSource={isMarkdown && rawSource}
+        comments={comments}
+        onEntryChange={onEntryChange}
+      />
     </div>
+  );
+  // DALTON-HOOK(shared-file-comments)
+  return (
+    <SharedPageWithComments
+      metadata={metadata}
+      isHtml={isHtml}
+      onEntry={!(isMarkdown && rawSource)}
+      onStale={onStale}
+      fallback={<div className="share-page"><ShareTopBar name={label} /></div>}
+    >
+      {page}
+    </SharedPageWithComments>
   );
 }

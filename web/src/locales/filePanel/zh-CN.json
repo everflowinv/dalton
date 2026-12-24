@@ -360,9 +360,9 @@
     "nativeShare": "分享…"
   },
   "artifact": {
-    "publish": "发布",
-    "publishEllipsis": "发布…",
-    "manage": "管理发布…",
+    "publish": "分享",
+    "publishEllipsis": "分享…",
+    "manage": "分享…",
     "publishedVersion": "已发布 v{{seq}}",
     "unsharedVersion": "未分享 · v{{seq}}",
     "liveName": "实时文件",

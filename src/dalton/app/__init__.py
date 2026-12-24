@@ -75,13 +75,17 @@ from src.dalton.app.team_credentials_router import (  # noqa: E402
 from src.dalton.app.team_skills_router import (  # noqa: E402
     router as _team_skills_router,
 )
+from src.dalton.shared_comments.router import (  # noqa: E402
+    router as _shared_comments_router,
+)
 
 dalton_router.include_router(_team_api_keys_router)
 dalton_router.include_router(_team_oauth_router)
 dalton_router.include_router(_team_skills_router)
+dalton_router.include_router(_shared_comments_router)
 
 # If setup.py already ran app.include_router(dalton_router) while the import
-# above was in flight, mount the two team routers onto setup.app once.
+# above was in flight, mount the deferred routers onto setup.app once.
 _setup_mod = sys.modules.get("src.server.app.setup")
 if _setup_mod is not None and hasattr(_setup_mod, "_dalton_oauth_first_router"):
     _mounted_paths = {getattr(r, "path", None) for r in _setup_mod.app.routes}
@@ -90,5 +94,7 @@ if _setup_mod is not None and hasattr(_setup_mod, "_dalton_oauth_first_router"):
         _setup_mod.app.include_router(_team_oauth_router)
     if "/api/v1/dalton/team-skills" not in _mounted_paths:
         _setup_mod.app.include_router(_team_skills_router)
+    if "/api/v1/dalton/shared-files/{artifact_id}/comments" not in _mounted_paths:
+        _setup_mod.app.include_router(_shared_comments_router)
 
 __all__ = ["dalton_router"]

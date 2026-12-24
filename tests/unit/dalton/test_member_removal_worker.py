@@ -691,6 +691,13 @@ async def test_stop_removed_member_work_cancels_all_without_started_before(
         "_abort_unfinished_uploads",
         create_autospec(runtime_stop_mod._abort_unfinished_uploads, return_value=2),
     )
+    from src.dalton.shared_comments import agent as comment_agent
+
+    monkeypatch.setattr(
+        comment_agent,
+        "cancel_member_comment_runs",
+        create_autospec(comment_agent.cancel_member_comment_runs, return_value=0),
+    )
     monkeypatch.setattr(
         runtime_stop_mod,
         "_read_durable_active_work",
@@ -793,6 +800,13 @@ async def test_stop_stays_unsettled_for_running_command_stopping_computer_and_pr
         runtime_stop_mod,
         "_abort_unfinished_uploads",
         create_autospec(runtime_stop_mod._abort_unfinished_uploads, return_value=0),
+    )
+    from src.dalton.shared_comments import agent as comment_agent
+
+    monkeypatch.setattr(
+        comment_agent,
+        "cancel_member_comment_runs",
+        create_autospec(comment_agent.cancel_member_comment_runs, return_value=0),
     )
     monkeypatch.setattr(
         runs_lifecycle_db,

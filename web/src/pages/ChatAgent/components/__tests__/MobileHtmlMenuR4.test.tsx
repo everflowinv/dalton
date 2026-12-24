@@ -831,7 +831,7 @@ describe('Mobile HTML More menu R5: linked-doc separation, inline versions & PDF
       if (screen.queryByRole('button', { name: /open in new tab|在新标签页打开/i })) keys.add('openUrl');
       if (screen.queryByTitle(/edit file|编辑文件/i)) keys.add('edit');
 
-      const publishBtn = screen.queryByRole('button', { name: /^publish$|发布/i });
+      const publishBtn = screen.queryByRole('button', { name: /^share$|^分享$/i });
       if (publishBtn) {
         keys.add('publish');
         if (ownerHasMenu) {

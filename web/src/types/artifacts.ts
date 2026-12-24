@@ -704,6 +704,8 @@ export interface SharedArtifactVisitorMetadata {
   workspace?: { id: string; path: string };
   /** DALTON-HOOK(monitors): false for a document shared with colleagues, which the link's Save a copy does not open. */
   copyable?: boolean;
+  /** DALTON-HOOK(shared-file-comments): true when this viewer may read and write colleague comments on the shared file. */
+  can_comment?: boolean;
 }
 
 export type SharedArtifactMetadata = SharedArtifactOwnerMetadata | SharedArtifactVisitorMetadata;

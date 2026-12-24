@@ -63,6 +63,8 @@ export interface BoxState {
   text: string;
   /** "For the agent" on the comment being written, which moves with its words. */
   forAgent: boolean;
+  // DALTON-HOOK(shared-file-comments): surface default for new and reset drafts
+  defaultForAgent: boolean;
   /** Where it goes when not the default. */
   to: CommentTarget | null;
   /** The owner asked to leave a draft with words in it: its footer asks whether to throw them away. */
@@ -129,6 +131,8 @@ export type BoxAction =
   | { type: 'keepWriting' }
   | { type: 'write'; text: string }
   | { type: 'forAgent'; on: boolean }
+  // DALTON-HOOK(shared-file-comments): the surface default moved (a saved choice read or written)
+  | { type: 'defaultForAgent'; on: boolean }
   | { type: 'to'; target: CommentTarget | null }
   /** The draft's box goes into the list, its words with it. */
   | { type: 'listDraft' }
@@ -150,9 +154,10 @@ export type BoxAction =
    */
   | { type: 'restore'; kept: KeptDraft | null; replace: boolean; behind?: boolean };
 
-export type BoxStart = { doc: string; listOpen: boolean; mode?: boolean };
+// DALTON-HOOK(shared-file-comments): allow a surface to default "For the agent" to false
+export type BoxStart = { doc: string; listOpen: boolean; mode?: boolean; defaultForAgent?: boolean };
 
-export function initialBox({ doc, listOpen, mode = false }: BoxStart): BoxState {
+export function initialBox({ doc, listOpen, mode = false, defaultForAgent = true }: BoxStart): BoxState {
   return {
     doc,
     listOpen,
@@ -162,7 +167,8 @@ export function initialBox({ doc, listOpen, mode = false }: BoxStart): BoxState 
     serial: 0,
     listed: null,
     text: '',
-    forAgent: true,
+    forAgent: defaultForAgent,
+    defaultForAgent,
     to: null,
     confirmDiscard: false,
     hover: null,
@@ -213,7 +219,8 @@ function endDraft(state: BoxState, keepHover: boolean): BoxState {
     ...show(state, null),
     listed: null,
     text: '',
-    forAgent: true,
+    // DALTON-HOOK(shared-file-comments): reset "For the agent" to the surface default
+    forAgent: state.defaultForAgent,
     to: null,
     hover: keepHover ? state.hover : null,
   };
@@ -319,7 +326,8 @@ function reduce(state: BoxState, action: BoxAction): BoxState {
         ...show(state, { kind: 'draft', draft, serial, takesFocus: true }),
         serial,
         listed: null,
-        forAgent: fresh ? true : state.forAgent,
+        // DALTON-HOOK(shared-file-comments): new draft starts with the surface default
+        forAgent: fresh ? state.defaultForAgent : state.forAgent,
         to: fresh ? null : state.to,
       };
     }
@@ -366,6 +374,9 @@ function reduce(state: BoxState, action: BoxAction): BoxState {
       return { ...state, text: action.text, confirmDiscard: false };
     case 'forAgent':
       return { ...state, forAgent: action.on };
+    // DALTON-HOOK(shared-file-comments): a draft with words keeps its own choice
+    case 'defaultForAgent':
+      return { ...state, defaultForAgent: action.on, forAgent: state.text.trim() ? state.forAgent : action.on };
     case 'to':
       return { ...state, to: action.target };
     case 'listDraft': {

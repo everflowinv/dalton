@@ -10,6 +10,7 @@ import { getFileExtension } from '../ChatAgent/components/filePanel/fileMeta';
 import { FileViewer } from '../ChatAgent/components/filePanel/FileViewer';
 import { useFileBody, useFileBodyCache } from '../ChatAgent/components/filePanel/useFileBody';
 import { buildServeUrl } from '../ChatAgent/components/viewers/html/wsfilesUrl';
+import type { ViewerCommentsTarget } from '../ChatAgent/components/viewers/comments/ViewerComments'; // DALTON-HOOK(shared-file-comments)
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
 import { downloadServedFile, type SharedFileMetadata } from './api';
@@ -21,7 +22,7 @@ interface SharedFileViewProps {
 }
 
 /** Every non-HTML file, read and rendered the way the owner's panel does. */
-export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, downloading, onGone, rawSource = false, entryUrl, anonymousEntry = false }: {
+export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, downloading, onGone, rawSource = false, entryUrl, anonymousEntry = false, comments = null, onActivePathChange }: {
   /** The body cache's scope: the same bytes, whatever prefix renews under it. */
   scope: string;
   path: string;
@@ -36,12 +37,20 @@ export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, d
   rawSource?: boolean;
   entryUrl?: string;
   anonymousEntry?: boolean;
+  // DALTON-HOOK(shared-file-comments): colleague comments on the entry file and active sub-doc notification
+  comments?: ViewerCommentsTarget | null;
+  onActivePathChange?: (activePath: string) => void;
 }) {
   const scrollToAnchor = useCallback((id: string) => {
     document.getElementById(id)?.scrollIntoView({ block: 'start' });
   }, []);
   // DALTON-HOOK(monitors): resolve & authorize relative Markdown links/images strictly in this shared version
   const sharedView = useSharedMarkdownView({ path, frameBase, foldersDropped, entryUrl, anonymousEntry, onAnchorLink: scrollToAnchor });
+  // DALTON-HOOK(shared-file-comments): notify host when navigating between entry doc and sub-documents
+  const reportActivePath = useEffectEvent((p: string) => onActivePathChange?.(p));
+  useEffect(() => {
+    reportActivePath(sharedView.activePath);
+  }, [sharedView.activePath]);
   const cache = useFileBodyCache({ scope, workspaceId: '', readers: sharedView.readers });
   const { body, loading, error, refetch } = useFileBody({ cache, path: sharedView.activePath });
   const tellGone = useEffectEvent(() => onGone?.());
@@ -73,6 +82,7 @@ export function FileBody({ scope, path, frameBase, foldersDropped, onDownload, d
             onAnchorLink={scrollToAnchor}
             markdownSource={rawSource} // DALTON-HOOK(monitors)
             renderFileLink={sharedView.renderFileLink} // DALTON-HOOK(monitors)
+            comments={!rawSource && sharedView.activePath === path ? comments : null} // DALTON-HOOK(shared-file-comments)
           />
         </WorkspaceProvider>
       </div>

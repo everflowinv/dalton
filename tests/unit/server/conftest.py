@@ -150,3 +150,11 @@ def _empty_dalton_member_removal_ledger(request: pytest.FixtureRequest):
 
     with empty_member_removal_ledger_scope(request):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_dalton_shared_documents(monkeypatch: pytest.MonkeyPatch):
+    # DALTON-HOOK(monitors): pool-less server unit tests see no shared document or dashboard row
+    from tests.unit.dalton.shared_document_test_helpers import stub_no_shared_documents
+
+    stub_no_shared_documents(monkeypatch)

@@ -763,7 +763,7 @@ describe('Dalton Team Sharing', () => {
     expect(iframe.getAttribute('srcdoc')).toContain('RW Mirror');
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin');
     // No publish entry and no owner grant for a teammate's panel.
-    expect(screen.queryByTitle(/发布|publish/i)).toBeNull();
+    expect(screen.queryByTitle(/^(分享|Share)$/)).toBeNull();
     expect(mockGrant).toHaveBeenCalledWith(null);
     unmount();
   });
@@ -809,7 +809,7 @@ describe('Dalton Team Sharing', () => {
     } as unknown as { code: string; url: string };
     const first = renderHeader();
     expect(await screen.findByTitle(/停止分享|Stop sharing/)).toBeInTheDocument();
-    expect(screen.queryByTitle(/发布|publish/i)).toBeNull();
+    expect(screen.queryByTitle(/^(分享|Share)$/)).toBeNull();
     first.unmount();
 
     // A private file shows no entry at all.

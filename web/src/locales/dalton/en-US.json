@@ -398,6 +398,14 @@
     "verifiedBreakdownLabel": "Verified Breakdown",
     "verifiedBreakdownValue": "Footnote {{footnote}} · AI Semantic Check {{llm_judge}} · Derived {{derived}}"
   },
+  "sharedAskAgent": {
+    "failed": "Couldn't open a new chat. Please try again.",
+    "label": "Ask my agent"
+  },
+  "sharedComments": {
+    "answering": "Answering {{name}}",
+    "formerMember": "Former member"
+  },
   "sharing": {
     "dispatchedByBadge": "Dispatched by {{name}}",
     "ownerCanEndPause": "{{name}}'s question is waiting for confirmation. Sending a new message will end it.",

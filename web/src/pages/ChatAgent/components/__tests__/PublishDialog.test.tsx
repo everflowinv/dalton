@@ -85,8 +85,11 @@ vi.mock('@/pages/Monitors/api', async (importOriginal) => {
   return {
     ...actual,
     getMonitorByArtifact: vi.fn<typeof actual.getMonitorByArtifact>(async () => null),
+    getSharedDocumentByArtifact: vi.fn<typeof actual.getSharedDocumentByArtifact>(async () => null), // DALTON-HOOK(monitors)
     listCompanyMembers: vi.fn<typeof actual.listCompanyMembers>(async () => []),
     publishMonitor: vi.fn<typeof actual.publishMonitor>(),
+    shareDocument: vi.fn<typeof actual.shareDocument>(), // DALTON-HOOK(monitors)
+    switchShareMode: vi.fn<typeof actual.switchShareMode>(), // DALTON-HOOK(monitors)
     updateMonitor: vi.fn<typeof actual.updateMonitor>(),
   };
 });
@@ -143,7 +146,8 @@ import {
   unshareArtifact,
   setArtifactFileLeftOut,
 } from '@/pages/ChatAgent/utils/api/artifacts';
-import { getMonitorByArtifact, publishMonitor } from '@/pages/Monitors/api';
+// DALTON-HOOK(monitors): import shared-document API doubles for PublishDialog tests
+import { getMonitorByArtifact, getSharedDocumentByArtifact, publishMonitor, shareDocument } from '@/pages/Monitors/api';
 import PublishDialog from '../PublishDialog';
 import { ThreadMessageContext } from '../../contexts/ThreadMessageContext';
 
@@ -153,7 +157,9 @@ const mockStatus = vi.mocked(getArtifactStatus);
 const mockVersions = vi.mocked(listArtifactVersions);
 const mockUnshare = vi.mocked(unshareArtifact);
 const mockGetMonitor = vi.mocked(getMonitorByArtifact);
+const mockGetSharedDoc = vi.mocked(getSharedDocumentByArtifact); // DALTON-HOOK(monitors)
 const mockPublishMonitor = vi.mocked(publishMonitor);
+const mockShareDocument = vi.mocked(shareDocument); // DALTON-HOOK(monitors)
 const mockGetWorkspace = vi.mocked(getWorkspace);
 
 const WS = 'ws-1';
@@ -252,6 +258,7 @@ function serve(record: Artifact, monitor: MonitorSummary | null = null) {
   mockEnsure.mockResolvedValue(record);
   mockFind.mockResolvedValue(record);
   mockGetMonitor.mockResolvedValue(monitor);
+  mockGetSharedDoc.mockResolvedValue(null); // DALTON-HOOK(monitors)
 }
 
 /**
@@ -289,8 +296,12 @@ function renderDialog(path = ENTRY, queryClient?: QueryClient) {
 
 /** The review list, named by its heading. */
 const filesList = (count: number) => screen.getByRole('list', { name: new RegExp(`shares ${count} files?$`) });
-const publishButton = () => screen.getByRole('button', { name: 'Publish' });
+const publishButton = () => screen.getByRole('button', { name: 'Share' }); // DALTON-HOOK(monitors)
 const updateButton = () => screen.getByRole('button', { name: 'Update' });
+// DALTON-HOOK(monitors): HTML defaults to regular share; check dashboard box when testing monitor path
+const checkDashboard = async (user: Pick<typeof userEvent, 'click'> = userEvent) => {
+  await user.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+};
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -348,6 +359,8 @@ describe('PublishDialog', () => {
     mockGetWorkspace.mockReset();
     mockVersions.mockResolvedValue([]);
     mockGetMonitor.mockResolvedValue(null);
+    mockGetSharedDoc.mockResolvedValue(null); // DALTON-HOOK(monitors)
+    mockShareDocument.mockReset(); // DALTON-HOOK(monitors)
   });
 
   describe('a private file', () => {
@@ -364,6 +377,7 @@ describe('PublishDialog', () => {
       renderDialog();
 
       const box = await screen.findByRole('checkbox', { name: 'Include other.html' });
+      await checkDashboard(); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       expect(box).toBeEnabled();
       await userEvent.click(publishButton());
@@ -507,6 +521,7 @@ describe('PublishDialog', () => {
           <PublishDialog open workspaceId={WS} path={ENTRY} onClose={() => {}} />
         </ThreadMessageContext>,
       );
+      await checkDashboard(); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       let finish!: (value: ArtifactStatus) => void;
       mockStatus.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -599,6 +614,7 @@ describe('PublishDialog', () => {
         expect.stringContaining('style.css'),
       ]);
       // DALTON-HOOK(monitors): publishMonitor receives reviewed file list without opted-out linked file
+      await checkDashboard(); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await userEvent.click(publishButton());
       await waitFor(() => expect(mockPublishMonitor).toHaveBeenCalled());
@@ -644,7 +660,7 @@ describe('PublishDialog', () => {
       renderDialog();
 
       expect(await screen.findByText(HREF)).toBeInTheDocument();
-      expect(screen.getByText('Publish report.html')).toBeInTheDocument();
+      expect(screen.getByText('Share report.html')).toBeInTheDocument(); // DALTON-HOOK(monitors)
       expect(screen.getByText('Private')).toBeInTheDocument();
       // One get-or-create, and no read by path beside it.
       expect(mockEnsure).toHaveBeenCalledTimes(1);
@@ -671,6 +687,7 @@ describe('PublishDialog', () => {
       renderDialog();
 
       await screen.findByText('Publishing shares 2 files');
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await user.type(screen.getByPlaceholderText('Optional, shown in the version list'), '  First cut  ');
       await user.click(screen.getByRole('switch', { name: 'Auto-update when files change' }));
@@ -707,6 +724,7 @@ describe('PublishDialog', () => {
       const user = userEvent.setup();
       renderDialog();
 
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       expect(screen.getByRole('switch', { name: 'Auto-update when files change' })).toHaveAttribute('aria-checked', 'false');
       await user.type(screen.getByPlaceholderText('Optional, shown in the version list'), '   ');
@@ -763,6 +781,7 @@ describe('PublishDialog', () => {
     mockPublishMonitor.mockRejectedValueOnce(apiError(409, { code: 'sharing_changed' }));
     const user = userEvent.setup();
     renderDialog();
+    await checkDashboard(user);
     await waitFor(() => expect(publishButton()).toBeEnabled());
     serve(artifact({ revision: 5, audience: 'organization', team_id: null, audiences: ['public', 'organization'] }));
     await user.click(publishButton());
@@ -802,6 +821,7 @@ describe('PublishDialog', () => {
     renderDialog();
 
     await screen.findByText('Publishing shares 2 files');
+    await checkDashboard(user);
     await waitFor(() => expect(publishButton()).toBeEnabled());
     await user.click(publishButton());
 
@@ -943,6 +963,7 @@ describe('PublishDialog', () => {
       expect(screen.getAllByText('not shared yet')).toHaveLength(1);
       expect(within(rows[0]).getByText('this file')).toBeInTheDocument();
 
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await user.click(publishButton());
       expect(mockPublishMonitor).toHaveBeenCalledWith({
@@ -972,6 +993,7 @@ describe('PublishDialog', () => {
       const user = userEvent.setup();
       renderDialog();
 
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await user.click(publishButton());
 
@@ -999,6 +1021,7 @@ describe('PublishDialog', () => {
       const user = userEvent.setup();
       renderDialog();
 
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       // The file stays missing on the automatic read after the refusal.
       mockStatus.mockRejectedValue(apiError(404, { code: 'file_missing' }));
@@ -1020,6 +1043,7 @@ describe('PublishDialog', () => {
       renderDialog();
 
       await screen.findByText('report.html');
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await user.click(publishButton());
 
@@ -1080,11 +1104,12 @@ describe('PublishDialog', () => {
       const user = userEvent.setup();
       renderDialog();
 
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       await user.click(publishButton());
 
       await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
-        description: "Couldn't publish. Please try again.",
+        description: "Couldn't share. Please try again.", // DALTON-HOOK(monitors)
         variant: 'destructive',
       })));
       expect(screen.getByText('Private')).toBeInTheDocument();
@@ -1124,6 +1149,7 @@ describe('PublishDialog', () => {
         await screen.findByText(/Auto-update is paused because this workspace read a colleague's content/),
       ).toBeInTheDocument();
       await waitFor(() => expect(mockGetWorkspace).toHaveBeenCalledTimes(1));
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       // Click Publish while the dialog-open workspace detail GET is still in flight.
@@ -1246,6 +1272,7 @@ describe('PublishDialog', () => {
         expect(mockGetWorkspace).toHaveBeenCalledTimes(1);
         expect(queryClient.getQueryState(queryKeys.workspaces.detail(WS))?.fetchStatus).toBe('idle');
       });
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1329,6 +1356,7 @@ describe('PublishDialog', () => {
         expect(mockGetWorkspace).toHaveBeenCalledTimes(1);
         expect(queryClient.getQueryState(queryKeys.workspaces.detail(WS))?.fetchStatus).toBe('idle');
       });
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1421,6 +1449,7 @@ describe('PublishDialog', () => {
       const { rerender } = renderDialog(ENTRY, queryClient);
 
       await waitFor(() => expect(mockGetWorkspace).toHaveBeenCalledTimes(1));
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1527,6 +1556,7 @@ describe('PublishDialog', () => {
       // First detail GET is in flight on an empty detail cache.
       await waitFor(() => expect(mockGetWorkspace).toHaveBeenCalledTimes(1));
       expect(queryClient.getQueryData(queryKeys.workspaces.detail(WS))).toBeUndefined();
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1642,6 +1672,7 @@ describe('PublishDialog', () => {
         expect(mockGetWorkspace).toHaveBeenCalledTimes(1);
         expect(queryClient.getQueryState(queryKeys.workspaces.detail(WS))?.fetchStatus).toBe('idle');
       });
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1734,6 +1765,7 @@ describe('PublishDialog', () => {
       // Recovering identity via Retry re-enables Publish and resumes pause tracking.
       credentialsShouldFail = false;
       await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1792,6 +1824,7 @@ describe('PublishDialog', () => {
       expect(
         await screen.findByText(/Auto-update is paused because this workspace read a colleague's content/),
       ).toBeInTheDocument();
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
 
       await user.click(publishButton());
@@ -1870,6 +1903,7 @@ describe('PublishDialog', () => {
       await waitFor(() => {
         expect(queryClient.getQueryState(queryKeys.dalton.credentialsStatus(LOCAL_USER_ID))?.status).toBe('success');
       });
+      await checkDashboard(user); // DALTON-HOOK(monitors)
       await waitFor(() => expect(publishButton()).toBeEnabled());
       expect(mockGetWorkspace).not.toHaveBeenCalled();
 

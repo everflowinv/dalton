@@ -1,5 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Clock, Code, Copy, Download, ExternalLink, Eye, FileCode2, Trash2 } from 'lucide-react';
@@ -19,6 +19,7 @@ import { artifactPathKey } from '@/hooks/useArtifact';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useLocale } from '@/hooks/useLocale';
 import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
+import { resolveShareRedirect } from '@/lib/dalton/shareRedirect';
 import { copyMonitorShareLink } from '@/lib/dalton/monitorShareLink'; // DALTON-HOOK(monitors)
 import { formatTimestamp } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
@@ -36,10 +37,12 @@ import {
   deleteMonitor,
   getMonitorDetail,
   getPublicMonitorDetail,
+  isMonitorRedirect,
   mintMonitorGrant,
   monitorPermalink,
   monitorShareUrl,
   type MonitorDetail,
+  type MonitorDetailResponse,
   type MonitorSummary,
 } from './api';
 import { MonitorVisibilityDialog } from './MonitorVisibilityDialog';
@@ -72,11 +75,12 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
   const { capabilityState, isLoading: capsLoading } = useCapabilities({ enabled: !publicMode });
   const dataJobsEnabled = capabilityState('data_jobs') !== 'off';
 
-  const detailQuery = useQuery<MonitorDetail>({
-    queryKey: publicMode ? ['dalton', 'monitors', 'public', slug] : queryKeys.daltonMonitors.detail(slug),
+  const detailQuery = useQuery<MonitorDetailResponse>({
+    queryKey: publicMode ? queryKeys.daltonMonitors.publicDetail(slug) : queryKeys.daltonMonitors.detail(slug),
     queryFn: () => (publicMode ? getPublicMonitorDetail(slug) : getMonitorDetail(slug)),
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchOnMount: (q) => (isMonitorRedirect(q.state.data) ? 'always' : true),
+    refetchInterval: (q) => (isMonitorRedirect(q.state.data) ? false : 60_000),
     refetchOnWindowFocus: true,
     retry: (count, err) => {
       const status = apiErrorStatus(err);
@@ -85,7 +89,14 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
     },
   });
 
-  const detail = detailQuery.data;
+  const rawDetail = detailQuery.data;
+  const redirect = resolveShareRedirect({
+    data: rawDetail,
+    isFetching: detailQuery.isFetching,
+    target: 'share',
+    hasFullPayload: Boolean(rawDetail && !isMonitorRedirect(rawDetail)),
+  });
+  const detail = rawDetail && !isMonitorRedirect(rawDetail) ? rawDetail : undefined;
   const monitor = detail?.monitor;
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [mountTime] = useState(() => Date.now());
@@ -271,7 +282,11 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
       .finally(() => setDownloading(false));
   };
 
-  if (detailQuery.isLoading || (!publicMode && capsLoading)) {
+  if (!detailQuery.isError && redirect.state === 'redirect') {
+    return <Navigate to={redirect.to} replace />;
+  }
+
+  if (detailQuery.isLoading || (!publicMode && capsLoading) || (!detailQuery.isError && redirect.state === 'wait')) {
     return (
       // DALTON-HOOK(mobile-web): standalone public monitor uses dvh and bottom safe-area inset
       <div className={`monitors-viewer items-center justify-center${publicMode ? ' monitors-viewer--public' : ''}`}>

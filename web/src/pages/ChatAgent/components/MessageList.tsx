@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
@@ -51,6 +52,8 @@ import { createSplitMessageList, type MessageListSliceConfig } from '@/lib/dalto
 
 const NO_QUIET_ENDS: ReadonlyMap<number, QuietEnd> = new Map();
 const NO_STOPPED_TURNS: ReadonlySet<number> = new Set();
+// DALTON-HOOK(i18n): the empty chat's line, in the reader's language
+const EmptyChatPrompt = () => <>{useTranslation().t('chatView:emptyChatPrompt')}</>;
 /** Between messages of one member's run: the action row under each already
  *  spaces them, so the list's own gap would hold them a message apart. */
 const RUN_GAP: React.CSSProperties = { marginTop: 8 };
@@ -609,7 +612,7 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
       <div className="flex flex-col items-center justify-center min-h-full py-12">
         {emptyState ?? (
           <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-            Start a conversation by typing a message below
+            <EmptyChatPrompt />{/* DALTON-HOOK(i18n) */}
           </p>
         )}
       </div>

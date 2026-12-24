@@ -2003,6 +2003,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                 "title": "M1",
                 "published_seq": 1,
             },
+            None,
             {"pending": {"run_id": run_uuid}},
         ]
         mon_cur.__aenter__.return_value = mon_cur
@@ -2262,12 +2263,22 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             "is_artifact_publishing_enabled",
             create_autospec(monitor_service_mod.is_artifact_publishing_enabled, return_value=True),
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
         monkeypatch.setattr(
             monitor_db_mod,
             "list_workspace_auto_update_monitors",
             create_autospec(
                 monitor_db_mod.list_workspace_auto_update_monitors,
                 return_value=[mon1, mon2],
+            ),
+        )
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact_id",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact_id,
+                return_value=None,
             ),
         )
         # initial read: clean; mon1 pre-capture: clean; mon2 pre-capture: paused!
@@ -2496,6 +2507,15 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             "ensure_artifact",
             create_autospec(artifacts_db_mod.ensure_artifact, return_value=fake_artifact),
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact, return_value=None
+            ),
+        )
         # Brand new monitor (existing_mon is None)
         monkeypatch.setattr(
             monitor_service_mod,
@@ -2532,7 +2552,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
 
         # 1) Creating a NEW monitor while paused WITHOUT user_confirmed_scope=True is refused
         res_refused = await tool_fn.ainvoke(
-            {"action": "publish", "path": "report.html", "visibility": "own"},
+            {"action": "publish", "path": "report.html", "visibility": "own", "as_monitor": True},
             config=cfg,
         )
         parsed_refused = json.loads(res_refused)
@@ -2547,6 +2567,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                 "action": "publish",
                 "path": "report.html",
                 "visibility": "own",
+                "as_monitor": True,
                 "user_confirmed_scope": True,
             },
             config=cfg,
@@ -2669,6 +2690,15 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             visibility="public",
             source_kind="workspace",
             acl_revision=1,
+        )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact_id",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact_id, return_value=None
+            ),
         )
         monkeypatch.setattr(
             monitor_db_mod,
@@ -3533,6 +3563,8 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                 executed_sql.append(sql)
                 if "FOR SHARE" in sql and "FROM workspaces" in sql:
                     self._last = {"pending": {"pause_token": "tok-race"}}
+                elif "FROM dalton_shared_documents" in sql:
+                    self._last = None
                 elif "FROM dalton_monitors" in sql:
                     self._last = {
                         "monitor_id": "mon-1",
@@ -3655,6 +3687,15 @@ class TestAnalystOutboundGuardAndKeepUpdated:
                 return_value=SimpleNamespace(artifact_id="art-new", workspace_id=ws_b, path="report.html"),
             ),
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact, return_value=None
+            ),
+        )
         monkeypatch.setattr(
             monitor_service_mod,
             "get_monitor_by_artifact",
@@ -3690,7 +3731,7 @@ class TestAnalystOutboundGuardAndKeepUpdated:
             }
         }
         res_race = await tool_fn.ainvoke(
-            {"action": "publish", "path": "report.html", "visibility": "own"},
+            {"action": "publish", "path": "report.html", "visibility": "own", "as_monitor": True},
             config=cfg,
         )
         parsed = json.loads(res_race)
@@ -3991,6 +4032,7 @@ class TestR6SharingAuthGating:
             create_autospec(is_dalton_sharing_auth_enabled, return_value=False),
         )
         off_cur = create_autospec(AsyncCursor, instance=True)
+        off_cur.fetchone.return_value = None
 
         @asynccontextmanager
         async def _locked_turn(user_id: str, artifact_id: str):
@@ -4015,7 +4057,7 @@ class TestR6SharingAuthGating:
             title="T",
         )
         assert res_off_turn.cut is True
-        off_cur.execute.assert_not_called()
+        assert not any("FROM workspaces" in str(c) for c in off_cur.execute.await_args_list)
 
         monkeypatch.setattr(art_versions_db, "_locked", _locked_legacy)
         res_off_legacy = await art_versions_db.legacy_version(
@@ -4026,7 +4068,7 @@ class TestR6SharingAuthGating:
             title=None,
         )
         assert res_off_legacy.cut is True
-        off_cur.execute.assert_not_called()
+        assert not any("FROM workspaces" in str(c) for c in off_cur.execute.await_args_list)
         assert cut_ok.await_count == 2
 
         # 3) Switch ON + paused workspace -> turn_version skips auto version; legacy_version raises
@@ -4229,12 +4271,22 @@ class TestR6SharingAuthGating:
             title="M2",
             published_seq=1,
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
         monkeypatch.setattr(
             monitor_db_mod,
             "list_workspace_auto_update_monitors",
             create_autospec(
                 monitor_db_mod.list_workspace_auto_update_monitors,
                 return_value=[mon1, mon2],
+            ),
+        )
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact_id",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact_id,
+                return_value=None,
             ),
         )
         mon_ws_get_spy = create_autospec(
@@ -4390,6 +4442,15 @@ class TestR6SharingAuthGating:
                 ),
             ),
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact, return_value=None
+            ),
+        )
         monkeypatch.setattr(
             monitor_service_mod,
             "get_monitor_by_artifact",
@@ -4462,7 +4523,7 @@ class TestR6SharingAuthGating:
             )[0]
             res_pub = json.loads(
                 await tool_fn.ainvoke(
-                    {"action": "publish", "path": "report.html", "visibility": "own"},
+                    {"action": "publish", "path": "report.html", "visibility": "own", "as_monitor": True},
                     config=cfg,
                 )
             )
@@ -4960,6 +5021,15 @@ class TestR6SharingAuthGating:
                 ),
             ),
         )
+        from src.dalton.monitors import shared_documents as shared_doc_mod
+
+        monkeypatch.setattr(
+            shared_doc_mod,
+            "get_shared_document_by_artifact",
+            create_autospec(
+                shared_doc_mod.get_shared_document_by_artifact, return_value=None
+            ),
+        )
         monkeypatch.setattr(
             monitor_service_mod,
             "get_monitor_by_artifact",
@@ -5000,7 +5070,7 @@ class TestR6SharingAuthGating:
         }
         res_pub = json.loads(
             await tool_fn.ainvoke(
-                {"action": "publish", "path": "report.html", "visibility": "own"},
+                {"action": "publish", "path": "report.html", "visibility": "own", "as_monitor": True},
                 config=cfg,
             )
         )

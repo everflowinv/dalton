@@ -397,6 +397,14 @@
     "verifiedBreakdownLabel": "已核实拆分",
     "verifiedBreakdownValue": "脚注 {{footnote}} · AI 语义核对 {{llm_judge}} · 推算 {{derived}}"
   },
+  "sharedAskAgent": {
+    "failed": "无法打开新对话，请稍后重试",
+    "label": "用我的 Agent 提问"
+  },
+  "sharedComments": {
+    "answering": "回应 {{name}}",
+    "formerMember": "已离开的成员"
+  },
   "sharing": {
     "dispatchedByBadge": "由 {{name}} 派发",
     "ownerCanEndPause": "{{name}} 的提问还在等确认，你发新消息会结束它",

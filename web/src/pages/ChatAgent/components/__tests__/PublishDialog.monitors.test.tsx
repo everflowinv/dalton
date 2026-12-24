@@ -241,6 +241,7 @@ vi.mock('@/pages/Monitors/api', async (importOriginal) => {
     ]),
     publishMonitor: vi.fn<typeof actual.publishMonitor>(),
     shareDocument: vi.fn<typeof actual.shareDocument>(),
+    switchShareMode: vi.fn<typeof actual.switchShareMode>(),
     updateMonitor: vi.fn<typeof actual.updateMonitor>(),
     updateSharedDocument: vi.fn<typeof actual.updateSharedDocument>(),
   };
@@ -261,7 +262,9 @@ import {
   getSharedDocumentByArtifact,
   publishMonitor,
   shareDocument,
+  switchShareMode,
   updateMonitor,
+  updateSharedDocument,
 } from '@/pages/Monitors/api';
 import FilePanel from '../FilePanel';
 import { usePanelFiles } from '../chatView/usePanelFiles';
@@ -279,6 +282,7 @@ const mockGetMonitor = vi.mocked(getMonitorByArtifact);
 const mockGetSharedDoc = vi.mocked(getSharedDocumentByArtifact);
 const mockPublishMonitor = vi.mocked(publishMonitor);
 const mockShareDocument = vi.mocked(shareDocument);
+const mockSwitchShareMode = vi.mocked(switchShareMode);
 
 const ARTIFACT: Artifact = {
   kind: 'file' as const,
@@ -350,6 +354,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     mockStatus.mockResolvedValue(STATUS);
     mockGetMonitor.mockResolvedValue(null);
     mockGetSharedDoc.mockResolvedValue(null);
+    mockSwitchShareMode.mockReset();
+    mockShareDocument.mockReset();
     mockPublishMonitor.mockResolvedValue({
       monitor: {
         monitor_id: 'm-1',
@@ -402,7 +408,9 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     mockPublishMonitor.mockRejectedValue(new Error('stop here'));
     const user = userEvent.setup();
     renderWithProviders(<PublishDialog open workspaceId="ws-1" path={record.path} onClose={() => {}} />);
-    const publish = await screen.findByRole('button', { name: 'Publish' });
+    const asDashboard = await screen.findByRole('checkbox', { name: /Publish as dashboard/i });
+    await user.click(asDashboard);
+    const publish = await screen.findByRole('button', { name: 'Share' });
     await waitFor(() => expect(publish).toBeEnabled());
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
     await user.click(publish);
@@ -430,12 +438,13 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     expect(screen.getByRole('button', { name: 'Company' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Anyone/i })).not.toBeInTheDocument();
 
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
     // Selecting members opens company member multi-select
     await userEvent.click(screen.getByRole('button', { name: 'Selected colleagues' }));
     const bobBtn = await screen.findByRole('button', { name: /Bob/i });
     await userEvent.click(bobBtn);
 
-    const publishBtn = screen.getByRole('button', { name: 'Publish' });
+    const publishBtn = screen.getByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
@@ -450,17 +459,18 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     tierState.callerTier = 'admin';
     renderWithProviders(<PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />);
 
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
     const publicBtn = await screen.findByRole('button', { name: /Anyone \(Public link\)/i });
     await userEvent.click(publicBtn);
 
-    const publishBtn = screen.getByRole('button', { name: 'Publish' });
+    const publishBtn = screen.getByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
     // Must not submit yet before confirmation
     expect(mockPublishMonitor).not.toHaveBeenCalled();
 
-    const confirmBtn = await screen.findByRole('button', { name: 'Publish publicly' });
+    const confirmBtn = await screen.findByRole('button', { name: 'Make public' });
     await userEvent.click(confirmBtn);
 
     await waitFor(() => expect(mockPublishMonitor).toHaveBeenCalledTimes(1));
@@ -482,7 +492,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       />,
     );
 
-    const headerPublishBtn = await screen.findByRole('button', { name: 'Publish' });
+    const headerPublishBtn = await screen.findByRole('button', { name: 'Share' });
     fireEvent.click(headerPublishBtn);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -490,7 +500,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     expect(screen.queryByRole('button', { name: 'Selected colleagues' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Company' })).not.toBeInTheDocument();
 
-    const submitBtns = screen.getAllByRole('button', { name: 'Publish' });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+    const submitBtns = screen.getAllByRole('button', { name: 'Share' });
     const dialogPublishBtn = submitBtns[submitBtns.length - 1];
     await waitFor(() => expect(dialogPublishBtn).toBeEnabled());
     await userEvent.click(dialogPublishBtn);
@@ -538,7 +549,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
     );
     expect(
-      await screen.findByText('This monitor currently uses a public link. Select a visibility scope before updating.'),
+      await screen.findByText('This link is currently public. Select who can view it before updating.'),
     ).toBeInTheDocument();
     const updateBtn = screen.getByRole('button', { name: 'Update' });
     expect(updateBtn).toBeDisabled();
@@ -657,11 +668,12 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
 
     expect(
       await screen.findByText(
-        "Auto-update is paused because this workspace read a colleague's content. Review the files and visibility, then click Publish to resume auto-update.",
+        "Auto-update is paused because this workspace read a colleague's content. Review the files and visibility, then click Share to resume auto-update.",
       ),
     ).toBeInTheDocument();
 
-    const publishBtn = screen.getByRole('button', { name: 'Publish' });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+    const publishBtn = screen.getByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
@@ -712,7 +724,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     );
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    const publishBtn = await screen.findByRole('button', { name: 'Publish' });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+    const publishBtn = await screen.findByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
 
     expect(workspaceState.requestedIds.every((id) => id === null)).toBe(true);
@@ -798,7 +811,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     expect(
       await screen.findByText(/Auto-update is paused because this workspace read a colleague's content/),
     ).toBeInTheDocument();
-    const publishBtn = await screen.findByRole('button', { name: 'Publish' });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+    const publishBtn = await screen.findByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
     expect(await screen.findByText('仍有进行中的同事协作轮次，结束后再确认')).toBeInTheDocument();
@@ -880,7 +894,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       renderWithProviders(
         <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
       );
-      await screen.findByRole('button', { name: 'Publish' });
+      await screen.findByRole('button', { name: 'Share' });
       expect(screen.queryByTestId('publish-visibility-grid')).toBeNull();
       expect(screen.queryByTestId('publish-file-inline-reason')).toBeNull();
     } finally {
@@ -1040,7 +1054,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     renderWithProviders(
       <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
     );
-    const publishBtn = await screen.findByRole('button', { name: 'Publish' });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Publish as dashboard/i }));
+    const publishBtn = await screen.findByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
@@ -1072,19 +1087,19 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
     );
 
-    // While existingMonitorQuery is pending, Publish stays disabled.
-    const publishBtn = await screen.findByRole('button', { name: 'Publish' });
+    // While existingMonitorQuery is pending, Share stays disabled.
+    const publishBtn = await screen.findByRole('button', { name: 'Share' });
     await waitFor(() => expect(mockGetMonitor).toHaveBeenCalledTimes(1));
     expect(publishBtn).toBeDisabled();
 
-    // When existingMonitorQuery errors, Publish stays disabled and a retryable error banner shows.
+    // When existingMonitorQuery errors, Share stays disabled and a retryable error banner shows.
     act(() => {
       rejectMonitor(new Error('monitor lookup failed'));
     });
     expect(await screen.findByText('Failed to load monitors')).toBeInTheDocument();
     expect(publishBtn).toBeDisabled();
 
-    // Retrying and resolving null re-enables Publish.
+    // Retrying and resolving null re-enables Share.
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(publishBtn).toBeEnabled());
   });
@@ -1208,7 +1223,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
 
     const stopBtn = await screen.findByRole('button', { name: /Stop sharing|Unshare/i });
     expect(stopBtn).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
 
   it('usePanelFiles -> FilePanel production callerTier path drops owner comment/pin/publish on the same tick isConfirming flips true, while keeping stop-share for public monitors and shared files', async () => {
@@ -1251,8 +1266,8 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       <PanelHarness filePath="results/report.html" />,
     );
 
-    // Ready admin sees owner controls: Publish, Comment, and Pin to dashboard.
-    expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
+    // Ready admin sees owner controls: Share, Comment, and Pin to dashboard.
+    expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Set as dashboard' })).toBeInTheDocument();
 
@@ -1260,7 +1275,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     tierState.isConfirming = true;
     rerender(<PanelHarness filePath="results/report.html" />);
 
-    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Set as dashboard' })).toBeNull();
     expect(await screen.findByRole('button', { name: /Stop sharing|Unshare/i })).toBeInTheDocument();
@@ -1273,7 +1288,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
 
     renderWithProviders(<PanelHarness filePath="results/report.html" />);
     expect(await screen.findByRole('button', { name: /Stop sharing|Unshare/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Set as dashboard' })).toBeNull();
   });
@@ -1364,21 +1379,21 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     tierState.isConfirming = false;
     rerender(<PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: /Public|公开/i }));
-    const publishBtn = screen.getByRole('button', { name: 'Publish' });
+    const publishBtn = screen.getByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
-    const confirmBtn = await screen.findByRole('button', { name: /Publish publicly|确认公开/i });
+    const confirmBtn = await screen.findByRole('button', { name: /Make public|确认公开/i });
     expect(confirmBtn).toBeEnabled();
 
     tierState.isConfirming = true;
     rerender(<PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />);
-    const disabledConfirmBtn = screen.getByRole('button', { name: /Publish publicly|确认公开/i });
+    const disabledConfirmBtn = screen.getByRole('button', { name: /Make public|确认公开/i });
     expect(disabledConfirmBtn).toBeDisabled();
     fireEvent.click(disabledConfirmBtn);
     expect(mockPublishMonitor).not.toHaveBeenCalled();
     // Dialog remains open rather than dismissing on a blocked confirm click.
-    expect(screen.getByRole('button', { name: /Publish publicly|确认公开/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Make public|确认公开/i })).toBeInTheDocument();
   });
 
   it('updates bottom status copy across all 4 visibility levels and shares md files via shareDocument instead of publishMonitor', async () => {
@@ -1425,9 +1440,10 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       <PublishDialog open workspaceId="ws-1" path="notes/memo.md" onClose={() => {}} />,
     );
 
-    // Monitor-only title & category inputs are hidden for non-HTML files
+    // Monitor-only title & category inputs and dashboard checkbox are hidden for non-HTML files
     expect(await screen.findByText('Only you can open this link.')).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Enter monitor title')).toBeNull();
+    expect(screen.queryByPlaceholderText('Enter dashboard title')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Publish as dashboard/i })).toBeNull();
     expect(screen.queryByTestId('publish-status-pending')).toBeNull();
 
     // Switching to Selected colleagues before saving keeps active Private status and shows "After saving:" preview
@@ -1456,7 +1472,7 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Selected colleagues' }));
     const bobBtn = await screen.findByRole('button', { name: /Bob/i });
     await userEvent.click(bobBtn);
-    const publishBtn = screen.getByRole('button', { name: 'Publish' });
+    const publishBtn = screen.getByRole('button', { name: 'Share' });
     await waitFor(() => expect(publishBtn).toBeEnabled());
     await userEvent.click(publishBtn);
 
@@ -1516,5 +1532,447 @@ describe('PublishDialog 4-tier monitor visibility (Checklist 8)', () => {
       expect(noPolicyQc.getQueryState(queryKeys.user.me())?.status).toBe('success');
     });
     expect(screen.queryByRole('button', { name: /Anyone \(Public link\)/i })).toBeNull();
+  });
+
+  it('defaults HTML first share to regular share (unchecked), submits shareDocument, and switches to publishMonitor when checked', async () => {
+    tierState.callerTier = 'internal';
+    const htmlDoc = {
+      doc_id: 'd-html-1',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'report',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    mockShareDocument.mockResolvedValue({ document: htmlDoc, cut: true });
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Publish as dashboard/i });
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByPlaceholderText('Enter dashboard title')).toBeNull();
+    await waitFor(() => {
+      expect(mockGetMonitor).toHaveBeenCalledWith(ARTIFACT.artifact_id);
+      expect(mockGetSharedDoc).toHaveBeenCalledWith(ARTIFACT.artifact_id);
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Company' }));
+    const shareBtn = screen.getByRole('button', { name: 'Share' });
+    await waitFor(() => expect(shareBtn).toBeEnabled());
+    await userEvent.click(shareBtn);
+
+    await waitFor(() => expect(mockShareDocument).toHaveBeenCalledTimes(1));
+    expect(mockPublishMonitor).not.toHaveBeenCalled();
+    expect(mockShareDocument.mock.calls[0][0]).toMatchObject({
+      workspace_id: 'ws-1',
+      path: 'results/report.html',
+      visibility: 'company',
+    });
+  });
+
+  it('switches an existing dashboard HTML to regular share (collapses fields, restores on revert, updates caches and link)', async () => {
+    tierState.callerTier = 'internal';
+    const existingMon = {
+      monitor_id: 'm-existing',
+      slug: 'existing-dash',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      title: 'Existing Dash',
+      category: 'overview' as const,
+      sort_order: 0,
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 2,
+      keep_updated: true,
+      source_kind: 'workspace' as const,
+      source_ref: 'ws-1:results/report.html',
+      acl_revision: 1,
+      last_publish_error: null,
+      last_publish_failed_at: null,
+      data_as_of: null,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    const switchedDoc = {
+      doc_id: 'd-switched',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'Existing Dash',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 2,
+      keep_updated: true,
+      acl_revision: 2,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    mockGetMonitor.mockResolvedValue(existingMon);
+    mockGetSharedDoc.mockResolvedValue(null);
+    mockSwitchShareMode.mockImplementation(async () => {
+      mockGetSharedDoc.mockResolvedValue(switchedDoc);
+      mockGetMonitor.mockResolvedValue(null);
+      return {
+        mode: 'document',
+        switched: true,
+        document: switchedDoc,
+        url: switchedDoc.url,
+      };
+    });
+
+    const { queryClient } = renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Publish as dashboard/i });
+    await waitFor(() => expect(checkbox).toBeChecked());
+    expect(await screen.findByDisplayValue('Existing Dash')).toBeInTheDocument();
+
+    // Unchecking collapses other fields, shows hint, changes button to Switch to regular share
+    await userEvent.click(checkbox);
+    expect(screen.getByText('Only changes how it opens. Content and visibility stay the same.')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Existing Dash')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Company' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Switch to regular share' })).toBeEnabled();
+
+    // Checking back restores normal dialog without calling switchShareMode
+    await userEvent.click(checkbox);
+    expect(mockSwitchShareMode).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('Existing Dash')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument();
+
+    // Unchecking again and submitting calls switchShareMode only
+    await userEvent.click(checkbox);
+    await userEvent.click(screen.getByRole('button', { name: 'Switch to regular share' }));
+
+    await waitFor(() => expect(mockSwitchShareMode).toHaveBeenCalledTimes(1));
+    expect(mockSwitchShareMode).toHaveBeenCalledWith({
+      artifact_id: ARTIFACT.artifact_id,
+      as_monitor: false,
+    });
+    expect(mockPublishMonitor).not.toHaveBeenCalled();
+    expect(mockShareDocument).not.toHaveBeenCalled();
+
+    // Stays in dialog showing the new state and new /a/<code> link
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: /Publish as dashboard/i })).not.toBeChecked();
+    });
+    expect(screen.getByText(`${window.location.origin}/a/${ARTIFACT.code}`)).toBeInTheDocument();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.daltonMonitors.all });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.artifacts.pathsIn('ws-1') });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.share.metadataOf(ARTIFACT.code) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.daltonMonitors.detail('existing-dash') });
+  });
+
+  it('prefers document row over monitor row for HTML and switches regular share back to dashboard', async () => {
+    tierState.callerTier = 'internal';
+    const docRow = {
+      doc_id: 'd-active',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'My HTML',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 3,
+      keep_updated: false,
+      acl_revision: 4,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    const staleMon = {
+      monitor_id: 'm-stale',
+      slug: 'my-html',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      title: 'My HTML',
+      category: 'stocks' as const,
+      sort_order: 0,
+      visibility: 'own' as const,
+      member_user_ids: [],
+      published_seq: 3,
+      keep_updated: false,
+      source_kind: 'workspace' as const,
+      source_ref: 'ws-1:results/report.html',
+      acl_revision: 3,
+      last_publish_error: null,
+      last_publish_failed_at: null,
+      data_as_of: null,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    const restoredMon = { ...staleMon, visibility: 'company' as const, acl_revision: 5 };
+    mockGetSharedDoc.mockResolvedValue(docRow);
+    mockGetMonitor.mockResolvedValue(staleMon);
+    mockSwitchShareMode.mockImplementation(async () => {
+      mockGetSharedDoc.mockResolvedValue(null);
+      mockGetMonitor.mockResolvedValue(restoredMon);
+      return {
+        mode: 'monitor',
+        switched: true,
+        monitor: restoredMon,
+        url: '/monitors/my-html',
+      };
+    });
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Publish as dashboard/i });
+    expect(checkbox).not.toBeChecked();
+    expect(await screen.findByText(`${window.location.origin}/a/${ARTIFACT.code}`)).toBeInTheDocument();
+
+    await userEvent.click(checkbox);
+    expect(screen.getByText('Only changes how it opens. Content and visibility stay the same.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch to dashboard' }));
+
+    await waitFor(() => expect(mockSwitchShareMode).toHaveBeenCalledTimes(1));
+    expect(mockSwitchShareMode).toHaveBeenCalledWith({
+      artifact_id: ARTIFACT.artifact_id,
+      as_monitor: true,
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: /Publish as dashboard/i })).toBeChecked();
+    });
+    expect(screen.getByText(/\/monitors\/my-html/)).toBeInTheDocument();
+  });
+
+  it('clears drafts on stop sharing and holds submit until both queries refresh', async () => {
+    tierState.callerTier = 'internal';
+    const docRow = {
+      doc_id: 'd-stop',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'Shared HTML',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'members' as const,
+      member_user_ids: ['u-colleague-1'],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    const stoppedDoc = { ...docRow, visibility: 'own' as const, member_user_ids: [], acl_revision: 2 };
+    let resolveDocRefresh!: (value: typeof stoppedDoc) => void;
+    mockGetSharedDoc
+      .mockResolvedValueOnce(docRow)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDocRefresh = resolve;
+          }),
+      );
+    mockGetMonitor.mockResolvedValue(null);
+    mockUnshare.mockResolvedValue({ ...ARTIFACT, shared: false, latest_seq: 1 });
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    const unshareBtn = await screen.findByRole('button', { name: 'Unshare' });
+    await userEvent.click(unshareBtn);
+
+    await waitFor(() => expect(mockUnshare).toHaveBeenCalledWith(ARTIFACT.artifact_id));
+    // While post-stop refresh is still in flight, submit stays disabled
+    const updateBtn = screen.getByRole('button', { name: 'Update' });
+    expect(updateBtn).toBeDisabled();
+    // so does the scope, whose member list still shows the old names
+    expect(screen.getByRole('button', { name: 'Only me' })).toBeDisabled();
+
+    // Once refreshed to own with empty members, stale member list is gone
+    act(() => {
+      resolveDocRefresh(stoppedDoc);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Only me' })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('blocks mode switching and submit while auto-update request is pending, and reverts toggle on error', async () => {
+    tierState.callerTier = 'internal';
+    const docRow = {
+      doc_id: 'd-keep',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'Keep HTML',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    mockGetSharedDoc.mockResolvedValue(docRow);
+    mockGetMonitor.mockResolvedValue(null);
+    let rejectKeep!: (err: Error) => void;
+    vi.mocked(updateSharedDocument).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectKeep = reject;
+        }),
+    );
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    const keepSwitch = await screen.findByRole('switch', { name: 'Auto-update when files change' });
+    const updateBtn = await screen.findByRole('button', { name: 'Update' });
+    const checkbox = screen.getByRole('checkbox', { name: /Publish as dashboard/i });
+    await waitFor(() => expect(keepSwitch).toBeEnabled());
+
+    await userEvent.click(keepSwitch);
+    expect(checkbox).toBeDisabled();
+    expect(updateBtn).toBeDisabled();
+
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    act(() => {
+      rejectKeep(new Error('save failed'));
+    });
+    await waitFor(() => expect(keepSwitch).toHaveAttribute('aria-checked', 'false'));
+    expect(checkbox).toBeEnabled();
+  });
+
+  it('disables dashboard checkbox and keeps downgrade notice visible for external owner on non-own share', async () => {
+    tierState.callerTier = 'external';
+    const docRow = {
+      doc_id: 'd-ext',
+      artifact_id: ARTIFACT.artifact_id,
+      artifact_code: ARTIFACT.code,
+      workspace_id: 'ws-1',
+      entry_path: 'results/report.html',
+      file_name: 'report.html',
+      title: 'Shared HTML',
+      owner_user_id: 'u-1',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company' as const,
+      member_user_ids: [],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: `/a/${ARTIFACT.code}`,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+      can_manage: true,
+    };
+    mockGetSharedDoc.mockResolvedValue(docRow);
+    mockGetMonitor.mockResolvedValue(null);
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Change to Only me' })).toBeVisible();
+    const checkbox = screen.getByRole('checkbox', { name: /Publish as dashboard/i });
+    expect(checkbox).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Unshare' })).toBeVisible();
+  });
+
+  it('omits hidden title and category when unchecking dashboard before regular share', async () => {
+    tierState.callerTier = 'internal';
+    mockGetSharedDoc.mockResolvedValue(null);
+    mockGetMonitor.mockResolvedValue(null);
+    mockShareDocument.mockResolvedValue({
+      document: {
+        doc_id: 'd-omit',
+        artifact_id: ARTIFACT.artifact_id,
+        artifact_code: ARTIFACT.code,
+        workspace_id: 'ws-1',
+        entry_path: 'results/report.html',
+        file_name: 'report.html',
+        title: 'report',
+        owner_user_id: 'u-1',
+        owner_name: 'Alice',
+        owner_email: 'alice@company.com',
+        visibility: 'own',
+        member_user_ids: [],
+        published_seq: 1,
+        keep_updated: false,
+        acl_revision: 1,
+        url: `/a/${ARTIFACT.code}`,
+        created_at: '2026-12-24T00:00:00Z',
+        updated_at: '2026-12-24T00:00:00Z',
+        can_manage: true,
+      },
+      cut: true,
+    });
+
+    renderWithProviders(
+      <PublishDialog open workspaceId="ws-1" path="results/report.html" onClose={() => {}} />,
+    );
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Publish as dashboard/i });
+    await userEvent.click(checkbox);
+    const titleInput = await screen.findByPlaceholderText('Enter dashboard title');
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, 'Custom Hidden Title');
+    await userEvent.click(checkbox);
+
+    const shareBtn = screen.getByRole('button', { name: 'Share' });
+    await waitFor(() => expect(shareBtn).toBeEnabled());
+    await userEvent.click(shareBtn);
+
+    await waitFor(() => expect(mockShareDocument).toHaveBeenCalledTimes(1));
+    expect(mockShareDocument.mock.calls[0][0]).not.toHaveProperty('title');
+    expect(mockShareDocument.mock.calls[0][0]).not.toHaveProperty('category');
   });
 });

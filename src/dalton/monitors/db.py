@@ -29,7 +29,6 @@ from src.dalton.monitors.models import (
     MonitorRecord,
     MonitorSourceKind,
     MonitorVisibility,
-    is_html_entry_path,
     is_valid_slug,
     slugify_candidate,
 )
@@ -233,23 +232,63 @@ async def list_workspace_auto_update_monitors(workspace_id: str) -> list[Monitor
             return [r for row in await cur.fetchall() if (r := _row_to_record(row))]
 
 
+async def _replace_monitor_members_in_cur(
+    cur: Any, monitor_id: str, member_user_ids: Sequence[str]
+) -> None:
+    await cur.execute(
+        "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
+        (monitor_id,),
+    )
+    if member_user_ids:
+        await cur.executemany(
+            """
+            INSERT INTO dalton_monitor_members (monitor_id, user_id)
+            VALUES (%s::uuid, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            [(monitor_id, mid) for mid in member_user_ids],
+        )
+
+
 async def has_workspace_auto_update_monitors(workspace_id: str) -> bool:
-    """Return True if ``workspace_id`` has any workspace monitor with ``keep_updated=TRUE``."""
+    """Return True if ``workspace_id`` has any workspace monitor or shared document with ``keep_updated=TRUE``."""
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 """
                 SELECT 1
-                  FROM dalton_monitors m
-                  JOIN share_links l ON l.artifact_id = m.artifact_id
-                 WHERE m.source_kind = 'workspace'
-                   AND m.keep_updated = TRUE
-                   AND l.workspace_id = %s::uuid
+                  FROM share_links l
+                 WHERE l.workspace_id = %s::uuid
+                   AND (
+                       EXISTS (
+                           SELECT 1
+                             FROM dalton_monitors m
+                            WHERE m.artifact_id = l.artifact_id
+                              AND m.source_kind = 'workspace'
+                              AND m.keep_updated = TRUE
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                    FROM dalton_shared_documents d2
+                                   WHERE d2.artifact_id = m.artifact_id
+                              )
+                       )
+                       OR EXISTS (
+                           SELECT 1
+                             FROM dalton_shared_documents d
+                            WHERE d.artifact_id = l.artifact_id
+                              AND d.keep_updated = TRUE
+                       )
+                   )
                  LIMIT 1
                 """,
                 (workspace_id,),
             )
             return await cur.fetchone() is not None
+
+
+SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL = (
+    "该文件已通过普通分享发布，请先切换为看板后再发布"
+)
 
 
 class MonitorSupersededBySharedDocumentError(HTTPException):
@@ -263,11 +302,13 @@ class MonitorSupersededBySharedDocumentError(HTTPException):
 
 
 async def _reject_if_superseded_by_shared_document_in_cur(
-    cur: Any, artifact_id: str, *, entry_path: str | None = None
+    cur: Any,
+    artifact_id: str,
+    *,
+    status_code: int = 403,
+    detail: str | None = None,
 ) -> None:
-    """Reject mutations on a legacy non-HTML monitor already taken over by ``dalton_shared_documents``."""
-    if not entry_path or is_html_entry_path(entry_path):
-        return
+    """Reject monitor mutations/publishes on an artifact governed by ``dalton_shared_documents``."""
     await cur.execute(
         """
         SELECT 1
@@ -278,7 +319,12 @@ async def _reject_if_superseded_by_shared_document_in_cur(
         (artifact_id,),
     )
     if await cur.fetchone() is not None:
-        raise MonitorSupersededBySharedDocumentError()
+        if status_code == 403 and detail is None:
+            raise MonitorSupersededBySharedDocumentError()
+        raise HTTPException(
+            status_code=status_code,
+            detail=detail or SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL,
+        )
 
 
 async def pick_available_slug(base_raw: str) -> str:
@@ -397,19 +443,11 @@ async def upsert_monitor(
                         ),
                     )
 
-                await cur.execute(
-                    "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-                    (monitor_id,),
+                await _replace_monitor_members_in_cur(
+                    cur,
+                    monitor_id,
+                    clean_members if visibility == "members" else (),
                 )
-                if visibility == "members" and clean_members:
-                    await cur.executemany(
-                        """
-                        INSERT INTO dalton_monitor_members (monitor_id, user_id)
-                        VALUES (%s::uuid, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        [(monitor_id, mid) for mid in clean_members],
-                    )
     loaded = await get_monitor_by_id(monitor_id)
     if loaded is None:
         raise RuntimeError(f"Monitor {monitor_id} disappeared after upsert")
@@ -613,7 +651,7 @@ async def update_monitor_settings_tx(
     async with get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
-                locked = await artifacts_records_db.lock_owned(
+                await artifacts_records_db.lock_owned(
                     cur, user_id=owner_user_id, artifact_id=artifact_id
                 )
                 await cur.execute(
@@ -630,9 +668,7 @@ async def update_monitor_settings_tx(
                 if row is None:
                     raise LookupError(f"Monitor {monitor_id} not found")
                 if row["source_kind"] == "workspace":
-                    await _reject_if_superseded_by_shared_document_in_cur(
-                        cur, artifact_id, entry_path=getattr(locked, "path", None)
-                    )
+                    await _reject_if_superseded_by_shared_document_in_cur(cur, artifact_id)
 
                 cur_visibility: MonitorVisibility = row["visibility"]
                 was_public = cur_visibility == "public"
@@ -835,19 +871,11 @@ async def update_monitor_settings_tx(
                         monitor_id,
                     ),
                 )
-                await cur.execute(
-                    "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-                    (monitor_id,),
+                await _replace_monitor_members_in_cur(
+                    cur,
+                    monitor_id,
+                    effective_members if next_visibility == "members" else (),
                 )
-                if next_visibility == "members" and effective_members:
-                    await cur.executemany(
-                        """
-                        INSERT INTO dalton_monitor_members (monitor_id, user_id)
-                        VALUES (%s::uuid, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        [(monitor_id, mid) for mid in effective_members],
-                    )
                 if was_public and next_visibility != "public":
                     await artifacts_records_db.unshare_in_cur(
                         cur, user_id=owner_user_id, artifact_id=artifact_id
@@ -977,7 +1005,10 @@ async def commit_monitor_publish_tx(
                 existing = await cur.fetchone()
                 if source_kind == "workspace":
                     await _reject_if_superseded_by_shared_document_in_cur(
-                        cur, artifact_id, entry_path=getattr(locked, "path", None)
+                        cur,
+                        artifact_id,
+                        status_code=409,
+                        detail=SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL,
                     )
                 if is_company_system_user(monitor_owner_id) or source_kind == "data_job":
                     if share_public and verify_public_authority is not None:
@@ -1090,19 +1121,11 @@ async def commit_monitor_publish_tx(
                         ),
                     )
 
-                await cur.execute(
-                    "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-                    (monitor_id,),
+                await _replace_monitor_members_in_cur(
+                    cur,
+                    monitor_id,
+                    clean_members if visibility == "members" else (),
                 )
-                if visibility == "members" and clean_members:
-                    await cur.executemany(
-                        """
-                        INSERT INTO dalton_monitor_members (monitor_id, user_id)
-                        VALUES (%s::uuid, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        [(monitor_id, mid) for mid in clean_members],
-                    )
 
                 if not share_public and locked.shared:
                     locked = await artifacts_records_db.unshare_in_cur(
@@ -1400,9 +1423,7 @@ async def commit_monitor_version_tx(
                 if row is None:
                     raise LookupError(f"Monitor {monitor_id} not found")
                 if row.get("source_kind", "workspace") == "workspace":
-                    await _reject_if_superseded_by_shared_document_in_cur(
-                        cur, artifact_id, entry_path=getattr(locked, "path", None)
-                    )
+                    await _reject_if_superseded_by_shared_document_in_cur(cur, artifact_id)
 
                 if check_pending_outbound_confirm or reject_if_pending_outbound_confirm:
                     from src.dalton.settings import is_dalton_sharing_auth_enabled
@@ -1700,9 +1721,7 @@ async def delete_monitor_tx(
                 if row is None:
                     return False
                 if row.get("source_kind", "workspace") == "workspace":
-                    await _reject_if_superseded_by_shared_document_in_cur(
-                        cur, artifact_id, entry_path=getattr(locked, "path", None)
-                    )
+                    await _reject_if_superseded_by_shared_document_in_cur(cur, artifact_id)
                 from src.dalton.settings import is_dalton_local_auth_enabled
 
                 if (
@@ -2172,10 +2191,22 @@ async def stage_monitor_candidate_version_tx(
                     )
                     existing_row = await cur.fetchone()
 
-                # Same takeover guard as commit_monitor_version_tx (D4 shared documents).
-                if existing_row is not None and existing_row.get("source_kind", "workspace") == "workspace":
+                # Same takeover guard as commit_monitor_version_tx (applies to HTML and non-HTML).
+                effective_source_kind_for_guard = (
+                    existing_row.get("source_kind", "workspace")
+                    if existing_row is not None
+                    else source_kind
+                )
+                if effective_source_kind_for_guard == "workspace":
                     await _reject_if_superseded_by_shared_document_in_cur(
-                        cur, artifact_id, entry_path=candidate_entry_path or getattr(locked, "path", None)
+                        cur,
+                        artifact_id,
+                        status_code=403 if is_update_flow else 409,
+                        detail=(
+                            None
+                            if is_update_flow
+                            else SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL
+                        ),
                     )
 
                 if check_pending_outbound_confirm or reject_if_pending_outbound_confirm:
@@ -2515,6 +2546,19 @@ async def _promote_verified_monitor_in_cur(
                 f"{existing['acl_revision'] if existing is not None else None})"
             )
 
+    effective_source_kind_for_guard = (
+        existing.get("source_kind", "workspace")
+        if existing is not None
+        else source_kind
+    )
+    if effective_source_kind_for_guard == "workspace":
+        await _reject_if_superseded_by_shared_document_in_cur(
+            cur,
+            artifact_id,
+            status_code=403 if is_update_flow else 409,
+            detail=None if is_update_flow else SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL,
+        )
+
     if existing is None:
         if not slug or title is None or category is None or visibility is None:
             raise ValueError("First-time monitor promotion requires slug, title, category, and visibility")
@@ -2749,19 +2793,11 @@ async def _promote_verified_monitor_in_cur(
                 resolved_monitor_id,
             ),
         )
-        await cur.execute(
-            "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-            (resolved_monitor_id,),
+        await _replace_monitor_members_in_cur(
+            cur,
+            resolved_monitor_id,
+            next_members if eff_visibility == "members" else (),
         )
-        if eff_visibility == "members" and next_members:
-            await cur.executemany(
-                """
-                INSERT INTO dalton_monitor_members (monitor_id, user_id)
-                VALUES (%s::uuid, %s)
-                ON CONFLICT DO NOTHING
-                """,
-                [(resolved_monitor_id, mid) for mid in next_members],
-            )
     elif sync_display_metadata:
         next_title = (title or "").strip() or None
         next_category = (

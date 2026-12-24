@@ -287,6 +287,7 @@ class SharedDocumentRecord:
     owner_name: str | None = None
     owner_email: str | None = None
     member_user_ids: tuple[str, ...] = field(default_factory=tuple)
+    workspace_owner_user_id: str | None = None
 
 
 class ShareDocumentRequest(BaseModel):
@@ -318,3 +319,13 @@ class UpdateSharedDocumentRequest(BaseModel):
     visibility: MonitorVisibility | None = None
     member_user_ids: list[str] | None = Field(default=None, max_length=200)
     keep_updated: bool | None = None
+
+
+class SwitchShareModeRequest(BaseModel):
+    """Switch an already-shared HTML file between regular share and monitor dashboard."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str = Field(..., min_length=1, max_length=64)
+    as_monitor: bool
+    category: MonitorCategory | None = None

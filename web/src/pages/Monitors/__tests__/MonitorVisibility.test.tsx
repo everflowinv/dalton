@@ -562,7 +562,7 @@ describe('Monitor visibility editing', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     expect(mockUpdateMonitor).not.toHaveBeenCalled();
-    const confirmBtn = await screen.findByRole('button', { name: 'Publish publicly' });
+    const confirmBtn = await screen.findByRole('button', { name: 'Make public' });
     mockGetMonitorDetail.mockResolvedValue(published);
     await user.click(confirmBtn);
 

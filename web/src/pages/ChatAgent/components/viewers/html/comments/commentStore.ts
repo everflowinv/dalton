@@ -1,3 +1,4 @@
+import type { CommentCardCalls } from '@/lib/dalton/commentCardCalls'; // DALTON-HOOK(shared-file-comments)
 import { createContext, use, type ComponentType, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { TFunction } from 'i18next';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
@@ -98,6 +99,9 @@ export interface CommentCalls {
   Composer: ComponentType<StoreComposerProps>;
   create: (at: { path: string; anchor: ArtifactCommentAnchor }, call: CommentCall) => Promise<ArtifactComment>;
   reply?: (comment: ArtifactComment, call: CommentCall) => Promise<unknown>;
+  // DALTON-HOOK(shared-file-comments): optional card actions and working indicator for calls-backed stores
+  card?: CommentCardCalls;
+  working?: (comment: ArtifactComment) => boolean;
 }
 
 /**
@@ -116,6 +120,8 @@ export interface CommentWriter {
   answerName: (t: TFunction, message: ArtifactCommentMessage) => string;
   /** The picture beside that name. */
   answerMark: (message: ArtifactCommentMessage) => ReactNode;
+  // DALTON-HOOK(shared-file-comments): optional person label override (e.g. "Former member" for purged names)
+  personName?: (t: TFunction, message: ArtifactCommentMessage | undefined, me: string | null) => string;
 }
 
 /**

@@ -1,6 +1,6 @@
 {
-  "title": "Publish {{file}}",
-  "description": "Visitors see the version you publish, read only. Your comments and the thread stay private.",
+  "title": "Share {{file}}",
+  "description": "People with access see the version you share. Teammates can comment on the shared page or ask the agent without changing your source file.",
   "copy": "Copy",
   "copied": "Copied",
   "linkFailed": "Couldn't open this file's link. Please try again.",
@@ -62,9 +62,9 @@
   "label": "Note",
   "labelPlaceholder": "Optional, shown in the version list",
   "viewAsVisitor": "View as visitor",
-  "publish": "Publish",
+  "publish": "Share",
   "update": "Update",
-  "failed": "Couldn't publish. Please try again.",
+  "failed": "Couldn't share. Please try again.",
   "changeFailed": "Couldn't change sharing. Please try again.",
   "sharedChat": {
     "backToBrand": "Back to {{brand}}",

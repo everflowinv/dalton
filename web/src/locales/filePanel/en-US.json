@@ -369,9 +369,9 @@
     "nativeShare": "Share…"
   },
   "artifact": {
-    "publish": "Publish",
-    "publishEllipsis": "Publish…",
-    "manage": "Manage publishing…",
+    "publish": "Share",
+    "publishEllipsis": "Share…",
+    "manage": "Share…",
     "publishedVersion": "Published v{{seq}}",
     "unsharedVersion": "Not shared · v{{seq}}",
     "liveName": "Live file",

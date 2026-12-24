@@ -32,7 +32,8 @@ const stored = z.object({
   title: z.catch(z.nullable(z.string().check(z.maxLength(1000))), null),
   // The composer's own limit: longer was never written there.
   text: z.string().check(z.minLength(1), z.maxLength(8000)),
-  forAgent: z.catch(z.boolean(), true),
+  // DALTON-HOOK(shared-file-comments): distinguish missing/invalid forAgent so surface default applies
+  forAgent: z.catch(z.optional(z.boolean()), undefined),
   to: z.catch(z.nullable(z.union([
     z.object({ threadId: z.string().check(z.minLength(1)) }),
     z.object({ newThreadIn: z.string().check(z.minLength(1)) }),
@@ -66,25 +67,26 @@ function unstore(user: string, key: string): void {
 }
 
 /** The draft kept for `path` in the workspace, or null where none is, or what is there is not one. */
-export function readDraft(workspaceId: string, kind: string, path: string): KeptDraft | null {
+// DALTON-HOOK(shared-file-comments): fall back to defaultForAgent when missing or invalid
+export function readDraft(workspaceId: string, kind: string, path: string, defaultForAgent = true): KeptDraft | null {
   try {
     const user = storageUser();
     if (!user) return null;
     const key = keyOf(workspaceId, kind, path);
-    return parseKept(refused.get(tabKey(user, key)) ?? storedEntry(user, key), path);
+    return parseKept(refused.get(tabKey(user, key)) ?? storedEntry(user, key), path, defaultForAgent);
   } catch {
     return null;
   }
 }
 
-function parseKept(raw: string | null, path: string): KeptDraft | null {
+function parseKept(raw: string | null, path: string, defaultForAgent = true): KeptDraft | null {
   if (!raw) return null;
   const read = stored.safeParse(JSON.parse(raw));
   if (!read.success || read.data.path !== path) return null;
   const spot = parseDraftSpot(read.data.spot);
   if (!spot) return null;
   const { title, text, forAgent, to } = read.data;
-  return { draft: { anchor: spot.anchor, rect: spot.rect, path, title }, text, forAgent, to };
+  return { draft: { anchor: spot.anchor, rect: spot.rect, path, title }, text, forAgent: forAgent ?? defaultForAgent, to };
 }
 
 /**

@@ -35,7 +35,8 @@ export function useKeptDraft({ workspaceId, kind, path, box, draft, dispatchBox,
   dispatchBox: Dispatch<BoxAction>;
   askedHere: boolean;
 }): void {
-  const { readOnly } = useCommentSurface();
+  // DALTON-HOOK(shared-file-comments): pass surface defaultForAgent when restoring drafts
+  const { readOnly, defaultForAgent } = useCommentSurface();
   // Drafts are kept per signed-in user, and an account switch in place leaves
   // the layer mounted: the next user's are not the last one's.
   const user = useStorageUser();
@@ -45,7 +46,7 @@ export function useKeptDraft({ workspaceId, kind, path, box, draft, dispatchBox,
   const [setDown, setSetDown] = useState<string | null>(null);
   if (shown.user !== user || shown.workspaceId !== workspaceId || shown.kind !== kind || shown.path !== path) {
     setShown({ user, workspaceId, kind, path });
-    const kept = readDraft(workspaceId, kind, path);
+    const kept = readDraft(workspaceId, kind, path, defaultForAgent);
     const elsewhere = shown.user !== user || shown.workspaceId !== workspaceId;
     const yields = !elsewhere && !!draft && !!kept && draft.path !== path;
     setSetDown(yields ? draft.path : null);
@@ -77,5 +78,6 @@ export function useKeptDraft({ workspaceId, kind, path, box, draft, dispatchBox,
 /** The box a layer opens with: on the comment last being written on what it shows, if any, unless it only reads. */
 export function openingBox(start: BoxStart, { workspaceId, kind, path }: Place, readOnly = false): BoxState {
   if (readOnly) return initialBox(start);
-  return boxReducer(initialBox(start), { type: 'restore', kept: readDraft(workspaceId, kind, path), replace: false });
+  // DALTON-HOOK(shared-file-comments): pass defaultForAgent when restoring opening draft
+  return boxReducer(initialBox(start), { type: 'restore', kept: readDraft(workspaceId, kind, path, start.defaultForAgent), replace: false });
 }

@@ -39,6 +39,7 @@ import {
 import type { PairState } from '../ChatAgent/hooks/utils/historyEventHandlers';
 // DALTON-HOOK(share-redaction): permission-downgrade detection, shared image/file cache revocation, and redaction context
 import { apiErrorStatus } from '@/api/errors';
+import { SharedAskAgentAction } from '@/components/dalton/SharedAskAgentAction'; // DALTON-HOOK(shared-ask-agent)
 import { SharedRedactionProvider } from '@/components/dalton/RedactedSharePlaceholders';
 import { buildSharedImageScope, revokeSharedImageScope } from '@/lib/dalton/sharedImageCache';
 import {
@@ -1007,11 +1008,11 @@ export default function SharedChatView({
                 >
                   <div className="flex flex-col px-3 pt-3 pb-2 gap-2">
                     {/* DALTON-HOOK(i18n): localize read-only shared conversation footer */}
-                    <div
-                      className="text-sm px-1 py-2"
-                      style={{ color: 'var(--color-text-tertiary)' }}
-                    >
-                      {t('publish:sharedChat.readOnlyNotice')}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-2">
+                      <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {t('publish:sharedChat.readOnlyNotice')}
+                      </span>
+                      <SharedAskAgentAction kind="thread" code={shareToken} variant="footer" /> {/* DALTON-HOOK(shared-ask-agent) */}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>

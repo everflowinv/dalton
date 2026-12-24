@@ -8,6 +8,7 @@ invited external members).
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -53,12 +54,18 @@ def is_company_tier(tier: str | None) -> bool:
     return tier in COMPANY_TIERS
 
 
-async def is_owner_hidden_by_member_removal(owner_user_id: str | None) -> bool:
+async def is_owner_hidden_by_member_removal(
+    owner_user_id: str | None, *, conn: Any = None
+) -> bool:
     """Return True when *owner_user_id* is sealed, trashed, or purging in the removal ledger."""
     uid = str(owner_user_id or "").strip()
     if not uid or is_company_system_user(uid):
         return False
-    phase = await get_user_active_removal_phase(uid)
+    phase = (
+        await get_user_active_removal_phase(uid, conn=conn)
+        if conn is not None
+        else await get_user_active_removal_phase(uid)
+    )
     return phase in HIDDEN_OWNER_REMOVAL_PHASES
 
 

@@ -803,21 +803,12 @@ async def unshare_artifact_and_downgrade_public_monitor(
     *, user_id: str, artifact_id: str
 ) -> Artifact:
     """Atomically unshare ``artifact_id`` and downgrade any public Dalton monitor to ``own``."""
-    async with get_db_connection() as conn:
-        async with conn.transaction():
-            async with conn.cursor(row_factory=dict_row) as cur:
-                locked = await lock_owned(cur, user_id=user_id, artifact_id=artifact_id)
-                # DALTON-HOOK(monitors): delegate monitor/shared-document downgrade to Dalton helper
-                from src.dalton.monitors.shared_documents import (
-                    downgrade_dalton_share_on_unshare_in_cur,
-                )
+    # DALTON-HOOK(shared-file-comments): delegate unshare + downgrade + cancel notify to Dalton helper
+    from src.dalton.monitors.shared_documents import unshare_artifact_and_cancel_comment_runs
 
-                await downgrade_dalton_share_on_unshare_in_cur(
-                    cur, artifact_id, entry_path=locked.path
-                )
-                return await unshare_in_cur(
-                    cur, user_id=user_id, artifact_id=artifact_id
-                )
+    return await unshare_artifact_and_cancel_comment_runs(
+        user_id=user_id, artifact_id=artifact_id
+    )
 
 
 async def set_audience(

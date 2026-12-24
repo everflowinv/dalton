@@ -66,8 +66,15 @@ TEST_KEY = b"dalton-verify-test-signing-key32"
 
 @pytest.fixture(autouse=True)
 def _stub_signing_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
     monkeypatch.setattr(monitor_grants._MONITOR_CODEC, "_key", TEST_KEY)
     monkeypatch.setattr(monitor_verify._CANDIDATE_PROBE_CODEC, "_key", TEST_KEY)
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_shared_document_by_artifact_id",
+        create_autospec(shared_doc_service.get_shared_document_by_artifact_id, return_value=None),
+    )
 
 
 def _make_monitor(**overrides: Any) -> MonitorRecord:

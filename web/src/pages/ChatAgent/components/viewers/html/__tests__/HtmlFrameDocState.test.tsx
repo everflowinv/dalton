@@ -940,7 +940,7 @@ describe('FileHeaderActions desktop & mobile parity across HtmlFrameDocState', (
       />,
       { queryClient: qc },
     );
-    const mdPublishBtn = screen.getByRole('button', { name: /artifact\.publish|Publish|发布/i });
+    const mdPublishBtn = screen.getByRole('button', { name: /artifact\.publish|^Share$|^分享$/i });
     expect(mdPublishBtn).toBeEnabled();
     fireEvent.click(mdPublishBtn);
     expect(openPublish).toHaveBeenCalledWith('notes/summary.md');
@@ -961,7 +961,7 @@ describe('FileHeaderActions desktop & mobile parity across HtmlFrameDocState', (
         })}
       />,
     );
-    const plainHtmlPublishBtn = screen.getByRole('button', { name: /artifact\.publish|Publish|发布/i });
+    const plainHtmlPublishBtn = screen.getByRole('button', { name: /artifact\.publish|^Share$|^分享$/i });
     expect(plainHtmlPublishBtn).toBeEnabled();
     fireEvent.click(plainHtmlPublishBtn);
     expect(openPublish).toHaveBeenCalledWith('reports/a.html');
@@ -979,7 +979,7 @@ describe('FileHeaderActions desktop & mobile parity across HtmlFrameDocState', (
         })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /artifact\.publish|Publish|发布/i }));
+    fireEvent.click(screen.getByRole('button', { name: /artifact\.publish|^Share$|^分享$/i }));
     expect(openPublish).toHaveBeenCalledWith('reports/a.html');
 
     openPublish.mockClear();
@@ -993,7 +993,7 @@ describe('FileHeaderActions desktop & mobile parity across HtmlFrameDocState', (
         })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /artifact\.publish|Publish|发布/i }));
+    fireEvent.click(screen.getByRole('button', { name: /artifact\.publish|^Share$|^分享$/i }));
     expect(openPublish).toHaveBeenCalledWith('reports/a.html');
 
     // 4. Only unbridged (from invalid/unrecognized/timeout) hides Publish and original file actions.
@@ -1007,7 +1007,7 @@ describe('FileHeaderActions desktop & mobile parity across HtmlFrameDocState', (
         })}
       />,
     );
-    expect(screen.queryByRole('button', { name: /artifact\.publish|Publish|发布/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /artifact\.publish|^Share$|^分享$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /downloadOptions|Download options|下载选项/i })).toBeNull();
     unmount();
 
@@ -1145,7 +1145,7 @@ describe('MonitorViewer opaque-sandbox root and version refresh handling', () =>
 
     // Refresh public monitor detail to version 5 -> new frame key/src mounts and state resets to pending.
     await act(async () => {
-      await qc.refetchQueries({ queryKey: ['dalton', 'monitors', 'public', 'public-pulse'] });
+      await qc.refetchQueries({ queryKey: ['daltonMonitors', 'public', 'public-pulse'] });
     });
 
     await waitFor(() => {

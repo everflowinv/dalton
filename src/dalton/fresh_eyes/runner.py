@@ -211,8 +211,10 @@ async def _watch_stop(
     cancel_event: asyncio.Event,
     stop_watcher: asyncio.Event,
     drain_flag: list[bool],
+    run_store: Any = None,
 ) -> None:
     """Listen for cross-worker stop pub/sub nudges, plus a 5s DB poll and drain check."""
+    active_store = run_store if run_store is not None else store
     pubsub = None
     try:
         client = await get_shared_pubsub_client()
@@ -236,7 +238,7 @@ async def _watch_stop(
                 return
             if loop.time() >= next_poll:
                 try:
-                    if await store.is_cancel_requested(fresh_eyes_id, attempt_id):
+                    if await active_store.is_cancel_requested(fresh_eyes_id, attempt_id):
                         cancel_event.set()
                         return
                 except Exception as exc:
@@ -325,8 +327,17 @@ async def run_fresh_eyes_attempt(
     claude_code_launcher: Any | None = None,
     cancel_event: asyncio.Event | None = None,
     drain_flag: list[bool] | None = None,
+    run_store: Any = None,
+    build_user_message: Any = None,
+    system_prompt_extra: str | None = None,
 ) -> dict[str, Any] | None:
     """Execute one attempt on an already-locked session connection, closing it on exit."""
+    active_store = run_store if run_store is not None else store
+    active_build_user_message = (
+        build_user_message
+        if build_user_message is not None
+        else build_user_message_with_attachments
+    )
     acc = stream.AccumulatedOutput()
     quota = stream.new_stream_quota()
     stream_disabled = False
@@ -347,6 +358,7 @@ async def run_fresh_eyes_attempt(
             cancel_event=eff_cancel_event,
             stop_watcher=stop_watcher,
             drain_flag=eff_drain_flag,
+            run_store=active_store,
         ),
         name=f"fresh-eyes-stop-{attempt_id[:8]}",
     )
@@ -373,7 +385,7 @@ async def run_fresh_eyes_attempt(
             effective_error = error_payload
             if effective_status != "cancelled":
                 try:
-                    if await store.is_cancel_requested(fresh_eyes_id, attempt_id):
+                    if await active_store.is_cancel_requested(fresh_eyes_id, attempt_id):
                         effective_status = "cancelled"
                         effective_error = None
                 except Exception:
@@ -406,7 +418,7 @@ async def run_fresh_eyes_attempt(
 
             # 5. Persist terminal state (DB forces 'cancelled' with error=NULL if stop raced).
             try:
-                finalized = await store.finalize_attempt(
+                finalized = await active_store.finalize_attempt(
                     fresh_eyes_id,
                     attempt_id,
                     status=effective_status,
@@ -423,7 +435,7 @@ async def run_fresh_eyes_attempt(
             run_end_row = finalized
             if run_end_row is None:
                 try:
-                    refreshed = await store.get_run(fresh_eyes_id)
+                    refreshed = await active_store.get_run(fresh_eyes_id)
                     if (
                         refreshed is not None
                         and str(refreshed.get("current_attempt_id")) == str(attempt_id)
@@ -497,10 +509,12 @@ async def run_fresh_eyes_attempt(
                             locale=locale,
                             timezone_name=tz_name,
                         )
+                        if system_prompt_extra:
+                            system_prompt = f"{system_prompt}\n\n{system_prompt_extra}"
                         resolved_tools = await build_fresh_eyes_tools(
                             user_id, agent_config=config
                         )
-                        user_msg = await build_user_message_with_attachments(
+                        user_msg = await active_build_user_message(
                             question,
                             attachment_refs,
                             user_id=user_id,
@@ -619,25 +633,42 @@ async def run_fresh_eyes_attempt(
     return finalized
 
 
-async def recover_if_orphaned(row: dict[str, Any]) -> dict[str, Any]:
+async def recover_if_orphaned(
+    row: dict[str, Any],
+    *,
+    run_store: Any = None,
+    lock_namespace: str = store.FRESH_EYES_LOCK_NAMESPACE,
+    read_buffer: bool = True,
+) -> dict[str, Any]:
     """Read-only ``pg_locks`` probe; recover buffered output as ``interrupted`` only when free."""
     if row.get("status") != "in_progress":
         return row
+    active_store = run_store if run_store is not None else store
     fresh_eyes_id = str(row["fresh_eyes_id"])
     attempt_id = str(row["current_attempt_id"])
-    held = await store.is_advisory_lock_held(fresh_eyes_id)
+    held = await active_store.is_advisory_lock_held(
+        fresh_eyes_id, namespace=lock_namespace
+    )
     if held is not False:
         return row
 
-    acc = await stream.read_buffered_state(attempt_id)
-    updated = await store.mark_interrupted(
+    if read_buffer:
+        acc = await stream.read_buffered_state(attempt_id)
+        reply_text = acc.reply_text
+        process_items = acc.process_items
+        sources = acc.sources
+    else:
+        reply_text = ""
+        process_items = []
+        sources = []
+    updated = await active_store.mark_interrupted(
         fresh_eyes_id,
         attempt_id,
-        reply_text=acc.reply_text,
-        process_items=acc.process_items,
-        sources=acc.sources,
+        reply_text=reply_text,
+        process_items=process_items,
+        sources=sources,
     )
     if updated is not None:
         return updated
-    refreshed = await store.get_run(fresh_eyes_id)
+    refreshed = await active_store.get_run(fresh_eyes_id)
     return refreshed if refreshed is not None else row

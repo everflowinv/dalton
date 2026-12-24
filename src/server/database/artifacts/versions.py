@@ -361,7 +361,7 @@ async def turn_version(
         to_visitors = visitors_follow_turn(locked, (f.path for f in files), left_out)
         # DALTON-HOOK(monitors): shared documents exclusively control public /a/ turn-end advances once taken over
         from src.dalton.monitors.shared_documents import is_artifact_managed_by_shared_document_in_cur
-        if to_visitors and await is_artifact_managed_by_shared_document_in_cur(cur, locked.artifact_id, entry_path=locked.path):
+        if to_visitors and await is_artifact_managed_by_shared_document_in_cur(cur, locked.artifact_id):
             if not locked.kept:
                 return PublishResult(locked, locked.latest_seq, False, False)
             to_visitors = False

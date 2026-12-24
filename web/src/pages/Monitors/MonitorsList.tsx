@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ChevronDown, Clock, ExternalLink, FileText, Link2Off, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Clock, ExternalLink, FileText, Link2Off, MessageSquare, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { buttonClass, buttonSlot } from '@/components/ui/button-class';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
@@ -118,7 +118,7 @@ export function MonitorsList(): React.ReactElement {
     const mine: SharedDocumentSummary[] = [];
     const others: SharedDocumentSummary[] = [];
     for (const doc of sharedDocsQuery.data ?? []) {
-      if (doc.visibility === 'own' || (doc.entry_path && isHtmlFile(doc.entry_path)) || !doc.url) {
+      if (doc.visibility === 'own' || !doc.url) {
         continue;
       }
       const owned = typeof doc.is_owner === 'boolean'
@@ -226,6 +226,25 @@ export function MonitorsList(): React.ReactElement {
                 testId={`shared-doc-visibility-${doc.artifact_id}`}
                 onEdit={() => setVisibilityTarget({ kind: 'sharedDocument', item: doc })}
               />
+              {typeof doc.open_comment_count === 'number' && doc.open_comment_count > 0 && (
+                <TagBadge
+                  soft
+                  title={t('monitors:sharedDocuments.openCommentsAria', {
+                    count: doc.open_comment_count,
+                  })}
+                >
+                  <span
+                    data-testid={`shared-doc-open-comments-${doc.artifact_id}`}
+                    aria-label={t('monitors:sharedDocuments.openCommentsAria', {
+                      count: doc.open_comment_count,
+                    })}
+                    className="inline-flex items-center gap-1 tabular-nums"
+                  >
+                    <MessageSquare className="h-2.5 w-2.5 shrink-0" />
+                    <span>{doc.open_comment_count}</span>
+                  </span>
+                </TagBadge>
+              )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5">
               <MetaText>

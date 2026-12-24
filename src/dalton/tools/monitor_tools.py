@@ -18,12 +18,16 @@ from harness.core.paths import ALWAYS_HIDDEN_DIR_NAMES
 from src.dalton.access_tiers import get_user_tier
 from src.dalton.auth import resolve_caller_home_workspace_id
 from src.dalton.monitors import service as monitor_service
+from src.dalton.monitors import shared_documents as shared_doc_service
 from src.dalton.monitors.models import (
     MonitorCategory,
     MonitorVisibility,
     PublishMonitorRequest,
     RepublishMonitorRequest,
+    ShareDocumentRequest,
+    SwitchShareModeRequest,
     UpdateMonitorRequest,
+    is_html_entry_path,
 )
 from src.dalton.monitors.permissions import is_company_tier
 from src.dalton.settings import (
@@ -33,6 +37,7 @@ from src.dalton.settings import (
 from src.dalton.tools.knowledge_tools import _extract_run_identity
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact
+from src.server.database.share_codes import share_path
 from src.server.database.workspace import get_workspace as db_get_workspace
 from src.server.services.artifacts import snapshot as artifact_snapshot
 from src.server.services.artifacts.manifest import MAX_BYTES, MAX_FILES
@@ -348,11 +353,14 @@ async def _resolve_publish_target(
         if any(p.lstrip("/").startswith(prefix) for p, _ in candidates):
             return f"{rel}/index.html", True, candidates, None
 
+    if may_be_artifact(rel):
+        return rel, False, None, None
+
     return (
         None,
         False,
         None,
-        f"只能发布 HTML 文件（.html / .htm）或包含 index.html 的文件夹，当前路径不是 HTML 文件：{raw_path}",
+        f"该文件类型暂不支持发布或分享：{raw_path}",
     )
 
 
@@ -605,6 +613,53 @@ def _format_monitor_result(
     }
     if "cut" in detail:
         payload["cut"] = bool(detail["cut"])
+    if "switched" in detail:
+        payload["switched"] = bool(detail["switched"])
+    if left_out is not None and left_out > 0:
+        payload["left_out"] = left_out
+    if note:
+        payload["note"] = note
+    return _ok(payload)
+
+
+def _format_shared_document_result(
+    action: str,
+    detail: dict[str, Any],
+    *,
+    note: str | None = None,
+    left_out: int | None = None,
+) -> str:
+    doc = detail.get("document") or {}
+    title_val = str(doc.get("title") or "")
+    vis_val = str(doc.get("visibility") or "")
+    seq_val = int(doc.get("published_seq") or 0)
+    path_val = str(doc.get("url") or "")
+    if not path_val and doc.get("artifact_code"):
+        path_val = share_path(str(doc["artifact_code"]))
+    public_url = _resolve_monitor_public_url(path_val) if path_val else None
+    link_label = title_val or str(doc.get("file_name") or "") or path_val
+    payload: dict[str, Any] = {
+        "action": action,
+        "mode": "document",
+        "artifact_id": doc.get("artifact_id"),
+        "title": title_val,
+        "visibility": vis_val,
+        "version": seq_val,
+        "published_seq": seq_val,
+        "keep_updated": bool(doc.get("keep_updated")),
+        "latest_version_at": doc.get("updated_at"),
+        "path": path_val,
+        "url": path_val,
+        "markdown_link": _format_markdown_link(link_label, path_val) if path_val else "",
+        "public_url": public_url,
+        "public_markdown_link": (
+            _format_markdown_link(link_label, public_url) if public_url else None
+        ),
+    }
+    if "cut" in detail:
+        payload["cut"] = bool(detail["cut"])
+    if "switched" in detail:
+        payload["switched"] = bool(detail["switched"])
     if left_out is not None and left_out > 0:
         payload["left_out"] = left_out
     if note:
@@ -625,22 +680,24 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
         visibility: MonitorVisibility | None = None,
         member_names_or_emails: list[str] | None = None,
         keep_updated: bool | None = None,
+        as_monitor: bool | None = None,
         user_confirmed_scope: bool = False,
         *,
         config: RunnableConfig,
     ) -> str:
-        """将工作区 HTML 网页发布为监控面板（/monitors/<slug>）。
+        """分享工作区文件（默认普通分享 /a/<code>，同事可评论），或发布为监控面板（看板，/monitors/<slug>）。
 
-        `publish`=发布新面板或用文件夹重新打包；`republish`=用工作区当前文件出新版本（只带上次文件与静态引用，新增动态文件用 publish）；`update`=只改设置；`list`=列出可管理面板。
-        支持 .html/.htm 或含 index.html 的文件夹；文件夹发布会带上文件夹内所有可被页面加载的非隐藏文件。页面运行时按变量拼路径读取数据文件时，把页面和数据放进一个文件夹再发布该文件夹。可见范围默认 own（外部成员限 own），禁 public；设 members/company 或改名单须用户确认传 user_confirmed_scope=true。
+        `publish` 用于首次分享和更新：省略 as_monitor 时，首次走普通分享，已分享的沿用原方式和设置。用户明确要看板才传 as_monitor=true，仅限 HTML 或含 index.html 的文件夹；与现状不同时只切换方式。其余动作只管看板。
+        文件夹会带上可加载的非隐藏文件；页面动态拼路径读数据时传整个文件夹。默认 own，外部成员限 own，public 由管理员在界面开启；设 members/company 或改名单，先得用户确认，再传 user_confirmed_scope=true。
 
         Args:
-            path: publish 相对路径；slug: update/republish 必填。
-            member_names_or_emails: members 填姓名/邮箱/user_id。
+            path: publish 必填，相对路径。
+            slug: update/republish 必填。
+            member_names_or_emails: 成员姓名、邮箱或 user_id。
             keep_updated: 对话后自动更新。
 
         Returns:
-            JSON：含 markdown_link（网页回复直接贴）/public_url（外部通知绝对地址）/url/version；candidates 须问用户，files_changed 等写完重试。
+            JSON，含 markdown_link（网页回复直接贴）、public_url（外部通知用的绝对地址）和 version；有 candidates 时请用户选定，files_changed 时等写完重试。
         """
         act = str(action or "").strip().lower()
         if act not in _VALID_ACTIONS:
@@ -717,6 +774,11 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
                 current_detail = await monitor_service.get_monitor_detail(
                     clean_slug, viewer_id=user_id
                 )
+                if redirect_to := str(current_detail.get("redirect_to") or "").strip():
+                    return _err(
+                        f"「{clean_slug}」已转为普通分享；更新内容请改用 publish。新链接：{redirect_to}",
+                        redirect_to=redirect_to,
+                    )
                 current_mon = current_detail.get("monitor") or {}
                 current_visibility = str(current_mon.get("visibility") or "")
 
@@ -775,7 +837,7 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
 
                 cleaned_path = str(path or "").strip()
                 if not cleaned_path:
-                    return _err("请提供工作区内的 HTML 文件路径（.html/.htm）或包含 index.html 的文件夹路径（path）。")
+                    return _err("请提供要分享或发布的工作区文件路径或包含 index.html 的文件夹路径（path）。")
                 stripped_path = cleaned_path.rstrip("/")
                 if not stripped_path:
                     return _err("请提供有效的工作区文件路径或文件夹路径（path）。")
@@ -802,25 +864,52 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
                 if target_err is not None or entry_rel is None:
                     return _err(target_err or "无效的文件路径。")
 
-                effective_visibility: MonitorVisibility = visibility or "own"
                 caller_tier = await get_user_tier(user_id)
                 if not is_company_tier(caller_tier) and (
-                    effective_visibility != "own" or bool(member_names_or_emails)
+                    (visibility is not None and visibility != "own") or bool(member_names_or_emails)
                 ):
                     return _err(EXTERNAL_SCOPE_FORBIDDEN_MESSAGE)
 
                 artifact = await artifacts_db.ensure_artifact(
                     str(workspace["workspace_id"]), entry_rel
                 )
-                existing_mon = await monitor_service.get_monitor_by_artifact(
+                existing_doc = await shared_doc_service.get_shared_document_by_artifact(
                     artifact.artifact_id, viewer_id=user_id
                 )
-                if existing_mon is not None:
-                    existing_visibility = str(existing_mon.get("visibility") or "")
-                    if existing_visibility == "public":
+                existing_mon = (
+                    None
+                    if existing_doc is not None
+                    else await monitor_service.get_monitor_by_artifact(
+                        artifact.artifact_id, viewer_id=user_id
+                    )
+                )
+                existing_item = existing_doc if existing_doc is not None else existing_mon
+                existing_visibility: MonitorVisibility | None = None
+                existing_members: list[str] = []
+                if existing_item is not None:
+                    existing_visibility_str = str(existing_item.get("visibility") or "")
+                    if existing_visibility_str == "public":
                         return _err(PUBLIC_REPUBLISH_FORBIDDEN_MESSAGE)
-                    if not is_company_tier(caller_tier) and existing_visibility != "own":
+                    if not is_company_tier(caller_tier) and existing_visibility_str != "own":
                         return _err(EXTERNAL_SCOPE_FORBIDDEN_MESSAGE)
+                    if existing_visibility_str in ("own", "members", "company"):
+                        existing_visibility = existing_visibility_str  # type: ignore[assignment]
+                    existing_members = [
+                        str(m)
+                        for m in (existing_item.get("member_user_ids") or [])
+                        if str(m).strip()
+                    ]
+
+                if as_monitor is None:
+                    target_as_monitor = existing_mon is not None
+                else:
+                    target_as_monitor = bool(as_monitor)
+
+                if target_as_monitor and not is_html_entry_path(entry_rel):
+                    return _err(
+                        "监控面板（as_monitor=true）仅支持 HTML 文件（.html / .htm）或包含 index.html 的文件夹；"
+                        "普通文件请省略 as_monitor 或传 as_monitor=false。"
+                    )
 
                 if sharing_auth_enabled:
                     from src.dalton.colleague_outbound_guard import (
@@ -837,25 +926,107 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
                             code="pending_outbound_confirm",
                         )
 
-                if effective_visibility in ("members", "company") and user_confirmed_scope is not True:
-                    return _err(SCOPE_CONFIRMATION_REQUIRED_MESSAGE)
-
-                if effective_visibility != "members" and member_names_or_emails:
-                    return _err(
-                        f"可见范围为「{effective_visibility}」时无需指定 member_names_or_emails；仅 visibility='members' 时使用。"
+                is_switching = (target_as_monitor and existing_doc is not None) or (
+                    not target_as_monitor and existing_mon is not None
+                )
+                if is_switching:
+                    if (
+                        visibility is not None
+                        or member_names_or_emails is not None
+                        or keep_updated is not None
+                    ):
+                        return _err(
+                            "切换展示方式与修改设置分两步：先只传 path 和 as_monitor 完成切换，"
+                            "再单独修改 visibility、member_names_or_emails 或 keep_updated。"
+                        )
+                    switch_res = await shared_doc_service.switch_share_mode(
+                        SwitchShareModeRequest(
+                            artifact_id=artifact.artifact_id,
+                            as_monitor=target_as_monitor,
+                            category=category if target_as_monitor else None,
+                        ),
+                        caller_id=user_id,
+                    )
+                    if target_as_monitor:
+                        return _format_monitor_result(
+                            "publish",
+                            switch_res,
+                            note="已改为监控面板，内容、可见范围和成员不变；要更新内容请再次 publish。",
+                        )
+                    return _format_shared_document_result(
+                        "publish",
+                        switch_res,
+                        note="已改为普通分享，内容、可见范围和成员不变；要更新内容请再次 publish。",
                     )
 
-                resolved_members: list[str] = []
-                if effective_visibility == "members":
-                    if not member_names_or_emails:
-                        return _err("选择「指定成员（members）」可见时，请通过 member_names_or_emails 提供至少一位成员的姓名或邮箱。")
-                    ids, member_err, candidates = await _resolve_member_identifiers(
-                        user_id, member_names_or_emails
+                scope_explicitly_passed = (
+                    visibility is not None or member_names_or_emails is not None
+                )
+                if existing_item is not None and not scope_explicitly_passed:
+                    effective_visibility: MonitorVisibility = existing_visibility or "own"
+                    resolved_members = (
+                        existing_members if effective_visibility == "members" else []
                     )
-                    if member_err is not None or ids is None:
-                        extra = {"candidates": candidates} if candidates is not None else {}
-                        return _err(member_err or "成员解析失败。", **extra)
-                    resolved_members = ids
+                else:
+                    effective_visibility = (
+                        visibility
+                        if visibility is not None
+                        else (existing_visibility or "own")
+                    )
+                    if (
+                        effective_visibility in ("members", "company")
+                        and user_confirmed_scope is not True
+                    ):
+                        return _err(SCOPE_CONFIRMATION_REQUIRED_MESSAGE)
+                    if effective_visibility != "members" and member_names_or_emails:
+                        return _err(
+                            f"可见范围为「{effective_visibility}」时无需指定 member_names_or_emails；仅 visibility='members' 时使用。"
+                        )
+                    resolved_members = []
+                    if effective_visibility == "members":
+                        if member_names_or_emails is None:
+                            if existing_visibility == "members" and existing_members:
+                                resolved_members = existing_members
+                            else:
+                                return _err(
+                                    "选择「指定成员（members）」可见时，请通过 member_names_or_emails 提供至少一位成员的姓名或邮箱。"
+                                )
+                        elif not member_names_or_emails:
+                            return _err(
+                                "选择「指定成员（members）」可见时，请通过 member_names_or_emails 提供至少一位成员的姓名或邮箱。"
+                            )
+                        else:
+                            ids, member_err, candidates = await _resolve_member_identifiers(
+                                user_id, member_names_or_emails
+                            )
+                            if member_err is not None or ids is None:
+                                extra = (
+                                    {"candidates": candidates}
+                                    if candidates is not None
+                                    else {}
+                                )
+                                return _err(member_err or "成员解析失败。", **extra)
+                            resolved_members = ids
+
+                effective_keep_updated = (
+                    bool(keep_updated)
+                    if keep_updated is not None
+                    else (bool(existing_item.get("keep_updated")) if existing_item is not None else False)
+                )
+                effective_title = (
+                    title
+                    if title is not None
+                    else (str(existing_item.get("title") or "").strip() or None if existing_item is not None else None)
+                )
+                effective_category: MonitorCategory = (
+                    category
+                    if category is not None
+                    else (
+                        (existing_item.get("category") or "other")
+                        if existing_item is not None
+                        else "other"
+                    )
+                )
 
                 files_list, loaded_files, earlier_files, page_sha256, left_out_count, snap_err = (
                     await _prepare_publish_snapshot(
@@ -870,16 +1041,46 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
                 if snap_err is not None:
                     return _err(snap_err)
 
+                if target_as_monitor:
+                    try:
+                        req = PublishMonitorRequest(
+                            workspace_id=workspace_id,
+                            path=entry_rel if is_folder else stripped_path,
+                            title=effective_title,
+                            slug=slug,
+                            category=effective_category,
+                            visibility=effective_visibility,
+                            member_user_ids=resolved_members,
+                            keep_updated=effective_keep_updated,
+                            files=files_list,
+                            loaded=loaded_files,
+                            earlier=earlier_files,
+                            page_sha256=page_sha256,
+                        )
+                    except ValidationError as exc:
+                        return _err(f"参数格式有误（{exc.errors()[0].get('msg', 'invalid input')}）。")
+
+                    detail = await monitor_service.publish_workspace_monitor(
+                        req,
+                        caller_id=user_id,
+                        reject_if_pending_outbound_confirm=(
+                            sharing_auth_enabled and user_confirmed_scope is not True
+                        ),
+                    )
+                    return _format_monitor_result(
+                        "publish",
+                        detail,
+                        left_out=left_out_count if left_out_count > 0 else None,
+                    )
+
                 try:
-                    req = PublishMonitorRequest(
+                    doc_req = ShareDocumentRequest(
                         workspace_id=workspace_id,
                         path=entry_rel if is_folder else stripped_path,
-                        title=title,
-                        slug=slug,
-                        category=category or "other",
+                        title=effective_title,
                         visibility=effective_visibility,
                         member_user_ids=resolved_members,
-                        keep_updated=bool(keep_updated) if keep_updated is not None else False,
+                        keep_updated=effective_keep_updated,
                         files=files_list,
                         loaded=loaded_files,
                         earlier=earlier_files,
@@ -888,14 +1089,14 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
                 except ValidationError as exc:
                     return _err(f"参数格式有误（{exc.errors()[0].get('msg', 'invalid input')}）。")
 
-                detail = await monitor_service.publish_workspace_monitor(
-                    req,
+                detail = await shared_doc_service.share_workspace_document(
+                    doc_req,
                     caller_id=user_id,
                     reject_if_pending_outbound_confirm=(
                         sharing_auth_enabled and user_confirmed_scope is not True
                     ),
                 )
-                return _format_monitor_result(
+                return _format_shared_document_result(
                     "publish",
                     detail,
                     left_out=left_out_count if left_out_count > 0 else None,
@@ -906,6 +1107,15 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
             if not clean_slug:
                 return _err("更新监控面板设置（update）需要提供面板 slug。")
             clean_slug_ctx = clean_slug
+
+            current_detail = await monitor_service.get_monitor_detail(
+                clean_slug, viewer_id=user_id
+            )
+            if redirect_to := str(current_detail.get("redirect_to") or "").strip():
+                return _err(
+                    f"「{clean_slug}」已转为普通分享；修改设置或更新内容请改用 publish。新链接：{redirect_to}",
+                    redirect_to=redirect_to,
+                )
 
             caller_tier = await get_user_tier(user_id)
             if not is_company_tier(caller_tier) and (
@@ -927,9 +1137,6 @@ def build_dalton_monitor_tool(*, allow_home_workspace: bool = False) -> BaseTool
             if scope_changing and user_confirmed_scope is not True:
                 return _err(SCOPE_CONFIRMATION_REQUIRED_MESSAGE)
 
-            current_detail = await monitor_service.get_monitor_detail(
-                clean_slug, viewer_id=user_id
-            )
             current_mon = current_detail.get("monitor") or {}
             current_visibility = str(current_mon.get("visibility") or "")
             current_members = [

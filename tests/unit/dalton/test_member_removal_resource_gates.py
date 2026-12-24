@@ -735,12 +735,12 @@ async def test_shared_documents_refuse_hidden_owner_and_revoked_viewer(
     assert await shared_docs.can_view_shared_document(company_doc, VIEWER_ID) is True
     with pytest.raises(HTTPException) as exc_signin:
         await shared_docs.authorize_unshared_link_via_dalton_document(
-            ARTIFACT_ID, None, path="reports/memo.md"
+            ARTIFACT_ID, None
         )
     assert exc_signin.value.status_code == 401
     assert (
         await shared_docs.authorize_unshared_link_via_dalton_document(
-            ARTIFACT_ID, VIEWER_ID, path="reports/memo.md"
+            ARTIFACT_ID, VIEWER_ID
         )
         is True
     )
@@ -752,13 +752,13 @@ async def test_shared_documents_refuse_hidden_owner_and_revoked_viewer(
         assert await shared_docs.can_view_shared_document(company_doc, VIEWER_ID) is False
         assert (
             await shared_docs.authorize_unshared_link_via_dalton_document(
-                ARTIFACT_ID, None, path="reports/memo.md"
+                ARTIFACT_ID, None
             )
             is False
         )
         assert (
             await shared_docs.authorize_unshared_link_via_dalton_document(
-                ARTIFACT_ID, VIEWER_ID, path="reports/memo.md"
+                ARTIFACT_ID, VIEWER_ID
             )
             is False
         )

@@ -25,6 +25,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { DURATION } from '@/lib/motion';
 import { flattenMarkdown } from '@/lib/plainLine';
 import { cn } from '@/lib/utils';
+import { callsEditable, callsMoves } from '@/lib/dalton/commentCardCalls'; // DALTON-HOOK(shared-file-comments)
 import type { ArtifactComment, ArtifactCommentMessage } from '@/types/api';
 import Markdown from '../../../Markdown';
 import { threadLabel } from '../../../artifactComments/destinations';
@@ -155,12 +156,15 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
   const shared = useCommentLayer();
   // A store with its own box writes and replies alone: no menu, no Send now, no thread.
   const owner = 'calls' in shared ? null : shared;
+  // DALTON-HOOK(shared-file-comments): a store with its own box may still offer edit, resolve and delete
+  const callsCard = 'calls' in shared ? (shared.calls.card ?? null) : null;
   const besideThreadId = owner?.besideThreadId ?? null;
   const { readOnly, allowCleanup, outdatedLink } = useCommentSurface(); // DALTON-HOOK(artifact-publishing-off)
   const look = useCommentLook(comment);
   const { state, working, reached, pending, refusal, needsRetry } = look;
   // Words no send has taken can still change; a send taking them meanwhile ends the edit.
-  const editable = state === 'resolved' ? null : editableMessage(comment, me);
+  const editable = !owner ? callsEditable(callsCard, comment, readOnly) // DALTON-HOOK(shared-file-comments)
+    : state === 'resolved' ? null : editableMessage(comment, me);
   if (editing && editable?.message_id !== editing) setEditing(null);
   const firstOwn = comment.messages.find((m) => m.author === 'user');
   // What the store draws under the first words; alone, in their place.
@@ -179,7 +183,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
       initial={message.body}
       onCancel={endEdit}
       onSave={async (body) => {
-        await owner?.actions.edit(comment, message.message_id, body);
+        await (owner?.actions ?? callsCard)?.edit(comment, message.message_id, body); // DALTON-HOOK(shared-file-comments)
         endEdit();
       }}
     />
@@ -199,7 +203,11 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
     canQueue: queueRoute !== null,
     canEdit: editable !== null,
   });
-  const moves = owner ? offered : { menu: null, sendNow: null, reply: offered.reply && 'calls' in shared && !!shared.calls.reply, resolve: false };
+  const moves = owner ? offered : callsMoves(callsCard, comment, { // DALTON-HOOK(shared-file-comments)
+    readOnly, canEdit: editable !== null, reply: offered.reply && 'calls' in shared && !!shared.calls.reply,
+  });
+  // DALTON-HOOK(shared-file-comments): a delete no longer allowed is not asked again when it comes back
+  if (confirming && !owner && !moves.menu?.includes('delete')) setConfirming(false);
   const resolved = comment.status === 'resolved';
   const queued = state === 'queued';
   // Kept while its fold closes, once the comment has gone or been sent again.
@@ -237,12 +245,12 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
   }, [arrived]);
 
   const act = (action: CardAction) => {
-    if (!owner) return;
-    const { actions } = owner;
-    if (action === 'keepNote') void run(() => actions.setDelivery(comment, { kind: 'note' }));
+    // DALTON-HOOK(shared-file-comments): a calls store offers only edit, reopen and delete (`callsMoves`)
+    const actions = owner?.actions ?? callsCard;
+    if (action === 'keepNote') void run(async () => { await owner?.actions.setDelivery(comment, { kind: 'note' }); });
     else if (action === 'addToQueue') {
-      if (queueRoute?.kind === 'queue') void run(() => actions.setDelivery(comment, queueRoute));
-    } else if (action === 'reopen') void run(() => actions.setStatus(comment, 'open'));
+      if (queueRoute?.kind === 'queue') void run(async () => { await owner?.actions.setDelivery(comment, queueRoute); });
+    } else if (action === 'reopen') void run(async () => { await actions?.setStatus(comment, 'open'); });
     else if (action === 'sendNow') sendNow();
     else if (action === 'edit') {
       if (!editable) return;
@@ -258,7 +266,8 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
       <span className="sr-only">{t('pageViewer:comments.pinLabel', { number: comment.number })}</span>
       {unread && <span className="sr-only">{t('pageViewer:comments.unreadLabel')}</span>}
       <span className="min-w-0 truncate text-[13px] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-        {writerName(t, comment.messages[0], me)}
+        {/* DALTON-HOOK(shared-file-comments): let a store format person names (e.g. purged member fallback) */}
+        {store.writer?.personName ? store.writer.personName(t, comment.messages[0], me) : writerName(t, comment.messages[0], me)}
       </span>
       <time className="shrink-0 text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }} dateTime={comment.created_at}>
         {relativeTime(comment.created_at, locale, now)}
@@ -315,7 +324,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
         )}
         {outdatedNote}
         {/* Read only, a card has no moves: only its thread to read. */}
-        {owner && moves.menu && (
+        {moves.menu && ( // DALTON-HOOK(shared-file-comments): a calls store has moves too
           <span className="page-comment-card-over flex shrink-0 items-center">
             {/* DALTON-HOOK(artifact-publishing-off): hide resolve/reopen quick button on cleanup-only surfaces */}
             {moves.resolve !== false && (
@@ -325,12 +334,14 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
                 disabled={busy}
                 aria-label={resolved ? t('pageViewer:comments.reopen') : t('pageViewer:comments.resolve')}
                 title={resolved ? t('pageViewer:comments.reopen') : t('pageViewer:comments.resolve')}
-                onClick={() => void run(() => owner.actions.setStatus(comment, resolved ? 'open' : 'resolved'))}
+                // DALTON-HOOK(shared-file-comments)
+                onClick={() => void run(async () => { await (owner?.actions ?? callsCard)?.setStatus(comment, resolved ? 'open' : 'resolved'); })}
               >
                 <InPlaceSwap scale swapped={resolved} from={<Check className="h-[15px] w-[15px]" />} to={<RotateCcw className="h-3.5 w-3.5" />} />
               </button>
             )}
-            <DropdownMenu modal={false}>
+            {/* DALTON-HOOK(shared-file-comments): ✓ alone where the menu has nothing */}
+            {moves.menu.length > 0 && <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   ref={setMenu}
@@ -358,7 +369,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
                   );
                 })}
               </DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>/* DALTON-HOOK(shared-file-comments) */}
           </span>
         )}
       </div>
@@ -475,7 +486,8 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
         </div>
       </Disclosure>
 
-      {owner && <Disclosure open={confirming}>
+      {/* DALTON-HOOK(shared-file-comments): a calls store asks too */}
+      {(owner || callsCard) && <Disclosure open={confirming}>
         <div className="page-comment-card-over flex items-center gap-1.5 pt-2">
           <span className="min-w-0 flex-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {t('pageViewer:comments.deleteConfirm')}
@@ -490,7 +502,7 @@ function CardBody({ comment, outdated, onDeleted, open, place }: CommentCardProp
             className="h-7 px-2.5 text-xs"
             disabled={busy}
             onClick={() => void run(async () => {
-              await owner.actions.remove(comment);
+              await (owner?.actions ?? callsCard)?.remove(comment); // DALTON-HOOK(shared-file-comments)
               onDeleted();
             })}
           >
@@ -608,7 +620,8 @@ function Reply({ message, me, locale, now, writer, afterWords }: {
           </span>
         ))}
         <span className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {agent ? (writer ? writer.answerName(t, message) : t('pageViewer:comments.agent')) : writerName(t, message, me)}
+          {/* DALTON-HOOK(shared-file-comments): let a store format person names (e.g. purged member fallback) */}
+          {agent ? (writer ? writer.answerName(t, message) : t('pageViewer:comments.agent')) : (writer?.personName ? writer.personName(t, message, me) : writerName(t, message, me))}
         </span>
         <time className="whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }} dateTime={message.created_at}>
           {relativeTime(message.created_at, locale, now)}

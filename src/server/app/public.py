@@ -185,6 +185,10 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
             place = {"drive": {"space": folder, "path": path}}
         case WorkspaceAt(workspace_id, path):
             place = {"workspace": {"id": workspace_id, "path": path}}
+    # DALTON-HOOK(monitors): signed-in internal viewers of a commentable shared document get its published view and can_comment
+    from src.dalton.monitors.shared_documents import build_commentable_shared_document_metadata
+    if (commentable_meta := await build_commentable_shared_document_metadata(link, viewer_id, owner=access.owner, place=place)) is not None:
+        return commentable_meta
     if access.owner and place:
         [kind] = place
         return {"kind": kind, "name": link.display_title, **place}
@@ -204,7 +208,7 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
             "expires_in": seconds_left(grant.expires_at),
         }
 
-    # DALTON-HOOK(monitors): serve colleague/team shared non-HTML documents via Dalton grant
+    # DALTON-HOOK(monitors): serve colleague/team shared documents via Dalton grant
     if not link.shared and access.member and link.artifact_id and viewer_id:
         from src.dalton.monitors.shared_documents import build_shared_document_file_metadata
 
@@ -305,9 +309,17 @@ async def get_shared_thread_metadata(
         # would open nothing: not found, as for any other non-member.
         if e.status_code == 401 and viewer.suspended:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND) from None
+        # DALTON-HOOK(monitors): redirect signed-in viewers of unshared team/company dashboards to /monitors/<slug>
+        if e.status_code == 404 and viewer.user_id is not None:
+            from src.dalton.monitors.shared_documents import resolve_monitor_redirect_for_share_code
+            if (redirect := await resolve_monitor_redirect_for_share_code(share_token, viewer.user_id)) is not None:
+                return redirect
         raise
     if access is not None:
-        return await _link_metadata(access, viewer.user_id, path)
+        metadata = await _link_metadata(access, viewer.user_id, path)
+        # DALTON-HOOK(monitors): attach monitor redirect_to when viewing an active dashboard via /a/<code>
+        from src.dalton.monitors.shared_documents import attach_monitor_redirect_to_metadata
+        return await attach_monitor_redirect_to_metadata(metadata, link=access.link, viewer_id=viewer.user_id)
 
     # DALTON-HOOK(share-redaction): compute authoritative effective permissions & safe metadata fields
     from src.dalton.share_redaction import prepare_public_thread_metadata

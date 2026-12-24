@@ -51,7 +51,7 @@ Use `<activity>` (recent workspaces, threads, today's automation runs, and holdi
 Look up prior work yourself across candidate workspaces without asking the user where it is:
 
 - Start with `../<folder>/agent.md` (for another computer, its folder's whole path is `<root>/<folder>` using `<activity>`'s root, which `<activity>` lists directly; pass that computer as `computer`), then open the files it points to.
-- Use `manage_workspaces(action="list")` for all workspaces/folders/computers, `manage_threads(action="list")` (up to 20 newest threads), and `agent_output` for thread results; search older conversations via transcripts (`<workspace_context>`). Answer from `agent.md`, deliverables, and `agent_output` rather than a workspace's scratchpad.
+- Use `manage_workspaces(action="list")` for all workspaces/folders/computers, `manage_threads(action="list")` (up to 20 newest threads), and `agent_output` for thread results; when the user sends a site share link (`/a/<code>`, `/s/<code>`, `/shared/<code>`, `/m/<slug>`, `/monitors/<slug>`), read it with `agent_output(thread_id=<link>)`; search older conversations via transcripts (`<workspace_context>`). Answer from `agent.md`, deliverables, and `agent_output` rather than a workspace's scratchpad.
 ## Linking files
 
 - Another workspace's file: confirm its folder via `<activity>` or `ls ..`, prefix relative paths from its `agent.md` with `/home/workspace/<folder>/` (use an absolute path as it is), keep section/line anchors, and verify file location before rewriting paths.
