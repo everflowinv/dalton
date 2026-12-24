@@ -320,7 +320,7 @@ DALTON_OPERATOR_LLM_ENDPOINTS=https://llm-gateway.corp.internal/v1
 | 环境变量 | 用途 | 默认行为与生效说明 |
 |---|---|---|
 | `SEC_USER_AGENT` | 访问公开 SEC EDGAR（美国证券交易委员会电子数据收集分析检索系统）接口的合规身份，格式如 `Dalton ops@example.com` | 建议所有部署在网页填写；保存后后端与数据任务立即生效，新建或通过「管理计算机 → 更改规格」重新创建的工作区电脑加载新值 |
-| `FMP_API_KEY` | 金融数据提供商 FMP（Financial Modeling Prep）密钥 | 留空时默认使用免密钥 Yahoo Finance 行情与 `dalton_sec` 美股财报工具；网页保存或换钥后后端立即生效，存量托管沙箱可通过「管理计算机」新建或「更改规格」重新创建电脑加载新密钥 |
+| `FMP_API_KEY` | 金融数据提供商 FMP（Financial Modeling Prep）密钥列表（支持在网页填写最多 16 个） | 留空时默认使用免密钥 Yahoo Finance 行情与 `dalton_sec` 美股财报工具；后端按顺序使用并在当天额度用完后自动换下一个，次日重置后回到第 1 个；沙箱行情服务只用第 1 个，更新第 1 个后通过「管理计算机」新建或「更改规格」重新创建电脑加载新密钥 |
 | `TAVILY_API_KEY` / `SERPER_API_KEY` / `EXA_API_KEY` / `BOCHA_API_KEY` / `PARALLEL_API_KEY` / `FIRECRAWL_API_KEY` | 外网实时搜索与 Firecrawl 轮换密钥池 | 填写任意搜索引擎密钥后从下一轮对话起启用 `WebSearch`；留空时默认使用内置免密钥网页抓取器 |
 | `SANDBOX_PROVIDER` | 新建工作区电脑默认代码沙箱提供商（`docker` / `daytona` / `e2b`） | 默认 `docker`（由 `agent_config.core.yaml` 提供）；网页切换后对后续新建的工作区电脑生效 |
 | `BRAND_NAME` / `VITE_BRAND_NAME` | 自定义站点与智能体品牌名 | 默认 `Dalton`；在集成凭据里保存 `BRAND_NAME` 可更新后端品牌；更新静态前端品牌时，用 `VITE_BRAND_NAME` 重建 `edge` 镜像（例如 `--build-arg VITE_BRAND_NAME=<品牌>`） |
@@ -416,7 +416,7 @@ docker compose -p "${PROJECT_NAME}" -f docker-compose.yml -f docker-compose.core
 - **Google OAuth 2.0（开放授权协议）客户端凭据**：`DALTON_GOOGLE_OAUTH_CLIENT_ID` 与 `DALTON_GOOGLE_OAUTH_CLIENT_SECRET`。
   - **回调域名条件**：Google OAuth 2.0 Web 客户端要求由 `PUBLIC_APP_URL` 拼接生成的 Redirect URI（授权回调地址）为公网可达且具备 Public Suffix（公共顶级域名后缀，如 `.com`、`.cn`、`.org`）的 `https://` 地址，或 Google 允许的本机回环地址（`http://localhost` / `http://127.0.0.1` 配合 `DALTON_AUTH_MODE=local`）。企业内网部署如需启用 Google 连接器，可在企业公网主域名下分配内网解析子域（例如 `https://dalton.corp.example.com`）并搭配 `--tls-mode internal` 或 `--tls-mode custom`；使用裸局域网 IP 或 `.internal` 等私有后缀时，页面会展示具体原因横幅并置灰相关 Google 开关，模型对话与飞书自建应用照常可用。
 - **飞书开放平台应用与事件验签凭据**：企业自建应用双键 `DALTON_FEISHU_APP_ID` / `DALTON_FEISHU_APP_SECRET` 以及事件订阅验签双键 `DALTON_FEISHU_ENCRYPT_KEY` / `DALTON_FEISHU_VERIFICATION_TOKEN`。
-- **公开金融市场、搜索、代码沙箱、团队策略与外部扩展**：涵盖 `SEC_USER_AGENT`、`FMP_API_KEY`、五家搜索引擎密钥与 Firecrawl 轮换密钥池、`SANDBOX_PROVIDER` / `DAYTONA_API_KEY` / `E2B_API_KEY`、`BRAND_NAME` / `DALTON_TIMEZONE` / `DALTON_INVITE_EMAIL_DOMAIN` / 团队协作开关、插件市场与 APNs 移动推送。更新 `FMP_API_KEY` 或 `SEC_USER_AGENT` 后，可通过页面 **「管理计算机」** 入口新建工作区电脑，或对存量电脑执行 **「更改规格」** 重新创建以加载新密钥。
+- **公开金融市场、搜索、代码沙箱、团队策略与外部扩展**：涵盖 `SEC_USER_AGENT`、`FMP_API_KEY` 轮换密钥列表（最多 16 个，后端按序切换、沙箱行情服务只用第 1 个）、五家搜索引擎密钥与 Firecrawl 轮换密钥池、`SANDBOX_PROVIDER` / `DAYTONA_API_KEY` / `E2B_API_KEY`、`BRAND_NAME` / `DALTON_TIMEZONE` / `DALTON_INVITE_EMAIL_DOMAIN` / 团队协作开关、插件市场与 APNs 移动推送。更新 `FMP_API_KEY` 第 1 个密钥或 `SEC_USER_AGENT` 后，可通过页面 **「管理计算机」** 入口新建工作区电脑，或对存量电脑执行 **「更改规格」** 重新创建以加载新密钥。
 - **兜底模型、向量嵌入与语音转写（按开关与模型目录动态展开）**：
   - **部署级兜底 LLM（大语言模型）密钥**：按当前启用的模型目录自动列出活跃厂商密钥行，保存后立即热生效并支持官方端点连通性测试；日常团队对话推荐在「模型与供应商」配置共享密钥。
   - **对话语义归档与向量嵌入**：开启 `DALTON_CAP_CONVERSATION_ARCHIVE` 后即时展开 `DALTON_EMBEDDING_PROVIDER`、`DALTON_EMBEDDING_MODEL`、`DALTON_EMBEDDING_API_MODEL`、`DALTON_EMBEDDING_DIMENSIONS`、`DALTON_EMBEDDING_API_KEY`、`DALTON_EMBEDDING_TASK_TYPE_DOC`、`DALTON_EMBEDDING_TASK_TYPE_QUERY` 与 `DALTON_EMBED_MAX_CONCURRENCY`，支持同一事务提交保存；请保持提供商、模型与向量维度与既有向量索引一致，自定义根地址 `DALTON_EMBEDDING_BASE_URL` 保留在服务器 `.env`。

@@ -40,7 +40,6 @@ from src.dalton.deployment_credentials.catalog import (
     DALTON_WHISPER_API_KEY,
     FEISHU_APP_ID_KEY,
     FEISHU_APP_SECRET_KEY,
-    FIRECRAWL_API_KEY,
     GEMINI_API_KEY,
     GOOGLE_OAUTH_CLIENT_ID_KEY,
     GOOGLE_OAUTH_CLIENT_SECRET_KEY,
@@ -62,7 +61,7 @@ from src.dalton.deployment_credentials.snapshot import (
     _validate_credential_value,
     marketplace_url_host,
     resolve_credential_group_state,
-    resolve_firecrawl_key_pool,
+    resolve_key_pool,
     validate_discord_application_id_value,
     validate_discord_bot_token_value,
 )
@@ -369,8 +368,9 @@ def _validate_draft_values(
     raise ``DeploymentSettingValidationError`` with ``_unknown`` so unrecognized
     names and raw values stay out of 422 responses.
     """
-    if target == "firecrawl_keys":
-        allowed = {FIRECRAWL_API_KEY}
+    grp_spec = get_credential_group_spec(target)
+    if grp_spec is not None and grp_spec.is_key_pool:
+        allowed = {grp_spec.pool_primary_key}
     else:
         allowed = set(group_keys(target))
     unknown_errors: list[dict[str, str]] = []
@@ -1435,7 +1435,8 @@ async def _run_discord_bot_probe(
     )
 
 
-async def _run_firecrawl_probe(
+async def _run_key_pool_probe(
+    target: ProbeTarget,
     cleaned_draft: Mapping[str, str],
     cleared_keys: set[str],
     *,
@@ -1443,7 +1444,10 @@ async def _run_firecrawl_probe(
     expected_revision: int | None,
     http_client: httpx.AsyncClient | None,
 ) -> ProbeResult:
-    if FIRECRAWL_API_KEY in cleared_keys:
+    grp_spec = get_credential_group_spec(target)
+    assert grp_spec is not None and grp_spec.is_key_pool
+    primary_key = grp_spec.pool_primary_key
+    if primary_key in cleared_keys:
         return ProbeResult(
             ok=False,
             network_reachable=False,
@@ -1451,10 +1455,10 @@ async def _run_firecrawl_probe(
             verdict="format_invalid",
             detail_code="incomplete_credential_group",
         )
-    if FIRECRAWL_API_KEY in cleaned_draft:
+    if primary_key in cleaned_draft:
         return await probe_vendor_key(
-            "firecrawl_keys",
-            cleaned_draft[FIRECRAWL_API_KEY],
+            target,
+            cleaned_draft[primary_key],
             http_client=http_client,
         )
 
@@ -1468,7 +1472,7 @@ async def _run_firecrawl_probe(
             detail_code="invalid_slot_reference",
         )
 
-    env_pool = resolve_firecrawl_key_pool(saved_rows_override={})
+    env_pool = resolve_key_pool(target, saved_rows_override={})
     if env_pool.source == "env":
         if eff_slot > len(env_pool.keys):
             return ProbeResult(
@@ -1479,7 +1483,7 @@ async def _run_firecrawl_probe(
                 detail_code="invalid_slot_reference",
             )
         return await probe_vendor_key(
-            "firecrawl_keys",
+            target,
             env_pool.keys[eff_slot - 1],
             http_client=http_client,
         )
@@ -1489,7 +1493,8 @@ async def _run_firecrawl_probe(
         raise DeploymentSettingConflictError(
             "revision_conflict", current_revision=current_revision
         )
-    saved_pool = resolve_firecrawl_key_pool(
+    saved_pool = resolve_key_pool(
+        target,
         environ_override={},
         saved_rows_override=saved_rows,
         revision_override=current_revision,
@@ -1508,7 +1513,7 @@ async def _run_firecrawl_probe(
                 detail_code="invalid_slot_reference",
             )
         return await probe_vendor_key(
-            "firecrawl_keys",
+            target,
             saved_pool.keys[eff_slot - 1],
             http_client=http_client,
         )
@@ -2475,8 +2480,14 @@ async def run_credential_probe(
                 capability_drafts=cleaned_cap_drafts,
             )
 
-            if target == "firecrawl_keys":
-                return await _run_firecrawl_probe(
+            target_group_spec = get_credential_group_spec(target)
+            if (
+                target_spec.input_kind == "secret_list"
+                and target_group_spec is not None
+                and target_group_spec.is_key_pool
+            ):
+                return await _run_key_pool_probe(
+                    target,
                     cleaned_draft,
                     cleared_keys,
                     slot=slot,

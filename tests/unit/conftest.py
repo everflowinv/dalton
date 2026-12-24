@@ -209,6 +209,7 @@ def _dalton_reset_deployment_credential_snapshot(monkeypatch: pytest.MonkeyPatch
 
 
 from tests.unit.dalton.unit_fixtures import (  # noqa: F401,E402  DALTON-HOOK(test-isolation)
+    _dalton_forget_fmp_no_data,
     _dalton_reset_yahoo_cooldown,
     _enable_native_drive_mount_for_upstream_tests,
     clean_search_env,

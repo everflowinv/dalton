@@ -217,11 +217,11 @@ def self_test(as_json: bool) -> int:
           "温度带标题那句删掉了，但拥挤度总表的日期胶囊还在用 .shape；删样式会让它退成无边框裸文字")
     long_doc = '<p class="note">' + "口" * (NOTE_MAX_CHARS + 1) + '</p><p class="note rule">短</p>'
     check("long_notes_flags_overlong", len(long_notes(long_doc)) == 1 and f"{NOTE_MAX_CHARS + 1}字" in long_notes(long_doc)[0],
-          f"脚注体检必须抓出超过 {NOTE_MAX_CHARS} 字的图注，并把字数写进 warning")
+          f"脚注体检必须抓出超过 {NOTE_MAX_CHARS} 字的图注，并写明字数")
     check("long_notes_ignores_markup", long_notes('<p class="note">' + "<b>x</b>&amp;" * 3 + "</p>") == [],
           "体检要先剥标签再数字，否则 HTML 转义会把短图注误判成超长")
-    check("build_reports_overlong_notes", '"overlong_notes"' in head and "图注超过{NOTE_MAX_CHARS}字" in head,
-          "build 结果要带 overlong_notes 并进 warnings，否则脚注变长了上传前看不出来")
+    check("build_reports_overlong_notes", '"overlong_notes"' in head and 'notices.append(f"图注超过{NOTE_MAX_CHARS}字' in head,
+          "图注过长是排版提示：进 overlong_notes 和 notices，不进会上卡片的 warnings")
     check("notes_carry_no_config_prose", all(s not in head for s in [
         "{indicator.get('note', '')}", "{basket['note']}", "{spec.get('note','')}",
         "{item['featured_note']}", 'asia_charts["note"]',

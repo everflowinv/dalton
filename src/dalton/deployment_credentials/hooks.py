@@ -156,11 +156,11 @@ def collect_dalton_snapshot_names(base_names: Iterable[str]) -> tuple[str, ...]:
 
     Adds all registered deployment credential fields, compatibility
     aliases (SEC aliases, ``APNS_PRIVATE_KEY_PATH``), and any dynamic
-    ``FIRECRAWL_API_KEY_k`` currently present in ``os.environ``.
+    pool slot keys currently present in ``os.environ``.
     """
     from src.dalton.deployment_credentials.catalog import (
         extra_snapshot_env_names,
-        is_firecrawl_pool_key,
+        is_any_pool_key,
     )
 
     ordered: list[str] = []
@@ -170,7 +170,7 @@ def collect_dalton_snapshot_names(base_names: Iterable[str]) -> tuple[str, ...]:
             seen.add(name)
             ordered.append(name)
     for env_key in sorted(os.environ):
-        if is_firecrawl_pool_key(env_key) and env_key not in seen:
+        if is_any_pool_key(env_key) and env_key not in seen:
             seen.add(env_key)
             ordered.append(env_key)
     return tuple(ordered)
@@ -203,8 +203,8 @@ def _apply_group_env_locks(
     and SEC exports the validated identity or the default.
     """
     from src.dalton.deployment_credentials.catalog import (
-        FIRECRAWL_WEB_POOL_KEYS,
         iter_credential_group_specs,
+        pool_web_keys,
     )
     from src.dalton.sec_identity import DEFAULT_SEC_USER_AGENT
 
@@ -218,9 +218,9 @@ def _apply_group_env_locks(
                     state.values.get(SEC_USER_AGENT_KEY) or DEFAULT_SEC_USER_AGENT
                 )
             continue
-        if group_name == "firecrawl_keys":
+        if spec.is_key_pool:
             source = at_start if state.source == "env" else rows
-            for key in FIRECRAWL_WEB_POOL_KEYS:
+            for key in pool_web_keys(spec):
                 if key in values:
                     raw = source.get(key)
                     values[key] = (raw.strip() if isinstance(raw, str) else "") or None
@@ -239,7 +239,6 @@ def apply_dalton_effective_overrides(
 ) -> dict[str, str | None]:
     """Apply Dalton group-level env locks, whole-pool rules, and owner filtering to ``effective_values``."""
     from src.dalton.deployment_credentials.catalog import (
-        FIRECRAWL_WEB_POOL_KEYS,
         LlmProviderOwner,
         catalog_dependent_llm_env_names,
         catalog_eval_scope,
@@ -248,6 +247,7 @@ def apply_dalton_effective_overrides(
         is_field_owner_enabled,
         is_owner_filter_active,
         iter_credential_group_specs,
+        pool_web_keys,
     )
     from src.dalton.profile import resolve_profile
 
@@ -334,11 +334,17 @@ def apply_dalton_effective_overrides(
                         if isinstance(raw_alias, str) and raw_alias.strip():
                             values[alias_key] = raw_alias
                 continue
+            grp_spec = (
+                groups_by_name.get(field_spec.credential_group)
+                if field_spec.credential_group
+                else None
+            )
             if (
                 field_spec.input_kind == "secret_list"
-                and field_spec.credential_group == "firecrawl_keys"
+                and grp_spec is not None
+                and grp_spec.is_key_pool
             ):
-                for slot_key in FIRECRAWL_WEB_POOL_KEYS:
+                for slot_key in pool_web_keys(grp_spec):
                     if slot_key in values:
                         values[slot_key] = None
             elif field_spec.name in values:

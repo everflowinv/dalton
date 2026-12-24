@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from src.harness.core.sandbox.jobs import job_progress as real_job_progress
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 COLLECT_PATH = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-bullbear-tracker" / "scripts" / "collect.py"
 ET = ZoneInfo("America/New_York")
@@ -8592,3 +8594,44 @@ def test_collect_uses_state_atomic_write_and_translates_escape_errors(
         collect_mod.atomic_write_json(ws, target, {"ok": True})
     assert not target.exists()
     assert not list(ws.glob(".*.tmp"))
+
+
+def test_collect_reports_job_progress_and_falls_back_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """有进度模块时按来源更新进度条；没有时输出不变。"""
+    _patch_clock(monkeypatch, {"now": FROZEN})
+    _patch_transport(monkeypatch, {"mode": "dedicated"})
+    _patch_consensus(monkeypatch, _consensus_ok)
+    _patch_bridge(monkeypatch, lambda _t, _a, _timeout=120: {"ok": True, "data": {"items": []}})
+    resolver = create_autospec(collect_mod._g._resolve_optional_internal_routes, return_value=[])
+    monkeypatch.setattr(collect_mod._g, "_resolve_optional_internal_routes", resolver)
+
+    def _run_once(name: str, with_progress: bool) -> tuple[int, dict[str, Any], list[tuple[tuple[Any, ...], dict[str, Any]]]]:
+        ws = _workspace(tmp_path / name)
+        calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        if with_progress:
+            fake_jp = create_autospec(real_job_progress)
+            fake_jp.update.side_effect = lambda *a, **kw: calls.append((a, kw))
+            monkeypatch.setattr(collect_mod, "job_progress", fake_jp)
+        else:
+            monkeypatch.setattr(collect_mod, "job_progress", None)
+        code, payload = _run(capsys, ["collect", "--workspace-dir", str(ws), "--run-id", "20261110-2250"])
+        return code, payload, calls
+
+    code_with, out_with, calls = _run_once("with_jp", True)
+    code_without, out_without, _ = _run_once("without_jp", False)
+    assert code_with == code_without == 0
+    assert out_with == out_without
+
+    assert [(kw["done"], kw["message"]) for _args, kw in calls] == [
+        (0, "行情与一致预期"),
+        (1, "内部库"),
+        (2, "AlphaEngine"),
+        (3, "SEC 文件"),
+        (4, "X"),
+        (6, "整理结果"),
+    ]
+    assert all(args == () and kw["label"] == "收集资料" and kw["total"] == 6 for args, kw in calls)

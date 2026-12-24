@@ -20,6 +20,11 @@ from ..retry import retry_after as _retry_after
 from . import walk
 from .walk import Walk
 
+try:  # DALTON-HOOK(market-data-fallback): absent in the sandbox
+    from src.dalton import fmp_key_pool as _fmp_key_pool, fmp_no_data as _fmp_no_data
+except ModuleNotFoundError:
+    _fmp_key_pool = _fmp_no_data = None
+
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX_SIZE = 512
@@ -208,29 +213,35 @@ class FmpQuotaExhausted(FMPRequestError):
 
 
 async def quota_marker_reset(key_fp: Optional[str] = None) -> Optional[datetime]:
-    """The marker's recorded reset time for ``key_fp`` (or active key), or ``None`` when no marker holds."""
+    """The marker's recorded reset time for ``key_fp``, or ``None`` when no marker holds.
+
+    Without ``key_fp``, the quota of the whole key list: a reset time only once every key is spent."""
     # DALTON-HOOK(deployment-credentials): scope quota marker lookup by active FMP key fingerprint
-    resolved_fp = key_fp
-    if resolved_fp is None:
+    if key_fp is None:
         active_key = resolve_fmp_api_key()
         if not active_key:
             return None
-        resolved_fp = fmp_key_fingerprint(active_key)
+        if _fmp_key_pool is not None:
+            return await _fmp_key_pool.list_quota_reset(resolve_fmp_api_key, quota_marker_reset)
+        key_fp = fmp_key_fingerprint(active_key)
     store = _quota_store()
     if store is None:
         return None
     try:
-        value = await store.get(_quota_key(resolved_fp))
+        value = await store.get(_quota_key(key_fp))
     except Exception:  # noqa: BLE101 — fail open, see the breaker note above
         return None
     if value is None:
         return None
     try:
-        return datetime.fromisoformat(str(value["reset_at"]))
+        reset_at = datetime.fromisoformat(str(value["reset_at"]))
     except (KeyError, TypeError, ValueError):
         # A marker that will not parse still means tripped; the documented
         # reset is the best remaining answer for the error message.
-        return next_quota_reset()
+        reset_at = next_quota_reset()
+    if _fmp_key_pool is not None:  # DALTON-HOOK(deployment-credentials): the next request picks another key
+        _fmp_key_pool.note_exhausted(key_fp, reset_at)
+    return reset_at
 
 
 async def trip_quota_marker(
@@ -255,6 +266,8 @@ async def trip_quota_marker(
         # one; a value in the past or further out cannot name today's window.
         if timedelta(0) < from_header - now < timedelta(hours=48):
             reset = from_header
+    if _fmp_key_pool is not None and key_fp:  # DALTON-HOOK(deployment-credentials): the next request picks another key
+        _fmp_key_pool.note_exhausted(key_fp, reset)
     store = _quota_store()
     if store is None:
         return reset
@@ -297,8 +310,9 @@ class CallDate(NamedTuple):
     date: date
 
 
-# DALTON-HOOK(deployment-credentials): bound retirement retries during single-client quota/send transitions
-_MAX_RETIREMENT_HOPS = 8
+# DALTON-HOOK(deployment-credentials): bound retirement retries during single-client quota/send transitions;
+# a request may also pass over each spent key of a full list (16 saved on the web)
+_MAX_RETIREMENT_HOPS = 24
 
 # DALTON-HOOK(deployment-credentials): registry of all deployment-key-backed FMPClient instances
 # (including metered clients with custom event_hooks) so replace_fmp_client() retires every one.
@@ -416,11 +430,12 @@ class FMPClient:
             )
         return self._client
 
-    async def close(self):
+    async def close(self, keep_replacements: bool = False):
         if self._client and not self._client.is_closed:
             await self._client.aclose()
         # DALTON-HOOK(deployment-credentials): close any metered replacement clients spawned during rotation
-        if self._spawned_replacements:
+        # (a retiring client keeps them: another request may be on one)
+        if self._spawned_replacements and not keep_replacements:
             replacements = list(self._spawned_replacements)
             self._spawned_replacements.clear()
             for repl in replacements:
@@ -434,7 +449,7 @@ class FMPClient:
         self._cache.clear()
         self._cache_timestamps.clear()
         if not self._in_flight:
-            await self.close()
+            await self.close(keep_replacements=True)
 
     async def __aenter__(self):
         return self
@@ -510,6 +525,10 @@ class FMPClient:
                 current._cache.move_to_end(cache_key)
                 _last_fmp_client_var.set(current)
                 return current._cache[cache_key]
+            # DALTON-HOOK(market-data-fallback): the same request was just answered "no rows" or 402
+            if _fmp_no_data is not None and (known := _fmp_no_data.recall(cache_key, FMPRequestError)) is not None:
+                _last_fmp_client_var.set(current)
+                return known
 
             # DALTON-HOOK(market-data-fallback): the shared quota marker gates
             # every request here — a tripped marker fails fast instead of paying
@@ -548,10 +567,14 @@ class FMPClient:
                 )
             except _ClientRotatedBeforeRetry:
                 rotated_before_retry = True
+            except FmpQuotaExhausted:  # DALTON-HOOK(deployment-credentials): ask again with the next key, if there is one
+                if request_client._is_active_credential_current():
+                    raise
+                rotated_before_retry = True
             finally:
                 request_client._in_flight -= 1
                 if request_client._retired and not request_client._in_flight:
-                    await request_client.close()
+                    await request_client.close(keep_replacements=True)
             if rotated_before_retry:
                 if not request_client._retired:
                     await request_client.retire()
@@ -592,6 +615,8 @@ class FMPClient:
                     if attempt == _RETRIES:
                         raise
                 else:
+                    # DALTON-HOOK(market-data-fallback): one line per request shows what spends the daily quota
+                    logger.info("fmp.request | path=%s status=%s key_fp=%s", httpx.URL(url).path, response.status_code, self._key_fp)
                     if response.status_code not in _TRANSIENT or attempt == _RETRIES:
                         break
                 await asyncio.sleep(_BACKOFF_S * 2**attempt)
@@ -620,6 +645,8 @@ class FMPClient:
                     reset_at,
                     retry_after=_retry_after(response.headers.get("Retry-After")),
                 ) from None
+            if _fmp_no_data is not None:  # DALTON-HOOK(market-data-fallback)
+                _fmp_no_data.remember(cache_key, response.status_code, data)
             response.raise_for_status()
             if data is None:
                 data = _own_symbol_rows(response.json())

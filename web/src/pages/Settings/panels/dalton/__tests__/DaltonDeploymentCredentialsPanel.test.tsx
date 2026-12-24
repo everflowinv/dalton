@@ -1105,18 +1105,23 @@ function makeBatch2Fields(
     {
       name: 'FMP_API_KEY',
       section: 'market_sec',
-      label_zh: 'FMP 金融行情与财务 API 密钥',
-      label_en: 'FMP Financial Data API Key',
+      label_zh: 'FMP 金融行情与财务 API 密钥列表',
+      label_en: 'FMP Financial Data API Key Pool',
       secret: true,
       credential_group: 'fmp',
       pair_with: null,
-      input_kind: 'secret',
+      input_kind: 'secret_list',
       requires_restart: 'sandbox_hint',
       test_kind: 'fmp',
       configured: false,
       source: 'unset',
       readonly: false,
       updated_at: null,
+      slot_count: 0,
+      slots: [],
+      max_web_slots: 16,
+      env_exceeds_web_limit: false,
+      pool_warning: null,
     },
     {
       name: 'TAVILY_API_KEY',
@@ -1532,6 +1537,11 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
             source: 'env',
             readonly: true,
             configured: true,
+            slot_count: 1,
+            slots: [{ slot: 1, key: 'FMP_API_KEY', configured: true }],
+            max_web_slots: 16,
+            env_exceeds_web_limit: false,
+            pool_warning: null,
           },
         }),
       }),
@@ -1549,8 +1559,8 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     );
     expect(screen.getByTestId('input-SEC_USER_AGENT')).toBeDisabled();
     expect(screen.getByTestId('input-SEC_USER_AGENT')).toHaveValue('AcmeDesk sec@acme.example');
-    expect(screen.getByTestId('input-FMP_API_KEY')).toBeDisabled();
-    expect(screen.getByTestId('input-FMP_API_KEY')).toHaveAttribute('placeholder', '••••••••');
+    expect(screen.getByTestId('fmp-env-slot-input-1')).toBeDisabled();
+    expect(screen.getByTestId('fmp-env-slot-input-1')).toHaveAttribute('placeholder', '••••••••');
 
     // Manage Computers action invokes openComputersPanel({ view: 'list' })
     const manageBtn = screen.getByTestId('open-computers-panel-btn');
@@ -1658,11 +1668,11 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     renderPanel();
-    await screen.findByTestId('firecrawl-key-pool-section');
+    await screen.findByTestId('firecrawl_keys-key-pool-section');
 
     // Probing saved slot #2 sends expectedRevision and slot: 2
-    fireEvent.click(screen.getByTestId('firecrawl-test-slot-2'));
-    await screen.findByTestId('firecrawl-slot-probe-result-2');
+    fireEvent.click(screen.getByTestId('firecrawl_keys-test-slot-2'));
+    await screen.findByTestId('firecrawl_keys-slot-probe-result-2');
     expect(mocks.testMock).toHaveBeenCalledWith(
       'firecrawl_keys',
       {},
@@ -1675,17 +1685,17 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
     // Add slots up to 16 -> add button disables at 16
     for (let i = 3; i <= 16; i += 1) {
-      fireEvent.click(screen.getByTestId('firecrawl-add-slot-btn'));
+      fireEvent.click(screen.getByTestId('firecrawl_keys-add-slot-btn'));
     }
-    expect(screen.getByTestId('firecrawl-add-slot-btn')).toBeDisabled();
-    expect(screen.getByTestId('firecrawl-slot-row-16')).toBeInTheDocument();
+    expect(screen.getByTestId('firecrawl_keys-add-slot-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-slot-row-16')).toBeInTheDocument();
 
     // Remove slot #1 -> fill slot #15 -> save via key_pools.firecrawl_keys preserving slot #2
-    fireEvent.click(screen.getByTestId('firecrawl-remove-slot-1'));
-    fireEvent.change(screen.getByTestId('firecrawl-slot-input-2'), {
+    fireEvent.click(screen.getByTestId('firecrawl_keys-remove-slot-1'));
+    fireEvent.change(screen.getByTestId('firecrawl_keys-slot-input-2'), {
       target: { value: 'fc-new-key-0003' },
     });
-    fireEvent.click(screen.getByTestId('firecrawl-save-pool-btn'));
+    fireEvent.click(screen.getByTestId('firecrawl_keys-save-pool-btn'));
 
     await waitFor(() => {
       expect(mocks.updateMock).toHaveBeenCalledWith({
@@ -1734,20 +1744,20 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     renderPanel();
-    await screen.findByTestId('firecrawl-env-slots-list');
+    await screen.findByTestId('firecrawl_keys-env-slots-list');
 
-    expect(screen.getByTestId('firecrawl-pool-source-badge')).toHaveTextContent(
+    expect(screen.getByTestId('firecrawl_keys-pool-source-badge')).toHaveTextContent(
       '由服务器环境变量提供（只读）',
     );
-    expect(screen.getByTestId('firecrawl-env-exceeds-limit-notice')).toHaveTextContent('18');
-    expect(screen.getByTestId('firecrawl-backup-without-primary-notice')).toHaveTextContent(
+    expect(screen.getByTestId('firecrawl_keys-env-exceeds-limit-notice')).toHaveTextContent('18');
+    expect(screen.getByTestId('firecrawl_keys-backup-without-primary-notice')).toHaveTextContent(
       'FIRECRAWL_API_KEY',
     );
-    expect(screen.getByTestId('firecrawl-env-slot-row-18')).toBeInTheDocument();
-    expect(screen.queryByTestId('firecrawl-add-slot-btn')).not.toBeInTheDocument();
+    expect(screen.getByTestId('firecrawl_keys-env-slot-row-18')).toBeInTheDocument();
+    expect(screen.queryByTestId('firecrawl_keys-add-slot-btn')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('firecrawl-test-slot-18'));
-    await screen.findByTestId('firecrawl-slot-probe-result-18');
+    fireEvent.click(screen.getByTestId('firecrawl_keys-test-slot-18'));
+    await screen.findByTestId('firecrawl_keys-slot-probe-result-18');
     expect(mocks.testMock).toHaveBeenCalledWith(
       'firecrawl_keys',
       {},
@@ -1914,59 +1924,59 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     renderPanel();
-    await screen.findByTestId('firecrawl-key-pool-section');
+    await screen.findByTestId('firecrawl_keys-key-pool-section');
 
     // Admin edits based on rev 10 ([A,B,C]): remove slot #1 (A), replace slot #2 with plaintext, add extra plaintext
-    fireEvent.click(screen.getByTestId('firecrawl-remove-slot-1'));
-    fireEvent.change(screen.getByTestId('firecrawl-slot-input-1'), {
+    fireEvent.click(screen.getByTestId('firecrawl_keys-remove-slot-1'));
+    fireEvent.change(screen.getByTestId('firecrawl_keys-slot-input-1'), {
       target: { value: 'fc-replaced-plaintext-01' },
     });
-    fireEvent.click(screen.getByTestId('firecrawl-add-slot-btn'));
-    fireEvent.change(screen.getByTestId('firecrawl-slot-input-3'), {
+    fireEvent.click(screen.getByTestId('firecrawl_keys-add-slot-btn'));
+    fireEvent.change(screen.getByTestId('firecrawl_keys-slot-input-3'), {
       target: { value: 'fc-added-plaintext-02' },
     });
 
     // Server concurrently moved to rev 11 ([B,C,D]); admin refreshes
     fireEvent.click(screen.getByTestId('deployment-credentials-refresh'));
     await screen.findByTestId('firecrawl_keys-stale-draft-notice');
-    expect(screen.getByTestId('firecrawl-save-pool-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-save-pool-btn')).toBeDisabled();
 
     // Keep draft: marks rev-11 slots (#1..#3) as pending confirmation (Keep / Delete),
     // preserves only the 2 newly entered plaintext keys as rows #4 and #5, and keeps Save disabled
     fireEvent.click(screen.getByTestId('firecrawl_keys-rebase-draft-btn'));
     await screen.findByTestId('firecrawl_keys-rebased-slots-notice');
 
-    expect(screen.getByTestId('firecrawl-slot-row-1')).toHaveAttribute('data-pending-confirm', 'true');
-    expect(screen.getByTestId('firecrawl-slot-row-2')).toHaveAttribute('data-pending-confirm', 'true');
-    expect(screen.getByTestId('firecrawl-slot-row-3')).toHaveAttribute('data-pending-confirm', 'true');
-    expect(screen.getByTestId('firecrawl-slot-badge-1')).toHaveTextContent('待确认');
-    expect(screen.getByTestId('firecrawl-slot-badge-2')).toHaveTextContent('待确认');
-    expect(screen.getByTestId('firecrawl-slot-badge-3')).toHaveTextContent('待确认');
-    expect(screen.getByTestId('firecrawl-slot-input-1')).toHaveValue('');
-    expect(screen.getByTestId('firecrawl-slot-input-2')).toHaveValue('');
-    expect(screen.getByTestId('firecrawl-slot-input-3')).toHaveValue('');
-    expect(screen.getByTestId('firecrawl-slot-input-4')).toHaveValue('fc-replaced-plaintext-01');
-    expect(screen.getByTestId('firecrawl-slot-input-5')).toHaveValue('fc-added-plaintext-02');
-    expect(screen.getByTestId('firecrawl-save-pool-btn')).toBeDisabled();
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-slot-row-1')).toHaveAttribute('data-pending-confirm', 'true');
+    expect(screen.getByTestId('firecrawl_keys-slot-row-2')).toHaveAttribute('data-pending-confirm', 'true');
+    expect(screen.getByTestId('firecrawl_keys-slot-row-3')).toHaveAttribute('data-pending-confirm', 'true');
+    expect(screen.getByTestId('firecrawl_keys-slot-badge-1')).toHaveTextContent('待确认');
+    expect(screen.getByTestId('firecrawl_keys-slot-badge-2')).toHaveTextContent('待确认');
+    expect(screen.getByTestId('firecrawl_keys-slot-badge-3')).toHaveTextContent('待确认');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-1')).toHaveValue('');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-2')).toHaveValue('');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-3')).toHaveValue('');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-4')).toHaveValue('fc-replaced-plaintext-01');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-5')).toHaveValue('fc-added-plaintext-02');
+    expect(screen.getByTestId('firecrawl_keys-save-pool-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).toBeDisabled();
 
     // Confirm Keep on slot #1 -> still 2 pending, Save and Clear All remain disabled
-    fireEvent.click(screen.getByTestId('firecrawl-confirm-keep-slot-1'));
-    expect(screen.getByTestId('firecrawl-slot-row-1')).toHaveAttribute('data-pending-confirm', 'false');
-    expect(screen.getByTestId('firecrawl-save-pool-btn')).toBeDisabled();
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('firecrawl_keys-confirm-keep-slot-1'));
+    expect(screen.getByTestId('firecrawl_keys-slot-row-1')).toHaveAttribute('data-pending-confirm', 'false');
+    expect(screen.getByTestId('firecrawl_keys-save-pool-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).toBeDisabled();
 
     // Confirm Keep on slot #2 -> still 1 pending, Save and Clear All remain disabled
-    fireEvent.click(screen.getByTestId('firecrawl-confirm-keep-slot-2'));
-    expect(screen.getByTestId('firecrawl-slot-row-2')).toHaveAttribute('data-pending-confirm', 'false');
-    expect(screen.getByTestId('firecrawl-save-pool-btn')).toBeDisabled();
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('firecrawl_keys-confirm-keep-slot-2'));
+    expect(screen.getByTestId('firecrawl_keys-slot-row-2')).toHaveAttribute('data-pending-confirm', 'false');
+    expect(screen.getByTestId('firecrawl_keys-save-pool-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).toBeDisabled();
 
     // Confirm Delete on slot #3 -> all latest slots confirmed, Save and Clear All become enabled
-    fireEvent.click(screen.getByTestId('firecrawl-confirm-delete-slot-3'));
-    expect(screen.getByTestId('firecrawl-save-pool-btn')).not.toBeDisabled();
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId('firecrawl-save-pool-btn'));
+    fireEvent.click(screen.getByTestId('firecrawl_keys-confirm-delete-slot-3'));
+    expect(screen.getByTestId('firecrawl_keys-save-pool-btn')).not.toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('firecrawl_keys-save-pool-btn'));
 
     await waitFor(() => {
       expect(mocks.updateMock).toHaveBeenCalledWith({
@@ -2035,34 +2045,34 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     renderPanel();
-    await screen.findByTestId('firecrawl-key-pool-section');
+    await screen.findByTestId('firecrawl_keys-key-pool-section');
 
     // Make local draft dirty on rev 10, then refresh into rev 11
-    fireEvent.change(screen.getByTestId('firecrawl-slot-input-1'), {
+    fireEvent.change(screen.getByTestId('firecrawl_keys-slot-input-1'), {
       target: { value: 'fc-local-draft-01' },
     });
     fireEvent.click(screen.getByTestId('deployment-credentials-refresh'));
     await screen.findByTestId('firecrawl_keys-stale-draft-notice');
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).toBeDisabled();
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).toBeDisabled();
 
     // Keep draft -> latest slots #1/#2 are pending confirmation, clear-all must stay blocked
     fireEvent.click(screen.getByTestId('firecrawl_keys-rebase-draft-btn'));
     await screen.findByTestId('firecrawl_keys-rebased-slots-notice');
-    const clearAllBtn = screen.getByTestId('firecrawl-clear-all-btn');
+    const clearAllBtn = screen.getByTestId('firecrawl_keys-clear-all-btn');
     expect(clearAllBtn).toBeDisabled();
     fireEvent.click(clearAllBtn);
     expect(mocks.updateMock).not.toHaveBeenCalled();
 
     // Confirm slot #1 only -> slot #2 still pending, clear-all remains disabled
-    fireEvent.click(screen.getByTestId('firecrawl-confirm-keep-slot-1'));
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('firecrawl-clear-all-btn'));
+    fireEvent.click(screen.getByTestId('firecrawl_keys-confirm-keep-slot-1'));
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('firecrawl_keys-clear-all-btn'));
     expect(mocks.updateMock).not.toHaveBeenCalled();
 
     // Confirm slot #2 -> all latest slots confirmed, clear-all becomes enabled and submits null pool
-    fireEvent.click(screen.getByTestId('firecrawl-confirm-keep-slot-2'));
-    expect(screen.getByTestId('firecrawl-clear-all-btn')).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId('firecrawl-clear-all-btn'));
+    fireEvent.click(screen.getByTestId('firecrawl_keys-confirm-keep-slot-2'));
+    expect(screen.getByTestId('firecrawl_keys-clear-all-btn')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('firecrawl_keys-clear-all-btn'));
 
     await waitFor(() => {
       expect(mocks.updateMock).toHaveBeenCalledWith({
@@ -2071,6 +2081,107 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         key_pools: { firecrawl_keys: null },
       });
     });
+  });
+
+  it('Card A FMP key pool adds a second key, saves via key_pools.fmp, and preserves unsaved Firecrawl draft', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const rev1Response = makeResponse({
+      revision: 30,
+      applied_revision: 30,
+      pending_apply: false,
+      fields: makeBatch2Fields({
+        FMP_API_KEY: {
+          source: 'saved',
+          readonly: false,
+          configured: true,
+          slot_count: 1,
+          slots: [{ slot: 1, key: 'FMP_API_KEY', configured: true, revision: 30 }],
+          max_web_slots: 16,
+          env_exceeds_web_limit: false,
+          pool_warning: null,
+        },
+        FIRECRAWL_API_KEY: {
+          source: 'saved',
+          readonly: false,
+          configured: true,
+          slot_count: 1,
+          slots: [{ slot: 1, key: 'FIRECRAWL_API_KEY', configured: true, revision: 30 }],
+          max_web_slots: 16,
+          env_exceeds_web_limit: false,
+          pool_warning: null,
+        },
+      }),
+    });
+    const rev2Response = makeResponse({
+      revision: 31,
+      applied_revision: 31,
+      pending_apply: false,
+      fields: makeBatch2Fields({
+        FMP_API_KEY: {
+          source: 'saved',
+          readonly: false,
+          configured: true,
+          slot_count: 2,
+          slots: [
+            { slot: 1, key: 'FMP_API_KEY', configured: true, revision: 31 },
+            { slot: 2, key: 'FMP_API_KEY_2', configured: true, revision: 31 },
+          ],
+          max_web_slots: 16,
+          env_exceeds_web_limit: false,
+          pool_warning: null,
+        },
+        FIRECRAWL_API_KEY: {
+          source: 'saved',
+          readonly: false,
+          configured: true,
+          slot_count: 1,
+          slots: [{ slot: 1, key: 'FIRECRAWL_API_KEY', configured: true, revision: 31 }],
+          max_web_slots: 16,
+          env_exceeds_web_limit: false,
+          pool_warning: null,
+        },
+      }),
+    });
+    mocks.fetchMock.mockResolvedValueOnce(rev1Response).mockResolvedValue(rev2Response);
+    mocks.updateMock.mockResolvedValueOnce({
+      revision: 31,
+      changed: ['FMP_API_KEY_2'],
+      pending_apply: false,
+      warnings: [],
+    });
+
+    renderPanel();
+    await screen.findByTestId('fmp-key-pool-section');
+    await screen.findByTestId('firecrawl_keys-key-pool-section');
+
+    // Type an unsaved Firecrawl draft first.
+    fireEvent.change(screen.getByTestId('firecrawl_keys-slot-input-1'), {
+      target: { value: 'fc-unsaved-draft-keep' },
+    });
+
+    // Add a 2nd FMP key and save via key_pools.fmp.
+    fireEvent.click(screen.getByTestId('fmp-add-slot-btn'));
+    fireEvent.change(screen.getByTestId('fmp-slot-input-2'), {
+      target: { value: 'fmp-backup-0002' },
+    });
+    fireEvent.click(screen.getByTestId('fmp-save-pool-btn'));
+
+    await waitFor(() => {
+      expect(mocks.updateMock).toHaveBeenCalledWith({
+        expected_revision: 30,
+        values: {},
+        key_pools: {
+          fmp: [
+            { keep_slot: 1, source_revision: 30 },
+            { value: 'fmp-backup-0002' },
+          ],
+        },
+      });
+    });
+
+    // Saving FMP must keep Firecrawl's unsaved draft untouched.
+    await screen.findByTestId('firecrawl_keys-stale-draft-notice');
+    expect(screen.getByTestId('firecrawl_keys-slot-input-1')).toHaveValue('fc-unsaved-draft-keep');
   });
 
   it('Card B shows primary search unavailable on Everflow when backend reports primary_provider=null', async () => {
@@ -3638,7 +3749,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     // 1. Item 1: LLM section displays catalog-unavailable warning & badge while FMP remains editable
     expect(screen.getByTestId('llm-fallback-count-badge')).toHaveTextContent('目录暂时不可用');
     expect(screen.getByTestId('llm-catalog-unavailable-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('input-FMP_API_KEY')).toBeEnabled();
+    expect(screen.getByTestId('fmp-slot-input-1')).toBeEnabled();
 
     // 2. Item 4: Opening Channel Gateway in draft shows saved Discord=ON (with discord-bot-section expanded)
     //    and Feishu=OFF, matching what saving Gateway=true produces.
@@ -3873,15 +3984,6 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
           { SEC_USER_AGENT: 'New sec@example.com' },
         ],
         ['sec clear', () => click('clear-SEC_USER_AGENT-btn'), { SEC_USER_AGENT: null }],
-        [
-          'fmp save',
-          () => {
-            type('input-FMP_API_KEY', ' fmp ');
-            click('save-FMP_API_KEY-btn');
-          },
-          { FMP_API_KEY: 'fmp' },
-        ],
-        ['fmp clear', () => click('clear-FMP_API_KEY-btn'), { FMP_API_KEY: null }],
         [
           'search save',
           () => {
@@ -4278,10 +4380,6 @@ const EVERFLOW_CONTROLS: string[] = [
   'input-SEC_USER_AGENT',
   'save-SEC_USER_AGENT-btn',
   'clear-SEC_USER_AGENT-btn',
-  'input-FMP_API_KEY',
-  'save-FMP_API_KEY-btn',
-  'test-FMP_API_KEY-btn',
-  'clear-FMP_API_KEY-btn',
   'input-TAVILY_API_KEY',
   'save-TAVILY_API_KEY-btn',
   'test-TAVILY_API_KEY-btn',
@@ -4407,10 +4505,6 @@ const CORE_CONTROLS: string[] = [
   'input-SEC_USER_AGENT',
   'save-SEC_USER_AGENT-btn',
   'clear-SEC_USER_AGENT-btn',
-  'input-FMP_API_KEY',
-  'save-FMP_API_KEY-btn',
-  'test-FMP_API_KEY-btn',
-  'clear-FMP_API_KEY-btn',
   'input-TAVILY_API_KEY',
   'save-TAVILY_API_KEY-btn',
   'test-TAVILY_API_KEY-btn',

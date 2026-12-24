@@ -3625,3 +3625,93 @@ async def test_fix2_item6_cancel_after_failed_attempt_next_day_preserves_attempt
     assert after_day2_summary["totals"]["cancelled_attempts"] == 0
 
 
+def test_cli_reports_job_progress_and_falls_back_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """有进度模块时按上传、转写更新进度条；没有时输出不变。"""
+    from src.harness.core.sandbox.jobs import job_progress as real_job_progress
+
+    audio_file = tmp_path / "sample.wav"
+    audio_file.write_bytes(b"A" * 8 + b"B" * 4)
+    ticket_data = {
+        "job_id": "asr_prog_001",
+        "source_path": "sample.wav",
+        "source_size_bytes": 12,
+        "source_sha256": hashlib.sha256(b"A" * 8 + b"B" * 4).hexdigest(),
+    }
+
+    def _make_client(poll_jobs: list[dict[str, Any]]) -> Any:
+        client = create_autospec(dalton_asr.BackendTranscriptionClient, instance=True)
+        client.max_transient_retries = 1
+        poll_iter = iter(poll_jobs)
+
+        def _req(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+            if path.endswith("/upload/start"):
+                return 200, {"ok": True, "upload_id": "up_1", "part_size": 8, "part_count": 2, "uploaded_parts": []}
+            if path.endswith("/upload/part"):
+                return 200, {"ok": True, "upload_url": "https://upload.example.invalid/part"}
+            if path.endswith("/upload/complete"):
+                return 200, {"ok": True}
+            if method == "GET":
+                return 200, {"ok": True, "job": next(poll_iter)}
+            return 200, {"ok": True}
+
+        client.request_json.side_effect = _req
+        client.put_presigned_part.return_value = (200, "etag")
+        return client
+
+    orig_cmd_result = dalton_asr.cmd_result
+    monkeypatch.setattr(
+        dalton_asr,
+        "cmd_result",
+        create_autospec(orig_cmd_result, return_value=0),
+    )
+
+    def _run_once(with_progress: bool) -> tuple[str, int, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
+        calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        if with_progress:
+            fake_jp = create_autospec(real_job_progress)
+            fake_jp.update.side_effect = lambda *a, **kw: calls.append((a, kw))
+            monkeypatch.setattr(dalton_asr, "job_progress", fake_jp)
+        else:
+            monkeypatch.setattr(dalton_asr, "job_progress", None)
+
+        client = _make_client([
+            {"job_id": "asr_prog_001", "status": "transcribing", "stage": "transcribing", "segment_count": 2, "completed_segments": 1},
+            {"job_id": "asr_prog_001", "status": "succeeded", "stage": "succeeded", "segment_count": 2, "completed_segments": 2},
+        ])
+        buf = io.StringIO()
+        dalton_asr.upload_source_audio_if_needed(
+            client,
+            ticket_data,
+            workspace_root=tmp_path,
+            sleep_fn=lambda _s: None,
+            ticket_secret="sec_token",
+            stream=buf,
+        )
+        rc = dalton_asr._poll_until_done_and_save(
+            client,
+            ticket_data,
+            initial_job={"job_id": "asr_prog_001", "status": "queued", "stage": "segmenting", "segment_count": 0, "completed_segments": 0},
+            output_dir=tmp_path / "out",
+            poll_interval_s=0.0,
+            max_wait_s=0.0,
+            sleep_fn=lambda _s: None,
+            ticket_secret="sec_token",
+            stream=buf,
+        )
+        return buf.getvalue(), rc, calls
+
+    out_with, rc_with, calls = _run_once(True)
+    out_without, rc_without, _ = _run_once(False)
+    assert rc_with == rc_without == 0
+    assert out_with == out_without
+
+    assert calls == [
+        ((), {"label": "上传录音", "done": 1, "total": 2}),
+        ((), {"label": "上传录音", "done": 2, "total": 2}),
+        ((), {"label": "转写录音", "done": None, "total": None}),
+        ((), {"label": "转写录音", "done": 1, "total": 2}),
+        ((), {"label": "转写录音", "done": 2, "total": 2}),
+    ]

@@ -15,7 +15,7 @@ import {
   type CredentialSource,
   type DeploymentCredentialProbeResponse,
   type DeploymentSettingField,
-  type FirecrawlKeyPoolItem,
+  type KeyPoolItem,
   type ParsedDeploymentSettingsError,
 } from '@/lib/dalton/deploymentCredentials';
 
@@ -36,13 +36,15 @@ interface SlotProbeOutcome {
   errorText?: string;
 }
 
-export interface FirecrawlKeyPoolFieldProps {
+export interface KeyPoolFieldProps {
   field: DeploymentSettingField;
+  /** One sentence on this pool, given the slot limit as `max`. */
+  descriptionKey: string;
   revision: number;
   snapshotSeq: number;
   poolSaveSuccessSeq: number;
   busy: boolean;
-  onSavePool: (items: FirecrawlKeyPoolItem[] | null, expectedRevision: number) => void;
+  onSavePool: (group: string, items: KeyPoolItem[] | null, expectedRevision: number) => void;
   formatProbeVerdict: (
     result: DeploymentCredentialProbeResponse,
   ) => { tone: 'success' | 'error' | 'warning'; text: string };
@@ -55,10 +57,8 @@ const SOURCE_TONE: Record<CredentialSource, DaltonStatusTone> = {
   unset: 'neutral',
 };
 
-function slotEnvName(slotIndexOneBased: number): string {
-  return slotIndexOneBased === 1
-    ? 'FIRECRAWL_API_KEY'
-    : `FIRECRAWL_API_KEY_${slotIndexOneBased}`;
+function slotEnvName(primaryKey: string, slotIndexOneBased: number): string {
+  return slotIndexOneBased === 1 ? primaryKey : `${primaryKey}_${slotIndexOneBased}`;
 }
 
 function buildRowsFromField(
@@ -85,9 +85,10 @@ function buildRowsFromField(
   ];
 }
 
-/** Ordered Firecrawl API key pool control (`secret_list`, web limit 16 slots, env >16 read-only). */
-export function FirecrawlKeyPoolField({
+/** Ordered API key pool control (`secret_list`, web slot limit from field metadata, env >limit read-only). */
+export function KeyPoolField({
   field,
+  descriptionKey,
   revision,
   snapshotSeq,
   poolSaveSuccessSeq,
@@ -95,10 +96,12 @@ export function FirecrawlKeyPoolField({
   onSavePool,
   formatProbeVerdict,
   formatProbeError,
-}: FirecrawlKeyPoolFieldProps) {
+}: KeyPoolFieldProps) {
   const { t, i18n } = useTranslation();
   const baseId = useId();
   const isZh = i18n.language.startsWith('zh');
+  const group = field.credential_group ?? field.name;
+  const probeTarget = field.test_kind ?? group;
   const maxWebSlots = field.max_web_slots ?? DEFAULT_MAX_WEB_SLOTS;
   const isEnvLocked = field.source === 'env';
 
@@ -282,8 +285,8 @@ export function FirecrawlKeyPoolField({
     });
   };
 
-  const buildPoolPayload = (): FirecrawlKeyPoolItem[] => {
-    const items: FirecrawlKeyPoolItem[] = [];
+  const buildPoolPayload = (): KeyPoolItem[] => {
+    const items: KeyPoolItem[] = [];
     for (const row of rows) {
       if (row.pendingConfirm) continue;
       const trimmed = row.draftValue.trim();
@@ -301,14 +304,14 @@ export function FirecrawlKeyPoolField({
     const items = buildPoolPayload();
     if (items.length > maxWebSlots) return;
     const targetRev = dirtyBaseRevision ?? revision;
-    onSavePool(items, targetRev);
+    onSavePool(group, items, targetRev);
   };
 
   const handleClearAll = () => {
     if (isStaleDraft || hasPendingSlotConfirmation) return;
     abortAllSlotProbes();
     const targetRev = dirtyBaseRevision ?? revision;
-    onSavePool(null, targetRev);
+    onSavePool(group, null, targetRev);
   };
 
   const handleProbeSlot = async (
@@ -343,12 +346,12 @@ export function FirecrawlKeyPoolField({
     try {
       const res = trimmedDraft
         ? await testDeploymentCredentials(
-            'firecrawl_keys',
-            { FIRECRAWL_API_KEY: trimmedDraft },
+            probeTarget,
+            { [field.name]: trimmedDraft },
             { expectedRevision: reqRev, signal: ctrl.signal },
           )
         : await testDeploymentCredentials(
-            'firecrawl_keys',
+            probeTarget,
             {},
             {
               expectedRevision: reqRev,
@@ -406,41 +409,39 @@ export function FirecrawlKeyPoolField({
     (dirtyBaseRevision !== null || payloadItems.length > 0);
 
   return (
-    <div className="space-y-3" data-testid="firecrawl-key-pool-section">
+    <div className="space-y-3" data-testid={`${group}-key-pool-section`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-medium text-[var(--color-text-primary)]">
             {isZh ? field.label_zh : field.label_en}
           </div>
-          <p className="text-xs text-[var(--color-text-tertiary)]">
-            {t('settings:dalton.deploymentCredentials.firecrawlPoolDesc', {
-              max: maxWebSlots,
-            })}
-          </p>
+          <p className="text-xs text-[var(--color-text-tertiary)]">{t(descriptionKey, { max: maxWebSlots })}</p>
         </div>
         <DaltonStatusBadge
           tone={SOURCE_TONE[field.source]}
           dot
           label={sourceBadgeText}
-          testId="firecrawl-pool-source-badge"
+          testId={`${group}-pool-source-badge`}
         />
       </div>
 
       {isEnvLocked && (
-        <DaltonInlineNotice tone="info" testId="firecrawl-env-locked-notice">
+        <DaltonInlineNotice tone="info" testId={`${group}-env-locked-notice`}>
           {t('settings:dalton.deploymentCredentials.envLockedHint')}
         </DaltonInlineNotice>
       )}
 
       {field.pool_warning === 'env_backup_without_primary' && (
-        <DaltonInlineNotice tone="warning" testId="firecrawl-backup-without-primary-notice">
-          {t('settings:dalton.deploymentCredentials.firecrawlBackupWithoutPrimary')}
+        <DaltonInlineNotice tone="warning" testId={`${group}-backup-without-primary-notice`}>
+          {t('settings:dalton.deploymentCredentials.keyPoolBackupWithoutPrimary', {
+            primaryKey: field.name,
+          })}
         </DaltonInlineNotice>
       )}
 
       {isEnvLocked && envExceedsWebLimit && (
-        <DaltonInlineNotice tone="info" testId="firecrawl-env-exceeds-limit-notice">
-          {t('settings:dalton.deploymentCredentials.firecrawlEnvExceedsLimit', {
+        <DaltonInlineNotice tone="info" testId={`${group}-env-exceeds-limit-notice`}>
+          {t('settings:dalton.deploymentCredentials.keyPoolEnvExceedsLimit', {
             count: envSlotCount,
             max: maxWebSlots,
           })}
@@ -448,10 +449,10 @@ export function FirecrawlKeyPoolField({
       )}
 
       {!isEnvLocked && isStaleDraft && (
-        <DaltonInlineNotice tone="warning" testId="firecrawl_keys-stale-draft-notice">
+        <DaltonInlineNotice tone="warning" testId={`${group}-stale-draft-notice`}>
           <div className="space-y-2">
             <div>
-              {t('settings:dalton.deploymentCredentials.firecrawlStaleDraftNotice', {
+              {t('settings:dalton.deploymentCredentials.keyPoolStaleDraftNotice', {
                 current: revision,
                 base: dirtyBaseRevision ?? revision,
               })}
@@ -462,7 +463,7 @@ export function FirecrawlKeyPoolField({
                 variant="outline"
                 size="sm"
                 className="tap-target h-7 text-xs"
-                data-testid="firecrawl_keys-discard-draft-btn"
+                data-testid={`${group}-discard-draft-btn`}
                 onClick={handleDiscardDraft}
               >
                 {t('settings:dalton.deploymentCredentials.discardDraft')}
@@ -472,10 +473,10 @@ export function FirecrawlKeyPoolField({
                 variant="outline"
                 size="sm"
                 className="tap-target h-7 text-xs"
-                data-testid="firecrawl_keys-rebase-draft-btn"
+                data-testid={`${group}-rebase-draft-btn`}
                 onClick={handleRebaseDraft}
               >
-                {t('settings:dalton.deploymentCredentials.firecrawlKeepPlaintextDraft', {
+                {t('settings:dalton.deploymentCredentials.keyPoolKeepPlaintextDraft', {
                   revision,
                 })}
               </Button>
@@ -487,27 +488,27 @@ export function FirecrawlKeyPoolField({
       {!isEnvLocked && !isStaleDraft && rebasedNoticeRevision !== null && (
         <DaltonInlineNotice
           tone={hasPendingSlotConfirmation ? 'warning' : 'info'}
-          testId="firecrawl_keys-rebased-slots-notice"
+          testId={`${group}-rebased-slots-notice`}
         >
           {hasPendingSlotConfirmation
-            ? t('settings:dalton.deploymentCredentials.firecrawlRebasedSlotsPendingNotice', {
+            ? t('settings:dalton.deploymentCredentials.keyPoolRebasedSlotsPendingNotice', {
                 revision: rebasedNoticeRevision,
                 count: pendingConfirmCount,
               })
-            : t('settings:dalton.deploymentCredentials.firecrawlRebasedSlotsNotice', {
+            : t('settings:dalton.deploymentCredentials.keyPoolRebasedSlotsNotice', {
                 revision: rebasedNoticeRevision,
               })}
         </DaltonInlineNotice>
       )}
 
       {!isEnvLocked && exceedsWebSlotLimit && (
-        <DaltonInlineNotice tone="warning" testId="firecrawl_keys-pool-limit-notice">
+        <DaltonInlineNotice tone="warning" testId={`${group}-pool-limit-notice`}>
           {t('settings:dalton.deploymentCredentials.errPoolSizeExceeded')}
         </DaltonInlineNotice>
       )}
 
       {isEnvLocked ? (
-        <div className="space-y-2.5" data-testid="firecrawl-env-slots-list">
+        <div className="space-y-2.5" data-testid={`${group}-env-slots-list`}>
           {envSlots.map((slotInfo) => {
             const slotKey = `env-slot-${slotInfo.slot}`;
             const outcome =
@@ -519,7 +520,7 @@ export function FirecrawlKeyPoolField({
               <div
                 key={slotInfo.key}
                 className="space-y-1.5 rounded-md border border-[var(--color-border-muted)] bg-[var(--color-bg-elevated)]/40 p-2.5"
-                data-testid={`firecrawl-env-slot-row-${slotInfo.slot}`}
+                data-testid={`${group}-env-slot-row-${slotInfo.slot}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-medium text-[var(--color-text-secondary)]">
@@ -528,7 +529,7 @@ export function FirecrawlKeyPoolField({
                   <DaltonStatusBadge
                     tone="accent"
                     label={`${t('settings:dalton.deploymentCredentials.fieldConfigured')} · ${t('settings:dalton.deploymentCredentials.sourceShortEnv')}`}
-                    testId={`firecrawl-slot-badge-${slotInfo.slot}`}
+                    testId={`${group}-slot-badge-${slotInfo.slot}`}
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -539,7 +540,7 @@ export function FirecrawlKeyPoolField({
                     readOnly
                     placeholder="••••••••"
                     className="flex-1 min-w-[180px]"
-                    data-testid={`firecrawl-env-slot-input-${slotInfo.slot}`}
+                    data-testid={`${group}-env-slot-input-${slotInfo.slot}`}
                   />
                   <Button
                     type="button"
@@ -549,7 +550,7 @@ export function FirecrawlKeyPoolField({
                     onClick={() => {
                       void handleProbeSlot(slotKey, { savedSlot: slotInfo.slot });
                     }}
-                    data-testid={`firecrawl-test-slot-${slotInfo.slot}`}
+                    data-testid={`${group}-test-slot-${slotInfo.slot}`}
                     className="gap-1.5 shrink-0"
                   >
                     {isSlotProbing ? (
@@ -566,7 +567,7 @@ export function FirecrawlKeyPoolField({
                 {outcome?.result && (
                   <DaltonInlineNotice
                     tone={formatProbeVerdict(outcome.result).tone}
-                    testId={`firecrawl-slot-probe-result-${slotInfo.slot}`}
+                    testId={`${group}-slot-probe-result-${slotInfo.slot}`}
                   >
                     {formatProbeVerdict(outcome.result).text}
                   </DaltonInlineNotice>
@@ -574,7 +575,7 @@ export function FirecrawlKeyPoolField({
                 {outcome?.errorText && (
                   <DaltonInlineNotice
                     tone="error"
-                    testId={`firecrawl-slot-probe-error-${slotInfo.slot}`}
+                    testId={`${group}-slot-probe-error-${slotInfo.slot}`}
                   >
                     {outcome.errorText}
                   </DaltonInlineNotice>
@@ -584,10 +585,10 @@ export function FirecrawlKeyPoolField({
           })}
         </div>
       ) : (
-        <div className="space-y-2.5" data-testid="firecrawl-editable-slots-list">
+        <div className="space-y-2.5" data-testid={`${group}-editable-slots-list`}>
           {rows.map((row, idx) => {
             const displaySlot = idx + 1;
-            const envLabel = slotEnvName(displaySlot);
+            const envLabel = slotEnvName(field.name, displaySlot);
             const outcome =
               probeOutcomes[row.rowId]?.snapshotSeq === snapshotSeq
                 ? probeOutcomes[row.rowId]
@@ -603,12 +604,12 @@ export function FirecrawlKeyPoolField({
                     ? 'border-[var(--color-warning)]/60 bg-[var(--color-warning)]/5'
                     : 'border-[var(--color-border-muted)] bg-[var(--color-bg-elevated)]/40'
                 }`}
-                data-testid={`firecrawl-slot-row-${displaySlot}`}
+                data-testid={`${group}-slot-row-${displaySlot}`}
                 data-pending-confirm={isPendingConfirm ? 'true' : 'false'}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
-                    htmlFor={`${baseId}-fc-slot-${displaySlot}`}
+                    htmlFor={`${baseId}-slot-${displaySlot}`}
                     className="font-mono text-xs font-medium text-[var(--color-text-secondary)]"
                   >
                     #{displaySlot} ({envLabel})
@@ -623,17 +624,17 @@ export function FirecrawlKeyPoolField({
                     }
                     label={
                       isPendingConfirm
-                        ? t('settings:dalton.deploymentCredentials.firecrawlSlotPendingConfirm')
+                        ? t('settings:dalton.deploymentCredentials.keyPoolSlotPendingConfirm')
                         : row.keepSlot !== null
                           ? `${t('settings:dalton.deploymentCredentials.fieldConfigured')} · ${t('settings:dalton.deploymentCredentials.sourceShortSaved')}`
                           : t('settings:dalton.deploymentCredentials.fieldUnset')
                     }
-                    testId={`firecrawl-slot-badge-${displaySlot}`}
+                    testId={`${group}-slot-badge-${displaySlot}`}
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
-                    id={`${baseId}-fc-slot-${displaySlot}`}
+                    id={`${baseId}-slot-${displaySlot}`}
                     type="password"
                     value={row.draftValue}
                     disabled={busy || isSlotProbing || isPendingConfirm}
@@ -645,7 +646,7 @@ export function FirecrawlKeyPoolField({
                     }
                     autoComplete="new-password"
                     className="flex-1 min-w-[180px]"
-                    data-testid={`firecrawl-slot-input-${displaySlot}`}
+                    data-testid={`${group}-slot-input-${displaySlot}`}
                   />
                   <Button
                     type="button"
@@ -659,7 +660,7 @@ export function FirecrawlKeyPoolField({
                         draftValue: row.draftValue,
                       });
                     }}
-                    data-testid={`firecrawl-test-slot-${displaySlot}`}
+                    data-testid={`${group}-test-slot-${displaySlot}`}
                     className="gap-1.5 shrink-0"
                   >
                     {isSlotProbing ? (
@@ -680,10 +681,10 @@ export function FirecrawlKeyPoolField({
                         size="sm"
                         disabled={busy || isSlotProbing}
                         onClick={() => handleConfirmKeepSlot(row.rowId)}
-                        data-testid={`firecrawl-confirm-keep-slot-${displaySlot}`}
+                        data-testid={`${group}-confirm-keep-slot-${displaySlot}`}
                         className="h-8 px-2.5 text-xs"
                       >
-                        {t('settings:dalton.deploymentCredentials.firecrawlConfirmKeepSlot')}
+                        {t('settings:dalton.deploymentCredentials.keyPoolConfirmKeepSlot')}
                       </Button>
                       <Button
                         type="button"
@@ -691,10 +692,10 @@ export function FirecrawlKeyPoolField({
                         size="sm"
                         disabled={busy || isSlotProbing}
                         onClick={() => handleRemoveSlot(row.rowId)}
-                        data-testid={`firecrawl-confirm-delete-slot-${displaySlot}`}
+                        data-testid={`${group}-confirm-delete-slot-${displaySlot}`}
                         className="h-8 px-2.5 text-xs text-[var(--color-loss)]"
                       >
-                        {t('settings:dalton.deploymentCredentials.firecrawlConfirmDeleteSlot')}
+                        {t('settings:dalton.deploymentCredentials.keyPoolConfirmDeleteSlot')}
                       </Button>
                     </div>
                   ) : (
@@ -705,8 +706,8 @@ export function FirecrawlKeyPoolField({
                         size="sm"
                         disabled={busy || isSlotProbing}
                         onClick={() => handleRemoveSlot(row.rowId)}
-                        data-testid={`firecrawl-remove-slot-${displaySlot}`}
-                        aria-label={t('settings:dalton.deploymentCredentials.firecrawlRemoveSlot', {
+                        data-testid={`${group}-remove-slot-${displaySlot}`}
+                        aria-label={t('settings:dalton.deploymentCredentials.keyPoolRemoveSlot', {
                           slot: displaySlot,
                         })}
                         className="shrink-0 px-2 text-xs"
@@ -719,7 +720,7 @@ export function FirecrawlKeyPoolField({
                 {outcome?.result && (
                   <DaltonInlineNotice
                     tone={formatProbeVerdict(outcome.result).tone}
-                    testId={`firecrawl-slot-probe-result-${displaySlot}`}
+                    testId={`${group}-slot-probe-result-${displaySlot}`}
                   >
                     {formatProbeVerdict(outcome.result).text}
                   </DaltonInlineNotice>
@@ -727,7 +728,7 @@ export function FirecrawlKeyPoolField({
                 {outcome?.errorText && (
                   <DaltonInlineNotice
                     tone="error"
-                    testId={`firecrawl-slot-probe-error-${displaySlot}`}
+                    testId={`${group}-slot-probe-error-${displaySlot}`}
                   >
                     {outcome.errorText}
                   </DaltonInlineNotice>
@@ -743,12 +744,12 @@ export function FirecrawlKeyPoolField({
               size="sm"
               disabled={rows.length >= maxWebSlots || busy || probingSlotKey !== null}
               onClick={handleAddSlot}
-              data-testid="firecrawl-add-slot-btn"
+              data-testid={`${group}-add-slot-btn`}
               className="gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>
-                {t('settings:dalton.deploymentCredentials.firecrawlAddSlot')} ({rows.length}/
+                {t('settings:dalton.deploymentCredentials.keyPoolAddSlot')} ({rows.length}/
                 {maxWebSlots})
               </span>
             </Button>
@@ -757,9 +758,9 @@ export function FirecrawlKeyPoolField({
               size="sm"
               disabled={!canSaveEditable}
               onClick={handleSave}
-              data-testid="firecrawl-save-pool-btn"
+              data-testid={`${group}-save-pool-btn`}
             >
-              {t('settings:dalton.deploymentCredentials.firecrawlSavePool')}
+              {t('settings:dalton.deploymentCredentials.keyPoolSavePool')}
             </Button>
             {field.source === 'saved' && (
               <Button
@@ -773,9 +774,9 @@ export function FirecrawlKeyPoolField({
                   hasPendingSlotConfirmation
                 }
                 onClick={handleClearAll}
-                data-testid="firecrawl-clear-all-btn"
+                data-testid={`${group}-clear-all-btn`}
               >
-                {t('settings:dalton.deploymentCredentials.firecrawlClearAll')}
+                {t('settings:dalton.deploymentCredentials.keyPoolClearAll')}
               </Button>
             )}
           </div>

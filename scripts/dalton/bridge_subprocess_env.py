@@ -354,6 +354,12 @@ def _nonarchive_stripped_provider_keys(repo_root: Path | None = None) -> frozens
     return frozenset(NONARCHIVE_STRIPPED_PROVIDER_AND_SECRET_KEYS | catalog_provider_keys)
 
 
+def _is_numbered_backup_of(key: str, secret_keys: frozenset[str]) -> bool:
+    """True for ``X_API_KEY_2``-style backup slots of a stripped key."""
+    base, _, slot = key.rpartition("_")
+    return slot.isdigit() and base in secret_keys
+
+
 def build_nonarchive_subprocess_env(
     base_env: Mapping[str, str] | None = None,
     *,
@@ -384,9 +390,10 @@ def build_nonarchive_subprocess_env(
         cleaned.pop(token_key, None)
 
     explicitly_allowed = {str(k).strip() for k in allow_keys if str(k).strip()}
-    for secret_key in _nonarchive_stripped_provider_keys(repo_root):
-        if secret_key not in explicitly_allowed:
-            cleaned.pop(secret_key, None)
+    stripped_keys = _nonarchive_stripped_provider_keys(repo_root)
+    for key in list(cleaned):
+        if key not in explicitly_allowed and (key in stripped_keys or _is_numbered_backup_of(key, stripped_keys)):
+            del cleaned[key]
 
     for key in drop_keys:
         cleaned.pop(str(key), None)
@@ -428,6 +435,7 @@ def build_host_task_subprocess_env(
                 or _is_shell_injection_key(key)
                 or _is_stripped_credential_key(key)
                 or key in stripped_provider_keys
+                or _is_numbered_backup_of(key, stripped_provider_keys)
             ):
                 continue
             cleaned[key] = str(raw_val)

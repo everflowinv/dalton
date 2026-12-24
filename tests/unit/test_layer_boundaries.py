@@ -298,6 +298,8 @@ _DALTON_FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/dalton/extended_hours.py": 1,
     "src/dalton/fresh_eyes/tools.py": 2,
     "src/dalton/market_data/calendar_fallback.py": 1,
+    "src/dalton/fmp_key_pool.py": 1,
+    "src/dalton/fmp_no_data.py": 1,
     "src/dalton/market_data_fallback.py": 2,
     "src/dalton/mcp_gateway/agent_tools.py": 2,
     "src/dalton/mcp_gateway/agent_tools_more.py": 3,

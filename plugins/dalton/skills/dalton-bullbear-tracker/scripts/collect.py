@@ -26,6 +26,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+try:  # 只在沙箱命令里有；没有时照常运行，不显示进度条
+    import job_progress
+except ImportError:
+    job_progress = None  # type: ignore[assignment]
+
 ET = ZoneInfo("America/New_York")
 UTC = ZoneInfo("UTC")
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -3964,6 +3969,12 @@ def _window(last_run: dict[str, Any], since_arg: str | None, today: str) -> tupl
     return since, today
 
 
+def _show_progress(done: int, message: str) -> None:
+    """进度条：按来源先后共 6 步，未启用的来源直接跳过。"""
+    if job_progress is not None:
+        job_progress.update(label="收集资料", done=done, total=6, message=message)
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     workspace = open_workspace(args.workspace_dir)
     company = load_company(workspace)
@@ -4021,6 +4032,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
             cfg = _filter_legacy_config(cfg)
         has_explicit_switches = _has_explicit_new_market_switches(cfg)
         benchmark = benchmark_of(company)
+        _show_progress(0, "行情与一致预期")
         if legacy_verbatim:
             if fetch_consensus_snapshot is _DEFAULT_FETCH_CONSENSUS:
                 consensus = _g.fetch_consensus_snapshot(TICKER, benchmark)
@@ -4062,18 +4074,22 @@ def cmd_collect(args: argparse.Namespace) -> int:
         previous = _previous_snapshot(workspace, paths["consensus"], snap_path, last_run.get("snapshot_file"))
         internal_ran = _source_enabled(cfg, "internal") and bool(_effective_internal_routes(cfg))
         if internal_ran:
+            _show_progress(1, "内部库")
             internal = collect_internal(cfg, internal_since, until, seen, workspace, run_dir)
         else:
             internal = {"status": {}, "new": {}, "irrelevant": {}, "pending": {}, "withheld": {}}
         if _source_enabled(cfg, "alphaengine") and _alphaengine_capability_enabled(cfg):
+            _show_progress(2, "AlphaEngine")
             ae, ae_state = collect_alphaengine(cfg, since, until, seen, last_run)
         else:
             ae, ae_state = {"status": [], "new": {}}, {"queries": []}
         if _source_enabled(cfg, "sec"):
+            _show_progress(3, "SEC 文件")
             sec = collect_sec(cfg, sec_since, seen)
         else:
             sec = {"status": [], "new": {}}
         if _source_enabled(cfg, "x"):
+            _show_progress(4, "X")
             xdata = collect_x(cfg, x_since, until, seen, workspace, legacy_verbatim=legacy_verbatim)
         else:
             xdata = {
@@ -4092,6 +4108,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         # 可选来源（wechat-mp）在全部原有来源（核心内部库、AlphaEngine、SEC、X）完成后再检索与读回，
         # 先做同轮 AlphaEngine 去重，重复条目不消耗公众号读取额度。
         if internal_ran:
+            if _effective_optional_internal_routes(cfg):
+                _show_progress(5, "公众号")
             collect_optional_wechat_mp(
                 cfg,
                 internal_since,
@@ -4102,6 +4120,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
                 internal=internal,
                 ae_data=ae,
             )
+        _show_progress(6, "整理结果")
         thr = map_thresholds(cfg.get("thresholds"))
         raw_extra = cfg.get("extra_consensus_flags")
         extra_flags = raw_extra if isinstance(raw_extra, list) else []
