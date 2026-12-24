@@ -1,0 +1,13 @@
+/* A framed document's `prefers-color-scheme` follows its frame. Safari reads
+   that only from a value set on the iframe itself, not an inherited one, so a
+   report in a light app on a dark Mac mixed the two: the app's dark text on its
+   own dark fallback ground. Only the frames we sandbox, which hold documents
+   that take our theme. Print keeps its white paper (printExport.css). */
+@media screen {
+  iframe[sandbox] {
+    color-scheme: dark;
+  }
+  html[data-theme='light'] iframe[sandbox] {
+    color-scheme: light;
+  }
+}
