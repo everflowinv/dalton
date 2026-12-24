@@ -121,6 +121,7 @@ html .share-in-app .share-page {
 
 /* Prose and code read in a column. The viewer inside pads itself by 1rem. */
 .share-document {
+  position: relative; /* DALTON-HOOK(selection-bounds): Safari fills a multi-line selection out to the nearest positioned box */
   max-width: 56rem;
   margin: 0 auto;
   padding: 0.5rem 0 2rem;

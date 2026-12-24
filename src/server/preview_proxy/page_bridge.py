@@ -42,7 +42,7 @@ Inject = Literal["view", "comments"]
 Variant = Literal["view", "comments", "nested"]
 
 # In the order they run, which is the order their listeners hear an event.
-_VIEW_PARTS = ("opaque", "core", "links", "loads", "requests")
+_VIEW_PARTS = ("opaque", "core", "links", "loads", "requests", "dalton-selection")  # DALTON-HOOK(selection-bounds)
 _PARTS: dict[Variant, tuple[str, ...]] = {
     "view": _VIEW_PARTS,
     "comments": (
