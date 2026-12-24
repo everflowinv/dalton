@@ -1,10 +1,10 @@
-"""Non-HTML workspace document sharing (md, pdf, xlsx, etc.) without monitor panel entries.
+"""Workspace document sharing (HTML and non-HTML) without monitor panel entries.
 
-Non-HTML files share the same 4-tier visibility model (``own``, ``members``,
-``company``, ``public``) as Dalton Monitors, stored separately in
-``dalton_shared_documents`` so they never create ``dalton_monitors`` rows.
-Existing legacy non-HTML rows in ``dalton_monitors`` are surfaced read-only in
-the shared-documents listing without deleting or migrating them destructively.
+Shared workspace files use the same 4-tier visibility model (``own``, ``members``,
+``company``, ``public``) as Dalton Monitors, stored in ``dalton_shared_documents``
+without requiring a ``dalton_monitors`` row. Existing legacy non-HTML rows in
+``dalton_monitors`` are surfaced read-only in the shared-documents listing without
+deleting or migrating them destructively.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from typing import Any
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 
-from src.config.env import PREVIEW_PROXY_FRAME_ANCESTORS
 from src.dalton.access_tiers import get_user_tier
+from src.dalton.capabilities import CapabilityId, has_capability
 from src.dalton.auth_guards import (
     raise_admin_required,
     raise_external_member_forbidden,
@@ -31,24 +31,31 @@ from src.dalton.monitors.grants import (
     verify_shared_document_grant,
 )
 from src.dalton.monitors.models import (
+    MonitorCategory,
     MonitorRecord,
     MonitorVisibility,
     SharedDocumentRecord,
     ShareDocumentRequest,
+    SwitchShareModeRequest,
     UpdateSharedDocumentRequest,
     is_html_entry_path,
+    is_monitor_panel_entry,
 )
 from src.dalton.monitors.permissions import (
     EXTERNAL_MONITOR_PUBLISH_FORBIDDEN_MESSAGE,
     can_manage_monitor_fields,
     can_view_monitor,
     is_company_tier,
+    is_monitor_capability_enabled,
     is_owner_hidden_by_member_removal,
     require_monitor_publish_visibility,
     validate_publish_permissions,
 )
 from src.dalton.services.member_removal_state import is_user_access_revoked
-from src.dalton.settings import is_artifact_publishing_enabled
+from src.dalton.settings import (
+    is_artifact_publishing_enabled,
+    is_dalton_single_user_oss_mode,
+)
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import records as artifacts_records_db
 from src.server.database.artifacts.records import Shown
@@ -57,13 +64,8 @@ from src.server.database.artifacts.versions import Origin, PublishResult, ReadBa
 from src.server.database.pool import get_db_connection
 from src.server.database.share_codes import share_path
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.database.workspace_file_blobs import fetch_blob
 from src.server.preview_proxy.artifacts import (
-    ArtifactFileUnavailable,
     ServedArtifactFile,
-    _content_type,
-    _etag_matches,
-    _headers,
     _valid_path,
 )
 from src.server.services.artifacts import snapshot as artifact_snapshot
@@ -71,7 +73,8 @@ from src.server.services.artifacts.manifest import REASON_LOADED
 from src.server.services.artifacts.reader import ReadMode
 from src.server.services.file_grants import seconds_left
 from src.server.services.served_paths import may_be_artifact
-from src.server.services.share_audience import ORGANIZATION
+from src.server.services.share_audience import ORGANIZATION, PUBLIC
+from src.server.database.share_links import KIND_FILE
 from src.server.services.workspace_file_containment import contained_relative_path
 from src.server.services.workspace_files import (
     owned_workspace_on_computer,
@@ -91,27 +94,27 @@ def active_shared_document_sql_predicate(
     doc_alias: str = "d",
     monitor_alias: str = "m",
 ) -> str:
-    """Canonical SQL predicate for active non-HTML shared documents.
+    """Canonical SQL predicate for active shared documents (including shared HTML).
 
     Matches ``list_shared_documents_for_user``:
-    - Excludes HTML entry paths (single-backslash ``'\\.html?$'`` in Postgres).
-    - A ``dalton_shared_documents`` row supersedes any legacy ``dalton_monitors`` row
-      on the same ``artifact_id`` (even when narrowed to ``own``).
+    - A ``dalton_shared_documents`` row governs both HTML and non-HTML files and
+      supersedes any ``dalton_monitors`` row on the same ``artifact_id`` (even when narrowed to ``own``).
+    - The fallback branch (no ``dalton_shared_documents`` row) excludes HTML entry paths
+      (single-backslash ``'\\.html?$'`` in Postgres) so active HTML dashboards are not treated as documents.
     - Active rows require ``visibility <> 'own'`` and ``published_seq > 0`` (plus
       ``source_kind = 'workspace'`` for unsuperseded legacy ``dalton_monitors`` rows).
     """
     non_html = f"COALESCE({link_alias}.path, '') !~* '{HTML_PATH_SQL_REGEX}'"
     return (
-        f"({non_html} AND ("
-        f"({doc_alias}.doc_id IS NOT NULL "
+        f"(({doc_alias}.doc_id IS NOT NULL "
         f"AND {doc_alias}.visibility <> 'own' "
         f"AND {doc_alias}.published_seq > 0) "
-        f"OR ({doc_alias}.doc_id IS NULL "
+        f"OR ({non_html} "
+        f"AND {doc_alias}.doc_id IS NULL "
         f"AND {monitor_alias}.monitor_id IS NOT NULL "
         f"AND {monitor_alias}.source_kind = 'workspace' "
         f"AND {monitor_alias}.visibility <> 'own' "
-        f"AND {monitor_alias}.published_seq > 0)"
-        "))"
+        f"AND {monitor_alias}.published_seq > 0))"
     )
 
 
@@ -129,6 +132,7 @@ _SHARED_DOC_SELECT = """
         d.updated_at,
         l.code AS artifact_code,
         l.workspace_id::text AS workspace_id,
+        w.user_id AS workspace_owner_user_id,
         l.path AS entry_path,
         u.name AS owner_name,
         u.email AS owner_email,
@@ -167,6 +171,7 @@ def _row_to_record(row: dict[str, Any] | None) -> SharedDocumentRecord | None:
         owner_name=row.get("owner_name"),
         owner_email=row.get("owner_email"),
         member_user_ids=tuple(row.get("member_user_ids") or ()),
+        workspace_owner_user_id=row.get("workspace_owner_user_id"),
     )
 
 
@@ -218,11 +223,45 @@ async def _select_doc_in_cur(cur: Any, doc_id: str) -> SharedDocumentRecord | No
     return _row_to_record(await cur.fetchone())
 
 
-async def downgrade_public_shared_document_in_cur(cur: Any, artifact_id: str) -> None:
+async def _select_doc_by_artifact_in_cur(
+    cur: Any, artifact_id: str
+) -> SharedDocumentRecord | None:
+    await cur.execute(
+        f"{_SHARED_DOC_SELECT} WHERE d.artifact_id = %s::uuid",
+        (artifact_id,),
+    )
+    return _row_to_record(await cur.fetchone())
+
+
+async def _replace_doc_members_in_cur(
+    cur: Any, doc_id: str, member_user_ids: Sequence[str]
+) -> None:
+    await cur.execute(
+        "DELETE FROM dalton_shared_document_members WHERE doc_id = %s::uuid",
+        (doc_id,),
+    )
+    if member_user_ids:
+        await cur.executemany(
+            """
+            INSERT INTO dalton_shared_document_members (doc_id, user_id)
+            VALUES (%s::uuid, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            [(doc_id, mid) for mid in member_user_ids],
+        )
+
+
+async def downgrade_public_shared_document_in_cur(
+    cur: Any,
+    artifact_id: str,
+    *,
+    cancelled_runs: list[tuple[str, str]] | None = None,
+) -> bool:
     """Downgrade any shared document row on *artifact_id* to ``own`` inside an open tx.
 
     Clears explicit member grants and bumps ``acl_revision`` so any previously
     minted ``d1.`` grants are immediately rejected on their next request.
+    Returns ``True`` when a ``dalton_shared_documents`` row existed.
     """
     await cur.execute(
         """
@@ -234,7 +273,9 @@ async def downgrade_public_shared_document_in_cur(cur: Any, artifact_id: str) ->
         (artifact_id,),
     )
     row = await cur.fetchone()
-    if row is not None and row.get("visibility") != "own":
+    if row is None:
+        return False
+    if row.get("visibility") != "own":
         await cur.execute(
             """
             UPDATE dalton_shared_documents
@@ -249,6 +290,41 @@ async def downgrade_public_shared_document_in_cur(cur: Any, artifact_id: str) ->
             "DELETE FROM dalton_shared_document_members WHERE doc_id = %s::uuid",
             (row["doc_id"],),
         )
+        from src.dalton.shared_comments.agent import (
+            mark_artifact_active_runs_cancelled_in_cur,
+        )
+
+        cancelled = await mark_artifact_active_runs_cancelled_in_cur(cur, artifact_id)
+        if cancelled_runs is not None:
+            cancelled_runs.extend(cancelled)
+    return True
+
+
+async def unshare_artifact_and_cancel_comment_runs(
+    *, user_id: str, artifact_id: str
+) -> Any:
+    """Atomically unshare *artifact_id*, downgrade its Dalton share, and notify cancelled replies."""
+    cancelled_runs: list[tuple[str, str]] = []
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor(row_factory=dict_row) as cur:
+                locked = await artifacts_records_db.lock_owned(
+                    cur, user_id=user_id, artifact_id=artifact_id
+                )
+                await downgrade_dalton_share_on_unshare_in_cur(
+                    cur,
+                    artifact_id,
+                    entry_path=locked.path,
+                    cancelled_runs=cancelled_runs,
+                )
+                artifact = await artifacts_records_db.unshare_in_cur(
+                    cur, user_id=user_id, artifact_id=artifact_id
+                )
+    if cancelled_runs:
+        from src.dalton.shared_comments.agent import notify_cancelled_runs
+
+        await notify_cancelled_runs(cancelled_runs)
+    return artifact
 
 
 async def list_workspace_auto_update_shared_documents(
@@ -268,16 +344,49 @@ async def list_workspace_auto_update_shared_documents(
             return [r for row in await cur.fetchall() if (r := _row_to_record(row))]
 
 
+async def _deactivate_monitor_row_in_cur(
+    cur: Any, mon: dict[str, Any], *, acl_revision: int | None = None
+) -> None:
+    mon_id = str(mon["monitor_id"])
+    await cur.execute(
+        "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
+        (mon_id,),
+    )
+    if acl_revision is not None:
+        await cur.execute(
+            """
+            UPDATE dalton_monitors
+               SET visibility = 'own',
+                   keep_updated = FALSE,
+                   acl_revision = %s,
+                   updated_at = NOW()
+             WHERE monitor_id = %s::uuid
+            """,
+            (acl_revision, mon_id),
+        )
+    else:
+        await cur.execute(
+            """
+            UPDATE dalton_monitors
+               SET visibility = 'own',
+                   keep_updated = FALSE,
+                   acl_revision = acl_revision + 1,
+                   updated_at = NOW()
+             WHERE monitor_id = %s::uuid
+            """,
+            (mon_id,),
+        )
+
+
 async def _deactivate_legacy_non_html_monitor_in_cur(
     cur: Any, artifact_id: str, *, entry_path: str | None = None
 ) -> None:
-    """Deactivate a legacy non-HTML ``dalton_monitors`` row's ACL/auto-update in-tx.
+    """Deactivate a legacy monitor row's ACL/auto-update in-tx when managed by shared docs.
 
     Preserves the historical monitor row, its versions, and its data while
-    immediately revoking old audience access and ``m1.`` grants.
+    immediately revoking old audience access and ``m1.`` grants. Skips already-
+    deactivated HTML monitor rows so subsequent updates do not churn ``acl_revision``.
     """
-    if is_html_entry_path(entry_path):
-        return
     await cur.execute(
         """
         SELECT monitor_id::text AS monitor_id, visibility, keep_updated
@@ -290,35 +399,27 @@ async def _deactivate_legacy_non_html_monitor_in_cur(
     mon = await cur.fetchone()
     if mon is None:
         return
-    mon_id = mon["monitor_id"]
-    await cur.execute(
-        "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-        (mon_id,),
-    )
-    await cur.execute(
-        """
-        UPDATE dalton_monitors
-           SET visibility = 'own',
-               keep_updated = FALSE,
-               acl_revision = acl_revision + 1,
-               updated_at = NOW()
-         WHERE monitor_id = %s::uuid
-        """,
-        (mon_id,),
-    )
+    if (
+        is_html_entry_path(entry_path)
+        and mon.get("visibility") == "own"
+        and not bool(mon.get("keep_updated"))
+    ):
+        return
+    await _deactivate_monitor_row_in_cur(cur, mon)
 
 
 SHARED_DOCUMENT_TAKEOVER_KEEP_UPDATED_DETAIL = (
     "该文档已由分享文档接管，请在分享设置中调整自动更新"
 )
+ACTIVE_MONITOR_SHARE_CONFLICT_DETAIL = (
+    "该网页已发布为看板，请先切换为普通分享后再发布"
+)
 
 
 async def is_artifact_managed_by_shared_document_in_cur(
-    cur: Any, artifact_id: str, *, entry_path: str | None = None
+    cur: Any, artifact_id: str
 ) -> bool:
     """Return True when *artifact_id* is managed by ``dalton_shared_documents`` inside an open tx."""
-    if is_html_entry_path(entry_path):
-        return False
     await cur.execute(
         """
         SELECT 1
@@ -331,12 +432,8 @@ async def is_artifact_managed_by_shared_document_in_cur(
     return await cur.fetchone() is not None
 
 
-async def refuse_keep_updated_if_managed_by_shared_document(
-    artifact_id: str, *, entry_path: str | None = None
-) -> None:
+async def refuse_keep_updated_if_managed_by_shared_document(artifact_id: str) -> None:
     """Refuse enabling legacy ``share_links.keep_updated`` once managed by shared documents."""
-    if is_html_entry_path(entry_path):
-        return
     if await get_shared_document_by_artifact_id(artifact_id) is not None:
         raise HTTPException(
             status_code=409,
@@ -360,9 +457,13 @@ async def _disable_legacy_share_link_auto_update_in_cur(
 
 
 async def downgrade_dalton_share_on_unshare_in_cur(
-    cur: Any, artifact_id: str, *, entry_path: str | None = None
+    cur: Any,
+    artifact_id: str,
+    *,
+    entry_path: str | None = None,
+    cancelled_runs: list[tuple[str, str]] | None = None,
 ) -> None:
-    """Downgrade public monitors, legacy non-HTML monitors, and shared documents to ``own``."""
+    """Downgrade the currently effective Dalton share side (or legacy non-HTML monitor) to ``own``."""
     await cur.execute(
         """
         SELECT monitor_id::text AS monitor_id, visibility, keep_updated
@@ -375,36 +476,41 @@ async def downgrade_dalton_share_on_unshare_in_cur(
     mon = await cur.fetchone()
     mon_vis = mon.get("visibility") if mon is not None else None
     is_html = is_html_entry_path(entry_path)
-    if mon is not None:
-        if is_html and mon_vis == "public":
+    # Lock order: share_links -> dalton_monitors -> dalton_shared_documents.
+    has_doc = await downgrade_public_shared_document_in_cur(
+        cur, artifact_id, cancelled_runs=cancelled_runs
+    )
+    if mon is None:
+        return
+    if not is_html:
+        await cur.execute(
+            "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
+            (mon["monitor_id"],),
+        )
+        if mon_vis != "own" or bool(mon.get("keep_updated")):
             await cur.execute(
                 """
                 UPDATE dalton_monitors
                    SET visibility = 'own',
+                       keep_updated = FALSE,
                        acl_revision = acl_revision + 1,
                        updated_at = NOW()
                  WHERE monitor_id = %s::uuid
                 """,
                 (mon["monitor_id"],),
             )
-        elif not is_html:
-            await cur.execute(
-                "DELETE FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
-                (mon["monitor_id"],),
-            )
-            if mon_vis != "own" or bool(mon.get("keep_updated")):
-                await cur.execute(
-                    """
-                    UPDATE dalton_monitors
-                       SET visibility = 'own',
-                           keep_updated = FALSE,
-                           acl_revision = acl_revision + 1,
-                           updated_at = NOW()
-                     WHERE monitor_id = %s::uuid
-                    """,
-                    (mon["monitor_id"],),
-                )
-    await downgrade_public_shared_document_in_cur(cur, artifact_id)
+    elif not has_doc and mon_vis == "public":
+        # When an HTML file is governed by its monitor row (no doc row), revoke public access.
+        await cur.execute(
+            """
+            UPDATE dalton_monitors
+               SET visibility = 'own',
+                   acl_revision = acl_revision + 1,
+                   updated_at = NOW()
+             WHERE monitor_id = %s::uuid
+            """,
+            (mon["monitor_id"],),
+        )
 
 
 async def can_view_shared_document(
@@ -412,14 +518,23 @@ async def can_view_shared_document(
     user_id: str | None,
     *,
     member_user_ids: Collection[str] | None = None,
+    conn: Any = None,
 ) -> bool:
     """Apply the same 4-tier access control rules used by Dalton Monitors."""
     uid = str(user_id or "").strip()
     if not uid:
         return False
-    if await is_user_access_revoked(uid):
+    if await (
+        is_user_access_revoked(uid, conn=conn)
+        if conn is not None
+        else is_user_access_revoked(uid)
+    ):
         return False
-    if await is_owner_hidden_by_member_removal(doc.owner_user_id):
+    if await (
+        is_owner_hidden_by_member_removal(doc.owner_user_id, conn=conn)
+        if conn is not None
+        else is_owner_hidden_by_member_removal(doc.owner_user_id)
+    ):
         return False
 
     visibility = doc.visibility
@@ -428,7 +543,11 @@ async def can_view_shared_document(
     if visibility == "own":
         return uid == doc.owner_user_id
     if visibility == "company":
-        tier = await get_user_tier(uid)
+        tier = (
+            await get_user_tier(uid, conn=conn)
+            if conn is not None
+            else await get_user_tier(uid)
+        )
         return is_company_tier(tier)
     if visibility == "members":
         if uid == doc.owner_user_id:
@@ -436,7 +555,11 @@ async def can_view_shared_document(
         members = member_user_ids if member_user_ids is not None else doc.member_user_ids
         if uid not in members:
             return False
-        tier = await get_user_tier(uid)
+        tier = (
+            await get_user_tier(uid, conn=conn)
+            if conn is not None
+            else await get_user_tier(uid)
+        )
         return is_company_tier(tier)
     return False
 
@@ -448,16 +571,72 @@ def _file_name_of(entry_path: str | None, fallback: str) -> str:
     return fallback
 
 
+_UNSET = object()
+
+
+async def resolve_commentable_shared_document(
+    artifact_id: str,
+    viewer_id: str | None,
+    *,
+    doc: SharedDocumentRecord | None | object = _UNSET,
+    conn: Any = None,
+) -> SharedDocumentRecord | None:
+    """Single source of truth for whether ``viewer_id`` may comment on ``artifact_id``.
+
+    Returns the governing ``dalton_shared_documents`` row (never a legacy
+    non-HTML monitor fallback) when all conditions hold, otherwise ``None``.
+    """
+    if not has_capability(CapabilityId.COLLEAGUE_SHARING):
+        return None
+    if is_dalton_single_user_oss_mode():
+        return None
+    uid = str(viewer_id or "").strip()
+    if not uid:
+        return None
+    tier = (
+        await get_user_tier(uid, conn=conn)
+        if conn is not None
+        else await get_user_tier(uid)
+    )
+    if not is_company_tier(tier):
+        return None
+
+    target = (
+        await get_shared_document_by_artifact_id(artifact_id)
+        if doc is _UNSET
+        else doc
+    )
+    if target is None or not isinstance(target, SharedDocumentRecord):
+        return None
+    if target.visibility == "own" or target.published_seq <= 0:
+        return None
+    if not await (
+        can_view_shared_document(target, uid, conn=conn)
+        if conn is not None
+        else can_view_shared_document(target, uid)
+    ):
+        return None
+    if target.visibility == "public" and conn is None:
+        # Upstream serves_public_links has no conn parameter; write callers check it before locking.
+        from src.server.services.account import serves_public_links
+
+        policy_owner = target.workspace_owner_user_id or target.owner_user_id
+        if not await serves_public_links(policy_owner):
+            return None
+    return target
+
+
 def serialize_shared_document(
     doc: SharedDocumentRecord,
     *,
     can_manage: bool = False,
     viewer_id: str | None = None,
+    open_comment_count: int | None = None,
 ) -> dict[str, Any]:
     file_name = _file_name_of(doc.entry_path, doc.title)
     url = share_path(doc.artifact_code) if doc.artifact_code else ""
     is_owner = bool(viewer_id) and str(viewer_id).strip() == doc.owner_user_id
-    return {
+    payload: dict[str, Any] = {
         "doc_id": doc.doc_id,
         "artifact_id": doc.artifact_id,
         "artifact_code": doc.artifact_code,
@@ -479,6 +658,9 @@ def serialize_shared_document(
         "can_manage": can_manage,
         "is_owner": is_owner,
     }
+    if open_comment_count is not None:
+        payload["open_comment_count"] = open_comment_count
+    return payload
 
 
 def _can_manage_doc(doc: SharedDocumentRecord, user_id: str, tier: str) -> bool:
@@ -507,9 +689,9 @@ async def _find_record_or_legacy_monitor(
 
 
 async def list_shared_documents_for_user(user_id: str) -> list[dict[str, Any]]:
-    """List non-HTML documents shared by or shared with *user_id* that they may view.
+    """List documents (including shared HTML) shared by or shared with *user_id* that they may view.
 
-    Excludes ``visibility == 'own'`` (not shared with others) and any HTML entry.
+    Excludes ``visibility == 'own'`` (not shared with others) and unsuperseded HTML dashboards.
     Includes existing legacy non-HTML rows from ``dalton_monitors`` without
     mutating them, deduplicated by ``artifact_id``. Owners always see their own
     shared documents so they can stop sharing them even if their tier changed.
@@ -526,8 +708,6 @@ async def list_shared_documents_for_user(user_id: str) -> list[dict[str, Any]]:
     seen_artifacts: set[str] = set()
 
     for doc in docs:
-        if is_html_entry_path(doc.entry_path):
-            continue
         if doc.visibility == "own" or doc.published_seq <= 0:
             continue
         if not doc.artifact_code:
@@ -550,18 +730,42 @@ async def list_shared_documents_for_user(user_id: str) -> list[dict[str, Any]]:
             seen_artifacts.add(mon.artifact_id)
 
     visible_records.sort(key=lambda item: item.updated_at, reverse=True)
+    open_counts: dict[str, int] = {}
+    commentable_ids: list[str] = []
+    for item in visible_records:
+        if item.artifact_id not in superseded_artifacts:
+            continue
+        if (
+            await resolve_commentable_shared_document(
+                item.artifact_id, uid, doc=item
+            )
+            is not None
+        ):
+            commentable_ids.append(item.artifact_id)
+    if commentable_ids:
+        from src.dalton.shared_comments import db as shared_comments_db
+
+        open_counts = await shared_comments_db.count_open_comments_by_artifact(
+            commentable_ids
+        )
+    commentable_id_set = set(commentable_ids)
     return [
         serialize_shared_document(
             item,
             can_manage=_can_manage_doc(item, uid, tier),
             viewer_id=uid,
+            open_comment_count=(
+                open_counts.get(item.artifact_id, 0)
+                if item.artifact_id in commentable_id_set
+                else None
+            ),
         )
         for item in visible_records
     ]
 
 
 async def list_grouped_shared_documents_for_user(user_id: str) -> dict[str, list[dict[str, Any]]]:
-    """Return shared non-HTML documents split into ``shared_by_me`` and ``shared_with_me``."""
+    """Return shared documents split into ``shared_by_me`` and ``shared_with_me``."""
     items = await list_shared_documents_for_user(user_id)
     shared_by_me = [item for item in items if item.get("is_owner")]
     shared_with_me = [item for item in items if not item.get("is_owner")]
@@ -576,7 +780,7 @@ async def get_shared_document_by_artifact(
     artifact_id: str, *, viewer_id: str
 ) -> dict[str, Any] | None:
     doc, _legacy = await _find_record_or_legacy_monitor(artifact_id)
-    if doc is None or is_html_entry_path(doc.entry_path):
+    if doc is None:
         return None
     if str(viewer_id or "").strip() == doc.owner_user_id:
         return serialize_shared_document(doc, can_manage=True)
@@ -593,8 +797,6 @@ def _normalize_document_path(workspace: dict[str, Any], raw_path: str) -> str:
     relative = contained_relative_path(clean, work_dir, prev_dirs)
     if relative is None or not may_be_artifact(relative):
         raise HTTPException(status_code=400, detail="无效的工作区文件路径")
-    if is_html_entry_path(relative):
-        raise HTTPException(status_code=400, detail="网页文件请通过监控面板发布")
     return relative
 
 
@@ -616,6 +818,7 @@ async def commit_shared_document_publish_tx(
     left_out_files: list[str] | None = None,
     verify_public_authority: Callable[[str], Awaitable[None]] | None = None,
     reject_if_pending_outbound_confirm: bool = False,
+    cancelled_runs: list[tuple[str, str]] | None = None,
 ) -> tuple[SharedDocumentRecord, PublishResult]:
     """Atomically upsert ``dalton_shared_documents``, reconcile ``share_links``, and cut version."""
     clean_members = list(
@@ -646,9 +849,16 @@ async def commit_shared_document_publish_tx(
                         ):
                             raise WorkspaceAutoPublishPaused(locked.workspace_id)
 
-                await _deactivate_legacy_non_html_monitor_in_cur(
-                    cur, artifact_id, entry_path=locked.path
+                await cur.execute(
+                    """
+                    SELECT monitor_id::text AS monitor_id, visibility, keep_updated
+                      FROM dalton_monitors
+                     WHERE artifact_id = %s::uuid
+                       FOR UPDATE
+                    """,
+                    (artifact_id,),
                 )
+                existing_mon = await cur.fetchone()
                 await cur.execute(
                     """
                     SELECT doc_id::text AS doc_id, visibility, acl_revision
@@ -659,6 +869,21 @@ async def commit_shared_document_publish_tx(
                     (artifact_id,),
                 )
                 existing = await cur.fetchone()
+                if (
+                    existing is None
+                    and existing_mon is not None
+                    and is_html_entry_path(locked.path)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=ACTIVE_MONITOR_SHARE_CONFLICT_DETAIL,
+                    )
+                if existing_mon is not None and not (
+                    is_html_entry_path(locked.path)
+                    and existing_mon.get("visibility") == "own"
+                    and not bool(existing_mon.get("keep_updated"))
+                ):
+                    await _deactivate_monitor_row_in_cur(cur, existing_mon)
                 live_tier = await monitor_db._resolve_live_tier_in_cur(cur, doc_owner_id)
                 if (
                     existing is not None
@@ -686,6 +911,7 @@ async def commit_shared_document_publish_tx(
                         )
                 require_monitor_publish_visibility(live_tier, visibility)
 
+                acl_changed = False
                 if existing is None:
                     await cur.execute(
                         """
@@ -732,19 +958,11 @@ async def commit_shared_document_publish_tx(
                         ),
                     )
 
-                await cur.execute(
-                    "DELETE FROM dalton_shared_document_members WHERE doc_id = %s::uuid",
-                    (doc_id,),
+                await _replace_doc_members_in_cur(
+                    cur,
+                    doc_id,
+                    clean_members if visibility == "members" else (),
                 )
-                if visibility == "members" and clean_members:
-                    await cur.executemany(
-                        """
-                        INSERT INTO dalton_shared_document_members (doc_id, user_id)
-                        VALUES (%s::uuid, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        [(doc_id, mid) for mid in clean_members],
-                    )
 
                 locked = await _disable_legacy_share_link_auto_update_in_cur(
                     cur, locked, workspace_owner_id=workspace_owner_id
@@ -776,6 +994,16 @@ async def commit_shared_document_publish_tx(
                     (result.seq, doc_id),
                 )
                 loaded = await _select_doc_in_cur(cur, doc_id)
+                if acl_changed and loaded is not None:
+                    from src.dalton.shared_comments.agent import (
+                        mark_unviewable_artifact_runs_cancelled_in_cur,
+                    )
+
+                    cancelled = await mark_unviewable_artifact_runs_cancelled_in_cur(
+                        cur, artifact_id, loaded
+                    )
+                    if cancelled_runs is not None:
+                        cancelled_runs.extend(cancelled)
     if loaded is None:
         raise RuntimeError(f"Shared document {doc_id} disappeared after commit")
     return loaded, result
@@ -791,6 +1019,7 @@ async def update_shared_document_settings_tx(
     visibility: MonitorVisibility | None = None,
     keep_updated: bool | None = None,
     member_user_ids: Sequence[str] | None = None,
+    cancelled_runs: list[tuple[str, str]] | None = None,
 ) -> SharedDocumentRecord:
     clean_members: list[str] | None = (
         list(dict.fromkeys(str(m).strip() for m in member_user_ids if str(m).strip()))
@@ -888,19 +1117,11 @@ async def update_shared_document_settings_tx(
                         doc_id,
                     ),
                 )
-                await cur.execute(
-                    "DELETE FROM dalton_shared_document_members WHERE doc_id = %s::uuid",
-                    (doc_id,),
+                await _replace_doc_members_in_cur(
+                    cur,
+                    doc_id,
+                    effective_members if next_visibility == "members" else (),
                 )
-                if next_visibility == "members" and effective_members:
-                    await cur.executemany(
-                        """
-                        INSERT INTO dalton_shared_document_members (doc_id, user_id)
-                        VALUES (%s::uuid, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        [(doc_id, mid) for mid in effective_members],
-                    )
                 if was_public and next_visibility != "public":
                     await artifacts_records_db.unshare_in_cur(
                         cur, user_id=owner_user_id, artifact_id=artifact_id
@@ -910,6 +1131,16 @@ async def update_shared_document_settings_tx(
                         cur, artifact_id, published_seq
                     )
                 loaded = await _select_doc_in_cur(cur, doc_id)
+                if acl_changed and loaded is not None:
+                    from src.dalton.shared_comments.agent import (
+                        mark_unviewable_artifact_runs_cancelled_in_cur,
+                    )
+
+                    cancelled = await mark_unviewable_artifact_runs_cancelled_in_cur(
+                        cur, artifact_id, loaded
+                    )
+                    if cancelled_runs is not None:
+                        cancelled_runs.extend(cancelled)
     if loaded is None:
         raise HTTPException(status_code=404, detail="分享文档不存在")
     return loaded
@@ -922,7 +1153,7 @@ async def share_workspace_document(
     allow_clear_pause: bool = False,
     reject_if_pending_outbound_confirm: bool = False,
 ) -> dict[str, Any]:
-    """Share or update a non-HTML workspace file without creating a monitor entry."""
+    """Share or update a workspace file (HTML or non-HTML) without creating a monitor entry."""
     from src.dalton.monitors import service as monitor_service
 
     members = await validate_publish_permissions(
@@ -950,6 +1181,15 @@ async def share_workspace_document(
         except SharingChanged as exc:
             raise monitor_service._translate_snapshot_error(exc) from None
     existing, legacy_mon = await _find_record_or_legacy_monitor(artifact.artifact_id)
+    if (
+        existing is None
+        and is_html_entry_path(rel_path)
+        and await monitor_db.get_monitor_by_artifact_id(artifact.artifact_id) is not None
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=ACTIVE_MONITOR_SHARE_CONFLICT_DETAIL,
+        )
 
     is_downgrade_only = (
         existing is not None
@@ -971,6 +1211,7 @@ async def share_workspace_document(
                     ),
                     caller_id=caller_id,
                 ) | {"cut": False}
+            cancelled_runs: list[tuple[str, str]] = []
             updated_doc = await update_shared_document_settings_tx(
                 existing.doc_id,
                 artifact_id=existing.artifact_id,
@@ -980,7 +1221,12 @@ async def share_workspace_document(
                 visibility=payload.visibility,
                 keep_updated=payload.keep_updated,
                 member_user_ids=members if payload.visibility == "members" else [],
+                cancelled_runs=cancelled_runs,
             )
+            if cancelled_runs:
+                from src.dalton.shared_comments.agent import notify_cancelled_runs
+
+                await notify_cancelled_runs(cancelled_runs)
             tier = await get_user_tier(caller_id)
             return {
                 "document": serialize_shared_document(
@@ -1013,6 +1259,7 @@ async def share_workspace_document(
         raise monitor_service._translate_snapshot_error(exc) from None
 
     effective_title = (payload.title or "").strip() or snap.title or title
+    cancelled_runs: list[tuple[str, str]] = []
     try:
         updated_doc, result = await commit_shared_document_publish_tx(
             artifact_id=artifact.artifact_id,
@@ -1031,10 +1278,15 @@ async def share_workspace_document(
             left_out_files=[e.path for e in snap.left_out],
             verify_public_authority=monitor_service._verify_user_is_admin,
             reject_if_pending_outbound_confirm=reject_if_pending_outbound_confirm,
+            cancelled_runs=cancelled_runs,
         )
     except Exception as exc:
         raise monitor_service._translate_snapshot_error(exc) from None
 
+    if cancelled_runs:
+        from src.dalton.shared_comments.agent import notify_cancelled_runs
+
+        await notify_cancelled_runs(cancelled_runs)
     tier = await get_user_tier(caller_id)
     response: dict[str, Any] = {
         "document": serialize_shared_document(
@@ -1127,6 +1379,7 @@ async def update_shared_document_settings(
         if ws and ws.get("user_id"):
             workspace_owner_id = str(ws["user_id"])
 
+    cancelled_runs: list[tuple[str, str]] = []
     updated = await update_shared_document_settings_tx(
         doc.doc_id,
         artifact_id=doc.artifact_id,
@@ -1136,7 +1389,12 @@ async def update_shared_document_settings(
         visibility=payload.visibility,
         keep_updated=payload.keep_updated,
         member_user_ids=validated_members,
+        cancelled_runs=cancelled_runs,
     )
+    if cancelled_runs:
+        from src.dalton.shared_comments.agent import notify_cancelled_runs
+
+        await notify_cancelled_runs(cancelled_runs)
     return {
         "document": serialize_shared_document(
             updated, can_manage=_can_manage_doc(updated, caller_id, tier)
@@ -1169,15 +1427,13 @@ async def resolve_shared_document_for_link(
 async def authorize_unshared_link_via_dalton_document(
     artifact_id: str | None,
     viewer_id: str | None,
-    *,
-    path: str | None = None,
 ) -> bool:
     """Thin hook for ``share_access.resolve_link`` when ``link.shared`` is False.
 
     Raises 401 ``members_only`` for signed-out visitors of colleague/team documents,
     returns ``True`` for authorized signed-in viewers, and ``False`` otherwise.
     """
-    if not artifact_id or is_html_entry_path(path):
+    if not artifact_id:
         return False
     verdict = await resolve_shared_document_for_link(artifact_id, viewer_id)
     if verdict == "sign_in":
@@ -1192,12 +1448,20 @@ async def authorize_unshared_link_via_dalton_document(
 
 
 async def build_shared_document_file_metadata(
-    artifact_id: str, viewer_id: str
+    artifact_id: str,
+    viewer_id: str,
+    *,
+    doc: SharedDocumentRecord | None = None,
 ) -> dict[str, Any]:
-    """Build ``SharedPublicFileMetadata`` for a Dalton-authorized non-HTML document viewer."""
-    doc, _legacy = await _find_record_or_legacy_monitor(artifact_id)
-    if doc is None or doc.published_seq <= 0 or not await can_view_shared_document(doc, viewer_id):
-        raise HTTPException(status_code=404, detail="Shared thread not found")
+    """Build ``SharedPublicFileMetadata`` for a Dalton-authorized shared document viewer."""
+    if doc is None:
+        doc, _legacy = await _find_record_or_legacy_monitor(artifact_id)
+        if (
+            doc is None
+            or doc.published_seq <= 0
+            or not await can_view_shared_document(doc, viewer_id)
+        ):
+            raise HTTPException(status_code=404, detail="Shared thread not found")
     version = await artifacts_db.get_version(doc.artifact_id, doc.published_seq)
     if version is None:
         raise HTTPException(status_code=503, detail="File unavailable")
@@ -1222,6 +1486,46 @@ async def build_shared_document_file_metadata(
     }
 
 
+async def build_commentable_shared_document_metadata(
+    link: Any,
+    viewer_id: str | None,
+    *,
+    owner: bool,
+    place: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return published shared-document metadata with ``can_comment: True`` when allowed.
+
+    Returns ``None`` when the viewer cannot comment so ``public.py`` falls through
+    to its original live owner, workspace redirect, or anonymous visitor response.
+    """
+    artifact_id = getattr(link, "artifact_id", None)
+    if (
+        not viewer_id
+        or not artifact_id
+        or getattr(link, "kind", None) != KIND_FILE
+    ):
+        return None
+    doc = await resolve_commentable_shared_document(artifact_id, viewer_id)
+    if doc is None:
+        return None
+    metadata = await build_shared_document_file_metadata(
+        artifact_id, viewer_id, doc=doc
+    )
+    if doc.visibility == "public":
+        # Public links remain copyable and keep visitor audience semantics.
+        metadata["audience"] = PUBLIC
+        metadata.pop("copyable", None)
+    metadata["can_comment"] = True
+    if place:
+        metadata.update(place)
+    elif owner and getattr(link, "workspace_id", None):
+        metadata["workspace"] = {
+            "id": link.workspace_id,
+            "path": getattr(link, "path", None) or "",
+        }
+    return metadata
+
+
 async def serve_shared_document_file(
     grant_token: str,
     seq: str,
@@ -1230,7 +1534,7 @@ async def serve_shared_document_file(
     if_none_match: str | None = None,
     head: bool = False,
 ) -> ServedArtifactFile:
-    """Serve a shared non-HTML document's stored version file under live ACL verification."""
+    """Serve a shared document's stored version file under live ACL verification."""
     from src.server.services import account as accounts
 
     try:
@@ -1266,6 +1570,10 @@ async def serve_shared_document_file(
 
     if not await can_view_shared_document(doc, verified.user_id):
         raise HTTPException(status_code=403, detail="无权访问此分享文档")
+    if doc.visibility == "public":
+        policy_owner = doc.workspace_owner_user_id or doc.owner_user_id
+        if not await accounts.serves_public_links(policy_owner):
+            raise HTTPException(status_code=403, detail="分享文档授权无效或已过期")
 
     if (
         not seq.isdigit()
@@ -1275,35 +1583,31 @@ async def serve_shared_document_file(
     ):
         raise HTTPException(status_code=404, detail="File not found")
 
-    stored = await artifacts_db.get_version_file(doc.artifact_id, int(seq), path)
-    if stored is None:
-        raise HTTPException(status_code=404, detail="File not found")
+    from src.dalton.monitors import service as monitor_service
 
-    content_type = _content_type(stored.content_type)
-    etag = stored.sha256
-    headers = _headers(
-        content_type,
-        etag,
-        cache_control="private, no-cache",
-        sandboxed=True,
-        frame_ancestors=PREVIEW_PROXY_FRAME_ANCESTORS,
+    bridge_variant = "view"
+    if is_html_entry_path(path):
+        commentable = await resolve_commentable_shared_document(
+            doc.artifact_id,
+            verified.user_id,
+            doc=None if _legacy is not None else doc,
+        )
+        if commentable is not None:
+            entry_path = doc.entry_path
+            version = await artifacts_db.get_version(doc.artifact_id, int(seq))
+            if version is not None and version.entry_path:
+                entry_path = version.entry_path
+            if entry_path and path == entry_path:
+                bridge_variant = "comments"
+
+    return await monitor_service._serve_artifact_version_file(
+        doc.artifact_id,
+        int(seq),
+        path,
+        if_none_match=if_none_match,
+        head=head,
+        bridge_variant=bridge_variant,
     )
-    if if_none_match is not None and _etag_matches(if_none_match, etag):
-        return ServedArtifactFile(body=b"", headers=headers, status=304)
-    if head:
-        headers.append(("content-length", str(stored.byte_len)))
-        return ServedArtifactFile(body=b"", headers=headers)
-
-    if stored.content is not None:
-        body = stored.content
-    else:
-        try:
-            body = await fetch_blob(stored.user_id, stored.sha256)
-        except Exception as exc:
-            raise ArtifactFileUnavailable(str(exc)) from exc
-
-    headers.append(("content-length", str(len(body))))
-    return ServedArtifactFile(body=body, headers=headers)
 
 
 async def commit_shared_document_version_tx(
@@ -1533,3 +1837,441 @@ async def republish_workspace_shared_documents_after_turn(*, workspace_id: str) 
                 exc,
                 exc_info=True,
             )
+
+
+async def switch_share_mode_tx(
+    *,
+    artifact_id: str,
+    workspace_owner_id: str,
+    caller_id: str,
+    as_monitor: bool,
+    category: MonitorCategory | None = None,
+    new_slug: str | None = None,
+    cancelled_runs: list[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Atomically switch an already-shared artifact between regular share and monitor dashboard.
+
+    Lock order: ``share_links`` -> ``dalton_monitors`` -> ``dalton_shared_documents``.
+    Never reads workspace files or cuts versions; preserves title, visibility, members,
+    ``keep_updated``, and the effective published version. ``acl_revision`` strictly
+    increases as ``max(monitor_rev, doc_rev) + 1`` so all prior ``m1.`` / ``d1.`` grants
+    are immediately revoked.
+    """
+    from src.dalton.monitors import service as monitor_service
+
+    async with get_db_connection() as conn:
+        async with conn.transaction():
+            async with conn.cursor(row_factory=dict_row) as cur:
+                locked = await artifacts_records_db.lock_owned(
+                    cur, user_id=workspace_owner_id, artifact_id=artifact_id
+                )
+                await cur.execute(
+                    """
+                    SELECT monitor_id::text AS monitor_id,
+                           slug,
+                           owner_user_id,
+                           title,
+                           category,
+                           sort_order,
+                           visibility,
+                           published_seq,
+                           last_verified_seq,
+                           keep_updated,
+                           source_kind,
+                           source_ref,
+                           acl_revision
+                      FROM dalton_monitors
+                     WHERE artifact_id = %s::uuid
+                       FOR UPDATE
+                    """,
+                    (artifact_id,),
+                )
+                mon_row = await cur.fetchone()
+                await cur.execute(
+                    """
+                    SELECT doc_id::text AS doc_id,
+                           owner_user_id,
+                           title,
+                           visibility,
+                           published_seq,
+                           keep_updated,
+                           acl_revision
+                      FROM dalton_shared_documents
+                     WHERE artifact_id = %s::uuid
+                       FOR UPDATE
+                    """,
+                    (artifact_id,),
+                )
+                doc_row = await cur.fetchone()
+
+                if doc_row is None and mon_row is None:
+                    raise HTTPException(status_code=404, detail="该文件尚未分享或发布为看板")
+                if mon_row is not None and str(mon_row.get("source_kind") or "") == "data_job":
+                    raise HTTPException(
+                        status_code=400, detail="定时数据任务看板不能切换为普通分享"
+                    )
+                if as_monitor and not is_html_entry_path(getattr(locked, "path", None)):
+                    raise HTTPException(
+                        status_code=400, detail="只有 HTML 网页文件可以切换为看板"
+                    )
+
+                currently_doc = doc_row is not None
+                active_row = doc_row if currently_doc else mon_row
+                assert active_row is not None
+                active_owner = str(active_row["owner_user_id"])
+                active_visibility: MonitorVisibility = active_row["visibility"]
+
+                caller_tier = await monitor_db._resolve_live_tier_in_cur(cur, caller_id)
+                if not can_manage_monitor_fields(
+                    owner_user_id=active_owner,
+                    visibility=active_visibility,
+                    caller_id=caller_id,
+                    caller_tier=caller_tier,
+                ):
+                    raise_external_member_forbidden("只有所有者或管理员可切换分享方式")
+
+                if not as_monitor and currently_doc:
+                    loaded_doc = await _select_doc_in_cur(cur, str(doc_row["doc_id"]))
+                    if loaded_doc is None:
+                        raise HTTPException(status_code=404, detail="分享文档不存在")
+                    return {
+                        "mode": "document",
+                        "switched": False,
+                        "document": serialize_shared_document(
+                            loaded_doc,
+                            can_manage=_can_manage_doc(loaded_doc, caller_id, caller_tier),
+                            viewer_id=caller_id,
+                        ),
+                        "url": share_path(loaded_doc.artifact_code) if loaded_doc.artifact_code else "",
+                    }
+
+                if as_monitor and not currently_doc:
+                    loaded_mon = await monitor_db._select_monitor_in_cur(
+                        cur, str(mon_row["monitor_id"])
+                    )
+                    if loaded_mon is None:
+                        raise HTTPException(status_code=404, detail="监控面板不存在")
+                    return {
+                        "mode": "monitor",
+                        "switched": False,
+                        "monitor": monitor_service.serialize_monitor(
+                            loaded_mon,
+                            can_manage=can_manage_monitor_fields(
+                                owner_user_id=loaded_mon.owner_user_id,
+                                visibility=loaded_mon.visibility,
+                                caller_id=caller_id,
+                                caller_tier=caller_tier,
+                            ),
+                        ),
+                        "url": f"/monitors/{loaded_mon.slug}",
+                    }
+
+                next_acl_rev = (
+                    max(
+                        int(mon_row["acl_revision"]) if mon_row is not None else 0,
+                        int(doc_row["acl_revision"]) if doc_row is not None else 0,
+                    )
+                    + 1
+                )
+
+                if not as_monitor:
+                    # Dashboard -> Regular Share
+                    assert mon_row is not None
+                    mon_id = str(mon_row["monitor_id"])
+                    await cur.execute(
+                        "SELECT user_id FROM dalton_monitor_members WHERE monitor_id = %s::uuid",
+                        (mon_id,),
+                    )
+                    members = [str(r["user_id"]) for r in await cur.fetchall()]
+                    effective_seq = max(
+                        int(mon_row.get("last_verified_seq") or 0),
+                        int(mon_row.get("published_seq") or 0),
+                    )
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_shared_documents (
+                            artifact_id, owner_user_id, title, visibility,
+                            published_seq, keep_updated, acl_revision
+                        )
+                        VALUES (%s::uuid, %s, %s, %s, %s, %s, %s)
+                        RETURNING doc_id::text AS doc_id
+                        """,
+                        (
+                            artifact_id,
+                            active_owner,
+                            str(mon_row["title"]),
+                            active_visibility,
+                            effective_seq,
+                            bool(mon_row["keep_updated"]),
+                            next_acl_rev,
+                        ),
+                    )
+                    doc_id = str((await cur.fetchone())["doc_id"])
+                    if active_visibility == "members" and members:
+                        await _replace_doc_members_in_cur(cur, doc_id, members)
+                    await _deactivate_monitor_row_in_cur(
+                        cur, mon_row, acl_revision=next_acl_rev
+                    )
+                    loaded_doc = await _select_doc_in_cur(cur, doc_id)
+                    if loaded_doc is None:
+                        raise RuntimeError(f"Shared document {doc_id} disappeared after switch")
+                    return {
+                        "mode": "document",
+                        "switched": True,
+                        "document": serialize_shared_document(
+                            loaded_doc,
+                            can_manage=_can_manage_doc(loaded_doc, caller_id, caller_tier),
+                            viewer_id=caller_id,
+                        ),
+                        "url": share_path(loaded_doc.artifact_code) if loaded_doc.artifact_code else "",
+                    }
+
+                # Regular Share -> Dashboard
+                assert doc_row is not None
+                doc_id = str(doc_row["doc_id"])
+                await cur.execute(
+                    "SELECT user_id FROM dalton_shared_document_members WHERE doc_id = %s::uuid",
+                    (doc_id,),
+                )
+                members = [str(r["user_id"]) for r in await cur.fetchall()]
+                published_seq = int(doc_row.get("published_seq") or 0)
+                if mon_row is not None:
+                    monitor_id = str(mon_row["monitor_id"])
+                    next_category = category if category is not None else mon_row["category"]
+                    await cur.execute(
+                        """
+                        UPDATE dalton_monitors
+                           SET owner_user_id = %s,
+                               title = %s,
+                               category = %s,
+                               visibility = %s,
+                               published_seq = %s,
+                               last_verified_seq = %s,
+                               last_verified_at = NOW(),
+                               keep_updated = %s,
+                               acl_revision = %s,
+                               last_publish_error = NULL,
+                               last_publish_failed_at = NULL,
+                               updated_at = NOW()
+                         WHERE monitor_id = %s::uuid
+                        """,
+                        (
+                            active_owner,
+                            str(doc_row["title"]),
+                            next_category,
+                            active_visibility,
+                            published_seq,
+                            published_seq,
+                            bool(doc_row["keep_updated"]),
+                            next_acl_rev,
+                            monitor_id,
+                        ),
+                    )
+                else:
+                    if not new_slug:
+                        raise HTTPException(status_code=500, detail="未能生成看板地址")
+                    next_category = category if category is not None else "other"
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_monitors (
+                            slug, artifact_id, owner_user_id, title, category,
+                            sort_order, visibility, published_seq,
+                            last_verified_seq, last_verified_at,
+                            keep_updated, source_kind, source_ref, acl_revision
+                        )
+                        VALUES (
+                            %s, %s::uuid, %s, %s, %s,
+                            0, %s, %s,
+                            %s, NOW(),
+                            %s, 'workspace', %s, %s
+                        )
+                        RETURNING monitor_id::text AS monitor_id
+                        """,
+                        (
+                            new_slug,
+                            artifact_id,
+                            active_owner,
+                            str(doc_row["title"]),
+                            next_category,
+                            active_visibility,
+                            published_seq,
+                            published_seq,
+                            bool(doc_row["keep_updated"]),
+                            f"{locked.workspace_id}:{locked.path}",
+                            next_acl_rev,
+                        ),
+                    )
+                    monitor_id = str((await cur.fetchone())["monitor_id"])
+                await monitor_db._record_monitor_version_in_cur(
+                    cur, monitor_id, published_seq
+                )
+                await monitor_db._replace_monitor_members_in_cur(
+                    cur,
+                    monitor_id,
+                    members if active_visibility == "members" else (),
+                )
+                from src.dalton.shared_comments.agent import (
+                    mark_artifact_active_runs_cancelled_in_cur,
+                )
+
+                cancelled = await mark_artifact_active_runs_cancelled_in_cur(cur, artifact_id)
+                if cancelled_runs is not None:
+                    cancelled_runs.extend(cancelled)
+                await cur.execute(
+                    "DELETE FROM dalton_shared_documents WHERE doc_id = %s::uuid",
+                    (doc_id,),
+                )
+                loaded_mon = await monitor_db._select_monitor_in_cur(cur, monitor_id)
+                if loaded_mon is None:
+                    raise RuntimeError(f"Monitor {monitor_id} disappeared after switch")
+                return {
+                    "mode": "monitor",
+                    "switched": True,
+                    "monitor": monitor_service.serialize_monitor(
+                        loaded_mon,
+                        can_manage=can_manage_monitor_fields(
+                            owner_user_id=loaded_mon.owner_user_id,
+                            visibility=loaded_mon.visibility,
+                            caller_id=caller_id,
+                            caller_tier=caller_tier,
+                        ),
+                    ),
+                    "url": f"/monitors/{loaded_mon.slug}",
+                }
+
+
+async def switch_share_mode(
+    payload: SwitchShareModeRequest,
+    *,
+    caller_id: str,
+) -> dict[str, Any]:
+    """Switch an already-shared HTML file between regular share and monitor dashboard."""
+    doc = await get_shared_document_by_artifact_id(payload.artifact_id)
+    mon = await monitor_db.get_monitor_by_artifact_id(payload.artifact_id)
+    if doc is None and mon is None:
+        raise HTTPException(status_code=404, detail="该文件尚未分享或发布为看板")
+    if mon is not None and mon.source_kind == "data_job":
+        raise HTTPException(
+            status_code=400, detail="定时数据任务看板不能切换为普通分享"
+        )
+
+    entry_path = (doc.entry_path if doc is not None else None) or (
+        mon.entry_path if mon is not None else None
+    )
+    if payload.as_monitor and not is_html_entry_path(entry_path):
+        raise HTTPException(
+            status_code=400, detail="只有 HTML 网页文件可以切换为看板"
+        )
+
+    active = doc if doc is not None else mon
+    assert active is not None
+    workspace_owner_id = active.owner_user_id
+    if active.workspace_id:
+        ws = await db_get_workspace(active.workspace_id)
+        if ws and ws.get("user_id"):
+            workspace_owner_id = str(ws["user_id"])
+
+    new_slug: str | None = None
+    if payload.as_monitor and mon is None and doc is not None:
+        base_name = (
+            (doc.title or "").strip()
+            or (entry_path or "monitor").rsplit("/", 1)[-1].removesuffix(".html").removesuffix(".htm")
+        )
+        new_slug = await monitor_db.pick_available_slug(base_name)
+
+    cancelled_runs: list[tuple[str, str]] = []
+    result = await switch_share_mode_tx(
+        artifact_id=payload.artifact_id,
+        workspace_owner_id=workspace_owner_id,
+        caller_id=caller_id,
+        as_monitor=payload.as_monitor,
+        category=payload.category,
+        new_slug=new_slug,
+        cancelled_runs=cancelled_runs,
+    )
+    if cancelled_runs:
+        from src.dalton.shared_comments.agent import notify_cancelled_runs
+
+        await notify_cancelled_runs(cancelled_runs)
+    return result
+
+
+async def resolve_monitor_redirect_by_artifact(
+    artifact_id: str | None,
+    viewer_id: str | None,
+) -> str | None:
+    """Return ``/monitors/<slug>`` when *artifact_id* is governed by an active dashboard *viewer_id* may view.
+
+    Returns ``None`` when governed by ``dalton_shared_documents`` (regular share), when
+    *viewer_id* is anonymous (anonymous ``/a/<code>`` stays unchanged), or when
+    *viewer_id* cannot view the dashboard.
+    """
+    if not artifact_id or not viewer_id:
+        return None
+    if await get_shared_document_by_artifact_id(artifact_id) is not None:
+        return None
+    monitor = await monitor_db.get_monitor_by_artifact_id(artifact_id)
+    if (
+        monitor is None
+        or not is_monitor_panel_entry(monitor)
+        or not is_monitor_capability_enabled(monitor)
+        or monitor.effective_seq <= 0
+    ):
+        return None
+    if not await can_view_monitor(monitor, viewer_id):
+        return None
+    return f"/monitors/{monitor.slug}"
+
+
+async def attach_monitor_redirect_to_metadata(
+    metadata: dict[str, Any],
+    *,
+    link: Any,
+    viewer_id: str | None,
+) -> dict[str, Any]:
+    """Attach ``redirect_to`` on ``/a/<code>`` metadata when an HTML file is governed by an active dashboard."""
+    if (
+        not viewer_id
+        or getattr(link, "kind", None) != "file"
+        or not getattr(link, "artifact_id", None)
+        or not is_html_entry_path(getattr(link, "path", None))
+    ):
+        return metadata
+    redirect_to = await resolve_monitor_redirect_by_artifact(
+        link.artifact_id,
+        viewer_id,
+    )
+    if redirect_to is not None:
+        metadata["redirect_to"] = redirect_to
+    return metadata
+
+
+async def resolve_monitor_redirect_for_share_code(
+    share_code: str,
+    viewer_id: str | None,
+) -> dict[str, Any] | None:
+    """Return redirect metadata when a signed-in viewer opens an unshared dashboard's ``/a/<code>`` link."""
+    from src.server.database.share_codes import is_share_code
+    from src.server.database.share_links import KIND_FILE, get_link
+
+    if not viewer_id or not is_share_code(share_code):
+        return None
+    link = await get_link(share_code)
+    if (
+        link is None
+        or link.kind != KIND_FILE
+        or not link.artifact_id
+        or not is_html_entry_path(link.path)
+    ):
+        return None
+    redirect_to = await resolve_monitor_redirect_by_artifact(
+        link.artifact_id,
+        viewer_id,
+    )
+    if redirect_to is None:
+        return None
+    return {
+        "kind": "file",
+        "artifact_id": link.artifact_id,
+        "redirect_to": redirect_to,
+    }

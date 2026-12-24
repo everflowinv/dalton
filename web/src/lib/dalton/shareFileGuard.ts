@@ -277,11 +277,14 @@ export function isShareDowngradeActive(
  * replays, images, or file panels mounted.
  */
 export function shouldUnmountShareView(
-  data: { kind: string; access?: string } | undefined,
+  data: { kind: string; access?: string; redirect_to?: unknown } | undefined,
   refused: boolean,
 ): boolean {
   if (!refused || !data) return false;
-  return data.kind === 'thread' || (data.kind === 'file' && data.access === 'public');
+  return (
+    data.kind === 'thread'
+    || (data.kind === 'file' && (data.access === 'public' || typeof data.redirect_to === 'string'))
+  );
 }
 
 export interface ShareRevalidationSnapshot {

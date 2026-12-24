@@ -437,7 +437,7 @@ async function verifyRelativeLinksNewTabAndUnbridged(page, mode, { expectPublish
     await expect(page.getByRole('button', { name: /Open in new tab|在新标签页打开/i })).toBeEnabled();
     await expect(page.getByRole('button', { name: /Download options|下载选项/i })).toBeEnabled();
     if (expectPublish) {
-      await expect(page.getByRole('button', { name: /^Publish$|^发布$/i })).toBeEnabled();
+      await expect(page.getByRole('button', { name: /^Share$|^分享$/i })).toBeEnabled();
     }
     await expect(page.getByTestId('file-header-open-doc-tab')).toHaveCount(0);
   }
@@ -458,7 +458,7 @@ async function verifyRelativeLinksNewTabAndUnbridged(page, mode, { expectPublish
     await expect(page.getByTestId('file-header-open-doc-tab')).toBeVisible();
     await expect(page.getByRole('button', { name: /Open in new tab|在新标签页打开/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Download options|下载选项/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Publish$|^发布$/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Share$|^分享$/i })).toHaveCount(0);
   }
 
   // Continuous relative link B -> C stays linked and targets C; clicking "Open in its own tab" actually opens C.
@@ -500,7 +500,7 @@ async function verifyRelativeLinksNewTabAndUnbridged(page, mode, { expectPublish
     await expect(page.getByRole('button', { name: /Open in new tab|在新标签页打开/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Download options|下载选项/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /View source|查看源代码/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Publish$|^发布$/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Share$|^分享$/i })).toHaveCount(0);
   }
 }
 
@@ -849,7 +849,7 @@ baseTest.describe('Real core/local backend 401 fail-closed (misconfigured VITE_D
     await openReportAFromTree(page);
     const frame = page.frameLocator('iframe.bridged-frame-doc').last();
     await expect(frame.locator('h1')).toHaveText('Doc A', { timeout: 10000 });
-    await expect(page.getByRole('button', { name: /^Publish$|^发布$/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Share$|^分享$/i })).toHaveCount(0);
   });
 
   baseTest('active share & shared file: real 401 blocks Publish, Audience modification, and Copy link while keeping Stop sharing available', async ({ page }) => {
@@ -883,7 +883,7 @@ baseTest.describe('Real core/local backend 401 fail-closed (misconfigured VITE_D
     await openReportAFromTree(page);
     const frame = page.frameLocator('iframe.bridged-frame-doc').last();
     await expect(frame.locator('h1')).toHaveText('Doc A', { timeout: 10000 });
-    await expect(page.getByRole('button', { name: /^Publish$|^发布$/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Share$|^分享$/i })).toHaveCount(0);
 
     const stopShareBtn = page.getByRole('button', { name: /Stop sharing|停止分享/i }).first();
     await expect(stopShareBtn).toBeVisible({ timeout: 10000 });
@@ -891,7 +891,7 @@ baseTest.describe('Real core/local backend 401 fail-closed (misconfigured VITE_D
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 10000 });
-    await expect(dialog.getByRole('button', { name: /^Publish$|^Update$|^发布$|^更新$/i })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /^Share$|^Update$|^分享$|^更新$/i })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: /^Copy$|^Copy link$|^复制$|^复制链接$/i })).toHaveCount(0);
     await expect(dialog.getByRole('group', { name: /Who can open it|谁可以打开/i })).toHaveCount(0);
     await expect(dialog.getByRole('radio')).toHaveCount(0);

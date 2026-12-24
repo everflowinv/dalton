@@ -26,6 +26,9 @@ from src.dalton.mcp_gateway import (
 )
 from src.dalton.monitors.models import MonitorRecord
 from src.dalton.sandbox_caller_identity import verify_caller_token
+from src.dalton import shared_link_reader
+from src.dalton.shared_comments import db as comments_db
+
 from src.server.dependencies.principal import Principal
 from src.tools.market_data import implementations as market_impl
 from src.tools.sec import edgar as sec_edgar
@@ -692,6 +695,14 @@ async def test_search_and_fetch_only_return_caller_visible_content(
     get_mon_mock = create_autospec(agent_tools.monitor_db.get_monitor_by_id)
     get_mon_mock.return_value = company_mon
     monkeypatch.setattr(agent_tools.monitor_db, "get_monitor_by_id", get_mon_mock)
+    monkeypatch.setattr(
+        agent_tools.shared_documents,
+        "get_shared_document_by_artifact_id",
+        create_autospec(
+            agent_tools.shared_documents.get_shared_document_by_artifact_id,
+            return_value=None,
+        ),
+    )
 
     can_view_mock = create_autospec(agent_tools.can_view_monitor)
     can_view_mock.return_value = False
@@ -1346,11 +1357,24 @@ async def test_search_only_returns_fetchable_library_ids_and_fetch_reads_legacy_
         ),
     )
     monkeypatch.setattr(
-        agent_tools,
-        "_read_artifact_entry_text",
+        comments_db,
+        "get_published_entry_path",
+        create_autospec(comments_db.get_published_entry_path, return_value="memo.md"),
+    )
+    monkeypatch.setattr(
+        shared_link_reader,
+        "read_entry_content_text",
         create_autospec(
-            agent_tools._read_artifact_entry_text,
-            return_value="# Legacy Memo\n\nStill readable via fetch.",
+            shared_link_reader.read_entry_content_text,
+            return_value=("# Legacy Memo\n\nStill readable via fetch.", "text"),
+        ),
+    )
+    monkeypatch.setattr(
+        shared_link_reader,
+        "read_commentable_document_comments_text",
+        create_autospec(
+            shared_link_reader.read_commentable_document_comments_text,
+            return_value=(False, ""),
         ),
     )
 

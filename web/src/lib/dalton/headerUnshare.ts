@@ -8,7 +8,8 @@ import {
   type SharedDocumentSummary,
 } from '@/pages/Monitors/api';
 import { isHtmlFile } from '@/pages/ChatAgent/utils/filePaths';
-import { useArtifactRecord } from '@/hooks/useArtifact';
+import { sharedSeq, useArtifactRecord } from '@/hooks/useArtifact';
+import type { Artifact } from '@/types/api';
 import { targetFor as artifactTargetFor } from '@/lib/artifactTarget';
 
 const FALLBACK_HEADER_UNSHARE_QUERY_CLIENT = new QueryClient({
@@ -17,8 +18,9 @@ const FALLBACK_HEADER_UNSHARE_QUERY_CLIENT = new QueryClient({
 
 /**
  * File-header stop-share entry: the path it acts on (owners act on the bound
- * artifact document) and whether it should show — an active link, an HTML public
- * monitor, or a non-HTML shared document (`members` / `company` / `public`).
+ * artifact document) and whether it should show — an active link, a public
+ * dashboard monitor, or a shared document (`members` / `company` / `public`,
+ * including HTML shared without dashboard mode).
  */
 export function useDaltonHeaderUnshare({
   workspaceId,
@@ -42,6 +44,51 @@ export function useDaltonHeaderUnshare({
   );
   const unshareShared = useDaltonHeaderUnshareShared(record, unsharePath, accessKind, openUnshareOnly);
   return { unsharePath, unshareShared };
+}
+
+/**
+ * Effective Dalton share check (`document row ?? monitor row`):
+ * a shared document row is active when visibility is not `own`; otherwise
+ * an HTML monitor row is active for stop-share when visibility is `public`.
+ */
+export function hasActiveDaltonShare({
+  isHtml,
+  monitor,
+  sharedDoc,
+}: {
+  isHtml: boolean;
+  monitor: Pick<MonitorSummary, 'visibility'> | null | undefined;
+  sharedDoc: Pick<SharedDocumentSummary, 'visibility'> | null | undefined;
+}): boolean {
+  return sharedDoc
+    ? sharedDoc.visibility !== 'own'
+    : Boolean(isHtml && monitor?.visibility === 'public');
+}
+
+export function useDaltonArtifactUnshareVisible({
+  artifactId,
+  isHtml,
+  isArtifactShared,
+}: {
+  artifactId: string;
+  isHtml: boolean;
+  isArtifactShared: boolean;
+}): boolean {
+  const { data: monitor } = useQuery<MonitorSummary | null>({
+    queryKey: queryKeys.daltonMonitors.byArtifact(artifactId),
+    queryFn: () => getMonitorByArtifact(artifactId),
+    enabled: Boolean(artifactId && isHtml),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const { data: sharedDoc } = useQuery<SharedDocumentSummary | null>({
+    queryKey: queryKeys.daltonMonitors.sharedDocumentByArtifact(artifactId),
+    queryFn: () => getSharedDocumentByArtifact(artifactId),
+    enabled: Boolean(artifactId),
+    staleTime: 30_000,
+    retry: false,
+  });
+  return isArtifactShared || hasActiveDaltonShare({ isHtml, monitor, sharedDoc });
 }
 
 function useDaltonHeaderUnshareShared(
@@ -71,24 +118,61 @@ function useDaltonHeaderUnshareShared(
     {
       queryKey: queryKeys.daltonMonitors.sharedDocumentByArtifact(id),
       queryFn: () => getSharedDocumentByArtifact(id),
-      enabled: Boolean(enabled && id && !isHtml),
+      enabled: Boolean(enabled && id),
       retry: false,
     },
     queryClient,
   );
 
-  const hasActiveDaltonShare = isHtml
-    ? monitor?.visibility === 'public'
-    : Boolean(sharedDoc && sharedDoc.visibility !== 'own');
+  // Effective share follows document row ?? monitor row.
+  const activeDaltonShare = hasActiveDaltonShare({ isHtml, monitor, sharedDoc });
 
   return accessKind === 'owner'
-    ? !recordShared && hasActiveDaltonShare
-    : Boolean(recordShared || hasActiveDaltonShare);
+    ? !recordShared && activeDaltonShare
+    : Boolean(recordShared || activeDaltonShare);
 }
 
 /**
- * True when the Publish/Unshare dialog should show the "Stop sharing" action:
- * active upstream link, public monitor, or non-HTML shared document (`members`/`company`/`public`).
+ * The version people with access see, 0 when the file is not shared: the
+ * upstream link's, else the regular share's or the dashboard's. Dalton's
+ * shares never set the link's own `shared`.
+ */
+export function useDaltonSharedSeq(record: Artifact | null | undefined): number {
+  const contextClient = useContext(QueryClientContext);
+  const queryClient = contextClient ?? FALLBACK_HEADER_UNSHARE_QUERY_CLIENT;
+  const id = record?.artifact_id ?? '';
+  const enabled = Boolean(contextClient && id && !record?.shared && (record?.latest_seq ?? 0) > 0);
+
+  const { data: sharedDoc } = useQuery<SharedDocumentSummary | null>(
+    {
+      queryKey: queryKeys.daltonMonitors.sharedDocumentByArtifact(id),
+      queryFn: () => getSharedDocumentByArtifact(id),
+      enabled,
+      staleTime: 30_000,
+      retry: false,
+    },
+    queryClient,
+  );
+  const { data: monitor } = useQuery<MonitorSummary | null>(
+    {
+      queryKey: queryKeys.daltonMonitors.byArtifact(id),
+      queryFn: () => getMonitorByArtifact(id),
+      enabled: enabled && isHtmlFile(record?.path ?? ''),
+      staleTime: 30_000,
+      retry: false,
+    },
+    queryClient,
+  );
+
+  if (record?.shared) return sharedSeq(record);
+  const active = sharedDoc ?? monitor;
+  return enabled && active && active.visibility !== 'own' ? active.published_seq : 0;
+}
+
+/**
+ * True when the share dialog should show the "Stop sharing" action:
+ * active upstream link, active shared document (`members`/`company`/`public`),
+ * or public dashboard monitor (effective share follows document row ?? monitor row).
  */
 export function canStopDaltonShare({
   shared,
@@ -99,9 +183,5 @@ export function canStopDaltonShare({
   activeShare: Pick<MonitorSummary | SharedDocumentSummary, 'visibility'> | null;
   existingSharedDoc: Pick<SharedDocumentSummary, 'visibility'> | null;
 }): boolean {
-  return Boolean(
-    shared ||
-      activeShare?.visibility === 'public' ||
-      (existingSharedDoc && existingSharedDoc.visibility !== 'own'),
-  );
+  return shared || hasActiveDaltonShare({ isHtml: true, monitor: activeShare, sharedDoc: existingSharedDoc });
 }

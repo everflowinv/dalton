@@ -37,8 +37,8 @@ for (const { locale, fresh } of [{ locale: 'en-US' }, { locale: 'zh-CN' }, { loc
       await page.locator('textarea').fill('Unsent draft');
       await page.getByTitle(zh ? '工作区文件' : 'Workspace Files', { exact: true }).click();
       await page.getByRole('treeitem', { name: path }).dispatchEvent('click');
-      await page.getByTitle(zh ? '发布' : 'Publish', { exact: true }).click();
-      await page.getByRole('menuitem', { name: zh ? '发布…' : 'Publish…' }).click();
+      await page.getByTitle(zh ? '分享' : 'Share', { exact: true }).click(); // DALTON-HOOK(monitors)
+      await page.getByRole('menuitem', { name: zh ? '分享…' : 'Share…' }).click();
       const dialog = page.getByRole('dialog');
       const fix = dialog.getByRole('button', { name: /Ask agent to fix|让 Agent 修复/ });
       await expect(fix).toBeEnabled({ timeout: 10000 });

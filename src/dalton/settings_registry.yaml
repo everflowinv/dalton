@@ -437,6 +437,12 @@ settings:
     cos: excluded:记住用户在独立回答弹窗里上次选的模型与思考强度，由用户在弹窗里选择
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.shared_comment_for_agent
+    stored_in: user_preferences.other_preference.shared_comment_for_agent
+    web_entry: 文件分享页 → 评论框 → 发给 Agent
+    cos: excluded:记住用户在分享页评论时上次是否勾选「发给 Agent」，由用户在评论框里选择
+    profiles: [everflow, core]
+
   - key: user_preferences.other_preference.app_scopes
     stored_in: user_preferences.other_preference.app_scopes
     web_entry: 嵌入式应用权限授权弹窗（/a/ 应用桥接权限）
@@ -1350,6 +1356,26 @@ settings:
       - visibility
       - member_user_ids
       - keep_updated
+
+  - key: dalton.shared_files.comment_status
+    stored_in: dalton_shared_file_comments.status
+    web_entry: 文件分享页 → 评论卡片（已解决、重新打开）
+    cos: excluded:同事在分享页上的评论处理状态，由评论人和文件所有者在页面上操作
+    profiles: [everflow, core]
+    routes:
+      - PATCH /api/v1/dalton/shared-files/{artifact_id}/comments/{comment_id}
+    route_fields:
+      - status
+
+  - key: dalton.shared_files.comment_body
+    stored_in: dalton_shared_file_comment_messages.body
+    web_entry: 文件分享页 → 评论卡片（编辑）
+    cos: excluded:同事在分享页上写的评论内容，由评论人本人在页面上修改
+    profiles: [everflow, core]
+    routes:
+      - PATCH /api/v1/dalton/shared-files/{artifact_id}/comments/{comment_id}/messages/{message_id}
+    route_fields:
+      - body
 
   # ===========================================================================
   # 9. 渠道与外部集成（channels / integrations）

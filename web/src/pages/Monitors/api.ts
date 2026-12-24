@@ -74,6 +74,18 @@ export interface MonitorDetail {
   auto_publish_pause_notice?: string | null;
 }
 
+export interface MonitorRedirect {
+  redirect_to: string;
+}
+
+export type MonitorDetailResponse = MonitorDetail | MonitorRedirect;
+
+export function isMonitorRedirect(
+  value: MonitorDetailResponse | null | undefined,
+): value is MonitorRedirect {
+  return Boolean(value && 'redirect_to' in value && typeof value.redirect_to === 'string');
+}
+
 export interface MonitorGrantResponse {
   monitor_grant: string;
   frame_base: string;
@@ -142,6 +154,7 @@ export interface SharedDocumentSummary {
   updated_at: string;
   can_manage: boolean;
   is_owner?: boolean;
+  open_comment_count?: number;
 }
 
 export interface ShareDocumentPayload {
@@ -175,6 +188,20 @@ export interface UpdateSharedDocumentPayload {
   keep_updated?: boolean;
 }
 
+export interface SwitchShareModePayload {
+  artifact_id: string;
+  as_monitor: boolean;
+  category?: MonitorCategory;
+}
+
+export interface SwitchShareModeResponse {
+  mode: 'document' | 'monitor';
+  switched: boolean;
+  document?: SharedDocumentSummary;
+  monitor?: MonitorSummary;
+  url: string;
+}
+
 export function monitorPermalink(slug: string, origin = typeof window !== 'undefined' ? window.location.origin : ''): string {
   return `${origin}/monitors/${encodeURIComponent(slug)}`;
 }
@@ -198,12 +225,12 @@ export async function listMonitors(): Promise<MonitorSummary[]> {
   return data.monitors ?? [];
 }
 
-export async function getMonitorDetail(slug: string): Promise<MonitorDetail> {
-  const { data } = await api.get<MonitorDetail>(`/api/v1/dalton/monitors/${encodeURIComponent(slug)}`);
+export async function getMonitorDetail(slug: string): Promise<MonitorDetailResponse> {
+  const { data } = await api.get<MonitorDetailResponse>(`/api/v1/dalton/monitors/${encodeURIComponent(slug)}`);
   return data;
 }
 
-export async function getPublicMonitorDetail(slug: string): Promise<MonitorDetail> {
+export async function getPublicMonitorDetail(slug: string): Promise<MonitorDetailResponse> {
   const baseURL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
   const res = await fetch(`${baseURL}/api/v1/dalton/monitors/public/${encodeURIComponent(slug)}`);
   if (!res.ok) {
@@ -211,7 +238,7 @@ export async function getPublicMonitorDetail(slug: string): Promise<MonitorDetai
       response: { status: res.status },
     });
   }
-  return (await res.json()) as MonitorDetail;
+  return (await res.json()) as MonitorDetailResponse;
 }
 
 export async function getMonitorByArtifact(artifactId: string): Promise<MonitorSummary | null> {
@@ -279,6 +306,16 @@ export async function updateSharedDocument(
 ): Promise<{ document: SharedDocumentSummary }> {
   const { data } = await api.patch<{ document: SharedDocumentSummary }>(
     `/api/v1/dalton/monitors/shared-documents/by-artifact/${encodeURIComponent(artifactId)}`,
+    payload,
+  );
+  return data;
+}
+
+export async function switchShareMode(
+  payload: SwitchShareModePayload,
+): Promise<SwitchShareModeResponse> {
+  const { data } = await api.post<SwitchShareModeResponse>(
+    '/api/v1/dalton/monitors/shared-documents/switch',
     payload,
   );
   return data;

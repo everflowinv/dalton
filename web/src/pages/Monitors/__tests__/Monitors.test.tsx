@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
-import { renderWithProviders } from '@/test/utils';
+import { createTestQueryClient, renderWithProviders } from '@/test/utils';
+import { queryKeys } from '@/lib/queryKeys';
 import monitorsEn from '@/locales/monitors/en-US.json';
 import monitorsZh from '@/locales/monitors/zh-CN.json';
 import type { MonitorDetail, MonitorSummary } from '../api';
@@ -94,7 +95,7 @@ import {
   type SharedDocumentSummary,
 } from '../api';
 import { unshareArtifact } from '@/pages/ChatAgent/utils/api/artifacts';
-import { type UseCapabilitiesResult } from '@/hooks/useCapabilities';
+import type { UseCapabilitiesResult } from '@/hooks/useCapabilities';
 import Monitors from '../Monitors';
 import PublicMonitorPage from '../PublicMonitorPage';
 
@@ -1102,5 +1103,157 @@ describe('Monitors page (Checklist 8)', () => {
 
     expect(monitorsZh.waitingForSourceWithRetry).toBe('等待数据源，将于 {{time}} 自动补跑');
     expect(monitorsEn.waitingForSourceWithRetry).toBe('Waiting for data source, auto-retry at {{time}}');
+  });
+
+  it('includes regular-share HTML in Shared documents and shows open_comment_count only when > 0', async () => {
+    const htmlWithComments: SharedDocumentSummary = {
+      doc_id: 'd-html-c',
+      artifact_id: 'a-html-c',
+      artifact_code: 'htmlcode1234',
+      workspace_id: 'ws-1',
+      entry_path: 'reports/brief.html',
+      file_name: 'brief.html',
+      title: 'Brief HTML',
+      owner_user_id: 'local-user',
+      owner_name: 'Alice',
+      owner_email: 'alice@company.com',
+      visibility: 'company',
+      member_user_ids: [],
+      published_seq: 1,
+      keep_updated: false,
+      acl_revision: 1,
+      url: '/a/htmlcode1234',
+      created_at: '2026-12-24T10:00:00Z',
+      updated_at: '2026-12-24T10:00:00Z',
+      can_manage: true,
+      is_owner: true,
+      open_comment_count: 3,
+    };
+    const docZeroComments: SharedDocumentSummary = {
+      ...htmlWithComments,
+      doc_id: 'd-zero',
+      artifact_id: 'a-zero',
+      artifact_code: 'zerocode1234',
+      entry_path: 'notes/zero.md',
+      file_name: 'zero.md',
+      url: '/a/zerocode1234',
+      open_comment_count: 0,
+    };
+    const docMissingComments: SharedDocumentSummary = {
+      ...htmlWithComments,
+      doc_id: 'd-missing',
+      artifact_id: 'a-missing',
+      artifact_code: 'misscode1234',
+      entry_path: 'notes/missing.md',
+      file_name: 'missing.md',
+      url: '/a/misscode1234',
+      open_comment_count: undefined,
+    };
+
+    mockListMonitors.mockResolvedValue([]);
+    mockListSharedDocuments.mockResolvedValue([htmlWithComments, docZeroComments, docMissingComments]);
+    renderWithProviders(
+      <Routes>
+        <Route path="/monitors" element={<Monitors />} />
+      </Routes>,
+      { route: '/monitors' },
+    );
+
+    const byMe = await screen.findByTestId('shared-documents-by-me');
+    expect(within(byMe).getByText('brief.html')).toBeInTheDocument();
+    const badge = within(byMe).getByTestId('shared-doc-open-comments-a-html-c');
+    expect(badge).toHaveTextContent('3');
+    expect(badge).toHaveAttribute('aria-label', '3 open comments');
+    expect(within(byMe).queryByTestId('shared-doc-open-comments-a-zero')).toBeNull();
+    expect(within(byMe).queryByTestId('shared-doc-open-comments-a-missing')).toBeNull();
+  });
+
+  it('redirects MonitorViewer and PublicMonitorPage on safe redirect_to and refuses external URLs', async () => {
+    mockGetMonitorDetail.mockResolvedValueOnce({ redirect_to: '/a/movedcode1' });
+    const v1 = renderWithProviders(
+      <Routes>
+        <Route path="/monitors/:slug" element={<Monitors />} />
+        <Route path="/a/:code" element={<div data-testid="shared-dest">Shared Destination</div>} />
+      </Routes>,
+      { route: '/monitors/old-dash' },
+    );
+    expect(await screen.findByTestId('shared-dest')).toBeInTheDocument();
+    v1.unmount();
+
+    mockGetPublicMonitorDetail.mockResolvedValueOnce({ redirect_to: '/a/pubmoved1' });
+    const v2 = renderWithProviders(
+      <Routes>
+        <Route path="/m/:slug" element={<PublicMonitorPage />} />
+        <Route path="/a/:code" element={<div data-testid="public-shared-dest">Public Shared Destination</div>} />
+      </Routes>,
+      { route: '/m/old-public' },
+    );
+    expect(await screen.findByTestId('public-shared-dest')).toBeInTheDocument();
+    v2.unmount();
+
+    mockGetMonitorDetail.mockResolvedValueOnce({ redirect_to: 'https://evil.example/steal' });
+    const v3 = renderWithProviders(
+      <Routes>
+        <Route path="/monitors/:slug" element={<Monitors />} />
+      </Routes>,
+      { route: '/monitors/bad-ext' },
+    );
+    expect(await screen.findByText(/Monitor not found/i)).toBeInTheDocument();
+    v3.unmount();
+
+    mockGetPublicMonitorDetail.mockResolvedValueOnce({ redirect_to: '//evil.example/steal' });
+    const v4 = renderWithProviders(
+      <Routes>
+        <Route path="/m/:slug" element={<PublicMonitorPage />} />
+      </Routes>,
+      { route: '/m/bad-proto-rel' },
+    );
+    expect(await screen.findByText(/Monitor not found/i)).toBeInTheDocument();
+    v4.unmount();
+
+    // Disallowed non-/a/ prefix must not redirect
+    mockGetMonitorDetail.mockResolvedValueOnce({ redirect_to: '/monitors/other-dash' });
+    const v5 = renderWithProviders(
+      <Routes>
+        <Route path="/monitors/:slug" element={<Monitors />} />
+        <Route path="/monitors/other-dash" element={<div data-testid="wrong-dest">Wrong</div>} />
+      </Routes>,
+      { route: '/monitors/prefix-check' },
+    );
+    expect(await screen.findByText(/Monitor not found/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('wrong-dest')).toBeNull();
+    v5.unmount();
+
+    // Cached redirect_to must wait for the fresh request before navigating (no ping-pong)
+    let resolveFresh!: (val: MonitorDetail) => void;
+    mockGetMonitorDetail.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFresh = resolve;
+        }),
+    );
+    const staleQc = createTestQueryClient();
+    staleQc.setQueryData(queryKeys.daltonMonitors.detail('cached-bounce'), {
+      redirect_to: '/a/stale1',
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/monitors/:slug" element={<Monitors />} />
+        <Route path="/a/:code" element={<div data-testid="stale-dest">Stale Dest</div>} />
+      </Routes>,
+      { route: '/monitors/cached-bounce', queryClient: staleQc },
+    );
+    expect(screen.queryByTestId('stale-dest')).toBeNull();
+    resolveFresh(
+      makeDetail({
+        monitor: makeSummary({
+          slug: 'cached-bounce',
+          title: 'Restored Dashboard',
+          entry_path: 'report.html',
+        }),
+      }),
+    );
+    expect(await screen.findByText('Restored Dashboard')).toBeInTheDocument();
+    expect(screen.queryByTestId('stale-dest')).toBeNull();
   });
 });

@@ -109,7 +109,19 @@ def _make_artifact(**overrides: Any) -> Artifact:
 
 @pytest.fixture(autouse=True)
 def _stub_monitor_grant_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
     monkeypatch.setattr(monitor_grants._MONITOR_CODEC, "_key", TEST_SIGNING_KEY)
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_shared_document_by_artifact_id",
+        create_autospec(shared_doc_service.get_shared_document_by_artifact_id, return_value=None),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "list_all_shared_documents",
+        create_autospec(shared_doc_service.list_all_shared_documents, return_value=[]),
+    )
 
 
 def _build_monitor_app(user_id: str) -> FastAPI:

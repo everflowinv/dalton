@@ -19,6 +19,7 @@ from src.dalton.monitors.models import (
     PublishMonitorRequest,
     RepublishMonitorRequest,
     ShareDocumentRequest,
+    SwitchShareModeRequest,
     UpdateMonitorRequest,
     UpdateSharedDocumentRequest,
 )
@@ -149,6 +150,15 @@ async def share_document_endpoint(
     return await shared_doc_service.share_workspace_document(
         body, caller_id=user_id, allow_clear_pause=can_clear_pause
     )
+
+
+@router.post("/shared-documents/switch")
+@handle_api_exceptions("switch share mode", logger)
+async def switch_share_mode_endpoint(
+    body: SwitchShareModeRequest,
+    user_id: CurrentUserId,
+) -> dict[str, Any]:
+    return await shared_doc_service.switch_share_mode(body, caller_id=user_id)
 
 
 @router.patch("/shared-documents/by-artifact/{artifact_id}")

@@ -262,6 +262,18 @@ def _default_env_and_workspace_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
         "get_monitor_by_artifact",
         create_autospec(_ORIG_GET_MONITOR_BY_ARTIFACT, return_value=None),
     )
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_shared_document_by_artifact",
+        create_autospec(shared_doc_service.get_shared_document_by_artifact, return_value=None),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_shared_document_by_artifact_id",
+        create_autospec(shared_doc_service.get_shared_document_by_artifact_id, return_value=None),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +307,7 @@ def test_switch_on_registers_dalton_monitor_for_both_roles_and_tiers(
 @pytest.mark.parametrize(
     "args",
     [
-        {"action": "publish", "path": "dashboard.html"},
+        {"action": "publish", "path": "dashboard.html", "as_monitor": True},
         {"action": "update", "slug": "beta-board", "title": "New"},
         {"action": "republish", "slug": "beta-board"},
         {"action": "list"},
@@ -333,12 +345,10 @@ def test_tool_docstring_meets_direct_tool_contract() -> None:
     tool = build_dalton_monitor_tool()
     desc = tool.description
     assert len(desc) <= 600
-    assert "`publish`=发布新面板或用文件夹重新打包" in desc
-    assert "`republish`=用工作区当前文件出新版本" in desc
-    assert "`update`=只改设置" in desc
-    assert "`list`=列出可管理面板" in desc
-    assert "文件夹发布会带上文件夹内所有可被页面加载的非隐藏文件" in desc
-    assert "页面运行时按变量拼路径读取数据文件时，把页面和数据放进一个文件夹再发布该文件夹" in desc
+    assert "默认普通分享" in desc
+    assert "同事可评论" in desc
+    assert "as_monitor=true" in desc
+    assert "其余动作只管看板" in desc
     assert "publish_report" not in desc
     returns_part = desc.split("Returns:", 1)[1].strip()
     assert "\n" not in returns_part
@@ -401,7 +411,7 @@ async def test_publish_folder_collects_non_hidden_files_and_page_sha256(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board"},
+        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True
@@ -484,7 +494,7 @@ async def test_publish_running_folder_uses_sandbox_files_and_rejects_over_cap(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/big"},
+        {"action": "publish", "path": "dashboards/big", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is False
@@ -522,7 +532,7 @@ async def test_publish_folder_over_byte_cap_returns_explicit_error(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/heavy"},
+        {"action": "publish", "path": "dashboards/heavy", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is False
@@ -556,7 +566,7 @@ async def test_publish_single_html_keeps_static_scan_and_sends_page_sha256(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "tracker.html"},
+        {"action": "publish", "path": "tracker.html", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True
@@ -590,7 +600,7 @@ async def test_chief_of_staff_resolves_home_workspace_when_publishing(
     tool = build_dalton_monitor_tool(allow_home_workspace=True)
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "tracker.html"},
+        {"action": "publish", "path": "tracker.html", "as_monitor": True},
         config=_run_config(workspace_id="home"),
     )
     assert res["ok"] is True
@@ -620,7 +630,7 @@ async def test_chief_of_staff_real_workspace_uuid_skips_home_resolution(
     tool = build_dalton_monitor_tool(allow_home_workspace=True)
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "tracker.html"},
+        {"action": "publish", "path": "tracker.html", "as_monitor": True},
         config=_run_config(workspace_id=WS_ID),
     )
     assert res["ok"] is True
@@ -640,7 +650,7 @@ async def test_analyst_passing_home_workspace_is_rejected(
     tool = build_dalton_monitor_tool(allow_home_workspace=False)
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "tracker.html"},
+        {"action": "publish", "path": "tracker.html", "as_monitor": True},
         config=_run_config(workspace_id="home"),
     )
     assert res["ok"] is False
@@ -687,6 +697,14 @@ async def test_publish_rejects_members_and_company_without_user_confirmation(
 async def test_update_rejects_members_and_company_without_user_confirmation(
     visibility: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        monitor_service,
+        "get_monitor_detail",
+        create_autospec(
+            monitor_service.get_monitor_detail,
+            return_value=_detail_payload(slug="beta-board", visibility="own"),
+        ),
+    )
     monkeypatch.setattr(
         monitor_tools,
         "get_user_tier",
@@ -889,7 +907,7 @@ async def test_external_member_can_publish_and_republish_own(
     tool = build_dalton_monitor_tool()
     pub_res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboard.html"},
+        {"action": "publish", "path": "dashboard.html", "as_monitor": True},
         config=_run_config(user_id="ext-1"),
     )
     assert pub_res["ok"] is True
@@ -991,6 +1009,7 @@ async def test_member_resolution_by_raw_user_id_email_and_unique_name(
             "visibility": "members",
             "member_names_or_emails": ["u-zs-2", "李四"],
             "keep_updated": True,
+            "as_monitor": True,
             "user_confirmed_scope": True,
         },
         config=_run_config(),
@@ -1142,19 +1161,53 @@ async def test_update_to_members_without_list_from_non_members_requires_list(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad_path", ["drafts/report.md", "data/model.xlsx", "chart.png", "run.py"])
-async def test_non_html_path_is_rejected(
-    bad_path: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("doc_path", ["drafts/report.md", "data/model.xlsx", "chart.png", "run.py"])
+async def test_non_html_path_shares_by_default_and_rejects_as_monitor(
+    doc_path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
     publish_mock = create_autospec(monitor_service.publish_workspace_monitor)
+    share_mock = create_autospec(
+        shared_doc_service.share_workspace_document,
+        return_value={
+            "document": {
+                "artifact_id": "22222222-2222-4222-8222-222222222222",
+                "artifact_code": "doccode9999",
+                "title": doc_path.rsplit("/", 1)[-1],
+                "file_name": doc_path.rsplit("/", 1)[-1],
+                "visibility": "own",
+                "published_seq": 1,
+                "keep_updated": False,
+                "url": "/a/doccode9999",
+                "updated_at": "2026-11-17T08:00:00+00:00",
+            },
+            "cut": True,
+        },
+    )
+    monkeypatch.setattr(
+        monitor_tools,
+        "get_user_tier",
+        create_autospec(monitor_tools.get_user_tier, return_value="internal"),
+    )
     monkeypatch.setattr(monitor_service, "publish_workspace_monitor", publish_mock)
+    monkeypatch.setattr(shared_doc_service, "share_workspace_document", share_mock)
 
     tool = build_dalton_monitor_tool()
-    res = await _invoke(
-        tool, {"action": "publish", "path": bad_path}, config=_run_config()
+    res_share = await _invoke(
+        tool, {"action": "publish", "path": doc_path}, config=_run_config()
     )
-    assert res["ok"] is False
-    assert "HTML" in res["error"]
+    assert res_share["ok"] is True
+    assert res_share["url"] == "/a/doccode9999"
+    assert res_share["mode"] == "document"
+    share_mock.assert_awaited_once()
+    publish_mock.assert_not_called()
+
+    res_mon = await _invoke(
+        tool, {"action": "publish", "path": doc_path, "as_monitor": True}, config=_run_config()
+    )
+    assert res_mon["ok"] is False
+    assert "HTML" in res_mon["error"]
     publish_mock.assert_not_called()
 
 
@@ -1176,7 +1229,7 @@ async def test_files_changed_translates_to_wait_message(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboard.html"},
+        {"action": "publish", "path": "dashboard.html", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is False
@@ -1360,7 +1413,7 @@ def test_monitor_prompt_renders_for_both_roles_when_enabled(
     )
     assert "dalton_monitor" in prompt_on
     assert "默认仅自己可见" in prompt_on
-    assert "扩大可见范围前必须先询问用户" in prompt_on
+    assert "先询问用户并在本次对话中获得明确同意" in prompt_on
     assert "技能或工作流规定的交付物与正式研报除外" in prompt_on
 
 
@@ -1434,7 +1487,7 @@ async def test_publish_folder_excludes_existing_left_out_files_and_reports_count
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta"},
+        {"action": "publish", "path": "dashboards/beta", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True
@@ -1467,7 +1520,7 @@ async def test_publish_rejects_existing_public_monitor_even_for_admin(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboard.html"},
+        {"action": "publish", "path": "dashboard.html", "as_monitor": True},
         config=_run_config(user_id="admin-1"),
     )
     assert res["ok"] is False
@@ -1503,7 +1556,7 @@ async def test_publish_rejects_external_member_when_existing_monitor_is_non_own(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboard.html"},
+        {"action": "publish", "path": "dashboard.html", "as_monitor": True},
         config=_run_config(user_id="ext-1"),
     )
     assert res["ok"] is False
@@ -1607,7 +1660,7 @@ async def test_publish_running_folder_uses_page_load_rules_not_backup_rules(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta"},
+        {"action": "publish", "path": "dashboards/beta", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True
@@ -1655,7 +1708,7 @@ async def test_publish_dotted_folder_path_treated_as_folder(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "reports/v1.0"},
+        {"action": "publish", "path": "reports/v1.0", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True
@@ -1941,7 +1994,7 @@ async def test_consecutive_folder_publishes_preserve_left_out_and_exclude_file_c
     tool = build_dalton_monitor_tool()
     res1 = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board"},
+        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board", "as_monitor": True},
         config=_run_config(),
     )
     assert res1["ok"] is True
@@ -1955,7 +2008,7 @@ async def test_consecutive_folder_publishes_preserve_left_out_and_exclude_file_c
 
     res2 = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board"},
+        {"action": "publish", "path": "dashboards/beta", "title": "Beta Board", "as_monitor": True},
         config=_run_config(),
     )
     assert res2["ok"] is True
@@ -2077,7 +2130,7 @@ async def test_publish_running_folder_skips_symlink_pointing_to_excluded_file(
     tool = build_dalton_monitor_tool()
     res = await _invoke(
         tool,
-        {"action": "publish", "path": "dashboards/beta"},
+        {"action": "publish", "path": "dashboards/beta", "as_monitor": True},
         config=_run_config(),
     )
     assert res["ok"] is True

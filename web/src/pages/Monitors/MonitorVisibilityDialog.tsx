@@ -19,6 +19,7 @@ import ConfirmDialog from '@/components/ui/confirm-dialog';
 import {
   getMonitorDetail,
   getSharedDocumentByArtifact,
+  isMonitorRedirect,
   listCompanyMembers,
   updateMonitor,
   updateSharedDocument,
@@ -132,6 +133,10 @@ function MonitorVisibilityForm({
       void getMonitorDetail(target.item.slug)
         .then((detail) => {
           if (cancelled) return;
+          if (isMonitorRedirect(detail)) {
+            setDetailState({ attempt: loadAttempt, status: 'error', loaded: null });
+            return;
+          }
           qc.setQueryData<MonitorDetail>(queryKeys.daltonMonitors.detail(target.item.slug), detail);
           setDetailState({
             attempt: loadAttempt,

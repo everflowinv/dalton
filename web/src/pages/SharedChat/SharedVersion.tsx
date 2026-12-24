@@ -1,5 +1,7 @@
 import React, { Suspense, useMemo, useState } from 'react';
+import { useSharedHtmlComments } from '@/components/dalton/sharedComments/sharedVersionComments'; // DALTON-HOOK(shared-file-comments)
 import { BridgedFrame, type FrameSource } from '../ChatAgent/components/viewers/html/BridgedFrame';
+import type { ViewerCommentsTarget } from '../ChatAgent/components/viewers/comments/ViewerComments'; // DALTON-HOOK(shared-file-comments)
 import { ISOLATED_PAGE_SANDBOX, SERVED_HTML_SANDBOX } from '../ChatAgent/components/viewers/html/sandbox';
 import { buildServeUrl, versionPrefix } from '../ChatAgent/components/viewers/html/wsfilesUrl';
 import type { SharedPublicFileMetadata } from './api';
@@ -18,10 +20,13 @@ const FileBody = React.lazy(withCopy(() => import('./SharedFileView').then((m) =
  * most likely the 404 its files answer once an Update or an unshare ended it,
  * and the link is read again for what replaced it.
  */
-function VersionFrame({ metadata, title, onStale }: {
+function VersionFrame({ metadata, title, onStale, comments, onEntryChange }: {
   metadata: SharedPublicFileMetadata;
   title: string;
   onStale: () => void;
+  // DALTON-HOOK(shared-file-comments): optional comment layer over the entry HTML page
+  comments?: ViewerCommentsTarget | null;
+  onEntryChange?: (onEntry: boolean) => void;
 }) {
   const { artifact_id: artifactId, seq, path, frame_base: base, isolated } = metadata;
   const doc = `${seq}\u0000${path}`;
@@ -40,12 +45,14 @@ function VersionFrame({ metadata, title, onStale }: {
     onStale();
     if (loaded.base !== base) setLoaded({ doc, base, reloads: loaded.reloads + 1 });
   };
+  // DALTON-HOOK(shared-file-comments): attach HTML comment overlay and entry-page tracking
+  const commentFrameProps = useSharedHtmlComments(path, comments ?? null, onEntryChange);
 
-  return <BridgedFrame source={source} title={title} groundKey={artifactId} onUnbridged={lost} />;
+  return <BridgedFrame source={source} title={title} groundKey={artifactId} onUnbridged={lost} {...commentFrameProps} />;
 }
 
 /** A link's published version, read only: a page in its frame, any other file in its viewer. */
-export function SharedVersion({ code, metadata, version, title, onStale, rawSource }: {
+export function SharedVersion({ code, metadata, version, title, onStale, rawSource, comments = null, onEntryChange }: {
   code: string;
   metadata: SharedPublicFileMetadata;
   version: SharedVersionState;
@@ -54,11 +61,14 @@ export function SharedVersion({ code, metadata, version, title, onStale, rawSour
   onStale: () => void;
   // DALTON-HOOK(monitors): raw Markdown toggle
   rawSource?: boolean;
+  // DALTON-HOOK(shared-file-comments): colleague comments on the entry file
+  comments?: ViewerCommentsTarget | null;
+  onEntryChange?: (onEntry: boolean) => void;
 }): React.ReactElement {
   return (
     <div className="share-content">
       {version.isHtml
-        ? <VersionFrame metadata={metadata} title={title} onStale={onStale} />
+        ? <VersionFrame metadata={metadata} title={title} onStale={onStale} comments={comments} onEntryChange={onEntryChange} />
         : (
           <Suspense fallback={null}>
             {/* Scoped by the version too: an Update keeps the path and changes the bytes. */}
@@ -71,6 +81,8 @@ export function SharedVersion({ code, metadata, version, title, onStale, rawSour
               downloading={version.downloading}
               onGone={onStale}
               rawSource={rawSource}
+              comments={comments}
+              onActivePathChange={onEntryChange ? (activePath) => onEntryChange(activePath === metadata.path) : undefined}
             />
           </Suspense>
         )}

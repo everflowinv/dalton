@@ -48,4 +48,23 @@ describe('canStopDaltonShare', () => {
       }),
     ).toBe(false);
   });
+
+  it('prefers the shared document row over a stale monitor row for HTML files', () => {
+    // Active regular share on HTML (e.g. company/members) can be stopped even if no monitor row exists.
+    expect(
+      canStopDaltonShare({
+        shared: false,
+        activeShare: { visibility: 'company' },
+        existingSharedDoc: { visibility: 'company' },
+      }),
+    ).toBe(true);
+    // An own shared document takes precedence over a stale public monitor row.
+    expect(
+      canStopDaltonShare({
+        shared: false,
+        activeShare: { visibility: 'public' },
+        existingSharedDoc: { visibility: 'own' },
+      }),
+    ).toBe(false);
+  });
 });

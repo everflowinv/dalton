@@ -457,6 +457,29 @@ async def execute_purge_db_in_tx(
         )
         stats["users_anonymized"] = max(0, int(cur.rowcount or 0))
 
+        # 4. Clear name snapshots on shared file comments left by this member
+        #    while keeping the comments, message content, and user_id non-null.
+        await cur.execute(
+            """
+            UPDATE dalton_shared_file_comments
+            SET created_by_name = NULL
+            WHERE created_by_user_id = %s
+              AND created_by_name IS NOT NULL
+            """,
+            (uid,),
+        )
+        stats["shared_comment_names_cleared"] = max(0, int(cur.rowcount or 0))
+        await cur.execute(
+            """
+            UPDATE dalton_shared_file_comment_messages
+            SET written_by_name = NULL
+            WHERE written_by_user_id = %s
+              AND written_by_name IS NOT NULL
+            """,
+            (uid,),
+        )
+        stats["shared_comment_message_names_cleared"] = max(0, int(cur.rowcount or 0))
+
     return stats
 
 

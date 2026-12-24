@@ -71,6 +71,7 @@ ColleagueWorkspaceAction = Literal[
     "copy_file",
     "list_threads",
     "read_thread",
+    "read_share_link",
 ]
 
 _VALID_ACTIONS = frozenset(
@@ -81,6 +82,7 @@ _VALID_ACTIONS = frozenset(
         "copy_file",
         "list_threads",
         "read_thread",
+        "read_share_link",
     }
 )
 
@@ -295,22 +297,30 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
         dest_path: str | None = None,
         thread_id: str | None = None,
         turns: int = 1,
+        link: str | None = None,
+        offset_chars: int = 0,
+        max_chars: int = 16_000,
+        comments_offset_chars: int = 0,
         tool_call_id: Annotated[str, InjectedToolCallId] = "",
     ) -> Command:
-        """读取用户自己的其他工作区或同事的工作区中的文件与对话，或将文件原样复制到当前工作区。
+        """读取用户自己的其他工作区或同事的工作区中的文件与对话、读取本站分享链接，或将文件原样复制到当前工作区。
 
-        仅限访问 Home（个人主页）以外的其他工作区，且只向当前工作区复制文件。copy_file 仅支持 50 MB 以内的二进制文件——Office（办公文档：.xlsx、.docx、.pptx、.xls、.doc；老格式 .ppt 可能内嵌宏无法检查，一律拒绝，请让对方另存为 .pptx 后再复制）、PDF（便携式文档：.pdf）和图片（.png、.jpg、.jpeg、.gif、.webp、.bmp、.tiff）——以及 5 MB 以内的 UTF-8（通用字符编码）文本文件（.md、.markdown、.txt、.csv、.tsv、.json、.jsonl、.yaml、.yml、.py、.sql、.html、.xml、.log）；其他文本文件请用 read_file 读取。
+        仅限访问 Home（个人主页）以外的其他工作区，且只向当前工作区复制文件。用户发来本站分享链接（/a/<code>、/s/<code>、/shared/<code>、/m/<slug>、/monitors/<slug>）时，直接用 action="read_share_link" 读取。copy_file 仅支持 50 MB 以内的二进制文件——Office（办公文档：.xlsx、.docx、.pptx、.xls、.doc；老格式 .ppt 可能内嵌宏无法检查，一律拒绝，请让对方另存为 .pptx 后再复制）、PDF（便携式文档：.pdf）和图片（.png、.jpg、.jpeg、.gif、.webp、.bmp、.tiff）——以及 5 MB 以内的 UTF-8（通用字符编码）文本文件（.md、.markdown、.txt、.csv、.tsv、.json、.jsonl、.yaml、.yml、.py、.sql、.html、.xml、.log）；其他文本文件请用 read_file 读取。
 
         Args:
-            action: "list_workspaces"（列出本轮可访问的其他工作区，含已停止的工作区；在同事的工作区运行时仅包含发消息的人与工作区主人均有权访问的工作区）、"list_files"（列出目标工作区文件路径）、"read_file"（读取文本文件）、"copy_file"（复制文件到当前工作区）、"list_threads"（列出最近 20 条对话）或 "read_thread"（读取对话回复，含运行中的对话）。
+            action: "list_workspaces"（列出本轮可访问的其他工作区，含已停止的工作区；在同事的工作区运行时仅包含发消息的人与工作区主人均有权访问的工作区）、"list_files"（列出目标工作区文件路径）、"read_file"（读取文本文件）、"copy_file"（复制文件到当前工作区）、"list_threads"（列出最近 20 条对话）、"read_thread"（读取对话回复，含运行中的对话）或 "read_share_link"（只读获取本站分享页内容，评论仅对可评论成员返回）。
             workspace_id: 目标工作区的 UUID（唯一标识）或 /chat/<workspace_id> 链接；list_files、read_file、copy_file、list_threads 必填。
             path: 目标工作区内的相对路径；list_files 可选目录前缀，read_file、copy_file 必填文件路径。
             dest_path: copy_file 写入当前工作区的相对路径，默认 shared/<文件名>。
             thread_id: 目标对话的短名（handle）、UUID 或 /chat/t/<handle 或 UUID> 链接；read_thread 必填。
             turns: read_thread 返回最近几轮回复，默认 1（最新一轮）；传更大的整数返回最近 N 轮，传 0 返回最近最多 50 轮（对话运行中仅返回当前轮）。
+            link: read_share_link 必填，本站分享链接（完整网址或路径），或单独的分享码；对话分享返回的文件链接 /s/<code>?path=… 也填在这里。
+            offset_chars: read_share_link 正文起始字符位置，默认 0；truncated 为 true 时，传上次返回的 next_offset_chars 继续读。
+            max_chars: read_share_link 单次返回正文上限字符数，默认 16000。
+            comments_offset_chars: read_share_link 评论起始字符位置，默认 0；comments_truncated 为 true 时，传上次返回的 comments_next_offset_chars 继续读。
 
         Returns:
-            list_files 与 copy_file 仅返回路径（不含文件内容，copy_file 直接写入当前工作区）；read_thread 仅返回智能体回复正文与运行状态（不含工具调用明细）。
+            list_files 与 copy_file 仅返回路径（不含文件内容，copy_file 直接写入当前工作区）；read_thread 仅返回智能体回复正文与运行状态（不含工具调用明细）；read_share_link 返回分享页上看得到的正文，以及可评论时的评论。
         """
         if not has_capability(CapabilityId.COLLEAGUE_SHARING):
             return error_command("colleague workspace sharing is not enabled", tool_call_id)
@@ -319,7 +329,7 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
         if act not in _VALID_ACTIONS:
             return error_command(
                 f"Unknown action: {action}. Use list_workspaces, list_files, "
-                "read_file, copy_file, list_threads, or read_thread.",
+                "read_file, copy_file, list_threads, read_thread, or read_share_link.",
                 tool_call_id,
             )
 
@@ -423,6 +433,42 @@ def create_colleague_workspace_tools() -> list[BaseTool]:
             except Exception as exc:
                 logger.error("colleague_workspace list_workspaces failed: %s", exc)
                 return error_command("failed to list accessible workspaces", tool_call_id)
+
+        # ------------------------------------------------------------------
+        # Action: read_share_link (dual-user verify + outbound block + untrusted wrap)
+        # ------------------------------------------------------------------
+        if act == "read_share_link":
+            raw_link = str(link or "").strip()
+            if not raw_link:
+                return error_command("link is required for read_share_link", tool_call_id)
+            from src.dalton.settings import is_dalton_sharing_auth_enabled
+            from src.dalton.shared_link_reader import (
+                ShareLinkReadError,
+                read_share_link,
+                wrap_share_link_payload,
+            )
+
+            if is_dalton_sharing_auth_enabled() and not await mark_run_outbound_blocked(
+                config, role="analyst", workspace_id=w_cur
+            ):
+                return error_command(OUTBOUND_GUARD_PERSIST_ERROR, tool_call_id)
+            try:
+                data = await read_share_link(
+                    raw_link,
+                    identities=identities,
+                    offset_chars=offset_chars,
+                    max_chars=max_chars,
+                    comments_offset_chars=comments_offset_chars,
+                )
+            except ShareLinkReadError as exc:
+                return error_command(exc.message, tool_call_id)
+            except Exception as exc:
+                logger.error("colleague_workspace read_share_link failed: %s", exc)
+                return error_command("failed to read share link", tool_call_id)
+
+            return success_command(
+                wrap_share_link_payload(data, raw_link), tool_call_id
+            )
 
         # ------------------------------------------------------------------
         # Action: read_thread (thread link -> workspace Home check -> dual verify)

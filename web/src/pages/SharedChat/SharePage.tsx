@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
 import { Loader } from '@/components/ui/loader';
 import { driveHref, sectionOf } from '@/lib/driveLinks';
+import { renderShareRedirect } from '@/lib/dalton/shareRedirect'; // DALTON-HOOK(monitors)
 import { isHtmlFile } from '../ChatAgent/utils/filePaths';
 import type { ShareMetadata } from './api';
 import { useShareMetadata } from './useShareMetadata';
@@ -24,7 +25,7 @@ const SharedChatView = React.lazy(withCopy(() => import('./SharedChatView'), [
 const SharedFileView = React.lazy(withCopy(() => import('./SharedFileView'), [
   'chatView', 'filePanel', 'pageViewer', 'toolArtifact',
 ]));
-const SharedPageView = React.lazy(withCopy(() => import('./SharedPageView'), ['filePanel']));
+const SharedPageView = React.lazy(withCopy(() => import('./SharedPageView'), ['dalton', 'filePanel'])); // DALTON-HOOK(shared-ask-agent)
 // The owner's own HTML file, live with comments; their other files read as a visitor's do.
 const OwnerArtifactView = React.lazy(withCopy(() => import('./OwnerArtifactView'), [
   'chatView', 'filePanel', 'monitors', 'org', 'pageViewer', 'publish', 'workspaces',
@@ -70,7 +71,7 @@ export default function SharePage(): React.ReactElement {
   const asVisitor = search.get('as') === 'visitor';
   // An app opened at a page other than its entry: an old preview URL's suffix.
   const path = search.get('path');
-  const { data, dataUpdatedAt, refused, paused, failed, refetch } = useShareMetadata(shareToken, { asVisitor, path });
+  const { data, dataUpdatedAt, isFetching, refused, paused, failed, refetch } = useShareMetadata(shareToken, { asVisitor, path }); // DALTON-HOOK(monitors)
 
   // DALTON-HOOK(i18n): localize empty shared thread title for document.title
   const title = resolveShareDocumentTitle(data, data ? titleOf(data) : '', t('publish:sharedChat.defaultTitle'));
@@ -88,6 +89,9 @@ export default function SharePage(): React.ReactElement {
   if (paused) return <ShareUnavailable variant="paused" onRetry={refetch} />;
   if (failed) return <ShareUnavailable variant="failed" onRetry={refetch} />;
   if (!data) return <Loading />;
+  // DALTON-HOOK(monitors): redirect /a/<code> links for active dashboards once this visit's read settles
+  const redirectEl = renderShareRedirect({ data, isFetching, target: 'monitor', loading: <Loading />, unavailable: <ShareUnavailable /> });
+  if (redirectEl) return redirectEl;
 
   switch (data.kind) {
     case 'thread':

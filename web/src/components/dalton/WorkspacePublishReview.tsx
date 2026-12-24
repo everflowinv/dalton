@@ -36,6 +36,7 @@ import {
   type OwnedArtifact,
 } from '@/hooks/useArtifact';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { CheckboxChoice } from '@/components/ui/choice';
 import { MonitorVisibilityFields } from '@/pages/Monitors/MonitorVisibilityFields';
 import {
   resolveEffectiveMonitorVisibility,
@@ -49,6 +50,7 @@ import {
   monitorShareUrl,
   publishMonitor,
   shareDocument,
+  switchShareMode,
   updateMonitor,
   updateSharedDocument,
   type CompanyMemberOption,
@@ -241,18 +243,25 @@ export function WorkspacePublishReview({
   const existingSharedDocQuery = useQuery<SharedDocumentSummary | null>({
     queryKey: queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact?.artifact_id ?? ''),
     queryFn: () => getSharedDocumentByArtifact(artifact!.artifact_id),
-    enabled: Boolean(artifact?.artifact_id) && !isHtmlPage,
+    enabled: Boolean(artifact?.artifact_id),
     staleTime: 10_000,
     retry: false,
   });
+  const existingSharedDoc = existingSharedDocQuery.data ?? null;
   const existingMonitor = isHtmlPage ? (existingMonitorQuery.data ?? null) : null;
-  const existingSharedDoc = !isHtmlPage ? (existingSharedDocQuery.data ?? null) : null;
-  const activeShare = existingMonitor ?? existingSharedDoc;
-  const existingShareQuery = isHtmlPage ? existingMonitorQuery : existingSharedDocQuery;
-  const existingMonitorPending = Boolean(artifact?.artifact_id) && existingShareQuery.isPending;
-  const existingMonitorFailed = Boolean(artifact?.artifact_id) && existingShareQuery.isError;
-  const monitorStateReady = !artifact?.artifact_id || (!existingMonitorPending && !existingMonitorFailed);
+  // Effective share follows document row ?? monitor row.
+  const activeShare = existingSharedDoc ?? existingMonitor;
+  const currentIsMonitor = Boolean(isHtmlPage && !existingSharedDoc && existingMonitor);
+  const existingMonitorPending =
+    Boolean(artifact?.artifact_id)
+    && (existingSharedDocQuery.isPending || (isHtmlPage && existingMonitorQuery.isPending));
+  const existingMonitorFailed =
+    Boolean(artifact?.artifact_id)
+    && (existingSharedDocQuery.isError || (isHtmlPage && existingMonitorQuery.isError));
+  const existingShareFetching =
+    existingSharedDocQuery.isFetching || (isHtmlPage && existingMonitorQuery.isFetching);
 
+  const [asDashboardDraft, setAsDashboardDraft] = useState<boolean | null>(null);
   const [label, setLabel] = useState('');
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [categoryDraft, setCategoryDraft] = useState<MonitorCategory | null>(null);
@@ -263,8 +272,27 @@ export function WorkspacePublishReview({
   const [publicReselectRequired, setPublicReselectRequired] = useState(false);
   const [downgradingToOwn, setDowngradingToOwn] = useState(false);
   const [publishingMonitor, setPublishingMonitor] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const [updatingKeep, setUpdatingKeep] = useState(false);
+  const [awaitingStopRefresh, setAwaitingStopRefresh] = useState(false);
   const [copiedPermalink, setCopiedPermalink] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+
+  const monitorStateReady =
+    !artifact?.artifact_id
+    || (!existingMonitorPending && !existingMonitorFailed && !awaitingStopRefresh);
+  const effectiveAsDashboard = isHtmlPage ? (asDashboardDraft ?? currentIsMonitor) : false;
+
+  const clearDrafts = () => {
+    setAsDashboardDraft(null);
+    setTitleDraft(null);
+    setCategoryDraft(null);
+    setVisibilityDraft(null);
+    setMembersDraft(null);
+    setKeepDraft(null);
+    setLabel('');
+  };
+
   const prevReadyTierRef = useRef<string | null>(identity.status === 'ready' ? identity.tier : null);
   useEffect(() => {
     if (identity.status !== 'ready') {
@@ -273,6 +301,9 @@ export function WorkspacePublishReview({
     }
     const prevTier = prevReadyTierRef.current;
     prevReadyTierRef.current = identity.tier;
+    if (prevTier !== null && prevTier !== identity.tier) {
+      setAsDashboardDraft(null);
+    }
     if (prevTier === 'admin' && identity.tier === 'internal') {
       setPublicConfirmOpen(false);
       if (visibilityDraft === 'public' || activeShare?.visibility === 'public') {
@@ -352,7 +383,13 @@ export function WorkspacePublishReview({
     : null;
   const autoPublishPauseNotice = trackPublishResponsePause ? pauseNotice : null;
 
-  const busy = publishingMonitor || downgradingToOwn || unshare.isPending || keepUpdated.isPending;
+  const busy =
+    publishingMonitor
+    || switchingMode
+    || downgradingToOwn
+    || updatingKeep
+    || unshare.isPending
+    || keepUpdated.isPending;
   useEffect(() => {
     onBusy(busy);
   }, [busy, onBusy]);
@@ -382,11 +419,26 @@ export function WorkspacePublishReview({
   });
   const { membersOnly, lockedOut } = standing;
   const blocked = standing.state !== 'open';
-  const effectiveTitle = titleDraft ?? existingMonitor?.title ?? name.replace(/\.html?$/i, '');
+  const effectiveTitle =
+    titleDraft ?? activeShare?.title ?? name.replace(/\.html?$/i, '');
   const effectiveCategory: MonitorCategory = categoryDraft ?? existingMonitor?.category ?? 'other';
   const publicLinksAllowed = useMonitorPublicAllowed(workspaceId);
   const externalNeedsDowngrade =
     !unshareOnly && isExternal && Boolean(activeShare && activeShare.visibility !== 'own');
+  const canChangeShareMode =
+    !unshareOnly
+    && !blocked
+    && !lockedOut
+    && !isIdentityBlocked
+    && !externalNeedsDowngrade
+    && (isExternal ? (!activeShare || activeShare.visibility === 'own') : identity.canActAsOwner)
+    && monitorStateReady;
+  const isModeSwitching = Boolean(
+    isHtmlPage
+    && canChangeShareMode
+    && activeShare
+    && effectiveAsDashboard !== currentIsMonitor,
+  );
   const rawVisibility: MonitorVisibility | null =
     publicReselectRequired && visibilityDraft === null
       ? null
@@ -419,6 +471,7 @@ export function WorkspacePublishReview({
     && monitorStateReady;
   const canPublish =
     !unshareOnly
+    && !isModeSwitching
     && !lockedOut
     && !isIdentityBlocked
     && !externalNeedsDowngrade
@@ -429,13 +482,14 @@ export function WorkspacePublishReview({
     && files.length > 0
     && !busy
     && !membersInvalid;
+  const canSwitchMode = Boolean(isModeSwitching && !!artifact && !busy);
   const recordFailed = !!owned.error;
-  const href = existingMonitor
+  const href = currentIsMonitor && existingMonitor
     ? monitorShareUrl(existingMonitor.slug, existingMonitor.visibility)
     : artifact
       ? shareLinkHref(artifact.code)
       : '';
-  const copied = existingMonitor ? copiedPermalink : (!!artifact && copiedCode === artifact.code);
+  const copied = currentIsMonitor && existingMonitor ? copiedPermalink : (!!artifact && copiedCode === artifact.code);
   const canCopyLink =
     !unshareOnly
     && identity.status === 'ready'
@@ -465,7 +519,7 @@ export function WorkspacePublishReview({
   const executeMonitorPublish = async () => {
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready') return;
-    if (existingShareQuery.isPending || existingShareQuery.isError) return;
+    if (existingMonitorPending || existingMonitorFailed) return;
     if (!artifact || !canPublish || effectiveVisibility === null) return;
     if (latest.isExternal) {
       if (activeShare && activeShare.visibility !== 'own') return;
@@ -483,7 +537,6 @@ export function WorkspacePublishReview({
       const commonPayload = {
         workspace_id: workspaceId,
         path: artifact.path,
-        title: effectiveTitle.trim() || name,
         visibility: effectiveVisibility,
         member_user_ids: effectiveVisibility === 'members' ? effectiveMembers : [],
         keep_updated: latest.isExternal || !latest.canActAsOwner ? false : keepOn,
@@ -504,12 +557,15 @@ export function WorkspacePublishReview({
         auto_publish_pause_token?: string | null;
         auto_publish_pause_notice?: string | null;
       };
-      if (isHtmlPage) {
+      const hadExistingShare = Boolean(activeShare);
+      if (effectiveAsDashboard) {
         const monitorRes = await publishMonitor({
           ...commonPayload,
+          title: effectiveTitle.trim() || name,
           category: effectiveCategory,
         });
         qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), monitorRes.monitor);
+        qc.setQueryData(queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id), null);
         result = { ...monitorRes, publishedSeq: monitorRes.monitor.published_seq };
       } else {
         const docRes = await shareDocument(commonPayload);
@@ -517,10 +573,12 @@ export function WorkspacePublishReview({
           queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id),
           docRes.document,
         );
+        if (isHtmlPage) {
+          qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), null);
+        }
         result = { ...docRes, publishedSeq: docRes.document.published_seq };
       }
-      setLabel('');
-      setKeepDraft(null);
+      clearDrafts();
       void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
       void qc.invalidateQueries({ queryKey: queryKeys.artifacts.pathsIn(workspaceId) });
       if (trackPublishResponsePauseRef.current) {
@@ -573,9 +631,11 @@ export function WorkspacePublishReview({
         setOutcome({ kind: 'unchanged', seq: result.publishedSeq });
       } else {
         toast({
-          description: isHtmlPage
+          description: effectiveAsDashboard
             ? t('monitors:dialog.publishedToast')
-            : t('monitors:dialog.sharedDocumentToast'),
+            : hadExistingShare
+              ? t('monitors:dialog.sharedDocumentUpdatedToast')
+              : t('monitors:dialog.sharedDocumentCreatedToast'),
         });
       }
     } catch (err) {
@@ -603,10 +663,75 @@ export function WorkspacePublishReview({
     setPublicReselectRequired(false);
   };
 
+  const executeSwitchShareMode = async () => {
+    const latest = identity.getLatestIdentity();
+    if (latest.isConfirming || latest.status !== 'ready') return;
+    if (existingMonitorPending || existingMonitorFailed) return;
+    if (!artifact || !activeShare || !isModeSwitching || busy) return;
+    if (latest.isExternal) {
+      if (activeShare.visibility !== 'own') return;
+    } else if (!latest.canActAsOwner) {
+      return;
+    }
+    setOutcome(null);
+    setSwitchingMode(true);
+    try {
+      const res = await switchShareMode({
+        artifact_id: artifact.artifact_id,
+        as_monitor: effectiveAsDashboard,
+      });
+      if (res.mode === 'document' && res.document) {
+        qc.setQueryData(
+          queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id),
+          res.document,
+        );
+        qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), null);
+      } else if (res.mode === 'monitor' && res.monitor) {
+        qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), res.monitor);
+        qc.setQueryData(
+          queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id),
+          null,
+        );
+      }
+      clearDrafts();
+      void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
+      void qc.invalidateQueries({ queryKey: queryKeys.artifacts.pathsIn(workspaceId) });
+      const codesToInvalidate = new Set<string>(
+        [
+          existingSharedDoc?.artifact_code,
+          existingMonitor?.artifact_code,
+          res.document?.artifact_code,
+          res.monitor?.artifact_code,
+          artifact.code,
+        ].filter((c): c is string => Boolean(c)),
+      );
+      for (const code of codesToInvalidate) {
+        void qc.invalidateQueries({ queryKey: queryKeys.share.metadataOf(code) });
+      }
+      if (existingMonitor?.slug) {
+        void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.detail(existingMonitor.slug) });
+      }
+      if (res.monitor?.slug && res.monitor.slug !== existingMonitor?.slug) {
+        void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.detail(res.monitor.slug) });
+      }
+      toast({
+        description:
+          res.mode === 'monitor'
+            ? t('monitors:dialog.switchedToDashboardToast')
+            : t('monitors:dialog.switchedToRegularShareToast'),
+      });
+    } catch (err) {
+      failed(err, t('monitors:dialog.switchModeFailed'));
+    } finally {
+      setSwitchingMode(false);
+    }
+  };
+
   const send = () => {
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready') return;
-    if (existingShareQuery.isPending || existingShareQuery.isError) return;
+    if (existingMonitorPending || existingMonitorFailed) return;
+    if (isModeSwitching) return;
     if (!artifact || !canPublish || effectiveVisibility === null) return;
     if (latest.isExternal) {
       if (activeShare && activeShare.visibility !== 'own') return;
@@ -628,7 +753,7 @@ export function WorkspacePublishReview({
     if (!artifact || !activeShare || busy) return;
     setDowngradingToOwn(true);
     try {
-      if (existingMonitor) {
+      if (currentIsMonitor && existingMonitor) {
         const res = await updateMonitor(existingMonitor.slug, { visibility: 'own', member_user_ids: [] });
         qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), res.monitor);
       } else if (existingSharedDoc) {
@@ -653,9 +778,15 @@ export function WorkspacePublishReview({
     setOutcome((prev) => (prev?.kind === 'unchanged' ? null : prev));
     unshare.mutate(artifact.artifact_id, {
       onSuccess: () => {
-        void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
+        clearDrafts();
+        setAwaitingStopRefresh(true);
         void qc.invalidateQueries({ queryKey: queryKeys.artifacts.pathsIn(workspaceId) });
         void qc.invalidateQueries({ queryKey: queryKeys.shareLinks.byWorkspace(workspaceId) });
+        void qc
+          .invalidateQueries({ queryKey: queryKeys.daltonMonitors.all }, { cancelRefetch: false })
+          .finally(() => {
+            setAwaitingStopRefresh(false);
+          });
       },
       onError: (err) => failed(err, t('publish:changeFailed')),
     });
@@ -672,23 +803,40 @@ export function WorkspacePublishReview({
       return;
     }
     if (!artifact || busy || !monitorStateReady) return;
+    const prevKeepDraft = keepDraft;
     const next = !keepOn;
-    if (existingMonitor) {
+    if (existingSharedDoc) {
       setKeepDraft(next);
-      void updateMonitor(existingMonitor.slug, { keep_updated: next })
-        .then((res) => {
-          qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), res.monitor);
-          void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
-        })
-        .catch((err) => failed(err, t('publish:changeFailed')));
-    } else if (existingSharedDoc) {
-      setKeepDraft(next);
+      setUpdatingKeep(true);
       void updateSharedDocument(artifact.artifact_id, { keep_updated: next })
         .then((res) => {
           qc.setQueryData(queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id), res.document);
+          setKeepDraft(null);
           void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
         })
-        .catch((err) => failed(err, t('publish:changeFailed')));
+        .catch((err) => {
+          setKeepDraft(prevKeepDraft);
+          failed(err, t('publish:changeFailed'));
+        })
+        .finally(() => {
+          setUpdatingKeep(false);
+        });
+    } else if (existingMonitor) {
+      setKeepDraft(next);
+      setUpdatingKeep(true);
+      void updateMonitor(existingMonitor.slug, { keep_updated: next })
+        .then((res) => {
+          qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), res.monitor);
+          setKeepDraft(null);
+          void qc.invalidateQueries({ queryKey: queryKeys.daltonMonitors.all });
+        })
+        .catch((err) => {
+          setKeepDraft(prevKeepDraft);
+          failed(err, t('publish:changeFailed'));
+        })
+        .finally(() => {
+          setUpdatingKeep(false);
+        });
     } else if (shared) {
       keepUpdated.mutate({ artifact, on: next }, { onError: (err) => changeFailed(artifact, err) });
     } else {
@@ -720,7 +868,7 @@ export function WorkspacePublishReview({
   const copyCurrentLink = () => {
     const latest = identity.getLatestIdentity();
     if (latest.isConfirming || latest.status !== 'ready' || latest.isExternal || !latest.canActAsOwner) return;
-    if (existingMonitor) {
+    if (currentIsMonitor && existingMonitor) {
       void copyMonitorShareLink(monitorShareUrl(existingMonitor.slug, existingMonitor.visibility), setCopiedPermalink, t('filePanel:shareLinkFailed'));
       return;
     }
@@ -758,7 +906,7 @@ export function WorkspacePublishReview({
         <span className="truncate">{t('publish:title', { file: name })}</span>
       </DialogTitle>
       <DialogDescription className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('publish:description')}
+        {effectiveAsDashboard ? t('monitors:dialog.descriptionDashboard') : t('publish:description')}
       </DialogDescription>
 
       <div className="flex flex-col gap-4 pt-1">
@@ -800,15 +948,18 @@ export function WorkspacePublishReview({
               variant="outline"
               size="sm"
               className="h-6 px-2 text-xs"
-              onClick={() => void existingShareQuery.refetch()}
-              disabled={existingShareQuery.isFetching}
+              onClick={() => {
+                if (existingSharedDocQuery.isError) void existingSharedDocQuery.refetch();
+                if (isHtmlPage && existingMonitorQuery.isError) void existingMonitorQuery.refetch();
+              }}
+              disabled={existingShareFetching}
             >
               {t('common.retry')}
             </Button>
           </div>
         )}
 
-        {canCopyLink && (
+        {canCopyLink && !isModeSwitching && (
         <div className="flex items-center gap-2">
           <div
             className="flex-1 flex items-center px-3 py-2 rounded-md text-xs min-w-0"
@@ -842,6 +993,32 @@ export function WorkspacePublishReview({
         {!unshareOnly && (
           <div className="flex flex-col gap-3 rounded-lg border p-3" style={{ borderColor: 'var(--color-border-muted)', backgroundColor: 'var(--color-bg-card)' }}>
             {isHtmlPage && (
+              <CheckboxChoice
+                checked={effectiveAsDashboard}
+                onCheckedChange={(checked) => setAsDashboardDraft(checked)}
+                disabled={busy || !canChangeShareMode}
+                size="md"
+                className="items-start gap-2.5"
+                markClassName="mt-0.5"
+              >
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-sm font-medium leading-snug" style={{ color: 'var(--color-text-primary)' }}>
+                    {t('monitors:dialog.asDashboard')}
+                  </span>
+                  <span className="text-xs leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
+                    {t('monitors:dialog.asDashboardHint')}
+                  </span>
+                </span>
+              </CheckboxChoice>
+            )}
+
+            {isModeSwitching ? (
+              <p className="text-xs" role="status" style={{ color: 'var(--color-text-secondary)' }}>
+                {t('monitors:dialog.switchModeHint')}
+              </p>
+            ) : (
+              <>
+            {isHtmlPage && effectiveAsDashboard && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
@@ -852,8 +1029,8 @@ export function WorkspacePublishReview({
                   onChange={(e) => setTitleDraft(e.target.value)}
                   placeholder={t('monitors:dialog.titlePlaceholder')}
                   maxLength={300}
-                  disabled={busy || isIdentityBlocked || externalNeedsDowngrade}
-                  className="h-8 sm:text-xs bg-(--color-bg-input) border-(--color-border-muted) text-(--color-text-primary)"
+                  disabled={busy || awaitingStopRefresh || isIdentityBlocked || externalNeedsDowngrade}
+                  className="h-9 sm:h-8 sm:text-xs bg-(--color-bg-input) border-(--color-border-muted) text-(--color-text-primary)"
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -863,8 +1040,9 @@ export function WorkspacePublishReview({
                 <Select
                   value={effectiveCategory}
                   onChange={(e) => setCategoryDraft(e.target.value as MonitorCategory)}
-                  disabled={busy || isIdentityBlocked || externalNeedsDowngrade}
-                  style={{ height: '32px', fontSize: '0.75rem' }}
+                  disabled={busy || awaitingStopRefresh || isIdentityBlocked || externalNeedsDowngrade}
+                  className="h-9 sm:h-8"
+                  style={{ fontSize: '0.75rem' }}
                 >
                   {MONITOR_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
@@ -886,7 +1064,7 @@ export function WorkspacePublishReview({
               isExternal={isExternal}
               isAdmin={isAdmin}
               publicAllowed={publicLinksAllowed}
-              disabled={busy || isIdentityBlocked || externalNeedsDowngrade}
+              disabled={busy || awaitingStopRefresh || isIdentityBlocked || externalNeedsDowngrade}
               isMobile={isMobile}
               visibilityGridTestId="publish-visibility-grid"
               showExternalOwnHint={!externalNeedsDowngrade}
@@ -927,9 +1105,12 @@ export function WorkspacePublishReview({
                 </>
               }
             />
+              </>
+            )}
           </div>
         )}
 
+        {!isModeSwitching && (
         <div
           className="flex flex-col rounded-lg border divide-y"
           style={{ borderColor: 'var(--color-border-muted)', backgroundColor: 'var(--color-bg-card)' }}
@@ -1007,7 +1188,10 @@ export function WorkspacePublishReview({
           </div>
           )}
         </div>
+        )}
 
+        {!isModeSwitching && (
+          <>
         <LinkRuleNote note={standing.note} />
 
         {!unshareOnly && latestSeq > 0 && <VersionList artifactId={artifact?.artifact_id} />}
@@ -1099,9 +1283,11 @@ export function WorkspacePublishReview({
           />
         </label>
         )}
+          </>
+        )}
 
         <div className="flex items-center justify-between gap-3 pt-1">
-          {!unshareOnly && activeShare && href && identity.status === 'ready' && !identity.isConfirming && identity.canActAsOwner && !isExternal ? (
+          {!unshareOnly && !isModeSwitching && activeShare && href && identity.status === 'ready' && !identity.isConfirming && identity.canActAsOwner && !isExternal ? (
             <a
               href={href}
               target="_blank"
@@ -1123,11 +1309,18 @@ export function WorkspacePublishReview({
             <Button variant="outline" size="sm" onClick={close} disabled={busy}>
               {t('common.close')}
             </Button>
-            {!unshareOnly && !blocked && (
-            <Button size="sm" className="gap-1.5" onClick={send} disabled={!canPublish}>
-              {publishingMonitor && <Loader size={14} style={{ color: 'inherit' }} />}
-              {monitorPublished ? t('publish:update') : t('publish:publish')}
-            </Button>
+            {isModeSwitching ? (
+              <Button size="sm" className="gap-1.5" onClick={() => void executeSwitchShareMode()} disabled={!canSwitchMode}>
+                {switchingMode && <Loader size={14} style={{ color: 'inherit' }} />}
+                {effectiveAsDashboard
+                  ? t('monitors:dialog.switchToDashboard')
+                  : t('monitors:dialog.switchToRegularShare')}
+              </Button>
+            ) : !unshareOnly && !blocked && (
+              <Button size="sm" className="gap-1.5" onClick={send} disabled={!canPublish}>
+                {publishingMonitor && <Loader size={14} style={{ color: 'inherit' }} />}
+                {monitorPublished ? t('publish:update') : t('publish:publish')}
+              </Button>
             )}
           </div>
         </div>

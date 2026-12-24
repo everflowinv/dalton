@@ -148,7 +148,8 @@ function Layer({
   store, tabId, workspaceId, target, bridge, view, active, ui, modeHint, touchHint, insets, pickWords, holdsWords, beforeSave, fileSha, keepSpotClear = true, openOther,
 }: CommentLayerProps & { store: CommentStore }): React.ReactElement {
   const { t } = useTranslation();
-  const { readOnly, shows } = useCommentSurface();
+  // DALTON-HOOK(shared-file-comments): read defaultForAgent from surface
+  const { readOnly, shows, defaultForAgent } = useCommentSurface();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const size = useContentSize(root);
   const narrow = size.width > 0 && size.width < NARROW;
@@ -190,13 +191,16 @@ function Layer({
   const place = { workspaceId, kind: store.drafts ? `${store.drafts}:${held.kind}` : held.kind, path: docPath };
   // Words picked in comment mode stay selected in a page that cannot mark
   // them, until their draft goes.
-  const { box, dispatch, dispatchBox } = useBoxMachine(() => openingBox({ doc, listOpen, mode }, place, readOnly), {
+  // DALTON-HOOK(shared-file-comments): pass surface defaultForAgent to openingBox
+  const { box, dispatch, dispatchBox } = useBoxMachine(() => openingBox({ doc, listOpen, mode, defaultForAgent }, place, readOnly), {
     openList: () => ui.setList(tabId, true),
     clearSelection: () => bridge.post({ type: 'page:clear-selection' }),
   });
   if (box.doc !== doc) dispatchBox({ type: 'docChanged', doc });
   if (box.listOpen !== listOpen) dispatchBox({ type: 'listShown', open: listOpen, comments });
   if (box.mode !== mode) dispatchBox({ type: 'modeShown', on: mode });
+  // DALTON-HOOK(shared-file-comments): a saved choice that loads or changes becomes the next draft's
+  if (box.defaultForAgent !== (defaultForAgent ?? true)) dispatchBox({ type: 'defaultForAgent', on: defaultForAgent ?? true });
   const { open } = box;
   const boxDraft = open?.kind === 'draft' ? open.draft : null;
   // The comment being written, in its box over the page or waiting in the list.

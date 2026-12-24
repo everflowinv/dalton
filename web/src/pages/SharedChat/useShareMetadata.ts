@@ -118,10 +118,11 @@ export function useShareMetadata(code: string, { asVisitor = false, path = null 
   return {
     data,
     dataUpdatedAt,
+    isFetching, // DALTON-HOOK(monitors): let SharePage wait for fresh metadata before redirecting
     paused,
     refused,
     /** The read failed otherwise, with nothing kept to show. */
-    failed: query.isError && !refused && !paused && (!query.data || staleGate === 'failed'),
+    failed: query.isError && !refused && !paused && (!query.data || staleGate === 'failed' || 'redirect_to' in query.data), // DALTON-HOOK(monitors): never follow a kept redirect after a failed read
     refetch: () => void query.refetch({ cancelRefetch: false }),
   };
 }

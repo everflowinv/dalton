@@ -1,4 +1,5 @@
 {
+  "emptyChatPrompt": "在下方输入消息开始对话",
   "chat": {
     "statusBar": {
       "computer": "电脑：{{name}}",

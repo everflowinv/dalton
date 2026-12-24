@@ -297,25 +297,37 @@ async def agent_output(
     thread_id: str,
     config: RunnableConfig,
     turns: int = 1,
+    # DALTON-HOOK(share-links): optional slicing params when reading /a/, /s/, /shared/, /m/ share links
+    offset_chars: int = 0,
+    max_chars: int = 16_000,
+    comments_offset_chars: int = 0,
     tool_call_id: Annotated[str, InjectedToolCallId] = "",
 ) -> Command:
-    """Read what a thread's agent wrote, in any of the user's workspaces, while it runs or after.
+    """Read what a thread's agent wrote, in any of the user's workspaces, while it runs or after. When the user sends a site share link (/a/<code>, /s/<code>, /shared/<code>, /m/<slug>, or /monitors/<slug>), pass it as thread_id to read it.
 
     Args:
-        thread_id: The thread to read, by handle or thread id.
+        thread_id: The thread to read, by handle, thread id, or a site share link.
         turns: How many of the most-recent turns to return. Default 1 (only the
             latest turn's output). Pass a larger N for the last N turns, or 0
             for recent history (up to the 50 most recent turns); multiple turns
             are separated by '---'. A turn still streaming returns only that
             live turn.
+        offset_chars: For a share link, where the body starts, in characters (default 0). When truncated is true, pass the returned next_offset_chars to read on.
+        max_chars: For a share link, maximum body characters to return (default 16000).
+        comments_offset_chars: For a share link with comments, where the comments start, in characters (default 0). When comments_truncated is true, pass the returned comments_next_offset_chars to read on.
 
     Returns:
-        The agent's reply text, not its tool calls, each run under a line with its start time, how it ended and whether it was a report-back, and whether the thread is still running.
+        The agent's reply text, not its tool calls, each run under a line with its start time, how it ended and whether it was a report-back, and whether the thread is still running. For a share link, returns the share-page view (published file version and comments when allowed, or redacted conversation text with links to its files, /s/<code>?path=…, which this tool also reads).
     """
     configurable = config.get("configurable", {})
     user_id = configurable.get("user_id")
     if not user_id:
         return error_command("user_id not found in config", tool_call_id)
+
+    # DALTON-HOOK(share-links): handle site share links (/a/, /s/, /shared/, /m/, /monitors/) through the single Dalton reader
+    from src.dalton.shared_link_reader import try_read_share_link_command
+    if (share_cmd := await try_read_share_link_command(thread_id, user_id=user_id, offset_chars=offset_chars, max_chars=max_chars, comments_offset_chars=comments_offset_chars, tool_call_id=tool_call_id)) is not None:
+        return share_cmd
 
     # DALTON-HOOK(short-thread-links): resolve thread handle/UUID and retain authorized handle.
     if isinstance(resolved := await resolve_thread_ref_with_handle(user_id, thread_id, tool_call_id), Command):

@@ -41,7 +41,8 @@ export function useCommentLook(comment: ArtifactComment): CommentLook {
   const run = useThreadFlags(comment.thread_id ?? '');
   // A store's own calls reach no agent and keep no send: anyone answers it.
   if ('calls' in layer) {
-    return { state: pinState(comment), working: false, reached: false, canReply: true, pending: false, refusal: null, needsRetry: false };
+    // DALTON-HOOK(shared-file-comments): read optional working(comment) from calls-backed stores
+    return { state: pinState(comment), working: layer.calls.working?.(comment) ?? false, reached: false, canReply: true, pending: false, refusal: null, needsRetry: false };
   }
   const running = run.isRunning || layer.runningFor(comment);
   return describeComment(comment, layer.actions.sendState(comment), running, !running && run.status === 'failed');

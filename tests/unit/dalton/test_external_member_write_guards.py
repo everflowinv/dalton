@@ -80,10 +80,17 @@ COMMENT_ID = "55555555-5555-5555-5555-555555555555"
 @pytest.fixture(autouse=True)
 def _no_drive_link(monkeypatch: pytest.MonkeyPatch) -> None:
     """These records are workspace files: none is a Drive file's link."""
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
     monkeypatch.setattr(
         artifacts_db,
         "find_drive_link",
         create_autospec(artifacts_db.find_drive_link, return_value=None),
+    )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_shared_document_by_artifact_id",
+        create_autospec(shared_doc_service.get_shared_document_by_artifact_id, return_value=None),
     )
 
 
@@ -1103,6 +1110,8 @@ async def test_atomic_unshare_locks_share_links_then_monitors_and_downgrades_pub
         if "FROM dalton_monitors" in sql and "FOR UPDATE" in sql:
             lock_order.append("lock_dalton_monitors")
             cur._row = {"monitor_id": MONITOR_ID, "visibility": "public"}
+        elif "FROM dalton_shared_documents" in sql:
+            cur._row = None
         elif "UPDATE dalton_monitors" in sql:
             lock_order.append("downgrade_monitor_to_own")
             cur._row = None
@@ -1134,7 +1143,14 @@ async def test_atomic_unshare_locks_share_links_then_monitors_and_downgrades_pub
         lock_order.append(f"unshare_share_links:{user_id}")
         return _make_artifact(shared_at=None, shared_seq=0, revision=2)
 
+    from src.dalton.monitors import shared_documents as shared_doc_service
+
     monkeypatch.setattr(artifacts_records_db, "get_db_connection", _conn_cm)
+    monkeypatch.setattr(
+        shared_doc_service,
+        "get_db_connection",
+        create_autospec(shared_doc_service.get_db_connection, side_effect=_conn_cm),
+    )
     monkeypatch.setattr(
         artifacts_records_db,
         "lock_owned",

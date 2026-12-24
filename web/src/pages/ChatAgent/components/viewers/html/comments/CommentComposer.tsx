@@ -9,6 +9,7 @@ import { Disclosure } from '@/components/ui/Disclosure';
 import { usePreferences } from '@/hooks/usePreferences';
 import { readCommentEnter } from '@/lib/artifactPreferences';
 import { clientOs } from '@/lib/clientOs';
+import { useReplyTick } from '@/lib/dalton/useReplyTick'; // DALTON-HOOK(shared-file-comments)
 import { cn } from '@/lib/utils';
 import { CommentField, FieldFrame } from './CommentField';
 import { FieldFocus } from './fieldFocus';
@@ -79,6 +80,10 @@ interface CommentComposerProps {
   /** Resolves once the words are kept; a rejection is shown under the box. */
   onSubmit: (route: CommentIntent) => Promise<void>;
   mode: ComposerMode;
+  /** DALTON-HOOK(shared-file-comments): the words can only stay here, so "For the agent" is not offered. */
+  noteOnly?: boolean;
+  /** DALTON-HOOK(shared-file-comments): what the button says while the agent is not asked, where others read the comment. */
+  noteLabel?: string;
 }
 
 /**
@@ -168,13 +173,15 @@ export function DiscardQuestion({ mode, buttonSize, fieldRef }: {
  * Unticking "For the agent" keeps the words on the page as a note.
  */
 export function CommentComposer({
-  value, onChange, placeholder, canQueue, canSend, onSubmit, mode,
+  value, onChange, placeholder, canQueue, canSend, onSubmit, mode, noteOnly = false, noteLabel,
 }: CommentComposerProps): React.ReactElement {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const { busy, failed, run } = useSubmitting();
-  const [ownTick, setOwnTick] = useState(true);
+  // DALTON-HOOK(shared-file-comments): a reply's box follows the surface default until ticked or unticked here
+  const surface = useCommentSurface();
+  const reply = useReplyTick(surface.defaultForAgent);
   const drafting = mode.kind === 'reply' ? null : mode;
   const over = mode.kind === 'over' ? mode : null;
   // A field under a card, or in the list's draft card, rather than the box itself.
@@ -182,11 +189,11 @@ export function CommentComposer({
   const autoFocus = drafting?.takesFocus ?? false;
   const confirmDiscard = drafting?.confirmDiscard ?? false;
   useComposerFocus({ mode, rootRef, fieldRef });
-  const forAgent = drafting ? drafting.forAgent : ownTick;
-  const setForAgent = drafting ? drafting.onForAgentChange : setOwnTick;
+  const forAgent = !noteOnly && (drafting ? drafting.forAgent : reply.tick); // DALTON-HOOK(shared-file-comments)
+  const setForAgent = drafting ? drafting.onForAgentChange : reply.setTick; // DALTON-HOOK(shared-file-comments)
   const head = over?.head;
   const empty = !value.trim();
-  const enter = enterFor(useCommentSurface(), readCommentEnter(usePreferences().preferences));
+  const enter = enterFor(surface, readCommentEnter(usePreferences().preferences));
   // A queue does not take the filled button's place while the pointer is on
   // the buttons. In a new chat the filled button is Send now; the first send
   // makes the thread, after which the same place says Add to queue, and a
@@ -205,7 +212,10 @@ export function CommentComposer({
   // Held, not hidden, while the destination is read: it comes in a moment.
   const held = (route: CommentIntent) => empty || busy || (route !== 'note' && !canSend);
   const submit = (route: CommentIntent) => {
-    if (!held(route)) void run(() => onSubmit(route));
+    if (!held(route)) void run(async () => {
+      await onSubmit(route);
+      reply.onSent(); // DALTON-HOOK(shared-file-comments)
+    });
   };
 
   const quiet = layout.quiet;
@@ -217,7 +227,7 @@ export function CommentComposer({
       <CommentField
         ref={fieldRef}
         value={value}
-        onChange={onChange}
+        onChange={(words) => { reply.onWords(words); onChange(words); }} // DALTON-HOOK(shared-file-comments)
         onEnter={(enter) => submit(enter === 'mod' ? layout.modEnter : layout.primary)}
         held={busy}
         inline={embedded}
@@ -226,7 +236,8 @@ export function CommentComposer({
         autoFocus={autoFocus}
         data-page-draft={autoFocus || undefined}
       />
-      {drafting && (
+      {/* DALTON-HOOK(shared-file-comments): do not mount destination disclosure when destination is absent */}
+      {drafting && Boolean(drafting.destination) && (
         <Disclosure open={forAgent && !confirmDiscard}>
           <FieldFocus value={() => fieldRef.current?.focus({ preventScroll: true })}>
             <div className="pt-0.5">{drafting.destination}</div>
@@ -246,14 +257,17 @@ export function CommentComposer({
           <DiscardQuestion mode={drafting} buttonSize={buttonSize} fieldRef={fieldRef} />
         ) : (
           <>
-            <CheckboxChoice
-              checked={forAgent}
-              onCheckedChange={setForAgent}
-              className="mr-auto shrink-0 items-center gap-[7px] rounded-sm text-xs whitespace-nowrap select-none"
-              style={{ color: 'var(--color-text-primary)' }}
-            >
-              {t('pageViewer:comments.forAgent')}
-            </CheckboxChoice>
+            {/* DALTON-HOOK(shared-file-comments): not offered where the words can only stay here */}
+            {!noteOnly && (
+              <CheckboxChoice
+                checked={forAgent}
+                onCheckedChange={setForAgent}
+                className="mr-auto shrink-0 items-center gap-[7px] rounded-sm text-xs whitespace-nowrap select-none"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                {t('pageViewer:comments.forAgent')}
+              </CheckboxChoice>
+            )}
             <span
               className="ml-auto flex shrink-0 items-center gap-1"
               onPointerEnter={() => setPointedQueue(canQueue)}
@@ -293,7 +307,7 @@ export function CommentComposer({
                 <InPlaceSwap
                   swapped={layout.primary !== tickedPrimary}
                   from={t(INTENT_LABEL[tickedPrimary])}
-                  to={t(INTENT_LABEL[untickedPrimary])}
+                  to={noteLabel ?? t(INTENT_LABEL[untickedPrimary])} // DALTON-HOOK(shared-file-comments)
                   className="justify-items-center"
                 />
                 <span aria-hidden className="text-[11px] opacity-60 pointer-coarse:hidden">↵</span>

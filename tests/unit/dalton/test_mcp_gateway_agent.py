@@ -523,7 +523,7 @@ class TestExternalAccountIsolation:
         get_doc_mock = create_autospec(
             agent_tools.shared_documents.get_shared_document_by_artifact_id,
             spec_set=True,
-            return_value=members_own_doc,
+            side_effect=lambda aid: members_own_doc if aid == "art-members-own-1" else None,
         )
         can_view_doc_mock = create_autospec(
             agent_tools.shared_documents.can_view_shared_document,

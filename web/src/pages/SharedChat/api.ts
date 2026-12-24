@@ -53,6 +53,8 @@ interface SharedFileFields {
   path: string;
   /** The serve prefix the page loads the file (and what it references) under. */
   frame_base: string;
+  /** DALTON-HOOK(monitors): target dashboard path when an HTML `/a/<code>` is governed by an active monitor. */
+  redirect_to?: string;
 }
 
 /** What everyone but the owner is answered: the latest version, read only. */

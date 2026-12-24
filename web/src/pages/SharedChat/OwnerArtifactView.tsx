@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query'; // DALTON-HOOK(monitors)
 import { FileDown, Link2, Link2Off, MoreHorizontal, RefreshCw } from 'lucide-react'; // DALTON-HOOK(mobile-web)
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
@@ -12,12 +11,11 @@ import {
 } from '@/components/ui/dropdown-menu'; // DALTON-HOOK(mobile-web)
 import { toast } from '@/components/ui/use-toast';
 import { useOwnerArtifactAccess } from '@/lib/dalton/useCanCommentInOwnWorkspace'; // DALTON-HOOK(external-share-guard)
+import { useDaltonArtifactUnshareVisible } from '@/lib/dalton/headerUnshare'; // DALTON-HOOK(monitors)
 import { useEnsureArtifact } from '@/hooks/useArtifact';
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
-import { queryKeys } from '@/lib/queryKeys'; // DALTON-HOOK(monitors)
 import { targetFor } from '@/lib/artifactTarget';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
-import { getMonitorByArtifact, type MonitorSummary } from '@/pages/Monitors/api'; // DALTON-HOOK(monitors)
 import PublishDialog from '../ChatAgent/components/PublishDialog';
 import { FileBotChip } from '../ChatAgent/components/filePanel/FileBotChip';
 import {
@@ -104,18 +102,11 @@ export default function OwnerArtifactView({ code, metadata }: {
     workspaceId, path: canUseOwnerComments ? path : null, threadId: null, readAt: openedAt, onAnswer: () => void readWorkspaceFile(workspaceId, path).catch(() => {}).then(reload),
   });
   const artifactId = versionView.record?.artifact_id ?? metadata.artifact_id ?? '';
-  const { data: existingMonitor } = useQuery<MonitorSummary | null>({
-    queryKey: queryKeys.daltonMonitors.byArtifact(artifactId),
-    queryFn: () => getMonitorByArtifact(artifactId),
-    enabled: Boolean(artifactId),
-    staleTime: 30_000,
-    retry: false,
-  });
   const isArtifactShared = versionView.record
     ? Boolean(versionView.record.shared)
     : Boolean(metadata.shared);
-  const hasPublicMonitor = existingMonitor?.visibility === 'public';
-  const canShowUnshareOnly = isArtifactShared || hasPublicMonitor;
+  // DALTON-HOOK(monitors): reuse headerUnshare's doc ?? monitor precedence for Stop sharing
+  const canShowUnshareOnly = useDaltonArtifactUnshareVisible({ artifactId, isHtml: true, isArtifactShared });
   const ensureArtifact = useEnsureArtifact();
 
   // No panel on this page, so a linked file opens on its own, as a link does:

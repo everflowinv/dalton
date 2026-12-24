@@ -83,7 +83,7 @@ describe('sharing a Drive file', () => {
         <DriveShareDialog open target={target} onClose={vi.fn()} />
       </DriveContext>,
     );
-    const publish = await screen.findByRole('button', { name: 'Publish' });
+    const publish = await screen.findByRole('button', { name: 'Share' }); // DALTON-HOOK(monitors)
     await waitFor(() => expect(publish).toBeEnabled());
     expect(screen.queryByTestId(`drive-shared-marker-${ENTRY}`)).toBeNull();
     await userEvent.click(publish);

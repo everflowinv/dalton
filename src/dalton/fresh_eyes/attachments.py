@@ -37,6 +37,7 @@ from src.server.models.chat_attachment import (
 from src.server.utils.multimodal_context import (
     INLINE_UNSAVED_PDF_MAX_BYTES,
     inject_multimodal_context,
+    pdf_page_count,
 )
 from src.utils.storage import get_bytes
 
@@ -250,12 +251,59 @@ async def _read_ref_bytes(ref: Mapping[str, Any], user_id: str, max_bytes: int) 
     raise HTTPException(status_code=400, detail=f"这份附件无法带入：{name}")
 
 
-def _max_bytes_for_kind(kind: str) -> int:
+def max_bytes_for_kind(kind: str) -> int:
     if kind == "pdf":
         return INLINE_UNSAVED_PDF_MAX_BYTES
     if kind == "image":
         return NATIVE_MAX_BYTES
     return TEXT_MAX_BYTES
+
+
+def build_native_attachment(
+    kind: str,
+    name: str,
+    mime_type: str,
+    raw: bytes,
+    *,
+    effective_model: str | None = None,
+    config: Any = None,
+) -> TurnAttachment:
+    """Validate native image/PDF bytes and return a ``TurnAttachment`` (with PDF page count)."""
+    if kind == "image":
+        accepted_images = (
+            _accepted_images(effective_model, config)
+            if (effective_model or config)
+            else frozenset()
+        )
+        if accepted_images and not usable_image(raw, accepted_images):
+            raise HTTPException(
+                status_code=400, detail=f"所选模型不支持图片附件：{name}"
+            )
+        if effective_model and is_claude_code_model(effective_model):
+            # That path has no conversion step, so only the common formats go through.
+            try:
+                mime_type = identify_image(raw)
+            except UnreadableImage as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"所选模型不支持图片附件：{name}"
+                ) from exc
+        return TurnAttachment(
+            name=name,
+            mime_type=mime_type,
+            size=len(raw),
+            source=InlineSource(raw),
+            route="native",
+        )
+    if kind == "pdf":
+        return TurnAttachment(
+            name=name,
+            mime_type=mime_type,
+            size=len(raw),
+            source=InlineSource(raw),
+            route="native",
+            pages=pdf_page_count(raw),
+        )
+    raise HTTPException(status_code=400, detail=f"这份附件无法带入：{name}")
 
 
 async def build_user_message_with_attachments(
@@ -270,9 +318,6 @@ async def build_user_message_with_attachments(
     if not attachment_refs:
         return {"role": "user", "content": str(question)}
 
-    accepted_images = (
-        _accepted_images(effective_model, config) if (effective_model or config) else frozenset()
-    )
     text_sections: list[str] = [str(question)]
     native_atts: list[TurnAttachment] = []
 
@@ -280,7 +325,7 @@ async def build_user_message_with_attachments(
         kind = str(ref.get("kind") or "unsupported")
         name = str(ref.get("name") or "file")
         mime_type = str(ref.get("mime_type") or "application/octet-stream")
-        cap = _max_bytes_for_kind(kind)
+        cap = max_bytes_for_kind(kind)
         raw = await _read_ref_bytes(ref, user_id, cap)
         if len(raw) > cap:
             raise HTTPException(status_code=400, detail=f"这份附件无法带入：{name}")
@@ -293,36 +338,16 @@ async def build_user_message_with_attachments(
                     status_code=400, detail=f"这份附件无法带入：{name}"
                 ) from exc
             text_sections.append(f"[Attached file: {name}]\n{decoded}")
-        elif kind == "image":
-            if accepted_images and not usable_image(raw, accepted_images):
-                raise HTTPException(
-                    status_code=400, detail=f"所选模型不支持图片附件：{name}"
-                )
-            if effective_model and is_claude_code_model(effective_model):
-                # That path has no conversion step, so only the common formats go through.
-                try:
-                    mime_type = identify_image(raw)
-                except UnreadableImage as exc:
-                    raise HTTPException(
-                        status_code=400, detail=f"所选模型不支持图片附件：{name}"
-                    ) from exc
+        elif kind in ("image", "pdf"):
             native_atts.append(
-                TurnAttachment(
-                    name=name,
-                    mime_type=mime_type,
-                    size=len(raw),
-                    source=InlineSource(raw),
-                    route="native",
-                )
-            )
-        elif kind == "pdf":
-            native_atts.append(
-                TurnAttachment(
-                    name=name,
-                    mime_type=mime_type,
-                    size=len(raw),
-                    source=InlineSource(raw),
-                    route="native",
+                await asyncio.to_thread(
+                    build_native_attachment,
+                    kind,
+                    name,
+                    mime_type,
+                    raw,
+                    effective_model=effective_model,
+                    config=config,
                 )
             )
         else:

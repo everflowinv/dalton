@@ -219,6 +219,11 @@ async def test_non_html_files_rejected_by_monitor_publish_and_hidden_from_monito
             return_value=[html_mon, legacy_md_mon, data_job_mon],
         ),
     )
+    monkeypatch.setattr(
+        shared_doc_service,
+        "list_all_shared_documents",
+        create_autospec(shared_doc_service.list_all_shared_documents, return_value=[]),
+    )
 
     app = _build_app("colleague-1")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
@@ -1431,12 +1436,12 @@ async def test_superseded_legacy_monitor_blocks_excluded_admin_read_republish_an
     delete_tx_spy.assert_not_called()
     commit_ver_spy.assert_not_called()
 
-    # 2) New doc owner (owner-a) can still inspect legacy history read-only (can_manage=False),
+    # 2) Superseded monitor redirects authorized owner to /a/<code>,
     #    while old monitor write/delete endpoints remain blocked.
     history_detail = await monitor_service.get_monitor_detail(
         "legacy-migrated-md", viewer_id="owner-a"
     )
-    assert history_detail["monitor"]["can_manage"] is False
+    assert history_detail == {"redirect_to": f"/a/{new_doc.artifact_code}"}
     with pytest.raises(HTTPException) as exc_owner_del:
         await monitor_service.delete_monitor_by_slug("legacy-migrated-md", caller_id="owner-a")
     assert exc_owner_del.value.status_code == 403

@@ -333,6 +333,7 @@ class ProvenanceMiddleware(AgentMiddleware):
             "x_search": self._extract_web_search,  # DALTON-HOOK(x-search-openclaw)
             "WebFetch": self._extract_web_fetch,
             "colleague_workspace": self._extract_colleague_workspace,  # DALTON-HOOK(colleague-access)
+            "agent_output": self._extract_colleague_workspace,  # DALTON-HOOK(share-links)
             "Read": self._extract_file_read,
             # Glob is pure path enumeration (a directory listing), not data the
             # analysis rests on, so it is intentionally NOT tracked. Read (content
@@ -747,16 +748,29 @@ class ProvenanceMiddleware(AgentMiddleware):
         if not isinstance(payload, dict) or payload.get("success") is not True:
             return
         args = request.tool_call.get("args") or {}
-        action = str(args.get("action") or "").strip().lower()
-        if action not in ("read_file", "copy_file", "read_thread"):
+        # DALTON-HOOK(share-links): share-link reads from both colleague_workspace and agent_output carry share_kind
+        source_type = detail = provider = "colleague_workspace"
+        if payload.get("share_kind"):
+            identifier = str(payload.get("url") or args.get("link") or args.get("thread_id") or "")
+            title = str(payload.get("title") or identifier or "share_link")
+            summary_obj: Any = payload.get("content") or ""
+            source_type = provider = "share_link"
+            detail = str(payload.get("share_kind") or "share_link")
+        elif (action := str(args.get("action") or "").strip().lower()) not in (
+            "read_file",
+            "copy_file",
+            "read_thread",
+        ):
             return
-        if action == "read_file":
+        elif action == "read_file":
+            detail = action
             ws_id = str(payload.get("workspace_id") or args.get("workspace_id") or "")
             path = str(payload.get("path") or args.get("path") or "")
             identifier = f"colleague_workspace:{ws_id}/{path}" if ws_id else path
             title = path or ws_id or "colleague_workspace"
-            summary_obj: Any = payload.get("content") or ""
+            summary_obj = payload.get("content") or ""
         elif action == "copy_file":
+            detail = action
             src = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             src_ws = str(src.get("workspace_id") or args.get("workspace_id") or "")
             src_path = str(src.get("path") or args.get("path") or "")
@@ -768,6 +782,7 @@ class ProvenanceMiddleware(AgentMiddleware):
                 "size": payload.get("size"),
             }
         else:
+            detail = action
             tid = str(payload.get("thread_id") or args.get("thread_id") or "")
             identifier = f"colleague_thread:{tid}" if tid else "colleague_thread"
             title = f"thread:{tid}" if tid else "colleague_thread"
@@ -781,12 +796,12 @@ class ProvenanceMiddleware(AgentMiddleware):
         sha256, size, snippet, body = fingerprint_result_with_body(summary_obj)
         yield ProvenanceSource(
             record_id=new_record_id(),
-            source_type="colleague_workspace",
+            source_type=source_type,
             identifier=identifier,
             timestamp=now_iso(),
             title=title,
-            detail=action,
-            provider="colleague_workspace",
+            detail=detail,
+            provider=provider,
             tool_call_id=request.tool_call.get("id"),
             args=redact_args(args),
             result_sha256=sha256,

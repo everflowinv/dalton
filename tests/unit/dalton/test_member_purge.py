@@ -536,6 +536,15 @@ class FakePurgeDB:
                         cur.rowcount = 1
                     return cur
 
+                # --- shared file comment name snapshots ---
+                if sql.startswith(
+                    "UPDATE dalton_shared_file_comments SET created_by_name = NULL"
+                ) or sql.startswith(
+                    "UPDATE dalton_shared_file_comment_messages SET written_by_name = NULL"
+                ):
+                    cur.rowcount = 0
+                    return cur
+
                 raise AssertionError(f"Unexpected SQL in FakePurgeDB: {sql}")
 
             @asynccontextmanager

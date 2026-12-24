@@ -95,7 +95,7 @@ from src.server.preview_proxy.artifacts import (
     _headers,
     _valid_path,
 )
-from src.server.preview_proxy.page_bridge import bridge_for, is_html as _is_html, with_bridge
+from src.server.preview_proxy.page_bridge import Inject, bridge_for, is_html as _is_html, with_bridge
 from src.server.services.artifacts import snapshot as artifact_snapshot
 from src.server.services.artifacts.manifest import REASON_LOADED
 from src.server.services.artifacts.reader import ReadMode, Reader
@@ -306,13 +306,8 @@ def _extract_publish_failure_message(exc: Exception) -> str:
 
 
 async def _get_superseded_shared_document(monitor: MonitorRecord) -> Any | None:
-    """Return the governing ``SharedDocumentRecord`` when a legacy non-HTML monitor was taken over."""
-    entry_path = getattr(monitor, "entry_path", None)
-    if (
-        getattr(monitor, "source_kind", None) != "workspace"
-        or not entry_path
-        or is_html_entry_path(entry_path)
-    ):
+    """Return the governing ``SharedDocumentRecord`` when a workspace monitor is superseded."""
+    if getattr(monitor, "source_kind", None) != "workspace":
         return None
     from src.dalton.monitors import shared_documents
 
@@ -325,7 +320,6 @@ async def _build_monitor_detail_payload(
     monitor: MonitorRecord,
     *,
     viewer_id: str,
-    read_only: bool = False,
 ) -> dict[str, Any]:
     versions = await monitor_db.list_monitor_versions(
         monitor.monitor_id,
@@ -336,7 +330,7 @@ async def _build_monitor_detail_payload(
         monitor.monitor_id, viewer_id, monitor.acl_revision
     )
     tier = await get_user_tier(viewer_id)
-    can_manage = False if read_only else _can_manage_monitor(monitor, viewer_id, tier)
+    can_manage = _can_manage_monitor(monitor, viewer_id, tier)
     return {
         "monitor": serialize_monitor(monitor, can_manage=can_manage),
         "versions": [
@@ -443,13 +437,24 @@ async def get_public_monitor_detail(
             "expires_in": 0,
         }
 
+    if monitor is None or not is_monitor_capability_enabled(monitor):
+        raise HTTPException(status_code=404, detail="监控面板不存在")
+    superseded = await _get_superseded_shared_document(monitor)
+    if superseded is not None:
+        from src.server.database.share_codes import share_path
+
+        if (
+            superseded.visibility != "public"
+            or superseded.published_seq <= 0
+            or not superseded.artifact_code
+            or await is_owner_hidden_by_member_removal(superseded.owner_user_id)
+        ):
+            raise HTTPException(status_code=404, detail="监控面板不存在")
+        return {"redirect_to": share_path(superseded.artifact_code)}
     if (
-        monitor is None
-        or monitor.visibility != "public"
-        or not is_monitor_capability_enabled(monitor)
+        monitor.visibility != "public"
         or await is_owner_hidden_by_member_removal(monitor.owner_user_id)
         or monitor.effective_seq <= 0
-        or await _get_superseded_shared_document(monitor) is not None
     ):
         raise HTTPException(status_code=404, detail="监控面板不存在")
     serialized = serialize_monitor(monitor, can_manage=False)
@@ -552,10 +557,16 @@ def serialize_monitor(monitor: MonitorRecord, *, can_manage: bool = False) -> di
 
 
 async def list_monitors_for_user(user_id: str) -> list[dict[str, Any]]:
+    from src.dalton.monitors import shared_documents
+
     tier = await get_user_tier(user_id)
     rows = await monitor_db.list_all_monitors()
+    docs = await shared_documents.list_all_shared_documents()
+    superseded_artifacts = {doc.artifact_id for doc in docs}
     visible: list[dict[str, Any]] = []
     for m in rows:
+        if m.source_kind == "workspace" and m.artifact_id in superseded_artifacts:
+            continue
         if not is_monitor_panel_entry(m):
             continue
         if await can_view_monitor(m, user_id):
@@ -586,14 +597,19 @@ async def get_monitor_detail(slug: str, *, viewer_id: str) -> dict[str, Any]:
     require_monitor_capability(monitor)
     superseded = await _get_superseded_shared_document(monitor)
     if superseded is not None:
-        if str(viewer_id or "").strip() != superseded.owner_user_id:
+        from src.dalton.monitors import shared_documents
+        from src.server.database.share_codes import share_path
+
+        if str(viewer_id or "").strip() != superseded.owner_user_id and not await shared_documents.can_view_shared_document(
+            superseded, viewer_id
+        ):
             raise HTTPException(
                 status_code=403,
                 detail="该文档已由分享文档接管，无权通过旧监控入口查看",
             )
-        return await _build_monitor_detail_payload(
-            monitor, viewer_id=viewer_id, read_only=True
-        )
+        if not superseded.artifact_code:
+            raise HTTPException(status_code=404, detail="监控面板不存在")
+        return {"redirect_to": share_path(superseded.artifact_code)}
     await require_monitor_view(monitor, viewer_id)
     return await _build_monitor_detail_payload(monitor, viewer_id=viewer_id)
 
@@ -620,13 +636,11 @@ async def mint_grant_for_monitor(slug: str, *, viewer_id: str) -> dict[str, Any]
     require_monitor_capability(monitor)
     superseded = await _get_superseded_shared_document(monitor)
     if superseded is not None:
-        if str(viewer_id or "").strip() != superseded.owner_user_id:
-            raise HTTPException(
-                status_code=403,
-                detail="该文档已由分享文档接管，无权领取旧监控读取授权",
-            )
-    else:
-        await require_monitor_view(monitor, viewer_id)
+        raise HTTPException(
+            status_code=403,
+            detail="该文档已由分享文档接管，无权领取旧监控读取授权",
+        )
+    await require_monitor_view(monitor, viewer_id)
     grant = await mint_monitor_grant(
         monitor.monitor_id, viewer_id, monitor.acl_revision
     )
@@ -679,6 +693,13 @@ async def publish_workspace_monitor(
             shown.check(artifact)
         except SharingChanged as exc:
             raise _translate_snapshot_error(exc) from None
+    from src.dalton.monitors import shared_documents
+
+    if await shared_documents.get_shared_document_by_artifact_id(artifact.artifact_id) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=monitor_db.SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL,
+        )
     existing = await monitor_db.get_monitor_by_artifact_id(artifact.artifact_id)
     is_downgrade_only = (
         existing is not None
@@ -2707,12 +2728,10 @@ async def _authorize_grant(grant_token: str) -> tuple[MonitorRecord, str]:
 
     superseded = await _get_superseded_shared_document(monitor)
     if superseded is not None:
-        if str(verified.user_id or "").strip() != superseded.owner_user_id:
-            raise HTTPException(
-                status_code=403,
-                detail="该文档已由分享文档接管，旧监控授权已失效",
-            )
-        return monitor, verified.user_id
+        raise HTTPException(
+            status_code=403,
+            detail="该文档已由分享文档接管，旧监控授权已失效",
+        )
 
     await require_monitor_view(monitor, verified.user_id)
     return monitor, verified.user_id
@@ -2725,6 +2744,7 @@ async def _serve_artifact_version_file(
     *,
     if_none_match: str | None = None,
     head: bool = False,
+    bridge_variant: Inject = "view",
 ) -> ServedArtifactFile:
     stored = await artifacts_db.get_version_file(artifact_id, seq, path)
     if stored is None:
@@ -2732,7 +2752,7 @@ async def _serve_artifact_version_file(
 
     content_type = _content_type(stored.content_type)
     bridged = _is_html(content_type) and _charset_is_utf8(content_type)
-    bridge = bridge_for("view")
+    bridge = bridge_for(bridge_variant)
     etag = f"{stored.sha256}-{bridge.digest}" if bridged else stored.sha256
     headers = _headers(
         content_type,

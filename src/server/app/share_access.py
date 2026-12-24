@@ -411,11 +411,11 @@ async def resolve_link(token: str, *, user_id: str | None = None) -> LinkAccess 
     if link is None:
         return None
     if user_id is None and not link.shared:
-        # DALTON-HOOK(monitors): prompt sign-in for colleague/team shared non-HTML documents of a workspace
+        # DALTON-HOOK(monitors): prompt sign-in for colleague/team shared documents of a workspace
         if link.workspace_id is not None:
             from src.dalton.monitors.shared_documents import authorize_unshared_link_via_dalton_document
 
-            await authorize_unshared_link_via_dalton_document(link.artifact_id, None, path=link.path)
+            await authorize_unshared_link_via_dalton_document(link.artifact_id, None)
         # No viewer whose ownership could open it, so no workspace read.
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     if link.kind == KIND_DRIVE:
@@ -426,12 +426,6 @@ async def resolve_link(token: str, *, user_id: str | None = None) -> LinkAccess 
     owner_id = workspace.get("user_id")
     if user_id is not None and owner_id == user_id:
         return LinkAccess(link, owner=True)
-    if not link.shared:
-        # DALTON-HOOK(monitors): admit signed-in viewers authorized by Dalton shared-document ACL
-        from src.dalton.monitors.shared_documents import authorize_unshared_link_via_dalton_document
-
-        if await authorize_unshared_link_via_dalton_document(link.artifact_id, user_id, path=link.path):
-            return LinkAccess(link, owner=False, member=True)
     place = unknown = None
     if user_id is not None and link.kind == KIND_FILE:
         inside = await verdict(workspace_access(workspace, user_id))
@@ -439,6 +433,11 @@ async def resolve_link(token: str, *, user_id: str | None = None) -> LinkAccess 
             place = WorkspaceAt(link.workspace_id, link.path or "", workspace.get("name"))
         elif inside == "unknown":
             unknown = AccountUnknown()
+    # DALTON-HOOK(monitors): admit signed-in viewers authorized by Dalton shared-document ACL, reusing place
+    if not link.shared:
+        from src.dalton.monitors.shared_documents import authorize_unshared_link_via_dalton_document
+        if await authorize_unshared_link_via_dalton_document(link.artifact_id, user_id):
+            return LinkAccess(link, owner=False, member=True, place=place)
     return await _opened(link, owner_id, user_id, place, unknown)
 
 

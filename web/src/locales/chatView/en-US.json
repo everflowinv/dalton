@@ -1,4 +1,5 @@
 {
+  "emptyChatPrompt": "Start a conversation by typing a message below",
   "chat": {
     "statusBar": {
       "computer": "Computer: {{name}}",

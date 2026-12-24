@@ -106,10 +106,15 @@ def _spawn_attempt_task(**kwargs: Any) -> None:
     task.add_done_callback(_LOCAL_RUNS.pop)
 
 
-async def _close_lock_conn(conn: Any, fresh_eyes_id: str | None = None) -> None:
+async def _close_lock_conn(
+    conn: Any,
+    fresh_eyes_id: str | None = None,
+    *,
+    namespace: str = store.FRESH_EYES_LOCK_NAMESPACE,
+) -> None:
     try:
         if fresh_eyes_id is not None:
-            await store.release_session_lock(conn, fresh_eyes_id)
+            await store.release_session_lock(conn, fresh_eyes_id, namespace=namespace)
     except Exception:
         pass
     finally:
@@ -123,11 +128,14 @@ async def _acquire_session_lock_conn(
     fresh_eyes_id: str,
     *,
     retries: int = 1,
+    namespace: str = store.FRESH_EYES_LOCK_NAMESPACE,
 ) -> Any:
     for attempt in range(max(1, retries)):
         conn = await pool.open_session_connection()
         try:
-            if await store.try_acquire_session_lock(conn, fresh_eyes_id):
+            if await store.try_acquire_session_lock(
+                conn, fresh_eyes_id, namespace=namespace
+            ):
                 return conn
         except BaseException:
             await _close_lock_conn(conn)
