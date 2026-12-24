@@ -188,14 +188,13 @@ async def _settled_text(registry, task: BackgroundTask) -> str:
             f"to replay completed dispatches from its journal — do NOT manually "
             f"re-dispatch Task subagents (such as data-prep or dalton-evidence)."
         )
-    return f"**{task.display_id}** ({task.subagent_type}) {label}:\n\n{body}"
+    from src.dalton.subagent_actual_model import format_task_actual_model_tag  # DALTON-HOOK(subagent-actual-model)
+    return f"**{task.display_id}** ({task.subagent_type}){format_task_actual_model_tag(task)} {label}:\n\n{body}"  # DALTON-HOOK(subagent-actual-model)
 
 
-def _archived_reply(task_id: str, text: str) -> str:
-    return (
-        f"**Task-{task_id}** completed (result recovered from the "
-        f"durable archive):\n\n{text}"
-    )
+def _archived_reply(task_id: str, text: str, run: dict | None) -> str:  # DALTON-HOOK(subagent-actual-model)
+    from src.dalton.subagent_actual_model import format_run_actual_model_tag  # DALTON-HOOK(subagent-actual-model)
+    return f"**Task-{task_id}**{format_run_actual_model_tag(run)} completed (result recovered from the durable archive):\n\n{text}"  # DALTON-HOOK(subagent-actual-model)
 
 
 async def _compose_missing_reply(registry, task_id: str, run: dict | None) -> str:
@@ -240,7 +239,7 @@ async def _compose_missing_reply(registry, task_id: str, run: dict | None) -> st
             task_id, str(run["task_run_id"]) if run else None
         )
         if recovered:
-            return _archived_reply(task_id, recovered)
+            return _archived_reply(task_id, recovered, run=run)  # DALTON-HOOK(subagent-actual-model)
         if status == "completed":
             # DALTON-HOOK(dispatch-delivery): a completed run whose result
             # text is gone is not a finished delivery. Read files required at
@@ -303,7 +302,7 @@ async def _compose_missing_reply(registry, task_id: str, run: dict | None) -> st
         task_id, str(run["task_run_id"])
     )
     if archived:
-        return _archived_reply(task_id, archived)
+        return _archived_reply(task_id, archived, run=run)  # DALTON-HOOK(subagent-actual-model)
     failure = run.get("failure") if isinstance(run, dict) else None
     if is_time_limit_stop(failure):
         # The local notice's advice, so it does not hang on which worker

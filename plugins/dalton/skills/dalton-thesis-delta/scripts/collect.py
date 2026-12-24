@@ -369,6 +369,15 @@ def resolve_company_meta(ticker: str, workspace_dir: Path) -> dict[str, Any]:
     return meta
 
 
+_CONSENSUS_CORE_FIELDS = ("earnings_estimate", "revenue_estimate", "eps_trend", "eps_revisions")
+
+
+def _table_status(val: Any) -> str:
+    if isinstance(val, dict) and "error" in val:
+        return "error"
+    return "ok" if val else "empty"
+
+
 def _compute_consensus_status(cons: dict[str, Any]) -> dict[str, Any]:
     """计算一致预期快照的原始 `currency`、`field_status`、`status`（ok|partial|error）与 `ok`。
 
@@ -376,8 +385,7 @@ def _compute_consensus_status(cons: dict[str, Any]) -> dict[str, Any]:
     `ok=False, status='error'`；核心项至少有一项 `ok`，但任一字段缺失/报错或 `implied_model`
     有告警/错误（如非 USD 币种跳过美元隐含模型）时 `ok=True, status='partial'`。
     """
-    core_fields = ("earnings_estimate", "revenue_estimate", "eps_trend", "eps_revisions")
-    base_fields = (*core_fields, "price_targets", "price")
+    base_fields = (*_CONSENSUS_CORE_FIELDS, "price_targets", "price")
     extra_fields = tuple(
         k for k in ("recommendations", "earnings_dates") if k in cons
     )
@@ -389,13 +397,7 @@ def _compute_consensus_status(cons: dict[str, Any]) -> dict[str, Any]:
         if k in existing_fs and existing_fs[k] in ("ok", "empty", "error"):
             field_status[k] = str(existing_fs[k])
             continue
-        val = cons.get(k)
-        if isinstance(val, dict) and "error" in val:
-            field_status[k] = "error"
-        elif val:
-            field_status[k] = "ok"
-        else:
-            field_status[k] = "empty"
+        field_status[k] = _table_status(cons.get(k))
     for k, v in existing_fs.items():
         if k not in field_status and isinstance(v, str):
             field_status[k] = v
@@ -422,7 +424,7 @@ def _compute_consensus_status(cons: dict[str, Any]) -> dict[str, Any]:
             raw_currency = "/".join(currencies_found)
 
     top_err = _extract_non_empty_error(cons)
-    core_ok = any(field_status.get(k) == "ok" for k in core_fields) and not top_err
+    core_ok = any(field_status.get(k) == "ok" for k in _CONSENSUS_CORE_FIELDS) and not top_err
     model = cons.get("implied_model") if isinstance(cons.get("implied_model"), dict) else {}
     complete = (
         core_ok
@@ -453,6 +455,55 @@ def _compute_consensus_status(cons: dict[str, Any]) -> dict[str, Any]:
     return cons
 
 
+def _core_tables_missing(cons: dict[str, Any]) -> bool:
+    return not any(_table_status(cons.get(k)) == "ok" for k in _CONSENSUS_CORE_FIELDS)
+
+
+def _finite_float_equal(a: Any, b: Any) -> bool:
+    try:
+        fa, fb = float(a), float(b)
+    except (TypeError, ValueError):
+        return False
+    if math.isnan(fa) or math.isinf(fa) or math.isnan(fb) or math.isinf(fb):
+        return False
+    return fa == fb
+
+
+def _fetch_consensus_fallback_estimates(ticker: str) -> dict[str, Any] | None:
+    """主源四张核心表全空或全错时，用 connector_transport 的 estimates 路由补一次。"""
+    ct = _load_connector_transport_helper()
+    if ct is None or not callable(getattr(ct, "call_finance_route", None)):
+        return None
+    try:
+        resp = ct.call_finance_route("estimates", "consensus", {"ticker": ticker})
+    except Exception:  # noqa: BLE001 - 备用失败时维持主源缺失状态
+        return None
+    if not isinstance(resp, dict) or resp.get("ok") is not True:
+        return None
+    host = resp.get("data")
+    if not isinstance(host, dict) or host.get("ok") is not True or _extract_non_empty_error(host):
+        return None
+    snap = host.get("data")
+    if not isinstance(snap, dict) or snap.get("ok") is False or _extract_non_empty_error(snap):
+        return None
+    return snap
+
+
+def _apply_consensus_fallback(out: dict[str, Any], fb_data: dict[str, Any]) -> None:
+    """将备用 estimates 路由返回的快照填入主源缺失结果；核心四表均无效时不改动 out。"""
+    if _core_tables_missing(fb_data):
+        return
+    for field in _CONSENSUS_CORE_FIELDS:
+        val = fb_data.get(field)
+        out[field] = clean_val(val) if _table_status(val) == "ok" else {}
+    for field in ("price_targets", "price"):
+        if _table_status(out.get(field)) != "ok" and _table_status(fb_data.get(field)) == "ok":
+            out[field] = clean_val(fb_data[field])
+    if out.get("error"):
+        out["_meta"]["primary_error"] = out.pop("error")
+    out["_meta"]["fallback_used"] = True
+
+
 def fetch_consensus_snapshot(ticker: str, benchmark: str = "QQQ") -> dict[str, Any]:
     """获取一致预期与价格位置快照（带 _meta、原始 currency、field_status 与 status）。"""
     fetched_at = now_et().isoformat()
@@ -477,7 +528,7 @@ def fetch_consensus_snapshot(ticker: str, benchmark: str = "QQQ") -> dict[str, A
         import yfinance as yf  # type: ignore
 
         t = yf.Ticker(ticker)
-        for field in ("earnings_estimate", "revenue_estimate", "eps_trend", "eps_revisions"):
+        for field in _CONSENSUS_CORE_FIELDS:
             try:
                 df = getattr(t, field, None)
                 if df is not None and not getattr(df, "empty", True):
@@ -527,6 +578,10 @@ def fetch_consensus_snapshot(ticker: str, benchmark: str = "QQQ") -> dict[str, A
             out["price"] = {"error": str(e)[:200]}
     except Exception as e:
         out["error"] = str(e)[:300]
+    if _core_tables_missing(out):
+        fb_data = _fetch_consensus_fallback_estimates(ticker)
+        if fb_data is not None:
+            _apply_consensus_fallback(out, fb_data)
     return _compute_consensus_status(out)
 
 
@@ -567,6 +622,8 @@ def compute_consensus_deltas(
     # 不同季度（0q 从 3Q26 滚到 4Q26），同名直减会把期间滚动误报成预期上修/下修。
     # 对不齐（滚动、任一侧无期间信息）的期间不算 vs_last，对齐结果记入
     # deltas["period_alignment"] 供 packet 披露。
+    eps_7d_thr = float(thr.get("eps_fy1_vs_7d_pct", 2.0))
+    suppress_eps_fy1_7d_flag = False
     if prev and prev.get("fetched_at") != cur.get("fetched_at"):
         top_cur_ccy = str(cur.get("currency") or "").strip().upper()
         top_prev_ccy = str(prev.get("currency") or "").strip().upper()
@@ -626,6 +683,42 @@ def compute_consensus_deltas(
                     deltas["currency_mismatch"] = True
                 else:
                     deltas[delta_key] = pct_diff(cur_row.get("avg"), prev_row.get("avg"))
+                    # 供应商自带 7daysAgo 可能连续多天报同一条超阈值变化；
+                    # 仅当上一份本地快照同财年同币种、eps_trend 当前值未变，且它自己
+                    # 较 7 天前的变化也已达阈值且同方向时，不再重复提示。
+                    if table_key == "earnings_estimate" and per == "+1y":
+                        cur_vs_7d = deltas.get("eps_+1y_vs_7d_pct")
+                        if (
+                            cur_vs_7d is not None
+                            and abs(float(cur_vs_7d)) >= eps_7d_thr
+                            and cur_ccy
+                            and prev_ccy
+                            and cur_ccy == prev_ccy
+                        ):
+                            prev_trend_tbl = (
+                                prev.get("eps_trend")
+                                if isinstance(prev.get("eps_trend"), dict)
+                                else {}
+                            )
+                            prev_trend_row = (
+                                prev_trend_tbl.get(matched_key)
+                                if isinstance(prev_trend_tbl.get(matched_key), dict)
+                                else {}
+                            )
+                            prev_vs_7d = pct_diff(
+                                prev_trend_row.get("current"),
+                                prev_trend_row.get("7daysAgo"),
+                            )
+                            if (
+                                prev_vs_7d is not None
+                                and _finite_float_equal(
+                                    trend["+1y"].get("current"), prev_trend_row.get("current")
+                                )
+                                and abs(float(prev_vs_7d)) >= eps_7d_thr
+                                and (float(prev_vs_7d) > 0) == (float(cur_vs_7d) > 0)
+                            ):
+                                suppress_eps_fy1_7d_flag = True
+                                deltas["eps_+1y_vs_7d_local_unchanged"] = True
         deltas["period_alignment"] = period_alignment
 
         cur_pt = (cur.get("price_targets") or {}).get("mean") if isinstance(cur.get("price_targets"), dict) else None
@@ -641,7 +734,6 @@ def compute_consensus_deltas(
             flags.append(f"{label} {float(val):+.2f}%（阈值 ±{thr_val}%）")
 
     eps_last_thr = float(thr.get("eps_fy1_vs_last_pct", 1.0))
-    eps_7d_thr = float(thr.get("eps_fy1_vs_7d_pct", 2.0))
     rev_last_thr = float(thr.get("rev_fy1_or_q1_vs_last_pct", 0.7))
     pt_last_thr = float(thr.get("target_price_vs_last_pct", 2.0))
     down_min = int(thr.get("down_revisions_7d_min", 5))
@@ -651,7 +743,8 @@ def compute_consensus_deltas(
 
     check_threshold("eps_+1y_vs_last_pct", eps_last_thr, "下一财年(+1y) EPS 较上次运行")
     check_threshold("eps_0y_vs_last_pct", eps_last_thr, "本财年(0y) EPS 较上次运行")
-    check_threshold("eps_+1y_vs_7d_pct", eps_7d_thr, "下一财年(+1y) EPS 较 7 天前")
+    if not suppress_eps_fy1_7d_flag:
+        check_threshold("eps_+1y_vs_7d_pct", eps_7d_thr, "下一财年(+1y) EPS 较 7 天前")
     check_threshold("rev_+1y_vs_last_pct", rev_last_thr, "下一财年(+1y) 收入较上次运行")
     check_threshold("rev_+1q_vs_last_pct", rev_last_thr, "下一季度(+1q) 收入较上次运行")
     check_threshold("target_price_vs_last_pct", pt_last_thr, "目标价均值较上次运行")
@@ -2747,7 +2840,13 @@ def render_packet_md(pk: dict[str, Any]) -> str:
 
     # 与上一份快照比较时的期间对齐披露：滚动与无期间信息都不算修正，必须让
     # 分析师看见"为什么没有 vs_last 数字"，而不是当成数据缺失去补采。
-    pa = pk.get("deltas", {}).get("period_alignment") if isinstance(pk.get("deltas"), dict) else None
+    deltas_obj = pk.get("deltas") if isinstance(pk.get("deltas"), dict) else {}
+    if deltas_obj.get("eps_+1y_vs_7d_local_unchanged"):
+        lines.append(
+            f"- **提示抑制**：下一财年(+1y) EPS 较 7 天前仍显示 {deltas_obj.get('eps_+1y_vs_7d_pct')}%，"
+            "与上一份本地快照（同财年同币种、数值未见变化且已提示同向变化）重复，未再次触发自动提示"
+        )
+    pa = deltas_obj.get("period_alignment")
     if isinstance(pa, dict) and pa:
         lines.append("- **期间对齐（较上次运行的变化先按真实财报期间匹配）**：")
         for table, align in pa.items():

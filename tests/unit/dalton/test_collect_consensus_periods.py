@@ -564,3 +564,259 @@ def test_collect_estimates_completeness_currency_and_zero_eps() -> None:
         )
         is True
     )
+
+
+# ------------------------------------------------ 备用一致预期与本地 7 天去重
+
+
+def _stub_empty_yfinance(monkeypatch: pytest.MonkeyPatch, *, error: Exception | None = None) -> None:
+    import yfinance as yf
+
+    if error is not None:
+        ticker_factory = create_autospec(yf.Ticker, side_effect=error)
+    else:
+        empty_stub = create_autospec(yf.Ticker, instance=True)
+        empty_stub._analysis = None
+        for field in ("earnings_estimate", "revenue_estimate", "eps_trend", "eps_revisions"):
+            setattr(empty_stub, field, None)
+        empty_stub.analyst_price_targets = {}
+        ticker_factory = create_autospec(yf.Ticker, side_effect=lambda _sym: empty_stub)
+    monkeypatch.setattr(yf, "Ticker", ticker_factory)
+    monkeypatch.setattr(
+        yf,
+        "download",
+        create_autospec(yf.download, side_effect=RuntimeError("rate limited")),
+    )
+
+
+def _load_connector_transport_module():
+    ct_path = (
+        REPO_ROOT
+        / "plugins"
+        / "dalton"
+        / "skills"
+        / "dalton-conventions"
+        / "scripts"
+        / "connector_transport.py"
+    )
+    spec = importlib.util.spec_from_file_location("_test_connector_transport", ct_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_consensus_snapshot_falls_back_to_dalton_estimates_when_core_tables_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主源四张核心表全空/全错时，按真实两层结构解包 estimates 路由快照并保留主源 source。"""
+    _stub_empty_yfinance(monkeypatch)
+    ct_mod = _load_connector_transport_module()
+    host_snapshot = {
+        "ok": True,
+        "status": "partial",
+        "source": "Yahoo Finance via yfinance",
+        "earnings_estimate": {
+            "+1y": {"avg": 2.05205, "currency": "CNY"},
+        },
+        "revenue_estimate": {
+            "+1y": {"avg": 30e9, "currency": "CNY"},
+        },
+        "eps_trend": {"+1y": {"current": 2.05205, "7daysAgo": 2.11246}},
+        "eps_revisions": {"+1y": {"upLast7days": 1, "downLast7Days": 0}},
+        "price_targets": {"mean": 3.5, "median": 3.4},
+        "price": {
+            "as_of": "2026-12-23",
+            "close": 2.8,
+            "chg_1d_pct": 1.2,
+            "chg_5d_pct": -0.5,
+            "qqq_chg_1d_pct": 0.4,
+            "qqq_chg_5d_pct": 1.1,
+            "high_3m": 3.1,
+            "drawdown_from_3m_high_pct": -9.68,
+        },
+        # 以下字段不在 collect.py 快照结构内，不应填入
+        "recommendations": [{"strongBuy": 2}],
+        "earnings_dates": [{"date": "2027-03-01"}],
+        "implied_model": {"error": "non-USD"},
+    }
+    # 真实两层返回：_normalize_wrapper_output 外层 + legacy_shared.normalize_financial_script_output 宿主层
+    call_spy = create_autospec(
+        ct_mod.call_finance_route,
+        return_value={
+            "ok": True,
+            "status": "partial",
+            "error": None,
+            "data": {
+                "ok": True,
+                "status": "partial",
+                "ticker": "1133.HK",
+                "data": host_snapshot,
+            },
+        },
+    )
+    monkeypatch.setattr(ct_mod, "call_finance_route", call_spy)
+    monkeypatch.setattr(
+        collect_mod,
+        "_load_connector_transport_helper",
+        create_autospec(collect_mod._load_connector_transport_helper, return_value=ct_mod),
+    )
+
+    snap = collect_mod.fetch_consensus_snapshot("1133.HK", benchmark="QQQ")
+
+    call_spy.assert_called_once_with("estimates", "consensus", {"ticker": "1133.HK"})
+    assert snap["ok"] is True
+    assert snap["source"] == "Yahoo Finance via yfinance"
+    assert snap["_meta"]["source"] == "Yahoo Finance via yfinance"
+    assert snap["_meta"]["fallback_used"] is True
+    assert snap["earnings_estimate"]["+1y"]["avg"] == 2.05205
+    assert snap["revenue_estimate"]["+1y"]["avg"] == 30e9
+    assert snap["price_targets"] == {"mean": 3.5, "median": 3.4}
+    assert snap["price"]["close"] == 2.8
+    assert "recommendations" not in snap
+    assert "earnings_dates" not in snap
+    assert "implied_model" not in snap
+
+
+def test_consensus_snapshot_keeps_missing_state_when_fallback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主源与备用均失败（含宿主内层 ok=False）时，维持原有缺失/error 状态。"""
+    _stub_empty_yfinance(monkeypatch, error=RuntimeError("429 Too Many Requests"))
+    ct_mod = _load_connector_transport_module()
+    call_spy = create_autospec(
+        ct_mod.call_finance_route,
+        return_value={
+            "ok": True,
+            "status": "ok",
+            "error": None,
+            "data": {
+                "ok": False,
+                "status": "upstream_error",
+                "error": "estimates upstream failed",
+            },
+        },
+    )
+    monkeypatch.setattr(ct_mod, "call_finance_route", call_spy)
+    monkeypatch.setattr(
+        collect_mod,
+        "_load_connector_transport_helper",
+        create_autospec(collect_mod._load_connector_transport_helper, return_value=ct_mod),
+    )
+
+    snap = collect_mod.fetch_consensus_snapshot("1133.HK", benchmark="QQQ")
+
+    call_spy.assert_called_once_with("estimates", "consensus", {"ticker": "1133.HK"})
+    assert snap["ok"] is False
+    assert snap["status"] == "error"
+    assert snap["source"] == "Yahoo Finance via yfinance"
+    assert snap["earnings_estimate"] == {}
+    assert snap["revenue_estimate"] == {}
+    assert "fallback_used" not in snap["_meta"]
+    assert "429 Too Many Requests" in snap.get("error", "")
+
+
+def test_eps_fy1_vs_7d_suppressed_only_when_prev_already_flagged_same_direction() -> None:
+    """哈尔滨电气场景：上一份同财年同币种、当前值未变且自身 7 天变化已达阈值同向时不再重复提示。"""
+    prev = {
+        "fetched_at": "2026-12-23T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": "CNY",
+        "earnings_estimate": {"+1y": _ee(2.05205, "2027-12-31", ccy="CNY")},
+        "eps_trend": {"+1y": {"current": 2.05205, "7daysAgo": 2.11246}},  # -2.86%
+    }
+    cur = {
+        "fetched_at": "2026-12-24T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": "CNY",
+        "earnings_estimate": {"+1y": _ee(2.05205, "2027-12-31", ccy="CNY")},
+        "eps_trend": {"+1y": {"current": 2.05205, "7daysAgo": 2.11246}},  # -2.86%
+    }
+    deltas, flags = collect_mod.compute_consensus_deltas(cur, prev, THR)
+
+    assert deltas["eps_+1y_vs_7d_pct"] == -2.86
+    assert deltas["eps_+1y_vs_7d_local_unchanged"] is True
+    assert not any("较 7 天前" in f for f in flags), flags
+
+    md = collect_mod.render_packet_md(
+        {
+            "ticker": "1133.HK",
+            "run_id": "20261224-0900",
+            "since": "2026-12-23",
+            "until": "2026-12-24",
+            "consensus": cur,
+            "deltas": deltas,
+            "auto_flags": flags,
+            "internal": {"status": {}, "new": {}},
+            "alphaengine": {"status": [], "new": {}},
+            "sec": {"status": [], "new": {}},
+        }
+    )
+    assert "提示抑制" in md
+    assert "未再次触发自动提示" in md
+
+
+@pytest.mark.parametrize(
+    ("prev_eps", "prev_7d", "prev_end", "prev_ccy"),
+    [
+        (2.11246, 2.11246, "2027-12-31", "CNY"),  # 本地数值有变化（首次下修）
+        (2.05205, 2.08000, "2027-12-31", "CNY"),  # 上一份未达 2% 阈值（-1.34%）
+        (2.05205, 1.99000, "2027-12-31", "CNY"),  # 上一份反向超阈值（+3.12%）
+        (2.07000, 2.11246, "2027-12-31", "CNY"),  # 上一份已达阈值，之后又下修
+        (2.05205, 2.11246, "2026-12-31", "CNY"),  # 不同财年
+        (2.05205, 2.11246, "2027-12-31", "USD"),  # 不同币种
+        (2.05205, None, "2027-12-31", "CNY"),     # 上一份无 7daysAgo（首次出现）
+    ],
+)
+def test_eps_fy1_vs_7d_still_flags_when_not_duplicate_same_direction(
+    prev_eps: float,
+    prev_7d: float | None,
+    prev_end: str,
+    prev_ccy: str,
+) -> None:
+    """首次下修、上一份未达阈值、方向相反、不同财年或不同币种时照常触发自动提示。"""
+    prev_trend: dict[str, Any] = {"current": prev_eps}
+    if prev_7d is not None:
+        prev_trend["7daysAgo"] = prev_7d
+    prev = {
+        "fetched_at": "2026-12-23T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": prev_ccy,
+        "earnings_estimate": {"+1y": _ee(2.05205, prev_end, ccy=prev_ccy)},
+        "eps_trend": {"+1y": prev_trend},
+    }
+    cur = {
+        "fetched_at": "2026-12-24T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": "CNY",
+        "earnings_estimate": {"+1y": _ee(2.05205, "2027-12-31", ccy="CNY")},
+        "eps_trend": {"+1y": {"current": 2.05205, "7daysAgo": 2.11246}},  # -2.86%
+    }
+    deltas, flags = collect_mod.compute_consensus_deltas(cur, prev, THR)
+
+    assert deltas["eps_+1y_vs_7d_pct"] == -2.86
+    assert "eps_+1y_vs_7d_local_unchanged" not in deltas
+    assert any("下一财年(+1y) EPS 较 7 天前 -2.86%" in f for f in flags), flags
+
+
+def test_eps_fy1_vs_7d_below_threshold_sets_no_suppression_marker() -> None:
+    """未达阈值时，即使两份快照完全相同，也不写 eps_+1y_vs_7d_local_unchanged 标记。"""
+    prev = {
+        "fetched_at": "2026-12-23T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": "CNY",
+        "earnings_estimate": {"+1y": _ee(2.05, "2027-12-31", ccy="CNY")},
+        "eps_trend": {"+1y": {"current": 2.05, "7daysAgo": 2.06}},  # -0.49%
+    }
+    cur = {
+        "fetched_at": "2026-12-24T09:00:00-05:00",
+        "source": "Yahoo Finance via yfinance",
+        "currency": "CNY",
+        "earnings_estimate": {"+1y": _ee(2.05, "2027-12-31", ccy="CNY")},
+        "eps_trend": {"+1y": {"current": 2.05, "7daysAgo": 2.06}},  # -0.49%
+    }
+    deltas, flags = collect_mod.compute_consensus_deltas(cur, prev, THR)
+
+    assert deltas["eps_+1y_vs_7d_pct"] == -0.49
+    assert "eps_+1y_vs_7d_local_unchanged" not in deltas
+    assert not any("较 7 天前" in f for f in flags), flags
