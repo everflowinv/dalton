@@ -1,8 +1,7 @@
 """Shared HTTP/date helpers, anonymous GitHub API fetch, GitHub Trending HTML parsing,
 star-history parsing, and velocity math.
 
-Used by `dalton_dev_ecosystem_mcp_server.py` (anonymous HTTPS only) and the
-AI-finance daily scripts under `scripts/dalton/ai_finance/` (which pass their own fetch function).
+Used by `dalton_dev_ecosystem_mcp_server.py` (anonymous HTTPS only).
 """
 
 from __future__ import annotations

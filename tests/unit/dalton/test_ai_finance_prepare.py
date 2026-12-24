@@ -1,4 +1,4 @@
-"""Offline batch preparation. Collectors are local doubles, not live calls."""
+"""Offline batch preparation (earnings only). Collectors are local doubles, not live calls."""
 
 from __future__ import annotations
 
@@ -67,14 +67,6 @@ def test_rejects_bad_batch_id_and_relative_root(tmp_path: Path) -> None:
 
 def test_success_is_reused_and_a_different_clock_is_not(tmp_path: Path) -> None:
     calls: list[str] = []
-    seen = tmp_path / "github_seen.json"
-    seen.write_bytes(b'{"repos": {}}\n')
-    seen_bytes = seen.read_bytes()
-
-    def github(request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        assert request["now"] == FIXED
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -85,50 +77,45 @@ def test_success_is_reused_and_a_different_clock_is_not(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert first["ok"] is True
     assert first["reused"] == []
     assert first["manifest"] == "manifest.json"
+    assert first["stages"] == {"earnings": "complete"}
     batch = tmp_path / "batches" / BATCH
     manifest = json.loads((batch / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["artifacts"]["github_candidates"]["path"] == "github_candidates.json"
+    assert list(manifest["artifacts"]) == ["earnings_scan"]
     assert manifest["candidates"][0]["path"] == "candidates/doc1.txt"
     assert (batch / manifest["candidates"][0]["path"]).read_text(encoding="utf-8") == "AI body"
     metadata_bytes = (batch / "metadata.json").read_bytes()
-    github_inode = (batch / "github_candidates.json").stat().st_ino
     manifest_inode = (batch / "manifest.json").stat().st_ino
 
     second = prepare_batch(
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert second["ok"] is True
-    assert second["reused"] == ["github", "earnings"]
-    assert calls == ["github", "earnings"]
-    assert (batch / "github_candidates.json").stat().st_ino == github_inode
+    assert second["reused"] == ["earnings"]
+    assert calls == ["earnings"]
     assert (batch / "manifest.json").stat().st_ino == manifest_inode
 
     equivalent = prepare_batch(
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED.astimezone(timezone.utc),
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert equivalent["ok"] is True
-    assert equivalent["reused"] == ["github", "earnings"]
+    assert equivalent["reused"] == ["earnings"]
     assert (batch / "metadata.json").read_bytes() == metadata_bytes
 
     shifted = prepare_batch(
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED + timedelta(hours=1),
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert shifted["ok"] is False
@@ -138,27 +125,18 @@ def test_success_is_reused_and_a_different_clock_is_not(tmp_path: Path) -> None:
         batch_id=BATCH,
         started_at=FIXED,
         hours=12,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert shorter["ok"] is False
     assert shorter["errors"] == ["started_at_conflict"]
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
     assert (batch / "metadata.json").read_bytes() == metadata_bytes
-    assert seen.read_bytes() == seen_bytes
     assert list(tmp_path.rglob("*.sqlite")) == []
 
 
-def test_failed_earnings_retries_only_that_stage(tmp_path: Path) -> None:
-    seen = tmp_path / "github_seen.json"
-    seen.write_bytes(b'{"repos":{"keep":{"last_ts":1}}}\n')
-    seen_bytes = seen.read_bytes()
+def test_failed_earnings_retries_and_legacy_batch_returns_clear_error(tmp_path: Path) -> None:
     calls: list[tuple[str, datetime]] = []
     state = {"fail": True}
-
-    def github(request: dict[str, Any]) -> dict[str, Any]:
-        calls.append(("github", request["now"]))
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append(("earnings", request["now"]))
@@ -170,14 +148,11 @@ def test_failed_earnings_retries_only_that_stage(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
-    github_bytes = (batch / "github_candidates.json").read_bytes()
     assert first["ok"] is False
-    assert first["stages"]["github"] == "complete"
-    assert first["stages"]["earnings"] == "failed"
+    assert first["stages"] == {"earnings": "failed"}
     assert first["errors"] == ["earnings_failed:RuntimeError"]
     assert not (batch / "manifest.json").exists()
 
@@ -186,30 +161,47 @@ def test_failed_earnings_retries_only_that_stage(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert second["ok"] is True
-    assert second["reused"] == ["github"]
-    assert [name for name, _moment in calls] == ["github", "earnings", "earnings"]
+    assert second["reused"] == []
+    assert [name for name, _moment in calls] == ["earnings", "earnings"]
     assert calls[-1][1] == FIXED
-    assert (batch / "github_candidates.json").read_bytes() == github_bytes
-    assert seen.read_bytes() == seen_bytes
     assert list(tmp_path.rglob("*.sqlite")) == []
+
+    # Legacy batch with github stage returns explicit readable error code.
+    legacy = tmp_path / "batches" / "2026-10-10"
+    legacy.mkdir(parents=True)
+    (legacy / "metadata.json").write_text(
+        json.dumps({
+            "schema": 1,
+            "batch_id": "2026-10-10",
+            "started_at": FIXED.isoformat(),
+            "hours": 24,
+            "window": _window(),
+            "stages": {
+                "github": {"status": "complete", "artifact": "github_candidates.json", "sha256": "a" * 64, "candidate_files": {}},
+                "earnings": {"status": "pending", "artifact": "earnings_scan.json", "sha256": None, "candidate_files": {}},
+            },
+            "manifest_sha256": None,
+        }),
+        encoding="utf-8",
+    )
+    legacy_res = prepare_batch(
+        state_root=tmp_path,
+        batch_id="2026-10-10",
+        started_at=FIXED,
+        earnings_collector=earnings,
+    )
+    assert legacy_res["ok"] is False
+    assert legacy_res["inconsistent"] is True
+    assert legacy_res["errors"] == ["legacy_batch_format"]
 
 
 def test_completion_metadata_failure_does_not_recollect_earnings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen = tmp_path / "github_seen.json"
-    seen.write_bytes(b'{"repos": {}}\n')
-    seen_bytes = seen.read_bytes()
     calls: list[str] = []
-
-    def github(request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        assert request["now"] == FIXED
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -233,7 +225,6 @@ def test_completion_metadata_failure_does_not_recollect_earnings(
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
@@ -246,10 +237,9 @@ def test_completion_metadata_failure_does_not_recollect_earnings(
     assert first["ok"] is False
     assert first["inconsistent"] is False
     assert first["errors"] == ["earnings_failed:OSError"]
-    assert first["stages"]["github"] == "complete"
-    assert first["stages"]["earnings"] == "failed"
+    assert first["stages"] == {"earnings": "failed"}
     assert first["reused"] == []
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
     assert not (batch / "manifest.json").exists()
     assert isinstance(stored["stages"]["earnings"]["sha256"], str)
     assert stored["stages"]["earnings"]["candidate_files"]["candidates/doc1.txt"]
@@ -259,35 +249,25 @@ def test_completion_metadata_failure_does_not_recollect_earnings(
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     published = json.loads((batch / "metadata.json").read_text(encoding="utf-8"))
     assert second["ok"] is True
     assert second["inconsistent"] is False
-    assert second["reused"] == ["github", "earnings"]
+    assert second["reused"] == ["earnings"]
     assert second["stages"]["earnings"] == "complete"
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
     assert artifact.read_bytes() == saved_artifact
     assert artifact.stat().st_ino == artifact_inode
     assert candidate.read_bytes() == saved_candidate
     assert candidate.read_text(encoding="utf-8") == "first-body"
     assert published["stages"]["earnings"]["sha256"] == hashlib.sha256(saved_artifact).hexdigest()
     assert published["stages"]["earnings"]["sha256"] == stored["stages"]["earnings"]["sha256"]
-    assert seen.read_bytes() == seen_bytes
     assert list(tmp_path.rglob("*.sqlite")) == []
 
 
 def test_pending_artifact_without_completion_record_is_not_recollected(tmp_path: Path) -> None:
-    seen = tmp_path / "github_seen.json"
-    seen.write_bytes(b'{"repos": {}}\n')
-    seen_bytes = seen.read_bytes()
     calls: list[str] = []
-
-    def github(request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        assert request["now"] == FIXED
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -299,7 +279,6 @@ def test_pending_artifact_without_completion_record_is_not_recollected(tmp_path:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
@@ -322,15 +301,13 @@ def test_pending_artifact_without_completion_record_is_not_recollected(tmp_path:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert result["ok"] is False
     assert result["inconsistent"] is True
     assert result["errors"] == ["earnings_uncommitted"]
-    assert result["stages"]["github"] == "complete"
-    assert result["stages"]["earnings"] == "pending"
-    assert result["reused"] == ["github"]
+    assert result["stages"] == {"earnings": "pending"}
+    assert result["reused"] == []
     assert result["manifest"] is None
     assert calls == before
     assert artifact.read_bytes() == saved_artifact
@@ -339,16 +316,11 @@ def test_pending_artifact_without_completion_record_is_not_recollected(tmp_path:
     assert candidate.read_text(encoding="utf-8") == "first-body"
     assert metadata_path.read_bytes() == pending_metadata
     assert (batch / "manifest.json").read_bytes() == manifest
-    assert seen.read_bytes() == seen_bytes
     assert list(tmp_path.rglob("*.sqlite")) == []
 
 
 def test_corrupt_artifact_is_not_rewritten_or_refetched(tmp_path: Path) -> None:
     calls: list[str] = []
-
-    def github(_request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -358,11 +330,10 @@ def test_corrupt_artifact_is_not_rewritten_or_refetched(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
-    artifact = batch / "github_candidates.json"
+    artifact = batch / "earnings_scan.json"
     flipped = bytearray(artifact.read_bytes())
     flipped[-2] ^= 0x1
     artifact.write_bytes(flipped)
@@ -372,22 +343,17 @@ def test_corrupt_artifact_is_not_rewritten_or_refetched(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert result["ok"] is False
     assert result["inconsistent"] is True
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
     assert artifact.read_bytes() == saved
     assert (batch / "metadata.json").read_bytes() == metadata
 
 
-def test_manifest_mismatch_and_symlink_candidate_are_not_success(tmp_path: Path) -> None:
+def test_manifest_mismatch_and_broken_metadata_are_not_success(tmp_path: Path) -> None:
     calls: list[str] = []
-
-    def github(_request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -397,7 +363,6 @@ def test_manifest_mismatch_and_symlink_candidate_are_not_success(tmp_path: Path)
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
@@ -411,14 +376,13 @@ def test_manifest_mismatch_and_symlink_candidate_are_not_success(tmp_path: Path)
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert mismatch["ok"] is False
     assert mismatch["inconsistent"] is True
     assert manifest_path.read_bytes() == saved_manifest
     assert (batch / "metadata.json").read_bytes() == metadata
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
 
     broken = tmp_path / "broken-meta"
     broken.mkdir()
@@ -430,23 +394,18 @@ def test_manifest_mismatch_and_symlink_candidate_are_not_success(tmp_path: Path)
         state_root=broken,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     assert invalid["inconsistent"] is True
     assert invalid["ok"] is False
     assert meta.read_bytes() == raw
-    assert calls == ["github", "earnings"]
+    assert calls == ["earnings"]
 
 
 def test_symlink_candidate_is_not_accepted(tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     outside.write_text("secret body", encoding="utf-8")
     calls: list[str] = []
-
-    def github(_request: dict[str, Any]) -> dict[str, Any]:
-        calls.append("github")
-        return {"version": 3, "candidates": []}
 
     def earnings(request: dict[str, Any]) -> dict[str, Any]:
         calls.append("earnings")
@@ -461,7 +420,6 @@ def test_symlink_candidate_is_not_accepted(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id=BATCH,
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=earnings,
     )
     batch = tmp_path / "batches" / BATCH
@@ -476,7 +434,6 @@ def test_symlink_candidate_is_not_accepted(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id="batch-regular",
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=lambda request: _earnings(request),
     )
     assert ready["ok"] is True
@@ -491,7 +448,6 @@ def test_symlink_candidate_is_not_accepted(tmp_path: Path) -> None:
         state_root=tmp_path,
         batch_id="batch-regular",
         started_at=FIXED,
-        github_collector=github,
         earnings_collector=lambda request: _earnings(request),
     )
     assert swapped["ok"] is False
@@ -500,18 +456,13 @@ def test_symlink_candidate_is_not_accepted(tmp_path: Path) -> None:
     assert (regular / "metadata.json").read_bytes() == metadata
 
 
-def test_default_collectors_receive_the_frozen_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_collector_receives_the_frozen_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
-
-    def fake_collect(**kwargs: Any) -> dict[str, Any]:
-        seen["collect"] = kwargs
-        return {"candidates": []}
 
     def fake_scan(args: Any) -> dict[str, Any]:
         seen["scan"] = args
         return {"window": _window(), "candidates": []}
 
-    monkeypatch.setattr(prepare_mod, "collect_trending", fake_collect)
     monkeypatch.setattr(prepare_mod, "scan", fake_scan)
     result = prepare_batch(
         state_root=tmp_path,
@@ -520,11 +471,6 @@ def test_default_collectors_receive_the_frozen_batch(tmp_path: Path, monkeypatch
         transport={"url": "http://127.0.0.1/rpc"},
     )
     assert result["ok"] is True
-    assert seen["collect"]["output"] is None
-    assert seen["collect"]["update_state_file"] is True
-    assert seen["collect"]["now"] == FIXED
-    assert seen["collect"]["state_file"] == tmp_path / "github_trending_history.json"
-    assert seen["collect"]["seen_file"] == tmp_path / "github_seen.json"
     assert seen["scan"].now == FIXED
     assert seen["scan"].hours == 24
     assert seen["scan"].max_documents == 80
@@ -533,7 +479,6 @@ def test_default_collectors_receive_the_frozen_batch(tmp_path: Path, monkeypatch
     assert seen["scan"].relative_root == tmp_path / "batches" / BATCH
     assert seen["scan"].retrieval_root == tmp_path / "batches" / BATCH
     assert seen["scan"].batch_id == BATCH
-    assert not (tmp_path / "github_seen.json").exists()
     assert list(tmp_path.rglob("*.sqlite")) == []
 
 

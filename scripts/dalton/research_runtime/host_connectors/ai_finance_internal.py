@@ -1,4 +1,4 @@
-"""AI + Finance Daily internal admin routes for `dalton-research-host` (Everflow-only, excluded from Core).
+"""AI News Daily internal admin routes for `dalton-research-host` (Everflow-only, excluded from Core).
 
 Serves the 5 `/internal/ai-finance/*` admin routes on `dalton-research-host`
 with identical request validation, 1 MiB / 256 KiB request body caps, error codes,
@@ -30,7 +30,7 @@ from .market_digest_internal import _market_digest_embed_base_env, read_host_env
 logger = logging.getLogger("dalton-research-host.ai-finance")
 
 DEFAULT_INTERNAL_REQUEST_BYTES = 256 * 1024  # 256 KiB
-AI_FINANCE_SIGNALS_REQUEST_BYTES = 1024 * 1024  # 1 MiB (three research objects)
+AI_FINANCE_SIGNALS_REQUEST_BYTES = 1024 * 1024  # 1 MiB (two research objects)
 AI_FINANCE_REPORT_REQUEST_BYTES = 1024 * 1024  # 1 MiB (daily markdown plus news keys)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -103,28 +103,6 @@ _AI_FINANCE_SIGNALS_SUCCESS_KEYS = {
             "reused",
         }
     ),
-    "compare": frozenset(
-        {
-            "ok",
-            "action",
-            "code",
-            "batch_id",
-            "profile",
-            "bundle_hash",
-            "manifest_sha256",
-            "status",
-            "embedding_model",
-            "embedding_dim",
-            "reused",
-            "search_modes",
-            "history_signals_before_ingest",
-            "history_embedded_signals_before_ingest",
-            "history_embedding_status_before_ingest",
-            "comparison_count",
-            "content_sha256",
-            "total_chars",
-        }
-    ),
     "ingest": frozenset(
         {
             "ok",
@@ -170,21 +148,21 @@ _AI_FINANCE_SIGNALS_SUCCESS_KEYS = {
             "signals_by_direction",
         }
     ),
-    "read": frozenset(
+    "window": frozenset(
         {
             "ok",
             "action",
             "code",
-            "batch_id",
             "profile",
-            "bundle_hash",
+            "start_at",
+            "end_at",
+            "total",
             "offset",
-            "max_chars",
-            "total_chars",
-            "content_sha256",
+            "limit",
             "next_offset",
             "complete",
-            "text",
+            "records",
+            "missing_windows",
         }
     ),
 }
@@ -226,7 +204,7 @@ _AI_FINANCE_REPORT_SUCCESS_KEYS = frozenset(
         "seen_status",
         "reused",
         "news_count",
-        "github_count",
+        "news_only",
         "card",
         "cards",
         "offset",
@@ -251,7 +229,6 @@ _AI_FINANCE_VIOLATION_UNC = re.compile(r"\\\\[^\s,，。;]*")
 _AI_FINANCE_VIOLATION_TILDE = re.compile(r"~[/\\][^\s,，。;]*")
 _AI_FINANCE_VIOLATION_ABSOLUTE = re.compile(r"(?<![\w.-])/(?:[^\s,，。;\\])+")
 _AI_FINANCE_VIOLATION_SLASH_RUN = re.compile(r"[^\s,，。;]*[/\\][^\s,，。;]*")
-_AI_FINANCE_VIOLATION_EDGE = "([{\"'.,:;)]}"
 
 
 def _with_route_options(
@@ -358,9 +335,11 @@ def _ai_finance_sentence(code: str) -> str:
         "path_escape": "The candidate reference is not inside this batch.",
         "not_regular": "The prepared file is not a regular file.",
         "response_exceeds_bound": "The page does not fit in the response bound.",
-        "profile_mismatch": "This batch profile is not ai-finance-daily.",
+        "profile_mismatch": "This automation profile is not allowed for this action.",
         "not_found": "The prepared batch is not available.",
         "clock_inconsistent": "The saved batch clock could not be read.",
+        "legacy_batch_format": "This batch was created before the daily news-only change.",
+        "earnings_unavailable": "Earnings scan failed; proceed with news only.",
     }
     if code in sentences:
         return sentences[code]
@@ -453,17 +432,16 @@ def _ai_finance_signals_sentence(code: str) -> str:
         "bundle_frozen": "This bundle is frozen because ingest has started.",
         "bundle_invalid": "The signal bundle does not match the prepared batch.",
         "bundle_missing": "Save a signal bundle before this action.",
-        "compare_required": "Compare this bundle before ingest.",
-        "compare_unavailable": "The saved comparison cannot be read.",
+        "legacy_batch_format": "This batch was created before the daily news-only change.",
+        "earnings_failed": "The earnings scan failed for this batch.",
         "commit_inconsistent": "The saved signal bundle could not be read.",
         "owner_mismatch": "This batch belongs to another owner.",
         "hash_mismatch": "The prepared batch failed the hash check.",
         "not_found": "The prepared batch is not available.",
         "clock_inconsistent": "The saved batch clock could not be read.",
-        "offset_past_end": "offset is past the end of the comparison.",
         "response_exceeds_bound": "The page does not fit in the response bound.",
         "path_escape": "The signal path is not inside this state root.",
-        "profile_mismatch": "This batch profile is not ai-finance-daily.",
+        "profile_mismatch": "This automation profile is not allowed for this action.",
     }
     if code in sentences:
         return sentences[code]
@@ -564,7 +542,7 @@ def _ai_finance_report_sentence(code: str) -> str:
         "content_conflict": "This batch already has a different daily.",
         "not_ready": "The ingested signal bundle is not ready for a report.",
         "bundle_missing": "Save a signal bundle before this report.",
-        "compare_unavailable": "The saved comparison cannot be read.",
+        "legacy_batch_format": "This batch was created before the daily news-only change.",
         "commit_inconsistent": "The saved report could not be read.",
         "owner_mismatch": "This batch belongs to another owner.",
         "hash_mismatch": "The saved report failed the hash check.",
@@ -576,7 +554,7 @@ def _ai_finance_report_sentence(code: str) -> str:
         "offset_past_end": "offset is past the end of the daily.",
         "response_exceeds_bound": "The page does not fit in the response bound.",
         "path_escape": "The report path is not inside this state root.",
-        "profile_mismatch": "This batch profile is not ai-finance-daily.",
+        "profile_mismatch": "This automation profile is not allowed for this action.",
     }
     if code in sentences:
         return sentences[code]
@@ -605,24 +583,6 @@ def _ai_finance_report_unavailable(code: str) -> tuple[int, dict[str, Any]]:
     )
 
 
-def _ai_finance_violation_repo(token: str) -> bool:
-    if len(token) > 201 or token.count("/") != 1 or "\\" in token:
-        return False
-    owner, repo = token.split("/", 1)
-    if owner in {".", ".."} or repo in {".", ".."}:
-        return False
-    if not re.fullmatch(r"[\w.-]{1,100}", owner) or not re.fullmatch(r"[\w.-]{1,100}", repo):
-        return False
-    return bool(re.search(r"[A-Za-z0-9]", owner) and re.search(r"[A-Za-z0-9]", repo))
-
-
-def _ai_finance_keep_violation_repo(match: re.Match[str]) -> str:
-    token = match.group(0).strip(_AI_FINANCE_VIOLATION_EDGE)
-    if _ai_finance_violation_repo(token):
-        return token
-    return " "
-
-
 def _ai_finance_clip_violation(text: str) -> str:
     if len(text) <= 180:
         return text
@@ -633,13 +593,13 @@ def _ai_finance_clip_violation(text: str) -> str:
 
 
 def _ai_finance_violation_residue_unsafe(text: str) -> bool:
-    if "~/" in text or "~\\" in text or _AI_FINANCE_VIOLATION_CREDENTIAL.search(text):
-        return True
-    residue = _AI_FINANCE_VIOLATION_SLASH_RUN.sub(
-        lambda match: " " if _ai_finance_violation_repo(match.group(0).strip(_AI_FINANCE_VIOLATION_EDGE)) else match.group(0),
-        text,
+    return (
+        "~/" in text
+        or "~\\" in text
+        or "/" in text
+        or "\\" in text
+        or bool(_AI_FINANCE_VIOLATION_CREDENTIAL.search(text))
     )
-    return "/" in residue or "\\" in residue
 
 
 def _ai_finance_report_violation(text: str) -> str:
@@ -649,10 +609,8 @@ def _ai_finance_report_violation(text: str) -> str:
     cleaned = _AI_FINANCE_VIOLATION_UNC.sub(" ", cleaned)
     cleaned = _AI_FINANCE_VIOLATION_TILDE.sub(" ", cleaned)
     cleaned = _AI_FINANCE_VIOLATION_ABSOLUTE.sub(" ", cleaned)
-    cleaned = _AI_FINANCE_VIOLATION_SLASH_RUN.sub(_ai_finance_keep_violation_repo, cleaned)
+    cleaned = _AI_FINANCE_VIOLATION_SLASH_RUN.sub(" ", cleaned)
     cleaned = _ai_finance_clip_violation(re.sub(r"\s+", " ", cleaned).strip())
-    cleaned = _AI_FINANCE_VIOLATION_SLASH_RUN.sub(_ai_finance_keep_violation_repo, cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) > 180:
         cleaned = _ai_finance_clip_violation(cleaned)
     if not cleaned or _ai_finance_violation_residue_unsafe(cleaned):
@@ -1016,7 +974,7 @@ class AiFinanceInternalRoutes:
             return _ai_finance_signals_unavailable("config_invalid")
         action = str(parsed["action"])
         child_env = None
-        if action in {"compare", "ingest", "stats"}:
+        if action in {"ingest", "stats"}:
             try:
                 # Reads the host file, so keep it off the event loop.
                 child_env = await asyncio.to_thread(

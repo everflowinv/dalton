@@ -29,6 +29,9 @@ A report skill declares, in its frontmatter:
 - ``writes_tracker_calendar: true`` (optional) — automations running this skill
   may sync earnings dates into the task owner's bound personal calendar via
   ``dalton_calendar(action="earnings_sync")``.
+- ``tool_grants: [<grant>, ...]`` (optional) — generic tool-action grants that
+  automations running this skill hold (checked by each plugin tool via
+  ``report_profiles_with_grant``).
 
 Core code only reads these fields; it never lists report skills by name. Only
 skills the registry currently exposes count: a skill stripped from the core
@@ -45,7 +48,7 @@ import importlib
 import importlib.util
 import logging
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -123,6 +126,7 @@ class ReportSkill:
     radar: str | None = None
     journal_cross_workspace: bool = False
     writes_tracker_calendar: bool = False
+    tool_grants: tuple[str, ...] = ()
     skill_dir: Path | None = None
     requires_capabilities: tuple[str, ...] = ()
 
@@ -189,6 +193,7 @@ def _skill_from_meta(
         or ("owner_watchlist" if meta.get("reads_owner_watchlist") is True else None),
         journal_cross_workspace=meta.get("journal_cross_workspace") is True,
         writes_tracker_calendar=meta.get("writes_tracker_calendar") is True,
+        tool_grants=_str_tuple(meta.get("tool_grants")),
         skill_dir=skill_dir,
         requires_capabilities=_str_tuple(meta.get("requires_capabilities")),
     )
@@ -303,21 +308,30 @@ def is_industry_weekly_radar_enabled() -> bool:
     return "industry_weekly" in declared_report_radars()
 
 
+def _collect_profiles(
+    skills: Iterable[ReportSkill],
+    *,
+    include_helpers: bool = True,
+) -> frozenset[str]:
+    profiles: set[str] = set()
+    for skill in skills:
+        if skill.declares_profiles:
+            try:
+                profiles.update(skill.profiles())
+            except ReportProfilesUnavailable:
+                pass
+        if include_helpers:
+            profiles.update(skill.helper_report_profiles)
+    return frozenset(profiles)
+
+
 def declared_report_profiles() -> frozenset[str]:
     """Every report profile the exposed skills declare, helper-only profiles included.
 
     A skill whose provider fails is left out; ``is_declared_report_profile``
     tells a profile it may hold apart from an unknown one.
     """
-    profiles: set[str] = set()
-    for skill in _enabled_declarations():
-        if skill.declares_profiles:
-            try:
-                profiles.update(skill.profiles())
-            except ReportProfilesUnavailable:
-                pass
-        profiles.update(skill.helper_report_profiles)
-    return frozenset(profiles)
+    return _collect_profiles(_enabled_declarations())
 
 
 def is_declared_report_profile(profile: object) -> bool:
@@ -487,6 +501,16 @@ def automation_writes_tracker_calendar(
     scrubbed = _strip_shared_helper_scripts(instruction)
     skill_names = tuple(sorted(skill.name for skill in write_skills))
     return any(pat.search(scrubbed) for _, pat in _compile_skill_token_patterns(skill_names))
+
+
+def report_profiles_with_grant(grant: str) -> frozenset[str]:
+    """Every report profile declared by an exposed skill carrying *grant* in ``tool_grants``."""
+    key = str(grant or "").strip()
+    if not key:
+        return frozenset()
+    return _collect_profiles(
+        skill for skill in _enabled_declarations() if key in skill.tool_grants
+    )
 
 
 def clear_report_skills_cache() -> None:

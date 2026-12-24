@@ -1076,6 +1076,7 @@ def test_repo_dalton_data_report_skills_yaml_matches_skill_frontmatter() -> None
         "report_radar",
         "journal_cross_workspace",
         "writes_tracker_calendar",
+        "tool_grants",
         "requires_capabilities",
     )
     for skill_name, declared in skills.items():

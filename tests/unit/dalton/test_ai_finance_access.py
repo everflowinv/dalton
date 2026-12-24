@@ -14,7 +14,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -260,7 +259,6 @@ def test_corrupt_clock_and_other_owner_are_not_rewritten(
         execution_id=EXECUTION_2,
         owner_user_id=OTHER,
         transport=_unused_transport,
-        github_collector=lambda _request: {"version": 3, "candidates": []},
         earnings_collector=lambda request: _earnings(request),
     )
     assert mismatch["ok"] is False
@@ -274,7 +272,6 @@ def test_corrupt_clock_and_other_owner_are_not_rewritten(
         execution_id=EXECUTION,
         owner_user_id=OTHER,
         transport=_unused_transport,
-        github_collector=lambda _request: {"version": 3, "candidates": []},
         earnings_collector=lambda request: _earnings(request),
     )
     assert corrupt["ok"] is False
@@ -283,39 +280,49 @@ def test_corrupt_clock_and_other_owner_are_not_rewritten(
     assert clock.read_bytes().endswith(SECRET.encode())
 
 
-def test_failure_is_not_reported_as_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_earnings_failure_degrades_to_news_only_and_keeps_news_seen_readable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _owner(monkeypatch)
+    seen = tmp_path / "seen.json"
+    key = "a" * 64
+    seen.write_text(json.dumps({key: int(FIRST.timestamp())}), encoding="utf-8")
 
     def earnings(_request: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(SECRET + " /tmp/research")
 
     result = _prepare(tmp_path, FIRST, EXECUTION, earnings)
     blob = json.dumps(result)
-    assert result["ok"] is False
+    assert result["ok"] is True
+    assert result["code"] == "earnings_unavailable"
+    assert result["manifest_ready"] is False
+    assert result["stages"] == {"earnings": "failed"}
     assert "earnings_failed:RuntimeError" in result["errors"]
     assert SECRET not in blob
     assert "/tmp/research" not in blob
+    page = access.read_ai_finance_page(tmp_path, _read_fields("news_seen"))
+    assert page["ok"] is True
+    assert json.loads(page["text"]) == {key: int(FIRST.timestamp())}
 
 
 def test_read_pages_full_text_and_rejects_damage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _owner(monkeypatch)
-    marker = "G" * 50000
+    marker = "E" * 50000
     prepared = _prepare(
         tmp_path,
         FIRST,
         EXECUTION,
-        lambda request: _earnings(request, body="AI body"),
-        github=lambda _request: {"version": 3, "marker": marker, "candidates": []},
+        lambda request: {**_earnings(request, body="AI body"), "marker": marker},
     )
     assert prepared["ok"] is True
     assert prepared["candidate_doc_ids"] == ["doc1"]
-    github_path = tmp_path / "batches" / DATE / "github_candidates.json"
-    github_text = github_path.read_text(encoding="utf-8")
-    pages, digest = _read_all(tmp_path, "github", max_chars=16000)
-    assert pages == github_text
-    assert digest == hashlib.sha256(github_path.read_bytes()).hexdigest()
+    earnings_path = tmp_path / "batches" / DATE / "earnings_scan.json"
+    earnings_text = earnings_path.read_text(encoding="utf-8")
+    pages, digest = _read_all(tmp_path, "earnings", max_chars=16000)
+    assert pages == earnings_text
+    assert digest == hashlib.sha256(earnings_path.read_bytes()).hexdigest()
     assert str(tmp_path) not in pages
-    narrowed = access.read_ai_finance_page(tmp_path, _read_fields("github", max_chars=32000))
+    narrowed = access.read_ai_finance_page(tmp_path, _read_fields("earnings", max_chars=32000))
     assert narrowed["ok"] is True
     long_body = "\u0001" * 40000
     candidate = tmp_path / "batches" / DATE / "candidates" / "doc1.txt"
@@ -333,17 +340,17 @@ def test_read_pages_full_text_and_rejects_damage(monkeypatch: pytest.MonkeyPatch
     paged, page_digest = _read_all(tmp_path, "candidate", doc_id="doc1", max_chars=32000)
     assert paged == long_body
     assert page_digest == hashlib.sha256(candidate.read_bytes()).hexdigest()
-    past = access.read_ai_finance_page(tmp_path, _read_fields("github", offset=10**7))
+    past = access.read_ai_finance_page(tmp_path, _read_fields("earnings", offset=10**7))
     assert past["ok"] is False
     assert past["code"] == "offset_past_end"
     assert "text" not in past
-    original = github_path.read_bytes()
-    github_path.write_bytes(original + SECRET.encode())
-    damaged = access.read_ai_finance_page(tmp_path, _read_fields("github"))
+    original = earnings_path.read_bytes()
+    earnings_path.write_bytes(original + SECRET.encode())
+    damaged = access.read_ai_finance_page(tmp_path, _read_fields("earnings"))
     assert damaged["ok"] is False
     assert damaged["code"] == "hash_mismatch"
     assert SECRET not in json.dumps(damaged)
-    assert github_path.read_bytes() == original + SECRET.encode()
+    assert earnings_path.read_bytes() == original + SECRET.encode()
 
 
 def test_candidate_symlink_and_parent_escape_do_not_return_outside_text(
@@ -369,66 +376,6 @@ def test_candidate_symlink_and_parent_escape_do_not_return_outside_text(
     assert escaped["ok"] is False
     assert escaped["code"] == "path_escape"
     assert SECRET not in json.dumps(escaped)
-
-
-def test_observation_pool_writes_are_serialized(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _owner(monkeypatch)
-    order: list[str] = []
-    entered = threading.Event()
-    release = threading.Event()
-    real = access.collect_trending
-
-    def collect(**_kwargs: Any) -> dict[str, Any]:
-        path = _kwargs["state_file"]
-        current = int(path.read_text(encoding="utf-8")) if path.exists() else 0
-        if not entered.is_set():
-            order.append("first-enter")
-            entered.set()
-            assert release.wait(5)
-            path.write_text(str(current + 1), encoding="utf-8")
-            order.append("first-exit")
-        else:
-            order.append("second-enter")
-            path.write_text(str(current + 1), encoding="utf-8")
-            order.append("second-exit")
-        return {"version": 3, "candidates": []}
-
-    monkeypatch.setattr(access, "collect_trending", create_autospec(real, side_effect=collect))
-    errors: list[Exception] = []
-    results: list[dict[str, Any]] = []
-
-    def run(started: datetime, execution_id: str) -> None:
-        try:
-            results.append(access.prepare_ai_finance_batch(
-                state_root=tmp_path,
-                scheduled_at=started,
-                started_at=started,
-                execution_id=execution_id,
-                owner_user_id=OWNER,
-                transport=_unused_transport,
-                earnings_collector=lambda request: _earnings(request, body="body"),
-            ))
-        except Exception as exc:
-            errors.append(exc)
-
-    first_thread = threading.Thread(target=run, args=(FIRST, EXECUTION))
-    second_started = datetime(2026, 11, 12, 20, 0, tzinfo=HKT)
-    second_thread = threading.Thread(target=run, args=(second_started, EXECUTION_2))
-    first_thread.start()
-    assert entered.wait(5)
-    second_thread.start()
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline and "second-enter" not in order:
-        time.sleep(0.01)
-    assert "second-enter" not in order
-    assert second_thread.is_alive()
-    release.set()
-    first_thread.join(5)
-    second_thread.join(5)
-    assert errors == []
-    assert order == ["first-enter", "first-exit", "second-enter", "second-exit"]
-    assert (tmp_path / "github_trending_history.json").read_text(encoding="utf-8") == "2"
-    assert [item["ok"] for item in results] == [True, True]
 
 
 def test_operator_json_rejects_unknown_keys_and_links(tmp_path: Path) -> None:
@@ -480,7 +427,7 @@ def test_news_seen_keeps_seven_day_keys_and_the_frozen_snapshot(
 
     prepared = _prepare(tmp_path, FIRST, EXECUTION, earnings)
     assert prepared["ok"] is True
-    assert prepared["resources"] == ["manifest", "github", "earnings", "candidate", "news_seen"]
+    assert prepared["resources"] == ["manifest", "earnings", "candidate", "news_seen"]
     assert calls["n"] == 1
     assert seen.read_bytes() == original
     batch = tmp_path / "batches" / DATE
@@ -503,7 +450,7 @@ def test_news_seen_keeps_seven_day_keys_and_the_frozen_snapshot(
     again = _prepare(tmp_path, LATER, EXECUTION_2, earnings)
     assert again["ok"] is True
     assert again["recovered"] is True
-    assert again["reused"] == ["github", "earnings"]
+    assert again["reused"] == ["earnings"]
     assert calls["n"] == 1
     assert (batch / "news_seen.json").read_bytes() == raw
     assert (batch / "manifest.json").read_bytes() == manifest
@@ -733,7 +680,7 @@ def test_old_batch_without_news_snapshot_does_not_read_current_seen(
     seen.write_bytes(b"{")
     second = _prepare(tmp_path, LATER, EXECUTION_2, earnings)
     assert second["ok"] is True
-    assert second["reused"] == ["github", "earnings"]
+    assert second["reused"] == ["earnings"]
     assert calls["n"] == 1
     assert not (batch / "news_seen.json").exists()
     assert not (batch / "news_seen_record.json").exists()
@@ -860,7 +807,6 @@ def _prepare(
     started_at: datetime,
     execution_id: str,
     earnings: Any,
-    github: Any = None,
 ) -> dict[str, Any]:
     return access.prepare_ai_finance_batch(
         state_root=root,
@@ -869,7 +815,6 @@ def _prepare(
         execution_id=execution_id,
         owner_user_id=OWNER,
         transport=_unused_transport,
-        github_collector=github if github is not None else (lambda _request: {"version": 3, "candidates": []}),
         earnings_collector=earnings,
     )
 

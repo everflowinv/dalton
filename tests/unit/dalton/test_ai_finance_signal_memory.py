@@ -88,7 +88,7 @@ def test_api_key_comes_from_the_environment_only(tmp_path: Path, monkeypatch: py
     assert "env-secret" not in str(bad_vector.value)
 
 
-def test_empty_history_is_not_fts_and_compare_does_not_insert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_empty_history_and_fts_fallback_do_not_insert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     conn = memory.connect_db(tmp_path / "signals.sqlite")
     calls = {"n": 0}
     real_embed = memory.embed_text
@@ -100,8 +100,8 @@ def test_empty_history_is_not_fts_and_compare_does_not_insert(tmp_path: Path, mo
 
     fake_embed = create_autospec(real_embed, side_effect=explode)
     monkeypatch.setattr(memory, "embed_text", fake_embed)
-    compared = memory.compare_records(conn, [_record("one", "zebraquota automation")], 5)
-    assert compared["search_modes"] == ["empty_history"]
+    matches, mode = memory.vector_search(conn, "zebraquota automation", 5)
+    assert mode == "empty_history" and matches == []
     assert calls["n"] == 0
 
     def refuse(text: str, task_type: str, *, model: str | None = None, dim: int | None = None, api_key: str | None = None) -> list[float]:
@@ -113,10 +113,10 @@ def test_empty_history_is_not_fts_and_compare_does_not_insert(tmp_path: Path, mo
     memory.ingest_records(conn, [_record("one", "zebraquota automation") | {"evidence_status": "actual"}], True)
     assert calls["n"] == 0
     before = memory.stats(conn)["signals"]
-    compared = memory.compare_records(conn, [_record("two", "zebraquota staffing")], 5)
-    assert compared["search_modes"] == ["fts"]
-    assert compared["comparisons"][0]["matches"]
-    assert compared["comparisons"][0]["matches"][0]["evidence_status"] == "actual"
+    matches, mode = memory.vector_search(conn, "zebraquota staffing", 5)
+    assert mode == "fts"
+    assert matches and matches[0]["evidence_status"] == "actual"
+    assert memory.stats(conn)["signals"] == before
     assert calls["n"] == 1
     assert memory.stats(conn)["signals"] == before
     conn.close()
@@ -243,3 +243,16 @@ def test_fts_failure_rolls_back_the_signal_insert(tmp_path: Path, monkeypatch: p
     assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM signals_fts").fetchone()[0] == 0
     conn.close()
+
+
+def test_resolve_explicit_path_rejects_host_assistant_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    (home / ".feishu-daily-ai-finance").mkdir(parents=True)
+    (home / ".openclaw").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    with pytest.raises(ValueError, match="host assistant state"):
+        memory.resolve_explicit_path(Path("~/.feishu-daily-ai-finance/seen.json"))
+    with pytest.raises(ValueError, match="host assistant state"):
+        memory.resolve_explicit_path(Path("~/.openclaw/secrets.env"))

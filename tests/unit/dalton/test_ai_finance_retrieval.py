@@ -52,18 +52,12 @@ def _hit(doc_id: str, rank: str) -> dict[str, Any]:
     }
 
 
-def _github(request: dict[str, Any]) -> dict[str, Any]:
-    assert request["now"] == FIXED
-    return {"version": 3, "candidates": []}
-
-
 def _prepare(tmp_path: Path, transport: Any, **overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         "state_root": tmp_path,
         "batch_id": BATCH,
         "started_at": FIXED,
         "transport": transport,
-        "github_collector": _github,
         "queries": [QUERY],
     }
     values.update(overrides)
@@ -125,7 +119,6 @@ def test_artifact_write_failure_retrieves_each_document_once(
     assert calls.count("get_document") == 1
     assert candidate.read_text(encoding="utf-8") == "AI revenue grew."
     assert not (batch / "candidates" / "extra.txt").exists()
-    assert not (tmp_path / "github_seen.json").exists()
     assert list(tmp_path.rglob("*.sqlite")) == []
 
 
@@ -352,7 +345,7 @@ def test_completed_earnings_stage_does_not_retrieve_again(tmp_path: Path) -> Non
     saved = list(calls)
     second = _prepare(tmp_path, transport)
     assert second["ok"] is True
-    assert second["reused"] == ["github", "earnings"]
+    assert second["reused"] == ["earnings"]
     assert calls == saved
     assert calls.count("get_document") == 1
 

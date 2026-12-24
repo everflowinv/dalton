@@ -567,41 +567,6 @@ def vector_search(
     return matches, "fts"
 
 
-def compare_records(
-    conn: sqlite3.Connection,
-    records: list[dict[str, Any]],
-    limit: int,
-    *,
-    model: str | None = None,
-    dim: int | None = None,
-) -> dict[str, Any]:
-    history = stats(conn, model=model, dim=dim)
-    comparisons = []
-    modes: set[str] = set()
-    current_keys = {canonical_record(record)["record_key"] for record in records}
-    for raw in records:
-        record = canonical_record(raw)
-        tags = {str(tag).lower() for tag in record["tags"] + record["signal_types"]}
-        matches, mode = vector_search(
-            conn,
-            record_embedding_text(record),
-            limit,
-            exclude_keys=current_keys,
-            query_tags=tags,
-            model=model,
-            dim=dim,
-        )
-        modes.add(mode)
-        comparisons.append({"current": record, "matches": matches})
-    return {
-        "search_modes": sorted(modes),
-        "history_signals_before_ingest": history["signals"],
-        "history_embedded_signals_before_ingest": history["embedded_signals"],
-        "history_embedding_status_before_ingest": history["embedding_status"],
-        "comparisons": comparisons,
-    }
-
-
 def _coverage_status(signal_count: int, embedded_count: int) -> str:
     if signal_count == 0:
         return "empty"
@@ -696,11 +661,6 @@ def main() -> int:
     ingest.add_argument("--input", type=Path, required=True)
     ingest.add_argument("--no-embeddings", action="store_true")
 
-    compare = sub.add_parser("compare")
-    compare.add_argument("--input", type=Path, required=True)
-    compare.add_argument("--output", type=Path)
-    compare.add_argument("--limit", type=int, default=8)
-
     search = sub.add_parser("search")
     search.add_argument("--query", required=True)
     search.add_argument("--limit", type=int, default=10)
@@ -718,8 +678,6 @@ def main() -> int:
         result = stats(conn)
     elif args.command == "ingest":
         result = ingest_records(conn, read_records(args.input), args.no_embeddings)
-    elif args.command == "compare":
-        result = compare_records(conn, read_records(args.input), max(1, args.limit))
     elif args.command == "search":
         matches, mode = vector_search(
             conn, args.query, max(1, args.limit), source_type=args.source_type
@@ -729,13 +687,7 @@ def main() -> int:
         raise AssertionError(args.command)
     conn.close()
     rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
-    output = getattr(args, "output", None)
-    if output:
-        output = resolve_explicit_path(output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(rendered, encoding="utf-8")
-    else:
-        sys.stdout.write(rendered)
+    sys.stdout.write(rendered)
     return 0
 
 

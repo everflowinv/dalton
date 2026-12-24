@@ -9,6 +9,7 @@ skills:
         zh-CN: "AI 应用周报"
         en-US: "AI Apps Weekly"
     report_radar: industry_weekly
+    tool_grants: ["ai_finance_signals.window"]
     requires_capabilities: [fund_automations]
 
   dalton-bdc-analyst:
@@ -35,8 +36,8 @@ skills:
     report_profiles: [ai-finance-daily]
     report_profile_labels:
       ai-finance-daily:
-        zh-CN: "AI + 金融日报"
-        en-US: "AI + Finance Daily"
+        zh-CN: "AI 新闻日报"
+        en-US: "AI News Daily"
     requires_capabilities: [fund_automations]
 
   dalton-global-consumer-weekly:

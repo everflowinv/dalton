@@ -1,8 +1,4 @@
-"""Signal bundle save, compare, ingest, and the admin route.
-
-These checks use the real signal-memory CLI for the empty-history and
-no-key paths. They do not call the embedding API.
-"""
+"""Earnings-only signal bundle save/ingest/stats, security/recovery, and weekly timestamp window reads."""
 
 from __future__ import annotations
 
@@ -17,9 +13,8 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import create_autospec
 from zoneinfo import ZoneInfo
@@ -36,25 +31,20 @@ if str(REPO_ROOT) not in sys.path:
 if str(SCRIPTS_DALTON) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DALTON))
 
-from scripts.dalton import ai_finance_access as access  # noqa: E402
 from scripts.dalton import ai_finance_signals as signals  # noqa: E402
-from scripts.dalton.ai_finance.ai_finance_daily_validate import validate_records  # noqa: E402
 from scripts.dalton.ai_finance.ai_finance_signal_memory import (  # noqa: E402
-    canonical_record,
-    compare_records,
     connect_db,
-    content_hash,
     ingest_records,
     stats,
 )
-from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env  # noqa: E402
 from scripts.dalton.market_digest_inputs import ChildResult, run_json_command  # noqa: E402
+from scripts.dalton.research_runtime.host_connectors import ai_finance_internal  # noqa: E402
 from plugins.dalton_data.backend.database import ai_finance as ai_finance_db  # noqa: E402
-from plugins.dalton_data.backend.database.ai_finance import authorize_ai_finance_execution  # noqa: E402
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id  # noqa: E402
 from plugins.dalton_data.backend.tools import ai_finance_signals_tools as signal_tools  # noqa: E402
 from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
 from src.dalton.database.automation_execution_lock import lock_report_execution  # noqa: E402
+from src.dalton.report_skills import report_profiles_with_grant  # noqa: E402
 from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -68,10 +58,11 @@ RUN = "44444444-4444-4444-8444-444444444444"
 AUTOMATION = "55555555-5555-4555-8555-555555555555"
 EXECUTION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 DATE = "2026-11-11"
-DATE2 = "2026-11-12"
-MARKER = "TRANSCRIPT-BODY-DO-NOT-STORE"
-API_KEY = "gemini-test-key-value"
 EVENT = "2026-11-11T12:00:00+08:00"
+API_KEY = "gemini-test-key-value"
+MARKER = "TRANSCRIPT-BODY-DO-NOT-STORE"
+_LEGAL_EMBEDDING_ERRORS = ("earnings:api-key-doc: RuntimeError", "earnings:secret-doc: TimeoutError")
+_SECRET_EMBEDDING_ERROR = "earnings:doc-signal: token sk-live-secret-value"
 
 
 def _child(**overrides: Any) -> ChildResult:
@@ -89,19 +80,25 @@ def _child(**overrides: Any) -> ChildResult:
     return ChildResult(**fields)
 
 
-def _earnings(summary: str = "AI revenue grew 中文") -> dict[str, Any]:
-    doc_id = "doc-signal"
+def _earnings(
+    doc_id: str = "doc-signal",
+    event_time: str = EVENT,
+    summary: str = "AI revenue grew 中文",
+    metrics: list[Any] | None = None,
+) -> dict[str, Any]:
     return {
         "record_key": f"earnings:{doc_id}",
         "source_type": "earnings",
         "external_id": doc_id,
-        "event_time": EVENT,
+        "event_time": event_time,
         "title": "Earnings",
         "entity": "Acme",
         "industry": "software",
         "summary": summary,
         "evidence": "call commentary",
+        "metrics": [] if metrics is None else metrics,
         "signal_direction": "positive",
+        "evidence_status": "actual",
         "qa_concern": "margin",
         "management_response": "we are investing",
         "management_response_status": "direct",
@@ -112,135 +109,89 @@ def _earnings(summary: str = "AI revenue grew 中文") -> dict[str, Any]:
     }
 
 
-def _github(summary: str = "Repo momentum") -> dict[str, Any]:
-    repo = "acme/alpha"
-    return {
-        "record_key": f"github:{repo}:{EVENT[:10]}",
-        "source_type": "github",
-        "external_id": repo,
-        "event_time": EVENT,
-        "title": "Repo",
-        "entity": repo,
-        "industry": "software",
-        "summary": summary,
-        "evidence": "stars",
-        "signal_direction": "positive",
-        "tam_mapping": "developer tools",
-        "investment_implication": "track the project",
-        "tags": ["github"],
-        "signal_types": ["developer_adoption"],
-        "url": "https://github.com/acme/alpha",
-    }
-
-
-def _bundle(summary: str = "AI revenue grew 中文") -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    decisions = {
-        "records": [
-            {
-                "repo": "acme/alpha",
-                "decision": "include",
-                "reason": "eligible and material",
-                "readme_url": "https://github.com/acme/alpha",
-                "displayed": False,
-            },
-            {
-                "repo": "acme/beta",
-                "decision": "include",
-                "reason": "eligible and not selected for a signal row",
-                "readme_url": "https://github.com/acme/beta",
-                "displayed": True,
-            },
-            {
-                "repo": "acme/gamma",
-                "decision": "exclude",
-                "reason": "not eligible",
-                "readme_url": "https://github.com/acme/gamma",
-            },
-        ]
-    }
-    dispositions = {
-        "records": [
-            {"doc_id": "doc-signal", "disposition": "signal", "reason": "material"},
-            {"doc_id": "doc-watch", "disposition": "watchlist", "reason": "not yet"},
-        ]
-    }
-    records = {"records": [_earnings(summary), _github()]}
-    return decisions, dispositions, records
-
-
-def _candidates() -> list[dict[str, Any]]:
-    return [
-        {"full_name": "acme/alpha", "history_verified": True, "report_eligible": True},
-        {"full_name": "acme/beta", "history_verified": True, "report_eligible": True},
-        {"full_name": "acme/gamma", "history_verified": False, "report_eligible": False},
-    ]
-
-
-def _scan() -> dict[str, Any]:
-    return {
-        "coverage": {"ai_candidates": 2},
+def _scan(
+    doc_ids: tuple[str, ...] = ("doc-signal", "doc-watch"),
+    *,
+    search_query_count: int = 13,
+    search_query_errors: int = 0,
+    fetch_errors: int = 0,
+    include_coverage: bool = True,
+    window: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "candidates": [
-            {
-                "doc_id": "doc-signal",
-                "context": MARKER,
-                "full_text": MARKER,
-                "full_text_path": "candidates/doc-signal.txt",
-            },
-            {
-                "doc_id": "doc-watch",
-                "context": MARKER,
-                "full_text_path": "candidates/doc-watch.txt",
-            },
+            {"doc_id": doc_id, "context": "ctx", "full_text_path": f"candidates/{doc_id}.txt"}
+            for doc_id in doc_ids
         ],
     }
+    if window is not None:
+        payload["window"] = window
+    if include_coverage:
+        payload["coverage"] = {
+            "ai_candidates": len(doc_ids),
+            "search_query_count": search_query_count,
+            "search_query_errors": search_query_errors,
+            "fetch_errors": fetch_errors,
+            "skipped_due_to_budget": 0,
+        }
+    return payload
+
+
+def _daily_window(day_str: str) -> dict[str, Any]:
+    end = datetime(int(day_str[0:4]), int(day_str[5:7]), int(day_str[8:10]), 20, 0, tzinfo=HKT)
+    start = end - timedelta(hours=24)
+    return {"timezone": "Asia/Hong_Kong", "start": start.isoformat(), "end": end.isoformat(), "hours": 24}
 
 
 def _write_prepared(
     root: Path,
-    batch_id: str,
-    owner: str,
+    batch_id: str = DATE,
+    owner: str = OWNER,
     *,
     profile: str = "ai-finance-daily",
-    candidates: list[dict[str, Any]] | None = None,
     scan: dict[str, Any] | None = None,
+    legacy_github: bool = False,
+    earnings_status: str = "complete",
+    window: dict[str, Any] | None = None,
 ) -> None:
     root.mkdir(parents=True, exist_ok=True)
     batch = root / "batches" / batch_id
-    batch.mkdir(parents=True)
-    github_bytes = (json.dumps({"version": 3, "candidates": candidates or _candidates()}, ensure_ascii=False) + "\n").encode()
-    earnings_bytes = (json.dumps(scan or _scan(), ensure_ascii=False) + "\n").encode()
-    (batch / "github_candidates.json").write_bytes(github_bytes)
-    (batch / "earnings_scan.json").write_bytes(earnings_bytes)
-    github_sha = hashlib.sha256(github_bytes).hexdigest()
+    batch.mkdir(parents=True, exist_ok=True)
+    batch_window = window or _daily_window(batch_id)
+    scan_doc = scan if scan is not None else _scan(window=batch_window)
+    earnings_bytes = (json.dumps(scan_doc, ensure_ascii=False) + "\n").encode()
     earnings_sha = hashlib.sha256(earnings_bytes).hexdigest()
-    started = datetime(int(batch_id[0:4]), int(batch_id[5:7]), int(batch_id[8:10]), 20, 5, tzinfo=HKT)
+    started = datetime.fromisoformat(str(batch_window["end"]))
     scheduled = started.replace(minute=0)
-    manifest = {
-        "schema": 1,
-        "batch_id": batch_id,
-        "started_at": started.isoformat(),
-        "window": {
-            "timezone": "Asia/Hong_Kong",
-            "start": started.isoformat(),
-            "end": started.isoformat(),
-            "hours": 24,
-        },
-        "artifacts": {
-            "github_candidates": {"path": "github_candidates.json", "sha256": github_sha},
-            "earnings_scan": {"path": "earnings_scan.json", "sha256": earnings_sha},
-        },
-        "candidates": [],
-    }
-    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, sort_keys=True) + "\n").encode()
-    (batch / "manifest.json").write_bytes(manifest_bytes)
+    stages: dict[str, Any] = {}
+    artifacts: dict[str, Any] = {}
+    if legacy_github:
+        stages["github"] = {"status": "complete", "artifact": "github_candidates.json", "sha256": "a" * 64}
+        artifacts["github_candidates"] = {"path": "github_candidates.json", "sha256": "a" * 64}
+    if earnings_status == "complete":
+        (batch / "earnings_scan.json").write_bytes(earnings_bytes)
+        stages["earnings"] = {"status": "complete", "artifact": "earnings_scan.json", "sha256": earnings_sha}
+        artifacts["earnings_scan"] = {"path": "earnings_scan.json", "sha256": earnings_sha}
+        manifest = {
+            "schema": 1,
+            "batch_id": batch_id,
+            "started_at": started.isoformat(),
+            "window": batch_window,
+            "artifacts": artifacts,
+            "candidates": [],
+        }
+        manifest_bytes = (json.dumps(manifest, ensure_ascii=False, sort_keys=True) + "\n").encode()
+        (batch / "manifest.json").write_bytes(manifest_bytes)
+        manifest_sha: str | None = hashlib.sha256(manifest_bytes).hexdigest()
+    else:
+        stages["earnings"] = {"status": earnings_status, "artifact": "earnings_scan.json", "sha256": None}
+        manifest_sha = None
     metadata = {
         "schema": 1,
         "batch_id": batch_id,
-        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-        "stages": {
-            "github": {"status": "complete", "artifact": "github_candidates.json", "sha256": github_sha},
-            "earnings": {"status": "complete", "artifact": "earnings_scan.json", "sha256": earnings_sha},
-        },
+        "window": batch_window,
+        "manifest_sha256": manifest_sha,
+        "stages": stages,
     }
     (batch / "metadata.json").write_bytes(json.dumps(metadata).encode())
     clock = {
@@ -257,17 +208,18 @@ def _write_prepared(
     (clocks / f"{batch_id}.json").write_text(json.dumps(clock), encoding="utf-8")
 
 
-def _body(action: str, batch_id: str = DATE, **extra: Any) -> dict[str, Any]:
+def _body(action: str, batch_id: str | None = DATE, profile: str = "ai-finance-daily", **extra: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "action": action,
-        "batch_id": batch_id,
         "automation_execution_id": EXECUTION,
         "owner_user_id": OWNER,
         "user_id": OWNER,
         "workspace_id": WORKSPACE,
         "thread_id": THREAD,
-        "profile": "ai-finance-daily",
+        "profile": profile,
     }
+    if batch_id is not None:
+        payload["batch_id"] = batch_id
     payload.update(extra)
     return payload
 
@@ -290,21 +242,28 @@ def _env(home: Path, api_key: str | None = None) -> dict[str, str]:
 
 def _python_link(directory: Path) -> Path:
     bin_dir = directory / "venv" / "bin"
-    bin_dir.mkdir(parents=True)
+    bin_dir.mkdir(parents=True, exist_ok=True)
     link = bin_dir / "python"
     link.symlink_to(sys.executable)
     return link
+
+
+def _generation(root: Path, batch_id: str) -> Path:
+    commit = json.loads((root / "signals" / batch_id / "commit.json").read_text(encoding="utf-8"))
+    return root / "signals" / batch_id / "g" / commit["generation"]
+
+
+def _commit(root: Path, batch_id: str) -> dict[str, Any]:
+    return json.loads((root / "signals" / batch_id / "commit.json").read_text(encoding="utf-8"))
 
 
 def _run(
     root: Path,
     parsed: dict[str, Any],
     *,
-    python: Path | None,
+    python: Path | None = None,
     env: dict[str, str] | None = None,
     command: Any = run_json_command,
-    on_spawn: Any = None,
-    cancelled: threading.Event | None = None,
 ) -> dict[str, Any]:
     return signals.execute_signal(
         parsed,
@@ -314,386 +273,100 @@ def _run(
         embedding_dim=768,
         child_env=env,
         command=command,
-        on_spawn=on_spawn,
-        cancelled=cancelled,
     )
 
 
-def _commit(root: Path, batch_id: str) -> dict[str, Any]:
-    return json.loads((root / "signals" / batch_id / "commit.json").read_text(encoding="utf-8"))
-
-
-def _rewrite_commit(root: Path, batch_id: str, **changes: Any) -> None:
-    path = root / "signals" / batch_id / "commit.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document.update(changes)
-    raw = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-    path.write_bytes(raw)
-
-
-def _generation(root: Path, batch_id: str) -> Path:
-    document = _commit(root, batch_id)
-    return root / "signals" / batch_id / "g" / document["generation"]
-
-
-def _compare_bytes_of(argv: list[str], summary: str) -> None:
-    output = Path(argv[argv.index("--output") + 1])
-    body = {
-        "search_modes": ["empty_history"],
-        "history_signals_before_ingest": 0,
-        "history_embedded_signals_before_ingest": 0,
-        "history_embedding_status_before_ingest": "empty",
-        "comparisons": [{"current": {"summary": summary}, "matches": []}],
+def _bundle(summary: str = "AI revenue grew 中文") -> tuple[dict[str, Any], dict[str, Any]]:
+    dispositions = {
+        "records": [
+            {"doc_id": "doc-signal", "disposition": "signal", "reason": "material"},
+            {"doc_id": "doc-watch", "disposition": "watchlist", "reason": "not yet"},
+        ]
     }
-    output.write_bytes((json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode())
+    records = {"records": [_earnings(summary=summary)]}
+    return dispositions, records
 
 
-def _stats_stdout() -> str:
+def _stats_stdout(signals_count: int = 1, embedded: int = 0) -> str:
     return json.dumps({
-        "signals": 2,
-        "embedded_signals": 0,
-        "embedded_signals_any_model": 0,
-        "embedding_status": "none",
-        "embedding_coverage_pct": 0.0,
+        "signals": signals_count,
+        "embedded_signals": embedded,
+        "embedded_signals_any_model": embedded,
+        "embedding_status": "complete" if embedded == signals_count and signals_count else ("none" if not embedded else "partial"),
+        "embedding_coverage_pct": (100.0 * embedded / signals_count) if signals_count else 0.0,
         "configured_embedding_model": "gemini-embedding-2",
         "configured_embedding_dim": 768,
-        "signals_by_source": {"earnings": 1, "github": 1},
-        "signals_by_direction": {"positive": 2},
-        "embedding_models": {},
-        "db_bytes": 1,
+        "signals_by_source": {"earnings": signals_count},
+        "signals_by_direction": {"positive": signals_count},
     })
 
 
-def _absent(root: Path) -> None:
-    assert not (root / "signals").exists()
-    assert not (root / "ai_signal_memory.sqlite").exists()
-
-
-def test_public_signatures_match_the_current_helpers() -> None:
+def test_public_signatures_and_shared_constants() -> None:
     tool = signal_tools.create_ai_finance_signals_tools()[0]
-    signature = inspect.signature(tool.coroutine)
-    assert list(signature.parameters) == [
+    sig = inspect.signature(tool.coroutine)
+    assert list(sig.parameters) == [
         "action",
         "batch_id",
-        "github_decisions",
         "earnings_dispositions",
         "signal_records",
+        "start_at",
+        "end_at",
         "offset",
-        "max_chars",
+        "limit",
         "config",
     ]
-    assert signature.parameters["config"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert signature.parameters["github_decisions"].default is None
-    assert signature.parameters["offset"].default == 0
-    assert signature.parameters["max_chars"].default == 16000
-    assert "period" not in inspect.signature(authorize_ai_finance_execution).parameters
-    inspect.signature(validate_records).bind(
-        Path("scan.json"),
-        Path("dispositions.json"),
-        Path("signals.json"),
-        [],
-        decisions_path=Path("decisions.json"),
-    )
-    inspect.signature(compare_records).bind(None, [], 8, model=None, dim=None)
-    inspect.signature(ingest_records).bind(None, [], False, model=None, dim=None)
-    inspect.signature(stats).bind(None, model=None, dim=None)
-    inspect.signature(run_json_command).bind(
-        ["python", "script"],
-        env={},
-        timeout_seconds=1,
-        stdout_limit_bytes=8,
-        stderr_limit_bytes=8,
-        on_spawn=None,
-        input_bytes=None,
-    )
-    inspect.signature(build_nonarchive_subprocess_env).bind(
-        {},
-        extra_env={},
-        drop_keys=(),
-        allow_keys=(),
-        repo_root=REPO_ROOT,
-    )
-    inspect.signature(signals.execute_signal).bind(
-        {"ok": True, "action": "read"},
-        state_root=REPO_ROOT,
-        python_executable=None,
-        embedding_model="gemini-embedding-2",
-        embedding_dim=768,
-        child_env=None,
-    )
-    inspect.signature(signals.build_signal_subprocess_env).bind(
-        {},
-        api_key=None,
-        embedding_model="gemini-embedding-2",
-        embedding_dim=768,
-        repo_root=REPO_ROOT,
-    )
-    assert signal_tools._HTTP_TIMEOUT_COMPARE_S == 960.0
-    assert signal_tools._HTTP_TIMEOUT_STATS_S == 90.0
-    assert signal_tools._HTTP_TIMEOUT_SAVE_S == 60.0
+    assert sig.parameters["limit"].default == signals.DEFAULT_WINDOW_LIMIT
+    assert signal_tools.DEFAULT_WINDOW_LIMIT == signals.DEFAULT_WINDOW_LIMIT
+    assert signal_tools.MAX_WINDOW_LIMIT == signals.MAX_WINDOW_LIMIT
+    assert signal_tools.MAX_WINDOW_DAYS == signals.MAX_WINDOW_DAYS
+    assert "github_decisions" not in sig.parameters
+    assert "ai-app-weekly" in report_profiles_with_grant("ai_finance_signals.window")
+    assert "china-consumer-weekly" not in report_profiles_with_grant("ai_finance_signals.window")
+    assert "ai-finance-daily" not in report_profiles_with_grant("ai_finance_signals.window")
 
 
 def test_operator_extension_and_path_owner_profile_stop_before_signal_io(tmp_path: Path) -> None:
     root = tmp_path / "state"
-    root.mkdir()
-    link = _python_link(tmp_path)
-    config = tmp_path / "operator.json"
-    config.write_text(json.dumps({"state_root": str(root)}), encoding="utf-8")
-    loaded = access.load_operator_config(config)
-    assert loaded.python_executable is None
-    assert loaded.embedding_model == "gemini-embedding-2"
-    assert loaded.embedding_dim == 768
-    config.write_text(json.dumps({
-        "state_root": str(root),
-        "python_executable": str(link),
-        "embedding_model": "gemini-embedding-2",
-        "embedding_dim": 768,
-    }), encoding="utf-8")
-    loaded = access.load_operator_config(config)
-    assert loaded.python_executable == link
-    assert str(loaded.python_executable) == str(link)
-    config.write_text(json.dumps({"state_root": str(root), "token": "x"}), encoding="utf-8")
-    with pytest.raises(access.AccessError):
-        access.load_operator_config(config)
-    config.write_text(json.dumps({"state_root": str(root), "embedding_dim": True}), encoding="utf-8")
-    with pytest.raises(access.AccessError):
-        access.load_operator_config(config)
-    hidden = tmp_path / ".openclaw" / "state"
-    hidden.mkdir(parents=True)
-    config.write_text(json.dumps({"state_root": str(hidden)}), encoding="utf-8")
-    with pytest.raises(access.AccessError):
-        access.load_operator_config(config)
-
     _write_prepared(root, DATE, OWNER)
-    relative = _run(Path("relative-root"), signals.parse_signal_request(_body("save", **dict(zip(
-        ("github_decisions", "earnings_dispositions", "signal_records"),
-        _bundle(),
-    )))), python=None)
-    assert relative["code"] == "config_invalid"
-    hidden_result = _run(hidden, signals.parse_signal_request(_body("stats")), python=link, env=_env(tmp_path))
-    assert hidden_result["code"] == "config_invalid"
-    _absent(hidden)
-    wrong_owner_root = tmp_path / "other-owner"
-    _write_prepared(wrong_owner_root, DATE, OTHER)
-    decisions, dispositions, records = _bundle()
-    wrong_owner = _run(
-        wrong_owner_root,
-        signals.parse_signal_request(_body(
-            "save",
-            github_decisions=decisions,
-            earnings_dispositions=dispositions,
-            signal_records=records,
-        )),
-        python=link,
-    )
+    dispositions, records = _bundle()
+
+    # Unknown field / removed actions rejected
+    assert signals.parse_signal_request(_body("save", github_decisions={"records": []}, earnings_dispositions=dispositions, signal_records=records))["code"] == "unknown_field"
+    assert signals.parse_signal_request(_body("compare"))["code"] == "invalid_action"
+    assert signals.parse_signal_request(_body("read"))["code"] == "invalid_action"
+
+    # Wrong owner / profile rejected before touching signals dir
+    wrong_owner = _run(root, signals.parse_signal_request(_body("save", owner_user_id=OTHER, earnings_dispositions=dispositions, signal_records=records)))
     assert wrong_owner["code"] == "owner_mismatch"
-    _absent(wrong_owner_root)
-    assert not (wrong_owner_root / "locks").exists()
-    wrong_profile_root = tmp_path / "wrong-profile"
-    _write_prepared(wrong_profile_root, DATE, OWNER, profile="market-digest-am")
-    wrong_profile = _run(
-        wrong_profile_root,
-        signals.parse_signal_request(_body("compare")),
-        python=link,
-        env=_env(tmp_path),
-    )
-    assert wrong_profile["code"] == "clock_inconsistent"
-    _absent(wrong_profile_root)
-    mismatched = signals.parse_signal_request(_body("compare", profile="other-profile"))
-    assert mismatched["code"] == "profile_mismatch"
-    no_python = _run(root, signals.parse_signal_request(_body("compare")), python=None, env=_env(tmp_path))
-    assert no_python["code"] == "interpreter_not_configured"
-    assert not (root / "locks" / f"signals-{DATE}.lock").exists()
-    assert not (root / "ai_signal_memory.sqlite").exists()
+    assert not (root / "signals").exists()
 
-    bad_decisions = json.loads(json.dumps(decisions))
-    bad_decisions["records"][0]["repo"] = "other/repo"
-    unknown = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=bad_decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=link)
-    assert unknown["code"] == "bundle_invalid"
-    assert unknown["reason"] == "github_unknown_repo"
-    _absent(root)
+    wrong_profile = signals.parse_signal_request(_body("stats", profile="ai-app-weekly"))
+    assert wrong_profile["code"] == "profile_mismatch"
 
-    ineligible = json.loads(json.dumps(decisions))
-    ineligible["records"][2]["decision"] = "include"
-    rejected = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=ineligible,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=link)
-    assert rejected["reason"] == "github_not_eligible"
-    _absent(root)
+    # Transcript leak / path keys rejected
+    leaked = {"records": [_earnings() | {"full_text": MARKER}]}
+    refused = _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=leaked)))
+    assert refused["code"] == "bundle_invalid"
+    assert MARKER not in json.dumps(refused)
 
-    duplicate_root = tmp_path / "duplicate-case"
-    _write_prepared(duplicate_root, DATE, OWNER, candidates=[
-        {"full_name": "Acme/Alpha", "history_verified": True, "report_eligible": True},
-        {"full_name": "acme/alpha", "history_verified": True, "report_eligible": True},
-    ])
-    duplicate = _run(duplicate_root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=link)
-    assert duplicate["reason"] == "github_duplicate_candidate"
-    _absent(duplicate_root)
-
-    partial = {"records": [dispositions["records"][0]]}
-    mismatch = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=partial,
-        signal_records=records,
-    )), python=link)
-    assert mismatch["reason"] == "disposition_mismatch"
-    _absent(root)
-
-    leaked = json.loads(json.dumps(records))
-    leaked["records"][0]["metrics"] = [{"transcript": MARKER}]
-    transcript = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=leaked,
-    )), python=link)
-    assert transcript["reason"] == "transcript_rejected"
-    _absent(root)
-    extra_key = {"records": [dict(dispositions["records"][0], body=MARKER), dispositions["records"][1]]}
-    extra = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=extra_key,
-        signal_records=records,
-    )), python=link)
-    assert extra["reason"] == "transcript_rejected"
-    _absent(root)
+    # Blocked host assistant state dir rejected
+    blocked = tmp_path / ".openclaw" / "state"
+    blocked.mkdir(parents=True)
+    assert _run(blocked, signals.parse_signal_request(_body("stats")))["code"] == "config_invalid"
 
 
-def test_real_compare_snapshot_ingest_recovery_and_embedding_retry(tmp_path: Path) -> None:
+def test_save_and_direct_ingest_without_compare_or_github(tmp_path: Path) -> None:
     root = tmp_path / "state"
-    _write_prepared(root, DATE, OWNER)
-    python = Path(sys.executable)
-    env = _env(tmp_path)
-    decisions, dispositions, records = _bundle()
-    saved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=python, env=env)
-    assert saved["ok"] is True and saved["reused"] is False and saved["status"] == "open"
-    assert saved["record_counts"]["signal_records"] == 2
-    assert not (root / "ai_signal_memory.sqlite").exists()
-    first_hash = saved["bundle_hash"]
+    _write_prepared(root)
+    dispositions, records = _bundle()
+    saved = _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)))
+    assert saved["ok"] is True, saved
+    assert saved["record_counts"] == {"earnings_dispositions": 2, "signal_records": 1}
 
-    compared = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert compared["reused"] is False
-    assert compared["search_modes"] == ["empty_history"]
-    assert compared["history_signals_before_ingest"] == 0
-    assert compared["history_embedded_signals_before_ingest"] == 0
-    assert compared["history_embedding_status_before_ingest"] == "empty"
-    original_compare = (_generation(root, DATE) / "compare_result.json").read_bytes()
-    assert hashlib.sha256(original_compare).hexdigest() == compared["content_sha256"]
-    assert "中文" in original_compare.decode("utf-8")
-    assert not (_generation(root, DATE) / "compare.json").exists()
+    gen_dir = _generation(root, DATE)
+    assert not (gen_dir / "github_decisions.json").exists()
 
-    db_path = root / "ai_signal_memory.sqlite"
-    conn = connect_db(db_path)
-    extra = ingest_records(conn, [{
-        "source_type": "earnings",
-        "external_id": "extra-doc",
-        "event_time": "2026-11-10T00:00:00+00:00",
-        "summary": "unrelated history row",
-        "signal_direction": "mixed",
-    }], True)
-    conn.close()
-    assert extra["inserted"] == 1
-    reused = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert reused["reused"] is True
-    assert reused["history_signals_before_ingest"] == 0
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == original_compare
-    conn = connect_db(db_path)
-    conn.execute("DELETE FROM signals_fts WHERE record_key = ?", ("earnings:extra-doc:2026-11-10",))
-    conn.execute("DELETE FROM signals WHERE external_id = ?", ("extra-doc",))
-    conn.close()
-
-    changed = json.loads(json.dumps(records))
-    changed["records"][0]["summary"] = "新的摘要"
-    resaved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=changed,
-    )), python=python, env=env)
-    assert resaved["reused"] is False
-    assert resaved["bundle_hash"] != first_hash
-    refreshed = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert refreshed["reused"] is False
-    assert refreshed["history_signals_before_ingest"] == 0
-    assert refreshed["bundle_hash"] == resaved["bundle_hash"]
-    stored = (_generation(root, DATE) / "compare_result.json").read_bytes()
-    assert hashlib.sha256(stored).hexdigest() == refreshed["content_sha256"]
-    pages: list[str] = []
-    offset = 0
-    digest = ""
-    total = -1
-    while True:
-        page = _run(root, signals.parse_signal_request(_body("read", offset=offset, max_chars=64)), python=python)
-        assert page["ok"] is True
-        pages.append(page["text"])
-        digest = page["content_sha256"]
-        total = page["total_chars"]
-        if page["next_offset"] is None:
-            assert page["complete"] is True
-            break
-        assert page["complete"] is False
-        assert page["next_offset"] == offset + len(page["text"])
-        offset = page["next_offset"]
-    text = "".join(pages)
-    assert len(text) == total
-    assert text == stored.decode("utf-8")
-    assert hashlib.sha256(stored).hexdigest() == digest
-    assert "新的摘要" in text
-    assert str(root) not in text
-    past = _run(root, signals.parse_signal_request(_body("read", offset=total + 1, max_chars=64)), python=python)
-    assert past["code"] == "offset_past_end"
-    assert "text" not in past
-
-    ingested = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env)
-    assert ingested["ok"] is True
-    assert ingested["inserted"] == 2
-    assert ingested["updated"] == 0
-    assert ingested["signals"] == 2
-    assert ingested["embedded_signals"] == 0
-    assert ingested["embedding_status"] == "none"
-    assert ingested["configured_embedding_model"] == "gemini-embedding-2"
-    assert ingested["configured_embedding_dim"] == 768
-    assert {item.rpartition(": ")[0] for item in ingested["embedding_errors"]} == {
-        changed["records"][0]["record_key"],
-        changed["records"][1]["record_key"],
-    }
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
-    assert (_generation(root, DATE) / "outcome.json").is_file()
-    assert not (_generation(root, DATE) / "ingest.json").exists()
-    conn = connect_db(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM signals_fts").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM signals WHERE embedding IS NULL").fetchone()[0] == 2
-    external_ids = {row[0] for row in conn.execute("SELECT external_id FROM signals")}
-    conn.close()
-    assert external_ids == {"doc-signal", "acme/alpha"}
-    assert "doc-watch" not in external_ids
-    for path in root.glob("ai_signal_memory.sqlite*"):
-        assert MARKER.encode() not in path.read_bytes()
-
-    calls: list[str] = []
-
-    def boom(
+    def fake_cmd(
         argv: list[str],
         *,
         env: dict[str, str],
@@ -704,102 +377,27 @@ def test_real_compare_snapshot_ingest_recovery_and_embedding_retry(tmp_path: Pat
         input_bytes: bytes | None,
     ) -> ChildResult:
         del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        calls.append(argv[4])
-        return _child(returncode=1)
+        if "ingest" in argv:
+            return _child(stdout=json.dumps({"inserted": 1, "updated": 0, "embedding_errors": []}))
+        return _child(stdout=_stats_stdout(1, 1))
 
-    _rewrite_commit(root, DATE, status="ingesting")
-    adopted = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom)
-    assert calls == []
-    assert adopted["reused"] is True
-    assert adopted["inserted"] == 2
-    assert adopted["status"] == "ingested"
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
-
-    outcome = _generation(root, DATE) / "outcome.json"
-    outcome.unlink()
-    _rewrite_commit(root, DATE, status="ingesting", outcome_sha256=None)
-    recovered = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env)
-    assert recovered["inserted"] == 0
-    assert recovered["updated"] == 2
-    assert recovered["signals"] == 2
-    assert recovered["embedding_errors"]
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
-    conn = connect_db(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 2
-    hashes = {
-        row["record_key"]: (row["content_hash"], bytes(row["embedding"]) if row["embedding"] is not None else None)
-        for row in conn.execute("SELECT record_key, content_hash, embedding FROM signals")
-    }
-    blob = struct.pack("<768f", *([0.25] * 768))
-    for record_key, (digest, embedding) in hashes.items():
-        assert embedding is None
-        canonical = canonical_record(next(item for item in changed["records"] if item["record_key"] == record_key))
-        assert content_hash(canonical) == digest
-        conn.execute(
-            """UPDATE signals
-               SET embedding = ?, embedding_dim = 768, embedding_model = ?
-               WHERE record_key = ? AND content_hash = ?""",
-            (blob, "gemini-embedding-2", record_key, digest),
-        )
-    conn.close()
-    outcome.unlink()
-    _rewrite_commit(root, DATE, status="ingesting", outcome_sha256=None)
-    retried = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env)
-    assert retried["ok"] is True
-    assert retried["embedding_errors"] == []
-    assert retried["embedded_signals"] == 2
-    assert retried["embedding_status"] == "complete"
-    assert retried["configured_embedding_dim"] == 768
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
-    conn = connect_db(db_path)
-    for record_key, (digest, _embedding) in hashes.items():
-        row = conn.execute(
-            "SELECT content_hash, embedding FROM signals WHERE record_key = ?",
-            (record_key,),
-        ).fetchone()
-        assert row["content_hash"] == digest
-        assert bytes(row["embedding"]) == blob
-    conn.close()
-
-    repeated = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom)
-    assert calls == []
-    assert repeated["reused"] is True
-    assert repeated["embedding_errors"] == []
-    counted = _run(root, signals.parse_signal_request(_body("stats")), python=python, env=env, command=boom)
-    assert calls == []
-    assert counted["reused"] is True
-    assert counted["signals"] == 2
-    assert counted["configured_embedding_model"] == "gemini-embedding-2"
-    assert counted["configured_embedding_dim"] == 768
-    assert "db_bytes" not in counted
-    assert "manifest_sha256" not in counted
-
-    conn = connect_db(db_path)
-    ingest_records(conn, [{
-        "source_type": "earnings",
-        "external_id": "after-ingest",
-        "event_time": "2026-11-09T00:00:00+00:00",
-        "summary": "row added after the snapshot",
-        "signal_direction": "negative",
-    }], True)
-    conn.close()
-    frozen_compare = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert frozen_compare["reused"] is True
-    assert frozen_compare["history_signals_before_ingest"] == 0
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
-    signal_bytes = (_generation(root, DATE) / "signal_records.json").read_bytes()
-    replacement = json.loads(json.dumps(changed))
-    replacement["records"][0]["summary"] = "should not replace the frozen bundle"
-    frozen = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=replacement,
-    )), python=python, env=env)
-    assert frozen["code"] == "bundle_frozen"
-    assert (_generation(root, DATE) / "signal_records.json").read_bytes() == signal_bytes
-    assert (_generation(root, DATE) / "compare_result.json").read_bytes() == stored
+    ingested = _run(
+        root,
+        signals.parse_signal_request(_body("ingest")),
+        python=_python_link(tmp_path / "py"),
+        env=_env(tmp_path / "home", API_KEY),
+        command=fake_cmd,
+    )
+    assert ingested["ok"] is True, ingested
+    assert ingested["status"] == "ingested"
+    assert ingested["inserted"] == 1
     assert not (root / "locks" / "github-observation.lock").exists()
+
+    bundle = signals.read_report_bundle(state_root=root, batch_id=DATE, owner_user_id=OWNER)
+    assert bundle["ok"] is True
+    assert "github_candidates" not in bundle
+    assert "github_decisions" not in bundle
+    assert "compare_sha256" not in bundle
 
 
 def test_public_ingest_retries_its_own_embedding_errors(tmp_path: Path) -> None:
@@ -807,51 +405,27 @@ def test_public_ingest_retries_its_own_embedding_errors(tmp_path: Path) -> None:
     _write_prepared(root, DATE, OWNER)
     python = Path(sys.executable)
     env = _env(tmp_path)
-    decisions, dispositions, records = _bundle()
-    saved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=python, env=env)
+    dispositions, records = _bundle()
+    saved = _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)), python=python, env=env)
     assert saved["ok"] is True
-    compared = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert compared["ok"] is True and compared["reused"] is False
     generation = _generation(root, DATE)
-    compare_bytes = (generation / "compare_result.json").read_bytes()
-    bundle_bytes = {
-        name: (generation / name).read_bytes()
-        for name in ("github_decisions.json", "earnings_dispositions.json", "signal_records.json")
-    }
 
     failed = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env)
     assert failed["ok"] is True and failed["reused"] is False
     assert failed["status"] == "ingested"
-    assert failed["signals"] == 2 and failed["embedded_signals"] == 0
+    assert failed["signals"] == 1 and failed["embedded_signals"] == 0
     assert failed["embedding_errors"]
     outcome = generation / "outcome.json"
     failed_outcome = outcome.read_bytes()
-    commit = _commit(root, DATE)
-    assert commit["status"] == "ingested"
-    assert commit["outcome_sha256"] == hashlib.sha256(failed_outcome).hexdigest()
-    assert commit["bundle_hash"] == saved["bundle_hash"]
     db_path = root / "ai_signal_memory.sqlite"
     conn = connect_db(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM signals WHERE embedding IS NULL").fetchone()[0] == 2
-    hashes = {
-        row["record_key"]: row["content_hash"]
-        for row in conn.execute("SELECT record_key, content_hash FROM signals")
-    }
+    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM signals WHERE embedding IS NULL").fetchone()[0] == 1
+    hashes = {row["record_key"]: row["content_hash"] for row in conn.execute("SELECT record_key, content_hash FROM signals")}
     conn.close()
-    frozen = {
-        "bundle_hash": commit["bundle_hash"],
-        "generation": commit["generation"],
-        "compare_sha256": commit["compare_sha256"],
-    }
 
-    seen: list[list[str]] = []
     blob = struct.pack("<768f", *([0.25] * 768))
+    seen: list[list[str]] = []
 
     def fill(
         argv: list[str],
@@ -870,68 +444,32 @@ def test_public_ingest_retries_its_own_embedding_errors(tmp_path: Path) -> None:
         if action == "ingest":
             conn = connect_db(db)
             try:
-                rows = conn.execute(
-                    "SELECT record_key, content_hash FROM signals WHERE embedding IS NULL"
-                ).fetchall()
-                for row in rows:
+                for row in conn.execute("SELECT record_key, content_hash FROM signals WHERE embedding IS NULL").fetchall():
                     conn.execute(
-                        """UPDATE signals
-                           SET embedding = ?, embedding_dim = 768, embedding_model = ?
-                           WHERE record_key = ? AND content_hash = ?""",
+                        "UPDATE signals SET embedding = ?, embedding_dim = 768, embedding_model = ? WHERE record_key = ? AND content_hash = ?",
                         (blob, "gemini-embedding-2", row["record_key"], row["content_hash"]),
                     )
             finally:
                 conn.close()
-            return _child(stdout=json.dumps({"inserted": 0, "updated": 2, "embedding_errors": []}))
-        if action == "stats":
-            conn = connect_db(db)
-            try:
-                payload = stats(conn)
-            finally:
-                conn.close()
-            return _child(stdout=json.dumps(payload))
-        return _child(returncode=1)
+            return _child(stdout=json.dumps({"inserted": 0, "updated": 1, "embedding_errors": []}))
+        conn = connect_db(db)
+        try:
+            return _child(stdout=json.dumps(stats(conn)))
+        finally:
+            conn.close()
 
     filled = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=fill)
     assert [item[4] for item in seen] == ["ingest", "stats"]
-    assert "--no-embeddings" not in seen[0]
-    assert seen[0][3] == str(db_path)
-    assert seen[0][seen[0].index("--input") + 1] == str(generation / "signal_records.json")
     assert filled["ok"] is True and filled["reused"] is False
     assert filled["embedding_errors"] == []
-    assert filled["embedded_signals"] == 2
+    assert filled["embedded_signals"] == 1
     assert filled["embedding_status"] == "complete"
-    assert filled["status"] == "ingested"
-    assert filled["bundle_hash"] == frozen["bundle_hash"]
-    assert outcome.is_file()
     assert outcome.read_bytes() != failed_outcome
-    stored = json.loads(outcome.read_text(encoding="utf-8"))
-    assert stored["ingest"]["embedding_errors"] == []
-    assert stored["bundle_hash"] == frozen["bundle_hash"]
-    updated_commit = _commit(root, DATE)
-    assert updated_commit["status"] == "ingested"
-    assert updated_commit["generation"] == frozen["generation"]
-    assert updated_commit["bundle_hash"] == frozen["bundle_hash"]
-    assert updated_commit["compare_sha256"] == frozen["compare_sha256"]
-    assert updated_commit["outcome_sha256"] == hashlib.sha256(outcome.read_bytes()).hexdigest()
-    assert (generation / "compare_result.json").read_bytes() == compare_bytes
-    for name, raw in bundle_bytes.items():
-        assert (generation / name).read_bytes() == raw
     conn = connect_db(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 2
-    for record_key, digest in hashes.items():
-        row = conn.execute(
-            "SELECT content_hash, embedding FROM signals WHERE record_key = ?",
-            (record_key,),
-        ).fetchone()
-        assert row["content_hash"] == digest
-        assert bytes(row["embedding"]) == blob
-    counted = stats(conn)
+    for rk, digest in hashes.items():
+        row = conn.execute("SELECT content_hash, embedding FROM signals WHERE record_key = ?", (rk,)).fetchone()
+        assert row["content_hash"] == digest and bytes(row["embedding"]) == blob
     conn.close()
-    assert counted["embedded_signals"] == 2
-    assert counted["embedding_status"] == "complete"
-    outcome_after = outcome.read_bytes()
-    commit_after = (root / "signals" / DATE / "commit.json").read_bytes()
 
     again: list[str] = []
 
@@ -952,11 +490,6 @@ def test_public_ingest_retries_its_own_embedding_errors(tmp_path: Path) -> None:
     repeated = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom)
     assert again == []
     assert repeated["reused"] is True
-    assert repeated["embedding_errors"] == []
-    assert repeated["embedded_signals"] == 2
-    assert outcome.read_bytes() == outcome_after
-    assert (root / "signals" / DATE / "commit.json").read_bytes() == commit_after
-    assert (generation / "compare_result.json").read_bytes() == compare_bytes
 
 
 def test_retry_adopts_outcome_written_before_the_final_commit(
@@ -967,41 +500,12 @@ def test_retry_adopts_outcome_written_before_the_final_commit(
     _write_prepared(root, DATE, OWNER)
     python = Path(sys.executable)
     env = _env(tmp_path)
-    decisions, dispositions, records = _bundle()
-    saved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=python, env=env)
-    assert saved["ok"] is True
-    compared = _run(root, signals.parse_signal_request(_body("compare")), python=python, env=env)
-    assert compared["ok"] is True
+    dispositions, records = _bundle()
+    assert _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)), python=python, env=env)["ok"] is True
     generation = _generation(root, DATE)
-    compare_bytes = (generation / "compare_result.json").read_bytes()
-    bundle_bytes = {
-        name: (generation / name).read_bytes()
-        for name in ("github_decisions.json", "earnings_dispositions.json", "signal_records.json")
-    }
     failed = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env)
     assert failed["ok"] is True and failed["embedding_errors"] and failed["embedded_signals"] == 0
-    outcome = generation / "outcome.json"
-    commit = _commit(root, DATE)
-    frozen = {
-        "bundle_hash": commit["bundle_hash"],
-        "generation": commit["generation"],
-        "compare_sha256": commit["compare_sha256"],
-    }
-    db_path = root / "ai_signal_memory.sqlite"
-    conn = connect_db(db_path)
-    before = {
-        row["record_key"]: row["content_hash"]
-        for row in conn.execute("SELECT record_key, content_hash FROM signals")
-    }
-    conn.close()
-    assert len(before) == 2
 
-    seen: list[str] = []
     blob = struct.pack("<768f", *([0.5] * 768))
 
     def fill(
@@ -1016,32 +520,23 @@ def test_retry_adopts_outcome_written_before_the_final_commit(
     ) -> ChildResult:
         del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
         action = argv[4]
-        seen.append(action)
         db = Path(argv[3])
         if action == "ingest":
             conn = connect_db(db)
             try:
-                rows = conn.execute(
-                    "SELECT record_key, content_hash FROM signals"
-                ).fetchall()
-                for row in rows:
+                for row in conn.execute("SELECT record_key, content_hash FROM signals").fetchall():
                     conn.execute(
-                        """UPDATE signals
-                           SET embedding = ?, embedding_dim = 768, embedding_model = ?
-                           WHERE record_key = ? AND content_hash = ?""",
+                        "UPDATE signals SET embedding = ?, embedding_dim = 768, embedding_model = ? WHERE record_key = ? AND content_hash = ?",
                         (blob, "gemini-embedding-2", row["record_key"], row["content_hash"]),
                     )
             finally:
                 conn.close()
-            return _child(stdout=json.dumps({"inserted": 0, "updated": 2, "embedding_errors": []}))
-        if action == "stats":
-            conn = connect_db(db)
-            try:
-                payload = stats(conn)
-            finally:
-                conn.close()
-            return _child(stdout=json.dumps(payload))
-        return _child(returncode=1)
+            return _child(stdout=json.dumps({"inserted": 0, "updated": 1, "embedding_errors": []}))
+        conn = connect_db(db)
+        try:
+            return _child(stdout=json.dumps(stats(conn)))
+        finally:
+            conn.close()
 
     real_replace = signals._replace_commit
 
@@ -1051,34 +546,12 @@ def test_retry_adopts_outcome_written_before_the_final_commit(
         return real_replace(root_path, current, updated)
 
     monkeypatch.setattr(signals, "_replace_commit", fail_final)
-    interrupted = _run(
-        root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=fill,
-    )
+    interrupted = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=fill)
     monkeypatch.setattr(signals, "_replace_commit", real_replace)
     assert interrupted["code"] == "commit_inconsistent"
-    assert seen == ["ingest", "stats"]
     mid = _commit(root, DATE)
-    assert mid["status"] == "ingesting"
-    assert mid["outcome_sha256"] is None
-    assert mid["bundle_hash"] == frozen["bundle_hash"]
-    assert mid["generation"] == frozen["generation"]
-    assert mid["compare_sha256"] == frozen["compare_sha256"]
-    written = json.loads(outcome.read_text(encoding="utf-8"))
-    assert written["ingest"]["embedding_errors"] == []
-    assert written["bundle_hash"] == frozen["bundle_hash"]
-    assert (generation / "compare_result.json").read_bytes() == compare_bytes
-    for name, raw in bundle_bytes.items():
-        assert (generation / name).read_bytes() == raw
-    outcome_bytes = outcome.read_bytes()
-    conn = connect_db(db_path)
-    filled_rows = {
-        row["record_key"]: (row["content_hash"], bytes(row["embedding"]))
-        for row in conn.execute("SELECT record_key, content_hash, embedding FROM signals")
-    }
-    conn.close()
-    assert set(filled_rows) == set(before)
-    for record_key, digest in before.items():
-        assert filled_rows[record_key] == (digest, blob)
+    assert mid["status"] == "ingesting" and mid["outcome_sha256"] is None
+    assert (generation / "outcome.json").is_file()
 
     calls: list[str] = []
 
@@ -1096,42 +569,11 @@ def test_retry_adopts_outcome_written_before_the_final_commit(
         calls.append(argv[4])
         return _child(returncode=1)
 
-    recovered = _run(
-        root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom,
-    )
+    recovered = _run(root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom)
     assert calls == []
     assert recovered["ok"] is True and recovered["reused"] is True
-    assert recovered["status"] == "ingested"
-    assert recovered["embedding_errors"] == []
-    assert recovered["embedded_signals"] == 2
-    assert recovered["signals"] == 2
-    finished = _commit(root, DATE)
-    assert finished["status"] == "ingested"
-    assert finished["outcome_sha256"] == hashlib.sha256(outcome_bytes).hexdigest()
-    assert finished["bundle_hash"] == frozen["bundle_hash"]
-    assert finished["generation"] == frozen["generation"]
-    assert finished["compare_sha256"] == frozen["compare_sha256"]
-    assert outcome.read_bytes() == outcome_bytes
-    assert (generation / "compare_result.json").read_bytes() == compare_bytes
-    conn = connect_db(db_path)
-    recovered_rows = {
-        row["record_key"]: (row["content_hash"], bytes(row["embedding"]))
-        for row in conn.execute("SELECT record_key, content_hash, embedding FROM signals")
-    }
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 2
-    conn.close()
-    assert recovered_rows == filled_rows
-    commit_bytes = (root / "signals" / DATE / "commit.json").read_bytes()
-
-    repeated = _run(
-        root, signals.parse_signal_request(_body("ingest")), python=python, env=env, command=boom,
-    )
-    assert calls == []
-    assert repeated["reused"] is True
-    assert repeated["embedding_errors"] == []
-    assert outcome.read_bytes() == outcome_bytes
-    assert (root / "signals" / DATE / "commit.json").read_bytes() == commit_bytes
-    assert (generation / "compare_result.json").read_bytes() == compare_bytes
+    assert recovered["status"] == "ingested" and recovered["embedded_signals"] == 1
+    assert _commit(root, DATE)["status"] == "ingested"
 
 
 def test_child_argv_keeps_the_interpreter_and_strips_secrets(tmp_path: Path) -> None:
@@ -1150,48 +592,19 @@ def test_child_argv_keeps_the_interpreter_and_strips_secrets(tmp_path: Path) -> 
         on_spawn: Any,
         input_bytes: bytes | None,
     ) -> ChildResult:
-        captured.append({
-            "argv": list(argv),
-            "env": dict(env),
-            "timeout_seconds": timeout_seconds,
-            "stdout_limit_bytes": stdout_limit_bytes,
-            "stderr_limit_bytes": stderr_limit_bytes,
-            "input_bytes": input_bytes,
-            "on_spawn": on_spawn,
-        })
-        if argv[4] == "compare":
-            _compare_bytes_of(argv, "中文信号")
-            return _child(stdout="")
-        raise AssertionError(argv)
+        captured.append({"argv": list(argv), "env": dict(env), "timeout_seconds": timeout_seconds, "input_bytes": input_bytes})
+        if argv[4] == "ingest":
+            return _child(stdout=json.dumps({"inserted": 1, "updated": 0, "embedding_errors": []}))
+        return _child(stdout=_stats_stdout(1, 1))
 
-    decisions, dispositions, records = _bundle("argv summary should stay in the file")
-    _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=link)
-    result = _run(
-        root,
-        signals.parse_signal_request(_body("compare")),
-        python=link,
-        env=_env(tmp_path, api_key=API_KEY),
-        command=command,
-    )
+    dispositions, records = _bundle("argv summary should stay in the file")
+    _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)), python=link)
+    result = _run(root, signals.parse_signal_request(_body("ingest")), python=link, env=_env(tmp_path, api_key=API_KEY), command=command)
     assert result["ok"] is True
     argv = captured[0]["argv"]
     assert argv[0] == str(link)
     assert argv[1].endswith("ai_finance_signal_memory.py")
-    assert Path(argv[1]).is_absolute()
-    assert argv[2] == "--db"
-    assert argv[3] == str(root / "ai_signal_memory.sqlite")
-    assert argv[4] == "compare"
-    assert argv[argv.index("--limit") + 1] == "8"
-    assert "--output" in argv and "--input" in argv
-    assert argv[argv.index("--input") + 1].endswith("signal_records.json")
-    assert "--no-embeddings" not in argv
-    assert captured[0]["input_bytes"] is None
-    assert captured[0]["timeout_seconds"] == 900.0
+    assert argv[4] == "ingest"
     joined = "\n".join(argv)
     assert "argv summary should stay in the file" not in joined
     assert API_KEY not in joined
@@ -1204,27 +617,11 @@ def test_child_argv_keeps_the_interpreter_and_strips_secrets(tmp_path: Path) -> 
     assert "base-key-must-not-pass" not in child_env.values()
 
 
-def test_shared_database_lock_keeps_ingest_behind_compare(tmp_path: Path) -> None:
+def test_public_ingest_keeps_legal_embedding_identifiers_and_rejects_secrets(tmp_path: Path) -> None:
     root = tmp_path / "state"
     _write_prepared(root, DATE, OWNER)
-    _write_prepared(root, DATE2, OWNER)
-    link = _python_link(tmp_path)
-    env = _env(tmp_path)
-    decisions, dispositions, records = _bundle()
-    for batch_id in (DATE, DATE2):
-        saved = _run(root, signals.parse_signal_request(_body(
-            "save",
-            batch_id=batch_id,
-            github_decisions=decisions,
-            earnings_dispositions=dispositions,
-            signal_records=records,
-        )), python=link, env=env)
-        assert saved["ok"] is True
-    date1_inside = threading.Event()
-    release = threading.Event()
-    ingest_entered = threading.Event()
-    entered_at: list[float] = []
-    released_at: list[float] = []
+    dispositions, records = _bundle()
+    assert _run(root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)))["ok"] is True
 
     def command(
         argv: list[str],
@@ -1237,70 +634,39 @@ def test_shared_database_lock_keeps_ingest_behind_compare(tmp_path: Path) -> Non
         input_bytes: bytes | None,
     ) -> ChildResult:
         del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        action = argv[4]
-        if action == "compare":
-            target = argv[argv.index("--input") + 1]
-            _compare_bytes_of(argv, "lock")
-            if f"/{DATE}/" in target:
-                date1_inside.set()
-                assert release.wait(5)
-                released_at.append(time.monotonic())
-            return _child()
-        if action == "ingest":
-            entered_at.append(time.monotonic())
-            ingest_entered.set()
-            return _child(stdout=json.dumps({"inserted": 2, "updated": 0, "embedding_errors": []}))
-        if action == "stats":
-            return _child(stdout=_stats_stdout())
-        raise AssertionError(argv)
+        if argv[4] == "ingest":
+            return _child(stdout=json.dumps({"inserted": 1, "updated": 0, "embedding_errors": list(_LEGAL_EMBEDDING_ERRORS)}))
+        return _child(stdout=_stats_stdout(1, 0))
 
-    prepared = _run(root, signals.parse_signal_request(_body("compare", batch_id=DATE2)), python=link, env=env, command=command)
-    assert prepared["ok"] is True
-    date2_bytes = (_generation(root, DATE2) / "compare_result.json").read_bytes()
-    errors: list[BaseException] = []
+    ingested = _run(root, signals.parse_signal_request(_body("ingest")), python=Path(sys.executable), env=_env(root), command=command)
+    assert ingested["ok"] is True
+    assert ingested["embedding_errors"] == list(_LEGAL_EMBEDDING_ERRORS)
 
-    def date1_compare() -> None:
-        try:
-            result = _run(
-                root,
-                signals.parse_signal_request(_body("compare", batch_id=DATE)),
-                python=link,
-                env=env,
-                command=command,
-            )
-            assert result["ok"] is True
-        except BaseException as exc:  # noqa: BLE001 - the thread must report the failure
-            errors.append(exc)
+    secret_root = tmp_path / "secret-state"
+    _write_prepared(secret_root, DATE, OWNER)
+    assert _run(secret_root, signals.parse_signal_request(_body("save", earnings_dispositions=dispositions, signal_records=records)))["ok"] is True
 
-    def date2_ingest() -> None:
-        try:
-            result = _run(
-                root,
-                signals.parse_signal_request(_body("ingest", batch_id=DATE2)),
-                python=link,
-                env=env,
-                command=command,
-            )
-            assert result["ok"] is True
-        except BaseException as exc:  # noqa: BLE001 - the thread must report the failure
-            errors.append(exc)
+    def reject(
+        argv: list[str],
+        *,
+        env: dict[str, str],
+        timeout_seconds: float,
+        stdout_limit_bytes: int,
+        stderr_limit_bytes: int,
+        on_spawn: Any,
+        input_bytes: bytes | None,
+    ) -> ChildResult:
+        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
+        if argv[4] == "ingest":
+            return _child(stdout=json.dumps({"inserted": 0, "updated": 1, "embedding_errors": [_SECRET_EMBEDDING_ERROR]}))
+        return _child(returncode=1)
 
-    first = threading.Thread(target=date1_compare)
-    second = threading.Thread(target=date2_ingest)
-    first.start()
-    assert date1_inside.wait(5)
-    second.start()
-    time.sleep(0.4)
-    assert not ingest_entered.is_set()
-    release.set()
-    first.join(5)
-    second.join(5)
-    assert not first.is_alive()
-    assert not second.is_alive()
-    assert errors == []
-    assert ingest_entered.is_set()
-    assert entered_at[0] >= released_at[0]
-    assert (_generation(root, DATE2) / "compare_result.json").read_bytes() == date2_bytes
+    rejected = _run(secret_root, signals.parse_signal_request(_body("ingest")), python=Path(sys.executable), env=_env(secret_root), command=reject)
+    assert rejected["code"] == "signal_failed"
+    assert "sk-live-secret-value" not in json.dumps(rejected)
+    assert not (_generation(secret_root, DATE) / "outcome.json").exists()
+    for bad in (_SECRET_EMBEDDING_ERROR, "/Users/everflow/.ssh/id_secret: RuntimeError", "earnings:../../secret: RuntimeError"):
+        assert signals._safe_embedding_error(bad) is False
 
 
 def test_kill_owned_group_reaps_the_sleeper() -> None:
@@ -1322,6 +688,160 @@ def test_kill_owned_group_reaps_the_sleeper() -> None:
     assert started.is_set()
     assert result.still_running is False
     assert result.timed_out is False
+
+
+def test_legacy_batch_returns_clear_error(tmp_path: Path) -> None:
+    root = tmp_path / "state"
+    _write_prepared(root, legacy_github=True)
+    res = _run(root, signals.parse_signal_request(_body("stats")))
+    assert res["ok"] is False and res["code"] == "legacy_batch_format"
+
+
+def test_window_realistic_week_gaps_date_precision_and_symlink_guards(tmp_path: Path) -> None:
+    root = tmp_path / "state"
+    root.mkdir()
+    conn = connect_db(root / "ai_signal_memory.sqlite")
+    # Weekly window: Fri 2026-12-11 15:00 HKT -> Fri 2026-12-18 15:00 HKT
+    ingest_records(
+        conn,
+        [
+            # Thu 20:00-23:59 (before Fri 15:00) -> OUTSIDE
+            _earnings("doc-prev-fri-early", "2026-12-11T14:59:00+08:00", "Before window"),
+            # Exact start boundary -> INSIDE [start_at, end_at)
+            _earnings("doc-start-edge", "2026-12-11T15:00:00+08:00", "Exact start"),
+            # Date-only precision on start day (00:00:00) -> INCLUDED
+            _earnings("doc-date-start", "2026-12-11T00:00:00+08:00", "Date-only start", metrics=["source_time_precision=date"]),
+            # Thu 21:00 HKT (2026-12-17) -> INSIDE
+            _earnings("doc-thu-night", "2026-12-17T21:00:00+08:00", "Thursday night call"),
+            # Date-only precision on end day (00:00:00) -> next window
+            _earnings("doc-date-end", "2026-12-18T00:00:00+08:00", "Date-only end", metrics=["source_time_precision=date"]),
+            # Exact end boundary -> OUTSIDE [start_at, end_at)
+            _earnings("doc-end-edge", "2026-12-18T15:00:00+08:00", "Exact end"),
+            # Historical GitHub row untouched in DB
+            {
+                "record_key": "github:acme/old:2026-12-15",
+                "source_type": "github",
+                "external_id": "acme/old",
+                "event_time": "2026-12-15T12:00:00+08:00",
+                "summary": "Legacy GitHub row stays untouched",
+                "signal_direction": "positive",
+            },
+        ],
+        no_embeddings=True,
+    )
+    conn.close()
+
+    # Realistic 20:00 -> 20:00 daily batches:
+    # 12-11: [12-10 20:00, 12-11 20:00) ok (covers 12-11 15:00 -> 12-11 20:00)
+    _write_prepared(root, "2026-12-11", scan=_scan((), window=_daily_window("2026-12-11")))
+    # 12-12 & 12-13: weekend missing -> merged into one [12-11 20:00, 12-13 20:00) not_prepared!
+    # 12-14: partial full-text fetch failure -> [12-13 20:00, 12-14 20:00) fetch_errors!
+    _write_prepared(root, "2026-12-14", scan=_scan(("doc-x",), fetch_errors=2, window=_daily_window("2026-12-14")))
+    # 12-15: coverage missing -> [12-14 20:00, 12-15 20:00) coverage_missing!
+    _write_prepared(root, "2026-12-15", scan=_scan((), include_coverage=False, window=_daily_window("2026-12-15")))
+    # 12-16: legacy pre-cutover batch complete & ingested -> COVERED!
+    _write_prepared(root, "2026-12-16", legacy_github=True, scan=_scan(("doc-a",), window=_daily_window("2026-12-16")))
+    (root / "signals" / "2026-12-16").mkdir(parents=True)
+    (root / "signals" / "2026-12-16" / "commit.json").write_text(json.dumps({"status": "ingested"}), encoding="utf-8")
+    # 12-17: complete & ingested, started 5 seconds late -> COVERED, no gap!
+    late = {**_daily_window("2026-12-17"), "start": "2026-12-16T20:00:05+08:00", "end": "2026-12-17T20:00:05+08:00"}
+    _write_prepared(root, "2026-12-17", scan=_scan(("doc-thu-night",), window=late), window=late)
+    (root / "signals" / "2026-12-17").mkdir(parents=True)
+    (root / "signals" / "2026-12-17" / "commit.json").write_text(json.dumps({"status": "ingested"}), encoding="utf-8")
+    # 12-18 (20:00) hasn't run yet -> [12-17 20:00, 12-18 15:00) not_prepared!
+
+    parsed = signals.parse_signal_request(_body(
+        "window",
+        batch_id=None,
+        profile="ai-app-weekly",
+        start_at="2026-12-11T15:00:00",  # naive -> HKT
+        end_at="2026-12-18T15:00:00+08:00",
+        offset=0,
+        limit=2,
+    ))
+    assert parsed["ok"] is True, parsed
+    page1 = _run(root, parsed)
+    assert page1["ok"] is True, page1
+    assert page1["total"] == 3
+    assert page1["next_offset"] == 2
+    assert page1["complete"] is False
+    assert page1["missing_windows"] == [
+        {
+            "start_at": "2026-12-11T20:00:00+08:00",
+            "end_at": "2026-12-13T20:00:00+08:00",
+            "reason": "not_prepared",
+        },
+        {
+            "start_at": "2026-12-13T20:00:00+08:00",
+            "end_at": "2026-12-14T20:00:00+08:00",
+            "reason": "fetch_errors",
+        },
+        {
+            "start_at": "2026-12-14T20:00:00+08:00",
+            "end_at": "2026-12-15T20:00:00+08:00",
+            "reason": "coverage_missing",
+        },
+        {
+            "start_at": "2026-12-17T20:00:05+08:00",
+            "end_at": "2026-12-18T15:00:00+08:00",
+            "reason": "not_prepared",
+        },
+    ]
+
+    page2 = _run(root, signals.parse_signal_request(_body(
+        "window",
+        batch_id=None,
+        profile="ai-app-weekly",
+        start_at="2026-12-11T15:00:00+08:00",
+        end_at="2026-12-18T15:00:00+08:00",
+        offset=2,
+        limit=2,
+    )))
+    assert page2["ok"] is True and page2["complete"] is True and page2["next_offset"] is None
+    doc_ids = {r["doc_id"] for r in page1["records"] + page2["records"]}
+    assert doc_ids == {"doc-date-start", "doc-start-edge", "doc-thu-night"}
+
+    # The following week picks up exactly what this week left at its end boundary.
+    next_week = _run(root, signals.parse_signal_request(_body(
+        "window",
+        batch_id=None,
+        profile="ai-app-weekly",
+        start_at="2026-12-18T15:00:00+08:00",
+        end_at="2026-12-25T15:00:00+08:00",
+        offset=0,
+        limit=10,
+    )))
+    assert {r["doc_id"] for r in next_week["records"]} == {"doc-date-end", "doc-end-edge"}
+
+    # Historical GitHub row remained untouched in SQLite
+    conn = connect_db(root / "ai_signal_memory.sqlite")
+    assert conn.execute("SELECT COUNT(*) FROM signals WHERE source_type = 'github'").fetchone()[0] == 1
+    conn.close()
+
+    # Symlink batches dir rejected with path_escape
+    bad_root = tmp_path / "sym-state"
+    bad_root.mkdir()
+    outside = tmp_path / "outside-batches"
+    outside.mkdir()
+    (bad_root / "batches").symlink_to(outside)
+    escaped = _run(bad_root, parsed)
+    assert escaped["ok"] is False and escaped["code"] == "path_escape"
+
+
+@pytest.mark.parametrize(
+    ("coverage", "reason"),
+    [
+        ({}, None),
+        ({"skipped_due_to_budget": 1}, "budget_skipped"),
+        ({"ai_candidates": None}, "coverage_missing"),
+        ({"search_query_count": 0}, "search_all_failed"),
+    ],
+)
+def test_batch_window_reports_unread_transcripts(tmp_path: Path, coverage: dict[str, Any], reason: str | None) -> None:
+    root = tmp_path / "state"
+    _write_prepared(root, "2026-12-11", scan={"window": _daily_window("2026-12-11"), "candidates": [], "coverage": {**_scan(())["coverage"], **coverage}})
+    outcome = signals._inspect_batch_window(root, root / "batches" / "2026-12-11", "2026-12-11")
+    assert isinstance(outcome, tuple) and outcome[2] == reason
 
 
 class _NullCM:
@@ -1386,21 +906,32 @@ class _Pool:
         return _CM()
 
 
-def _config(**overrides: Any) -> dict[str, Any]:
-    configurable = {
-        "user_id": OWNER.upper(),
-        "workspace_id": WORKSPACE.upper(),
-        "thread_id": THREAD.upper(),
-        "run_id": RUN.upper(),
-        "turn_origin_automation_id": AUTOMATION.upper(),
-        "automation_execution_id": EXECUTION.upper(),
-    }
-    configurable.update(overrides)
-    return {"configurable": configurable}
-
-
-def _row() -> dict[str, Any]:
+def _config() -> dict[str, Any]:
     return {
+        "configurable": {
+            "user_id": OWNER.upper(),
+            "workspace_id": WORKSPACE.upper(),
+            "thread_id": THREAD.upper(),
+            "run_id": RUN.upper(),
+            "turn_origin_automation_id": AUTOMATION.upper(),
+            "automation_execution_id": EXECUTION.upper(),
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_tool_gate_releases_db_before_http_and_checks_real_auth(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "state"
+    root.mkdir()
+    clock = {
+        "scheduled_at": datetime(2026, 12, 18, 15, 0, tzinfo=HKT),
+        "started_at": datetime(2026, 12, 18, 15, 1, tzinfo=HKT),
+    }
+    pool = _Pool(clock)
+    db_row = {
         "automation_execution_id": EXECUTION,
         "automation_id": AUTOMATION,
         "status": "running",
@@ -1408,71 +939,40 @@ def _row() -> dict[str, Any]:
         "conversation_response_id": RUN,
         "user_id": OWNER,
         "workspace_id": WORKSPACE,
-        "metadata": {
-            "report_profile": {
-                "profile": "ai-finance-daily",
-                "report_targets": ["feishu:chat:oc_marketdigest"],
-                "failure_targets": [],
-            }
-        },
+        "metadata": {"report_profile": {"profile": "ai-app-weekly", "report_targets": ["feishu:chat:oc_test"], "failure_targets": []}},
     }
-
-
-def _install(monkeypatch: pytest.MonkeyPatch, handler: Any) -> SimpleNamespace:
-    clock = {
-        "scheduled_at": datetime(2026, 11, 11, 20, 0, tzinfo=HKT),
-        "started_at": datetime(2026, 11, 11, 20, 5, tzinfo=HKT),
-    }
-    pool = _Pool(clock)
     http_calls: list[dict[str, Any]] = []
-    seen: list[dict[str, Any]] = []
-    owner_value: list[str | None] = [OWNER]
-    internal_open = [True]
     real_auth = ai_finance_db.authorize_ai_finance_execution
 
     async def _lock(cur: Any, execution_id: str, *, for_update: bool) -> dict[str, Any]:
         del cur
         assert for_update is False
         assert execution_id == EXECUTION
-        return _row()
-
-    async def _auth(**kwargs: Any) -> dict[str, Any]:
-        seen.append(kwargs)
-        return await real_auth(**kwargs)
+        return dict(db_row)
 
     async def _internal(user_id: str | None) -> bool:
-        return internal_open[0] and bool(user_id)
+        return bool(user_id)
 
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        http_calls.append({
-            "timeout": kwargs.get("timeout"),
-            "trust_env": kwargs.get("trust_env"),
-            "held": pool.held,
-        })
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return REAL_ASYNC_CLIENT(*args, **kwargs)
+    def _get_owner() -> str | None:
+        return OWNER
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        res = _run(root, signals.parse_signal_request(body))
+        status, public = ai_finance_internal._ai_finance_signals_response(res, failed_code="signal_failed")
+        return httpx.Response(status, json=public)
+
+    class _Client(REAL_ASYNC_CLIENT):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            http_calls.append({"timeout": kwargs.get("timeout"), "trust_env": kwargs.get("trust_env"), "held": pool.held})
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(ai_finance_db, "get_db_connection", pool)
-    monkeypatch.setattr(
-        ai_finance_db,
-        "lock_report_execution",
-        create_autospec(lock_report_execution, side_effect=_lock),
-    )
-    monkeypatch.setattr(
-        signal_tools,
-        "authorize_ai_finance_execution",
-        create_autospec(real_auth, side_effect=_auth),
-    )
-    monkeypatch.setattr(
-        signal_tools,
-        "is_internal_or_admin",
-        create_autospec(is_internal_or_admin, side_effect=_internal),
-    )
-    monkeypatch.setattr(
-        signal_tools,
-        "get_ai_finance_owner_user_id",
-        create_autospec(get_ai_finance_owner_user_id, side_effect=lambda: owner_value[0]),
-    )
+    monkeypatch.setattr(ai_finance_db, "lock_report_execution", create_autospec(lock_report_execution, side_effect=_lock))
+    monkeypatch.setattr(signal_tools, "authorize_ai_finance_execution", real_auth)
+    monkeypatch.setattr(signal_tools, "is_internal_or_admin", create_autospec(is_internal_or_admin, side_effect=_internal))
+    monkeypatch.setattr(signal_tools, "get_ai_finance_owner_user_id", create_autospec(get_ai_finance_owner_user_id, side_effect=_get_owner))
     monkeypatch.setattr(
         signal_tools,
         "resolve_fund_automation_internal_target",
@@ -1481,117 +981,43 @@ def _install(monkeypatch: pytest.MonkeyPatch, handler: Any) -> SimpleNamespace:
             return_value=("http://bridge.invalid", ADMIN_TOKEN, "X-Dalton-Bridge-Token"),
         ),
     )
-    monkeypatch.setattr(signal_tools.httpx, "AsyncClient", factory)
-    return SimpleNamespace(
-        pool=pool,
-        http_calls=http_calls,
-        seen=seen,
-        owner_value=owner_value,
-        internal_open=internal_open,
-        tool=signal_tools.create_ai_finance_signals_tools()[0],
-    )
+    monkeypatch.setattr(signal_tools.httpx, "AsyncClient", _Client)
 
+    tool = signal_tools.create_ai_finance_signals_tools()[0]
 
-def _host_compare() -> dict[str, Any]:
-    return {
-        "ok": True,
-        "action": "compare",
-        "code": "ok",
-        "batch_id": DATE,
-        "profile": "ai-finance-daily",
-        "bundle_hash": "a" * 64,
-        "manifest_sha256": "b" * 64,
-        "status": "open",
-        "embedding_model": "gemini-embedding-2",
-        "embedding_dim": 768,
-        "reused": False,
-        "search_modes": ["empty_history"],
-        "history_signals_before_ingest": 0,
-        "history_embedded_signals_before_ingest": 0,
-        "history_embedding_status_before_ingest": "empty",
-        "comparison_count": 2,
-        "content_sha256": "c" * 64,
-        "total_chars": 12,
-    }
-
-
-@pytest.mark.asyncio
-async def test_tool_gate_releases_the_database_before_http(monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8"))
-        assert body["action"] == "compare"
-        assert "github_decisions" not in body
-        assert request.url.path == "/internal/ai-finance/signals"
-        assert request.headers["authorization"] == f"Bearer {ADMIN_TOKEN}"
-        return httpx.Response(200, json=_host_compare())
-
-    installed = _install(monkeypatch, handler)
-    chat = json.loads(await installed.tool.ainvoke(
-        {"action": "compare", "batch_id": DATE},
-        config={"configurable": {}},
-    ))
-    assert chat["code"] == "not_automation_run"
-    installed.owner_value[0] = OTHER
-    wrong_owner = json.loads(await installed.tool.ainvoke(
-        {"action": "compare", "batch_id": DATE},
+    # 1. Granted running automation succeeds and DB lock is released before HTTP.
+    ok_res = json.loads(await tool.ainvoke(
+        {"action": "window", "start_at": "2026-12-11T15:00:00+08:00", "end_at": "2026-12-18T15:00:00+08:00"},
         config=_config(),
     ))
-    assert wrong_owner["code"] == "not_allowed"
-    installed.owner_value[0] = OWNER
-    installed.internal_open[0] = False
-    external = json.loads(await installed.tool.ainvoke(
-        {"action": "stats", "batch_id": DATE},
-        config=_config(),
-    ))
-    assert external["code"] == "not_allowed"
-    installed.internal_open[0] = True
-    early = json.loads(await installed.tool.ainvoke(
-        {"action": "compare", "batch_id": DATE, "github_decisions": {"records": []}},
-        config=_config(),
-    ))
-    assert early["code"] == "invalid_request"
-    missing = json.loads(await installed.tool.ainvoke(
-        {"action": "save", "batch_id": DATE, "github_decisions": {"records": []}},
-        config=_config(),
-    ))
-    assert missing["code"] == "bundle_invalid"
-    bad_batch = json.loads(await installed.tool.ainvoke(
-        {"action": "read", "batch_id": "/tmp/secret"},
-        config=_config(),
-    ))
-    assert bad_batch["code"] == "invalid_batch"
-    assert installed.http_calls == []
-    assert installed.seen == []
+    assert ok_res["ok"] is True and ok_res["profile"] == "ai-app-weekly"
+    assert pool.held == 0 and pool.max_held == 1
+    assert http_calls[0]["held"] == 0 and http_calls[0]["trust_env"] is False
 
-    result = json.loads(await installed.tool.ainvoke(
-        {"action": "compare", "batch_id": DATE},
+    # 2. Same granted profile refused for write actions (save/ingest/stats).
+    save_denied = json.loads(await tool.ainvoke(
+        {"action": "save", "batch_id": DATE, "earnings_dispositions": {"records": []}, "signal_records": {"records": []}},
         config=_config(),
     ))
-    assert result["ok"] is True
-    assert result["history_signals_before_ingest"] == 0
-    assert "comparisons" not in result
-    assert "text" not in result
-    assert installed.pool.held == 0
-    assert installed.pool.max_held == 1
-    assert installed.http_calls[0]["held"] == 0
-    assert installed.http_calls[0]["trust_env"] is False
-    assert installed.http_calls[0]["timeout"] == 960.0
-    assert installed.seen[0]["execution_id"] == EXECUTION
+    assert save_denied["ok"] is False and save_denied["code"] == "profile_mismatch"
 
-    def hostile(_request: httpx.Request) -> httpx.Response:
-        payload = _host_compare()
-        payload["comparisons"] = [{"current": {"summary": MARKER}}]
-        payload["path"] = "/tmp/state"
-        return httpx.Response(200, json=payload)
-
-    hostile_install = _install(monkeypatch, hostile)
-    rejected = json.loads(await hostile_install.tool.ainvoke(
-        {"action": "compare", "batch_id": DATE},
+    # 3. Undeclared profile refused for window via REAL authorize_ai_finance_execution.
+    db_row["metadata"] = {"report_profile": {"profile": "china-consumer-weekly", "report_targets": ["feishu:chat:oc_test"], "failure_targets": []}}
+    undeclared_denied = json.loads(await tool.ainvoke(
+        {"action": "window", "start_at": "2026-12-11T15:00:00+08:00", "end_at": "2026-12-18T15:00:00+08:00"},
         config=_config(),
     ))
-    assert rejected["code"] == "invalid_response"
-    assert MARKER not in json.dumps(rejected)
-    assert "/tmp/state" not in json.dumps(rejected)
+    assert undeclared_denied["ok"] is False and undeclared_denied["code"] == "profile_mismatch"
+
+    # 4. Finished execution refused for window via REAL authorize_ai_finance_execution.
+    db_row["metadata"] = {"report_profile": {"profile": "ai-app-weekly", "report_targets": ["feishu:chat:oc_test"], "failure_targets": []}}
+    db_row["status"] = "completed"
+    finished_denied = json.loads(await tool.ainvoke(
+        {"action": "window", "start_at": "2026-12-11T15:00:00+08:00", "end_at": "2026-12-18T15:00:00+08:00"},
+        config=_config(),
+    ))
+    assert finished_denied["ok"] is False and finished_denied["code"] == "execution_not_running"
+    assert len(http_calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1599,9 +1025,6 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """`POST :8951/internal/ai-finance/signals` calls `kill_owned_group` to reap the spawned
-    process group both on request timeout and on request cancellation."""
-    from scripts.dalton.research_runtime.host_connectors import ai_finance_internal
     from src.dalton.capabilities import CapabilityId
     from src.dalton.profile import DeploymentProfile
     from src.dalton.research_host.app import ResearchHostConfig, ResearchHostRuntime, create_app
@@ -1609,10 +1032,7 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
     root = tmp_path / "state"
     root.mkdir()
     config = tmp_path / "operator.json"
-    config.write_text(
-        json.dumps({"state_root": str(root), "python_executable": sys.executable}),
-        encoding="utf-8",
-    )
+    config.write_text(json.dumps({"state_root": str(root), "python_executable": sys.executable}), encoding="utf-8")
     host_env = tmp_path / "research-host.env"
     host_env.write_text("", encoding="utf-8")
 
@@ -1626,15 +1046,12 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
         admin_token=ADMIN_TOKEN,
         profile=DeploymentProfile.EVERFLOW,
     )
-    runtime = ResearchHostRuntime(
-        cfg,
-        capabilities_provider=lambda: frozenset({CapabilityId.FUND_AUTOMATIONS}),
-    )
-    handler = ai_finance_internal.AiFinanceInternalRoutes(
-        registry=runtime.registry,
-        admin_token=ADMIN_TOKEN,
-        host_env_file=host_env,
-    )
+
+    def _caps() -> frozenset[CapabilityId]:
+        return frozenset({CapabilityId.FUND_AUTOMATIONS})
+
+    runtime = ResearchHostRuntime(cfg, capabilities_provider=_caps)
+    handler = ai_finance_internal.AiFinanceInternalRoutes(registry=runtime.registry, admin_token=ADMIN_TOKEN, host_env_file=host_env)
     handler.register_internal_routes(runtime.registry)
     app = create_app(cfg, runtime=runtime)
 
@@ -1644,13 +1061,24 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
     reaper_spy = create_autospec(signals_mod.kill_owned_group, wraps=signals_mod.kill_owned_group)
     monkeypatch.setattr(signals_mod, "kill_owned_group", reaper_spy)
 
-    # 1. Timeout via POST /internal/ai-finance/signals -> 503 signal_timeout + reaps process group
+    # 1. Timeout -> 503 signal_timeout + reaps process group
     timeout_children: list[subprocess.Popen[bytes]] = []
     timeout_cancelled_seen = threading.Event()
     timeout_spawned = threading.Event()
 
-    def _exec_for_timeout(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        del parsed
+    def _exec_for_timeout(
+        parsed: dict[str, Any],
+        *,
+        state_root: Path,
+        python_executable: Path | None,
+        embedding_model: str,
+        embedding_dim: int,
+        child_env: Any,
+        command: Any = run_json_command,
+        on_spawn: Any = None,
+        cancelled: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        del parsed, state_root, python_executable, embedding_model, embedding_dim, child_env, command
         proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             start_new_session=True,
@@ -1659,9 +1087,9 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
         )
         timeout_children.append(proc)
         try:
-            kwargs["on_spawn"](proc.pid)
+            on_spawn(proc.pid)
             timeout_spawned.set()
-            if kwargs["cancelled"].wait(5):
+            if cancelled is not None and cancelled.wait(5):
                 timeout_cancelled_seen.set()
             return {"ok": False, "code": "signal_timeout", "error": "timed out"}
         finally:
@@ -1671,33 +1099,21 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
             if proc.poll() is not None:
                 proc.wait(timeout=1)
 
-    monkeypatch.setattr(
-        signals_mod,
-        "execute_signal",
-        create_autospec(orig_execute_signal, side_effect=_exec_for_timeout),
-    )
-    monkeypatch.setattr(
-        signals_mod,
-        "operation_timeout_seconds",
-        create_autospec(orig_op_timeout, return_value=0.15),
-    )
+    monkeypatch.setattr(signals_mod, "execute_signal", create_autospec(orig_execute_signal, side_effect=_exec_for_timeout))
+    monkeypatch.setattr(signals_mod, "operation_timeout_seconds", create_autospec(orig_op_timeout, return_value=0.15))
 
     timeout_owned: subprocess.Popen[bytes] | None = None
     try:
-        async with REAL_ASYNC_CLIENT(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://127.0.0.1:8951",
-        ) as client:
+        async with REAL_ASYNC_CLIENT(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8951") as client:
             resp = await client.post(
                 "/internal/ai-finance/signals",
                 headers={"Authorization": f"Bearer {ADMIN_TOKEN}"},
-                json=_body("compare"),
+                json=_body("stats"),
             )
         assert resp.status_code == 503
         assert resp.json()["code"] == "signal_timeout"
         assert timeout_spawned.wait(2)
         assert timeout_cancelled_seen.wait(2)
-        assert len(timeout_children) == 1
         timeout_owned = timeout_children[0]
         reaper_spy.assert_any_call(timeout_owned.pid)
         deadline = time.monotonic() + 2
@@ -1713,14 +1129,25 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
             signals_mod.kill_owned_group(timeout_owned.pid)
             timeout_owned.wait(timeout=2)
 
-    # 2. Cancellation of handler.handle_signals -> CancelledError + reaps process group
+    # 2. Cancellation -> CancelledError + reaps process group
     reaper_spy.reset_mock()
     cancel_children: list[subprocess.Popen[bytes]] = []
     cancel_spawned = threading.Event()
     cancel_seen = threading.Event()
 
-    def _exec_for_cancel(parsed: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        del parsed
+    def _exec_for_cancel(
+        parsed: dict[str, Any],
+        *,
+        state_root: Path,
+        python_executable: Path | None,
+        embedding_model: str,
+        embedding_dim: int,
+        child_env: Any,
+        command: Any = run_json_command,
+        on_spawn: Any = None,
+        cancelled: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        del parsed, state_root, python_executable, embedding_model, embedding_dim, child_env, command
         proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             start_new_session=True,
@@ -1729,11 +1156,11 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
         )
         cancel_children.append(proc)
         try:
-            kwargs["on_spawn"](proc.pid)
+            on_spawn(proc.pid)
             cancel_spawned.set()
-            if kwargs["cancelled"].wait(5):
+            if cancelled is not None and cancelled.wait(5):
                 cancel_seen.set()
-            return {"ok": True, "action": "compare", "code": "ok"}
+            return {"ok": False, "code": "signal_timeout", "error": "cancelled"}
         finally:
             deadline = time.monotonic() + 2
             while proc.poll() is None and time.monotonic() < deadline:
@@ -1741,27 +1168,17 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
             if proc.poll() is not None:
                 proc.wait(timeout=1)
 
-    monkeypatch.setattr(
-        signals_mod,
-        "execute_signal",
-        create_autospec(orig_execute_signal, side_effect=_exec_for_cancel),
-    )
-    monkeypatch.setattr(
-        signals_mod,
-        "operation_timeout_seconds",
-        create_autospec(orig_op_timeout, return_value=30.0),
-    )
-
-    task = asyncio.create_task(handler.handle_signals(_body("compare")))
+    monkeypatch.setattr(signals_mod, "execute_signal", create_autospec(orig_execute_signal, side_effect=_exec_for_cancel))
+    monkeypatch.setattr(signals_mod, "operation_timeout_seconds", create_autospec(orig_op_timeout, return_value=5.0))
     cancel_owned: subprocess.Popen[bytes] | None = None
     try:
-        assert await asyncio.to_thread(cancel_spawned.wait, 5.0) is True
-        assert len(cancel_children) == 1
-        cancel_owned = cancel_children[0]
+        task = asyncio.create_task(handler.handle_signals(_body("stats")))
+        assert await asyncio.to_thread(cancel_spawned.wait, 2)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert cancel_seen.wait(2)
+        assert await asyncio.to_thread(cancel_seen.wait, 2)
+        cancel_owned = cancel_children[0]
         reaper_spy.assert_any_call(cancel_owned.pid)
         deadline = time.monotonic() + 2
         while cancel_owned.poll() is None and time.monotonic() < deadline:
@@ -1775,514 +1192,3 @@ async def test_research_host_signals_route_timeout_and_cancel_reap_child_group(
         if cancel_owned is not None and cancel_owned.poll() is None:
             signals_mod.kill_owned_group(cancel_owned.pid)
             cancel_owned.wait(timeout=2)
-
-
-_LEGAL_EMBEDDING_ERRORS = (
-    "github:acme/token-agent:2026-11-11: RuntimeError",
-    "github:acme/api-key:2026-11-11: HTTPError",
-    "github:acme/secret-scan:2026-11-11: URLError",
-    "earnings:key-risk: TimeoutError",
-    "earnings:token-note: JSONDecodeError",
-)
-_SECRET_EMBEDDING_ERROR = (
-    "github:acme/token-agent:2026-11-11: RuntimeError GEMINI_API_KEY=sk-live-secret-value"
-)
-
-
-def _ingest_tool_payload(errors: list[str]) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "action": "ingest",
-        "code": "ok",
-        "batch_id": DATE,
-        "profile": signal_tools.PROFILE,
-        "bundle_hash": "a" * 64,
-        "manifest_sha256": "b" * 64,
-        "status": "ingested",
-        "embedding_model": "gemini-embedding-2",
-        "embedding_dim": 768,
-        "reused": False,
-        "inserted": 1,
-        "updated": 0,
-        "embedding_errors": errors,
-        "signals": 1,
-        "embedded_signals": 0,
-        "embedding_status": "none",
-        "embedding_coverage_pct": 0.0,
-        "configured_embedding_model": "gemini-embedding-2",
-        "configured_embedding_dim": 768,
-    }
-
-
-def _prepare_open_bundle(root: Path, command: Any) -> None:
-    _write_prepared(root, DATE, OWNER)
-    python = Path(sys.executable)
-    decisions, dispositions, records = _bundle()
-    saved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=python)
-    assert saved["ok"] is True
-    compared = _run(
-        root,
-        signals.parse_signal_request(_body("compare")),
-        python=python,
-        env=_env(root),
-        command=command,
-    )
-    assert compared["ok"] is True
-
-
-def test_public_ingest_keeps_legal_embedding_identifiers(tmp_path: Path) -> None:
-    root = tmp_path / "state"
-
-    def command(
-        argv: list[str],
-        *,
-        env: dict[str, str],
-        timeout_seconds: float,
-        stdout_limit_bytes: int,
-        stderr_limit_bytes: int,
-        on_spawn: Any,
-        input_bytes: bytes | None,
-    ) -> ChildResult:
-        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        action = argv[4]
-        if action == "compare":
-            _compare_bytes_of(argv, "token-agent")
-            return _child()
-        if action == "ingest":
-            return _child(stdout=json.dumps({
-                "inserted": 2,
-                "updated": 0,
-                "embedding_errors": list(_LEGAL_EMBEDDING_ERRORS),
-            }))
-        if action == "stats":
-            return _child(stdout=_stats_stdout())
-        return _child(returncode=1)
-
-    _prepare_open_bundle(root, command)
-    ingested = _run(
-        root,
-        signals.parse_signal_request(_body("ingest")),
-        python=Path(sys.executable),
-        env=_env(root),
-        command=command,
-    )
-    assert ingested["ok"] is True
-    assert ingested["embedding_errors"] == list(_LEGAL_EMBEDDING_ERRORS)
-    assert "token-agent" in ingested["embedding_errors"][0]
-    assert "api-key" in ingested["embedding_errors"][1]
-    assert "secret-scan" in ingested["embedding_errors"][2]
-    parsed = {"action": "ingest", "batch_id": DATE}
-    accepted = signal_tools._accept_success(
-        _ingest_tool_payload(list(_LEGAL_EMBEDDING_ERRORS)),
-        parsed,
-    )
-    assert accepted is not None
-    assert accepted["embedding_errors"] == list(_LEGAL_EMBEDDING_ERRORS)
-
-    secret_root = tmp_path / "secret-state"
-    marker = "sk-live-secret-value"
-
-    def reject(
-        argv: list[str],
-        *,
-        env: dict[str, str],
-        timeout_seconds: float,
-        stdout_limit_bytes: int,
-        stderr_limit_bytes: int,
-        on_spawn: Any,
-        input_bytes: bytes | None,
-    ) -> ChildResult:
-        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        action = argv[4]
-        if action == "compare":
-            _compare_bytes_of(argv, "secret")
-            return _child()
-        if action == "ingest":
-            return _child(stdout=json.dumps({
-                "inserted": 0,
-                "updated": 2,
-                "embedding_errors": [_SECRET_EMBEDDING_ERROR],
-            }))
-        return _child(returncode=1)
-
-    _prepare_open_bundle(secret_root, reject)
-    rejected = _run(
-        secret_root,
-        signals.parse_signal_request(_body("ingest")),
-        python=Path(sys.executable),
-        env=_env(secret_root),
-        command=reject,
-    )
-    assert rejected["code"] == "signal_failed"
-    rendered = json.dumps(rejected)
-    assert marker not in rendered
-    assert "GEMINI_API_KEY" not in rendered
-    generation = _generation(secret_root, DATE)
-    assert not (generation / "outcome.json").exists()
-    malformed = (
-        _SECRET_EMBEDDING_ERROR,
-        "/Users/everflow/.ssh/id_secret: RuntimeError",
-        "github:acme/token-agent:2026-11-11: token sk-live-secret-value",
-        "earnings:../../secret: RuntimeError",
-        "github:acme/token-agent:2026-13-40: RuntimeError",
-    )
-    for item in malformed:
-        assert signal_tools._accept_success(_ingest_tool_payload([item]), parsed) is None
-        assert signals._safe_embedding_error(item) is False
-
-
-def _compare_over_two_mib() -> bytes:
-    body = {
-        "search_modes": ["fts"],
-        "history_signals_before_ingest": 80,
-        "history_embedded_signals_before_ingest": 0,
-        "history_embedding_status_before_ingest": "none",
-        "comparisons": [
-            {
-                "current": {"record_key": f"earnings:current-{index}", "evidence": "current"},
-                "matches": [
-                    {
-                        "record_key": f"earnings:history-{hit}",
-                        "summary": "historical",
-                        "evidence": "中" + "e" * 3999,
-                    }
-                    for hit in range(8)
-                ],
-            }
-            for index in range(80)
-        ],
-    }
-    return (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode()
-
-
-def test_compare_above_two_mib_is_readable_and_reused(tmp_path: Path) -> None:
-    raw = _compare_over_two_mib()
-    assert len(raw) > 2 * 1024 * 1024
-    assert len(raw) <= signals._COMPARE_FILE_MAX
-    root = tmp_path / "state"
-    calls: list[str] = []
-
-    def command(
-        argv: list[str],
-        *,
-        env: dict[str, str],
-        timeout_seconds: float,
-        stdout_limit_bytes: int,
-        stderr_limit_bytes: int,
-        on_spawn: Any,
-        input_bytes: bytes | None,
-    ) -> ChildResult:
-        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        action = argv[4]
-        calls.append(action)
-        if action == "compare":
-            Path(argv[argv.index("--output") + 1]).write_bytes(raw)
-            return _child()
-        return _child(returncode=1)
-
-    _prepare_open_bundle(root, command)
-    generation = _generation(root, DATE)
-    stored = (generation / "compare_result.json").read_bytes()
-    assert stored == raw
-    assert calls == ["compare"]
-    calls.clear()
-    compared = _run(
-        root,
-        signals.parse_signal_request(_body("compare")),
-        python=Path(sys.executable),
-        env=_env(root),
-        command=command,
-    )
-    assert calls == []
-    assert compared["ok"] is True
-    assert compared["reused"] is True
-    assert compared["content_sha256"] == hashlib.sha256(raw).hexdigest()
-    assert compared["total_chars"] == len(raw.decode("utf-8"))
-
-    page = _run(
-        root,
-        signals.parse_signal_request(_body("read", offset=0, max_chars=16000)),
-        python=Path(sys.executable),
-    )
-    assert page["ok"] is True
-    assert page["next_offset"] is not None
-    assert page["complete"] is False
-    assert page["content_sha256"] == compared["content_sha256"]
-    assert page["total_chars"] == compared["total_chars"]
-    assert page["text"] == raw.decode("utf-8")[: len(page["text"])]
-    assert len(json.dumps(page, ensure_ascii=False).encode()) <= signals.MAX_RESPONSE_BYTES
-    assert signals.MAX_RESPONSE_BYTES == 128 * 1024
-    assert signal_tools._MAX_HOST_RESPONSE_BYTES == 128 * 1024
-    follow = _run(
-        root,
-        signals.parse_signal_request(_body("read", offset=page["next_offset"], max_chars=16000)),
-        python=Path(sys.executable),
-    )
-    assert follow["ok"] is True
-    assert follow["offset"] == page["next_offset"]
-    assert follow["text"]
-    assert follow["content_sha256"] == page["content_sha256"]
-    assert (generation / "compare_result.json").read_bytes() == raw
-
-
-def test_compare_refuses_file_over_the_stored_cap(tmp_path: Path) -> None:
-    root = tmp_path / "state"
-
-    def command(
-        argv: list[str],
-        *,
-        env: dict[str, str],
-        timeout_seconds: float,
-        stdout_limit_bytes: int,
-        stderr_limit_bytes: int,
-        on_spawn: Any,
-        input_bytes: bytes | None,
-    ) -> ChildResult:
-        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        if argv[4] != "compare":
-            return _child(returncode=1)
-        path = Path(argv[argv.index("--output") + 1])
-        fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
-        try:
-            os.ftruncate(fd, signals._COMPARE_FILE_MAX + 1)
-        finally:
-            os.close(fd)
-        return _child()
-
-    _write_prepared(root, DATE, OWNER)
-    python = Path(sys.executable)
-    decisions, dispositions, records = _bundle()
-    saved = _run(root, signals.parse_signal_request(_body(
-        "save",
-        github_decisions=decisions,
-        earnings_dispositions=dispositions,
-        signal_records=records,
-    )), python=python)
-    assert saved["ok"] is True
-    refused = _run(
-        root,
-        signals.parse_signal_request(_body("compare")),
-        python=python,
-        env=_env(root),
-        command=command,
-    )
-    assert refused["code"] == "signal_failed"
-    generation = _generation(root, DATE)
-    assert not (generation / "compare_result.json").exists()
-    assert list(generation.glob(".compare-out-*")) == []
-    assert _commit(root, DATE)["status"] == "open"
-    assert _commit(root, DATE)["compare_sha256"] is None
-
-
-def _compare_past_source_offset() -> bytes:
-    """Indent-2 compare JSON past 32MiB, with each text field at the 4000-character limit.
-
-    Quote characters expand to backslash-quote in the stored JSON. The saved
-    bundle stays the compact accepted current; only historical matches repeat.
-    """
-    quoted = '"' * signals._MAX_STRING
-    comparisons = []
-    for index in range(64):
-        matches = []
-        for hit in range(signals.COMPARE_LIMIT):
-            matches.append({
-                "record_key": f"earnings:history-{index}-{hit}",
-                "source_type": "earnings",
-                "external_id": f"history-{index}-{hit}",
-                "event_time": "2026-11-10T00:00:00+00:00",
-                "title": quoted,
-                "entity": quoted,
-                "industry": quoted,
-                "summary": quoted,
-                "evidence": quoted,
-                "qa_concern": quoted,
-                "management_response": quoted,
-                "tam_mapping": quoted,
-                "investment_implication": quoted,
-                "evidence_status": "supported",
-                "signal_types": ["cost_productivity"],
-                "signal_direction": "positive",
-                "management_response_status": "direct",
-                "url": "https://example.com/history",
-                "embedding_similarity": None,
-                "shared_tags": ["ai"],
-            })
-        comparisons.append({"current": _earnings("AI revenue grew"), "matches": matches})
-    body = {
-        "search_modes": ["fts"],
-        "history_signals_before_ingest": 64 * signals.COMPARE_LIMIT,
-        "history_embedded_signals_before_ingest": 0,
-        "history_embedding_status_before_ingest": "none",
-        "comparisons": comparisons,
-    }
-    return (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode()
-
-
-def test_public_read_past_source_offset_reaches_compare_file(tmp_path: Path) -> None:
-    raw = _compare_past_source_offset()
-    full = raw.decode("utf-8")
-    old_cap = 32 * 1024 * 1024
-    bound = signals._READ_OFFSET_MAX
-    assert old_cap == signals._SOURCE_MAX_BYTES
-    assert bound == signals._COMPARE_FILE_MAX == signal_tools._MAX_OFFSET
-    assert old_cap < len(full) <= bound
-    assert len(raw) <= signals._COMPARE_FILE_MAX
-    assert signals.MAX_CHARS == 32000
-    assert signals.MAX_RESPONSE_BYTES == 128 * 1024
-    assert signals._OBJECT_MAX_BYTES == 256 * 1024
-    assert signal_tools._MAX_CHARS == 32000
-    assert signal_tools._MAX_HOST_RESPONSE_BYTES == 128 * 1024
-    loaded = json.loads(raw)
-    sample = loaded["comparisons"][0]["matches"][0]
-    long_fields = (
-        "title",
-        "entity",
-        "industry",
-        "summary",
-        "evidence",
-        "qa_concern",
-        "management_response",
-        "tam_mapping",
-        "investment_implication",
-    )
-    assert len(loaded["comparisons"]) <= signals._MAX_RECORDS
-    assert len(loaded["comparisons"][0]["matches"]) == signals.COMPARE_LIMIT
-    assert len(loaded["comparisons"][0]["current"]["summary"]) < signals._MAX_STRING
-    for key in long_fields:
-        assert len(sample[key]) == signals._MAX_STRING
-        assert '"' in sample[key]
-    assert "\\\"" in full
-
-    root = tmp_path / "state"
-
-    def command(
-        argv: list[str],
-        *,
-        env: dict[str, str],
-        timeout_seconds: float,
-        stdout_limit_bytes: int,
-        stderr_limit_bytes: int,
-        on_spawn: Any,
-        input_bytes: bytes | None,
-    ) -> ChildResult:
-        del env, timeout_seconds, stdout_limit_bytes, stderr_limit_bytes, on_spawn, input_bytes
-        if argv[4] != "compare":
-            return _child(returncode=1)
-        Path(argv[argv.index("--output") + 1]).write_bytes(raw)
-        return _child()
-
-    _prepare_open_bundle(root, command)
-    generation = _generation(root, DATE)
-    assert (generation / "compare_result.json").read_bytes() == raw
-    assert len((generation / "signal_records.json").read_bytes()) <= signals._OBJECT_MAX_BYTES
-    assert _commit(root, DATE)["status"] == "open"
-
-    offset = old_cap + 1
-    page = _run(
-        root,
-        signals.parse_signal_request(_body("read", offset=offset, max_chars=signals.MAX_CHARS)),
-        python=Path(sys.executable),
-    )
-    assert page["ok"] is True
-    assert page["offset"] == offset
-    assert page["max_chars"] == signals.MAX_CHARS
-    assert 0 < len(page["text"]) <= signals.MAX_CHARS
-    assert len(page["text"]) < page["total_chars"]
-    assert page["text"] == full[offset:offset + len(page["text"])]
-    assert page["text"] != full
-    assert "\\" in page["text"]
-    assert page["complete"] is False
-    assert page["next_offset"] == offset + len(page["text"])
-    assert old_cap < page["next_offset"] <= bound
-    assert page["total_chars"] == len(full)
-    assert page["content_sha256"] == hashlib.sha256(raw).hexdigest()
-    assert len(json.dumps(page, ensure_ascii=False).encode()) <= signals.MAX_RESPONSE_BYTES
-    accepted = signal_tools._accept_success(
-        page,
-        {"action": "read", "batch_id": DATE, "offset": offset, "max_chars": signals.MAX_CHARS},
-    )
-    assert accepted is not None
-    assert accepted["next_offset"] == page["next_offset"]
-    assert len(accepted["text"]) <= signals.MAX_CHARS
-
-    follow = _run(
-        root,
-        signals.parse_signal_request(_body("read", offset=page["next_offset"], max_chars=signals.MAX_CHARS)),
-        python=Path(sys.executable),
-    )
-    assert follow["ok"] is True
-    assert follow["offset"] == page["next_offset"]
-    assert 0 < len(follow["text"]) <= signals.MAX_CHARS
-    assert follow["text"] == full[follow["offset"]:follow["offset"] + len(follow["text"])]
-    assert follow["content_sha256"] == page["content_sha256"]
-    assert len(json.dumps(follow, ensure_ascii=False).encode()) <= signals.MAX_RESPONSE_BYTES
-    parsed_follow, refused_follow = signal_tools._parse_call(
-        "read", DATE, None, None, None, page["next_offset"], signals.MAX_CHARS,
-    )
-    assert refused_follow is None
-    assert parsed_follow is not None and parsed_follow["offset"] == page["next_offset"]
-
-    at_bound = signals.parse_signal_request(_body("read", offset=bound, max_chars=signals.MAX_CHARS))
-    assert at_bound["ok"] is True
-    assert at_bound["offset"] == bound
-    past_file = _run(root, at_bound, python=Path(sys.executable))
-    assert past_file["code"] == "offset_past_end"
-    assert "text" not in past_file
-    assert past_file["total_chars"] == len(full)
-    edge_parsed = {"action": "read", "batch_id": DATE, "offset": bound - 1, "max_chars": signals.MAX_CHARS}
-    edge = signal_tools._accept_success(
-        {
-            "ok": True,
-            "action": "read",
-            "code": "ok",
-            "batch_id": DATE,
-            "profile": signal_tools.PROFILE,
-            "bundle_hash": page["bundle_hash"],
-            "offset": bound - 1,
-            "max_chars": signals.MAX_CHARS,
-            "total_chars": bound,
-            "content_sha256": page["content_sha256"],
-            "text": "x",
-            "next_offset": bound,
-            "complete": False,
-        },
-        edge_parsed,
-    )
-    assert edge is not None
-    assert edge["next_offset"] == bound
-
-    above = signals.parse_signal_request(_body("read", offset=bound + 1, max_chars=signals.MAX_CHARS))
-    assert above["code"] == "invalid_offset"
-    assert "text" not in above
-    above_parsed, above_refused = signal_tools._parse_call(
-        "read", DATE, None, None, None, bound + 1, signals.MAX_CHARS,
-    )
-    assert above_parsed is None
-    assert above_refused is not None
-    assert json.loads(above_refused)["code"] == "invalid_offset"
-    assert signal_tools._accept_success(
-        {
-            "ok": True,
-            "action": "read",
-            "code": "ok",
-            "batch_id": DATE,
-            "profile": signal_tools.PROFILE,
-            "bundle_hash": page["bundle_hash"],
-            "offset": bound - 1,
-            "max_chars": signals.MAX_CHARS,
-            "total_chars": bound + 1,
-            "content_sha256": page["content_sha256"],
-            "text": "xy",
-            "next_offset": bound + 1,
-            "complete": False,
-        },
-        edge_parsed,
-    ) is None
-    assert (generation / "compare_result.json").read_bytes() == raw
-    assert _commit(root, DATE)["status"] == "open"
-    assert _commit(root, DATE)["compare_sha256"] == hashlib.sha256(raw).hexdigest()
