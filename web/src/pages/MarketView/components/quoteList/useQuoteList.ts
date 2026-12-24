@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useWatchlistData } from '@/pages/Dashboard/hooks/useWatchlistData';
 import { usePortfolioData } from '@/pages/Dashboard/hooks/usePortfolioData';
 import { marketStatusQuery } from '@/lib/marketUtils';
+import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
 import { useMarketDataWSContext } from '../../contexts/MarketDataWSContext';
 import { loadPref, savePref } from '../../utils/prefs';
 import {
@@ -58,7 +59,7 @@ export function useQuoteList() {
 
   // Only a change in which symbols are listed resubscribes, not each poll's new rows.
   const symbolsKey = useMemo(() => [...new Set([
-    ...watchlist.rows.map((r) => r.symbol),
+    ...watchlist.rows.filter((r) => !isPrivateInstrument(r)).map((r) => r.symbol), // DALTON-HOOK(private-ticker-quotes)
     ...portfolio.rows.map((r) => r.symbol),
   ])].filter(Boolean).sort().join(','), [watchlist.rows, portfolio.rows]);
   useEffect(() => {

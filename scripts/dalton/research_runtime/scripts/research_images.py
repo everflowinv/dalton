@@ -29,15 +29,23 @@ SCHEMA_VERSION='image-only-v1'
 MAX_BYTES=20*1024*1024
 
 
+def _ensure_repo_paths(required_rel):
+    repo_root = Path(__file__).resolve().parents[4]
+    if not (repo_root / required_rel).is_file():
+        return False
+    for path in (repo_root / 'src', repo_root):
+        entry = str(path)
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+    return True
+
+
 def _load_plugin_index_for_images():
     try:
         from src.dalton.plugin_loader import load_plugin_index
     except ImportError:
-        repo_root = Path(__file__).resolve().parents[4]
-        if not (repo_root / 'src' / 'dalton' / 'plugin_loader.py').is_file():
+        if not _ensure_repo_paths('src/dalton/plugin_loader.py'):
             return None
-        if str(repo_root) not in sys.path:
-            sys.path.insert(0, str(repo_root))
         try:
             from src.dalton.plugin_loader import load_plugin_index
         except ImportError:
@@ -63,11 +71,8 @@ def allowed_sources(code_root=None):
     try:
         from src.dalton.capabilities import enabled_image_source_ids
     except ImportError:
-        repo_root = Path(__file__).resolve().parents[4]
-        if not (repo_root / 'src' / 'dalton' / 'capabilities.py').is_file():
+        if not _ensure_repo_paths('src/dalton/capabilities.py'):
             return ('company-wiki',)
-        if str(repo_root) not in sys.path:
-            sys.path.insert(0, str(repo_root))
         try:
             from src.dalton.capabilities import enabled_image_source_ids
         except ImportError:
@@ -371,7 +376,21 @@ def drain(source=None,seconds=120,max_images=48,proxy_ctx=None,max_jobs=None,max
         },ensure_ascii=False)+'\n'
     try:
         p=subprocess.run(args,input=stdin_text,capture_output=True,text=True,timeout=seconds+80,env=env)
-        return json.loads(p.stdout)
+        try:
+            return json.loads(p.stdout)
+        except json.JSONDecodeError as exc:
+            stderr_lines=[line.strip() for line in (p.stderr or '').splitlines() if line.strip()]
+            stderr_tail=stderr_lines[-1][:300] if stderr_lines else ''
+            res={
+                'ok':False,
+                'status':'partial',
+                'error':type(exc).__name__,
+                'exit_code':p.returncode,
+                'hint':'原文流程继续；图片队列保留，运行 research_images.sh process 续跑。',
+            }
+            if stderr_tail:
+                res['stderr_tail']=stderr_tail
+            return res
     except Exception as exc:return {'ok':False,'status':'partial','error':type(exc).__name__,'hint':'原文流程继续；图片队列保留，运行 research_images.sh process 续跑。'}
 
 

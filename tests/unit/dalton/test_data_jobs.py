@@ -1603,6 +1603,7 @@ def test_evaluators_registry_and_t5_t18(tmp_path: Path) -> None:
     t18_res_ok = evaluate_task_run(
         TaskEvaluationContext(
             job_key=T18_JOB_KEY,
+            reference_date=date(2026, 11, 9),
             exit_code=0,
             stdout=t18_stdout_ok,
             data_root=tmp_path,
@@ -1616,6 +1617,7 @@ def test_evaluators_registry_and_t5_t18(tmp_path: Path) -> None:
     t18_res_missing = evaluate_task_run(
         TaskEvaluationContext(
             job_key=T18_JOB_KEY,
+            reference_date=date(2026, 11, 9),
             exit_code=0,
             stdout=t18_stdout_ok,
             data_root=tmp_path,
