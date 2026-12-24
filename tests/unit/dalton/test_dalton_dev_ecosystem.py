@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
-import sys
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -18,7 +16,6 @@ import pytest
 from plugins.dalton_dev_ecosystem import dalton_dev_ecosystem_mcp_server as srv
 from plugins.dalton_dev_ecosystem import github_collector as gc
 from plugins.dalton_dev_ecosystem import reading_guide as rg
-from scripts.dalton.ai_finance import ai_finance_github_momentum as momentum
 from src.dalton.plugin_loader import clear_plugin_index_cache, load_plugin_index
 from src.dalton.provenance.declared_sources import expand_declared_sources
 from src.dalton.sandbox_mcp_sidecars import MCP_SERVER_SIDECAR_FILES
@@ -408,8 +405,6 @@ def test_github_repo_stats_scales_per_page_handles_releases_rate_limit_and_no_du
     assert blank_repo["gain_7d"] is None
     assert blank_repo["daily_stars"] == []
     assert any("empty list" in w for w in blank_repo["warnings"])
-    with pytest.raises(ValueError, match="empty or unavailable"):
-        momentum.history_days([], through, "2020-01-01T00:00:00Z")
 
     # Partial batch failure uses shared error_from_upstream (same error code & retry_after_seconds).
     def batch_with_429(ep: str) -> object:
@@ -452,35 +447,9 @@ def test_github_public_json_never_invokes_gh_or_reads_tokens(monkeypatch: pytest
     assert captured["auth"] is None
 
 
-def test_daily_report_preserves_http_404_error_and_reuses_shared_helpers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(momentum.shutil, "which", create_autospec(momentum.shutil.which, return_value=None))
-
-    def fake_404(_req: object, timeout: object = None) -> io.BytesIO:
-        del timeout
-        raise urllib.error.HTTPError(
-            url="https://api.github.com/repos/a/b",
-            code=404,
-            msg="Not Found",
-            hdrs={},  # type: ignore[arg-type]
-            fp=io.BytesIO(b""),
-        )
-
-    monkeypatch.setattr(momentum, "urlopen", create_autospec(momentum.urlopen, side_effect=fake_404))
-    with pytest.raises(urllib.error.HTTPError, match="HTTP Error 404: Not Found"):
-        momentum.github_json("repos/a/b")
-
-    assert momentum.complete_through is gc.complete_through
-    assert momentum._speed is gc.compute_star_speed
-    proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts/dalton/ai_finance/ai_finance_github_trending.py"), "--self-test"],
-        cwd=str(tmp_path),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(proc.stdout) == {"ok": True, "tests": 9}
+def test_github_collector_helpers_preserve_behavior() -> None:
+    assert gc.complete_through(FIXED_NOW) == date(2026, 12, 22)
+    assert callable(gc.compute_star_speed)
 
 
 def test_sidecar_registration_and_provenance_expansion() -> None:

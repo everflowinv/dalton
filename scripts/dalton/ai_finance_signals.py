@@ -1,9 +1,10 @@
-"""Save one reviewed AI-finance signal bundle and run compare, ingest, and stats.
+"""Save one reviewed AI-finance earnings signal bundle, ingest it, or read a window.
 
 The model supplies business JSON only. Paths, the interpreter, the embedding
 settings, and the API key come from the operator config and the bridge child
-environment. This module does not send a report, write broadcast seen, or
-schedule a job.
+environment. The ``window`` action opens the SQLite memory read-only so weekly
+reports can consume ingested earnings signals without write locks or keys.
+This module does not send a report, write broadcast seen, or schedule a job.
 """
 
 from __future__ import annotations
@@ -16,14 +17,16 @@ import math
 import os
 import re
 import signal
+import sqlite3
 import stat
 import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 try:
@@ -33,51 +36,33 @@ try:
         EMBEDDING_MODEL,
         canonical_record,
     )
+    from scripts.dalton.ai_finance.alphaengine_earnings_ai_scan import parse_hkt
     from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env
     from scripts.dalton.market_digest_inputs import ChildResult, run_json_command
 except ImportError:
     from ai_finance.ai_finance_daily_validate import validate_records
     from ai_finance.ai_finance_signal_memory import EMBEDDING_DIM, EMBEDDING_MODEL, canonical_record
+    from ai_finance.alphaengine_earnings_ai_scan import parse_hkt
     from bridge_subprocess_env import build_nonarchive_subprocess_env
     from market_digest_inputs import ChildResult, run_json_command
 
 PROFILE = "ai-finance-daily"
 HKT = ZoneInfo("Asia/Hong_Kong")
-COMPARE_LIMIT = 8
 SIGNAL_SUBPROCESS_TIMEOUT_SECONDS = 900.0
 STATS_SUBPROCESS_TIMEOUT_SECONDS = 60.0
 MAX_RESPONSE_BYTES = 128 * 1024
-DEFAULT_MAX_CHARS = 16000
-MAX_CHARS = 32000
+DEFAULT_WINDOW_LIMIT = 50
+MAX_WINDOW_LIMIT = 100
+MAX_WINDOW_DAYS = 92
 _OBJECT_MAX_BYTES = 256 * 1024
-# A prepared earnings scan still holds at most 80 transcripts. Signal rows may
-# add GitHub records on top of those 80, so the bundle ceiling is 256. The
-# original validator still matches each row to the scan and the candidate review.
+# A prepared earnings scan holds at most 80 transcripts.
 _EARNINGS_SCAN_MAX = 80
-_MAX_RECORDS = 256
+_MAX_RECORDS = 80
 _MAX_STRING = 4000
 _MAX_DEPTH = 8
 _SOURCE_MAX_BYTES = 32 * 1024 * 1024
 _STDOUT_LIMIT = 256 * 1024
 _STDERR_LIMIT = 64 * 1024
-# CLI compare output is indent-2 UTF-8 JSON: one current record plus up to
-# COMPARE_LIMIT historical hits, for at most _MAX_RECORDS currents. Each side
-# repeats the long text fields at _MAX_STRING characters, and non-ASCII text
-# is up to 4 bytes per character. HTTP pages stay at MAX_RESPONSE_BYTES.
-_COMPARE_TEXT_FIELDS = 9
-_COMPARE_UTF8_BYTES_PER_CHAR = 4
-_COMPARE_RECORD_BYTES = (
-    _COMPARE_TEXT_FIELDS * _MAX_STRING * _COMPARE_UTF8_BYTES_PER_CHAR
-    + 8192
-)
-_COMPARE_FILE_MAX = (
-    _MAX_RECORDS * (1 + COMPARE_LIMIT) * _COMPARE_RECORD_BYTES
-    + 65_536
-)
-# Read offset is a character index. One character is at least one byte, so the
-# stored comparison byte cap is a safe upper bound. Source reads stay at
-# _SOURCE_MAX_BYTES.
-_READ_OFFSET_MAX = _COMPARE_FILE_MAX
 _EMBEDDING_EXCEPTIONS = frozenset({
     "RuntimeError",
     "HTTPError",
@@ -85,10 +70,9 @@ _EMBEDDING_EXCEPTIONS = frozenset({
     "TimeoutError",
     "JSONDecodeError",
 })
-_ACTIONS = frozenset({"save", "compare", "ingest", "stats", "read"})
+_ACTIONS = frozenset({"save", "ingest", "stats", "window"})
 _COMMON_KEYS = frozenset({
     "action",
-    "batch_id",
     "automation_execution_id",
     "owner_user_id",
     "user_id",
@@ -96,13 +80,14 @@ _COMMON_KEYS = frozenset({
     "thread_id",
     "profile",
 })
-_SAVE_KEYS = _COMMON_KEYS | {
-    "github_decisions",
+_BATCH_KEYS = _COMMON_KEYS | {"batch_id"}
+_SAVE_KEYS = _BATCH_KEYS | {
     "earnings_dispositions",
     "signal_records",
 }
-_READ_KEYS = _COMMON_KEYS | {"offset", "max_chars"}
-_SEARCH_MODES = frozenset({"empty_history", "embedding", "fts", "none"})
+# Each daily scan starts a few seconds earlier or later; that is not an uncovered gap.
+_START_JITTER = timedelta(minutes=10)
+_WINDOW_KEYS = _COMMON_KEYS | {"start_at", "end_at", "offset", "limit"}
 _HISTORY_STATUS = frozenset({"empty", "complete", "partial", "none"})
 _DIRECTIONS = frozenset({"positive", "negative", "mixed"})
 _RESPONSE_STATUS = frozenset({"direct", "partial", "evasive_or_unanswered"})
@@ -128,15 +113,6 @@ _SIGNAL_KEYS = frozenset({
     "investment_implication",
     "tags",
 })
-_DECISION_KEYS = frozenset({
-    "repo",
-    "decision",
-    "reason",
-    "readme_url",
-    "displayed",
-    "upstream",
-    "upstream_evidence",
-})
 _DISPOSITION_KEYS = frozenset({
     "doc_id",
     "entity",
@@ -161,8 +137,7 @@ _FORBIDDEN_KEYS = frozenset({
     "db",
     "api_key",
 })
-_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
-_DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_PROFILE_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _GENERATION = re.compile(r"^[a-f0-9]{32}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
@@ -175,28 +150,28 @@ _MESSAGES = {
     "interpreter_not_configured": "AI-finance signal interpreter is not configured.",
     "invalid_request": "The request is not valid.",
     "unknown_field": "Request keys are not allowed.",
-    "invalid_action": "action must be save, compare, ingest, stats, or read.",
+    "invalid_action": "action must be save, ingest, stats, or window.",
     "invalid_batch": "batch_id must be a real YYYY-MM-DD business date.",
+    "invalid_window": "start_at and end_at must be ISO timestamps with start_at < end_at and span <= 92 days.",
+    "invalid_offset": "offset must be a nonnegative integer.",
+    "invalid_limit": "limit must be an integer from 1 to 100.",
     "invalid_owner": "owner_user_id must be a canonical UUID.",
     "invalid_identity": "Server run identity is not a canonical UUID.",
     "invalid_automation_execution": "automation_execution_id must be a canonical UUID.",
-    "profile_mismatch": "This batch profile is not ai-finance-daily.",
+    "profile_mismatch": "This automation profile is not allowed for this action.",
     "owner_mismatch": "This batch belongs to another owner.",
     "not_found": "The prepared batch is not available.",
     "batch_not_ready": "The prepared batch is not complete.",
+    "earnings_failed": "The earnings scan failed for this batch.",
+    "legacy_batch_format": "This batch was created before the daily news-only change.",
     "hash_mismatch": "The prepared batch failed the hash check.",
     "clock_inconsistent": "The saved batch clock could not be read.",
     "bundle_invalid": "The signal bundle does not match the prepared batch.",
     "bundle_frozen": "This bundle is frozen because ingest has started.",
     "bundle_missing": "Save a signal bundle before this action.",
-    "compare_required": "Compare this bundle before ingest.",
-    "compare_unavailable": "The saved comparison cannot be read.",
     "commit_inconsistent": "The saved signal bundle could not be read.",
     "signal_failed": "The signal operation did not finish.",
     "signal_timeout": "The signal operation did not finish before the timeout.",
-    "offset_past_end": "offset is past the end of the comparison.",
-    "invalid_offset": "offset must be a nonnegative integer.",
-    "invalid_max_chars": "max_chars must be an integer from 1 to 32000.",
     "response_exceeds_bound": "The page does not fit in the response bound.",
     "path_escape": "The signal path is not inside this state root.",
     "not_ready": "The ingested signal bundle is not ready for a report.",
@@ -205,7 +180,7 @@ _MESSAGES = {
 
 def operation_timeout_seconds(action: str) -> float:
     """Outer wait. It is longer than the child timeout so the child is reaped first."""
-    if action in {"compare", "ingest"}:
+    if action == "ingest":
         return SIGNAL_SUBPROCESS_TIMEOUT_SECONDS + 15.0
     if action == "stats":
         return STATS_SUBPROCESS_TIMEOUT_SECONDS + 15.0
@@ -263,9 +238,7 @@ def kill_owned_group(pid: int | None) -> None:
         return
     try:
         pgid = os.getpgid(pid)
-    except ProcessLookupError:
-        return
-    except OSError:
+    except (ProcessLookupError, OSError):
         return
     if pgid != pid or pgid <= 1 or pgid == os.getpgrp() or pgid == os.getpid():
         return
@@ -277,31 +250,26 @@ def kill_owned_group(pid: int | None) -> None:
 
 
 def parse_signal_request(body: object) -> dict[str, Any]:
-    """Validate one internal signals body. Business JSON is accepted only for save."""
+    """Validate one internal signals body."""
     if not isinstance(body, Mapping):
         return _error("invalid_request")
     action = body.get("action")
     if action not in _ACTIONS:
-        if set(body) - (_SAVE_KEYS | _READ_KEYS):
+        if set(body) - (_SAVE_KEYS | _WINDOW_KEYS):
             return _error("unknown_field")
         return _error("invalid_action")
     if action == "save":
         allowed = _SAVE_KEYS
-    elif action == "read":
-        allowed = _READ_KEYS
+    elif action == "window":
+        allowed = _WINDOW_KEYS
     else:
-        allowed = _COMMON_KEYS
+        allowed = _BATCH_KEYS
     if set(body) - allowed:
         return _error("unknown_field")
     if action == "save" and set(body) != _SAVE_KEYS:
         return _error("invalid_request")
     if not _COMMON_KEYS <= set(body):
         return _error("invalid_request")
-    if body.get("profile") != PROFILE:
-        return _error("profile_mismatch")
-    batch_id = _iso_date(body.get("batch_id"))
-    if batch_id is None:
-        return _error("invalid_batch")
     execution_id = _canonical_uuid(body.get("automation_execution_id"))
     owner = _canonical_uuid(body.get("owner_user_id"))
     user_id = _canonical_uuid(body.get("user_id"))
@@ -313,6 +281,41 @@ def parse_signal_request(body: object) -> dict[str, Any]:
         return _error("invalid_owner")
     if user_id is None or workspace_id is None or thread_id is None:
         return _error("invalid_identity")
+    profile = body.get("profile")
+    if action == "window":
+        if not isinstance(profile, str) or _PROFILE_SLUG.fullmatch(profile) is None:
+            return _error("profile_mismatch")
+        start_dt = parse_window_bound(body.get("start_at"))
+        end_dt = parse_window_bound(body.get("end_at"))
+        if start_dt is None or end_dt is None or start_dt >= end_dt:
+            return _error("invalid_window")
+        if end_dt - start_dt > timedelta(days=MAX_WINDOW_DAYS):
+            return _error("invalid_window")
+        offset = body.get("offset", 0)
+        limit = body.get("limit", DEFAULT_WINDOW_LIMIT)
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            return _error("invalid_offset")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_WINDOW_LIMIT:
+            return _error("invalid_limit")
+        return {
+            "ok": True,
+            "action": "window",
+            "start_at": start_dt.isoformat(),
+            "end_at": end_dt.isoformat(),
+            "offset": offset,
+            "limit": limit,
+            "execution_id": execution_id,
+            "owner_user_id": owner,
+            "user_id": user_id,
+            "workspace_id": workspace_id,
+            "thread_id": thread_id,
+            "profile": profile,
+        }
+    if profile != PROFILE:
+        return _error("profile_mismatch")
+    batch_id = _iso_date(body.get("batch_id"))
+    if batch_id is None:
+        return _error("invalid_batch")
     parsed: dict[str, Any] = {
         "ok": True,
         "action": action,
@@ -325,21 +328,11 @@ def parse_signal_request(body: object) -> dict[str, Any]:
         "profile": PROFILE,
     }
     if action == "save":
-        for key in ("github_decisions", "earnings_dispositions", "signal_records"):
+        for key in ("earnings_dispositions", "signal_records"):
             value = body.get(key)
             if not isinstance(value, dict):
                 return _error("bundle_invalid", reason="bundle_invalid")
             parsed[key] = value
-        return parsed
-    if action == "read":
-        offset = body.get("offset", 0)
-        max_chars = body.get("max_chars", DEFAULT_MAX_CHARS)
-        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > _READ_OFFSET_MAX:
-            return _error("invalid_offset")
-        if isinstance(max_chars, bool) or not isinstance(max_chars, int) or not 1 <= max_chars <= MAX_CHARS:
-            return _error("invalid_max_chars")
-        parsed["offset"] = offset
-        parsed["max_chars"] = max_chars
     return parsed
 
 
@@ -355,12 +348,12 @@ def execute_signal(
     on_spawn: Callable[[int], None] | None = None,
     cancelled: threading.Event | None = None,
 ) -> dict[str, Any]:
-    """Run one signal action inside the batch lock, then the shared database lock.
+    """Run one signal action.
 
-    Lock order is the per-date signal lock, then ``ai-signal-memory.lock``.
-    The GitHub observation lock is not taken. Save and read stop after the
-    date lock. Compare, ingest, and stats also hold the database lock for the
-    whole child process.
+    ``window`` reads SQLite in read-only mode without holding any write lock
+    or requiring an interpreter or embedding key. ``save`` holds the per-date
+    signal lock. ``ingest`` and ``stats`` hold the per-date lock, then
+    ``ai-signal-memory.lock``.
     """
     if parsed.get("ok") is not True or parsed.get("action") not in _ACTIONS:
         return _error("invalid_request")
@@ -370,6 +363,8 @@ def execute_signal(
     if isinstance(root, dict):
         return root
     action = str(parsed["action"])
+    if action == "window":
+        return _window_read(root, parsed)
     batch_id = str(parsed["batch_id"])
     locks = root / "locks"
     if locks.exists() and _real_dir(locks) is not True:
@@ -377,7 +372,7 @@ def execute_signal(
     preview = _load_prepared(root, batch_id, str(parsed["owner_user_id"]))
     if preview.get("ok") is not True:
         return preview
-    if action in {"compare", "ingest", "stats"}:
+    if action in {"ingest", "stats"}:
         if not isinstance(python_executable, Path) or not python_executable.is_absolute():
             return _error("interpreter_not_configured")
         if not isinstance(child_env, Mapping):
@@ -393,17 +388,10 @@ def execute_signal(
         if prepared.get("ok") is not True:
             return prepared
         if action == "save":
-            return _save(root, parsed, prepared, embedding_model, embedding_dim, cancelled)
-        if action == "read":
-            return _read(root, parsed, prepared)
+            return _save(root, parsed, embedding_model, embedding_dim, cancelled, prepared)
         with _db_lock(root):
             if _cancelled(cancelled):
                 return _error("signal_timeout")
-            if action == "compare":
-                return _compare(
-                    root, parsed, prepared, python_executable, embedding_model,
-                    embedding_dim, child_env or {}, command, on_spawn, cancelled,
-                )
             if action == "ingest":
                 return _ingest(
                     root, parsed, prepared, python_executable, embedding_model,
@@ -415,16 +403,378 @@ def execute_signal(
             )
 
 
+def _window_read(root: Path, parsed: Mapping[str, Any]) -> dict[str, Any]:
+    start_dt = parse_hkt(str(parsed["start_at"]))
+    end_dt = parse_hkt(str(parsed["end_at"]))
+    if start_dt is None or end_dt is None or start_dt >= end_dt:
+        return _error("invalid_window")
+    offset = int(parsed["offset"])
+    limit = int(parsed["limit"])
+    missing_windows = _window_missing_spans(root, start_dt, end_dt)
+    if isinstance(missing_windows, dict):
+        return missing_windows
+    db_path = _db_path(root)
+    records: list[dict[str, Any]] = []
+    try:
+        info = db_path.lstat()
+    except FileNotFoundError:
+        info = None
+    except OSError:
+        return _error("signal_failed")
+    if info is not None:
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return _error("path_escape")
+        try:
+            records = _query_earnings_window_ro(db_path, start_dt, end_dt)
+        except sqlite3.Error:
+            return _error("signal_failed")
+    total = len(records)
+    if offset >= total:
+        slice_rows: list[dict[str, Any]] = []
+        next_offset: int | None = None
+    else:
+        window_rows = records[offset: offset + limit]
+        slice_rows = _fit_window_rows(
+            parsed=parsed,
+            window_rows=window_rows,
+            total=total,
+            offset=offset,
+            limit=limit,
+            missing_windows=missing_windows,
+        )
+        if slice_rows is None:
+            return _error("response_exceeds_bound")
+        end_idx = offset + len(slice_rows)
+        next_offset = None if end_idx >= total else end_idx
+    return {
+        "ok": True,
+        "action": "window",
+        "code": "ok",
+        "profile": str(parsed["profile"]),
+        "start_at": start_dt.isoformat(),
+        "end_at": end_dt.isoformat(),
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "next_offset": next_offset,
+        "complete": next_offset is None,
+        "records": slice_rows,
+        "missing_windows": missing_windows,
+    }
+
+
+def parse_window_bound(value: object) -> datetime | None:
+    """Parse a window timestamp; date-only values are rejected."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 64 or "/" in text:
+        return None
+    if len(text) == 10:
+        return None
+    return parse_hkt(text)
+
+
+def _is_date_only_record(raw_time: str, metrics_json: object) -> bool:
+    if isinstance(metrics_json, str) and metrics_json:
+        try:
+            metrics = json.loads(metrics_json)
+        except (TypeError, json.JSONDecodeError):
+            metrics = []
+        if isinstance(metrics, list) and any(
+            (isinstance(item, str) and "source_time_precision=date" in item)
+            or (isinstance(item, dict) and item.get("source_time_precision") == "date")
+            for item in metrics
+        ):
+            return True
+    return len(raw_time.strip()) == 10
+
+
+def _query_earnings_window_ro(
+    db_path: Path,
+    start_dt: datetime,
+    end_dt: datetime,
+) -> list[dict[str, Any]]:
+    uri = f"file:{quote(str(db_path), safe='/')}?mode=ro"
+    sql_start = (start_dt.date() - timedelta(days=1)).isoformat()
+    sql_end = (end_dt.date() + timedelta(days=2)).isoformat()
+    conn = sqlite3.connect(uri, uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """SELECT external_id, entity, industry, event_time, metrics_json,
+                      signal_direction, evidence_status, summary, evidence,
+                      qa_concern, management_response, management_response_status
+               FROM signals
+               WHERE source_type = 'earnings'
+                 AND event_time >= ?
+                 AND event_time < ?
+               ORDER BY event_time ASC, external_id ASC""",
+            (sql_start, sql_end),
+        ).fetchall()
+    finally:
+        conn.close()
+    matched: list[dict[str, Any]] = []
+    for row in rows:
+        raw_time = str(row["event_time"] or "")
+        event_dt = parse_hkt(raw_time)
+        if event_dt is None:
+            continue
+        if _is_date_only_record(raw_time, row["metrics_json"]):
+            # Counted at the end of its day, so back-to-back windows neither repeat nor drop it.
+            event_dt = event_dt.replace(hour=23, minute=59, second=59)
+        if not (start_dt <= event_dt < end_dt):
+            continue
+        matched.append({
+            "doc_id": str(row["external_id"] or ""),
+            "company": str(row["entity"] or ""),
+            "industry": str(row["industry"] or ""),
+            "event_time": raw_time,
+            "signal_direction": str(row["signal_direction"] or ""),
+            "evidence_status": str(row["evidence_status"] or ""),
+            "summary": str(row["summary"] or ""),
+            "evidence": str(row["evidence"] or ""),
+            "qa_concern": str(row["qa_concern"] or ""),
+            "management_response": str(row["management_response"] or ""),
+            "management_response_status": str(row["management_response_status"] or ""),
+        })
+    return matched
+
+
+def _window_missing_spans(
+    root: Path,
+    start_dt: datetime,
+    end_dt: datetime,
+) -> list[dict[str, str]] | dict[str, Any]:
+    batches_dir = root / "batches"
+    batches_state = _real_dir(batches_dir)
+    if batches_state is False:
+        return _error("path_escape")
+    signals_dir = root / "signals"
+    signals_state = _real_dir(signals_dir)
+    if signals_state is False:
+        return _error("path_escape")
+    covered: list[tuple[datetime, datetime]] = []
+    failed_spans: list[tuple[datetime, datetime, str]] = []
+    if batches_state is True:
+        current = start_dt.date() - timedelta(days=1)
+        last = end_dt.date() + timedelta(days=1)
+        while current <= last:
+            day_str = current.isoformat()
+            batch_dir = batches_dir / day_str
+            dir_state = _real_dir(batch_dir)
+            if dir_state is False:
+                return _error("path_escape")
+            if dir_state is True:
+                outcome = _inspect_batch_window(root, batch_dir, day_str)
+                if isinstance(outcome, dict) and outcome.get("ok") is False:
+                    return outcome
+                if outcome is not None:
+                    b_start, b_end, reason = outcome
+                    c_start = max(b_start, start_dt)
+                    c_end = min(b_end, end_dt)
+                    if c_start < c_end:
+                        if reason is None:
+                            covered.append((c_start, c_end))
+                        else:
+                            failed_spans.append((c_start, c_end, reason))
+            current += timedelta(days=1)
+    uncovered = _subtract_intervals((start_dt, end_dt), _merge_intervals(covered))
+    labeled: list[dict[str, str]] = []
+    for u_start, u_end in uncovered:
+        labeled.extend(_label_uncovered_span(u_start, u_end, failed_spans))
+    return _merge_missing_windows(labeled)
+
+
+def _inspect_batch_window(
+    root: Path,
+    batch_dir: Path,
+    day_str: str,
+) -> tuple[datetime, datetime, str | None] | dict[str, Any] | None:
+    metadata = _read_json(batch_dir / "metadata.json")
+    if metadata is None:
+        return None
+    scan = _read_json(batch_dir / "earnings_scan.json")
+    window = _extract_batch_window(metadata, scan)
+    if window is None:
+        return None
+    b_start, b_end = window
+    stages = metadata.get("stages")
+    earnings = stages.get("earnings") if isinstance(stages, dict) else None
+    if not isinstance(earnings, dict):
+        return (b_start, b_end, "scan_missing")
+    status = earnings.get("status")
+    if status != "complete":
+        reason = f"scan_{status}" if isinstance(status, str) and _TOKEN.fullmatch(status) else "scan_failed"
+        return (b_start, b_end, reason)
+    if scan is None:
+        return (b_start, b_end, "scan_missing")
+    coverage = scan.get("coverage")
+    if not isinstance(coverage, dict):
+        return (b_start, b_end, "coverage_missing")
+    counts = [
+        coverage.get(key)
+        for key in ("search_query_count", "search_query_errors", "fetch_errors", "skipped_due_to_budget", "ai_candidates")
+    ]
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in counts):
+        return (b_start, b_end, "coverage_missing")
+    q_count, q_errors, fetch_errors, skipped, ai_candidates = counts
+    if q_errors > 0 or q_count == 0:
+        return (b_start, b_end, "search_all_failed" if q_errors >= q_count else "search_partial_failed")
+    if fetch_errors > 0:
+        return (b_start, b_end, "fetch_errors")
+    if skipped > 0:
+        return (b_start, b_end, "budget_skipped")
+    if ai_candidates > 0:
+        signal_batch_dir = root / "signals" / day_str
+        if _real_dir(signal_batch_dir) is False:
+            return _error("path_escape")
+        commit = _read_json(_commit_path(root, day_str)) if _real_dir(signal_batch_dir) is True else None
+        if not isinstance(commit, dict) or commit.get("status") != "ingested":
+            return (b_start, b_end, "not_ingested")
+    return (b_start, b_end, None)
+
+
+def _extract_batch_window(
+    metadata: Mapping[str, Any],
+    scan: Mapping[str, Any] | None,
+) -> tuple[datetime, datetime] | None:
+    for source in (metadata.get("window"), scan.get("window") if isinstance(scan, Mapping) else None):
+        if not isinstance(source, Mapping):
+            continue
+        start_dt = parse_hkt(source.get("start"))
+        end_dt = parse_hkt(source.get("end"))
+        if start_dt is not None and end_dt is not None and start_dt < end_dt:
+            return (start_dt, end_dt)
+    return None
+
+
+def _merge_intervals(intervals: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    if not intervals:
+        return []
+    ordered = sorted(intervals, key=lambda pair: (pair[0], pair[1]))
+    merged: list[tuple[datetime, datetime]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + _START_JITTER:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _subtract_intervals(
+    base: tuple[datetime, datetime],
+    covered: list[tuple[datetime, datetime]],
+) -> list[tuple[datetime, datetime]]:
+    remaining: list[tuple[datetime, datetime]] = []
+    cursor, end = base
+    for c_start, c_end in covered:
+        if c_end <= cursor:
+            continue
+        if c_start >= end:
+            break
+        if c_start > cursor:
+            remaining.append((cursor, c_start))
+        cursor = max(cursor, c_end)
+    if cursor < end:
+        remaining.append((cursor, end))
+    return remaining
+
+
+def _label_uncovered_span(
+    u_start: datetime,
+    u_end: datetime,
+    failed_spans: list[tuple[datetime, datetime, str]],
+) -> list[dict[str, str]]:
+    relevant = sorted(
+        (
+            (max(f_start, u_start), min(f_end, u_end), reason)
+            for f_start, f_end, reason in failed_spans
+            if f_end > u_start and f_start < u_end
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    out: list[dict[str, str]] = []
+    cursor = u_start
+    for f_start, f_end, reason in relevant:
+        if f_end <= cursor:
+            continue
+        if f_start > cursor:
+            out.append({"start_at": cursor.isoformat(), "end_at": f_start.isoformat(), "reason": "not_prepared"})
+        out.append({"start_at": max(cursor, f_start).isoformat(), "end_at": f_end.isoformat(), "reason": reason})
+        cursor = max(cursor, f_end)
+    if cursor < u_end:
+        out.append({"start_at": cursor.isoformat(), "end_at": u_end.isoformat(), "reason": "not_prepared"})
+    return out
+
+
+def _merge_missing_windows(items: list[dict[str, str]]) -> list[dict[str, str]]:
+    merged: list[dict[str, str]] = []
+    for item in items:
+        if (
+            merged
+            and merged[-1]["end_at"] == item["start_at"]
+            and merged[-1]["reason"] == item["reason"]
+        ):
+            merged[-1]["end_at"] = item["end_at"]
+        else:
+            merged.append(dict(item))
+    return merged
+
+
+def _fit_window_rows(
+    *,
+    parsed: Mapping[str, Any],
+    window_rows: list[dict[str, Any]],
+    total: int,
+    offset: int,
+    limit: int,
+    missing_windows: list[dict[str, str]],
+) -> list[dict[str, Any]] | None:
+    def _build(count: int) -> dict[str, Any]:
+        end_idx = offset + count
+        nxt = None if end_idx >= total else end_idx
+        return {
+            "ok": True,
+            "action": "window",
+            "code": "ok",
+            "profile": str(parsed["profile"]),
+            "start_at": str(parsed["start_at"]),
+            "end_at": str(parsed["end_at"]),
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "next_offset": nxt,
+            "complete": nxt is None,
+            "records": window_rows[:count],
+            "missing_windows": missing_windows,
+        }
+
+    lo = 0
+    hi = len(window_rows)
+    best = 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if len(_encode(_build(mid))) <= MAX_RESPONSE_BYTES:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if window_rows and best == 0:
+        return None
+    return window_rows[:best]
+
+
 def _save(
     root: Path,
     parsed: Mapping[str, Any],
-    prepared: Mapping[str, Any],
     embedding_model: str,
     embedding_dim: int,
     cancelled: threading.Event | None,
+    prepared: Mapping[str, Any],
 ) -> dict[str, Any]:
     checked = _check_bundle(
-        parsed["github_decisions"],
         parsed["earnings_dispositions"],
         parsed["signal_records"],
         prepared,
@@ -452,7 +802,6 @@ def _save(
     directory = _generation_dir(root, str(parsed["batch_id"]), generation)
     if isinstance(directory, dict):
         return directory
-    _atomic_write(directory / "github_decisions.json", checked["github_bytes"])
     _atomic_write(directory / "earnings_dispositions.json", checked["earnings_bytes"])
     _atomic_write(directory / "signal_records.json", checked["signal_bytes"])
     document = {
@@ -466,74 +815,10 @@ def _save(
         "status": "open",
         "embedding_model": embedding_model,
         "embedding_dim": embedding_dim,
-        "compare_sha256": None,
         "outcome_sha256": None,
     }
     _atomic_write(_commit_path(root, str(parsed["batch_id"])), _canonical(document))
     return _save_summary(parsed, document, reused=False, counts=checked["counts"])
-
-
-def _compare(
-    root: Path,
-    parsed: Mapping[str, Any],
-    prepared: Mapping[str, Any],
-    python_executable: Path | None,
-    embedding_model: str,
-    embedding_dim: int,
-    child_env: Mapping[str, str],
-    command: Callable[..., ChildResult],
-    on_spawn: Callable[[int], None] | None,
-    cancelled: threading.Event | None,
-) -> dict[str, Any]:
-    current = _require_bundle(root, parsed, prepared)
-    if current.get("ok") is False:
-        return current
-    existing_raw = _compare_bytes(root, current)
-    if existing_raw is not None:
-        existing = _parse_compare(existing_raw)
-        if existing.get("ok") is not True:
-            return _error("compare_unavailable", batch_id=parsed["batch_id"], status=current["status"])
-        return _compare_summary(parsed, current, existing["result"], reused=True, raw=existing_raw)
-    if current["status"] in {"ingesting", "ingested"}:
-        return _error("compare_unavailable", batch_id=parsed["batch_id"], status=current["status"])
-    if _cancelled(cancelled):
-        return _error("signal_timeout")
-    directory = _existing_generation(root, current)
-    if isinstance(directory, dict):
-        return directory
-    output = directory / f".compare-out-{uuid.uuid4().hex}"
-    argv = _argv(
-        python_executable,
-        "--db",
-        str(_db_path(root)),
-        "compare",
-        "--input",
-        str(directory / "signal_records.json"),
-        "--output",
-        str(output),
-        "--limit",
-        str(COMPARE_LIMIT),
-    )
-    if isinstance(argv, dict):
-        return argv
-    child = _run_child(command, argv, child_env, SIGNAL_SUBPROCESS_TIMEOUT_SECONDS, on_spawn)
-    raw = _take_output(output)
-    if child.get("ok") is not True:
-        return child
-    if isinstance(raw, dict):
-        return raw
-    parsed_result = _parse_compare(raw)
-    if parsed_result.get("ok") is not True:
-        return parsed_result
-    if _cancelled(cancelled):
-        return _error("signal_timeout")
-    _atomic_write(directory / "compare_result.json", raw)
-    digest = hashlib.sha256(raw).hexdigest()
-    updated = dict(current)
-    updated["compare_sha256"] = digest
-    if not _replace_commit(root, current, updated):
-        return _error("commit_inconsistent", batch_id=parsed["batch_id"])
-    return _compare_summary(parsed, updated, parsed_result["result"], reused=False, raw=raw)
 
 
 def _ingest(
@@ -551,9 +836,6 @@ def _ingest(
     current = _require_bundle(root, parsed, prepared)
     if current.get("ok") is False:
         return current
-    if _load_compare(root, current) is None:
-        return _error("compare_required", batch_id=parsed["batch_id"], status=current["status"])
-    compare_bytes = _compare_bytes(root, current)
     saved = _load_outcome(root, current)
     if (
         current["status"] == "ingested"
@@ -566,8 +848,6 @@ def _ingest(
         and saved is not None
         and _adopt_written_outcome(current, saved)
     ):
-        if _compare_bytes(root, current) != compare_bytes:
-            return _error("compare_unavailable", batch_id=parsed["batch_id"])
         updated = dict(current)
         updated["status"] = "ingested"
         updated["outcome_sha256"] = saved["file_sha256"]
@@ -592,7 +872,6 @@ def _ingest(
             or reread.get("status") != "ingesting"
             or reread.get("outcome_sha256") is not None
             or reread.get("bundle_hash") != current["bundle_hash"]
-            or reread.get("compare_sha256") != current["compare_sha256"]
             or reread.get("generation") != current["generation"]
         ):
             return _error("commit_inconsistent", batch_id=parsed["batch_id"])
@@ -643,8 +922,6 @@ def _ingest(
         return stats_body
     if _cancelled(cancelled):
         return _error("signal_timeout")
-    if _compare_bytes(root, current) != compare_bytes:
-        return _error("compare_unavailable", batch_id=parsed["batch_id"])
     outcome = {
         "schema": 1,
         "bundle_hash": current["bundle_hash"],
@@ -696,39 +973,13 @@ def _stats(
     return _stats_summary(parsed, current, stats_body["stats"], reused=False)
 
 
-def _read(root: Path, parsed: Mapping[str, Any], prepared: Mapping[str, Any]) -> dict[str, Any]:
-    current = _require_bundle(root, parsed, prepared)
-    if current.get("ok") is False:
-        return current
-    raw = _compare_bytes(root, current)
-    if raw is None:
-        return _error("compare_unavailable", batch_id=parsed["batch_id"], status=current["status"])
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeError:
-        return _error("compare_unavailable", batch_id=parsed["batch_id"])
-    digest = hashlib.sha256(raw).hexdigest()
-    return _page(
-        text,
-        digest,
-        batch_id=str(parsed["batch_id"]),
-        bundle_hash=str(current["bundle_hash"]),
-        offset=int(parsed["offset"]),
-        max_chars=int(parsed["max_chars"]),
-    )
-
-
 def _check_bundle(
-    github: Mapping[str, Any],
     earnings: Mapping[str, Any],
     signals: Mapping[str, Any],
     prepared: Mapping[str, Any],
 ) -> dict[str, Any]:
-    github_records = _records(github, "github_decisions")
-    earnings_records = _records(earnings, "earnings_dispositions")
-    signal_records = _records(signals, "signal_records")
-    if isinstance(github_records, dict):
-        return github_records
+    earnings_records = _records(earnings)
+    signal_records = _records(signals)
     if isinstance(earnings_records, dict):
         return earnings_records
     if isinstance(signal_records, dict):
@@ -736,16 +987,12 @@ def _check_bundle(
     disposition_error = _check_dispositions(earnings_records)
     if disposition_error is not None:
         return disposition_error
-    decision_error = _check_decisions(github_records, prepared["github_candidates"])
-    if decision_error is not None:
-        return decision_error
-    field_error = _check_signal_fields(signal_records, github_records, prepared["github_candidates"])
+    field_error = _check_signal_fields(signal_records)
     if field_error is not None:
         return field_error
-    github_bytes = _canonical({"records": github_records})
     earnings_bytes = _canonical({"records": earnings_records})
     signal_bytes = _canonical({"records": signal_records})
-    for blob in (github_bytes, earnings_bytes, signal_bytes):
+    for blob in (earnings_bytes, signal_bytes):
         if len(blob) > _OBJECT_MAX_BYTES:
             return _error("bundle_invalid", reason="bundle_oversize")
     with tempfile.TemporaryDirectory(prefix="ai-finance-signals-") as temporary:
@@ -753,23 +1000,19 @@ def _check_bundle(
         scan = root / "earnings_scan.json"
         dispositions = root / "earnings_dispositions.json"
         signal_path = root / "signal_records.json"
-        decisions = root / "github_decisions.json"
         scan.write_bytes(prepared["earnings_bytes"])
         dispositions.write_bytes(earnings_bytes)
         signal_path.write_bytes(signal_bytes)
-        decisions.write_bytes(github_bytes)
         violations: list[str] = []
-        validate_records(scan, dispositions, signal_path, violations, decisions)
+        validate_records(scan, dispositions, signal_path, violations)
     if violations:
         return _error("bundle_invalid", reason=_reason(violations))
     return {
         "ok": True,
-        "bundle_hash": _bundle_hash(github_bytes, earnings_bytes, signal_bytes),
-        "github_bytes": github_bytes,
+        "bundle_hash": _bundle_hash(earnings_bytes, signal_bytes),
         "earnings_bytes": earnings_bytes,
         "signal_bytes": signal_bytes,
         "counts": {
-            "github_decisions": len(github_records),
             "earnings_dispositions": len(earnings_records),
             "signal_records": len(signal_records),
         },
@@ -812,83 +1055,15 @@ def _check_dispositions(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def _check_decisions(
-    records: list[dict[str, Any]],
-    candidates: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    by_name: dict[str, dict[str, Any]] = {}
-    for item in candidates:
-        name = item.get("full_name")
-        if not isinstance(name, str) or _REPO.fullmatch(name) is None:
-            return _error("hash_mismatch")
-        key = name.lower()
-        if key in by_name:
-            return _error("bundle_invalid", reason="github_duplicate_candidate")
-        by_name[key] = item
-    seen: set[str] = set()
-    required = {"repo", "decision", "reason", "readme_url"}
-    for record in records:
-        if _contains_forbidden_key(record):
-            return _error("bundle_invalid", reason="transcript_rejected")
-        if set(record) - _DECISION_KEYS or not required <= set(record):
-            return _error("bundle_invalid", reason="github_decision_invalid")
-        repo = record.get("repo")
-        if not isinstance(repo, str) or _REPO.fullmatch(repo) is None:
-            return _error("bundle_invalid", reason="github_unknown_repo")
-        key = repo.lower()
-        if key in seen:
-            return _error("bundle_invalid", reason="github_duplicate_review")
-        seen.add(key)
-        candidate = by_name.get(key)
-        if candidate is None:
-            return _error("bundle_invalid", reason="github_unknown_repo")
-        if record.get("decision") not in {"include", "exclude"}:
-            return _error("bundle_invalid", reason="github_decision_invalid")
-        if not isinstance(record.get("reason"), str) or not record["reason"].strip():
-            return _error("bundle_invalid", reason="github_decision_invalid")
-        if not _https_url(record.get("readme_url")):
-            return _error("bundle_invalid", reason="github_decision_invalid")
-        if "displayed" in record and type(record.get("displayed")) is not bool:
-            return _error("bundle_invalid", reason="github_decision_invalid")
-        for field in ("upstream", "upstream_evidence"):
-            if field not in record:
-                continue
-            value = record.get(field)
-            if not isinstance(value, str) or not value.strip() or len(value) > _MAX_STRING or "\x00" in value:
-                return _error("bundle_invalid", reason="github_decision_invalid")
-        if record["decision"] == "include" and not _eligible(candidate):
-            return _error("bundle_invalid", reason="github_not_eligible")
-    if seen != set(by_name):
-        return _error("bundle_invalid", reason="github_review_incomplete")
-    return None
-
-
-def _check_signal_fields(
-    records: list[dict[str, Any]],
-    decisions: list[dict[str, Any]],
-    candidates: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    included = {
-        str(record["repo"]).lower()
-        for record in decisions
-        if record.get("decision") == "include"
-    }
-    eligible = {
-        str(item["full_name"]).lower()
-        for item in candidates
-        if _eligible(item)
-    }
-    if len(records) > _MAX_RECORDS:
-        return _error("bundle_invalid", reason="bundle_oversize")
-    earnings_count = sum(1 for record in records if record.get("source_type") == "earnings")
-    if earnings_count > _EARNINGS_SCAN_MAX:
+def _check_signal_fields(records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if len(records) > _EARNINGS_SCAN_MAX:
         return _error("bundle_invalid", reason="bundle_oversize")
     for record in records:
         if _contains_forbidden_key(record):
             return _error("bundle_invalid", reason="transcript_rejected")
         if set(record) - _SIGNAL_KEYS:
             return _error("bundle_invalid", reason="signal_fields_invalid")
-        if record.get("source_type") not in {"github", "earnings"}:
+        if record.get("source_type") != "earnings":
             return _error("bundle_invalid", reason="signal_fields_invalid")
         if record.get("signal_direction") not in _DIRECTIONS:
             return _error("bundle_invalid", reason="signal_fields_invalid")
@@ -898,62 +1073,46 @@ def _check_signal_fields(
             return _error("bundle_invalid", reason="signal_fields_invalid")
         if not isinstance(record.get("summary"), str) or not record["summary"].strip():
             return _error("bundle_invalid", reason="signal_fields_invalid")
-        if not isinstance(record.get("external_id"), str) or not record["external_id"].strip():
+        external_id = record.get("external_id")
+        if (
+            not isinstance(external_id, str)
+            or not external_id
+            or external_id != external_id.strip()
+            or len(external_id) > 128
+            or ".." in external_id
+            or "/" in external_id
+            or "\\" in external_id
+            or "\x00" in external_id
+        ):
             return _error("bundle_invalid", reason="signal_fields_invalid")
-        event_time = _parse_instant(record.get("event_time"))
-        if event_time is None:
+        if _parse_instant(record.get("event_time")) is None:
             return _error("bundle_invalid", reason="signal_fields_invalid")
         if "url" in record and record["url"] not in ("", None) and not _https_url(record.get("url")):
             return _error("bundle_invalid", reason="signal_fields_invalid")
-        if record["source_type"] == "earnings":
-            concern = record.get("qa_concern")
-            response = record.get("management_response")
-            status = record.get("management_response_status")
-            if not isinstance(concern, str) or not isinstance(response, str) or not isinstance(status, str):
+        concern = record.get("qa_concern")
+        response = record.get("management_response")
+        status = record.get("management_response_status")
+        if not isinstance(concern, str) or not isinstance(response, str) or not isinstance(status, str):
+            return _error("bundle_invalid", reason="signal_fields_invalid")
+        if (
+            len(concern) > _MAX_STRING
+            or len(response) > _MAX_STRING
+            or "\x00" in concern
+            or "\x00" in response
+        ):
+            return _error("bundle_invalid", reason="signal_fields_invalid")
+        if status == "":
+            if concern != "" or response != "":
                 return _error("bundle_invalid", reason="signal_fields_invalid")
-            if (
-                len(concern) > _MAX_STRING
-                or len(response) > _MAX_STRING
-                or "\x00" in concern
-                or "\x00" in response
-            ):
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-            if status == "":
-                if concern != "" or response != "":
-                    return _error("bundle_invalid", reason="signal_fields_invalid")
-            elif status not in _RESPONSE_STATUS or not concern.strip():
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-            elif status != "evasive_or_unanswered" and not response.strip():
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-        if record["source_type"] == "github":
-            key = record["external_id"].lower()
-            if key not in included or key not in eligible:
-                return _error("bundle_invalid", reason="github_not_eligible")
+        elif status not in _RESPONSE_STATUS or not concern.strip():
+            return _error("bundle_invalid", reason="signal_fields_invalid")
+        elif status != "evasive_or_unanswered" and not response.strip():
+            return _error("bundle_invalid", reason="signal_fields_invalid")
         try:
             canonical = canonical_record(dict(record))
         except (TypeError, ValueError):
             return _error("bundle_invalid", reason="signal_fields_invalid")
-        external_id = record.get("external_id")
-        if record["source_type"] == "earnings":
-            if (
-                not isinstance(external_id, str)
-                or not external_id
-                or external_id != external_id.strip()
-                or len(external_id) > 128
-                or ".." in external_id
-                or "/" in external_id
-                or "\\" in external_id
-                or "\x00" in external_id
-            ):
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-            expected = f"earnings:{external_id}"
-        else:
-            if not isinstance(external_id, str) or _REPO.fullmatch(external_id) is None:
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-            day = _iso_date(str(record.get("event_time"))[:10])
-            if day is None:
-                return _error("bundle_invalid", reason="signal_fields_invalid")
-            expected = f"github:{external_id}:{day}"
+        expected = f"earnings:{external_id}"
         if record.get("record_key") != expected or canonical["record_key"] != expected:
             return _error("bundle_invalid", reason="record_key_invalid")
         if canonical["signal_direction"] not in _DIRECTIONS:
@@ -961,8 +1120,7 @@ def _check_signal_fields(
     return None
 
 
-def _records(value: Mapping[str, Any], label: str) -> list[dict[str, Any]] | dict[str, Any]:
-    del label
+def _records(value: Mapping[str, Any]) -> list[dict[str, Any]] | dict[str, Any]:
     if set(value) != {"records"} or not isinstance(value.get("records"), list):
         return _error("bundle_invalid", reason="bundle_invalid")
     rows = value["records"]
@@ -992,6 +1150,14 @@ def _load_prepared(root: Path, batch_id: str, owner_user_id: str) -> dict[str, A
     metadata = _read_json(batch_dir / "metadata.json")
     if metadata is None or metadata.get("schema") != 1 or metadata.get("batch_id") != batch_id:
         return _error("hash_mismatch", batch_id=batch_id)
+    stages = metadata.get("stages")
+    if isinstance(stages, dict) and "github" in stages:
+        return _error("legacy_batch_format", batch_id=batch_id)
+    if not isinstance(stages, dict):
+        return _error("hash_mismatch", batch_id=batch_id)
+    earnings_stage = stages.get("earnings")
+    if isinstance(earnings_stage, dict) and earnings_stage.get("status") == "failed":
+        return _error("earnings_failed", batch_id=batch_id, started_at=clock["started_at"].isoformat())
     manifest_sha = metadata.get("manifest_sha256")
     manifest_raw = _read_named(batch_dir, "manifest.json")
     if not isinstance(manifest_sha, str) or _HEX64.fullmatch(manifest_sha) is None or manifest_raw is None:
@@ -1004,37 +1170,25 @@ def _load_prepared(root: Path, batch_id: str, owner_user_id: str) -> dict[str, A
         return _error("hash_mismatch", batch_id=batch_id)
     if not isinstance(manifest, dict) or manifest.get("batch_id") != batch_id:
         return _error("hash_mismatch", batch_id=batch_id)
-    stages = metadata.get("stages")
     artifacts = manifest.get("artifacts")
-    if not isinstance(stages, dict) or not isinstance(artifacts, dict):
+    if not isinstance(artifacts, dict):
         return _error("hash_mismatch", batch_id=batch_id)
-    github_raw = _hashed_artifact(
-        batch_dir, stages.get("github"), artifacts.get("github_candidates"), "github_candidates.json",
-    )
     earnings_raw = _hashed_artifact(
-        batch_dir, stages.get("earnings"), artifacts.get("earnings_scan"), "earnings_scan.json",
+        batch_dir, earnings_stage, artifacts.get("earnings_scan"), "earnings_scan.json",
     )
-    if isinstance(github_raw, dict):
-        return github_raw
     if isinstance(earnings_raw, dict):
         return earnings_raw
     try:
-        github = json.loads(github_raw.decode("utf-8"))
         earnings = json.loads(earnings_raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
         return _error("hash_mismatch", batch_id=batch_id)
-    if not isinstance(github, dict) or github.get("version") != 3 or not isinstance(github.get("candidates"), list):
-        return _error("hash_mismatch", batch_id=batch_id)
     if not isinstance(earnings, dict):
-        return _error("hash_mismatch", batch_id=batch_id)
-    candidates = github["candidates"]
-    if any(not isinstance(item, dict) for item in candidates):
         return _error("hash_mismatch", batch_id=batch_id)
     return {
         "ok": True,
         "manifest_sha256": manifest_sha,
-        "github_candidates": candidates,
         "earnings_bytes": earnings_raw,
+        "started_at": clock["started_at"].isoformat(),
     }
 
 
@@ -1079,7 +1233,7 @@ def _read_clock(path: Path, batch_id: str) -> dict[str, Any]:
         return _error("clock_inconsistent", batch_id=batch_id)
     if started.astimezone(HKT).date().isoformat() != batch_id:
         return _error("clock_inconsistent", batch_id=batch_id)
-    return {"ok": True, "owner_user_id": owner, "profile": PROFILE}
+    return {"ok": True, "owner_user_id": owner, "profile": PROFILE, "started_at": started}
 
 
 def _require_bundle(
@@ -1128,10 +1282,9 @@ def _commit_shape(data: object, batch_id: str) -> bool:
     for key in ("manifest_sha256", "bundle_hash"):
         if not isinstance(data.get(key), str) or _HEX64.fullmatch(data[key]) is None:
             return False
-    for key in ("compare_sha256", "outcome_sha256"):
-        value = data.get(key)
-        if value is not None and (not isinstance(value, str) or _HEX64.fullmatch(value) is None):
-            return False
+    outcome_sha = data.get("outcome_sha256")
+    if outcome_sha is not None and (not isinstance(outcome_sha, str) or _HEX64.fullmatch(outcome_sha) is None):
+        return False
     if data.get("embedding_model") != EMBEDDING_MODEL or data.get("embedding_dim") != EMBEDDING_DIM:
         return False
     return True
@@ -1150,49 +1303,18 @@ def _replace_commit(root: Path, current: Mapping[str, Any], updated: Mapping[str
     return refreshed["generation"] == document["generation"] and refreshed["status"] == document["status"]
 
 
-def _load_compare(root: Path, current: Mapping[str, Any]) -> dict[str, Any] | None:
-    raw = _compare_bytes(root, current)
-    if raw is None:
-        return None
-    parsed = _parse_compare(raw)
-    if parsed.get("ok") is not True:
-        return None
-    result = parsed["result"]
-    if not isinstance(result, dict):
-        return None
-    return result
-
-
-def _compare_bytes(root: Path, current: Mapping[str, Any]) -> bytes | None:
-    digest = current.get("compare_sha256")
-    if not isinstance(digest, str):
-        return None
-    directory = _existing_generation(root, current)
-    if isinstance(directory, dict):
-        return None
-    raw = _read_file(directory / "compare_result.json", max_bytes=_COMPARE_FILE_MAX)
-    if raw is None or hashlib.sha256(raw).hexdigest() != digest:
-        return None
-    return raw
-
-
 def _files_match(root: Path, current: Mapping[str, Any]) -> bool:
     directory = _existing_generation(root, current)
     if isinstance(directory, dict):
         return False
-    github = _read_file(directory / "github_decisions.json", max_bytes=_OBJECT_MAX_BYTES)
     earnings = _read_file(directory / "earnings_dispositions.json", max_bytes=_OBJECT_MAX_BYTES)
     signals = _read_file(directory / "signal_records.json", max_bytes=_OBJECT_MAX_BYTES)
-    if github is None or earnings is None or signals is None:
+    if earnings is None or signals is None:
         return False
-    return _bundle_hash(github, earnings, signals) == current["bundle_hash"]
+    return _bundle_hash(earnings, signals) == current["bundle_hash"]
 
 
 def _outcome_has_embedding_errors(outcome: Mapping[str, Any]) -> bool:
-    """Whether this saved outcome still lists its own embedding failures.
-
-    Live database coverage is not an input. An empty list is a finished ingest.
-    """
     ingest = outcome.get("ingest")
     if not isinstance(ingest, dict):
         return False
@@ -1201,12 +1323,6 @@ def _outcome_has_embedding_errors(outcome: Mapping[str, Any]) -> bool:
 
 
 def _adopt_written_outcome(current: Mapping[str, Any], outcome: Mapping[str, Any]) -> bool:
-    """Whether an ingesting commit should keep the outcome file already on disk.
-
-    A hash that still names this file finishes the first ingest, including a
-    file that lists embedding errors. After a retry clears that hash, only a
-    file with an empty error list is adopted. An error list continues the retry.
-    """
     if current.get("outcome_sha256") == outcome.get("file_sha256"):
         return True
     return not _outcome_has_embedding_errors(outcome)
@@ -1287,38 +1403,6 @@ def _argv(python_executable: Path | None, *parts: str) -> list[str] | dict[str, 
     if any(not isinstance(item, str) or not item or "\x00" in item for item in argv):
         return _error("signal_failed")
     return argv
-
-
-def _take_output(path: Path) -> bytes | dict[str, Any]:
-    raw = _read_file(path, max_bytes=_COMPARE_FILE_MAX)
-    with contextlib.suppress(OSError):
-        if path.exists() and not path.is_symlink():
-            path.unlink()
-    if raw is None:
-        return _error("signal_failed")
-    return raw
-
-
-def _parse_compare(raw: bytes) -> dict[str, Any]:
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return _error("signal_failed")
-    if not isinstance(data, dict):
-        return _error("signal_failed")
-    modes = data.get("search_modes")
-    comparisons = data.get("comparisons")
-    if not isinstance(modes, list) or any(item not in _SEARCH_MODES for item in modes):
-        return _error("signal_failed")
-    if data.get("history_embedding_status_before_ingest") not in _HISTORY_STATUS:
-        return _error("signal_failed")
-    for key in ("history_signals_before_ingest", "history_embedded_signals_before_ingest"):
-        value = data.get(key)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return _error("signal_failed")
-    if not isinstance(comparisons, list):
-        return _error("signal_failed")
-    return {"ok": True, "result": data}
 
 
 def _parse_ingest(raw: object) -> dict[str, Any]:
@@ -1406,20 +1490,9 @@ def _count_map(value: object) -> dict[str, int] | None:
 
 
 def _embedding_record_key(record: str) -> bool:
-    """Business id the signal CLI prefixes onto an exception class.
-
-    GitHub keys are ``github:{owner}/{repo}:{YYYY-MM-DD}``. Earnings keys are
-    ``earnings:{external_id}``. Repo names may contain token, key, or secret.
-    """
+    """Earnings key prefixed onto an exception class by the signal CLI."""
     if len(record) > 4000 or "\x00" in record or "\\" in record or "\n" in record or "\r" in record:
         return False
-    if record.startswith("github:"):
-        owner_repo, separator, day = record[len("github:"):].rpartition(":")
-        return (
-            separator == ":"
-            and _REPO.fullmatch(owner_repo) is not None
-            and _iso_date(day) is not None
-        )
     if record.startswith("earnings:"):
         external_id = record[len("earnings:"):]
         return (
@@ -1450,7 +1523,7 @@ def _save_summary(
     reused: bool,
     counts: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
-    summary = {
+    summary: dict[str, Any] = {
         "ok": True,
         "action": "save",
         "code": "ok",
@@ -1466,37 +1539,6 @@ def _save_summary(
     if counts is not None:
         summary["record_counts"] = dict(counts)
     return summary
-
-
-def _compare_summary(
-    parsed: Mapping[str, Any],
-    current: Mapping[str, Any],
-    result: Mapping[str, Any],
-    *,
-    reused: bool,
-    raw: bytes,
-) -> dict[str, Any]:
-    encoded = raw
-    return {
-        "ok": True,
-        "action": "compare",
-        "code": "ok",
-        "batch_id": parsed["batch_id"],
-        "profile": PROFILE,
-        "bundle_hash": current["bundle_hash"],
-        "manifest_sha256": current["manifest_sha256"],
-        "status": current["status"],
-        "embedding_model": EMBEDDING_MODEL,
-        "embedding_dim": EMBEDDING_DIM,
-        "reused": reused,
-        "search_modes": list(result["search_modes"]),
-        "history_signals_before_ingest": result["history_signals_before_ingest"],
-        "history_embedded_signals_before_ingest": result["history_embedded_signals_before_ingest"],
-        "history_embedding_status_before_ingest": result["history_embedding_status_before_ingest"],
-        "comparison_count": len(result["comparisons"]),
-        "content_sha256": hashlib.sha256(encoded).hexdigest(),
-        "total_chars": len(encoded.decode("utf-8")),
-    }
 
 
 def _ingest_summary(
@@ -1552,67 +1594,10 @@ def _stats_summary(
     return summary
 
 
-def _page(
-    text: str,
-    digest: str,
-    *,
-    batch_id: str,
-    bundle_hash: str,
-    offset: int,
-    max_chars: int,
-) -> dict[str, Any]:
-    total = len(text)
-    shell: dict[str, Any] = {
-        "ok": True,
-        "action": "read",
-        "code": "ok",
-        "batch_id": batch_id,
-        "profile": PROFILE,
-        "bundle_hash": bundle_hash,
-        "offset": offset,
-        "max_chars": max_chars,
-        "total_chars": total,
-        "content_sha256": digest,
-    }
-    if offset > total:
-        return _error(
-            "offset_past_end",
-            batch_id=batch_id,
-            offset=offset,
-            total_chars=total,
-            content_sha256=digest,
-        )
-    window = min(max_chars, total - offset)
-    lo = 0
-    hi = window
-    best = 0
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        if len(_encode(_slice(shell, text, offset, mid, total))) <= MAX_RESPONSE_BYTES:
-            best = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    if window > 0 and best == 0:
-        return _error("response_exceeds_bound", batch_id=batch_id)
-    return _slice(shell, text, offset, best, total)
-
-
-def _slice(shell: Mapping[str, Any], full: str, offset: int, count: int, total: int) -> dict[str, Any]:
-    end = offset + count
-    page = dict(shell)
-    page["text"] = full[offset:end]
-    page["next_offset"] = None if end >= total else end
-    page["complete"] = end >= total
-    return page
-
-
 def _reason(violations: list[str]) -> str:
     text = "\n".join(violations)
     if "one-to-one" in text or "disposition count" in text or "ai_candidates" in text:
         return "disposition_mismatch"
-    if "lacks an include" in text or "require decisions" in text:
-        return "github_signal_not_included"
     if "watchlist or reject" in text:
         return "blocked_signal"
     if "duplicate" in text:
@@ -1622,11 +1607,9 @@ def _reason(violations: list[str]) -> str:
     return "bundle_invalid"
 
 
-def _bundle_hash(github: bytes, earnings: bytes, signals: bytes) -> str:
+def _bundle_hash(earnings: bytes, signals: bytes) -> str:
     digest = hashlib.sha256()
-    digest.update(b"github_decisions\n")
-    digest.update(github)
-    digest.update(b"\nearnings_dispositions\n")
+    digest.update(b"earnings_dispositions\n")
     digest.update(earnings)
     digest.update(b"\nsignal_records\n")
     digest.update(signals)
@@ -1644,16 +1627,10 @@ def _contains_forbidden_key(value: object) -> bool:
     return False
 
 
-def _eligible(candidate: Mapping[str, Any]) -> bool:
-    return candidate.get("history_verified") is True and candidate.get("report_eligible") is True
-
-
 def _https_url(value: object) -> bool:
     if not isinstance(value, str) or not value.startswith("https://") or len(value) > 500:
         return False
-    if any(mark in value for mark in ("\n", "\r", "\x00", "@", "\\")):
-        return False
-    return True
+    return not any(mark in value for mark in ("\n", "\r", "\x00", "@", "\\"))
 
 
 def _json_safe(value: object, depth: int = 0) -> bool:
@@ -1906,44 +1883,6 @@ def _db_lock(root: Path) -> Iterator[None]:
         yield
 
 
-def _report_started_at(root: Path, batch_id: str) -> datetime | None:
-    clock = _read_clock(root / "batch_clocks" / f"{batch_id}.json", batch_id)
-    if clock.get("ok") is not True:
-        return None
-    raw = _read_file(root / "batch_clocks" / f"{batch_id}.json", max_bytes=64 * 1024)
-    if raw is None:
-        return None
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    return _parse_instant(data.get("started_at"))
-
-
-def _report_github_document(root: Path, batch_id: str) -> bytes | dict[str, Any]:
-    batch_dir = root / "batches" / batch_id
-    metadata = _read_json(batch_dir / "metadata.json")
-    manifest_raw = _read_named(batch_dir, "manifest.json")
-    if metadata is None or manifest_raw is None:
-        return _error("hash_mismatch", batch_id=batch_id)
-    try:
-        manifest = json.loads(manifest_raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return _error("hash_mismatch", batch_id=batch_id)
-    stages = metadata.get("stages")
-    artifacts = manifest.get("artifacts") if isinstance(manifest, dict) else None
-    if not isinstance(stages, dict) or not isinstance(artifacts, dict):
-        return _error("hash_mismatch", batch_id=batch_id)
-    return _hashed_artifact(
-        batch_dir,
-        stages.get("github"),
-        artifacts.get("github_candidates"),
-        "github_candidates.json",
-    )
-
-
 def _report_object(directory: Path, name: str) -> dict[str, Any] | None:
     raw = _read_file(directory / name, max_bytes=_OBJECT_MAX_BYTES)
     if raw is None:
@@ -1960,8 +1899,8 @@ def _report_object(directory: Path, name: str) -> dict[str, Any] | None:
 def read_report_bundle(*, state_root: Path, batch_id: str, owner_user_id: str) -> dict[str, Any]:
     """Return one frozen ingested bundle for the report host.
 
-    The commit and research files stay unchanged. A batch that has not
-    finished ingest returns ``not_ready`` instead of a partial bundle.
+    When the earnings stage failed for this batch, returns ``code="earnings_failed"``
+    together with ``started_at`` so the report host can still save a pure-news daily.
     """
     root = _require_root(state_root)
     if isinstance(root, dict):
@@ -1988,37 +1927,26 @@ def _read_report_bundle_locked(root: Path, batch_id: str, owner: str) -> dict[st
         return current
     if current.get("status") != "ingested":
         return _error("not_ready", batch_id=batch_id, status=current.get("status"))
-    if not isinstance(current.get("compare_sha256"), str) or not isinstance(current.get("outcome_sha256"), str):
+    if not isinstance(current.get("outcome_sha256"), str):
         return _error("not_ready", batch_id=batch_id, status="ingested")
     if not _files_match(root, current):
         return _error("commit_inconsistent", batch_id=batch_id)
-    compare = _load_compare(root, current)
     outcome = _load_outcome(root, current)
-    if compare is None or outcome is None or outcome.get("file_sha256") != current["outcome_sha256"]:
+    if outcome is None or outcome.get("file_sha256") != current["outcome_sha256"]:
         return _error("commit_inconsistent", batch_id=batch_id)
     directory = _existing_generation(root, current)
     if isinstance(directory, dict):
         return directory
-    decisions = _report_object(directory, "github_decisions.json")
     dispositions = _report_object(directory, "earnings_dispositions.json")
     records = _report_object(directory, "signal_records.json")
-    if decisions is None or dispositions is None or records is None:
+    if dispositions is None or records is None:
         return _error("commit_inconsistent", batch_id=batch_id)
-    github_raw = _report_github_document(root, batch_id)
-    if isinstance(github_raw, dict):
-        return github_raw
     try:
-        github = json.loads(github_raw.decode("utf-8"))
         earnings = json.loads(prepared["earnings_bytes"].decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError, AttributeError):
         return _error("hash_mismatch", batch_id=batch_id)
-    if not isinstance(github, dict) or github.get("version") != 3 or github.get("candidates") != prepared["github_candidates"]:
-        return _error("hash_mismatch", batch_id=batch_id)
     if not isinstance(earnings, dict):
         return _error("hash_mismatch", batch_id=batch_id)
-    started = _report_started_at(root, batch_id)
-    if started is None:
-        return _error("clock_inconsistent", batch_id=batch_id)
     return {
         "ok": True,
         "batch_id": batch_id,
@@ -2027,17 +1955,11 @@ def _read_report_bundle_locked(root: Path, batch_id: str, owner: str) -> dict[st
         "manifest_sha256": current["manifest_sha256"],
         "bundle_hash": current["bundle_hash"],
         "generation": current["generation"],
-        "compare_sha256": current["compare_sha256"],
         "outcome_sha256": current["outcome_sha256"],
-        "github_candidates": github,
         "earnings_scan": earnings,
-        "github_decisions": decisions,
         "earnings_dispositions": dispositions,
         "signal_records": records,
-        "compare": compare,
         "ingest": outcome["ingest"],
         "stats": outcome["stats"],
-        "started_at": started.isoformat(),
+        "started_at": prepared["started_at"],
     }
-
-

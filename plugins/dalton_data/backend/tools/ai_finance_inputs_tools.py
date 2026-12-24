@@ -32,8 +32,8 @@ from src.dalton.automations.report_continuation import (
 
 logger = logging.getLogger(__name__)
 
-_RESOURCE_ORDER = ("manifest", "github", "earnings", "candidate", "news_seen")
-ResourceName = Literal["manifest", "github", "earnings", "candidate", "news_seen"]
+_RESOURCE_ORDER = ("manifest", "earnings", "candidate", "news_seen")
+ResourceName = Literal["manifest", "earnings", "candidate", "news_seen"]
 _MAX_OFFSET = 32 * 1024 * 1024
 _MAX_CHARS = 32000
 _DEFAULT_MAX_CHARS = 16000
@@ -47,7 +47,7 @@ _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _RESOURCES = frozenset(_RESOURCE_ORDER)
 _STAGE_STATUS = frozenset({"pending", "failed", "complete"})
-_DOCUMENT_KEYS = ("text", "content", "body", "candidates", "github", "earnings")
+_DOCUMENT_KEYS = ("text", "content", "body", "candidates", "earnings")
 
 
 def create_ai_finance_inputs_tools() -> list[BaseTool]:
@@ -55,12 +55,12 @@ def create_ai_finance_inputs_tools() -> list[BaseTool]:
 
     @tool("ai_finance_prepare")
     async def ai_finance_prepare(*, config: RunnableConfig) -> str:
-        """Prepare this run's Hong Kong daily AI-finance batch. Only that running ai-finance-daily automation can call it.
+        """Prepare this run's Hong Kong daily AI News batch. Only that running ai-finance-daily automation can call it.
 
         Ordinary chat, an external member, a wrong owner, or a wrong profile is refused. This call accepts no time, path, or execution id.
 
         Returns:
-            JSON with batch_id, window, stages, and candidate doc_ids. No host path and no full text.
+            JSON with batch_id, window, stages, and candidate doc_ids. No host path and no full text. When the earnings stage fails (e.g., rate limit), ok is still true with manifest_ready false so a pure-news daily can proceed after reading news_seen.
 
         Pass batch_id to ai_finance_read. For a candidate, also pass its doc_id. news_seen is the frozen news history and does not take doc_id. Follow next_offset until it is null.
         """
@@ -135,7 +135,7 @@ def create_ai_finance_inputs_tools() -> list[BaseTool]:
 
         Args:
             batch_id: batch_id from prepare. A real YYYY-MM-DD business date.
-            resource: manifest, github, earnings, candidate, or news_seen.
+            resource: manifest, earnings, candidate, or news_seen.
             doc_id: Required only when resource is candidate. Use a doc_id from prepare. news_seen does not take doc_id.
             offset: Character offset. 0 is the start.
             max_chars: Characters to return, from 1 to 32000.
@@ -232,7 +232,7 @@ def _authorization_failure(authorized: object) -> str | None:
             message = _safe_text(authorized.get("error")) or message
         return _refuse(code, message)
     if authorized.get("profile") != PROFILE or "period" in authorized:
-        return _refuse("profile_mismatch", "This automation profile is not ai-finance-daily.")
+        return _refuse("profile_mismatch", "This automation profile is not allowed for this action.")
     if _parse_instant(authorized.get("scheduled_at")) is None or _parse_instant(authorized.get("started_at")) is None:
         return _refuse("execution_clock_invalid", "This automation execution has no usable schedule clock.")
     return None
@@ -292,7 +292,7 @@ def _parse_read(
     if resource not in _RESOURCES:
         return None, _refuse(
             "invalid_resource",
-            "resource must be manifest, github, earnings, candidate, or news_seen.",
+            "resource must be manifest, earnings, candidate, or news_seen.",
         )
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > _MAX_OFFSET:
         return None, _refuse("invalid_offset", "offset must be a nonnegative integer.")
@@ -400,7 +400,7 @@ def _accept_prepare(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     stages = _stages(payload.get("stages"))
     if window is None or stages is None:
         return None
-    if payload.get("manifest_ready") is True and stages != {"github": "complete", "earnings": "complete"}:
+    if payload.get("manifest_ready") is True and stages != {"earnings": "complete"}:
         return None
     doc_ids = payload.get("candidate_doc_ids")
     if not isinstance(doc_ids, list) or any(_safe_doc(item) is None for item in doc_ids):
@@ -410,7 +410,7 @@ def _accept_prepare(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     if payload.get("inconsistent") is True:
         return None
     reused = payload.get("reused")
-    if not isinstance(reused, list) or any(item not in {"github", "earnings"} for item in reused):
+    if not isinstance(reused, list) or any(item != "earnings" for item in reused):
         return None
     errors = payload.get("errors")
     if not isinstance(errors, list) or any(not isinstance(item, str) or _TOKEN.fullmatch(item) is None for item in errors):
@@ -542,15 +542,12 @@ def _window(value: object) -> dict[str, Any] | None:
 
 
 def _stages(value: object) -> dict[str, str] | None:
-    if not isinstance(value, Mapping) or set(value) != {"github", "earnings"}:
+    if not isinstance(value, Mapping) or set(value) != {"earnings"}:
         return None
-    stages: dict[str, str] = {}
-    for name in ("github", "earnings"):
-        status = value.get(name)
-        if not isinstance(status, str) or status not in _STAGE_STATUS:
-            return None
-        stages[name] = status
-    return stages
+    status = value.get("earnings")
+    if not isinstance(status, str) or status not in _STAGE_STATUS:
+        return None
+    return {"earnings": status}
 
 
 def _safe_doc(value: object) -> str | None:

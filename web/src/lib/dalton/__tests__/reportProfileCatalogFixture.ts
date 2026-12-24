@@ -12,7 +12,7 @@ export const EVERFLOW_REPORT_PROFILE_CATALOG: ReportProfileCatalog = {
     {
       profile: 'ai-finance-daily',
       skill: 'dalton-ai-finance-daily',
-      label: { 'zh-CN': 'AI + 金融日报', 'en-US': 'AI + Finance Daily' },
+      label: { 'zh-CN': 'AI 新闻日报', 'en-US': 'AI News Daily' },
       radar: null,
     },
     {

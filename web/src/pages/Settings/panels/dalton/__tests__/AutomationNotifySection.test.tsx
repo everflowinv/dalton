@@ -240,7 +240,7 @@ describe('AutomationNotifySection', () => {
 
   it('renders report_profile fixed-format description and price_move quiet note', () => {
     expect(formatReportProfileLabel('general-card-report')).toBe('通用卡片报告');
-    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI + 金融日报');
+    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI 新闻日报');
     expect(formatReportProfileLabel('tsla-tracker')).toBe('TSLA 多空跟踪报告');
 
     const { rerender } = renderWithProviders(
@@ -257,7 +257,7 @@ describe('AutomationNotifySection', () => {
       />,
     );
     expect(screen.getByTestId('automation-notify-content-desc')).toHaveTextContent(
-      '推送内容：按《AI + 金融日报》固定格式',
+      '推送内容：按《AI 新闻日报》固定格式',
     );
     // The report cards' targets are listed in the same "Send results to" section.
     expect(screen.getByTestId('automation-notify-report-targets')).toHaveTextContent('oc_morning');
@@ -591,7 +591,7 @@ describe('AutomationNotifySection', () => {
   it('localizes report profile names in en-US', async () => {
     await i18n.changeLanguage('en-US');
     expect(formatReportProfileLabel('general-card-report')).toBe('General Card Report');
-    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI + Finance Daily');
+    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI News Daily');
     expect(formatReportProfileLabel('tsla-tracker')).toBe('TSLA Bull/Bear Tracker Report');
 
     renderWithProviders(
@@ -608,7 +608,7 @@ describe('AutomationNotifySection', () => {
       />,
     );
     expect(screen.getByTestId('automation-notify-content-desc')).toHaveTextContent(
-      'Content: fixed format for "AI + Finance Daily"',
+      'Content: fixed format for "AI News Daily"',
     );
   });
 
@@ -709,7 +709,7 @@ describe('AutomationNotifySection', () => {
     );
 
     expect(screen.getByTestId('automation-notify-content-desc')).toHaveTextContent(
-      '推送内容：按《AI + 金融日报》固定格式',
+      '推送内容：按《AI 新闻日报》固定格式',
     );
     expect(screen.queryByTestId('automation-notify-report-targets')).not.toBeInTheDocument();
   });

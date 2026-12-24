@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare one fixed AI-finance collection batch.
+"""Prepare one fixed AI-finance earnings batch.
 
 The function is an internal helper. It does not schedule a job, update the
 broadcast seen file, write the signal database, or send a message.
@@ -23,20 +23,10 @@ from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 try:
-    from .ai_finance_github_momentum import resolve_explicit_path
-    from .ai_finance_github_trending import (
-        UPSTREAM_MIN_REPOS,
-        UPSTREAM_WINDOW_HOURS,
-        collect_trending,
-    )
+    from .ai_finance_signal_memory import resolve_explicit_path
     from .alphaengine_earnings_ai_scan import scan
 except ImportError:
-    from ai_finance_github_momentum import resolve_explicit_path
-    from ai_finance_github_trending import (
-        UPSTREAM_MIN_REPOS,
-        UPSTREAM_WINDOW_HOURS,
-        collect_trending,
-    )
+    from ai_finance_signal_memory import resolve_explicit_path
     from alphaengine_earnings_ai_scan import scan
 
 
@@ -47,7 +37,6 @@ class PrepareError(ValueError):
 HKT = ZoneInfo("Asia/Hong_Kong")
 _BATCH_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _STAGE_FILES = {
-    "github": "github_candidates.json",
     "earnings": "earnings_scan.json",
 }
 _PROCESS_LOCK = threading.Lock()
@@ -59,20 +48,17 @@ def prepare_batch(
     batch_id: str,
     started_at: datetime,
     transport: Any = None,
-    github_collector: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     earnings_collector: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     hours: int = 24,
-    github_limit: int = 20,
-    verify_limit: int = 100,
     max_documents: int = 80,
     workers: int = 4,
     queries: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Collect one batch under state_root/batches/{batch_id}.
+    """Collect one earnings batch under state_root/batches/{batch_id}.
 
-    A later call reuses a stage whose completion record still matches its
-    artifact, candidate texts, and frozen window. A failed stage is collected
-    again only when that stage has not written its artifact. An artifact
+    A later call reuses the earnings stage when its completion record still
+    matches its artifact, candidate texts, and frozen window. A failed stage
+    is collected again only when it has not written its artifact. An artifact
     without a matching completion record is left on disk and reported
     inconsistent. Earnings full-document pages for this batch stay in its
     retrieval journal and are replayed before another upstream call.
@@ -84,16 +70,12 @@ def prepare_batch(
     (batch_dir / "candidates").mkdir(exist_ok=True)
     with _batch_lock(root / "locks" / f"batch-{batch_id}.lock"):
         return _prepare_locked(
-            root=root,
             batch_dir=batch_dir,
             batch_id=batch_id,
             started_at=started_at,
             hours=hours,
             transport=transport,
-            github_collector=github_collector or _default_github,
             earnings_collector=earnings_collector or _default_earnings,
-            github_limit=github_limit,
-            verify_limit=verify_limit,
             max_documents=max_documents,
             workers=workers,
             queries=queries,
@@ -158,16 +140,12 @@ def _blank_metadata(batch_id: str, started_at: datetime, hours: int) -> dict[str
 
 def _prepare_locked(
     *,
-    root: Path,
     batch_dir: Path,
     batch_id: str,
     started_at: datetime,
     hours: int,
     transport: Any,
-    github_collector: Callable[[dict[str, Any]], dict[str, Any]],
     earnings_collector: Callable[[dict[str, Any]], dict[str, Any]],
-    github_limit: int,
-    verify_limit: int,
     max_documents: int,
     workers: int,
     queries: list[str] | None,
@@ -215,11 +193,7 @@ def _prepare_locked(
             inconsistent=True,
         )
     request = {
-        "state_file": root / "github_trending_history.json",
-        "seen_file": root / "github_seen.json",
         "now": frozen,
-        "limit": github_limit,
-        "verify_limit": verify_limit,
         "window": metadata["window"],
         "candidate_dir": batch_dir / "candidates",
         "relative_root": batch_dir,
@@ -228,36 +202,32 @@ def _prepare_locked(
         "workers": workers,
         "max_documents": max_documents,
         "queries": queries,
-        "upstream_window_hours": UPSTREAM_WINDOW_HOURS,
-        "min_cluster_repos": UPSTREAM_MIN_REPOS,
     }
-    collectors = {"github": github_collector, "earnings": earnings_collector}
     reused: list[str] = []
     errors: list[str] = []
-    for name in ("github", "earnings"):
-        outcome, detail = _handle_stage(
-            name=name,
-            batch_dir=batch_dir,
-            meta_path=meta_path,
-            metadata=metadata,
-            collector=collectors[name],
-            request=request,
+    outcome, detail = _handle_stage(
+        name="earnings",
+        batch_dir=batch_dir,
+        meta_path=meta_path,
+        metadata=metadata,
+        collector=earnings_collector,
+        request=request,
+    )
+    if outcome == "inconsistent":
+        return _result(
+            batch_id=batch_id,
+            started_at=str(metadata.get("started_at")),
+            window=metadata.get("window"),
+            stages=_stage_view(metadata),
+            reused=reused,
+            manifest=None,
+            errors=[detail or "earnings_inconsistent"],
+            inconsistent=True,
         )
-        if outcome == "inconsistent":
-            return _result(
-                batch_id=batch_id,
-                started_at=str(metadata.get("started_at")),
-                window=metadata.get("window"),
-                stages=_stage_view(metadata),
-                reused=reused,
-                manifest=None,
-                errors=[detail or f"{name}_inconsistent"],
-                inconsistent=True,
-            )
-        if outcome == "reused":
-            reused.append(name)
-        elif outcome == "failed":
-            errors.append(f"{name}_failed:{detail}")
+    if outcome == "reused":
+        reused.append("earnings")
+    elif outcome == "failed":
+        errors.append(f"earnings_failed:{detail}")
     if errors:
         return _result(
             batch_id=batch_id,
@@ -313,9 +283,6 @@ def _handle_stage(
         return "inconsistent", f"{name}_inconsistent"
     artifact_path = batch_dir / _STAGE_FILES[name]
     if _entry_exists(artifact_path):
-        # Hashes stored for this batch are the completion record. The artifact's
-        # presence is not. Reuse a record that still matches the files and the
-        # frozen window; otherwise leave the artifact and candidate files alone.
         problem = _completion_problem(batch_dir, name, stage, metadata)
         if problem:
             return "inconsistent", problem
@@ -328,11 +295,8 @@ def _handle_stage(
         payload = collector(request)
         if not isinstance(payload, dict):
             raise PrepareError(f"{name} payload must be an object")
-        if name == "earnings":
-            _require_earnings_window(payload, request["window"])
-            files = _candidate_files(payload, batch_dir)
-        else:
-            files = {}
+        _require_earnings_window(payload, request["window"])
+        files = _candidate_files(payload, batch_dir)
         body = _canonical_bytes(payload)
         digest = hashlib.sha256(body).hexdigest()
         _atomic_write(artifact_path, body)
@@ -346,9 +310,6 @@ def _handle_stage(
     except Exception as exc:
         stage["status"] = "failed"
         stage["error"] = type(exc).__name__
-        # Hashes taken from an artifact already on disk stay as its completion
-        # record. Only a stage that has not written its artifact is cleared so
-        # a later call can collect it.
         if not wrote_artifact:
             stage["sha256"] = None
             stage["candidate_files"] = {}
@@ -394,13 +355,6 @@ def _completion_problem(
     stage: dict[str, Any],
     metadata: dict[str, Any],
 ) -> str | None:
-    """Return an error when this batch has no usable completion record.
-
-    The record is the artifact hash and candidate-file hashes in this batch's
-    metadata. Those hashes must match the files on disk. An earnings artifact
-    must also repeat the batch's frozen window. A file with the stage's name
-    is not a record.
-    """
     recorded_hash = stage.get("sha256")
     recorded_files = stage.get("candidate_files")
     if not isinstance(recorded_hash, str) or not isinstance(recorded_files, dict):
@@ -408,8 +362,6 @@ def _completion_problem(
     problem = _stage_problem(batch_dir, name, stage)
     if problem:
         return problem
-    if name != "earnings":
-        return None
     try:
         payload = json.loads(_read_regular(batch_dir / _STAGE_FILES[name]))
     except (OSError, PrepareError, json.JSONDecodeError, UnicodeError):
@@ -513,10 +465,6 @@ def _manifest_payload(batch_dir: Path, metadata: dict[str, Any]) -> dict[str, An
         "started_at": metadata["started_at"],
         "window": metadata["window"],
         "artifacts": {
-            "github_candidates": {
-                "path": "github_candidates.json",
-                "sha256": metadata["stages"]["github"]["sha256"],
-            },
             "earnings_scan": {
                 "path": "earnings_scan.json",
                 "sha256": metadata["stages"]["earnings"]["sha256"],
@@ -538,6 +486,8 @@ def _load_metadata(path: Path, batch_id: str) -> tuple[dict[str, Any] | None, st
     if not isinstance(data, dict) or data.get("schema") != 1 or data.get("batch_id") != batch_id:
         return None, "metadata_inconsistent"
     stages = data.get("stages")
+    if isinstance(stages, dict) and "github" in stages:
+        return None, "legacy_batch_format"
     if not isinstance(stages, dict) or set(stages) != set(_STAGE_FILES):
         return None, "metadata_inconsistent"
     for name, stage in stages.items():
@@ -597,7 +547,7 @@ def _result(
     inconsistent: bool,
 ) -> dict[str, Any]:
     return {
-        "ok": not errors and not inconsistent and stages.get("github") == "complete" and stages.get("earnings") == "complete",
+        "ok": not errors and not inconsistent and stages.get("earnings") == "complete",
         "batch_id": batch_id,
         "started_at": started_at,
         "window": window,
@@ -607,20 +557,6 @@ def _result(
         "errors": errors,
         "inconsistent": inconsistent,
     }
-
-
-def _default_github(request: dict[str, Any]) -> dict[str, Any]:
-    return collect_trending(
-        limit=request["limit"],
-        verify_limit=request["verify_limit"],
-        state_file=request["state_file"],
-        seen_file=request["seen_file"],
-        output=None,
-        upstream_window_hours=request["upstream_window_hours"],
-        min_cluster_repos=request["min_cluster_repos"],
-        update_state_file=True,
-        now=request["now"],
-    )
 
 
 def _default_earnings(request: dict[str, Any]) -> dict[str, Any]:

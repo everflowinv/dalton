@@ -246,14 +246,14 @@ def _host_prepare() -> dict[str, Any]:
             "end": STARTED.isoformat(),
             "hours": 24,
         },
-        "stages": {"github": "complete", "earnings": "complete"},
+        "stages": {"earnings": "complete"},
         "reused": [],
         "errors": [],
         "inconsistent": False,
         "recovered": False,
         "manifest_ready": True,
         "candidate_doc_ids": ["doc1"],
-        "resources": ["manifest", "github", "earnings", "candidate", "news_seen"],
+        "resources": ["manifest", "earnings", "candidate", "news_seen"],
     }
 
 
@@ -408,7 +408,7 @@ async def test_prepare_timeout_and_host_text_are_not_success(monkeypatch: pytest
 
     installed = _install(monkeypatch, leaked)
     failure = json.loads(await installed.read.ainvoke(
-        {"batch_id": DATE, "resource": "github"},
+        {"batch_id": DATE, "resource": "earnings"},
         config=_config(),
     ))
     blob = json.dumps(failure)

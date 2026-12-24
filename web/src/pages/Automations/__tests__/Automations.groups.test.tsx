@@ -1351,7 +1351,7 @@ describe('Step 2 UX: pinned Needs attention, search, running filter, paused coun
   it('keeps a report_profile task with route_warning pinned when reopening the page', async () => {
     const savedWithRouteWarning = agent({
       automation_id: 'rp-1',
-      name: 'AI Finance Daily',
+      name: 'AI News Daily',
       scope: 'personal',
       next_run_at: NEXT,
       metadata: {
@@ -1374,13 +1374,13 @@ describe('Step 2 UX: pinned Needs attention, search, running filter, paused coun
 
     const first = renderAt('/automations?view=manage');
     const attn1 = await screen.findByRole('region', { name: label('automation:groupAttention') });
-    expect(within(attn1).getByRole('button', { name: /AI Finance Daily/ })).toBeInTheDocument();
+    expect(within(attn1).getByRole('button', { name: /AI News Daily/ })).toBeInTheDocument();
     first.unmount();
 
     // Reopen page fresh: route_warning recomputed on list/attention keeps it pinned.
     renderAt('/automations?view=manage');
     const attn2 = await screen.findByRole('region', { name: label('automation:groupAttention') });
-    expect(within(attn2).getByRole('button', { name: /AI Finance Daily/ })).toBeInTheDocument();
+    expect(within(attn2).getByRole('button', { name: /AI News Daily/ })).toBeInTheDocument();
     expect(within(attn2).getByText(label('automation:stateDeliveryUnconfirmed'))).toBeInTheDocument();
   });
 

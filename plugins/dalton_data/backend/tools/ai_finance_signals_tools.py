@@ -1,8 +1,10 @@
-"""`ai_finance_signals` for one reviewed daily signal bundle.
+"""`ai_finance_signals` for reviewed daily earnings signals and weekly window reads.
 
 Server identity and the operator owner gate run before any host call.
-The database transaction finishes before HTTP. Compare, ingest, stats, and
-read use the bundle saved for that batch.
+The database transaction finishes before HTTP. ``save``, ``ingest``, and
+``stats`` require ``ai-finance-daily``; ``window`` is read-only and accepts
+any running automation whose profile carries the ``ai_finance_signals.window``
+grant in ``tool_grants``.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import math
 import re
 import uuid
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -26,30 +28,32 @@ from plugins.dalton_data.backend.database.ai_finance import (
     authorize_ai_finance_execution,
 )
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
+from scripts.dalton.ai_finance_signals import (
+    DEFAULT_WINDOW_LIMIT,
+    MAX_WINDOW_DAYS,
+    MAX_WINDOW_LIMIT,
+    parse_window_bound,
+)
 from src.dalton.access_tiers import is_internal_or_admin
-from src.dalton.settings import resolve_fund_automation_internal_target
 from src.dalton.automations.report_continuation import (
     extract_automation_turn_identity,
 )
+from src.dalton.report_skills import report_profiles_with_grant
+from src.dalton.settings import resolve_fund_automation_internal_target
 
 logger = logging.getLogger(__name__)
 
-_ACTIONS = frozenset({"save", "compare", "ingest", "stats", "read"})
-_SAVE_OBJECTS = ("github_decisions", "earnings_dispositions", "signal_records")
+_ACTIONS = frozenset({"save", "ingest", "stats", "window"})
+_SAVE_OBJECTS = ("earnings_dispositions", "signal_records")
 _HOST_PATH = "/internal/ai-finance/signals"
-# Character offset. One character is at least one byte, so this matches the
-# stored comparison byte cap in ai_finance_signals._COMPARE_FILE_MAX.
-_MAX_OFFSET = 256 * (1 + 8) * (9 * 4000 * 4 + 8192) + 65_536
-_MAX_CHARS = 32000
-_DEFAULT_MAX_CHARS = 16000
+_WINDOW_GRANT = "ai_finance_signals.window"
 _HTTP_TIMEOUT_SAVE_S = 60.0
-_HTTP_TIMEOUT_READ_S = 60.0
+_HTTP_TIMEOUT_WINDOW_S = 30.0
 _HTTP_TIMEOUT_STATS_S = 90.0
-_HTTP_TIMEOUT_COMPARE_S = 960.0
+_HTTP_TIMEOUT_INGEST_S = 960.0
 _MAX_HOST_RESPONSE_BYTES = 128 * 1024
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
-_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 _EMBEDDING_EXCEPTIONS = frozenset({
     "RuntimeError",
     "HTTPError",
@@ -58,8 +62,20 @@ _EMBEDDING_EXCEPTIONS = frozenset({
     "JSONDecodeError",
 })
 _BUNDLE_STATUS = frozenset({"open", "ingesting", "ingested"})
-_SEARCH_MODES = frozenset({"empty_history", "embedding", "fts", "none"})
 _HISTORY_STATUS = frozenset({"empty", "complete", "partial", "none"})
+_WINDOW_RECORD_KEYS = frozenset({
+    "doc_id",
+    "company",
+    "industry",
+    "event_time",
+    "signal_direction",
+    "evidence_status",
+    "summary",
+    "evidence",
+    "qa_concern",
+    "management_response",
+    "management_response_status",
+})
 _FORBIDDEN_HOST_KEYS = frozenset({
     "path",
     "state_root",
@@ -81,41 +97,43 @@ def create_ai_finance_signals_tools() -> list[BaseTool]:
     @tool("ai_finance_signals")
     async def ai_finance_signals(
         action: str,
-        batch_id: str,
-        github_decisions: dict[str, Any] | None = None,
+        batch_id: str | None = None,
         earnings_dispositions: dict[str, Any] | None = None,
         signal_records: dict[str, Any] | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
         offset: int = 0,
-        max_chars: int = _DEFAULT_MAX_CHARS,
+        limit: int = DEFAULT_WINDOW_LIMIT,
         *,
         config: RunnableConfig,
     ) -> str:
-        """Save or reuse this run's reviewed AI-finance signal bundle.
+        """Save/ingest this run's earnings signal bundle, or read ingested signals in a time window.
 
-        Save takes the three business objects. Compare, ingest, stats, and read use that saved bundle. A path, credential, shell, model name, or embedding dimension is refused. Each object stays within the host size limit.
+        ``save``, ``ingest``, and ``stats`` are for the running ``ai-finance-daily`` automation.
+        ``window`` is read-only and returns compact earnings signals (plus any uncovered ``missing_windows``) for automations carrying the ``ai_finance_signals.window`` tool grant.
 
         Args:
-            action: save, compare, ingest, stats, or read.
-            batch_id: batch_id from ai_finance_prepare. A real YYYY-MM-DD business date.
-            github_decisions: Required for save. One object whose records review the prepared GitHub candidates.
+            action: save, ingest, stats, or window.
+            batch_id: batch_id from ai_finance_prepare for save, ingest, or stats (YYYY-MM-DD). Omit for window.
             earnings_dispositions: Required for save. One object whose records cover every prepared earnings candidate once.
-            signal_records: Required for save. One object whose records are the confirmed signals only.
-            offset: Character offset for read. 0 is the start.
-            max_chars: Characters to return for read, from 1 to 32000.
+            signal_records: Required for save. One object whose records are confirmed earnings signals only.
+            start_at: Required for window. Inclusive ISO start timestamp (naive treated as Hong Kong time).
+            end_at: Required for window. Exclusive ISO end timestamp (naive treated as Hong Kong time).
+            offset: Item offset for window pagination. 0 is the start.
+            limit: Maximum records to return for window, from 1 to 100.
 
         Returns:
-            A bounded summary. Read returns one comparison page plus the full hash, total_chars, and next_offset.
-
-        Compare this batch before ingest. After ingest starts, save the same bundle again to resume it. Follow next_offset until it is null.
+            A bounded JSON summary. For window, returns compact earnings records, next_offset, complete, and missing_windows. Follow next_offset until it is null.
         """
         parsed, refused = _parse_call(
             action,
             batch_id,
-            github_decisions,
             earnings_dispositions,
             signal_records,
+            start_at,
+            end_at,
             offset,
-            max_chars,
+            limit,
         )
         if refused is not None:
             return refused
@@ -124,6 +142,11 @@ def create_ai_finance_signals_tools() -> list[BaseTool]:
         if refused is not None:
             return refused
         assert identity is not None
+        allowed_profiles: frozenset[str] | None = None
+        if parsed["action"] == "window":
+            allowed_profiles = report_profiles_with_grant(_WINDOW_GRANT)
+            if not allowed_profiles:
+                return _refuse("profile_mismatch", "No automation profile is permitted to read AI-finance signals.")
         try:
             authorized = await authorize_ai_finance_execution(
                 user_id=identity["user_id"],
@@ -132,16 +155,19 @@ def create_ai_finance_signals_tools() -> list[BaseTool]:
                 run_id=identity["run_id"],
                 automation_id=identity["turn_origin_automation_id"],
                 execution_id=identity["automation_execution_id"],
+                allowed_profiles=allowed_profiles,
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             logger.warning("ai_finance_signals authorize failed: %s", type(exc).__name__)
             return _refuse("signal_unavailable", "The signal bundle could not be used.")
-        failure = _authorization_failure(authorized)
+        failure = _authorization_failure(authorized, allowed_profiles=allowed_profiles)
         if failure is not None:
             return failure
-        body = _request_body(identity, parsed)
+        assert isinstance(authorized, Mapping)
+        active_profile = str(authorized["profile"])
+        body = _request_body(identity, parsed, profile=active_profile)
         if body is None:
             return _refuse("invalid_identity", "Server run identity is not a canonical UUID.")
         try:
@@ -154,10 +180,10 @@ def create_ai_finance_signals_tools() -> list[BaseTool]:
             logger.warning("ai_finance_signals host failed: %s", type(exc).__name__)
             return _refuse("host_unavailable", "The signal bundle could not be used.")
         if status != 200 or not isinstance(payload, Mapping) or payload.get("ok") is not True:
-            return _host_failure(payload)
-        accepted = _accept_success(payload, parsed)
+            return _host_failure(payload, expected_profile=active_profile)
+        accepted = _accept_success(payload, parsed, expected_profile=active_profile)
         if accepted is None:
-            return _refuse("invalid_response", "The host response did not match this signal bundle.")
+            return _refuse("invalid_response", "The host response did not match this signal request.")
         return json.dumps(accepted, ensure_ascii=False)
 
     return [ai_finance_signals]
@@ -183,44 +209,63 @@ async def _gate(config: RunnableConfig) -> tuple[dict[str, str] | None, str | No
 def _parse_call(
     action: object,
     batch_id: object,
-    github_decisions: object,
     earnings_dispositions: object,
     signal_records: object,
+    start_at: object,
+    end_at: object,
     offset: object,
-    max_chars: object,
+    limit: object,
 ) -> tuple[dict[str, Any] | None, str | None]:
     if action not in _ACTIONS:
-        return None, _refuse("invalid_action", "action must be save, compare, ingest, stats, or read.")
+        return None, _refuse("invalid_action", "action must be save, ingest, stats, or window.")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        return None, _refuse("invalid_offset", "offset must be a nonnegative integer.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_WINDOW_LIMIT:
+        return None, _refuse("invalid_limit", f"limit must be an integer from 1 to {MAX_WINDOW_LIMIT}.")
+    if action == "window":
+        if batch_id is not None or earnings_dispositions is not None or signal_records is not None:
+            return None, _refuse("invalid_request", "window accepts only start_at, end_at, offset, and limit.")
+        start_dt = parse_window_bound(start_at)
+        end_dt = parse_window_bound(end_at)
+        if start_dt is None or end_dt is None or start_dt >= end_dt:
+            return None, _refuse("invalid_window", "start_at and end_at must be ISO timestamps with start_at < end_at.")
+        if end_dt - start_dt > timedelta(days=MAX_WINDOW_DAYS):
+            return None, _refuse("invalid_window", f"Window span must not exceed {MAX_WINDOW_DAYS} days.")
+        return {
+            "action": "window",
+            "start_at": start_dt.isoformat(),
+            "end_at": end_dt.isoformat(),
+            "offset": offset,
+            "limit": limit,
+        }, None
+    if start_at is not None or end_at is not None or offset != 0 or limit != DEFAULT_WINDOW_LIMIT:
+        return None, _refuse("invalid_request", "start_at, end_at, offset, and limit are only accepted for window.")
     if _iso_date(batch_id) is None:
         return None, _refuse("invalid_batch", "batch_id must be a real YYYY-MM-DD business date.")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > _MAX_OFFSET:
-        return None, _refuse("invalid_offset", "offset must be a nonnegative integer.")
-    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or not 1 <= max_chars <= _MAX_CHARS:
-        return None, _refuse("invalid_max_chars", "max_chars must be an integer from 1 to 32000.")
     objects = {
-        "github_decisions": github_decisions,
         "earnings_dispositions": earnings_dispositions,
         "signal_records": signal_records,
     }
     if action == "save":
         if any(not isinstance(value, dict) for value in objects.values()):
-            return None, _refuse("bundle_invalid", "Save requires the three business objects.")
+            return None, _refuse("bundle_invalid", "Save requires earnings_dispositions and signal_records.")
     elif any(value is not None for value in objects.values()):
-        return None, _refuse("invalid_request", "Only save accepts the three business objects.")
-    if action != "read" and (offset != 0 or max_chars != _DEFAULT_MAX_CHARS):
-        return None, _refuse("invalid_request", "offset and max_chars are only accepted for read.")
+        return None, _refuse("invalid_request", "Only save accepts earnings_dispositions and signal_records.")
     parsed: dict[str, Any] = {
         "action": action,
         "batch_id": batch_id,
-        "offset": offset,
-        "max_chars": max_chars,
     }
     if action == "save":
         parsed.update(objects)
     return parsed, None
 
 
-def _request_body(identity: Mapping[str, str], parsed: Mapping[str, Any]) -> dict[str, Any] | None:
+def _request_body(
+    identity: Mapping[str, str],
+    parsed: Mapping[str, Any],
+    *,
+    profile: str,
+) -> dict[str, Any] | None:
     execution_id = _canonical_uuid(identity["automation_execution_id"])
     owner = get_ai_finance_owner_user_id()
     user_id = _canonical_uuid(identity["user_id"])
@@ -230,34 +275,41 @@ def _request_body(identity: Mapping[str, str], parsed: Mapping[str, Any]) -> dic
         return None
     body: dict[str, Any] = {
         "action": parsed["action"],
-        "batch_id": parsed["batch_id"],
         "automation_execution_id": execution_id,
         "owner_user_id": owner,
         "user_id": user_id,
         "workspace_id": workspace_id,
         "thread_id": thread_id,
-        "profile": PROFILE,
+        "profile": profile,
     }
+    if parsed["action"] == "window":
+        body["start_at"] = parsed["start_at"]
+        body["end_at"] = parsed["end_at"]
+        body["offset"] = parsed["offset"]
+        body["limit"] = parsed["limit"]
+        return body
+    body["batch_id"] = parsed["batch_id"]
     if parsed["action"] == "save":
         for key in _SAVE_OBJECTS:
             body[key] = parsed[key]
-    elif parsed["action"] == "read":
-        body["offset"] = parsed["offset"]
-        body["max_chars"] = parsed["max_chars"]
     return body
 
 
 def _timeout_for(action: str) -> float:
-    if action in {"compare", "ingest"}:
-        return _HTTP_TIMEOUT_COMPARE_S
+    if action == "ingest":
+        return _HTTP_TIMEOUT_INGEST_S
     if action == "stats":
         return _HTTP_TIMEOUT_STATS_S
-    if action == "read":
-        return _HTTP_TIMEOUT_READ_S
+    if action == "window":
+        return _HTTP_TIMEOUT_WINDOW_S
     return _HTTP_TIMEOUT_SAVE_S
 
 
-def _authorization_failure(authorized: object) -> str | None:
+def _authorization_failure(
+    authorized: object,
+    *,
+    allowed_profiles: frozenset[str] | None,
+) -> str | None:
     if not isinstance(authorized, Mapping) or authorized.get("ok") is not True:
         code = "signal_unavailable"
         message = "The signal bundle could not be used."
@@ -265,39 +317,109 @@ def _authorization_failure(authorized: object) -> str | None:
             code = _token(authorized.get("code")) or code
             message = _safe_text(authorized.get("error")) or message
         return _refuse(code, message)
-    if authorized.get("profile") != PROFILE or "period" in authorized:
-        return _refuse("profile_mismatch", "This automation profile is not ai-finance-daily.")
+    permitted = frozenset({PROFILE}) if allowed_profiles is None else allowed_profiles
+    if authorized.get("profile") not in permitted or "period" in authorized:
+        return _refuse("profile_mismatch", "This automation profile is not allowed for this action.")
     return None
 
 
-def _accept_success(payload: Mapping[str, Any], parsed: Mapping[str, Any]) -> dict[str, Any] | None:
+def _accept_success(
+    payload: Mapping[str, Any],
+    parsed: Mapping[str, Any],
+    *,
+    expected_profile: str,
+) -> dict[str, Any] | None:
     if _FORBIDDEN_HOST_KEYS & set(payload):
-        return None
-    if parsed["action"] != "read" and "text" in payload:
         return None
     if payload.get("ok") is not True or payload.get("action") != parsed["action"]:
         return None
-    if payload.get("code") != "ok" or payload.get("profile") != PROFILE:
+    if payload.get("code") != "ok" or payload.get("profile") != expected_profile:
         return None
+    action = str(parsed["action"])
+    if action == "window":
+        return _accept_window(payload, parsed, expected_profile=expected_profile)
     if payload.get("batch_id") != parsed["batch_id"]:
         return None
     bundle_hash = payload.get("bundle_hash")
     if not isinstance(bundle_hash, str) or _HEX64.fullmatch(bundle_hash) is None:
         return None
-    action = str(parsed["action"])
-    if action == "read":
-        return _accept_page(payload, parsed, bundle_hash)
     if payload.get("status") not in _BUNDLE_STATUS or not isinstance(payload.get("reused"), bool):
         return None
     if action == "save":
         return _accept_save(payload, bundle_hash)
-    if action == "compare":
-        return _accept_compare(payload, bundle_hash)
     if action == "ingest":
         return _accept_ingest(payload, bundle_hash)
     if action == "stats":
         return _accept_stats(payload, bundle_hash)
     return None
+
+
+def _accept_window(
+    payload: Mapping[str, Any],
+    parsed: Mapping[str, Any],
+    *,
+    expected_profile: str,
+) -> dict[str, Any] | None:
+    if payload.get("start_at") != parsed["start_at"] or payload.get("end_at") != parsed["end_at"]:
+        return None
+    if payload.get("offset") != parsed["offset"] or payload.get("limit") != parsed["limit"]:
+        return None
+    total = payload.get("total")
+    records = payload.get("records")
+    missing_windows = payload.get("missing_windows")
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        return None
+    if not isinstance(records, list) or len(records) > parsed["limit"]:
+        return None
+    cleaned_records: list[dict[str, str]] = []
+    for item in records:
+        if not isinstance(item, Mapping) or set(item) != _WINDOW_RECORD_KEYS:
+            return None
+        if any(not isinstance(v, str) for v in item.values()):
+            return None
+        cleaned_records.append({k: str(item[k]) for k in _WINDOW_RECORD_KEYS})
+    if not isinstance(missing_windows, list):
+        return None
+    cleaned_missing: list[dict[str, str]] = []
+    for item in missing_windows:
+        if not isinstance(item, Mapping) or set(item) != {"start_at", "end_at", "reason"}:
+            return None
+        s = parse_window_bound(item.get("start_at"))
+        e = parse_window_bound(item.get("end_at"))
+        reason = item.get("reason")
+        if s is None or e is None or s >= e or not isinstance(reason, str) or _TOKEN.fullmatch(reason) is None:
+            return None
+        cleaned_missing.append({"start_at": s.isoformat(), "end_at": e.isoformat(), "reason": reason})
+    nxt = payload.get("next_offset")
+    complete = payload.get("complete")
+    end_idx = parsed["offset"] + len(cleaned_records)
+    if nxt is None:
+        if complete is not True or (total > 0 and parsed["offset"] < total and end_idx != total):
+            return None
+    elif (
+        isinstance(nxt, bool)
+        or not isinstance(nxt, int)
+        or nxt != end_idx
+        or nxt <= parsed["offset"]
+        or nxt > total
+        or complete is not False
+    ):
+        return None
+    return {
+        "ok": True,
+        "action": "window",
+        "code": "ok",
+        "profile": expected_profile,
+        "start_at": parsed["start_at"],
+        "end_at": parsed["end_at"],
+        "total": total,
+        "offset": parsed["offset"],
+        "limit": parsed["limit"],
+        "next_offset": nxt,
+        "complete": nxt is None,
+        "records": cleaned_records,
+        "missing_windows": cleaned_missing,
+    }
 
 
 def _accept_save(payload: Mapping[str, Any], bundle_hash: str) -> dict[str, Any] | None:
@@ -327,52 +449,6 @@ def _accept_save(payload: Mapping[str, Any], bundle_hash: str) -> dict[str, Any]
     elif "record_counts" in payload:
         return None
     return summary
-
-
-def _accept_compare(payload: Mapping[str, Any], bundle_hash: str) -> dict[str, Any] | None:
-    manifest = payload.get("manifest_sha256")
-    modes = payload.get("search_modes")
-    digest = payload.get("content_sha256")
-    total = payload.get("total_chars")
-    count = payload.get("comparison_count")
-    if not isinstance(manifest, str) or _HEX64.fullmatch(manifest) is None:
-        return None
-    if payload.get("embedding_model") != "gemini-embedding-2" or payload.get("embedding_dim") != 768:
-        return None
-    if not isinstance(modes, list) or any(item not in _SEARCH_MODES for item in modes):
-        return None
-    if payload.get("history_embedding_status_before_ingest") not in _HISTORY_STATUS:
-        return None
-    for key in ("history_signals_before_ingest", "history_embedded_signals_before_ingest"):
-        value = payload.get(key)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            return None
-    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-        return None
-    if not isinstance(digest, str) or _HEX64.fullmatch(digest) is None:
-        return None
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        return None
-    return {
-        "ok": True,
-        "action": "compare",
-        "code": "ok",
-        "batch_id": payload["batch_id"],
-        "profile": PROFILE,
-        "bundle_hash": bundle_hash,
-        "manifest_sha256": manifest,
-        "status": payload["status"],
-        "embedding_model": "gemini-embedding-2",
-        "embedding_dim": 768,
-        "reused": payload["reused"],
-        "search_modes": list(modes),
-        "history_signals_before_ingest": payload["history_signals_before_ingest"],
-        "history_embedded_signals_before_ingest": payload["history_embedded_signals_before_ingest"],
-        "history_embedding_status_before_ingest": payload["history_embedding_status_before_ingest"],
-        "comparison_count": count,
-        "content_sha256": digest,
-        "total_chars": total,
-    }
 
 
 def _accept_ingest(payload: Mapping[str, Any], bundle_hash: str) -> dict[str, Any] | None:
@@ -451,55 +527,6 @@ def _accept_stats(payload: Mapping[str, Any], bundle_hash: str) -> dict[str, Any
     }
 
 
-def _accept_page(
-    payload: Mapping[str, Any],
-    parsed: Mapping[str, Any],
-    bundle_hash: str,
-) -> dict[str, Any] | None:
-    if payload.get("offset") != parsed["offset"] or payload.get("max_chars") != parsed["max_chars"]:
-        return None
-    total = payload.get("total_chars")
-    text = payload.get("text")
-    digest = payload.get("content_sha256")
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0 or total > _MAX_OFFSET:
-        return None
-    if not isinstance(text, str) or len(text) > parsed["max_chars"]:
-        return None
-    if not isinstance(digest, str) or _HEX64.fullmatch(digest) is None:
-        return None
-    nxt = payload.get("next_offset")
-    end = parsed["offset"] + len(text)
-    complete = payload.get("complete")
-    if nxt is None:
-        if end != total or complete is not True:
-            return None
-    elif (
-        isinstance(nxt, bool)
-        or not isinstance(nxt, int)
-        or nxt != end
-        or nxt <= parsed["offset"]
-        or nxt > _MAX_OFFSET
-        or nxt > total
-        or complete is not False
-    ):
-        return None
-    return {
-        "ok": True,
-        "action": "read",
-        "code": "ok",
-        "batch_id": parsed["batch_id"],
-        "profile": PROFILE,
-        "bundle_hash": bundle_hash,
-        "offset": parsed["offset"],
-        "max_chars": parsed["max_chars"],
-        "total_chars": total,
-        "content_sha256": digest,
-        "next_offset": nxt,
-        "complete": nxt is None,
-        "text": text,
-    }
-
-
 def _coverage(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     signals = payload.get("signals")
     embedded = payload.get("embedded_signals")
@@ -549,16 +576,8 @@ def _count_map(value: object) -> dict[str, int] | None:
 
 
 def _embedding_record_key(record: str) -> bool:
-    """Same business ids as the signal host. Words inside a repo name stay."""
     if len(record) > 4000 or "\x00" in record or "\\" in record or "\n" in record or "\r" in record:
         return False
-    if record.startswith("github:"):
-        owner_repo, separator, day = record[len("github:"):].rpartition(":")
-        return (
-            separator == ":"
-            and _REPO.fullmatch(owner_repo) is not None
-            and _iso_date(day) is not None
-        )
     if record.startswith("earnings:"):
         external_id = record[len("earnings:"):]
         return (
@@ -573,7 +592,6 @@ def _embedding_record_key(record: str) -> bool:
 
 
 def _safe_embedding_error(value: object) -> bool:
-    """Accept only ``{record_key}: {ExceptionClass}`` from the signal CLI."""
     if not isinstance(value, str) or "\n" in value or "\r" in value or "\\" in value or "\x00" in value:
         return False
     record, separator, kind = value.rpartition(": ")
@@ -582,7 +600,7 @@ def _safe_embedding_error(value: object) -> bool:
     return _embedding_record_key(record)
 
 
-def _host_failure(payload: Mapping[str, Any] | None) -> str:
+def _host_failure(payload: Mapping[str, Any] | None, *, expected_profile: str) -> str:
     body: dict[str, Any] = {
         "ok": False,
         "code": "host_unavailable",
@@ -614,8 +632,8 @@ def _host_failure(payload: Mapping[str, Any] | None) -> str:
     action = payload.get("action")
     if isinstance(action, str) and action in _ACTIONS:
         body["action"] = action
-    if payload.get("profile") == PROFILE:
-        body["profile"] = PROFILE
+    if payload.get("profile") == expected_profile:
+        body["profile"] = expected_profile
     return json.dumps(body, ensure_ascii=False)
 
 

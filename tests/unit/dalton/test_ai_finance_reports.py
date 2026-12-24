@@ -1,4 +1,4 @@
-"""Saved AI-finance daily, original card, and post-send seen state.
+"""Saved AI News Daily, rendered card, degraded news-only flow, and post-send news seen state.
 
 These checks stay on local files and fakes. They do not call a database,
 an embedding API, or a delivery service.
@@ -42,8 +42,13 @@ from src.dalton.access_tiers import is_internal_or_admin  # noqa: E402
 from src.dalton.database.automation_execution_lock import lock_report_execution  # noqa: E402
 from src.dalton.database.automation_reports import (  # noqa: E402
     automation_report_content_sha256,
+    read_automation_report_status,
+    report_card_sender,
+    submit_automation_report,
 )
+from src.dalton.notify.dispatch import dispatch_automation_report  # noqa: E402
 from src.dalton.settings import resolve_fund_automation_internal_target  # noqa: E402
+from src.dalton.tools import automation_report_tools as auto_tools  # noqa: E402
 from src.dalton.tools import build_dalton_tools  # noqa: E402
 
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -55,30 +60,19 @@ RUN = "44444444-4444-4444-8444-444444444444"
 AUTOMATION = "55555555-5555-4555-8555-555555555555"
 EXECUTION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 DATE = "2099-01-15"
-THROUGH = "2099-01-14"
 NEWS_KEY = "ab" * 32
 ANCIENT_KEY = "cd" * 32
-BRIDGE_TOKEN = "bridge-mcp-token-secret"
 ADMIN_TOKEN = "bridge-admin-token-secret"
 MARKER = "CRON_RECOVERED_OK"
 MARKDOWN = "\n".join([
-    "## 📊 AI + 金融投资日报",
+    "## 📊 AI 新闻日报",
     "",
     "### 今日要闻",
     "1. **标题** — 摘要。（[来源](https://example.com/a)）",
     "",
-    "### GitHub AI 项目动量",
-    "1. **[acme/alpha](https://github.com/acme/alpha)**（总 stars 2,590；日增 +1,053）",
-    "项目直接对应开发者工具的采用。",
-    "相关公开说明见仓库 README。",
-    "",
-    "### Earnings Calls：AI 的直接业务影响",
-    "本轮没有达到入库标准的电话会。",
-    "#### 跨日共性与新趋势",
-    "与上一交易日相比没有新的跨日主题。",
-    "",
     "### 来源说明",
-    "新闻来自公开链接，GitHub 数字来自官方完成日桶。",
+    "_由 Eve 自动生成；新闻窗口为发送前 24 小时（香港时间）_",
+    "新闻搜索成功 14/14 条 query。",
     "",
 ])
 BUNDLE_KEYS = {
@@ -89,14 +83,10 @@ BUNDLE_KEYS = {
     "manifest_sha256",
     "bundle_hash",
     "generation",
-    "compare_sha256",
     "outcome_sha256",
-    "github_candidates",
     "earnings_scan",
-    "github_decisions",
     "earnings_dispositions",
     "signal_records",
-    "compare",
     "ingest",
     "stats",
 }
@@ -119,73 +109,38 @@ def _broadcast_at() -> float:
     return _started().timestamp()
 
 
-def _candidate(full_name: str = "acme/alpha") -> dict[str, Any]:
-    return {
-        "full_name": full_name,
-        "history_verified": True,
-        "report_eligible": True,
-        "github": {"stars": 2590},
-        "significance": {"breakout_score": 1.5},
-        "momentum": {
-            "daily_gain": 1053,
-            "phase": "breakout",
-            "complete_through": THROUGH,
-            "daily_velocity_3d": 100.0,
-            "gain_7d": 2000,
-        },
-    }
-
-
-def _decisions(repos: list[str] | None = None) -> dict[str, Any]:
-    names = ["acme/alpha"] if repos is None else repos
-    return {
-        "records": [{
-            "repo": name,
-            "decision": "include",
-            "reason": "eligible and material",
-            "readme_url": f"https://github.com/{name}",
-            "displayed": True,
-        } for name in names]
-    }
-
-
-def _write_prepared(root: Path, candidates: list[dict[str, Any]] | None = None) -> None:
+def _write_prepared(root: Path, *, earnings_status: str = "complete") -> None:
     root.mkdir(parents=True, exist_ok=True)
     batch = root / "batches" / DATE
     batch.mkdir(parents=True)
-    github_doc = {
-        "version": 3,
-        "complete_through": THROUGH,
-        "continuing_hotspots": [],
-        "candidates": [_candidate()] if candidates is None else candidates,
-    }
-    scan = {"coverage": {"ai_candidates": 0}, "candidates": []}
-    github_bytes = _canon(github_doc)
-    earnings_bytes = _canon(scan)
-    (batch / "github_candidates.json").write_bytes(github_bytes)
-    (batch / "earnings_scan.json").write_bytes(earnings_bytes)
     started = _started()
-    manifest = {
-        "schema": 1,
-        "batch_id": DATE,
-        "started_at": started.isoformat(),
-        "window": {"timezone": "Asia/Hong_Kong", "start": started.isoformat(), "end": started.isoformat(), "hours": 24},
-        "artifacts": {
-            "github_candidates": {"path": "github_candidates.json", "sha256": hashlib.sha256(github_bytes).hexdigest()},
-            "earnings_scan": {"path": "earnings_scan.json", "sha256": hashlib.sha256(earnings_bytes).hexdigest()},
-        },
-        "candidates": [],
-    }
-    manifest_bytes = _canon(manifest)
-    (batch / "manifest.json").write_bytes(manifest_bytes)
+    if earnings_status == "complete":
+        scan = {"coverage": {"ai_candidates": 0}, "candidates": []}
+        earnings_bytes = _canon(scan)
+        (batch / "earnings_scan.json").write_bytes(earnings_bytes)
+        earnings_sha = hashlib.sha256(earnings_bytes).hexdigest()
+        manifest = {
+            "schema": 1,
+            "batch_id": DATE,
+            "started_at": started.isoformat(),
+            "window": {"timezone": "Asia/Hong_Kong", "start": started.isoformat(), "end": started.isoformat(), "hours": 24},
+            "artifacts": {
+                "earnings_scan": {"path": "earnings_scan.json", "sha256": earnings_sha},
+            },
+            "candidates": [],
+        }
+        manifest_bytes = _canon(manifest)
+        (batch / "manifest.json").write_bytes(manifest_bytes)
+        manifest_sha: str | None = hashlib.sha256(manifest_bytes).hexdigest()
+        stage = {"status": "complete", "artifact": "earnings_scan.json", "sha256": earnings_sha}
+    else:
+        manifest_sha = None
+        stage = {"status": "failed", "artifact": "earnings_scan.json", "sha256": None, "error": "RuntimeError"}
     metadata = {
         "schema": 1,
         "batch_id": DATE,
-        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-        "stages": {
-            "github": {"status": "complete", "artifact": "github_candidates.json", "sha256": hashlib.sha256(github_bytes).hexdigest()},
-            "earnings": {"status": "complete", "artifact": "earnings_scan.json", "sha256": hashlib.sha256(earnings_bytes).hexdigest()},
-        },
+        "manifest_sha256": manifest_sha,
+        "stages": {"earnings": stage},
     }
     (batch / "metadata.json").write_bytes(_canon(metadata))
     clock = {
@@ -202,7 +157,7 @@ def _write_prepared(root: Path, candidates: list[dict[str, Any]] | None = None) 
     (clocks / f"{DATE}.json").write_text(json.dumps(clock), encoding="utf-8")
 
 
-def _save_bundle(root: Path, decisions: dict[str, Any] | None = None) -> dict[str, Any]:
+def _save_bundle(root: Path) -> dict[str, Any]:
     parsed = signals.parse_signal_request({
         "action": "save",
         "batch_id": DATE,
@@ -212,7 +167,6 @@ def _save_bundle(root: Path, decisions: dict[str, Any] | None = None) -> dict[st
         "workspace_id": WORKSPACE,
         "thread_id": THREAD,
         "profile": "ai-finance-daily",
-        "github_decisions": _decisions() if decisions is None else decisions,
         "earnings_dispositions": {"records": []},
         "signal_records": {"records": []},
     })
@@ -232,13 +186,6 @@ def _freeze(root: Path) -> None:
     path = root / "signals" / DATE / "commit.json"
     commit = json.loads(path.read_text(encoding="utf-8"))
     directory = root / "signals" / DATE / "g" / commit["generation"]
-    compare = {
-        "search_modes": ["empty_history"],
-        "history_embedding_status_before_ingest": "empty",
-        "history_signals_before_ingest": 0,
-        "history_embedded_signals_before_ingest": 0,
-        "comparisons": [],
-    }
     outcome = {
         "schema": 1,
         "bundle_hash": commit["bundle_hash"],
@@ -250,33 +197,25 @@ def _freeze(root: Path) -> None:
             "embedded_signals": 0,
             "embedded_signals_any_model": 0,
             "embedding_status": "empty",
-            "embedding_coverage_pct": 0,
+            "embedding_coverage_pct": 0.0,
             "configured_embedding_model": "gemini-embedding-2",
             "configured_embedding_dim": 768,
             "signals_by_source": {},
             "signals_by_direction": {},
         },
     }
-    compare_raw = _canon(compare)
     outcome_raw = _canon(outcome)
-    (directory / "compare_result.json").write_bytes(compare_raw)
     (directory / "outcome.json").write_bytes(outcome_raw)
     commit["status"] = "ingested"
-    commit["compare_sha256"] = hashlib.sha256(compare_raw).hexdigest()
     commit["outcome_sha256"] = hashlib.sha256(outcome_raw).hexdigest()
     path.write_bytes(_canon(commit))
 
 
-def _ingested(
-    tmp_path: Path,
-    candidates: list[dict[str, Any]] | None = None,
-    decisions: dict[str, Any] | None = None,
-) -> Path:
+def _ingested(tmp_path: Path) -> Path:
     root = tmp_path / "state"
-    _write_prepared(root, candidates)
-    _save_bundle(root, decisions)
+    _write_prepared(root)
+    _save_bundle(root)
     _freeze(root)
-    (root / "github_trending_history.json").write_bytes(b"pool-sentinel")
     return root
 
 
@@ -307,19 +246,15 @@ def _commit(root: Path, saved: dict[str, Any]) -> dict[str, Any]:
 def _signal_bytes(root: Path) -> dict[str, bytes]:
     commit = json.loads((root / "signals" / DATE / "commit.json").read_text(encoding="utf-8"))
     directory = root / "signals" / DATE / "g" / commit["generation"]
-    names = (
-        "commit.json",
-        "github_decisions.json",
-        "earnings_dispositions.json",
-        "signal_records.json",
-        "compare_result.json",
-        "outcome.json",
-    )
-    found = {}
-    for name in names:
-        path = (root / "signals" / DATE / name) if name == "commit.json" else directory / name
-        found[name] = path.read_bytes()
-    return found
+    names = ("commit.json", "earnings_dispositions.json", "signal_records.json", "outcome.json")
+    return {
+        name: ((root / "signals" / DATE / name) if name == "commit.json" else directory / name).read_bytes()
+        for name in names
+    }
+
+
+def _fixed_time() -> float:
+    return 10**12
 
 
 def test_signatures() -> None:
@@ -341,8 +276,9 @@ def test_read_report_bundle_returns_the_ingested_objects_without_paths(tmp_path:
     bundle = signals.read_report_bundle(state_root=root, batch_id=DATE, owner_user_id=OWNER)
     assert bundle["ok"] is True
     assert BUNDLE_KEYS <= set(bundle)
-    assert bundle["github_candidates"]["version"] == 3
-    assert bundle["generation"]
+    assert "github_candidates" not in bundle
+    assert "github_decisions" not in bundle
+    assert "compare_sha256" not in bundle
     assert "started_at" in bundle
     assert str(root) not in json.dumps(bundle)
     assert "path" not in bundle
@@ -356,8 +292,8 @@ def test_read_report_bundle_returns_the_ingested_objects_without_paths(tmp_path:
     assert not_ready["code"] == "not_ready"
 
     commit_path.write_bytes(before)
-    compare = root / "signals" / DATE / "g" / bundle["generation"] / "compare_result.json"
-    compare.write_bytes(compare.read_bytes() + b" ")
+    outcome = root / "signals" / DATE / "g" / bundle["generation"] / "outcome.json"
+    outcome.write_bytes(outcome.read_bytes() + b" ")
     corrupt = signals.read_report_bundle(state_root=root, batch_id=DATE, owner_user_id=OWNER)
     assert corrupt["ok"] is False
     assert corrupt["code"] == "commit_inconsistent"
@@ -366,17 +302,15 @@ def test_read_report_bundle_returns_the_ingested_objects_without_paths(tmp_path:
 def test_save_validates_the_daily_and_reuses_the_same_bytes(tmp_path: Path) -> None:
     root = _ingested(tmp_path)
     before = _signal_bytes(root)
-    pool = (root / "github_trending_history.json").read_bytes()
     saved = _save_daily(root)
     assert saved["ok"] is True, saved
     assert saved["reused"] is False
     assert saved["action"] == "save"
     assert saved["report_run_id"] == f"ai-finance:{DATE}"
     assert saved["news_count"] == 1
-    assert saved["github_count"] == 1
+    assert "github_count" not in saved
     assert saved["card"]["schema"] == "2.0"
-    assert saved["card"]["header"]["title"]["content"] == f"📊 AI + 金融投资日报 — {DATE}"
-    assert "跨日共性与新趋势" in json.dumps(saved["card"], ensure_ascii=False)
+    assert saved["card"]["header"]["title"]["content"] == f"📊 AI 新闻日报 — {DATE}"
     official = automation_report_content_sha256(
         profile="ai-finance-daily",
         content_kind="cards",
@@ -385,7 +319,6 @@ def test_save_validates_the_daily_and_reuses_the_same_bytes(tmp_path: Path) -> N
     )
     assert saved["content_sha256"] == official
     assert _signal_bytes(root) == before
-    assert (root / "github_trending_history.json").read_bytes() == pool
     assert not (root / "seen.json").exists()
     assert not (root / "github_seen.json").exists()
 
@@ -393,19 +326,34 @@ def test_save_validates_the_daily_and_reuses_the_same_bytes(tmp_path: Path) -> N
     assert again["ok"] is True
     assert again["reused"] is True
     assert again["body_sha256"] == saved["body_sha256"]
-    changed = MARKDOWN.replace("官方完成日桶。", "官方完成日桶改。")
+
+    changed = MARKDOWN.replace("摘要", "新摘要")
     conflict = _save_daily(root, markdown=changed)
     assert conflict["code"] == "content_conflict"
     assert (root / "reports" / DATE / "body.md").read_text(encoding="utf-8") == MARKDOWN
     assert _signal_bytes(root) == before
 
-    bad = _save_daily(root, markdown=MARKDOWN.replace("+1,053", "+1"))
+    old_md = "\n".join([
+        "## 📊 AI + 金融投资日报",
+        "",
+        "### 今日要闻",
+        "1. **标题** — 摘要。",
+        "",
+        "### GitHub AI 项目动量",
+        "",
+        "### Earnings Calls：AI 的直接业务影响",
+        "",
+        "### 来源说明",
+        "旧格式",
+    ])
+    bad = _save_daily(root, markdown=old_md)
     assert bad["code"] == "report_invalid"
     assert bad["violation_count"] >= 1
-    assert "GitHub displayed stars disagree with verified data: acme/alpha" in bad["violations"]
-    dumped = json.dumps(bad)
-    assert str(root) not in dumped
+    assert str(root) not in json.dumps(bad)
     assert "card" not in bad
+
+    extra_heading = MARKDOWN.replace("### 来源说明", "### GitHub AI 项目动量\n\n### 来源说明")
+    assert _save_daily(root, markdown=extra_heading)["code"] == "report_invalid"
 
 
 def test_get_pages_the_saved_body(tmp_path: Path) -> None:
@@ -427,7 +375,7 @@ def test_get_pages_the_saved_body(tmp_path: Path) -> None:
 
 
 def test_commit_seen_freezes_the_broadcast_and_prunes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(time, "time", lambda: 10**12)
+    monkeypatch.setattr(time, "time", create_autospec(time.time, side_effect=_fixed_time))
     root = _ingested(tmp_path)
     broadcast_at = _broadcast_at()
     recent = broadcast_at - 2 * 86400
@@ -436,116 +384,59 @@ def test_commit_seen_freezes_the_broadcast_and_prunes(tmp_path: Path, monkeypatc
         ANCIENT_KEY: broadcast_at - 8 * 86400,
         "note": "keep-me",
     }))
-    (root / "github_seen.json").write_bytes(_canon({
-        "schema": 1,
-        "repos": {
-            "Acme/Alpha": {
-                "last_ts": 10,
-                "last_daily_gain": 1,
-                "last_bucket": "quiet",
-                "last_complete_through": "2099-01-01",
-            },
-            "stale/repo": {
-                "last_ts": broadcast_at - 40 * 86400,
-                "last_daily_gain": 1,
-                "last_bucket": "quiet",
-                "last_complete_through": "2098-01-01",
-            },
-        },
-    }))
     saved = _save_daily(root)
     committed = _commit(root, saved)
     assert committed["ok"] is True, committed
     assert committed["seen_status"] == "complete"
+    assert "github_count" not in committed
     news = json.loads((root / "seen.json").read_text(encoding="utf-8"))
     assert news[NEWS_KEY] == recent
     assert ANCIENT_KEY not in news
     assert news["note"] == "keep-me"
-    github = json.loads((root / "github_seen.json").read_text(encoding="utf-8"))
-    assert github["schema"] == 1
-    assert set(github["repos"]) == {"acme/alpha"}
-    entry = github["repos"]["acme/alpha"]
-    assert entry["last_ts"] == broadcast_at
-    assert entry["last_ts"] != 10**12
-    assert entry["last_daily_gain"] == 1053
-    assert entry["last_bucket"] == "breakout"
-    assert entry["last_complete_through"] == THROUGH
-    assert (root / "github_trending_history.json").read_bytes() == b"pool-sentinel"
-
-
-def test_newer_repo_state_survives_an_older_broadcast_and_a_repeat(tmp_path: Path) -> None:
-    root = _ingested(tmp_path)
-    saved = _save_daily(root)
-    original = {
-        "last_ts": 42.5,
-        "last_daily_gain": 9,
-        "last_bucket": "quiet",
-        "last_complete_through": "2099-06-01",
-    }
-    (root / "github_seen.json").write_bytes(_canon({"repos": {"acme/alpha": original}}))
-    first = _commit(root, saved)
-    assert first["ok"] is True, first
-    assert json.loads((root / "github_seen.json").read_text(encoding="utf-8"))["repos"]["acme/alpha"] == original
-    second = _commit(root, saved)
-    assert second["reused"] is True
-    assert json.loads((root / "github_seen.json").read_text(encoding="utf-8"))["repos"]["acme/alpha"] == original
+    assert not (root / "github_seen.json").exists()
 
 
 def test_seen_commit_resumes_after_each_interrupted_replace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _ingested(tmp_path)
     saved = _save_daily(root)
-    broadcast_at = _broadcast_at()
-    (root / "github_seen.json").write_bytes(_canon({
-        "repos": {
-            "kept/repo": {
-                "last_ts": broadcast_at,
-                "last_daily_gain": 1,
-                "last_bucket": "quiet",
-                "last_complete_through": "2099-01-01",
-            }
-        }
-    }))
     real = reports._atomic_write
-    fail = {"name": "github_seen.json"}
+    fail = {"name": "seen.json"}
 
     def wrapped(path: Path, data: bytes) -> None:
         if path.name == fail["name"]:
             raise OSError("disk")
         real(path, data)
 
-    monkeypatch.setattr(reports, "_atomic_write", wrapped)
+    monkeypatch.setattr(reports, "_atomic_write", create_autospec(real, side_effect=wrapped))
     first = _commit(root, saved)
     assert first["code"] == "seen_incomplete"
-    assert NEWS_KEY in json.loads((root / "seen.json").read_text(encoding="utf-8"))
-    assert "acme/alpha" not in json.loads((root / "github_seen.json").read_text(encoding="utf-8"))["repos"]
+    assert not (root / "seen.json").exists()
     assert not (root / "reports" / DATE / "seen_commit.json").exists()
 
     fail["name"] = "seen_commit.json"
     second = _commit(root, saved)
     assert second["code"] == "seen_incomplete"
-    github = json.loads((root / "github_seen.json").read_text(encoding="utf-8"))
-    assert github["repos"]["acme/alpha"]["last_ts"] == broadcast_at
-    assert github["repos"]["kept/repo"]["last_complete_through"] == "2099-01-01"
+    assert NEWS_KEY in json.loads((root / "seen.json").read_text(encoding="utf-8"))
     assert not (root / "reports" / DATE / "seen_commit.json").exists()
 
     fail["name"] = ""
     third = _commit(root, saved)
     assert third["ok"] is True
     assert third["reused"] is False
-    snapshot = (root / "github_seen.json").read_bytes()
+    snapshot = (root / "seen.json").read_bytes()
     fourth = _commit(root, saved)
     assert fourth["reused"] is True
-    assert (root / "github_seen.json").read_bytes() == snapshot
+    assert (root / "seen.json").read_bytes() == snapshot
 
 
 def test_corrupt_seen_and_symlink_are_not_replaced(tmp_path: Path) -> None:
     root = _ingested(tmp_path)
     saved = _save_daily(root)
-    (root / "github_seen.json").write_text("{}\n", encoding="utf-8")
+    (root / "seen.json").write_text("{", encoding="utf-8")
     rejected = _commit(root, saved)
     assert rejected["code"] == "commit_inconsistent"
-    assert (root / "github_seen.json").read_text(encoding="utf-8") == "{}\n"
-    (root / "github_seen.json").unlink()
+    assert (root / "seen.json").read_text(encoding="utf-8") == "{"
+    (root / "seen.json").unlink()
     target = root / "news-target.json"
     target.write_text("{}\n", encoding="utf-8")
     (root / "seen.json").symlink_to(target)
@@ -570,6 +461,22 @@ def test_closed_date_does_not_save_or_commit(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setenv("DALTON_AI_FINANCE_FIRST_REPORT_DATE", "tomorrow")
     invalid = _save_daily(root)
     assert invalid["code"] == "config_invalid"
+
+
+def test_degraded_earnings_failed_allows_pure_news_report(tmp_path: Path) -> None:
+    root = tmp_path / "state"
+    _write_prepared(root, earnings_status="failed")
+
+    saved = _save_daily(root)
+    assert saved["ok"] is True, saved
+    assert saved["news_only"] is True
+    assert saved["manifest_sha256"] is None
+    assert saved["card"]["header"]["title"]["content"] == f"📊 AI 新闻日报 — {DATE}"
+
+    committed = _commit(root, saved)
+    assert committed["ok"] is True and committed["seen_status"] == "complete"
+    assert NEWS_KEY in json.loads((root / "seen.json").read_text(encoding="utf-8"))
+    assert not (root / "github_seen.json").exists()
 
 
 def test_product_sources_do_not_name_the_closed_calendar_day() -> None:
@@ -726,38 +633,63 @@ def _install(monkeypatch: pytest.MonkeyPatch, root: Path, *, through_bridge: boo
         assert execution_id == EXECUTION
         return _row()
 
-    async def _auth(**kwargs: Any) -> dict[str, Any]:
-        seen.append(kwargs)
-        return await real_auth(**kwargs)
+    async def _auth(
+        *,
+        user_id: str,
+        workspace_id: str,
+        thread_id: str,
+        run_id: str,
+        automation_id: str,
+        execution_id: str,
+        allowed_profiles: frozenset[str] | None = None,
+        conn: Any = None,
+    ) -> dict[str, Any]:
+        seen.append({"user_id": user_id, "execution_id": execution_id, "allowed_profiles": allowed_profiles})
+        return await real_auth(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            thread_id=thread_id,
+            run_id=run_id,
+            automation_id=automation_id,
+            execution_id=execution_id,
+            allowed_profiles=allowed_profiles,
+            conn=conn,
+        )
 
     async def _internal(user_id: str | None) -> bool:
         return internal_open[0] and bool(user_id)
 
-    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        http_calls.append({"timeout": kwargs.get("timeout"), "trust_env": kwargs.get("trust_env"), "held": pool.held})
+    def _get_owner() -> str | None:
+        return owner_value[0]
 
-        def handler(request: httpx.Request) -> httpx.Response:
-            body = json.loads(request.content.decode("utf-8"))
-            assert request.url.path == "/internal/ai-finance/report"
-            assert "state_root" not in body
-            parsed = reports.parse_report_request(body)
-            result = reports.execute_report(parsed, state_root=root)
-            if through_bridge:
-                status, public = ai_finance_internal._ai_finance_report_response(result, failed_code="report_failed")
-                return httpx.Response(status, json=public)
-            status = 200 if result.get("ok") is True else 409
-            if isinstance(result.get("code"), str) and (result["code"] == "unknown_field" or result["code"].startswith("invalid")):
-                status = 400
-            return httpx.Response(status, json=result)
+    def _delivery_tools() -> list[Any]:
+        return [delivery]
 
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return REAL_ASYNC_CLIENT(*args, **kwargs)
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert request.url.path == "/internal/ai-finance/report"
+        assert "state_root" not in body
+        parsed = reports.parse_report_request(body)
+        result = reports.execute_report(parsed, state_root=root)
+        if through_bridge:
+            status, public = ai_finance_internal._ai_finance_report_response(result, failed_code="report_failed")
+            return httpx.Response(status, json=public)
+        status = 200 if result.get("ok") is True else 409
+        if isinstance(result.get("code"), str) and (result["code"] == "unknown_field" or result["code"].startswith("invalid")):
+            status = 400
+        return httpx.Response(status, json=result)
+
+    class _Client(REAL_ASYNC_CLIENT):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            http_calls.append({"timeout": kwargs.get("timeout"), "trust_env": kwargs.get("trust_env"), "held": pool.held})
+            kwargs["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(ai_finance_db, "get_db_connection", pool)
     monkeypatch.setattr(ai_finance_db, "lock_report_execution", create_autospec(lock_report_execution, side_effect=_lock))
     monkeypatch.setattr(report_tools, "authorize_ai_finance_execution", create_autospec(real_auth, side_effect=_auth))
     monkeypatch.setattr(report_tools, "is_internal_or_admin", create_autospec(is_internal_or_admin, side_effect=_internal))
-    monkeypatch.setattr(report_tools, "get_ai_finance_owner_user_id", create_autospec(get_ai_finance_owner_user_id, side_effect=lambda: owner_value[0]))
+    monkeypatch.setattr(report_tools, "get_ai_finance_owner_user_id", create_autospec(get_ai_finance_owner_user_id, side_effect=_get_owner))
     monkeypatch.setattr(
         report_tools,
         "resolve_fund_automation_internal_target",
@@ -766,8 +698,12 @@ def _install(monkeypatch: pytest.MonkeyPatch, root: Path, *, through_bridge: boo
             return_value=("http://bridge.invalid", ADMIN_TOKEN, "X-Dalton-Bridge-Token"),
         ),
     )
-    monkeypatch.setattr(report_tools.httpx, "AsyncClient", factory)
-    monkeypatch.setattr(report_tools, "create_automation_report_tools", lambda: [delivery])
+    monkeypatch.setattr(report_tools.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(
+        report_tools,
+        "create_automation_report_tools",
+        create_autospec(report_tools.create_automation_report_tools, side_effect=_delivery_tools),
+    )
     return SimpleNamespace(
         pool=pool,
         http_calls=http_calls,
@@ -892,20 +828,22 @@ async def test_submit_keeps_the_report_until_exact_delivery_and_finalize(monkeyp
     assert final["seen_status"] == "complete"
     assert final["status"] == "sent"
     seen = json.loads((root / "seen.json").read_text(encoding="utf-8"))
-    github = json.loads((root / "github_seen.json").read_text(encoding="utf-8"))
     assert seen[NEWS_KEY] == _broadcast_at()
-    assert github["repos"]["acme/alpha"]["last_ts"] == _broadcast_at()
+    assert not (root / "github_seen.json").exists()
     repeat = json.loads(await installed.tool.ainvoke({"action": "finalize", "batch_id": DATE}, config=_config()))
     assert repeat["marker"] == MARKER
     assert repeat["reused"] is True
-    assert json.loads((root / "github_seen.json").read_text(encoding="utf-8")) == github
 
 
 @pytest.mark.asyncio
 async def test_hash_mismatch_does_not_submit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root = _ingested(tmp_path)
     installed = _install(monkeypatch, root)
-    monkeypatch.setattr(report_tools, "automation_report_content_sha256", lambda **kwargs: "ab" * 32)
+    monkeypatch.setattr(
+        report_tools,
+        "automation_report_content_sha256",
+        create_autospec(automation_report_content_sha256, return_value="ab" * 32),
+    )
     result = json.loads(await installed.tool.ainvoke(
         {"action": "submit", "batch_id": DATE, "markdown": MARKDOWN, "news_events": _news()},
         config=_config(),
@@ -955,15 +893,6 @@ async def test_initial_submit_returns_validation_details_without_sending(monkeyp
     assert not (root / "seen.json").exists()
 
 
-_FEEDBACK_REPOS = (
-    "acme/alpha",
-    "acme/beta",
-    "tokenizers/foo",
-    "secretflow/secretflow",
-    "org/api_key_tool",
-)
-
-
 def _public_violation_layers(text: str) -> tuple[str, str, str]:
     host = reports._safe_violation(text)
     internal = ai_finance_internal._ai_finance_report_violations({"violations": [text]})
@@ -971,45 +900,9 @@ def _public_violation_layers(text: str) -> tuple[str, str, str]:
     return host, internal[0] if internal else "", tool[0] if tool else ""
 
 
-def _mismatch_daily(repos: tuple[str, ...] | list[str]) -> str:
-    items: list[str] = []
-    for index, repo in enumerate(repos, 1):
-        items.extend([
-            f"{index}. **[{repo}](https://github.com/{repo})**（总 stars 2,590；日增 +1）",
-            "项目直接对应开发者工具的采用。",
-            "相关公开说明见仓库 README。",
-            "",
-        ])
-    return "\n".join([
-        "## 📊 AI + 金融投资日报",
-        "",
-        "### 今日要闻",
-        "1. **标题** — 摘要。（[来源](https://example.com/a)）",
-        "",
-        "### GitHub AI 项目动量",
-        *items,
-        "### Earnings Calls：AI 的直接业务影响",
-        "本轮没有达到入库标准的电话会。",
-        "#### 跨日共性与新趋势",
-        "与上一交易日相比没有新的跨日主题。",
-        "",
-        "### 来源说明",
-        "新闻来自公开链接，GitHub 数字来自官方完成日桶。",
-        "",
-    ])
-
-
-def test_public_violations_keep_repo_names_and_drop_paths() -> None:
-    listed = (
-        "GitHub candidates missing relevance review: "
-        "acme/alpha, acme/beta, tokenizers/foo, secretflow/secretflow, org/api_key_tool"
-    )
-    assert _public_violation_layers(listed) == (listed, listed, listed)
-    for repo in _FEEDBACK_REPOS:
-        text = f"GitHub displayed stars disagree with verified data: {repo}"
-        assert _public_violation_layers(text) == (text, text, text)
+def test_public_violations_drop_paths_slashes_and_secrets() -> None:
     hostile = (
-        "GitHub displayed stars disagree with verified data: org/api_key_tool "
+        "news count mismatch "
         "missing file: /Users/everflow/secret/report.md "
         "also ~/private/token.txt "
         "and /tmp/ai-finance/daily.md "
@@ -1020,8 +913,8 @@ def test_public_violations_keep_repo_names_and_drop_paths() -> None:
         "Bearer deadbeefdeadbeef"
     )
     for layer in _public_violation_layers(hostile):
-        assert "org/api_key_tool" in layer
         assert len(layer) <= 180
+        assert "/" not in layer
         assert "\\" not in layer
         for needle in (
             "/Users",
@@ -1038,93 +931,58 @@ def test_public_violations_keep_repo_names_and_drop_paths() -> None:
             "secret/report",
         ):
             assert needle not in layer, needle
-    slashy = "see foo/bar/baz and ./secret and ../token before acme/alpha"
-    assert _public_violation_layers(slashy) == (
-        "see and and before acme/alpha",
-        "see and and before acme/alpha",
-        "see and and before acme/alpha",
-    )
-    assert _public_violation_layers("https://github.com/tokenizers/foo") == ("", "", "")
-    long = "GitHub displayed stars disagree with verified data: acme/alpha " + ("pad " * 80)
-    for layer in _public_violation_layers(long):
-        assert layer.startswith("GitHub displayed stars disagree with verified data: acme/alpha")
-        assert "acme/alpha" in layer
-        assert len(layer) <= 180
-    items = [f"GitHub displayed stars disagree with verified data: acme/repo{index}" for index in range(9)]
+    assert _public_violation_layers("https://evil.example/tok") == ("", "", "")
+    assert _public_violation_layers("see foo/bar and ./secret and ../token") == ("see and and", "see and and", "see and and")
+    items = [f"daily structure invalid item {index}" for index in range(9)]
     host_list = reports._invalid(DATE, items)
     internal_list = ai_finance_internal._ai_finance_report_violations({"violations": items})
     tool_list = report_tools._bounded_violations(items)
     assert host_list["violation_count"] == 9
     assert len(host_list["violations"]) == 8
     assert internal_list == tool_list == host_list["violations"]
-    assert host_list["violations"][0] == items[0]
-    assert all("acme/repo8" not in item for item in host_list["violations"])
-    assert all(len(item) <= 180 for item in host_list["violations"])
 
 
-@pytest.mark.asyncio
-async def test_star_mismatch_submit_keeps_repo_identity_without_sending(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    repos = list(_FEEDBACK_REPOS)
-    root = _ingested(tmp_path, [_candidate(name) for name in repos], _decisions(repos))
-    installed = _install(monkeypatch, root, through_bridge=True)
-    result = json.loads(await installed.tool.ainvoke(
+def test_internal_response_passes_news_only_and_drops_github_count() -> None:
+    status, public = ai_finance_internal._ai_finance_report_response(
         {
-            "action": "submit",
+            "ok": True,
+            "action": "save",
+            "code": "ok",
             "batch_id": DATE,
-            "markdown": _mismatch_daily(repos),
-            "news_events": _news(),
+            "profile": "ai-finance-daily",
+            "news_count": 1,
+            "news_only": True,
+            "github_count": 3,
         },
-        config=_config(),
-    ))
-    assert result["ok"] is False
-    assert result["code"] == "report_invalid"
-    assert result["delivery_confirmed"] is False
-    assert "card" not in result
-    for repo in repos:
-        assert f"GitHub displayed stars disagree with verified data: {repo}" in result["violations"]
-    assert len(result["violations"]) <= 8
-    assert result["violation_count"] >= len(repos)
-    assert all(len(item) <= 180 for item in result["violations"])
-    assert installed.delivery.calls == []
-    assert not (root / "reports" / DATE / "report.json").exists()
-    assert not (root / "reports" / DATE / "body.md").exists()
-    assert not (root / "seen.json").exists()
-    assert not (root / "github_seen.json").exists()
-    dumped = json.dumps(result)
-    assert str(root) not in dumped
-    assert "/Users" not in dumped
-    assert "~/" not in dumped
+        failed_code="report_failed",
+    )
+    assert status == 200
+    assert public["news_only"] is True
+    assert "github_count" not in public
 
 
 @pytest.mark.asyncio
 async def test_ai_finance_oversized_report_splits_and_submits_compliant_cards(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
-    """ai_finance_reports + ai_finance_report_tools split oversized >30KB dailies into compliant cards."""
     from src.dalton.channels.feishu.cards import (
         FEISHU_CARD_MAX_BYTES,
         feishu_card_gateway_utf8_bytes,
     )
 
-    base_md = MARKDOWN
     filler_lines = [
-        f"{idx}. 补充跟踪条目：AI 金融大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
+        f"{idx}. 补充跟踪条目：AI 新闻与大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
         for idx in range(1, 280)
     ]
-    oversized_md = base_md.replace(
+    oversized_md = MARKDOWN.replace(
         "### 来源说明",
-        "#### 补充产业细节（折叠）\n" + "\n".join(filler_lines) + "\n\n### 来源说明",
+        "\n".join(filler_lines) + "\n\n### 来源说明",
     )
     cards = reports.render_daily_cards(oversized_md, DATE)
     assert len(cards) >= 2
     for card_item in cards:
         assert feishu_card_gateway_utf8_bytes(card_item) <= FEISHU_CARD_MAX_BYTES
 
-    # Verify ai_finance_report_tools splits an oversized single card from an older host payload too
     oversized_single = reports.render_daily_card(oversized_md, DATE)
     assert feishu_card_gateway_utf8_bytes(oversized_single) > FEISHU_CARD_MAX_BYTES
     saved_stub = {
@@ -1145,10 +1003,18 @@ async def test_ai_finance_oversized_report_splits_and_submits_compliant_cards(
     called_actions: list[dict[str, Any]] = []
     submitted_once = False
 
-    async def fake_call_report(**kwargs: Any) -> dict[str, Any]:
+    async def fake_call_report(
+        *,
+        action: str,
+        report_run_id: str,
+        config: dict[str, Any],
+        material: str | None = None,
+        cards: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        del config, material
         nonlocal submitted_once
-        called_actions.append(dict(kwargs))
-        if kwargs.get("action") == "submit":
+        called_actions.append({"action": action, "cards": cards})
+        if action == "submit":
             submitted_once = True
             return {"ok": True, "action": "submit"}
         if not submitted_once:
@@ -1159,7 +1025,7 @@ async def test_ai_finance_oversized_report_splits_and_submits_compliant_cards(
             "found": True,
             "profile": reports.PROFILE,
             "content_kind": "cards",
-            "report_run_id": f"ai-finance:{DATE}",
+            "report_run_id": report_run_id,
             "content_sha256": expected_sha,
             "status": "sent",
             "delivery_confirmed": True,
@@ -1178,17 +1044,6 @@ async def test_ai_finance_oversized_report_splits_and_submits_compliant_cards(
 async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_number(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from unittest.mock import create_autospec
-
-    from src.dalton.database.automation_reports import (
-        automation_report_content_sha256,
-        read_automation_report_status,
-        submit_automation_report,
-    )
-    from src.dalton.notify.dispatch import dispatch_automation_report
-    from plugins.dalton_data.backend.tools import ai_finance_report_tools as af_tools
-    from src.dalton.tools import automation_report_tools as auto_tools
-
     md = MARKDOWN.replace("### 来源说明", "核心指标 `16,956.0`（`+46.7%`）。\n\n### 来源说明")
     cards = reports.render_daily_cards(md, DATE)
     assert "`16,956.0`" in json.dumps(cards, ensure_ascii=False)
@@ -1202,43 +1057,64 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
         "card": cards[0],
         "cards": cards,
     }
-
     stored: dict[str, Any] = {}
 
-    async def _fake_submit(**kwargs: Any) -> dict[str, Any]:
-        forwarded_cards = kwargs["cards"]
+    async def _fake_submit(
+        *,
+        user_id: str,
+        workspace_id: str,
+        thread_id: str,
+        run_id: str,
+        automation_id: str,
+        execution_id: str,
+        report_run_id: str,
+        material: str,
+        cards: list[dict[str, Any]] | None = None,
+        failure_text: str | None = None,
+        text: str | None = None,
+        conn: Any = None,
+        continues_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        del user_id, workspace_id, thread_id, run_id, automation_id, material, failure_text, text, conn, continues_run_id
         digest = automation_report_content_sha256(
             profile=reports.PROFILE,
             content_kind="cards",
-            cards=forwarded_cards,
+            cards=cards or [],
             failure_text=None,
         )
-        stored["report_run_id"] = kwargs["report_run_id"]
+        stored["report_run_id"] = report_run_id
         stored["content_sha256"] = digest
-        stored["execution_id"] = kwargs["execution_id"]
+        stored["execution_id"] = execution_id
         return {
             "ok": True,
             "action": "submit",
             "quiet": False,
-            "report_run_id": kwargs["report_run_id"],
+            "report_run_id": report_run_id,
             "profile": reports.PROFILE,
             "content_kind": "cards",
             "content_sha256": digest,
-            "execution_id": kwargs["execution_id"],
+            "execution_id": execution_id,
             "delivery_confirmed": False,
             "status": "pending",
             "targets": ["feishu:chat:oc_af"],
             "created": True,
         }
 
-    async def _fake_status(**kwargs: Any) -> dict[str, Any]:
+    async def _fake_status(
+        *,
+        user_id: str,
+        workspace_id: str,
+        thread_id: str,
+        run_id: str,
+        automation_id: str,
+        execution_id: str,
+        report_run_id: str,
+        conn: Any = None,
+        continues_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        del user_id, workspace_id, thread_id, run_id, automation_id, execution_id, report_run_id, conn, continues_run_id
         if not stored:
-            return {
-                "ok": True,
-                "action": "status",
-                "found": False,
-                "delivery_confirmed": False,
-            }
+            return {"ok": True, "action": "status", "found": False, "delivery_confirmed": False}
         return {
             "ok": True,
             "action": "status",
@@ -1254,23 +1130,12 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
             "targets": ["feishu:chat:oc_af"],
         }
 
-    monkeypatch.setattr(
-        auto_tools,
-        "submit_automation_report",
-        create_autospec(submit_automation_report, side_effect=_fake_submit),
-    )
-    monkeypatch.setattr(
-        auto_tools,
-        "read_automation_report_status",
-        create_autospec(read_automation_report_status, side_effect=_fake_status),
-    )
+    monkeypatch.setattr(auto_tools, "submit_automation_report", create_autospec(submit_automation_report, side_effect=_fake_submit))
+    monkeypatch.setattr(auto_tools, "read_automation_report_status", create_autospec(read_automation_report_status, side_effect=_fake_status))
     monkeypatch.setattr(
         auto_tools,
         "dispatch_automation_report",
-        create_autospec(
-            dispatch_automation_report,
-            return_value={"ok": True, "delivery_confirmed": True, "status": "sent"},
-        ),
+        create_autospec(dispatch_automation_report, return_value={"ok": True, "delivery_confirmed": True, "status": "sent"}),
     )
     monkeypatch.setattr(
         auto_tools,
@@ -1278,7 +1143,7 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
         create_autospec(auto_tools.is_automation_execution_account_allowed, return_value=True),
     )
 
-    out = json.loads(await af_tools._finish("submit", _config(), saved_stub))
+    out = json.loads(await report_tools._finish("submit", _config(), saved_stub))
     assert out["ok"] is True
     assert out["status"] == "sent"
     assert out["delivery_confirmed"] is True
@@ -1289,18 +1154,13 @@ async def test_ai_finance_finish_confirms_sent_when_card_contains_inline_code_nu
 async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_digest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Oversized legacy card status checks digest against split cards via report_card_sender."""
     from src.dalton.channels.feishu import FeishuCardSender
-    from src.dalton.database.automation_reports import report_card_sender
 
     filler_lines = [
-        f"{idx}. 补充跟踪条目：AI 金融大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
+        f"{idx}. 补充跟踪条目：AI 新闻与大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
         for idx in range(1, 280)
     ]
-    oversized_md = MARKDOWN.replace(
-        "### 来源说明",
-        "#### 补充产业细节（折叠）\n" + "\n".join(filler_lines) + "\n\n### 来源说明",
-    )
+    oversized_md = MARKDOWN.replace("### 来源说明", "\n".join(filler_lines) + "\n\n### 来源说明")
     oversized_single = reports.render_daily_card(oversized_md, DATE)
     legacy_sha = reports.card_content_sha256([oversized_single])
     saved_stub = {
@@ -1314,7 +1174,6 @@ async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_d
         "cards": [oversized_single],
     }
 
-    # Reading/splitting saved legacy cards works even when the channel send switch is off.
     monkeypatch.setenv("DALTON_CAP_CHANNEL_FEISHU", "false")
     split_cards = report_tools._cards_to_submit(saved_stub)
     assert len(split_cards) >= 2
@@ -1343,10 +1202,17 @@ async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_d
             "delivery_confirmed": True,
         },
     ]
-    call_report_mock = create_autospec(
-        report_tools._call_report,
-        side_effect=lambda **_kwargs: status_responses.pop(0),
-    )
+
+    async def _pop_status(
+        *,
+        action: str,
+        report_run_id: str,
+        config: dict[str, Any],
+    ) -> dict[str, Any]:
+        del action, report_run_id, config
+        return status_responses.pop(0)
+
+    call_report_mock = create_autospec(report_tools._call_report, side_effect=_pop_status)
     monkeypatch.setattr(report_tools, "_call_report", call_report_mock)
 
     unmatched = json.loads(await report_tools._finish("status", _config(), saved_stub))
@@ -1364,15 +1230,10 @@ async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_d
     assert confirmed["content_sha256"] == legacy_sha
     assert call_report_mock.await_count == 2
 
-    # Sender split failure surfaces the sender's error code without touching delivery.
     failing_sender = create_autospec(FeishuCardSender, instance=True)
     failing_sender.fits_one_message.return_value = False
     failing_sender.split_card.return_value = ([], "card_limit_exceeded")
-    monkeypatch.setattr(
-        report_tools,
-        "report_card_sender",
-        create_autospec(report_card_sender, return_value=failing_sender),
-    )
+    monkeypatch.setattr(report_tools, "report_card_sender", create_autospec(report_card_sender, return_value=failing_sender))
     split_failed = json.loads(await report_tools._finish("status", _config(), saved_stub))
     assert split_failed["ok"] is False
     assert split_failed["delivery_confirmed"] is False
@@ -1380,12 +1241,7 @@ async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_d
     assert "status" not in split_failed
     assert call_report_mock.await_count == 2
 
-    # Missing report card sender is handled the same way as an unsplittable card.
-    monkeypatch.setattr(
-        report_tools,
-        "report_card_sender",
-        create_autospec(report_card_sender, return_value=None),
-    )
+    monkeypatch.setattr(report_tools, "report_card_sender", create_autospec(report_card_sender, return_value=None))
     no_sender = json.loads(await report_tools._finish("status", _config(), saved_stub))
     assert no_sender["ok"] is False
     assert no_sender["delivery_confirmed"] is False
@@ -1397,16 +1253,13 @@ async def test_ai_finance_oversized_legacy_card_status_uses_report_card_sender_d
 def test_ai_finance_mixed_batch_sends_every_card_through_the_splitter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A batch with one oversized card splits every card in order, small ones included (same bytes as before the channel move)."""
     from src.dalton.channels.feishu.cards import split_feishu_card_to_chunks
 
     filler = "\n".join(
-        f"{idx}. 补充跟踪条目：AI 金融大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
+        f"{idx}. 补充跟踪条目：AI 新闻与大模型推理成本下降、云厂资本开支上行与风控系统改造分析详情。"
         for idx in range(1, 280)
     )
-    oversized_md = MARKDOWN.replace(
-        "### 来源说明", "#### 补充产业细节（折叠）\n" + filler + "\n\n### 来源说明"
-    )
+    oversized_md = MARKDOWN.replace("### 来源说明", filler + "\n\n### 来源说明")
     small = reports.render_daily_card(MARKDOWN, DATE)
     big = reports.render_daily_card(oversized_md, DATE)
     saved = {"batch_id": DATE, "card": small, "cards": [small, big]}
@@ -1417,9 +1270,7 @@ def test_ai_finance_mixed_batch_sends_every_card_through_the_splitter(
     monkeypatch.setattr(type(sender), "split_card", spy)
 
     got = report_tools._cards_to_submit(saved)
-
     assert [call.args[1] for call in spy.call_args_list] == [small, big]
-
     expected = [*split_feishu_card_to_chunks(small), *split_feishu_card_to_chunks(big)]
     assert report_tools._official_hash(got) == report_tools._official_hash(expected)
     assert len(got) >= 3

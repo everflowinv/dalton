@@ -494,6 +494,6 @@ def test_ai_finance_reports_uses_single_source_render_card() -> None:
 
     batch_date = "2026-12-17"
     title = ai_mod.CARD_TITLE.format(date=batch_date)
-    md = "# AI 金融日报\n> 2026-12-17\n\n导语保留验证。\n\n## 核心动态\n- 条目一\n\n## 来源\n公开资料"
+    md = "# AI 新闻日报\n> 2026-12-17\n\n导语保留验证。\n\n## 核心动态\n- 条目一\n\n## 来源\n公开资料"
     assert ai_mod.render_daily_card(md, batch_date) == markdown_to_card_elements(md, title)
     assert ai_mod.render_daily_cards(md, batch_date) == markdown_to_card_chunks(md, title)

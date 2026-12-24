@@ -79,9 +79,9 @@ def create_ai_finance_report_tools() -> list[BaseTool]:
         *,
         config: RunnableConfig,
     ) -> str:
-        """Save this run's AI-finance daily and finish its broadcast state, or read that progress.
+        """Save this run's AI News Daily and finish its broadcast news_seen state, or read that progress.
 
-        Use it after the signal bundle for this batch is ingested. submit sends the saved card. status only reads. finalize records news and GitHub seen after delivery is confirmed. A path, recipient, credential, model, or sent flag is refused. One batch keeps one daily.
+        Use it after the earnings signal bundle is ingested, or directly for a pure-news daily when the earnings scan failed. submit sends the saved card. status only reads. finalize records news seen after delivery is confirmed. A path, recipient, credential, model, or sent flag is refused. One batch keeps one daily.
 
         Args:
             action: submit, status, or finalize.
@@ -92,7 +92,7 @@ def create_ai_finance_report_tools() -> list[BaseTool]:
         Returns:
             JSON with delivery_confirmed and seen_status, and no card, markdown, or path.
 
-        Reply with exactly CRON_RECOVERED_OK when marker is CRON_RECOVERED_OK. delivery_confirmed false, pending, unknown, failed, partial, and in_flight are not sent. finalize is the only action that records seen, and only after the saved card is confirmed sent.
+        Reply with exactly CRON_RECOVERED_OK when marker is CRON_RECOVERED_OK. delivery_confirmed false, pending, unknown, failed, partial, and in_flight are not sent. finalize is the only action that records news seen, and only after the saved card is confirmed sent.
         """
         parsed, refused = _parse_call(action, batch_id, markdown, news_events)
         if refused is not None:
@@ -595,7 +595,7 @@ def _authorization_failure(action: str, authorized: object) -> str | None:
             message = _safe_text(authorized.get("error")) or message
         return _refuse(action, code, message)
     if authorized.get("profile") != PROFILE:
-        return _refuse(action, "profile_mismatch", "This automation profile is not ai-finance-daily.")
+        return _refuse(action, "profile_mismatch", "This automation profile is not allowed for this action.")
     return None
 
 
@@ -620,25 +620,6 @@ _VIOLATION_UNC = re.compile(r"\\\\[^\s,，。;]*")
 _VIOLATION_TILDE = re.compile(r"~[/\\][^\s,，。;]*")
 _VIOLATION_ABSOLUTE = re.compile(r"(?<![\w.-])/(?:[^\s,，。;\\])+")
 _VIOLATION_SLASH_RUN = re.compile(r"[^\s,，。;]*[/\\][^\s,，。;]*")
-_VIOLATION_EDGE = "([{\"'.,:;)]}"
-
-
-def _violation_repo(token: str) -> bool:
-    if len(token) > 201 or token.count("/") != 1 or "\\" in token:
-        return False
-    owner, repo = token.split("/", 1)
-    if owner in {".", ".."} or repo in {".", ".."}:
-        return False
-    if not re.fullmatch(r"[\w.-]{1,100}", owner) or not re.fullmatch(r"[\w.-]{1,100}", repo):
-        return False
-    return bool(re.search(r"[A-Za-z0-9]", owner) and re.search(r"[A-Za-z0-9]", repo))
-
-
-def _keep_violation_repo(match: re.Match[str]) -> str:
-    token = match.group(0).strip(_VIOLATION_EDGE)
-    if _violation_repo(token):
-        return token
-    return " "
 
 
 def _clip_violation(text: str) -> str:
@@ -651,13 +632,13 @@ def _clip_violation(text: str) -> str:
 
 
 def _violation_residue_unsafe(text: str) -> bool:
-    if "~/" in text or "~\\" in text or _VIOLATION_CREDENTIAL.search(text):
-        return True
-    residue = _VIOLATION_SLASH_RUN.sub(
-        lambda match: " " if _violation_repo(match.group(0).strip(_VIOLATION_EDGE)) else match.group(0),
-        text,
+    return (
+        "~/" in text
+        or "~\\" in text
+        or "/" in text
+        or "\\" in text
+        or bool(_VIOLATION_CREDENTIAL.search(text))
     )
-    return "/" in residue or "\\" in residue
 
 
 def _public_violation(text: str) -> str:
@@ -667,10 +648,8 @@ def _public_violation(text: str) -> str:
     cleaned = _VIOLATION_UNC.sub(" ", cleaned)
     cleaned = _VIOLATION_TILDE.sub(" ", cleaned)
     cleaned = _VIOLATION_ABSOLUTE.sub(" ", cleaned)
-    cleaned = _VIOLATION_SLASH_RUN.sub(_keep_violation_repo, cleaned)
+    cleaned = _VIOLATION_SLASH_RUN.sub(" ", cleaned)
     cleaned = _clip_violation(re.sub(r"\s+", " ", cleaned).strip())
-    cleaned = _VIOLATION_SLASH_RUN.sub(_keep_violation_repo, cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) > 180:
         cleaned = _clip_violation(cleaned)
     if not cleaned or _violation_residue_unsafe(cleaned):

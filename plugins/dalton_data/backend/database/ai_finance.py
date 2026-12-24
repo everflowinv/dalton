@@ -1,4 +1,4 @@
-"""Authorize a running ai-finance-daily execution to prepare and read its batch.
+"""Authorize a running automation execution for AI-finance batch and signal actions.
 
 The caller is the server identity. A report profile on the task is necessary
 and not sufficient: the locked execution must belong to that same owner,
@@ -46,8 +46,8 @@ _MESSAGES = {
     "thread_mismatch": "Server run identity does not match this execution.",
     "run_mismatch": "Server run identity does not match this execution.",
     "execution_not_running": "This automation execution is not running.",
-    "profile_invalid": "This automation has no ai-finance-daily report profile.",
-    "profile_mismatch": "This automation profile is not ai-finance-daily.",
+    "profile_invalid": "This automation has no valid report profile.",
+    "profile_mismatch": "This automation profile is not allowed for this action.",
     "execution_not_started": "This automation execution has no started time.",
     "execution_clock_invalid": "This automation execution has no usable schedule clock.",
 }
@@ -77,14 +77,17 @@ async def authorize_ai_finance_execution(
     run_id: str,
     automation_id: str,
     execution_id: str,
+    allowed_profiles: frozenset[str] | None = None,
     conn: Any = None,
 ) -> dict[str, Any]:
-    """Return ``ok`` only for this running ai-finance-daily execution.
+    """Return ``ok`` only for this running automation execution matching *allowed_profiles*.
 
+    When *allowed_profiles* is omitted, only ``ai-finance-daily`` is allowed.
     Malformed ids are refused before any UUID cast. ``scheduled_at`` and
     ``started_at`` come from the locked execution row. The transaction ends
     before this function returns.
     """
+    permitted = frozenset({PROFILE}) if allowed_profiles is None else allowed_profiles
     identity = _clean_identity(
         user_id=user_id,
         workspace_id=workspace_id,
@@ -126,7 +129,8 @@ async def authorize_ai_finance_execution(
                         ).strip(),
                     }
                 else:
-                    if parsed.get("profile") != PROFILE:
+                    matched_profile = parsed.get("profile")
+                    if not isinstance(matched_profile, str) or matched_profile not in permitted:
                         return _deny("profile_mismatch")
                     automation_id_text = str(row.get("automation_id") or "").strip()
                     if not _UUID_RE.fullmatch(automation_id_text):
@@ -147,7 +151,7 @@ async def authorize_ai_finance_execution(
                     return {
                         "ok": True,
                         "code": "ok",
-                        "profile": PROFILE,
+                        "profile": matched_profile,
                         "scheduled_at": scheduled_at.isoformat(),
                         "started_at": started_at.isoformat(),
                     }

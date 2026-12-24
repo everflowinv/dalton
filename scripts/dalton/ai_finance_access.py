@@ -26,14 +26,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 try:
-    from scripts.dalton.ai_finance.ai_finance_github_momentum import resolve_explicit_path
-    from scripts.dalton.ai_finance.ai_finance_github_trending import collect_trending
+    from scripts.dalton.ai_finance.ai_finance_signal_memory import resolve_explicit_path
     from scripts.dalton.ai_finance.batch_retrieval import ConfirmedRetrievalFailure
     from scripts.dalton.ai_finance.prepare import PrepareError, prepare_batch
 except ImportError:
     # The script directory is sys.path[0]. Collectors live in the ai_finance package.
-    from ai_finance.ai_finance_github_momentum import resolve_explicit_path
-    from ai_finance.ai_finance_github_trending import collect_trending
+    from ai_finance.ai_finance_signal_memory import resolve_explicit_path
     from ai_finance.batch_retrieval import ConfirmedRetrievalFailure
     from ai_finance.prepare import PrepareError, prepare_batch
 
@@ -46,7 +44,7 @@ MAX_RESPONSE_BYTES = 128 * 1024
 _CONFIG_MAX_BYTES = 64 * 1024
 _CLOCK_MAX_BYTES = 64 * 1024
 _ALLOWED_OPERATIONS = frozenset({"auth_status", "search_library", "get_document"})
-_RESOURCE_ORDER = ("manifest", "github", "earnings", "candidate", "news_seen")
+_RESOURCE_ORDER = ("manifest", "earnings", "candidate", "news_seen")
 _RESOURCES = frozenset(_RESOURCE_ORDER)
 _NEWS_SEEN_FILE = "news_seen.json"
 _NEWS_SEEN_RECORD = "news_seen_record.json"
@@ -74,14 +72,12 @@ _READ_KEYS = frozenset({
     "max_chars",
 })
 _ARTIFACTS = {
-    "github": ("github_candidates.json", "github_candidates", "github"),
     "earnings": ("earnings_scan.json", "earnings_scan", "earnings"),
 }
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _CLOCK_THREAD = threading.Lock()
-_OBSERVATION_THREAD = threading.Lock()
 _MESSAGES = {
     "not_configured": "AI-finance prepare is not configured.",
     "config_invalid": "AI-finance config is invalid.",
@@ -94,7 +90,7 @@ _MESSAGES = {
     "clock_disagreement": "The execution clocks do not share one Hong Kong business date.",
     "clock_inconsistent": "The saved batch clock could not be read.",
     "owner_mismatch": "This batch belongs to another owner.",
-    "profile_mismatch": "This batch profile is not ai-finance-daily.",
+    "profile_mismatch": "This automation profile is not allowed for this action.",
     "not_allowed": "This account cannot read the prepared batch.",
     "prepare_rejected": "The AI-finance batch could not be prepared.",
     "prepare_failed": "The AI-finance batch could not be prepared.",
@@ -106,7 +102,9 @@ _MESSAGES = {
     "not_regular": "The prepared file is not a regular file.",
     "source_oversize": "The prepared batch exceeds the read bound.",
     "invalid_batch": "batch_id must be a real YYYY-MM-DD business date.",
-    "invalid_resource": "resource must be manifest, github, earnings, candidate, or news_seen.",
+    "invalid_resource": "resource must be manifest, earnings, candidate, or news_seen.",
+    "legacy_batch_format": "This batch was created before the daily news-only change.",
+    "earnings_unavailable": "Earnings scan failed; proceed with news only.",
     "news_seen_uncommitted": "This batch has no frozen news history.",
     "news_seen_invalid": "The news history is not a valid hash map.",
     "invalid_doc_id": "doc_id is only accepted for a manifest candidate.",
@@ -505,14 +503,14 @@ def prepare_ai_finance_batch(
     execution_id: str,
     owner_user_id: str,
     transport: Any,
-    github_collector: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     earnings_collector: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Freeze the first execution instant for the Hong Kong date, then prepare that batch.
 
     A later execution for the same date passes the saved instant into
-    ``prepare_batch``. The GitHub observation pool write is serialized across
-    batch ids. Completed stages stay on the core reuse path.
+    ``prepare_batch``. Completed stages stay on the core reuse path. When the
+    earnings scan fails (without batch inconsistency), prepare returns ok with
+    ``manifest_ready: false`` so the daily news report can still proceed.
     """
     configured = configured_owner_user_id()
     owner = _canonical_uuid(owner_user_id)
@@ -544,14 +542,12 @@ def prepare_ai_finance_batch(
     )
     if problem or frozen is None:
         return _error(problem or "clock_inconsistent")
-    collector = github_collector or _locked_github(root)
     try:
         result = prepare_batch(
             state_root=root,
             batch_id=batch_id,
             started_at=frozen,
             transport=transport,
-            github_collector=collector,
             earnings_collector=earnings_collector,
         )
     except PrepareError:
@@ -627,7 +623,15 @@ def _public_prepare(root: Path, result: object, *, recovered: bool) -> dict[str,
         and batch_id is not None
         and started is not None
         and window is not None
-        and stages == {"github": "complete", "earnings": "complete"}
+        and stages == {"earnings": "complete"}
+    )
+    degraded = (
+        not ready
+        and result.get("inconsistent") is not True
+        and batch_id is not None
+        and started is not None
+        and window is not None
+        and stages == {"earnings": "failed"}
     )
     if ready:
         try:
@@ -643,12 +647,15 @@ def _public_prepare(root: Path, result: object, *, recovered: bool) -> dict[str,
             payload["inconsistent"] = True
             payload["manifest_ready"] = False
             payload["candidate_doc_ids"] = []
+    elif degraded:
+        payload["ok"] = True
+        payload["code"] = "earnings_unavailable"
+        payload["manifest_ready"] = False
+        payload["candidate_doc_ids"] = []
     else:
         code = errors[0] if errors else ("inconsistent" if payload["inconsistent"] else "prepare_failed")
         payload["code"] = code
         payload["error"] = _message(code) if code in _MESSAGES else "The AI-finance batch was not prepared."
-        if code not in _MESSAGES:
-            payload["error"] = "The AI-finance batch was not prepared."
     return payload
 
 
@@ -672,25 +679,18 @@ def _public_window(value: object) -> dict[str, Any] | None:
 
 
 def _public_stages(value: object) -> dict[str, str] | None:
-    if not isinstance(value, dict) or set(value) != {"github", "earnings"}:
+    if not isinstance(value, dict) or set(value) != {"earnings"}:
         return None
-    stages: dict[str, str] = {}
-    for name in ("github", "earnings"):
-        status = value.get(name)
-        if not isinstance(status, str) or status not in _STAGE_STATUS:
-            return None
-        stages[name] = status
-    return stages
+    status = value.get("earnings")
+    if not isinstance(status, str) or status not in _STAGE_STATUS:
+        return None
+    return {"earnings": status}
 
 
 def _public_reused(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
-    kept: list[str] = []
-    for item in value:
-        if item in {"github", "earnings"} and item not in kept:
-            kept.append(item)
-    return kept
+    return ["earnings"] if "earnings" in value else []
 
 
 def _public_errors(value: object) -> list[str]:
@@ -937,24 +937,6 @@ def _read_clock(path: Path, batch_id: str) -> tuple[dict[str, Any] | None, str |
     }, None
 
 
-def _locked_github(state_root: Path) -> Callable[[dict[str, Any]], dict[str, Any]]:
-    def collect(request: dict[str, Any]) -> dict[str, Any]:
-        with _flock(state_root / "locks" / "github-observation.lock", _OBSERVATION_THREAD):
-            return collect_trending(
-                limit=request["limit"],
-                verify_limit=request["verify_limit"],
-                state_file=request["state_file"],
-                seen_file=request["seen_file"],
-                output=None,
-                upstream_window_hours=request["upstream_window_hours"],
-                min_cluster_repos=request["min_cluster_repos"],
-                update_state_file=True,
-                now=request["now"],
-            )
-
-    return collect
-
-
 def _resource_bytes(
     root: Path,
     clock: Mapping[str, Any],
@@ -962,10 +944,16 @@ def _resource_bytes(
     doc_id: str | None,
 ) -> tuple[bytes, str]:
     batch_id = str(clock["batch_id"])
-    metadata, manifest, batch_dir = _load_verified_batch(root, batch_id, clock["started_at"])
     if resource == "news_seen":
+        batches = root / "batches"
+        _require_real_dir(batches)
+        batch_dir = batches / batch_id
+        _require_real_dir(batch_dir)
+        if batch_dir.parent != batches:
+            raise AccessError("path_escape")
         raw = _durable_news_seen(batch_dir, batch_id, str(clock["owner_user_id"]), clock["started_at"])
         return raw, hashlib.sha256(raw).hexdigest()
+    metadata, manifest, batch_dir = _load_verified_batch(root, batch_id, clock["started_at"])
     if resource == "manifest":
         raw = _read_named(batch_dir, "manifest.json")
         digest = hashlib.sha256(raw).hexdigest()
@@ -1045,6 +1033,8 @@ def _load_verified_batch(
     metadata = _load_json(batch_dir / "metadata.json")
     if metadata.get("schema") != 1 or metadata.get("batch_id") != batch_id:
         raise AccessError("hash_mismatch")
+    if isinstance(metadata.get("stages"), dict) and "github" in metadata["stages"]:
+        raise AccessError("legacy_batch_format")
     frozen = _parse_instant(metadata.get("started_at"))
     if frozen is None or frozen.astimezone(timezone.utc) != started_at.astimezone(timezone.utc):
         raise AccessError("clock_inconsistent")

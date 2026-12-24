@@ -55,12 +55,12 @@ describe('report profile catalog', () => {
       'richard-coverage-weekly',
       'earnings-calendar-sync',
     ]);
-    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI + 金融日报');
+    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI 新闻日报');
     expect(formatReportProfileLabel('general-card-report')).toBe('通用卡片报告');
     await act(async () => {
       await i18n.changeLanguage('en-US');
     });
-    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI + Finance Daily');
+    expect(formatReportProfileLabel('ai-finance-daily')).toBe('AI News Daily');
 
     expect(
       isIndustryWeeklyAutomation({ name: 'x', instruction: '按 dalton-bdc-analyst 执行', metadata: {} }),
