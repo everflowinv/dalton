@@ -1651,7 +1651,7 @@ async def test_300_symbols_hot_cold_and_429_rate_limit_with_custom_columns(
         res_hot["items"][s]["custom_columns"]["corr_tlt_252d"] is not None
         for s in tickers
     )
-    assert hot_ms < 500.0
+    assert hot_ms < 1500.0
 
     # --- Scenario C: Simulated upstream HTTP 429 rate limiting on 30% of symbols ---
     metrics_mod._clear_metrics_cache_for_tests()

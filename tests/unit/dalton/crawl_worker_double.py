@@ -197,6 +197,14 @@ def main() -> None:
             reply = _page_reply(HTML_BODY, "text/html; charset=utf-8")
         elif url.startswith("https://pdf.test/"):
             reply = _page_reply(PDF_BODY, "application/pdf", title="")
+        elif url.startswith("https://timed.test/"):
+            reply = _page_reply(HTML_BODY, "text/html; charset=utf-8")
+            reply["timings"] = {
+                "import_ms": 12.0,
+                "launch_ms": 35.0,
+                "fetch_ms": 57.0,
+                "close_ms": 9.0,
+            }
         elif url.startswith("https://fail.test/"):
             reply = {
                 "ok": False,

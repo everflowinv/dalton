@@ -646,3 +646,136 @@ class TestCrawlRunnerParseReply:
         parsed = _parse_reply(stdout, returncode=0)
         assert parsed["ok"] is True
         assert parsed["page"]["title"] == "Line\u2028Separator and\u2029Paragraph"
+
+
+class TestCrawlServiceTimings:
+    @pytest.mark.asyncio
+    async def test_fetch_done_log_includes_queue_and_stage_timings(
+        self, app, caplog
+    ) -> None:
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="src.dalton.crawl_service.app"):
+            resp = await _post(app, "https://timed.test/article")
+        assert resp.status_code == 200
+        assert set(resp.json()) == {
+            "status",
+            "url",
+            "encoding",
+            "headers",
+            "body_b64",
+            "title",
+        }
+        done_logs = [
+            r.getMessage()
+            for r in caplog.records
+            if "crawl fetch done:" in r.getMessage()
+        ]
+        assert len(done_logs) == 1
+        msg = done_logs[0]
+        for token in (
+            "queue_ms=",
+            "elapsed_ms=",
+            "import_ms=12",
+            "launch_ms=35",
+            "fetch_ms=57",
+            "close_ms=9",
+        ):
+            assert token in msg, f"missing {token!r} in {msg!r}"
+
+    @pytest.mark.asyncio
+    async def test_timeout_log_includes_queue_and_total_elapsed(
+        self, monkeypatch, tmp_path, caplog
+    ) -> None:
+        import logging
+
+        monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
+        monkeypatch.setenv("CRAWL_DOUBLE_MARK", str(tmp_path / "marks.jsonl"))
+        monkeypatch.setenv("CRAWL_DOUBLE_PIDS", str(tmp_path / "pids.json"))
+        app = create_app(
+            worker_cmd=WORKER_DOUBLE, browser_concurrency=1, wait_margin_s=0.5
+        )
+        with caplog.at_level(logging.WARNING, logger="src.dalton.crawl_service.app"):
+            resp = await _post(app, "https://hang.test/ingroup", timeout_ms=1000)
+        assert resp.status_code == 504
+        timeout_logs = [
+            r.getMessage()
+            for r in caplog.records
+            if "crawl fetch budget exceeded" in r.getMessage()
+        ]
+        assert len(timeout_logs) == 1
+        assert "queue_ms=" in timeout_logs[0]
+        assert "elapsed_ms=" in timeout_logs[0]
+        assert "launch_ms=" not in timeout_logs[0]
+
+    @pytest.mark.asyncio
+    async def test_worker_records_stage_timings_without_changing_page(
+        self, monkeypatch
+    ) -> None:
+        import contextlib
+        from unittest.mock import create_autospec
+
+        from scrapling.engines._browsers._controllers import AsyncDynamicSession
+
+        from mcp_servers import _browser
+        from src.dalton.crawl_service import worker as crawl_worker
+        from src.tools.web.inhouse import egress_proxy as egress_mod
+        from src.utils import egress_guard
+
+        class _FakePage:
+            status = 200
+            url = "https://example.com/"
+            encoding = "utf-8"
+            headers = {"content-type": "text/html"}
+            body = b"<html><title>Hi</title></html>"
+
+            def css(self, _sel: str):
+                class _Found:
+                    def get(self_inner):
+                        return "Hi"
+
+                return _Found()
+
+        session = create_autospec(AsyncDynamicSession, instance=True)
+        session.fetch.return_value = _FakePage()
+        session.playwright = None
+
+        proxy = create_autospec(egress_mod.EgressProxy, instance=True)
+        proxy.url = None
+        proxy.refusal = None
+
+        @contextlib.asynccontextmanager
+        async def _open_proxy():
+            yield proxy
+
+        async def _noop_pin(_url: str, require_https: bool = False) -> None:
+            return None
+
+        monkeypatch.setattr(
+            egress_guard,
+            "pin_public_url",
+            create_autospec(egress_guard.pin_public_url, side_effect=_noop_pin),
+        )
+        monkeypatch.setattr(
+            egress_mod,
+            "egress_proxy",
+            create_autospec(egress_mod.egress_proxy, side_effect=_open_proxy),
+        )
+        monkeypatch.setattr(
+            _browser,
+            "make_session",
+            create_autospec(_browser.make_session, return_value=session),
+        )
+
+        reply = await crawl_worker._fetch(
+            {"url": "https://example.com/", "tier": "browser", "timeout_ms": 5000}
+        )
+        assert reply["ok"] is True
+        assert set(reply["page"]) == set(crawl_worker.PAGE_FIELDS)
+        assert set(reply["timings"]) == {
+            "import_ms",
+            "launch_ms",
+            "fetch_ms",
+            "close_ms",
+        }
+        assert all(isinstance(v, float) and v >= 0 for v in reply["timings"].values())

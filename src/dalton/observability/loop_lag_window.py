@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
+import gc
 import os
 import time
 from typing import Any
@@ -19,11 +20,59 @@ OVER_THRESHOLD_MS = 300.0
 _WINDOW_SHORT_S = 5.0
 _WINDOW_LONG_S = 60.0
 _MAX_SETTLE_WINDOWS = 64
+_MAX_GC_WINDOWS = 128
+# Shorter passes run many times a second; keeping them would push the long one
+# that caused a stall out of the bounded record.
+_MIN_GC_PASS_S = 0.005
 
 # Per-worker diagnostics-only state: immutable tuple of (start_monotonic,
 # end_monotonic_or_none) for recent heap_settle passes. Replaced atomically so
 # snapshot/watchdog reads from other threads stay consistent without a lock.
 _settle_windows: tuple[tuple[float, float | None], ...] = ()
+
+# Per-worker diagnostics-only GC pause records: (start_monotonic, end_monotonic,
+# generation), replaced whole like ``_settle_windows`` so a pass that ends
+# during a read cannot disturb it, plus the pass still running.
+_gc_windows: tuple[tuple[float, float, int], ...] = ()
+_gc_in_flight: tuple[float, int] | None = None
+
+
+def _gc_callback(phase: str, info: dict[str, Any]) -> None:
+    """Record GC collection generation and start/end monotonic times.
+
+    Strictly minimal: reads clock and writes memory only; never logs,
+    allocates large objects, or raises.
+    """
+    global _gc_in_flight, _gc_windows
+    try:
+        now = time.monotonic()
+        gen = int(info.get("generation", -1))
+        if phase == "start":
+            _gc_in_flight = (now, gen)
+        elif phase == "stop":
+            active = _gc_in_flight
+            _gc_in_flight = None
+            if active is not None and now - active[0] >= _MIN_GC_PASS_S:
+                _gc_windows = (*_gc_windows, (active[0], now, gen))[-_MAX_GC_WINDOWS:]
+    except Exception:
+        pass
+
+
+def register_gc_callback() -> None:
+    """Register ``_gc_callback`` once in ``gc.callbacks``."""
+    if _gc_callback not in gc.callbacks:
+        gc.callbacks.append(_gc_callback)
+
+
+def unregister_gc_callback() -> None:
+    """Remove ``_gc_callback`` from ``gc.callbacks`` and clear active state."""
+    global _gc_in_flight
+    while True:
+        try:
+            gc.callbacks.remove(_gc_callback)
+        except ValueError:
+            break
+    _gc_in_flight = None
 
 
 @contextmanager
@@ -50,14 +99,12 @@ def heap_settle_window() -> Iterator[None]:
         )[-_MAX_SETTLE_WINDOWS:]
 
 
-def settle_overlap_s(interval_start: float, interval_end: float) -> float:
-    """Return total seconds within ``[interval_start, interval_end]`` covered by settle windows."""
-    start = float(interval_start)
-    end = float(interval_end)
-    if end <= start:
-        return 0.0
-    windows = _settle_windows
-    if not windows:
+def _merged_overlap_s(
+    windows: list[tuple[float, float | None]],
+    start: float,
+    end: float,
+) -> float:
+    if end <= start or not windows:
         return 0.0
     clipped: list[tuple[float, float]] = []
     for ws, we in windows:
@@ -84,23 +131,59 @@ def settle_overlap_s(interval_start: float, interval_end: float) -> float:
     return total
 
 
+def settle_overlap_s(interval_start: float, interval_end: float) -> float:
+    """Return total seconds within ``[interval_start, interval_end]`` covered by settle windows."""
+    return _merged_overlap_s(
+        list(_settle_windows), float(interval_start), float(interval_end)
+    )
+
+
+def gc_overlap_excluding_settle_s(
+    interval_start: float, interval_end: float
+) -> float:
+    """Return GC pause seconds within ``[interval_start, interval_end]`` not covered by settle windows."""
+    start = float(interval_start)
+    end = float(interval_end)
+    if end <= start:
+        return 0.0
+    active = _gc_in_flight
+    gc_entries: list[tuple[float, float | None]] = [
+        (gs, ge) for gs, ge, _gen in _gc_windows
+    ]
+    if active is not None:
+        gc_entries.append((active[0], None))
+    if not gc_entries:
+        return 0.0
+    settle_entries = list(_settle_windows)
+    settle_s = _merged_overlap_s(settle_entries, start, end)
+    if settle_s <= 0.0:
+        return _merged_overlap_s(gc_entries, start, end)
+    union_s = _merged_overlap_s([*settle_entries, *gc_entries], start, end)
+    return max(0.0, union_s - settle_s)
+
+
 def stall_note(
     lag_ms: float,
     *,
     stall_threshold_s: float,
     watchdog_enabled: bool,
     settle_ms: float = 0.0,
+    gc_ms: float = 0.0,
 ) -> str:
-    """Return the stall warning suffix explaining stack capture and heap-settle overlap."""
+    """Return the stall warning suffix explaining stack capture, heap-settle, and GC overlap."""
     if not watchdog_enabled:
         note = "；看门狗未启用，未采集栈"
     elif lag_ms < stall_threshold_s * 1000.0:
         note = f"；低于栈阈值 {stall_threshold_s:.1f} s，未采集"
     else:
         note = "；达到栈阈值，全线程栈由看门狗线程另行输出"
+    prefix = ""
     if settle_ms > 0.0:
-        note = "；内存整理" + note
-    return note
+        prefix += "；内存整理"
+    gc_ms_rounded = round(gc_ms)
+    if gc_ms_rounded >= 1:
+        prefix += f"；对象回收 {gc_ms_rounded} ms"
+    return prefix + note
 
 
 def resolve_stall_threshold_s(
@@ -132,6 +215,13 @@ class LoopLagRingWindow:
         cap = max(16, int(maxlen))
         self._samples: deque[tuple[float, float]] = deque(maxlen=cap)
         self._settle_samples: deque[tuple[float, float]] = deque(maxlen=cap)
+        self.last_gc_ms: float = 0.0
+
+    def start(self) -> None:
+        register_gc_callback()
+
+    def stop(self) -> None:
+        unregister_gc_callback()
 
     def record(
         self,
@@ -144,6 +234,8 @@ class LoopLagRingWindow:
         """Append one lag sample, deducting overlap with ``heap_settle`` windows.
 
         Returns the deducted settle pause in milliseconds (0.0 when no overlap).
+        GC pause outside ``heap_settle`` windows is stored on ``self.last_gc_ms``
+        for warning annotation without deducting real GC stalls from lag metrics.
         """
         ts = (
             float(actual_wake)
@@ -152,12 +244,16 @@ class LoopLagRingWindow:
         )
         raw_ms = max(0.0, float(lag_ms))
         if expected_wake is not None:
-            overlap_ms = settle_overlap_s(float(expected_wake), ts) * 1000.0
+            exp = float(expected_wake)
+            overlap_ms = settle_overlap_s(exp, ts) * 1000.0
             settle_ms = min(raw_ms, overlap_ms)
             residual_ms = max(0.0, raw_ms - settle_ms)
+            gc_only_ms = gc_overlap_excluding_settle_s(exp, ts) * 1000.0
+            self.last_gc_ms = min(residual_ms, gc_only_ms)
         else:
             settle_ms = 0.0
             residual_ms = raw_ms
+            self.last_gc_ms = 0.0
         if settle_ms > 0.0:
             self._settle_samples.append((ts, settle_ms))
         self._samples.append((ts, residual_ms))

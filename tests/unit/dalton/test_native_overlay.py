@@ -2534,6 +2534,45 @@ def test_agent_config_dalton_merged_fallback_order(monkeypatch):
     ]
 
 
+def test_agent_config_dalton_docker_resource_tiers_and_sizing(monkeypatch):
+    """Merged Dalton docker config raises standard code slots to 2 without changing container sizing."""
+    from harness.agent.tools.code_admission import code_slots_for_tier
+    from harness.config.core import DockerConfig, _default_resource_tiers
+    from harness.config.file_utils import load_yaml_config
+    from harness.core.sandbox.providers._tiers import container_sizing, resolve_tier
+
+    monkeypatch.setenv("APP_ENV", "dalton")
+    merged = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
+    docker_section = (merged.get("sandbox") or {}).get("docker") or {}
+    docker_cfg = DockerConfig(**docker_section)
+    defaults = _default_resource_tiers()
+
+    assert set(docker_cfg.resource_tiers) == set(defaults)
+    assert code_slots_for_tier("standard", docker_cfg.resource_tiers) == 2
+    for name, default_tier in defaults.items():
+        actual = docker_cfg.resource_tiers[name]
+        assert actual.memory == default_tier.memory
+        assert actual.disk == default_tier.disk
+        if name != "standard":
+            assert actual.cpu == default_tier.cpu
+
+        actual_sizing = container_sizing(
+            resolve_tier(
+                name,
+                default_tier=docker_cfg.default_tier,
+                resource_tiers=docker_cfg.resource_tiers,
+            ),
+            floor_cpus=docker_cfg.cpu_count,
+            floor_memory_limit=docker_cfg.memory_limit,
+        )
+        default_sizing = container_sizing(
+            resolve_tier(name, default_tier="standard", resource_tiers=defaults),
+            floor_cpus=docker_cfg.cpu_count,
+            floor_memory_limit=docker_cfg.memory_limit,
+        )
+        assert actual_sizing == default_sizing
+
+
 def test_glm_5_4_plan_and_payg_overlay_resolution_pricing_and_clients(monkeypatch):
     """Verify glm-5.4-plan (Coding Plan via z-ai-cn-coding) and glm-5.4 (pay-as-you-go via z-ai)
     both resolve from native_overlay.json with expected modalities, pricing, notional rates,

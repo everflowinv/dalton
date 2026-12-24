@@ -177,6 +177,7 @@ def create_app(
         # still buy a browser after its caller gave up or timed out.
         started = time.monotonic()
         deadline = started + req.timeout_ms / 1000.0 + margin
+        queue_ms = 0.0
         job: dict[str, Any] = {
             "url": req.url,
             "tier": req.tier,
@@ -185,6 +186,7 @@ def create_app(
         }
 
         async def _run_supervised() -> dict[str, Any]:
+            nonlocal queue_ms
             # The slot wait itself is bounded by the remaining budget: without
             # this, a queued request whose caller has already given up keeps
             # camping on the semaphore and returns only when some other fetch
@@ -197,6 +199,7 @@ def create_app(
                 sem = await gate.acquire(timeout_s=remaining_s)
             except asyncio.TimeoutError:
                 raise _QueueDeadlinePassed from None
+            queue_ms = (time.monotonic() - started) * 1000
             try:
                 budget_s = deadline - time.monotonic()
                 if budget_s <= 0:
@@ -234,8 +237,10 @@ def create_app(
         except WorkerTimeout as e:
             logger.warning(
                 "crawl fetch budget exceeded; supervised tree killed: "
-                "tier=%s url=%s",
+                "tier=%s queue_ms=%.0f elapsed_ms=%.0f url=%s",
                 req.tier,
+                queue_ms,
+                (time.monotonic() - started) * 1000,
                 req.url,
             )
             raise HTTPException(status_code=504, detail=str(e)) from e
@@ -262,8 +267,10 @@ def create_app(
             ) from e
         except _QueueDeadlinePassed:
             logger.warning(
-                "crawl fetch spent its whole budget queued: tier=%s url=%s",
+                "crawl fetch spent its whole budget queued: "
+                "tier=%s queue_ms=%.0f url=%s",
                 req.tier,
+                (time.monotonic() - started) * 1000,
                 req.url,
             )
             raise HTTPException(
@@ -284,11 +291,21 @@ def create_app(
                 status_code=503,
                 detail={"error_type": "worker_crash", "error": "reply carried no page"},
             )
+        timings = reply.get("timings")
+        timing_parts = ""
+        if isinstance(timings, dict):
+            for key in ("import_ms", "launch_ms", "fetch_ms", "close_ms"):
+                val = timings.get(key)
+                if isinstance(val, (int, float)):
+                    timing_parts += f" {key}={val:.0f}"
+        elapsed_ms = (time.monotonic() - started) * 1000
         logger.info(
-            "crawl fetch done: tier=%s status=%s elapsed_ms=%.0f url=%s",
+            "crawl fetch done: tier=%s status=%s queue_ms=%.0f elapsed_ms=%.0f%s url=%s",
             req.tier,
             page.get("status"),
-            (time.monotonic() - started) * 1000,
+            queue_ms,
+            elapsed_ms,
+            timing_parts,
             req.url,
         )
         return page
