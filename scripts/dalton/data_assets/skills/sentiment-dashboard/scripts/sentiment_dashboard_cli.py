@@ -299,7 +299,7 @@ TURNOVER_TIMEOUT = 25
 # Vendor crowding board embedded in the China tab.
 CROWD_SPARK_STEP = 2
 # 图注只写口径和当前读数；来源评价、选样理由、方法论细节归 methodology.md 和总览的“口径与限制”面板。
-# 超过这个字数说明又把解释写回脚注了，build 会进 warnings。
+# 超过这个字数说明又把解释写回脚注了，build 会记进 notices。
 NOTE_MAX_CHARS = 100
 # 指数长历史（收盘价 + 拥挤度）。拥挤度总表只带 1 年，A股与港股看板要画到 2023 年。
 HISTORY_URL = "https://fund.wacaijijin.com/extension/api/index/zone/queryCrowdedList"
@@ -668,7 +668,7 @@ def trend_panel(stats: dict[str, Any] | None, ticker: str) -> str:
 
 
 def long_notes(doc: str, cap: int = NOTE_MAX_CHARS) -> list[str]:
-    """脚注体检：返回超过 cap 字的图注前 40 字，供 build 报 warning。"""
+    """脚注体检：返回超过 cap 字的图注前 40 字，供 build 记进 notices。"""
     out: list[str] = []
     for raw in re.findall(r'<p class="note[^"]*">(.*?)</p>', doc, re.S):
         text = html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()
@@ -1349,7 +1349,7 @@ def asia_country_charts(workspace: Path, config: dict[str, Any], refresh: bool =
         if state == "missing":
             missing.append(f"{country['name']}MSCI")
         elif state == "stale":
-            stale.append(f"{country['name']}MSCI")
+            stale.append(f"{country['name']}（截至{iso_date(index_series.index.max()) if not index_series.empty else '未知'}）")
         blocks: list[str] = []
         for indicator in country.get("indicators", []):
             raw = series_map.get(indicator["id"], pd.Series(dtype=float))
@@ -3400,11 +3400,13 @@ def build_dashboard(output: Path, use_cache: bool = True) -> dict[str, Any]:
     panels_dir = output.parent / "panels"
     split_panels_meta = write_split_panels(panels_dir, sections, data_as_of)
     overlong_notes = long_notes(html_doc)
-    warnings = [x for x in ["NDX/SPW使用RSP代理" if ratio_proxy else None, "FRED部分数据不可用" if any(v.empty for v in fred.values()) else None, f"A股盘中资金流快照缺失：{flow_snapshot.get('error','')}" if not flow_snapshot.get("ok") and not flow_snapshot.get("blocked") else None, f"指数长历史缺失：{'、'.join(history['missing'])}" if history["missing"] else None, f"日韩台图缺数据：{'、'.join(asia_charts['missing'])}" if asia_charts["missing"] else None, f"MSCI指数用缓存未刷新：{'、'.join(asia_charts['stale'])}" if asia_charts["stale"] else None, f"A股量能取数失败：{turnover_snapshot.get('error','')}" if not turnover_snapshot.get("ok") else None, "日韩台综合分历史未落盘，1W/1M位移缺失" if not asia_trail_rows else None, f"行情缺失标的：{'、'.join(price_missing)}" if price_missing else None, f"JEPQ—QQQ 信号缺失：{jepq_signal.get('error', '数据不足')}" if not jepq_signal.get("ok") else None, f"趋势线算不出：{'、'.join(trend_missing)}" if trend_missing else None, f"缺少趋势线冻结参数：{'、'.join(trend_unfrozen)}" if trend_unfrozen else None, f"趋势线OHLC取数失败，退回缓存：{'、'.join(trend_stale)}" if trend_stale else None, ("彭博数据未更新" if not bbg.get("ok") else f"彭博数据落后{effective_bbg_stale_days}天（{'、'.join(bbg_stale_parts_all) or bbg_asof_val}）" if effective_bbg_stale_days is not None and effective_bbg_stale_days > BBG_STALE_DAYS else None), *[f"美股底部框架：{x}" for x in bottom_framework.get("warnings", [])], *[f"美股底部环境：{x}" for x in bottom_environment.get("warnings", [])], *[f"美股顶部框架：{x}" for x in top_framework.get("warnings", [])], f"图注超过{NOTE_MAX_CHARS}字：{'；'.join(overlong_notes)}" if overlong_notes else None] if x]
+    warnings = [x for x in ["NDX/SPW使用RSP代理" if ratio_proxy else None, "FRED部分数据不可用" if any(v.empty for v in fred.values()) else None, f"A股盘中资金流快照缺失：{flow_snapshot.get('error','')}" if not flow_snapshot.get("ok") and not flow_snapshot.get("blocked") else None, f"指数长历史缺失：{'、'.join(history['missing'])}" if history["missing"] else None, f"日韩台图缺数据：{'、'.join(asia_charts['missing'])}" if asia_charts["missing"] else None, f"MSCI指数用缓存未刷新：{'、'.join(asia_charts['stale'])}" if asia_charts["stale"] else None, f"A股量能取数失败：{turnover_snapshot.get('error','')}" if not turnover_snapshot.get("ok") else None, "日韩台综合分历史未落盘，1W/1M位移缺失" if not asia_trail_rows else None, f"行情缺失标的：{'、'.join(price_missing)}" if price_missing else None, f"JEPQ—QQQ 信号缺失：{jepq_signal.get('error', '数据不足')}" if not jepq_signal.get("ok") else None, f"趋势线算不出：{'、'.join(trend_missing)}" if trend_missing else None, f"缺少趋势线冻结参数：{'、'.join(trend_unfrozen)}" if trend_unfrozen else None, f"趋势线OHLC取数失败，退回缓存：{'、'.join(trend_stale)}" if trend_stale else None, ("彭博数据未更新" if not bbg.get("ok") else f"彭博数据落后{effective_bbg_stale_days}天（{'、'.join(bbg_stale_parts_all) or bbg_asof_val}）" if effective_bbg_stale_days is not None and effective_bbg_stale_days > BBG_STALE_DAYS else None), *[f"美股底部框架：{x}" for x in bottom_framework.get("warnings", [])], *[f"美股底部环境：{x}" for x in bottom_environment.get("warnings", [])], *[f"美股顶部框架：{x}" for x in top_framework.get("warnings", [])]] if x]
     warnings.extend(dict.fromkeys(china_stock_warnings))
     signals["warnings"] = list(warnings)
-    # notices 只进构建日志和 --json 结果，不上卡片：已知、已定性、不需要每天处理的取数缺口。
+    # notices 只进构建日志和 --json 结果，不上卡片：已知、已定性、不需要每天处理的取数缺口，以及页面排版提示。
     notices = [f"A股盘中资金流：{flow_snapshot.get('error','')}"] if flow_snapshot.get("blocked") else []
+    if overlong_notes:
+        notices.append(f"图注超过{NOTE_MAX_CHARS}字：{'；'.join(overlong_notes)}")
     # signals.json 和 HTML 一起落盘：飞书速览卡片只读这份 JSON，页面和卡片因此同源。
     (output.parent / SIGNALS_NAME).write_text(json.dumps(signals, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {"ok": True, "overlong_notes": overlong_notes, "output": str(output), "bytes": output.stat().st_size, "panels_dir": str(panels_dir), "panels": split_panels_meta, "generated_at": generated_at, "price_series": len(prices), "price_missing": price_missing, "trend_lines": {k: {m: round(float(v[m]), 3) for m in ("slope", "bottom", "bottom_gap", "rise_6m", "rise_12m", "pierce_pct", "break_pct") if v.get(m) is not None} | ({"top": round(float(v["top"]), 3), "top_gap": round(float(v["top_gap"]), 3)} if "top" in v else {}) | {"fitted_on": v.get("fitted_on", ""), "anchor": v.get("anchor", "")} for k, v in trend_stats.items()}, "trend_missing": trend_missing, "trend_unfrozen": trend_unfrozen, "trend_stale": trend_stale, "bbg_as_of": bbg.get("as_of", ""), "bbg_stale_days": bbg_stale_days, "stock_rows": len(stocks), "crowding_rows": len(crowd_rows), "bbg_momentum_period": mom_period, "fund_flow_boards": len(flow_snapshot.get("boards", [])), "fund_flow_asof": flow_snapshot.get("asof", ""), "cn_a_charts": len(cn_index_charts) + len(cn_featured_charts), "cn_a_featured": len(cn_featured_charts), "cn_broad_charts": len(cn_broad_charts), "hk_charts": len(hk_charts), "asia_charts": asia_charts["charts"], "asia_trail_rows": asia_trail_rows, "turnover": {"ok": turnover_snapshot.get("ok", False), "asof": turnover_snapshot.get("asof", ""), "baseline_days": len(turnover_snapshot.get("days") or []), "today_points": len(turnover_snapshot.get("today") or [])}, "index_history": {"refreshed": len(history["refreshed"]), "stale": history["stale"], "missing": history["missing"], "as_of": history["as_of"]}, "signals": str(output.parent / SIGNALS_NAME), "notices": notices, "signal_hits": sum(len(v) for v in (signals["us_market"]["topbottom"]["hits"], signals["us_market"]["momentum"]["hits"], signals["us_market"]["ndx_spw"]["hits"], signals["us_market"]["sectors"]["hits"], signals["us_market"]["gs_prime"]["hits"], signals["us_stocks"]["megacap"]["hits"], signals["cn_a"]["hits"], signals["hk"]["hits"], signals["asia"]["hits"])), "warnings": warnings}
