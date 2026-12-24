@@ -362,11 +362,12 @@ def _fetch_pypi_clickhouse_daily_range(
     return by_day, [url]
 
 
-def _sum_complete_window(by_day: dict[str, int], window_end: date, length: int = 28) -> int | None:
+def _complete_window(by_day: dict[str, int], window_end: date, length: int = 28) -> list[int] | None:
+    """Daily values of the window ending on ``window_end``, or None when a day is missing."""
     days = [(window_end - timedelta(days=offset)).isoformat() for offset in range(length - 1, -1, -1)]
     if not all(day in by_day for day in days):
         return None
-    return sum(by_day[day] for day in days)
+    return [by_day[day] for day in days]
 
 
 def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has_window: bool) -> dict[str, Any]:
@@ -385,9 +386,12 @@ def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has
     }
     if not has_window:
         return empty
-    last_28d = _sum_complete_window(by_day, effective_end, 28)
-    prior_28d = _sum_complete_window(by_day, effective_end - timedelta(days=28), 28)
-    same_28d_year_ago = _sum_complete_window(by_day, effective_end - timedelta(days=364), 28)
+    recent_days, prior_days, year_ago_days = (
+        _complete_window(by_day, effective_end - timedelta(days=back)) for back in (0, 28, 364)
+    )
+    last_28d, prior_28d, same_28d_year_ago = (
+        None if days is None else sum(days) for days in (recent_days, prior_days, year_ago_days)
+    )
 
     change_28d_pct = (
         round(100.0 * (last_28d - prior_28d) / prior_28d, 2)
@@ -395,11 +399,8 @@ def _compute_package_metrics(by_day: dict[str, int], effective_end: date, *, has
         else None
     )
     median_day_change_28d_pct: float | None = None
-    if last_28d is not None and prior_28d is not None:
-        recent, before = (
-            statistics.median(by_day[(effective_end - timedelta(days=offset)).isoformat()] for offset in span)
-            for span in (range(28), range(28, 56))
-        )
+    if recent_days is not None and prior_days is not None:
+        recent, before = statistics.median(recent_days), statistics.median(prior_days)
         if before > 0:
             median_day_change_28d_pct = round(100.0 * (recent - before) / before, 2)
     change_yoy_pct = (
@@ -1159,7 +1160,7 @@ def package_downloads(
         dict: `{data, count, source, provider, include_mirrors, as_of, batch_total, missing_dates,
             pending_recent_dates, source_urls, warnings, reading, _sources}`.
             Each row has `ok`, `package`, `total`, `share_pct`, `series`, `metrics`:
-            `last_28d`, `prior_28d`, `change_28d_pct`, `median_day_change_28d_pct` (spike-resistant),
+            `last_28d`, `prior_28d`, `change_28d_pct`, `median_day_change_28d_pct` (change in the daily median),
             `same_28d_year_ago` (364 days back),
             `change_yoy_pct`, `peak_day`, `peak_day_share_pct`, `share_last_28d_pct`,
             `share_prior_28d_pct`, `share_change_pp`; null when a day in the window is missing.
