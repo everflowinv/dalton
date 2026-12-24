@@ -34,6 +34,17 @@ _ORIG_BRIDGE = collect_mod.call_connector
 _ORIG_NOW = collect_mod.now_et
 _ORIG_TRANSPORT = collect_mod.resolve_researchdata_transport
 _ORIG_CONSENSUS = collect_mod.fetch_consensus_snapshot
+SHIPPED_AE_PAGES = collect_mod.MAX_AE_PAGES
+
+
+@pytest.fixture(autouse=True)
+def _five_page_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The paging scenarios below are written for windows of five pages."""
+    monkeypatch.setattr(collect_mod, "MAX_AE_PAGES", 5)
+
+
+def test_a_search_reads_three_pages_a_window() -> None:
+    assert SHIPPED_AE_PAGES == 3
 
 
 def _run(

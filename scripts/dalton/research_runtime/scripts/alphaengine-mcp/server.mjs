@@ -936,6 +936,11 @@ function classifyUpstreamErrorUnsafe(errorOrInfo) {
       return "quota";
     }
 
+    // The same message covers both refusals; this code names the quota one.
+    if (body.data?.code === "REFRESH_LIMIT") {
+      return "quota";
+    }
+
     if (msgText.includes("无查看权限")) {
       return "ambiguous_retry";
     }
