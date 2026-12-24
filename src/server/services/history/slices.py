@@ -25,6 +25,8 @@ from harness.agent.transcript.classify import (
     is_summary_message,
 )
 
+from src.dalton.attachment_bytes import SOURCES, strip_attachment_bytes  # DALTON-HOOK(slice-attachment-bytes): stored slices hold no attachment data
+
 if TYPE_CHECKING:
     from src.server.database.conversation.turn_slices import StoredSlice
     from src.server.services.history.reader import CheckpointHistoryReader, TurnAnchor
@@ -226,7 +228,7 @@ def turn_slice(anchor: TurnAnchor, start: State, end: State) -> TurnSlice:
 def encode(serde: Any, span: SpanDelta) -> tuple[str, bytes]:
     return serde.dumps_typed(
         {
-            "messages": list(span.messages),
+            "messages": [strip_attachment_bytes(m) for m in span.messages],  # DALTON-HOOK(slice-attachment-bytes)
             "new_summarization_event": span.new_summarization_event,
             "newly_offloaded_args": span.newly_offloaded_args,
             "newly_offloaded_reads": span.newly_offloaded_reads,
@@ -312,7 +314,7 @@ def slice_sources() -> list[Path]:
     encodes it, and the transcript classifier it finds a span's input by.
     Digested whole, and a test holds the list closed over their imports, so
     a fix to any of it reaches slices stored before it."""
-    return [Path(__file__).resolve(), _SRC / "harness/agent/transcript/classify.py"]
+    return [Path(__file__).resolve(), _SRC / "harness/agent/transcript/classify.py", *SOURCES]  # DALTON-HOOK(slice-attachment-bytes)
 
 
 def _slice_key() -> str:
