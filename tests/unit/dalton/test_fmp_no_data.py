@@ -94,8 +94,9 @@ async def test_each_request_is_logged_without_the_key(
     responses = [httpx.Response(503), httpx.Response(200, json=[{"symbol": "A", "price": 1}])]
     await _client(responses, []).get_batch_quotes(["A"])
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("fmp.request")]
+    key_fp = fmp_mod.fmp_key_fingerprint("unit-key")
     assert lines == [
-        "fmp.request | path=/stable/batch-quote status=503",
-        "fmp.request | path=/stable/batch-quote status=200",
+        f"fmp.request | path=/stable/batch-quote status=503 key_fp={key_fp}",
+        f"fmp.request | path=/stable/batch-quote status=200 key_fp={key_fp}",
     ]
     assert "unit-key" not in caplog.text

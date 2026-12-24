@@ -348,7 +348,7 @@ def _clean_deployment_env(monkeypatch: pytest.MonkeyPatch):
     ):
         monkeypatch.delenv(key, raising=False)
     for k in list(os.environ):
-        if dc_catalog.is_firecrawl_pool_key(k):
+        if dc_catalog.is_any_pool_key(k):
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("BYOK_ENCRYPTION_KEY", "test-byok-key-not-real-0123456789abcdef")
     monkeypatch.setattr(setup_env, "_at_start", None)
@@ -7720,7 +7720,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
         r_put_fmp = client.put(
             ENDPOINT,
             headers={"Authorization": "Bearer local-jwt"},
-            json={"expected_revision": 1, "values": {"FMP_API_KEY": "fmp-blocked-0002"}},
+            json={"expected_revision": 1, "values": {}, "key_pools": {"fmp": [{"value": "fmp-blocked-0002"}]}},
         )
         assert r_put_fmp.status_code == 422
         assert r_put_fmp.json()["errors"] == [
@@ -8142,7 +8142,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
         p_resp = client.put(
             ENDPOINT,
             headers={"Authorization": "Bearer local-jwt"},
-            json={"expected_revision": 4, "values": {"FMP_API_KEY": "fmp-rejected-0008"}},
+            json={"expected_revision": 4, "values": {}, "key_pools": {"fmp": [{"value": "fmp-rejected-0008"}]}},
         )
         assert p_resp.status_code == 422
 
@@ -8230,7 +8230,7 @@ class TestStep4gPluginAndWebProviderBlueprints:
             r_put_off = client.put(
                 ENDPOINT,
                 headers={"Authorization": "Bearer local-jwt"},
-                json={"expected_revision": 1, "values": {"FMP_API_KEY": "fmp-blocked-0002"}},
+                json={"expected_revision": 1, "values": {}, "key_pools": {"fmp": [{"value": "fmp-blocked-0002"}]}},
             )
             assert r_put_off.status_code == 422
             assert r_put_off.json()["errors"] == [
@@ -8662,4 +8662,107 @@ def test_plugin_blueprints_cache_tracks_mounted_plugin_manifest_updates(
     plugin_loader.clear_plugin_index_cache()
     dc_catalog._scoped_plugin_blueprints()
     assert dc_catalog._plugin_blueprints_cache is not prev_cache
+
+
+@pytest.mark.pack("finance")
+def test_fmp_secret_list_pool_save_read_reject_scalar_and_probe_second_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FMP uses secret_list pool API: saves 2 keys, reads legacy single key as slot 1, rejects PUT.values, and probes slot 2 once."""
+    import httpx
+    from src.dalton.deployment_credentials import router as dc_router
+
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("DALTON_AUTH_MODE", "local")
+    monkeypatch.delenv("FMP_API_KEY", raising=False)
+    monkeypatch.delenv("FMP_API_KEY_2", raising=False)
+    monkeypatch.setattr(setup_env, "_at_start", {})
+    monkeypatch.setattr(
+        dc_router,
+        "read_existing_cloud_computer_counts",
+        create_autospec(
+            dc_router.read_existing_cloud_computer_counts,
+            return_value={"daytona": 0, "e2b": 0},
+        ),
+    )
+
+    k1 = "fmp-pool-api-slot1-aaaa"
+    k2 = "fmp-pool-api-slot2-bbbb"
+    fake_db = _FakeEncryptedStore(revision=1, rows={"FMP_API_KEY": k1})
+    monkeypatch.setattr(dc_store, "get_db_connection", fake_db.make_get_db_connection())
+    _patch_local_admin(monkeypatch)
+    dc_snapshot.set_active_snapshot(dc_snapshot.build_snapshot(1, fake_db.rows))
+    client = _make_client()
+
+    # 1. Existing single saved FMP_API_KEY shows up as slot #1 without migration or plaintext.
+    g1 = client.get(ENDPOINT, headers={"Authorization": "Bearer local-jwt"})
+    assert g1.status_code == 200
+    fmp1 = next(f for f in g1.json()["fields"] if f["name"] == "FMP_API_KEY")
+    assert fmp1["input_kind"] == "secret_list"
+    assert fmp1["slot_count"] == 1
+    assert [s["key"] for s in fmp1["slots"]] == ["FMP_API_KEY"]
+    assert k1 not in g1.text
+
+    # 2. Writing FMP_API_KEY via PUT.values is rejected with use_key_pools_field.
+    bad_put = client.put(
+        ENDPOINT,
+        headers={"Authorization": "Bearer local-jwt"},
+        json={"expected_revision": 1, "values": {"FMP_API_KEY": k2}},
+    )
+    assert bad_put.status_code == 422
+    assert bad_put.json()["errors"] == [
+        {"setting_name": "FMP_API_KEY", "reason": "use_key_pools_field"}
+    ]
+
+    # 3. Saving 2 keys via key_pools.fmp reads back 2 slots and never leaks plaintext.
+    ok_put = client.put(
+        ENDPOINT,
+        headers={"Authorization": "Bearer local-jwt"},
+        json={
+            "expected_revision": 1,
+            "values": {},
+            "key_pools": {
+                "fmp": [
+                    {"keep_slot": 1, "source_revision": 1},
+                    {"value": k2},
+                ]
+            },
+        },
+    )
+    assert ok_put.status_code == 200
+    new_rev = ok_put.json()["revision"]
+    g2 = client.get(ENDPOINT, headers={"Authorization": "Bearer local-jwt"})
+    assert g2.status_code == 200
+    fmp2 = next(f for f in g2.json()["fields"] if f["name"] == "FMP_API_KEY")
+    assert fmp2["slot_count"] == 2
+    assert [s["key"] for s in fmp2["slots"]] == ["FMP_API_KEY", "FMP_API_KEY_2"]
+    assert k1 not in g2.text
+    assert k2 not in g2.text
+
+    # 4. Probing slot #2 sends the 2nd key and makes exactly 1 HTTP request.
+    seen_apikeys: list[str] = []
+
+    def _probe_handler(request: httpx.Request) -> httpx.Response:
+        seen_apikeys.append(request.headers.get("apikey", ""))
+        return httpx.Response(200, json=[{"symbol": "AAPL"}])
+
+    monkeypatch.setattr(
+        dc_probes,
+        "create_probe_http_client",
+        create_autospec(
+            _ORIG_CREATE_PROBE_HTTP_CLIENT,
+            side_effect=lambda *a, **kw: httpx.AsyncClient(
+                transport=httpx.MockTransport(_probe_handler)
+            ),
+        ),
+    )
+    probe_resp = client.post(
+        f"{ENDPOINT}/test",
+        headers={"Authorization": "Bearer local-jwt"},
+        json={"target": "fmp", "slot": 2, "expected_revision": new_rev},
+    )
+    assert probe_resp.status_code == 200
+    assert probe_resp.json()["verdict"] == "valid"
+    assert seen_apikeys == [k2]
+    assert k2 not in probe_resp.text
 

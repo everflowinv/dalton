@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 @pytest.fixture(autouse=True)
 def _clean_firecrawl_state(monkeypatch: pytest.MonkeyPatch) -> None:
     for k in list(fc_mod.os.environ):
-        if dc_catalog.is_firecrawl_pool_key(k):
+        if dc_catalog.is_pool_key(dc_catalog.FIRECRAWL_API_KEY, k):
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(setup_env, "_at_start", {})
     dc_snapshot.reset_active_snapshot_for_test()
@@ -39,7 +39,7 @@ def test_blank_env_placeholder_does_not_lock_and_falls_back_to_saved_db_pool(
             },
         )
     )
-    pool = dc_snapshot.resolve_firecrawl_key_pool()
+    pool = dc_snapshot.resolve_key_pool("firecrawl_keys")
     assert pool.source == "saved"
     assert pool.readonly is False
     assert pool.warning is None
@@ -58,7 +58,7 @@ def test_env_pool_locks_whole_pool_and_preserves_more_than_16_contiguous_slots(
         dc_snapshot.build_snapshot(2, {"FIRECRAWL_API_KEY": "fc-db-shadowed-0001"})
     )
 
-    pool = dc_snapshot.resolve_firecrawl_key_pool()
+    pool = dc_snapshot.resolve_key_pool("firecrawl_keys")
     assert pool.source == "env"
     assert pool.readonly is True
     assert pool.env_exceeds_web_limit is True
@@ -80,7 +80,7 @@ def test_env_backup_without_primary_locks_pool_with_warning_and_returns_empty_ke
         dc_snapshot.build_snapshot(3, {"FIRECRAWL_API_KEY": "fc-db-ignored-0003"})
     )
 
-    pool = dc_snapshot.resolve_firecrawl_key_pool()
+    pool = dc_snapshot.resolve_key_pool("firecrawl_keys")
     assert pool.source == "env"
     assert pool.readonly is True
     assert pool.warning == "env_backup_without_primary"
@@ -108,6 +108,6 @@ def test_reads_snapshot_and_collects_firecrawl_env_backups_at_boot(
     monkeypatch.setenv("FMP_API_KEY", "fmp-runtime-drift-9999")
 
     assert dc_snapshot.resolve_fmp_api_key() == "fmp-boot-0001"
-    pool = dc_snapshot.resolve_firecrawl_key_pool()
+    pool = dc_snapshot.resolve_key_pool("firecrawl_keys")
     assert pool.source == "env"
     assert pool.keys == ("fc-boot-primary-0001", "fc-boot-backup-0002")

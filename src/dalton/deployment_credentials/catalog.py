@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,6 +20,11 @@ from src.dalton.capabilities import (
     CapabilityId,
     _is_concrete_url_env,
     effective_capabilities,
+)
+from src.dalton.deployment_credentials.pool_slots import (
+    is_pool_key,
+    parse_pool_slot,
+    pool_web_keys_for,
 )
 from src.dalton.profile import DeploymentProfile, resolve_profile
 from src.dalton.settings import (
@@ -164,35 +168,6 @@ PARALLEL_API_KEY = "PARALLEL_API_KEY"
 PERPLEXITY_API_KEY = "PERPLEXITY_API_KEY"
 FIRECRAWL_API_KEY = "FIRECRAWL_API_KEY"
 
-MAX_FIRECRAWL_WEB_POOL_SIZE = 16
-FIRECRAWL_POOL_KEY_RE = re.compile(r"^FIRECRAWL_API_KEY(?:_([2-9]|[1-9][0-9]+))?$")
-
-
-def firecrawl_slot_key(slot: int) -> str:
-    """Return the environment variable name for 1-indexed Firecrawl pool ``slot``."""
-    if slot < 1:
-        raise ValueError(f"Firecrawl slot must be >= 1, got {slot!r}")
-    return FIRECRAWL_API_KEY if slot == 1 else f"{FIRECRAWL_API_KEY}_{slot}"
-
-
-def parse_firecrawl_slot(name: str) -> int | None:
-    """Return the 1-indexed slot number for a Firecrawl pool key, or ``None``."""
-    match = FIRECRAWL_POOL_KEY_RE.fullmatch(name)
-    if match is None:
-        return None
-    suffix = match.group(1)
-    return 1 if suffix is None else int(suffix)
-
-
-def is_firecrawl_pool_key(name: str) -> bool:
-    """Return True iff ``name`` is ``FIRECRAWL_API_KEY`` or ``FIRECRAWL_API_KEY_k`` (k >= 2)."""
-    return isinstance(name, str) and FIRECRAWL_POOL_KEY_RE.fullmatch(name.strip()) is not None
-
-
-FIRECRAWL_WEB_POOL_KEYS: tuple[str, ...] = tuple(
-    firecrawl_slot_key(i) for i in range(1, MAX_FIRECRAWL_WEB_POOL_SIZE + 1)
-)
-
 SANDBOX_PROVIDER_KEY = "SANDBOX_PROVIDER"
 DAYTONA_API_KEY = "DAYTONA_API_KEY"
 E2B_API_KEY = "E2B_API_KEY"
@@ -284,13 +259,6 @@ BATCH4_ENV_LOCK_ALIASES: tuple[str, ...] = (
 
 BATCH4_LLM_SECRET_ENV_NAMES: tuple[str, ...] = STATIC_CATALOG_LLM_SECRET_ENV_NAMES
 
-# Single shared full known server-only secret set (derived from
-# ``src.dalton.settings.SERVER_ONLY_CREDENTIAL_ENV_NAMES`` plus Firecrawl pool slots 2..16).
-# FMP_API_KEY stays excluded per §2.3 / §3.2.
-DEPLOYMENT_SECRET_ENV_NAMES: tuple[str, ...] = tuple(
-    sorted(SERVER_ONLY_CREDENTIAL_ENV_NAMES | frozenset(FIRECRAWL_WEB_POOL_KEYS))
-)
-
 
 @dataclass(frozen=True)
 class DaltonDeploymentFieldSpec:
@@ -321,11 +289,25 @@ class CredentialGroupSpec:
     pair_required: bool
     vault_fallback: bool = False
     env_lock_keys: tuple[str, ...] = ()
+    pool_max_slots: int | None = None
+    pool_first_slot_in_sandbox: bool = False
 
     @property
     def lock_keys(self) -> tuple[str, ...]:
         """All env var names that lock this group as ``source='env'`` when set outside the app."""
         return self.env_lock_keys or self.keys
+
+    @property
+    def is_key_pool(self) -> bool:
+        """Return True when this group declares a numbered multi-key pool."""
+        return self.pool_max_slots is not None and self.pool_max_slots >= 1
+
+    @property
+    def pool_primary_key(self) -> str:
+        """Return the base env var name (slot 1) of a pooled credential group."""
+        if not self.keys:
+            raise ValueError(f"Credential group {self.group!r} has no keys")
+        return self.keys[0]
 
 
 CREDENTIAL_GROUP_SPECS: dict[str, CredentialGroupSpec] = {
@@ -359,6 +341,8 @@ CREDENTIAL_GROUP_SPECS: dict[str, CredentialGroupSpec] = {
         keys=(FMP_API_KEY,),
         pair_required=False,
         vault_fallback=False,
+        pool_max_slots=16,
+        pool_first_slot_in_sandbox=True,
     ),
     "tavily": CredentialGroupSpec(
         group="tavily",
@@ -398,9 +382,11 @@ CREDENTIAL_GROUP_SPECS: dict[str, CredentialGroupSpec] = {
     ),
     "firecrawl_keys": CredentialGroupSpec(
         group="firecrawl_keys",
-        keys=FIRECRAWL_WEB_POOL_KEYS,
+        keys=(FIRECRAWL_API_KEY,),
         pair_required=False,
         vault_fallback=False,
+        pool_max_slots=16,
+        pool_first_slot_in_sandbox=False,
     ),
     "daytona": CredentialGroupSpec(
         group="daytona",
@@ -476,6 +462,65 @@ CREDENTIAL_GROUP_SPECS: dict[str, CredentialGroupSpec] = {
         vault_fallback=False,
     ),
 }
+
+
+def pool_web_keys(spec: CredentialGroupSpec) -> tuple[str, ...]:
+    """Return all web-bounded slot env names derived from ``spec.keys[0]`` and ``spec.pool_max_slots``."""
+    if not spec.is_key_pool:
+        return ()
+    assert spec.pool_max_slots is not None
+    return pool_web_keys_for(spec.pool_primary_key, spec.pool_max_slots)
+
+
+def is_any_pool_key(name: str) -> bool:
+    """Return True iff ``name`` (stripped) belongs to any declared key pool (any slot >= 1)."""
+    if not isinstance(name, str):
+        return False
+    return any(
+        spec.is_key_pool and is_pool_key(spec.pool_primary_key, name)
+        for spec in CREDENTIAL_GROUP_SPECS.values()
+    )
+
+
+def pool_spec_for_key(name: str) -> tuple[CredentialGroupSpec, int] | None:
+    """Return ``(group_spec, slot_number)`` if ``name`` (stripped) matches a declared pool slot."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    for spec in CREDENTIAL_GROUP_SPECS.values():
+        if not spec.is_key_pool:
+            continue
+        slot = parse_pool_slot(spec.pool_primary_key, cleaned)
+        if slot is not None:
+            return spec, slot
+    return None
+
+
+def is_server_only_pool_key(name: str) -> bool:
+    """Return True iff ``name`` (stripped) is a server-only slot of any declared key pool."""
+    matched = pool_spec_for_key(name)
+    if matched is None:
+        return False
+    spec, slot = matched
+    return slot >= 2 or not spec.pool_first_slot_in_sandbox
+
+
+def _static_server_only_pool_keys() -> frozenset[str]:
+    keys: set[str] = set()
+    for spec in CREDENTIAL_GROUP_SPECS.values():
+        if not spec.is_key_pool:
+            continue
+        slot_keys = pool_web_keys(spec)
+        keys.update(slot_keys[1:] if spec.pool_first_slot_in_sandbox else slot_keys)
+    return frozenset(keys)
+
+
+# Single shared full known server-only secret set (derived from
+# ``src.dalton.settings.SERVER_ONLY_CREDENTIAL_ENV_NAMES`` plus all server-only pool slots).
+# FMP_API_KEY (slot 1) stays excluded per §2.3 / §3.2; FMP_API_KEY_2..16 are included.
+DEPLOYMENT_SECRET_ENV_NAMES: tuple[str, ...] = tuple(
+    sorted(SERVER_ONLY_CREDENTIAL_ENV_NAMES | _static_server_only_pool_keys())
+)
 
 _GOOGLE_OAUTH_OWNER = CapabilityOwner(
     (CapabilityId.GOOGLE_CALENDAR, CapabilityId.GOOGLE_GMAIL)
@@ -719,11 +764,11 @@ _PLUGIN_BLUEPRINT_FIELD_OVERLAYS: Mapping[str, _PluginBlueprintFieldOverlay] = M
             group="data",
             provider="fmp",
             section="market_sec",
-            label_zh="FMP 金融行情与财务 API 密钥",
-            label_en="FMP Financial Data API Key",
+            label_zh="FMP 金融行情与财务 API 密钥列表",
+            label_en="FMP Financial Data API Key Pool",
             secret=True,
             credential_group="fmp",
-            input_kind="secret",
+            input_kind="secret_list",
             requires_restart="sandbox_hint",
             test_kind="fmp",
         ),
@@ -2637,6 +2682,11 @@ def get_field_spec(
     return None
 
 
+def secret_list_pool_specs() -> tuple[CredentialGroupSpec, ...]:
+    """Return declared key-pool group specs accepted by ``PUT.key_pools``."""
+    return tuple(grp for grp in CREDENTIAL_GROUP_SPECS.values() if grp.is_key_pool)
+
+
 def writable_field_names(
     *,
     profile: DeploymentProfile | None = None,
@@ -2644,17 +2694,21 @@ def writable_field_names(
 ) -> frozenset[str]:
     """Return the allowlisted scalar setting names writable via ``PUT.values`` for ``profile``.
 
-    Excludes ``FIRECRAWL_API_KEY`` and ``FIRECRAWL_API_KEY_2..N``, which are written
-    exclusively via ``PUT.key_pools.firecrawl_keys`` (§2.3).
+    Excludes ``secret_list`` pool keys (e.g. ``FMP_API_KEY*``, ``FIRECRAWL_API_KEY*``),
+    which are written exclusively via ``PUT.key_pools.<group>`` (§2.3).
     """
     active_profile = resolve_profile() if profile is None else profile
+    pool_primaries = tuple(
+        grp.pool_primary_key for grp in secret_list_pool_specs()
+    )
     return frozenset(
         spec.name
         for spec in get_field_specs(
             profile=active_profile,
             include_inactive_llm=include_inactive_llm,
         )
-        if spec.input_kind != "secret_list" and not is_firecrawl_pool_key(spec.name)
+        if spec.input_kind != "secret_list"
+        and not any(is_pool_key(primary, spec.name) for primary in pool_primaries)
     )
 
 
@@ -2679,8 +2733,9 @@ def allowed_db_setting_names() -> frozenset[str]:
     # which plugins or manifests are bundled or enabled on the admin page.
     for grp in CREDENTIAL_GROUP_SPECS.values():
         names.update(grp.keys)
+        if grp.is_key_pool:
+            names.update(pool_web_keys(grp))
     names.update(SANDBOX_SECRET_NAMESPACE_KEYS)
-    names.update(FIRECRAWL_WEB_POOL_KEYS)
     names.add(INSTALL_GROUPS_SETTING)
     return frozenset(names)
 
@@ -2719,11 +2774,10 @@ def extra_snapshot_env_names() -> tuple[str, ...]:
             *(
                 key
                 for grp in CREDENTIAL_GROUP_SPECS.values()
-                for key in (*grp.keys, *grp.lock_keys)
+                for key in (*grp.keys, *grp.lock_keys, *pool_web_keys(grp))
             ),
             *all_catalog_llm_secret_env_names(),
             *SEC_IDENTITY_ENV_KEYS,
-            *FIRECRAWL_WEB_POOL_KEYS,
             APNS_PRIVATE_KEY_PATH_KEY,
             *BATCH4_ENV_LOCK_ALIASES,
         ):
@@ -2806,8 +2860,9 @@ def group_lock_keys(group: str) -> tuple[str, ...]:
 
 def group_for_key(name: str) -> str | None:
     """Return the ``credential_group`` owning ``name``, or ``None`` for standalone keys."""
-    if is_firecrawl_pool_key(name):
-        return "firecrawl_keys"
+    matched = pool_spec_for_key(name)
+    if matched is not None:
+        return matched[0].group
     for group_name, spec in CREDENTIAL_GROUP_SPECS.items():
         if name in spec.keys or name in spec.lock_keys:
             return group_name
@@ -2875,7 +2930,12 @@ def secret_field_names() -> frozenset[str]:
             )
             | static_class_c_secrets
             | frozenset(all_catalog_llm_secret_env_names())
-            | frozenset(FIRECRAWL_WEB_POOL_KEYS)
+            | frozenset(
+                key
+                for grp in CREDENTIAL_GROUP_SPECS.values()
+                if grp.is_key_pool
+                for key in pool_web_keys(grp)
+            )
         )
 
 
@@ -2884,10 +2944,13 @@ def merge_dalton_key_specs(base_specs: Sequence[KeySpec]) -> tuple[KeySpec, ...]
 
     Projects each active ``DaltonDeploymentFieldSpec`` (including all catalog
     LLM providers so runtime-enabled providers export immediately) to
-    ``KeySpec(name, group, provider)`` (plus ``FIRECRAWL_API_KEY_2..16``) and
-    deduplicates by ``name`` preserving first-seen order. ``SANDBOX_PROVIDER``
-    is managed by ``setup_settings`` as ``PROVIDER_SETTING`` and kept out of
-    ``KeySpec`` to preserve upstream allowlist invariants.
+    ``KeySpec(name, group, provider)`` (plus backup slots for pools whose first slot
+    is backend-only, e.g. ``FIRECRAWL_API_KEY_2..16``) and deduplicates by ``name``
+    preserving first-seen order. Pools with ``pool_first_slot_in_sandbox=True`` (e.g.
+    ``FMP_API_KEY_2..16``) stay out of ``KeySpec`` so backup keys never export to
+    ``os.environ`` or the setup wizard. ``SANDBOX_PROVIDER`` is managed by
+    ``setup_settings`` as ``PROVIDER_SETTING`` and kept out of ``KeySpec`` to
+    preserve upstream allowlist invariants.
     """
     merged: list[KeySpec] = []
     seen: set[str] = set()
@@ -2907,10 +2970,22 @@ def merge_dalton_key_specs(base_specs: Sequence[KeySpec]) -> tuple[KeySpec, ...]
             _KeySpec(name=field.name, group=field.group, provider=field.provider)
         )
 
-    for slot_key in FIRECRAWL_WEB_POOL_KEYS[1:]:
-        if slot_key in seen:
+    for grp in CREDENTIAL_GROUP_SPECS.values():
+        if not (grp.is_key_pool and not grp.pool_first_slot_in_sandbox):
             continue
-        seen.add(slot_key)
-        merged.append(_KeySpec(name=slot_key, group="fetch", provider="firecrawl"))
+        primary = grp.pool_primary_key
+        primary_spec = next((s for s in merged if s.name == primary), None)
+        if primary_spec is not None:
+            grp_label, provider_label = primary_spec.group, primary_spec.provider
+        else:
+            overlay = _PLUGIN_BLUEPRINT_FIELD_OVERLAYS.get(primary)
+            if overlay is None:
+                continue
+            grp_label, provider_label = overlay.group, overlay.provider
+        for slot_key in pool_web_keys(grp)[1:]:
+            if slot_key in seen:
+                continue
+            seen.add(slot_key)
+            merged.append(_KeySpec(name=slot_key, group=grp_label, provider=provider_label))
 
     return tuple(merged)

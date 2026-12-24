@@ -25,7 +25,6 @@ from src.dalton.auth.sessions import extract_client_ip
 from src.dalton.deployment_credentials import catalog as dc_catalog
 from src.dalton.deployment_credentials.auth import AdminSessionUserId
 from src.dalton.deployment_credentials.catalog import (
-    MAX_FIRECRAWL_WEB_POOL_SIZE,
     PLUGIN_MARKETPLACE_URL_KEY,
     DaltonDeploymentFieldSpec,
     get_field_specs,
@@ -38,7 +37,7 @@ from src.dalton.deployment_credentials.snapshot import (
     get_applied_revision,
     locked_env_key_for_group,
     resolve_credential_group_state,
-    resolve_firecrawl_key_pool,
+    resolve_key_pool,
 )
 from src.dalton.deployment_credentials.store import (
     DeploymentSettingCatalogUnavailableError,
@@ -306,13 +305,19 @@ def _resolve_field_view(
     """Build the redacted API view for one deployment setting field."""
     at_start = setup_env._snapshot()
 
-    if spec.input_kind == "secret_list" and spec.credential_group == "firecrawl_keys":
-        pool = resolve_firecrawl_key_pool(
+    grp_spec = (
+        dc_catalog.get_credential_group_spec(spec.credential_group)
+        if spec.credential_group
+        else None
+    )
+    if spec.input_kind == "secret_list" and grp_spec is not None and grp_spec.is_key_pool:
+        pool = resolve_key_pool(
+            grp_spec.group,
             saved_rows_override=saved_rows,
             revision_override=revision,
         )
         locked_key = (
-            locked_env_key_for_group("firecrawl_keys", at_start)
+            locked_env_key_for_group(grp_spec.group, at_start)
             if pool.source == "env"
             else None
         )
@@ -347,7 +352,7 @@ def _resolve_field_view(
                 {"slot": idx, "key": slot_key, "configured": True, "revision": revision}
                 for idx, slot_key in enumerate(pool.slot_keys, start=1)
             ],
-            "max_web_slots": MAX_FIRECRAWL_WEB_POOL_SIZE,
+            "max_web_slots": grp_spec.pool_max_slots,
             "env_exceeds_web_limit": pool.env_exceeds_web_limit,
             "pool_warning": pool.warning,
         }

@@ -1350,17 +1350,15 @@ SERVER_ONLY_SECRET_MIN_SUBSTRING_LEN: int = 16
 
 
 def is_server_only_credential_env_name(name: str) -> bool:
-    """Return True when ``name`` matches a server-only credential env var (including ``FIRECRAWL_API_KEY_2..N``)."""
+    """Return True when ``name`` matches a server-only credential env var (including server-only pool slots)."""
     if not isinstance(name, str):
         return False
     cleaned = name.strip()
     if cleaned in SERVER_ONLY_CREDENTIAL_ENV_NAMES:
         return True
-    if cleaned.startswith("FIRECRAWL_API_KEY_"):
-        suffix = cleaned[len("FIRECRAWL_API_KEY_") :]
-        if suffix.isdigit() and int(suffix) >= 2 and not suffix.startswith("0"):
-            return True
-    return False
+    from src.dalton.deployment_credentials.catalog import is_server_only_pool_key
+
+    return is_server_only_pool_key(cleaned)
 
 
 _HOST_INFRA_SUBSTRING_MIN16_ENV_NAMES: frozenset[str] = frozenset(

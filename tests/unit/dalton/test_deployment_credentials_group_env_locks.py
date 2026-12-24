@@ -12,13 +12,16 @@ from src.dalton.deployment_credentials import hooks
 from src.dalton.deployment_credentials.catalog import (
     APNS_ENV_LOCK_KEYS,
     CREDENTIAL_GROUP_SPECS,
-    FIRECRAWL_WEB_POOL_KEYS,
+    FIRECRAWL_API_KEY,
     SEC_IDENTITY_ENV_KEYS,
     SEC_USER_AGENT_KEY,
-    is_firecrawl_pool_key,
+    is_pool_key,
     iter_credential_group_specs,
+    pool_web_keys,
 )
 from src.dalton.sec_identity import DEFAULT_SEC_USER_AGENT, validate_sec_user_agent_header
+
+_FIRECRAWL_POOL_KEYS = pool_web_keys(CREDENTIAL_GROUP_SPECS["firecrawl_keys"])
 
 
 def _legacy_steps_1_to_4(
@@ -28,10 +31,10 @@ def _legacy_steps_1_to_4(
 ) -> None:
     """The hook's own steps 1–4 before they moved onto the shared resolver."""
     fc_env_locked = any(
-        is_firecrawl_pool_key(k) and isinstance(v, str) and v.strip()
+        is_pool_key(FIRECRAWL_API_KEY, k) and isinstance(v, str) and v.strip()
         for k, v in at_start.items()
     )
-    for key in FIRECRAWL_WEB_POOL_KEYS:
+    for key in _FIRECRAWL_POOL_KEYS:
         if key not in values:
             continue
         if fc_env_locked:
@@ -91,6 +94,8 @@ def _upstream_values(rows: Mapping[str, str], at_start: Mapping[str, str]) -> di
     for spec in iter_credential_group_specs().values():
         names.update(spec.keys)
         names.update(spec.lock_keys)
+        if spec.is_key_pool:
+            names.update(pool_web_keys(spec))
     values: dict[str, str | None] = {}
     for name in sorted(names):
         raw_start = at_start.get(name)

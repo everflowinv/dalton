@@ -11,7 +11,7 @@ from src.dalton.deployment_credentials.snapshot import (
     CredentialGroupResult,
     CredentialSnapshot,
     CredentialSource,
-    FirecrawlKeyPoolSnapshot,
+    KeyPoolSnapshot,
     MarketplaceCredentialSnapshot,
     build_channel_gateway_runtime_credentials,
     feishu_app_ready,
@@ -22,15 +22,15 @@ from src.dalton.deployment_credentials.snapshot import (
     marketplace_url_host,
     resolve_credential_group,
     resolve_feishu_app_credentials,
-    resolve_firecrawl_key_pool,
     resolve_fmp_api_key,
+    resolve_key_pool,
 )
 
 __all__ = [
     "CredentialGroupResult",
     "CredentialSnapshot",
     "CredentialSource",
-    "FirecrawlKeyPoolSnapshot",
+    "KeyPoolSnapshot",
     "MarketplaceCredentialSnapshot",
     "build_channel_gateway_runtime_credentials",
     "feishu_app_ready",
@@ -41,6 +41,6 @@ __all__ = [
     "marketplace_url_host",
     "resolve_credential_group",
     "resolve_feishu_app_credentials",
-    "resolve_firecrawl_key_pool",
     "resolve_fmp_api_key",
+    "resolve_key_pool",
 ]

@@ -49,14 +49,14 @@ export interface SearchRoutingStatus {
   providers: Record<string, SearchProviderRouteInfo>;
 }
 
-export interface FirecrawlPoolSlotInfo {
+export interface KeyPoolSlotInfo {
   slot: number;
   key: string;
   configured: boolean;
   revision?: number;
 }
 
-export type FirecrawlKeyPoolItem =
+export type KeyPoolItem =
   | { keep_slot: number; source_revision: number }
   | { value: string };
 
@@ -82,7 +82,7 @@ export interface DeploymentSettingField {
   locked_by_env_key?: string | null;
   value_error?: string | null;
   slot_count?: number;
-  slots?: FirecrawlPoolSlotInfo[];
+  slots?: KeyPoolSlotInfo[];
   max_web_slots?: number;
   env_exceeds_web_limit?: boolean;
   pool_warning?: string | null;
@@ -116,9 +116,7 @@ export interface DeploymentSettingsResponse {
   };
 }
 
-export interface DeploymentSettingsKeyPoolsPayload {
-  firecrawl_keys?: FirecrawlKeyPoolItem[] | null;
-}
+export type DeploymentSettingsKeyPoolsPayload = Record<string, KeyPoolItem[] | null | undefined>;
 
 export interface DeploymentSettingsUpdatePayload {
   expected_revision: number;

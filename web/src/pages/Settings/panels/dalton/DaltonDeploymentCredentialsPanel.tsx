@@ -63,7 +63,7 @@ import {
   type DeploymentSettingsResponse,
   type DeploymentSettingsUpdatePayload,
   type EmbeddingProviderOption,
-  type FirecrawlKeyPoolItem,
+  type KeyPoolItem,
   type ParsedDeploymentSettingsError,
   type PendingApplyTarget,
   type ProbeTarget,
@@ -74,7 +74,7 @@ import {
 import { DeploymentStaleDraftNotice } from '@/lib/dalton/DeploymentSettingsNotice';
 import { queryKeys } from '@/lib/queryKeys';
 import { openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { FirecrawlKeyPoolField } from './components/FirecrawlKeyPoolField';
+import { KeyPoolField } from './components/KeyPoolField';
 
 // ── Batch 1 keys ────────────────────────────────────────────────────────────
 const GOOGLE_ID_KEY = 'DALTON_GOOGLE_OAUTH_CLIENT_ID';
@@ -207,7 +207,6 @@ type StaticEditableGroup =
   | 'feishu_app'
   | 'feishu_event'
   | 'sec_identity'
-  | 'fmp'
   | 'sandbox_provider'
   | 'daytona'
   | 'e2b'
@@ -230,7 +229,6 @@ const GROUP_FIELDS: Record<StaticEditableGroup, readonly string[]> = {
   feishu_app: [FEISHU_APP_ID_KEY, FEISHU_APP_SECRET_KEY],
   feishu_event: [FEISHU_ENCRYPT_KEY, FEISHU_VERIFY_TOKEN_KEY],
   sec_identity: [SEC_USER_AGENT_KEY],
-  fmp: [FMP_API_KEY],
   sandbox_provider: [SANDBOX_PROVIDER_KEY],
   daytona: [DAYTONA_API_KEY],
   e2b: [E2B_API_KEY],
@@ -255,7 +253,6 @@ const FIELD_TO_GROUP: Record<string, StaticEditableGroup> = {
   [FEISHU_ENCRYPT_KEY]: 'feishu_event',
   [FEISHU_VERIFY_TOKEN_KEY]: 'feishu_event',
   [SEC_USER_AGENT_KEY]: 'sec_identity',
-  [FMP_API_KEY]: 'fmp',
   [SANDBOX_PROVIDER_KEY]: 'sandbox_provider',
   [DAYTONA_API_KEY]: 'daytona',
   [E2B_API_KEY]: 'e2b',
@@ -290,7 +287,6 @@ const FIELD_TO_GROUP: Record<string, StaticEditableGroup> = {
 const STATIC_PROBE_TARGETS: readonly StaticProbeTarget[] = [
   'google_oauth',
   'feishu_app',
-  'fmp',
   'daytona',
   'e2b',
   'plugin_marketplace',
@@ -302,7 +298,6 @@ const STATIC_PROBE_TARGETS: readonly StaticProbeTarget[] = [
 const GROUP_TO_PROBE_TARGET: Partial<Record<StaticEditableGroup, StaticProbeTarget>> = {
   google_oauth: 'google_oauth',
   feishu_app: 'feishu_app',
-  fmp: 'fmp',
   daytona: 'daytona',
   e2b: 'e2b',
   plugin_marketplace: 'plugin_marketplace',
@@ -422,17 +417,6 @@ const SEC_ROW: FieldRow = {
   namesEnvAlias: true,
   placeholder: 'DaltonResearch sec-contact@example.com',
   noteKey: 'settings:dalton.deploymentCredentials.secUserAgentHint',
-};
-
-const FMP_ROW: FieldRow = {
-  key: FMP_API_KEY,
-  kind: 'secret',
-  group: 'fmp',
-  layout: 'stacked',
-  testId: 'fmp-key-section',
-  inputId: 'fmp-key',
-  sourceBadge: 'fmp-source-badge',
-  envHint: 'fmp-env-locked-notice',
 };
 
 /** A dynamic web search provider key row derived from backend `web_search` fields (Card B). */
@@ -1260,7 +1244,7 @@ export default function DaltonDeploymentCredentialsPanel() {
   // message that replaces that notice leaves it in place.
   const [googleSaveWarning, setGoogleSaveWarning] = useState<string | null>(null);
   const [pendingApplyTarget, setPendingApplyTarget] = useState<PendingApplyTarget | null>(null);
-  const [poolSaveSuccessSeq, setPoolSaveSuccessSeq] = useState(0);
+  const [poolSaveSuccessSeq, setPoolSaveSuccessSeq] = useState<Partial<Record<string, number>>>({});
 
   // Card E collapsible groups: plugin_marketplace expanded by default, apns collapsed by default (§5.2.1).
   const [marketplaceOpen, setMarketplaceOpen] = useState(true);
@@ -1455,8 +1439,17 @@ export default function DaltonDeploymentCredentialsPanel() {
           invalidateProbeForGroup(grp);
         }
       }
-      if (variables.key_pools && 'firecrawl_keys' in variables.key_pools) {
-        setPoolSaveSuccessSeq((seq) => seq + 1);
+      if (variables.key_pools) {
+        const savedPoolGroups = Object.keys(variables.key_pools);
+        if (savedPoolGroups.length > 0) {
+          setPoolSaveSuccessSeq((prev) => {
+            const next = { ...prev };
+            for (const grp of savedPoolGroups) {
+              next[grp] = (next[grp] ?? 0) + 1;
+            }
+            return next;
+          });
+        }
       }
       const targetRevision = res.revision;
       const savedAtSeq = snapshotSeqRef.current;
@@ -2176,16 +2169,17 @@ export default function DaltonDeploymentCredentialsPanel() {
     await executeProbe(target, draftValues(GROUP_FIELDS[target]));
   };
 
-  // ── Card B: Firecrawl key pool save ───────────────────────────────────────
-  const handleSaveFirecrawlPool = (
-    items: FirecrawlKeyPoolItem[] | null,
+  // ── Shared key pool save (`fmp`, `firecrawl_keys`) ────────────────────────
+  const handleSaveKeyPool = (
+    group: string,
+    items: KeyPoolItem[] | null,
     expectedRevision: number,
   ) => {
     setStatusNotice(null);
     saveMutation.mutate({
       expected_revision: expectedRevision,
       values: {},
-      key_pools: { firecrawl_keys: items },
+      key_pools: { [group]: items },
     });
   };
 
@@ -3472,7 +3466,21 @@ export default function DaltonDeploymentCredentialsPanel() {
 
             {secField && fmpField && <hr className="border-[var(--color-border-muted)]" />}
 
-            {renderFieldRow(FMP_ROW)}
+            {fmpField && (
+              <KeyPoolField
+                field={fmpField}
+                descriptionKey="settings:dalton.deploymentCredentials.fmpPoolDesc"
+                revision={data.revision}
+                snapshotSeq={snapshotSeq}
+                poolSaveSuccessSeq={
+                  poolSaveSuccessSeq[fmpField.credential_group ?? fmpField.name] ?? 0
+                }
+                busy={saveMutation.isPending}
+                onSavePool={handleSaveKeyPool}
+                formatProbeVerdict={(res) => formatProbeMessage(res, t)}
+                formatProbeError={(parsed) => formatProbeErrorMessage(parsed, t)}
+              />
+            )}
 
             {/* Effective scope notice + Manage Computers action entry (§2.2, §2.4.2) */}
             <DaltonInlineNotice
@@ -3528,13 +3536,16 @@ export default function DaltonDeploymentCredentialsPanel() {
             {firecrawlField && (
               <>
                 <hr className="border-[var(--color-border-muted)]" />
-                <FirecrawlKeyPoolField
+                <KeyPoolField
                   field={firecrawlField}
+                  descriptionKey="settings:dalton.deploymentCredentials.firecrawlKeysPoolDesc"
                   revision={data.revision}
                   snapshotSeq={snapshotSeq}
-                  poolSaveSuccessSeq={poolSaveSuccessSeq}
+                  poolSaveSuccessSeq={
+                    poolSaveSuccessSeq[firecrawlField.credential_group ?? firecrawlField.name] ?? 0
+                  }
                   busy={saveMutation.isPending}
-                  onSavePool={handleSaveFirecrawlPool}
+                  onSavePool={handleSaveKeyPool}
                   formatProbeVerdict={(res) => formatProbeMessage(res, t)}
                   formatProbeError={(parsed) => formatProbeErrorMessage(parsed, t)}
                 />

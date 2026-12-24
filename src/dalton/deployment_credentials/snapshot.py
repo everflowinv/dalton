@@ -26,6 +26,7 @@ from src.dalton.deployment_credentials.catalog import (
     APNS_PRIVATE_KEY_KEY,
     APNS_PRIVATE_KEY_PATH_KEY,
     APNS_TEAM_ID_KEY,
+    CREDENTIAL_GROUP_SPECS,
     DALTON_DISCORD_APPLICATION_ID_KEY,
     DALTON_DISCORD_BOT_TOKEN_KEY,
     DALTON_DISCORD_STATUS_FEEDBACK_ENABLED_KEY,
@@ -34,23 +35,24 @@ from src.dalton.deployment_credentials.catalog import (
     DALTON_WEIXIN_STATUS_FEEDBACK_ENABLED_KEY,
     FEISHU_APP_ID_KEY,
     FEISHU_APP_SECRET_KEY,
-    FIRECRAWL_API_KEY,
     FMP_API_KEY,
     GEMINI_API_KEY,
     GOOGLE_API_KEY,
-    MAX_FIRECRAWL_WEB_POOL_SIZE,
     PLUGIN_MARKETPLACE_TOKEN_KEY,
     PLUGIN_MARKETPLACE_URL_KEY,
     SEC_IDENTITY_ENV_KEYS,
     SEC_USER_AGENT_KEY,
     WEB_BASE_URL_KEY,
-    firecrawl_slot_key,
     get_credential_group_spec,
     get_field_specs,
-    is_firecrawl_pool_key,
-    parse_firecrawl_slot,
+    is_pool_key,
+    is_server_only_pool_key,
+    parse_pool_slot,
+    pool_spec_for_key,
 )
+from src.dalton.deployment_credentials.pool_slots import pool_slot_key
 from src.dalton.deployment_credentials.redirect_uri import google_redirect_uri_eligible
+from src.dalton.fmp_key_pool import select_key as _select_fmp_key
 from src.dalton.sec_identity import validate_sec_user_agent_header
 from src.dalton.services.channel_vault_credentials import DEDICATED_FEISHU_VAULT_KEYS
 from src.dalton.settings import (
@@ -107,8 +109,8 @@ class CredentialGroupResolution:
 
 
 @dataclass(frozen=True)
-class FirecrawlKeyPoolSnapshot:
-    """Single-source ordered Firecrawl API key pool snapshot (§2.3)."""
+class KeyPoolSnapshot:
+    """Single-source ordered API key pool snapshot (§2.3)."""
 
     source: Literal["env", "saved", "unset"]
     revision: int
@@ -316,21 +318,21 @@ def locked_env_key_for_group(
 ) -> str | None:
     """Return the first non-empty (after strip) startup env key locking ``group_name``."""
     env_map = setup_env._snapshot() if at_start is None else at_start
-    if group_name == "firecrawl_keys":
+    spec = get_credential_group_spec(group_name)
+    if spec is None:
+        return None
+    if spec.is_key_pool:
         matched_slots: list[tuple[int, str]] = []
+        primary = spec.pool_primary_key
         for k, v in env_map.items():
-            # Same name matching as is_firecrawl_pool_key: names are compared stripped.
-            slot = parse_firecrawl_slot(k.strip()) if isinstance(k, str) else None
+            # Same name matching as is_pool_key: names are compared stripped.
+            slot = parse_pool_slot(primary, k.strip()) if isinstance(k, str) else None
             if slot is not None and isinstance(v, str) and v.strip():
                 matched_slots.append((slot, k))
         if not matched_slots:
             return None
         matched_slots.sort(key=lambda item: item[0])
         return matched_slots[0][1]
-
-    spec = get_credential_group_spec(group_name)
-    if spec is None:
-        return None
     if group_name == "sec_identity":
         for key in spec.lock_keys:
             cleaned, header_err = validate_sec_user_agent_header(env_map.get(key))
@@ -384,13 +386,21 @@ def _evaluate_apns_from_env(
     return True, MappingProxyType(resolved)
 
 
-def resolve_firecrawl_key_pool(
+def resolve_key_pool(
+    group_name: str,
     *,
     environ_override: Mapping[str, str] | None = None,
     saved_rows_override: Mapping[str, str] | None = None,
     revision_override: int | None = None,
-) -> FirecrawlKeyPoolSnapshot:
-    """Resolve the single-source ordered Firecrawl API key pool (§2.3)."""
+) -> KeyPoolSnapshot:
+    """Resolve the single-source ordered API key pool for ``group_name`` (§2.3)."""
+    spec = get_credential_group_spec(group_name)
+    if spec is None or not spec.is_key_pool:
+        raise ValueError(f"Credential group {group_name!r} does not declare a key pool")
+    primary_key = spec.pool_primary_key
+    assert spec.pool_max_slots is not None
+    max_web_slots = spec.pool_max_slots
+
     snap = get_active_snapshot()
     revision = snap.revision if revision_override is None else int(revision_override)
 
@@ -406,14 +416,14 @@ def resolve_firecrawl_key_pool(
 
     has_non_empty_env = False
     for key, val in env_map.items():
-        if is_firecrawl_pool_key(key) and isinstance(val, str) and val.strip():
+        if is_pool_key(primary_key, key) and isinstance(val, str) and val.strip():
             has_non_empty_env = True
             break
 
     if has_non_empty_env:
-        first = _non_empty_trimmed(env_map, FIRECRAWL_API_KEY)
+        first = _non_empty_trimmed(env_map, primary_key)
         if not first:
-            return FirecrawlKeyPoolSnapshot(
+            return KeyPoolSnapshot(
                 source="env",
                 revision=revision,
                 keys=(),
@@ -427,7 +437,7 @@ def resolve_firecrawl_key_pool(
         seen_vals: set[str] = set()
         idx = 1
         while True:
-            slot_name = firecrawl_slot_key(idx)
+            slot_name = pool_slot_key(primary_key, idx)
             val = _non_empty_trimmed(env_map, slot_name)
             if not val:
                 break
@@ -436,18 +446,18 @@ def resolve_firecrawl_key_pool(
                 dedup_keys.append(val)
                 dedup_slot_keys.append(slot_name)
             idx += 1
-        return FirecrawlKeyPoolSnapshot(
+        return KeyPoolSnapshot(
             source="env",
             revision=revision,
             keys=tuple(dedup_keys),
             slot_keys=tuple(dedup_slot_keys),
             readonly=True,
             warning=None,
-            env_exceeds_web_limit=len(dedup_keys) > MAX_FIRECRAWL_WEB_POOL_SIZE,
+            env_exceeds_web_limit=len(dedup_keys) > max_web_slots,
         )
 
     if not booted and saved_rows_override is None:
-        return FirecrawlKeyPoolSnapshot(
+        return KeyPoolSnapshot(
             source="unset",
             revision=revision,
             keys=(),
@@ -462,8 +472,8 @@ def resolve_firecrawl_key_pool(
     dedup_keys = []
     dedup_slot_keys = []
     seen_vals = set()
-    for idx in range(1, MAX_FIRECRAWL_WEB_POOL_SIZE + 1):
-        slot_name = firecrawl_slot_key(idx)
+    for idx in range(1, max_web_slots + 1):
+        slot_name = pool_slot_key(primary_key, idx)
         val = _non_empty_trimmed(saved_map, slot_name)
         if not val:
             break
@@ -473,7 +483,7 @@ def resolve_firecrawl_key_pool(
             dedup_slot_keys.append(slot_name)
 
     if dedup_keys:
-        return FirecrawlKeyPoolSnapshot(
+        return KeyPoolSnapshot(
             source="saved",
             revision=revision,
             keys=tuple(dedup_keys),
@@ -482,7 +492,7 @@ def resolve_firecrawl_key_pool(
             warning=None,
             env_exceeds_web_limit=False,
         )
-    return FirecrawlKeyPoolSnapshot(
+    return KeyPoolSnapshot(
         source="unset",
         revision=revision,
         keys=(),
@@ -665,10 +675,10 @@ def get_credential_group(group_name: str) -> CredentialGroupResult:
     if spec is None:
         raise ValueError(f"Unknown credential group: {group_name!r}")
 
-    if group_name == "firecrawl_keys":
-        pool = resolve_firecrawl_key_pool()
+    if spec.is_key_pool:
+        pool = resolve_key_pool(group_name)
         return CredentialGroupResult(
-            group="firecrawl_keys",
+            group=group_name,
             source=pool.source,
             revision=pool.revision,
             ready=bool(pool.keys),
@@ -748,10 +758,9 @@ def marketplace_url_fingerprint(url: str) -> str:
 
 
 def resolve_fmp_api_key() -> str:
-    """Return the active ``FMP_API_KEY`` from the deployment snapshot when booted, or ``os.environ`` otherwise."""
+    """Return the FMP key to use now from the saved list when booted, or ``os.environ`` otherwise."""
     if setup_env._at_start is not None:
-        res = get_credential_group("fmp")
-        return res.values.get(FMP_API_KEY, "")
+        return _select_fmp_key(resolve_key_pool("fmp").keys)
     return os.getenv(FMP_API_KEY, "").strip()
 
 
@@ -902,26 +911,42 @@ def active_deployment_secret_values() -> tuple[tuple[str, str], ...]:
 
     Shares the single authoritative ``SERVER_ONLY_CREDENTIAL_ENV_NAMES`` set with sandbox
     rejection (covering all static/refreshed catalog LLM keys and server-only secrets such
-    as ``AUTOMATION_WEBHOOK_SECRET``), plus dynamic ``FIRECRAWL_API_KEY_k`` slots (including
-    ``k > 16``) across process environment, startup snapshot, and active saved snapshot rows.
-    Deliberately excludes ``FMP_API_KEY`` per §2.3 / §3.2.
+    as ``AUTOMATION_WEBHOOK_SECRET``), plus server-only slots of all declared key pools
+    (including ``k > 16``) across process environment, startup snapshot, and active saved
+    snapshot rows. For pools whose first slot is allowed in sandboxes (e.g. ``FMP_API_KEY``),
+    backup slots carrying the same value as slot 1 are skipped so redaction never masks slot 1.
     """
     from src.dalton.settings import get_server_only_credential_env_names
 
     snap = get_active_snapshot()
     at_start = setup_env._at_start or _EMPTY_MAPPING
 
+    primary_vals_by_group: dict[str, set[str]] = {}
+    for spec in CREDENTIAL_GROUP_SPECS.values():
+        if not (spec.is_key_pool and spec.pool_first_slot_in_sandbox):
+            continue
+        # Only the slot 1 values in use: an old saved slot 1 shadowed by the environment may now be a backup key.
+        vals = {(os.environ.get(spec.pool_primary_key) or "").strip(), *resolve_key_pool(spec.group).keys[:1]} - {""}
+        if vals:
+            primary_vals_by_group[spec.group] = vals
+
     names: list[str] = sorted(get_server_only_credential_env_names())
     seen_names: set[str] = set(names)
     for mapping in (os.environ, at_start, snap.values):
         for key in mapping:
-            if is_firecrawl_pool_key(key) and key not in seen_names:
+            if is_server_only_pool_key(key) and key not in seen_names:
                 seen_names.add(key)
                 names.append(key)
 
     pairs: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for name in names:
+        matched = pool_spec_for_key(name)
+        skip_vals = (
+            primary_vals_by_group.get(matched[0].group)
+            if matched is not None and matched[1] >= 2
+            else None
+        )
         sources = (
             os.environ.get(name),
             at_start.get(name),
@@ -931,7 +956,11 @@ def active_deployment_secret_values() -> tuple[tuple[str, str], ...]:
             if not isinstance(raw, str):
                 continue
             cleaned = raw.strip()
-            if cleaned and (name, cleaned) not in seen:
+            if not cleaned:
+                continue
+            if skip_vals and cleaned in skip_vals:
+                continue
+            if (name, cleaned) not in seen:
                 seen.add((name, cleaned))
                 pairs.append((name, cleaned))
     return tuple(pairs)
@@ -955,7 +984,7 @@ __all__ = [
     "CredentialSnapshot",
     "CredentialSource",
     "DEDICATED_FEISHU_VAULT_KEYS",
-    "FirecrawlKeyPoolSnapshot",
+    "KeyPoolSnapshot",
     "MarketplaceCredentialSnapshot",
     "active_deployment_secret_values",
     "build_channel_gateway_runtime_credentials",
@@ -975,8 +1004,8 @@ __all__ = [
     "resolve_credential_group",
     "resolve_credential_group_state",
     "resolve_feishu_app_credentials",
-    "resolve_firecrawl_key_pool",
     "resolve_fmp_api_key",
+    "resolve_key_pool",
     "set_active_snapshot",
     "validate_discord_application_id_value",
     "validate_discord_bot_token_value",

@@ -4,7 +4,7 @@ All writes to ``deployment_settings`` in Dalton go through ``write_settings()``,
 which runs on one database connection and one transaction under a transactional
 advisory lock, verifies ``expected_revision`` via ``FOR UPDATE``, validates
 allowlist / env locks / Batch 1 Feishu Vault read-only protection / group
-completeness / Firecrawl key pool compaction / cloud sandbox provider keys &
+completeness / key pool compaction / cloud sandbox provider keys &
 rotation confirmation / marketplace URL rebind / prerequisite capabilities,
 encrypts via ``pgcrypto``, bumps ``revision``, and appends to the append-only
 ``dalton_deployment_settings_audit`` table.
@@ -75,29 +75,29 @@ from src.dalton.deployment_credentials.catalog import (
     FEISHU_APP_ID_KEY,
     FEISHU_APP_SECRET_KEY,
     FEISHU_SEND_CARD_TIMEOUT_S_KEY,
-    FIRECRAWL_API_KEY,
     GEMINI_API_KEY,
     GOOGLE_OAUTH_CLIENT_ID_KEY,
     GOOGLE_OAUTH_CLIENT_SECRET_KEY,
-    MAX_FIRECRAWL_WEB_POOL_SIZE,
     OPENAI_API_KEY,
     PLUGIN_MARKETPLACE_TOKEN_KEY,
     PLUGIN_MARKETPLACE_URL_KEY,
     SANDBOX_PROVIDER_KEY,
     SEC_USER_AGENT_KEY,
     WEB_BASE_URL_KEY,
+    CredentialGroupSpec,
     DaltonDeploymentFieldSpec,
     allowed_db_setting_names,
-    firecrawl_slot_key,
     get_credential_group_spec,
     get_field_spec,
     get_in_memory_model_config,
     is_field_owner_enabled,
-    is_firecrawl_pool_key,
     is_owner_filter_active,
-    parse_firecrawl_slot,
+    is_pool_key,
+    parse_pool_slot,
+    secret_list_pool_specs,
     writable_field_names,
 )
+from src.dalton.deployment_credentials.pool_slots import pool_slot_key
 from src.dalton.deployment_credentials.redirect_uri import google_redirect_uri_eligible
 from src.dalton.deployment_credentials.snapshot import (
     _evaluate_group_from_mapping,
@@ -106,7 +106,7 @@ from src.dalton.deployment_credentials.snapshot import (
     locked_env_key_for_group,
     mark_applied_revision,
     read_group_raw_values_from_env,
-    resolve_firecrawl_key_pool,
+    resolve_key_pool,
     validate_discord_application_id_value,
     validate_discord_bot_token_value,
 )
@@ -931,14 +931,19 @@ def _validate_and_normalize_changes(
 ) -> dict[str, str | None]:
     """Validate allowlist and field values without ever including raw values or unknown keys in errors."""
     allowed = writable_field_names(profile=profile, include_inactive_llm=True)
+    pool_specs = secret_list_pool_specs()
     errors: list[dict[str, str]] = []
     normalized: dict[str, str | None] = {}
 
     for name, raw in changes.items():
-        if is_firecrawl_pool_key(name):
+        matched_pool = next(
+            (ps for ps in pool_specs if is_pool_key(ps.pool_primary_key, name)),
+            None,
+        )
+        if matched_pool is not None:
             errors.append(
                 {
-                    "setting_name": FIRECRAWL_API_KEY,
+                    "setting_name": matched_pool.pool_primary_key,
                     "reason": "use_key_pools_field",
                 }
             )
@@ -963,100 +968,107 @@ def _validate_and_normalize_changes(
 
 def _validate_key_pools_shape(
     key_pools: Mapping[str, Any] | None,
-) -> list[dict[str, Any]] | None:
-    """Validate ``PUT.key_pools`` structure before entering the DB transaction.
-
-    Returns ``None`` when ``firecrawl_keys`` is not present, or a validated list of
-    slot descriptors ``({"keep_slot": int} | {"value": str})``.
-    """
+) -> dict[str, list[dict[str, Any]]]:
+    """Validate ``PUT.key_pools`` structure for all active ``secret_list`` pool groups."""
     if key_pools is None:
-        return None
+        return {}
     if not isinstance(key_pools, Mapping):
         raise DeploymentSettingValidationError(
             [{"setting_name": "_body", "reason": "non_printable"}]
         )
     if not key_pools:
-        return None
+        return {}
 
+    pool_specs_by_name = {
+        spec.group: spec for spec in secret_list_pool_specs()
+    }
     errors: list[dict[str, str]] = []
     for pool_name in key_pools:
-        if pool_name != "firecrawl_keys":
+        if pool_name not in pool_specs_by_name:
             errors.append({"setting_name": "_unknown", "reason": "unknown_setting"})
     if errors:
         raise DeploymentSettingValidationError(errors)
 
-    raw_pool = key_pools["firecrawl_keys"]
-    if raw_pool is None:
-        return []
-    if not isinstance(raw_pool, list):
-        raise DeploymentSettingValidationError(
-            [{"setting_name": FIRECRAWL_API_KEY, "reason": "non_printable"}]
-        )
-    if len(raw_pool) > MAX_FIRECRAWL_WEB_POOL_SIZE:
-        raise DeploymentSettingValidationError(
-            [{"setting_name": FIRECRAWL_API_KEY, "reason": "pool_size_exceeded"}]
-        )
+    parsed_by_group: dict[str, list[dict[str, Any]]] = {}
+    for pool_name, raw_pool in key_pools.items():
+        spec = pool_specs_by_name[pool_name]
+        primary_key = spec.pool_primary_key
+        assert spec.pool_max_slots is not None
+        max_slots = spec.pool_max_slots
 
-    parsed: list[dict[str, Any]] = []
-    for item in raw_pool:
-        if not isinstance(item, Mapping):
-            errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "non_printable"})
+        if raw_pool is None:
+            parsed_by_group[pool_name] = []
             continue
-        has_keep = "keep_slot" in item and item.get("keep_slot") is not None
-        has_val = "value" in item and item.get("value") is not None
-        has_src_rev_key = "source_revision" in item
-        has_src_rev = has_src_rev_key and item.get("source_revision") is not None
-        extra_keys = set(item.keys()) - {"keep_slot", "value", "source_revision"}
-        if extra_keys or (has_keep and has_val) or (not has_keep and not has_val):
-            errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"})
+        if not isinstance(raw_pool, list):
+            errors.append({"setting_name": primary_key, "reason": "non_printable"})
             continue
-        if has_val and has_src_rev_key:
-            errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"})
+        if len(raw_pool) > max_slots:
+            errors.append({"setting_name": primary_key, "reason": "pool_size_exceeded"})
             continue
-        if has_keep:
-            slot = item["keep_slot"]
-            if not isinstance(slot, int) or isinstance(slot, bool) or slot < 1 or slot > MAX_FIRECRAWL_WEB_POOL_SIZE:
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"})
+
+        parsed: list[dict[str, Any]] = []
+        for item in raw_pool:
+            if not isinstance(item, Mapping):
+                errors.append({"setting_name": primary_key, "reason": "non_printable"})
                 continue
-            if not has_src_rev:
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"})
+            has_keep = "keep_slot" in item and item.get("keep_slot") is not None
+            has_val = "value" in item and item.get("value") is not None
+            has_src_rev_key = "source_revision" in item
+            has_src_rev = has_src_rev_key and item.get("source_revision") is not None
+            extra_keys = set(item.keys()) - {"keep_slot", "value", "source_revision"}
+            if extra_keys or (has_keep and has_val) or (not has_keep and not has_val):
+                errors.append({"setting_name": primary_key, "reason": "invalid_slot_reference"})
                 continue
-            src_rev = item["source_revision"]
-            if not isinstance(src_rev, int) or isinstance(src_rev, bool) or src_rev < 0:
-                errors.append(
-                    {"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"}
-                )
+            if has_val and has_src_rev_key:
+                errors.append({"setting_name": primary_key, "reason": "invalid_slot_reference"})
                 continue
-            parsed.append({"keep_slot": slot, "source_revision": src_rev})
-        else:
-            raw_val = item["value"]
-            if not isinstance(raw_val, str):
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "non_printable"})
-                continue
-            stripped = raw_val.strip()
-            if not stripped:
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "non_printable"})
-                continue
-            if len(stripped) > _MAX_VALUE_LENGTH:
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "value_too_long"})
-                continue
-            cleaned, is_invalid = _validate_credential_value(stripped)
-            if is_invalid or cleaned is None:
-                errors.append({"setting_name": FIRECRAWL_API_KEY, "reason": "non_printable"})
-                continue
-            parsed.append({"value": cleaned})
+            if has_keep:
+                slot = item["keep_slot"]
+                if not isinstance(slot, int) or isinstance(slot, bool) or slot < 1 or slot > max_slots:
+                    errors.append({"setting_name": primary_key, "reason": "invalid_slot_reference"})
+                    continue
+                if not has_src_rev:
+                    errors.append({"setting_name": primary_key, "reason": "invalid_slot_reference"})
+                    continue
+                src_rev = item["source_revision"]
+                if not isinstance(src_rev, int) or isinstance(src_rev, bool) or src_rev < 0:
+                    errors.append(
+                        {"setting_name": primary_key, "reason": "invalid_slot_reference"}
+                    )
+                    continue
+                parsed.append({"keep_slot": slot, "source_revision": src_rev})
+            else:
+                raw_val = item["value"]
+                if not isinstance(raw_val, str):
+                    errors.append({"setting_name": primary_key, "reason": "non_printable"})
+                    continue
+                stripped = raw_val.strip()
+                if not stripped:
+                    errors.append({"setting_name": primary_key, "reason": "non_printable"})
+                    continue
+                if len(stripped) > _MAX_VALUE_LENGTH:
+                    errors.append({"setting_name": primary_key, "reason": "value_too_long"})
+                    continue
+                cleaned, is_invalid = _validate_credential_value(stripped)
+                if is_invalid or cleaned is None:
+                    errors.append({"setting_name": primary_key, "reason": "non_printable"})
+                    continue
+                parsed.append({"value": cleaned})
+        parsed_by_group[pool_name] = parsed
 
     if errors:
         raise DeploymentSettingValidationError(errors)
-    return parsed
+    return parsed_by_group
 
 
-def _resolve_firecrawl_pool_in_tx(
+def _resolve_key_pool_in_tx(
+    group_spec: CredentialGroupSpec,
     pool_ops: list[dict[str, Any]],
     existing_values: Mapping[str, str],
 ) -> list[str]:
     """Resolve ``keep_slot`` references using the same deduplicated slot map as GET and probes."""
-    existing_pool = resolve_firecrawl_key_pool(
+    existing_pool = resolve_key_pool(
+        group_spec.group,
         environ_override={},
         saved_rows_override=existing_values,
     )
@@ -1069,7 +1081,12 @@ def _resolve_firecrawl_pool_in_tx(
             slot = op["keep_slot"]
             if slot < 1 or slot > len(existing_slots):
                 raise DeploymentSettingValidationError(
-                    [{"setting_name": FIRECRAWL_API_KEY, "reason": "invalid_slot_reference"}]
+                    [
+                        {
+                            "setting_name": group_spec.pool_primary_key,
+                            "reason": "invalid_slot_reference",
+                        }
+                    ]
                 )
             val = existing_slots[slot - 1]
         else:
@@ -1097,7 +1114,7 @@ async def write_settings(
     1. Transactional advisory lock ``pg_advisory_xact_lock(hashtext('dalton_deployment_settings'))``
     2. ``FOR UPDATE`` lock on ``dalton_deployment_settings_meta`` + ``expected_revision`` check
     3. ``env_locked`` / ``incomplete_credential_group`` /
-       Firecrawl pool compaction / marketplace URL rebind / cloud sandbox key & rotation /
+       key pool compaction / marketplace URL rebind / cloud sandbox key & rotation /
        prerequisite capability checks
     4. Per-row encrypted upsert or ``DELETE``
     5. On substantive changes: ``revision + 1`` and same-transaction append to audit log
@@ -1141,7 +1158,7 @@ async def write_settings(
             normalized = _validate_and_normalize_changes(changes, profile=active_profile)
     else:
         normalized = _validate_and_normalize_changes(changes, profile=active_profile)
-    firecrawl_pool_ops = _validate_key_pools_shape(key_pools)
+    pool_ops_by_group = _validate_key_pools_shape(key_pools)
 
     if not encryption_configured():
         raise DeploymentSettingEncryptionUnavailableError(
@@ -1158,10 +1175,12 @@ async def write_settings(
                     raise DeploymentSettingConflictError("env_locked", setting_name=name)
             if setup_env.set_outside_app(name):
                 raise DeploymentSettingConflictError("env_locked", setting_name=name)
-        if firecrawl_pool_ops is not None:
-            if locked_env_key_for_group("firecrawl_keys", at_start) is not None:
+        for pool_group in pool_ops_by_group:
+            pool_spec = get_credential_group_spec(pool_group)
+            assert pool_spec is not None
+            if locked_env_key_for_group(pool_group, at_start) is not None:
                 raise DeploymentSettingConflictError(
-                    "env_locked", setting_name=FIRECRAWL_API_KEY
+                    "env_locked", setting_name=pool_spec.pool_primary_key
                 )
 
     changed_names: list[str] = []
@@ -1315,17 +1334,20 @@ async def write_settings(
                                     "reason": "owner_disabled",
                                 }
                             )
-                if firecrawl_pool_ops is not None:
-                    fc_spec = get_field_spec(FIRECRAWL_API_KEY, profile=active_profile)
-                    if fc_spec is None or (
-                        is_owner_filter_active(fc_spec, profile=active_profile)
+                for pool_group in pool_ops_by_group:
+                    pool_spec = get_credential_group_spec(pool_group)
+                    assert pool_spec is not None
+                    primary_key = pool_spec.pool_primary_key
+                    field_spec = get_field_spec(primary_key, profile=active_profile)
+                    if field_spec is None or (
+                        is_owner_filter_active(field_spec, profile=active_profile)
                         and not is_field_owner_enabled(
-                            fc_spec.owner, merged_env, profile=active_profile
+                            field_spec.owner, merged_env, profile=active_profile
                         )
                     ):
                         owner_errors.append(
                             {
-                                "setting_name": FIRECRAWL_API_KEY,
+                                "setting_name": primary_key,
                                 "reason": "owner_disabled",
                             }
                         )
@@ -1776,10 +1798,13 @@ async def write_settings(
                             ]
                         )
 
-                # Resolve Firecrawl key pool mutations inside the locked transaction (§2.3).
+                # Resolve key pool mutations inside the locked transaction (§2.3).
                 pool_writes: list[tuple[str, str | None, bool]] = []
-                if firecrawl_pool_ops is not None:
-                    for op in firecrawl_pool_ops:
+                for pool_group, pool_ops in pool_ops_by_group.items():
+                    pool_spec = get_credential_group_spec(pool_group)
+                    assert pool_spec is not None
+                    primary_key = pool_spec.pool_primary_key
+                    for op in pool_ops:
                         if "keep_slot" in op:
                             src_rev = op.get("source_revision")
                             if (
@@ -1790,7 +1815,7 @@ async def write_settings(
                                 raise DeploymentSettingValidationError(
                                     [
                                         {
-                                            "setting_name": FIRECRAWL_API_KEY,
+                                            "setting_name": primary_key,
                                             "reason": "invalid_slot_reference",
                                         }
                                     ]
@@ -1798,18 +1823,18 @@ async def write_settings(
                             if src_rev != current_revision:
                                 raise DeploymentSettingConflictError(
                                     "revision_conflict",
-                                    setting_name=FIRECRAWL_API_KEY,
+                                    setting_name=primary_key,
                                     current_revision=current_revision,
                                 )
-                    compacted = _resolve_firecrawl_pool_in_tx(
-                        firecrawl_pool_ops, existing_values
+                    compacted = _resolve_key_pool_in_tx(
+                        pool_spec, pool_ops, existing_values
                     )
                     for idx, val in enumerate(compacted, start=1):
-                        pool_writes.append((firecrawl_slot_key(idx), val, True))
-                    # Delete any existing pool slots strictly past len(compacted) (including >16 legacy rows).
+                        pool_writes.append((pool_slot_key(primary_key, idx), val, True))
+                    # Delete any existing pool slots strictly past len(compacted) (including >max legacy rows).
                     keep_count = len(compacted)
                     for existing_key in sorted(existing_names):
-                        slot = parse_firecrawl_slot(existing_key)
+                        slot = parse_pool_slot(primary_key, existing_key)
                         if slot is not None and slot > keep_count:
                             pool_writes.append((existing_key, None, True))
 
