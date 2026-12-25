@@ -67,20 +67,15 @@ EXPECTED_PANELS = [
 ]  # fmt: skip
 
 _TARGETS = {
-    "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL": "channel:1",
-    "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL": "channel:2",
     "DALTON_DATA_TASK_DISCORD_DM_TARGET": "user:3",
     "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET": "user:ou_x",
 }
-_FAIL_TEXT = DEPLOYMENT_BUILDERS.fde_weekly_failure_text("2026-11-10", "boom\n")
 
 # job_key: (channel, target, route_target or None, notify_on_failure for plain text,
-#           NO_REPLY suppressed, failure sentence sets notify_on_failure)
+#           NO_REPLY suppressed)
 EXPECTED_MESSAGES = {
-    "fde-hiring-weekly-report": ("discord", "channel:1", None, False, False, True),
-    "semi-bottom-checklist-1030et": ("discord", "channel:2", None, False, True, False),
-    "e-watch-intraday": ("discord", "user:3", "discord:user:3", True, True, True),
-    "a-share-bottom-volume-watch": ("feishu", "user:ou_x", "feishu:user:ou_x", True, True, True),
+    "e-watch-intraday": ("discord", "user:3", "discord:user:3", True, True),
+    "a-share-bottom-volume-watch": ("feishu", "user:ou_x", "feishu:user:ou_x", True, True),
 }
 
 
@@ -104,8 +99,6 @@ def test_message_builders_declared_for_the_same_tasks() -> None:
         "asia-leverage-crossview-daily": "asia_leverage_cards",
         "semi-rescue-alert-am": "semi_rescue",
         "semi-rescue-alert-pm": "semi_rescue",
-        "semi-bottom-checklist-1030et": "plain_text",
-        "fde-hiring-weekly-report": "fde_weekly",
         "e-watch-intraday": "announce_stdout",
         "a-share-bottom-volume-watch": "announce_stdout",
     }
@@ -113,14 +106,13 @@ def test_message_builders_declared_for_the_same_tasks() -> None:
         "plain_text",
         "announce_stdout",
         "asia_leverage_cards",
-        "fde_weekly",
         "semi_rescue",
     }
     assert set(DELIVERY_WRITEBACKS) == {"etf_discord_mirror", "semi_rescue_alert"}
     # The Everflow builders and writeback come from the deployment's builders.py.
     assert {
         MESSAGE_BUILDERS[n].__module__
-        for n in ("asia_leverage_cards", "fde_weekly", "semi_rescue")
+        for n in ("asia_leverage_cards", "semi_rescue")
     } == {DEPLOYMENT_BUILDERS.__name__}
     assert {
         fn.__module__ for fn in DELIVERY_WRITEBACKS["semi_rescue_alert"]
@@ -133,7 +125,7 @@ def test_messages_and_targets_match_old_branches(
 ) -> None:
     for key, value in _TARGETS.items():
         monkeypatch.setenv(key, value)
-    channel, target, route, notify_plain, suppress_no_reply, notify_fail = EXPECTED_MESSAGES[job_key]
+    channel, target, route, notify_plain, suppress_no_reply = EXPECTED_MESSAGES[job_key]
 
     def run(text: str):
         return adjust_batch3_payload(
@@ -161,9 +153,6 @@ def test_messages_and_targets_match_old_branches(
         assert no_reply is SUPPRESS_OUTBOX
     else:
         assert isinstance(no_reply, dict) and no_reply["text"] == "NO_REPLY\n"
-    failed = run(_FAIL_TEXT)
-    assert isinstance(failed, dict)
-    assert failed.get("notify_on_failure", False) is notify_fail
 
 
 def test_task_codes_resolve_like_job_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -327,8 +316,6 @@ _OLD_FORWARDED_ENV_KEYS = {
     "DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID", "DALTON_SENTIMENT_DIGEST_CHAT_ID", "SENTIMENT_DIGEST_CHAT_ID",
     "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
     "DALTON_DATA_TASK_DISCORD_DM_TARGET",
-    "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",
-    "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL",
     "SEC_USER_AGENT",
     "DALTON_DATA_TASK_GS_PB_PYTHON",
     "DALTON_DATA_TASKS_CONFIG",
@@ -373,7 +360,7 @@ def _core_check(fresh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert fresh.DEPLOYMENT_BUILDERS is None
     assert set(fresh.MESSAGE_BUILDERS) == {"plain_text", "announce_stdout"}
     assert fresh.DELIVERY_WRITEBACKS == {}
-    assert fresh.adjust_batch3_payload(job_key="fde-hiring-weekly-report", payload={"x": 1}, stdout_text="hi") is None
+    assert fresh.adjust_batch3_payload(job_key="asia-leverage-crossview-daily", payload={"x": 1}, stdout_text="hi") is None
     monkeypatch.setenv("CORE_SIM_TARGET", "channel:9")
     entry = DataTaskManifestEntry.model_validate(
         {
@@ -384,6 +371,9 @@ def _core_check(fresh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )  # fmt: skip
     out = fresh.MESSAGE_BUILDERS["plain_text"](entry, None, "hello\n", config_workspace_dir=tmp_path)
     assert out["target"] == "channel:9" and out["text"] == "hello\n"
+    assert not out.get("notify_on_failure")
+    for silent in ("NO_REPLY\n", " \n"):
+        assert fresh.MESSAGE_BUILDERS["plain_text"](entry, None, silent, config_workspace_dir=tmp_path) is fresh.SUPPRESS_OUTBOX
     with pytest.raises(ValueError, match="未知写回类型"):
         fresh.capture_delivery_writeback_snapshot(
             {"delivery_writeback": {"kind": "semi_rescue_alert", "dir": "x"}},
@@ -494,8 +484,6 @@ _OLD_SEED_REQUIRED_KEY_SPECS = {
     ("DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID", "DALTON_SENTIMENT_DIGEST_CHAT_ID", "SENTIMENT_DIGEST_CHAT_ID"),
     ("DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",),
     ("DALTON_DATA_TASK_DISCORD_DM_TARGET",),
-    ("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",),
-    ("DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL",),
     ("SEC_USER_AGENT",),
     ("DALTON_DATA_TASK_GS_PB_PYTHON",),
 }  # fmt: skip

@@ -19,8 +19,6 @@ import psycopg
 import pytest
 
 from src.dalton.data_jobs.batch3_messages import (
-    DEPLOYMENT_BUILDERS,
-    SUPPRESS_OUTBOX,
     adjust_batch3_payload,
     apply_confirmed_delivery_writeback,
     canonical_route_target,
@@ -242,7 +240,7 @@ def test_batch4_manifest_matches_openclaw_schedule() -> None:
     manifest = load_data_task_manifest()
     by_code = manifest.by_task_code()
     assert set(BATCH4_EXPECTATIONS).issubset(by_code)
-    assert len(manifest.tasks) == 44
+    assert len(manifest.tasks) == 41
     for code, expected in BATCH4_EXPECTATIONS.items():
         entry = by_code[code]
         assert entry.job_key == expected["job_key"]
@@ -536,45 +534,6 @@ def test_preview_outbox_is_kept_when_stdout_is_no_reply(tmp_path: Path) -> None:
         payload=staged,
         stdout_text="NO_REPLY\n",
     ) is None
-
-
-def test_batch3_announce_rules_stay_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
-    semi_bottom_target = "channel:100000000000000003"
-    fde_dev_target = "channel:100000000000000002"
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL", semi_bottom_target)
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL", fde_dev_target)
-    assert adjust_batch3_payload(
-        job_key="semi-bottom-checklist-1030et",
-        payload=None,
-        stdout_text="NO_REPLY\n",
-    ) is SUPPRESS_OUTBOX
-    kept = adjust_batch3_payload(
-        job_key="semi-bottom-checklist-1030et",
-        payload=None,
-        stdout_text="清单正文\n",
-    )
-    assert isinstance(kept, dict)
-    assert kept["channel"] == "discord"
-    assert kept["target"] == semi_bottom_target
-    assert "notify_on_failure" not in kept
-    assert "route_target" not in kept
-
-    failure = DEPLOYMENT_BUILDERS.fde_weekly_failure_text("2026-11-10", "boom\n")
-    failed = adjust_batch3_payload(
-        job_key="fde-hiring-weekly-report",
-        payload=None,
-        stdout_text=failure,
-    )
-    assert isinstance(failed, dict)
-    assert failed["notify_on_failure"] is True
-    assert failed["target"] == fde_dev_target
-    plain = adjust_batch3_payload(
-        job_key="fde-hiring-weekly-report",
-        payload=None,
-        stdout_text="周报正文\n",
-    )
-    assert isinstance(plain, dict)
-    assert "notify_on_failure" not in plain
 
 
 def test_batch4_has_no_post_confirm_writeback(tmp_path: Path) -> None:

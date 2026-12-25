@@ -1020,6 +1020,8 @@ async def enqueue_due_cron_tasks(
             continue
 
         manifest_entry = manifest_by_key.get(job_key)
+        if manifest_entry is None:
+            continue
         is_source_lag_retry = False
         if not primary_due:
             if not _matches_source_lag_retry_slot(manifest_entry, slot_utc):
@@ -1046,7 +1048,7 @@ async def enqueue_due_cron_tasks(
                 pinned_target_date: str | None = None
                 retry_day_end_utc: datetime | None = None
                 if is_source_lag_retry:
-                    if not _locked_def_is_active(locked) or manifest_entry is None:
+                    if not _locked_def_is_active(locked):
                         continue
                     day_start_utc, day_end_utc = source_lag_retry_day_bounds_utc(
                         slot_utc,
@@ -2289,8 +2291,7 @@ def resolve_notify_status(
     `notify_status` is always `'preview_only'` regardless of `notify_enabled`.
 
     ``notify_on_failure`` keeps an outbox that OpenClaw itself would send on
-    failure (FDE weekly failure text). Other failed runs
-    stay ``skipped``. Live dispatch still requires ``notify_enabled``.
+    failure. Other failed runs stay ``skipped``. Live dispatch still requires ``notify_enabled``.
     """
     failure_notify = (
         notify_on_failure

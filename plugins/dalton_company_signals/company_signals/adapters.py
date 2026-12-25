@@ -27,6 +27,7 @@ DEFAULT_TIMEOUT = 40
 MAX_RESPONSE_BYTES = 80 * 1024 * 1024
 MAX_RETRY_ATTEMPTS = 3
 RETRY_BACKOFF_BASE_SECONDS = 1.0
+RATE_LIMIT_BACKOFF_BASE_SECONDS = 10.0
 MAX_RETRY_AFTER_SECONDS = 30.0
 WORKDAY_MIN_INTERVAL_SECONDS = 2.5
 EMPTY_PAGE_STREAK = 2
@@ -94,14 +95,18 @@ def _read_bounded(resp: Any, url: str) -> bytes:
     return data
 
 
-def retry_after_seconds(headers: Mapping[str, str] | None, attempt: int) -> float:
+def retry_after_seconds(
+    headers: Mapping[str, str] | None,
+    attempt: int,
+    base_seconds: float = RETRY_BACKOFF_BASE_SECONDS,
+) -> float:
     raw = headers.get("Retry-After") if headers else None
     if raw:
         try:
             return min(MAX_RETRY_AFTER_SECONDS, max(0.0, float(raw.strip())))
         except ValueError:
             pass
-    return min(MAX_RETRY_AFTER_SECONDS, RETRY_BACKOFF_BASE_SECONDS * (2**attempt))
+    return min(MAX_RETRY_AFTER_SECONDS, base_seconds * (2**attempt))
 
 
 def _is_timeout_error(exc: Exception) -> bool:
@@ -139,7 +144,9 @@ def _http_read(
         except urllib.error.HTTPError as exc:
             code = int(exc.code)
             if code in _RETRYABLE_HTTP_STATUSES and attempt + 1 < max_attempts:
-                sleeper(retry_after_seconds(exc.headers, attempt))
+                # A rate-limited host needs a real pause; the queue waits with it.
+                base = RATE_LIMIT_BACKOFF_BASE_SECONDS if code == 429 else RETRY_BACKOFF_BASE_SECONDS
+                sleeper(retry_after_seconds(exc.headers, attempt, base))
                 continue
             status = "rate_limited" if code == 429 else "http_error"
             raise SourceError(f"HTTP {code} {url}", fetch_status=status, http_status=code) from exc

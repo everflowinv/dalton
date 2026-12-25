@@ -19,12 +19,9 @@ scripts/sentiment_dashboard_digest.sh
 scripts/company_signals_seed.yaml
 scripts/e_watch_monitor.py
 scripts/etf_monthly_flows_tracker.py
-scripts/fde_hiring_discord_digest.py
-scripts/fde_hiring_weekly_report.sh
 scripts/gs_pb_weekly.py
 scripts/megacap_relative_signal_monitor.py
 scripts/pt_watchlist_monitor.py
-scripts/semi_bottom_checklist.py
 scripts/semi_rescue_alert.py
 scripts/softbank_nav_monitor.py
 scripts/token_weekly_usage_tracker.py

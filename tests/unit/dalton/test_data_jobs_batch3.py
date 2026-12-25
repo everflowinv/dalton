@@ -74,9 +74,7 @@ from scripts.dalton.research_runtime.host_runner.manager import (  # noqa: E402
     HostTaskManager,
 )
 
-DEV = "channel:1481256083589697566"
 TRACKING = "oc_397207208fb52a0b09969794ef3cd421"
-SEMI_BOTTOM = "channel:1480405100672581875"
 RUN_ID = "11111111-1111-4111-8111-111111111111"
 WS = "/Users/everflow/.openclaw/workspace"
 
@@ -138,44 +136,6 @@ BATCH3_EXPECTATIONS: dict[str, dict[str, object]] = {
             "research-outputs/gs-pb-weekly/issues/*.json",
         ],
     },
-    "T9": {
-        "job_key": "fde-hiring-snapshot-daily",
-        "cron": "20 6 * * *",
-        "timezone": "America/New_York",
-        "timeout_seconds": 2400,
-        "no_output_timeout_seconds": None,
-        "output_max_bytes": None,
-        "runner": "container",
-        "host_mode": None,
-        "command": "sh -lc bash skills/fde-hiring-tracker/scripts/run.sh --quiet --json snapshot --concurrency 8",
-        "command_argv": [
-            "bash",
-            "skills/fde-hiring-tracker/scripts/run.sh",
-            "--quiet",
-            "--json",
-            "snapshot",
-            "--concurrency",
-            "8",
-        ],
-        "freeze_paths": [
-            "skills/fde-hiring-tracker/state/snapshots/*.json",
-        ],
-    },
-    "T73": {
-        "job_key": "fde-hiring-weekly-report",
-        "cron": "10 7 * * 1",
-        "timezone": "America/New_York",
-        "timeout_seconds": 900,
-        "no_output_timeout_seconds": None,
-        "output_max_bytes": None,
-        "runner": "container",
-        "host_mode": None,
-        "command": "sh -lc bash scripts/fde_hiring_weekly_report.sh",
-        "command_argv": ["bash", "scripts/fde_hiring_weekly_report.sh"],
-        "freeze_paths": [
-            "temp/fde_hiring_weekly.err",
-        ],
-    },
     "T36": {
         "job_key": "semi-rescue-alert-am",
         "cron": "0 8 * * 2-6",
@@ -219,19 +179,6 @@ BATCH3_EXPECTATIONS: dict[str, dict[str, object]] = {
         "freeze_paths": [
             "research-outputs/semi-rescue-alert/**/*",
         ],
-    },
-    "T83": {
-        "job_key": "semi-bottom-checklist-1030et",
-        "cron": "30 10 * * 1-5",
-        "timezone": "America/New_York",
-        "timeout_seconds": 300,
-        "no_output_timeout_seconds": 240,
-        "output_max_bytes": 20000,
-        "runner": "container",
-        "host_mode": None,
-        "command": "/opt/homebrew/bin/python3 -I scripts/semi_bottom_checklist.py run",
-        "command_argv": ["python3", "scripts/semi_bottom_checklist.py", "run"],
-        "freeze_paths": [],
     },
 }
 
@@ -382,66 +329,15 @@ def test_silent_jobs_produce_no_outbox(tmp_path: Path) -> None:
             }
         ),
     ) is None
-    assert _persist(
-        tmp_path,
-        "fde-hiring-snapshot-daily",
-        json.dumps({"ok": True, "snapshot_date": "2026-11-11", "totals": {}, "events": [], "failures": []}),
-    ) is None
     assert _persist(tmp_path, "semi-rescue-alert-am", json.dumps({"status": "unchanged", "slot": "am"})) is None
-    assert _persist(tmp_path, "semi-bottom-checklist-1030et", "NO_REPLY\n") is None
-    assert _persist(tmp_path, "fde-hiring-weekly-report", "   \n") is None
+    assert _persist(tmp_path, "e-watch-intraday", "NO_REPLY\n") is None
+    assert _persist(tmp_path, "e-watch-intraday", "   \n") is None
     assert not (tmp_path / "outbox.json").exists()
     assert adjust_batch3_payload(
-        job_key="semi-bottom-checklist-1030et",
+        job_key="e-watch-intraday",
         payload={"text": "NO_REPLY"},
         stdout_text="NO_REPLY\n",
     ) is SUPPRESS_OUTBOX
-
-
-def test_fde_weekly_and_semi_bottom_keep_stdout_bytes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL", DEV)
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL", SEMI_BOTTOM)
-    success = "FDE 招聘周报\n第二行\n"
-    saved = _persist(tmp_path / "ok", "fde-hiring-weekly-report", success)
-    assert saved is not None
-    assert saved["text"] == success
-    assert saved["feishu_message"] == success
-    assert saved["channel"] == "discord"
-    assert saved["target"] == DEV
-    assert saved["preserve_exact_text"] is True
-    assert "notify_on_failure" not in saved
-    plan = build_data_task_delivery_plan(
-        run_id=RUN_ID,
-        job_key="fde-hiring-weekly-report",
-        raw_outbox=saved,
-        run_artifacts_dir=tmp_path / "ok",
-    )
-    assert plan.items[0].kind == "text"
-    assert plan.items[0].text == success
-
-    err = DEPLOYMENT_BUILDERS.fde_weekly_failure_text("2026-11-09", "boom line\n")
-    assert err == "⚠️ FDE 周报生成失败（2026-11-09），最后 15 行错误：\nboom line\n"
-    failed = _persist(tmp_path / "bad", "fde-hiring-weekly-report", err)
-    assert failed is not None
-    assert failed["text"] == err
-    assert failed["notify_on_failure"] is True
-    failed_plan = build_data_task_delivery_plan(
-        run_id=RUN_ID,
-        job_key="fde-hiring-weekly-report",
-        raw_outbox=failed,
-        run_artifacts_dir=tmp_path / "bad",
-    )
-    assert failed_plan.items[0].text == err
-
-    checklist = "1. SOX 仍在 200 日线上方\n"
-    bottom = _persist(tmp_path / "bottom", "semi-bottom-checklist-1030et", checklist)
-    assert bottom is not None
-    assert bottom["text"] == checklist
-    assert bottom["target"] == SEMI_BOTTOM
-    assert bottom["channel"] == "discord"
 
 
 def test_semi_rescue_card_matches_openclaw_card_json(tmp_path: Path) -> None:
@@ -1006,26 +902,26 @@ def test_discord_channel_route_is_not_a_personal_or_feishu_target() -> None:
 
     bag = {
         DALTON_NOTIFY_TARGETS_KEY: ["feishu:user:ou_me_1"],
-        DALTON_NOTIFY_ROUTES_KEY: {"data:fde-hiring-weekly-report": [channel]},
+        DALTON_NOTIFY_ROUTES_KEY: {"data:e-watch-intraday": [channel]},
     }
     validate_dalton_model_preferences(bag)
-    assert bag[DALTON_NOTIFY_ROUTES_KEY]["data:fde-hiring-weekly-report"] == [channel]
+    assert bag[DALTON_NOTIFY_ROUTES_KEY]["data:e-watch-intraday"] == [channel]
     with pytest.raises(TuningError, match="仅支持 feishu:user:<open_id>、discord:user:<数字id> 或 weixin:user:<id>"):
         validate_dalton_model_preferences({DALTON_NOTIFY_TARGETS_KEY: [channel]})
     with pytest.raises(TuningError, match="discord:channel:<数字id>"):
         validate_dalton_model_preferences(
             {
                 DALTON_NOTIFY_TARGETS_KEY: ["feishu:user:ou_me_1"],
-                DALTON_NOTIFY_ROUTES_KEY: {"data:fde-hiring-weekly-report": ["discord:channel:abc"]},
+                DALTON_NOTIFY_ROUTES_KEY: {"data:e-watch-intraday": ["discord:channel:abc"]},
             }
         )
-    assert _new_chat_targets_in_routes({"data:fde-hiring-weekly-report": [channel]}) == set()
+    assert _new_chat_targets_in_routes({"data:e-watch-intraday": [channel]}) == set()
     automation = {
-        "name": "data:fde-hiring-weekly-report",
-        "route_key": "data:fde-hiring-weekly-report",
+        "name": "data:e-watch-intraday",
+        "route_key": "data:e-watch-intraday",
         "metadata": {"dalton_kind": "data_task"},
     }
-    routes = {"data:fde-hiring-weekly-report": [channel, "feishu:user:ou_me_1"]}
+    routes = {"data:e-watch-intraday": [channel, "feishu:user:ou_me_1"]}
     personal = ["feishu:user:ou_me_1"]
     assert resolve_notify_route_targets(
         automation, routes, personal, include_chat_targets=True
@@ -1335,12 +1231,12 @@ async def test_authorize_failure_notify_and_skip_discord_group_binding(
     def _row(*, status: str, outbox: object, notify_status: str = "pending_dispatch") -> dict:
         return {
             "run_id": RUN_ID,
-            "job_key": "fde-hiring-weekly-report",
+            "job_key": "e-watch-intraday",
             "status": status,
             "notify_status": notify_status,
             "outbox_payload": outbox,
             "log_tail": None,
-            "def_job_key": "fde-hiring-weekly-report",
+            "def_job_key": "e-watch-intraday",
             "task_enabled": True,
             "task_notify_enabled": True,
         }
@@ -1927,12 +1823,12 @@ async def test_discord_channel_target_must_be_guild_text(
     rows = {
         "run": {
             "run_id": RUN_ID,
-            "job_key": "fde-hiring-weekly-report",
+            "job_key": "e-watch-intraday",
             "status": "succeeded",
             "notify_status": "pending_dispatch",
             "outbox_payload": {"text": "ok"},
             "log_tail": None,
-            "def_job_key": "fde-hiring-weekly-report",
+            "def_job_key": "e-watch-intraday",
             "task_enabled": True,
             "task_notify_enabled": True,
         }

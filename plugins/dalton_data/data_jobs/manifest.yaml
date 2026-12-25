@@ -629,57 +629,6 @@ tasks:
     payload_source: "none"
     enabled: false
 
-  - task_code: "T9"
-    job_key: "fde-hiring-snapshot-daily"
-    title: "AI 公司 FDE 招聘岗位快照采集"
-    batch_no: 1
-    runner: "container"
-    cron: "20 6 * * *"
-    timezone: "America/New_York"
-    timeout_seconds: 2400
-    no_output_timeout_seconds: null
-    output_max_bytes: null
-    cwd: "${DALTON_DATA_TASK_WORKSPACE}"
-    command: "sh -lc bash skills/fde-hiring-tracker/scripts/run.sh --quiet --json snapshot --concurrency 8"
-    command_argv:
-      - "bash"
-      - "skills/fde-hiring-tracker/scripts/run.sh"
-      - "--quiet"
-      - "--json"
-      - "snapshot"
-      - "--concurrency"
-      - "8"
-    secret_names: []
-    freeze_paths:
-      - "skills/fde-hiring-tracker/state/snapshots/*.json"
-    notify_enabled: false
-    payload_source: "none"
-    enabled: false
-
-  - task_code: "T73"
-    job_key: "fde-hiring-weekly-report"
-    title: "AI 公司 FDE 招聘周报生成与摘要"
-    batch_no: 1
-    runner: "container"
-    cron: "10 7 * * 1"
-    timezone: "America/New_York"
-    timeout_seconds: 900
-    no_output_timeout_seconds: null
-    output_max_bytes: null
-    cwd: "${DALTON_DATA_TASK_WORKSPACE}"
-    command: "sh -lc bash scripts/fde_hiring_weekly_report.sh"
-    command_argv:
-      - "bash"
-      - "scripts/fde_hiring_weekly_report.sh"
-    secret_names: []
-    freeze_paths:
-      - "temp/fde_hiring_weekly.err"
-    notify_enabled: false
-    payload_source: "stdout_text"
-    message_builder: "fde_weekly"
-    message_target: {channel: "discord", env: "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL"}
-    enabled: false
-
   - task_code: "T36"
     job_key: "semi-rescue-alert-am"
     title: "半导体环境追踪提醒（上午）"
@@ -732,30 +681,6 @@ tasks:
     notify_enabled: false
     payload_source: "stdout_json"
     message_builder: "semi_rescue"
-    enabled: false
-
-  - task_code: "T83"
-    job_key: "semi-bottom-checklist-1030et"
-    title: "半导体见底清单盘中核对"
-    batch_no: 1
-    runner: "container"
-    cron: "30 10 * * 1-5"
-    timezone: "America/New_York"
-    timeout_seconds: 300
-    no_output_timeout_seconds: 240
-    output_max_bytes: 20000
-    cwd: "${DALTON_DATA_TASK_WORKSPACE}"
-    command: "/opt/homebrew/bin/python3 -I scripts/semi_bottom_checklist.py run"
-    command_argv:
-      - "python3"
-      - "scripts/semi_bottom_checklist.py"
-      - "run"
-    secret_names: []
-    freeze_paths: []
-    notify_enabled: false
-    payload_source: "stdout_text"
-    message_builder: "plain_text"
-    message_target: {channel: "discord", env: "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL"}
     enabled: false
 
   # OC-1 batch 4. Schedules match the OpenClaw cron export. Scripts run unchanged.
@@ -1179,7 +1104,7 @@ tasks:
     host_mode: "run"
     cron: "8 5 * * *"
     timezone: "America/New_York"
-    timeout_seconds: 1500
+    timeout_seconds: 2700
     no_output_timeout_seconds: 600
     output_max_bytes: 50000
     cwd: "var/dalton/openclaw-data"
@@ -1203,7 +1128,7 @@ tasks:
     host_mode: "run"
     cron: "10 19 * * *"
     timezone: "America/New_York"
-    timeout_seconds: 1500
+    timeout_seconds: 2700
     no_output_timeout_seconds: 600
     output_max_bytes: 50000
     cwd: "var/dalton/openclaw-data"

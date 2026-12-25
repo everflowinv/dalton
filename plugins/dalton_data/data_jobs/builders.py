@@ -28,13 +28,11 @@ from src.dalton.channels.feishu.cards import (
 )
 from src.dalton.data_jobs.batch3_messages import (
     SUPPRESS_OUTBOX,
-    _adjust_plain_discord,
     _atomic_write_bytes,
     _contained,
     _read_json_file,
     _snapshot_sha256,
     _SuppressOutbox,
-    _target_spec,
     _workspace_root,
     _writeback_snapshot_dir,
 )
@@ -55,8 +53,6 @@ from src.dalton.data_jobs.notification_payloads import (
 
 logger = logging.getLogger(__name__)
 
-FDE_WEEKLY_FAILURE_PREFIX = "⚠️ FDE 周报生成失败（"
-
 CONTAINER_WORKSPACE_PREFIX = DEFAULT_WORKSPACE_DIR
 
 T27_EXPECTED_CHARTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -76,15 +72,6 @@ _NEWS_STOP = set(
     "the a an and or of to in on for with as at by from is are be its it this that after over into amid "
     "says said say new will could may can than more up down how why what who".split()
 )
-
-
-def fde_weekly_failure_text(date_iso: str, err_tail: str) -> str:
-    """The stdout ``fde_hiring_weekly_report.sh`` prints on failure.
-
-    ``echo`` adds one newline after the header. ``tail -15`` then prints the
-    error file's own bytes, including its trailing newline when the file has one.
-    """
-    return f"{FDE_WEEKLY_FAILURE_PREFIX}{date_iso}），最后 15 行错误：\n{err_tail}"
 
 
 def _news_toks(title: str) -> set[str]:
@@ -120,32 +107,6 @@ def _md_us_day(value: Any) -> str:
     else:
         day = datetime.fromisoformat(str(value)[:10]).date()
     return f"{day.month}/{day.day}"
-
-
-def _build_fde_weekly(
-    entry: DataTaskManifestEntry,
-    payload: dict[str, Any] | None,
-    stdout_text: str,
-    *,
-    config_workspace_dir: Path | None,
-    **_: Any,
-) -> dict[str, Any] | _SuppressOutbox | None:
-    channel, env_key = _target_spec(entry)
-    adjusted = _adjust_plain_discord(
-        payload,
-        stdout_text,
-        job_key=entry.job_key,
-        target_env_key=env_key,
-        workspace_dir=config_workspace_dir,
-        suppress_no_reply=False,
-        channel=channel,
-    )
-    if adjusted is SUPPRESS_OUTBOX or not isinstance(adjusted, dict):
-        return adjusted
-    text = str(adjusted.get("text") or "")
-    if text.startswith(FDE_WEEKLY_FAILURE_PREFIX):
-        adjusted["notify_on_failure"] = True
-    return adjusted
 
 
 def _build_semi_rescue(
@@ -997,7 +958,6 @@ def _build_asia_leverage_cards(
 # Names a task may give in the manifest's ``message_builder``.
 MESSAGE_BUILDERS = {
     "asia_leverage_cards": _build_asia_leverage_cards,
-    "fde_weekly": _build_fde_weekly,
     "semi_rescue": _build_semi_rescue,
 }
 

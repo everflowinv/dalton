@@ -47,11 +47,8 @@ EXPECTED: dict[str, tuple[str, tuple[str, ...], str | None, bool]] = {
     "us-etf-monthly-flows": ("outbox_file", (), None, False),
     "vol-surface-daily-snapshot": ("none", (), None, False),
     "gs-pb-weekly-rundown": ("none", (), None, False),
-    "fde-hiring-snapshot-daily": ("none", (), None, False),
-    "fde-hiring-weekly-report": ("stdout_text", (), None, False),
     "semi-rescue-alert-am": ("stdout_json", (), None, False),
     "semi-rescue-alert-pm": ("stdout_json", (), None, False),
-    "semi-bottom-checklist-1030et": ("stdout_text", (), None, False),
     "e-watch-daily": ("outbox_file", (".txt",), None, False),
     "e-watch-intraday": ("stdout_text", (), None, False),
     "pt-watchlist-asia": ("outbox_file", (), None, False),
@@ -74,7 +71,7 @@ EXPECTED: dict[str, tuple[str, tuple[str, ...], str | None, bool]] = {
 
 def test_manifest_fields_match_the_removed_name_tables() -> None:
     tasks = load_data_task_manifest().tasks
-    assert len(tasks) == 44
+    assert len(tasks) == 41
     assert {t.job_key for t in tasks} == set(EXPECTED)
     for task in tasks:
         payload_source, suffixes, evaluator_fn, bridge_command = EXPECTED[task.job_key]

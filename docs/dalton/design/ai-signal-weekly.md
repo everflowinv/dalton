@@ -42,16 +42,16 @@
 |---|---|---|
 | 业绩会 AI 信号 | 本期 `dalton_alphaengine.search_library` 检索汇总；每日扫描读入工具待落地 | 未挂载或限流写进 `## 口径与来源（折叠）` |
 | 开发者生态 | GitHub、npm/PyPI、VS Code、Homebrew；每周 1 次 | 「开发者生态」插件清洗，存 `state/dev_ecosystem/weekly_snapshots/{YYYY-WW}.json` |
-| FDE 招聘 | 多 ATS；每日快照（`T9`），周五读周度变化 | 「企业信号」插件（未挂载时省略该栏并在口径栏注明） |
+| FDE 招聘 | 多 ATS；每日采集（`T88` / `T89`），周五读周度变化 | 「企业信号」插件（未挂载时省略该栏并在口径栏注明） |
 | 域名新厂商 | 域名 DNS / 厂商记录；滚动 3 个月窗口 | 「企业信号」插件（未挂载时省略该栏并在口径栏注明） |
 | Stripe / Ramp | 工作区脚本 `scripts/stripe_index_tracker.py`；每周 1 次 | 并入《AI 应用周报》折叠栏 |
 
 **现有代码处置（不重写、不并存两套逻辑）**：
 
 - **直接复用**：`plugins/dalton/skills/dalton-conventions/scripts/{render_card,card_io,market_reads}.py`、`src/dalton/tools/automation_report_tools.py`、`scripts/dalton/ai_finance/` 下 `alphaengine_earnings_ai_scan.py`、`batch_retrieval.py`（加 24h 补扫入口）、`ai_finance_signal_memory.py`（加只读 `--since/--until`）；工作区脚本 `scripts/stripe_index_tracker.py`。
-- **搬去插件**：`scripts/dalton/ai_finance/ai_finance_github_{momentum,trending}.py` 迁「开发者生态」插件；`skills/fde-hiring-tracker/` 迁「企业信号」插件。
-- **改薄层**：并行期 GitHub 两脚本改调插件薄层；日报切流收敛 `prepare.py`、`ai_finance_daily_validate.py`、`ai_finance_{access,signals,reports}.py`、`ai_finance_{inputs,signals,report}_tools.py`、`ai_finance_internal.py`；`T9` 改调「企业信号」插件。
-- **切换后删除（删前查零生产调用）**：`plugins/dalton_data/data_jobs/manifest.yaml` 的 `T73`；`scripts/dalton/data_assets/scripts/{fde_hiring_weekly_report.sh,fde_hiring_discord_digest.py}` 及 `everflow_only.txt` 对应行；`builders.py` 的 `_build_fde_weekly`、`fde_weekly_failure_text`、`"fde_weekly"`；日报 `references/github.md`、`validate_github_tracking`、`_github_broadcast`、`_merge_github`、`CROSS_TITLE` 及切流后 GitHub 薄层。
+- **搬去插件**：`scripts/dalton/ai_finance/ai_finance_github_{momentum,trending}.py` 迁「开发者生态」插件；`skills/fde-hiring-tracker/` 迁「企业信号」插件（旧 `T9` 已删除）。
+- **改薄层**：并行期 GitHub 两脚本改调插件薄层；日报切流收敛 `prepare.py`、`ai_finance_daily_validate.py`、`ai_finance_{access,signals,reports}.py`、`ai_finance_{inputs,signals,report}_tools.py`、`ai_finance_internal.py`。
+- **切换后删除（删前查零生产调用）**：`plugins/dalton_data/data_jobs/manifest.yaml` 的 `T73`、`scripts/dalton/data_assets/scripts/{fde_hiring_weekly_report.sh,fde_hiring_discord_digest.py}` 及 `everflow_only.txt` 对应行、`builders.py` 的 `_build_fde_weekly`、`fde_weekly_failure_text`、`"fde_weekly"`（**以上已删除**）；日报 `references/github.md`、`validate_github_tracking`、`_github_broadcast`、`_merge_github`、`CROSS_TITLE` 及切流后 GitHub 薄层。
 
 ## 六、边界与投递
 

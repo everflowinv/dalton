@@ -2,9 +2,9 @@
 
 本目录包含 Everflow 生产运维脚本（不随 Standalone Core 发行包分发）。
 
-仓库的通用脚本与核心发布产物中不包含任何 Everflow 专属真实值（飞书群/用户 ID、Discord 用户/频道、宿主机绝对路径、Windows 远端路径、公司邮箱等）。对于原来直接写在 `src/dalton/data_jobs/`（`batch3_messages.py` 与 `manifest.yaml`）里的 5 项默认值（T2/T38/T73/T83 通知目标与 T58 宿主机解释器路径），仓库仅存放在 Everflow 专属配置文件 `plugins/dalton_data/data_jobs/everflow_defaults.yaml` 中：
+仓库的通用脚本与核心发布产物中不包含任何 Everflow 专属真实值（飞书群/用户 ID、Discord 用户/频道、宿主机绝对路径、Windows 远端路径、公司邮箱等）。对于原来直接写在 `src/dalton/data_jobs/`（`batch3_messages.py` 与 `manifest.yaml`）里的 3 项默认值（T2/T38 通知目标与 T58 宿主机解释器路径），仓库仅存放在 Everflow 专属配置文件 `plugins/dalton_data/data_jobs/everflow_defaults.yaml` 中：
 
-- 该文件存在就读，环境变量或 `config/data_tasks.env` 若设置则优先覆盖；核心发布包按 `scripts/standalone/release_exclusions.py` 剔除整个 `plugins/dalton_data/`（`verify_release_tarball.py` 同步拦截），所以 Core 读不到它；这样常规部署无需改动生产 `.env` 即可保持 T2/T38/T58/T73/T83 行为不变。
+- 该文件存在就读，环境变量或 `config/data_tasks.env` 若设置则优先覆盖；核心发布包按 `scripts/standalone/release_exclusions.py` 剔除整个 `plugins/dalton_data/`（`verify_release_tarball.py` 同步拦截），所以 Core 读不到它；这样常规部署无需改动生产 `.env` 即可保持 T2/T38/T58 行为不变。
 - 当需要执行 `seed_openclaw_data.sh --apply` 同步版本化脚本到生产 `var/dalton/openclaw-data/scripts/` 时，请将下表全部必填键写入：
 
 - **`<var_data_root>/config/data_tasks.env`**（默认 `var/dalton/openclaw-data/config/data_tasks.env`，也可在 `<var_data_root>` 挂载目录内通过 `DALTON_DATA_TASKS_CONFIG` 指定自定义文件）——任务容器（通过数据卷挂载）、宿主任务守护进程（`host_task_daemon.py`，`:8952`）与 `seed_openclaw_data.sh --apply` 预检统一以此为持久化配置源，重复键统一取最后一条；
@@ -29,8 +29,6 @@
 | `DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID` | `DALTON_SENTIMENT_DIGEST_CHAT_ID`, `SENTIMENT_DIGEST_CHAT_ID` | 情绪看板每日速览（`sentiment_dashboard_digest.sh`）飞书接收群 `chat_id` |
 | `DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET` | — | A 股底部放量监控（T38）飞书私聊目标（`user:<open_id>`），由任务清单的 `message_target.env` 声明 |
 | `DALTON_DATA_TASK_DISCORD_DM_TARGET` | — | Discord 个人私聊目标（`user:<id>`，`e_watch_monitor.py`、`cron_command_tasks.py` 读取；消息类任务由任务清单的 `message_target.env` 声明） |
-| `DALTON_DATA_TASK_DISCORD_DEV_CHANNEL` | — | Discord Dev 频道目标（`channel:<id>`，`fde-hiring-weekly-report` 读取；AI 产业链日报由 Richard 的个人技能 `dalton-ai-chain-daily` 的自动任务产出） |
-| `DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL` | — | Discord 半导体底部清单频道目标（`channel:<id>`，`semi-bottom-checklist-1030et` 使用） |
 | `SEC_USER_AGENT` | — | SEC EDGAR API 请求头 `User-Agent`（供 T16/T36 半导体早晚报查询；后端按 `SEC_USER_AGENT`、`EDGAR_IDENTITY` 解析出的值转发进任务容器，也可写在 `config/data_tasks.env`） |
 | `DALTON_DATA_TASK_GS_PB_PYTHON` | — | 宿主机高盛 PB 周报（T58 `gs-pb-weekly-rundown`）专用 venv Python 绝对路径，由宿主任务运行器（`scripts/dalton/research_runtime/host_runner/`）展开；周报 PDF 由调度器从主管理员飞书个人邮箱预取到 `$DALTON_RUN_DIR/mail/` |
 
@@ -61,7 +59,7 @@
 
 ## 宿主机任务
 
-清单（`plugins/dalton_data/data_jobs/manifest.yaml`）里 `runner: "host"` 的任务由宿主任务守护进程执行，当前共 7 项：`T1`（`bbg-data-pull-asia`）与 `T29`（`bbg-data-pull-us`）经 SSH 触发 Windows 端拉取 BBG 数据，`T34`（`richard-relative-dashboard-refresh`），`T58`（`gs-pb-weekly-rundown`，由调度器按清单 `mail_attachments` 从主管理员飞书个人邮箱预取 PDF 附件到 `$DALTON_RUN_DIR/mail/`，任务结束后清理），`T60`（`podcast-weekly-pipeline`），`T61`（`weekly-token-usage`）用量统计，`T87`（`model-availability-watch`）模型可用性监控。其余任务（例如 `T22` `us-top-monitor`、`T83` `semi-bottom-checklist-1030et`）是容器任务。执行器说明见 [data-jobs.md](../../../../docs/dalton/features/data-jobs.md) §3。
+清单（`plugins/dalton_data/data_jobs/manifest.yaml`）里 `runner: "host"` 的任务由宿主任务守护进程执行，当前共 10 项：`T1`（`bbg-data-pull-asia`）与 `T29`（`bbg-data-pull-us`）经 SSH 触发 Windows 端拉取 BBG 数据，`T34`（`richard-relative-dashboard-refresh`），`T58`（`gs-pb-weekly-rundown`，由调度器按清单 `mail_attachments` 从主管理员飞书个人邮箱预取 PDF 附件到 `$DALTON_RUN_DIR/mail/`，任务结束后清理），`T60`（`podcast-weekly-pipeline`），`T61`（`weekly-token-usage`）用量统计，`T87`（`model-availability-watch`）模型可用性监控，`T88`、`T89`（`company-signals-collect-am` / `-pm`）采集招聘岗位，`T90`（`company-signals-domains-weekly`）扫描域名 TXT 记录。其余任务（例如 `T22` `us-top-monitor`）是容器任务。执行器说明见 [data-jobs.md](../../../../docs/dalton/features/data-jobs.md) §3。
 
 ---
 
