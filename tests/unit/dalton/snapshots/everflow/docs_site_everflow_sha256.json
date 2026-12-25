@@ -1,6 +1,6 @@
 {
   "404.md": "cc6564d8f365e6c1a8400fcc7f3b3abf7e642e921e03ed6b60428f74f828c9b9",
-  "changelog.mdx": "0c767c0fb08390673e9c7bdfc5f3bdf1d23b2798d99f6d5209eb1ca4383e1f12",
+  "changelog.mdx": "b8c1260ff92acb5e800e690ef9177380977852620a6efe72e180488a79a1d261",
   "compare/automation-or-wakeup.mdx": "b42227f9149f13ab0cd952bd5658c01ef995aa718d4abdf9aa5a855e2ac7d8ad",
   "compare/chief-of-staff-or-analyst.mdx": "a08996167516ca9a29f10c4b26328dec042b9a863d09ece68d4f6f3cb7f11169",
   "compare/memory-memo-or-scratchpad.mdx": "314196c78aadd1efa216ceb8bce07efd4ca9041f41856d72b41dd15077dbc71a",
@@ -32,13 +32,13 @@
   "explore/valuation-models.mdx": "d2667196d6bb7446ebed61bd19aee70e9b471dcb5bc5269671c358584b18cd6d",
   "faq.mdx": "d37ae0ed1c1c078419a437bb0b8ffe7b3293bb320035cd84261b4371a11a5c93",
   "get-started/admin-integrations.mdx": "f5069e91baf0eb11c4b954045d67a7622f77d33f648bac6068283e571e176052",
-  "get-started/apps.mdx": "c5e96ab31ef99d1afb119634edce9b167437a43373584c3e5a4ad76f09e28a2a",
+  "get-started/apps.mdx": "0de0cdfbfd6b980067a6be67321cae13fae4a98837ed51083b2e589e09108308",
   "get-started/cli.mdx": "95a18133adbadff3e52e903c050df29ef6b9d65bf102d94ae88169f84015d2ba",
   "get-started/connect-ai-clients.mdx": "1a0f22030fb36453ec2f55b0ae28cd449dd2d5ffec5cb8bb0a09a3b00f88831d",
   "get-started/first-use.mdx": "40178235f8798ac501b87dc8c8c79e45c652406a6bc4d76ac16af782b4fc5ba9",
   "get-started/interface-tour.mdx": "5993acdf55376412244410a0bbacb8b520df928dfb234158b8942a40cd871e22",
-  "get-started/standalone-core.mdx": "6b31f2aa1be58a118b4eb8d854dfb4f5eadcd0824b6ae5580743242f95df43f6",
+  "get-started/standalone-core.mdx": "b9d03dce7a146c094deb35ab614df6de378fc826afaa75a36893404460ec979d",
   "get-started/what-is-everflow.mdx": "092facfaeab40764352210f41bc40d4670e6d077f3c39bc5683ca18ed2a8e9a3",
   "index.mdx": "b869d844c51d02ca5d4d419b1217b9037cac8c2078c6fc6268896f8061704309",
-  "whats-new.mdx": "aee0b720c4534fc2b640d13aab4a01f94bf4dbc1e8205c713de6f32f1cc23beb"
+  "whats-new.mdx": "25781e33fd7ecf918d1c0fc5bc7da5a8c3cd8e2fb228c6ceb8465987a3507937"
 }
