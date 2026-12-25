@@ -438,6 +438,7 @@ async def create_comment_tx(
     body: str,
     title: str | None = None,
     request_key: str | None = None,
+    user_message_id: str | None = None,
     asked_agent: bool = False,
     agent_message_id: str | None = None,
     attempt_id: str | None = None,
@@ -555,17 +556,18 @@ async def create_comment_tx(
                     await cur.execute(
                         """
                         INSERT INTO dalton_shared_file_comment_messages (
-                            comment_id, seq, author, body,
+                            message_id, comment_id, seq, author, body,
                             written_by_user_id, written_by_name,
                             request_key, asked_agent
                         )
                         VALUES (
-                            %s::uuid, 1, 'user', %s,
+                            COALESCE(%s::uuid, gen_random_uuid()), %s::uuid, 1, 'user', %s,
                             %s, %s,
                             %s::uuid, %s
                         )
                         """,
                         (
+                            user_message_id,
                             comment_id,
                             body,
                             caller_id,
@@ -612,6 +614,7 @@ async def add_message_tx(
     caller_id: str,
     body: str,
     request_key: str | None = None,
+    user_message_id: str | None = None,
     asked_agent: bool = False,
     agent_message_id: str | None = None,
     attempt_id: str | None = None,
@@ -669,17 +672,18 @@ async def add_message_tx(
                     await cur.execute(
                         """
                         INSERT INTO dalton_shared_file_comment_messages (
-                            comment_id, seq, author, body,
+                            message_id, comment_id, seq, author, body,
                             written_by_user_id, written_by_name,
                             request_key, asked_agent
                         )
                         VALUES (
-                            %s::uuid, %s, 'user', %s,
+                            COALESCE(%s::uuid, gen_random_uuid()), %s::uuid, %s, 'user', %s,
                             %s, %s,
                             %s::uuid, %s
                         )
                         """,
                         (
+                            user_message_id,
                             comment_id,
                             next_seq,
                             body,

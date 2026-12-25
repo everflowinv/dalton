@@ -797,20 +797,18 @@ async def update_preferences(
     _refuse_renamed_model_keys(model_pref, other_pref)
     _refuse_server_owned_keys(other_pref, model_pref)
 
-    # DALTON-HOOK(notify-routes): the three notify keys live in
+    # DALTON-HOOK(notify-routes): the notify channel keys live in
     # model_preference only — a write under other_preference would skip every
     # validation below, so it is refused instead of silently ignored.
+    from src.dalton.llm.model_prefs import DALTON_NOTIFY_CHANNEL_KEYS
+
     if other_pref and any(
         key in other_pref
-        for key in (
-            "dalton_notify_targets",
-            "dalton_notify_routes",
-            "dalton_notify_target_labels",
-        )
+        for key in DALTON_NOTIFY_CHANNEL_KEYS
     ):
         raise HTTPException(
             status_code=400,
-            detail="dalton_notify_targets / dalton_notify_routes / dalton_notify_target_labels 只能写在 model_preference 中",
+            detail=f"{' / '.join(DALTON_NOTIFY_CHANNEL_KEYS)} 只能写在 model_preference 中",
         )
 
     # The model keys live in their own column now. A client still
@@ -835,11 +833,7 @@ async def update_preferences(
         model_pref
         and any(
             notify_key in model_pref
-            for notify_key in (
-                "dalton_notify_targets",
-                "dalton_notify_routes",
-                "dalton_notify_target_labels",
-            )
+            for notify_key in DALTON_NOTIFY_CHANNEL_KEYS
         )
     )
     raw_submitted_routes = (

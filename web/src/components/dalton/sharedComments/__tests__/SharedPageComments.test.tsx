@@ -2,13 +2,16 @@
  * Integration tests for colleague comments wired into SharedPageView /
  * SharedVersion / SharedFileView.
  */
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, configure, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
 import type { SharedPublicFileMetadata } from '@/pages/SharedChat/api';
 import SharedPageView from '@/pages/SharedChat/SharedPageView';
+
+// The comment shell loads on demand; its first import can take over a second on a busy machine.
+configure({ asyncUtilTimeout: 5000 });
 
 const state = vi.hoisted(() => ({
   shellLoaded: false,

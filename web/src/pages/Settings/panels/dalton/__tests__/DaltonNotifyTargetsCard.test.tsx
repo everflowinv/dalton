@@ -485,4 +485,104 @@ describe('DaltonNotifyTargetsCard', () => {
       ),
     ).toBeNull();
   });
+
+  it('hides shared page comments row when channel_gateway capability is off', async () => {
+    h.capabilities = new Set(['channel_feishu', 'channel_discord']);
+    renderCard(false);
+    await screen.findByTestId('dalton-notify-bound-feishu');
+    expect(screen.queryByTestId('dalton-share-comment-notify-row')).not.toBeInTheDocument();
+  });
+
+  it('shows no-bound state with link entry and no checkboxes when nothing is bound', async () => {
+    const prevFeishu = h.bindings.bindings.feishu;
+    h.capabilities = new Set(['channel_gateway', 'channel_feishu', 'channel_discord']);
+    h.bindings.bindings.feishu = {
+      linked: false,
+      platform: 'feishu',
+      platform_user_id: null,
+      platform_username: null,
+      updated_at: null,
+    };
+    try {
+      renderCard(false);
+      expect(await screen.findByTestId('dalton-share-comment-notify-no-bound')).toBeInTheDocument();
+      expect(screen.getByTestId('dalton-share-comment-notify-go-bind')).toHaveAttribute(
+        'href',
+        '/settings?tab=integrations#dalton-channel-bindings',
+      );
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    } finally {
+      h.bindings.bindings.feishu = prevFeishu;
+    }
+  });
+
+  it('defaults unset preference to first bound channel (Feishu -> Discord -> WeChat) and saves only on clicking Save', async () => {
+    const prevDiscord = h.bindings.bindings.discord;
+    h.capabilities = new Set(['channel_gateway', 'channel_feishu', 'channel_discord', 'channel_weixin']);
+    delete (h.prefs.model_preference as Record<string, unknown>).dalton_share_comment_notify_targets;
+    h.bindings.bindings.discord = {
+      linked: true,
+      platform: 'discord',
+      platform_user_id: '123456',
+      platform_username: 'Ada Discord',
+      updated_at: null,
+    };
+    try {
+      renderCard(false);
+      await screen.findByTestId('dalton-share-comment-notify-row');
+      const boxes = await screen.findAllByRole('checkbox');
+      const saveBtn = screen.getByTestId('dalton-share-comment-notify-save');
+      expect(boxes).toHaveLength(2);
+      expect(boxes[0]).toBeChecked();
+      expect(boxes[1]).not.toBeChecked();
+      expect(saveBtn).toBeDisabled();
+
+      // Toggling checkbox updates draft only, does not write yet
+      fireEvent.click(boxes[1]);
+      expect(boxes[1]).toBeChecked();
+      expect(saveBtn).not.toBeDisabled();
+      expect(h.mutateAsync).not.toHaveBeenCalled();
+
+      // Clicking Save persists the whole selection
+      fireEvent.click(saveBtn);
+      await waitFor(() => {
+        expect(h.mutateAsync).toHaveBeenCalledWith({
+          model_preference: {
+            dalton_share_comment_notify_targets: ['feishu:user:ou_ada', 'discord:user:123456'],
+          },
+        });
+      });
+    } finally {
+      h.bindings.bindings.discord = prevDiscord;
+    }
+  });
+
+  it('keeps all checkboxes unchecked when preference is explicitly [] (disabled), saves on click, and shows localized error on failure', async () => {
+    h.capabilities = new Set(['channel_gateway', 'channel_feishu', 'channel_discord']);
+    (h.prefs.model_preference as Record<string, unknown>).dalton_share_comment_notify_targets = [];
+    renderCard(false);
+    await screen.findByTestId('dalton-share-comment-notify-row');
+    const boxes = await screen.findAllByRole('checkbox');
+    const saveBtn = screen.getByTestId('dalton-share-comment-notify-save');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).not.toBeChecked();
+    expect(saveBtn).toBeDisabled();
+
+    fireEvent.click(boxes[0]);
+    expect(h.mutateAsync).not.toHaveBeenCalled();
+
+    h.mutateAsync.mockRejectedValueOnce({
+      response: { data: { detail: 'raw internal error detail' } },
+    });
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(h.mutateAsync).toHaveBeenCalledWith({
+        model_preference: {
+          dalton_share_comment_notify_targets: ['feishu:user:ou_ada'],
+        },
+      });
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('dalton:notifyTargets.saveFailed');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('raw internal error detail');
+  });
 });

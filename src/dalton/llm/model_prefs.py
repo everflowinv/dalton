@@ -53,6 +53,7 @@ DALTON_NOTIFY_TARGETS_KEY = "dalton_notify_targets"
 DALTON_NOTIFY_OVERRIDES_KEY = "dalton_notify_overrides"
 DALTON_NOTIFY_TARGET_LABELS_KEY = "dalton_notify_target_labels"
 DALTON_NOTIFY_ROUTES_KEY = "dalton_notify_routes"
+DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY = "dalton_share_comment_notify_targets"
 
 DALTON_MODEL_PREF_KEYS: tuple[str, ...] = (
     DALTON_NOTIFY_ENABLED_KEY,
@@ -60,6 +61,16 @@ DALTON_MODEL_PREF_KEYS: tuple[str, ...] = (
     DALTON_NOTIFY_OVERRIDES_KEY,
     DALTON_NOTIFY_TARGET_LABELS_KEY,
     DALTON_NOTIFY_ROUTES_KEY,
+    DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
+)
+
+# Channel targets a user picks: written under ``model_preference`` only and
+# checked against the user's own bindings.
+DALTON_NOTIFY_CHANNEL_KEYS: tuple[str, ...] = (
+    DALTON_NOTIFY_TARGETS_KEY,
+    DALTON_NOTIFY_ROUTES_KEY,
+    DALTON_NOTIFY_TARGET_LABELS_KEY,
+    DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
 )
 
 DALTON_NOTIFY_LABEL_MAX_CHARS = 40
@@ -154,6 +165,10 @@ def _normalize_stored_value(key: str, raw: Any) -> Any:
             return [t for t in _dedup_str_list(raw) if is_valid_dalton_personal_target(t)]
         if isinstance(raw, str) and is_valid_dalton_personal_target(raw.strip()):
             return [raw.strip()]
+        return None
+    if key == DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY:
+        if isinstance(raw, list):
+            return [t for t in _dedup_str_list(raw) if is_valid_dalton_personal_target(t)]
         return None
     if key == DALTON_NOTIFY_OVERRIDES_KEY:
         if isinstance(raw, Mapping):
@@ -280,6 +295,8 @@ async def dalton_model_pref(user_id: str | None, key: str) -> Any:
         return await resolve_dalton_notify_target_labels(user_id)
     if key == DALTON_NOTIFY_ROUTES_KEY:
         return await resolve_dalton_notify_routes(user_id)
+    if key == DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY:
+        return await resolve_dalton_share_comment_notify_targets(user_id)
     uid = (user_id or "").strip()
     caller_custom_set: set[str] = set()
     if uid:
@@ -474,6 +491,39 @@ async def resolve_dalton_notify_routes(
     )
 
 
+async def resolve_dalton_share_comment_notify_targets(
+    user_id: str | None = None,
+    *,
+    conn: Any = None,
+    cached: bool = True,
+) -> list[str] | None:
+    """Resolve per-user shared-file comment DM targets.
+
+    Returns ``None`` when never set (caller falls back to the first bound DM
+    channel in Feishu -> Discord -> Weixin order), and ``[]`` when explicitly
+    turned off. Reads ``model_preference`` only.
+    """
+    uid = (user_id or "").strip()
+    if not uid:
+        return None
+    try:
+        row = await _read_user_preferences(uid, conn=conn, cached=cached)
+    except RuntimeError as exc:
+        if "pool is not open" in str(exc):
+            return None
+        raise
+    if not isinstance(row, Mapping):
+        return None
+    bag = row.get("model_preference")
+    if isinstance(bag, Mapping) and DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY in bag:
+        normalized = _normalize_stored_value(
+            DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
+            bag.get(DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY),
+        )
+        return list(normalized) if isinstance(normalized, list) else None
+    return None
+
+
 async def _resolve_notify_pref_map(
     user_id: str | None,
     key: str,
@@ -599,6 +649,35 @@ def validate_dalton_model_preferences(
                     seen_targets.add(cleaned_target)
                     deduped_targets.append(cleaned_target)
             model_preference[DALTON_NOTIFY_TARGETS_KEY] = deduped_targets
+
+    if DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY in model_preference:
+        raw_sc_targets = model_preference[DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY]
+        if raw_sc_targets is None:
+            model_preference[DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY] = None
+        elif not isinstance(raw_sc_targets, list):
+            raise TuningError(
+                DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
+                f"{DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY} 必须为个人私聊目标列表",
+            )
+        else:
+            deduped_sc: list[str] = []
+            seen_sc: set[str] = set()
+            for item in raw_sc_targets:
+                if not isinstance(item, str) or not is_valid_dalton_personal_target(item):
+                    raise TuningError(
+                        DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
+                        f"{DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY}: 目标格式无效 {item!r}，仅支持本人已绑定的私聊渠道（飞书、Discord、个人微信）",
+                    )
+                cleaned_sc = item.strip()
+                if bound_dm_targets is not None and cleaned_sc not in bound_dm_targets:
+                    raise TuningError(
+                        DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY,
+                        f"{DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY}: 目标 {cleaned_sc!r} 不在本人已绑定的私聊渠道中",
+                    )
+                if cleaned_sc not in seen_sc:
+                    seen_sc.add(cleaned_sc)
+                    deduped_sc.append(cleaned_sc)
+            model_preference[DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY] = deduped_sc
 
     if DALTON_NOTIFY_OVERRIDES_KEY in model_preference:
         raw_overrides = model_preference[DALTON_NOTIFY_OVERRIDES_KEY]
@@ -1735,6 +1814,7 @@ async def apply_dalton_notify_preference_patch(
             and (
                 DALTON_NOTIFY_ROUTES_KEY in model_pref
                 or DALTON_NOTIFY_TARGETS_KEY in model_pref
+                or DALTON_SHARE_COMMENT_NOTIFY_TARGETS_KEY in model_pref
             )
         ) or _patch_contains_weixin_target(model_pref)
         bound_dm_targets = (

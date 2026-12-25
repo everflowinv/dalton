@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
 import { ToggleSwitch } from '@/components/ui/switch';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
@@ -221,6 +222,7 @@ export function DaltonNotifyTargetsCard() {
   const { isAdmin } = useCallerIdentity();
   const queryClient = useQueryClient();
   const { hasCapability } = useCapabilities();
+  const canGateway = hasCapability('channel_gateway');
   const canFeishu = hasCapability('channel_feishu');
   const canDiscord = hasCapability('channel_discord');
   const canWeixin = hasCapability('channel_weixin');
@@ -236,6 +238,7 @@ export function DaltonNotifyTargetsCard() {
 
   const [manualInput, setManualInput] = useState('');
   const [labelDrafts, setLabelDrafts] = useState<Record<string, string>>({});
+  const [shareCommentDraft, setShareCommentDraft] = useState<string[] | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [pendingDisable, setPendingDisable] = useState<BoundCandidate | null>(null);
@@ -312,6 +315,50 @@ export function DaltonNotifyTargetsCard() {
     () => new Set(boundCandidates.map((c) => c.target)),
     [boundCandidates],
   );
+
+  const shareCommentPref = mp.dalton_share_comment_notify_targets;
+  const effectiveShareCommentTargets = useMemo(() => {
+    if (boundCandidates.length === 0) return [] as string[];
+    if (!Array.isArray(shareCommentPref)) return [boundCandidates[0].target];
+    return boundCandidates
+      .map((c) => c.target)
+      .filter((tItem) => shareCommentPref.includes(tItem));
+  }, [boundCandidates, shareCommentPref]);
+
+  const displayedShareCommentTargets = shareCommentDraft ?? effectiveShareCommentTargets;
+  const shareCommentDirty =
+    shareCommentDraft !== null &&
+    (shareCommentDraft.length !== effectiveShareCommentTargets.length ||
+      shareCommentDraft.some((item, idx) => item !== effectiveShareCommentTargets[idx]));
+
+  const handleShareCommentToggle = (target: string, checked: boolean) => {
+    const currentSet = new Set(displayedShareCommentTargets);
+    if (checked) {
+      currentSet.add(target);
+    } else {
+      currentSet.delete(target);
+    }
+    const nextTargets = boundCandidates
+      .map((c) => c.target)
+      .filter((tItem) => currentSet.has(tItem));
+    setShareCommentDraft(nextTargets);
+  };
+
+  const handleShareCommentSave = async () => {
+    if (!shareCommentDirty || shareCommentDraft === null) return;
+    setFormError(null);
+    setSavedNotice(false);
+    try {
+      await updatePrefs.mutateAsync(
+        splitPreferenceWrite({ dalton_share_comment_notify_targets: shareCommentDraft }),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.user.preferences() });
+      setShareCommentDraft(null);
+      setSavedNotice(true);
+    } catch {
+      setFormError(t('dalton:notifyTargets.saveFailed'));
+    }
+  };
 
   const customTargets = useMemo(
     () => targets.filter((item) => !boundTargetSet.has(item)),
@@ -696,6 +743,85 @@ export function DaltonNotifyTargetsCard() {
                   </DaltonKeyValueList>
                 )}
               </div>
+
+          {canGateway && (
+            <div
+              className="rounded-md border"
+              style={{
+                borderColor: 'var(--color-border-muted)',
+                backgroundColor: 'var(--color-bg-elevated)',
+              }}
+              data-testid="dalton-share-comment-notify-row"
+            >
+              <SettingRow
+                id="dalton-share-comment-notify"
+                label={t('dalton:notifyTargets.shareCommentsTitle')}
+                description={t('dalton:notifyTargets.shareCommentsDesc')}
+              >
+                {bindingsQuery.isLoading ? (
+                  <DaltonLoadingRow label={t('dalton:common.loading')} />
+                ) : boundCandidates.length === 0 ? (
+                  <div
+                    className="flex flex-wrap items-center gap-2 text-xs"
+                    style={{ color: 'var(--color-text-tertiary)' }}
+                    data-testid="dalton-share-comment-notify-no-bound"
+                  >
+                    <span>{t('dalton:notifyTargets.shareCommentsNoBound')}</span>
+                    <a
+                      href={
+                        canFeishu || canDiscord
+                          ? '/settings?tab=integrations#dalton-channel-bindings'
+                          : '/settings?tab=integrations#dalton-weixin-bind'
+                      }
+                      className="underline underline-offset-2 whitespace-nowrap"
+                      style={{ color: 'var(--color-accent-primary)' }}
+                      data-testid="dalton-share-comment-notify-go-bind"
+                    >
+                      {t('dalton:notifyTargets.shareCommentsGoBind')}
+                    </a>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {boundCandidates.map((item) => {
+                      const platformLabel =
+                        item.platform === 'feishu'
+                          ? t('dalton:notifyTargets.platformFeishu')
+                          : item.platform === 'discord'
+                            ? t('dalton:notifyTargets.platformDiscord')
+                            : t('dalton:notifyTargets.platformWeixin');
+                      const checked = displayedShareCommentTargets.includes(item.target);
+                      return (
+                        <CheckboxChoice
+                          key={item.target}
+                          size="sm"
+                          checked={checked}
+                          disabled={updatePrefs.isPending}
+                          className="min-h-9 md:min-h-7 items-center gap-2 text-xs"
+                          onCheckedChange={(nextChecked) =>
+                            handleShareCommentToggle(item.target, nextChecked)
+                          }
+                        >
+                          <span data-testid={`dalton-share-comment-notify-${item.platform}`}>
+                            {platformLabel}
+                          </span>
+                        </CheckboxChoice>
+                      );
+                    })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-9 md:h-8 text-xs"
+                      disabled={!shareCommentDirty || updatePrefs.isPending}
+                      onClick={() => void handleShareCommentSave()}
+                      data-testid="dalton-share-comment-notify-save"
+                    >
+                      {t('dalton:notifyTargets.shareCommentsSave')}
+                    </Button>
+                  </div>
+                )}
+              </SettingRow>
+            </div>
+          )}
 
           {isAdmin && (
             <DaltonAdvancedFold

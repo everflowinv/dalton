@@ -18,6 +18,7 @@ from uuid import UUID
 from psycopg.rows import dict_row
 
 from src.dalton.channel_targets import parse_channel_target
+from src.dalton.llm.model_prefs import is_valid_dalton_personal_target
 from src.dalton.data_jobs.manifest import automation_skip_chat_id
 from src.dalton.database.channel_gateway import (
     _delivery_attempt,
@@ -40,22 +41,15 @@ from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
 
-_GATEWAY_NOTIFY_SOURCES = frozenset(
-    {
-        "automation_completion",
-        "notify_test",
-        "report_delivery_admin_notice",
-        "report_delivery_missing_profile_notice",
-        "watchlist_owner_rebind_notice",
-    }
-)
 _NOTICE_SOURCES = frozenset(
     {
         "report_delivery_admin_notice",
         "report_delivery_missing_profile_notice",
         "watchlist_owner_rebind_notice",
+        "share_comment",
     }
 )
+_GATEWAY_NOTIFY_SOURCES = _NOTICE_SOURCES | {"automation_completion", "notify_test"}
 _RETRYABLE_CHANNEL_FAILURE = "target_failed"
 
 
@@ -347,6 +341,15 @@ async def _eligibility(
 ) -> tuple[bool, str | None]:
     user_id = str(row.get("user_id") or "").strip()
     source = str(payload.get("source") or "")
+    if source == "share_comment":
+        if not user_id:
+            return False, "missing_user_id"
+        if not is_valid_dalton_personal_target(target):
+            return False, "invalid_notice_target"
+        if cur is not None and await _dm_identity_matches(cur, user_id, target):
+            return True, None
+        return False, "target_removed"
+
     if source == "report_delivery_missing_profile_notice":
         if not user_id:
             return False, "missing_user_id"
