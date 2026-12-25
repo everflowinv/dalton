@@ -679,6 +679,13 @@ def _fetch_configured_market_data(
                     except Exception as exc:
                         cal_error = _error_text(exc)
 
+    if include_consensus and _g._core_tables_missing(out):
+        fb_data = _g._fetch_consensus_fallback_estimates(ticker)
+        if fb_data is not None:
+            if not include_price:
+                fb_data = {k: v for k, v in fb_data.items() if k != "price"}
+            _g._apply_consensus_fallback(out, fb_data)
+
     _g._compute_consensus_status(out)
     out["earnings_dates"] = earnings_dates
     fs = dict(out.get("field_status")) if isinstance(out.get("field_status"), dict) else {}

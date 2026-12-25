@@ -8635,3 +8635,41 @@ def test_collect_reports_job_progress_and_falls_back_cleanly(
         (6, "整理结果"),
     ]
     assert all(args == () and kw["label"] == "收集资料" and kw["total"] == 6 for args, kw in calls)
+
+
+def test_fetch_configured_market_data_falls_back_when_yfinance_rate_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主源 yfinance 在配置路径上限流导致四张核心表全空时，自动回退到备用 estimates 路由。"""
+    import yfinance as yf
+
+    fallback_snap = {
+        "earnings_estimate": {"0y": {"avg": 5.25, "numberOfAnalysts": 18}},
+        "revenue_estimate": {"0y": {"avg": 120.0, "numberOfAnalysts": 18}},
+        "eps_trend": {"0y": {"current": 5.25, "7daysAgo": 5.20}},
+        "eps_revisions": {"0y": {"upLast7days": 2, "downLast7Days": 0}},
+        "price_targets": {"current": 150.0, "mean": 180.0},
+        "price": {"close": 150.0},
+    }
+    monkeypatch.setattr(
+        yf, "Ticker", create_autospec(yf.Ticker, side_effect=RuntimeError("429 Too Many Requests"))
+    )
+    fb_mock = create_autospec(
+        collect_mod._g._fetch_consensus_fallback_estimates,
+        return_value=fallback_snap,
+    )
+    monkeypatch.setattr(collect_mod._g, "_fetch_consensus_fallback_estimates", fb_mock)
+
+    out = collect_mod._fetch_configured_market_data(
+        "NVDA",
+        "QQQ",
+        include_consensus=True,
+        include_price=False,
+        include_earnings_calendar=False,
+    )
+
+    fb_mock.assert_called_once_with("NVDA")
+    assert out["_meta"].get("fallback_used") is True
+    assert out["earnings_estimate"]["0y"]["avg"] == 5.25
+    assert out["status"] == "ok"
+    assert not out.get("price")

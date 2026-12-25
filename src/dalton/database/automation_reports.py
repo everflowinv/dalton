@@ -1149,6 +1149,10 @@ async def submit_automation_report(
                         report_run_id=cleaned_run,
                         lock=True,
                     )
+                    if str(prepared["content_kind"]) != "failure_text":
+                        existing = _without_failure_notices(
+                            existing, keep_execution_id=str(row["automation_execution_id"])
+                        )
                     upgrade_delete_ids: list[str] = []
                     if not existing:
                         resent = await _load_resent_card_push_rows(
@@ -1327,6 +1331,8 @@ async def submit_automation_report(
                         report_run_id=cleaned_run,
                         lock=True,
                     )
+                    if content_kind != "failure_text":
+                        stored = _without_failure_notices(stored)
                     return _success_from_rows(stored, created=True)
 
     try:
@@ -1438,6 +1444,7 @@ async def read_automation_report_status(
                         "delivery_confirmed": False,
                         "report_run_id": cleaned_run,
                     }
+                existing = _without_failure_notices(existing) or existing
                 existing = await _attach_failed_delivery_details(cur, existing)
                 result = _success_from_rows(existing, created=False)
                 result["action"] = action
@@ -2024,6 +2031,20 @@ async def _load_report_rows(
     if not isinstance(fetched, list):
         return []
     return [dict(row) for row in fetched if isinstance(row, Mapping)]
+
+
+def _without_failure_notices(
+    rows: list[dict[str, Any]], *, keep_execution_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Report-body rows. An earlier run's failure notice under the same
+    ``report_run_id`` must not stand in for the body a rerun delivers;
+    ``keep_execution_id`` keeps that execution's own notice."""
+    return [
+        r
+        for r in rows
+        if _payload_dict(r.get("payload_json")).get("content_kind") != "failure_text"
+        or (keep_execution_id is not None and str(r.get("execution_id")) == keep_execution_id)
+    ]
 
 
 async def _load_resent_card_push_rows(

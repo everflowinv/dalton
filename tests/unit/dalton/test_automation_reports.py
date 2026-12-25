@@ -2364,3 +2364,179 @@ async def test_held_conn_eligibility_keeps_weixin_and_admin_lookups_off_the_held
     assert len(pool_statements) == 1
     assert "dalton_channel_weixin_accounts" in pool_statements[0]
     admin_check.assert_awaited_once_with("u-owner")
+
+
+@pytest.mark.asyncio
+async def test_failure_notice_sharing_report_run_id_does_not_block_rerun_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a failure_text notice is sent, a same-day rerun sharing report_run_id can check status and deliver the body."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import create_autospec
+    from uuid import uuid4
+
+    auto_id = str(uuid4())
+    user_id = str(uuid4())
+    ws_id = str(uuid4())
+    th_id = str(uuid4())
+    rn_id = str(uuid4())
+    exec_fail = str(uuid4())
+    exec_ok = str(uuid4())
+    report_run_id = "2026-12-25"
+    target = "feishu:chat:oc_test123"
+    failure_row = {
+        "delivery_id": str(uuid4()),
+        "execution_id": exec_fail,
+        "automation_id": auto_id,
+        "user_id": user_id,
+        "channel": "feishu",
+        "target": target,
+        "status": "sent",
+        "error_code": None,
+        "attempt_count": 1,
+        "payload_json": {
+            "source": reports.REPORT_SOURCE,
+            "profile": "msft-tracker",
+            "report_run_id": report_run_id,
+            "content_kind": "failure_text",
+            "content_sha256": "deadbeef",
+            "first_execution_id": exec_fail,
+            "target_snapshot": [target],
+            "failure_text": "upstream timeout",
+        },
+    }
+    saved_rows: list[dict[str, Any]] = [failure_row]
+
+    class _FakeCur:
+        def __init__(self) -> None:
+            self._rows: list[dict[str, Any]] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args: Any):
+            return False
+
+        async def execute(self, sql: str, params: Any = None) -> None:
+            s = " ".join(sql.split())
+            if s.startswith("SELECT delivery_id::text AS delivery_id") and "'automation_report'" in s:
+                self._rows = list(saved_rows)
+            elif s.startswith("INSERT INTO dalton_notify_deliveries"):
+                payload = json.loads(params[6])
+                saved_rows.append(
+                    {
+                        "delivery_id": params[0],
+                        "execution_id": params[1],
+                        "automation_id": params[2],
+                        "user_id": params[3],
+                        "channel": params[4],
+                        "target": params[5],
+                        "status": "pending",
+                        "error_code": None,
+                        "attempt_count": 0,
+                        "payload_json": payload,
+                    }
+                )
+                self._rows = []
+            else:
+                self._rows = []
+
+        async def fetchall(self) -> list[dict[str, Any]]:
+            return list(self._rows)
+
+        async def fetchone(self) -> dict[str, Any] | None:
+            return self._rows[0] if self._rows else None
+
+    class _FakeConn:
+        @asynccontextmanager
+        async def transaction(self):
+            yield None
+
+        def cursor(self, *, row_factory: Any = None):
+            return _FakeCur()
+
+    @asynccontextmanager
+    async def _fake_conn_cm(_conn: Any = None):
+        yield _FakeConn()
+
+    monkeypatch.setattr(reports, "get_db_connection", _fake_conn_cm)
+    monkeypatch.setattr(
+        reports,
+        "lock_report_execution",
+        create_autospec(
+            reports.lock_report_execution,
+            return_value={
+                "automation_id": auto_id,
+                "user_id": user_id,
+                "workspace_id": ws_id,
+                "conversation_thread_id": th_id,
+                "conversation_response_id": rn_id,
+                "automation_execution_id": exec_ok,
+                "status": "running",
+                "delivery_config": {},
+                "metadata": _profile("msft-tracker"),
+                "name": "msft-tracker",
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        reports,
+        "_authorize_all_targets",
+        create_autospec(reports._authorize_all_targets, return_value=([target], None)),
+    )
+    monkeypatch.setattr(
+        reports,
+        "_resolve_failure_targets",
+        create_autospec(reports._resolve_failure_targets, return_value=([target], "profile")),
+    )
+
+    status_before = await reports.read_automation_report_status(
+        user_id=user_id,
+        workspace_id=ws_id,
+        thread_id=th_id,
+        run_id=rn_id,
+        automation_id=auto_id,
+        execution_id=exec_ok,
+        report_run_id=report_run_id,
+    )
+    assert status_before["ok"] is True
+    assert status_before["found"] is True
+    assert status_before["content_kind"] == "failure_text"
+    assert status_before["delivery_confirmed"] is True
+
+    submit_res = await reports.submit_automation_report(
+        user_id=user_id,
+        workspace_id=ws_id,
+        thread_id=th_id,
+        run_id=rn_id,
+        automation_id=auto_id,
+        execution_id=exec_ok,
+        report_run_id=report_run_id,
+        material="yes",
+        cards=[_card("All good.")],
+    )
+    assert submit_res["ok"] is True, submit_res
+    assert submit_res["created"] is True
+    assert submit_res["content_kind"] == "cards"
+    assert submit_res["status"] == "pending"
+    assert len(saved_rows) == 2
+
+    status_after = await reports.read_automation_report_status(
+        user_id=user_id,
+        workspace_id=ws_id,
+        thread_id=th_id,
+        run_id=rn_id,
+        automation_id=auto_id,
+        execution_id=exec_ok,
+        report_run_id=report_run_id,
+    )
+    assert status_after["content_kind"] == "cards"
+    assert status_after["status"] == "pending"
+    assert status_after["delivery_confirmed"] is False
+
+
+def test_failure_notice_of_the_same_execution_still_counts_as_its_report() -> None:
+    notice = {"execution_id": "e1", "payload_json": {"content_kind": "failure_text"}}
+    body = {"execution_id": "e2", "payload_json": {"content_kind": "cards"}}
+    assert reports._without_failure_notices([notice, body]) == [body]
+    assert reports._without_failure_notices([notice, body], keep_execution_id="e1") == [notice, body]

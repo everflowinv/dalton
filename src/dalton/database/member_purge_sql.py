@@ -434,6 +434,18 @@ async def execute_purge_db_in_tx(
             personal_deleted += max(0, int(cur.rowcount or 0))
         stats["personal_config_rows"] = personal_deleted
 
+        # 2b. Delete cached MCP server description profiles belonging to this
+        #     member's personal connectors (no user_id column; keys start with
+        #     ``user:{user_id}:``). Shared ``brokerage:...`` profiles stay.
+        if uid:
+            await cur.execute(
+                "DELETE FROM mcp_server_profiles WHERE starts_with(scope_key, %s)",
+                (f"user:{uid}:",),
+            )
+            stats["mcp_server_profile_rows"] = max(0, int(cur.rowcount or 0))
+        else:
+            stats["mcp_server_profile_rows"] = 0
+
         # 3. Anonymize users row in place into an unloginable placeholder so
         #    all workspaces, threads, files, and team assets stay intact in place.
         await cur.execute(
