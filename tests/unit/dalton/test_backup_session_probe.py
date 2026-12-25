@@ -312,7 +312,7 @@ async def test_mirror_uses_same_resolved_session_for_backup_and_probe() -> None:
 
     seen_sessions: list[Session | None] = []
 
-    async def fake_sync_to_db(workspace_id: str, sandbox: Sandbox, *, layout, routine: bool = False):
+    async def fake_sync_to_db(workspace_id: str, sandbox: Sandbox, *, layout, routine: bool = False, last_copy: bool = False):
         seen_sessions.append(harness._cached)
         if workspace_id == "ws-1":
             # Cache swaps to a different healthy session while ws-1 is failing.

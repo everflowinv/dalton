@@ -315,7 +315,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
         widget_type: 'calendar.earnings',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.earningsCalendar.title')} · ${exportRows.length}`,
-        description: `next ${exportWindowDays}d`,
+        description: t('dashboard:widgets.context.nextDays', { days: exportWindowDays }),
         captured_at: new Date().toISOString(),
         text,
         data: { window_days: exportWindowDays, from: todayStr, to: exportToStr, scope, counts, rows: exportRows },

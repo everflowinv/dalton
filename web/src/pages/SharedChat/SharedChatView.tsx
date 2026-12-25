@@ -23,7 +23,7 @@ import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/Li
 import { useAuth } from '../../contexts/AuthContext';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useShareInApp } from './shareInApp';
-import { Trans, useTranslation } from 'react-i18next'; // DALTON-HOOK(i18n)
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
   handleHistoryUserMessage,
@@ -884,17 +884,17 @@ export default function SharedChatView({
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
-              title={t('publish:sharedChat.backToBrand')}
+              title={t('chatView:chat.shared.back')}
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>}
             {/* DALTON-HOOK(mobile-web): min-w-0 allows long workspace titles to truncate without pushing the file button off-screen */}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate min-w-0" style={{ color: 'var(--color-text-primary)' }}>
-              {metadata.workspace_name || normalizeSharedThreadTitle(metadata.title) || t('publish:sharedChat.defaultTitle')}
+              {metadata.workspace_name || normalizeSharedThreadTitle(metadata.title) || t('chatView:chat.shared.untitled')}
             </h1>
             {loading && (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('chatView:chat.loadingHistory')}
+                {t('chatView:chat.shared.loadingHistory')}
               </span>
             )}
           </div>
@@ -909,9 +909,8 @@ export default function SharedChatView({
                 aria-pressed={showFilePanel}
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
                 style={{ color: 'var(--color-text-primary)' }}
-                // DALTON-HOOK(i18n): localize workspace files toggle title and aria-label
-                title={t('chatView:chat.workspaceFiles')}
-                aria-label={t('chatView:chat.workspaceFiles')}
+                title={t('chatView:chat.shared.files')}
+                aria-label={t('chatView:chat.shared.files')}
               >
                 <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
@@ -940,8 +939,7 @@ export default function SharedChatView({
                         <span aria-hidden="true" className="shrink-0">
                           <Loader size={20} className="text-(--color-text-tertiary)" />
                         </span>
-                        {/* DALTON-HOOK(i18n): localize shared conversation loading state */}
-                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('publish:sharedChat.loadingConversation')}</span>
+                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('chatView:chat.shared.loading')}</span>
                       </div>
                     ) : (
                       <WorkspaceProvider
@@ -1007,22 +1005,18 @@ export default function SharedChatView({
                   }}
                 >
                   <div className="flex flex-col px-3 pt-3 pb-2 gap-2">
-                    {/* DALTON-HOOK(i18n): localize read-only shared conversation footer */}
                     <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-2">
                       <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-                        {t('publish:sharedChat.readOnlyNotice')}
+                        {t('chatView:chat.shared.readOnly')}
                       </span>
                       <SharedAskAgentAction kind="thread" code={shareToken} variant="footer" /> {/* DALTON-HOOK(shared-ask-agent) */}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                         <Trans
-                          i18nKey="publish:sharedChat.poweredBy"
-                          components={{
-                            brandLink: (
-                              <Link to="/" className="font-medium text-(--color-graphite) hover:underline" />
-                            ),
-                          }}
+                          t={t}
+                          i18nKey="chatView:chat.shared.poweredBy"
+                          components={{ 1: <Link to="/" className="font-medium text-(--color-graphite) hover:underline" /> }}
                         />
                       </span>
                       <button

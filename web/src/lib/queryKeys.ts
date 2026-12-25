@@ -247,6 +247,8 @@ export const queryKeys = {
     // the machine), not a projection of the row, so it keys apart from it.
     storageAll: () => [...queryKeys.computers.all, 'storage'],
     storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
+    // How a removal waiting on moves off the computer is going.
+    removal: (computerId: string) => [...queryKeys.computers.all, 'removal', computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
@@ -456,6 +458,17 @@ export const queryKeys = {
     bySymbol: (workspaceId: string, symbol: string) => [...queryKeys.chartLayers.all, workspaceId, symbol],
     // Held by a chart whose workspace is not known yet; never fetched.
     none:     () => [...queryKeys.chartLayers.all, ''],
+  },
+  // An account replayed on a chart, as a pack's source serves it, and the bars
+  // a replay reads for a window the chart's own do not reach. A finished run
+  // does not change, so one read per (workspace, source, ref) serves every tab
+  // on it; a source reads a ref in the workspace it is asked from.
+  chartReplay: {
+    all:  ['chartReplay'],
+    feed: (workspaceId: string | null, source: string, ref: string) =>
+      [...queryKeys.chartReplay.all, 'feed', workspaceId, source, ref],
+    tape: (symbol: string, interval: string, chartTz: string | null, start: number, end: number, priceTreatment: string | null) =>
+      [...queryKeys.chartReplay.all, 'tape', symbol, interval, chartTz, start, end, priceTreatment],
   },
   // The brokerage connectors this build ships. Deliberately its own family
   // rather than a child of `mcp`: it is static and user-independent, so the

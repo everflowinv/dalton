@@ -48,6 +48,8 @@
       "cancelled": "已取消移动 {{name}}。"
     },
     "infoAbout": "关于“{{name}}”",
+    "quotedAsk": "“{{name}}”",
+    "deleting": "正在删除...",
     "more": "更多"
   },
   "auth": {
@@ -126,7 +128,11 @@
       "weakPassword": "密码还不符合要求。",
       "otpExpired": "链接无效或已过期。",
       "samePassword": "新密码不能与当前密码相同。",
-      "generic": "出错了，请重试。"
+      "generic": "出错了，请重试。",
+      "loginFailed": "登录失败",
+      "signupFailed": "注册失败",
+      "linkNotSent": "链接发送失败",
+      "emailNotSent": "邮件发送失败"
     },
     "reqLengthMin": "至少 {{count}} 个字符",
     "emailOrUsername": "邮箱或用户名",
@@ -265,7 +271,7 @@
     "threadCreated": "创建于",
     "threadModel": "模型",
     "threadTurns": "轮次",
-    "threadNeedsInput": "等待您的输入",
+    "threadNeedsInput": "等待你的输入",
     "threadUnseen": "已完成，尚未查看",
     "draft": "草稿",
     "draftPrefix": "草稿：",
@@ -366,10 +372,10 @@
         "restoring": "正在从备份恢复文件…"
       }
     },
-    "notOnPlan": "您的套餐不支持此功能，请升级后使用。",
-    "tierLimitReached": "您的 {{tier}} 工作区数量已达上限。",
+    "notOnPlan": "你的套餐不支持此功能，请升级后使用。",
+    "tierLimitReached": "你的 {{tier}} 工作区数量已达上限。",
     "computerPreparing": "这台计算机仍在准备中，请在准备就绪后重试。",
-    "workspaceLimitReached": "您的工作区数量已达上限。",
+    "workspaceLimitReached": "你的工作区数量已达上限。",
     "options": "选项",
     "cosTryAsking": "试着问问",
     "cosStarter1": "这周我的分析师们都在做什么？",
@@ -387,7 +393,12 @@
     "filesUploadNote": "工作区创建后上传 · 单个文件最大 50 MB",
     "dragFilesHere": "拖放文件到此处或",
     "clickToBrowse": "点击浏览",
-    "cosWorksOn": "运行于"
+    "cosWorksOn": "运行于",
+    "deleteConfirm": {
+      "title": "删除工作区",
+      "ask": "确定要删除这个工作区吗？",
+      "cannotUndo": "此操作无法撤销，工作区中的所有数据都会被永久删除。"
+    }
   },
   "computer": {
     "nameLabel": "名称",
@@ -471,6 +482,8 @@
       "primary": "这是你的默认计算机。请先将另一台计算机设为默认，Home 会随之迁移过去。",
       "hasWorkspaces": "它上面有一个未列出的工作区。请查看列表后重试。",
       "busy": "这台计算机正忙，请稍后再试。",
+      "turnActive": "Home 中有对话仍在运行。请等它结束或先将其停止，再移除这台计算机。",
+      "commandRunning": "这台计算机上有命令仍在运行。请等它结束或在对应的对话中将其停止，再移除这台计算机。",
       "onlyComputer": "这是你唯一的计算机，无法移除。请先添加另一台计算机。",
       "handbackOwed": "{{mac}} 离线期间在这台计算机上写的文件还没复制回 Home。请等 {{mac}} 恢复连接后再试。"
     },
@@ -587,7 +600,7 @@
       "hideLink": "隐藏配对链接",
       "aptIntro": "适用于启用了 systemd 的 Ubuntu 22.04+ 或 Debian 12+。使用 WSL 时，请保持发行版运行。",
       "installApt": "通过 APT 安装",
-      "aptScope": "添加带签名的 APT 软件源，限制该源仅提供助手，然后安装或更新助手。需要 curl 和 sudo。",
+      "aptScope": "添加带签名的 APT 软件源，限制该源仅提供助手，然后安装或更新助手。如果这台机器开启了系统自动更新，助手也会随之更新。需要 curl 和 sudo。",
       "restrictedNetwork": "网络访问受限？",
       "restrictedInstall": "如果 Ubuntu 22.04 无法访问 APT 软件源，请向管理员索取安装脚本和适用于当前处理器的安装包。通过其他可信渠道核对校验值，运行安装脚本后再配对。",
       "restrictedInstructions": "安装包使用说明",
@@ -632,7 +645,7 @@
       "estimatedSavings": "复用预计可节省 {{size}}。",
       "typicalSizes": "首次下载通常为完整版 520 MiB 或精简版 75 MiB。",
       "reuseHint": "检查系统 Python、pip 和 uv 缓存、本地环境及 ~/.langalpha/wheels/。仅复用通过校验的文件，缺少的文件会自动下载。",
-      "linuxIntro": "在 Linux 或 WSL 中以普通用户身份运行。此命令会通过 systemd 安装后台服务，无需 SSH 服务器。请保持 WSL 运行以维持连接。",
+      "linuxIntro": "在 Linux 或 WSL 中以普通用户身份运行。此命令会通过 systemd 安装后台服务，无需 SSH 服务器。新版本会自动安装，可在计算机详情中关闭。请保持 WSL 运行以维持连接。",
       "pairIntroLocal": "请在运行 {{brand}} 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
       "pairLoading": "正在获取命令...",
       "viewScript": "查看脚本",
@@ -750,6 +763,23 @@
     "removeHome": {
       "failed": "无法迁移 Home，因此没有移除任何内容。请重试。",
       "movedNotRemoved": "Home 已迁移到 {{home}}，但 {{name}} 没有被移除。"
+    },
+    "removeMove": {
+      "stopped": "{{workspace}} 无法迁移，因此没有移除 {{name}}。",
+      "alreadyMoved_one": "已有 {{count}} 个工作区完成迁移。",
+      "alreadyMoved_other": "已有 {{count}} 个工作区完成迁移。",
+      "movedNotRemoved": "工作区已迁移，但 {{name}} 没有被移除。",
+      "reason": {
+        "running": "这台计算机上又有工作开始运行。",
+        "busy": "这台计算机正忙，请稍后再试。",
+        "noRoom": "这台计算机的可用磁盘空间不足，无法完成迁移。",
+        "noBackup": "它没有可用于恢复的备份。",
+        "sourceUnavailable": "无法连接这台计算机来复制文件。",
+        "targetUnavailable": "目标计算机当前不可用。",
+        "interrupted": "迁移中断，请重试。",
+        "cancelled": "迁移已取消。",
+        "moveInProgress": "另一个工作区正在迁移，请等它完成后再试。"
+      }
     },
     "unsavedReason": {
       "too_large": "文件过大，无法在此备份。请移动或拆分。",
@@ -889,7 +919,7 @@
     "thread": "对话",
     "tasks": "任务",
     "noThreadsYet": "暂无对话",
-    "startConversation": "开始对话以创建您的第一个会话",
+    "startConversation": "开始对话以创建你的第一个会话",
     "loadingThreads": "加载对话中...",
     "backToWorkspaces": "返回工作区",
     "failedLoadThreads": "加载对话失败，请刷新页面。",
@@ -911,7 +941,17 @@
     "noArchivedThreads": "暂无已归档的对话",
     "failedPinThread": "置顶对话失败，请重试。",
     "failedUnpinThread": "取消置顶对话失败，请重试。",
-    "failedArchiveThread": "归档对话失败，请重试。"
+    "failedArchiveThread": "归档对话失败，请重试。",
+    "deleteConfirm": {
+      "title": "删除对话",
+      "ask": "确定要删除这个对话吗？",
+      "cannotUndo": "此操作无法撤销，对话中的所有数据都会被永久删除。"
+    },
+    "deleteGroupChatConfirm": {
+      "title": "删除群聊",
+      "ask": "确定要删除这个群聊吗？",
+      "cannotUndo": "此操作无法撤销，群聊中的所有数据都会被永久删除。"
+    }
   },
   "share": {
     "copyLink": "复制链接"
@@ -1027,7 +1067,9 @@
     "groupChat": {
       "unread": "未读",
       "showMore_other": "还有 {{count}} 个群聊"
-    }
+    },
+    "tooManyRequests": "同时进行的请求过多，请稍等片刻。",
+    "rateLimited": "请求过于频繁，请稍后重试。"
   },
   "context": {
     "quote": {

@@ -17,6 +17,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
       const templates: Record<string, string> = {
         'filePanel:uploadFailedSummary': '{{count}} 个文件上传失败：{{details}}',
+        'filePanel:uploadTooLarge': 'File is too large to upload ({{size}} MB).',
       };
       const template = templates[key] ?? key;
       if (!opts) return template;

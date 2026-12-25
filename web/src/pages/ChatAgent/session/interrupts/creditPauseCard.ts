@@ -8,7 +8,7 @@ import type { ActionRequest } from '@/types/sse';
 import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(pause-links)
 import { isPlatformMode } from '@/config/hostMode';
 import { buildDaltonBudgetLinks } from '@/lib/dalton/budgetLinks'; // DALTON-HOOK(pause-links)
-import { buildRateLimitError } from '@/utils/rateLimitError';
+import { denialLinks } from '@/utils/rateLimitError';
 
 export function buildCreditPauseState(
   request: ActionRequest,
@@ -22,10 +22,7 @@ export function buildCreditPauseState(
   // A pause is a quota denial the user resolves on the same two pages a 429
   // sends them to, so the links come from that builder rather than a second
   // copy — including its exclusion for denials no account page can fix.
-  let { links } = buildRateLimitError(
-    { type: request.type, message },
-    (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account',
-  );
+  let links = denialLinks(request.type);
   // DALTON-HOOK(pause-links): point OSS credit pause card to Dalton budget settings
   // DALTON-HOOK(settings-reorg): Dalton budget moved to ?tab=budget#dalton-budget
   if (!isPlatformMode && (isDaltonBuild || message?.includes('Dalton') || message?.includes('今日预算') || message?.includes('任务预算'))) {

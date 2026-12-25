@@ -6,6 +6,7 @@ import type { CommentAsk, CommentUi } from '@/pages/ChatAgent/components/viewers
 import type { PanelWidthKind } from '@/pages/ChatAgent/components/filePanel/panelWidths';
 import type { Anchor } from '../types';
 import type { PageMenuOffer } from '@/lib/dalton/pageMenuAction'; // DALTON-HOOK(mobile-web)
+import type { PackTabFeeds } from '../wire';
 
 /**
  * An ask for a pack's kind of tab: which kind, and the kind's own words for
@@ -41,8 +42,12 @@ export interface PackTabKind<S extends object = object, A extends object = objec
   id(spec: S): string;
   /** The `id` an ask opens, or null for an ask no tab could show. */
   viewOf(ask: A): string | null;
-  /** The tab an ask opens, given the one already showing that view, if any. */
-  open(ask: A, existing: S | null): S;
+  /**
+   * The tab an ask opens, given the one already showing that view, if any.
+   * `panelWorkspaceId` is the panel's own workspace, the one an ask or a tab
+   * that names none is in.
+   */
+  open(ask: A, existing: S | null, panelWorkspaceId?: string): S;
   /** The comment an ask brings forward once its tab is up. */
   focusOf?(ask: A): CommentAsk | null;
   /** Told the view the reader picked (an open, a switch, a step back), on a strip that is kept. */
@@ -140,6 +145,29 @@ export interface AppAction {
 }
 
 /**
+ * Something a pack serves to a kind of tab another pack adds, such as an
+ * account for its chart to replay. The two packs never import each other: the
+ * kind's own pack says what a load returns (`PackTabFeeds`, `@/packs/wire`) and
+ * checks it, and an ask of the kind names the source. A build without the kind
+ * never reads its sources.
+ */
+export type PackTabSource<K extends keyof PackTabFeeds = keyof PackTabFeeds> = {
+  [Kind in K]: {
+    /** The tab kind it serves. */
+    kind: Kind;
+    /** The name an ask uses for it; unique among the kind's sources across the build's packs. */
+    name: string;
+    /**
+     * What `ref` names. Rejects with `TabFeedNotFound` (`@/lib/tabSources`)
+     * when there is none (a run that was deleted, a ref it does not know): the
+     * tab shows that error's words and does not ask again. Any other rejection
+     * may be asked again.
+     */
+    load(ref: string, opts: { workspaceId?: string; signal?: AbortSignal }): Promise<PackTabFeeds[Kind]>;
+  };
+}[K];
+
+/**
  * The tabs a pack adds to the file panel, from
  * `src/packs/<name>/slots/filePanel.ts(x)`, read by the panel's own chunk.
  * Every kind has a body and every body a kind; the chat sizes them from the
@@ -152,6 +180,13 @@ export interface FilePanelPart {
   launchers?: readonly PackLauncher[];
   pageActions?: readonly PageAction[];
   appActions?: readonly AppAction[];
+  /**
+   * What the pack serves to tab kinds, other packs' included. A field here
+   * rather than a slot of its own, since a kind that reads them is a file panel
+   * part; two packs naming one source of a kind clash at load with the panel's
+   * other tables.
+   */
+  sources?: readonly PackTabSource[];
 }
 
 /** Where the chat is, for a page that offers the way back to it. */

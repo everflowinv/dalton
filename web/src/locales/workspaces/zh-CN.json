@@ -51,7 +51,7 @@
     "fileTooLarge": "{{name}} 太大了（{{size}} MB），无法上传。",
     "cosComputerHint": "{{name}} 在你的默认计算机上工作，使用工作区旁的总控文件夹。将另一台计算机设为默认后，它会随之迁移。",
     "welcomeTitle": "欢迎使用 {{brand}}",
-    "welcomeDesc": "开始设置您的偏好或创建工作区。",
+    "welcomeDesc": "开始设置你的偏好或创建工作区。",
     "coverage": {
       "typeLabel": "类型",
       "company": "公司",
@@ -227,5 +227,8 @@
       "moveFailed": "没能移动 {{name}}，请重试。",
       "loadFailed": "没能加载这里的 Bot。"
     }
-  }
+  },
+  "filesUploaded_one": "已上传 {{count}} 个文件",
+  "filesUploaded_other": "已上传 {{count}} 个文件",
+  "filesFailed": "{{count}} 个失败"
 }

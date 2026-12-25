@@ -181,7 +181,7 @@ export function ArtifactFrames({
         ) : (
           <BridgedFrame
             source={live.source}
-            title={fileName || 'HTML Preview'}
+            title={fileName}
             groundKey={filePath}
             // DALTON-HOOK(mobile-web): track live frame HtmlFrameDocState
             expectedDocKey={expectedLiveDocKey}
@@ -211,7 +211,7 @@ export function ArtifactFrames({
         <div className="artifact-frames-layer">
           <BridgedFrame
             source={versionSource}
-            title={fileName || 'HTML Preview'}
+            title={fileName}
             groundKey={filePath}
             // DALTON-HOOK(mobile-web): track published-version frame HtmlFrameDocState
             expectedDocKey={versionExpectedDocKey}

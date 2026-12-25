@@ -1,10 +1,15 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyDaltonPublicConfig, resetDaltonPublicConfig } from '@/config/publicConfig';
 import { buildDaltonBudgetLinks, buildDaltonRateLimitError } from '@/lib/dalton/budgetLinks';
 import { buildRateLimitError } from '@/utils/rateLimitError';
 
-const PORTAL = 'https://account.example.com';
+const PORTAL = vi.hoisted(() => 'https://account.example.com');
+vi.mock('@/config/supportLinks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/config/supportLinks')>()),
+  PLATFORM_URL: PORTAL,
+}));
+const t = (key: string) => key;
 
 describe('Dalton budgetLinks and daily-budget 429 routing', () => {
   afterEach(() => {
@@ -31,7 +36,7 @@ describe('Dalton budgetLinks and daily-budget 429 routing', () => {
         type: 'dalton_daily_budget',
         message: '今日剩余额度不足以开启新一轮对话，额度于每日 00:00（部署时区）重算。如需调整请联系管理员。',
       },
-      PORTAL,
+      t,
     );
     expect(ossResult).toEqual({
       message: '今日剩余额度不足以开启新一轮对话，额度于每日 00:00（部署时区）重算。如需调整请联系管理员。',
@@ -50,7 +55,7 @@ describe('Dalton budgetLinks and daily-budget 429 routing', () => {
         type: 'dalton_daily_budget',
         message: 'Insufficient remaining daily quota to start a new turn.',
       },
-      PORTAL,
+      t,
     );
     expect(multiUserResult).toEqual({
       message: 'Insufficient remaining daily quota to start a new turn.',
@@ -68,7 +73,7 @@ describe('Dalton budgetLinks and daily-budget 429 routing', () => {
     applyDaltonPublicConfig({ auth_mode: 'local' });
     const result = buildRateLimitError(
       { type: 'credit_limit', message: 'Quota exhausted.' },
-      PORTAL,
+      t,
     );
     expect(result.message).toBe('Quota exhausted.');
     expect(result.links).toEqual([

@@ -39,7 +39,6 @@ function renderNode(overrides: Partial<React.ComponentProps<typeof DirectoryNode
       onAddContext={null}
       setContextMenu={setContextMenu}
       activeContextPath={null}
-      moreActionsLabel="More actions"
       contextMenuId="test-file-menu"
       {...overrides}
     />,
@@ -70,7 +69,6 @@ function InteractiveTreeHarness({ mobileOverlay = false }: { mobileOverlay?: boo
         onAddContext={null}
         setContextMenu={setMenu}
         activeContextPath={menu?.filePath ?? null}
-        moreActionsLabel="More actions"
         contextMenuId="test-file-menu"
       />
       {menu && (

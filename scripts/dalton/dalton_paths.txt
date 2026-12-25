@@ -370,10 +370,11 @@ web/src/packs/finance/dalton/
 web/examples/packs/example/slots/filePanel.tsx
 web/examples/packs/example/locales/copy.json
 # Lane 821 (native-clients): Dalton client profile helper and tests.
+desktop/src/daltonCopy.js
 desktop/src/daltonMarkAllRead.js
 desktop/src/daltonProfile.js
 desktop/scripts/dalton-build.mjs
-desktop/scripts/dalton-outage.js
+desktop/src/locales/dalton.json
 desktop/test/dalton-profile.test.js
 web/src/lib/__tests__/desktopAuthHandoff.dalton.test.ts
 # Lane 822 (native-clients): build-time PWA manifest & icon emitter plugin.

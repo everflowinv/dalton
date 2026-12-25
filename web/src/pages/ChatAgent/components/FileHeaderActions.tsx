@@ -486,8 +486,8 @@ function FileHeaderActions({
               : <Clipboard className="h-3.5 w-3.5" />
             }
             {copied
-              ? (t('filePanel:copiedToClipboard') ?? 'Copied!')
-              : (t('filePanel:copyToClipboard') ?? 'Copy to clipboard')
+              ? t('filePanel:copiedToClipboard')
+              : t('filePanel:copyToClipboard')
             }
           </DropdownMenuItem>
         </>
@@ -641,7 +641,7 @@ function FileHeaderActions({
                 <button
                   // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on non-HTML file header actions
                   className="file-panel-icon-btn tap-target"
-                  aria-label={t('filePanel:downloadOptions') ?? 'Download options'}
+                  aria-label={t('filePanel:downloadOptions')}
                   disabled={isPendingHtmlDoc}
                 >
                   <Download className="h-4 w-4" />

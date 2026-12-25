@@ -48,6 +48,8 @@
       "cancelled": "Moving {{name}} was cancelled."
     },
     "infoAbout": "About {{name}}",
+    "quotedAsk": "“{{name}}”?",
+    "deleting": "Deleting...",
     "more": "More"
   },
   "auth": {
@@ -126,7 +128,11 @@
       "weakPassword": "Password doesn't meet the requirements yet.",
       "otpExpired": "This link is invalid or has expired.",
       "samePassword": "Your new password must be different from your current one.",
-      "generic": "Something went wrong. Please try again."
+      "generic": "Something went wrong. Please try again.",
+      "loginFailed": "Login failed",
+      "signupFailed": "Sign up failed",
+      "linkNotSent": "Failed to send link",
+      "emailNotSent": "Failed to send email"
     },
     "reqLengthMin": "At least {{count}} characters",
     "emailOrUsername": "Email or username",
@@ -387,7 +393,12 @@
     "filesUploadNote": "Uploaded after workspace is created · 50 MB max per file",
     "dragFilesHere": "Drag files here or ",
     "clickToBrowse": "click to browse",
-    "cosWorksOn": "Works on"
+    "cosWorksOn": "Works on",
+    "deleteConfirm": {
+      "title": "Delete Workspace",
+      "ask": "Are you sure you want to delete the workspace",
+      "cannotUndo": "This action cannot be undone. All data in this workspace will be permanently deleted."
+    }
   },
   "computer": {
     "nameLabel": "Name",
@@ -474,6 +485,8 @@
       "primary": "This is your primary computer. Make another computer primary first, and Home moves there.",
       "hasWorkspaces": "A workspace not listed here is on it now. Check the list and try again.",
       "busy": "This computer is busy. Try again in a moment.",
+      "turnActive": "A chat in Home is still running. Wait for it to finish or stop it, then remove this computer.",
+      "commandRunning": "A command is still running on this computer. Wait for it to end or stop it in its chat, then remove this computer.",
       "onlyComputer": "This is your only computer, so it can't be removed. Add another computer first.",
       "handbackOwed": "Files written on this computer while {{mac}} was away haven't been copied back into Home yet. Try again once {{mac}} is back."
     },
@@ -590,7 +603,7 @@
       "hideLink": "Hide pairing link",
       "aptIntro": "Ubuntu 22.04+ or Debian 12+ with systemd. On WSL, keep the distribution running.",
       "installApt": "Install with APT",
-      "aptScope": "Add the signed APT source, limit it to the helper and install or update the helper. Requires curl and sudo.",
+      "aptScope": "Add the signed APT source, limit it to the helper and install or update the helper. If this machine installs updates automatically, the helper is included. Requires curl and sudo.",
       "restrictedNetwork": "On a restricted network?",
       "restrictedInstall": "If APT is blocked on Ubuntu 22.04, ask your administrator for the installer and a kit for your processor. Verify the checksum through a separate trusted channel, then run the installer before pairing.",
       "restrictedInstructions": "Kit installation instructions",
@@ -635,7 +648,7 @@
       "estimatedSavings": "Estimated savings with reuse: {{size}}.",
       "typicalSizes": "Typical first download is 520 MiB for Full or 75 MiB for Minimal.",
       "reuseHint": "Checks system Python, pip and uv caches, local environments and ~/.langalpha/wheels/. Only verified files are reused. Missing files download automatically.",
-      "linuxIntro": "Run in Linux or WSL as your regular user. This installs a background service using systemd. No SSH server is needed. Keep WSL running to stay connected.",
+      "linuxIntro": "Run in Linux or WSL as your regular user. This installs a background service using systemd. No SSH server is needed. New versions install on their own, which you can turn off in the computer's details. Keep WSL running to stay connected.",
       "pairIntroLocal": "Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.",
       "pairLoading": "Getting your command...",
       "viewScript": "View script",
@@ -754,6 +767,23 @@
     "removeHome": {
       "failed": "Couldn't move Home, so nothing was removed. Try again.",
       "movedNotRemoved": "Home moved to {{home}}, but {{name}} wasn't removed."
+    },
+    "removeMove": {
+      "stopped": "{{workspace}} couldn't be moved, so {{name}} wasn't removed.",
+      "alreadyMoved_one": "1 workspace has already moved.",
+      "alreadyMoved_other": "{{count}} workspaces have already moved.",
+      "movedNotRemoved": "Its workspaces moved, but {{name}} wasn't removed.",
+      "reason": {
+        "running": "Work started on the computer again.",
+        "busy": "The computer is busy. Try again in a moment.",
+        "noRoom": "The computer doesn't have enough free disk for the move.",
+        "noBackup": "It has no backup to restore from.",
+        "sourceUnavailable": "The computer couldn't be reached to copy its files.",
+        "targetUnavailable": "The computer it was moving to isn't available right now.",
+        "interrupted": "The move was interrupted. Try again.",
+        "cancelled": "The move was cancelled.",
+        "moveInProgress": "Another workspace is already moving. Try again once it has moved."
+      }
     },
     "unsavedReason": {
       "too_large": "Too large to back up here. Move or split it.",
@@ -917,7 +947,17 @@
     "noArchivedThreads": "No archived threads",
     "failedPinThread": "Failed to pin thread. Please try again.",
     "failedUnpinThread": "Failed to unpin thread. Please try again.",
-    "failedArchiveThread": "Failed to archive thread. Please try again."
+    "failedArchiveThread": "Failed to archive thread. Please try again.",
+    "deleteConfirm": {
+      "title": "Delete Thread",
+      "ask": "Are you sure you want to delete the thread",
+      "cannotUndo": "This action cannot be undone. All data in this thread will be permanently deleted."
+    },
+    "deleteGroupChatConfirm": {
+      "title": "Delete group chat",
+      "ask": "Are you sure you want to delete the group chat",
+      "cannotUndo": "This action cannot be undone. All data in this group chat will be permanently deleted."
+    }
   },
   "share": {
     "copyLink": "Copy link"
@@ -1034,7 +1074,9 @@
       "unread": "Unread",
       "showMore_one": "{{count}} more group chat",
       "showMore_other": "{{count}} more group chats"
-    }
+    },
+    "tooManyRequests": "Too many concurrent requests. Please wait a moment.",
+    "rateLimited": "Rate limit exceeded. Please try again later."
   },
   "context": {
     "quote": {

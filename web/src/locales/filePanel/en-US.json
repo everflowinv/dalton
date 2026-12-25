@@ -437,17 +437,38 @@
   "backToSharedDoc": "Back to {{name}}",
   "wechatOpenInBrowserHint": "Downloads are restricted in WeChat. Tap \"···\" in the top right and open in your external browser.",
   "sort": {
-    "name-asc": "Name A-Z",
-    "name-desc": "Name Z-A",
-    "type": "Type"
+    "type": "Type",
+    "nameAsc": "Name A-Z",
+    "nameDesc": "Name Z-A"
   },
-  "types": {
+  "fileType": {
     "Docs": "Docs",
     "Code": "Code",
     "Data": "Data",
     "Image": "Image",
     "Other": "Other"
   },
+  "backedUp": "Backed up",
+  "modifiedSinceBackup": "Modified since last backup",
+  "backupFailed": "Backup failed",
+  "uploadFailed": "Upload failed",
+  "uploadTooLarge": "File is too large to upload ({{size}} MB).",
+  "listFailed": "Failed to load files",
+  "listUnavailable": "Sandbox not available",
+  "csvEmpty": "No data",
+  "csvTruncated": "Showing first {{shown}} of {{total}} rows",
+  "exportPreset": {
+    "equityResearch": "Equity Research",
+    "academic": "Academic",
+    "technical": "Technical",
+    "general": "General"
+  },
+  "fontGroup": {
+    "sans": "Sans-serif",
+    "serif": "Serif",
+    "mono": "Mono"
+  },
+  "fontSystem": "System Sans",
   "uploadingNth": "Uploading {{current}} / {{total}}: {{name}} — {{percent}}%",
   "uploadFailedSummary_one": "1 file failed to upload: {{details}}",
   "uploadFailedSummary_other": "{{count}} files failed to upload: {{details}}"

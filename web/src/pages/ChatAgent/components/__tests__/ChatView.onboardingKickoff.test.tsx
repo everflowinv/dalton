@@ -74,7 +74,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/packs/finance/welcome/kickoff';
 import { screenshotAttachment } from '@/packs/finance/welcome/screenshots';
 
-const EMPTY_CHAT = 'chatView:emptyChatPrompt'; // DALTON-HOOK(empty-chat-i18n): the prompt follows the interface language
+const EMPTY_CHAT = 'chatView:chat.emptyConversation';
 const TITLE = 'welcome:onboarding.kickoff.threadTitle';
 
 /** A kickoff with nothing but what a test sets. */

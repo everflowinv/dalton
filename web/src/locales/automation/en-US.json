@@ -226,6 +226,8 @@
   "monthDay": "{{day}}",
   "lastDay": "Last day",
   "skipsShortMonths": "Months shorter than {{day}} days are skipped. Choose Last day to run at the end of every month.",
+  "censusFinished_one": "{{count}} finished",
+  "censusFinished_other": "{{count}} finished",
   "recycleTitle": "Move to recycle bin",
   "recycleConfirm": "Move \"{{name}}\" to the recycle bin. Ordinary tasks are removed after 30 days. Data tasks are kept and can be restored.",
   "recycling": "Moving…",

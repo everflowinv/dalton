@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 // DALTON-HOOK(mobile-web): MoreHorizontal icon for per-row touch menu button
 import { CheckSquare, ChevronDown, ChevronRight, Folder, MoreHorizontal, Square } from 'lucide-react';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
@@ -63,8 +64,7 @@ interface DirectoryNodeProps {
   onAddContext: ((ctx: ContextPayload) => void) | null;
   setContextMenu: (menu: ContextMenuData | null) => void;
   activeContextPath: string | null;
-  // DALTON-HOOK(mobile-web): accessible label and menu id for per-row actions triggers
-  moreActionsLabel?: string;
+  // DALTON-HOOK(mobile-web): menu id for per-row actions triggers
   contextMenuId?: string;
 }
 
@@ -76,9 +76,10 @@ export function DirectoryNode({
   onFileClick, onFileDoubleClick, readOnly, backedUpSet, modifiedSet,
   openPaths, activePath,
   onAddContext, setContextMenu, activeContextPath,
-  moreActionsLabel = 'More actions',
   contextMenuId = 'file-panel-context-menu',
 }: DirectoryNodeProps): React.ReactElement {
+  const { t } = useTranslation();
+  const moreActionsLabel = t('filePanel:moreActions');
   const isRoot = node.name === '/';
   const isCollapsed = isRoot ? false : !expandedDirs.has(node.fullPath);
   const allFiles = collectTreeFiles(node);
@@ -181,8 +182,7 @@ export function DirectoryNode({
               onAddContext={onAddContext}
               setContextMenu={setContextMenu}
               activeContextPath={activeContextPath}
-              // DALTON-HOOK(mobile-web): forward localized row-menu label and menu id to nested directories
-              moreActionsLabel={moreActionsLabel}
+              // DALTON-HOOK(mobile-web): forward the menu id to nested directories
               contextMenuId={contextMenuId}
             />
           ))}
@@ -238,7 +238,7 @@ export function DirectoryNode({
                     <span className="file-panel-row-status">
                       <span
                         className={`file-panel-backup-dot ${backedUpSet.has(filePath) ? 'backed-up' : 'modified'}`}
-                        title={backedUpSet.has(filePath) ? 'Backed up' : 'Modified since last backup'}
+                        title={backedUpSet.has(filePath) ? t('filePanel:backedUp') : t('filePanel:modifiedSinceBackup')}
                       />
                     </span>
                   )}

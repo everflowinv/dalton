@@ -229,5 +229,8 @@
       "moveFailed": "Couldn't move {{name}}. Try again.",
       "loadFailed": "Couldn't load the bots here."
     }
-  }
+  },
+  "filesUploaded_one": "{{count}} file uploaded",
+  "filesUploaded_other": "{{count}} files uploaded",
+  "filesFailed": "{{count}} failed"
 }
