@@ -6,6 +6,7 @@ import json
 import sys
 import zlib
 from pathlib import Path
+import urllib.error
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -910,3 +911,20 @@ def test_classification_rules_from_repo_seed() -> None:
     assert tax.classify("Backend Engineer - Remote", "acme")["tier"] is None
     assert classify.normalize_title("Backend Engineer - Remote") == "backend engineer"
     assert classify.req_key("db", "Sr. Role - NYC", "Field") == classify.req_key("db", "Sr. Role - London", "Field")
+
+
+@pytest.mark.parametrize(
+    ("code", "headers", "expected"),
+    [(429, {}, [10.0, 20.0]), (429, {"Retry-After": "7"}, [7.0, 7.0]), (503, {}, [1.0, 2.0])],
+)
+def test_rate_limited_host_gets_a_longer_pause_than_a_server_error(
+    monkeypatch: pytest.MonkeyPatch, code: int, headers: dict[str, str], expected: list[float]
+) -> None:
+    def refuse(req: Any, timeout: int = 0) -> Any:
+        raise urllib.error.HTTPError(req.full_url, code, "refused", headers, None)
+
+    monkeypatch.setattr(adapters.urllib.request, "urlopen", refuse)
+    sleeps: list[float] = []
+    with pytest.raises(adapters.SourceError):
+        adapters._http_read("https://jobs.example/x", sleeper=sleeps.append)
+    assert sleeps == expected

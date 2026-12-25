@@ -6,7 +6,7 @@
 
 - **是否可用由能力 `CapabilityId.DATA_JOBS` 决定**（`src/dalton/capabilities.py`）：Everflow 形态默认开启，独立核心安装默认关闭。能力开启时调度循环启动，数据任务的接口与「自动化」页里的数据任务条目可用。开关按这个顺序取值：环境变量 `DALTON_CAP_DATA_JOBS=true|false`、配置文件的 `capabilities.data_jobs`、形态默认值。
 - **内存保护**：最低空闲内存保护阈值 `min_free_mem_mb: 1280`。
-- **单任务默认安全阀**：登记在 `plugins/dalton_data/data_jobs/manifest.yaml` 里的任务（当前共 41 项，含 7 项 `runner: "host"` 任务）默认以 `enabled: false` 合入，生产实际调度以数据库 `dalton_data_task_defs` 表的运行期开关为准。
+- **单任务默认安全阀**：登记在 `plugins/dalton_data/data_jobs/manifest.yaml` 里的任务（当前共 41 项，含 10 项 `runner: "host"` 任务）默认以 `enabled: false` 合入，生产实际调度以数据库 `dalton_data_task_defs` 表的运行期开关为准。
 - **表结构**：迁移 `d029_data_tasks` 建立 `dalton_data_task_defs`（任务定义同步）、`dalton_data_task_slot`（调度槽位防重）和 `dalton_data_task_runs`（执行历史与输出摘要）；迁移 `d080_execution_data_gaps` 为 `dalton_data_task_runs`（与 `automation_executions`）增加 `data_gaps` JSONB 列。
 - **脚本目录分工**：Everflow 生产侧数据任务守护进程、部署后漂移巡检与同步脚本位于 `scripts/dalton/ops/prod/`（`host_task_daemon.py`、`check_data_assets_drift.py`）和 `scripts/dalton/seed_openclaw_data.sh`；独立核心安装使用 `scripts/standalone/` 管理部署，默认关闭 `CapabilityId.DATA_JOBS` 并加载内置空清单 `src/dalton/data_jobs/manifest.yaml`。
 

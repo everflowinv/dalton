@@ -77,8 +77,6 @@ _EVERFLOW_PREFLIGHT_KEYS: dict[str, str] = {
     "DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID": "oc_placeholder_sentiment",
     "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET": "user:ou_placeholder_ashare",
     "DALTON_DATA_TASK_DISCORD_DM_TARGET": "user:100000000000000001",
-    "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL": "channel:100000000000000002",
-    "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL": "channel:100000000000000003",
     "SEC_USER_AGENT": "TestBot test@example.com",
     "DALTON_DATA_TASK_GS_PB_PYTHON": "/opt/test/gs-pb/bin/python",
 }
@@ -506,8 +504,6 @@ def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
     for key in (
         "APP_ENV",
         "DALTON_PROFILE",
-        "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",
-        "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL",
         "DALTON_DATA_TASK_DISCORD_DM_TARGET",
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
         "DALTON_DATA_TASKS_CONFIG",
@@ -518,13 +514,11 @@ def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
     ):
         monkeypatch.delenv(key, raising=False)
 
-    # 1. No deployment defaults file and no env/config -> MUST raise clear error for T2, T38, T73, T83
+    # 1. No deployment defaults file and no env/config -> MUST raise clear error for T2, T38
     from src.dalton.data_jobs import task_config
 
     monkeypatch.setattr(task_config, "_EVERFLOW_DEFAULTS_FILE", tmp_path / "absent" / "everflow_defaults.yaml")
     for job_key, expected_key in (
-        ("fde-hiring-weekly-report", "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL"),
-        ("semi-bottom-checklist-1030et", "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL"),
         ("e-watch-intraday", "DALTON_DATA_TASK_DISCORD_DM_TARGET"),
         ("a-share-bottom-volume-watch", "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET"),
     ):
@@ -539,26 +533,17 @@ def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
     # 2. No defaults file but WITH config/data_tasks.env -> resolves configured values
     (tmp_path / "config").mkdir(parents=True)
     (tmp_path / "config" / "data_tasks.env").write_text(
-        "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL=channel:200000000000000001\n"
-        "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL=channel:200000000000000002\n"
         "DALTON_DATA_TASK_DISCORD_DM_TARGET=user:200000000000000003\n"
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET=user:ou_unit_test_ashare\n",
         encoding="utf-8",
     )
-    fde = adjust_batch3_payload(
-        job_key="fde-hiring-weekly-report",
+    watch = adjust_batch3_payload(
+        job_key="e-watch-intraday",
         payload=None,
-        stdout_text="weekly report\n",
+        stdout_text="watch\n",
         workspace_dir=tmp_path,
     )
-    assert isinstance(fde, dict) and fde["target"] == "channel:200000000000000001"
-    semi = adjust_batch3_payload(
-        job_key="semi-bottom-checklist-1030et",
-        payload=None,
-        stdout_text="checklist\n",
-        workspace_dir=tmp_path,
-    )
-    assert isinstance(semi, dict) and semi["target"] == "channel:200000000000000002"
+    assert isinstance(watch, dict) and watch["target"] == "user:200000000000000003"
     ashare = adjust_batch3_payload(
         job_key="a-share-bottom-volume-watch",
         payload=None,
@@ -568,17 +553,15 @@ def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
     assert isinstance(ashare, dict) and ashare["target"] == "user:ou_unit_test_ashare"
 
 
-def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fails(
+def test_everflow_defaults_preserve_t2_t38_t58_without_env_and_core_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R5 #1: with the deployment defaults file and ZERO new env vars, T2/T38/T58/T73/T83 match pre-AT3 defaults; env overrides; without the file they fail."""
+    """R5 #1: with the deployment defaults file and ZERO new env vars, T2/T38/T58 match pre-AT3 defaults; env overrides; without the file they fail."""
     from scripts.dalton.research_runtime.host_runner import helpers as rb
 
     for key in (
         "APP_ENV",
         "DALTON_PROFILE",
-        "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",
-        "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL",
         "DALTON_DATA_TASK_DISCORD_DM_TARGET",
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
         "DALTON_DATA_TASK_GS_PB_PYTHON",
@@ -595,8 +578,6 @@ def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fail
     expected_defaults = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
     assert isinstance(expected_defaults, dict)
     for req_key in (
-        "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",
-        "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL",
         "DALTON_DATA_TASK_DISCORD_DM_TARGET",
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
         "DALTON_DATA_TASK_GS_PB_PYTHON",
@@ -607,20 +588,12 @@ def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fail
     empty_ws.mkdir()
 
     # 1. Defaults file present, ZERO new env vars and empty workspace -> exact pre-AT3 defaults
-    t73 = adjust_batch3_payload(
-        job_key="fde-hiring-weekly-report", payload=None, stdout_text="report\n", workspace_dir=empty_ws
-    )
-    t83 = adjust_batch3_payload(
-        job_key="semi-bottom-checklist-1030et", payload=None, stdout_text="check\n", workspace_dir=empty_ws
-    )
     t2 = adjust_batch3_payload(
         job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
     )
     t38 = adjust_batch3_payload(
         job_key="a-share-bottom-volume-watch", payload=None, stdout_text="vol\n", workspace_dir=empty_ws
     )
-    assert isinstance(t73, dict) and t73["target"] == expected_defaults["DALTON_DATA_TASK_DISCORD_DEV_CHANNEL"]
-    assert isinstance(t83, dict) and t83["target"] == expected_defaults["DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL"]
     assert isinstance(t2, dict) and t2["target"] == expected_defaults["DALTON_DATA_TASK_DISCORD_DM_TARGET"]
     assert isinstance(t38, dict) and t38["target"] == expected_defaults["DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET"]
 
@@ -635,12 +608,12 @@ def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fail
     assert t58_spec["command_argv"][0] == expected_defaults["DALTON_DATA_TASK_GS_PB_PYTHON"]
 
     # 2. Environment variable overrides everflow_defaults.yaml
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL", "channel:999999999999999999")
+    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DM_TARGET", "user:999999999999999999")
     monkeypatch.setenv("DALTON_DATA_TASK_GS_PB_PYTHON", "/opt/override/gs-pb/bin/python")
-    t73_override = adjust_batch3_payload(
-        job_key="fde-hiring-weekly-report", payload=None, stdout_text="report\n", workspace_dir=empty_ws
+    t2_override = adjust_batch3_payload(
+        job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
     )
-    assert isinstance(t73_override, dict) and t73_override["target"] == "channel:999999999999999999"
+    assert isinstance(t2_override, dict) and t2_override["target"] == "user:999999999999999999"
     t58_override = rb.resolve_host_run_command_spec(
         job_key="gs-pb-weekly-rundown",
         command_argv=list(t58_entry.command_argv),
@@ -653,12 +626,12 @@ def test_everflow_defaults_preserve_t2_t38_t58_t73_t83_without_env_and_core_fail
     # 3. Without the defaults file (Core release) -> fails explicitly when unset
     from src.dalton.data_jobs import task_config
 
-    monkeypatch.delenv("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL", raising=False)
+    monkeypatch.delenv("DALTON_DATA_TASK_DISCORD_DM_TARGET", raising=False)
     monkeypatch.delenv("DALTON_DATA_TASK_GS_PB_PYTHON", raising=False)
     monkeypatch.setattr(task_config, "_EVERFLOW_DEFAULTS_FILE", tmp_path / "absent" / "everflow_defaults.yaml")
-    with pytest.raises(DataTaskNotificationPrepError, match="DALTON_DATA_TASK_DISCORD_DEV_CHANNEL"):
+    with pytest.raises(DataTaskNotificationPrepError, match="DALTON_DATA_TASK_DISCORD_DM_TARGET"):
         adjust_batch3_payload(
-            job_key="fde-hiring-weekly-report", payload=None, stdout_text="report\n", workspace_dir=empty_ws
+            job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
         )
     with pytest.raises(rb.HostCommandRejected, match="DALTON_DATA_TASK_GS_PB_PYTHON"):
         rb.resolve_host_run_command_spec(
@@ -1708,10 +1681,9 @@ async def test_runtime_executes_workspace_scripts_without_repo_switch_or_overrid
 async def test_wrapper_nonzero_exit_reads_failure_notify_targets_from_workspace_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R3 Codex 中4: T38 and FDE weekly failure alerts still resolve targets from config/data_tasks.env on non-zero exit."""
+    """R3 Codex 中4: T38 failure alert still resolves target from config/data_tasks.env on non-zero exit."""
     for key in (
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
-        "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL",
         "DALTON_DATA_TASKS_CONFIG",
         "DALTON_DATA_TASK_WORKSPACE",
         "DALTON_WORKSPACE",
@@ -1725,11 +1697,10 @@ async def test_wrapper_nonzero_exit_reads_failure_notify_targets_from_workspace_
         ws,
         {
             "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET": "user:ou_unit_test_ashare_cfg",
-            "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL": "channel:300000000000000001",
         },
     )
 
-    # 1. T38 exits 1 after printing the consecutive-failure alert
+    # T38 exits 1 after printing the consecutive-failure alert
     t38_res = await run_wrapped_command(
         [
             sys.executable,
@@ -1750,27 +1721,6 @@ async def test_wrapper_nonzero_exit_reads_failure_notify_targets_from_workspace_
     assert t38_res.outbox_payload["target"] == "user:ou_unit_test_ashare_cfg"
     assert t38_res.outbox_payload["route_target"] == "feishu:user:ou_unit_test_ashare_cfg"
     assert t38_res.outbox_path is not None and t38_res.outbox_path.is_file()
-
-    # 2. T73 FDE weekly report exits 1 after printing the failure prefix
-    t73_res = await run_wrapped_command(
-        [
-            sys.executable,
-            "-c",
-            'import sys; print("⚠️ FDE 周报生成失败（2026-11-27），最后 15 行错误：\\nboom"); sys.exit(1)',
-        ],
-        run_id="44444444-4444-4444-8444-444444444442",
-        job_key="fde-hiring-weekly-report",
-        workdir=str(ws),
-        workspace_dir=str(ws),
-        secrets_dir=None,
-        outbox_tmp_dir=tmp_path / "tmpfs_t73",
-        base_env=_clean_env(),
-    )
-    assert t73_res.exit_code == 1
-    assert t73_res.outbox_payload is not None
-    assert t73_res.outbox_payload["notify_on_failure"] is True
-    assert t73_res.outbox_payload["target"] == "channel:300000000000000001"
-    assert t73_res.outbox_path is not None and t73_res.outbox_path.is_file()
 
 
 def test_drift_check_derived_baseline_writes_zero_bytecode_files(tmp_path: Path) -> None:

@@ -246,21 +246,18 @@ def _parse_task_baseline_markdown() -> dict[str, dict[str, object]]:
 
 def test_manifest_matches_baseline_and_approved_changes() -> None:
     manifest = load_data_task_manifest()
-    assert len(manifest.tasks) == 44
+    assert len(manifest.tasks) == 41
 
     baseline_rows = _parse_task_baseline_markdown()
     assert len(baseline_rows) == 19
 
     by_code = manifest.by_task_code()
     batch3_codes = {
-        "T9",
         "T16",
         "T36",
         "T42",
         "T58",
-        "T73",
         "T76",
-        "T83",
     }
     batch4_codes = {"T2", "T23", "T24", "T35", "T38", "T41", "T43"}
     batch5_codes = {"T34", "T60", "T61"}
@@ -393,8 +390,8 @@ async def test_sync_manifest_to_db_restores_redacted_python() -> None:
     manifest = load_data_task_manifest()
     conn, state = _make_autospec_db()
     count = await sync_manifest_to_db(conn, manifest)
-    assert count == 44
-    assert len(state["executed"]) == 44
+    assert count == 41
+    assert len(state["executed"]) == 41
 
     # T28 syncs active baseline cron/timezone ("40 9 * * 1-5" / "America/New_York"), not cutover values
     t28_params = next(p for _, p in state["executed"] if p["job_key"] == "tw-leverage-daily")
@@ -1766,6 +1763,43 @@ async def test_enqueue_due_cron_skips_when_locked_def_is_paused_or_rescheduled()
     assert await enqueue_due_cron_tasks(moved, now_utc=tick) == []
     assert "FOR UPDATE" in moved_state["executed"][1][0]
     assert not any("INSERT INTO dalton_data_task_runs" in sql for sql, _ in moved_state["executed"])
+
+
+@pytest.mark.asyncio
+async def test_enqueue_due_cron_skips_task_missing_from_manifest() -> None:
+    """An enabled DB row absent from manifest.yaml is never queued; a listed task at the same slot is."""
+    tick = datetime(2026, 11, 6, 15, 5, tzinfo=timezone.utc)
+    retired_row = {
+        "job_key": "removed-from-manifest-job",
+        "cron_expr": "*/5 9-16 * * 1-5",
+        "timezone": "America/New_York",
+        "timeout_seconds": 240,
+        "enabled": True,
+        "paused_by_user": False,
+        "runner": "container",
+    }
+    listed_row = {**retired_row, "job_key": T18_JOB_KEY}
+    conn, state = _make_autospec_db(
+        [
+            {"fetchall": [retired_row, listed_row]},
+            {"fetchone": {**listed_row}},
+            {"rowcount": 0},
+            {"rowcount": 1, "fetchone": {"run_id": "run-listed-1"}},
+        ]
+    )
+    enqueued = await enqueue_due_cron_tasks(conn, now_utc=tick)
+    assert enqueued == ["run-listed-1"]
+    inserts = [
+        params
+        for sql, params in state["executed"]
+        if "INSERT INTO dalton_data_task_runs" in sql
+    ]
+    assert len(inserts) == 1
+    assert inserts[0]["job_key"] == T18_JOB_KEY
+    assert not any(
+        isinstance(params, dict) and params.get("job_key") == "removed-from-manifest-job"
+        for _, params in state["executed"]
+    )
 
 
 @pytest.mark.asyncio
@@ -5377,7 +5411,7 @@ async def test_pr04_freeze_writes_done_json_atomically_and_failure_keeps_termina
     # 1. Baseline tasks other than T5 and T18 keep empty freeze_paths.
     # Batch-3 exact lists live in test_data_jobs_batch3. Batch-4 lists live in
     # test_data_jobs_batch4. Batch-5 T34 lives in test_data_jobs_batch5.
-    # T76, T83, T2, and T38 are empty because a successful
+    # T76, T2, and T38 are empty because a successful
     # exit does not always write a file.
     manifest = load_data_task_manifest()
     by_code = manifest.by_task_code()
@@ -5390,7 +5424,7 @@ async def test_pr04_freeze_writes_done_json_atomically_and_failure_keeps_termina
     assert by_code["T18"].freeze_paths == [
         "temp/megacap-relative-signal-monitor/latest.json",
     ]
-    batch3_codes = {"T9", "T16", "T36", "T42", "T58", "T73", "T76", "T83"}
+    batch3_codes = {"T16", "T36", "T42", "T58", "T76"}
     batch4_codes = {"T2", "T23", "T24", "T35", "T38", "T41", "T43"}
     batch5_codes = {"T34", "T60", "T61"}
     monitor_feed_codes = {"T84", "T85", "T86", "T87"}
@@ -6673,8 +6707,6 @@ def test_pr11_seed_openclaw_data_script_dry_run_and_apply_exclusions(
                 "DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID=oc_placeholder_sentiment",
                 "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET=user:ou_placeholder_ashare",
                 "DALTON_DATA_TASK_DISCORD_DM_TARGET=user:100000000000000001",
-                "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL=channel:100000000000000002",
-                "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL=channel:100000000000000003",
                 "SEC_USER_AGENT=TestBot test@example.com",
                 "DALTON_DATA_TASK_GS_PB_PYTHON=/opt/test/gs-pb/bin/python",
             ]
@@ -7003,7 +7035,7 @@ async def test_pr12_round2_overlay_redaction_and_manifest_sync_preserves_schedul
     manifest = load_data_task_manifest()
     conn, state = _make_autospec_db()
     count = await sync_manifest_to_db(conn, manifest)
-    assert count == 44
+    assert count == 41
     sql_executed, params_executed = state["executed"][0]
     insert_clause, conflict_clause = sql_executed.split(
         "ON CONFLICT (job_key) DO UPDATE SET", 1

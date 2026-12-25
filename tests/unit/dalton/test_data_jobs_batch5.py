@@ -107,7 +107,7 @@ def test_t34_manifest_matches_openclaw_schedule() -> None:
     manifest = load_data_task_manifest()
     by_code = manifest.by_task_code()
     by_key = manifest.by_job_key()
-    assert len(manifest.tasks) == 44
+    assert len(manifest.tasks) == 41
     assert "T34" in by_code
     entry = by_code["T34"]
     assert entry is by_key[JOB_KEY]
@@ -484,8 +484,6 @@ def test_seed_deploys_kweb_data_assets_without_legacy_source_sync(tmp_path: Path
                 "DALTON_DATA_TASK_FEISHU_SENTIMENT_CHAT_ID=oc_placeholder_sentiment",
                 "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET=user:ou_placeholder_ashare",
                 "DALTON_DATA_TASK_DISCORD_DM_TARGET=user:100000000000000001",
-                "DALTON_DATA_TASK_DISCORD_DEV_CHANNEL=channel:100000000000000002",
-                "DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL=channel:100000000000000003",
                 "SEC_USER_AGENT=TestBot test@example.com",
                 "DALTON_DATA_TASK_GS_PB_PYTHON=/opt/test/gs-pb/bin/python",
             ]
@@ -509,8 +507,6 @@ def test_none_payload_source_ignores_stdout_trigger_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``none`` does not turn stdout into an outbox. Other sources still do."""
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DEV_CHANNEL", "channel:100000000000000002")
-    monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_SEMI_BOTTOM_CHANNEL", "channel:100000000000000003")
     monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DM_TARGET", "user:100000000000000001")
     monkeypatch.setenv("DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET", "user:ou_placeholder_ashare")
     none_jobs = {
@@ -524,7 +520,6 @@ def test_none_payload_source_ignores_stdout_trigger_fields(
         "bbg-data-pull-us",  # T29
         "vol-surface-daily-snapshot",  # T42
         "gs-pb-weekly-rundown",  # T58
-        "fde-hiring-snapshot-daily",  # T9
         "richard-relative-dashboard-refresh",  # T34
         "podcast-weekly-pipeline",  # T60
         "pm-market-state",  # T84
@@ -540,7 +535,7 @@ def test_none_payload_source_ignores_stdout_trigger_fields(
     assert {key for key, source in payload_sources.items() if source == "none"} == none_jobs
     assert {t.task_code for t in manifest_tasks if t.payload_source == "none"} == {
         "T1", "T5", "T7", "T8", "T10", "T25", "T28", "T29",
-        "T42", "T58", "T9", "T34", "T60", "T84", "T85", "T86", "T87", "T88", "T89", "T90",
+        "T42", "T58", "T34", "T60", "T84", "T85", "T86", "T87", "T88", "T89", "T90",
     }
     batch4_jobs = {
         "e-watch-daily",
@@ -563,7 +558,7 @@ def test_none_payload_source_ignores_stdout_trigger_fields(
         },
         ensure_ascii=False,
     )
-    for job_key in (*none_jobs, "T42", "T58", "T9", "T34"):
+    for job_key in (*none_jobs, "T42", "T58", "T34"):
         outbox_path = tmp_path / "none" / job_key / "outbox.json"
         assert (
             persist_redacted_outbox(

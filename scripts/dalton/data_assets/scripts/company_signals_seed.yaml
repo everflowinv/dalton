@@ -380,8 +380,8 @@ companies:
   ticker: null
   status: active
   source:
-    type: lever
-    slug: shieldai
+    type: ashby
+    slug: shield
 - company_key: anthropic
   name: Anthropic
   ticker: null
@@ -871,7 +871,7 @@ companies:
 - company_key: kyndryl
   name: Kyndryl
   ticker: KD
-  status: active
+  status: inactive
   source:
     type: workday
     host: kyndryl.wd5.myworkdayjobs.com
@@ -1319,7 +1319,7 @@ companies:
 - company_key: lsp44
   name: Lsp44
   ticker: null
-  status: active
+  status: inactive
   source:
     type: greenhouse
     slug: lsp44
@@ -1742,8 +1742,8 @@ companies:
   ticker: null
   status: active
   source:
-    type: lever
-    slug: tutorintelligence
+    type: ashby
+    slug: tutor-intelligence
 - company_key: verdigris-technologies
   name: Verdigris Technologies
   ticker: null
@@ -2112,3 +2112,490 @@ companies:
   source:
     type: lever
     slug: matchgroup
+- company_key: lattice-semiconductor
+  name: Lattice Semiconductor
+  ticker: LSCC
+  status: active
+  source:
+    type: workday
+    host: latticesemi.wd5.myworkdayjobs.com
+    tenant: latticesemi
+    site: latticesemiconductorscareers
+    search_terms: []
+- company_key: expedia-group
+  name: Expedia Group
+  ticker: EXPE
+  status: active
+  source:
+    type: workday
+    host: expedia.wd108.myworkdayjobs.com
+    tenant: expedia
+    site: search
+    search_terms: []
+- company_key: manhattan-associates
+  name: Manhattan Associates
+  ticker: MANH
+  status: active
+  source:
+    type: workday
+    host: manh.wd5.myworkdayjobs.com
+    tenant: manh
+    site: External
+    search_terms: []
+- company_key: marvell
+  name: Marvell
+  ticker: MRVL
+  status: active
+  source:
+    type: workday
+    host: marvell.wd1.myworkdayjobs.com
+    tenant: marvell
+    site: MarvellCareers
+    search_terms: []
+- company_key: analog-devices
+  name: Analog Devices
+  ticker: ADI
+  status: active
+  source:
+    type: workday
+    host: analogdevices.wd1.myworkdayjobs.com
+    tenant: analogdevices
+    site: External
+    search_terms: []
+- company_key: bentley-systems
+  name: Bentley Systems
+  ticker: BSY
+  status: active
+  source:
+    type: workday
+    host: bentleysystems.wd5.myworkdayjobs.com
+    tenant: bentleysystems
+    site: bentley
+    search_terms: []
+- company_key: mastercard
+  name: Mastercard
+  ticker: MA
+  status: active
+  source:
+    type: workday
+    host: mastercard.wd1.myworkdayjobs.com
+    tenant: mastercard
+    site: CorporateCareers
+    search_terms: []
+- company_key: qualys
+  name: Qualys
+  ticker: QLYS
+  status: active
+  source:
+    type: workday
+    host: qualys.wd5.myworkdayjobs.com
+    tenant: qualys
+    site: Careers
+    search_terms: []
+- company_key: cme-group
+  name: CME Group
+  ticker: CME
+  status: active
+  source:
+    type: workday
+    host: cmegroup.wd1.myworkdayjobs.com
+    tenant: cmegroup
+    site: cme_careers
+    search_terms: []
+- company_key: fis
+  name: FIS
+  ticker: FIS
+  status: active
+  source:
+    type: workday
+    host: fis.wd5.myworkdayjobs.com
+    tenant: fis
+    site: SearchJobs
+    search_terms: []
+- company_key: cadence-design-systems
+  name: Cadence Design Systems
+  ticker: CDNS
+  status: active
+  source:
+    type: workday
+    host: cadence.wd1.myworkdayjobs.com
+    tenant: cadence
+    site: External_Careers
+    search_terms: []
+- company_key: s-p-global
+  name: "S&P Global"
+  ticker: SPGI
+  status: active
+  source:
+    type: workday
+    host: spgi.wd5.myworkdayjobs.com
+    tenant: spgi
+    site: SPGI_Careers
+    search_terms: []
+- company_key: ebay
+  name: eBay
+  ticker: EBAY
+  status: active
+  source:
+    type: workday
+    host: ebay.wd5.myworkdayjobs.com
+    tenant: ebay
+    site: apply
+    search_terms: []
+- company_key: etsy
+  name: Etsy
+  ticker: ETSY
+  status: active
+  source:
+    type: workday
+    host: etsy.wd5.myworkdayjobs.com
+    tenant: etsy
+    site: Etsy_Careers
+    search_terms: []
+- company_key: zillow
+  name: Zillow
+  ticker: Z
+  status: active
+  source:
+    type: workday
+    host: zillow.wd5.myworkdayjobs.com
+    tenant: zillow
+    site: Zillow_Group_External
+    search_terms: []
+- company_key: microchip-technology
+  name: Microchip Technology
+  ticker: MCHP
+  status: active
+  source:
+    type: workday
+    host: microchiphr.wd5.myworkdayjobs.com
+    tenant: microchiphr
+    site: External
+    search_terms: []
+- company_key: fico
+  name: FICO
+  ticker: FICO
+  status: active
+  source:
+    type: workday
+    host: fico.wd1.myworkdayjobs.com
+    tenant: fico
+    site: External
+    search_terms: []
+- company_key: snap
+  name: Snap
+  ticker: SNAP
+  status: active
+  source:
+    type: workday
+    host: snapchat.wd1.myworkdayjobs.com
+    tenant: snapchat
+    site: snap
+    search_terms: []
+- company_key: teradyne
+  name: Teradyne
+  ticker: TER
+  status: active
+  source:
+    type: successfactors
+    host: jobs.teradyne.com
+- company_key: akamai
+  name: Akamai
+  ticker: AKAM
+  status: active
+  source:
+    type: oracle_hcm
+    host: fa-extu-saasfaprod1.fa.ocs.oraclecloud.com
+    site: CX_1
+    max_pages: 10
+- company_key: american-express
+  name: American Express
+  ticker: AXP
+  status: active
+  source:
+    type: oracle_hcm
+    host: egug.fa.us2.oraclecloud.com
+    site: CX_1
+    max_pages: 10
+- company_key: gen-digital
+  name: Gen Digital
+  ticker: GEN
+  status: active
+  source:
+    type: ashby
+    slug: gen-digital
+- company_key: ptc
+  name: PTC
+  ticker: PTC
+  status: active
+  source:
+    type: workday
+    host: ptc.wd1.myworkdayjobs.com
+    tenant: ptc
+    site: PTC
+    search_terms: []
+- company_key: visa
+  name: Visa
+  ticker: V
+  status: active
+  source:
+    type: workday
+    host: visa.wd5.myworkdayjobs.com
+    tenant: visa
+    site: Visa
+    search_terms: []
+- company_key: bank-of-america
+  name: Bank of America
+  ticker: BAC
+  status: active
+  source:
+    type: workday
+    host: ghr.wd1.myworkdayjobs.com
+    tenant: ghr
+    site: Lateral-US
+    search_terms: []
+- company_key: micron
+  name: Micron
+  ticker: MU
+  status: active
+  source:
+    type: workday
+    host: micron.wd1.myworkdayjobs.com
+    tenant: micron
+    site: External
+    search_terms: []
+- company_key: pultegroup
+  name: PulteGroup
+  ticker: PHM
+  status: active
+  source:
+    type: workday
+    host: pultegroup.wd1.myworkdayjobs.com
+    tenant: pultegroup
+    site: PGI
+    search_terms: []
+- company_key: trimble
+  name: Trimble
+  ticker: TRMB
+  status: active
+  source:
+    type: workday
+    host: trimble.wd1.myworkdayjobs.com
+    tenant: trimble
+    site: TrimbleCareers
+    search_terms: []
+- company_key: f5
+  name: F5
+  ticker: FFIV
+  status: active
+  source:
+    type: workday
+    host: ffive.wd5.myworkdayjobs.com
+    tenant: ffive
+    site: f5jobs
+    search_terms: []
+- company_key: blackstone
+  name: Blackstone
+  ticker: BX
+  status: active
+  source:
+    type: workday
+    host: blackstone.wd1.myworkdayjobs.com
+    tenant: blackstone
+    site: Blackstone_Careers
+    search_terms: []
+- company_key: intel
+  name: Intel
+  ticker: INTC
+  status: active
+  source:
+    type: workday
+    host: intel.wd1.myworkdayjobs.com
+    tenant: intel
+    site: External
+    search_terms: []
+- company_key: walmart
+  name: Walmart
+  ticker: WMT
+  status: active
+  source:
+    type: workday
+    host: walmart.wd504.myworkdayjobs.com
+    tenant: walmart
+    site: WalmartExternal
+    search_terms: []
+- company_key: broadcom
+  name: Broadcom
+  ticker: AVGO
+  status: active
+  source:
+    type: workday
+    host: broadcom.wd1.myworkdayjobs.com
+    tenant: broadcom
+    site: External_Career
+    search_terms: []
+- company_key: nxp
+  name: NXP
+  ticker: NXPI
+  status: active
+  source:
+    type: workday
+    host: nxp.wd3.myworkdayjobs.com
+    tenant: nxp
+    site: careers
+    search_terms: []
+- company_key: applied-materials
+  name: Applied Materials
+  ticker: AMAT
+  status: active
+  source:
+    type: workday
+    host: amat.wd1.myworkdayjobs.com
+    tenant: amat
+    site: External
+    search_terms: []
+- company_key: kla
+  name: KLA
+  ticker: KLAC
+  status: active
+  source:
+    type: workday
+    host: kla.wd1.myworkdayjobs.com
+    tenant: kla
+    site: Search
+    search_terms: []
+- company_key: guidewire
+  name: Guidewire
+  ticker: GWRE
+  status: active
+  source:
+    type: workday
+    host: guidewire.wd5.myworkdayjobs.com
+    tenant: guidewire
+    site: external
+    search_terms: []
+- company_key: paypal
+  name: PayPal
+  ticker: PYPL
+  status: active
+  source:
+    type: workday
+    host: paypal.wd1.myworkdayjobs.com
+    tenant: paypal
+    site: jobs
+    search_terms: []
+- company_key: autodesk
+  name: Autodesk
+  ticker: ADSK
+  status: active
+  source:
+    type: workday
+    host: autodesk.wd1.myworkdayjobs.com
+    tenant: autodesk
+    site: Ext
+    search_terms: []
+- company_key: globalfoundries
+  name: GlobalFoundries
+  ticker: GFS
+  status: active
+  source:
+    type: workday
+    host: globalfoundries.wd1.myworkdayjobs.com
+    tenant: globalfoundries
+    site: External
+    search_terms: []
+- company_key: entegris
+  name: Entegris
+  ticker: ENTG
+  status: active
+  source:
+    type: workday
+    host: entegris.wd1.myworkdayjobs.com
+    tenant: entegris
+    site: EntegrisCareers
+    search_terms: []
+- company_key: ringcentral
+  name: RingCentral
+  ticker: RNG
+  status: active
+  source:
+    type: workday
+    host: ringcentral.wd1.myworkdayjobs.com
+    tenant: ringcentral
+    site: RingCentral_Careers
+    search_terms: []
+- company_key: huron
+  name: Huron
+  ticker: HURN
+  status: active
+  source:
+    type: workday
+    host: huron.wd1.myworkdayjobs.com
+    tenant: huron
+    site: huroncareers
+    search_terms: []
+- company_key: costar
+  name: CoStar Group
+  ticker: CSGP
+  status: active
+  source:
+    type: workday
+    host: costar.wd1.myworkdayjobs.com
+    tenant: costar
+    site: CoStarCareers
+    search_terms: []
+- company_key: sailpoint
+  name: SailPoint
+  ticker: SAIL
+  status: active
+  source:
+    type: workday
+    host: sailpoint.wd1.myworkdayjobs.com
+    tenant: sailpoint
+    site: SailPoint
+    search_terms: []
+- company_key: lam-research
+  name: Lam Research
+  ticker: LRCX
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.lamresearch.com/careers/sitemap.xml
+    job_pattern: careers\.lamresearch\.com/careers/job/(?P<id>\d+)-(?P<slug>[^/?]+)
+    timeout: 120
+- company_key: moodys
+  name: Moody's
+  ticker: MCO
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.moodys.com/sitemap.xml
+    job_pattern: careers\.moodys\.com/en/job/[^/]+/(?P<slug>[^/]+)/\d+/(?P<id>\d+)/?$
+    timeout: 120
+- company_key: intuit
+  name: Intuit
+  ticker: INTU
+  status: active
+  source:
+    type: sitemap
+    url: https://jobs.intuit.com/sitemap.xml
+    job_pattern: jobs\.intuit\.com/job/[^/]+/(?P<slug>[^/]+)/\d+/(?P<id>\d+)/?$
+    timeout: 120
+- company_key: shopify
+  name: Shopify
+  ticker: SHOP
+  status: active
+  source:
+    type: sitemap
+    url: https://www.shopify.com/careers/sitemap.xml
+    job_pattern: www\.shopify\.com/careers/(?P<slug>[^/_]+)_(?P<id>[0-9a-f-]{36})/?$
+    timeout: 120
+- company_key: chewy
+  name: Chewy
+  ticker: CHWY
+  status: active
+  source:
+    type: sitemap
+    url: https://careers.chewy.com/us/en/sitemap_index.xml
+    job_pattern: careers\.chewy\.com/us/en/job/(?P<id>[^/]+)/(?P<slug>[^/]+)/?$
+    timeout: 120
