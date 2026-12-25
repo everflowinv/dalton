@@ -1806,7 +1806,7 @@ test('book_institution_meeting submits, polls booked list until confirmed, and h
   assert.equal(timeoutRes.confirmed, false);
   assert.equal(timeoutRes.task, null);
   assert.ok(timeoutPolls >= 2);
-  assert.match(timeoutRes.message, /已提交，请稍后用\s*`?list_recording_tasks`?\s*核对/);
+  assert.match(timeoutRes.message, /已提交，请稍后用\s*list_recording_tasks\(query=会议主题\) 核对/);
 });
 
 test('book_institution_meeting persists dedup across restarts (24h TTL), blocks timeout retry, and allows force=true', async () => {
@@ -1858,7 +1858,7 @@ test('book_institution_meeting persists dedup across restarts (24h TTL), blocks 
     assert.equal(first.status, 'unknown');
     assert.equal(first.confirmed, false);
     assert.equal(first.deduplicated, false);
-    assert.match(first.message, /可能已提交，请先用\s*`?list_recording_tasks`?\s*核对再决定是否重试/);
+    assert.match(first.message, /可能已提交，请先用\s*list_recording_tasks\(query=会议主题\) 核对再决定是否重试/);
 
     // Disk file exists with 0600 permissions and stores NO link, passcode, or institution chat ID
     assert.equal(statSync(dedupStateFile).mode & 0o777, 0o600);
@@ -1970,6 +1970,104 @@ test('book_institution_meeting write request never fails over to a second accoun
     globalThis.fetch = origFetch;
     h.cleanup();
   }
+});
+
+test('book_institution_meeting rotates to the next account only when upstream refused the booking', async () => {
+  const startMs = Date.parse('2026-12-23T02:00:00Z');
+  const exp = Math.floor(startMs / 1000) + 10 * 86400;
+  const json = (body) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const refusals = {
+    login: () => json({ code: 401, msg: '用户状态发生变更，刷新 token', data: 'user_id:1' }),
+    quota: () => json({ success: false, message: '无查看权限或额度已达上限' }),
+    other: () => json({ success: false, message: '会议链接无法识别' }),
+    timeout: () => {
+      throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    },
+  };
+  const origFetch = globalThis.fetch;
+  const run = async (outcomes, { active } = {}) => {
+    const h = makeTestHarness(startMs);
+    const tokens = {};
+    const posts = [];
+    const lists = [];
+    try {
+      for (const uid of ['u_one', 'u_two', 'u_three']) {
+        tokens[uid] = makeFakeJwt({ user_id: uid, exp });
+        h.setDesktop({ appRunning: true, candidates: [{ userId: uid, token: tokens[uid], exp }] });
+        h.manager.syncAccounts();
+      }
+      if (active) {
+        await h.manager.executeWithFailover('search', async (_tok, acc) => {
+          if (acc.userId !== active) throw new Error('E_UPSTREAM_API: 无查看权限或额度已达上限');
+          return {};
+        });
+      }
+      globalThis.fetch = async (url, init) => {
+        const uid = Object.keys(tokens).find((id) => init.headers.Authorization === `Bearer ${tokens[id]}`);
+        if (String(url).includes(BOOKING_API_PATH)) {
+          posts.push(uid);
+          return outcomes[uid] ? refusals[outcomes[uid]]() : json({ code: 200, success: true, data: null });
+        }
+        lists.push(uid);
+        const done = posts.at(-1) === uid && !outcomes[uid];
+        return json({
+          success: true,
+          data: {
+            current_page_num: 1,
+            total: done ? 1 : 0,
+            results: done
+              ? [{ roadshow_id: 'rs_1', title: 'AI 芯片调研', start_time: '2026-12-25 10:00:00', transcribe_state: 1 }]
+              : [],
+          },
+        });
+      };
+      const promise = bookInstitutionMeeting(
+        { start_time: '2026-12-25T10:00:00', topic: 'AI 芯片调研', link: 'https://example.com/m/1' },
+        apiRequest,
+        {
+          manager: h.manager,
+          institutionChatId: 'example@chatroom',
+          nowMs: () => startMs,
+          sleep: async () => {},
+          pollInitialDelayMs: 0,
+          dedupCache: new Map(),
+          log: () => {},
+        },
+      );
+      const result = await promise.catch((error) => ({ error }));
+      return { result, posts, lists };
+    } finally {
+      globalThis.fetch = origFetch;
+      h.cleanup();
+    }
+  };
+
+  const login = await run({ u_one: 'login' });
+  assert.deepEqual(login.posts, ['u_one', 'u_two']);
+  assert.equal(login.result.status, 'confirmed');
+  // The baseline is retaken with the account that then submits and confirms.
+  assert.deepEqual(login.lists.slice(0, 3), ['u_one', 'u_two', 'u_two']);
+
+  const lateTimeout = await run({ u_one: 'login', u_two: 'timeout' });
+  assert.deepEqual(lateTimeout.posts, ['u_one', 'u_two']);
+  assert.equal(lateTimeout.result.status, 'unknown');
+
+  // Starts at the account searches use, then wraps around.
+  const wrapped = await run({ u_three: 'quota' }, { active: 'u_three' });
+  assert.deepEqual(wrapped.posts, ['u_three', 'u_one']);
+
+  const allRefused = await run({ u_one: 'login', u_two: 'quota', u_three: 'login' });
+  assert.deepEqual(allRefused.posts, ['u_one', 'u_two', 'u_three']);
+  assert.match(allRefused.result.error.message, /刷新 token/);
+
+  const unclear = await run({ u_one: 'timeout' });
+  assert.deepEqual(unclear.posts, ['u_one']);
+  assert.equal(unclear.result.status, 'unknown');
+
+  const badMeeting = await run({ u_one: 'other' });
+  assert.deepEqual(badMeeting.posts, ['u_one']);
+  assert.match(badMeeting.result.error.message, /会议链接无法识别/);
 });
 
 test('book_institution_meeting strict confirmation: ignores old same-name/minute task, rejects substring/publish_time mismatch, paginates full day, flags ambiguity, and supports ID/link confirmation', async () => {
@@ -2379,7 +2477,7 @@ test('book_institution_meeting R3: unknown omits error field, write-ahead submit
     assert.equal(r1.status, 'unknown');
     assert.equal('error' in r1, false);
     assert.ok(typeof r1.note === 'string' && r1.note.length > 0);
-    assert.match(r1.message, /可能已提交，请先用\s*`?list_recording_tasks`?\s*核对再决定是否重试/);
+    assert.match(r1.message, /可能已提交，请先用\s*list_recording_tasks\(query=会议主题\) 核对再决定是否重试/);
 
     // 2. Non-boolean force ("false", "true", 1) must NOT bypass dedup; different seconds in same Beijing minute share dedup key
     for (const badForce of ['false', 'true', 1]) {
