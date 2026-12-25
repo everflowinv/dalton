@@ -147,6 +147,7 @@ def _quote_ttl(
     tier: Optional[str] = None,
     as_of: Any = None,
     regular_only: bool = False,
+    is_yahoo_post_only: bool = False,  # DALTON-HOOK(extended-hours-quotes)
 ) -> int:
     """TTL for a quote of *ref* right now, from its market calendar.
 
@@ -168,7 +169,8 @@ def _quote_ttl(
         if phase in (MarketPhase.PRE, MarketPhase.POST):
             return _TTL_EXTENDED
         if phase is MarketPhase.OVERNIGHT:
-            if not (regular_only or ref.asset_class is AssetClass.INDEX):
+            # DALTON-HOOK(extended-hours-quotes): Yahoo has no overnight feed, so hold post-enriched rows until pre-market.
+            if not (regular_only or ref.asset_class is AssetClass.INDEX or is_yahoo_post_only):
                 return _TTL_EXTENDED
             edge = cal.next_phase_change_ms(now)
             if edge is None or _predates_last_session(cal, now, as_of):
@@ -428,6 +430,7 @@ class QuoteCacheService:
             writes.append((key, row, _quote_ttl(
                 ref, tier=row.get("tier"), as_of=row.get("as_of"),
                 regular_only=bool(row.get("regular_only")),
+                is_yahoo_post_only=row.get("source") == "yfinance",  # DALTON-HOOK(extended-hours-quotes)
             )))
         # One pipelined round trip on one connection. The former gather of
         # per-key set() took a connection each, so a 250-symbol fill — the

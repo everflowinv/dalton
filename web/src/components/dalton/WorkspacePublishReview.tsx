@@ -563,6 +563,7 @@ export function WorkspacePublishReview({
           ...commonPayload,
           title: effectiveTitle.trim() || name,
           category: effectiveCategory,
+          ...(existingMonitor ? { expected_acl_revision: existingMonitor.acl_revision } : {}),
         });
         qc.setQueryData(queryKeys.daltonMonitors.byArtifact(artifact.artifact_id), monitorRes.monitor);
         qc.setQueryData(queryKeys.daltonMonitors.sharedDocumentByArtifact(artifact.artifact_id), null);

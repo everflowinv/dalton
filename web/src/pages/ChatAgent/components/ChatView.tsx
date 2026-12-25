@@ -2147,6 +2147,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 name={botChat.name}
                 threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && shareMode === 'full' ? currentThreadId : null}
                 workspaceId={workspaceId}
+                tracking={!isHome && workspaceId ? { workspaceId, readOnly: colleagueWs.isColleague } : null} // DALTON-HOOK(coverage-tracking)
               />
             ) : (
               <>

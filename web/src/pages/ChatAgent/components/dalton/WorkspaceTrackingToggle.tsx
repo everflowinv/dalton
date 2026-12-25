@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Activity, ChevronDown, Clock, PauseCircle, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ToggleSwitch } from '@/components/ui/switch';
 // Direct module imports: the primitives barrel also re-exports the
@@ -61,57 +62,71 @@ function formatNextRunAt(
   return formatTimestamp(task.next_run_at, locale) || task.next_run_at;
 }
 
-export function WorkspaceTrackingToggle({
-  workspaceId,
-  readOnly = false,
-  compact = false,
-}: {
-  workspaceId: string;
-  readOnly?: boolean;
-  compact?: boolean;
-}): React.ReactElement | null {
+function useWorkspaceTrackingState(workspaceId: string, readOnly: boolean) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
-
   const { data, isLoading, isError } = useWorkspaceTracking(workspaceId);
   const mutation = useUpdateWorkspaceTracking(workspaceId);
-
-  if (!workspaceId || isError || (isLoading && !data)) {
-    return null;
-  }
-
   const status = data?.status ?? 'disabled';
-  if (status === 'not_applicable') {
-    return null;
-  }
+  const hidden = !workspaceId || isError || (isLoading && !data) || status === 'not_applicable';
   const isEnabled = status === 'enabled';
   const isIncomplete = status === 'incomplete';
   const canEdit = data?.can_edit ?? !readOnly;
   const tasks = data?.tasks ?? [];
-
-  const tone: DaltonToolbarChipTone = isIncomplete
-    ? 'warning'
-    : isEnabled
-      ? 'success'
-      : 'neutral';
-
+  const tone: DaltonToolbarChipTone = isIncomplete ? 'warning' : isEnabled ? 'success' : 'neutral';
   const dotColor = isIncomplete
     ? 'var(--color-warning)'
     : isEnabled
       ? 'var(--color-success)'
       : 'var(--color-text-quaternary)';
-
   const shortLabel = isIncomplete
     ? t('dalton:tracking.incompleteShort')
     : isEnabled
       ? t('dalton:tracking.enabledShort')
       : t('dalton:tracking.disabledShort');
-
   const detailText =
     status === 'disabled'
       ? t('dalton:tracking.disabledDetail')
       : t('dalton:tracking.enabledDetail');
+  return {
+    t,
+    locale,
+    hidden,
+    status,
+    isEnabled,
+    isIncomplete,
+    canEdit,
+    tasks,
+    tone,
+    dotColor,
+    shortLabel,
+    detailText,
+    mutation,
+  };
+}
+
+export function WorkspaceTrackingPopoverContent({
+  workspaceId,
+  readOnly = false,
+}: {
+  workspaceId: string;
+  readOnly?: boolean;
+}): React.ReactElement | null {
+  const {
+    t,
+    locale,
+    hidden,
+    isEnabled,
+    isIncomplete,
+    canEdit,
+    tasks,
+    dotColor,
+    shortLabel,
+    detailText,
+    mutation,
+  } = useWorkspaceTrackingState(workspaceId, readOnly);
+
+  if (hidden) return null;
 
   const handleToggle = () => {
     if (!canEdit || mutation.isPending) return;
@@ -127,6 +142,165 @@ export function WorkspaceTrackingToggle({
     if (!canEdit || mutation.isPending) return;
     mutation.mutate(true);
   };
+
+  return (
+    <PopoverContent
+      align="end"
+      sideOffset={6}
+      collisionPadding={8}
+      className="w-80 max-w-[calc(100vw-24px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-3 text-xs space-y-2.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: dotColor }}
+          />
+          <span
+            className="font-medium truncate"
+            style={{ color: 'var(--color-text-primary)' }}
+          >
+            {shortLabel}
+          </span>
+        </div>
+        <ToggleSwitch
+          checked={isEnabled}
+          onChange={handleToggle}
+          disabled={!canEdit || mutation.isPending}
+          testId="workspace-tracking-switch"
+          ariaLabel={t('dalton:tracking.switchAriaLabel')}
+        />
+      </div>
+
+      <p
+        className="text-[11px] leading-relaxed"
+        style={{ color: 'var(--color-text-tertiary)' }}
+      >
+        {detailText}
+      </p>
+
+      {isIncomplete && canEdit && (
+        <div className="flex items-center gap-2 pt-0.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={mutation.isPending}
+            onClick={handlePauseAll}
+            data-testid="workspace-tracking-pause-all"
+            className="h-7 px-2.5 text-xs gap-1"
+          >
+            <PauseCircle className="h-3.5 w-3.5" />
+            <span>{t('dalton:tracking.pauseAll')}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={mutation.isPending}
+            onClick={handleRepair}
+            data-testid="workspace-tracking-repair"
+            className="h-7 px-2.5 text-xs gap-1"
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            <span>{t('dalton:tracking.repair')}</span>
+          </Button>
+        </div>
+      )}
+
+      {tasks.length > 0 && (
+        <div
+          data-testid="workspace-tracking-tasks"
+          className="rule-t pt-2 flex flex-col gap-1.5"
+        >
+          {tasks.map((task) => {
+            const taskDot =
+              task.status === 'active'
+                ? 'var(--color-success)'
+                : task.status === 'paused'
+                  ? 'var(--color-warning)'
+                  : 'var(--color-loss)';
+            return (
+              <div
+                key={task.name}
+                className="flex items-center justify-between gap-3 py-0.5"
+                data-testid={`tracking-task-${task.name}`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: taskDot }}
+                  />
+                  <span
+                    className="truncate"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                    title={task.name}
+                  >
+                    {formatTrackingTaskName(task.name, t)}
+                  </span>
+                </div>
+                <div
+                  className="flex items-center gap-1 shrink-0 text-[11px] tabular-nums"
+                  style={{ color: 'var(--color-text-tertiary)' }}
+                >
+                  <Clock className="h-3 w-3 opacity-70" />
+                  <span>
+                    {t('dalton:tracking.nextRunPrefix', {
+                      time: formatNextRunAt(task, t, locale),
+                    })}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </PopoverContent>
+  );
+}
+
+/** Menu entry for narrow phone headers (e.g. bot chat «More» menu). */
+export function WorkspaceTrackingMenuItem({
+  workspaceId,
+  readOnly = false,
+  onSelect,
+}: {
+  workspaceId: string;
+  readOnly?: boolean;
+  onSelect: () => void;
+}): React.ReactElement | null {
+  const { hidden, dotColor, shortLabel } = useWorkspaceTrackingState(workspaceId, readOnly);
+  if (hidden) return null;
+  return (
+    <DropdownMenuItem onSelect={onSelect} data-testid="workspace-tracking-menu-item">
+      <span
+        aria-hidden="true"
+        className="h-2 w-2 rounded-full shrink-0"
+        style={{ backgroundColor: dotColor }}
+      />
+      <span>{shortLabel}</span>
+    </DropdownMenuItem>
+  );
+}
+
+export function WorkspaceTrackingToggle({
+  workspaceId,
+  readOnly = false,
+  compact = false,
+}: {
+  workspaceId: string;
+  readOnly?: boolean;
+  compact?: boolean;
+}): React.ReactElement | null {
+  const [open, setOpen] = useState(false);
+  const { t, hidden, status, tone, dotColor, shortLabel, detailText } =
+    useWorkspaceTrackingState(workspaceId, readOnly);
+
+  if (hidden) {
+    return null;
+  }
 
   return (
     <div
@@ -167,120 +341,7 @@ export function WorkspaceTrackingToggle({
           </button>
         </PopoverTrigger>
 
-        <PopoverContent
-          align="end"
-          sideOffset={6}
-          collisionPadding={8}
-          className="w-80 max-w-[calc(100vw-24px)] max-h-(--radix-popover-content-available-height) overflow-y-auto p-3 text-xs space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: dotColor }}
-              />
-              <span
-                className="font-medium truncate"
-                style={{ color: 'var(--color-text-primary)' }}
-              >
-                {shortLabel}
-              </span>
-            </div>
-            <ToggleSwitch
-              checked={isEnabled}
-              onChange={handleToggle}
-              disabled={!canEdit || mutation.isPending}
-              testId="workspace-tracking-switch"
-              ariaLabel={t('dalton:tracking.switchAriaLabel')}
-            />
-          </div>
-
-          <p
-            className="text-[11px] leading-relaxed"
-            style={{ color: 'var(--color-text-tertiary)' }}
-          >
-            {detailText}
-          </p>
-
-          {isIncomplete && canEdit && (
-            <div className="flex items-center gap-2 pt-0.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={mutation.isPending}
-                onClick={handlePauseAll}
-                data-testid="workspace-tracking-pause-all"
-                className="h-7 px-2.5 text-xs gap-1"
-              >
-                <PauseCircle className="h-3.5 w-3.5" />
-                <span>{t('dalton:tracking.pauseAll')}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={mutation.isPending}
-                onClick={handleRepair}
-                data-testid="workspace-tracking-repair"
-                className="h-7 px-2.5 text-xs gap-1"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                <span>{t('dalton:tracking.repair')}</span>
-              </Button>
-            </div>
-          )}
-
-          {tasks.length > 0 && (
-            <div
-              data-testid="workspace-tracking-tasks"
-              className="rule-t pt-2 flex flex-col gap-1.5"
-            >
-              {tasks.map((task) => {
-                const taskDot =
-                  task.status === 'active'
-                    ? 'var(--color-success)'
-                    : task.status === 'paused'
-                      ? 'var(--color-warning)'
-                      : 'var(--color-loss)';
-                return (
-                  <div
-                    key={task.name}
-                    className="flex items-center justify-between gap-3 py-0.5"
-                    data-testid={`tracking-task-${task.name}`}
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-1.5 w-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: taskDot }}
-                      />
-                      <span
-                        className="truncate"
-                        style={{ color: 'var(--color-text-secondary)' }}
-                        title={task.name}
-                      >
-                        {formatTrackingTaskName(task.name, t)}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center gap-1 shrink-0 text-[11px] tabular-nums"
-                      style={{ color: 'var(--color-text-tertiary)' }}
-                    >
-                      <Clock className="h-3 w-3 opacity-70" />
-                      <span>
-                        {t('dalton:tracking.nextRunPrefix', {
-                          time: formatNextRunAt(task, t, locale),
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </PopoverContent>
+        <WorkspaceTrackingPopoverContent workspaceId={workspaceId} readOnly={readOnly} />
       </Popover>
     </div>
   );

@@ -301,6 +301,15 @@ class MonitorSupersededBySharedDocumentError(HTTPException):
         super().__init__(status_code=403, detail=detail)
 
 
+def _require_acl_revision(row: Mapping[str, Any] | None, expected: int | None) -> None:
+    """Reject a write staged or reviewed against an older audience. Call under the row lock."""
+    if expected is None:
+        return
+    current = None if row is None else int(row["acl_revision"])
+    if current != int(expected):
+        raise SharingChanged(f"monitor acl_revision changed ({expected} -> {current})")
+
+
 async def _reject_if_superseded_by_shared_document_in_cur(
     cur: Any,
     artifact_id: str,
@@ -641,6 +650,7 @@ async def update_monitor_settings_tx(
     resolve_caller_tier: Callable[[str], Awaitable[str]] | None = None,
     reject_external_non_own_existing: bool = False,
     public_approver_id: str | None = None,
+    expected_acl_revision: int | None = None,
 ) -> MonitorRecord:
     """Update only explicitly provided monitor fields under lock, authorize in lock, and sync share_links atomically."""
     clean_members: list[str] | None = (
@@ -657,7 +667,8 @@ async def update_monitor_settings_tx(
                 await cur.execute(
                     """
                     SELECT title, category, sort_order, visibility, keep_updated,
-                           published_seq, owner_user_id, source_kind, source_ref, slug
+                           published_seq, owner_user_id, source_kind, source_ref, slug,
+                           acl_revision
                       FROM dalton_monitors
                      WHERE monitor_id = %s::uuid
                        FOR UPDATE
@@ -667,6 +678,7 @@ async def update_monitor_settings_tx(
                 row = await cur.fetchone()
                 if row is None:
                     raise LookupError(f"Monitor {monitor_id} not found")
+                _require_acl_revision(row, expected_acl_revision)
                 if row["source_kind"] == "workspace":
                     await _reject_if_superseded_by_shared_document_in_cur(cur, artifact_id)
 
@@ -963,6 +975,7 @@ async def commit_monitor_publish_tx(
     left_out_files: list[str] | None = None,
     verify_public_authority: Callable[[str], Awaitable[None]] | None = None,
     reject_if_pending_outbound_confirm: bool = False,
+    expected_acl_revision: int | None = None,
 ) -> tuple[MonitorRecord, PublishResult]:
     """Upsert monitor metadata/members, verify public admin inside lock, reconcile share_links, cut, and record version."""
     clean_members = list(
@@ -1003,6 +1016,7 @@ async def commit_monitor_publish_tx(
                     (artifact_id,),
                 )
                 existing = await cur.fetchone()
+                _require_acl_revision(existing, expected_acl_revision)
                 if source_kind == "workspace":
                     await _reject_if_superseded_by_shared_document_in_cur(
                         cur,
@@ -2125,6 +2139,7 @@ async def stage_monitor_candidate_version_tx(
     expected_legacy_entry_path: str | None = None,
     expected_slug: str | None = None,
     expected_workspace_id: str | None = None,
+    expected_acl_revision: int | None = None,
 ) -> StagedMonitorCandidate:
     """Stage 1: write candidate rows to ``artifact_versions`` / ``artifact_version_files`` only.
 
@@ -2190,6 +2205,8 @@ async def stage_monitor_candidate_version_tx(
                         (artifact_id,),
                     )
                     existing_row = await cur.fetchone()
+
+                _require_acl_revision(existing_row, expected_acl_revision)
 
                 # Same takeover guard as commit_monitor_version_tx (applies to HTML and non-HTML).
                 effective_source_kind_for_guard = (
@@ -2539,12 +2556,7 @@ async def _promote_verified_monitor_in_cur(
     existing = await cur.fetchone()
 
     # Fence 2b: monitor ACL revision must match what was staged (detects concurrent unshare / audience change).
-    if expected_acl_revision is not None:
-        if existing is None or int(existing["acl_revision"]) != int(expected_acl_revision):
-            raise SharingChanged(
-                f"monitor acl_revision changed during verification ({expected_acl_revision} -> "
-                f"{existing['acl_revision'] if existing is not None else None})"
-            )
+    _require_acl_revision(existing, expected_acl_revision)
 
     effective_source_kind_for_guard = (
         existing.get("source_kind", "workspace")

@@ -553,6 +553,8 @@ class TestQuoteTTL:
         assert _quote_ttl(index, at, tier="delayed_15m") == 6 * 3600
         stock = to_canonical("AAPL")
         assert _quote_ttl(stock, at, tier="realtime", regular_only=True) == 6 * 3600
+        # DALTON-HOOK(extended-hours-quotes): Yahoo post-enriched rows have no overnight prints.
+        assert _quote_ttl(stock, at, tier="delayed_15m", regular_only=False, is_yahoo_post_only=True) == 6 * 3600
         # One that has not rolled to the last session is still refetched.
         friday = int(self._et(2026, 12, 4, 16, 0).timestamp() * 1000)
         assert _quote_ttl(index, at, tier="delayed_15m", as_of=friday) == qcs._TTL_CLOSED_MIN

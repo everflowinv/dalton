@@ -316,6 +316,7 @@ export function useRightPanel({
   }, [isMobile]);
 
   const closeOverlay = useCallback(() => {
+    shareLinkClickRef.current += 1; // DALTON-HOOK(channel-links): drop pending share-link lookup on panel close
     setRightPanelType(null);
     setDetailTarget(null);
     setPreviewData(null);
@@ -779,6 +780,7 @@ export function useRightPanel({
 
   // Close the mobile detail sheet
   const handleCloseDetailPanel = useCallback(() => {
+    shareLinkClickRef.current += 1; // DALTON-HOOK(channel-links): drop pending share-link lookup on panel close
     setRightPanelType(null);
     setDetailTarget(null);
     popPanelHistory();
@@ -792,6 +794,7 @@ export function useRightPanel({
 
   // Close preview panel (keep Map cache for instant reopen, but stop background state updates)
   const handleClosePreview = useCallback(() => {
+    shareLinkClickRef.current += 1; // DALTON-HOOK(channel-links): drop pending share-link lookup on panel close
     activePreviewPortRef.current = null;
     setRightPanelType(null);
     popPanelHistory();
@@ -833,6 +836,7 @@ export function useRightPanel({
   const handleToggleFilePanel = useCallback(() => {
     if (rightPanelType === 'file') {
       leaveFiles(() => {
+        shareLinkClickRef.current += 1; // DALTON-HOOK(channel-links): drop pending share-link lookup on panel close/reopen
         setRightPanelType(null);
         popPanelHistory();
       });
@@ -840,6 +844,7 @@ export function useRightPanel({
       // The header's toggle is the view's own files; a sibling shown before
       // the panel closed was reached through a link, and the closed panel
       // holds no draft to lose.
+      shareLinkClickRef.current += 1; // DALTON-HOOK(channel-links): drop pending share-link lookup on panel close/reopen
       if (filePanelWorkspaceId) setFilePanelWorkspaceId(null);
       setRightPanelType('file');
       pushPanelHistory();
