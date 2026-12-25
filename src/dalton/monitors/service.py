@@ -715,20 +715,24 @@ async def publish_workspace_monitor(
             raise_external_member_forbidden("无权修改此监控面板")
         if tier == "external" and existing.visibility != "own":
             raise_external_member_forbidden(EXTERNAL_MONITOR_PUBLISH_FORBIDDEN_MESSAGE)
-        updated_downgraded = await monitor_db.update_monitor_settings_tx(
-            existing.monitor_id,
-            artifact_id=existing.artifact_id,
-            owner_user_id=caller_id,
-            caller_id=caller_id,
-            title=(payload.title or "").strip() or None,
-            category=payload.category,
-            sort_order=payload.sort_order,
-            visibility=payload.visibility,
-            keep_updated=payload.keep_updated,
-            member_user_ids=members if payload.visibility == "members" else [],
-            resolve_caller_tier=get_user_tier,
-            reject_external_non_own_existing=True,
-        )
+        try:
+            updated_downgraded = await monitor_db.update_monitor_settings_tx(
+                existing.monitor_id,
+                artifact_id=existing.artifact_id,
+                owner_user_id=caller_id,
+                caller_id=caller_id,
+                title=(payload.title or "").strip() or None,
+                category=payload.category,
+                sort_order=payload.sort_order,
+                visibility=payload.visibility,
+                keep_updated=payload.keep_updated,
+                member_user_ids=members if payload.visibility == "members" else [],
+                resolve_caller_tier=get_user_tier,
+                reject_external_non_own_existing=True,
+                expected_acl_revision=payload.expected_acl_revision,
+            )
+        except SharingChanged as exc:
+            raise _translate_snapshot_error(exc) from None
         detail = await _build_monitor_detail_payload(updated_downgraded, viewer_id=caller_id)
         detail["cut"] = False
         return detail
@@ -798,6 +802,7 @@ async def publish_workspace_monitor(
                 verify_public_authority=_verify_user_is_admin,
                 reject_if_pending_outbound_confirm=reject_if_pending_outbound_confirm,
                 is_update_flow=False,
+                expected_acl_revision=payload.expected_acl_revision,
             )
             await monitor_verify.verify_candidate_monitor_version(
                 artifact_id=artifact.artifact_id,
@@ -860,6 +865,7 @@ async def publish_workspace_monitor(
                 left_out_files=[e.path for e in snap.left_out],
                 verify_public_authority=_verify_user_is_admin,
                 reject_if_pending_outbound_confirm=reject_if_pending_outbound_confirm,
+                expected_acl_revision=payload.expected_acl_revision,
             )
             was_cut = result.cut
     except Exception as exc:

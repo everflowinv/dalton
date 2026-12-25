@@ -122,6 +122,7 @@ export interface PublishMonitorPayload {
   page_sha256?: string;
   confirm_pause_token?: string | null;
   shown?: LinkShown;
+  expected_acl_revision?: number;
 }
 
 export interface UpdateMonitorPayload {

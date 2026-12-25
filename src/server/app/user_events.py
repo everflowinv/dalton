@@ -74,7 +74,8 @@ _SSE_HEADERS = {
 _KEEPALIVE_S = 30.0
 _RECONCILE_S = 30.0
 _MAX_DURATION_S = 600.0
-_UNSEEN_CAP = 256
+# DALTON-HOOK(badge-origin): scheduled-task runs share this cap, so it leaves room for a person's own threads.
+_UNSEEN_CAP = 1000  # upstream: 256
 _PING = ": ping\n\n"
 
 

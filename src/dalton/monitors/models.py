@@ -220,6 +220,7 @@ class PublishMonitorRequest(BaseModel):
     page_sha256: str | None = None
     confirm_pause_token: str | None = Field(default=None, max_length=128)
     shown: LinkShownField = None
+    expected_acl_revision: int | None = Field(default=None, ge=0)
 
 
 class UpdateMonitorRequest(BaseModel):

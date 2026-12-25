@@ -234,4 +234,24 @@ describe('an /a/ link opened in the panel', () => {
 
     expect(openExternal).toHaveBeenCalledWith(`${window.location.origin}/a/code8080?path=/`);
   });
+
+  // DALTON-HOOK(channel-links): drop late sibling lookup after panel close and reopen.
+  it('drops a late sibling file lookup after closing and reopening the file panel', async () => {
+    let answer!: (link: ShareLink) => void;
+    getShareLink.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const result = open();
+    await act(async () => { result.current.handleOpenShareLink(href('f1')); });
+    act(() => {
+      result.current.handleToggleFilePanel();
+    });
+    act(() => {
+      result.current.handleToggleFilePanel();
+    });
+    await act(async () => {
+      answer({ code: 'f1', workspace_id: SIBLING, kind: 'file', path: 'results/report.md', port: null } as unknown as ShareLink);
+    });
+
+    expect(setFilePanelWorkspaceId).not.toHaveBeenCalledWith(SIBLING);
+    expect(result.current.panelTarget).toBeNull();
+  });
 });

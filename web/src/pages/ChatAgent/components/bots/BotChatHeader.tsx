@@ -6,6 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { copyWithToast } from '@/lib/clipboard';
 import { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ThreadSharePopoverContent } from '../ShareButton';
+import { useTrackingMenu, type TrackingMenuTarget } from '../dalton/useTrackingMenu'; // DALTON-HOOK(coverage-tracking)
 import { botSettingsPath } from '../../utils/chatRoutes';
 import { BotAvatar, type BotAvatarProps } from './BotAvatar';
 import { useBotReachLine } from './useBotReachLine';
@@ -98,14 +99,16 @@ export function BotChatTitle({ bot, name, isMobile, onScrollToTop, playArea, ...
  * ordinary thread's and the name keeps the room it needs. Share opens its
  * popover from the menu's button, as the button of its own would.
  */
-export function BotHeaderMenu({ botId, name, threadId, workspaceId }: {
+export function BotHeaderMenu({ botId, name, threadId, workspaceId, tracking = null }: { // DALTON-HOOK(coverage-tracking)
   botId: string;
   name: string;
   threadId: string | null;
   workspaceId: string | null;
+  tracking?: TrackingMenuTarget | null; // DALTON-HOOK(coverage-tracking)
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { anchorRef: trackingAnchorRef, item: trackingItem, popover: trackingPopover, takesFocus: trackingTakesFocus } = useTrackingMenu(tracking); // DALTON-HOOK(coverage-tracking)
   const [sharing, setSharing] = useState(false);
   // The menu hands focus back to its button as it closes; the share popover
   // opening from it takes focus instead.
@@ -114,6 +117,7 @@ export function BotHeaderMenu({ botId, name, threadId, workspaceId }: {
   const trigger = (
     <DropdownMenuTrigger asChild>
       <button
+        ref={trackingAnchorRef} // DALTON-HOOK(coverage-tracking)
         type="button"
         className="p-2 rounded-md transition-colors hover:bg-(--color-border-muted)"
         style={{ color: 'var(--color-text-primary)', backgroundColor: sharing ? 'var(--color-border-muted)' : undefined }}
@@ -136,6 +140,7 @@ export function BotHeaderMenu({ botId, name, threadId, workspaceId }: {
         align="end"
         sideOffset={4}
         onCloseAutoFocus={(event) => {
+          if (trackingTakesFocus(event)) return; // DALTON-HOOK(coverage-tracking)
           if (!toShare.current) return;
           toShare.current = false;
           event.preventDefault();
@@ -152,7 +157,9 @@ export function BotHeaderMenu({ botId, name, threadId, workspaceId }: {
             {t('filePanel:share.shareConversation')}
           </DropdownMenuItem>
         )}
+        {trackingItem /* DALTON-HOOK(coverage-tracking) */}
       </DropdownMenuContent>
+      {trackingPopover /* DALTON-HOOK(coverage-tracking) */}
     </DropdownMenu>
   );
 }

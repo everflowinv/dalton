@@ -1233,6 +1233,53 @@ async def test_promote_three_fences_claim_epoch_share_revision_and_superseded(
         )
     assert state["writes"] == []
 
+    # Publish path fences: stage, legacy commit, and settings update reject stale expected_acl_revision.
+    from src.dalton.monitors.models import PublishMonitorRequest
+
+    req = PublishMonitorRequest(
+        workspace_id="ws-1",
+        path="index.html",
+        expected_acl_revision=2,
+    )
+    assert req.expected_acl_revision == 2
+    with pytest.raises(SharingChanged):
+        await monitor_db.stage_monitor_candidate_version_tx(
+            artifact_id=ARTIFACT_ID,
+            workspace_owner_id="admin-1",
+            files=[],
+            title="t",
+            monitor_id=MONITOR_ID,
+            visibility="public",
+            expected_acl_revision=2,
+        )
+    with pytest.raises(SharingChanged):
+        await monitor_db.commit_monitor_publish_tx(
+            slug="s",
+            artifact_id=ARTIFACT_ID,
+            workspace_owner_id="admin-1",
+            monitor_owner_id="admin-1",
+            title="t",
+            category="other",
+            sort_order=0,
+            visibility="public",
+            keep_updated=False,
+            source_kind="workspace",
+            source_ref="ws-1:index.html",
+            member_user_ids=[],
+            files=[],
+            expected_acl_revision=2,
+        )
+    with pytest.raises(SharingChanged):
+        await monitor_db.update_monitor_settings_tx(
+            MONITOR_ID,
+            artifact_id=ARTIFACT_ID,
+            owner_user_id="admin-1",
+            caller_id="admin-1",
+            visibility="own",
+            expected_acl_revision=2,
+        )
+    assert state["writes"] == []
+
 
 @pytest.mark.asyncio
 async def test_frozen_dir_required_no_enqueue_on_freeze_fail_and_disabled_alert(
