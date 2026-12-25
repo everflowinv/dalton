@@ -1592,9 +1592,12 @@ class TestSetupBackgroundLoopsGate:
         from src.server.app import lifespan as lifespan_mod
         from src.server.services import idle_compaction as idle_compaction_mod
         from src.server.services import pack_migrations as pack_migrations_mod
+        from src.server.services.commands import watcher as command_watcher_mod
         from src.server.services.runs import fence_presence as fence_presence_mod
 
+        # The captured tasks never call back, so a stop that waits on them would sit out its grace.
         monkeypatch.setattr(idle_compaction_mod, "STOP_GRACE", 0.0)
+        monkeypatch.setattr(command_watcher_mod, "_STOP_GRACE", 0.0)
         monkeypatch.setattr(
             pack_migrations_mod,
             "check_migrations",
