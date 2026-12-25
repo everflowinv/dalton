@@ -223,6 +223,8 @@
   "monthDay": "{{day}} 日",
   "lastDay": "最后一天",
   "skipsShortMonths": "不足 {{day}} 天的月份会被跳过。选择“最后一天”可在每月月底运行。",
+  "censusFinished_one": "{{count}} 个已结束",
+  "censusFinished_other": "{{count}} 个已结束",
   "recycleTitle": "移入回收站",
   "recycleConfirm": "将「{{name}}」移入回收站。普通任务会在 30 天后自动清除；数据任务会永久保留，可以随时恢复。",
   "recycling": "正在移入…",

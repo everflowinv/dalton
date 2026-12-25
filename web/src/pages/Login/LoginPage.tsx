@@ -179,7 +179,7 @@ function LoginPage() {
       : isDaltonAuth
         ? resolveDaltonLoginEmail(loginEmail)
         : loginEmail;
-    await runSubmit(() => loginWithEmail(emailToSubmit, loginPassword), 'Login failed');
+    await runSubmit(() => loginWithEmail(emailToSubmit, loginPassword), t('auth.errors.loginFailed'));
   };
 
   const handleSignup = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -191,7 +191,7 @@ function LoginPage() {
     }
     await runSubmit(
       () => signupWithEmail(signupEmail, signupPassword, signupName),
-      'Sign up failed',
+      t('auth.errors.signupFailed'),
       (result) => {
         const { data } = result;
         // Total on purpose: an error-free response means GoTrue accepted the
@@ -215,7 +215,7 @@ function LoginPage() {
   /** Sends a magic link and routes to check-inbox. Also wired to the inline
       error actions — it signs in password and OAuth accounts alike. */
   const sendMagicLinkTo = async (email: string) => {
-    await runSubmit(() => sendMagicLink(email), 'Failed to send link', () => {
+    await runSubmit(() => sendMagicLink(email), t('auth.errors.linkNotSent'), () => {
       setSentKind('magic-link');
       setSentEmail(email);
       goToView('check-inbox');
@@ -229,7 +229,7 @@ function LoginPage() {
 
   const handleForgotPassword = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    await runSubmit(() => sendPasswordReset(forgotEmail), 'Failed to send link', () => {
+    await runSubmit(() => sendPasswordReset(forgotEmail), t('auth.errors.linkNotSent'), () => {
       setSentKind('reset');
       setSentEmail(forgotEmail);
       goToView('check-inbox');
@@ -242,7 +242,7 @@ function LoginPage() {
     // (clearError off) — clearing it would unmount this very button.
     await runSubmit(
       () => resendConfirmation(loginEmail),
-      'Failed to send email',
+      t('auth.errors.emailNotSent'),
       () => {
         setSentKind('signup');
         setSentEmail(loginEmail);
@@ -253,7 +253,7 @@ function LoginPage() {
   };
 
   const handleOAuth = (provider: 'google' | 'github') =>
-    runSubmit(() => loginWithProvider(provider), `${provider} login failed`);
+    runSubmit(() => loginWithProvider(provider), t('auth.errors.loginFailed'));
 
   // kind -> { back-navigation target, resend function } for the check-inbox view.
   const FLOWS: Record<

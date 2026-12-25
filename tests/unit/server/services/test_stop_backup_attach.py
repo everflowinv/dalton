@@ -189,7 +189,7 @@ class TestStopBackupTemporaryAttach:
 
         synced_workspaces: list[tuple[str, str]] = []
 
-        async def fake_sync_to_db(workspace_id, sandbox, *, layout, routine=False):
+        async def fake_sync_to_db(workspace_id, sandbox, *, layout, routine=False, last_copy=False):
             assert sandbox.runtime is runtime
             assert sandbox.sandbox_id == SANDBOX_ID
             assert routine is True
@@ -417,7 +417,7 @@ class TestStopBackupTemporaryAttach:
 
         started_workspaces: list[str] = []
 
-        async def slow_sync_to_db(workspace_id, sandbox, *, layout, routine=False):
+        async def slow_sync_to_db(workspace_id, sandbox, *, layout, routine=False, last_copy=False):
             started_workspaces.append(workspace_id)
             if workspace_id == "ws-0":
                 await asyncio.sleep(0.01)
@@ -576,7 +576,7 @@ class TestStopBackupTemporaryAttach:
         manager = _setup_manager_for_stop(ws_ids, provider)
         observed_sandboxes: list[Sandbox] = []
 
-        async def sync_via_transfer_op(workspace_id, sandbox, *, layout, routine=False):
+        async def sync_via_transfer_op(workspace_id, sandbox, *, layout, routine=False, last_copy=False):
             nonlocal current_ws
             current_ws = workspace_id
             observed_sandboxes.append(sandbox)

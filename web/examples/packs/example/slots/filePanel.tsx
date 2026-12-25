@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { PageMenuActionProps } from '@/lib/dalton/pageMenuAction';
 import type { FilePanelPart } from '@/packs/slots/filePanel';
+import { paperSource } from '../paperAccount';
 
 function ExamplePageAction() {
   return null;
@@ -38,6 +39,7 @@ function ExamplePageMenuOffer({
 const filePanel: FilePanelPart = {
   tabs: {},
   bodies: {},
+  sources: [paperSource],
   pageActions: [
     {
       key: 'example-bookmark',

@@ -1,5 +1,7 @@
 'use strict'
 
+/* global COPY, words */
+
 // Runs in the setup window's isolated world, talking to main through the
 // setup-preload bridge. Kept as a separate file rather than inline so the page
 // can keep a script-src 'self' CSP.
@@ -16,12 +18,7 @@ const brand = params.get('brand') || ''
 const isProfile = Boolean(brand)
 if (isProfile) {
   document.title = brand
-  const titleEl = document.getElementById('server-title')
-  const ledeEl = document.getElementById('server-lede')
-  const hintEl = document.getElementById('server-hint')
-  if (titleEl) titleEl.textContent = `Connect to ${brand}`
-  if (ledeEl) ledeEl.textContent = 'Enter the server address provided by your team or administrator to sign in.'
-  if (hintEl) hintEl.hidden = true
+  document.getElementById('server-hint').hidden = true
   input.placeholder = 'https://app.example.com'
 }
 
@@ -48,18 +45,18 @@ function value() {
 async function probe(url) {
   // DALTON-HOOK(native-clients)
   if (!url) {
-    say('Please enter a server address.', 'bad')
+    say(COPY.addressMissing, 'bad')
     return null
   }
   busy(true)
-  say('Checking…')
+  say(words('checking'))
   try {
     const result = await window.langalphaSetup.probe(url)
-    if (result.ok) say(`Reached it (HTTP ${result.status}).`, 'good')
+    if (result.ok) say(words('reached', { status: result.status }), 'good')
     else say(result.error, 'bad')
     return result.ok ? result : null
   } catch (err) {
-    say(err && err.message ? err.message : 'Could not reach that address.', 'bad')
+    say(err && err.message ? err.message : words('unreachable'), 'bad')
     return null
   } finally {
     busy(false)
@@ -87,7 +84,7 @@ connectButton.addEventListener('click', async () => {
     if (result.ok) return
     say(result.error, 'bad')
   } catch (err) {
-    say(err && err.message ? err.message : 'Could not switch to that server.', 'bad')
+    say(err && err.message ? err.message : words('switchFailed'), 'bad')
   }
   busy(false)
 })
@@ -134,13 +131,13 @@ function stageFor(status) {
 function renderProgress(view) {
   stepsList.replaceChildren(...view.steps.map((step) => {
     const item = document.createElement('li')
-    item.textContent = step.label
+    item.textContent = COPY.step[step.id]
     item.dataset.status = step.status
     return item
   }))
   const failed = view.state === 'failed' && view.failure
   failureBox.hidden = !failed
-  document.getElementById('progress-title').textContent = failed ? 'LangAlpha could not start' : 'Starting LangAlpha'
+  document.getElementById('progress-title').textContent = words(failed ? 'failed' : 'starting')
   document.getElementById('progress-lede').hidden = Boolean(failed)
   if (!failed) return
   // The step list above already marks which one it was.
@@ -161,7 +158,7 @@ function useStack() {
   showStage('progress')
   failureBox.hidden = true
   window.langalphaSetup.useStack().catch((err) => {
-    document.getElementById('failure-message').textContent = err && err.message ? err.message : 'Could not start.'
+    document.getElementById('failure-message').textContent = err && err.message ? err.message : words('couldNotStart')
     failureBox.hidden = false
   })
 }
@@ -173,9 +170,9 @@ const copyPrompt = document.getElementById('copy-prompt')
 let copiedTimer = null
 copyPrompt.addEventListener('click', async () => {
   const done = await window.langalphaSetup.copyHelpPrompt().catch(() => false)
-  copyPrompt.textContent = done ? 'Copied' : 'Could not copy'
+  copyPrompt.textContent = words(done ? 'copied' : 'copyFailed')
   clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copyPrompt.textContent = 'Copy Prompt' }, 2000)
+  copiedTimer = setTimeout(() => { copyPrompt.textContent = words('copyPrompt') }, 2000)
 })
 for (const button of [document.getElementById('use-server'), document.getElementById('failed-server')]) {
   button.addEventListener('click', () => {

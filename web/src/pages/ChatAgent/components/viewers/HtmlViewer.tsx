@@ -167,7 +167,7 @@ function ViewFrame({ fileName, workspaceId, filePath, servePrefix, anchor, ancho
   return (
     <BridgedFrame
       source={live.source}
-      title={fileName || 'HTML Preview'}
+      title={fileName}
       groundKey={filePath}
       expectedDocKey={expectedDocKey}
       docRoot={root}
@@ -205,7 +205,7 @@ function MirrorFrame({
       srcDoc={content}
       sandbox={SERVED_HTML_SANDBOX}
       className="html-viewer-frame"
-      title={fileName || 'HTML Preview'}
+      title={fileName}
       onLoad={pushTheme}
     />
   );

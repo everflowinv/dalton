@@ -67,11 +67,7 @@
   "failed": "Couldn't share. Please try again.",
   "changeFailed": "Couldn't change sharing. Please try again.",
   "sharedChat": {
-    "backToBrand": "Back to {{brand}}",
-    "defaultTitle": "Shared Conversation",
-    "loadingConversation": "Loading conversation...",
-    "readOnlyNotice": "This is a read-only shared conversation",
-    "poweredBy": "Powered by <brandLink>{{brand}}</brandLink>"
+    "defaultTitle": "Shared Conversation"
   },
   "drive": {
     "title": "Share {{file}}",

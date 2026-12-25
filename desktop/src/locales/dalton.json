@@ -1,0 +1,42 @@
+{
+  "en-US": {
+    "setup": {
+      "serverTitle": "Connect to LangAlpha",
+      "serverLede": "Enter the server address provided by your team or administrator to sign in.",
+      "addressMissing": "Please enter a server address."
+    },
+    "address": {
+      "notWebApp": "That address serves data, not a web page, so it is likely LangAlpha’s API rather than its web app. Use the address you open in a browser."
+    },
+    "outage": {
+      "own-unreachable": {
+        "title": "Cannot reach your server",
+        "lede": "Nothing answered at this address. Check your network connection and that the server address is right."
+      },
+      "own-server-error": {
+        "title": "Your server returned an error",
+        "lede": "The server answered with an error. Please try again later or contact your administrator."
+      }
+    }
+  },
+  "zh-CN": {
+    "setup": {
+      "serverTitle": "连接到 LangAlpha",
+      "serverLede": "请输入团队或管理员提供的服务器地址进行登录。",
+      "addressMissing": "请输入服务器地址。"
+    },
+    "address": {
+      "notWebApp": "这个地址返回的是数据而不是网页，很可能是 LangAlpha 的 API，而不是网页应用。请使用你在浏览器中打开的地址。"
+    },
+    "outage": {
+      "own-unreachable": {
+        "title": "无法连接你的服务器",
+        "lede": "这个地址没有响应。请检查网络连接和服务器地址。"
+      },
+      "own-server-error": {
+        "title": "你的服务器返回了错误",
+        "lede": "服务器返回了错误。请稍后重试，或联系管理员。"
+      }
+    }
+  }
+}

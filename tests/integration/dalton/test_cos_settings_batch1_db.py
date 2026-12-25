@@ -845,7 +845,7 @@ async def test_execution_post_wait_dispatch_uses_frozen_snapshot_after_automatio
         create_autospec(exec_mod._verify_thread_matches_automation, return_value=None),
     )
     monkeypatch.setattr(
-        exec_mod.TurnIdentity,
+        TurnIdentity,
         "of",
         create_autospec(
             TurnIdentity.of,

@@ -67,7 +67,8 @@ async def test_try_claim_computer_for_start_keeps_caller_guard_and_archiving_gua
         )
 
     assert claimed is not None
-    executed_sql = re.sub(r"\s+", " ", cur.execute.call_args[0][0])
+    # The claim comes first; the run ledger is written after it on the same connection.
+    executed_sql = re.sub(r"\s+", " ", cur.execute.call_args_list[0][0][0])
     assert "c.provider_ref IS NOT DISTINCT FROM %(expected_ref)s" in executed_sql
     assert "AND (c.config->>'runtime_upgrade' = 'switching' AND c.name NOT LIKE '100%%')" in executed_sql
     assert "NOT COALESCE(c.config, '{}'::jsonb) @> '{\"archiving\": true}'::jsonb" in executed_sql

@@ -8,6 +8,8 @@
  */
 
 import type { PlanRefusal } from '@/api/model';
+import type { Translate } from '@/api/refusals/words';
+import { PLATFORM_URL } from '@/config/supportLinks';
 import type { PlanLimit, UpstreamErrorHint, UpstreamPayer } from '@/lib/upstreamFailure';
 import type { RuleStop } from '@/lib/turnRefusal';
 import type { ErrorKind } from '@/types/sse';
@@ -133,9 +135,42 @@ const NOT_ABOUT_THE_ACCOUNT = new Set([OUR_OWN_LIMIT, 'service_unavailable']);
  *  can lift. Shown in the server's words, with no link. */
 export const SEAT_ALLOWANCE_USED = 'seat_allowance_used';
 
+/** Where a quota denial of `type` is resolved, or undefined where no account page can. */
+export function denialLinks(type?: string): PageLinkSpec[] | undefined {
+  // A quota denial is answered on the same two pages whichever cap was hit, so
+  // offer both rather than mapping type to page: which one needs a top-up and
+  // which needs an upgrade is the quota service's rule to change, not ours.
+  //
+  // The exclusions are the denials no account page can resolve. Sending a user
+  // to "Manage plan" while the service is down invites them to buy their way
+  // out of an outage.
+  //
+  // Always `external`: the portal is a separate app, and the denial it
+  // interrupts lives entirely in client state — the banner, and a user message
+  // the quota gate rejected before anything was persisted. Navigating in place
+  // discards both, so the user returns from topping up to a thread that looks
+  // like nothing happened.
+  return PLATFORM_URL && !NOT_ABOUT_THE_ACCOUNT.has(type as string)
+    ? [
+        {
+          url: `${PLATFORM_URL}/plans`,
+          label: 'Manage plan',
+          labelKey: 'chat.errorLinkManagePlan',
+          external: true,
+        },
+        {
+          url: `${PLATFORM_URL}/usage`,
+          label: 'View usage',
+          labelKey: 'chat.errorLinkViewUsage',
+          external: true,
+        },
+      ]
+    : undefined;
+}
+
 export function buildRateLimitError(
   info: RateLimitErrorInfo,
-  platformUrl?: string | null,
+  t: Translate,
 ): Omit<StructuredError, 'links'> & { links?: PageLinkSpec[] } {
   // The message is the quota service's, verbatim. It knows the plan, the
   // counts, the user's language and their local day. Rebuilding it here from
@@ -150,39 +185,8 @@ export function buildRateLimitError(
   if (daltonError) return daltonError; // DALTON-HOOK(budget-admission)
   const message =
     info.type === OUR_OWN_LIMIT
-      ? 'Too many concurrent requests. Please wait a moment.'
-      : (info.message as string) || 'Rate limit exceeded. Please try again later.';
+      ? t('chat.tooManyRequests')
+      : (info.message as string) || t('chat.rateLimited');
 
-  // A quota denial is answered on the same two pages whichever cap was hit, so
-  // offer both rather than mapping type to page: which one needs a top-up and
-  // which needs an upgrade is the quota service's rule to change, not ours.
-  //
-  // The exclusions are the denials no account page can resolve. Sending a user
-  // to "Manage plan" while the service is down invites them to buy their way
-  // out of an outage.
-  //
-  // Always `external`: the portal is a separate app, and the denial it
-  // interrupts lives entirely in client state — the banner, and a user message
-  // the quota gate rejected before anything was persisted. Navigating in place
-  // discards both, so the user returns from topping up to a thread that looks
-  // like nothing happened.
-  const links: PageLinkSpec[] | undefined =
-    platformUrl && !NOT_ABOUT_THE_ACCOUNT.has(info.type as string)
-      ? [
-          {
-            url: `${platformUrl}/plans`,
-            label: 'Manage plan',
-            labelKey: 'chat.errorLinkManagePlan',
-            external: true,
-          },
-          {
-            url: `${platformUrl}/usage`,
-            label: 'View usage',
-            labelKey: 'chat.errorLinkViewUsage',
-            external: true,
-          },
-        ]
-      : undefined;
-
-  return { message, links };
+  return { message, links: denialLinks(info.type) };
 }

@@ -136,6 +136,7 @@ interface WidgetStreamFrameProps {
 
 /** The preview frame: built once, then redrawn by message as the markup grows. */
 function WidgetStreamFrame({ html, base, title, overlay, onHeight }: WidgetStreamFrameProps) {
+  const { t } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   // Built once: a new document would reload the frame and redraw from nothing.
   const [srcDoc] = useState(() => buildStreamSrcDoc({ base: base ?? undefined }));
@@ -176,7 +177,7 @@ function WidgetStreamFrame({ html, base, title, overlay, onHeight }: WidgetStrea
         ref={iframeRef}
         srcDoc={srcDoc}
         {...WIDGET_FRAME}
-        title={title || 'Widget'}
+        title={title || t('bots:deliverables.widget.untitled')}
         className="inline-widget-frame"
         tabIndex={overlay ? -1 : undefined}
         onLoad={() => setLoaded(true)}

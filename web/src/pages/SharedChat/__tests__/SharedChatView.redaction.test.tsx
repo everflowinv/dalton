@@ -1020,13 +1020,13 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
       );
 
       expect(
-        await screen.findByRole('heading', { name: i18n.t('publish:sharedChat.defaultTitle') }),
+        await screen.findByRole('heading', { name: i18n.t('chatView:chat.shared.untitled') }),
       ).toBeInTheDocument();
-      expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
+      expect(screen.getByTitle(i18n.t('chatView:chat.shared.back'))).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: i18n.t('chatView:chat.workspaceFiles') }),
+        screen.getByRole('button', { name: i18n.t('chatView:chat.shared.files') }),
       ).toBeInTheDocument();
-      expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
+      expect(screen.getByText(i18n.t('chatView:chat.shared.readOnly'))).toBeInTheDocument();
 
       await act(async () => {
         await i18n.changeLanguage('zh-CN');
@@ -1034,13 +1034,13 @@ describe('SharedChatView redaction, paging, downgrade, and regression', () => {
       rerender(<SharedChatView shareToken="tok-i18n" metadata={emptyTitleMeta} />);
 
       expect(
-        screen.getByRole('heading', { name: i18n.t('publish:sharedChat.defaultTitle') }),
+        screen.getByRole('heading', { name: i18n.t('chatView:chat.shared.untitled') }),
       ).toBeInTheDocument();
-      expect(screen.getByTitle(i18n.t('publish:sharedChat.backToBrand'))).toBeInTheDocument();
+      expect(screen.getByTitle(i18n.t('chatView:chat.shared.back'))).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: i18n.t('chatView:chat.workspaceFiles') }),
+        screen.getByRole('button', { name: i18n.t('chatView:chat.shared.files') }),
       ).toBeInTheDocument();
-      expect(screen.getByText(i18n.t('publish:sharedChat.readOnlyNotice'))).toBeInTheDocument();
+      expect(screen.getByText(i18n.t('chatView:chat.shared.readOnly'))).toBeInTheDocument();
     } finally {
       await i18n.changeLanguage('en-US');
     }

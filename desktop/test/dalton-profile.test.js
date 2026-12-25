@@ -112,6 +112,7 @@ function loadIsolatedShell(ws, buildConfig, { serverUrl = null, settings = null 
   const stub = {
     app: {
       getName: () => appName,
+      getLocale: () => 'en-US',
       setName: (v) => { appName = v },
       getPath: () => userData,
       getVersion: () => '0.2.0',
@@ -451,6 +452,8 @@ describe('runtime profile behavior (isolated temp workspace)', () => {
     const document = { title: 'LangAlpha', getElementById: element, createElement: () => ({ dataset: {} }) }
     vm.runInNewContext(script, {
       document,
+      words: (key) => key,
+      COPY: { addressMissing: 'addressMissing' },
       location: { search: '?brand=Dalton' },
       URLSearchParams,
       window: {
@@ -464,55 +467,42 @@ describe('runtime profile behavior (isolated temp workspace)', () => {
     })
     await new Promise((r) => setImmediate(r))
     assert.equal(document.title, 'Dalton')
-    assert.equal(element('server-title').textContent, 'Connect to Dalton')
     assert.equal(element('server-hint').hidden, true)
     assert.equal(element('url').placeholder, 'https://app.example.com')
     element('test').listeners.click()
     await new Promise((r) => setImmediate(r))
-    assert.equal(element('status').textContent, 'Please enter a server address.')
+    assert.equal(element('status').textContent, 'addressMissing')
   })
 
-  test('dalton-outage.js + outage.js replace copy, hide dev hints, and hide Change Server when fixed', () => {
-    const daltonScript = fs.readFileSync(path.join(DESKTOP, 'scripts', 'dalton-outage.js'), 'utf8')
-    const outageScript = fs.readFileSync(path.join(DESKTOP, 'outage', 'outage.js'), 'utf8')
-    const run = (search, { withDalton }) => {
-      const elements = new Map()
-      const element = (id) => {
-        if (!elements.has(id)) {
-          elements.set(id, { id, hidden: id === 'hint' || id === 'server', textContent: '', innerHTML: '', addEventListener() {} })
-        }
-        return elements.get(id)
+  test('profile copy names the brand and drops developer hints, in both languages', () => {
+    const load = (config) => {
+      const mod = { exports: {} }
+      vm.runInNewContext(fs.readFileSync(path.join(DESKTOP, 'src', 'daltonCopy.js'), 'utf8'), {
+        module: mod, require: (id) => (id === './config' ? config : require(path.join(DESKTOP, 'src', id))),
+      })
+      return mod.exports.profileCopy({
+        'en-US': require('../src/locales/en-US.json'),
+        'zh-CN': require('../src/locales/zh-CN.json'),
+      })
+    }
+    const fixed = load({ isProfile: true, brandName: 'Everflow', fixedOrigin: 'https://app.example.com' })
+    assert.equal(fixed['en-US'].outage['own-unreachable'].title, 'Cannot reach Everflow')
+    assert.equal(fixed['zh-CN'].outage['own-unreachable'].title, '无法连接 Everflow')
+    assert.equal(fixed['en-US'].update.ready, 'Everflow {{version}} is ready to install.')
+    assert.doesNotMatch(JSON.stringify(fixed), /LangAlpha/)
+
+    const core = load({ isProfile: true, brandName: 'Dalton', fixedOrigin: null })
+    assert.equal(core['en-US'].setup.serverTitle, 'Connect to Dalton')
+    for (const language of ['en-US', 'zh-CN']) {
+      for (const reason of ['own-unreachable', 'own-server-error']) {
+        assert.equal(core[language].outage[reason].hint, undefined)
+        assert.doesNotMatch(core[language].outage[reason].lede, /docker compose|stack/i)
       }
-      const document = { title: '', documentElement: { dataset: {} }, getElementById: element }
-      const ctx = {
-        document,
-        location: { search },
-        URLSearchParams,
-        window: { addEventListener() {}, langalphaOutage: {} },
-        setInterval: () => 1,
-        clearInterval() {},
-        Date,
-      }
-      ctx.globalThis = ctx
-      if (withDalton) vm.runInNewContext(daltonScript, ctx)
-      vm.runInNewContext(outageScript, ctx)
-      return { document, element }
+      assert.doesNotMatch(core[language].address.notWebApp, /localhost/)
     }
 
-    const fixed = run('?edition=oss&reason=unreachable&brand=Everflow&fixed=1', { withDalton: true })
-    assert.equal(fixed.element('title').textContent, 'Cannot reach Everflow')
-    assert.equal(fixed.element('hint').hidden, true)
-    assert.equal(fixed.element('server').hidden, true)
-
-    const core = run('?edition=oss&reason=server-error&brand=Dalton&fixed=0', { withDalton: true })
-    assert.equal(core.element('hint').hidden, true)
-    assert.doesNotMatch(core.element('lede').textContent, /docker compose|stack/i)
-    assert.equal(core.element('server').hidden, false)
-
-    const upstream = run('?edition=oss&reason=unreachable', { withDalton: false })
-    assert.equal(upstream.element('hint').hidden, false)
-    assert.match(upstream.element('hint').innerHTML, /make up/)
-    assert.equal(upstream.element('server').hidden, false)
+    const upstream = load({ isProfile: false, brandName: 'LangAlpha', fixedOrigin: null })
+    assert.deepEqual(upstream['en-US'], require('../src/locales/en-US.json'))
   })
 })
 
@@ -587,10 +577,7 @@ describe('build.mjs profile packaging', () => {
 
     const brandedOutage = fs.readFileSync(path.join(ws.desktop, 'dist', 'everflow', 'mac', 'outage', 'outage.html'), 'utf8')
     assert.match(brandedOutage, /<title>Everflow<\/title>/)
-    assert.match(brandedOutage, /<h1 id="title">Cannot reach Everflow<\/h1>/)
     assert.doesNotMatch(brandedOutage, /LangAlpha/)
-    assert.match(brandedOutage, /<script src="\.\/dalton-outage\.js"><\/script>/)
-    assert.ok(fs.existsSync(path.join(ws.desktop, 'dist', 'everflow', 'mac', 'outage', 'dalton-outage.js')))
   })
 
   test('resolves core win config in dist/core/win without fixedOrigin', {

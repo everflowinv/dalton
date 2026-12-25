@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -54,8 +54,8 @@ function fsWriteJson(targetPath, data) {
 }
 
 /**
- * Produces a profile-branded outage.html so the LangAlpha SVG mark, <title>,
- * and <h1> are never flashed before outage.js runs.
+ * Produces a profile-branded outage.html so the LangAlpha SVG mark and <title>
+ * are never flashed before outage.js runs.
  */
 export function renderBrandedOutageHtml({ sourceHtml, appName, glyphSvg }) {
   const safeName = escapeHtml(appName)
@@ -72,23 +72,12 @@ export function renderBrandedOutageHtml({ sourceHtml, appName, glyphSvg }) {
   if (!html.includes('<title>LangAlpha</title>')) {
     throw new Error('outage.html no longer contains <title>LangAlpha</title>')
   }
-  if (!html.includes('<h1 id="title">Can\'t reach LangAlpha</h1>')) {
-    throw new Error('outage.html no longer contains the default heading')
-  }
   if (!/<svg class="mark"[\s\S]*?<\/svg>/.test(html)) {
     throw new Error('outage.html no longer contains the inline .mark SVG')
   }
-  if (!html.includes('<script src="./outage.js"></script>')) {
-    throw new Error('outage.html no longer contains <script src="./outage.js"></script>')
-  }
   html = html
     .replace('<title>LangAlpha</title>', () => `<title>${safeName}</title>`)
-    .replace('<h1 id="title">Can\'t reach LangAlpha</h1>', () => `<h1 id="title">Cannot reach ${safeName}</h1>`)
     .replace(/<svg class="mark"[\s\S]*?<\/svg>/, () => markSvg)
-    .replace(
-      '<script src="./outage.js"></script>',
-      () => '<script src="./dalton-outage.js"></script>\n<script src="./outage.js"></script>',
-    )
   return html
 }
 
@@ -170,7 +159,6 @@ export async function prepareProfileBuild({ root, env = process.env, feedProblem
 
   const outageSource = path.join(root, 'outage', 'outage.html')
   const glyphSource = path.join(daltonProfile.profileAssetsDir(profileName), 'glyph.svg')
-  const outageScriptSource = path.join(here, 'dalton-outage.js')
   const outageOutDir = daltonProfile.profileOutageDir(profileName, packaging.targetPlatform, { desktopRoot: root })
   mkdirSync(outageOutDir, { recursive: true })
   const brandedHtml = renderBrandedOutageHtml({
@@ -179,11 +167,10 @@ export async function prepareProfileBuild({ root, env = process.env, feedProblem
     glyphSvg: readFileSync(glyphSource, 'utf8'),
   })
   writeFileSync(path.join(outageOutDir, 'outage.html'), brandedHtml)
-  copyFileSync(outageScriptSource, path.join(outageOutDir, 'dalton-outage.js'))
   const relOutageDir = path.relative(root, outageOutDir).split(path.sep).join('/')
   replace(
     /^ {2}- outage\/\*\*\/\*\r?$/m,
-    () => `  - outage/**/*\n  - "!outage/outage.html"\n  - from: ${JSON.stringify(relOutageDir)}\n    to: outage\n    filter:\n      - "outage.html"\n      - "dalton-outage.js"`,
+    () => `  - outage/**/*\n  - "!outage/outage.html"\n  - from: ${JSON.stringify(relOutageDir)}\n    to: outage\n    filter:\n      - "outage.html"`,
     'outage files',
   )
 

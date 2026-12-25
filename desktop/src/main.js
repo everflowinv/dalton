@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron')
 
 const backend = require('./backend')
 const config = require('./config')
+const language = require('./language')
 const origins = require('./origins')
 const policy = require('./policy')
 const store = require('./store')
@@ -33,6 +34,8 @@ const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
 const { createSetupWindow } = require('./setupWindow')
 // DALTON-HOOK(native-clients)
 const { createBrowserHost, BROWSER_HOST_FLAG } = require('./browserHost')
+
+const { t } = language
 
 // Before anything can ask where userData lives.
 //
@@ -324,7 +327,7 @@ async function reloadWindow(win) {
   // answers is the right server. Reloading into one only renders its error
   // document and lands back here, so the outage page keeps the window instead.
   const description = outage.isServerError(result.status)
-    ? `The server answered with HTTP ${result.status}.`
+    ? t('address.serverError', { status: result.status })
     : result.error
   await outage.show(win, { target: url, status: result.status, description })
 }
@@ -445,7 +448,7 @@ function openPlatformWindow(url) {
   platformWindow = new BrowserWindow({
     width: 1100,
     height: 820,
-    title: 'Account',
+    title: t('dialog.accountWindow'),
     backgroundColor: theme.backgroundFor(store.get('theme')),
     // The same bridge the app gets. It is origin-agnostic by design (version,
     // platform, theme, open-in-browser) and this window is now a first run's
@@ -584,6 +587,8 @@ const setup = createSetupWindow({
     onBackendUp: ({ moved }) => {
       // The menu bar page belongs to the backend it was loaded from.
       if (moved) glance.reload()
+      // The language is kept on the app's origin, which this may just have named.
+      language.refresh()
       if (!backend.runsBundled()) return
       // The stack's page waited for it, and one loaded on the last launch's port
       // before anything answered there tries again.
@@ -777,7 +782,7 @@ function registerIpc() {
   gatedIpc((event) => appSenderWindow(event)).on('shell:set-packs', (raw) => {
     if (!packs.take(raw)) return
     installMenu()
-    glance.packsChanged()
+    glance.refreshMenus()
   })
 }
 
@@ -816,7 +821,7 @@ function installMenu() {
     },
     onHome: (win) => goHome(win, { isMainWindow: win === mainWindow }),
     onOpenInBrowser: openCurrentInBrowser,
-    remoteControl: remoteControl.menuView(),
+    remoteControl: remoteControl.menuState(),
     onPauseRemoteControl: remoteControl.pause,
     onResumeRemoteControl: remoteControl.resume,
     onCommand: (command) => commands.deliver({ command }),
@@ -902,6 +907,13 @@ if (!app.requestSingleInstanceLock()) {
     await oauth.startCallbackServer()
     registerIpc()
 
+    await language.follow({
+      appOrigin: origins.appOrigin,
+      onChange: () => {
+        installMenu()
+        glance.relabel()
+      },
+    })
     installMenu()
     remoteControl.watch()
     glance.installUserTasks()
@@ -1004,6 +1016,6 @@ module.exports = { decide, openLaunchWindows, openExternallyFrom, browserHost }
 process.on('unhandledRejection', (reason) => {
   console.error('[shell] unhandled rejection', reason)
   if (app.isReady()) {
-    dialog.showErrorBox(app.getName(), `Something went wrong in the app shell:\n\n${reason}`)
+    dialog.showErrorBox(app.getName(), `${t('dialog.shellError')}\n\n${reason}`)
   }
 })

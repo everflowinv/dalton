@@ -86,7 +86,11 @@ void Promise.all([initI18n(), loadDaltonPublicConfig()]).then(() => {
   },
 }).render(
   <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
+    {/* The router's default lands a navigation in a React transition, which any
+        other update interrupts and starts over. A streaming chat, on screen or
+        kept behind it, updates every frame, so a click in the sidebar did
+        nothing until React's five second limit forced it through. */}
+    <BrowserRouter useTransitions={false}>
       <ThemeProvider>
         <AuthProvider>
           {/* Wraps App only, deliberately not the providers: Toaster has to stay
