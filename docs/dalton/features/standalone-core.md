@@ -388,6 +388,17 @@ flowchart TD
 
 ---
 
+### 3.9 独立核心安装 1.8.0 增量变更（2026-12-26）
+
+以下变更随独立核心安装 **1.8.0** 交付（桌面客户端本版不重新打包，仍为 **1.0.1**）：
+
+1. **分享页评论、通知与统一「分享」入口**：新增 `dalton_shared_file_comments` 与 `dalton_shared_file_comment_messages`（迁移 `d096`），HTML 报告默认生成普通分享页，勾选「发布为看板」进入监控面板，支持随时切换并自动跳转旧链接；多用户模式下开启同事共享并把文件分享给同事后，内部成员可在分享页圈选评论、回复、勾选「发给 Agent」及右上「全部评论」筛选；开启渠道网关时支持在「设置 → 个人设置 → 消息与渠道 → 自动推送与接收账号 → 分享页评论」选择私聊通知渠道（偏好键 `dalton_share_comment_notify_targets`）。
+2. **团队连接器与小组件渲染检查**：多用户模式下（`local` 认证），管理员可在「设置 → 团队管理 → 数据源访问 → 团队连接器」配置第三方远程 HTTPS MCP 服务（复用 `deployment_settings` 加密存储，无迁移）；取消 `widget_render` / `DALTON_WIDGET_SSR_ENABLED` 关闭开关，两种形态统一开启小组件服务端渲染检查（渲染页位于 `/opt/widget-render`，由 `WIDGET_RENDER_DIR` 指定，升级需重建后端镜像）。
+3. **免密钥「开发者生态」插件与 FMP 多密钥列表**：内置 `dalton_dev_ecosystem`（`capability: null`，无固定名单，支持 npm / PyPI / Homebrew / Docker Hub / Conda / GitHub 统计与热门榜）；「集成凭据」支持最多 16 个 FMP 密钥顺序轮换（第 2 个起仅留在后端），并在 1 小时内抑制无数据 / 超套餐重复请求。
+4. **稳定性、性能与迁移头节点**：升级 Claude SDK（`anthropic` 2.25.0、`langchain-anthropic` 1.9.3）；每轮备份不再保存图片/文件字节（旧备份在对话下次打开时自动重新生成）；登录公钥刷新与逐只报价独立线程池；云盘大于 8 MiB 文件下载直接存盘；桌面与安卓客户端隐藏麦克风按钮和「语音输入」开关（无需重装）。本版上游迁移至 `188`（`186_shared_with_me`、`187_helper_updates`、`188_computer_run_uptime`），Dalton 迁移至 `d096`（`d095_drop_workspace_sharing_levels`、`d096_shared_file_comments`）。
+
+---
+
 ## 4. 认证架构与角色、凭据持有人模型（已定采用本地账号）
 
 ### 4.1 三种登录方案复盘与已定结论

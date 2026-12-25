@@ -446,11 +446,11 @@ launchctl print gui/$(id -u)/com.dalton.research-host | head -n 40
    - 数据库维护三条独立 Alembic 迁移链：
      1. **上游基座链**：`migrations/versions/` → `alembic_version`
      2. **Pack 链（当前为 `finance`）**：`src/packs/<pack>/migrations/versions/` → `alembic_version_<pack>`（如 `alembic_version_finance`）
-     3. **Dalton 自有链**：`src/dalton/migrations/versions/`（配置文件 `src/dalton/alembic.ini`）→ `alembic_version_dalton`（当前单一头节点 `d095`）
+     3. **Dalton 自有链**：`src/dalton/migrations/versions/`（配置文件 `src/dalton/alembic.ini`）→ `alembic_version_dalton`（当前单一头节点 `d096`）
    - 两套部署形态均先用 `pg_isready` 等待数据库就绪并按「上游基座链 → 磁盘上每个 pack 链 → Dalton 自有链」顺序升级，但入口锁与缺失 `src/dalton/alembic.ini` 的处理各异：
      - **Everflow 容器入口（`scripts/dalton/docker_entrypoint_dalton.sh`）**：① 执行 `uv run python -m src.packs.migrate upgrade`（内部持咨询锁 `langalpha.migrate`，先升上游基座链再按名称依次升各 pack 链）；② 当 `src/dalton/alembic.ini` 存在时执行 `uv run alembic -c src/dalton/alembic.ini upgrade head`（缺失该文件时跳过 Dalton 链并继续启动）。
      - **独立核心迁移服务（`scripts/standalone/migrate.sh`）**：先轮询获取覆盖两步的外层咨询锁 `LOCK_KEY=724109845123456789`（与 `langalpha.migrate` 隔离），使用 `uv run --no-sync` 先执行 `python -m src.packs.migrate upgrade` 升级上游基座链和 pack 链，再检查 `src/dalton/alembic.ini`；存在时继续执行 `alembic -c src/dalton/alembic.ini upgrade head`，缺失时打印 `Required Dalton Alembic config not found` 并以状态码 `1` 退出（此时前两条链可能已经升级）。
-   - **手工降级与 `d082` 不可逆边界**：沿途每个迁移版本均支持 `downgrade()` 时，多链手工降级按逆序执行（Dalton 链 → finance pack 链 → 上游基座链，具体命令见 §1.4 与 §4）。其中 `d082_drop_legacy_weixin_single_account` 为不可逆逻辑清理，其 `downgrade()` 固定抛出 `RuntimeError`；若需跨越 `d082` 回退（如从 `d094` 回到 `d081` 及更早版本），须改用部署前已校验的备份还原点恢复。
+   - **手工降级与 `d082` 不可逆边界**：沿途每个迁移版本均支持 `downgrade()` 时，多链手工降级按逆序执行（Dalton 链 → finance pack 链 → 上游基座链，具体命令见 §1.4 与 §4）。其中 `d082_drop_legacy_weixin_single_account` 为不可逆逻辑清理，其 `downgrade()` 固定抛出 `RuntimeError`；若需跨越 `d082` 回退（如从 `d096` 回到 `d081` 及更早版本），须改用部署前已校验的备份还原点恢复。
 
 2. **部署清单核对（`/app/.build_files.sha256`）与迁移目录洁净检查的两套规则**：
    - **构建与启动清单核对**：`scripts/dalton/Dockerfile.dalton` 在镜像构建末尾对监控路径计算确定性 SHA-256 写入 `/app/.build_files.sha256`；后端启动时（`src/dalton/services/openclaw_admin.py` 的 `_compute_startup_git_info`），在镜像构建期 `git_dirty` 为 `false`（clean 镜像）的前提下调用 `_verify_docker_build_manifest` 核对全部条目哈希并扫描监控路径下的新增文件：

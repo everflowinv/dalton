@@ -88,7 +88,7 @@ uv run python scripts/dalton/check_report_claims.py --strict <path/to/report.md>
 
 - Dalton 迁移独立于上游 `migrations/`，放在 `src/dalton/migrations/versions/`，配置文件是 `src/dalton/alembic.ini`，数据库里用独立版本表 `alembic_version_dalton`。
 - 迁移脚本统一写原生异步友好 SQL（`op.execute(...)`），不用 ORM 模型自动生成。
-- `d031` 之后由于多线并发合入，当前真实依赖链路（`d001`–`d091`，无 `d034`）的非线性段为：**`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d091`**（当前唯一头节点为 **`d091`**）。
+- `d031` 之后由于多线并发合入，当前真实依赖链路（`d001`–`d096`，无 `d034`）的非线性段为：**`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d096`**（当前唯一头节点为 **`d096`**）。
 - 新增迁移前，一定要先跑下面这条命令确认唯一线性头节点，再沿着它往下接 `down_revision`：
 
 ```bash

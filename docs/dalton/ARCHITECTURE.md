@@ -1,6 +1,6 @@
 # Dalton 系统架构
 
-Dalton 叠在上游 LangAlpha 之上运行，同一套代码通过部署形态（`src/dalton/profile.py`）与能力注册表（`src/dalton/capabilities.py`）同时支持 **Everflow 生产部署** 与 **独立核心安装（Standalone Core）**。代码主体由自有应用包 `src/dalton/*`（运行期业务子包、顶层模块与独立迁移目录 `migrations/`）、独立 Alembic 迁移链（`d001`–`d095`，跳过 `d034`）、开源及商业研究连接器插件、后端插件扩展（`plugins/dalton_data/backend/`）、渠道网关与宿主机 `launchd` 服务组成。
+Dalton 叠在上游 LangAlpha 之上运行，同一套代码通过部署形态（`src/dalton/profile.py`）与能力注册表（`src/dalton/capabilities.py`）同时支持 **Everflow 生产部署** 与 **独立核心安装（Standalone Core）**。代码主体由自有应用包 `src/dalton/*`（运行期业务子包、顶层模块与独立迁移目录 `migrations/`）、独立 Alembic 迁移链（`d001`–`d096`，跳过 `d034`）、开源及商业研究连接器插件、后端插件扩展（`plugins/dalton_data/backend/`）、渠道网关与宿主机 `launchd` 服务组成。
 
 Dalton 用配置覆盖（overlay）和 `DALTON-HOOK` 挂在上游前后端之上，核心研究编排复用 LangAlpha 的沙箱智能体引擎。团队认证与成员档位、部署级加密凭据、预算控制、知识治理、关注列表、财务建模、监控面板、自动化报告、远程 MCP 网关和外部数据源全部收在独立目录和独立 Alembic 迁移链里。
 
@@ -56,6 +56,9 @@ Dalton 靠**双形态配置叠加 + 能力注册表 + 目录隔离 + Hook 标记
 - `src/dalton/monitors/`：团队监控面板平台（[monitors.md](./features/monitors.md)），含四档权限控制、`MONITOR_DATA_JOB_REGISTRY` 数据任务绑定、发布前候选版本递归核验（`d061`）、实时数据内部写入与 HMAC 短时访问授权。
 - `src/dalton/notify/` & `src/dalton/channels/`：通知路由（飞书/Discord/个人微信）、卡片格式规整与超大卡片自动拆分、团队运维通知目标（`src/dalton/ops_notify_targets.py`）以及多账号微信、群聊自动开话题、处理中状态反馈、私聊自动附产出文件与系统图表快照、交互动作令牌。
 - `src/dalton/fresh_eyes/`：「独立回答」功能包（`router.py`、`runner.py`、`store.py`、`stream.py`、`attachments.py`、`prompt.py`、`tools.py`），使用 `checkpointer=None, store=None` 的最小单轮图直调只读外部数据源，独立落表 `dalton_fresh_eyes_runs`（迁移 `d094`），经 Redis 事件流在主回答下方流式展开并支持「对照两份回答」。
+- `src/dalton/shared_comments/` & `src/dalton/shared_link_reader.py`：分享页同事评论、回复、智能体回答（「发给 Agent」，复用独立回答机制）与私聊通知（`notify.py`，受 `channel_gateway` 控制，偏好键 `dalton_share_comment_notify_targets`），独立落表 `dalton_shared_file_comments` 与 `dalton_shared_file_comment_messages`（迁移 `d096`）；`read_share_link` 供研究总监、分析师与对外 MCP 网关按本轮提问人权限读取 `/a/<code>` 与 `/s/<code>`。
+- `src/dalton/team_connectors.py`：多用户模式下管理员配置的第三方远程 HTTPS MCP 团队连接器（复用 `deployment_settings` 加密存储 `DALTON_TEAM_CONNECTORS` / `DALTON_TEAM_CONNECTOR_HEADERS:<id>` 与既有 `DALTON_RESEARCH_SOURCE_EXTERNAL_READABLE`，零新表零迁移）。
+- `src/dalton/fmp_key_pool.py` & `src/dalton/fmp_no_data.py`：FMP 多密钥列表轮换（最多 16 槽，第 2 槽起仅留在后端）及 1 小时内无数据 / 超套餐请求抑制。
 - `src/dalton/conversations/final_answer.py`：判定整轮主回答（含已派发子代理与后台命令）是否全部结束，用于「下一条消息建议」只在最终回答后触发一次。
 - `src/dalton/services/` & `src/dalton/workflows/` & `src/dalton/conversations/` & `src/dalton/database/` & `src/dalton/observability/`：自动化配置生命周期与乐观锁、渠道与自动化订阅冷却回退、执行历史投递状态聚合、Redis 写入超时与事件循环诊断（`observability/`）、历史团队对话只读归档检索（`conversations/`）与原始 `psycopg3` 异步 SQL 事务层（`database/`）。
 - **历史命名沿用（运行时完全解耦）**：`src/dalton/services/openclaw_admin.py`（`GET /api/v1/dalton/openclaw/health` 构建指纹检查）、`src/dalton/database/openclaw_sync.py`、`dalton_openclaw_sync_runs` 表、数据任务环境变量 `OPENCLAW_WORKSPACE` 与宿主机运行数据目录（对应仓库内 var/dalton/openclaw-data）均沿用早期命名，运行时完全由 Dalton 自有进程与受管存储执行（详见 [openclaw-retirement.md](./features/openclaw-retirement.md)）。
@@ -111,7 +114,7 @@ Dalton 部署统一维护三条独立 Alembic 迁移链：
 
 1. **上游基座链**：脚本位于 `migrations/versions/`，版本表为 `alembic_version`。
 2. **Pack 链（当前为 `finance`）**：脚本位于 `src/packs/<pack>/migrations/versions/`，版本表为 `alembic_version_<pack>`（如 `alembic_version_finance`）。
-3. **Dalton 自有链**：配置文件 `src/dalton/alembic.ini`，脚本位于 `src/dalton/migrations/versions/`（编号 `d001`–`d095`，跳过 `d034`），版本表为 `alembic_version_dalton`，当前单一头节点为 **`d095`**。
+3. **Dalton 自有链**：配置文件 `src/dalton/alembic.ini`，脚本位于 `src/dalton/migrations/versions/`（编号 `d001`–`d096`，跳过 `d034`），版本表为 `alembic_version_dalton`，当前单一头节点为 **`d096`**。
 
 三条链升级顺序固定为「上游基座链 → 磁盘上每个 pack 链 → Dalton 链」，两套形态的入口各有其锁与缺失配置处理：
 - **Everflow 容器入口（`scripts/dalton/docker_entrypoint_dalton.sh`）**：执行 `uv run python -m src.packs.migrate upgrade`（内部持咨询锁 `langalpha.migrate`），并在 `src/dalton/alembic.ini` 存在时执行 `uv run alembic -c src/dalton/alembic.ini upgrade head`（缺失该文件时跳过 Dalton 链并继续启动）。
@@ -119,7 +122,7 @@ Dalton 部署统一维护三条独立 Alembic 迁移链：
 
 Dalton 链自 `d031` 起的非线性串联顺序为：
 
-`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d095`
+`d031 -> d035 -> d036 -> d032 -> d033 -> d037 -> ... -> d044 -> d045 -> d047 -> d048 -> d046 -> d049 -> d052 -> d050 -> d051 -> d053 -> ... -> d096`
 
 | 迁移范围 | 核心表与数据结构 | 用途说明 |
 |---|---|---|
@@ -135,7 +138,7 @@ Dalton 链自 `d031` 起的非线性串联顺序为：
 | `d038`, `d039`, `d059`, `d060`, `d061` | `dalton_monitors`、`dalton_monitor_members`、`dalton_monitor_data`、`dalton_monitor_publish_runs`、`dalton_monitor_versions`、分享脱敏元数据与分享文档表 | 监控面板元数据、ACL、实时数据、发布前候选核验、公开分享脱敏与分享文档 |
 | `d063`, `d064`, `d068`, `d076` | `dalton_deployment_settings_audit`、`dalton_user_integrations`、`dalton_integration_purge_ledger`（`d068` 将飞书应用凭据迁入 `deployment_settings`；`d076` 在 OAuth 授权状态上记录本次是否申请日历写入） | 部署级加密凭据审计、个人日历/邮箱 OAuth 集成与断开清理账本 |
 | `d070`, `d071`, `d072`, `d084` | 远程 MCP 网关 OAuth 2.1 客户端/授权/刷新令牌表（`d084` 增加 `authorization_id` 支持按单次授权精准吊销）、审计日志与 `dalton_mcp_pats` | 远程 MCP 网关授权、个人访问令牌（`dmcp_`）与审计 |
-| `d085`–`d095` | Bot 渠道会话绑定（`d085`）、按成员每日订阅限额（`d086`）、个人模型凭据账本与上限列（`d087`）、剥离网页搜索与抓取费用（`d088`）、团队凭据属主迁移（`d089`）、清理历史空表 `dalton_org_library_title_meta`（`d090`）、团队技能表（`d091`）、`dalton_web_push_subscriptions`（`d092`）、`dalton_workspace_sharing.shared` 单开关列（`d093`）、`dalton_fresh_eyes_runs`（`d094`）、删除 `dalton_workspace_sharing` 旧列 `web_access` / `cos_access`（`d095`） | Bot 渠道切换、额度与个人凭据治理、团队技能、本机推送、同事共享单开关与「独立回答」 |
+| `d085`–`d096` | Bot 渠道会话绑定（`d085`）、按成员每日订阅限额（`d086`）、个人模型凭据账本与上限列（`d087`）、剥离网页搜索与抓取费用（`d088`）、团队凭据属主迁移（`d089`）、清理历史空表 `dalton_org_library_title_meta`（`d090`）、团队技能表（`d091`）、`dalton_web_push_subscriptions`（`d092`）、`dalton_workspace_sharing.shared` 单开关列（`d093`）、`dalton_fresh_eyes_runs`（`d094`）、删除 `dalton_workspace_sharing` 旧列 `web_access` / `cos_access`（`d095`）、`dalton_shared_file_comments` 与 `dalton_shared_file_comment_messages`（`d096`） | Bot 渠道切换、额度与个人凭据治理、团队技能、本机推送、同事共享单开关、「独立回答」与分享页评论 |
 
 ## 5. 常驻进程与双形态部署划分
 

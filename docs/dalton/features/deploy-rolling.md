@@ -152,7 +152,7 @@ flowchart LR
 | **4** | **（可选后续）沙箱镜像双份浏览器缓存去重**（`Dockerfile.sandbox:34, 183-185`） | 沙箱镜像独立于日常后端发布，但 `:183-185` 执行 `cp -r /root/.cache/camoufox /home/workspace/.cache/camoufox` 使同一份 Camoufox 在镜像层存了两遍。下次手工重建沙箱镜像时改为安装至 `/usr/local/share/camoufox` 全局只读目录并配环境变量。 | 沙箱镜像减重 **约 300–500 MB** | **低风险**：沙箱内保留 `build-essential`（`:34`）供分析代码按需编译安装 Python 包，仅合并重复浏览器目录。 |
 | **保持共用** | **`backend` 与 `crawler` 继续共用同一镜像** | 保持 `docker-compose.dalton.yml:99` 共用 `dalton-langalpha-backend` 镜像：同一宿主机 Docker 自动复用底层镜像层，单镜像只需一次远程传输与一套回退状态机；`backend` 已通过 `agent_config.dalton.yaml:121`（`browser_service_url: http://crawler:8100`）将爬虫浏览器调用全部路由至独立 `crawler` 容器，运行期内存天然隔离。 | — | 保持单镜像架构最简洁稳妥。 |
 
-> **顺带核实项**：上游 `deploy/Dockerfile.dev:25-27, 154-156` 与 `deploy/Dockerfile.backend:24-26, 90` 均包含 `widget-render` 构建阶段（供 `src/server/services/widget_render.py:73-79` 截图使用），而 `scripts/dalton/Dockerfile.dalton:7-19` 目前只构建了 `chart-render`。在远程构建机算力充裕后，可在 `Dockerfile.dalton` 的 `chart-render` 阶段顺手补上 `pnpm run build:widget-render`（共享同一份 `node_modules`，仅多花约 5 秒、几 MB 静态页）。
+> **已落地（PR #1172）**：`scripts/dalton/Dockerfile.dalton` 已包含 `widget-render` 构建阶段并将渲染页放入 `/opt/widget-render`（由 `WIDGET_RENDER_DIR` 指定），后端统一开启 `ShowWidget` 服务端渲染检查，不再保留 `widget_render` / `DALTON_WIDGET_SSR_ENABLED` 关闭开关。
 
 ---
 
