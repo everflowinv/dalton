@@ -385,6 +385,14 @@ settings:
     capability: channel_gateway
     note: 仅内部成员及管理员可用（min_tier=non_external）
 
+  - key: user_preferences.model_preference.dalton_share_comment_notify_targets
+    stored_in: user_preferences.model_preference.dalton_share_comment_notify_targets
+    web_entry: 设置 → 消息与渠道 → 自动推送与接收账号 → 分享页评论
+    cos: excluded:个人在分享页评论通知里选择本人已绑定私聊渠道，直接在设置页勾选
+    profiles: [everflow, core]
+    capability: channel_gateway
+    note: 空列表表示关闭；未设置时默认发到已绑定的第一个渠道（飞书 → Discord → 个人微信）；仅限本人已绑定的私聊渠道
+
   # ===========================================================================
   # 4. 用户偏好 — 其他偏好（user_preferences.other_preference）
   # ===========================================================================

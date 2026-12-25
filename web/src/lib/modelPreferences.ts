@@ -68,6 +68,8 @@ export interface ModelPreferences extends AccountTuning {
   // DALTON-HOOK(notify-routes): per-target display labels and per-task routing
   dalton_notify_target_labels?: Record<string, string> | null;
   dalton_notify_routes?: Record<string, string[]> | null;
+  // DALTON-HOOK(share-comment-notify): per-user DM channels for shared-file comments
+  dalton_share_comment_notify_targets?: string[] | null;
 }
 
 // DALTON-HOOK(settings-section): Zod boundary schema for Dalton model_preference keys
@@ -97,6 +99,8 @@ export const DaltonModelPrefsSchema = z.object({
   // DALTON-HOOK(notify-routes): notify target labels and per-task target routes
   dalton_notify_target_labels: daltonStrMapOrNull,
   dalton_notify_routes: daltonStrListMapOrNull,
+  // DALTON-HOOK(share-comment-notify): per-user DM channels for shared-file comments
+  dalton_share_comment_notify_targets: daltonStrListOrNull,
 });
 
 /**
@@ -150,6 +154,8 @@ export const MODEL_PREF_KEYS: ReadonlySet<string> = new Set<string>([
   // DALTON-HOOK(notify-routes): route notify keys to model_preference
   'dalton_notify_target_labels',
   'dalton_notify_routes',
+  // DALTON-HOOK(share-comment-notify): route share-comment notify targets to model_preference
+  'dalton_share_comment_notify_targets',
 ]);
 
 /**

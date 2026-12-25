@@ -16,6 +16,7 @@ from src.dalton.monitors.models import SharedDocumentRecord
 from src.dalton.settings import is_artifact_publishing_enabled
 from src.dalton.shared_comments import agent as comment_agent
 from src.dalton.shared_comments import db as comments_db
+from src.dalton.shared_comments import notify as comment_notify
 from src.dalton.shared_comments.db import (
     SharedCommentConflict,
     SharedCommentForbidden,
@@ -454,6 +455,7 @@ async def create_shared_file_comment(
             return replayed
 
     if not body.ask_agent:
+        user_message_id = str(uuid4())
         try:
             doc, comment, live_tier = await comments_db.create_comment_tx(
                 artifact_id=aid,
@@ -462,9 +464,22 @@ async def create_shared_file_comment(
                 body=body.body,
                 title=body.title,
                 request_key=request_key,
+                user_message_id=user_message_id,
             )
         except (SharedCommentNotFound, SharedCommentForbidden, SharedCommentConflict) as exc:
             raise _translate_db_error(exc) from None
+        written_msg = next(
+            (m for m in comment.messages if m.message_id == user_message_id),
+            None,
+        )
+        if written_msg is not None:
+            comment_notify.schedule_shared_comment_notify(
+                doc=doc,
+                comment=comment,
+                message=written_msg,
+                author_user_id=caller_id,
+                is_reply=False,
+            )
         return serialize_comment(comment, doc=doc, caller_id=caller_id, caller_tier=live_tier)
 
     return await _run_agent_comment_write(
@@ -519,6 +534,7 @@ async def add_shared_file_comment_message(
             return replayed
 
     if not body.ask_agent:
+        user_message_id = str(uuid4())
         try:
             doc, comment, live_tier = await comments_db.add_message_tx(
                 artifact_id=aid,
@@ -526,9 +542,22 @@ async def add_shared_file_comment_message(
                 caller_id=caller_id,
                 body=body.body,
                 request_key=request_key,
+                user_message_id=user_message_id,
             )
         except (SharedCommentNotFound, SharedCommentForbidden, SharedCommentConflict) as exc:
             raise _translate_db_error(exc) from None
+        written_msg = next(
+            (m for m in comment.messages if m.message_id == user_message_id),
+            None,
+        )
+        if written_msg is not None:
+            comment_notify.schedule_shared_comment_notify(
+                doc=doc,
+                comment=comment,
+                message=written_msg,
+                author_user_id=caller_id,
+                is_reply=True,
+            )
         return serialize_comment(comment, doc=doc, caller_id=caller_id, caller_tier=live_tier)
 
     existing_comment = await comments_db.get_comment(aid, cid)

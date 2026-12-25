@@ -5061,6 +5061,7 @@ async def retry_failed_notify_deliveries(
                           'report_delivery_admin_notice',
                           'report_delivery_missing_profile_notice',
                           'watchlist_owner_rebind_notice',
+                          'share_comment',
                           'card_push'
                       )
                       AND d.created_at >= NOW() - make_interval(hours => %s)

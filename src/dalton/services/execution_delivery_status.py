@@ -42,6 +42,7 @@ _NON_RETRIED_NOTIFY_SOURCES = frozenset(
         "notify_test",
         "report_delivery_admin_notice",
         "report_delivery_missing_profile_notice",
+        "share_comment",
     }
 )
 _SYNCED_UNDELIVERED_RE = re.compile(r"已生成但未送达[（(]([^）)]+)[）)]")
