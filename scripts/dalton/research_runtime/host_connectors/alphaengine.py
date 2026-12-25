@@ -1161,7 +1161,7 @@ class AlphaEngineConnector:
                     "invitation. Call with dry_run=true first and wait for user confirmation before submitting with "
                     "dry_run=false. After submission it checks the day's booked list automatically; when confirmed "
                     "is false or status is unknown, verify first with "
-                    "list_recording_tasks(params={'own_reservations_only': true}) and pass force=true only after "
+                    "list_recording_tasks(params={'query': '<topic>'}) and pass force=true only after "
                     "confirming the booking is absent."
                 ),
                 "inputSchema": {

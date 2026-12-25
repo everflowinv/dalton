@@ -1844,10 +1844,12 @@ function createAccountManager({
     throw firstError || new Error(`${statusInfo.error}。${statusInfo.hint}`);
   }
 
-  function selectPrimaryUserId(quotaType) {
-    const statusInfo = statusSummary({ readOnly: true });
-    const { available } = selectCandidates(statusInfo._snapshot, quotaType);
-    return available[0]?.userId || null;
+  // Bookings follow the search rotation, so "my reservations" lists the same account.
+  function bookingUserIds() {
+    const { _snapshot: snapshot } = statusSummary({ readOnly: true });
+    return rotationOrderFor(snapshot, "search")
+      .filter((acc) => acc.userId && !isInCooldown(snapshot.state, acc.userId, "write", snapshot.nowMs))
+      .map((acc) => acc.userId);
   }
 
   return {
@@ -1855,7 +1857,7 @@ function createAccountManager({
     statusSummary,
     checkExpiringAccountsAndAlert,
     executeWithFailover,
-    selectPrimaryUserId,
+    bookingUserIds,
     loadState,
     getKnownSecrets: () => [...ephemeralSecrets],
   };
@@ -3338,7 +3340,7 @@ function isUncertainWriteError(err) {
 }
 
 const PERSISTED_BOOKING_STATUSES = new Set(["submitting", "confirmed", "submitted_unconfirmed", "unknown"]);
-const UNKNOWN_BOOKING_MESSAGE = "可能已提交，请先用 list_recording_tasks 核对再决定是否重试";
+const UNKNOWN_BOOKING_MESSAGE = "可能已提交，请先用 list_recording_tasks(query=会议主题) 核对再决定是否重试";
 
 function sanitizePersistedBookingResult(result, status) {
   const exposedStatus = status === "submitting" ? "unknown" : status;
@@ -3709,8 +3711,10 @@ async function bookInstitutionMeeting(args = {}, request = apiRequest, options =
     log(`[alphaengine-mcp] ${safeEntry}`);
   };
 
-  // Pin a single account across pre-snapshot, single-shot write, and confirmation poll when using apiRequest.
-  const pinnedUserId = request === apiRequest ? manager.selectPrimaryUserId("write") : null;
+  // Each attempt pins one account across pre-snapshot, write, and confirmation poll. The next account is
+  // tried only when upstream refused the booking outright (login or quota), never on an unclear outcome.
+  const bookingUserIds = request === apiRequest ? manager.bookingUserIds() : [];
+  let pinnedUserId = bookingUserIds.shift() || null;
   const invokeRequest =
     request === apiRequest
       ? (apiPath, reqOpts = {}) => apiRequest(apiPath, reqOpts, manager)
@@ -3718,24 +3722,29 @@ async function bookInstitutionMeeting(args = {}, request = apiRequest, options =
 
   const runPromise = (async () => {
     // Capture full-day baseline snapshot BEFORE submitting POST so existing bookings are never misattributed.
-    let preSnapshot = buildBookingSnapshot([]);
-    let baselineAvailable = false;
-    try {
-      const snapshotDeadline = nowMs() + Math.min(BOOKING_SNAPSHOT_TIMEOUT_MS, Math.max(5000, pollTimeoutMs));
-      const preFetched = await fetchAllDayOwnRecordingTasks({
-        beijingDate: formatted.parsedTime.beijingDate,
-        query: formatted.topic,
-        request: invokeRequest,
-        deadlineMs: snapshotDeadline,
-        nowMs,
-        preferredUserId: pinnedUserId,
-        pageSize: options.pageSize || 100,
-      });
-      preSnapshot = buildBookingSnapshot(preFetched.rows);
-      baselineAvailable = preFetched.complete;
-    } catch {
+    let preSnapshot;
+    let baselineAvailable;
+    const captureBaseline = async () => {
+      preSnapshot = buildBookingSnapshot([]);
       baselineAvailable = false;
-    }
+      try {
+        const snapshotDeadline = nowMs() + Math.min(BOOKING_SNAPSHOT_TIMEOUT_MS, Math.max(5000, pollTimeoutMs));
+        const preFetched = await fetchAllDayOwnRecordingTasks({
+          beijingDate: formatted.parsedTime.beijingDate,
+          query: formatted.topic,
+          request: invokeRequest,
+          deadlineMs: snapshotDeadline,
+          nowMs,
+          preferredUserId: pinnedUserId,
+          pageSize: options.pageSize || 100,
+        });
+        preSnapshot = buildBookingSnapshot(preFetched.rows);
+        baselineAvailable = preFetched.complete;
+      } catch {
+        baselineAvailable = false;
+      }
+    };
+    await captureBaseline();
 
     const payload = {
       data_type: 10,
@@ -3773,14 +3782,27 @@ async function bookInstitutionMeeting(args = {}, request = apiRequest, options =
       throw new Error("E_DEDUP_STORE: 去重记录写不进磁盘，为避免重复预约，本次没有提交");
     }
 
+    const submitBooking = async () => {
+      for (;;) {
+        try {
+          return await invokeRequest(BOOKING_API_PATH, {
+            method: "POST",
+            body: JSON.stringify(payload),
+            allowFailover: false,
+            ...(pinnedUserId ? { preferredUserId: pinnedUserId } : {}),
+          });
+        } catch (err) {
+          const refused = !isUncertainWriteError(err) && classifyUpstreamError(err) !== "none";
+          if (!refused || !bookingUserIds.length) throw err;
+          pinnedUserId = bookingUserIds.shift();
+          await captureBaseline();
+        }
+      }
+    };
+
     let postResponse;
     try {
-      postResponse = await invokeRequest(BOOKING_API_PATH, {
-        method: "POST",
-        body: JSON.stringify(payload),
-        allowFailover: false,
-        ...(pinnedUserId ? { preferredUserId: pinnedUserId } : {}),
-      });
+      postResponse = await submitBooking();
     } catch (err) {
       const safeErr = sanitizeBookingErrorForLog(String(err?.message || err), {
         secrets: getKnownSecrets(),
@@ -3897,12 +3919,12 @@ async function bookInstitutionMeeting(args = {}, request = apiRequest, options =
       status = "submitted_unconfirmed";
       const reasonMessage =
         finalOutcome.state === "ambiguous"
-          ? `预约列表出现多条符合条件的新增任务（${finalOutcome.count} 条），暂待确认对应条目，请用 list_recording_tasks(own_reservations_only=true) 核对。`
+          ? `预约列表出现多条符合条件的新增任务（${finalOutcome.count} 条），暂待确认对应条目，请用 list_recording_tasks(query=会议主题) 核对。`
           : finalOutcome.state === "no_baseline"
-            ? "已提交；提交前仅获取到部分当日预约列表，暂待核实新增记录，请稍后用 list_recording_tasks(own_reservations_only=true) 核对。"
+            ? "已提交；提交前仅获取到部分当日预约列表，暂待核实新增记录，请稍后用 list_recording_tasks(query=会议主题) 核对。"
             : finalOutcome.state === "incomplete"
-              ? "已提交；当前仅获取到部分当日预约列表，暂待确认结果，请稍后用 list_recording_tasks(own_reservations_only=true) 核对。"
-              : "已提交，请稍后用 list_recording_tasks 核对";
+              ? "已提交；当前仅获取到部分当日预约列表，暂待确认结果，请稍后用 list_recording_tasks(query=会议主题) 核对。"
+              : "已提交，请稍后用 list_recording_tasks(query=会议主题) 核对";
       result = {
         dry_run: false,
         status,
@@ -4114,7 +4136,7 @@ const TOOLS = {
   },
   book_institution_meeting: {
     description:
-      "预约 AlphaEngine 机构会议录制。当用户要求预约或录制某场机构会议，或自动化任务从会议邀请中提取出时间、主题和链接时使用。提交前先传 dry_run=true（预览模式）生成待发送的预约内容，待用户确认后再设 dry_run=false 提交。提交后会在约 60 秒内自动核对当日机构预约列表；若返回 confirmed=false（尚未确认）或 status=unknown（状态未知），先用 list_recording_tasks(own_reservations_only=true) 核对，确认列表中尚无该预约后再传 force=true（强制重试）提交。",
+      "预约 AlphaEngine 机构会议录制。当用户要求预约或录制某场机构会议，或自动化任务从会议邀请中提取出时间、主题和链接时使用。提交前先传 dry_run=true（预览模式）生成待发送的预约内容，待用户确认后再设 dry_run=false 提交。提交后会在约 60 秒内自动核对当日机构预约列表；若返回 confirmed=false（尚未确认）或 status=unknown（状态未知），先用 list_recording_tasks(query=会议主题) 核对整个机构的预约列表，确认列表中尚无该预约后再传 force=true（强制重试）提交。",
     inputSchema: {
       type: "object",
       properties: {
