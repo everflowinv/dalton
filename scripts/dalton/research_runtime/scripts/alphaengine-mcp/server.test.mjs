@@ -3248,7 +3248,7 @@ test('get_recording_status concurrent pair keeps original retry order while reco
     await new Promise((r) => setTimeout(r, 10));
 
     const stB = await authStatus({}, hB.manager);
-    assert.equal(stB.authenticated, false);
+    assert.equal(stB.authenticated, true); // the other account still works
     assert.equal(stB.auth_reason, 'upstream_rejected');
     assert.deepEqual(stB.upstream_auth_rejected, {
       rejected_at: '2026-12-07T10:00:00.000Z',
@@ -4244,5 +4244,44 @@ test('upstream request count covers rotation, midway failure, and local or cache
   } finally {
     globalThis.fetch = origFetch;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auth_status stays ready while any account is usable, and /health still reports the rejected one', async () => {
+  const startMs = Date.parse('2026-12-07T10:00:00Z');
+  const h = makeTestHarness(startMs);
+  const origFetch = globalThis.fetch;
+  const exp = Math.floor(startMs / 1000) + 20 * 86400;
+  const account = (userId) => {
+    const token = makeFakeJwt({ user_id: userId, nickname: userId, mobile: '13800001234', exp });
+    return { userId, token, exp, nickname: userId, phoneLast4: '1234' };
+  };
+  const a = account('acc_a');
+  const b = account('acc_b');
+  const rejected = new Set([a.token]);
+  try {
+    h.setDesktop({ appRunning: true, candidates: [a, b] });
+    globalThis.fetch = async (_url, init) => {
+      const auth = JSON.stringify(Object.fromEntries(new Headers(init.headers)));
+      const body = [...rejected].some((token) => auth.includes(token))
+        ? { success: false, message: '用户状态发生变更，刷新 token' }
+        : { success: true, data: { results: [] } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const search = () => apiRequest('/summary/search/list/new', { method: 'POST', body: '{}' }, h.manager);
+
+    await search();
+    const oneLeft = await authStatus({}, h.manager);
+    assert.equal(oneLeft.status, 'ready');
+    assert.equal(oneLeft.authenticated, true);
+    assert.equal(h.manager.statusSummary({ readOnly: true }).authenticated, false);
+
+    rejected.add(b.token);
+    await assert.rejects(search());
+    const noneLeft = await authStatus({}, h.manager);
+    assert.equal(noneLeft.status, 'token_expired');
+    assert.equal(noneLeft.authenticated, false);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });

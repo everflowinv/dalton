@@ -1590,6 +1590,7 @@ function createAccountManager({
       token_seconds_remaining: primaryValid ? Math.max(0, primaryValid.exp - nowSec) : 0,
       accounts,
       _snapshot: snapshot,
+      _anyAccountUsable: validAccounts.some((acc) => !getActiveUpstreamAuthRejection(acc)),
     };
   }
 
@@ -3970,14 +3971,17 @@ async function getDocumentInfo(args, request = apiRequest) {
     note: "仅基础类型/已读状态，不读取全文；完整文本使用 get_document。" };
 }
 
-async function authStatus(args = {}, manager = defaultAccountManager) {
+async function authStatus(args = {}, manager = defaultAccountManager, { firstAccountOnly = false } = {}) {
   const readOnly = Boolean(args && args.read_only === true);
-  const { _snapshot, ...publicStatus } = manager.statusSummary({ readOnly });
+  const { _snapshot, _anyAccountUsable, ...publicStatus } = manager.statusSummary({ readOnly });
   if (!readOnly) {
     void manager.checkExpiringAccountsAndAlert(_snapshot).catch(() => {});
   }
   return {
     ...publicStatus,
+    // Callers ask whether they can go ahead, and requests rotate past a rejected login.
+    // /health keeps reporting the first account, so its re-login reminder still fires.
+    ...(!firstAccountOnly && _anyAccountUsable && !publicStatus.authenticated ? { ...DESKTOP_STATUS.ready, authenticated: true } : {}),
     ...(readOnly ? { read_only: true } : {}),
     api_base: API_BASE,
     note: "Token 优先从运行中的 AlphaEngine Desktop 读取并按账号保存在 macOS 钥匙串；不写入明文状态文件、不写日志、不返回。",
@@ -4256,7 +4260,7 @@ function createHttpHandler(manager = defaultAccountManager) {
   return async (request, response) => {
     try {
       if (request.method === "GET" && request.url === "/health") {
-        const status = await authStatus({}, manager);
+        const status = await authStatus({}, manager, { firstAccountOnly: true });
         return writeJson(response, 200, {
           ok: true,
           service: "alphaengine-mcp",
