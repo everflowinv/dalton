@@ -101,6 +101,7 @@ class FakePurgeDB:
         # Personal identity/config tables (must be deleted)
         self.personal_tables: dict[str, list[dict[str, Any]]] = {
             "dalton_channel_weixin_account_tokens": [],
+            "mcp_server_profiles": [],
             **{t: [] for t, _ in purge_sql._PERSONAL_IDENTITY_AND_CONFIG_TABLES_IN_ORDER},
         }
         # Content & ledger tables (must NEVER be deleted or modified)
@@ -504,6 +505,18 @@ class FakePurgeDB:
                             }
                         )
                     ]
+                    return cur
+
+                # --- Personal MCP server description profiles ---
+                if sql == "DELETE FROM mcp_server_profiles WHERE starts_with(scope_key, %s)":
+                    prefix = str(params[0])
+                    before = len(db.personal_tables["mcp_server_profiles"])
+                    db.personal_tables["mcp_server_profiles"] = [
+                        row
+                        for row in db.personal_tables["mcp_server_profiles"]
+                        if not str(row.get("scope_key") or "").startswith(prefix)
+                    ]
+                    cur.rowcount = before - len(db.personal_tables["mcp_server_profiles"])
                     return cur
 
                 # --- Personal identity & config table deletes ---
@@ -1830,4 +1843,35 @@ async def test_execute_purge_db_covers_user_subagents_and_mcp_description_jobs(
     assert db.personal_tables["mcp_description_jobs"] == [
         {"user_id": other_uid, "scope_key": f"user:{other_uid}:srv:1"},
         {"user_id": None, "scope_key": "brokerage:shared:default"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_execute_purge_db_deletes_only_target_mcp_server_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expired-member DB purge deletes target's ``user:{uid}:...`` profiles while keeping others' and shared ones."""
+    db = FakePurgeDB()
+    _wire_db(monkeypatch, db)
+    db.add_user(TARGET_ID, SHARED_EMAIL)
+
+    other_uid = "99999999-ffff-4999-8999-999999999999"
+    db.personal_tables["mcp_server_profiles"].extend(
+        [
+            {"scope_key": f"user:{TARGET_ID}:srv:h1", "description": "target desc"},
+            {"scope_key": f"user:{TARGET_ID}_extra:srv:h1", "description": "prefix sibling"},
+            {"scope_key": f"user:{other_uid}:srv:h1", "description": "other desc"},
+            {"scope_key": "brokerage:shared:default", "description": "shared desc"},
+        ]
+    )
+
+    async with purge_sql.get_db_connection() as conn:
+        stats = await purge_sql.execute_purge_db_in_tx(conn, target_user_id=TARGET_ID)
+
+    assert "DELETE FROM mcp_server_profiles WHERE starts_with(scope_key, %s)" in db.executed_sqls
+    assert stats["mcp_server_profile_rows"] == 1
+    assert db.personal_tables["mcp_server_profiles"] == [
+        {"scope_key": f"user:{TARGET_ID}_extra:srv:h1", "description": "prefix sibling"},
+        {"scope_key": f"user:{other_uid}:srv:h1", "description": "other desc"},
+        {"scope_key": "brokerage:shared:default", "description": "shared desc"},
     ]
