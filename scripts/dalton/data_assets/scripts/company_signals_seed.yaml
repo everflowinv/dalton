@@ -2440,7 +2440,7 @@ companies:
   status: active
   source:
     type: workday
-    host: nxp.wd3.myworkdayjobs.com
+    host: nxp.myworkdayjobs.com
     tenant: nxp
     site: careers
     search_terms: []
