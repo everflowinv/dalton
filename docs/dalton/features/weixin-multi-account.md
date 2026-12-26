@@ -547,7 +547,7 @@ ALTER TABLE dalton_channel_deliveries
 
 ### 5.2 缺少或过期 `context_token` 的版本围栏与带令牌恢复闭环
 
-1. **白名单错误码 + `token_version` CAS**：仅当 `sendmessage` 返回实机确认填入 `CONTEXT_TOKEN_STALE_ERRCODES`（初始为空集）的错误码且 `bot_generation` 与 `token_version` 均匹配本次发送所用版本时，才在 `dalton_channel_weixin_account_tokens` 写入 `stale_at = NOW()`；其余非 `-14` 普通业务错误仅记单次投递失败，保持 `stale_at` 为空。
+1. **白名单错误码 + `token_version` CAS**：仅当 `sendmessage` 返回实机确认填入 `CONTEXT_TOKEN_STALE_ERRCODES`（当前为 `-2`：成员约一天没有给机器人发消息时返回，成员再发一条消息即恢复）的错误码且 `bot_generation` 与 `token_version` 均匹配本次发送所用版本时，才在 `dalton_channel_weixin_account_tokens` 写入 `stale_at = NOW()`；其余非 `-14` 普通业务错误仅记单次投递失败，保持 `stale_at` 为空。
 2. **唯一真值与清除条件**：新代码仅从 `dalton_channel_weixin_account_tokens` 读取微信上下文令牌，`stale_at IS NOT NULL` 时直接返回 `weixin_context_token_stale`；**仅当收到首次登记、携带非空有效 `context_token` 且通过序号水位校验的新入站消息时**，才递增 `token_version` 并清除 `stale_at`（与 §1.3 激活条件完全一致），网页卡片、测试推送与执行记录三处同步展示中文引导。
 
 ---

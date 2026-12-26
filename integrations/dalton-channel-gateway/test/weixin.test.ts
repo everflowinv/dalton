@@ -2523,8 +2523,8 @@ describe("Batch B Round 2 — Lease Abort, Pre-Lease 503, Retryable/Unknown, Sel
     expect(staleHandlerCalls).toBe(1);
   });
 
-  it("Decision #3: defaults CONTEXT_TOKEN_STALE_ERRCODES to empty and only reports mark_context_token_stale for explicitly configured codes", async () => {
-    expect(CONTEXT_TOKEN_STALE_ERRCODES).toEqual([]);
+  it("Decision #3: reports -2 by default and otherwise only reports mark_context_token_stale for explicitly configured codes", async () => {
+    expect(CONTEXT_TOKEN_STALE_ERRCODES).toEqual([-2]);
 
     const backend = createMockBackend();
     vi.mocked(backend.reconcileWeixinAccounts).mockResolvedValue({
@@ -2565,6 +2565,46 @@ describe("Batch B Round 2 — Lease Abort, Pre-Lease 503, Retryable/Unknown, Sel
       expect(backend.updateWeixinAccountStatus).not.toHaveBeenCalled();
     } finally {
       await defaultAdapter.stop();
+    }
+
+    // Live expiry reply: ret=-2, with errcode 0 or absent
+    for (const reply of [{ ret: -2, errcode: 0 }, { ret: -2 }]) {
+      vi.mocked(backend.updateWeixinAccountStatus).mockClear();
+      const liveAdapter = new WeixinChannelAdapter({
+        backend,
+        leaseManager: staleTestLease,
+        allowedApiDomains: ["ilinkai.weixin.qq.com"],
+        checkResolvedIps: false,
+        fetchImpl: async () => makeJsonResponse(reply),
+      });
+      await liveAdapter.start();
+      try {
+        await expect(
+          liveAdapter.sendTextChunk({
+            targetAddress: "weixin:@me",
+            recipientPlatformUserId: "wx_alice",
+            text: "hello",
+            chunkIndex: 0,
+            totalChunks: 1,
+            weixinPreflight: makePreflightAllow({ weixin_context_token_version: 9 }),
+          }),
+        ).rejects.toMatchObject({
+          outcome: "failed",
+          code: "not_allowed",
+          retryable: false,
+          denyCode: "weixin_context_token_stale",
+        });
+        expect(backend.updateWeixinAccountStatus).toHaveBeenCalledWith(
+          "00000000-0000-4000-8000-000000000001",
+          expect.objectContaining({
+            action: "mark_context_token_stale",
+            error_code: "-2",
+            expected_token_version: 9,
+          }),
+        );
+      } finally {
+        await liveAdapter.stop();
+      }
     }
 
     // Explicit allowlist triggers mark_context_token_stale with string error_code and expected_token_version
