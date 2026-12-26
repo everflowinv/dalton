@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import re
 from typing import Any
 from unittest.mock import create_autospec
 from uuid import uuid4
@@ -2409,7 +2410,6 @@ async def test_preflight_send_blocks_midstream_unbind_disable_rescan_and_switch_
 @pytest.mark.asyncio
 async def test_context_token_version_cas_stale_errcodes_and_secret_redaction(
     wx_env: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify CONTEXT_TOKEN_STALE_ERRCODES whitelist, token_version CAS, inbound recovery, and redact_weixin_secrets."""
     store: InMemoryWeixinMultiAccountStore = wx_env["store"]
@@ -2463,14 +2463,13 @@ async def test_context_token_version_cas_stale_errcodes_and_secret_redaction(
     assert store.account_tokens[(aid, 1, "wx_alice@im.wechat")]["stale_at"] is None
 
     # Whitelisted errcode with OLD token_version=1 returns version_mismatch and keeps v2 fresh
-    monkeypatch.setattr(wx_db, "CONTEXT_TOKEN_STALE_ERRCODES", frozenset({"-999"}))
     r_old_ver = await wx_db.update_weixin_account_status(
         account_id=aid,
         gateway_epoch=1,
         action="mark_context_token_stale",
         expected_bot_generation=1,
         expected_ilink_bot_id="bot-a@im.wechat",
-        error_code="-999",
+        error_code="-2",
         recipient_platform_user_id="wx_alice@im.wechat",
         expected_token_version=1,
     )
@@ -2484,7 +2483,7 @@ async def test_context_token_version_cas_stale_errcodes_and_secret_redaction(
         action="mark_context_token_stale",
         expected_bot_generation=1,
         expected_ilink_bot_id="bot-a@im.wechat",
-        error_code="-999",
+        error_code="-2",
         recipient_platform_user_id="wx_alice@im.wechat",
         expected_token_version=2,
     )
@@ -8686,3 +8685,14 @@ async def test_web_channel_bindings_exposes_weixin_platform_user_id(
 
     resp = await ch_router_mod.web_get_bindings_endpoint(user_id="u-alice")
     assert resp["bindings"]["weixin"]["platform_user_id"] == "wx_alice_01"
+
+
+def test_stale_context_token_codes_match_gateway() -> None:
+    source = (
+        Path(__file__).resolve().parents[3]
+        / "integrations/dalton-channel-gateway/src/channels/weixin/index.ts"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"CONTEXT_TOKEN_STALE_ERRCODES: readonly number\[\] = \[([^\]]*)\]", source)
+    assert match is not None
+    gateway_codes = {code.strip() for code in match.group(1).split(",") if code.strip()}
+    assert gateway_codes == wx_db.CONTEXT_TOKEN_STALE_ERRCODES

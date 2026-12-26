@@ -90,7 +90,7 @@ export interface WeixinSendContext {
   /** Synchronous lease check invoked after DNS resolution and immediately before HTTP dispatch (Round 3 Decision #1). */
   assertLeaseValid?: () => void;
   onSessionExpired?: (err: WeixinApiError) => Promise<void> | void;
-  onBusinessError?: (err: WeixinApiError) => Promise<void> | void;
+  onBusinessError?: (err: WeixinApiError) => Promise<boolean>;
   /** Account that owned the CDN upload. Checked again before sendmessage. */
   uploadedBy?: WeixinUploadedAccount;
   /**
@@ -121,7 +121,7 @@ function isUncertainDispatchedResult(err: WeixinApiError): boolean {
 async function classifyAndThrowSendMessageError(
   err: unknown,
   onSessionExpired?: (err: WeixinApiError) => Promise<void> | void,
-  onBusinessError?: (err: WeixinApiError) => Promise<void> | void,
+  onBusinessError?: (err: WeixinApiError) => Promise<boolean>,
 ): Promise<never> {
   if (isStaleGatewayEpochError(err)) {
     throw err;
@@ -156,7 +156,17 @@ async function classifyAndThrowSendMessageError(
       });
     }
     if (err.kind === "business_error") {
-      await onBusinessError?.(err);
+      if (await onBusinessError?.(err)) {
+        throw new ChannelDeliveryError(
+          "Weixin only delivers for about a day after the recipient's last message; ask them to send the bot any message, then resend.",
+          {
+            outcome: "failed",
+            code: "not_allowed",
+            retryable: false,
+            denyCode: "weixin_context_token_stale",
+          },
+        );
+      }
       throw new ChannelDeliveryError(err.message, {
         outcome: "failed",
         code: "unavailable",

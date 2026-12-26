@@ -77,8 +77,8 @@ DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com"
 DEFAULT_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
 DALTON_CHANNEL_NAMESPACE = UUID("5c8b6e20-8a1f-4e92-b52c-1d9a40c80001")
 
-# Initialized empty per §5.2 until live iLink stale context_token errcodes are confirmed.
-CONTEXT_TOKEN_STALE_ERRCODES: frozenset[str] = frozenset()
+# Confirmed on live iLink (§5.2); keep equal to the gateway's CONTEXT_TOKEN_STALE_ERRCODES.
+CONTEXT_TOKEN_STALE_ERRCODES: frozenset[str] = frozenset({"-2"})
 
 CONFIRMED_RESULT_WHITELIST: tuple[str, ...] = (
     "account_id",

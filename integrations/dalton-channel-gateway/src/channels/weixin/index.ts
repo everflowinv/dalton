@@ -96,11 +96,11 @@ export const WEIXIN_DEFAULT_RATE_LIMIT_COOLDOWN_MS = 20_000;
 
 /**
  * Allowlist of iLink business error codes confirmed to mean `context_token`
- * expired / invalid (§5.2, Decision #3). Intentionally empty until verified
- * against live iLink traffic (§7.4 #6); unknown errors only fail the current
- * delivery without poisoning valid tokens.
+ * expired / invalid (§5.2, Decision #3). `-2` is what live iLink returns once the
+ * recipient has not messaged the bot for about a day; it clears on their next
+ * message. Unknown errors only fail the current delivery.
  */
-export const CONTEXT_TOKEN_STALE_ERRCODES: readonly number[] = [];
+export const CONTEXT_TOKEN_STALE_ERRCODES: readonly number[] = [-2];
 export const WEIXIN_STALE_CONTEXT_TOKEN_ERRCODES = CONTEXT_TOKEN_STALE_ERRCODES;
 
 const MAX_CACHED_TYPING_TICKETS = 2_000;
@@ -1851,12 +1851,13 @@ export class WeixinChannelAdapter implements ChannelAdapter {
   private async maybeMarkContextTokenStale(
     preflight: WeixinPreflightAuthorizedData,
     err: WeixinApiError,
-  ): Promise<void> {
-    if (!this.backend) return;
-    const code = err.errcode ?? err.ret;
+  ): Promise<boolean> {
+    // iLink may send `errcode: 0` next to a failing `ret`.
+    const code = err.errcode || err.ret;
     if (typeof code !== "number" || !this.staleContextTokenCodes.has(code)) {
-      return;
+      return false;
     }
+    if (!this.backend) return true;
     try {
       const statusRes = await this.backend.updateWeixinAccountStatus(
         preflight.account_id,
@@ -1879,6 +1880,7 @@ export class WeixinChannelAdapter implements ChannelAdapter {
         throw statusErr;
       }
     }
+    return true;
   }
 
   /**
@@ -2581,9 +2583,7 @@ export class WeixinChannelAdapter implements ChannelAdapter {
             );
           },
           onBusinessError: creds.preflight
-            ? async (err) => {
-                await this.maybeMarkContextTokenStale(creds.preflight!, err);
-              }
+            ? (err) => this.maybeMarkContextTokenStale(creds.preflight!, err)
             : undefined,
         },
         options.text,
@@ -2648,9 +2648,7 @@ export class WeixinChannelAdapter implements ChannelAdapter {
             );
           },
           onBusinessError: creds.preflight
-            ? async (err) => {
-                await this.maybeMarkContextTokenStale(creds.preflight!, err);
-              }
+            ? (err) => this.maybeMarkContextTokenStale(creds.preflight!, err)
             : undefined,
           uploadedBy: {
             accountId: creds.accountId,
