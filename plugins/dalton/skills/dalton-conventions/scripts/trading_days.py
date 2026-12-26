@@ -404,7 +404,11 @@ def trading_days_in_range(
     get_exchange_calendar: Callable[[str], Any] | None = None,
     holidays_path: str | Path | None = None,
 ) -> list[str]:
-    """Return ISO dates of exchange trading sessions strictly after ``start_day`` up to and including ``end_day``."""
+    """Return ISO dates of exchange trading sessions strictly after ``start_day`` up to and including ``end_day``.
+
+    Without ``exchange_calendars`` installed, US dates come from the stdlib NYSE holiday schedule
+    (regular holidays); CN/HK raise ``CalendarLookupError`` because their stdlib tables are partial.
+    """
     d0 = date.fromisoformat(start_day) if isinstance(start_day, str) else start_day
     d1 = date.fromisoformat(end_day) if isinstance(end_day, str) else end_day
     if d1 <= d0:
@@ -422,6 +426,12 @@ def trading_days_in_range(
             out = [ds for ds in out if ds not in extra]
         return out
     except Exception as exc:
+        if isinstance(exc, ImportError) and market == "us":
+            return [
+                cand.isoformat()
+                for cand in (d0 + timedelta(days=n) for n in range(1, (d1 - d0).days + 1))
+                if cand.isoformat() not in extra and is_trading_day_stdlib(cand, cal_name)
+            ]
         if _is_calendar_out_of_bounds(exc):
             logger.warning(
                 "交易所日历 %s 枚举交易日区间 (%s, %s] 越界，按工作日与休市补充表兜底: %s",

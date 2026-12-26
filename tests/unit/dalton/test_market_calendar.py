@@ -613,3 +613,23 @@ def test_non_mapped_exchange_xlon_falls_back_to_weekdays_without_exchange_calend
     assert payload["ok"] is True
     assert payload["trading_date"] == "2026-10-27"
     assert payload["calendar_backend"] == "stdlib_weekday"
+
+
+def test_range_without_exchange_calendars_matches_nyse_and_rejects_cn_hk(monkeypatch) -> None:
+    """Sandboxes built before the package was added still get US sessions; CN/HK stay strict."""
+    import sys
+
+    from src.dalton.report_skills import load_skill_module
+
+    start, end = date(2025, 12, 31), date(2027, 6, 30)
+    expected = market_calendar.trading_days_in_range("us", start, end)
+    assert "2026-11-27" in expected and "2026-12-25" not in expected
+
+    conventions_dir = Path(__file__).resolve().parents[3] / "plugins/dalton/skills/dalton-conventions"
+    shared_td = load_skill_module("scripts/trading_days.py", skill_dir=conventions_dir)
+    monkeypatch.setitem(sys.modules, "exchange_calendars", None)
+    shared_td._get_exchange_calendar.cache_clear()
+    assert shared_td.trading_days_in_range("us", start, end) == expected
+    for market in ("cn", "hk"):
+        with pytest.raises(shared_td.CalendarLookupError):
+            shared_td.trading_days_in_range(market, start, end)
