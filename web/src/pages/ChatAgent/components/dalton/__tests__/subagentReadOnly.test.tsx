@@ -38,6 +38,8 @@ vi.mock('@/hooks/useAllModels', () => ({
   }),
 }));
 
+const noRuns = async () => undefined;
+
 function makeRunningAgent(): AgentInfo {
   const pendingInstruction: SubagentMessage = {
     id: 'sub-msg-1',
@@ -58,6 +60,7 @@ function makeRunningAgent(): AgentInfo {
     type: 'research',
     status: 'active',
     isActive: true,
+    deferred: false,
     toolCalls: 0,
     tokenUsage: ZERO_USAGE,
     currentTool: '',
@@ -83,6 +86,7 @@ describe('subagent panel read-only gating (#1011)', () => {
         threadId: 'thread-1',
         navigation: {},
         sendInstruction,
+        readRuns: noRuns,
         readOnly: true,
         allowFiles: true,
       },
@@ -103,6 +107,7 @@ describe('subagent panel read-only gating (#1011)', () => {
           threadId: 'thread-1',
           navigation: {},
           sendInstruction,
+          readRuns: noRuns,
           readOnly: false,
           allowFiles: false,
         },
@@ -121,6 +126,7 @@ describe('subagent panel read-only gating (#1011)', () => {
         threadId="thread-1"
         navigation={{}}
         live={true}
+        readRuns={noRuns}
         readOnly={true}
         allowFiles={true}
       />,
@@ -137,6 +143,7 @@ describe('subagent panel read-only gating (#1011)', () => {
           threadId="thread-1"
           navigation={{}}
           live={true}
+          readRuns={noRuns}
           readOnly={false}
           allowFiles={false}
         />

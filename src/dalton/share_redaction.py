@@ -26,6 +26,7 @@ from markdown_it.token import Token
 from psycopg.rows import dict_row
 
 from src.dalton.storage_key_prefixes import ALL_STORAGE_KEY_ROOTS
+from src.llms.reply_end import EARLY_ENDS
 from src.server.contracts.conversation_messages import (
     CONVERSATION_MESSAGE,
     MESSAGE_TOOL,
@@ -3654,6 +3655,7 @@ class StrictNoFilesShareRedactor:
                         sanitized_posts.append(sanitized_part)
                 sanitized_text = "\n\n".join(sanitized_posts)
                 chunk_id = f"redacted-{turn_index}-{cycle_idx}"
+                finish = "stop"
             else:
                 selected_chunks, widgets = self._select_cycle_final_output(cycle_body)
 
@@ -3668,13 +3670,21 @@ class StrictNoFilesShareRedactor:
                     (selected_chunks[-1].get("id") if selected_chunks else None)
                     or f"redacted-{turn_index}-{cycle_idx}"
                 )
-            if sanitized_text:
+                # How the last reply ended is told even when it said nothing.
+                last_kind, last = next(
+                    (e for e in reversed(cycle_body) if e[0] in ("message_chunk", "tool_boundary", "tool_calls")),
+                    ("", {}),
+                )
+                finish = last.get("finish_reason") if last_kind == "message_chunk" else None
+                finish = finish if finish in EARLY_ENDS else "stop"
+            if sanitized_text or finish != "stop":
                 yield {
                     "event": "message_chunk",
                     "data": self._build_assistant_chunk(
                         turn_index=turn_index,
                         chunk_id=chunk_id,
                         content=sanitized_text,
+                        finish_reason=finish,
                     ),
                 }
                 emitted_assistant_text = True
@@ -3835,12 +3845,12 @@ class StrictNoFilesShareRedactor:
         selected = [
             p
             for idx, p in text_positions
-            if idx > last_tool_pos and p.get("finish_reason") in ("stop", None, "")
+            if idx > last_tool_pos and p.get("finish_reason") in ("stop", None, "", *EARLY_ENDS)
         ]
         return selected, widgets
 
     def _build_assistant_chunk(
-        self, *, turn_index: Any, chunk_id: str, content: str
+        self, *, turn_index: Any, chunk_id: str, content: str, finish_reason: str = "stop"
     ) -> dict[str, Any]:
         return {
             "thread_id": self._thread_id,
@@ -3850,7 +3860,7 @@ class StrictNoFilesShareRedactor:
             "role": "assistant",
             "content": content,
             "content_type": "text",
-            "finish_reason": "stop",
+            "finish_reason": finish_reason,
             "phase": "final_answer",
         }
 
@@ -4346,6 +4356,16 @@ def _redact_rich_part_items(
     return out
 
 
+def _public_replay_stream(request: Any, frames: Any, *, headers: Mapping[str, str]) -> Any:
+    """Upstream's compressed replay response; ``request`` is None for a reader in process."""
+    from fastapi import Request
+
+    from src.server.utils.replay_response import replay_response
+
+    request = request or Request({"type": "http", "headers": []})
+    return replay_response(request, frames, source="public", headers=headers)
+
+
 async def _build_borrowed_fork_public_replay(
     *,
     share_token: str,
@@ -4356,12 +4376,11 @@ async def _build_borrowed_fork_public_replay(
     eff: EffectiveSharePermissions,
     before_turn: int | None,
     budget: Any,
-    observe_replay_stream_fn: Any,
+    request: Any,
     shared_user_message_fn: Any,
     share_redaction_cls: Any,
 ) -> Any:
     """Public replay orchestrator for a snapshot fork that borrows earlier turns from ancestors."""
-    from fastapi.responses import StreamingResponse
 
     from src.dalton.share_media import (
         resolve_thread_media_bindings,
@@ -4563,9 +4582,9 @@ async def _build_borrowed_fork_public_replay(
         seq += 1
         yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps({'thread_id': thread_id}, default=str)}\n\n"
 
-    return StreamingResponse(
-        observe_replay_stream_fn(borrowed_event_generator(), source="public"),
-        media_type="text/event-stream",
+    return _public_replay_stream(
+        request,
+        borrowed_event_generator(),
         headers=headers,
     )
 
@@ -4577,13 +4596,12 @@ async def build_public_replay_response(
     viewer_id: str | None = None,
     get_shared_thread_fn: Any = None,
     get_replay_thread_data_fn: Any = None,
-    observe_replay_stream_fn: Any = None,
+    request: Any = None,
     shared_user_message_fn: Any = None,
     share_redaction_cls: Any = None,
 ) -> Any:
     """Full AU1 public replay SSE orchestrator (thin-hook target for ``public.py``)."""
     from fastapi import HTTPException
-    from fastapi.responses import StreamingResponse
 
     from src.dalton.share_media import (
         resolve_thread_media_bindings,
@@ -4598,9 +4616,6 @@ async def build_public_replay_response(
     get_shared_thread_fn = get_shared_thread_fn or public_app.get_shared_thread
     get_replay_thread_data_fn = (
         get_replay_thread_data_fn or public_app.get_replay_thread_data
-    )
-    observe_replay_stream_fn = (
-        observe_replay_stream_fn or public_app.observe_replay_stream
     )
     shared_user_message_fn = (
         shared_user_message_fn or public_app._shared_user_message
@@ -4643,7 +4658,7 @@ async def build_public_replay_response(
                 eff=eff,
                 before_turn=before_turn,
                 budget=budget,
-                observe_replay_stream_fn=observe_replay_stream_fn,
+                request=request,
                 shared_user_message_fn=shared_user_message_fn,
                 share_redaction_cls=share_redaction_cls,
             )
@@ -4707,9 +4722,9 @@ async def build_public_replay_response(
             seq += 1
             yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps({'thread_id': thread_id}, default=str)}\n\n"
 
-        return StreamingResponse(
-            observe_replay_stream_fn(strict_event_generator(), source="public"),
-            media_type="text/event-stream",
+        return _public_replay_stream(
+            request,
+            strict_event_generator(),
             headers={
                 "Cache-Control": "no-store",
                 "Clear-Site-Data": '"cache"',
@@ -4763,8 +4778,8 @@ async def build_public_replay_response(
         seq += 1
         yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps({'thread_id': thread_id}, default=str)}\n\n"
 
-    return StreamingResponse(
-        observe_replay_stream_fn(event_generator(), source="public"),
-        media_type="text/event-stream",
+    return _public_replay_stream(
+        request,
+        event_generator(),
         headers=no_store_headers,
     )

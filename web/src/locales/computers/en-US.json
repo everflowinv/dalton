@@ -314,7 +314,7 @@
       "stop": "Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.",
       "folderPrompts": "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
       "previewNotice": "Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.",
-      "acknowledge": "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
+      "acknowledge": "I understand {{brand}} Agent can run commands and change files on this Mac as {{account}}.",
       "turningOn": "Turning on remote control…",
       "connecting": "Connecting this Mac…",
       "needsApproval": "macOS needs your OK. In System Settings, under General, Login Items, allow {{brand}} in the background, then continue.",
@@ -415,6 +415,13 @@
     "tierAutomatic": "Automatic (follows your plan)",
     "removeRefused": {
       "published_reports": "A workspace on this computer has published reports and can only be archived, not deleted."
+    },
+    "runtimeNote": {
+      "packages": "A Python update is on hold because it couldn't bring along {{packages}}.",
+      "space": "A Python update is on hold because this computer doesn't have enough free space.",
+      "other": "A Python update didn't finish.",
+      "next": "This computer keeps running on the environment it had. We'll try again the next time it starts, at most once a day. To try now, repair the installation.",
+      "tried": "Last tried {{time}}."
     }
   },
   "homePlacement": {

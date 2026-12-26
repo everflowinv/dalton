@@ -254,6 +254,7 @@
 | `DALTON_HEAVY_SUBPROCESS_LIMIT` | `src/dalton/heavy_compute.py` | 后端重型文档解析子进程并发信号量上限 | `src/dalton/heavy_compute.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `src/observability/otel.py` | OpenTelemetry 链路追踪上报接收地址 | `src/observability/otel.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `src/observability/otel.py` | OpenTelemetry 导出传输协议（`grpc` 或 `http/protobuf`） | `src/observability/otel.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
+| `OTEL_SDK_DISABLED` | `src/observability/otel.py` | 设为 `true` 时关闭全部 OpenTelemetry 上报 | `src/observability/otel.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `OTEL_SERVICE_NAME` | `src/observability/otel.py` | OpenTelemetry 上报服务标识名 | `src/observability/otel.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `OBSERVABILITY_HASH_IDS` | `src/observability/tracing.py` | 是否在遥测标签中对用户 ID 执行单向哈希脱敏 | `src/observability/tracing.py` | 启动一次 | 重建 `backend` 容器 | 选填 |
 | `SSL_CERT_FILE` | `src/server/app/setup.py` | 企业私有根证书路径（供 Python 出站客户端信任自签网关） | `src/server/app/setup.py`, `httpx` | 启动一次 | 重建 `backend` 容器 | 选填 |

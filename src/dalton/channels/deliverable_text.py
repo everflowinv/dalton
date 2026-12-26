@@ -37,6 +37,7 @@ from harness.agent.middleware.image_capture import (
 from harness.agent.middleware.plan_close_out import is_close_out_reply
 from src.dalton.history_phase import split_content_blocks_by_phase
 from src.dalton.thinking_leak import visible_assistant_text
+from src.llms.reply_end import noted_text, replies, unfinished_call
 from src.server.contracts.conversation_messages import MESSAGE_TOOL, marks_post
 
 #: Stamped on superseded non-continuation retry attempts kept in injected history.
@@ -116,6 +117,11 @@ def _extract_ai_message_deliverable_text(
         if merged_map:
             cleaned = resolve_image_paths(cleaned, merged_map)
     return cleaned
+
+
+def continues_claude_code_reply(before: Any, msg: Any) -> bool:
+    """Whether ``msg`` is Claude Code going on from ``before``, cut at its output limit."""
+    return isinstance(before, AIMessage) and len(next(replies([before, msg]), ())) > 1
 
 
 def _is_retried_attempt(msg: Any) -> bool:
@@ -203,10 +209,13 @@ def extract_deliverable_text_from_messages(
     active_parts: list[str] = []
     active_chain_ids: set[str] = set()
     active_msg_id: str | None = None
+    active_msg: AIMessage | None = None
     saw_business_tool_call = False
 
     for msg in live_messages:
         if not isinstance(msg, AIMessage):
+            # Only the very next message can be Claude Code going on by itself.
+            active_msg = None
             continue
         kwargs = getattr(msg, "additional_kwargs", None) or {}
         if is_close_out_reply(msg):
@@ -218,6 +227,7 @@ def extract_deliverable_text_from_messages(
             active_parts.clear()
             active_chain_ids.clear()
             active_msg_id = None
+            active_msg = None
             continue
 
         text = _extract_ai_message_deliverable_text(
@@ -233,7 +243,10 @@ def extract_deliverable_text_from_messages(
         raw_cont = kwargs.get(CONTINUED_FROM_KWARG)
         continued_from = raw_cont if isinstance(raw_cont, str) and raw_cont else None
 
-        if continued_from and continued_from in active_chain_ids:
+        # A reply stored before the link was stamped is still told by upstream's rule.
+        if (continued_from and continued_from in active_chain_ids) or continues_claude_code_reply(
+            active_msg, msg
+        ):
             active_parts.append(text)
             if msg_id:
                 active_chain_ids.add(msg_id)
@@ -244,6 +257,7 @@ def extract_deliverable_text_from_messages(
             active_parts = [text]
             active_chain_ids = {msg_id} if msg_id else set()
             active_msg_id = msg_id
+        active_msg = msg
 
     combined = "".join(active_parts)
     if not combined.strip():
@@ -253,6 +267,25 @@ def extract_deliverable_text_from_messages(
     return DeliverableExtractionResult(
         text=combined, saw_business_tool_call=saw_business_tool_call
     )
+
+
+def automation_result_text(
+    messages: Sequence[Any],
+    *,
+    sent: Any,
+    image_url_map: Mapping[str, str] | None = None,
+) -> str:
+    """A run's final text, under a note when its last reply stopped short. With no
+    words of its own, what a tool did is the result, and the note stays off it."""
+    text = extract_deliverable_text_from_messages(
+        messages, resolve_images=True, image_url_map=image_url_map
+    ).text
+    own = [m for m in messages if isinstance(m, AIMessage) and not is_close_out_reply(m)]
+    ran_tool = any(unfinished_call(m, c["id"]) is None for m in own for c in m.tool_calls)
+    if not text and (sent or ran_tool):
+        return ""
+    ended = next((r[-1] for r in replies(messages) if not is_close_out_reply(r[-1])), None)
+    return noted_text(ended, text) if ended else text
 
 
 def _extract_discarded_ids(data: Mapping[str, Any]) -> set[str]:

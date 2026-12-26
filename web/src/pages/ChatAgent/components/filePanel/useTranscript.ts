@@ -16,6 +16,8 @@ export interface Conversation {
   threadId?: string;
   navigation: MessageActions;
   sendInstruction: (text: string, agentId: string) => Promise<void>;
+  /** Reads the runs replay left out of a task (`useDeferredRuns`). */
+  readRuns: (agentId: string) => Promise<unknown>;
   // DALTON-HOOK(team-sharing): read-only state for colleague/foreign threads in subagent panel tabs
   readOnly?: boolean;
   allowFiles?: boolean;

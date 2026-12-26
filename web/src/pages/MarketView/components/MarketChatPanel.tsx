@@ -52,6 +52,9 @@ import { RetiredModelNotice } from '../../ChatAgent/components/chatView/RetiredM
 import { useComposerNotices } from '../../ChatAgent/components/chatView/useComposerNotices';
 import { useNextSummary } from '../../ChatAgent/hooks/useNextSummaryHint';
 import { DispatchStatusProvider } from '../../ChatAgent/hooks/useAnalystDispatchStatus';
+import { OlderHistoryRow } from '../../ChatAgent/components/chatView/OlderHistoryRow';
+import { useHistoryBackfill } from '../../ChatAgent/components/chatView/useHistoryBackfill';
+import { HistoryFloor } from '../../ChatAgent/components/chatView/HistoryFloor';
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 // DALTON-HOOK(team-sharing): read-only access check for the seen cursor
@@ -504,6 +507,13 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
   const showTranscript = messages.length > 0 || isLoading || isLoadingHistory;
   const follow = useStreamFollow(messagesContainer, transcript, { live: isLoading, loading: isLoadingHistory });
+  // A thread opens on its newest turns: the rest of a page goes in behind
+  // them, and older ones as the reader scrolls up.
+  const { holdPlace } = follow;
+  const { snapshot: olderHistory, load: loadOlderHistory, backfill } = chat.olderHistory;
+  const getScrollRoot = useCallback(() => messagesContainer, [messagesContainer]);
+  const transcriptReady = !hidden && !!messagesContainer && !isLoadingHistory;
+  useHistoryBackfill({ snapshot: olderHistory, ready: transcriptReady, backfill, place: holdPlace });
   // What the next send summarizes first, which every turn the reader starts carries.
   const { summary: summaryHint, starters: summarized } = useNextSummary(chat);
   const notices = useComposerNotices({
@@ -925,33 +935,41 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             )}
           </div>
         ) : (
-          <div ref={setTranscript} style={{ padding: '16px 24px', maxWidth: '100%' }}>
-            <ChartSurfaceContext value={chartSurface}>
-              <SubagentTelemetryContext value={subagentTelemetry}>
-                <MessageActionsProvider actions={messageActions}>
-                  <DispatchStatusProvider>
-                    <SharedThreadContext value={sharedThreadView}> {/* DALTON-HOOK(multi-sender) */}
-                      <LiveMessageList
-                        store={liveMessages}
-                        isLoading={isLoading}
-                        isLoadingHistory={isLoadingHistory}
-                        feedbackByTurn={feedbackByTurn}
-                        dispatcherContext={dispatcherContext}
-                      />
-                    </SharedThreadContext>
-                  </DispatchStatusProvider>
-                </MessageActionsProvider>
-                <ThreadMessageContext value={threadMessage}>
-                  {publishDialog}
-                </ThreadMessageContext>
-              </SubagentTelemetryContext>
-            </ChartSurfaceContext>
-            {messageError && (
-              <div style={{ margin: '8px 0' }}>
-                <ErrorBanner error={messageError} reportThreadId={realThreadId} />
-              </div>
-            )}
-          </div>
+          <HistoryFloor history={olderHistory}>
+            <div ref={setTranscript} style={{ padding: '16px 24px', maxWidth: '100%' }}>
+              <OlderHistoryRow
+                getRoot={getScrollRoot}
+                status={olderHistory.status}
+                canLoad={transcriptReady && olderHistory.status === 'idle'}
+                onLoad={() => void loadOlderHistory(holdPlace)}
+              />
+              <ChartSurfaceContext value={chartSurface}>
+                <SubagentTelemetryContext value={subagentTelemetry}>
+                  <MessageActionsProvider actions={messageActions}>
+                    <DispatchStatusProvider>
+                      <SharedThreadContext value={sharedThreadView}> {/* DALTON-HOOK(multi-sender) */}
+                        <LiveMessageList
+                          store={liveMessages}
+                          isLoading={isLoading}
+                          isLoadingHistory={isLoadingHistory}
+                          feedbackByTurn={feedbackByTurn}
+                          dispatcherContext={dispatcherContext}
+                        />
+                      </SharedThreadContext>
+                    </DispatchStatusProvider>
+                  </MessageActionsProvider>
+                  <ThreadMessageContext value={threadMessage}>
+                    {publishDialog}
+                  </ThreadMessageContext>
+                </SubagentTelemetryContext>
+              </ChartSurfaceContext>
+              {messageError && (
+                <div style={{ margin: '8px 0' }}>
+                  <ErrorBanner error={messageError} reportThreadId={realThreadId} />
+                </div>
+              )}
+            </div>
+          </HistoryFloor>
         )}
       </div>
 

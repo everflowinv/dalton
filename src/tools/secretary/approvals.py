@@ -20,7 +20,7 @@ from harness.agent.middleware.preapproval import (
     PreapprovedCallsState,
     preapproved,  # noqa: F401
 )
-from harness.agent.pending_calls import pending_calls
+from harness.agent.pending_calls import runnable_calls
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 
 logger = logging.getLogger(__name__)
@@ -719,7 +719,7 @@ class StandingApprovalMiddleware(PreapprovalMiddleware):
     async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         if not self._user_id:
             return None
-        _, calls = pending_calls(state.get("messages") or [])
+        _, calls = runnable_calls(state.get("messages") or [])
         wanted = {
             call["id"]: needed
             for call in calls

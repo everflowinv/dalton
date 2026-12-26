@@ -30,11 +30,11 @@ Endpoints:
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response  # DALTON-HOOK(external-share-guard)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response  # DALTON-HOOK(external-share-guard)
 from pydantic import BaseModel
 
 from src.dalton.share_media import NoStorePublicAPIRoute  # DALTON-HOOK(share-redaction)
-from src.observability import observe_replay_stream  # noqa: F401
+from src.observability import observe_replay_build
 from src.packs import load_packs
 
 from src.server.app.share_access import (  # DALTON-HOOK(monitors): enforce admin file access on shared threads
@@ -441,6 +441,7 @@ async def _shared_thread_for(
 
 @router.get("/shared/{share_token}/replay")
 async def replay_shared_thread(
+    request: Request,
     share_token: str,
     before_turn: int | None = Query(None, ge=0),
     # DALTON-HOOK(external-share-guard): resolve active viewer session so organization replay cannot rely solely on URL grants
@@ -451,9 +452,10 @@ async def replay_shared_thread(
     from src.dalton.share_redaction import build_public_replay_response
 
     viewer_id = page_viewer.user_id if isinstance(page_viewer, Viewer) else None
-    return await build_public_replay_response(
-        share_token, before_turn=before_turn, viewer_id=viewer_id
-    )
+    with observe_replay_build(source="public", page="newest" if before_turn is None else "older"):
+        return await build_public_replay_response(
+            share_token, before_turn=before_turn, viewer_id=viewer_id, request=request
+        )
 
 
 def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dict[str, Any]:

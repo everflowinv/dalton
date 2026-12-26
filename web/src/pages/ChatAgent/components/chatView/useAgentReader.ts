@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { UseCardStateResult } from '../../hooks/useCardState';
 import type { SubagentHistorySnapshot } from '../../session/subagents/historyStore';
-import { countToolCalls } from '../../session/subagents/subagentMetrics';
+import { countTaskCalls } from '../../session/subagents/deferredRuns';
 import { shouldReadTaskReplay } from '../../session/subagents/subagentStatus';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
 import { resolveSubagentDisplayModel } from '../../utils/runModel'; // DALTON-HOOK(subagent-actual-model)
@@ -29,7 +29,7 @@ export function useAgentReader(
       latest, // DALTON-HOOK(subagent-upstream-failure)
       card?.finalModel as AgentInfo['model'] | undefined,
     );
-    return project(id, card, history?.[id], model);
+    return project(id, card, history?.[id], latest, model);
   }, [cards, history, runsOf, project]);
 }
 
@@ -42,22 +42,25 @@ function sameRunModel(a: AgentInfo['model'], b: AgentInfo['model']): boolean {
 }
 
 function createAgentProjector(worker: string) {
-  const cache = new WeakMap<object, { source: object; agent: AgentInfo }>();
-  return (id: string, card: CardData, entry: HistoryEntry | undefined, model: AgentInfo['model']) => {
+  const cache = new WeakMap<object, { source: object; run?: TaskRun; waiting?: HistoryEntry; agent: AgentInfo }>();
+  return (id: string, card: CardData, entry: HistoryEntry | undefined, run: TaskRun | undefined, model: AgentInfo['model']) => {
     // A close and the replay it describes can arrive in either order.
     // Invalidate on a new card or a new source of transcript content.
-    const source = entry && shouldReadTaskReplay(card) ? entry : card;
+    const source = entry && shouldReadTaskReplay(card, entry) ? entry : card;
     if (!source) return undefined;
     const key = card ?? source;
     const kept = cache.get(key);
-    if (kept?.source === source && sameRunModel(kept.agent.model, model)) return kept.agent;
+    // Its calls count beside a card's, and an older page can add to them.
+    const waiting = entry?.deferred ? entry : undefined;
+    if (kept?.source === source && kept.run === run && kept.waiting === waiting
+      && sameRunModel(kept.agent.model, model)) return kept.agent;
     const taskId = taskIdFromAgentId(id);
     const messages = (source.messages ?? []) as SubagentMessage[];
     const sameOutcome = !card || card.status === source.status;
     const errorType = card?.errorType ?? (sameOutcome ? source.errorType : undefined);
     const errorFrame = readSubagentErrorFrame(card?.errorFrame ?? (sameOutcome ? source.errorFrame : undefined)); // DALTON-HOOK(subagent-upstream-failure)
     const agent: AgentInfo = {
-      id, model, messages,
+      id, messages, model, deferred: !!waiting,
       name: card?.displayId || (taskId ? `Task-${taskId}` : worker),
       taskId: source.taskId || card?.agentId || id,
       description: typeof source.description === 'string' ? source.description : '',
@@ -67,14 +70,14 @@ function createAgentProjector(worker: string) {
       error: card?.error ?? (sameOutcome ? source.error : undefined),
       errorType: typeof errorType === 'string' ? errorType : undefined,
       ...(errorFrame ? { errorFrame } : {}), // DALTON-HOOK(subagent-upstream-failure)
-      toolCalls: countToolCalls(messages),
+      toolCalls: countTaskCalls(messages, entry, run),
       tokenUsage: source.tokenUsage ?? ZERO_USAGE,
       currentTool: card?.currentTool ?? source.currentTool ?? '',
       isActive: !!card && card.isActive !== false,
       ownerTaskId: source.ownerTaskId ?? card?.ownerTaskId,
       workflowRun: card?.workflowRun ?? source.workflowRun,
     };
-    cache.set(key, { source, agent });
+    cache.set(key, { source, run, waiting, agent });
     return agent;
   };
 }

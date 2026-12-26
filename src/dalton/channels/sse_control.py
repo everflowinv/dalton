@@ -655,13 +655,9 @@ class DaltonStreamControl:
                 segments, mixed_reasoning = split
                 leading_frames: list[Any] = []
                 if mixed_reasoning:
-                    if agent_name not in producer.reasoning_active:
-                        leading_frames.append(
-                            producer._build_reasoning_signal(
-                                agent_name, message_id, "start", is_compaction=is_compaction
-                            )
-                        )
-                        producer.reasoning_active.add(agent_name)
+                    leading_frames.extend(
+                        producer._open_thought(agent_name, message_id, is_compaction)
+                    )
                     leading_frames.append(
                         producer._build_sse_event(
                             chunk_event_type,
@@ -675,12 +671,7 @@ class DaltonStreamControl:
                             },
                         )
                     )
-                    leading_frames.append(
-                        producer._build_reasoning_signal(
-                            agent_name, message_id, "complete", is_compaction=is_compaction
-                        )
-                    )
-                    producer.reasoning_active.discard(agent_name)
+                    leading_frames.extend(producer._close_thought(agent_name))
                 if not segments:
                     return leading_frames, None, None, None
 

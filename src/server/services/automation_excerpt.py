@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage
 
 from src.config.cli import CLI_CALLS_KEY, RECORDED_CLI_NAMES
 from harness.agent.tools.plan import PLAN_TOOL_NAME
+from src.llms.reply_end import unfinished_call  # DALTON-HOOK(deliverable-text): the text comes from Dalton's extractor
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
@@ -128,6 +129,8 @@ def _result_sent(
             continue
         programs = message.response_metadata.get(CLI_CALLS_KEY)
         for call in reversed(message.tool_calls or []):
+            if unfinished_call(message, call.get("id")):
+                continue  # Refused with its text half written: it did nothing.
             name = call.get("name")
             recorded = programs.get(call.get("id")) if isinstance(programs, dict) else None
             if name in _NOT_WORK or _looks_up_targets(call, recorded):
@@ -173,7 +176,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     if turn is None:
         return RunAnswer()
     # DALTON-HOOK(deliverable-text): cache turn messages, load settled_run images/drew_nothing, and exclude retried attempts before upstream posted_in
-    from src.dalton.channels.deliverable_text import extract_deliverable_text_from_messages, prepare_automation_turn_messages, resolve_posted_message_images
+    from src.dalton.channels.deliverable_text import automation_result_text, prepare_automation_turn_messages, resolve_posted_message_images
     messages, image_url_map, drew_nothing = await prepare_automation_turn_messages(thread_id, run_id, turn.messages)
     if drew_nothing:
         sent = _result_sent(messages, ())
@@ -192,7 +195,5 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     sent = _result_sent(messages)
     # DALTON-HOOK(deliverable-text): delegate final deliverable text extraction (with replay_facts image map) to unified Dalton extractor;
     # the run's own final text is its result and the send is only the fallback (resolve_automation_final_text), unlike the docstring above.
-    extracted = extract_deliverable_text_from_messages(
-        messages, resolve_images=True, image_url_map=image_url_map
-    )
-    return RunAnswer(text=extracted.text or None, sent=sent[1] if sent else None)
+    text = automation_result_text(messages, sent=sent, image_url_map=image_url_map)
+    return RunAnswer(text=text or None, sent=sent[1] if sent else None)

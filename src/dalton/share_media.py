@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -2956,6 +2956,26 @@ def wrap_owner_live_sse_media(
     return _wrapped(), set_cookies
 
 
+def owner_media_rewriter(
+    request: Request | None, response: Response | None, rows: Any, *, thread_id: str, viewer_id: str
+) -> Callable[[Any, list[Any]], Awaitable[list[Any]]]:
+    """``prepare_owner_replay_media`` for a JSON route that reads several replay
+    pages: one session cookie on ``response`` signs the links of all of them."""
+    session = (
+        mint_oss_media_session_cookie(request, response)
+        if request is not None and response is not None
+        else None
+    )
+
+    async def rewrite(page: Any, lines: list[Any]) -> list[Any]:
+        lines, _cookies = await prepare_owner_replay_media(
+            None, rows, lines, thread_id=thread_id, viewer_id=viewer_id, page=page, oss_session=session
+        )
+        return lines
+
+    return rewrite
+
+
 async def prepare_owner_replay_media(
     request: Request | None,
     rows: Any,
@@ -2964,6 +2984,7 @@ async def prepare_owner_replay_media(
     thread_id: str,
     viewer_id: str,
     page: Any | None = None,
+    oss_session: tuple[str, str] | None = None,
 ) -> tuple[list[Any], list[str]]:
     """Mint ``dalton_oss_media_session`` cookie (when applicable) and rewrite owner media URLs.
 
@@ -2973,13 +2994,11 @@ async def prepare_owner_replay_media(
     attachments keep working links. Returns ``(rewritten_lines, set_cookie_headers)``.
     """
     set_cookies: list[str] = []
-    sid_hash, origin_hash = "", ""
     if request is not None:
         cookie_holder = Response()
         oss_session = mint_oss_media_session_cookie(request, cookie_holder)
-        if oss_session:
-            sid_hash, origin_hash = oss_session
         set_cookies = cookie_holder.headers.getlist("set-cookie")
+    sid_hash, origin_hash = oss_session or ("", "")
 
     parts = getattr(page, "parts", None) if page is not None else None
     has_borrowed_parts = bool(

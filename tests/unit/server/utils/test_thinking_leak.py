@@ -72,7 +72,7 @@ def test_a_final_reply_drops_only_an_opening_marker():
     assert visible_assistant_text(unclosed, followed_by_tool_call=True) == unclosed
     assert _text_events(AIMessage(content=body, id="ai-1")) == [body]
     assert _text_events(AIMessage(content=need, id="ai-1")) == [f"Answer {_TAG} done."]
-    assert _text_events(AIMessage(content=_NEED, id="ai-1")) == []
+    assert _text_events(AIMessage(content=_NEED, id="ai-1")) == [""]  # only how it ended
 
 
 def test_a_reasoning_block_is_not_treated_as_the_leak():

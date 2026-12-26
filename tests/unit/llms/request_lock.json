@@ -5,6 +5,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -180,6 +181,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -305,6 +307,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -490,6 +493,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -665,6 +669,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -790,6 +795,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -975,6 +981,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1134,7 +1141,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1150,6 +1157,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1275,6 +1283,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1443,7 +1452,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1460,6 +1469,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1619,7 +1629,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1635,6 +1645,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1760,6 +1771,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -1928,7 +1940,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1945,6 +1957,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2115,6 +2128,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2295,6 +2309,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2475,6 +2490,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2655,6 +2671,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -2835,6 +2852,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3009,6 +3027,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3183,6 +3202,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3357,6 +3377,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3531,6 +3552,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3706,6 +3728,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -3885,6 +3908,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4060,6 +4084,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4239,6 +4264,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4414,6 +4440,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4593,6 +4620,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4768,6 +4796,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -4947,6 +4976,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5126,6 +5156,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5302,6 +5333,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5484,6 +5516,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5661,6 +5694,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -5828,6 +5862,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6000,6 +6035,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6167,6 +6203,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6339,6 +6376,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6506,6 +6544,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6673,6 +6712,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -6845,6 +6885,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -7017,6 +7058,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -7189,6 +7231,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -7361,6 +7404,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",
@@ -7533,6 +7577,7 @@
    "middleware": [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",

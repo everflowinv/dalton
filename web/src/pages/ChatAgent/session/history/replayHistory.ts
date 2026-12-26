@@ -11,6 +11,7 @@
 
 import i18n from '@/i18n';
 import { isOnline } from '@/lib/network';
+import { threadOpening, threadReplayed } from '@/lib/threadOpenTiming';
 import type { AssistantMessage, ProvenanceRecord } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { replayThreadHistory } from '../../utils/api';
@@ -180,6 +181,7 @@ export async function loadConversationHistory(
     rt.lastEventIdRef.current = null;
 
     const threadIdToUse = rt.threadId;
+    const opening = olderPage ? null : threadOpening(threadIdToUse);
 
     // Track pairs being processed - use Map to handle multiple pairs
     const assistantMessagesByPair = new Map<number, string>(); // Map<turn_index, assistantMessageId>
@@ -240,6 +242,7 @@ export async function loadConversationHistory(
     // not render can be left to the page that holds the call.
     const seenToolCallIds = new Set<string>();
     const carryEvents: SSEEvent[] = [];
+    let complete = false;
     // The reply of the turn the replay is in, which a frame with no turn of
     // its own (an artifact, a notice) belongs to.
     const activeReplyId = (): string | null => (currentActivePairIndex !== null
@@ -287,9 +290,11 @@ export async function loadConversationHistory(
       // The newest page ends naming the thread's newest run, read before the
       // transcript it follows; a server that names none leaves forks unchecked.
       if (eventType === 'replay_done') {
+        complete = true;
         if ('latest_run_id' in event && rt.latestRunEpochRef.current === liveRunEpoch) {
           rt.latestRunIdRef.current = typeof event.latest_run_id === 'string' ? event.latest_run_id : null;
         }
+        threadReplayed(opening, _rawEvent.rebuild);
         return;
       }
 
@@ -803,6 +808,7 @@ export async function loadConversationHistory(
         handleHistoryToolCalls({
           assistantMessageId: currentAssistantMessageId,
           toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
+          earlyEnd: event.early_end,
           pairState,
           setMessages: setMessagesForHandlers,
           eventId: event._eventId as number | undefined,
@@ -897,9 +903,10 @@ export async function loadConversationHistory(
       // DALTON-HOOK(provenance-batch): an overtaken replay ends here, before it strips, stamps or reveals the newer transcript; the replay that overtook it owns the loading state
       if (deps.isCurrent && !deps.isCurrent()) return false;
       stripHistory();
-      // An older page that did not arrive whole is no page.
-      if (olderPage && result?.aborted) return false;
-      if (olderPage && result?.disconnected) throw new Error('History page interrupted');
+      // An older page that did not arrive whole is no page: the next one is
+      // asked for before it, and would leave the turns it missed out for good.
+      if (olderPage && (result?.aborted || deps.signal?.aborted)) return false;
+      if (olderPage && (result?.disconnected || !complete)) throw new Error('History page interrupted');
 
       // If there's still a pending interrupt after replay (no subsequent user_message
       // resolved it), store it in a ref. loadAndMaybeReconnect will decide whether to

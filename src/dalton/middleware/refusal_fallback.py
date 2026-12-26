@@ -16,6 +16,8 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+from src.llms.reply_end import finished
+
 logger = logging.getLogger(__name__)
 
 # User-facing notices when all retry attempts ended with a model safety refusal.
@@ -84,15 +86,22 @@ def refusal_notice_text(config: Mapping[str, Any] | None) -> str:
     return REFUSAL_NOTICE_CHANNEL if supports_slash_new(config) else REFUSAL_NOTICE_WEB
 
 
+def settled_metadata(message: Any) -> dict[str, Any]:
+    """``message``'s metadata for a reply of ours that says itself how it came out,
+    so nothing marks it as cut off or declined a second time."""
+    meta = finished(getattr(message, "response_metadata", None) or {})
+    meta.pop("prompt_feedback", None)
+    return meta
+
+
 def build_refusal_notice_response(response: Any, config: Mapping[str, Any] | None) -> Any:
     """Replace the response's reply with the user-facing safety-refusal notice."""
     last = response.result[0]
-    last_meta = dict(getattr(last, "response_metadata", None) or {})
     notice = AIMessage(
         content=refusal_notice_text(config),
         id=f"dalton-refusal-{uuid.uuid4().hex[:12]}",
         usage_metadata=getattr(last, "usage_metadata", None),
-        response_metadata=last_meta,
+        response_metadata=settled_metadata(last),
     )
     return dataclasses.replace(response, result=[notice])
 

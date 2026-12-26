@@ -43,7 +43,7 @@ export function createTranscriptStore(initial: TranscriptSource) {
       if (!agent || !actions) return source.replaying ? null : undefined;
       const kept = conversations.get(agent);
       if (kept && kept.navigation === actions.navigation && kept.threadId === actions.threadId
-        && kept.sendInstruction === actions.sendInstruction
+        && kept.sendInstruction === actions.sendInstruction && kept.readRuns === actions.readRuns
         // DALTON-HOOK(team-sharing): invalidate cached conversation snapshot when read-only flags change
         && kept.readOnly === actions.readOnly && kept.allowFiles === actions.allowFiles) return kept;
       const value = { agent, ...actions };

@@ -591,7 +591,14 @@ class _Run:
         """Wait for the records behind a step's messages to reach the store, or fail the turn."""
         if self.drift is not None:
             raise self.drift
-        await self._unless_crashed(self.store.arrived.wait(uuids, SETTLE_TIMEOUT_S))
+        try:
+            await self._unless_crashed(self.store.arrived.wait(uuids, SETTLE_TIMEOUT_S))
+        except SessionDrift:
+            # The CLI keeps no record of a reply it gave up on, such as one
+            # Claude declined twice: the query's own failure says why.
+            if self._pump.done():
+                await self.finish()
+            raise
         if self.drift is not None:
             raise self.drift
 
@@ -1457,6 +1464,8 @@ def build_claude_code_graph(
         # Code turn never passes through it.
         ai.response_metadata[CATALOG_MODEL_KEY] = turn.spec.catalog_model
         ai.response_metadata[CLAUDE_MESSAGE_ID] = message.id
+        from src.dalton.llm.near_empty_reply import link_claude_code_reply  # DALTON-HOOK(deliverable-text)
+        link_claude_code_reply(state["messages"], ai)  # DALTON-HOOK(deliverable-text)
         stamp_cli_calls(ai)
         uuids = run.assistant_records(message.id)
         await run.settle(uuids)

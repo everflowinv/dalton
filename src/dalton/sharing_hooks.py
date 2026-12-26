@@ -536,6 +536,37 @@ async def authorize_thread_read(
         await thread_access_fn(thread_id, user_id)
 
 
+async def authorize_replay_rows(
+    rows: Any,
+    thread_id: str,
+    user_id: str,
+    *,
+    thread_access_fn: Callable[..., Awaitable[Access]],
+) -> bool:
+    """Authorize a replay read off rows already loaded, for the replay and its task frames.
+
+    Returns whether the reader is a colleague rather than the owner: such a
+    read projects in memory and writes nothing back.
+    """
+    if is_holder(rows.owner_id):
+        if rows.owner_id != user_id:
+            # A member of a shared workspace reads every thread in it.
+            await thread_access_fn(thread_id, user_id)
+        return False
+    if dalton_settings.is_dalton_multiuser_auth_enabled():
+        await dalton_sharing.require_thread_access(
+            thread_id,
+            user_id,
+            owner_id=rows.owner_id,
+            workspace_owner_id=rows.workspace_owner_id,
+            workspace_id=rows.thread.get("workspace_id"),
+        )
+        return rows.owner_id != user_id
+    if rows.owner_id != user_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return False
+
+
 async def authorize_thread_seen(
     thread_id: str,
     user_id: str,

@@ -50,9 +50,18 @@ interface SSEEvent {
   timestamp?: string | number;
   metadata?: Record<string, unknown>;
   tool_calls?: ToolCallData[];
+  /** On `task_frames_omitted`: how many frames were left out, the calls they
+   *  made, and the prose they close on. */
+  frame_count?: number;
+  tool_call_count?: number;
+  closing_text?: string;
   tool_call_id?: string;
   tool_call_chunks?: Array<{ id?: string; name?: string; args?: string }>;
   finish_reason?: string;
+  /** On a `reasoning_signal` progress: the estimate for the thought so far. */
+  tokens?: number;
+  /** On the `tool_calls` frames of a reply that stopped short: how. */
+  early_end?: string;
   phase?: 'commentary' | 'final_answer';
   // DALTON-HOOK(deliverable-text): continuation predecessor id and alternate stream chunk ids for discard
   continued_from_message_id?: string;
@@ -332,6 +341,9 @@ interface SubagentHistoryEntry {
   /** Reduced workflow-run progress, present only for a workflow run task
    *  (type 'workflow'), rebuilt from replayed workflow_lifecycle events. */
   workflowRun?: import('./subagents/workflowRunState').WorkflowRunState;
+  /** Earlier runs' events whose transcript is still to be read, ahead of
+   *  `messages`; `toolCalls` counts their calls too (`deferredRuns.ts`). */
+  deferred?: SSEEvent[];
   /** Owning workflow run's agent id, present only for a workflow child —
    *  such tasks are hidden from the sidebar and reached via the run's card. */
   ownerTaskId?: string;

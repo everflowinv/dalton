@@ -28,15 +28,18 @@ from harness.agent.transcript.classify import human_kind
 from harness.agent.transcript.render import visible_text
 from src.dalton.channel_targets import normalize_channel_target
 from src.dalton.channels.deliverable_text import (
+    continues_claude_code_reply,
     CONTINUED_FROM_KWARG,
     RETRIED_ATTEMPT_KWARG,
     _extract_ai_message_deliverable_text,
 )
 from src.dalton.channels.sse_control import EXHAUSTED_NOTICE_KWARG
 from src.dalton.middleware.refusal_fallback import (
+    settled_metadata,
     handle_refusal_exhausted,
     is_refusal_reply,
 )
+from src.llms.reply_end import early_end
 from src.server.utils.text_phase import block_phase
 
 #: Shared retry sub-budget for non-refusal ``empty_reply`` + ``near_empty_reply`` (§6.3).
@@ -571,7 +574,8 @@ def is_non_refusal_empty_like(kind: str | None, ai_msg: Any) -> bool:
 def sanitize_output_cap_reply(ai_msg: AIMessage) -> AIMessage | None:
     """Strip tool/thinking/attachment blocks from an output_cap/malformed_call reply
     while preserving block-level ``phase`` (so ``commentary`` is never flattened into
-    deliverable text on replay or checkpoint extraction)."""
+    deliverable text on replay or checkpoint extraction). Its end is taken off: a
+    continuation or the exhausted notice follows and says how the reply came out."""
     content = ai_msg.content
     cont_from = (getattr(ai_msg, "additional_kwargs", None) or {}).get(CONTINUED_FROM_KWARG)
     extra_kwargs = {CONTINUED_FROM_KWARG: cont_from} if isinstance(cont_from, str) and cont_from else {}
@@ -608,7 +612,7 @@ def sanitize_output_cap_reply(ai_msg: AIMessage) -> AIMessage | None:
             content=sanitized_content,
             id=ai_msg.id,
             additional_kwargs=extra_kwargs,
-            response_metadata=dict(getattr(ai_msg, "response_metadata", None) or {}),
+            response_metadata=settled_metadata(ai_msg),
             usage_metadata=getattr(ai_msg, "usage_metadata", None),
         )
 
@@ -619,7 +623,7 @@ def sanitize_output_cap_reply(ai_msg: AIMessage) -> AIMessage | None:
         content=text,
         id=ai_msg.id,
         additional_kwargs=extra_kwargs,
-        response_metadata=dict(getattr(ai_msg, "response_metadata", None) or {}),
+        response_metadata=settled_metadata(ai_msg),
         usage_metadata=getattr(ai_msg, "usage_metadata", None),
     )
 
@@ -721,6 +725,18 @@ def stamp_continued_from(ai_msg: Any, continued_from_id: str | None) -> None:
     ai_msg.additional_kwargs[CONTINUED_FROM_KWARG] = continued_from_id
 
 
+def link_claude_code_reply(messages: Sequence[Any], ai_msg: AIMessage) -> None:
+    """Chain a reply Claude Code went on with to the piece it was cut off in,
+    and link the next one live when this one
+    was cut. The CLI continues it by itself, so no retry of ours sees it."""
+    from harness.agent.middleware.tool.empty_call_retry import _subagent_call
+
+    if messages and continues_claude_code_reply(messages[-1], ai_msg):
+        stamp_continued_from(ai_msg, messages[-1].id)
+    if early_end(ai_msg.response_metadata) == "length" and not ai_msg.tool_calls:
+        emit_continuation_link(ai_msg, is_subagent=_subagent_call())
+
+
 def mark_retried_attempt(ai_msg: Any) -> None:
     """Mark a superseded non-continuation retry attempt so replay and extractors skip it."""
     if not isinstance(ai_msg, AIMessage):
@@ -754,7 +770,7 @@ def build_and_emit_exhausted_notice(
         id=f"dalton-notice-{uuid.uuid4().hex[:12]}",
         additional_kwargs=kwargs,
         usage_metadata=getattr(last, "usage_metadata", None),
-        response_metadata=dict(getattr(last, "response_metadata", None) or {}),
+        response_metadata=settled_metadata(last),
     )
     emit_exhausted_notice(notice, is_subagent=is_subagent)
     return notice

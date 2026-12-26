@@ -15,6 +15,7 @@ import type { SubagentTaskRecord, TextSegment, TurnStop } from '@/types/chat';
 import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
 import type { PairState } from '../types';
 import type { StructuredError } from '@/utils/rateLimitError';
+import { withCallEnd } from '../stream/stopBubble';
 import { widgetSegmentId } from '../stream/widgetIds';
 import { historyTime, type HistoryEvent } from './historyEvent';
 import { withContinuedRunId } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(fresh-eyes)
@@ -184,7 +185,9 @@ export function handleHistoryTextContent({ assistantMessageId, content, finishRe
         const accumulatedText = ((msg.content as string) || '') + content;
 
         return {
-          ...msg,
+          // A replayed text carries its call's finish; one ahead of a call
+          // carries none, and the call says how it ended.
+          ...(finishReason ? withCallEnd(msg, finishReason) : msg),
           contentSegments: newSegments,
           content: accumulatedText,
           contentType: 'text',
@@ -200,7 +203,7 @@ export function handleHistoryTextContent({ assistantMessageId, content, finishRe
     setMessages((prev: MessageRecord[]) =>
       prev.map((msg: MessageRecord) =>
         msg.id === assistantMessageId
-          ? { ...msg, isStreaming: false, ...(isStopped ? { stopped: stop } : {}) }
+          ? { ...withCallEnd(msg, finishReason), isStreaming: false, ...(isStopped ? { stopped: stop } : {}) }
           : msg
       )
     );
@@ -231,9 +234,11 @@ export function handleHistoryError({ assistantMessageId, failure, unloaded = fal
 }
 
 /** Handles tool_calls events in history replay. */
-export function handleHistoryToolCalls({ assistantMessageId, toolCalls, pairState, setMessages, eventId }: {
+export function handleHistoryToolCalls({ assistantMessageId, toolCalls, earlyEnd, pairState, setMessages, eventId }: {
   assistantMessageId: string;
   toolCalls: ToolCallRecord[];
+  /** How the reply that made these calls stopped short, if it did. */
+  earlyEnd?: string;
   pairState: PairState;
   setMessages: SetMessages;
   eventId?: number | null;
@@ -288,7 +293,7 @@ export function handleHistoryToolCalls({ assistantMessageId, toolCalls, pairStat
           }
 
           return {
-            ...msg,
+            ...withCallEnd(msg, earlyEnd),
             contentSegments,
             toolCallProcesses,
             subagentTasks,
