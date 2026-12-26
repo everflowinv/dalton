@@ -209,13 +209,14 @@ export function mergeRestQuoteRow(
 
 /**
  * Merge live WS fields into an existing shared cache entry using the same trade-timestamp
- * comparison rule as REST backfill and `/metrics`.
+ * comparison rule as REST backfill and `/metrics`. Undefined when the cached print is
+ * newer, so the entry isn't written and its age still shows.
  */
 export function mergeWsQuoteRow(
   prev: QuoteRow,
   key: string,
   fields: WsQuoteFields,
-): QuoteRow {
+): QuoteRow | undefined {
   const wsTs = parsePriceTimestampMs(fields.timestamp) ?? Date.now();
   const prevRecordWs = prev as Record<string, unknown>;
   const prevIsRegularOnly =
@@ -230,7 +231,7 @@ export function mergeWsQuoteRow(
   };
 
   if (!prevIsRegularOnly && !shouldPreferIncomingPrice(existingCand, incomingCand, 'incoming')) {
-    return prev;
+    return undefined;
   }
 
   return {

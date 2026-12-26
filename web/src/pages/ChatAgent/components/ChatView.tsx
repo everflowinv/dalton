@@ -188,6 +188,7 @@ import { ChatRestoreOffer } from './chatView/ChatRestoreOffer';
 import { useToolCallAnnouncer } from './chatView/useToolCallAnnouncer';
 import { MobileNavDrawer } from './chatView/MobileNavDrawer';
 import { useChatScroll } from './chatView/useChatScroll';
+import { useThreadOpenShown } from './chatView/useThreadOpenShown';
 import { useStreamFollow } from './chatView/transcriptFollow';
 import { OlderHistoryRow } from './chatView/OlderHistoryRow';
 import { isTurnOpen, useTranscriptFollow } from './chatView/useTranscriptFollow';
@@ -681,6 +682,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     threadId,
     stayPut: replyScroll === 'stay',
   });
+  useThreadOpenShown({ threadId, isActive, isLoadingHistory, hasTranscript: messages.length > 0 });
   const {
     scrollAreaRef,
     transcriptFloorRef,
@@ -731,7 +733,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const loadOlderPage = useCallback(() => {
     void loadOlderHistory(holdPlace);
   }, [loadOlderHistory, holdPlace]);
-  // What a newest page cut short on its bytes is owed, landed the same way.
+  // The rest of the first page's turns, landed the same way.
   useHistoryBackfill({
     snapshot: olderHistory,
     ready: isActive && entryRestored,
@@ -1672,12 +1674,13 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       threadId: savedThreadId,
       navigation: subagentMessageActions,
       sendInstruction: handleSubagentInstruction,
+      readRuns: hydrateTaskTranscript,
       // DALTON-HOOK(team-sharing): forward read-only state into panel subagent tabs
       readOnly: isThreadReadOnly,
       allowFiles: isThreadReadOnly,
     },
   }), [messages, subagentTranscripts, collectWrites, getAgent, resolveSubagentModel, isLoadingHistory, isReconnecting,
-    savedThreadId, subagentMessageActions, handleSubagentInstruction, isThreadReadOnly]);
+    savedThreadId, subagentMessageActions, handleSubagentInstruction, hydrateTaskTranscript, isThreadReadOnly]);
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
@@ -2363,6 +2366,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       threadId={savedThreadId}
                       navigation={subagentMessageActions}
                       live={subagentTurnLive}
+                      readRuns={hydrateTaskTranscript}
                       // DALTON-HOOK(workspace-sharing-settings): render subagent message cards in read-only mode for colleagues while preserving file cards
                       // DALTON-HOOK(colleague-dispatch): also render subagent message cards read-only on foreign-owned threads
                       readOnly={isThreadReadOnly}

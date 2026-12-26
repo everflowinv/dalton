@@ -1468,7 +1468,7 @@ async def test_five_thread_routes_and_external_stop_sharing_legacy_payload(
     )
     with pytest.raises(HTTPException) as e_replay:
         await threads_messaging.replay_thread_messages(
-            THREAD_ID,
+            thread_id=THREAD_ID,
             x_user_id="ext-1",
             request=ext_replay_req,
             source="auto",

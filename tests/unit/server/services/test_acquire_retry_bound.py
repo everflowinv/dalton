@@ -283,7 +283,7 @@ async def test_joined_start_after_a_stop_wait_keeps_the_stop_budget(
         return None
 
     async def _claim_and_restart(*_a: Any, **_kw: Any) -> Any:
-        return SimpleNamespace(sandbox=object())
+        return _binding(), {"status": ComputerStatus.STARTING}, SimpleNamespace(sandbox=object())
 
     async def _joined_starting(*_a: Any, **_kw: Any) -> Any:
         raise lifecycle_mod._JoinedStartStarting("still starting")

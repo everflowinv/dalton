@@ -52,6 +52,7 @@ from harness.agent.transcript import (
 from src.config.cli import CLI_CALLS_KEY
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
+from src.llms.reply_end import early_end
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 from src.server.utils.assistant_content import is_close_out_reply  # DALTON-HOOK(deliverable-text)
 
@@ -189,6 +190,8 @@ def history_events_to_sse(
                 "tool_calls": event.data["tool_calls"],
                 "finish_reason": "tool_calls",
             }
+            if event.data.get("early_end"):
+                tc_sse_data["early_end"] = event.data["early_end"]
             # DALTON-HOOK(deliverable-text): propagate plan close-out marker on replayed tool_calls
             if event.data.get("close_out"):
                 tc_sse_data["close_out"] = True
@@ -343,9 +346,11 @@ def _project_ai_message(
     # DALTON-HOOK(share-redaction): delegate phase-split & depth-aware thinking strip to Dalton pure helper
     from src.dalton.history_phase import build_ai_phase_events
     tool_calls = _filter_tool_calls(message.tool_calls or [])
-    close_out = is_close_out_reply(message)
+    # A close-out's reply is hidden, and its end is not the answer's.
+    hidden = is_close_out_reply(message)
+    end = None if hidden else early_end(message.response_metadata)
     # DALTON-HOOK(deliverable-text): pass continued_from_message_id onto replayed text chunks
-    events.extend(build_ai_phase_events(message.content, agent=agent, message_id=message_id, is_close_out=close_out, has_tool_calls=bool(tool_calls), event_cls=HistoryEvent, continued_from_message_id=msg_kwargs.get("continued_from_message_id")))
+    events.extend(build_ai_phase_events(message.content, agent=agent, message_id=message_id, is_close_out=hidden, has_tool_calls=bool(tool_calls), made_calls=bool(message.tool_calls), early_end=end, event_cls=HistoryEvent, continued_from_message_id=msg_kwargs.get("continued_from_message_id")))
 
     if tool_calls:
         # Only the classification rides the replay line. The program name
@@ -360,7 +365,7 @@ def _project_ai_message(
             if tool_call.get("id"):
                 tool_call_index[tool_call["id"]] = tool_call
         # DALTON-HOOK(deliverable-text): tag close-out UpdatePlan tool calls so replay preserves prior final answer
-        tc_data: dict[str, Any] = {"tool_calls": tool_calls, **({"close_out": True} if close_out else {})}
+        tc_data: dict[str, Any] = {"tool_calls": tool_calls, "early_end": end, **({"close_out": True} if hidden else {})}
         events.append(HistoryEvent("tool-call", agent, message_id, tc_data))
 
     # The live token_usage emitter (compaction middleware) builds its event

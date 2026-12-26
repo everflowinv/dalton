@@ -1528,6 +1528,7 @@ async def test_explicit_computer_start_scrubs_legacy_feishu_vault_and_survives_e
 ) -> None:
     """Explicit machine start (_machines.py) scrubs legacy Feishu Vault keys before publishing running."""
     from src.server.services import browser_settings
+    from harness.core.session import SessionManager
     from src.server.services.computer_manager import _machines as machines_mod
 
     ComputerManager.reset_instance()
@@ -1672,14 +1673,14 @@ async def test_explicit_computer_start_scrubs_legacy_feishu_vault_and_survives_e
     sess_ok.initialize.return_value = None
 
     monkeypatch.setattr(
-        machines_mod.SessionManager,
+        SessionManager,
         "get_cached_session",
-        create_autospec(machines_mod.SessionManager.get_cached_session, return_value=None),
+        create_autospec(SessionManager.get_cached_session, return_value=None),
     )
     get_session_mock = create_autospec(
-        machines_mod.SessionManager.get_session, return_value=sess_ok
+        SessionManager.get_session, return_value=sess_ok
     )
-    monkeypatch.setattr(machines_mod.SessionManager, "get_session", get_session_mock)
+    monkeypatch.setattr(SessionManager, "get_session", get_session_mock)
 
     mgr = _make_manager("sb-explicit-1")
     returned = await mgr._build_machine_session(

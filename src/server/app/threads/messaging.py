@@ -66,10 +66,13 @@ from src.server.dependencies.usage_limits import ChatAuthResult, ChatLimit, Chat
 from src.observability import (
     observe_background_chat_turn,
     observe_chat_stream,
-    observe_replay_stream,
+    metrics_enabled,
+    observe_replay_build,
     safe_add,
     sse_reconnects,
 )
+
+from src.server.utils.replay_response import replay_response
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
@@ -1691,10 +1694,9 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId, request: Request =
 
 @router.get("/{thread_id}/messages/replay")
 async def replay_thread_messages(
+    request: Request,
     thread_id: str,
     x_user_id: ReadUserId,
-    # DALTON-HOOK(share-redaction): accept Request to mint dalton_oss_media_session cookie & origin-bound owner media tokens
-    request: Request,
     source: Literal["auto", "checkpoint"] = Query(
         "auto",
         description=(
@@ -1740,6 +1742,14 @@ async def replay_thread_messages(
             "are taken into this one)."
         ),
     ),
+    defer_tasks: bool = Query(
+        False,
+        description=(
+            "Leave out the transcripts of settled background tasks: one "
+            "``task_frames_omitted`` event per task and turn stands for them, "
+            "and ``GET /{thread_id}/tasks/{task_id}/frames`` reads them."
+        ),
+    ),
 ):
     """Replay a thread as SSE.
 
@@ -1752,77 +1762,64 @@ async def replay_thread_messages(
       them and before its own (``history/replay/borrowed.py``)
     - snapshot: cursors for the runs replay could not project (newest page only)
     - replay_done: terminal sentinel; on the newest page it also names the
-      thread's newest run (``latest_run_id``), read before the transcript
+      thread's newest run (``latest_run_id``), read before the transcript, and,
+      where metrics are exported, what building the page took (``rebuild``),
+      which asks the browser to report how long the open took
     """
     try:
-        rows = await get_replay_thread_data(thread_id)
-
-        # Preserve existing 404/403 semantics from require_thread_owner
-        if rows is None:
-            raise HTTPException(status_code=404, detail="Thread not found")
-        if is_holder(rows.owner_id):
-            if rows.owner_id != x_user_id:
-                # A member of a shared workspace reads every thread in it.
-                await thread_access(thread_id, x_user_id)
-            is_non_owner_reader = False
-        else:
-            # --- DALTON-HOOK(workspace-sharing-settings): begin ---
-            from src.dalton.settings import is_dalton_multiuser_auth_enabled
-
-            is_non_owner_reader = False
-            if is_dalton_multiuser_auth_enabled():
-                from src.dalton.sharing import require_thread_access
-
-                # DALTON-HOOK(colleague-dispatch): pass both thread owner_id and workspace_owner_id to require_thread_access.
-                await require_thread_access(
-                    thread_id,
-                    x_user_id,
-                    owner_id=rows.owner_id,
-                    workspace_owner_id=rows.workspace_owner_id,
-                    workspace_id=rows.thread.get("workspace_id"),
-                )
-                is_non_owner_reader = rows.owner_id != x_user_id
-            elif rows.owner_id != x_user_id:
-                raise HTTPException(status_code=403, detail="Forbidden")
-            # --- DALTON-HOOK(workspace-sharing-settings): end ---
-
         from src.server.services.history.replay.pages import (
             CheckpointReplayUnavailable,
             PageBudget,
         )
         from src.server.services.history.replay.borrowed import read_thread_page
+        from src.server.services.history.replay.deferred import defer_task_frames
 
-        budget = (
-            PageBudget(min_turns=min_turns, max_bytes=max_bytes)
-            if max_bytes is not None and limit is not None
-            else None
-        )
-        try:
-            # A fork's turns before its own are read from the threads that
-            # hold them, as this viewer.
-            # DALTON-HOOK(team-sharing): non-owner reads project in memory without DB writeback
-            page = await read_thread_page(
-                rows,
-                x_user_id,
-                source=source,
-                before_turn=before_turn,
-                limit=limit,
-                budget=budget,
-                persist=not is_non_owner_reader,
-            )
-        except CheckpointReplayUnavailable as e:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Checkpoint replay unavailable: {e}",
-            )
-
-        # After source selection and outside the stored lines: task artifacts
-        # replay their spawn-time payload, so the card's status is stamped
-        # here from current liveness (see history/task_status.py), against
-        # the thread each part's turns belong to.
-        replay_lines = await page.finish()
-        resolved_source = page.source
         paged = limit is not None or before_turn is not None
+        page_kind = (
+            "older" if before_turn is not None else "newest" if paged else "whole"
+        )
+        with observe_replay_build(source="private", page=page_kind) as build:
+            rows = await get_replay_thread_data(thread_id)
+
+            # Preserve existing 404/403 semantics from require_thread_owner
+            if rows is None:
+                raise HTTPException(status_code=404, detail="Thread not found")
+            # DALTON-HOOK(workspace-sharing-settings): colleagues read by Dalton's sharing rules
+            from src.dalton.sharing_hooks import authorize_replay_rows
+            is_non_owner_reader = await authorize_replay_rows(rows, thread_id, x_user_id, thread_access_fn=thread_access)
+
+            budget = (
+                PageBudget(min_turns=min_turns, max_bytes=max_bytes)
+                if max_bytes is not None and limit is not None
+                else None
+            )
+            try:
+                # A fork's turns before its own are read from the threads that
+                # hold them, as this viewer.
+                page = await read_thread_page(
+                    rows,
+                    x_user_id,
+                    source=source,
+                    before_turn=before_turn,
+                    limit=limit,
+                    budget=budget,
+                    # DALTON-HOOK(team-sharing): non-owner reads project in memory without DB writeback
+                    persist=not is_non_owner_reader,
+                )
+            except CheckpointReplayUnavailable as e:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Checkpoint replay unavailable: {e}",
+                )
+
+            # After source selection and outside the stored lines: task artifacts
+            # replay their spawn-time payload, so the card's status is stamped
+            # here from current liveness (see history/task_status.py), against
+            # the thread each part's turns belong to.
+            replay_lines = await page.finish()
+            if defer_tasks:
+                replay_lines = defer_task_frames(page)
+        resolved_source = page.source
 
         # DALTON-HOOK(share-redaction): mint dalton_oss_media_session cookie & rewrite owner media URLs per PagePart
         from src.dalton.share_media import prepare_owner_replay_media
@@ -1875,6 +1872,10 @@ async def replay_thread_messages(
                 done["latest_run_id"] = (
                     str(latest_run_id) if latest_run_id is not None else None
                 )
+                # Asks the browser to report how long this open took, which it
+                # labels with what the build found.
+                if metrics_enabled():
+                    done["rebuild"] = build.rebuild
             # DALTON-HOOK(channel-deliverables): expose persisted turn_deliverables on replay when CHANNEL_GATEWAY is active
             if not is_non_owner_reader:
                 from src.dalton.capabilities import CapabilityId, has_capability
@@ -1928,13 +1929,11 @@ async def replay_thread_messages(
             seq += 1
             yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps(done, default=str)}\n\n"
 
-        stream_resp = StreamingResponse(
-            observe_replay_stream(event_generator(), source="private"),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Replay-Source": resolved_source,
-            },
+        stream_resp = replay_response(
+            request,
+            event_generator(),
+            source="private",
+            headers={"X-Replay-Source": resolved_source},
         )
         # DALTON-HOOK(share-redaction): attach minted dalton_oss_media_session Set-Cookie header to owner replay response
         for _cookie_val in _media_set_cookies:

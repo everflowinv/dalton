@@ -22,6 +22,7 @@ from harness.agent.middleware import (
     ToolArgumentParsingMiddleware,
     ToolErrorHandlingMiddleware,
     ToolResultNormalizationMiddleware,
+    UnfinishedCallMiddleware,
 )
 from harness.agent.middleware.system_prompt_caching import (
     SystemPromptCacheMiddleware,
@@ -105,6 +106,7 @@ def build_insight_graph(config: AgentConfig) -> Any:
             # Ahead of the tool wrappers, as in the chat stacks. With no step cap,
             # it ends a loop before the generation timeout discards the brief.
             RepeatCallGuardMiddleware(),
+            UnfinishedCallMiddleware(),
             ToolArgumentParsingMiddleware(),
             ToolErrorHandlingMiddleware(),
             ToolResultNormalizationMiddleware(),

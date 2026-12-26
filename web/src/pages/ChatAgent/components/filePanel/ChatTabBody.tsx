@@ -26,7 +26,7 @@ export default function ChatTabBody({ tab, transcript }: {
 }
 
 function ChatReader({ chat, session }: { chat: Conversation; session: ChatSession }) {
-  const { agent, threadId, navigation, sendInstruction, readOnly, allowFiles } = chat; // DALTON-HOOK(team-sharing)
+  const { agent, threadId, navigation, sendInstruction, readRuns, readOnly, allowFiles } = chat; // DALTON-HOOK(team-sharing)
   const live = isTaskLive(agent);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
@@ -47,6 +47,7 @@ function ChatReader({ chat, session }: { chat: Conversation; session: ChatSessio
             threadId={threadId}
             navigation={navigation}
             live={live}
+            readRuns={readRuns}
             // DALTON-HOOK(team-sharing): forward read-only state to subagent panel transcript
             readOnly={readOnly}
             allowFiles={allowFiles}

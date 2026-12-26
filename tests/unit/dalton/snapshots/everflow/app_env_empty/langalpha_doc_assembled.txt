@@ -5,7 +5,7 @@ name: langalpha-doc
 description: "How the platform under you works: the computer and its workspaces, files and what survives a restart, conversation transcripts, saved tool results, memory, chat apps, and adding skills, MCP servers or plugins. Read it when the user points back at an earlier conversation, when something is missing or behaves unexpectedly, before adding any of those, and when the user asks how the platform works and you don't know."
 ---
 
-# How LangAlpha Works
+# How the Platform Works
 
 You run on a **computer**: one sandbox machine that belongs to the user. Each of the user's **workspaces** on it is a folder, side by side at the computer root; yours is your working directory, so the root is `..`. A **thread** is one conversation in one workspace, and a **turn** is one user message and everything done to answer it. Workspaces on one computer share its disk, OS user, CPUs, `/tmp` and installed packages, and can read each other's folders.
 
@@ -488,6 +488,14 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - `standalone`: the platform does, while the machine is idle, unless the user turned automatic updates off in the Connection section (`helper_auto_update` false). It disconnects for a few seconds. `helper_update_failed` true: the new version did not run or connect, so the machine stays on the one before; tried again once a day. `journalctl --user -u 'langalpha-helper-*-update.service'` on the machine says more.
 - `package`: APT, on its own where the machine has unattended-upgrades on and the package is newer than 0.6.2-454.1. By hand: `sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
 - null: not looked at yet, or run by hand; the user replaces the binary and restarts its service.
+
+## A Python update on hold
+
+`runtime_note` under `ssh` (Linux) says an update of the computer's Python environment did not install, so it runs on the one it had, with everything the user added. Nothing is broken. It is tried again at the first start a day later, at a new release, or at once when the user repairs the installation from the computer's details, which restarts every workspace on it.
+
+- `kind` `packages`: the `packages` the user added do not go with the new versions; `reason` names the conflict. Upgrade them to a version that does, or remove them if the user no longer needs them, then repair.
+- `space`: the disk needs the room `reason` names. Old archives in `~/.langalpha/downloads` can go; they download again if needed.
+- `other`: `reason` holds what is known. A repair shows whether it lasts.
 
 ## After a restart
 

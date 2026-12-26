@@ -382,7 +382,7 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
             assert overlap == set(), f"Categories {left} and {right} overlap: {sorted(overlap)}"
 
     baseline_total = sum(len(inv[c]) for c in categories)  # lane 575 dropped DALTON_ENABLED; lane 569 dropped retired transcription env keys; sync24c added PERPLEXITY_API_KEY; lane 703 dropped 2 retired calendar/gws env keys; core gateway 去掉 DALTON_HEALTH_TOKEN; 783 退役一个稳定开关; lane 797 dropped GUIDEPOINT_PROXY_PORT; sync32 added two SSH_GATEWAY_WSS keys; sync34 added SSH_GATEWAY_WSS_HOST; the old computer CLI switch retired; the widget render switch retired
-    assert baseline_total == 450, f"Expected 450 baseline env keys across A/B/C/D, got {baseline_total}"
+    assert baseline_total == 451, f"Expected 451 baseline env keys across A/B/C/D, got {baseline_total}"
 
     # §1.7 incremental ledger: 29 standalone A6 + 156 ops C3 (lane 555 dropped 23; lane 797 dropped DALTON_GUIDEPOINT_OWNERSHIP_FILE) + 71 src/gateway/plugin additions (sync26 added 3 Monid keys; lane 703 dropped 3 retired earnings-calendar keys; lane 794 dropped DALTON_MAIL_INGEST_BACKEND; lane 797 dropped DALTON_ALPHAENGINE_OWNERSHIP_FILE) = 256
     assert len(inv["1_7_2_a6"]) == 29, f"Expected 29 §1.7.2 A6 keys, got {len(inv['1_7_2_a6'])}"
@@ -395,7 +395,7 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
     baseline_all = inv["A"] | inv["B"] | inv["C"] | inv["D"]
     overlap_17 = baseline_all & inv["1_7"]
     assert overlap_17 == set(), f"§1.7 overlaps §1.2-§1.5 baseline: {sorted(overlap_17)}"
-    assert len(baseline_all | inv["1_7"]) == 706
+    assert len(baseline_all | inv["1_7"]) == 707
 
     b1_catalog_names = {spec.name for spec in BATCH1_FIELD_SPECS}
     assert len(b1_catalog_names) == 10

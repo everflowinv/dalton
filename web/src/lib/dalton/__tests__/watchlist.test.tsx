@@ -1282,8 +1282,7 @@ describe('watchlist pending-only subset polling', () => {
     // REST direction: newer FMP print replaces the older WS print.
     expect(mergeRestQuoteRow(ws102, fmp104).price).toBe(104);
     // WS direction: a late 08:30 frame does not overwrite the cached 09:35 FMP print.
-    const afterLateWs = mergeWsQuoteRow(fmp104, 'GOOG', { price: 102, timestamp: T_830 } as WsQuoteFields);
-    expect(afterLateWs.price).toBe(104);
+    expect(mergeWsQuoteRow(fmp104, 'GOOG', { price: 102, timestamp: T_830 } as WsQuoteFields)).toBeUndefined();
   });
 
   it('r7 lead: a WS print taking over a regular_only row preserves regular_only provenance and stamps live_tick_at', () => {

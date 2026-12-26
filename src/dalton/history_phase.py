@@ -220,6 +220,8 @@ def build_ai_phase_text_specs(
     *,
     is_close_out: bool,
     has_tool_calls: bool,
+    made_calls: bool,
+    early_end: str | None,
     continued_from_message_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Return ``(text_event_data_list, reasoning)`` for ``projector._project_ai_message``."""
@@ -228,12 +230,15 @@ def build_ai_phase_text_specs(
     segments, reasoning = split_content_blocks_by_phase(
         content, followed_by_tool_call=has_tool_calls
     )
+    if not segments and not made_calls:
+        # A reply that said nothing still says how it ended, as live does.
+        segments = [("", None)]
     specs: list[dict[str, Any]] = []
     last_idx = len(segments) - 1
     for idx, (seg_text, seg_phase) in enumerate(segments):
         data: dict[str, Any] = {
             "content": seg_text,
-            "finish_reason": None if (has_tool_calls or idx != last_idx) else "stop",
+            "finish_reason": None if (has_tool_calls or idx != last_idx) else early_end or "stop",
         }
         if seg_phase:
             data["phase"] = seg_phase
@@ -250,6 +255,8 @@ def build_ai_phase_events(
     message_id: str,
     is_close_out: bool,
     has_tool_calls: bool,
+    made_calls: bool,
+    early_end: str | None,
     event_cls: Any,
     continued_from_message_id: str | None = None,
 ) -> list[Any]:
@@ -258,6 +265,8 @@ def build_ai_phase_events(
         content,
         is_close_out=is_close_out,
         has_tool_calls=has_tool_calls,
+        made_calls=made_calls,
+        early_end=early_end,
         continued_from_message_id=continued_from_message_id,
     )
     events: list[Any] = []

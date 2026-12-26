@@ -59,6 +59,7 @@ import { CommandPaletteProvider } from './components/CommandPalette/CommandPalet
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
 import { DesktopMenuCommands } from './lib/desktopMenuCommands/DesktopMenuCommands';
 import { setSentryUser } from './lib/sentry';
+import { ThreadOpenClock } from './lib/ThreadOpenClock';
 import { withCopy } from '@/i18n';
 import './App.css';
 
@@ -615,6 +616,7 @@ function App() {
 
   return (
     <AriaLocale>
+    <ThreadOpenClock signedOut={!isLoggedIn} />
     {isLoggedIn && <AppearanceSync />}
     <Routes>
       <Route path={APP_ENTRY_PATH} element={appEntryElement} />
