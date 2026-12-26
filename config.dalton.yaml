@@ -23,6 +23,14 @@ market_data:
     - name: fmp
       markets: [all]         # FMP — global coverage, catch-all fallback
 
+# The product name upstream shows in its own words: Word comment and revision
+# authors, PDF footers, the CLI, computer setup messages and connector sign-in
+# pages. Keep it equal to brand.name in src/dalton/dalton.yaml. identity is
+# required beside a name; Dalton's system prompt has its own first sentence.
+product:
+  name: Everflow
+  identity: "You are Dalton, Everflow's investment research agent."
+
 # Ordered news provider chain — yfinance ahead of FMP so user-initiated news
 # queries prefer free sources before consuming FMP's daily quota (background
 # polling in NewsRefreshService excludes FMP altogether).
