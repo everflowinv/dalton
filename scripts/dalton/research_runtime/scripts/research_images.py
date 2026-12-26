@@ -69,15 +69,20 @@ def _email_parent_image_sources():
 def allowed_sources(code_root=None):
     _ = code_root
     try:
-        from src.dalton.capabilities import enabled_image_source_ids
+        from src.dalton.capabilities import effective_capabilities, enabled_image_source_ids
     except ImportError:
         if not _ensure_repo_paths('src/dalton/capabilities.py'):
             return ('company-wiki',)
         try:
-            from src.dalton.capabilities import enabled_image_source_ids
+            from src.dalton.capabilities import effective_capabilities, enabled_image_source_ids
         except ImportError:
             return ('company-wiki',)
-    ids = enabled_image_source_ids(research_host_configured=True)
+    # Image sources do not depend on transcription storage; probing it imports backend settings,
+    # which the wiki venv running this script cannot load.
+    capabilities = effective_capabilities(
+        transcription_storage_configured=False, research_host_configured=True,
+    )
+    ids = enabled_image_source_ids(capabilities=capabilities, research_host_configured=True)
     return tuple(sorted(ids)) if ids else ('company-wiki',)
 
 

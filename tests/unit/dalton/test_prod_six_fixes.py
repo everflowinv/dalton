@@ -49,7 +49,9 @@ os.environ['DALTON_EXTRA_PLUGINS_DIR'] = os.path.join(code_root, 'extra_plugins'
 os.environ['DALTON_RESEARCH_CODE'] = code_root
 os.environ['APP_ENV'] = 'everflow'
 os.environ['DALTON_RESEARCH_HOST_URL'] = 'http://127.0.0.1:8951'
+os.environ['DALTON_CAP_TRANSCRIPTION'] = '1'
 sys.path = [p for p in sys.path if p not in ('', repo, repo_src)]
+sys.modules['dotenv'] = None  # the wiki venv has no python-dotenv
 spec = importlib.util.spec_from_file_location('ri_clean', {str(RESEARCH_IMAGES_PATH)!r})
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
