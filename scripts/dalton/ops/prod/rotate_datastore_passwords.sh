@@ -444,7 +444,7 @@ resume_gate_if_needed() {
 run_rollback() {
   if [[ "${ROLLBACK_STARTED}" == "1" ]] || [[ "${ROTATION_COMPLETED}" == "1" ]]; then return 0; fi
   ROLLBACK_STARTED=1
-  local rb_ok=1
+  local rb_ok=1 check_backend=0
   log_step "Starting reverse rollback..."
 
   if [[ "${PG_PW_CHANGED}" == "1" ]]; then
@@ -459,19 +459,21 @@ run_rollback() {
   if [[ "${CONTAINERS_RECREATED}" == "1" ]]; then
     log_step "Rollback: recreating redis and backend..."
     if compose_unenv up -d --no-deps --no-build --force-recreate redis backend >/dev/null 2>&1; then
-      CONTAINERS_RECREATED=0; BACKEND_STOPPED=0; wait_backend_health || rb_ok=0
+      CONTAINERS_RECREATED=0; BACKEND_STOPPED=0; check_backend=1
     else
       rb_ok=0
     fi
   elif [[ "${BACKEND_STOPPED}" == "1" ]]; then
     log_step "Rollback: starting backend..."
     if compose_unenv start backend >/dev/null 2>&1; then
-      BACKEND_STOPPED=0; wait_backend_health || rb_ok=0
+      BACKEND_STOPPED=0; check_backend=1
     else
       rb_ok=0
     fi
   fi
+  # Backend /health stays 503 until research-host answers, so research-host comes first.
   restore_research_host_for_rollback || rb_ok=0
+  [[ "${check_backend}" == "0" ]] || wait_backend_health || rb_ok=0
   resume_gate_if_needed "1" || rb_ok=0
   restore_watchdog_if_needed || rb_ok=0
   [[ "${rb_ok}" == "1" ]] && log_step "Rollback finished cleanly" || log_err "Rollback completed with errors"
@@ -561,7 +563,7 @@ Plan: pause gate -> wait idle (${MAX_WAIT_SECONDS}s) -> incremental backup + .en
   -> bootout watchdog, drain/bootout research-host, stop backend
   -> secrets.token_hex(32) + ALTER ROLE via local stdin (statement logging off)
   -> atomic .env rewrite (0600) -> recreate redis & backend (postgres untouched)
-  -> backend /health -> compose TCP auth check (new accepted, old auth-rejected) -> start research-host + DB SELECT 1
+  -> start research-host + DB SELECT 1 -> backend /health -> compose TCP auth check (new accepted, old auth-rejected)
   -> resume gate + verify container -> restore watchdog [COMMIT POINT] -> incremental & config backups (retry only)
 EOF
   exit 0
@@ -637,10 +639,8 @@ compose_unenv up -d --no-deps --no-build --force-recreate redis backend >/dev/nu
   || { log_err "failed to recreate redis and backend"; exit 1; }
 BACKEND_STOPPED=0
 
-# Step 8: backend /health -> compose TCP auth check -> start research-host + DB SELECT 1
-log_step "Step 8/9: Verifying backend /health, TCP auth, and research-host DB..."
-wait_backend_health || exit 1
-verify_compose_tcp_auth || exit 1
+# Step 8: start research-host + DB SELECT 1 -> backend /health (503 without research-host) -> compose TCP auth check
+log_step "Step 8/9: Verifying research-host DB, backend /health, and TCP auth..."
 if [[ "${RESEARCH_HOST_WAS_LOADED}" == "1" ]]; then
   RESEARCH_HOST_STARTED_IN_STEP8=1
   if ! _is_launchd_service_loaded "${RESEARCH_HOST_LABEL}"; then
@@ -655,6 +655,8 @@ if [[ "${RESEARCH_HOST_WAS_LOADED}" == "1" ]]; then
   wait_research_host_health "${HEALTH_TIMEOUT_S}" || { log_err "research-host health check failed"; exit 1; }
   verify_research_host_db_connection || exit 1
 fi
+wait_backend_health || exit 1
+verify_compose_tcp_auth || exit 1
 
 # Step 9: Resume gate (strict container verify) -> restore watchdog [COMMIT POINT]
 log_step "Step 9/9: Resuming gate and restoring watchdog..."
