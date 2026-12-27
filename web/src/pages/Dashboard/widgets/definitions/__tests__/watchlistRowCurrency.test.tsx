@@ -25,7 +25,7 @@ import WatchlistWidget from '../WatchlistWidget';
 import PortfolioWidget from '../PortfolioWidget';
 import PortfolioWatchlistWidget from '../PortfolioWatchlistWidget';
 import { portfolioRowData } from '../_holdingsHelpers';
-import { QueryClient } from '@tanstack/react-query'; // DALTON-HOOK(extended-hours-quotes)
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(extended-hours-quotes)
 import { queryKeys } from '@/lib/queryKeys';
 import { snapshotToStockPrice } from '@/lib/quotes/quoteAdapters';
 import { writeQuoteFromWs } from '@/lib/quotes/quoteWriteThrough';
@@ -50,13 +50,15 @@ function row(over: Partial<WatchlistRow>): WatchlistRow {
 
 function renderRow(item: WatchlistRow) {
   return render(
-    <MemoryRouter>
-      <table>
-        <tbody>
-          <WatchlistRowItem item={item} marketStatus={null} />
-        </tbody>
-      </table>
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <WatchlistRowItem item={item} marketStatus={null} />
+          </tbody>
+        </table>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

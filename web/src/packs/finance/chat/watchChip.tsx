@@ -3,6 +3,7 @@
  * opening the Status panel's watch, and the tickers in its tight face.
  */
 import { MoveMark } from '@/components/ui/move-mark';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { changeDirection, directionTone } from '@/lib/priceMove';
 import { FaceButton } from '@/pages/ChatAgent/components/chatView/FaceButton';
 import type { ChipProps } from '@/pages/ChatAgent/components/chatView/trayChips';
@@ -18,7 +19,7 @@ export function MarkedTicker({ symbol, quote }: { symbol: string; quote: ThreadQ
   const dir = quote?.pct != null ? changeDirection(quote.pct, 1) : null;
   return (
     <span aria-hidden="true" className="flex items-center gap-0.5">
-      <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}>{symbol}</span>
+      <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}><ListingText symbol={symbol} nameOnly /></span>
       {dir === 'up' || dir === 'down' ? (
         <span className="flex" style={{ color: directionTone(dir) }}><MoveMark dir={dir} /></span>
       ) : dir === 'flat' ? (

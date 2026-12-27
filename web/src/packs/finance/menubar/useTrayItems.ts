@@ -16,6 +16,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { canSetTrayItems, onTrayRefresh, setTrayItems, type MenubarItem } from '@/lib/desktop';
 import { DEFAULT_MENUBAR, itemKey, useDesktopSettings } from '@/lib/desktopSettings';
 import { indexName } from '@/lib/indices';
+import { listingName } from '@/packs/finance/dalton/listingName'; // DALTON-HOOK(listing-names)
 import { marketPhase, marketStatusQuery, type MarketStatusData } from '@/lib/marketUtils';
 import { quoteKey, quoteQueryOptions, stockKey, type QuoteRow } from '@/lib/quotes';
 import { summarizePortfolioDay } from './glanceSummary';
@@ -73,10 +74,11 @@ async function figureFor(
   }
   const isIndex = item.kind === 'index';
   const key = quoteKey(item.symbol, isIndex);
-  const q = splitQuote(key, await readQuote(qc, item.symbol, isIndex), status);
+  const row = await readQuote(qc, item.symbol, isIndex);
+  const q = splitQuote(key, row, status);
   if (!q.quoteAvailable) return null;
   return {
-    label: (isIndex && labels.index(key)) || key,
+    label: (isIndex ? labels.index(key) : listingName(key, row)) || key, // DALTON-HOOK(listing-names)
     price: q.price,
     pct: q.pct,
     ext: q.ext,

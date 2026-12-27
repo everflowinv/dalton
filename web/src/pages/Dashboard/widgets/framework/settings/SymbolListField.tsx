@@ -1,3 +1,4 @@
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { useState, type KeyboardEvent, type ClipboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -113,7 +114,7 @@ export function SymbolListField({
               color: 'var(--color-text-primary)',
             }}
           >
-            {sym}
+            <ListingText symbol={sym} />{/* DALTON-HOOK(listing-names) */}
             <button
               type="button"
               onClick={() => remove(sym)}

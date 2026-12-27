@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Sparkline } from '@/components/charts/Sparkline';
 import { TickerLabel } from '@/components/TickerLogo';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { openInMain } from '@/lib/desktop';
@@ -63,7 +64,7 @@ function Tile({ tile }: { tile: QuoteTile }) {
       aria-busy={tile.pending || undefined}
     >
       <span className="mb-tile-name">
-        <TickerLabel symbol={isIndex ? null : symbol}>{name}</TickerLabel>
+        <TickerLabel symbol={isIndex ? null : symbol}>{isIndex ? name : <ListingText symbol={symbol} nameOnly />}</TickerLabel>{/* DALTON-HOOK(listing-names) */}
       </span>
       {tile.pending ? (
         <Pending className="mb-tile-price" />

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { TickerLabel } from '@/components/TickerLogo';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Grid2x2 } from 'lucide-react';
@@ -283,15 +284,16 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                     backgroundColor: 'var(--color-bg-card)',
                   }}
                 >
-                  <div className="flex items-center justify-between">
+                  {/* DALTON-HOOK(listing-names): a long company name truncates before the move */}
+                  <div className="flex items-center justify-between gap-1">
                     <span
-                      className="font-bold text-xs"
+                      className="font-bold text-xs min-w-0 truncate"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
-                      <TickerLabel symbol={cell.symbol} />
+                      <TickerLabel symbol={cell.symbol}><ListingText symbol={cell.symbol} nameOnly /></TickerLabel>
                     </span>
                     <span
-                      className="text-[0.6875rem] dashboard-mono"
+                      className="text-[0.6875rem] dashboard-mono shrink-0"
                       style={{ color: up ? 'var(--color-profit)' : 'var(--color-loss)' }}
                     >
                       {up ? '+' : ''}{grouped2(pct, locale)}%

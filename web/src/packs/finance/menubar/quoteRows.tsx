@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { TickerLabel } from '@/components/TickerLogo';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { DASH } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { changeDirection, signedPercent } from '@/lib/priceMove';
@@ -62,7 +63,7 @@ export function QuoteRowButton({
     <li>
       <button type="button" className="mb-row mb-row-btn" onClick={onOpen} aria-busy={pending || undefined}>
         <span className="mb-sym">
-          <TickerLabel symbol={symbol} />
+          <TickerLabel symbol={symbol}><ListingText symbol={symbol} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
         </span>
         {aside}
         <span className="mb-figs">

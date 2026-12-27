@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Sparkline } from '@/components/charts/Sparkline';
 import { useLocale } from '@/hooks/useLocale';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { DASH, mediumTime } from '@/lib/format';
 import { marketPhaseKey } from '@/lib/marketUtils';
 import { moveTone, signedPercent } from '@/lib/priceMove';
@@ -43,7 +44,7 @@ function WatchQuoteRow({ symbol, quote }: { symbol: string; quote: ThreadQuote |
   const tone = moveTone(quote?.pct);
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem] items-center gap-3 px-2 py-1.5">
-      <span className="truncate text-xs font-semibold tabular-nums" style={{ color: 'var(--color-text-primary)' }}>{symbol}</span>
+      <span className="truncate text-xs font-semibold tabular-nums" style={{ color: 'var(--color-text-primary)' }}><ListingText symbol={symbol} /></span>{/* DALTON-HOOK(listing-names) */}
       <span className="h-6">
         {quote && quote.line.length > 1 && (
           <Sparkline values={quote.line} color={tone} width={96} height={24} stretch={false} fill dot strokeWidth={1.25} />
@@ -124,7 +125,7 @@ export function WatchStatusSection({ status, hasOther }: StatusSectionProps): Re
                   color: 'var(--color-text-primary)',
                 }}
               >
-                {symbol}
+                <ListingText symbol={symbol} />{/* DALTON-HOOK(listing-names) */}
               </span>
             ))}
           </div>
