@@ -785,7 +785,7 @@
     "statusPending": "待确认",
     "statusReported": "已发布",
     "tierCore": "核心",
-    "tierWatch": "关注",
+    "tierWatch": "跟踪",
     "timingBMO": "盘前",
     "timingAMC": "盘后",
     "stockCount_one": "{{count}} 只标的",

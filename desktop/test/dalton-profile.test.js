@@ -570,6 +570,7 @@ describe('build.mjs profile packaging', () => {
     assert.match(yml, /"!src\/stack\/\*\*"/)
     assert.match(yml, /from: "dist\/everflow\/mac\/tray-icons"/)
     assert.match(yml, /from: "dist\/everflow\/mac\/outage"/)
+    assert.match(yml, /from: "dist\/everflow\/mac\/setup"/)
     assert.match(yml, /url: "https:\/\/app\.example\.com\/downloads\/desktop"/)
     assert.doesNotMatch(yml, /wrong\.example\.com/)
     assert.doesNotMatch(yml, /langalpha-helper/)
@@ -606,6 +607,15 @@ describe('build.mjs profile packaging', () => {
     assert.match(yml, /^ {2}output: dist\/core\/win$/m)
     assert.match(yml, /from: "dist\/core\/win\/tray-icons"/)
     assert.match(yml, /from: "dist\/core\/win\/outage"/)
+    assert.match(yml, /"!setup\/setup\.html"/)
+    assert.match(yml, /from: "dist\/core\/win\/setup"/)
     assert.doesNotMatch(yml, /should-be-ignored/)
+
+    const mark = (html) => html.match(/<svg class="mark"[\s\S]*?<\/svg>/)[0]
+    const source = fs.readFileSync(path.join(ws.desktop, 'setup', 'setup.html'), 'utf8')
+    const branded = fs.readFileSync(path.join(ws.desktop, 'dist', 'core', 'win', 'setup', 'setup.html'), 'utf8')
+    assert.match(branded, /<title>Dalton<\/title>/)
+    assert.notEqual(mark(branded), mark(source))
+    assert.equal(branded.replace(mark(branded), mark(source)).replace('Dalton', 'LangAlpha'), source)
   })
 })

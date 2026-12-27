@@ -35,7 +35,6 @@ from src.dalton.capabilities import (
     has_capability,
 )
 from src.dalton import team_connectors
-from src.dalton.database import plugin_disable_overrides as pdo_mod
 from src.dalton.llm import overlay as overlay_mod
 from src.dalton.migrations.versions import d045_plugin_disable_overrides as d045
 from src.dalton.settings import get_dalton_config
@@ -88,6 +87,11 @@ def _set_env(
         monkeypatch.setenv("DALTON_PROFILE", dalton_profile)
     clear_config_cache()
     get_dalton_config.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _drop_cached_profile(drop_profile_config_caches):
+    """Every test here may switch the deployment profile."""
 
 
 class _InMemoryDisableStore:
@@ -471,7 +475,6 @@ class TestPluginToggleThreeWayConsistency:
     ) -> tuple[Any, Any]:
         conn_factory = store.make_connection_factory()
         monkeypatch.setattr(account_disables_db, "get_db_connection", conn_factory)
-        monkeypatch.setattr(pdo_mod, "get_db_connection", conn_factory)
         from src.dalton.auth import roles as roles_db
 
         monkeypatch.setattr(
@@ -822,7 +825,6 @@ class TestPluginToggleThreeWayConsistency:
         store.disables.add((user_id, "bundle", "dalton-data"))
         disables = await account_disables_db.list_account_disables(user_id)
         assert "dalton-sec" in disables.bundles
-        assert await pdo_mod.list_reenabled_bundles(user_id) == frozenset()
 
         # Also works when caller passes an existing connection (in_existing_tx=True)
         async with store.make_connection_factory()() as existing_conn:
@@ -836,8 +838,6 @@ class TestPluginToggleThreeWayConsistency:
         store.override_query_error = OperationalError("connection dropped")
         with pytest.raises(OperationalError, match="connection dropped"):
             await account_disables_db.list_account_disables(user_id)
-        with pytest.raises(OperationalError, match="connection dropped"):
-            await pdo_mod.list_reenabled_bundles(user_id)
 
     @pytest.mark.asyncio
     async def test_missing_overrides_table_write_returns_503_and_rolls_back(

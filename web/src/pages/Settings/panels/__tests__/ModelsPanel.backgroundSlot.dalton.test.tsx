@@ -78,7 +78,6 @@ const h = vi.hoisted(() => ({
 vi.mock('@/config/hostMode', () => ({ isPlatformMode: false }));
 vi.mock('@/config/daltonAuth', () => daltonAuthMock({ isDaltonAuth: false })); // DALTON-HOOK(test-isolation)
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'off',
     enabled: false,

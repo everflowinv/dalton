@@ -52,8 +52,8 @@ def validate_credential_scope(scope: str) -> CredentialScope:
         f"Invalid credential_scope={scope!r}; expected 'personal' or 'team'"
     )
 
-TEAM_CREDENTIAL_DISCONNECT_FORBIDDEN_DETAIL = "团队共用凭据只能由管理员断开"
-TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL = "团队共用凭据只能由管理员设置"
+TEAM_CREDENTIAL_DISCONNECT_FORBIDDEN_DETAIL = "团队共用连接只能由管理员断开。"
+TEAM_CREDENTIAL_WRITE_FORBIDDEN_DETAIL = "团队共用连接只能由管理员设置。"
 TEAM_CREDENTIAL_BASE_URL_FORBIDDEN_DETAIL = "团队共用密钥的地址只能由管理员修改"
 TEAM_CATALOG_ADMIN_FORBIDDEN_DETAIL = "团队模型目录只能由管理员修改"
 TEAM_CREDENTIAL_DB_UNAVAILABLE_DETAIL = (
@@ -249,15 +249,6 @@ def is_credential_admin(user_id: str) -> bool:
     if not user_id:
         return False
     return _fetch_local_is_admin_sync(user_id)
-
-
-def require_credential_admin(user_id: str) -> None:
-    """Raise HTTP 403 if team credential sharing is active and `user_id` is not an admin."""
-    if not is_credential_admin(user_id):
-        raise HTTPException(
-            status_code=403,
-            detail=TEAM_CREDENTIAL_DISCONNECT_FORBIDDEN_DETAIL,
-        )
 
 
 def require_credential_write_admin(user_id: str) -> None:

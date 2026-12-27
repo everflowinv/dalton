@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import re
-import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
@@ -24,6 +23,16 @@ from plugins.dalton_data.backend.database.ai_finance import (
     authorize_ai_finance_execution,
 )
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
+from plugins.dalton_data.backend.tools.ai_finance_common import (
+    _TOKEN,
+    _canonical_identity,
+    _canonical_uuid,
+    _iso_date,
+    _pathlike,
+    _read_capped_128k as _read_capped,
+    _refuse,
+    _token,
+)
 from src.dalton.access_tiers import is_internal_or_admin
 from src.dalton.settings import resolve_fund_automation_internal_target
 from src.dalton.automations.report_continuation import (
@@ -39,12 +48,10 @@ _MAX_CHARS = 32000
 _DEFAULT_MAX_CHARS = 16000
 _HTTP_TIMEOUT_S = 30.0
 _PREPARE_HTTP_TIMEOUT_S = 7260.0
-_MAX_HOST_RESPONSE_BYTES = 128 * 1024
 _READ_PATH = "/internal/ai-finance/read"
 _PREPARE_PATH = "/internal/ai-finance/prepare"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _RESOURCES = frozenset(_RESOURCE_ORDER)
 _STAGE_STATUS = frozenset({"pending", "failed", "complete"})
 _DOCUMENT_KEYS = ("text", "content", "body", "candidates", "earnings")
@@ -206,23 +213,6 @@ async def _gate(config: RunnableConfig) -> tuple[dict[str, str] | None, str | No
     return canonical, None
 
 
-def _canonical_identity(identity: Mapping[str, str]) -> dict[str, str] | None:
-    cleaned: dict[str, str] = {}
-    for key in (
-        "user_id",
-        "workspace_id",
-        "thread_id",
-        "run_id",
-        "turn_origin_automation_id",
-        "automation_execution_id",
-    ):
-        value = _canonical_uuid(identity.get(key))
-        if value is None:
-            return None
-        cleaned[key] = value
-    return cleaned
-
-
 def _authorization_failure(authorized: object) -> str | None:
     if not isinstance(authorized, Mapping) or authorized.get("ok") is not True:
         code = "read_unavailable"
@@ -351,25 +341,6 @@ async def _post_json(
     if not isinstance(data, dict):
         return status, None
     return status, data
-
-
-async def _read_capped(resp: httpx.Response) -> bytes | None:
-    declared = resp.headers.get("content-length")
-    if declared is not None:
-        try:
-            size = int(declared)
-        except ValueError:
-            return None
-        if size < 0 or size > _MAX_HOST_RESPONSE_BYTES:
-            return None
-    buf = bytearray()
-    async for chunk in resp.aiter_bytes():
-        if not chunk:
-            continue
-        if len(buf) + len(chunk) > _MAX_HOST_RESPONSE_BYTES:
-            return None
-        buf.extend(chunk)
-    return bytes(buf)
 
 
 def _finish_prepare(status: int, payload: Mapping[str, Any] | None) -> str:
@@ -556,22 +527,6 @@ def _safe_doc(value: object) -> str | None:
     return None
 
 
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
 def _parse_instant(value: object) -> datetime | None:
     if not isinstance(value, str) or not value or len(value) > 64 or _pathlike(value):
         return None
@@ -584,27 +539,6 @@ def _parse_instant(value: object) -> datetime | None:
     return parsed
 
 
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 10 or text != value:
-        return None
-    try:
-        parsed = datetime.strptime(text, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != text:
-        return None
-    return text
-
-
-def _token(value: object) -> str | None:
-    if isinstance(value, str) and _TOKEN.fullmatch(value):
-        return value
-    return None
-
-
 def _safe_text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -612,20 +546,6 @@ def _safe_text(value: object) -> str | None:
     if not text or len(text) > 200 or _pathlike(text):
         return None
     return text
-
-
-def _pathlike(value: str) -> bool:
-    folded = value.lower()
-    if value.startswith(("/", "~", "\\")) or "\\" in value or "file:" in folded:
-        return True
-    return any(
-        needle in folded
-        for needle in ("/users/", "/home/", "/var/", "/tmp/", "/private/", "/opt/")
-    )
-
-
-def _refuse(code: str, error: str) -> str:
-    return json.dumps({"ok": False, "code": code, "error": error}, ensure_ascii=False)
 
 
 __all__ = ["create_ai_finance_inputs_tools"]

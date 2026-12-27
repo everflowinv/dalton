@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 
 import httpx
 import jwt
-from fastapi import HTTPException, WebSocket, WebSocketException, status
+from fastapi import HTTPException, Request, WebSocket, WebSocketException, status
 from fastapi.security import HTTPAuthorizationCredentials
 
 from src.dalton.invites import is_team_member
@@ -772,6 +772,22 @@ def is_dalton_service_request(sent_token: str, configured_token: str) -> bool:
     return service_token_matches(sent_token, configured_token)
 
 
+def require_channel_service_token(request: Request) -> None:
+    """Validate ``X-Service-Token`` header via ``is_dalton_service_request``."""
+    from src.config import env
+
+    sent = request.headers.get("X-Service-Token", "")
+    configured = os.getenv("INTERNAL_SERVICE_TOKEN") or getattr(
+        env, "INTERNAL_SERVICE_TOKEN", ""
+    )
+    if not is_dalton_service_request(
+        sent_token=sent, configured_token=configured or ""
+    ):
+        raise HTTPException(
+            status_code=401, detail="Invalid or missing X-Service-Token"
+        )
+
+
 async def verify_workspace_access(
     workspace_id: str,
     user_id: str,
@@ -964,6 +980,7 @@ __all__ = [
     "is_dalton_service_token_valid",
     "is_dalton_supabase_auth_enabled",
     "log_dalton_auth_startup_if_enabled",
+    "require_channel_service_token",
     "resolve_caller_home_workspace_id",
     "resolve_dalton_create_user_email",
     "resolve_dalton_sync_email",

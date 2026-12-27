@@ -6,6 +6,7 @@ all SQL lives in `src/dalton/database/transcriptions.py`.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import hmac
 import inspect
 import logging
@@ -18,6 +19,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.dalton.services.transcriptions import (
+    ALLOWED_TICKET_OPERATIONS,
+    DEFAULT_TICKET_TTL_S,
     abort_transcription_upload,
     cancel_transcription_job,
     complete_transcription_upload,
@@ -26,6 +29,7 @@ from src.dalton.services.transcriptions import (
     get_transcription_usage_report,
     is_transcription_enabled,
     is_transcription_ticket_token,
+    issue_transcription_ticket,
     prepare_transcription_job,
     resubmit_transcription_job,
     retry_transcription_job,
@@ -597,16 +601,40 @@ async def resubmit_transcription_endpoint(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
 ) -> dict[str, Any]:
-    caller_user_id, _ticket_claims = await _resolve_caller_and_ticket(
+    caller_user_id, ticket_claims = await _resolve_caller_and_ticket(
         request,
         credentials,
         required_op="resubmit",
         expected_job_id=job_id,
     )
-    return await resubmit_transcription_job(
+    result = await resubmit_transcription_job(
         job_id=job_id,
         caller_user_id=caller_user_id,
     )
+    new_job = result.get("job") if isinstance(result.get("job"), dict) else None
+    if ticket_claims is not None and new_job is not None:
+        # The ticket check above requires "resubmit" in ops, so this is never empty.
+        scoped_ops = tuple(
+            op for op in ticket_claims["ops"] if op in ALLOWED_TICKET_OPERATIONS
+        )
+        new_ticket, exp_ts = issue_transcription_ticket(
+            job_id=str(new_job["job_id"]),
+            user_id=str(new_job["created_by_user_id"]),
+            workspace_id=str(new_job["workspace_id"]),
+            thread_id=str(new_job.get("thread_id") or ""),
+            source_object_key=str(new_job["source_object_key"]),
+            source_size_bytes=int(new_job["source_size_bytes"]),
+            source_sha256=str(new_job["source_sha256"]),
+            allowed_operations=scoped_ops,
+            ttl_s=DEFAULT_TICKET_TTL_S,
+        )
+        result = {
+            **result,
+            "ticket": new_ticket,
+            "allowed_operations": list(scoped_ops),
+            "expires_at": datetime.fromtimestamp(exp_ts, tz=UTC).isoformat(),
+        }
+    return result
 
 
 @_user_router.post("/{job_id}/cancel")

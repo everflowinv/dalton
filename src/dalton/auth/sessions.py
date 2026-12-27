@@ -1054,19 +1054,6 @@ async def revoke_session_for_logout(
     return "revoked"
 
 
-async def revoke_session_by_refresh_token(
-    raw_refresh_token: str | None,
-    *,
-    reason: str = "logout",
-    now: datetime | None = None,
-) -> bool:
-    """Return True iff ``raw_refresh_token`` revoked an active session."""
-    outcome = await revoke_session_for_logout(
-        raw_refresh_token, reason=reason, now=now
-    )
-    return outcome == "revoked"
-
-
 async def revoke_all_user_sessions(
     user_id: str,
     *,

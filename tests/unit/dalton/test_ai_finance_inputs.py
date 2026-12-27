@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -286,9 +288,11 @@ def test_tool_signatures_have_no_path_or_clock() -> None:
     assert parsed is not None and parsed["resource"] == "news_seen"
     doc_refusal = json.loads(tools._parse_read(DATE, "news_seen", "doc1", 0, 16)[1] or "")
     assert doc_refusal["code"] == "invalid_doc_id"
+    from plugins.dalton_data.backend.tools import ai_finance_common
+
     assert tools._PREPARE_HTTP_TIMEOUT_S == 7260.0
     assert tools._HTTP_TIMEOUT_S == 30.0
-    assert tools._MAX_HOST_RESPONSE_BYTES == 128 * 1024
+    assert ai_finance_common._MAX_HOST_RESPONSE_BYTES_128K == 128 * 1024
 
 
 @pytest.mark.asyncio
@@ -427,3 +431,16 @@ def test_ai_finance_response_enforces_size_bound() -> None:
     assert huge_status == 409
     assert huge["code"] == "response_exceeds_bound"
     assert "text" not in huge
+
+
+def test_earnings_scan_runs_as_a_plain_file(tmp_path: Path) -> None:
+    """Host jobs start this script by its path, without the repo on PYTHONPATH."""
+    script = Path(__file__).resolve().parents[3] / "scripts/dalton/ai_finance/alphaengine_earnings_ai_scan.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "self-test"],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr

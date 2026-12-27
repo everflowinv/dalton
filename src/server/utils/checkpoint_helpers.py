@@ -796,11 +796,7 @@ async def waiting_interrupt_ids(
             for status in read_task_statuses(cp.pending_writes or ()).values()
             for interrupt in status.pending_interrupts
         }
-        if (
-            own
-            or (getattr(cp, "metadata", None) or {}).get("source") != "update"
-            or getattr(cp, "parent_config", None) is None
-        ):
+        if own or (cp.metadata or {}).get("source") != "update" or cp.parent_config is None:
             return own
         parent = await checkpointer.aget_tuple(cp.parent_config)
         if parent is None or not _leaves_step_waiting(parent.checkpoint, cp.checkpoint):

@@ -57,9 +57,9 @@ COMPANY_TASK_WRITE_ACTIONS: frozenset[str] = frozenset(
     {"create", "update", "pause", "resume", "delete"}
 )
 
-OSS_UNSUPPORTED_MESSAGE = "无密码 OSS 模式不支持通过研究总监创建或修改公司公共任务。"
+OSS_UNSUPPORTED_MESSAGE = "当前未开启账号登录，无法通过研究总监创建或修改公司公共任务。"
 AUTOMATION_TURN_READ_ONLY_MESSAGE = (
-    "无人值守自动任务回合仅支持只读查看公司公共任务，如需修改请由管理员在交互对话中发起。"
+    "自动化运行期间只能查看公司公共任务，如需修改，请由管理员在对话中发起。"
 )
 ADMIN_ONLY_MESSAGE = "仅管理员可创建或修改公司公共任务。"
 FORBIDDEN_MESSAGE = "仅内部成员与管理员可访问公司公共任务。"
@@ -93,7 +93,7 @@ _UPDATE_FIELD_LABELS: dict[str, str] = {
     "reasoning_effort": "推理强度",
     "notify_enabled": "推送开关",
     "notify_routes": "推送目标",
-    "watchlist_owner_user_id": "观察名单负责人",
+    "watchlist_owner_user_id": "关注列表负责人",
 }
 
 
@@ -555,15 +555,15 @@ async def _build_create_snapshot(
     if clean_description is not None:
         card_args["任务说明"] = clean_description
     card_args["执行工作区"] = workspace_display
-    card_args["调度规则"] = schedule_display
+    card_args["定时规则" if clean_trigger == "cron" else "运行时间"] = schedule_display
     card_args["模型"] = clean_model or "系统默认"
     card_args["推理强度"] = final_effort or "默认"
     card_args["推送开关"] = "开启" if clean_notify_enabled else "关闭"
     card_args["推送目标"] = _format_routes_display(clean_routes)
     if clean_watchlist_owner is not None:
-        card_args["观察名单负责人"] = clean_watchlist_owner
+        card_args["关注列表负责人"] = clean_watchlist_owner
     elif uses_owner_watchlist:
-        card_args["观察名单负责人"] = "未绑定（运行时将跳过个人观察名单）"
+        card_args["关注列表负责人"] = "未绑定（运行时将跳过个人关注列表）"
     card_args["执行指令"] = clean_instruction
 
     card_payload: dict[str, Any] = {
@@ -894,7 +894,7 @@ async def _build_update_snapshot(
 
     card_args: dict[str, Any] = {
         "任务名称": stored_name,
-        "基准版本": f"v{expected_cv}",
+        "当前版本": f"v{expected_cv}",
         **diff_rows,
     }
     card_payload: dict[str, Any] = {
@@ -904,7 +904,7 @@ async def _build_update_snapshot(
         "automation_name": stored_name,
         "expected_config_version": expected_cv,
         "args": card_args,
-        "description": f"确认修改公司公共任务「{stored_name}」（基准版本 v{expected_cv}）。",
+        "description": f"确认修改公司公共任务「{stored_name}」（当前版本 v{expected_cv}）。",
         "tool_call_id": tool_call_id,
         "confirm_token": confirm_token,
     }
@@ -954,11 +954,16 @@ async def _build_state_change_snapshot(
     }
     confirm_token = compute_company_task_confirm_token(frozen_plan)
 
+    sched_label = (
+        "定时规则"
+        if str(current.get("trigger_type") or "").strip().lower() == "cron"
+        else "运行时间"
+    )
     card_args: dict[str, Any] = {
         "任务名称": stored_name,
-        "当前调度": _format_current_schedule(current),
+        sched_label: _format_current_schedule(current),
         "推送概览": _format_notify_overview(current),
-        "基准版本": f"v{expected_cv}",
+        "当前版本": f"v{expected_cv}",
     }
     verb = _ACTION_VERBS[action]
     card_payload: dict[str, Any] = {
@@ -968,7 +973,7 @@ async def _build_state_change_snapshot(
         "automation_name": stored_name,
         "expected_config_version": expected_cv,
         "args": card_args,
-        "description": f"确认{verb}公司公共任务「{stored_name}」（基准版本 v{expected_cv}）。",
+        "description": f"确认{verb}公司公共任务「{stored_name}」（当前版本 v{expected_cv}）。",
         "tool_call_id": tool_call_id,
         "confirm_token": confirm_token,
     }
@@ -1111,7 +1116,7 @@ def verify_company_task_web_session(principal: Any, raw_request: Any) -> None:
             status_code=403,
             detail={
                 "code": "web_session_required",
-                "message": reason or "仅允许可验证的网页登录会话批准公司公共任务写操作。",
+                "message": reason or "请在已登录的网页端确认这项公司公共任务修改。",
             },
         )
 
@@ -1222,7 +1227,7 @@ def verify_company_task_interrupt_resume_common(
             status_code=403,
             detail={
                 "code": "oss_auth_mode_unsupported",
-                "message": "无密码 OSS 模式不支持通过研究总监创建或修改公司公共任务",
+                "message": "当前未开启账号登录，无法通过研究总监创建或修改公司公共任务。",
             },
         )
 
@@ -1246,7 +1251,7 @@ def verify_company_task_interrupt_resume_common(
         status_code=403,
         detail={
             "code": "confirm_token_mismatch",
-            "message": "确认凭据无效或与待确认的公司公共任务变更不一致，请重新确认。",
+            "message": "确认信息已失效或与当前修改不一致，请重新确认。",
         },
     )
 

@@ -421,7 +421,7 @@ async def verify_user_calendar_binding_target(
         return None, {
             "ok": False,
             "error": "capability_disabled",
-            "message": f"当前部署未开启 {prov} 日历能力。",
+            "message": f"当前未开启 {prov} 日历功能。",
         }
 
     conn_row = await integrations_db.get_connection(
@@ -485,7 +485,7 @@ async def verify_user_calendar_binding_target(
         return None, {
             "ok": False,
             "error": "integration_epoch_revoked",
-            "message": "日历连接身份或授权代次已变更，请重试。",
+            "message": "日历连接状态已变化，请重试。",
         }
     if not is_calendar_write_authorized(bound_row, granted_scopes=fresh.granted_scopes):
         return None, {
@@ -516,7 +516,7 @@ async def verify_user_calendar_binding_target(
         return None, {
             "ok": False,
             "error": "calendar_not_owned",
-            "message": "只能选择你本人拥有的日历（owner），不支持写入共享或他人日历。",
+            "message": "只能选择你自己的日历，不支持写入共享日历或他人的日历。",
         }
 
     return {
@@ -855,7 +855,7 @@ def _validate_earnings_automation_row(
             "ok": False,
             "status": "provider_capability_disabled",
             "error": "provider_capability_disabled",
-            "message": f"当前部署未开启 {provider} 日历能力。",
+            "message": f"当前未开启 {provider} 日历功能。",
         }
     return binding, None
 
@@ -876,7 +876,7 @@ async def check_earnings_calendar_sync_readonly(
             "ok": False,
             "status": "capability_disabled",
             "error": "capability_disabled",
-            "message": "当前部署未开启 Google 日历或飞书日历能力。",
+            "message": "当前未开启 Google 日历或飞书日历功能。",
         }
 
     binding, row_err = _validate_earnings_automation_row(
@@ -989,7 +989,7 @@ async def execute_earnings_calendar_sync(
             "ok": False,
             "status": "capability_disabled",
             "error": "capability_disabled",
-            "message": "当前部署未开启 Google 日历或飞书日历能力。",
+            "message": "当前未开启 Google 日历或飞书日历功能。",
         }
 
     identity = _clean_identity(

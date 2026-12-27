@@ -1436,15 +1436,15 @@ async def test_r4_standard_sandbox_weekly_plan_without_host_env_or_src_dalton(
     assert mw_core["alphaengine"][0]["call"].get("unavailable") is True
 
 
+@pytest.mark.xdist_group("core_release_package")
 def test_r4_core_discord_history_gating_and_package_export(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    core_release_exporter,
 ) -> None:
     """Lane 277 Step 3: Core mounts `dalton_discord_history` / `dalton-discord-history` iff
     `CHANNEL_DISCORD` is enabled and `DALTON_DISCORD_HISTORY_MCP_URL` is a valid HTTP(S) URL
     (default empty URL stays unmounted), and `package_release.sh` / `check_core_release_package.py`
     ship and scan `plugins/dalton_discord_history` as a public plugin."""
-    import subprocess
     from src.dalton.capabilities import (
         is_bundled_plugin_enabled_by_capability,
         is_mcp_server_enabled_by_capability,
@@ -1470,22 +1470,9 @@ def test_r4_core_discord_history_gating_and_package_export(
     assert is_mcp_server_enabled_by_capability("dalton_discord_history") is False
     assert is_bundled_plugin_enabled_by_capability("dalton-discord-history") is False
 
-    export_dir = tmp_path / "core_pkg_r4"
-    proc = subprocess.run(
-        [
-            "bash",
-            str(REPO_ROOT / "scripts/standalone/package_release.sh"),
-            "--ref",
-            "HEAD",
-            "--output",
-            str(export_dir),
-        ],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    pkg = core_release_exporter("head")
+    export_dir = pkg.export_dir
+    proc = pkg.proc
     assert proc.returncode == 0, f"package_release.sh failed:\n{proc.stdout}\n{proc.stderr}"
     assert (export_dir / "plugins" / "dalton_discord_history").is_dir()
 

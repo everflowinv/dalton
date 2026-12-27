@@ -152,9 +152,9 @@ describe('Settings sections & search capability gating', () => {
 
     // teamModels omits model catalog sync when native_oauth_sync is disabled
     expect(sectionDescKey('teamModels', coreAdminCtx)).toBe('settings:sectionDesc.teamModelsCore');
-    expect(tZh(sectionDescKey('teamModels', coreAdminCtx))).not.toContain('模型目录同步');
+    expect(tZh(sectionDescKey('teamModels', coreAdminCtx))).not.toContain('模型目录');
     expect(sectionDescKey('teamModels', everflowAdminCtx)).toBe('settings:sectionDesc.teamModels');
-    expect(tZh(sectionDescKey('teamModels', everflowAdminCtx))).toContain('模型目录同步');
+    expect(tZh(sectionDescKey('teamModels', everflowAdminCtx))).toContain('模型目录');
 
     // teamChannels mentions only enabled channels
     const dataJobsOnlyCtx: DaltonSettingVisibilityContext = {
@@ -163,7 +163,7 @@ describe('Settings sections & search capability gating', () => {
     };
     const dataJobsDesc = tZh(sectionDescKey('teamChannels', dataJobsOnlyCtx));
     expect(sectionDescKey('teamChannels', dataJobsOnlyCtx)).toBe('settings:sectionDesc.teamChannelsDataJobs');
-    expect(dataJobsDesc).toContain('自动化巡检任务');
+    expect(dataJobsDesc).toContain('定时巡检任务');
     expect(dataJobsDesc).not.toContain('微信');
     expect(dataJobsDesc).not.toContain('飞书');
     expect(dataJobsDesc).not.toContain('Discord');
@@ -175,7 +175,7 @@ describe('Settings sections & search capability gating', () => {
     const discordDataJobsDesc = tZh(sectionDescKey('teamChannels', discordDataJobsCtx));
     expect(sectionDescKey('teamChannels', discordDataJobsCtx)).toBe('settings:sectionDesc.teamChannelsDiscordDataJobs');
     expect(discordDataJobsDesc).toContain('Discord');
-    expect(discordDataJobsDesc).toContain('自动化巡检任务');
+    expect(discordDataJobsDesc).toContain('定时巡检任务');
     expect(discordDataJobsDesc).not.toContain('微信');
     expect(discordDataJobsDesc).not.toContain('飞书');
 
@@ -341,7 +341,7 @@ describe('Settings sections & search capability gating', () => {
     expect(credEntry).toBeDefined();
     const coreCredText = settingSearchText(credEntry!, tZh, coreAdminCtx).toLowerCase();
     expect(coreCredText).toContain('google');
-    expect(coreCredText).toContain('集成凭据');
+    expect(coreCredText).toContain('集成密钥');
     expect(coreCredText).toContain('firecrawl');
     expect(coreCredText).toContain('daytona');
     expect(coreCredText).toContain('插件市场');

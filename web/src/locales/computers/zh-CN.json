@@ -263,12 +263,12 @@
     "overview": {
       "archive": "归档",
       "archiveDialog": {
-        "title": "确认归档整台电脑",
-        "description": "归档会将整台电脑及其上的全部工作区移入冷存储。下次启动需要更长时间（约 1–5 分钟），归档期间不会占用计算资源。",
-        "computerLabel": "目标电脑：",
-        "affectedTitle": "同机受影响工作区（共 {{count}} 个）",
-        "loading": "正在获取同机工作区列表...",
-        "loadFailed": "获取同机工作区列表失败，请重试。",
+        "title": "确认归档这台计算机",
+        "description": "归档会把这台计算机及上面的全部工作区封存起来。归档期间不占用运行资源，下次启动需要更长时间（约 1–5 分钟）。",
+        "computerLabel": "目标计算机：",
+        "affectedTitle": "这台计算机上的工作区（共 {{count}} 个）",
+        "loading": "正在加载这台计算机上的工作区…",
+        "loadFailed": "无法加载工作区列表，请重试。",
         "scopeChanged": "情况已变化，请重新发起",
         "confirm": "确认归档",
         "archiving": "归档中...",
@@ -413,7 +413,7 @@
     },
     "tierAutomatic": "自动（跟随你的套餐）",
     "removeRefused": {
-      "published_reports": "这台计算机上有工作区含已发布研报，只能归档，不能删除。"
+      "published_reports": "这台计算机上的工作区包含已发布的研报，只能归档，不能删除。"
     },
     "runtimeNote": {
       "packages": "Python 更新已暂缓，因为 {{packages}} 无法一起迁移。",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import copy
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -133,18 +132,6 @@ def _can_reach_coverage_db(conn: Any = None) -> bool:
         not getattr(p, "closed", True)
         for p in _db_pool_mod._conversation_db_pool_cache.values()
     )
-
-
-def _run_coro_sync(coro: Any) -> Any:
-    """Run an async coroutine from a synchronous caller, handling active event loops safely."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(asyncio.run, coro)
-        return future.result(timeout=15)
 
 
 # ---------------------------------------------------------------------------
@@ -853,30 +840,6 @@ async def get_user_tier(
     return tier if tier in VALID_TIERS else None
 
 
-def get_user_coverage_sync(user_id: str | None) -> dict[str, Any]:
-    """Synchronous wrapper around `get_user_coverage`."""
-    if not str(user_id or "").strip() or not _can_reach_coverage_db():
-        return build_coverage_doc([])
-    try:
-        return _run_coro_sync(get_user_coverage(user_id))
-    except Exception as exc:
-        if not _is_pool_not_open_error(exc):
-            logger.warning("[DALTON_COVERAGE] get_user_coverage_sync failed: %s", exc)
-        return build_coverage_doc([])
-
-
-def get_user_tier_sync(user_id: str | None, ticker: str) -> str | None:
-    """Synchronous wrapper around `get_user_tier`."""
-    if not str(user_id or "").strip() or not str(ticker or "").strip() or not _can_reach_coverage_db():
-        return None
-    try:
-        return _run_coro_sync(get_user_tier(user_id, ticker))
-    except Exception as exc:
-        if not _is_pool_not_open_error(exc):
-            logger.warning("[DALTON_COVERAGE] get_user_tier_sync failed: %s", exc)
-        return None
-
-
 # ---------------------------------------------------------------------------
 # Item 3: Render Home/dalton/coverage.yaml from DB & sync to Home sandbox
 # ---------------------------------------------------------------------------
@@ -1201,7 +1164,7 @@ async def ensure_user_earnings_calendar_automation(user_id: str) -> dict[str, An
         if cal_spec is None:
             cal_spec = {
                 "name": "dalton-earnings-calendar",
-                "description": "Dalton 覆盖池财报日历周度刷新并排期 T-3 / T+0 / T+1",
+                "description": "每周更新覆盖池财报日历，并安排 T-3 / T+0 / T+1 任务",
                 "trigger_type": "cron",
                 "cron_expression": "0 9 * * 6",
                 "timezone": deploy_tz,
@@ -2660,10 +2623,10 @@ async def refresh_due_coverage_groups_for_preflight(
             if added:
                 parts.append(f"新纳入 {', '.join(added)}")
             if stale:
-                parts.append(f"不再符合条件（已标 group_stale，未自动删除）{', '.join(stale)}")
+                parts.append(f"不再符合条件（已标记待核对，未自动移除）：{', '.join(stale)}")
             if not parts:
                 parts.append("成分无变动")
-            summary_lines.append(f"规则组「{label}」季度重解析：{'；'.join(parts)}")
+            summary_lines.append(f"规则组「{label}」季度更新：{'；'.join(parts)}")
         except Exception as exc:
             logger.warning(
                 "[DALTON_COVERAGE] quarterly group refresh failed for user=%s group=%s: %s",
@@ -2679,7 +2642,7 @@ async def refresh_due_coverage_groups_for_preflight(
                 }
             )
             summary_lines.append(
-                f"规则组「{label}」季度重解析失败（数据源暂不可用），下次自动重试"
+                f"规则组「{label}」季度更新失败（数据源暂不可用），下次会自动重试。"
             )
 
     return {
@@ -2859,13 +2822,6 @@ async def query_user_earnings_calendar(
 # ---------------------------------------------------------------------------
 
 
-def _is_default_coverage_yaml(path: Path) -> bool:
-    try:
-        return path.resolve() == DEFAULT_COVERAGE_YAML.resolve()
-    except OSError:
-        return False
-
-
 def load_default_coverage_companies(yaml_path: Path | None = None) -> list[dict[str, Any]]:
     """Return the built-in default coverage company list for the active profile.
 
@@ -2888,123 +2844,3 @@ def load_default_coverage_companies(yaml_path: Path | None = None) -> list[dict[
 def get_default_coverage_doc(yaml_path: Path | None = None) -> dict[str, Any]:
     """Return the built-in default coverage document (empty in Core profile)."""
     return build_coverage_doc(load_default_coverage_companies(yaml_path))
-
-
-async def seed_user_coverage_from_yaml(
-    user_id: str,
-    yaml_path: Path | None = None,
-    *,
-    apply: bool = False,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """Seed `dalton_coverage` for `user_id` from a `coverage.yaml` file.
-
-    - In Standalone Core profile, omitting ``yaml_path`` or pointing at the
-      built-in Everflow ``config/dalton/coverage.yaml`` returns an empty roster
-      without reading or seeding Everflow's 105-company list.
-    - When `apply=False` (default dry-run), only parses and validates rows and returns counts.
-    - When `apply=True`, upserts all rows in a single transaction under per-user advisory lock
-      and asserts that the written row count matches the YAML company count.
-    """
-    uid = str(user_id or "").strip()
-    if not uid:
-        raise ValueError("user_id is required")
-    target_path = yaml_path or DEFAULT_COVERAGE_YAML
-    if is_core_profile() and (yaml_path is None or _is_default_coverage_yaml(target_path)):
-        return {
-            "ok": True,
-            "mode": "applied" if apply else "dry_run",
-            "user_id": uid,
-            "source_file": "",
-            "planned_count": 0,
-            "core_count": 0,
-            "watch_count": 0,
-            "written_count": 0,
-            "skipped_reason": "core_profile_empty_default_coverage",
-        }
-    if not target_path.is_file():
-        raise FileNotFoundError(f"Coverage YAML file not found: {target_path}")
-
-    doc = yaml.safe_load(target_path.read_text(encoding="utf-8")) or {}
-    companies = doc.get("companies") or []
-    if not isinstance(companies, list):
-        raise ValueError(f"Invalid 'companies' list in {target_path}")
-    yaml_path = target_path
-
-    rows: list[dict[str, Any]] = []
-    seen_tickers: set[str] = set()
-    for idx, comp in enumerate(companies):
-        if not isinstance(comp, Mapping):
-            raise ValueError(
-                f"Invalid company entry at index {idx} in {yaml_path}: expected mapping"
-            )
-        raw_ticker = str(comp.get("ticker") or "").strip().upper()
-        if not raw_ticker:
-            raise ValueError(
-                f"Invalid company entry at index {idx} in {yaml_path}: missing ticker"
-            )
-        if raw_ticker in seen_tickers:
-            raise ValueError(
-                f"Duplicate ticker {raw_ticker!r} at index {idx} in {yaml_path}"
-            )
-        seen_tickers.add(raw_ticker)
-        rows.append(company_to_row(comp, user_id=uid, source="seed"))
-
-    core_count = sum(1 for r in rows if r["tier"] == "core")
-    watch_count = sum(1 for r in rows if r["tier"] == "watch")
-    radar_count = sum(1 for r in rows if r["tier"] == "radar")
-
-    if not apply:
-        return {
-            "ok": True,
-            "mode": "dry_run",
-            "user_id": uid,
-            "source_file": str(yaml_path),
-            "planned_count": len(rows),
-            "core_count": core_count,
-            "watch_count": watch_count,
-            "radar_count": radar_count,
-            "written_count": 0,
-        }
-
-    expected_count = len(companies)
-
-    async def _seed_in_tx(tx_conn: Any) -> tuple[int, list[dict[str, Any]]]:
-        p_cnt, ups = await coverage_db.upsert_coverage_rows(
-            uid,
-            rows,
-            conn=tx_conn,
-            expected_unique_count=expected_count,
-        )
-        if len(ups) != expected_count:
-            raise AssertionError(
-                f"Written row count ({len(ups)}) does not match YAML company count ({expected_count})"
-            )
-        return p_cnt, ups
-
-    if conn is not None:
-        async with conn.transaction():
-            _prev_count, upserted = await _seed_in_tx(conn)
-    else:
-        async with coverage_db.get_db_connection() as db_conn:
-            async with db_conn.transaction():
-                _prev_count, upserted = await _seed_in_tx(db_conn)
-
-    automation_res: dict[str, Any] = {}
-    if len(upserted) > 0:
-        automation_res = await ensure_user_earnings_calendar_automation(uid)
-
-    home_synced = await sync_user_coverage_to_home(uid)
-    return {
-        "ok": True,
-        "mode": "applied",
-        "user_id": uid,
-        "source_file": str(yaml_path),
-        "planned_count": len(rows),
-        "core_count": core_count,
-        "watch_count": watch_count,
-        "radar_count": radar_count,
-        "written_count": len(upserted),
-        "automation": automation_res or None,
-        "home_synced": home_synced,
-    }

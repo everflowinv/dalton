@@ -56,11 +56,6 @@ def format_dt_cn(dt: datetime | None = None) -> str:
     return target.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def format_dt_us(dt: datetime | None = None) -> str:
-    target = (dt or now_us()).astimezone(US_TZ)
-    return target.strftime("%Y-%m-%d %H:%M:%S")
-
-
 def resolve_state_dir(name: str, state_dir: str | Path | None = None) -> Path:
     """Resolve state directory for feed ``name`` without touching ``~/.openclaw``."""
     clean = str(name or "").strip()

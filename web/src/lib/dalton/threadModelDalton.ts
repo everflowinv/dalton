@@ -363,17 +363,6 @@ export function resolveFirstTurnRepatchAction(
 }
 
 /**
- * True when a pre-id pick made during a new thread's first turn may still
- * background-repatch on first-turn reread.
- */
-export function shouldRepatchFirstTurnPick(
-  freshModel: string | null,
-  firstSendModel: string | null,
-): boolean {
-  return resolveFirstTurnRepatchAction(freshModel, firstSendModel, true) === 'repatch';
-}
-
-/**
  * True when an unresolved-permission deferred model pick is still eligible to
  * flush:
  * - If the thread detail had not loaded when the pick was staged

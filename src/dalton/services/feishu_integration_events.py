@@ -158,7 +158,7 @@ def verify_and_decode_feishu_event(
     )
     if not encrypt_key or not verification_token:
         raise FeishuEventNotConfiguredError(
-            "管理员需同时配置飞书事件验签双键（Encrypt Key 与 Verification Token）后方可启用公开事件入口。"
+            "管理员需同时填好飞书的 Encrypt Key 和 Verification Token，才能开启事件接收。"
         )
 
     try:

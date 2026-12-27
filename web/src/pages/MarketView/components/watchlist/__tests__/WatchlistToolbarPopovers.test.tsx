@@ -30,6 +30,7 @@ const SAMPLE_CUSTOM_COL: WatchlistCustomColumn = {
   column_id: 'col-1',
   slug: 'beta_252d',
   label: 'Beta 252D',
+  description: '252-day rolling beta vs benchmark',
   format_type: 'number',
   decimals: 2,
 };
@@ -92,12 +93,18 @@ describe('WatchlistViewPresetsMenu popover', () => {
     });
     expect(nameInput.value).toBe('');
 
-    // Delete a preset without triggering selection
+    // Delete a preset closes the popover first without triggering selection
     await user.click(within(dialog).getByRole('button', { name: /删除预设 Momentum|Delete preset Momentum/i }));
     expect(onDeleteView).toHaveBeenCalledWith(SAMPLE_VIEWS[1]);
     expect(onSelectView).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
-    // Escape closes the popover
+    // Re-open and Escape closes the popover
+    await user.click(trigger);
+    await screen.findByRole('dialog', { name: /视图预设|Saved column presets/i });
     await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -158,6 +165,7 @@ describe('WatchlistColumnPicker popover', () => {
     expect(dialog.getAttribute('data-slot')).toBe('popover');
     expect(clippedPanel.contains(dialog)).toBe(false);
     expect(within(dialog).getByText('Beta 252D')).toBeTruthy();
+    expect(within(dialog).getByText('252-day rolling beta vs benchmark')).toBeTruthy();
 
     // Toggle a built-in column checkbox
     const checkboxes = within(dialog).getAllByRole('checkbox') as HTMLInputElement[];
@@ -171,11 +179,17 @@ describe('WatchlistColumnPicker popover', () => {
     await user.click(within(dialog).getByRole('button', { name: /恢复默认|Reset/i }));
     expect(onChange).toHaveBeenLastCalledWith([...DEFAULT_WATCHLIST_COLUMNS]);
 
-    // Delete custom column
+    // Delete custom column closes the popover first
     await user.click(within(dialog).getByRole('button', { name: /Beta 252D/i }));
     expect(onDeleteCustomColumn).toHaveBeenCalledWith(SAMPLE_CUSTOM_COL);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
-    // Click outside closes the popover
+    // Re-open and click outside closes the popover
+    await user.click(trigger);
+    await screen.findByRole('dialog', { name: /显示列|Visible columns/i });
     await user.click(screen.getByTestId('outside-target'));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();

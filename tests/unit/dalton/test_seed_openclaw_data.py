@@ -105,6 +105,52 @@ class SeedOpenClawDataTests(unittest.TestCase):
                 (target / "skills/kweb-dashboard/SKILL.md").read_text(encoding="utf-8"),
             )
 
+    def test_syncs_audit_numeric_units_only_outside_core_profile(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        src = repo_root / "plugins/dalton/skills/dalton-transcript-polish/scripts/audit_numeric_units.py"
+        rel = "skills/podcast-weekly-digest/scripts/audit_numeric_units.py"
+        self.assertFalse((DATA_ASSETS_DIR / rel).exists())
+
+        with tempfile.TemporaryDirectory() as directory:
+            everflow_target = Path(directory) / "everflow"
+            _write_preflight_config(everflow_target)
+            everflow_env = _seed_env()
+            everflow_env["DALTON_PROFILE"] = "everflow"
+            applied = subprocess.run(
+                ["bash", str(SCRIPT), "--apply", "--target", str(everflow_target)],
+                env=everflow_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+            self.assertEqual(
+                (everflow_target / rel).read_bytes(),
+                src.read_bytes(),
+            )
+
+            core_target = Path(directory) / "core"
+            core_env = _seed_env()
+            core_env["DALTON_PROFILE"] = "core"
+            core_dry = subprocess.run(
+                ["bash", str(SCRIPT), "--dry-run", "--target", str(core_target)],
+                env=core_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(core_dry.returncode, 0, core_dry.stdout + core_dry.stderr)
+            self.assertIn(f"DRY-RUN skip (core profile): {rel}", core_dry.stdout)
+            core_applied = subprocess.run(
+                ["bash", str(SCRIPT), "--apply", "--target", str(core_target)],
+                env=core_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(core_applied.returncode, 0, core_applied.stdout + core_applied.stderr)
+            self.assertFalse((core_target / rel).exists())
+
     def test_syncs_antigravity_series_module_and_exports_json_catalog(self):
         import json
 

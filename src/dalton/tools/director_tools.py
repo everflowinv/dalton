@@ -359,7 +359,7 @@ async def _resolve_system_job_owner_ws(
                 exc,
             )
             raise CoverageIdentityUnavailableError(
-                "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。"
+                "暂时无法获取这个工作区的覆盖信息，请稍后重试。"
             ) from exc
         for unit in units:
             if str(unit.get("kind") or "") != "sector":
@@ -1855,7 +1855,7 @@ def build_director_tools(
                         {
                             "ok": False,
                             "error": "coverage_identity_unavailable",
-                            "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                            "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                         },
                         ensure_ascii=False,
                     )
@@ -1889,7 +1889,7 @@ def build_director_tools(
                             {
                                 "ok": False,
                                 "error": "coverage_identity_unavailable",
-                                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                             },
                             ensure_ascii=False,
                         )
@@ -1998,7 +1998,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "coverage_identity_unavailable",
-                        "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                        "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                     },
                     ensure_ascii=False,
                 )
@@ -2037,7 +2037,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "coverage_identity_unavailable",
-                        "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                        "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                     },
                     ensure_ascii=False,
                 )
@@ -2112,7 +2112,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "capability_disabled",
-                        "message": "数据任务能力未启用。",
+                        "message": "当前未开启数据任务功能。",
                     },
                     ensure_ascii=False,
                 )
@@ -2310,7 +2310,7 @@ def build_director_tools(
                         {
                             "ok": False,
                             "error": "coverage_identity_unavailable",
-                            "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                            "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                         },
                         ensure_ascii=False,
                     )
@@ -2373,7 +2373,7 @@ def build_director_tools(
                             {
                                 "ok": False,
                                 "error": "coverage_identity_unavailable",
-                                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                             },
                             ensure_ascii=False,
                         )
@@ -2410,7 +2410,7 @@ def build_director_tools(
                             {
                                 "ok": False,
                                 "error": "coverage_identity_unavailable",
-                                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                             },
                             ensure_ascii=False,
                         )
@@ -2522,7 +2522,7 @@ def build_director_tools(
                             {
                                 "ok": False,
                                 "error": "coverage_identity_unavailable",
-                                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                             },
                             ensure_ascii=False,
                         )
@@ -2560,7 +2560,7 @@ def build_director_tools(
                         {
                             "ok": False,
                             "error": "coverage_identity_unavailable",
-                            "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                            "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                         },
                         ensure_ascii=False,
                     )
@@ -2649,7 +2649,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "coverage_identity_unavailable",
-                        "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                        "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                     },
                     ensure_ascii=False,
                 )
@@ -2680,7 +2680,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "coverage_identity_unavailable",
-                        "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                        "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                     },
                     ensure_ascii=False,
                 )
@@ -2798,7 +2798,7 @@ def build_director_tools(
                     {
                         "ok": False,
                         "error": "coverage_identity_unavailable",
-                        "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                        "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                     },
                     ensure_ascii=False,
                 )

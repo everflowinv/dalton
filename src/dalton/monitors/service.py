@@ -198,7 +198,7 @@ async def _abort_if_absent_dependencies(
     missing = sorted(set(snap.absent) & set(prev_hashes))
     if missing:
         raise RuntimeError(
-            f"缺少上一版依赖文件，已保留上一版: {', '.join(missing)}"
+            f"缺少所需文件（{', '.join(missing)}），已保留上一版本。"
         )
 
 
@@ -605,7 +605,7 @@ async def get_monitor_detail(slug: str, *, viewer_id: str) -> dict[str, Any]:
         ):
             raise HTTPException(
                 status_code=403,
-                detail="该文档已由分享文档接管，无权通过旧监控入口查看",
+                detail="该文档已转为分享文档，你没有查看权限。",
             )
         if not superseded.artifact_code:
             raise HTTPException(status_code=404, detail="监控面板不存在")
@@ -638,7 +638,7 @@ async def mint_grant_for_monitor(slug: str, *, viewer_id: str) -> dict[str, Any]
     if superseded is not None:
         raise HTTPException(
             status_code=403,
-            detail="该文档已由分享文档接管，无权领取旧监控读取授权",
+            detail="该文档已转为分享文档，请从分享链接打开查看。",
         )
     await require_monitor_view(monitor, viewer_id)
     grant = await mint_monitor_grant(
@@ -748,7 +748,7 @@ async def publish_workspace_monitor(
         if payload.slug is not None:
             candidate = payload.slug.strip().lower()
             if not is_valid_slug(candidate):
-                raise HTTPException(status_code=422, detail="固定地址 slug 格式无效或为保留名称")
+                raise HTTPException(status_code=422, detail="固定网址格式不正确，或为系统保留名称。")
             if await monitor_db.get_monitor_by_slug(candidate) is not None:
                 raise HTTPException(status_code=409, detail="该固定地址已被占用")
             slug = candidate
@@ -910,7 +910,7 @@ async def update_monitor_settings(
     if await _get_superseded_shared_document(monitor) is not None:
         raise HTTPException(
             status_code=403,
-            detail="该文档已由分享文档接管，旧监控入口仅保留历史只读记录",
+            detail="该文档已转为分享文档，这里仅保留历史记录，无法修改。",
         )
 
     tier = await get_user_tier(caller_id)
@@ -961,7 +961,7 @@ async def update_monitor_settings(
             monitor.source_ref or "", monitor.slug
         )
         if binding is None:
-            raise PublicAuthorityLostError("公开数据任务监控必须在登记表中指定审批管理员")
+            raise PublicAuthorityLostError("公开的数据任务监控面板必须先指定审批管理员。")
         await _verify_data_job_public_approver(
             binding,
             is_existing_public=(monitor.visibility == "public"),
@@ -1024,13 +1024,13 @@ async def republish_workspace_monitor(
     if await _get_superseded_shared_document(monitor) is not None:
         raise HTTPException(
             status_code=403,
-            detail="该文档已由分享文档接管，旧监控入口仅保留历史只读记录",
+            detail="该文档已转为分享文档，这里仅保留历史记录，无法修改。",
         )
     tier = await get_user_tier(caller_id)
     if not _can_manage_monitor(monitor, caller_id, tier):
         raise_external_member_forbidden("无权重新发布此监控面板")
     if monitor.source_kind != "workspace":
-        raise HTTPException(status_code=400, detail="数据任务面板请由数据任务触发更新")
+        raise HTTPException(status_code=400, detail="这个监控面板由数据任务自动更新，不支持手动重新发布。")
     if tier == "external" and monitor.visibility != "own":
         try:
             require_monitor_publish_visibility(tier, monitor.visibility)
@@ -1152,7 +1152,7 @@ async def republish_workspace_monitor(
         is_superseded = (
             isinstance(exc, HTTPException)
             and exc.status_code == 403
-            and "分享文档接管" in str(exc.detail or "")
+            and await _get_superseded_shared_document(monitor) is not None
         )
         if not isinstance(exc, WorkspaceAutoPublishPaused) and not is_superseded:
             await monitor_db.record_monitor_publish_failure(
@@ -1189,7 +1189,7 @@ async def delete_monitor_by_slug(slug: str, *, caller_id: str) -> dict[str, Any]
     if await _get_superseded_shared_document(monitor) is not None:
         raise HTTPException(
             status_code=403,
-            detail="该文档已由分享文档接管，旧监控入口仅保留历史只读记录",
+            detail="该文档已转为分享文档，这里仅保留历史记录，无法修改。",
         )
     tier = await get_user_tier(caller_id)
     if not _can_manage_monitor(monitor, caller_id, tier):
@@ -1378,7 +1378,7 @@ async def _verify_data_job_public_approver(
         detail = (
             PUBLIC_PERMISSION_LOST_MESSAGE
             if is_existing_public
-            else "公开数据任务监控必须在登记表中指定审批管理员"
+            else "公开的数据任务监控面板必须先指定审批管理员。"
         )
         raise PublicAuthorityLostError(detail)
     from src.dalton.settings import is_dalton_local_auth_enabled
@@ -1563,7 +1563,7 @@ async def _prepare_and_verify_single_binding(
             )
         raise HTTPException(
             status_code=403,
-            detail="公开数据任务监控必须在登记表中指定审批管理员",
+            detail="公开的数据任务监控面板必须先指定审批管理员。",
         )
 
     is_public_target = binding.visibility == "public" or (
@@ -2736,7 +2736,7 @@ async def _authorize_grant(grant_token: str) -> tuple[MonitorRecord, str]:
     if superseded is not None:
         raise HTTPException(
             status_code=403,
-            detail="该文档已由分享文档接管，旧监控授权已失效",
+            detail="该文档已转为分享文档，原监控面板链接已失效。",
         )
 
     await require_monitor_view(monitor, verified.user_id)

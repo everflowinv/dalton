@@ -13,15 +13,6 @@ import type { ChannelPlatform, InboundChannelEvent } from "./types.js";
 
 export type ProcessingFeedbackRunRole = "primary" | "steered";
 
-export const DEFAULT_STATUS_FEEDBACK_CONFIG: StatusFeedbackConfig = {
-  enabled: true,
-  platforms: {
-    feishu: true,
-    discord: true,
-    weixin: true,
-  },
-};
-
 export function normalizeStatusFeedbackConfig(
   config?: Partial<StatusFeedbackConfig> & {
     platforms?: Partial<StatusFeedbackConfig["platforms"]>;

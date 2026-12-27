@@ -189,7 +189,7 @@ export function WorkspaceTrackingPopoverContent({
             disabled={mutation.isPending}
             onClick={handlePauseAll}
             data-testid="workspace-tracking-pause-all"
-            className="h-7 px-2.5 text-xs gap-1"
+            className="h-9 md:h-7 px-2.5 text-xs gap-1"
           >
             <PauseCircle className="h-3.5 w-3.5" />
             <span>{t('dalton:tracking.pauseAll')}</span>
@@ -201,7 +201,7 @@ export function WorkspaceTrackingPopoverContent({
             disabled={mutation.isPending}
             onClick={handleRepair}
             data-testid="workspace-tracking-repair"
-            className="h-7 px-2.5 text-xs gap-1"
+            className="h-9 md:h-7 px-2.5 text-xs gap-1"
           >
             <Wrench className="h-3.5 w-3.5" />
             <span>{t('dalton:tracking.repair')}</span>

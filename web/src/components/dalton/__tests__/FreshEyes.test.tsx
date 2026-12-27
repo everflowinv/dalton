@@ -731,7 +731,7 @@ describe('FreshEyesCards states & actions', () => {
     expect(screen.getByText('独立回答 #1')).toBeInTheDocument();
     expect(screen.getByText('独立回答 #2')).toBeInTheDocument();
     expect(screen.getByText('已修改问题')).toBeInTheDocument();
-    expect(screen.getByText('额度已用完，已保留已生成的内容。')).toBeInTheDocument();
+    expect(screen.getByText('额度已用完，前面生成的内容已保留。')).toBeInTheDocument();
     expect(screen.queryByText(/重复说明/)).toBeNull();
 
     const retryButtons = screen.getAllByRole('button', { name: '重试' });

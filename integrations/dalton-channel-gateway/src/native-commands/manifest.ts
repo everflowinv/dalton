@@ -124,11 +124,11 @@ export const DALTON_NATIVE_COMMANDS: readonly NativeCommandDefinition[] = [
   },
   {
     name: "workspace",
-    description: "查看可访问的工作区",
+    description: "查看可用的工作区",
     options: [
       {
         name: "workspace",
-        description: "要切换的工作区名称，留空查看可访问列表",
+        description: "要切换的工作区名称，留空查看列表",
         type: "string",
         required: false,
         autocomplete: true,
@@ -151,7 +151,7 @@ export const DALTON_NATIVE_COMMANDS: readonly NativeCommandDefinition[] = [
   },
   {
     name: "new",
-    description: "在当前工作区新建会话",
+    description: "在当前工作区新建对话",
     options: [],
   },
   {

@@ -198,11 +198,6 @@ def load_coverage_doc(
     return result, policies
 
 
-def load_coverage(coverage_path: Path | None = None) -> dict[str, dict]:
-    companies, _ = load_coverage_doc(coverage_path)
-    return companies
-
-
 def load_ledger(state_path: Path, create: bool = False) -> dict:
     if not state_path.exists():
         st = {

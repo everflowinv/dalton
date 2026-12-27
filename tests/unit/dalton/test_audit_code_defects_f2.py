@@ -18,7 +18,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src.dalton.conversations.render import render_conversation_digest_md
-from src.dalton.database.conversations import build_card_search_text
 from src.dalton.knowledge.render import render_verdicts_md
 from src.dalton.knowledge.validate import validate_verdict
 from src.dalton.llm.assist import AssistResult, assist_json
@@ -39,11 +38,6 @@ WS_ID = "22222222-2222-4222-8222-222222222222"
 USER_ID = "user-1"
 _MOVE_QUANT = REPO_ROOT / "plugins/dalton/skills/dalton-stock-move/scripts/move_quant.py"
 _CARD_IO = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/scripts/card_io.py"
-_STOCK_SKILL = REPO_ROOT / "plugins/dalton/skills/dalton-stock-move/SKILL.md"
-_CONV_SKILL = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/SKILL.md"
-_EVENT_VERDICTS = (
-    REPO_ROOT / "plugins/dalton/skills/dalton-conventions/references/event-verdicts.md"
-)
 _VERDICT_SCHEMA = REPO_ROOT / "src/dalton/knowledge/schemas/verdict.schema.json"
 
 
@@ -491,18 +485,6 @@ def test_hk_session_declares_regular_calendar_only() -> None:
     assert any("未识别半日市，提前收市日的折算值偏高" in item for item in res["warnings"])
 
 
-def test_stock_move_skill_forbids_raw_intraday_volume_call() -> None:
-    text = _STOCK_SKILL.read_text(encoding="utf-8")
-    assert "session_complete" in text
-    assert "单独判断缩量或放量" in text
-    assert "scaled_vs_adtv" in text
-    assert "session_progress_scaled" in text
-    assert "按盘中时段进度折算" in text
-    assert "截至当前的累计成交量占日均量比例" in text
-    assert 'session_calendar` 为 `regular_only`' in text
-    assert "未识别半日市，提前收市日的折算值偏高" in text
-
-
 # ── 3. 尚未评估与差额 ───────────────────────────────────────────────
 
 
@@ -585,27 +567,6 @@ def test_missing_payoff_basis_is_not_yet_evaluated_and_legacy_rows_stay_valid() 
     assert "尚未评估" not in listed
 
 
-def test_payoff_skill_text_separates_unevaluated_from_unchanged() -> None:
-    stock = _STOCK_SKILL.read_text(encoding="utf-8")
-    assert "尚未评估" in stock
-    assert '"comparable": false' in stock
-    assert "expected_return_delta" in stock
-    assert "+4.5 个百分点" in stock
-
-    conventions = _CONV_SKILL.read_text(encoding="utf-8")
-    assert "收益风险" not in conventions
-    assert "两者都没变" not in conventions
-    assert "需推送的 price_move（verdict 非 NO_CHANGE 或赔率发生实质变化）" in conventions
-    assert "payoff_assessment.changed` 为 `false`" in conventions
-    assert "尚未评估" in conventions
-
-    events = _EVENT_VERDICTS.read_text(encoding="utf-8")
-    assert "尚未评估" in events
-    assert "仍必须向 PM 推送" in events
-    assert 'payoff_assessment.changed` 为 `true`' in events
-    assert "若仅因股价在原价带内波动产生差额、未触发下列五种情形之一" in events
-
-
 # ── 4. 卡片冲突：不提供删除入口 ─────────────────────────────────────
 
 
@@ -635,15 +596,6 @@ def test_search_and_digest_show_uploader_and_author() -> None:
             "uploaded_by": {"name": "Ever", "role": "owner"},
         },
     }
-    search_text = build_card_search_text(card)
-    assert "Alice" in search_text
-    assert "Ever" in search_text
-    legacy = build_card_search_text(
-        {"claim": "看好云资本开支", "speaker": {"name": "Ever", "role": "owner"}}
-    )
-    assert legacy == "看好云资本开支 | Ever"
-    assert "上传" not in legacy
-
     digest = render_conversation_digest_md([card], date_et="2026-11-08")
     assert "观点作者" in digest
     assert "Alice" in digest

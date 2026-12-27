@@ -628,7 +628,7 @@ def _assert_write_auth_mode_supported() -> None:
         _raise_coded_error(
             403,
             "oss_auth_mode_unsupported",
-            "无密码 OSS 模式不支持通过研究总监创建或修改公司公共任务",
+            "当前未开启账号登录，无法通过研究总监创建或修改公司公共任务。",
         )
 
 
@@ -773,7 +773,7 @@ def normalize_company_notify_routes(
         _raise_coded_error(
             400,
             "channel_gateway_unavailable",
-            "当前部署未启用渠道网关能力，无法配置非空推送目标",
+            "当前未开启消息推送功能，无法设置推送目标。",
         )
     return cleaned
 

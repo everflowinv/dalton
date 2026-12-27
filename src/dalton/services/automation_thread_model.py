@@ -56,7 +56,6 @@ Fallback rules:
 
 from __future__ import annotations
 
-import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -304,30 +303,6 @@ async def get_run_model_and_system_only(
     if run_model is None and exec_row.get("llm_model"):
         run_model = str(exec_row["llm_model"]).strip() or None
     return run_model, bool(exec_row.get("llm_model_system_only"))
-
-
-async def get_run_execution_system_only(run_id: str | None) -> bool:
-    """Return the execution-level ``llm_model_system_only`` flag for ``run_id``.
-
-    Returns ``False`` when ``run_id`` is missing, does not belong to any
-    automation execution, or cannot be read (treated as a non-managed owner turn).
-    """
-    if not run_id or normalize_uuid(str(run_id)) is None:
-        return False
-    try:
-        exec_row = await _get_execution_for_run_id(str(run_id))
-    except RuntimeError as exc:
-        if "pool" in str(exc).lower():
-            return False
-        raise
-    except Exception:
-        logger.debug(
-            "[AUTOMATION_THREAD_MODEL] Failed reading execution system-only flag for run_id=%s",
-            run_id,
-            exc_info=True,
-        )
-        return False
-    return bool(exec_row.get("llm_model_system_only")) if exec_row else False
 
 
 async def _get_hitl_interrupt_run_id(thread_id: str, request: Any) -> str | None:
@@ -784,34 +759,9 @@ def _automation_model_unreadable() -> HTTPException:
         status_code=503,
         detail={
             "type": "automation_model_unavailable",
-            "message": "暂时无法读取本次自动任务的模型设置；为避免改用其他模型，本回合已停止，请稍后重试。",
+            "message": "暂时无法读取这项自动化的模型设置，为避免误用其他模型，本次运行已停止，请稍后重试。",
         },
     )
-
-
-def _accepts_effort_override(resolve: Callable[..., Awaitable[Any]]) -> bool:
-    try:
-        sig = inspect.signature(resolve)
-    except (TypeError, ValueError):
-        return False
-    for name, param in sig.parameters.items():
-        if name == "reasoning_effort_override" or param.kind == inspect.Parameter.VAR_KEYWORD:
-            return True
-    return False
-
-
-def _accepts_ignore_custom_models_override(resolve: Callable[..., Awaitable[Any]]) -> bool:
-    try:
-        sig = inspect.signature(resolve)
-    except (TypeError, ValueError):
-        return False
-    for name, param in sig.parameters.items():
-        if (
-            name == "ignore_custom_models_override"
-            or param.kind == inspect.Parameter.VAR_KEYWORD
-        ):
-            return True
-    return False
 
 
 async def _resolve_automation_notification_context(
@@ -1177,36 +1127,6 @@ async def is_automation_notification_turn(
         return False
 
 
-async def resolve_automation_notification_model(
-    *,
-    user_id: str,
-    thread_id: str,
-    request: Any,
-    from_service: bool,
-    is_server_retry: bool = False,
-    retry_of_run_id: str | None = None,
-) -> str | None:
-    """Return the automation execution's model for a notification turn, or ``None``."""
-    if getattr(request, "llm_model", None):
-        return None
-    (
-        _target_exec,
-        chosen_model,
-        _prefs,
-        _eligible,
-        _effort_configured,
-        _inherited_effort,
-    ) = await _resolve_automation_notification_context(
-        user_id=user_id,
-        thread_id=thread_id,
-        request=request,
-        from_service=from_service,
-        is_server_retry=is_server_retry,
-        retry_of_run_id=retry_of_run_id,
-    )
-    return chosen_model
-
-
 async def resolve_turn_config_with_automation_inheritance(
     *,
     user_id: str,
@@ -1305,13 +1225,8 @@ async def resolve_turn_config_with_automation_inheritance(
         if ctx_meta:
             on_automation_context(ctx_meta)
 
-    apply_effort_override = (
-        confirmed_for_context
-        and effort_configured
-        and _accepts_effort_override(resolve)
-    )
-    can_override_system_only = _accepts_ignore_custom_models_override(resolve)
-    apply_system_only_override = inherited_system_only and can_override_system_only
+    apply_effort_override = confirmed_for_context and effort_configured
+    apply_system_only_override = inherited_system_only
     if apply_effort_override or apply_system_only_override:
         async def _effective_resolve(model_name: str | None) -> Any:
             extra_kw: dict[str, Any] = {}
@@ -1324,7 +1239,7 @@ async def resolve_turn_config_with_automation_inheritance(
         _effective_resolve = resolve
 
     async def _resolve_unattended_candidate(model_name: str) -> Any:
-        if can_override_system_only and not apply_system_only_override:
+        if not apply_system_only_override:
             extra_kw: dict[str, Any] = {"ignore_custom_models_override": True}
             if apply_effort_override:
                 extra_kw["reasoning_effort_override"] = inherited_effort

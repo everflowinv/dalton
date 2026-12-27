@@ -32,7 +32,6 @@ from src.dalton.watchlist.custom_columns import (
     delete_custom_column,
     detect_dag_and_toposort,
     evaluate_custom_columns_async,
-    get_custom_column,
     list_custom_columns,
     update_custom_column,
 )
@@ -50,7 +49,6 @@ from src.dalton.watchlist.views import (
     create_watchlist_view,
     delete_watchlist_view,
     list_watchlist_views,
-    render_watchlist_csv,
     update_watchlist_view,
 )
 from src.dalton.watchlist.policies import (
@@ -171,7 +169,6 @@ __all__ = [
     "extract_tier_policy_patch",
     "extract_watchlist_owner_user_id",
     "format_admin_rebind_notice",
-    "get_custom_column",
     "get_default_tier_policy",
     "get_reconcile_job",
     "get_tier_policy_presets",
@@ -185,7 +182,6 @@ __all__ = [
     "notify_admins_watchlist_owner_rebind",
     "policy_from_mapping",
     "prepare_company_task_watchlist_input",
-    "render_watchlist_csv",
     "reset_tier_policy_row",
     "resolve_company_task_watchlist_owner",
     "resolve_company_workspace_id",

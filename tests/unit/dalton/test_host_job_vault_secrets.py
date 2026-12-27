@@ -24,7 +24,6 @@ from src.dalton.data_jobs.host_runner import (
     DataTaskHostBridgeClient,
     HostRunOutcome,
     post_bridge_host_run,
-    strip_secrets_from_host_run_body,
 )
 from src.dalton.data_jobs import scheduler as sched_mod
 from src.dalton.data_jobs.scheduler import ClaimedTaskRun, execute_claimed_host_run
@@ -248,11 +247,6 @@ async def test_post_bridge_host_run_forwards_secrets_and_strip_helper_removes_se
     assert len(captured) == 1
     assert captured[0]["secrets"] == {"GEMINI_API_KEY": "vault-gem-abc"}
     assert captured[0]["env"] == {"DALTON_BACKEND_URL": "http://127.0.0.1:8000"}
-
-    sanitized = strip_secrets_from_host_run_body(captured[0])
-    assert "secrets" not in sanitized
-    assert sanitized["env"] == {"DALTON_BACKEND_URL": "http://127.0.0.1:8000"}
-    assert sanitized["job_key"] == "podcast-weekly-pipeline"
 
 
 @pytest.mark.asyncio

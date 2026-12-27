@@ -679,7 +679,7 @@ describe('toolApprovalCard Dalton notify whitelist', () => {
         args: {
           任务名称: '每日财报追踪',
           执行工作区: '每日财报追踪（新建公司专属工作区）',
-          调度规则: 'Cron: 0 9 * * 1-5（Asia/Shanghai）',
+          定时规则: 'Cron: 0 9 * * 1-5（Asia/Shanghai）',
           推送开关: '开启',
           推送目标: 'feishu:chat:oc_team_1',
           执行指令: '总结当日重点财报',
@@ -691,7 +691,7 @@ describe('toolApprovalCard Dalton notify whitelist', () => {
         name: '修改公司公共任务',
         args: {
           任务名称: '每日财报追踪',
-          基准版本: 'v3',
+          当前版本: 'v3',
           'Cron 表达式': '0 9 * * 1-5 → 30 8 * * 1-5',
           推送开关: '开启 → 关闭',
         },
@@ -700,19 +700,19 @@ describe('toolApprovalCard Dalton notify whitelist', () => {
       {
         action: 'pause',
         name: '暂停公司公共任务',
-        args: { 任务名称: '每日财报追踪', 当前调度: 'Cron: 0 9 * * 1-5（Asia/Shanghai）', 基准版本: 'v3' },
+        args: { 任务名称: '每日财报追踪', 定时规则: 'Cron: 0 9 * * 1-5（Asia/Shanghai）', 当前版本: 'v3' },
         confirm_token: 'sha256-company-task-pause',
       },
       {
         action: 'resume',
         name: '恢复公司公共任务',
-        args: { 任务名称: '每日财报追踪', 当前调度: 'Cron: 0 9 * * 1-5（Asia/Shanghai）', 基准版本: 'v4' },
+        args: { 任务名称: '每日财报追踪', 定时规则: 'Cron: 0 9 * * 1-5（Asia/Shanghai）', 当前版本: 'v4' },
         confirm_token: 'sha256-company-task-resume',
       },
       {
         action: 'delete',
         name: '删除公司公共任务（移入回收站）',
-        args: { 任务名称: '每日财报追踪', 推送概览: '开启（feishu:chat:oc_team_1）', 基准版本: 'v5' },
+        args: { 任务名称: '每日财报追踪', 推送概览: '开启（feishu:chat:oc_team_1）', 当前版本: 'v5' },
         confirm_token: 'sha256-company-task-delete',
       },
     ];

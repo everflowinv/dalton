@@ -48,6 +48,27 @@ sudo usermod -aG docker "$USER"
 # 重新登录 SSH 会话使组权限生效
 ```
 
+### 1.4 沙箱出口防火墙（可选）
+
+代码沙箱和后端服务运行在同一网桥（默认 `<项目名>_sandbox`，可通过 `SANDBOX_DOCKER_NETWORK` 自定义）上。如需限制沙箱访问宿主机或私网地址，可在 Docker 所在的 Linux 主机上使用 `scripts/standalone/sandbox_firewall.sh`：
+
+- 规则先放行已建立的连接，把同一网桥内的流量交回 Docker 原有规则处理（沙箱与后端照常通信，已有的容器隔离保持不变），再拦截常见私网、链路本地与运营商级 NAT 网段；如需放行特定宿主机地址和端口，可重复传入 `--allow <ip>:<port>`。
+- **建议先 `observe` 再 `apply`**：先用限速日志模式观察是否误命中业务连接，确认无误后再切换为拦截模式。
+
+```bash
+# 1. 先观察（只记限速日志，不拦截）
+sudo bash scripts/standalone/sandbox_firewall.sh observe --iface <沙箱网桥网卡>
+
+# 2. 确认无误后启用拦截
+sudo bash scripts/standalone/sandbox_firewall.sh apply --iface <沙箱网桥网卡>
+
+# 3. 核对跳转位置、规则顺序和命中计数
+sudo bash scripts/standalone/sandbox_firewall.sh check --iface <沙箱网桥网卡>
+
+# 4. 如需卸载（删除规则、跳转和开机项）
+sudo bash scripts/standalone/sandbox_firewall.sh remove --iface <沙箱网桥网卡>
+```
+
 ---
 
 ## 2. 首次安装

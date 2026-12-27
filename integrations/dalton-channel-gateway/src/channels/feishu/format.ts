@@ -1549,9 +1549,9 @@ export function buildFeishuChartSnapshotCard(params: {
   } else {
     const desc = useFixed
       ? params.isWidget
-        ? "交互组件已生成，请登录后在网页端查看交互视图。"
-        : "看盘图表已生成，请登录后在网页端查看交互视图。"
-      : `看盘图表 **${safeTitle}** 已生成，请点击下方入口在网页端查看交互视图。`;
+        ? "交互组件已生成，请登录网页查看。"
+        : "看盘图表已生成，请登录网页查看。"
+      : `看盘图表「${safeTitle}」已生成，点击下方按钮在网页查看。`;
     elements.push({
       tag: "markdown",
       content: escapeFeishuCardMarkdownText(desc),
@@ -1565,7 +1565,7 @@ export function buildFeishuChartSnapshotCard(params: {
       type: "primary",
       text: {
         tag: "plain_text",
-        content: params.isWidget ? "打开网页交互组件" : "打开网页交互版",
+        content: params.isWidget ? "在网页打开" : "打开网页版",
       },
       behaviors: [
         {
@@ -1577,7 +1577,7 @@ export function buildFeishuChartSnapshotCard(params: {
   } else {
     elements.push({
       tag: "markdown",
-      content: "请在网页端对应会话或工作区查看交互视图。",
+      content: "请在网页对应的对话或工作区查看。",
     });
   }
 
@@ -1641,20 +1641,20 @@ export const FEISHU_APPROVAL_COPY: Readonly<
     defaultPromptBody: (actionLabel) => `请确认是否执行「${actionLabel}」。`,
     approveButton: "批准",
     rejectButton: "拒绝",
-    webLinkButton: "前往网页端查看",
-    localWebHint: "请在网页端对应会话处理。",
+    webLinkButton: "前往网页查看",
+    localWebHint: "请在网页对应的对话中处理。",
     l2ConfirmTitle: "确认执行此操作？",
     l2ConfirmText: (actionLabel) => `确认批准「${actionLabel}」？`,
     approvedBy: (actorName) => `已由 ${actorName} 批准`,
     approved: "已批准",
     rejected: "已拒绝",
     expired: "已过期，请到网页处理",
-    settledWeb: "已在网页端处理",
+    settledWeb: "已在网页处理",
     settledText: "已通过文字回复处理",
     settledGeneric: "已处理",
     failed: "处理失败，请到网页处理",
-    toastRecordedResuming: "已记录，正在恢复执行…",
-    toastOtherInProgress: "该请求正在其他入口处理中，请稍候",
+    toastRecordedResuming: "已收到，正在继续处理…",
+    toastOtherInProgress: "这项操作正在别处处理，请稍候",
     toastClickerMismatch: "此项操作由发起人本人确认",
     toastScopeChanged: "操作已变更，请到网页核对并确认",
     toastInvalidOrStale: "该确认已失效，请到网页处理",

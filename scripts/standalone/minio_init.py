@@ -35,36 +35,28 @@ if str(_REPO_ROOT) not in sys.path:
 try:
     from src.dalton.storage_bucket_rules import (
         BucketRuleError,
-        BucketRuleVerificationError,
         CORE_ALLOWED_STORAGE_PROVIDERS as CORE_ALLOWED_PROVIDERS,
         CORE_DEFAULT_ENDPOINT_URL as BUILTIN_MINIO_ENDPOINT,
         CORE_DEFAULT_MAIN_BUCKET,
         ROLE_MAIN,
         ROLE_SECONDARY,
-        RULE_ID_TRANSCRIPTION_AUDIO_EXPIRE,
         apply_bucket_rules,
-        merge_lifecycle_rules,
         normalize_key_prefix,
         normalize_storage_endpoint_url as _normalize_endpoint,
         normalize_storage_key_prefix,
-        verify_lifecycle_rules,
     )
 except ImportError:
     from dalton.storage_bucket_rules import (  # type: ignore[no-redef]
         BucketRuleError,
-        BucketRuleVerificationError,
         CORE_ALLOWED_STORAGE_PROVIDERS as CORE_ALLOWED_PROVIDERS,
         CORE_DEFAULT_ENDPOINT_URL as BUILTIN_MINIO_ENDPOINT,
         CORE_DEFAULT_MAIN_BUCKET,
         ROLE_MAIN,
         ROLE_SECONDARY,
-        RULE_ID_TRANSCRIPTION_AUDIO_EXPIRE,
         apply_bucket_rules,
-        merge_lifecycle_rules,
         normalize_key_prefix,
         normalize_storage_endpoint_url as _normalize_endpoint,
         normalize_storage_key_prefix,
-        verify_lifecycle_rules,
     )
 
 
@@ -203,96 +195,6 @@ def _apply_managed_bucket_rules(
         f"[minio-init] Verified {res.role} rules on bucket '{res.bucket}' "
         f"(prefix='{res.key_prefix}', versioning={res.versioning_status}, "
         f"rules={','.join(res.managed_rule_ids)}) at {endpoint}.",
-        flush=True,
-    )
-    return 0
-
-
-def _ensure_secondary_lifecycle(
-    client: object,
-    *,
-    bucket: str,
-    key_prefix: str,
-    endpoint: str,
-) -> int:
-    """Apply and read-back verify managed secondary lifecycle rules on ``bucket``."""
-    prefix = normalize_key_prefix(key_prefix)
-    try:
-        resp = client.get_bucket_lifecycle_configuration(Bucket=bucket)  # type: ignore[attr-defined]
-    except ClientError as exc:
-        code = str(exc.response.get("Error", {}).get("Code", ""))
-        if code in ("NoSuchLifecycleConfiguration", "404"):
-            resp = {}
-        else:
-            print(
-                f"[minio-init] ERROR reading lifecycle rules on '{bucket}': "
-                f"{_format_sdk_error(exc, operation='GetBucketLifecycleConfiguration')}",
-                file=sys.stderr,
-            )
-            return 1
-    except Exception as exc:
-        print(
-            f"[minio-init] ERROR reading lifecycle rules on '{bucket}': "
-            f"{_format_sdk_error(exc, operation='GetBucketLifecycleConfiguration')}",
-            file=sys.stderr,
-        )
-        return 1
-
-    existing_rules = (
-        list(resp.get("Rules"))
-        if isinstance(resp, dict) and isinstance(resp.get("Rules"), list)
-        else []
-    )
-    merged_rules, _preserved, _removed = merge_lifecycle_rules(
-        existing_rules,
-        role=ROLE_SECONDARY,
-        key_prefix=prefix,
-    )
-    try:
-        client.put_bucket_lifecycle_configuration(  # type: ignore[attr-defined]
-            Bucket=bucket,
-            LifecycleConfiguration={"Rules": merged_rules},
-        )
-    except Exception as exc:
-        print(
-            f"[minio-init] ERROR setting lifecycle rules on '{bucket}': "
-            f"{_format_sdk_error(exc, operation='PutBucketLifecycleConfiguration')}",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        verify_resp = client.get_bucket_lifecycle_configuration(Bucket=bucket)  # type: ignore[attr-defined]
-    except Exception as exc:
-        print(
-            f"[minio-init] ERROR verifying lifecycle rules on '{bucket}': "
-            f"{_format_sdk_error(exc, operation='GetBucketLifecycleConfiguration')}",
-            file=sys.stderr,
-        )
-        return 1
-
-    if isinstance(verify_resp, dict):
-        actual_rules = (
-            list(verify_resp.get("Rules"))
-            if isinstance(verify_resp.get("Rules"), list)
-            else []
-        )
-        try:
-            verify_lifecycle_rules(
-                actual_rules,
-                role=ROLE_SECONDARY,
-                key_prefix=prefix,
-            )
-        except BucketRuleVerificationError as exc:
-            print(
-                f"[minio-init] ERROR lifecycle verification failed on '{bucket}': {exc}",
-                file=sys.stderr,
-            )
-            return 1
-
-    print(
-        f"[minio-init] Verified secondary lifecycle rules (including '{RULE_ID_TRANSCRIPTION_AUDIO_EXPIRE}') "
-        f"on bucket '{bucket}' (prefix='{prefix}') at {endpoint}.",
         flush=True,
     )
     return 0

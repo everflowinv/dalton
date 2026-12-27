@@ -12,7 +12,7 @@
 
 ## 2. Manifest 字段契约（`DataTaskManifestEntry`）
 
-每条任务都在 `plugins/dalton_data/data_jobs/manifest.yaml` 里定义，由 `src/dalton/data_jobs/manifest.py:DataTaskManifestEntry` 校验加载。这个文件存在就读；核心发布包剔除了 `plugins/dalton_data/`，此时读核心自带的空清单 `src/dalton/data_jobs/manifest.yaml`。同目录的 `everflow_defaults.yaml`（通知目标等默认值）和 `workspace.dalton.yaml`（容器内工作目录）也是存在就读；临时任务容器以只读方式挂载这个目录。
+每条任务都在 `plugins/dalton_data/data_jobs/manifest.yaml` 里定义，由 `src/dalton/data_jobs/manifest.py:DataTaskManifestEntry` 校验加载。这个文件存在就读；核心发布包剔除了 `plugins/dalton_data/`，此时读核心自带的空清单 `src/dalton/data_jobs/manifest.yaml`。同目录的 `everflow_defaults.yaml`（非个人默认值，如宿主机执行器路径；个人账号与推送目标不写进仓库，需通过 `config/data_tasks.env` 或环境变量配置）和 `workspace.dalton.yaml`（容器内工作目录）也是存在就读；临时任务容器以只读方式挂载这个目录。
 
 | 字段 | 含义与类型 | 用途说明 |
 |---|---|---|

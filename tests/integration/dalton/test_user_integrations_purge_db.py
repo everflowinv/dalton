@@ -68,14 +68,12 @@ from src.dalton.services.integration_data_purge import (
     PURGED_TOOL_ARGS,
     run_local_purge,
     run_personal_purge_resume_once,
-    run_startup_personal_purge_resume,
 )
 from src.dalton.services.integration_revoke import (
     RemoteRevoker,
     RevokeOutcome,
     process_revoke,
     revoke_before_new_authorization,
-    supersede_pending_revokes,
 )
 from src.dalton.services.purge_fence import (
     PURGE_IN_PROGRESS_CODE,
@@ -619,7 +617,7 @@ async def test_phase1_crash_resume_dual_gen_bump_and_unblock_on_local_commit(gws
     assert not any(r.purge_id == purge_id for r in due_while_running)
 
     # Startup resume picks up running ledger (with empty hook_outbox) and finishes local purge + unblocks thread
-    resumed = await run_startup_personal_purge_resume()
+    resumed = await run_personal_purge_resume_once()
     assert purge_id in resumed
 
     async with gws_live_pool.connection() as conn:
@@ -855,7 +853,7 @@ async def test_revoke_state_machine_outcomes_supersede_and_lock_mutual_exclusion
     done = await ui_db.get_purge_ledger(ledger.purge_id, decrypt_revoke_token=True)
     assert done is not None and done.revoke_token is None and done.remote_completed_at is not None
 
-    # Retryable -> backoff -> supersede_pending_revokes & revoke_before_new_authorization
+    # Retryable -> backoff -> revoke_before_new_authorization
     l2 = await ui_db.insert_purge_ledger(
         user_id=uid,
         provider="google",
@@ -881,25 +879,6 @@ async def test_revoke_state_machine_outcomes_supersede_and_lock_mutual_exclusion
     l2_pre = await ui_db.get_purge_ledger(l2.purge_id, decrypt_revoke_token=True)
     assert l2_pre is not None and l2_pre.revoke_token == "rt-retry"
     assert l2_pre.retry_count == 2
-
-    # supersede_pending_revokes clears pending tasks across users for (project, sub)
-    l3 = await ui_db.insert_purge_ledger(
-        user_id=uid,
-        provider="google",
-        service="mail",
-        oauth_client_id=client_id,
-        provider_account_id="sub-3",
-        auth_epoch_upto=7,
-        trigger_reason=TriggerReason.USER_DISCONNECT,
-        local_purge_status=LocalPurgeStatus.COMPLETED,
-        purged_max_turn_by_thread={},
-        remote_revoke_status=RemoteRevokeStatus.PENDING,
-        revoke_token_plaintext="rt-sup",
-    )
-    assert await supersede_pending_revokes(project, "sub-3") == 1
-    l3_after = await ui_db.get_purge_ledger(l3.purge_id, decrypt_revoke_token=True)
-    assert l3_after.remote_revoke_status == RemoteRevokeStatus.SUPERSEDED
-    assert l3_after.revoke_token is None
 
 
 # ---------------------------------------------------------------------------

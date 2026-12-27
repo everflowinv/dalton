@@ -334,24 +334,34 @@ def build_daily_admin_notice_delivery_key(
     return f"{DAILY_ADMIN_NOTICE_KEY_PREFIX}{budget_day}:{subject_id}"
 
 
+def _cash_fallback_reason_phrase(notice_kind: str | None) -> str:
+    if notice_kind == "subscription_quota_exhausted":
+        return "订阅额度已用完"
+    if notice_kind == "oauth_auth_unavailable":
+        return "订阅登录已失效"
+    return "订阅暂时用不了（额度用完或登录失效）"
+
+
 def format_daily_admin_cash_fallback_notice(
     *,
     subject_id: str,
     cap_usd: Decimal | float,
     model_name: str | None = None,
     task_label: str | None = None,
+    notice_kind: str | None = None,
 ) -> str:
     """Format the once-per-day-per-subject primary-admin DM notice."""
     display_name = unattended_cash_fallback_display_name(model_name)
     is_company = is_company_system_user(subject_id)
-    subject_prefix = "公司定时任务" if is_company else "个人无人值守任务"
+    subject_prefix = "公司定时任务" if is_company else "个人自动化"
     clean_task = str(task_label or "").strip()
     task_part = f"{subject_prefix}（{clean_task}）" if clean_task else subject_prefix
     cap_dec = Decimal(str(cap_usd))
     model_part = f"按量模型 {display_name}" if display_name else "按量模型"
+    reason_phrase = _cash_fallback_reason_phrase(notice_kind)
     return (
-        f"【现金保底提醒】全部 $0 订阅冷却中，{task_part}今日已启用{model_part}"
-        f"（今日保底上限 ${cap_dec:.2f}）。该主体今日仅提醒此 1 次。"
+        f"【按量计费提醒】{reason_phrase}，{task_part}今日已改用{model_part}"
+        f"（今日费用上限 ${cap_dec:.2f}）。同一位付费人今天只提醒一次。"
     )
 
 
@@ -359,17 +369,18 @@ def format_cash_fallback_summary_line(
     *,
     charge_usd: Decimal | float | None,
     model_name: str | None = None,
+    notice_kind: str | None = None,
 ) -> str:
     """Format the first-line summary/delivery notice for cash fallback runs."""
     display_name = unattended_cash_fallback_display_name(model_name)
     model_part = f"按量模型 {display_name} " if display_name else "按量模型"
+    reason_phrase = _cash_fallback_reason_phrase(notice_kind)
     if charge_usd is not None:
         amount = Decimal(str(charge_usd))
         return (
-            f"（注：订阅模型均在冷却，本次由{model_part}完成，"
-            f"花费 ${amount:.2f}）"
+            f"（注：{reason_phrase}，本次改由{model_part}完成，花费 ${amount:.2f}）"
         )
-    return f"（注：订阅模型均在冷却，本次由{model_part}完成）"
+    return f"（注：{reason_phrase}，本次改由{model_part}完成）"
 
 
 async def is_cash_model_in_cooldown(
@@ -713,7 +724,7 @@ def build_cash_budget_exhausted_http_exception(
     quota = verdict.quota if isinstance(verdict.quota, Mapping) else {}
     msg = str(
         quota.get("message")
-        or "无人值守现金保底每日上限已用完，本次任务未启用按量模型。"
+        or "今日按量计费保底上限已用完，本次任务未改用按量模型。"
     )
     return HTTPException(
         status_code=429,
@@ -1060,7 +1071,9 @@ def build_unattended_cash_fallback_record(
         "notice_kind": notice_kind,
         "subject_id": str(subject_id or "").strip(),
         "notice": format_cash_fallback_summary_line(
-            charge_usd=None, model_name=eff_model
+            charge_usd=None,
+            model_name=eff_model,
+            notice_kind=notice_kind,
         ),
     }
     if execution_id:
@@ -1155,6 +1168,7 @@ async def maybe_send_daily_admin_cash_fallback_notice(
     subject_id: str,
     model_name: str | None = None,
     task_label: str | None = None,
+    notice_kind: str | None = None,
     thread_id: str | None = None,
     run_id: str | None = None,
     http_client: httpx.AsyncClient | None = None,
@@ -1260,6 +1274,7 @@ async def maybe_send_daily_admin_cash_fallback_notice(
             cap_usd=prep["cap_usd"],
             model_name=model_name,
             task_label=task_label,
+            notice_kind=notice_kind,
         )
         # Send via the existing explicit-target proactive DM path (`POST /agent/send`
         # with `target="<platform>:@me"` and no source thread/run binding) so company

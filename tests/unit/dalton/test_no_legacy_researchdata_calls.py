@@ -517,8 +517,6 @@ def test_tool_guide_template_uses_batch4_connector_when_enabled() -> None:
     ).read_text(encoding="utf-8")
     assert "batch4_connectors_enabled" not in tpl
     assert "sellside_research_enabled" in tpl
-    assert "提供卖方、专家、管理层原话和内部笔记" in tpl
-    assert "提供已启用的研究资料与内部知识库" in tpl
     assert "dalton_market_regime" in tpl
     assert "research_connectors_enabled" in tpl
     assert "market_regime_enabled" in tpl

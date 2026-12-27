@@ -239,9 +239,9 @@ async def mark_muse_token_invalid(
         logger.debug("[muse_oauth] invalidate_oauth_active_cache skipped: %s", type(exc).__name__)
 
     event_message = (
-        "Muse API key 已失效（401 invalid_api_key），请重新连接 Muse。"
+        "Muse 登录授权已失效，请重新连接 Muse。"
         if eff_reason == "invalid_api_key"
-        else f"Muse 凭据已失效（{eff_reason}），请重新连接 Muse。"
+        else f"Muse 登录授权已失效（{eff_reason}），请重新连接 Muse。"
     )
     await _record_provider_event_safe(
         eff_user_id,
@@ -318,14 +318,14 @@ async def mint_api_key(access_token: str) -> dict[str, Any]:
                 err_code = ""
             logger.error("[muse_oauth] mint_api_key failed: status=%s", resp.status_code)
             suffix = f": {err_code}" if err_code else ""
-            raise ValueError(f"Muse API key 换发失败 (HTTP {resp.status_code}{suffix})")
+            raise ValueError(f"获取 Muse 授权失败（HTTP {resp.status_code}{suffix}），请重新连接。")
 
         data = _json_object(resp)
 
     api_key = str(data.get("api_key") or "").strip()
     if not api_key:
         logger.error("[muse_oauth] mint_api_key response missing api_key")
-        raise ValueError("Muse API key 换发失败：响应中未包含 api_key")
+        raise ValueError("获取 Muse 授权失败，请重新连接 Muse。")
 
     base_url = str(data.get("base_url") or MUSE_DEFAULT_BASE_URL).strip() or MUSE_DEFAULT_BASE_URL
     return {
@@ -365,7 +365,7 @@ async def save_minted_credentials(
 
     api_key = str(minted.get("api_key") or "").strip()
     if not api_key:
-        raise ValueError("Muse API key 换发失败：缺少 api_key")
+        raise ValueError("获取 Muse 授权失败，请重新连接 Muse。")
 
     base_url = str(minted.get("base_url") or MUSE_DEFAULT_BASE_URL).strip() or MUSE_DEFAULT_BASE_URL
     subs_tier_name = str(minted.get("subs_tier_name") or "").strip()
@@ -507,7 +507,7 @@ async def is_valid_muse_token_row(
                 {
                     "error_kind": "auth_expired",
                     "reason": "legacy_unminted_token",
-                    "message": "检测到未换发 API key 的旧版 Muse token，请重新连接 Muse。",
+                    "message": "你的 Muse 授权版本过旧，请重新连接 Muse。",
                 },
             )
         return False

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.config import env
 from src.dalton.access_tiers import get_user_tier, is_admin_user
-from src.dalton.auth import is_dalton_service_request
+from src.dalton.auth import require_channel_service_token
 from src.dalton.capabilities import (
     CapabilityId,
     has_capability,
@@ -69,20 +69,6 @@ _GATEWAY_PROXY_TIMEOUT = httpx.Timeout(45.0, connect=5.0)
 _ADMIN_ONLY_WEIXIN_DETAIL = (
     "Only admin users can manage team Weixin channel settings."
 )
-
-
-def require_channel_service_token(request: Request) -> None:
-    """Validate `X-Service-Token` header via `is_dalton_service_request`."""
-    sent = request.headers.get("X-Service-Token", "")
-    configured = os.getenv("INTERNAL_SERVICE_TOKEN") or getattr(
-        env, "INTERNAL_SERVICE_TOKEN", ""
-    )
-    if not is_dalton_service_request(
-        sent_token=sent, configured_token=configured or ""
-    ):
-        raise HTTPException(
-            status_code=401, detail="Invalid or missing X-Service-Token"
-        )
 
 
 def _parse_gateway_epoch(
@@ -2427,12 +2413,12 @@ async def _require_weixin_admin(user_id: str) -> str:
 _PUBLIC_WEIXIN_QR_ERROR_MAP: dict[str, tuple[int, str, dict[str, Any]]] = {
     "session_revoked": (
         409,
-        "登录会话已被撤销，请重新获取二维码。",
+        "本次扫码已取消，请重新获取二维码。",
         {"revoked": True, "need_rescan": True},
     ),
     "login_session_revoked": (
         409,
-        "登录会话已被撤销，请重新获取二维码。",
+        "本次扫码已取消，请重新获取二维码。",
         {"revoked": True, "need_rescan": True},
     ),
     "session_expired": (
@@ -2457,12 +2443,12 @@ _PUBLIC_WEIXIN_QR_ERROR_MAP: dict[str, tuple[int, str, dict[str, Any]]] = {
     ),
     "weixin_login_failed": (
         502,
-        "微信登录校验失败，请重新获取二维码并扫码。",
+        "微信登录验证失败，请重新获取二维码并扫码。",
         {"need_rescan": True},
     ),
     "weixin_rate_limited": (
         429,
-        "微信服务请求过于频繁，请稍后再试。",
+        "微信操作过于频繁，请稍后再试。",
         {},
     ),
     "ilink_user_already_bound": (
@@ -2472,42 +2458,42 @@ _PUBLIC_WEIXIN_QR_ERROR_MAP: dict[str, tuple[int, str, dict[str, Any]]] = {
     ),
     "weixin_capacity_full": (
         409,
-        "团队微信并发连接数已达上限，请联系管理员处理。",
+        "团队同时连接的个人微信数量已达上限，请联系管理员处理。",
         {},
     ),
     "weixin_channel_disabled": (
         403,
-        "个人微信渠道当前已关闭。",
+        "个人微信连接当前已关闭。",
         {},
     ),
     "external_access_disabled": (
         403,
-        "管理员当前未向外部成员开放个人微信渠道。",
+        "管理员暂未向外部成员开放个人微信连接。",
         {},
     ),
     "member_not_in_roster": (
         403,
-        "当前账号不在团队成员名册中，无法连接个人微信。",
+        "你的账号不在团队成员名单中，无法连接个人微信。",
         {},
     ),
     "roster_lookup_error": (
         503,
-        "成员名册查询暂时异常，请稍后重试。",
+        "暂时无法核对团队成员名单，请稍后重试。",
         {},
     ),
     "stale_bot_generation": (
         409,
-        "原连接已被其他扫码更新，请重新获取二维码。",
+        "原微信连接已被新的扫码替换，请重新获取二维码。",
         {"need_rescan": True},
     ),
     "stale_gateway_epoch": (
         503,
-        "微信网关正在切换中，请稍后重试。",
+        "微信服务正在切换，请稍后重试。",
         {},
     ),
     "gateway_unreachable": (
         503,
-        "微信网关暂时不可用，请稍后重试。",
+        "微信服务暂时不可用，请稍后重试。",
         {},
     ),
 }
@@ -2705,9 +2691,9 @@ async def web_weixin_qrcode_wait_endpoint(
                     "connected": False,
                     "revoked": st == "superseded",
                     "need_rescan": True,
-                    "message": "登录会话已失效，请重新获取二维码。"
+                    "message": "本次扫码已失效，请重新获取二维码。"
                     if st != "superseded"
-                    else "登录会话已被撤销，请重新获取二维码。",
+                    else "本次扫码已取消，请重新获取二维码。",
                 }
             )
         raw = await _proxy_to_gateway_weixin(
@@ -2746,7 +2732,7 @@ async def web_weixin_qrcode_verify_code_endpoint(
                     "status": st,
                     "revoked": st == "superseded",
                     "need_rescan": True,
-                    "message": "登录会话已失效，请重新获取二维码。",
+                    "message": "本次扫码已失效，请重新获取二维码。",
                 },
             )
         raw = await _proxy_to_gateway_weixin(

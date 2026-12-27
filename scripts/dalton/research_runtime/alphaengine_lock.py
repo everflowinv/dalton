@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any
 
 DEFAULT_ALPHAENGINE_CACHE_DIR = Path("~/Library/Caches/dalton-researchdata-bridge")
 DEFAULT_ALPHAENGINE_CACHE_FILENAME = "alphaengine_search_cache.sqlite3"
@@ -77,51 +76,9 @@ def resolve_alphaengine_asset_paths(
     }
 
 
-def resolve_alphaengine_cache_db(
-    *,
-    cache_db: Path | str | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> Path:
-    if cache_db is not None and str(cache_db).strip():
-        return Path(cache_db).expanduser().resolve()
-    return resolve_alphaengine_asset_paths(environ=environ)["cache_db"]
-
-
 def resolve_alphaengine_lock_file(cache_db: Path | str) -> Path:
     """Return `<cache_dir>/.alphaengine.owner.lock` alongside `alphaengine_search_cache.sqlite3`."""
     return Path(cache_db).expanduser().resolve().parent / ".alphaengine.owner.lock"
-
-
-def inspect_lock_holder(cache_db: Path | str) -> dict[str, Any]:
-    """Non-blocking probe of `.alphaengine.owner.lock` to see whether a live process holds it."""
-    lock_file = resolve_alphaengine_lock_file(cache_db)
-    if not lock_file.exists():
-        return {"locked": False, "lock_file": str(lock_file), "meta": None}
-    meta: dict[str, Any] | None = None
-    try:
-        raw = lock_file.read_text(encoding="utf-8").strip()
-        if raw:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                meta = parsed
-    except (OSError, ValueError):
-        meta = None
-    try:
-        fd = os.open(str(lock_file), os.O_RDWR)
-    except OSError:
-        return {"locked": False, "lock_file": str(lock_file), "meta": meta}
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return {"locked": False, "lock_file": str(lock_file), "meta": meta}
-        except BlockingIOError:
-            return {"locked": True, "lock_file": str(lock_file), "meta": meta}
-    finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
 
 
 class AlphaEngineOwnerLock:
@@ -247,8 +204,6 @@ __all__ = [
     "DEFAULT_ALPHAENGINE_USAGE_FILE",
     "DEFAULT_BRIDGE_USAGE_FILE",
     "drain_and_release_alphaengine_owner_lock",
-    "inspect_lock_holder",
     "resolve_alphaengine_asset_paths",
-    "resolve_alphaengine_cache_db",
     "resolve_alphaengine_lock_file",
 ]

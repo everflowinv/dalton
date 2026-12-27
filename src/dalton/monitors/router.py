@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from src.config import env
-from src.dalton.auth import is_dalton_service_request
+from src.dalton.auth import require_channel_service_token
 from src.dalton.monitors import service as monitor_service
 from src.dalton.monitors import shared_documents as shared_doc_service
 from src.dalton.monitors.models import (
@@ -27,21 +25,6 @@ from src.server.preview_proxy.artifacts import ArtifactFileUnavailable
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
 logger = logging.getLogger(__name__)
-
-
-def require_monitor_service_token(request: Request) -> None:
-    """Validate ``X-Service-Token`` header via ``is_dalton_service_request``."""
-    sent = request.headers.get("X-Service-Token", "")
-    configured = os.getenv("INTERNAL_SERVICE_TOKEN") or getattr(
-        env, "INTERNAL_SERVICE_TOKEN", ""
-    )
-    if not is_dalton_service_request(
-        sent_token=sent, configured_token=configured or ""
-    ):
-        raise HTTPException(
-            status_code=401, detail="Invalid or missing X-Service-Token"
-        )
-
 
 router = APIRouter(
     prefix="/api/v1/dalton/monitors",
@@ -322,7 +305,7 @@ async def get_public_monitor_detail_endpoint(
 
 @router.put(
     "/internal/{slug}/data/{key}",
-    dependencies=[Depends(require_monitor_service_token)],
+    dependencies=[Depends(require_channel_service_token)],
 )
 @handle_api_exceptions("write monitor data internal", logger)
 async def put_monitor_data_internal_endpoint(
@@ -349,7 +332,7 @@ async def put_monitor_data_internal_endpoint(
 
 @router.post(
     "/internal/data-jobs/{job_key}/publish",
-    dependencies=[Depends(require_monitor_service_token)],
+    dependencies=[Depends(require_channel_service_token)],
 )
 @handle_api_exceptions("republish data-job monitor", logger)
 async def republish_data_job_monitor_endpoint(

@@ -13,7 +13,6 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from datetime import datetime
-import inspect
 import logging
 import re
 import time
@@ -3452,41 +3451,6 @@ async def fetch_execution_deliveries(
             return [dict(r) for r in (rows or []) if isinstance(r, Mapping)]
 
 
-async def update_delivery_cards_sent(
-    execution_id: str,
-    channel: str,
-    target: str,
-    cards_sent: int,
-) -> bool:
-    """Persist ``cards_sent`` progress inside ``dalton_notify_deliveries.payload_json``."""
-    exec_id = (execution_id or "").strip()
-    ch = (channel or "").strip().lower()
-    tgt = (target or "").strip()
-    if not (exec_id and ch and tgt):
-        return False
-    try:
-        async with get_db_connection() as conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    """
-                    UPDATE dalton_notify_deliveries
-                    SET payload_json = COALESCE(payload_json, '{}'::jsonb)
-                        || jsonb_build_object('cards_sent', %s::int),
-                        updated_at = NOW()
-                    WHERE execution_id = %s
-                      AND channel = %s
-                      AND target = %s
-                    """,
-                    (int(cards_sent), exec_id, ch, tgt),
-                )
-                updated_rows = (
-                    cur.rowcount if isinstance(cur.rowcount, int) else 0
-                )
-                return updated_rows > 0
-    except Exception:
-        return False
-
-
 async def _invoke_mark_delivery(
     mark_fn: Callable[..., Awaitable[Any]],
     execution_id: str,
@@ -3508,27 +3472,19 @@ async def _invoke_mark_delivery(
         "status": status,
         "error_code": effective_code,
     }
-    if reason is not None and _callable_accepts_kwarg(mark_fn, "reason"):
+    if reason is not None:
         kwargs["reason"] = reason
-    if platform_error_code and _callable_accepts_kwarg(mark_fn, "platform_error_code"):
+    if platform_error_code:
         kwargs["platform_error_code"] = platform_error_code
-    if error_message and _callable_accepts_kwarg(mark_fn, "error_message"):
+    if error_message:
         kwargs["error_message"] = error_message
-    if expected_status is not None and _callable_accepts_kwarg(
-        mark_fn, "expected_status"
-    ):
+    if expected_status is not None:
         kwargs["expected_status"] = expected_status
-    if expected_attempt_count is not None and _callable_accepts_kwarg(
-        mark_fn, "expected_attempt_count"
-    ):
+    if expected_attempt_count is not None:
         kwargs["expected_attempt_count"] = expected_attempt_count
-    if expected_updated_at is not None and _callable_accepts_kwarg(
-        mark_fn, "expected_updated_at"
-    ):
+    if expected_updated_at is not None:
         kwargs["expected_updated_at"] = expected_updated_at
-    if exclude_uncertain_data_task and _callable_accepts_kwarg(
-        mark_fn, "exclude_uncertain_data_task"
-    ):
+    if exclude_uncertain_data_task:
         kwargs["exclude_uncertain_data_task"] = True
     res = await mark_fn(
         execution_id,
@@ -3807,7 +3763,7 @@ async def _send_claimed_notify_test(
     if not claim[0] or not delivery_id:
         return {
             "ok": False,
-            "detail": "发送失败（claim_failed）",
+            "detail": "发送失败，请稍后重试。",
             "error_code": "claim_failed",
         }
 
@@ -3838,7 +3794,7 @@ async def _send_claimed_notify_test(
             error_code=uncertain_code,
             expected_status="pending",
         )
-        return {"ok": False, "detail": "结果未知", "error_code": uncertain_code}
+        return {"ok": False, "detail": "暂未确认是否送达，请查看对应消息渠道。", "error_code": uncertain_code}
 
     results = res.get("results") if isinstance(res, Mapping) else None
     item = (
@@ -3976,7 +3932,6 @@ async def send_dalton_gateway_notice(
     stable_notice_id = (
         str(notice_id).strip() if isinstance(notice_id, str) and notice_id.strip() else None
     )
-    claim_supports_stale = _callable_accepts_kwarg(eff_claim, "stale_pending_minutes")
 
     for tgt in cleaned_targets:
         channel, cleaned = _split_target_channel(tgt)
@@ -3999,18 +3954,14 @@ async def send_dalton_gateway_notice(
                     payload[k] = v
 
         try:
-            claim_kwargs: dict[str, Any] = {
-                "user_id": cleaned_uid,
-                "automation_id": str(automation_id).strip() if automation_id else None,
-                "payload": payload,
-            }
-            if claim_supports_stale:
-                claim_kwargs["stale_pending_minutes"] = stale_pending_minutes
             claim = await eff_claim(
                 notice_exec_id,
                 channel,
                 cleaned,
-                **claim_kwargs,
+                user_id=cleaned_uid,
+                automation_id=str(automation_id).strip() if automation_id else None,
+                payload=payload,
+                stale_pending_minutes=stale_pending_minutes,
             )
         except Exception as exc:
             err_code = f"claim_error:{type(exc).__name__}"
@@ -4187,18 +4138,6 @@ def extract_feishu_cards_from_payload(
     return out
 
 
-def _callable_accepts_kwarg(fn: Any, kwarg_name: str) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (ValueError, TypeError):
-        return False
-    if kwarg_name in sig.parameters:
-        return True
-    return any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
-
-
 async def _invoke_post_notify(
     post_notify_fn: Callable[..., Awaitable[dict[str, Any]]],
     targets: list[str],
@@ -4209,109 +4148,12 @@ async def _invoke_post_notify(
     run_id: str | None = None,
 ) -> dict[str, Any]:
     extra_kwargs: dict[str, Any] = {}
-    if images is not None and _callable_accepts_kwarg(post_notify_fn, "images"):
+    if images is not None:
         extra_kwargs["images"] = images
-    if run_id is not None and _callable_accepts_kwarg(post_notify_fn, "run_id"):
+    if run_id is not None:
         extra_kwargs["run_id"] = run_id
 
-    if _callable_accepts_kwarg(post_notify_fn, "card"):
-        try:
-            return await post_notify_fn(targets, text, card=card, **extra_kwargs)
-        except TypeError:
-            pass
-    return await post_notify_fn(targets, text)
-
-
-async def dispatch_target_with_payload(
-    post_notify_fn: Callable[..., Awaitable[dict[str, Any]]],
-    targets: list[str],
-    text: str,
-    card: dict[str, Any] | None,
-    payload: Mapping[str, Any] | None = None,
-    *,
-    run_id: str | None = None,
-    channel: str | None = None,
-    check_lock_fn: Callable[[], Awaitable[Any]] | None = None,
-    persist_cards_sent_fn: Callable[[str, str, str, int], Awaitable[Any]] | None = None,
-) -> dict[str, Any]:
-    """Forward ``payload['feishu_cards']`` in list order starting from ``cards_sent``; otherwise send ``(text, card)``."""
-    feishu_cards = extract_feishu_cards_from_payload(payload)
-    if not feishu_cards:
-        return await _invoke_post_notify(post_notify_fn, targets, text, card)
-
-    eff_run_id = (
-        str(run_id or (payload or {}).get("run_id") or "").strip() or None
-    )
-    raw_cards_sent = (
-        payload.get("cards_sent", 0) if isinstance(payload, Mapping) else 0
-    )
-    try:
-        start_idx = max(0, int(raw_cards_sent or 0))
-    except (TypeError, ValueError):
-        start_idx = 0
-
-    last_res: dict[str, Any] = {
-        "ok": True,
-        "status_code": 200,
-        "results": [{"target": t, "ok": True} for t in targets],
-    }
-    if start_idx >= len(feishu_cards):
-        return last_res
-
-    persist_fn = persist_cards_sent_fn or update_delivery_cards_sent
-    for card_idx in range(start_idx, len(feishu_cards)):
-        if card_idx > start_idx and check_lock_fn is not None:
-            await check_lock_fn()
-        card_item = feishu_cards[card_idx]
-        raw_card = card_item["card"]
-        raw_images = card_item.get("images")
-        images_arg = (
-            raw_images if isinstance(raw_images, list) and raw_images else None
-        )
-        last_res = await _invoke_post_notify(
-            post_notify_fn,
-            targets,
-            text,
-            raw_card,
-            images=images_arg,
-            run_id=eff_run_id,
-        )
-        # Stop immediately if any target was skipped or failed on this card
-        if isinstance(last_res, Mapping) and isinstance(last_res.get("results"), list):
-            any_skipped = any(
-                isinstance(r, Mapping)
-                and (
-                    r.get("skipped") is True
-                    or str(r.get("status") or "").strip().lower() == "skipped"
-                )
-                for r in last_res["results"]
-            )
-            if any_skipped:
-                return last_res
-        outcomes, _ = _evaluate_target_results(targets, last_res)
-        if not all(outcomes.get(t, False) for t in targets):
-            return last_res
-
-        new_cards_sent = card_idx + 1
-        if isinstance(payload, MutableMapping):
-            payload["cards_sent"] = new_cards_sent
-        if eff_run_id:
-            for t in targets:
-                eff_ch = (channel or "").strip().lower()
-                if not eff_ch:
-                    eff_ch, _ = _split_target_channel(t)
-                if eff_ch and t:
-                    persisted = await persist_fn(eff_run_id, eff_ch, t, new_cards_sent)
-                    if persisted is False:
-                        # DALTON-HOOK(data-jobs): without a stored position a retry
-                        # restarts from the first unsent card it knows of; sending
-                        # more cards now would only widen what gets repeated.
-                        logger.warning(
-                            "data_task_cards_progress_not_persisted | run=%s target=%s cards_sent=%s",
-                            eff_run_id, t, new_cards_sent,
-                        )
-                        return {"ok": False, "status_code": 500, "error": "cards_progress_persist_failed"}
-    return last_res
+    return await post_notify_fn(targets, text, card=card, **extra_kwargs)
 
 
 def _notify_result_skip_code(target: str, transport_res: Any) -> str | None:
@@ -5698,13 +5540,12 @@ async def retry_failed_notify_deliveries(
                     )
                 else:
                     native_send_started = True
-                    gateway_kwargs: dict[str, Any] = {"run_id": exec_id}
-                    if _callable_accepts_kwarg(
-                        data_task_notify_fn, "timeout_s"
-                    ):
-                        gateway_kwargs["timeout_s"] = gateway_request_timeout_s
                     bridge_res = await asyncio.wait_for(
-                        data_task_notify_fn([tgt], **gateway_kwargs),
+                        data_task_notify_fn(
+                            [tgt],
+                            run_id=exec_id,
+                            timeout_s=gateway_request_timeout_s,
+                        ),
                         timeout=gateway_wait_for_timeout_s,
                     )
                 uncertain_code = extract_target_uncertain_code(tgt, bridge_res)
@@ -5956,17 +5797,6 @@ _UNRESOLVED_ITEM_STATUSES = frozenset(
 )
 
 
-def _kw_if_accepted(fn: Any, values: Mapping[str, Any]) -> dict[str, Any]:
-    """Keep only keyword arguments ``fn`` declares."""
-    accepted: dict[str, Any] = {}
-    for key, value in values.items():
-        if value is None:
-            continue
-        if _callable_accepts_kwarg(fn, str(key)):
-            accepted[str(key)] = value
-    return accepted
-
-
 def _coerce_claim_result(result: Any) -> tuple[bool, int | None]:
     if isinstance(result, tuple):
         claimed = bool(result[0]) if result else False
@@ -6138,7 +5968,7 @@ async def _load_saved_report_rows(
     execution_id: str,
     conn: Any,
 ) -> list[dict[str, Any]]:
-    loaded = await loader(execution_id, **_kw_if_accepted(loader, {"conn": conn}))
+    loaded = await loader(execution_id, conn=conn)
     if not isinstance(loaded, list):
         return []
     return [dict(row) for row in loaded if isinstance(row, Mapping)]
@@ -6346,11 +6176,13 @@ async def _reconcile_saved_report_row(
     row: Mapping[str, Any],
     conn: Any,
 ) -> bool:
-    kwargs = _kw_if_accepted(
-        reconciler,
-        {"conn": conn, "allow_retry_candidate_statuses": True},
+    return bool(
+        await reconciler(
+            row,
+            conn=conn,
+            allow_retry_candidate_statuses=True,
+        )
     )
-    return bool(await reconciler(row, **kwargs))
 
 
 async def _dispatch_one_saved_report_target(
@@ -6410,21 +6242,19 @@ async def _dispatch_one_saved_report_target(
         else None
     )
     try:
+        auth_kwargs: dict[str, Any] = {
+            "conn": conn,
+            "delivery_source": row_delivery_source,
+            "resolve_enabled_fn": resolve_enabled_fn,
+            "resolve_overrides_fn": resolve_overrides_fn,
+            "resolve_targets_fn": resolve_targets_fn,
+            "resolve_routes_fn": resolve_routes_fn,
+            "is_admin_fn": is_admin_fn,
+        }
         auth = await authorizer(
             run_id=execution_id,
             target=target,
-            **_kw_if_accepted(
-                authorizer,
-                {
-                    "conn": conn,
-                    "delivery_source": row_delivery_source,
-                    "resolve_enabled_fn": resolve_enabled_fn,
-                    "resolve_overrides_fn": resolve_overrides_fn,
-                    "resolve_targets_fn": resolve_targets_fn,
-                    "resolve_routes_fn": resolve_routes_fn,
-                    "is_admin_fn": is_admin_fn,
-                },
-            ),
+            **{k: v for k, v in auth_kwargs.items() if v is not None},
         )
         authorized = bool(auth.get("authorized")) if isinstance(auth, Mapping) else False
         if not authorized:
@@ -6469,13 +6299,8 @@ async def _dispatch_one_saved_report_target(
                 execution_id,
                 channel,
                 target,
-                **_kw_if_accepted(
-                    claimer,
-                    {
-                        "max_attempts": max_attempts,
-                        "stale_pending_minutes": stale_pending_minutes,
-                    },
-                ),
+                max_attempts=max_attempts,
+                stale_pending_minutes=stale_pending_minutes,
             )
         )
         if not claimed:
@@ -6492,12 +6317,9 @@ async def _dispatch_one_saved_report_target(
             )
             return True
 
-        notify_kwargs: dict[str, Any] = {"run_id": execution_id}
-        if _callable_accepts_kwarg(notifier, "timeout_s"):
-            notify_kwargs["timeout_s"] = timeout_s
         send_started = True
         transport = await asyncio.wait_for(
-            notifier([target], **notify_kwargs),
+            notifier([target], run_id=execution_id, timeout_s=timeout_s),
             timeout=timeout_s + RETRY_CLIENT_CLASSIFY_SLACK_S,
         )
         kind, code = _classify_native_target_result(target, transport)

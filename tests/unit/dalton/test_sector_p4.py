@@ -1223,7 +1223,7 @@ def test_company_detail_related_sectors_and_re_review(
     assert body["ticker"] == "EXAMPLE"
     company = body["company"]
     assert company["docs"]["thesis"]["version_no"] == 5
-    # 反查关联行业：本人的行业单元 + 成员范围
+    # 反查关联行业：本人的行业 + 成员范围
     assert len(company["sectors"]) == 1
     related = company["sectors"][0]
     assert related["unit_id"] == UNIT_SECTOR

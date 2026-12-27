@@ -136,7 +136,7 @@ export default function ReportDeliveryConfirmDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2" style={{ color: 'var(--color-text-primary)' }}>
             <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-warning)' }} />
-            {t('automation:reportDeliveryConfirmTitle', '确认推送到的对象')}
+            {t('automation:reportDeliveryConfirmTitle', '确认推送对象')}
           </DialogTitle>
           <DialogDescription style={{ color: 'var(--color-text-secondary)' }}>
             {t(
@@ -191,7 +191,7 @@ export default function ReportDeliveryConfirmDialog({
               emptyText={t('automation:reportDeliveryTextDisabled', '不发送纯文本')}
             />
             <TargetList
-              label={t('automation:reportDeliveryConfirmFailureTargets', '失败告警目标')}
+              label={t('automation:reportDeliveryConfirmFailureTargets', '失败提醒目标')}
               targets={precheck.failure_targets}
               contextTargets={allDialogTargets}
               targetNames={targetNames}
@@ -199,7 +199,7 @@ export default function ReportDeliveryConfirmDialog({
               resolveTargetLabel={resolveTargetLabel}
               emptyText={
                 precheck.failure_targets === null
-                  ? t('automation:reportDeliveryFailureInherited', '跟随全局运维通知设置')
+                  ? t('automation:reportDeliveryFailureInherited', '跟随系统默认通知设置')
                   : t('automation:reportDeliveryFailureDisabled', '已关闭（不发送失败提醒）')
               }
             />

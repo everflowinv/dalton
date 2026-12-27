@@ -64,7 +64,7 @@ function Tile({ tile }: { tile: QuoteTile }) {
       aria-busy={tile.pending || undefined}
     >
       <span className="mb-tile-name">
-        <TickerLabel symbol={isIndex ? null : symbol}>{isIndex ? name : <ListingText symbol={symbol} nameOnly />}</TickerLabel>{/* DALTON-HOOK(listing-names) */}
+        <TickerLabel symbol={isIndex ? null : symbol} className={isIndex ? undefined : 'flex min-w-0 items-center'}>{isIndex ? name : <ListingText symbol={symbol} nameOnly />}</TickerLabel>{/* DALTON-HOOK(listing-names) */}
       </span>
       {tile.pending ? (
         <Pending className="mb-tile-price" />

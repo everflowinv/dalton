@@ -223,7 +223,7 @@ describe('Settings: deploymentCredentials route and auth gates', () => {
         expect(screen.getByTestId('location-search')).toHaveTextContent('?tab=account');
       });
       expect(screen.getByTestId('settings-permission-denied')).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: '集成凭据' })).toBeNull();
+      expect(screen.queryByRole('link', { name: '集成密钥' })).toBeNull();
       expect(state.fetchDeploymentSettingsMock).not.toHaveBeenCalled();
       unmount();
     }
@@ -240,7 +240,7 @@ describe('Settings: deploymentCredentials route and auth gates', () => {
 
     renderSettings('/settings?tab=deploymentCredentials');
 
-    expect(screen.getByRole('link', { name: '集成凭据' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '集成密钥' })).toBeInTheDocument();
     const panel = await screen.findByTestId('deployment-credentials-panel');
     expect(panel).toBeInTheDocument();
     expect(state.fetchDeploymentSettingsMock).toHaveBeenCalledTimes(1);

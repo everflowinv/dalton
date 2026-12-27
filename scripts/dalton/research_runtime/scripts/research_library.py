@@ -156,15 +156,14 @@ def _parse_yaml_flow_capabilities(flow_text: str) -> dict[str, bool]:
     return out
 
 
-def _read_yaml_top_and_capabilities_fallback(text: str) -> tuple[bool | None, dict[str, bool]]:
+def _read_yaml_capabilities_fallback(text: str) -> dict[str, bool]:
     """Fail-closed stdlib YAML subset parser used only when PyYAML is absent.
 
-    Handles top-level `enabled:` and `capabilities:` (block mapping with optional trailing
+    Handles top-level `capabilities:` (block mapping with optional trailing
     comments or single-line flow mapping `{k: bool}`). Any syntax that cannot be reliably
     parsed raises `ValueError` so host-direct callers fail closed (`[]`) rather than
     falling back to Everflow defaults.
     """
-    enabled_val: bool | None = None
     caps_out: dict[str, bool] = {}
     in_caps = False
     seen_caps = False
@@ -188,10 +187,7 @@ def _read_yaml_top_and_capabilities_fallback(text: str) -> tuple[bool | None, di
             key_clean = raw_k.strip()
             if len(key_clean) >= 2 and key_clean[0] == key_clean[-1] and key_clean[0] in ("'", '"'):
                 key_clean = key_clean[1:-1].strip()
-            key_lower = key_clean.lower()
-            if key_lower == "enabled":
-                enabled_val = _parse_yaml_strict_bool(raw_rest)
-            elif key_lower == "capabilities":
+            if key_clean.lower() == "capabilities":
                 if seen_caps:
                     raise ValueError("Duplicate capabilities key in YAML requires PyYAML")
                 seen_caps = True
@@ -217,28 +213,24 @@ def _read_yaml_top_and_capabilities_fallback(text: str) -> tuple[bool | None, di
                 )
             raw_k, raw_v = line_clean.split(":", 1)
             caps_out[_unquote_yaml_simple_key(raw_k)] = _parse_yaml_strict_bool(raw_v)
-    return enabled_val, caps_out
+    return caps_out
 
 
-def _read_yaml_top_and_capabilities(path: Path) -> tuple[bool | None, dict[str, bool]]:
-    """Read optional top-level `enabled:` and `capabilities:` booleans without importing src.config."""
+def _read_yaml_capabilities(path: Path) -> dict[str, bool]:
+    """Read optional top-level `capabilities:` booleans without importing src.config."""
     if not path.is_file():
-        return None, {}
+        return {}
     text = path.read_text(encoding="utf-8")
     try:
         import yaml  # type: ignore[import-untyped]
     except ImportError:
-        return _read_yaml_top_and_capabilities_fallback(text)
+        return _read_yaml_capabilities_fallback(text)
 
     data = yaml.safe_load(text)
     if data is None:
-        return None, {}
+        return {}
     if not isinstance(data, dict):
         raise ValueError(f"Expected YAML mapping in {path}")
-    raw_enabled = data.get("enabled")
-    if raw_enabled is not None and not isinstance(raw_enabled, bool):
-        raise ValueError(f"Invalid non-boolean 'enabled' in {path}")
-    enabled = raw_enabled if isinstance(raw_enabled, bool) else None
     caps_raw = data.get("capabilities")
     if caps_raw is not None and not isinstance(caps_raw, dict):
         raise ValueError(f"Invalid non-mapping 'capabilities' in {path}")
@@ -248,7 +240,7 @@ def _read_yaml_top_and_capabilities(path: Path) -> tuple[bool | None, dict[str, 
             if not isinstance(k, str) or not isinstance(v, bool):
                 raise ValueError(f"Invalid capability entry {k!r}={v!r} in {path}")
             caps[k.strip().lower()] = v
-    return enabled, caps
+    return caps
 
 
 def _resolve_host_direct_library_sources() -> list[str]:
@@ -276,7 +268,7 @@ def _resolve_host_direct_library_sources() -> list[str]:
             _parse_explicit_cap_env,
             is_capability_control_env_key,
         )
-        from src.dalton.profile import DeploymentProfile, parse_env_bool, resolve_profile
+        from src.dalton.profile import DeploymentProfile, resolve_profile
 
         proc_env = dict(os.environ)
         cap_env: dict[str, str] = {
@@ -321,23 +313,15 @@ def _resolve_host_direct_library_sources() -> list[str]:
             dalton_profile=cap_env.get("DALTON_PROFILE", ""),
         )
 
-        yaml_enabled, yaml_caps = _read_yaml_top_and_capabilities(
+        yaml_caps = _read_yaml_capabilities(
             repo_root / "src" / "dalton" / "dalton.yaml"
         )
         if active_profile is DeploymentProfile.CORE:
-            core_enabled, core_caps = _read_yaml_top_and_capabilities(
-                repo_root / "src" / "dalton" / "dalton.core.yaml"
+            yaml_caps.update(
+                _read_yaml_capabilities(
+                    repo_root / "src" / "dalton" / "dalton.core.yaml"
+                )
             )
-            if core_enabled is not None:
-                yaml_enabled = core_enabled
-            yaml_caps.update(core_caps)
-
-        if "DALTON_ENABLED" in cap_env:
-            dalton_on = parse_env_bool(cap_env["DALTON_ENABLED"])
-        else:
-            dalton_on = True if yaml_enabled is None else bool(yaml_enabled)
-        if not dalton_on:
-            return []
 
         source_caps = (
             ("company-wiki", CapabilityId.COMPANY_WIKI),

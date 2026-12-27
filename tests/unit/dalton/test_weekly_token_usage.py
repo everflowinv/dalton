@@ -19,7 +19,6 @@ from psycopg import AsyncConnection, AsyncCursor
 from scripts.dalton.research_runtime.host_runner.helpers import resolve_host_run_command_spec
 from src.dalton.app.internal_usage_router import (
     BY_MODEL_RAW_ROWS_SQL,
-    ModelUsageAggregate,
     fetch_usage_by_model,
 )
 from src.dalton.app.router import router as dalton_api_router
@@ -247,11 +246,6 @@ async def test_t1_fetch_usage_by_model_sql_and_row_mapping() -> None:
     assert "app_unpriced_tokens" not in by_m["free-zero-model"]
     assert "app_cost_usd" not in by_m["personal-unpriced-model"]
     assert by_m["personal-unpriced-model"]["app_unpriced_tokens"] == 400
-
-    # Pydantic model accepts optional app_cost_usd & app_unpriced_tokens
-    validated = ModelUsageAggregate(**by_m["deepseek-flash"])
-    assert validated.app_unpriced_tokens == 2500
-    assert abs((validated.app_cost_usd or 0.0) - 0.00051234) < 1e-9
 
     # Includes run-1, run-2, AND run-empty-by-model (`by_model: {}`)
     assert result["totals"]["runs"] == 3

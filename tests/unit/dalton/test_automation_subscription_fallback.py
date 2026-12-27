@@ -1789,7 +1789,7 @@ async def test_notification_fallback_exhaustion_raises_original_error_never_defa
             requested_model=None,
             held_model="held-thread-model",
             from_service=True,
-            resolve=lambda named: _resolve_empty(None, _USER, named),
+            resolve=lambda named, **_kw: _resolve_empty(None, _USER, named),
         )
 
     assert exc_empty.value.status_code == 400
@@ -1847,7 +1847,7 @@ async def test_notification_fallback_exhaustion_raises_original_error_never_defa
             requested_model=None,
             held_model="held-thread-model",
             from_service=True,
-            resolve=lambda named: _resolve_quota(None, _USER, named),
+            resolve=lambda named, **_kw: _resolve_quota(None, _USER, named),
         )
 
     expected_quota_exc = quota_service_unavailable()
@@ -2164,7 +2164,7 @@ async def test_explicit_linked_notification_with_no_inherited_model_uses_fall_ba
             is_server_retry=False,
             requested_model=None,
             held_model="claude-opus-4-6-oauth",
-            resolve=lambda model_name: fb_mod.resolve_llm_config(
+            resolve=lambda model_name, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, model_name, False
             ),
             flagged_subscription=None,
@@ -2220,7 +2220,7 @@ async def test_explicit_linked_notification_with_no_inherited_model_uses_fall_ba
             is_server_retry=False,
             requested_model=None,
             held_model="claude-opus-4-6-oauth",
-            resolve=lambda model_name: fb_mod.resolve_llm_config(
+            resolve=lambda model_name, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, model_name, False
             ),
             flagged_subscription=None,
@@ -2344,7 +2344,7 @@ async def test_restart_resume_carries_execution_link_for_model_resolution():
             is_server_retry=False,
             requested_model=None,
             held_model=None,
-            resolve=lambda model_name: fb_mod.resolve_llm_config(
+            resolve=lambda model_name, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, model_name, False
             ),
             flagged_subscription=None,
@@ -2548,7 +2548,7 @@ async def test_report_source_parent_with_only_automation_delivery_id_matches_exe
                 from_service=True,
                 is_server_retry=False,
                 retry_of_run_id=None,
-                resolve=lambda m: fb_mod.resolve_llm_config(
+                resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                     _make_agent_config("base"), _USER, m, False
                 ),
                 flagged_subscription=None,
@@ -2653,7 +2653,7 @@ async def test_notice_uses_actual_rejected_model_when_stale_held_model_cleared()
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -2791,7 +2791,7 @@ async def test_flagged_subscription_notice_names_subscription_never_uninspected_
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=(SUBSCRIPTIONS["claude-oauth"], "invalid_grant"),
@@ -2889,7 +2889,7 @@ async def test_plan_downgraded_default_notice_names_actual_effective_model():
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -2984,7 +2984,7 @@ async def test_confirmed_execution_link_kept_when_model_or_pref_lookup_raises():
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -3043,7 +3043,7 @@ async def test_confirmed_execution_link_kept_when_model_or_pref_lookup_raises():
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -3212,7 +3212,7 @@ async def test_confirmed_link_preserves_first_turn_model_when_pref_fails_and_thr
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -3269,7 +3269,7 @@ async def test_confirmed_link_preserves_first_turn_model_when_pref_fails_and_thr
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,
@@ -3537,7 +3537,7 @@ async def test_confirmed_link_with_unreadable_model_and_no_thread_model_stops_th
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=None,
-            resolve=lambda m: fb_mod.resolve_llm_config(
+            resolve=lambda m, **_kw: fb_mod.resolve_llm_config(
                 _make_agent_config("base"), _USER, m, False
             ),
             flagged_subscription=None,

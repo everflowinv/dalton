@@ -66,7 +66,6 @@ from src.dalton.services.integration_revoke import (
     process_revoke,
     revoke_before_new_authorization,
     run_integration_revoke_retry_loop,
-    supersede_pending_revokes,
 )
 from src.dalton.services.purge_fence import (
     PURGE_IN_PROGRESS_CODE,
@@ -81,7 +80,6 @@ from src.dalton.services.purge_fence import (
     merge_turn_range,
     normalize_turn_ranges,
     save_stored_transcript_fenced,
-    should_skip_memory_extraction_for_thread,
     verify_writeback_fence_tx,
 )
 from src.observability.private_query import (
@@ -687,7 +685,7 @@ async def test_process_revoke_outcomes_and_concurrency_with_autospec():
 
 
 @pytest.mark.asyncio
-async def test_supersede_and_revoke_before_new_authorization_and_disabled_loop(caplog):
+async def test_revoke_before_new_authorization_and_disabled_loop(caplog):
     row1 = _sample_ledger()
     row2 = _sample_ledger(remote_status=RemoteRevokeStatus.FAILED_RETRYABLE)
     fake_conn = _FakeConn()
@@ -702,19 +700,9 @@ async def test_supersede_and_revoke_before_new_authorization_and_disabled_loop(c
         updates.append({"purge_id": purge_id, **kw})
         return _sample_ledger(purge_id=purge_id, remote_status=kw["remote_revoke_status"])
 
-    with (
-        patch.object(revoke_mod, "get_db_connection", _fake_get_conn),
-        patch.object(db, "list_active_revokes_for_google_project_sub", autospec=True, return_value=[row1, row2]),
-        patch.object(db, "update_purge_ledger_remote_status", autospec=True, side_effect=_capture_update),
-    ):
-        count = await supersede_pending_revokes("123456789012", "sub-abc")
-    assert count == 2
-    assert all(u["remote_revoke_status"] == RemoteRevokeStatus.SUPERSEDED and u["clear_revoke_token"] for u in updates)
-
     # revoke_before_new_authorization: retryable failure preserves ciphertext & stays FAILED_RETRYABLE
     revoker = create_autospec(RemoteRevoker, instance=True)
     revoker.revoke.side_effect = [RevokeOutcome.SUCCEEDED, RevokeOutcome.RETRYABLE]
-    updates.clear()
     rows_by_id = {row1.purge_id: row1, row2.purge_id: row2}
     with (
         patch.object(revoke_mod, "get_db_connection", _fake_get_conn),
@@ -903,13 +891,6 @@ async def test_search_index_turns_closed_range_guard_and_expected_gen():
     assert by_rid[sources[2].response_id].answer_text == ""
     assert by_rid[sources[3].response_id].user_text == "new post-purge Q3"
     assert by_rid[sources[3].response_id].answer_text == "new post-purge A3"
-
-
-@pytest.mark.asyncio
-async def test_memory_skips_personal_integration_threads():
-    tid = str(uuid.uuid4())
-    with patch.object(purge_fence, "is_personal_integration_thread", autospec=True, return_value=True):
-        assert await should_skip_memory_extraction_for_thread(tid) is True
 
 
 @pytest.mark.asyncio

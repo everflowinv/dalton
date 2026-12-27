@@ -11,7 +11,6 @@ from typing import Any
 
 from src.dalton.conversations.embedder import embed_query
 from src.dalton.database import conversations as db_conv
-from src.dalton.database.conversations import build_card_search_text
 from src.dalton.embeddings.metadata import EmbeddingMetadataMismatchError
 from src.dalton.settings import get_dalton_settings
 
@@ -46,18 +45,6 @@ def compute_recency_decay(
     age_days = max(0, (ref - d).days)
     raw_decay = math.pow(0.5, age_days / float(half_life_days))
     return max(float(floor), min(1.0, raw_decay))
-
-
-def cosine_similarity(vec_a: list[float] | None, vec_b: list[float] | None) -> float:
-    """Compute cosine similarity between two equal-length vectors."""
-    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
-        return 0.0
-    dot = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
-    norm_a = math.sqrt(sum(float(a) * float(a) for a in vec_a))
-    norm_b = math.sqrt(sum(float(b) * float(b) for b in vec_b))
-    if norm_a <= 1e-12 or norm_b <= 1e-12:
-        return 0.0
-    return dot / (norm_a * norm_b)
 
 
 def trigram_similarity(query: str, text: str) -> float:
@@ -159,85 +146,6 @@ def rrf_fuse_cards(
         reverse=True,
     )
     return fused[: max(1, int(limit))]
-
-
-def rank_cards_in_memory(
-    cards: list[dict[str, Any]],
-    *,
-    query: str,
-    query_embedding: list[float] | None = None,
-    tickers: list[str] | None = None,
-    types: list[str] | None = None,
-    since: str | date | None = None,
-    speaker_role: str | None = None,
-    limit: int = 10,
-    reference_date: date | None = None,
-) -> list[dict[str, Any]]:
-    """Run two-arm (dense + trigram keyword) hybrid ranking + RRF fusion over an in-memory card list."""
-    norm_tickers = {str(t).strip().upper() for t in (tickers or []) if str(t).strip()}
-    norm_types = {str(tp).strip().lower() for tp in (types or []) if str(tp).strip()}
-    since_str = (
-        since.isoformat()
-        if isinstance(since, date)
-        else (str(since)[:10] if since else None)
-    )
-    norm_role = str(speaker_role).strip().lower() if speaker_role else None
-
-    filtered: list[dict[str, Any]] = []
-    for c in cards:
-        if str(c.get("status") or "active") != "active":
-            continue
-        if norm_tickers:
-            c_tickers = {str(t).upper() for t in (c.get("tickers") or [])}
-            if not (norm_tickers & c_tickers):
-                continue
-        if norm_types and str(c.get("type") or "").lower() not in norm_types:
-            continue
-        if since_str and str(c.get("date_et") or "")[:10] < since_str:
-            continue
-        if norm_role:
-            c_role = str(
-                c.get("speaker_role")
-                or (c.get("speaker") or {}).get("role")
-                or ""
-            ).lower()
-            if c_role != norm_role:
-                continue
-        filtered.append(c)
-
-    dense_hits: list[dict[str, Any]] = []
-    if query_embedding:
-        scored_dense: list[tuple[float, dict[str, Any]]] = []
-        for c in filtered:
-            emb = c.get("embedding")
-            if isinstance(emb, list) and emb:
-                sim = cosine_similarity(query_embedding, emb)
-                c_copy = dict(c)
-                c_copy["dense_score"] = sim
-                scored_dense.append((sim, c_copy))
-        scored_dense.sort(key=lambda x: x[0], reverse=True)
-        dense_hits = [item for _, item in scored_dense]
-
-    scored_kw: list[tuple[float, dict[str, Any]]] = []
-    for c in filtered:
-        s_txt = str(c.get("search_text") or build_card_search_text(c))
-        kw_sim = trigram_similarity(query, s_txt)
-        if kw_sim > 0.0:
-            c_copy = dict(c)
-            c_copy["keyword_score"] = kw_sim
-            scored_kw.append((kw_sim, c_copy))
-    scored_kw.sort(key=lambda x: x[0], reverse=True)
-    keyword_hits = [item for _, item in scored_kw]
-
-    cfg = get_dalton_settings().conversations
-    return rrf_fuse_cards(
-        dense_hits,
-        keyword_hits,
-        recency_half_life_days=cfg.recency_half_life_days,
-        recency_floor=cfg.recency_floor,
-        reference_date=reference_date,
-        limit=limit,
-    )
 
 
 async def hybrid_search_conversations(

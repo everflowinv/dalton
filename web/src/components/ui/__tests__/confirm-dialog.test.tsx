@@ -1,12 +1,19 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ConfirmDialog from '../confirm-dialog';
 
+// DALTON-HOOK(watchlist-confirm): mutable mobile flag for swipe-dismiss guard test
+const { isMobileState } = vi.hoisted(() => ({ isMobileState: { value: false } }));
+
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string) => ({ 'common.cancel': 'Cancel' })[k] ?? k }),
+  useTranslation: () => ({ t: (k: string) => ({ 'common.cancel': 'Cancel', 'common.close': 'Close' })[k] ?? k }),
 }));
-vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => isMobileState.value }));
+
+beforeEach(() => {
+  isMobileState.value = false;
+});
 
 function Harness({ onConfirm }: { onConfirm: () => void }) {
   const [open, setOpen] = useState(false);
@@ -47,5 +54,47 @@ describe('ConfirmDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  // DALTON-HOOK(watchlist-confirm): lock closeDisabled behavior on cancel, close, and mobile swipe-to-dismiss
+  it('disables cancel, close, and mobile sheet swipe-to-dismiss when closeDisabled is true', async () => {
+    isMobileState.value = true;
+    const onOpenChange = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        title="Delete preset"
+        message="Delete?"
+        confirmLabel="Delete"
+        confirmDisabled
+        closeDisabled
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    await act(async () => {
+      await import('../dialog-swipe');
+    });
+    const dialog = await screen.findByRole('dialog');
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+    const confirmBtn = screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+    expect(cancelBtn.disabled).toBe(true);
+    expect(confirmBtn.disabled).toBe(true);
+
+    fireEvent.click(cancelBtn);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Let the lazy DialogSwipe attach, as it would if enabled
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    const body = dialog.querySelector('[data-slot="sheet-body"]') as HTMLElement;
+    expect(body).not.toBeNull();
+    fireEvent.touchStart(body, { touches: [{ clientX: 100, clientY: 100 }], changedTouches: [{ clientX: 100, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ clientX: 100, clientY: 120 }], changedTouches: [{ clientX: 100, clientY: 120 }] });
+    fireEvent.touchMove(body, { touches: [{ clientX: 100, clientY: 320 }], changedTouches: [{ clientX: 100, clientY: 320 }] });
+    expect(dialog.style.translate).toBe('');
+    fireEvent.touchEnd(body, { changedTouches: [{ clientX: 100, clientY: 320 }], touches: [] });
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });

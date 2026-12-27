@@ -28,7 +28,7 @@ _RATE_LIMIT_MAX_RETRIES = 2
 _RATE_LIMIT_MAX_RETRY_AFTER_S = 30.0
 _PROBE_TOTAL_TIMEOUT_S = 45.0
 _CORE_UNSUPPORTED_LIST_STATUSES: tuple[int, ...] = (400, 404, 405, 410, 422, 501)
-_RESPONSES_FORMAT_MISMATCH_HINT = "网关只支持 Responses 接口，请在提供商设置里打开 Responses 格式"
+_RESPONSES_FORMAT_MISMATCH_HINT = "当前服务只支持 Responses 格式，请在模型服务商设置中开启该选项。"
 _REDIS_UNVERIFIED_SENTINEL = "null"
 
 # In-process fallback store when Redis is unavailable (e.g. unit tests or no-Redis setups).

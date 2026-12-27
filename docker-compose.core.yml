@@ -251,8 +251,19 @@ services:
 
   crawler:
     image: ${DALTON_BACKEND_IMAGE:-dalton-core-backend:local}
-    entrypoint: ["/usr/bin/tini", "-s", "--"]
-    command: ["uv", "run", "--no-sync", "python", "-m", "src.dalton.crawl_service"]
+    # This container renders untrusted pages in a browser: drop the API keys and DB
+    # credentials that `env_file` brings, and keep only the token it checks.
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for name in $$(compgen -e); do
+          case "$$name" in
+            INTERNAL_SERVICE_TOKEN|CRAWL_SERVICE_PORT|APP_ENV|DALTON_PROFILE) ;;
+            PATH|HOME|USER|LANG|TZ|OPENSSL_CONF|XDG_*|PYTHON*|UV_NO_SYNC|UV_NO_DEV|UV_CACHE_DIR|UV_THREADPOOL_SIZE|PLAYWRIGHT_*|LANGALPHA_RENDER_BROWSER_SANDBOX|TIKTOKEN_CACHE_DIR|*_RENDER_DIR) ;;
+            *) unset "$$name" ;;
+          esac
+        done
+        exec /usr/bin/tini -s -- uv run --no-sync python -m src.dalton.crawl_service
     mem_limit: 2g
     memswap_limit: 2g
     shm_size: "1gb"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
 import logging
 from typing import Any
 from unittest.mock import create_autospec
@@ -646,7 +647,7 @@ async def test_in_lock_recheck_blocks_concurrent_automation_and_preference_race(
             conn=pref_tx_conn,
         )
     assert race_pref_exc.value.status_code == 409
-    assert "delivery_config.methods" in str(race_pref_exc.value.detail)
+    assert "不能同时开启 Dalton 通知推送" in str(race_pref_exc.value.detail)
     assert any("FROM automations" in q and "FOR SHARE" in q for q in sql_seen)
 
 
@@ -815,7 +816,7 @@ async def test_core_profile_without_channel_gateway_allows_web_delivery_but_keep
             delivery_config={"methods": ["slack"]},
         )
     assert report_exc.value.field == "delivery_config"
-    assert "report_profile" in str(report_exc.value)
+    assert "不能同时开启任务里的渠道推送" in str(report_exc.value)
 
 
 @pytest.mark.asyncio
@@ -866,7 +867,7 @@ async def test_notify_route_save_entries_reject_tasks_with_delivery_config_metho
     )
     hitl_mock.assert_not_called()
     msg_content = str(cmd.update["messages"][0].content)
-    assert "delivery_config.methods" in msg_content
+    assert "不能同时开启 Dalton 通知推送" in json.loads(msg_content)["error"]
 
     # 2. User preferences route validator refuses non-empty route on task with delivery_config.methods (HTTP 409)
     get_auto_mock = create_autospec(auto_db.get_automation, return_value=task_with_delivery)
@@ -881,7 +882,7 @@ async def test_notify_route_save_entries_reject_tasks_with_delivery_config_metho
             user_confirmed=False,
         )
     assert pref_exc.value.status_code == 409
-    assert "delivery_config.methods" in str(pref_exc.value.detail)
+    assert "不能同时开启 Dalton 通知推送" in str(pref_exc.value.detail)
 
     # 3. apply_dalton_notify_preference_patch enforces conflict inside the locked transaction too
     class _LockedCur:
@@ -949,7 +950,7 @@ async def test_notify_route_save_entries_reject_tasks_with_delivery_config_metho
             {model_prefs_mod.DALTON_NOTIFY_ROUTES_KEY: {f"automation:{auto_id}": ["feishu:user:ou_alice"]}},
         )
     assert locked_patch_exc.value.status_code == 409
-    assert "delivery_config.methods" in str(locked_patch_exc.value.detail)
+    assert "不能同时开启 Dalton 通知推送" in str(locked_patch_exc.value.detail)
     upsert_mock.assert_not_awaited()
 
 

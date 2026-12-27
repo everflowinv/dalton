@@ -11,7 +11,7 @@ import asyncio
 import dataclasses
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -59,11 +59,6 @@ def is_refusal_reply(ai_msg: Any) -> bool:
     if getattr(ai_msg, "tool_calls", None) or getattr(ai_msg, "invalid_tool_calls", None):
         return False
     return True
-
-
-def all_attempts_refused(attempts: Sequence[Any]) -> bool:
-    """True when at least one attempt ran and every attempt was a safety refusal."""
-    return bool(attempts) and all(is_refusal_reply(msg) for msg in attempts)
 
 
 def supports_slash_new(config: Mapping[str, Any] | None) -> bool:
@@ -174,7 +169,6 @@ def _record_refusal(
 __all__ = [
     "REFUSAL_NOTICE_CHANNEL",
     "REFUSAL_NOTICE_WEB",
-    "all_attempts_refused",
     "build_refusal_notice_response",
     "handle_refusal_exhausted",
     "is_refusal_reply",

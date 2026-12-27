@@ -35,6 +35,7 @@ from harness.agent.middleware.background_subagent.workflow.driver import (
 )
 from harness.agent.middleware.background_subagent.workflow.engine import (
     WorkflowLimits,
+    WorkflowScriptError,
     compile_check,
     run_workflow_script,
 )
@@ -45,10 +46,7 @@ from harness.core.sandbox import wsfiles_transfer_runtime as ws_rt
 from src.config.models import WorkflowOrchestrationConfig
 from src.dalton import settings as dalton_settings
 from src.dalton.publish import audit as audit_mod
-from src.dalton.workflows.preflight_check import (
-    WorkflowPreflightError,
-    check_workflow_script,
-)
+from src.dalton.workflows.preflight_check import adjust_compile_error_lines
 from src.dalton.workflows.run_summary import (
     ERROR_CATEGORIES,
     build_run_summary,
@@ -169,13 +167,13 @@ def test_preflight_catches_syntax_and_meta_compile_errors_with_script_line_numbe
         "const c = ;\n"
         "return { a, b };\n"
     )
-    with pytest.raises(WorkflowPreflightError) as exc_info:
-        check_workflow_script(bad_syntax)
-    assert "line 4" in str(exc_info.value)
+    with pytest.raises(WorkflowScriptError) as exc_info:
+        compile_check(bad_syntax)
+    assert "line 4" in adjust_compile_error_lines(str(exc_info.value))
 
     missing_meta = "const a = 1;\nreturn { a };\n"
-    with pytest.raises(WorkflowPreflightError):
-        check_workflow_script(missing_meta)
+    with pytest.raises(WorkflowScriptError):
+        compile_check(missing_meta)
 
 
 @pytest.mark.asyncio
@@ -192,7 +190,7 @@ async def test_preflight_allows_short_circuit_defaults_and_later_declarations() 
         "const laterVal = 42;\n"
         'return { mapped, v0, l0, shortOr, shortAnd, shortNullish, lazy: readLater(), agentType: "skipped", ...new Set(), ok: true };\n'
     )
-    meta = check_workflow_script(script)
+    meta = compile_check(script)
     assert meta.name == "valid-js-patterns"
 
     outcome = await run_workflow_script(
@@ -257,7 +255,7 @@ def test_preflight_all_builtin_workflows_pass() -> None:
     for name in names:
         source = registry.get(name)
         assert source is not None
-        meta = check_workflow_script(source)
+        meta = compile_check(source)
         assert meta.name == name
 
 

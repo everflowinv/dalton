@@ -207,10 +207,10 @@ def _sample_snapshot(
         "expected_config_version": 3,
         "args": {
             "任务名称": "每日美股早报",
-            "基准版本": "v3",
+            "当前版本": "v3",
             "Cron 表达式": "0 8 * * 1-5 -> 0 9 * * 1-5",
         },
-        "description": "确认修改公司公共任务「每日美股早报」（基准版本 v3）。",
+        "description": "确认修改公司公共任务「每日美股早报」（当前版本 v3）。",
         "tool_call_id": TOOL_CALL_ID,
         "confirm_token": token,
     }

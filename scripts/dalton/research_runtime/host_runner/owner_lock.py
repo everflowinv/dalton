@@ -139,30 +139,6 @@ def resolve_host_runner_lock_timeout_s(
         return max(0.0, float(default))
 
 
-def inspect_host_runner_lock_holder(data_root: Path | str) -> dict[str, Any]:
-    """Non-blocking probe of ``<data_root>/.dalton-host-runner.owner.lock``."""
-    lock_file = resolve_host_runner_lock_file(data_root)
-    if not lock_file.exists():
-        return {"locked": False, "lock_file": str(lock_file), "meta": None}
-    meta = read_host_runner_lock_metadata(lock_file).to_dict()
-    try:
-        fd = os.open(str(lock_file), os.O_RDWR)
-    except OSError:
-        return {"locked": False, "lock_file": str(lock_file), "meta": meta}
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return {"locked": False, "lock_file": str(lock_file), "meta": meta}
-        except BlockingIOError:
-            return {"locked": True, "lock_file": str(lock_file), "meta": meta}
-    finally:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-
-
 class HostRunnerOwnerLock:
     """Process-scoped exclusive ``fcntl.flock`` guard for ``<data_root>/.dalton-host-runner.owner.lock``."""
 
@@ -293,7 +269,6 @@ __all__ = [
     "HostRunnerOwnerLock",
     "HostRunnerOwnerLockMetadata",
     "format_host_runner_lock_busy_diagnostic",
-    "inspect_host_runner_lock_holder",
     "read_host_runner_lock_metadata",
     "resolve_host_runner_lock_file",
     "resolve_host_runner_lock_timeout_s",

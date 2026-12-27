@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import re
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
 from src.dalton.coverage.models import VALID_EARNINGS_STAGES
+
+logger = logging.getLogger(__name__)
 
 EARNINGS_RECHECK_KIND = "recheck"
 
@@ -233,17 +236,6 @@ def parse_earnings_task_name(name: str | None) -> tuple[str, str] | None:
     return m.group("slug").lower(), kind
 
 
-def parse_earnings_stage_task_name(name: str | None) -> tuple[str, str] | None:
-    """Return ``(ticker_slug, stage)`` for ``dalton-<slug>-earn-*-<tm3|t0|tp1>``, else ``None``."""
-    parsed = parse_earnings_task_name(name)
-    if parsed is None:
-        return None
-    slug, kind = parsed
-    if kind not in VALID_EARNINGS_STAGES:
-        return None
-    return slug, kind
-
-
 def is_earnings_task_allowed_for_stages(
     kind: str | None,
     allowed_stages: Collection[str],
@@ -313,17 +305,24 @@ async def validate_earnings_stage_allowed_for_user(
             if cov_row is not None:
                 break
     except Exception as exc:
+        logger.warning(
+            "[WATCHLIST_PAUSE] Failed checking coverage row for user=%s ticker=%s: %s",
+            uid,
+            candidates[0],
+            type(exc).__name__,
+            exc_info=True,
+        )
         return {
             "ok": False,
             "error": "earnings_stage_check_unavailable",
-            "message": f"无法核验 {candidates[0]} 的实时观察名单分档，拒绝排程财报 {kind} 任务（{type(exc).__name__}）。",
+            "message": f"暂时无法核对 {candidates[0]} 的关注列表分档，未安排财报 {kind} 任务。",
         }
 
     if cov_row is None:
         return {
             "ok": False,
             "error": "earnings_stage_disabled",
-            "message": f"{candidates[0]} 当前不在个人观察名单中，不启用财报 {kind} 自动任务。",
+            "message": f"{candidates[0]} 当前不在个人关注列表中，不启用财报 {kind} 自动任务。",
         }
 
     sym = str(cov_row.get("ticker") or candidates[0]).strip().upper()
@@ -338,10 +337,18 @@ async def validate_earnings_stage_allowed_for_user(
     try:
         base_policy = await get_user_tier_policy(uid, live_tier, conn=sql_conn)
     except Exception as exc:
+        logger.warning(
+            "[WATCHLIST_PAUSE] Failed reading tier policy for user=%s ticker=%s tier=%s: %s",
+            uid,
+            sym,
+            live_tier,
+            type(exc).__name__,
+            exc_info=True,
+        )
         return {
             "ok": False,
             "error": "earnings_stage_check_unavailable",
-            "message": f"无法读取 {sym} 的生效分档策略，拒绝排程财报 {kind} 任务（{type(exc).__name__}）。",
+            "message": f"暂时无法读取 {sym} 的分档监控策略，未安排财报 {kind} 任务。",
         }
     eff_policy = resolve_effective_company_policy(base_policy, cov_row.get("task_overrides"))
     if not is_earnings_task_allowed_for_stages(kind, eff_policy.earnings_stages):
@@ -410,7 +417,6 @@ __all__ = [
     "extract_automation_ticker",
     "is_dalton_managed_automation",
     "is_earnings_task_allowed_for_stages",
-    "parse_earnings_stage_task_name",
     "parse_earnings_task_name",
     "resolve_paused_once_schedule_at",
     "validate_earnings_stage_allowed_for_user",

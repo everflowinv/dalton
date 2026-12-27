@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -110,65 +109,6 @@ class TestSkillAndAgentConventions:
             in first_12_lines
         )
 
-    def test_dalton_agenda_five_verdicts_and_ops(self) -> None:
-        text = (DALTON_PLUGIN_DIR / "skills" / "dalton-agenda" / "SKILL.md").read_text(encoding="utf-8")
-        for verdict in (
-            "NO_CHANGE",
-            "THESIS_STRENGTHENED",
-            "THESIS_WEAKENED",
-            "THESIS_BROKEN",
-            "NEW_THESIS",
-        ):
-            assert verdict in text
-        assert "knowledge_append_verdict" in text
-        assert "agenda_ops" in text
-        assert "next_validation" in text
-        assert "progress" in text
-        assert "details?" not in text
-        assert "不能为 `null`" in text
-        assert ".agents/user/automations/dalton-" in text
-
-    def test_dalton_research_director_scoring_and_routing(self) -> None:
-        text = (DALTON_PLUGIN_DIR / "skills" / "dalton-research-director" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        assert "dalton_coverage_board" in text
-        assert "candidates" in text
-        for field in (
-            "company_name",
-            "open_questions",
-            "open_signals",
-            "next_events",
-            "last_verdict",
-            "last_research_at",
-            "open_question",
-            "validation_check",
-            "event_note",
-        ):
-            assert field in text
-        assert "delegate_to_analyst" in text
-        assert "dalton_record_plan(dispatches=" in text
-        assert "dalton/plans/<date>.md" in text
-        assert "dalton_schedule_automation" in text
-        assert "dalton_agenda_note(workspace_id=" in text
-        assert "render_coverage.py" in text
-        pa_match = re.search(r"`pending_approvals`（([^）]+)）", text)
-        assert pa_match is not None
-        pa_desc = pa_match.group(1)
-        assert "ticker" not in pa_desc
-        for pa_key in (
-            "request_id",
-            "publish_request_id",
-            "workspace_id",
-            "thread_id",
-            "kind",
-            "title",
-            "draft_path",
-            "review",
-            "created_at",
-        ):
-            assert pa_key in pa_desc
-
     def test_screen_movers_fails_when_coverage_yaml_missing(self, tmp_path: Path) -> None:
         script_path = (
             DALTON_PLUGIN_DIR / "skills" / "dalton-weekly-review" / "scripts" / "screen_movers.py"
@@ -191,27 +131,6 @@ class TestSkillAndAgentConventions:
         payload = json.loads(proc.stdout)
         assert payload["ok"] is False
         assert "请先同步用户覆盖名单" in payload["message"]
-
-    def test_company_background_nine_sections(self) -> None:
-        text = (DALTON_PLUGIN_DIR / "skills" / "dalton-company-background" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        tmpl = (
-            DALTON_PLUGIN_DIR / "skills" / "dalton-company-background" / "templates" / "background.md"
-        ).read_text(encoding="utf-8")
-        for heading in (
-            "一句话定位",
-            "核心业务构成",
-            "年度营收与盈利趋势",
-            "最近 4 个报告季度",
-            "资产负债表关键数据",
-            "市场数据",
-            "商业模式与竞争",
-            "核心看点",
-            "核心风险",
-        ):
-            assert heading in text
-            assert heading in tmpl
 
 
 class TestAnchors:

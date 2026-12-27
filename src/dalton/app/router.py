@@ -11,7 +11,6 @@ import json
 import logging
 import math
 import os
-import time
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -192,15 +191,6 @@ def _require_pm_user(user_id: str) -> None:
 
     try:
         require_pm_user(user_id)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-
-async def _require_pm_user_async(user_id: str) -> None:
-    from src.dalton.autonomy.system_jobs import require_pm_user_async
-
-    try:
-        await require_pm_user_async(user_id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -625,27 +615,6 @@ async def update_team_provider_variant_endpoint(
         return _stamp_catalog_revision_header(
             response,
             await upsert_provider_variant(actor_user_id=user_id, data=parsed, is_update=True),
-        )
-    except Exception as exc:
-        _raise_catalog_http(exc)
-        raise
-
-
-@router.put("/team-models/curated")
-@handle_api_exceptions("update team catalog curated setup", logger)
-async def update_team_curated_setup_endpoint(
-    body: dict[str, Any],
-    response: Response,
-    user_id: CurrentUserId,
-) -> dict[str, Any]:
-    await _require_catalog_admin(user_id)
-    from src.dalton.services.team_model_catalog.service import update_curated_setup
-    from src.dalton.services.team_model_catalog.validation import CuratedSetupUpdateInput
-
-    try:
-        parsed = CuratedSetupUpdateInput.model_validate(body)
-        return _stamp_catalog_revision_header(
-            response, await update_curated_setup(actor_user_id=user_id, data=parsed)
         )
     except Exception as exc:
         _raise_catalog_http(exc)
@@ -1366,7 +1335,7 @@ async def update_workspace_sharing_endpoint(
     if is_dalton_auth_enabled() and effective_owner_tier == "unknown":
         if owner_id != uid:
             raise HTTPException(status_code=404, detail="Workspace not found")
-        raise_external_member_forbidden("无法确认成员等级，暂不可修改工作区共享设置")
+        raise_external_member_forbidden("暂时无法确认你的成员权限，请稍后再修改工作区共享设置。")
 
     owner_external = effective_owner_tier == "external"
     if owner_external:
@@ -1589,7 +1558,7 @@ async def update_workspace_settings_endpoint(
     if is_dalton_auth_enabled() and effective_owner_tier == "unknown":
         if owner_id != uid:
             raise HTTPException(status_code=404, detail="Workspace not found")
-        raise_external_member_forbidden("无法确认成员等级，暂不可修改工作区设置")
+        raise_external_member_forbidden("暂时无法确认你的成员权限，请稍后再修改工作区设置。")
 
     owner_external = effective_owner_tier == "external"
     if owner_external:
@@ -1687,7 +1656,7 @@ async def update_user_settings_endpoint(
         await require_team_reader(uid)
         caller_tier = await get_user_tier(uid)
         if caller_tier == "external":
-            raise_external_member_forbidden("外部成员不提供团队记忆设置")
+            raise_external_member_forbidden("团队记忆设置仅对内部成员开放。")
     else:
         caller_tier = "internal"
 
@@ -2371,7 +2340,7 @@ async def get_workspace_tracking_endpoint(
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     except AutomationLockError as exc:
@@ -2432,7 +2401,7 @@ async def update_workspace_tracking_endpoint(
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     except AutomationLockError as exc:
@@ -2508,7 +2477,7 @@ async def _authorize_system_job_mutation(key: str, user_id: str) -> str:
                 status_code=503,
                 detail={
                     "error": "coverage_identity_unavailable",
-                    "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                    "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
                 },
             ) from exc
         except ValueError as exc:
@@ -2517,7 +2486,7 @@ async def _authorize_system_job_mutation(key: str, user_id: str) -> str:
         if not sector_ws:
             raise HTTPException(
                 status_code=404,
-                detail=f"行业单元 {target} 未绑定工作区，无可开关的跟踪任务。",
+                detail=f"行业 {target} 尚未关联工作区，没有可开关的跟踪任务。",
             )
         owner_id, _ = await _resolve_tracking_workspace_owner(
             sector_ws,
@@ -2538,7 +2507,7 @@ async def _authorize_system_job_mutation(key: str, user_id: str) -> str:
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     owner_id, _ = await _resolve_tracking_workspace_owner(
@@ -2624,7 +2593,7 @@ async def toggle_system_job_endpoint(
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     except AutomationLockError as exc:
@@ -2680,7 +2649,7 @@ async def run_system_job_now_endpoint(
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     except AutomationLockError as exc:
@@ -2711,7 +2680,7 @@ async def rollback_system_job_endpoint(
     if scope != "data":
         raise HTTPException(
             status_code=400,
-            detail="仅公司公共数据任务支持按版本链回退",
+            detail="只有公司公共数据任务支持恢复到历史版本。",
         )
     try:
         return await rollback_data_task_config(
@@ -2728,7 +2697,7 @@ async def rollback_system_job_endpoint(
             status_code=503,
             detail={
                 "error": "coverage_identity_unavailable",
-                "message": "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。",
+                "message": "暂时无法获取这个工作区的覆盖信息，请稍后重试。",
             },
         ) from exc
     except AutomationLockError as exc:
@@ -3354,7 +3323,7 @@ async def update_member_tier_endpoint(
                     status_code=409,
                     detail={
                         "code": "member_removed",
-                        "message": "该成员处于删除或封存流程中，请先恢复后再调整档位。",
+                        "message": "该成员正在删除或已封存，请先恢复后再调整权限。",
                     },
                 )
 
@@ -3476,7 +3445,7 @@ async def update_member_budget_endpoint(
                     status_code=409,
                     detail={
                         "code": "member_removed",
-                        "message": "该成员处于删除或封存流程中，请先恢复后再调整限额。",
+                        "message": "该成员正在删除或已封存，请先恢复后再调整限额。",
                     },
                 )
 
@@ -3553,7 +3522,7 @@ async def remove_member_endpoint(
             status_code=409,
             detail={
                 "code": "self",
-                "message": "当前登录账号需要由其他管理员操作删除。",
+                "message": "不能删除当前登录的账号，请由其他管理员操作。",
             },
         ) from exc
     except auth_roles.LastAdminProtectedError as exc:
@@ -3577,7 +3546,7 @@ async def remove_member_endpoint(
             status_code=409,
             detail={
                 "code": "removal_mode_changed",
-                "message": "该成员的权限档位已变化，请刷新后重新确认删除方式。",
+                "message": "该成员的权限已变化，请刷新页面后重新确认删除方式。",
             },
         ) from exc
     except phase1_mod.HomeHandbackPendingError as exc:
@@ -3756,7 +3725,7 @@ class FeishuScopeEntry(BaseModel):
             return normalize_space_id(value)
         except ValueError as exc:
             raise ValueError(
-                "space_id 只允许字母、数字、下划线和连字符（去除首尾空白后不能为空）"
+                "知识空间 ID 只能包含字母、数字、下划线和连字符，且不能为空。"
             ) from exc
 
     @field_validator("name")
@@ -3847,51 +3816,6 @@ async def list_feishu_spaces_endpoint(
 
 class DaltonNotifyTestRequest(BaseModel):
     target: str = Field(min_length=1, max_length=200)
-
-
-# notify-routes: the bot name is deployment-wide (the bridge's own Feishu app),
-# so one process-local entry serves every user. A 10-minute TTL is acceptable
-# in-process state under multi-worker: the value is read-only, has no
-# consistency requirement, and a stale or divergent copy per worker only means
-# an old name on the settings page for a few minutes.
-_FEISHU_BOT_NAME_CACHE_TTL_S = 600.0
-_feishu_bot_name_cache: tuple[float, str] | None = None
-
-
-async def _resolve_feishu_bot_name() -> str | None:
-    global _feishu_bot_name_cache
-    cached = _feishu_bot_name_cache
-    if cached is not None and time.monotonic() - cached[0] < _FEISHU_BOT_NAME_CACHE_TTL_S:
-        return cached[1]
-
-    from src.dalton.feishu import FeishuBridgeError, post_bridge_feishu
-
-    try:
-        res = await post_bridge_feishu("bot-info", {})
-    except FeishuBridgeError as exc:
-        logger.warning("Feishu bot info lookup failed: %s", type(exc).__name__)
-        return None
-    app_name = str(res.get("app_name") or "").strip() if isinstance(res, dict) else ""
-    if not app_name:
-        return None
-    _feishu_bot_name_cache = (time.monotonic(), app_name)
-    return app_name
-
-
-@router.get(
-    "/notify/feishu-bot",
-    dependencies=[Depends(require_capability_dep(CapabilityId.CHANNEL_FEISHU))],
-)
-@handle_api_exceptions("get dalton notify feishu bot", logger)
-async def dalton_notify_feishu_bot_endpoint(
-    user_id: CurrentUserId,
-) -> dict[str, Any]:
-    require_capability(CapabilityId.CHANNEL_FEISHU)
-    # notify-routes: the name exists for the Feishu group card; group discovery
-    # is restricted to internal/admin members, so this matches it.
-    await _require_notify_admin(user_id)
-    app_name = await _resolve_feishu_bot_name()
-    return {"ok": app_name is not None, "app_name": app_name}
 
 
 async def _require_notify_admin(user_id: str | None) -> str:
@@ -4035,13 +3959,13 @@ def _require_web_session_for_report_delivery_confirm(
     if not ok_session:
         raise HTTPException(
             status_code=403,
-            detail=reason or "仅允许可验证的网页登录会话签发或预检定时报告外发确认凭据。",
+            detail=reason or "请在已登录的网页端确认定时报告的发送设置。",
         )
     sec_fetch_site = str(http_request.headers.get("sec-fetch-site") or "").strip().lower()
     if sec_fetch_site != "same-origin":
         raise HTTPException(
             status_code=403,
-            detail="仅允许同源浏览器请求（Sec-Fetch-Site: same-origin）签发或预检定时报告外发确认凭据。",
+            detail="请在本站页面内确认定时报告的发送设置。",
         )
     raw_origin = str(http_request.headers.get("origin") or "").strip()
     norm_origin = _normalize_origin(raw_origin) if raw_origin else None
@@ -4049,7 +3973,7 @@ def _require_web_session_for_report_delivery_confirm(
     if not norm_origin or norm_origin not in allowed_origins:
         raise HTTPException(
             status_code=403,
-            detail="缺少有效本站 Origin 请求头，拒绝签发或预检定时报告外发确认凭据。",
+            detail="请求来源无效，请刷新页面后重新确认定时报告的发送设置。",
         )
 
 
@@ -4186,7 +4110,7 @@ async def issue_report_delivery_confirmation_endpoint(
             and body.expected_config_version != precheck.config_version
         ):
             raise ReportDeliveryError(
-                "确认期间任务配置版本已变更，请刷新后重新确认。",
+                "确认期间这项任务的配置已被修改，请刷新页面后重新确认。",
                 code="conflict",
             )
         if not precheck.needs_confirmation:

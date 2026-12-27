@@ -174,7 +174,7 @@ describe('PublishApprovalCard', () => {
 
     // 2. Verified breakdown (footnote / AI semantic check / derived)
     expect(screen.getByTestId('publish-verified-breakdown')).toHaveTextContent(
-      '脚注 30 · AI 语义核对 10 · 推算 5'
+      '脚注 30 · AI 核对 10 · 推算 5'
     );
 
     // 3. Incidental collapsible list (collapsed initially, expands on click, shows category + sentence)
@@ -386,18 +386,18 @@ describe('PublishApprovalCard', () => {
     // Core (show_review_mode: true): explicit label & badge for all 3 modes + legacy missing.
     rerender(<PublishApprovalCard data={makeState('cross_family', true)} />);
     expect(screen.getByTestId('publish-reviewer-label')).toHaveTextContent('独立审稿');
-    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('跨家族独立审稿');
+    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('不同厂商模型独立审稿');
 
     rerender(<PublishApprovalCard data={makeState('single_family', true)} />);
-    expect(screen.getByTestId('publish-reviewer-label')).toHaveTextContent('同家族复审');
-    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('同家族复审');
+    expect(screen.getByTestId('publish-reviewer-label')).toHaveTextContent('同厂商模型复审');
+    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('同厂商模型复审');
 
     rerender(<PublishApprovalCard data={makeState('unknown_family', true)} />);
     expect(screen.getByTestId('publish-reviewer-label')).toHaveTextContent('模型复审');
-    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('未知家族复审');
+    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('未知厂商模型复审');
 
     rerender(<PublishApprovalCard data={makeState(undefined, true)} />);
     expect(screen.getByTestId('publish-reviewer-label')).toHaveTextContent('审稿记录');
-    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('历史记录（未标注模式）');
+    expect(screen.getByTestId('publish-review-mode')).toHaveTextContent('历史记录（未注明审稿方式）');
   });
 });

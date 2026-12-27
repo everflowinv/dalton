@@ -882,7 +882,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
       )
       .mockResolvedValueOnce({
         ...LIVE_CREATED,
-        coverage_unit_warning: '股票代码 NVDA.US 已被其他覆盖单元登记，工作区已创建但未自动登记覆盖单元。',
+        coverage_unit_warning: '股票代码 NVDA.US 已在覆盖结构中，工作区已创建，未重复加入。',
       });
     const { onComplete } = setup(onCreate);
 
@@ -915,7 +915,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Workspace created, coverage unit not registered',
-        description: '股票代码 NVDA.US 已被其他覆盖单元登记，工作区已创建但未自动登记覆盖单元。',
+        description: '股票代码 NVDA.US 已在覆盖结构中，工作区已创建，未重复加入。',
       }),
     );
   });
@@ -957,7 +957,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
         data: {
           detail: {
             code: 'coverage_suggestion',
-            message: '「Nvidia」识别为公司（代码 NVDA）',
+            message: '「Nvidia」已识别为公司（代码 NVDA）',
             suggestion: {
               coverage_kind: 'company',
               ticker: 'NVDA',
@@ -1090,9 +1090,9 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
       await waitFor(() =>
         expect(toast).toHaveBeenCalledWith(
           expect.objectContaining({
-            title: '工作区已创建，覆盖单元未登记',
+            title: '工作区已创建，但未加入覆盖结构',
             description:
-              '股票代码 NVDA 已被其他覆盖单元登记，工作区已创建但未自动登记覆盖单元。',
+              '股票代码 NVDA 已在覆盖结构中，工作区已创建，未重复加入。',
           }),
         ),
       );
@@ -1167,7 +1167,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
         data: {
           detail: {
             code: 'coverage_suggestion',
-            message: '「Nvidia」识别为公司（代码 NVDA）',
+            message: '「Nvidia」已识别为公司（代码 NVDA）',
             suggestion: {
               coverage_kind: 'company',
               ticker: 'NVDA',
@@ -1212,7 +1212,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
         data: {
           detail: {
             code: 'coverage_suggestion',
-            message: '「Nvidia」识别为公司（代码 NVDA）',
+            message: '「Nvidia」已识别为公司（代码 NVDA）',
             suggestion: {
               coverage_kind: 'company',
               ticker: 'NVDA',
@@ -1334,7 +1334,7 @@ describe('CreateWorkspaceModal, duplicate company workspace', () => {
         data: {
           detail: {
             code: 'coverage_suggestion',
-            message: '「Nvidia」识别为公司（代码 NVDA）',
+            message: '「Nvidia」已识别为公司（代码 NVDA）',
             suggestion: {
               coverage_kind: 'company',
               ticker: 'NVDA',

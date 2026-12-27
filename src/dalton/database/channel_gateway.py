@@ -2642,7 +2642,6 @@ async def _verify_group_target_deliverable(
     return True, None, str(chat_name)
 
 
-
 def _strip_sensitive_from_raw_payload(raw_payload: dict[str, Any] | None) -> dict[str, Any]:
     """Remove plaintext tokens, QR tickets, verify codes, and CDN/AES keys before persisting raw_payload (§4.3)."""
     if not isinstance(raw_payload, dict):
@@ -3143,7 +3142,7 @@ async def _register_and_resolve_weixin_inbound(
                                 status_code=503,
                                 detail={
                                     "code": "roster_lookup_error",
-                                    "message": "成员名册查询异常",
+                                    "message": "暂时无法核对团队成员名单",
                                 },
                             )
                         if rep_roster != "active":
@@ -3381,7 +3380,7 @@ async def _register_and_resolve_weixin_inbound(
                                 status_code=503,
                                 detail={
                                     "code": "roster_lookup_error",
-                                    "message": "成员名册查询异常，请保留游标稍后重试",
+                                    "message": "暂时无法核对团队成员名单，请保留游标稍后重试",
                                 },
                             )
                         if roster_status != "active":
@@ -5123,7 +5122,7 @@ async def consume_bind_code_or_unbind(
                 return {
                     "ok": False,
                     "reason": "weixin_group_unsupported",
-                    "message": "个人微信不支持在群聊中执行解除连接。",
+                    "message": "无法在群聊中解除个人微信连接。",
                 }
             # R5 (Decision #2): Weixin command /unbind MUST carry all 4 fields:
             # weixin_account_id, weixin_bot_id, weixin_bot_generation (>= 1), and
@@ -5645,54 +5644,6 @@ async def _consume_bind_code_or_unbind_once(
 # ---------------------------------------------------------------------------
 # I-3: Session Commands (/workspace, /main, /<workspace_name>, /new, /stop)
 # ---------------------------------------------------------------------------
-
-
-async def _advance_group_chat_generations_in_tx(
-    cur: Any,
-    *,
-    platform: str,
-    chat_id: str,
-    operator_scope_key: str | None = None,
-    operator_user_id: str | None = None,
-) -> int | None:
-    """Increment `generation` and clear `pending_interrupt` for all rows in a group chat (`chat:<id>` and `chat:<id>:thread:%`)."""
-    base_scope = f"chat:{chat_id}"
-    eff_scope = operator_scope_key or base_scope
-    if operator_user_id:
-        await cur.execute(
-            """
-            INSERT INTO dalton_channel_session_generations (
-                platform, scope_key, dalton_user_id, generation
-            )
-            VALUES (%s, %s, %s, 1)
-            ON CONFLICT (platform, scope_key, dalton_user_id) DO NOTHING
-            """,
-            (platform, eff_scope, operator_user_id),
-        )
-    await cur.execute(
-        """
-        UPDATE dalton_channel_session_generations
-        SET generation = generation + 1,
-            pending_interrupt = NULL,
-            updated_at = NOW()
-        WHERE platform = %s
-          AND (
-              scope_key = 'chat:' || %s
-              OR scope_key LIKE 'chat:' || %s || ':thread:%%'
-          )
-        RETURNING scope_key, dalton_user_id, generation
-        """,
-        (platform, chat_id, chat_id),
-    )
-    rows = await cur.fetchall()
-    if operator_user_id:
-        for r in rows:
-            if (
-                str(r["dalton_user_id"]) == operator_user_id
-                and str(r["scope_key"]) == eff_scope
-            ):
-                return int(r["generation"])
-    return int(rows[0]["generation"]) if rows else None
 
 
 def _sanitize_native_payload_dict(
@@ -10866,13 +10817,13 @@ async def _authorize_and_claim_bt2_links_delivery_once(
                         if bt2_priv_owner and str(resolved_user_id or "").strip() != bt2_priv_owner:
                             return await _persist_bt2_terminal_denied(
                                 "personal_integration_private_only",
-                                message="该对话包含个人日历私密数据，仅允许向创建者本人已验证的 1:1 私聊发送。",
+                                message="这段对话包含个人日历内容，只能发送到你本人已绑定的私聊。",
                                 has_personal_integration_data=True,
                             )
                         if not is_dm:
                             return await _persist_bt2_terminal_denied(
                                 "personal_integration_private_only",
-                                message="该对话包含个人日历私密数据，内容仅允许发送到本人已验证的 1:1 私聊。",
+                                message="这段对话包含个人日历内容，只能发送到你本人已绑定的私聊。",
                                 has_personal_integration_data=True,
                             )
 
@@ -10921,7 +10872,7 @@ async def _authorize_and_claim_bt2_links_delivery_once(
                 ):
                     return await _persist_bt2_terminal_denied(
                         "personal_integration_private_only",
-                        message="该对话包含个人日历私密数据，内容仅允许发送到本人已验证的 1:1 私聊。",
+                        message="这段对话包含个人日历内容，只能发送到你本人已绑定的私聊。",
                         has_personal_integration_data=True,
                     )
 
@@ -12708,7 +12659,7 @@ async def authorize_and_claim_delivery(
                                 "status": "failed",
                                 "code": "personal_integration_private_only",
                                 "has_personal_integration_data": True,
-                                "message": "该对话包含个人日历私密数据，仅允许向创建者本人已验证的 1:1 私聊发送。",
+                                "message": "这段对话包含个人日历内容，只能发送到你本人已绑定的私聊。",
                             }
                         if not _is_dm_address(
                             str(resolved_platform or ""),
@@ -12727,7 +12678,7 @@ async def authorize_and_claim_delivery(
                                     "redirect_dm_address": f"{resolved_platform}:@me"
                                     if resolved_platform
                                     else None,
-                                    "message": "该对话包含个人日历私密数据，内容仅允许发送到本人已验证的 1:1 私聊。",
+                                    "message": "这段对话包含个人日历内容，只能发送到你本人已绑定的私聊。",
                                 }
 
                 cleaned_payload_digest = (

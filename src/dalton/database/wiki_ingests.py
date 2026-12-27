@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from psycopg.rows import dict_row
 
@@ -162,75 +162,6 @@ async def update_wiki_ingest_status(
         "doc_id": doc_id_str,
         "filepath": filepath_str,
         "sha256": sha_str,
-        "status": status,
-    }
-
-
-async def record_wiki_ingest(
-    *,
-    user_id: str,
-    workspace_id: str | None,
-    thread_id: str | None,
-    target_type: str,
-    target: str,
-    content_type: str,
-    doc_date: str,
-    sha256: str,
-    doc_id: str | int | None,
-    filepath: str | None,
-    status: str,
-    ingest_id: str | UUID | None = None,
-) -> dict[str, Any]:
-    """Insert a row into `dalton_wiki_ingests` and return the serialized record."""
-    resolved_id = str(ingest_id or uuid4())
-    doc_id_str = strip_pg_nul_str(str(doc_id)) if doc_id is not None else None
-    filepath_str = strip_pg_nul_str(filepath) if filepath is not None else None
-    ws_str = strip_pg_nul_str(workspace_id) if workspace_id else None
-    th_str = strip_pg_nul_str(thread_id) if thread_id else None
-
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                INSERT INTO dalton_wiki_ingests (
-                    ingest_id, user_id, workspace_id, thread_id,
-                    target_type, target, content_type, doc_date,
-                    sha256, doc_id, filepath, status
-                ) VALUES (
-                    %s, %s, %s, %s,
-                    %s, %s, %s, %s,
-                    %s, %s, %s, %s
-                )
-                RETURNING {_INGEST_COLS}
-                """,
-                (
-                    resolved_id,
-                    strip_pg_nul_str(user_id),
-                    ws_str,
-                    th_str,
-                    strip_pg_nul_str(target_type),
-                    strip_pg_nul_str(target),
-                    strip_pg_nul_str(content_type),
-                    strip_pg_nul_str(doc_date),
-                    strip_pg_nul_str(sha256),
-                    doc_id_str,
-                    filepath_str,
-                    strip_pg_nul_str(status),
-                ),
-            )
-            row = await cur.fetchone()
-    return _serialize_row(row) or {
-        "ingest_id": resolved_id,
-        "user_id": user_id,
-        "workspace_id": ws_str,
-        "thread_id": th_str,
-        "target_type": target_type,
-        "target": target,
-        "content_type": content_type,
-        "doc_date": doc_date,
-        "sha256": sha256,
-        "doc_id": doc_id_str,
-        "filepath": filepath_str,
         "status": status,
     }
 

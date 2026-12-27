@@ -451,7 +451,7 @@ export function TeamModelCatalogCard() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-7 text-xs"
+                      className="h-9 md:h-7 text-xs"
                       onClick={() => setLegacyDialogOpen(true)}
                       data-testid="team-catalog-open-legacy-repair-btn"
                     >
@@ -906,7 +906,7 @@ export function TeamModelCatalogCard() {
         <MobileBottomSheet
           open={mobileActionModel !== null}
           onClose={() => setMobileActionModel(null)}
-          height="50vh"
+          height="50dvh"
         >
         {mobileActionModel && (
           <div

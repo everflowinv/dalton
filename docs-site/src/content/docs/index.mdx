@@ -1,20 +1,20 @@
 ---
 title: Everflow 文档
-description: 这本指南帮你快速上手 Everflow 投研平台和研究助手 Dalton。
+description: Everflow 投研平台和研究助手 Dalton 的使用说明，从第一次登录到做报告、看板和自动化。
 template: splash
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-27
 hero:
   title: |
     研究市场。
     沉淀判断。
     让 Dalton 替你盯盘。
-  tagline: 投研团队的 AI 研究工作台。在工作区里跑 Python 沙箱，接通研究数据源、SEC 财报和公开行情，直接交出研究结论、监控面板和定时报告。
+  tagline: 投研团队的 AI 研究助手。用平常话提问，它会查财报、研报和行情，写出有出处的结论，也能做看板、按时发报告。
   actions:
-    - text: 快速入门
-      link: /help/get-started/what-is-everflow/
+    - text: 第一次使用
+      link: /help/get-started/first-use/
       icon: right-arrow
       variant: primary
-    - text: 查看新功能
+    - text: 看看新功能
       link: /help/whats-new/
       variant: secondary
 ---
@@ -27,116 +27,139 @@ import HeroImageSlot from '../../components/HeroImageSlot.astro';
 ## <Icon name="rocket" size="1.1rem" class="ef-group-icon" />从这里开始
 
 <CardGrid>
-  {/* DALTON_DOC:everflow */}<LinkCard
+  {/* DALTON_DOC:everflow */}
+  <LinkCard
     title="Everflow 是什么"
-    description="看懂研究总监和工作区分析师怎么分工，以及沙箱如何跑代码、出结论。"
+    description="先认识两位助手：研究总监和分析师，看看它们各自能帮你做什么。"
     href="/help/get-started/what-is-everflow/"
-  />{/* DALTON_DOC_ELSE */}<LinkCard
+  />
+  {/* DALTON_DOC_ELSE */}
+  <LinkCard
     title="Dalton 是什么"
-    description="看懂研究总监和工作区分析师怎么分工，以及沙箱如何跑代码、出结论。"
+    description="先认识两位助手：研究总监和分析师，看看它们各自能帮你做什么。"
     href="/help/get-started/overview/"
-  />{/* /DALTON_DOC */}
+  />
+  {/* /DALTON_DOC */}
   <LinkCard
     title="第一次使用"
-    description="从登录账号、首次引导选默认模型、建第一个工作区，到发出提问并打开结果文件。"
+    description="登录，选好模型，建一个工作区，问出第一个问题。"
     href="/help/get-started/first-use/"
   />
   <LinkCard
     title="界面导览"
-    description="认全左侧导航、工作区列表、右侧文件预览区、手机端底栏与全局搜索快捷键。"
+    description="左侧、中间、右侧分别放了什么，怎么快速找到想要的内容。"
     href="/help/get-started/interface-tour/"
   />
   <LinkCard
-    title="用 ChatGPT、Claude 等 AI 客户端连接"
-    description="通过 MCP 协议与个人访问令牌，在外部 AI 客户端和编辑器里调用投研工具与后台建模（独立核心版由管理员开启后可用）。"
-    href="/help/get-started/connect-ai-clients/"
-  />
-  <LinkCard
-    title="命令行工具"
-    description="在自己电脑的终端里登录 Dalton，发起对话、追问、看流式输出、停止，管理工作区与个人定时任务。"
-    href="/help/get-started/cli/"
-  />
-  <LinkCard
-    title="独立核心安装与部署"
-    description="在自有 Linux 主机上从零安装核心版，配置 HTTPS、本地账号、模型与备份升级。"
-    href="/help/get-started/standalone-core/"
-  />
-  <LinkCard
-    title="常见问题"
-    description="遇到预算触顶、面板打不开、报告漏收、连接器授权或「数据未更新」时，按步骤快速排查。"
-    href="/help/faq/"
+    title="安装客户端"
+    description="装到 Mac、Windows 或安卓上，或者放到 iPhone 主屏幕。"
+    href="/help/get-started/apps/"
   />
 </CardGrid>
 
-{/* DALTON_DOC:everflow */}## <Icon name="star" size="1.1rem" class="ef-group-icon" />Everflow 核心与专有能力
+## <Icon name="open-book" size="1.1rem" class="ef-group-icon" />常用功能
 
 <CardGrid>
   <LinkCard
-    title="监控面板"
-    description="怎么把工作区网页发成团队面板，四档权限怎么分，数据多久刷新一次。"
-    href="/help/everflow/monitors/"
+    title="工作区"
+    description="一个研究主题一个工作区，文件、对话和笔记都放在一起。"
+    href="/help/concepts/workspaces/"
   />
   <LinkCard
+    title="分析师与研究总监"
+    description="具体的活交给分析师，拆任务、管进度交给研究总监。"
+    href="/help/concepts/chief-of-staff-and-analysts/"
+  />
+  <LinkCard
+    title="自动化、唤醒与后台命令"
+    description="让助手定时干活，或者在股价到了某个位置时提醒你。"
+    href="/help/concepts/automations-wakeups-commands/"
+  />
+  <LinkCard
+    title="分享与权限"
+    description="把报告或对话发给同事，决定谁能看、谁能评论。"
+    href="/help/concepts/sharing/"
+  />
+  <LinkCard
+    title="模型与额度"
+    description="选哪个模型，今天还能用多少，怎么设花费上限。"
+    href="/help/concepts/models-and-budgets/"
+  />
+  <LinkCard
+    title="技能与插件"
+    description="助手自带哪些研究方法和数据，怎么添加新的。"
+    href="/help/concepts/skills-and-plugins/"
+  />
+  {/* DALTON_DOC:everflow */}
+  <LinkCard
     title="研究数据源"
-    description="独立研究宿主连接器、BBG 彭博导出与公众号库、AlphaEngine 额度缓存及数据源权限。"
+    description="能查到哪些研报、专家访谈、财报和行情。"
     href="/help/everflow/research-data-sources/"
   />
   <LinkCard
     title="定时报告与投递"
-    description="扫码连接个人微信、绑定飞书与 Discord、配置详情页推送路线与全局运维告警。"
+    description="让报告按时发到你的飞书、Discord 或微信。"
     href="/help/everflow/scheduled-reports-and-delivery/"
   />
   <LinkCard
+    title="监控面板"
+    description="把常看的数据做成看板，和团队一起看。"
+    href="/help/everflow/monitors/"
+  />
+  <LinkCard
     title="设置页逐组说明"
-    description="逐栏对照「个人设置」和「团队管理」（含成员档位、团队模型目录与集成凭据）。"
+    description="设置里的每一项是做什么的。"
     href="/help/everflow/settings-guide/"
   />
-</CardGrid>{/* DALTON_DOC_ELSE */}## <Icon name="star" size="1.1rem" class="ef-group-icon" />核心能力与工作流
+  {/* /DALTON_DOC */}
+</CardGrid>
+
+## <Icon name="star" size="1.1rem" class="ef-group-icon" />照着做一遍
 
 <CardGrid>
   <LinkCard
-    title="分析师与研究总监"
-    description="看懂全局统筹与工作区分析师如何分工、派活并汇总研究回报。"
-    href="/help/concepts/chief-of-staff-and-analysts/"
-  />
-  <LinkCard
-    title="技能与插件"
-    description="了解内置投研技能、Slash 快捷指令，以及沙箱内的程序化工具调用（PTC）。"
-    href="/help/concepts/skills-and-plugins/"
-  />
-  <LinkCard
-    title="定时任务与后台命令"
-    description="配置按计划、一次性和价格触发的自动化任务，以及长脚本后台执行机制。"
-    href="/help/concepts/automations-wakeups-commands/"
-  />
-  <LinkCard
-    title="模型与额度"
-    description="管理默认主模型、推理强度、自动任务备用链以及每日美元预算上限。"
-    href="/help/concepts/models-and-budgets/"
-  />
-</CardGrid>{/* /DALTON_DOC */}
-
-## <Icon name="open-book" size="1.1rem" class="ef-group-icon" />场景实战与方案对比
-
-<CardGrid>
-  <LinkCard
-    title="写首次覆盖与财报跟踪"
-    description="用深度覆盖、财报前瞻、速评和复盘技能，写出数字可核验的研究报告。"
+    title="写首次覆盖报告"
+    description="从找资料到写成一份数字有出处的深度报告。"
     href="/help/explore/initiation-report/"
   />
   <LinkCard
-    title="搭估值模型与做监控看板"
-    description="在沙箱里用 Python 和 SEC XBRL 搭估值模型，再做成可发布的网页看板。"
+    title="财报前准备与财报后更新"
+    description="财报前列好要看什么，财报后马上更新判断。"
+    href="/help/explore/earnings-preview-and-review/"
+  />
+  <LinkCard
+    title="搭估值模型（Excel）"
+    description="把财报数据拉进 Excel，搭一个能逐格检查的模型。"
     href="/help/explore/valuation-models/"
   />
   <LinkCard
-    title="怎么选：对比指南"
-    description="分清研究总监和分析师、自动化和后台命令、记忆和资料、技能和数据源。"
-    href="/help/compare/chief-of-staff-or-analyst/"
+    title="盯一只股票的价格异动"
+    description="涨跌超过设定的幅度时，让助手查明原因再告诉你。"
+    href="/help/explore/price-move-watch/"
+  />
+</CardGrid>
+
+## <Icon name="information" size="1.1rem" class="ef-group-icon" />遇到问题，或想接到别处用
+
+<CardGrid>
+  <LinkCard
+    title="常见问题"
+    description="额度用完、面板打不开、报告没收到时怎么办。"
+    href="/help/faq/"
   />
   <LinkCard
-    title="更新日志与版本动态"
-    description="按日期查看最近上线的新能力和团队日常用得上的改进。"
-    href="/help/changelog/"
+    title="用 ChatGPT、Claude 等 AI 客户端连接"
+    description="在你习惯的 AI 应用里，直接用 Dalton 的数据和研究能力。"
+    href="/help/get-started/connect-ai-clients/"
+  />
+  <LinkCard
+    title="命令行工具"
+    description="习惯用终端的话，可以在命令行里提问和管理任务。"
+    href="/help/get-started/cli/"
+  />
+  <LinkCard
+    title="独立核心安装与部署"
+    description="写给管理员：把核心版装到自己的服务器上。"
+    href="/help/get-started/standalone-core/"
   />
 </CardGrid>

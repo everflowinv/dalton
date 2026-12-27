@@ -1,55 +1,63 @@
 ---
 title: Claude Code 模式
-description: 这页讲清 Claude Code 模式在当前 Everflow 环境的状态、使用前提、运行位置与团队 Claude 模型的使用方式。
-lastUpdated: 2026-11-22
+description: Claude Code 模式是什么、目前是否开启，以及日常怎么使用 Claude 模型。
+lastUpdated: 2026-12-27
 ---
 
-这页讲清 **Claude Code 模式**的概念、使用前提，以及在当前 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */} 团队环境里使用 Claude 模型的方法。
+Claude Code 模式是让助手在云端计算机或你自己的电脑上运行 Claude Code 命令行工具，并使用你 Claude 套餐额度的一种方式。
 
-在当前 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */} 团队部署里，日常使用 Claude 系列模型，直接在模型选择器里选用团队共享目录中的 Claude 订阅模型即可（团队共用凭据由管理员在「设置 → 团队管理 → 模型与供应商」统一连接与维护）。
+在当前 {/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */} 部署里，这个模式暂时保持关闭。日常想用 Claude 系列模型，直接在模型选择器里选就行。
 
 <span id="how-it-runs" aria-hidden="true"></span>
 ## 运行方式
 
-在开启了 Claude Code 模式的部署环境中，对话会交给沙箱或指定主机里的命令行会话来跑：
-
-- 每次回合会复用或交接一个对应工作区目录的会话，切换模型前后还会按需自动生成上下文交接摘要。
+在开启了 Claude Code 模式的部署里，对话会交给计算机里的 Claude Code 会话来跑。每次提问会接着对应工作区的会话往下聊，切换模型时也会自动带上前面的对话内容。
 
 <span id="requirements" aria-hidden="true"></span>
-## 使用前置条件
+## 使用前提
 
-将来如果团队决定开启 Claude Code 模式，需要同时满足三个条件：
+如果以后开启这个模式，需要同时满足三个条件：
 
-1. **平台已开启该功能并就绪对应运行环境**；
-2. **计算机规格达标**：云端容器沙箱需要达到中等（Medium）及以上规格（当前托管沙箱默认为 `2.0 vCPU / 3 GB`）；
-3. **有效认证令牌**：需要绑定设置令牌（Setup Token）并通过可用性校验。
+1. 平台已打开这个功能并准备好运行环境。
+2. 计算机规格够用：云端计算机需要中等及以上规格。目前默认计算机是 2 核、3 GB 内存。
+3. 绑好可用的设置令牌（连接 Claude 账号的专用授权码）并通过检查。
 
 <span id="where-it-runs-and-when-it-can-run" aria-hidden="true"></span>
-## 运行位置与何时可运行
+## 运行位置与何时能用
 
-开启该模式时，一般有两种运行位置：
+开启这个模式后，一般在两个地方运行：
 
-- **云端容器托管模式**：把设置令牌安全托管后，在规格达标的云端沙箱里运行。
-- **自有电脑模式**：在绑定的个人 Mac（桌面端远程控制）或 SSH 电脑在线唤醒状态下运行。
+- **云端计算机**：把设置令牌安全保存后，在规格达标的云端计算机里运行。
+- **你自己的电脑**：在配对好的 Mac 或远程 Linux 计算机在线时运行。
 
 <span id="set-it-up" aria-hidden="true"></span>
-## 如何配置
+## 现在怎么用 Claude 模型
 
-在当前版本里，使用 Claude 系列模型按下面操作即可：
+1. 点左下角头像，打开「设置 → 个人设置 → 模型」。
+{/* DALTON_DOC:everflow */}
+2. 在默认模型或聊天框的模型菜单里，直接选团队配好的 Claude 模型。
+3. 想用自己的订阅或 API 密钥时，在同一页的「个人模型接入」里绑定，调用时会优先用你自己的。
 
-1. 点左下角头像，进「设置 → 个人设置 → 模型」。
-2. **使用团队共享 Claude 模型**：在默认模型下拉框或聊天输入框的模型菜单里直接选择团队配好的 Claude 系列模型（也可以在「设置 → 个人设置 → 模型 → 个人模型接入」绑定自己的订阅或 API 密钥优先使用）。
-3. **团队共用凭据管理**：团队共用凭据模式下，账号连接、重连与断开由管理员在「设置 → 团队管理 → 模型与供应商」操作；普通成员看到“请重新连接”时联系管理员即可。（当部署关闭团队共用凭据时，由个人在「设置 → 个人设置 → 模型」自行绑定账号。）
-4. 以后如果管理员通知团队开启了 Claude Code 模式，再到同一页面按通知绑定令牌。
+团队共用账号的连接、重连和断开，由管理员在「设置 → 团队管理 → 模型与服务商」处理。看到「请重新连接」提示时，联系管理员即可。
+{/* DALTON_DOC_ELSE */}
+2. 在默认模型或聊天框的模型菜单里，选管理员配好的 API 密钥或兼容接口里的 Claude 模型。
+3. 想用自己的 API 密钥或兼容接口时，在同一页的「个人模型接入」里添加。独立安装默认使用 API 密钥或兼容接口，不开启订阅账号登录。
+
+团队共用密钥由管理员在「设置 → 团队管理 → 模型与服务商」维护。
+{/* /DALTON_DOC */}
 
 <span id="moving-from-the-claude-sign-in" aria-hidden="true"></span>
 ## 从 Claude 账号登录迁移
 
-在开启 Claude Code 模式的环境里，旧版 Claude 登录方式通常会被标记为旧版并提示迁移到设置令牌。
+在开启 Claude Code 模式的部署里，原有的 Claude 账号登录方式会标为旧版，并提示改用设置令牌。
 
-在当前 **{/* DALTON_DOC:everflow */}Everflow{/* DALTON_DOC_ELSE */}Dalton{/* /DALTON_DOC */}** 团队部署里，主力 Claude 模型通过标准 Claude 订阅通道稳定运行，团队继续沿用现有的 Claude 订阅登录方式即可；管理员随时可以在「设置 → 团队管理 → 模型与供应商」检查连接状态或重新授权。
+{/* DALTON_DOC:everflow */}
+当前 Everflow 部署继续沿用现有的 Claude 订阅登录方式，不需要做任何迁移。管理员可以在「设置 → 团队管理 → 模型与服务商」随时查看连接状态或重新授权。
+{/* DALTON_DOC_ELSE */}
+独立安装默认不开启私人订阅登录，一般直接使用 API 密钥或兼容接口，不需要做任何迁移。
+{/* /DALTON_DOC */}
 
 ## 相关页面
 
-- 看当前可用的模型路由和预算管理：[模型与额度](/help/concepts/models-and-budgets/)
-- 看当前环境的沙箱配置：[电脑与沙箱](/help/concepts/computers-and-sandboxes/)
+- [模型与额度](/help/concepts/models-and-budgets/)
+- [计算机与沙箱](/help/concepts/computers-and-sandboxes/)

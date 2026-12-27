@@ -95,7 +95,6 @@ describe("Channel Phase 2 Batch 4 Step 1 — /help across all three channels", (
     const helpText = formatSlashCommandHelp();
     expect(helpText).toContain("/main");
     expect(helpText).toContain("/workspace <名称>");
-    expect(helpText).toContain("通用方式");
     expect(helpText).toContain("/<工作区名>");
     expect(helpText).toContain("快捷");
     expect(helpText).toContain("/new");
@@ -466,9 +465,9 @@ describe("Channel Phase 2 Batch 4 Step 1 — Feishu application.bot.menu_v6 (pla
             data: {
               items: [
                 { command_id: "c1", command: "main", description: { default_value: "返回 Chief of Staff" } },
-                { command_id: "c2", command: "workspace", description: { default_value: "查看可访问的工作区" } },
+                { command_id: "c2", command: "workspace", description: { default_value: "查看可用的工作区" } },
                 { command_id: "c2b", command: "bot", description: { default_value: "查看或切换个人 Bot（仅私聊）" } },
-                { command_id: "c3", command: "new", description: { default_value: "在当前工作区新建会话" } },
+                { command_id: "c3", command: "new", description: { default_value: "在当前工作区新建对话" } },
                 { command_id: "c4", command: "stop", description: { default_value: "停止当前任务" } },
               ],
               has_more: false,

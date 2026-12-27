@@ -315,30 +315,27 @@ def format_admin_rebind_notice(
     auto_id = str(automation.get("automation_id") or "").strip() or "unknown"
     auto_name = str(automation.get("name") or "").strip() or auto_id
     if resolution.status == "owner_unbound":
-        title = "公司定时任务需要绑定观察名单负责人"
-        cause = "尚未绑定个人观察名单负责人（metadata.watchlist_owner_user_id 为空）"
+        title = "公司定时任务需要绑定关注列表负责人"
+        cause = "尚未指定个人关注列表负责人"
         action_line = (
-            "处理方式：请管理员在「自动任务 → 公司任务」设置中绑定活跃的内部成员或管理员"
-            "作为观察名单负责人，保存后下次运行自动恢复读取。"
+            "处理方式：请管理员在「自动化 → 公司任务」中指定一位在职内部成员或管理员作为负责人，保存后下次运行会自动恢复。"
         )
     elif resolution.reason == "owner_check_failed":
         who = resolution.configured_owner_user_id or "未知用户"
-        title = "公司定时任务无法确认观察名单负责人状态"
-        cause = f"无法确认负责人 {who} 的账户或成员状态（owner_check_failed）"
+        title = "公司定时任务无法确认关注列表负责人状态"
+        cause = f"暂时无法确认负责人 {who} 的账号状态"
         action_line = "处理方式：无法确认负责人状态，请检查后再决定是否改绑。"
     else:
         who = resolution.configured_owner_user_id or "未知用户"
-        title = "公司定时任务需要绑定观察名单负责人"
+        title = "公司定时任务需要绑定关注列表负责人"
         cause = (
-            f"原绑定负责人 {who} 当前不是可用的内部成员或管理员（可能已停用、移除、降级，或状态查询失败）"
-            f"（{resolution.reason or 'owner_inactive'}）"
+            f"原负责人 {who} 目前不具备可用权限（可能已停用、移出团队或权限变更）"
         )
         action_line = (
-            "处理方式：请管理员在「自动任务 → 公司任务」设置中重新绑定活跃的内部成员或管理员"
-            "作为观察名单负责人，保存后下次运行自动恢复读取。"
+            "处理方式：请管理员在「自动化 → 公司任务」中重新指定一位在职内部成员或管理员作为负责人，保存后下次运行会自动恢复。"
         )
     lines = [
-        f"公司任务「{auto_name}」（{auto_id}）本次运行已跳过个人观察名单部分。",
+        f"公司任务「{auto_name}」（{auto_id}）本次运行已跳过个人关注列表部分。",
         f"原因：{cause}。",
         action_line,
     ]
@@ -819,15 +816,15 @@ async def prepare_company_task_watchlist_input(
         await _best_effort_prune_stale(backend)
         admin_notified = bool(isinstance(notice, Mapping) and notice.get("notified"))
         notify_clause = (
-            "已提示管理员重新绑定观察名单负责人"
+            "已提示管理员重新绑定关注列表负责人"
             if admin_notified
-            else "未能通知管理员，请管理员在任务设置中绑定观察名单负责人"
+            else "未能通知管理员，请管理员在任务设置中绑定关注列表负责人"
         )
         wake_note = (
             "<watchlist_owner_notice>\n"
             f"status: {resolution.status}\n"
             f"reason: {resolution.reason or resolution.status}\n"
-            f"本次公司任务运行已跳过个人观察名单部分，{notify_clause}；"
+            f"本次公司任务运行已跳过个人关注列表部分，{notify_clause}；"
             "本轮无可用输入文件，按技能跳过分支直接提交说明后结束。\n"
             "</watchlist_owner_notice>"
         )
@@ -861,8 +858,8 @@ async def prepare_company_task_watchlist_input(
                 "<watchlist_owner_notice>\n"
                 "status: write_failed\n"
                 "reason: company_home_forbidden\n"
-                "任务未绑定独立工作区，拒绝向共享公司 Home 写入个人观察名单；"
-                "本次运行跳过个人观察名单部分。\n"
+                "任务未绑定独立工作区，拒绝向共享公司 Home 写入个人关注列表；"
+                "本次运行跳过个人关注列表部分。\n"
                 "</watchlist_owner_notice>"
             ),
         )
@@ -908,7 +905,7 @@ async def prepare_company_task_watchlist_input(
                 "<watchlist_owner_notice>\n"
                 "status: write_failed\n"
                 f"reason: {type(exc).__name__}\n"
-                "本轮个人观察名单输入文件渲染或写入失败，已跳过个人观察名单部分；"
+                "本轮个人关注列表输入文件渲染或写入失败，已跳过个人关注列表部分；"
                 "本轮无可用输入文件，按技能跳过分支直接提交说明后结束。\n"
                 "</watchlist_owner_notice>"
             ),
@@ -924,7 +921,7 @@ async def prepare_company_task_watchlist_input(
         wake_note=(
             "<watchlist_input>\n"
             f"coverage_file: {target_rel_path}\n"
-            "本轮已将观察名单负责人的个人观察名单（Core / Watch / Radar）写入上述本次运行专用隔离输入文件，"
+            "本轮已将关注列表负责人的个人关注列表（Core / Watch / Radar）写入上述本次运行专用隔离输入文件，"
             f"技能脚本仅通过 --coverage-file {target_rel_path} 读取该隔离输入文件。\n"
             "</watchlist_input>"
         ),

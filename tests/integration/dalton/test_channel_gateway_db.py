@@ -11269,9 +11269,9 @@ async def test_discord_team_channel_remove_concurrency_and_lock_order_real_pg(
     user_a = db_env["user_a"]
     user_b = db_env["user_b"]
 
-    discord_id_1 = "1481256083589697581"
+    discord_id_1 = "1111000033334497581"
     discord_addr_1 = f"discord:{discord_id_1}"
-    discord_id_2 = "1481256083589697582"
+    discord_id_2 = "1111000033334497582"
     discord_addr_2 = f"discord:{discord_id_2}"
     feishu_addr = f"feishu:{prefix}_oc_conc_1"
     created_bindings = [

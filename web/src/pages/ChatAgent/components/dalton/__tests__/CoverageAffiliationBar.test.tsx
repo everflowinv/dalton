@@ -81,7 +81,7 @@ describe('CoverageAffiliationBar', () => {
 
   it('keeps a sector chip plain when its workspace is not readable', () => {
     const base = buildUnitsResponse();
-    // 同事的行业单元：可见但 web 只读为 false（delegatable-only）
+    // 同事的行业：可见但 web 只读为 false（delegatable-only）
     base.units[0] = {
       ...base.units[0],
       readable: false,

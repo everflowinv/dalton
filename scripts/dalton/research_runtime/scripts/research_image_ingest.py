@@ -312,9 +312,19 @@ def download_image(url):
 
 
 def mcp(name,args):
-    req=urllib.request.Request('http://127.0.0.1:8950/mcp',data=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':args}}).encode(),headers={'Content-Type':'application/json'})
+    import sys
+    runtime_dir=Path(__file__).resolve().parent.parent
+    if str(runtime_dir) not in sys.path:
+        sys.path.insert(0,str(runtime_dir))
+    from legacy_shared_loader import get_legacy_shared
+    url='http://127.0.0.1:8950/mcp'
+    headers={'Content-Type':'application/json'}
+    token=get_legacy_shared(runtime_dir).resolve_alphaengine_mcp_token(url)
+    if token:headers['Authorization']=f'Bearer {token}'
+    req=urllib.request.Request(url,data=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':args}}).encode(),headers=headers)
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req,timeout=35) as res:d=json.load(res)
+        with opener.open(req,timeout=35) as res:d=json.load(res)
     except urllib.error.HTTPError as exc:
         if exc.code in (401,403):raise MCPUpstreamError('E_AUTH_REQUIRED') from exc
         raise MCPUpstreamError('E_MCP_UNREACHABLE') from exc

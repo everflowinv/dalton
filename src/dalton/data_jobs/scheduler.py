@@ -98,7 +98,6 @@ from src.dalton.notify.channel_transport import (
 )
 from src.dalton.notify.dispatch import (
     NON_RETRYABLE_TERMINAL_ERROR_CODES,
-    _callable_accepts_kwarg,
     _evaluate_target_results,
     _extract_retry_target_error_code,
     _invoke_mark_delivery,
@@ -107,7 +106,6 @@ from src.dalton.notify.dispatch import (
     _split_target_channel,
     claim_target_delivery,
     claim_target_delivery_with_attempt,
-    dispatch_target_with_payload,
     evaluate_user_notify_eligibility,
     extract_feishu_cards_from_payload,
     fetch_execution_deliveries,
@@ -621,12 +619,12 @@ def _format_exhausted_source_lag_alert_detail(
     base_detail: str,
     retry_count: int | None,
 ) -> str:
-    clean = str(base_detail or "").strip() or "看板发布核验耗尽重试次数"
+    clean = str(base_detail or "").strip() or "多次重试后看板仍未发布成功"
     if retry_count is None:
-        return f"补跑后仍未发布；{clean}"
+        return f"补跑后看板仍未发布：{clean}"
     if retry_count > 0:
-        return f"已当天补跑 {retry_count} 次仍未发布；{clean}"
-    return f"当天补跑未能执行，仍未发布；{clean}"
+        return f"今天已补跑 {retry_count} 次，看板仍未发布：{clean}"
+    return f"今天的补跑未能执行，看板仍未发布：{clean}"
 
 
 async def _cancel_expired_source_lag_retry(
@@ -851,7 +849,7 @@ async def flush_expired_source_lag_alerts(
                     )
             continue
 
-        base_err = str(detail.get("last_error") or "看板发布核验耗尽重试次数").strip()
+        base_err = str(detail.get("last_error") or "多次重试后看板仍未发布成功").strip()
         alert_detail = _format_exhausted_source_lag_alert_detail(base_err, executed_retries)
         lease_token = str(uuid4())
         lease_expires_utc = ref_utc + timedelta(seconds=SOURCE_LAG_ALERT_LEASE_SECONDS)
@@ -1247,13 +1245,13 @@ async def enqueue_manual_task_run(
                 raise ValueError(f"Unknown data task job_key: {resolved_job_key}")
             if _extract_field(def_row, "deleted_at", 4) is not None:
                 raise ManualTaskRunConflictError(
-                    f"任务已删除，不能手动运行 (job_key={resolved_job_key})"
+                    f"任务已删除，无法手动运行（{resolved_job_key}）。"
                 )
 
             enabled_raw = _extract_field(def_row, "enabled", 3)
             if bool(enabled_raw):
                 raise ManualTaskRunConflictError(
-                    f"任务已开启，请用对话里的立即运行 (job_key={resolved_job_key})"
+                    f"任务已开启，请在对话中让研究总监运行（{resolved_job_key}）。"
                 )
 
             timeout_s = _extract_field(def_row, "timeout_seconds", 1)
@@ -2357,7 +2355,7 @@ async def _enqueue_data_task_failure_notice_in_tx(
     notice_meta: dict[str, Any] = {
         "job_key": job_key,
         "run_date": run_day,
-        "view_hint": f"自动化页面里该数据任务的运行记录（运行 {run_id[:8]}）",
+        "view_hint": f"自动化页面中该数据任务的运行记录（编号 {run_id[:8]}）",
     }
     if detail_map.get("index_dates"):
         notice_meta["index_dates"] = detail_map["index_dates"]
@@ -2677,12 +2675,11 @@ async def finalize_task_run(
             mp_status = "disabled"
             mp_detail = {
                 "reason": "artifact_publishing_disabled",
-                "last_error": "DALTON_ARTIFACT_PUBLISHING_ENABLED 未开启，看板发布已禁用",
+                "last_error": "看板发布功能未开启，本次未发布。",
                 "panels": {b.slug: {"status": "disabled"} for b in monitor_bindings},
             }
         elif terminal_status == "succeeded":
             frozen_monitor_dir: Path | None = None
-            freeze_err: str | None = None
             try:
                 frozen_monitor_dir = await asyncio.to_thread(
                     freeze_monitor_publish_artifacts,
@@ -2691,7 +2688,6 @@ async def finalize_task_run(
                     run_id=str(claimed.run_id),
                 )
             except Exception as freeze_mon_exc:
-                freeze_err = str(freeze_mon_exc)
                 logger.warning(
                     "Failed to freeze monitor artifacts for data task run %s (%s): %s",
                     claimed.run_id,
@@ -2710,7 +2706,7 @@ async def finalize_task_run(
                     "panels": {b.slug: {"status": "pending"} for b in monitor_bindings},
                 }
             else:
-                reason = f"冻结看板产物失败: {freeze_err or '未生成有效冻结目录'}"
+                reason = "准备看板发布文件失败：没有生成可发布的文件"
                 mp_status = "failed"
                 mp_schedule_now = False
                 mp_detail = {
@@ -3252,7 +3248,12 @@ async def claim_monitor_publish_run_tx(
                         },
                     )
                     exhausted_alerts.append(
-                        (jk, rid, terminal_mp, "租约超时且已达到最大重试次数 (3)")
+                        (
+                            jk,
+                            rid,
+                            terminal_mp,
+                            f"看板发布超时，共尝试 {MAX_MONITOR_PUBLISH_ATTEMPTS} 次都没有成功。",
+                        )
                     )
                     continue
 
@@ -3444,7 +3445,7 @@ async def execute_claimed_monitor_publish(
         if claimed_pub.status == "succeeded":
             if not is_artifact_publishing_enabled():
                 next_status = "disabled"
-                error_summary = "DALTON_ARTIFACT_PUBLISHING_ENABLED 未开启，看板发布已禁用"
+                error_summary = "看板发布功能未开启，本次未发布。"
                 detail["reason"] = "artifact_publishing_disabled"
             else:
                 raw_frozen = detail.get("frozen_dir")
@@ -3619,7 +3620,7 @@ async def execute_claimed_monitor_publish(
 
     defer_source_lag_alert = False
     is_source_lag_terminal_alert = False
-    alert_detail = error_summary or "看板发布核验耗尽重试次数"
+    alert_detail = error_summary or "多次重试后看板仍未发布成功"
     manifest_entry = load_data_task_manifest().by_job_key().get(claimed_pub.job_key)
     has_source_lag_retry_cfg = bool(
         manifest_entry is not None and manifest_entry.source_lag_retry_crons
@@ -6050,18 +6051,14 @@ async def _invoke_claim_target(
             automation_id=automation_id,
             payload=payload,
         )
-    kwargs: dict[str, Any] = {
-        "user_id": user_id,
-        "automation_id": automation_id,
-        "payload": payload,
-    }
-    if _callable_accepts_kwarg(claim_fn, "return_attempt_count"):
-        kwargs["return_attempt_count"] = True
     raw_res = await claim_fn(
         execution_id,
         channel,
         target,
-        **kwargs,
+        user_id=user_id,
+        automation_id=automation_id,
+        payload=payload,
+        return_attempt_count=True,
     )
     if isinstance(raw_res, tuple) and len(raw_res) == 2:
         claimed_ok = bool(raw_res[0])
@@ -6657,27 +6654,11 @@ async def dispatch_data_task_run_notification(
                             target_payload.update(persisted_rec)
 
                     await check_scheduler_lock(lock_conn)
-                    use_gateway_transport = (
-                        post_notify_fn is post_data_task_gateway_notify
-                        or _callable_accepts_kwarg(post_notify_fn, "gateway_url")
+                    active_native_target = (ch, cleaned_tgt)
+                    bridge_res = await post_notify_fn(
+                        [cleaned_tgt],
+                        run_id=str(run_id),
                     )
-                    if use_gateway_transport:
-                        active_native_target = (ch, cleaned_tgt)
-                        bridge_res = await post_notify_fn(
-                            [cleaned_tgt],
-                            run_id=str(run_id),
-                        )
-                    else:
-                        bridge_res = await dispatch_target_with_payload(
-                            post_notify_fn,
-                            [cleaned_tgt],
-                            text,
-                            card,
-                            target_payload,
-                            run_id=str(run_id),
-                            channel=ch,
-                            check_lock_fn=lambda: check_scheduler_lock(lock_conn),
-                        )
 
                     target_skip_reason = _extract_target_skip_reason(
                         cleaned_tgt, bridge_res
@@ -6744,7 +6725,7 @@ async def dispatch_data_task_run_notification(
                             cleaned_tgt,
                             bridge_res,
                             batch_err,
-                            use_gateway_transport=use_gateway_transport,
+                            use_gateway_transport=True,
                         )
                         _settle_pending_target((ch, cleaned_tgt), "failed", err_code)
                         await _shielded_mark_failed(

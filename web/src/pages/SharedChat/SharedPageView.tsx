@@ -1,5 +1,7 @@
-import React, { Suspense, useState } from 'react';
-import { Code, Download, Eye, FolderOpen, HardDrive } from 'lucide-react'; // DALTON-HOOK(monitors)
+import React, { Suspense } from 'react';
+import { useState } from 'react'; // DALTON-HOOK(monitors)
+import { Download, FolderOpen, HardDrive } from 'lucide-react';
+import { Code, Eye } from 'lucide-react'; // DALTON-HOOK(monitors)
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { isMarkdownFile } from '@/lib/dalton/sharedMarkdown'; // DALTON-HOOK(monitors)

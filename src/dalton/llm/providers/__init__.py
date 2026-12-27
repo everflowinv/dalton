@@ -14,9 +14,6 @@ from src.dalton.settings import get_disabled_providers
 
 SdkBuilder = Callable[[Any, str | None], Any]
 
-DALTON_OAUTH_PROVIDERS: frozenset[str] = frozenset(
-    {"antigravity-oauth", "muse-oauth", "xai-oauth"}
-)
 _ANTHROPIC_CREDENTIAL_KEYS: frozenset[str] = frozenset(
     {"api_key", "anthropic_api_key", "auth_token", "anthropic_auth_token"}
 )
@@ -75,11 +72,6 @@ def build_dalton_client(llm: Any, *, cache_key: str | None = None) -> Any | None
     """Build a Dalton-owned native SDK client for ``llm.sdk``, or return None if unknown."""
     builder = _sdk_builders().get(getattr(llm, "sdk", ""))
     return builder(llm, cache_key) if builder else None
-
-
-def is_dalton_oauth_provider(provider: str) -> bool:
-    """Whether ``provider`` is a Dalton-owned OAuth provider."""
-    return provider in DALTON_OAUTH_PROVIDERS
 
 
 def is_isolated_coding_plan_provider(provider: str, mc: Any) -> bool:

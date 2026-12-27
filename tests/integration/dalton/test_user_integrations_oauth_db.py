@@ -1866,7 +1866,7 @@ async def test_r4_google_account_switch_syncs_target_sibling_actual_scopes_db(
 async def test_r4_local_first_process_revoke_and_live_gateway_feishu_app_id_and_historical_match_db(
     gws_live_pool: Any,
 ) -> None:
-    """Real PG (Codex High #3 + Medium #1 + Medium #3): process_revoke enforces local-first; live gateway runtime Feishu App ID overrides rotated config; has_matching_feishu_event_connection matches historical rows."""
+    """Real PG (Codex High #3 + Medium #1 + Medium #3): process_revoke enforces local-first; the live gateway lease reports its Feishu App ID until cleared; has_matching_feishu_event_connection matches historical rows."""
     from src.dalton.services.feishu_integration_events import (
         has_matching_feishu_event_connection,
     )
@@ -1896,17 +1896,16 @@ async def test_r4_local_first_process_revoke_and_live_gateway_feishu_app_id_and_
     assert st_running == RemoteRevokeStatus.PENDING
     assert rev_lf.revoke.await_count == 0
 
-    # 2. Live gateway runtime Feishu App ID takes precedence over rotated deployment credentials
-    _install_creds(feishu_app_id="cli_rotated_new", feishu_app_secret="sec_new")
+    # 2. The live gateway lease reports the Feishu App ID it runs with, until it is cleared
     await db.upsert_channel_gateway_runtime(
         instance_id="gw-live-1",
         lease_epoch=10,
         feishu_app_id="cli_running_old",
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
-    assert await oauth_mod._resolve_channel_gateway_feishu_app_id() == "cli_running_old"
+    assert await db.get_active_channel_gateway_feishu_app_id() == (True, "cli_running_old")
     await db.clear_channel_gateway_runtime(instance_id="gw-live-1", lease_epoch=10)
-    assert await oauth_mod._resolve_channel_gateway_feishu_app_id() == "cli_rotated_new"
+    assert await db.get_active_channel_gateway_feishu_app_id() == (False, None)
 
     # 3. Historical Feishu connection match helper works for gateway revocation forwarding
     uid_fs = "u-r4-hist-fs"

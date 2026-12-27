@@ -143,13 +143,13 @@ async def close_ws_ticket_redis_client() -> None:
     if client is not None:
         try:
             await client.aclose()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Error closing WS-ticket Redis client: %s", exc)
     if pool is not None:
         try:
             await pool.disconnect()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Error disconnecting WS-ticket Redis pool: %s", exc)
 
 def _refuse_holder(user_id: str | None) -> None:
     from src.server.utils.api import refuse_holder_credential
@@ -719,7 +719,8 @@ def _normalize_origin_str(raw: str | None) -> str | None:
     return f"{scheme}://{host_fmt}"
 
 
-def _trusted_app_origins_for_loopback() -> frozenset[str]:
+def get_trusted_app_origins() -> frozenset[str]:
+    """Build exact ``scheme://host[:port]`` set of trusted primary app origins."""
     from src.config import env
     from src.config.settings import get_allowed_origins
 
@@ -819,7 +820,7 @@ def is_trusted_local_loopback_request(scope: Mapping[str, Any] | None) -> bool:
         raw_scheme = str(scope.get("scheme") or "http").lower()
         http_scheme = {"wss": "https", "ws": "http"}.get(raw_scheme, raw_scheme)
         same_origin = _normalize_origin_str(f"{http_scheme}://{host_raw}")
-        trusted = _trusted_app_origins_for_loopback()
+        trusted = get_trusted_app_origins()
         if norm_origin != same_origin and norm_origin not in trusted:
             return False
 

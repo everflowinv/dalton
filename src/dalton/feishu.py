@@ -88,16 +88,16 @@ class FeishuBridgeError(RuntimeError):
 
 
 _ERROR_MESSAGES: dict[str, str] = {
-    "feishu_not_configured": "渠道网关未配置飞书应用凭据（请在集成凭据或渠道网关环境中配置 DALTON_FEISHU_APP_ID / DALTON_FEISHU_APP_SECRET）",
+    "feishu_not_configured": "尚未配置飞书应用密钥，请管理员在「团队管理 → 集成密钥」填写 App ID 和 App Secret。",
     "feishu_network_error": "无法连接飞书开放平台",
-    "feishu_auth_failed": "飞书应用凭据无效",
-    "wiki_node_not_found": "飞书 wiki 节点不存在",
-    "markdown_convert_empty": "markdown 转换后没有可插入的内容块",
-    "gateway_unconfigured": "渠道网关地址或内部服务令牌未配置",
-    "gateway_starting": "渠道网关正在启动中，本次请求未写入，请稍后重试",
+    "feishu_auth_failed": "飞书应用密钥无效，请联系管理员检查配置。",
+    "wiki_node_not_found": "找不到这篇飞书文档或知识库页面。",
+    "markdown_convert_empty": "文档转换后没有可写入的内容。",
+    "gateway_unconfigured": "消息服务尚未配置完成，请联系管理员。",
+    "gateway_starting": "消息服务正在启动，本次内容未写入，请稍后重试。",
     "post_insert_failed": "正文已写入，请打开文档核对，不要重新创建",
-    "bridge_unreachable": "无法连接渠道网关",
-    "invalid_json": "渠道网关返回了无法解析的响应",
+    "bridge_unreachable": "暂时无法连接消息服务，请稍后重试。",
+    "invalid_json": "消息服务返回异常，请稍后重试。",
 }
 
 
@@ -108,7 +108,7 @@ def describe_feishu_error(error_code: str) -> str:
     if error_code.startswith("feishu_http_"):
         return f"飞书接口返回错误（{error_code[len('feishu_http_') :]}）"
     if error_code.startswith("http_"):
-        return f"渠道网关请求失败（{error_code}）"
+        return f"消息服务请求失败（{error_code}）"
     return f"飞书调用失败（{error_code}）"
 
 

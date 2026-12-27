@@ -8,23 +8,6 @@
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647;
 
-export function formatErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message || error.name || "Error";
-  }
-  if (typeof error === "string") {
-    return error;
-  }
-  if (error === null || error === undefined) {
-    return String(error);
-  }
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
 export function resolveTimerTimeoutMs(
   durationMs: number,
   maxMs: number = MAX_SAFE_TIMEOUT_MS,
@@ -33,24 +16,6 @@ export function resolveTimerTimeoutMs(
     return 0;
   }
   return Math.min(Math.floor(durationMs), maxMs);
-}
-
-export function resolveExpiresAtMsFromDurationMs(
-  durationMs: number,
-  nowMs: number = Date.now(),
-): number {
-  return nowMs + Math.max(0, Math.floor(durationMs));
-}
-
-export function isFutureDateTimestampMs(
-  timestampMs: number | undefined | null,
-  nowMs: number = Date.now(),
-): boolean {
-  return (
-    typeof timestampMs === "number" &&
-    Number.isFinite(timestampMs) &&
-    timestampMs > nowMs
-  );
 }
 
 export function pruneMapToMaxSize<K, V>(map: Map<K, V>, maxSize: number): void {

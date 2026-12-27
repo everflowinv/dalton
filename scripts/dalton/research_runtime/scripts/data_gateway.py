@@ -448,6 +448,10 @@ def native_request(route, args, execute_request=False):
         host_token = _resolve_research_host_token()
         if host_token:
             req_headers["Authorization"] = f"Bearer {host_token}"
+    elif rid == "alphaengine":
+        ae_token = _get_legacy_shared().resolve_alphaengine_mcp_token(target_url)
+        if ae_token:
+            req_headers["Authorization"] = f"Bearer {ae_token}"
     request = urllib.request.Request(target_url, data=json.dumps({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": operation, "arguments": rpc_params_args},
@@ -512,11 +516,6 @@ def native_request(route, args, execute_request=False):
     except (OSError, ValueError, KeyError, IndexError, http.client.HTTPException) as exc:
         return {"ok": False, "status": "error", "error": type(exc).__name__,
                 "hint": "检查原有本地 MCP 服务及登录状态；本入口未切换数据源。", **result}
-
-
-def _name_variants(name):
-    """公司全称 → 去掉法律后缀的名称和核心名（Amazon.com, Inc. → Amazon.com / Amazon）。"""
-    return _get_legacy_shared().name_variants(name)
 
 
 def _ticker_company_name(ticker):

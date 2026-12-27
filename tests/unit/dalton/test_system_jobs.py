@@ -612,7 +612,7 @@ async def test_permission_boundaries_for_analyst_ops_and_non_pm(
     )
     assert out_run_now["ok"] is True
     assert out_run_now["async"] is True
-    assert "异步" in out_run_now["message"]
+    assert "已开始运行" in out_run_now["message"]
     assert out_run_now["where_to_check"]
     assert out_run_now["where_to_check"] in out_run_now["message"]
 
@@ -1967,7 +1967,7 @@ async def test_data_jobs_multi_step_rollback_audit_chain_and_run_now_queueing(
     - 3 sequential updates produce v2 (prev=1), v3 (prev=2), v4 (prev=3) with complete audit entries;
     - `run_now` on enabled task only inserts a `queued` row with `triggered_by_user_id = actor_user_id` and valid UUID `run_id`;
     - 3 consecutive rollbacks step v4 -> v3 (writes v5, prev=2, restored_from=3) -> v2 (writes v6, prev=1, restored_from=2) -> v1 (writes v7, prev=None, restored_from=1), restoring both `enabled` and PM's `dalton_notify_routes["data:<job_key>"]`, and cancelling `queued` runs when restored to `enabled=False`;
-    - 4th rollback returns HTTP 400 ("已处于最早配置版本，无法继续回退");
+    - 4th rollback returns HTTP 400 ("已是最早版本，无法继续恢复。");
     - >200 updates do NOT truncate `audit_history`, and rolling back across >200 entries walks all the way back to v1.
     """
     store = _InMemoryAutomationsStore()
@@ -1992,10 +1992,10 @@ async def test_data_jobs_multi_step_rollback_audit_chain_and_run_now_queueing(
     assert "任务已关闭" in resp_run_disabled.json()["detail"]
     assert len(data_store.runs) == 0
 
-    # Rollback at initial v1 -> HTTP 400 "已处于最早配置版本，无法继续回退"
+    # Rollback at initial v1 -> HTTP 400 "已是最早版本，无法继续恢复。"
     resp_rb_initial = http_client.post("/api/v1/dalton/system-jobs/data:cn-leverage-daily/rollback")
     assert resp_rb_initial.status_code == 400
-    assert "最早配置版本" in resp_rb_initial.json()["detail"]
+    assert "已是最早版本" in resp_rb_initial.json()["detail"]
 
     # 2) Update 1 -> v2 (prev=1): enable=True, routes=["feishu:user:ou_admin1"] by internal-a
     r_v2 = http_client.post(
@@ -2113,7 +2113,7 @@ async def test_data_jobs_multi_step_rollback_audit_chain_and_run_now_queueing(
     # 8) Rollback 4 -> already at v1 (prev_version is None) -> returns HTTP 400
     rb4 = http_client.post("/api/v1/dalton/system-jobs/data:cn-leverage-daily/rollback")
     assert rb4.status_code == 400
-    assert "最早配置版本" in rb4.json()["detail"]
+    assert "已是最早版本" in rb4.json()["detail"]
 
     # 9) >200 updates do NOT truncate `audit_history`; v1 remains at index 0 and full rollback chain reaches v7 (restored_from=1)
     for step_idx in range(205):
@@ -2176,7 +2176,7 @@ async def test_data_jobs_multi_step_rollback_audit_chain_and_run_now_queueing(
         trial_run_row["status"] = active_status
         with pytest.raises(
             ValueError,
-            match="试跑进行中（run_id=11111111-2222-3333-4444-555555555555），结束后再开启",
+            match="试运行尚未结束（编号 11111111-2222-3333-4444-555555555555），请等完成后再开启。",
         ):
             await system_jobs_mod.toggle_system_job(
                 USER_ID,
@@ -2193,7 +2193,7 @@ async def test_data_jobs_multi_step_rollback_audit_chain_and_run_now_queueing(
 
         with pytest.raises(
             ValueError,
-            match="试跑进行中（run_id=11111111-2222-3333-4444-555555555555），结束后再开启",
+            match="试运行尚未结束（编号 11111111-2222-3333-4444-555555555555），请等完成后再开启。",
         ):
             await system_jobs_mod.rollback_data_task_config(
                 "internal-b",
@@ -2624,7 +2624,7 @@ async def test_pr12_data_jobs_schedule_routes_rollback_and_cos_conversation_tool
         )
     )
     assert bad_cron_out["ok"] is False
-    assert "非法 cron 表达式" in bad_cron_out["message"]
+    assert "格式不正确" in bad_cron_out["message"] and "5 字段 cron" in bad_cron_out["message"]
 
     bad_tz_out = json.loads(
         await cos_sys_tool.ainvoke(
@@ -2637,7 +2637,7 @@ async def test_pr12_data_jobs_schedule_routes_rollback_and_cos_conversation_tool
         )
     )
     assert bad_tz_out["ok"] is False
-    assert "非法时区" in bad_tz_out["message"]
+    assert "格式不正确" in bad_tz_out["message"] and "标准时区名称" in bad_tz_out["message"]
 
     # 3) Internal user updates schedule (`cron_expr`, `timezone`) and `notify_routes`, then enables -> versions v2, v3 with audit snapshots
     orig_status = json.loads(
@@ -2706,7 +2706,7 @@ async def test_pr12_data_jobs_schedule_routes_rollback_and_cos_conversation_tool
     )
     assert run_out["ok"] is True
     assert run_out["status"] == "queued"
-    assert "数据任务面板" in run_out["where_to_check"]
+    assert "数据任务" in run_out["where_to_check"]
     assert run_out["where_to_check"] in run_out["message"]
 
     # 5) Rollback v3 -> v2 restores previous schedule ("45 16 * * 1-5", "Asia/Tokyo") and enabled=False;
@@ -3052,13 +3052,13 @@ async def test_data_task_weixin_route_requires_primary_admin_owner_and_validates
     )
 
     # 1. Non-owner internal member cannot configure a WeChat target (even their own or PM's)
-    with pytest.raises(PermissionError, match="首位管理员本人配置"):
+    with pytest.raises(PermissionError, match="只能由主管理员本人设置"):
         await system_jobs_mod.toggle_system_job(
             "internal-colleague",
             "data:cn-leverage-daily",
             notify_routes=["weixin:user:wx_colleague"],
         )
-    with pytest.raises(PermissionError, match="首位管理员本人配置"):
+    with pytest.raises(PermissionError, match="只能由主管理员本人设置"):
         await system_jobs_mod.toggle_system_job(
             "internal-colleague",
             "data:cn-leverage-daily",
@@ -3128,7 +3128,7 @@ async def test_rollback_data_task_config_enforces_pm_weixin_permission_and_activ
     )
 
     # 1. Non-PM internal member cannot roll back v2 -> v1 because it removes PM's WeChat target
-    with pytest.raises(PermissionError, match="首位管理员本人配置"):
+    with pytest.raises(PermissionError, match="只能由主管理员本人设置"):
         await system_jobs_mod.rollback_data_task_config(
             "internal-colleague",
             "cn-leverage-daily",
@@ -3146,7 +3146,7 @@ async def test_rollback_data_task_config_enforces_pm_weixin_permission_and_activ
     )
 
     # 2. Non-PM internal member cannot roll back v3 -> v2 because it re-adds PM's WeChat target
-    with pytest.raises(PermissionError, match="首位管理员本人配置"):
+    with pytest.raises(PermissionError, match="只能由主管理员本人设置"):
         await system_jobs_mod.rollback_data_task_config(
             "internal-colleague",
             "cn-leverage-daily",
@@ -3250,7 +3250,7 @@ async def test_legacy_rollback_uses_live_pm_routes_not_historical_snapshot_for_w
     }
 
     # 1. Non-PM internal member cannot smuggle old_pm_wx into new PM's empty route via rollback
-    with pytest.raises(PermissionError, match="首位管理员本人配置"):
+    with pytest.raises(PermissionError, match="只能由主管理员本人设置"):
         await system_jobs_mod.rollback_data_task_config(
             "internal-colleague",
             "cn-leverage-daily",

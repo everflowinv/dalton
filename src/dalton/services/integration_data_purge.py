@@ -64,7 +64,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PURGED_PLACEHOLDER = "[已因断开个人连接清除相关个人数据]"
+PURGED_PLACEHOLDER = "[已断开个人连接，相关个人数据已清除]"
 PURGED_TOOL_ARGS: dict[str, Any] = {"_purged": True}
 PURGED_TOOL_ARGS_JSON = '{"_purged": true}'
 
@@ -2820,11 +2820,3 @@ async def run_personal_purge_resume_loop(
                 "[purge-resume] resume loop iteration failed", exc_info=True
             )
         await asyncio.sleep(poll_interval_s)
-
-
-async def run_startup_personal_purge_resume(
-    *,
-    revoker: RemoteRevoker | None = None,
-) -> list[str]:
-    """Run one resume scan immediately (compat wrapper around ``run_personal_purge_resume_once``)."""
-    return await run_personal_purge_resume_once(revoker=revoker)

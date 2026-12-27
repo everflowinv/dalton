@@ -960,14 +960,14 @@ class WorkflowDriver:
             "review_note": (
                 None
                 if is_cross
-                else f"未能异族审查（建模模型 {m_mod or '未知'} 与审查模型 {r_mod or '未知'} 同家族或未能判定异族）"
+                else f"无法确认复审用了不同厂商的模型（建模：{m_mod or '未知'}，复审：{r_mod or '未知'}）。"
             ),
         }
 
     def _resolve_model_reviewer_meta(self) -> dict[str, Any] | None:
         # DALTON-HOOK(subagent-cross-family-reviewer): inspect live modeling vs
         # dalton-model-reviewer models so the workflow ledger records accurate
-        # review_mode ("cross_family" vs "same_family_fallback" with "未能异族审查").
+        # review_mode ("cross_family" vs "same_family_fallback" with a note).
         if self._latest_model_reviewer_meta is not None:
             return dict(self._latest_model_reviewer_meta)
         try:
@@ -1601,7 +1601,7 @@ class WorkflowDriver:
                         "reviewer_model": None,
                         "reviewer_family": "unknown",
                         "review_mode": "same_family_fallback",
-                        "review_note": "未能异族审查（续跑日志缺少实际用模记录，保留未知状态）",
+                        "review_note": "继续运行时缺少复审所用模型的记录，无法确认是否换了不同厂商的模型。",
                     }
                 replayed_att = replay_entry.get("attached_files")
                 if isinstance(replayed_att, list) and replayed_att:

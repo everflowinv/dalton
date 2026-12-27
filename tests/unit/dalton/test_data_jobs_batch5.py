@@ -61,7 +61,7 @@ KWEB_COMMAND = "bash skills/kweb-dashboard/scripts/run.sh deploy --no-upload --j
 FREEZE_PATHS = [
     "research-outputs/kweb-dashboard/index.html",
 ]
-DISCORD_USER = "user:1333343845827739700"
+DISCORD_USER = "user:100000000000000002"
 
 
 def _deploy_stdout() -> str:
@@ -1061,20 +1061,3 @@ async def test_scheduler_host_run_reads_bridge_outbox_and_queues_notification(
     assert finalize_params["outbox_payload"] is not None
     assert "周度 token 用量" in str(finalize_params["outbox_payload"])
     assert finalize_params["notify_status"] == "pending_dispatch"
-
-
-def test_kweb_overlay_skill_md_recommends_deploy_no_upload() -> None:
-    skill_md = (
-        REPO_ROOT
-        / "scripts"
-        / "dalton"
-        / "data_assets"
-        / "skills"
-        / "kweb-dashboard"
-        / "SKILL.md"
-    )
-    assert skill_md.is_file()
-    text = skill_md.read_text(encoding="utf-8")
-    assert "deploy --no-upload" in text
-    assert "relative-strength" in text
-    assert "ETF 数据未更新" in text

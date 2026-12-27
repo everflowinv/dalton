@@ -476,7 +476,7 @@ def build_global_director_specs(
     return [
         {
             "name": "dalton-earnings-calendar",
-            "description": "Dalton 覆盖池财报日历周度刷新并排期 T-3 / T+0 / T+1",
+            "description": "每周更新覆盖池财报日历，并安排 T-3 / T+0 / T+1 任务",
             "trigger_type": "cron",
             "cron_expression": "0 9 * * 6",
             "timezone": tz,
@@ -1132,7 +1132,7 @@ async def _schedule_personal_earnings_calendar_automation(
         return {
             "ok": False,
             "error": "capability_disabled",
-            "message": "当前部署未开启 Google 日历或飞书日历能力。",
+            "message": "当前未开启 Google 日历或飞书日历功能。",
         }
 
     # Reuse personal calendar's private surface guard before reading or mutating bindings.
@@ -2432,7 +2432,7 @@ async def schedule_dalton_automation_helper(
                     from src.dalton.services.report_delivery import ReportDeliveryError
 
                     conflict_exc = ReportDeliveryError(
-                        "任务配置版本已变更，请刷新后重试。",
+                        "任务配置已被修改，请刷新页面后重试。",
                         code="conflict",
                     )
                     if via_rest:
@@ -2857,7 +2857,7 @@ async def schedule_dalton_automation_helper(
                 from src.dalton.services.report_delivery import ReportDeliveryError
 
                 conflict_exc = ReportDeliveryError(
-                    "任务配置版本已变更，请刷新后重试。",
+                    "任务配置已被修改，请刷新页面后重试。",
                     code="conflict",
                 )
                 if via_rest:

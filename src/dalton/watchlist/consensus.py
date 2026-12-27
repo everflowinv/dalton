@@ -2310,7 +2310,7 @@ def _compute_valuation_from_record(
                 pending=True,
             )
         if is_rate_limited:
-            return _empty_payload("rate_limited", reason="上游数据限流（429），请稍后重试")
+            return _empty_payload("rate_limited", reason="数据请求过于频繁，请稍后重试")
         return _empty_payload("no_coverage", reason="暂无一致预期覆盖")
 
     raw_q_ccy = quote_currency_override or record.quote_currency or infer_quote_currency(sym)
@@ -2333,7 +2333,7 @@ def _compute_valuation_from_record(
         if is_rate_limited:
             return _empty_payload(
                 "rate_limited",
-                reason="上游数据限流（429），请稍后重试",
+                reason="数据请求过于频繁，请稍后重试",
                 est_ccy=est_ccy,
                 q_ccy=q_ccy,
             )
@@ -2664,7 +2664,7 @@ def _compute_valuation_from_record(
     elif overall_status == "loading":
         status_reason = "正在加载即期汇率，请稍后重试"
     elif overall_status == "rate_limited":
-        status_reason = "即期汇率接口限流（429），请稍后重试"
+        status_reason = "汇率查询过于频繁，请稍后重试"
     elif overall_status == "loss":
         status_reason = "盈利为负（NM）"
     elif overall_status == "unit_unverified":
@@ -2896,17 +2896,6 @@ class WatchlistConsensusAdapter:
             _run_fmp_calls(),
             timeout=eff_timeout,
         )
-
-    async def _fetch_from_fmp(
-        self,
-        symbol: str,
-        *,
-        last_reported_fy_end: str | None = None,
-    ) -> RawConsensusRecord | None:
-        rec, _, _ = await self._fetch_from_fmp_with_rows(
-            symbol, last_reported_fy_end=last_reported_fy_end
-        )
-        return rec
 
     async def _fetch_spot_fx_rate_with_status(
         self, from_ccy: str, to_ccy: str

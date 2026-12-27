@@ -96,7 +96,7 @@ USER = "user-1"
 def test_d025_migration_locks_projection_shape() -> None:
     sql = MIGRATION_D025.read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS dalton_sector_members" in sql
-    # 投影的主键是 (行业单元, 成员 id)；成员身份、可选公司单元、关联范围、
+    # 投影的主键是 (行业, 成员 id)；成员身份、可选公司单元、关联范围、
     # 理由、有效期与投影来源版本都在列上
     for col in (
         "sector_unit_id",
@@ -224,17 +224,6 @@ def _assert_no_stray_percent(sql: str, params: Any) -> None:
         return
     stray = re.sub(r"%(?:[sbt%]|\([A-Za-z_][A-Za-z0-9_]*\)[sbt])", "", sql)
     assert "%" not in stray, f"literal % in a parameterized query: {sql}"
-
-
-class _CtxOf:
-    def __init__(self, obj: Any) -> None:
-        self._obj = obj
-
-    async def __aenter__(self) -> Any:
-        return self._obj
-
-    async def __aexit__(self, *args: Any) -> None:
-        return None
 
 
 @pytest.mark.asyncio
@@ -3094,7 +3083,7 @@ async def test_board_units_view_three_states_and_members(
     for s in unit_sqls:
         assert "IS NULL OR owner" not in s.replace("%s::text IS NULL OR owner", ""), s
         assert "%s IS NULL" not in s, f"untyped NULL param: {s}"
-    # 行业单元：本人 → 可读可委派；成员带 workspace_created 与解析出的工作区
+    # 行业：本人 → 可读可委派；成员带 workspace_created 与解析出的工作区
     sector = units[UNIT_SECTOR]
     assert sector["kind"] == "sector"
     assert sector["readable"] is True and sector["delegatable"] is True
@@ -3159,7 +3148,7 @@ async def test_board_units_colleague_unit_readable_not_delegatable(
     board = await board_mod.build_coverage_board(user_id=_U1)
     units = board["units"]
     assert len(units) == 1
-    # 单开关下共享即读写：可见且可委派、不纳入本人调度
+    # 单开关下共享即读写：可见且可委派、不已纳入我的跟踪
     assert units[0]["readable"] is True
     assert units[0]["delegatable"] is True
     assert units[0]["auto_tracked"] is False
@@ -3471,111 +3460,6 @@ async def test_board_redacts_unreadable_sector_members_and_omits_units_for_exter
     _install_board(monkeypatch, cur2, internal=False)
     board_external = await board_mod.build_coverage_board(user_id="u-external")
     assert "units" not in board_external
-
-
-@pytest.mark.asyncio
-async def test_verify_projection_reports_drift_read_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """verify 只读：文档与投影不一致时报告漂移侧，不做任何写。"""
-    docs = [
-        {
-            "unit_id": UNIT_SECTOR,
-            "workspace_id": WS_SECTOR,
-            "version_no": 3,
-            "content": {
-                "members": [
-                    {"id": "M1", "name": "A", "workspace_created": False},
-                    {"id": "M2", "name": "B", "workspace_created": False},
-                ]
-            },
-        }
-    ]
-
-    async def _fake_docs() -> list[dict[str, Any]]:
-        return docs
-
-    monkeypatch.setattr(sm_db, "_sector_docs_with_units", _fake_docs)
-
-    # verify 的读循环走连接（游标只被已替身的 fetch 使用）
-    cur = _spec_cursor()
-
-    class _VConn:
-        def cursor(self, *args: Any, **kwargs: Any) -> Any:
-            return cur
-
-        async def __aenter__(self) -> "_VConn":
-            return self
-
-        async def __aexit__(self, *args: Any) -> None:
-            return None
-
-    monkeypatch.setattr(
-        sm_db,
-        "get_db_connection",
-        lambda conn=None: _CtxOf(_VConn()),
-    )
-
-    async def _fake_fetch(cur: Any, ids: list[str]) -> list[dict[str, Any]]:
-        # M1 内容一致；M2 文档有而投影没有；M3 投影有而文档没有
-        return [
-            {
-                "sector_unit_id": UNIT_SECTOR,
-                "member_id": "M1",
-                "member_name": "A",
-                "ticker": None,
-                "company_unit_id": None,
-                "workspace_created": False,
-                "scope": "",
-                "reason": "",
-                "valid_until": None,
-                "position": 0,
-                "synced_version_no": 3,
-            },
-            {
-                "sector_unit_id": UNIT_SECTOR,
-                "member_id": "M3",
-                "member_name": "C",
-                "ticker": None,
-                "company_unit_id": None,
-                "workspace_created": False,
-                "scope": "",
-                "reason": "",
-                "valid_until": None,
-                "position": 1,
-                "synced_version_no": 2,
-            },
-        ]
-
-    monkeypatch.setattr(sm_db, "fetch_members_for_sectors", _fake_fetch)
-
-    report = await sm_db.verify_sector_members_projection()
-    assert report["checked_units"] == 1
-    drifts = {(d["member_id"], d["side"]) for d in report["drifts"]}
-    assert drifts == {("M2", "document_only"), ("M3", "projection_only")}
-    assert report["ok"] is False
-
-    async def _matching_fetch(cur: Any, ids: list[str]) -> list[dict[str, Any]]:
-        return [
-            {
-                "sector_unit_id": UNIT_SECTOR,
-                "member_id": mid,
-                "member_name": name,
-                "ticker": None,
-                "company_unit_id": None,
-                "workspace_created": False,
-                "scope": "",
-                "reason": "",
-                "valid_until": None,
-                "position": pos,
-                "synced_version_no": 3,
-            }
-            for pos, (mid, name) in enumerate((("M1", "A"), ("M2", "B")))
-        ]
-
-    monkeypatch.setattr(sm_db, "fetch_members_for_sectors", _matching_fetch)
-    ok_report = await sm_db.verify_sector_members_projection()
-    assert ok_report["ok"] is True and ok_report["drifts"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -4417,7 +4301,7 @@ async def test_contradiction_groups_that_resolve_to_one_target_merge(
 async def test_contradiction_refs_to_one_unit_fail_together(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """codex r6：同一行业单元经新旧工作区 id 被引用，解析失败时整组一条 gap、
+    """codex r6：同一行业经新旧工作区 id 被引用，解析失败时整组一条 gap、
     不拆成"一条只含 E1 的通知 + 一条只含 E2 的 gap"。"""
     written = _install_contradiction_env(monkeypatch)
 

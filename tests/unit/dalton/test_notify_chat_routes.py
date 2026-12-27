@@ -864,7 +864,7 @@ async def test_discord_channel_verify_endpoint(
         )
         with pytest.raises(HTTPException) as denied_exc:
             await dalton_notify_discord_channel_verify_endpoint(
-                DaltonDiscordChannelVerifyRequest(channel_id="1481256083589697566"),
+                DaltonDiscordChannelVerifyRequest(channel_id="100000000000000003"),
                 user_id=uid,
             )
         assert denied_exc.value.status_code == 403
@@ -894,18 +894,18 @@ async def test_discord_channel_verify_endpoint(
     lookup_no_tok = create_autospec(orig_lookup, return_value=(True, None, None))
     monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", lookup_no_tok)
     no_tok_res = await dalton_notify_discord_channel_verify_endpoint(
-        DaltonDiscordChannelVerifyRequest(channel_id="1481256083589697566"),
+        DaltonDiscordChannelVerifyRequest(channel_id="100000000000000003"),
         user_id="u-admin",
     )
     assert no_tok_res == {
         "ok": True,
         "verified": False,
         "reason": "no_token",
-        "channel_id": "1481256083589697566",
+        "channel_id": "100000000000000003",
         "channel_name": None,
         "detail": None,
     }
-    lookup_no_tok.assert_awaited_once_with("1481256083589697566")
+    lookup_no_tok.assert_awaited_once_with("100000000000000003")
 
     # 4. Verification failure -> ok=False, verified=False, detail surfaced
     monkeypatch.setenv("DALTON_DISCORD_BOT_TOKEN", "bot-token")
@@ -915,25 +915,25 @@ async def test_discord_channel_verify_endpoint(
     )
     monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", fail_spy)
     fail_res = await dalton_notify_discord_channel_verify_endpoint(
-        DaltonDiscordChannelVerifyRequest(channel_id="1481256083589697566"),
+        DaltonDiscordChannelVerifyRequest(channel_id="100000000000000003"),
         user_id="u-admin",
     )
     assert fail_res == {
         "ok": False,
         "verified": False,
         "reason": "verification_failed",
-        "channel_id": "1481256083589697566",
+        "channel_id": "100000000000000003",
         "channel_name": None,
         "detail": "Discord channel target must be a guild text channel.",
     }
-    fail_spy.assert_awaited_once_with("1481256083589697566")
+    fail_spy.assert_awaited_once_with("100000000000000003")
 
     # 5. Verification success with token -> single lookup returns verified=True and channel_name
     monkeypatch.setattr(discord_pkg, "lookup_discord_guild_text_channel", orig_lookup)
     fetch_spy = create_autospec(
         orig_fetch,
         return_value={
-            "id": "1481256083589697566",
+            "id": "100000000000000003",
             "type": 0,
             "guild_id": "700000001",
             "name": "research-reports",
@@ -941,18 +941,18 @@ async def test_discord_channel_verify_endpoint(
     )
     monkeypatch.setattr(discord_tc, "_fetch_discord_channel_sync", fetch_spy)
     ok_res = await dalton_notify_discord_channel_verify_endpoint(
-        DaltonDiscordChannelVerifyRequest(channel_id=" 1481256083589697566 "),
+        DaltonDiscordChannelVerifyRequest(channel_id=" 100000000000000003 "),
         user_id="u-admin",
     )
     assert ok_res == {
         "ok": True,
         "verified": True,
         "reason": None,
-        "channel_id": "1481256083589697566",
+        "channel_id": "100000000000000003",
         "channel_name": "research-reports",
         "detail": None,
     }
-    fetch_spy.assert_called_once_with("1481256083589697566", "bot-token")
+    fetch_spy.assert_called_once_with("100000000000000003", "bot-token")
 
 
 # ---------------------------------------------------------------------------
@@ -1053,11 +1053,11 @@ async def test_notify_test_endpoint_discord_channel_permissions(
         return_value=[
             {
                 "platform": "discord",
-                "chat_address": "discord:1481256083589697566",
+                "chat_address": "discord:100000000000000003",
                 "chat_name": "Semi Desk",
                 "workspace_id": None,
                 "bound_by_user_id": "u-admin",
-                "target": "discord:channel:1481256083589697566",
+                "target": "discord:channel:100000000000000003",
             }
         ],
     )
@@ -1075,7 +1075,7 @@ async def test_notify_test_endpoint_discord_channel_permissions(
     )
     with pytest.raises(HTTPException) as ext_exc:
         await dalton_notify_test_endpoint(
-            DaltonNotifyTestRequest(target="discord:channel:1481256083589697566"),
+            DaltonNotifyTestRequest(target="discord:channel:100000000000000003"),
             user_id="u-ext",
         )
     assert ext_exc.value.status_code == 403
@@ -1102,13 +1102,13 @@ async def test_notify_test_endpoint_discord_channel_permissions(
         send_targets: list[str], text: str, card: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         _ = card
-        assert send_targets == ["discord:channel:1481256083589697566"]
+        assert send_targets == ["discord:channel:100000000000000003"]
         assert "Semi Desk" in text
         return {"ok": True, "results": [{"target": send_targets[0], "ok": True}]}
 
     _route_notify_test_via_gateway(monkeypatch, _ok_post)
     res = await dalton_notify_test_endpoint(
-        DaltonNotifyTestRequest(target="discord:channel:1481256083589697566"),
+        DaltonNotifyTestRequest(target="discord:channel:100000000000000003"),
         user_id="u-admin",
     )
     assert res == {"ok": True, "detail": None, "error_code": None}
@@ -1331,25 +1331,6 @@ def test_partial_route_patch_cleans_stored_entries_too() -> None:
 
 
 @pytest.mark.asyncio
-async def test_feishu_bot_endpoint_refuses_non_admin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """r6 #9: the bot name endpoint refuses external members."""
-    from fastapi import HTTPException
-
-    from src.dalton.app.router import dalton_notify_feishu_bot_endpoint
-
-    monkeypatch.setattr(
-        access_tiers_mod,
-        "get_user_tier",
-        create_autospec(get_user_tier, return_value="external"),
-    )
-    with pytest.raises(HTTPException) as excinfo:
-        await dalton_notify_feishu_bot_endpoint(user_id="u-member")
-    assert excinfo.value.status_code == 403
-
-
-@pytest.mark.asyncio
 async def test_deleting_a_personal_target_survives_group_discovery_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1465,25 +1446,20 @@ def test_cleanup_merges_on_normalized_route_keys() -> None:
 async def test_group_notify_permissions_by_user_tier_and_error_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """internal and admin can configure group routes, list groups/bot, and send
+    """internal and admin can configure group routes, list groups, and send
     group test cards; external is refused with 403; get_user_tier raising falls
     back to external."""
     from fastapi import HTTPException
 
     import src.dalton.access_tiers as access_tiers_mod
-    from src.dalton.app import router as router_mod
     from src.dalton.app.router import (
         DaltonNotifyTestRequest,
-        dalton_notify_feishu_bot_endpoint,
         dalton_notify_feishu_groups_endpoint,
         dalton_notify_test_endpoint,
     )
 
     async def _discovered() -> list[dict[str, str]]:
         return [{"chat_id": "oc_group_1", "name": "投研群"}]
-
-    async def _bot_name() -> str | None:
-        return "Everflow 投研"
 
     async def _ok_post(
         send_targets: list[str], text: str, card: dict[str, Any] | None = None
@@ -1492,7 +1468,6 @@ async def test_group_notify_permissions_by_user_tier_and_error_fallback(
         return {"ok": True, "results": [{"target": send_targets[0], "ok": True}]}
 
     monkeypatch.setattr(groups_mod, "discover_feishu_notify_groups", _discovered)
-    monkeypatch.setattr(router_mod, "_resolve_feishu_bot_name", _bot_name)
     _route_notify_test_via_gateway(monkeypatch, _ok_post)
 
     tier_map: dict[str, str] = {
@@ -1523,8 +1498,6 @@ async def test_group_notify_permissions_by_user_tier_and_error_fallback(
                 allowed_uid, submitted_allowed
             ),
         )
-        bot_res = await dalton_notify_feishu_bot_endpoint(user_id=allowed_uid)
-        assert bot_res == {"ok": True, "app_name": "Everflow 投研"}
         groups_res = await dalton_notify_feishu_groups_endpoint(user_id=allowed_uid)
         assert groups_res == {
             "ok": True,
@@ -1544,10 +1517,6 @@ async def test_group_notify_permissions_by_user_tier_and_error_fallback(
             )
         assert route_exc.value.status_code == 403
         assert "外部成员不能使用飞书群推送" in str(route_exc.value.detail)
-
-        with pytest.raises(HTTPException) as bot_exc:
-            await dalton_notify_feishu_bot_endpoint(user_id=denied_uid)
-        assert bot_exc.value.status_code == 403
 
         with pytest.raises(HTTPException) as groups_exc:
             await dalton_notify_feishu_groups_endpoint(user_id=denied_uid)

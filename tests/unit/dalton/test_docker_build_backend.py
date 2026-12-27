@@ -267,7 +267,7 @@ def test_inline_wheel_filter_excludes_sdist_and_mismatched_arch_packages(tmp_pat
         "aiodocker==0.26.0 \\\n"
         "    --hash=sha256:7e4ee40c6f98e6d1cf95d712f15aef3853087c0475bc7ea5ec499c2d485ba7ec \\\n"
         "    --hash=sha256:f450acf0b402a03c6a6f1517d06bdff739c404e62578b332182ca272fde6e986\n"
-        "aiohttp==3.14.3 \\\n"
+        "aiohttp==3.14.5 \\\n"
         "    --hash=sha256:11fb37ef075669eee52ab1928fbf6e1741fada40409fa309ebde9607a962aebf\n"
         "jsonpath==0.82.2 \\\n"
         "    --hash=sha256:d87ef2bcbcded68ee96bc34c1809b69457ecec9b0c4dd471658a12bd391002d1\n"
@@ -303,7 +303,7 @@ def test_inline_wheel_filter_excludes_sdist_and_mismatched_arch_packages(tmp_pat
     arm64_out = _run_for_platform("aarch64")
     assert "aiodocker==0.26.0 \\" in arm64_out
     assert "--hash=sha256:7e4ee40c6f98e6d1cf95d712f15aef3853087c0475bc7ea5ec499c2d485ba7ec" in arm64_out
-    assert "aiohttp==3.14.3 \\" in arm64_out
+    assert "aiohttp==3.14.5 \\" in arm64_out
     assert "jsonpath==0.82.2" not in arm64_out
     assert "py-mini-racer==0.6.0" not in arm64_out
     # Unhashed duplicate entry must be dropped.
@@ -311,7 +311,7 @@ def test_inline_wheel_filter_excludes_sdist_and_mismatched_arch_packages(tmp_pat
 
     amd64_out = _run_for_platform("x86_64")
     assert "aiodocker==0.26.0 \\" in amd64_out
-    assert "aiohttp==3.14.3 \\" in amd64_out
+    assert "aiohttp==3.14.5 \\" in amd64_out
     assert "jsonpath==0.82.2" not in amd64_out
     assert "py-mini-racer==0.6.0" in amd64_out
 

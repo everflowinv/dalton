@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { isNumberedListing, listingName } from './listingName';
+import { isNumberedListing, listingName, listingVenue } from './listingName';
 import { quoteKey, quoteQueryOptions } from '@/lib/quotes';
 
 interface ListingTextProps {
@@ -13,7 +13,9 @@ interface ListingTextProps {
 
 /** A symbol as a list prints it: `贵州茅台 600519.SH` for a numbered listing, else the symbol. */
 export function ListingText(props: ListingTextProps): ReactElement {
-  return isNumberedListing(props.symbol) ? <NumberedListing {...props} /> : <span title={props.symbol}>{props.symbol}</span>;
+  return isNumberedListing(props.symbol)
+    ? <NumberedListing {...props} />
+    : <span className="min-w-0 max-w-full truncate" title={props.symbol}>{props.symbol}</span>;
 }
 
 /** Reads the name off the quote its list already keeps in the cache; asks for nothing itself. */
@@ -25,12 +27,13 @@ function NumberedListing({ symbol, name, nameOnly = false }: ListingTextProps): 
     select: (row) => listingName(symbol, row),
   });
   const shown = quoted ?? listingName(symbol, { name });
-  if (!shown) return <span title={symbol}>{symbol}</span>;
+  if (!shown) return <span className="min-w-0 max-w-full truncate" title={symbol}>{symbol}</span>;
+  const tail = nameOnly ? listingVenue(symbol) : symbol;
   return (
-    <span title={`${shown} ${symbol}`}>
-      {/* A long name gives way before the number and the columns after it. */}
-      <span className="inline-block max-w-[9em] truncate align-bottom">{shown}</span>
-      {!nameOnly && <span className="ml-1 text-[0.85em] font-normal text-(--color-text-tertiary)">{symbol}</span>}
+    <span title={`${shown} ${symbol}`} className="inline-flex max-w-full min-w-0 overflow-hidden items-baseline">
+      {/* A long name gives way before the number/venue and the columns after it. */}
+      <span className="min-w-0 max-w-[9em] truncate">{shown}</span>
+      {tail && <span className="ml-1 shrink-0 text-[0.85em] font-normal text-(--color-text-tertiary)">{tail}</span>}
     </span>
   );
 }

@@ -72,32 +72,32 @@ _CARD_LIMIT_UPGRADEABLE_CODES = frozenset(
 )
 
 _ERROR_REASON_ZH: dict[str, str] = {
-    CARD_LIMIT_EXCEEDED_ERROR_CODE: "卡片超过 30 KB 上限",
-    CARD_ELEMENT_LIMIT_ERROR_CODE: "卡片元素数超过上限",
-    "attempts_exhausted": "多次重试后仍投递失败",
-    "target_failed": "目标通道投递失败",
-    "delivery_failed": "目标通道投递失败",
-    "delivery_uncertain": "投递状态未确认",
-    "delivery_unconfirmed": "投递状态未确认",
-    "unknown": "投递状态未确认",
-    "in_flight": "投递状态未确认",
-    "partial": "投递状态未确认",
-    "gateway_restarted": "投递状态未确认",
+    CARD_LIMIT_EXCEEDED_ERROR_CODE: "卡片内容过长，超过 30 KB 上限",
+    CARD_ELEMENT_LIMIT_ERROR_CODE: "卡片内容项过多，超过上限",
+    "attempts_exhausted": "多次重试后仍发送失败",
+    "target_failed": "接收渠道发送失败",
+    "delivery_failed": "接收渠道发送失败",
+    "delivery_uncertain": "发送结果尚未确认",
+    "delivery_unconfirmed": "发送结果尚未确认",
+    "unknown": "发送结果尚未确认",
+    "in_flight": "发送结果尚未确认",
+    "partial": "发送结果尚未确认",
+    "gateway_restarted": "发送结果尚未确认",
     "feishu_cards_not_supported": "卡片包含不支持的图片或格式",
     "images_not_supported": "卡片包含不支持的图片或格式",
     "image_placeholder_not_supported": "卡片包含不支持的图片或格式",
-    "missing_card": "投递内容为空",
-    "missing_text": "投递内容为空",
-    "unsupported_platform": "不支持的投递平台",
-    "service_token_unconfigured": "通知网关未配置",
-    "gateway_url_unconfigured": "通知网关未配置",
-    "connecterror": "通知网关连接或服务异常",
-    "connecttimeout": "通知网关连接或服务异常",
-    "http_500": "通知网关连接或服务异常",
-    "http_502": "通知网关连接或服务异常",
-    "http_503": "通知网关连接或服务异常",
-    "http_504": "通知网关连接或服务异常",
-    "not_allowed": "投递被拒绝",
+    "missing_card": "发送内容为空",
+    "missing_text": "发送内容为空",
+    "unsupported_platform": "不支持的接收平台",
+    "service_token_unconfigured": "尚未配置消息推送服务，请联系管理员",
+    "gateway_url_unconfigured": "尚未配置消息推送服务，请联系管理员",
+    "connecterror": "消息推送服务暂时异常，请稍后重试",
+    "connecttimeout": "消息推送服务暂时异常，请稍后重试",
+    "http_500": "消息推送服务暂时异常，请稍后重试",
+    "http_502": "消息推送服务暂时异常，请稍后重试",
+    "http_503": "消息推送服务暂时异常，请稍后重试",
+    "http_504": "消息推送服务暂时异常，请稍后重试",
+    "not_allowed": "发送被拒绝",
 }
 
 _ERROR_REASON_EN: dict[str, str] = {
@@ -1077,7 +1077,7 @@ def format_execution_delivery_note(
             )
             c_count = len(confirmed_failed)
             if lang == "zh":
-                detail = f"{c_count} 个目标已确认投递失败（{confirmed_reason}）" if confirmed_reason else f"{c_count} 个目标已确认投递失败"
+                detail = f"{c_count} 个目标发送失败（{confirmed_reason}）" if confirmed_reason else f"{c_count} 个目标发送失败"
                 return f"任务已完成，仍有目标等待送达确认；另有 {detail}"
             detail = f"{c_count} target(s) failed ({confirmed_reason})" if confirmed_reason else f"{c_count} target(s) failed"
             return f"finished · awaiting delivery confirmation; {detail}"
@@ -1089,19 +1089,19 @@ def format_execution_delivery_note(
 
     if d_status == "failed":
         if lang == "zh":
-            return f"已完成 · 投递失败（{reason}）" if reason else "已完成 · 投递失败"
+            return f"已完成 · 发送失败（{reason}）" if reason else "已完成 · 发送失败"
         return f"finished · delivery failed ({reason})" if reason else "finished · delivery failed"
 
     if d_status == "partial_failed":
         count_part = f"{failed_count}/{total_targets}" if total_targets > 0 else ""
         if lang == "zh":
             if count_part and reason:
-                return f"已完成 · 部分投递失败（{count_part}：{reason}）"
+                return f"已完成 · 部分发送失败（{count_part}：{reason}）"
             if reason:
-                return f"已完成 · 部分投递失败（{reason}）"
+                return f"已完成 · 部分发送失败（{reason}）"
             if count_part:
-                return f"已完成 · 部分投递失败（{count_part}）"
-            return "已完成 · 部分投递失败"
+                return f"已完成 · 部分发送失败（{count_part}）"
+            return "已完成 · 部分发送失败"
         if count_part and reason:
             return f"finished · partial delivery failed ({count_part}: {reason})"
         if reason:
@@ -1131,8 +1131,8 @@ def format_execution_delivery_note(
             )
         )
         if is_first_send:
-            return "任务已完成，等待首次发送" if lang == "zh" else "finished · pending first send"
-        return "任务已完成，系统正在重试投递" if lang == "zh" else "finished · retrying delivery"
+            return "任务已完成，等待发送" if lang == "zh" else "finished · pending first send"
+        return "任务已完成，正在重试发送" if lang == "zh" else "finished · retrying delivery"
 
     return None
 

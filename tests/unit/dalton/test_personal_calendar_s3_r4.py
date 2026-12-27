@@ -192,7 +192,7 @@ async def test_r4_unattended_automation_calls_to_calendar_rejected_at_entry(
     payload = _tool_payload(cmd)
     assert payload["ok"] is False
     assert payload["error"] == "unattended_turn_unsupported"
-    assert "个人日历只能在你本人的对话里使用，自动任务暂不支持" in payload["message"]
+    assert "个人日历只能在你本人的对话里使用，暂不支持自动化" in payload["message"]
     assert payload["message"] == UNATTENDED_CALENDAR_REFUSAL_MESSAGE
     # Rejected right at entry: never queried user connections, tokens, or upstream APIs
     assert list_conns.call_count == 0
@@ -271,7 +271,7 @@ async def test_r4_channel_unattended_background_run_rejected_by_surface_guard(
             conn=_BgRunConn(),
         )
     assert exc_info.value.code == "unattended_turn_unsupported"
-    assert "个人日历只能在你本人的对话里使用，自动任务暂不支持" in exc_info.value.message
+    assert "个人日历只能在你本人的对话里使用，暂不支持自动化" in exc_info.value.message
 
 
 @pytest.mark.asyncio

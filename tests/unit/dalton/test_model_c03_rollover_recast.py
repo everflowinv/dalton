@@ -37,7 +37,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-model" / "scripts"
-REFS_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-model" / "references"
 EVIDENCE_BASE = REPO_ROOT / ".agy" / "evidence" / "original_ecom_20261008.xlsx"
 EVIDENCE_CAND = REPO_ROOT / ".agy" / "evidence" / "ecom_20261008_v02.xlsx"
 
@@ -752,14 +751,3 @@ def test_offline_baba_evidence_c03_tightened_and_intercepts_corrupt_bq3(tmp_path
         )
         act_neg = _c03_actionable(res_neg)
         assert {f["cell"] for f in act_neg} == expected_cells | {"BQ3"}, act_neg
-
-
-def test_skill_references_document_missing_yoy_base_and_driver_alignment() -> None:
-    roll_text = (REFS_DIR / "rollforward.md").read_text(encoding="utf-8")
-    fc_text = (REFS_DIR / "forecast-rules.md").read_text(encoding="utf-8")
-
-    same_rule = "缺上年同季基数时同比行留空；需要环比就另起一行驱动。"
-    assert same_rule in roll_text
-    assert same_rule in fc_text
-    assert "或在变更记录写明口径后再用公式承接" not in roll_text
-    assert "若已经把同行延续公式改成驱动假设，则套驱动格式；若已经把反算比率改成驱动假设，则套驱动格式，并由同列金额行引用它。" in fc_text

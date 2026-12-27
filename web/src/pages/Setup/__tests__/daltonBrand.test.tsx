@@ -76,7 +76,6 @@ vi.mock('@/hooks/useAccount', async () => {
 });
 
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '团队共用：在这里连接后全队都能使用',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'off',
     enabled: false,

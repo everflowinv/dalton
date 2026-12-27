@@ -46,7 +46,6 @@ logger = logging.getLogger(__name__)
 MAX_ITEM_TIMEOUT_S: float = 60.0
 DEFAULT_ITEM_TIMEOUT_S: float = 45.0
 DEFAULT_MAX_CONCURRENCY: int = 4
-HEALTH_CHECK_LOOP_INTERVAL_S: float = 3600.0
 HEALTH_ADVISORY_LOCK_KEY = db_data_map.HEALTH_ADVISORY_LOCK_KEY
 
 _DATE_PREFIX_RE = re.compile(r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)")
@@ -1194,11 +1193,6 @@ async def _has_recent_source_health_within_24h(*, conn: Any = None) -> bool:
     return False
 
 
-async def _has_recent_health_check_within_24h(*, conn: Any = None) -> bool:
-    """Return True if today's capability-scoped data map cache is already populated."""
-    return await _has_today_scoped_cache(conn=conn)
-
-
 async def _is_data_health_paused_by_user(*, conn: Any = None) -> bool:
     """Return True when startup health should stay quiet.
 
@@ -1410,16 +1404,3 @@ async def run_startup_health_check_once(
             type(exc).__name__,
         )
         return None
-
-
-async def run_startup_health_check_loop(
-    *,
-    interval_s: float = HEALTH_CHECK_LOOP_INTERVAL_S,
-    open_lock_connection: Callable[[], Any] | None = None,
-    sleep_fn: Callable[[float], Any] = asyncio.sleep,
-) -> dict[str, Any] | None:
-    """Run the one-shot startup health check (no periodic loop; daily checks run via ``dalton-data-health``)."""
-    _ = (interval_s, sleep_fn)
-    return await run_startup_health_check_once(
-        open_lock_connection=open_lock_connection,
-    )

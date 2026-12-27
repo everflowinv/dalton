@@ -51,13 +51,8 @@ _REAL_INTERRUPT = commands_mod.interrupt
 
 
 @pytest.fixture(autouse=True)
-def _drop_profile_config_caches_after_test():
-    yield
-    from src.config.core import clear_config_cache
-    from src.dalton.settings import get_dalton_config
-
-    clear_config_cache()
-    get_dalton_config.cache_clear()
+def _drop_profile_config_caches_after_test(drop_profile_config_caches):
+    """Every test here may switch the deployment profile."""
 
 
 def _config(**extra: Any) -> dict[str, Any]:

@@ -56,7 +56,7 @@ _EXCEL_EXTENSIONS: frozenset[str] = frozenset({".xlsx", ".xls", ".xlsm"})
 SharedCommentFileKind = Literal["html", "text", "pdf", "image"]
 
 UNSUPPORTED_FILE_MESSAGE = (
-    "暂不支持让智能体读取 Excel 或此类文件；你可以直接发评论，不勾选「发给 Agent」。"
+    "暂不支持让 Agent 读取 Excel 或此类文件；你可以直接发评论，不勾选「发给 Agent」。"
 )
 
 SHARED_COMMENT_SYSTEM_EXTRA = """你正在共享文件的评论区里回答内部同事的提问。

@@ -256,7 +256,7 @@ export function formatRadarAddOutcome(
       text: t('automation:radarQuickAddPartial', {
         added: added.join(', '),
         notFound: notFound.join(', '),
-        defaultValue: `已加入本人雷达档：${added.join(', ')}；未找到：${notFound.join(', ')}`,
+        defaultValue: `已加入我的雷达档：${added.join(', ')}；未找到：${notFound.join(', ')}`,
       }),
     };
   }
@@ -265,7 +265,7 @@ export function formatRadarAddOutcome(
       tone: 'success',
       text: t('automation:radarQuickAddSuccess', {
         tickers: added.join(', '),
-        defaultValue: `已加入本人雷达档：${added.join(', ')}`,
+        defaultValue: `已加入我的雷达档：${added.join(', ')}`,
       }),
     };
   }
@@ -283,7 +283,7 @@ export function formatRadarAddOutcome(
     text:
       notice ||
       t('automation:radarQuickAddNoChange', {
-        defaultValue: '未产生新的雷达档变动',
+        defaultValue: '雷达档没有新的变动',
       }),
   };
 }

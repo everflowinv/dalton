@@ -1715,26 +1715,6 @@ def run_self_test() -> dict[str, Any]:
     }
 
 
-def print_human(res: dict[str, Any]) -> None:
-    if not res.get("ok"):
-        print(f"ERROR: {res.get('error')}", file=sys.stderr)
-        for w in res.get("warnings") or []:
-            print(f"  WARN: {w}", file=sys.stderr)
-        return
-    print(f"=== {res['ticker']} ({res['window']}: {res.get('start_date')} -> {res.get('end_date')}) ===")
-    print(f"Close: {res['close']} | Window Return (Adj): {res['change_pct']:+.2f}% | Vol/ADTV: {res.get('volume_vs_adtv')}x")
-    print(
-        f"Peer Median: {res.get('peer_median')}% | Sector ETF ({res.get('sector_etf')}): {res.get('etf_change')}% | "
-        f"Alpha vs Peers: {res.get('alpha_vs_peers')}pp | Alpha vs ETF: {res.get('alpha_vs_sector')}pp"
-    )
-    print(
-        f"60d Excess Sigma: {res.get('sigma_60d_pct')}% | day_z: {res.get('day_z')} | "
-        f"window_z: {res.get('window_z')} | Assessment: {res.get('assessment')} | data_ok: {res.get('data_ok')}"
-    )
-    if res.get("warnings"):
-        print("Warnings:", "; ".join(res["warnings"]))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Dalton 股价异动统一量化工具 (PS.10)")
     parser.add_argument("--json", action="store_true", help="输出 JSON 格式")

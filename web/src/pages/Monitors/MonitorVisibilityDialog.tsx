@@ -418,7 +418,7 @@ function MonitorVisibilityForm({
               type="button"
               variant="outline"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-9 md:h-6 px-2 text-xs"
               onClick={() => void identity.revalidate()}
             >
               {t('common.retry')}
@@ -446,7 +446,7 @@ function MonitorVisibilityForm({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-6 px-2 text-xs"
+                className="h-9 md:h-6 px-2 text-xs"
                 onClick={() => setLoadAttempt((n) => n + 1)}
               >
                 {t('common.retry')}

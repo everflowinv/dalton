@@ -95,7 +95,7 @@ def require_personal_integration_capability(
                 detail={
                     "code": "personal_integrations_not_ready",
                     "reason": "langsmith_tracing_enabled",
-                    "message": "当前部署开启了调用追踪，个人日历不可用。",
+                    "message": "系统当前开启了运行追踪，个人日历暂不可用。",
                     "provider": norm_provider,
                     "service": norm_service,
                     "missing": ["langsmith_tracing_disabled"],
@@ -119,8 +119,7 @@ def require_personal_integration_capability(
             detail={
                 "code": "personal_integrations_not_ready",
                 "message": (
-                    f"管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，"
-                    f"请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。"
+                    f"管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成这项连接的授权配置，请配置后再试。"
                 ),
                 "provider": norm_provider,
                 "service": norm_service,

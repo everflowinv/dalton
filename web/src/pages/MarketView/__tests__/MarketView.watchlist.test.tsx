@@ -1067,7 +1067,7 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
     }
   });
 
-  it('uses the same Tailwind font-size class as row text for the tier badge at mobile width (non-select)', () => {
+  it('keeps the tier badge a button, not a native select, at mobile width', () => {
     const prevInnerWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 375 });
     try {
@@ -1109,13 +1109,7 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
       // Must NOT be a native <select> so tokens.css mobile `select { font-size: max(16px, 1rem) !important }` cannot inflate it
       expect(tierBadge.tagName).toBe('BUTTON');
       expect(nvdaRow.querySelector('select')).toBeNull();
-
-      // Shares the exact same Tailwind font-size class (`text-xs`) as sibling ticker and price text in the row
-      const tickerSpan = nvdaRow.querySelector('span.font-mono');
-      const priceCell = nvdaRow.querySelectorAll('td')[2];
-      expect(tierBadge.className.split(/\s+/)).toContain('text-xs');
-      expect(tickerSpan?.className.split(/\s+/)).toContain('text-xs');
-      expect(priceCell?.className.split(/\s+/)).toContain('text-xs');
+      expect(within(nvdaRow).getByRole('button', { name: 'NVDA' })).toBeTruthy();
     } finally {
       Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: prevInnerWidth });
     }
@@ -2756,7 +2750,20 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
         );
       });
 
+      // Deleting a preset requires confirmation: cancel leaves it intact, confirm deletes
       fireEvent.click(screen.getByRole('button', { name: /删除预设 估值视角|Delete preset 估值视角/i }));
+      const cancelDialog = await screen.findByRole('dialog', { name: /删除表头预设|Delete preset/i });
+      expect(within(cancelDialog).getByText(/估值视角/)).toBeTruthy();
+      fireEvent.click(within(cancelDialog).getByRole('button', { name: /取消|Cancel/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /删除表头预设|Delete preset/i })).toBeNull();
+      });
+      expect(mocks.deleteWatchlistViewMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('watchlist-presets-button'));
+      fireEvent.click(await screen.findByRole('button', { name: /删除预设 估值视角|Delete preset 估值视角/i }));
+      const confirmDialog = await screen.findByRole('dialog', { name: /删除表头预设|Delete preset/i });
+      fireEvent.click(within(confirmDialog).getByRole('button', { name: /^删除$|^Delete$/i }));
       await waitFor(() => {
         expect(mocks.deleteWatchlistViewMock).toHaveBeenCalledWith('view-a');
       });
@@ -2950,8 +2957,13 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
         expect(lastToast?.title).not.toContain('服务端中文调表原文');
       });
 
-      // Item 3 & 4: Sort by tags and save preset -> first attempt gets duplicate_name 409 localized without server text
-      fireEvent.click(document.querySelector('th[data-column-key="tags"]')!);
+      // Item 3 & 4: Sort by tags button flips direction from ascending to descending, then save preset -> duplicate_name 409 localized without server text
+      const tagsHeader = document.querySelector('th[data-column-key="tags"]') as HTMLElement;
+      expect(tagsHeader.getAttribute('aria-sort')).toBe('ascending');
+      fireEvent.click(within(tagsHeader).getByRole('button'));
+      await waitFor(() => {
+        expect(tagsHeader.getAttribute('aria-sort')).toBe('descending');
+      });
       fireEvent.click(screen.getByTestId('watchlist-presets-button'));
       const presetInput = await screen.findByTestId('watchlist-preset-name-input');
       fireEvent.change(presetInput, { target: { value: '含已删列预设' } });
@@ -2962,14 +2974,14 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
         expect(errToast?.title).not.toContain('服务端中文重名原文');
       });
 
-      // Second save succeeds with sort_field: 'tags'
+      // Second save succeeds with sort_field: 'tags', sort_dir: 'desc'
       fireEvent.change(presetInput, { target: { value: '标签排序' } });
       fireEvent.click(screen.getByTestId('watchlist-preset-save-btn'));
       await waitFor(() => {
         expect(mocks.createWatchlistViewMock).toHaveBeenLastCalledWith(
           expect.objectContaining({
             name: '标签排序',
-            view_state: expect.objectContaining({ sort_field: 'tags' }),
+            view_state: expect.objectContaining({ sort_field: 'tags', sort_dir: 'desc' }),
           }),
         );
       });
@@ -3259,6 +3271,24 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
         within(pickerDialog).getByRole('button', { name: /Custom Price/i }),
       );
 
+      // Canceling confirmation does not delete the custom column
+      const cancelColDialog = await screen.findByRole('dialog', { name: /删除自定义列|Delete custom column/i });
+      expect(within(cancelColDialog).getByText(/Custom Price/)).toBeTruthy();
+      fireEvent.click(within(cancelColDialog).getByRole('button', { name: /取消|Cancel/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /删除自定义列|Delete custom column/i })).toBeNull();
+      });
+      expect(mocks.deleteCustomColumnMock).not.toHaveBeenCalled();
+
+      // Re-open column picker, trigger delete again, and confirm
+      fireEvent.click(screen.getByRole('button', { name: /列配置|Columns/i }));
+      const reopenedPicker = await screen.findByRole('dialog');
+      fireEvent.click(
+        within(reopenedPicker).getByRole('button', { name: /Custom Price/i }),
+      );
+      const confirmColDialog = await screen.findByRole('dialog', { name: /删除自定义列|Delete custom column/i });
+      fireEvent.click(within(confirmColDialog).getByRole('button', { name: /^删除$|^Delete$/i }));
+
       await waitFor(() => {
         expect(mocks.deleteCustomColumnMock).toHaveBeenCalledWith('col-custom-price');
       });
@@ -3299,5 +3329,130 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
     } finally {
       setQueryDataSpy.mockRestore();
     }
+  });
+
+  it('supports keyboard sorting with aria-sort and opening a ticker chart via button', async () => {
+    const user = userEvent.setup();
+    const onSortChange = vi.fn<NonNullable<WatchlistFullTableProps['onSortChange']>>();
+    const onSelectSymbol = vi.fn<WatchlistFullTableProps['onSelectSymbol']>();
+
+    render(
+      <WatchlistFullTable
+        companies={[
+          {
+            ticker: '0700.HK',
+            name: '腾讯控股',
+            tier: 'core',
+            is_pinned: false,
+            is_private: false,
+          },
+        ]}
+        metrics={{}}
+        metricsLoading={false}
+        visibleColumns={['price', 'chg_1d']}
+        groupedByTier={false}
+        holdingSymbols={new Set()}
+        sortField="price"
+        sortDir="desc"
+        onSortChange={onSortChange}
+        onSelectSymbol={onSelectSymbol}
+        onRequestTierChange={vi.fn<WatchlistFullTableProps['onRequestTierChange']>()}
+        onRequestRemove={vi.fn<WatchlistFullTableProps['onRequestRemove']>()}
+      />,
+    );
+
+    const priceHeader = document.querySelector('th[data-column-key="price"]');
+    const chgHeader = document.querySelector('th[data-column-key="chg_1d"]');
+    expect(priceHeader?.getAttribute('aria-sort')).toBe('descending');
+    expect(chgHeader?.getAttribute('aria-sort')).toBe('none');
+
+    const chgSortBtn = within(chgHeader as HTMLElement).getByRole('button');
+    chgSortBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(onSortChange).toHaveBeenCalledWith('chg_1d', 'desc');
+
+    const tickerBtn = screen.getByRole('button', { name: '0700.HK' });
+    tickerBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(onSelectSymbol).toHaveBeenCalledWith('0700.HK');
+  });
+
+  it('guards toolbar delete confirmation against double submit, disables dismissal while busy, and restores focus to desktop/mobile triggers', async () => {
+    const user = userEvent.setup();
+    const presetA: WatchlistViewPreset = {
+      view_id: 'view-a',
+      name: '估值视角',
+      is_default: false,
+      columns: ['tier', 'price'],
+      view_state: { tier_filter: 'all', sort_field: null, sort_dir: 'desc' },
+    };
+    mocks.savedViewsList = [presetA];
+
+    let resolveDelete!: (val: { ok: boolean; deleted: boolean; view_id: string }) => void;
+    mocks.deleteWatchlistViewMock.mockImplementation(
+      () => new Promise((resolve) => { resolveDelete = resolve; }),
+    );
+
+    // Desktop: Escape restores focus to the presets trigger button
+    const { unmount } = renderAt(['/market']);
+    const presetsBtn = await screen.findByTestId('watchlist-presets-button');
+    presetsBtn.focus();
+    await user.keyboard('{Enter}');
+    const presetDeleteBtn = await screen.findByRole('button', { name: /删除预设 估值视角|Delete preset 估值视角/i });
+    presetDeleteBtn.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: /删除表头预设|Delete preset/i });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /删除表头预设|Delete preset/i })).toBeNull();
+    });
+    expect(document.activeElement).toBe(presetsBtn);
+    unmount();
+
+    // Mobile: double-click sends only one request, cancel/close are disabled while pending, and Escape restores focus to More
+    mocks.isMobile = true;
+    renderAt(['/market']);
+    const moreBtn = await screen.findByTestId('watchlist-more-button');
+    moreBtn.focus();
+    await user.keyboard('{Enter}');
+    const mobilePresetsBtn = await screen.findByTestId('watchlist-presets-button');
+    mobilePresetsBtn.focus();
+    await user.keyboard('{Enter}');
+    const mobileDeleteBtn = await screen.findByRole('button', { name: /删除预设 估值视角|Delete preset 估值视角/i });
+    mobileDeleteBtn.focus();
+    await user.keyboard('{Enter}');
+
+    // Escape from mobile confirm dialog returns focus to the still-mounted More button
+    await screen.findByRole('dialog', { name: /删除表头预设|Delete preset/i });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /删除表头预设|Delete preset/i })).toBeNull();
+    });
+    expect(document.activeElement).toBe(moreBtn);
+
+    // Reopen and double-click Delete synchronously while request is pending
+    fireEvent.click(moreBtn);
+    fireEvent.click(await screen.findByTestId('watchlist-presets-button'));
+    fireEvent.click(await screen.findByRole('button', { name: /删除预设 估值视角|Delete preset 估值视角/i }));
+    const confirmDialog = await screen.findByRole('dialog', { name: /删除表头预设|Delete preset/i });
+    const confirmBtn = within(confirmDialog).getByRole('button', { name: /^删除$|^Delete$/i }) as HTMLButtonElement;
+    const cancelBtn = within(confirmDialog).getByRole('button', { name: /取消|Cancel/i }) as HTMLButtonElement;
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    expect(mocks.deleteWatchlistViewMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(confirmBtn.disabled).toBe(true);
+      expect(cancelBtn.disabled).toBe(true);
+    });
+
+    // Attempting to close via Escape while pending leaves the dialog open
+    fireEvent.keyDown(confirmDialog, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: /删除表头预设|Delete preset/i })).toBeTruthy();
+
+    resolveDelete({ ok: true, deleted: true, view_id: 'view-a' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /删除表头预设|Delete preset/i })).toBeNull();
+    });
   });
 });

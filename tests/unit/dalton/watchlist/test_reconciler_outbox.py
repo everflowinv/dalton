@@ -424,6 +424,13 @@ class _FakeWatchlistInfra:
             "skip_unstarted_executions_for_automations",
             create_autospec(exec_db.skip_unstarted_executions_for_automations, side_effect=_skip_execs),
         )
+        from src.dalton.coverage import service as coverage_svc
+
+        monkeypatch.setattr(
+            coverage_svc,
+            "_resolve_home_sandbox_backend",
+            create_autospec(coverage_svc._resolve_home_sandbox_backend, return_value=None),
+        )
         monkeypatch.setattr(
             reconciler_mod,
             "sync_user_coverage_to_home",

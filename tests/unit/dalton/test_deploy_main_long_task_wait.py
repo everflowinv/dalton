@@ -110,17 +110,26 @@ def test_a_zero_cap_proceeds_without_querying(tmp_path: Path) -> None:
 
 def test_sleeps_never_run_past_the_deadline(tmp_path: Path) -> None:
     bin_dir = _fake_docker(tmp_path, ["WAIT|a1b2c3d4 90m subagents=2\n"])
+    clock = tmp_path / "clock"
+    clock.write_text("1000\n")
+    sleep_log = tmp_path / "sleep.log"
+    # Replace the script's clock and sleep once it is sourced, so a minute passes at once.
+    fake_clock = f"""
+_monotonic_now_s() {{ cat "{clock}"; }}
+sleep() {{ echo "$1" >> "{sleep_log}"; echo $(( $(cat "{clock}") + $1 )) > "{clock}.next"; mv "{clock}.next" "{clock}"; }}
+"""
     started = time.monotonic()
     res = _run(
-        tmp_path, bin_dir, "_wait_long_tasks_before_drain; echo rc=$?",
+        tmp_path, bin_dir, fake_clock + "_wait_long_tasks_before_drain; echo rc=$?",
         DALTON_DRAIN_LONG_TASK_WAIT_MAX_MIN="1", DALTON_DRAIN_POLL_S="600",
     )
     elapsed = time.monotonic() - started
     assert "rc=0" in res.stdout
     assert "wait reached 1m with 1 still running (a1b2c3d4 90m subagents=2)" in res.stdout
-    assert elapsed < 90, elapsed
+    assert elapsed < 15, elapsed
     # One query, a sleep cut to the deadline, then no query past it.
     assert _calls(tmp_path) == 1
+    assert sleep_log.read_text().split() == ["60"]
 
 
 def test_an_unreadable_query_proceeds(tmp_path: Path) -> None:

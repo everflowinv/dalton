@@ -74,7 +74,6 @@ tests/unit/tools/web/inhouse/test_fetch_binary_route.py
 tests/unit/tools/web/test_firecrawl_failover.py
 tests/unit/mcp_servers/test_market_data_yf_fallback.py
 tests/unit/server/handlers/chat/test_attachments_notes.py
-tests/unit/server/handlers/chat/test_unreadable_image_upload.py
 tests/unit/server/handlers/conftest.py
 tests/unit/server/services/llm/conftest.py
 tests/unit/harness/middleware/test_image_byte_fit.py
@@ -388,3 +387,34 @@ cli/src/dalton/
 cli/test/dalton/
 # Lane 823: Web Push service worker (excluded from upstream default builds by webPushSwPlugin).
 web/public/sw.js
+# Separation round 1: Dalton-owned files residing in upstream directories (absent in 43734df41).
+src/harness/agent/tools/turn_identity.py
+src/server/preview_proxy/bridge/dalton-selection.js
+src/server/preview_proxy/bridge/dalton-selection.test.ts
+web/src/assets/providers/antigravity.svg
+web/src/assets/providers/meta.svg
+web/src/pages/ChatAgent/components/DisplayOptionsPopover.tsx
+web/src/pages/ChatAgent/components/DisplayOptionsTrigger.tsx
+tests/unit/harness/agent/tools/test_job_outbox_turn_identity.py
+tests/unit/harness/sandbox/__init__.py
+tests/unit/harness/sandbox/test_docker_preview_proxy.py
+tests/unit/mcp_servers/test_dalton_sec_filing_attachments.py
+tests/unit/middleware/test_subagent_actual_model.py
+tests/unit/server/services/runs/test_sse_personal_integration_redaction.py
+tests/unit/server/services/subagents/test_plugin_bases.py
+web/src/components/ui/__tests__/chat-input.panelsOnPage.dalton.test.tsx
+web/src/packs/finance/marketLayouts/__tests__/LayoutPicker.capabilities.test.tsx
+web/src/pages/ChatAgent/components/__tests__/MobileHtmlMenuR4.test.tsx
+web/src/pages/ChatAgent/components/__tests__/SubagentActualModel.test.tsx
+web/src/pages/ChatAgent/components/__tests__/discardedToolCall.test.tsx
+web/src/pages/ChatAgent/components/analystHandoff/__tests__/HandoffApproval.antigravity.test.tsx
+web/src/pages/ChatAgent/components/analystHandoff/__tests__/handoffAntigravity.test.ts
+web/src/pages/ChatAgent/components/messageList/__tests__/MessageContentSegments.widgetDeepLink.test.tsx
+web/src/pages/ChatAgent/session/history/__tests__/replayHistory.personalIntegrationNotice.test.ts
+web/src/pages/ChatAgent/utils/__tests__/navPrefs.test.ts
+web/src/pages/MarketView/__tests__/MarketView.layoutRoute.test.tsx
+web/src/pages/MarketView/hooks/__tests__/useChartComments.emptyCache.test.tsx
+web/src/pages/MarketView/hooks/__tests__/useMarketThreadRoute.test.tsx
+web/src/pages/Settings/__tests__/Settings.test.tsx
+web/src/pages/Settings/__tests__/SettingsRail.capabilities.test.tsx
+web/src/pages/Setup/__tests__/SetupCoreNeutralBrand.test.tsx

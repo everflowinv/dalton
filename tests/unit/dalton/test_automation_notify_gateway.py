@@ -829,7 +829,7 @@ async def test_notify_test_via_gateway_keeps_the_three_field_response(
     assert set(result) == {"ok", "detail", "error_code"}
     assert result == {
         "ok": False,
-        "detail": "结果未知",
+        "detail": "暂未确认是否送达，请查看对应消息渠道。",
         "error_code": "delivery_uncertain",
     }
     assert claim.await_args.args[0].startswith("test:")

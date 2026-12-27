@@ -158,7 +158,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
       title: "NVDA",
       webUrl: null,
     });
-    expect(JSON.stringify(loopbackCard)).toContain("请在网页端对应会话或工作区查看");
+    expect(JSON.stringify(loopbackCard)).toContain("请在网页对应的对话或工作区查看");
   });
 
   it("polls pending snapshots up to 20s and sends Feishu Schema 2.0 PNG card once ready", async () => {
@@ -326,14 +326,14 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     expect(discordDm.sentTextWithFiles).toHaveLength(1);
     expect(discordDm.sentTextWithFiles[0]?.components).toEqual(
       buildDiscordLinkButtonRow(
-        "打开网页交互版",
+        "打开网页版",
         `${WEB_BASE}/chat/t/${THREAD_ID}?chart=AAPL%3A1hour&layer=layer-aapl-1`,
       ),
     );
     expect(discordDm.sentTexts).toHaveLength(1);
     expect(discordDm.sentTexts[0]?.components).toEqual(
       buildDiscordLinkButtonRow(
-        "打开网页交互组件",
+        "在网页打开",
         `${WEB_BASE}/chat/t/${THREAD_ID}?widget=widget_99`,
       ),
     );
@@ -414,7 +414,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     expect(weixin.sentFiles[0]?.mimeType).toBe("image/png");
     expect(weixin.sentTexts).toHaveLength(1);
     expect(weixin.sentTexts[0]?.text).toContain(
-      `网页交互版：${WEB_BASE}/chat/t/${THREAD_ID}?chart=NVDA%3A1day&layer=layer-1`,
+      `网页版：${WEB_BASE}/chat/t/${THREAD_ID}?chart=NVDA%3A1day&layer=layer-1`,
     );
 
     // Download 403 -> degrades to link-only on Feishu
@@ -570,8 +570,8 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     const cardsJson = JSON.stringify(feishuRestricted.sentCards);
     expect(cardsJson).not.toContain(secretChartTitle);
     expect(cardsJson).not.toContain(secretWidgetTitle);
-    expect(cardsJson).toContain("看盘图表已生成，请登录后在网页端查看交互视图。");
-    expect(cardsJson).toContain("交互组件已生成，请登录后在网页端查看交互视图。");
+    expect(cardsJson).toContain("看盘图表已生成，请登录网页查看。");
+    expect(cardsJson).toContain("交互组件已生成，请登录网页查看。");
     expect(cardsJson).toContain("layer-r1");
     expect(cardsJson).toContain("widget_r1");
 
@@ -605,7 +605,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     const allDiscordText = discordGrp.sentTexts.map((t) => t.text).join("\n");
     expect(allDiscordText).not.toContain(secretChartTitle);
     expect(allDiscordText).not.toContain(secretWidgetTitle);
-    expect(allDiscordText).toContain("请登录后在网页端查看");
+    expect(allDiscordText).toContain("请登录网页查看");
   });
 
   it("aborts a hanging final status request at the shared wait deadline", async () => {
@@ -1097,7 +1097,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     expect(allText).toContain("layer-bg-grp-1");
     expect(allText).toContain("layer-bg-grp-2");
     expect(allText).not.toContain("Secret Group Chart Title");
-    expect(allText).toContain("请登录后在网页端查看");
+    expect(allText).toContain("请登录网页查看");
   });
 
   it("uses settlement run_id so delayed automation finish excludes follow-up user turn charts and settles charts/widgets on restart recovery", async () => {
@@ -1350,7 +1350,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     expect(resUnconfirmed.sentLinks).toBe(1);
     const failCardJson = JSON.stringify(feishuFail.sentCards);
     expect(failCardJson).not.toContain(secretTitle);
-    expect(failCardJson).toContain("看盘图表已生成，请登录后在网页端查看交互视图。");
+    expect(failCardJson).toContain("看盘图表已生成，请登录网页查看。");
 
     // 2. replay_done.outbound_blocked_by_run[runId] === true -> skips status poll and uses fixed copy
     const feishuReplayBlk = makeMockAdapter("feishu");
@@ -2188,7 +2188,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
       expect(res.sentLinks).toBe(1);
       const cardsJson = JSON.stringify(feishu.sentCards);
       expect(cardsJson).not.toContain(secretTitle);
-      expect(cardsJson).toContain("看盘图表已生成，请登录后在网页端查看交互视图。");
+      expect(cardsJson).toContain("看盘图表已生成，请登录网页查看。");
     }
   });
 
@@ -4363,7 +4363,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
     ).elements[0]!;
     expect(fallbackEl.tag).toBe("markdown");
     expect(fallbackEl.content).toContain(`(${expectedUrl})`);
-    expect(fallbackEl.content).toContain("打开网页交互版");
+    expect(fallbackEl.content).toContain("打开网页版");
 
     // Without a verified web URL, Feishu still returned a fallback messageId ->
     // settle as `partial` with messageId preserved, sentImages=0, sentLinks=0,
@@ -4608,7 +4608,7 @@ describe("Channel Phase 2 Batch 2: chart_layer DM snapshots & interactive deep l
       sentPayloads[1]!.body as { elements: Array<{ tag: string; content: string }> }
     ).elements[0]!.content;
     expect(fallbackMd).not.toContain("app.localhost");
-    expect(fallbackMd).not.toContain("打开网页交互版");
+    expect(fallbackMd).not.toContain("打开网页版");
 
     // No link was built -> sentLinks MUST be 0, settled as partial with messageId preserved
     expect(res.settled).toBe(true);

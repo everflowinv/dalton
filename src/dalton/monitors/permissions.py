@@ -28,7 +28,7 @@ from src.dalton.services.member_removal_state import (
 COMPANY_TIERS = frozenset({"admin", "internal"})
 HIDDEN_OWNER_REMOVAL_PHASES = frozenset({"sealed", "trashed", "purging"})
 EXTERNAL_MONITOR_PUBLISH_FORBIDDEN_MESSAGE = (
-    "外部成员发布或更新监控面板前须先将可见性降为「仅自己」"
+    "外部成员发布或更新监控面板时，需先将可见范围改为「仅自己」。"
 )
 ADMIN_PUBLIC_MONITOR_REQUIRED_MESSAGE = "只有管理员可以将监控面板设为公开链接"
 

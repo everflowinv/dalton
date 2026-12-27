@@ -54,12 +54,12 @@ function fsWriteJson(targetPath, data) {
 }
 
 /**
- * Produces a profile-branded outage.html so the LangAlpha SVG mark and <title>
- * are never flashed before outage.js runs.
+ * Puts the profile's mark and name in a page the shell loads from its own files
+ * (outage.html, setup.html).
  */
-export function renderBrandedOutageHtml({ sourceHtml, appName, glyphSvg }) {
+export function renderBrandedHtml({ sourceHtml, page, appName, glyphSvg }) {
   const safeName = escapeHtml(appName)
-  const markSvg = glyphSvg
+  const markSvg = glyphSvg.trim()
     .replace(/stroke="black"/g, 'stroke="currentColor"')
     .replace(/<svg\b([^>]*)>/, (_whole, attrs) => {
       const cleaned = attrs
@@ -70,10 +70,10 @@ export function renderBrandedOutageHtml({ sourceHtml, appName, glyphSvg }) {
 
   let html = sourceHtml
   if (!html.includes('<title>LangAlpha</title>')) {
-    throw new Error('outage.html no longer contains <title>LangAlpha</title>')
+    throw new Error(`${page} no longer contains <title>LangAlpha</title>`)
   }
   if (!/<svg class="mark"[\s\S]*?<\/svg>/.test(html)) {
-    throw new Error('outage.html no longer contains the inline .mark SVG')
+    throw new Error(`${page} no longer contains the inline .mark SVG`)
   }
   html = html
     .replace('<title>LangAlpha</title>', () => `<title>${safeName}</title>`)
@@ -157,22 +157,25 @@ export async function prepareProfileBuild({ root, env = process.env, feedProblem
     'tray icons',
   )
 
-  const outageSource = path.join(root, 'outage', 'outage.html')
-  const glyphSource = path.join(daltonProfile.profileAssetsDir(profileName), 'glyph.svg')
-  const outageOutDir = daltonProfile.profileOutageDir(profileName, packaging.targetPlatform, { desktopRoot: root })
-  mkdirSync(outageOutDir, { recursive: true })
-  const brandedHtml = renderBrandedOutageHtml({
-    sourceHtml: readFileSync(outageSource, 'utf8'),
-    appName: packaging.appName,
-    glyphSvg: readFileSync(glyphSource, 'utf8'),
-  })
-  writeFileSync(path.join(outageOutDir, 'outage.html'), brandedHtml)
-  const relOutageDir = path.relative(root, outageOutDir).split(path.sep).join('/')
-  replace(
-    /^ {2}- outage\/\*\*\/\*\r?$/m,
-    () => `  - outage/**/*\n  - "!outage/outage.html"\n  - from: ${JSON.stringify(relOutageDir)}\n    to: outage\n    filter:\n      - "outage.html"`,
-    'outage files',
-  )
+  const glyphSvg = readFileSync(path.join(daltonProfile.profileAssetsDir(profileName), 'glyph.svg'), 'utf8')
+  for (const dir of ['outage', 'setup']) {
+    const page = `${dir}.html`
+    const outDir = daltonProfile.profilePageDir(profileName, packaging.targetPlatform, dir, { desktopRoot: root })
+    mkdirSync(outDir, { recursive: true })
+    const brandedHtml = renderBrandedHtml({
+      sourceHtml: readFileSync(path.join(root, dir, page), 'utf8'),
+      page,
+      appName: packaging.appName,
+      glyphSvg,
+    })
+    writeFileSync(path.join(outDir, page), brandedHtml)
+    const relDir = path.relative(root, outDir).split(path.sep).join('/')
+    replace(
+      new RegExp(`^ {2}- ${dir}/\\*\\*/\\*\\r?$`, 'm'),
+      () => `  - ${dir}/**/*\n  - "!${dir}/${page}"\n  - from: ${JSON.stringify(relDir)}\n    to: ${dir}\n    filter:\n      - "${page}"`,
+      `${dir} files`,
+    )
+  }
 
   return {
     profileName,

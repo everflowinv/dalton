@@ -88,7 +88,7 @@ describe('useCustomProviderForm', () => {
 
   // DALTON-HOOK(standalone-core): surface Core format hint on custom provider save without silently advancing
   it('surfaces probeHint and stays on form when Core probe returns a Responses format mismatch hint', async () => {
-    const hint = '网关只支持 Responses 接口，请在提供商设置里打开 Responses 格式';
+    const hint = '当前服务只支持 Responses 格式，请在模型服务商设置中开启该选项。';
     h.updatePreferences.mockClear();
     h.updateApiKeys.mockImplementation(async () => ({}));
     h.probeHint = hint;

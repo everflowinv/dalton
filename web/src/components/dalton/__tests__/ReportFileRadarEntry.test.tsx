@@ -87,7 +87,7 @@ describe('ReportFileRadarEntry', () => {
     expect(container.innerHTML).toBe('');
 
     rerender(<ReportFileRadarEntry content="Nvidia (NVDA) stood out." />);
-    expect(screen.getByRole('button', { name: '加入 Radar（1）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加入雷达档（1）' })).toBeInTheDocument();
   });
 
   it('renders addable (checked), Core/Watch/Radar existing tiers (disabled), and unrecognized (disabled)', async () => {
@@ -107,7 +107,7 @@ describe('ReportFileRadarEntry', () => {
 
     renderWithProviders(<ReportFileRadarEntry content={REPORT} />);
 
-    const trigger = screen.getByRole('button', { name: '加入 Radar（6）' });
+    const trigger = screen.getByRole('button', { name: '加入雷达档（6）' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(previewMock).not.toHaveBeenCalled();
 
@@ -141,7 +141,7 @@ describe('ReportFileRadarEntry', () => {
     // Existing Core / Watch / Radar tiers are all disabled and unchecked
     expect(tencentBox).toBeDisabled();
     expect(tencentBox).not.toBeChecked();
-    expect(within(popover).getByText('已在 Radar')).toBeInTheDocument();
+    expect(within(popover).getByText('已在雷达档')).toBeInTheDocument();
 
     expect(msftBox).toBeDisabled();
     expect(msftBox).not.toBeChecked();
@@ -160,7 +160,7 @@ describe('ReportFileRadarEntry', () => {
     expect(companyName.className).toContain('break-words');
     expect(companyName.className).not.toContain('truncate');
 
-    expect(within(popover).getByRole('button', { name: '加入 Radar（2）' })).toBeEnabled();
+    expect(within(popover).getByRole('button', { name: '加入雷达档（2）' })).toBeEnabled();
   });
 
   it('supports select all / deselect all and disables submit when 0 are selected', async () => {
@@ -179,7 +179,7 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={REPORT} />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（6）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（6）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
@@ -190,7 +190,7 @@ describe('ReportFileRadarEntry', () => {
     fireEvent.click(within(popover).getByRole('button', { name: '全不选' }));
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).not.toBeChecked();
     expect(within(popover).getByRole('checkbox', { name: /AAPL/ })).not.toBeChecked();
-    expect(within(popover).getByRole('button', { name: '加入 Radar（0）' })).toBeDisabled();
+    expect(within(popover).getByRole('button', { name: '加入雷达档（0）' })).toBeDisabled();
 
     // Click Select all -> only addable tickers are checked
     fireEvent.click(within(popover).getByRole('button', { name: '全选' }));
@@ -200,7 +200,7 @@ describe('ReportFileRadarEntry', () => {
     expect(within(popover).getByRole('checkbox', { name: /MSFT/ })).not.toBeChecked();
     expect(within(popover).getByRole('checkbox', { name: /META/ })).not.toBeChecked();
     expect(within(popover).getByRole('checkbox', { name: /FAKE/ })).not.toBeChecked();
-    expect(within(popover).getByRole('button', { name: '加入 Radar（2）' })).toBeEnabled();
+    expect(within(popover).getByRole('button', { name: '加入雷达档（2）' })).toBeEnabled();
   });
 
   it('keeps the entry visible on preview failure, shows failure reason and Retry, and recovers on retry', async () => {
@@ -214,12 +214,12 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={REPORT} />);
-    const trigger = screen.getByRole('button', { name: '加入 Radar（6）' });
+    const trigger = screen.getByRole('button', { name: '加入雷达档（6）' });
     fireEvent.click(trigger);
 
     const errorBox = await screen.findByTestId('report-file-radar-preview-error');
     expect(errorBox).toHaveTextContent('预览失败：Upstream timeout');
-    expect(screen.getByRole('button', { name: '加入 Radar（6）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加入雷达档（6）' })).toBeInTheDocument();
 
     fireEvent.click(within(errorBox).getByRole('button', { name: '重试' }));
     await waitFor(() => expect(screen.getByTestId('report-file-radar-list')).toBeInTheDocument());
@@ -241,16 +241,16 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={REPORT} />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（6）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（6）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
       expect(within(popover).getByTestId('report-file-radar-list')).toBeInTheDocument(),
     );
 
-    expect(screen.getByRole('button', { name: '加入 Radar（6）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加入雷达档（6）' })).toBeInTheDocument();
     expect(within(popover).getByRole('button', { name: '全选' })).toBeDisabled();
-    expect(within(popover).getByRole('button', { name: '加入 Radar（0）' })).toBeDisabled();
+    expect(within(popover).getByRole('button', { name: '加入雷达档（0）' })).toBeDisabled();
   });
 
   it('submits only checked tickers and renders the server outcome inside the popover', async () => {
@@ -282,7 +282,7 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={REPORT} />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（6）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（6）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
@@ -293,7 +293,7 @@ describe('ReportFileRadarEntry', () => {
     fireEvent.click(within(popover).getByRole('checkbox', { name: /AAPL/ }));
     expect(within(popover).getByRole('checkbox', { name: /AAPL/ })).not.toBeChecked();
 
-    fireEvent.click(within(popover).getByRole('button', { name: '加入 Radar（1）' }));
+    fireEvent.click(within(popover).getByRole('button', { name: '加入雷达档（1）' }));
 
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
     expect(previewMock).toHaveBeenLastCalledWith({
@@ -308,7 +308,7 @@ describe('ReportFileRadarEntry', () => {
     });
 
     const result = await within(popover).findByTestId('report-file-radar-result');
-    expect(result).toHaveTextContent('已加入本人雷达档：NVDA');
+    expect(result).toHaveTextContent('已加入我的雷达档：NVDA');
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).toBeDisabled();
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).not.toBeChecked();
   });
@@ -339,7 +339,7 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={simpleReport} />);
-    const trigger = screen.getByRole('button', { name: '加入 Radar（1）' });
+    const trigger = screen.getByRole('button', { name: '加入雷达档（1）' });
 
     fireEvent.click(trigger);
     let popover = await screen.findByTestId('report-file-radar-popover');
@@ -347,11 +347,11 @@ describe('ReportFileRadarEntry', () => {
       expect(within(popover).getByTestId('report-file-radar-list')).toBeInTheDocument(),
     );
 
-    fireEvent.click(within(popover).getByRole('button', { name: '加入 Radar（1）' }));
+    fireEvent.click(within(popover).getByRole('button', { name: '加入雷达档（1）' }));
     await within(popover).findByTestId('report-file-radar-result');
-    expect(within(popover).getByText('已在 Radar')).toBeInTheDocument();
+    expect(within(popover).getByText('已在雷达档')).toBeInTheDocument();
 
-    // Close and reopen: fresh preview says Watch, must show 已在跟踪档 (not stale 已在 Radar)
+    // Close and reopen: fresh preview says Watch, must show 已在跟踪档 (not stale 已在雷达档)
     fireEvent.click(trigger);
     await waitFor(() =>
       expect(screen.queryByTestId('report-file-radar-popover')).not.toBeInTheDocument(),
@@ -362,7 +362,7 @@ describe('ReportFileRadarEntry', () => {
     await waitFor(() =>
       expect(within(popover).getByText('已在跟踪档')).toBeInTheDocument(),
     );
-    expect(within(popover).queryByText('已在 Radar')).not.toBeInTheDocument();
+    expect(within(popover).queryByText('已在雷达档')).not.toBeInTheDocument();
   });
 
   it('automatically re-previews with loading state when content changes while popover is open', async () => {
@@ -384,7 +384,7 @@ describe('ReportFileRadarEntry', () => {
     const { rerender } = renderWithProviders(
       <ReportFileRadarEntry content="# v1\n\nNvidia (NVDA)\n" />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（1）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（1）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
@@ -444,25 +444,25 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={BATCH_REPORT} />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（7）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（7）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
       expect(within(popover).getByTestId('report-file-radar-list')).toBeInTheDocument(),
     );
 
-    const submitBtn = within(popover).getByRole('button', { name: '加入 Radar（7）' });
+    const submitBtn = within(popover).getByRole('button', { name: '加入雷达档（7）' });
     fireEvent.click(submitBtn);
 
     const confirmBox = await within(popover).findByTestId('report-file-radar-confirm');
-    expect(confirmBox).toHaveTextContent('确认将 6 只标的加入本人 Radar？');
+    expect(confirmBox).toHaveTextContent('确认将 6 只标的加入我的雷达档？');
     expect(within(confirmBox).getByRole('button', { name: '取消' })).toHaveFocus();
     // Primary submit button and checkboxes are disabled while confirm bar is open
     expect(submitBtn).toBeDisabled();
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).toBeDisabled();
     expect(mutateMock).not.toHaveBeenCalled();
 
-    fireEvent.click(within(confirmBox).getByRole('button', { name: '确认加入雷达' }));
+    fireEvent.click(within(confirmBox).getByRole('button', { name: '确认加入雷达档' }));
 
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
     expect(mutateMock).toHaveBeenCalledWith({
@@ -472,7 +472,7 @@ describe('ReportFileRadarEntry', () => {
 
     const result = await within(popover).findByTestId('report-file-radar-result');
     expect(result).toHaveTextContent(
-      '已加入本人雷达档：NVDA, AAPL, PLTR, NET, DDOG, SNOW；未找到：GHOST',
+      '已加入我的雷达档：NVDA, AAPL, PLTR, NET, DDOG, SNOW；未找到：GHOST',
     );
   });
 
@@ -590,14 +590,14 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content="Nvidia (NVDA) and Apple (AAPL)." />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（2）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（2）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
       expect(within(popover).getByTestId('report-file-radar-list')).toBeInTheDocument(),
     );
 
-    fireEvent.click(within(popover).getByRole('button', { name: '加入 Radar（2）' }));
+    fireEvent.click(within(popover).getByRole('button', { name: '加入雷达档（2）' }));
 
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
     // Re-preview and mutate ONLY include AAPL — never NVDA or the stale snapshot
@@ -616,9 +616,9 @@ describe('ReportFileRadarEntry', () => {
     expect(within(popover).getByText('已在核心档')).toBeInTheDocument();
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).toBeDisabled();
     expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).not.toBeChecked();
-    expect(within(popover).getByText('已在 Radar')).toBeInTheDocument();
+    expect(within(popover).getByText('已在雷达档')).toBeInTheDocument();
     expect(await within(popover).findByTestId('report-file-radar-result')).toHaveTextContent(
-      '已加入本人雷达档：AAPL；已在观察名单中已跳过：NVDA',
+      '已加入我的雷达档：AAPL；已在关注列表中，已跳过：NVDA',
     );
   });
 
@@ -640,17 +640,17 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content="Nvidia (NVDA)." />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（1）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（1）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
       expect(within(popover).getByRole('checkbox', { name: /NVDA/ })).toBeChecked(),
     );
 
-    fireEvent.click(within(popover).getByRole('button', { name: '加入 Radar（1）' }));
+    fireEvent.click(within(popover).getByRole('button', { name: '加入雷达档（1）' }));
 
     const result = await within(popover).findByTestId('report-file-radar-result');
-    expect(result).toHaveTextContent('已在观察名单中，已跳过：NVDA');
+    expect(result).toHaveTextContent('已在关注列表中，已跳过：NVDA');
     expect(mutateMock).not.toHaveBeenCalled();
     expect(within(popover).queryByTestId('report-file-radar-confirm')).not.toBeInTheDocument();
     expect(within(popover).getByText('已在核心档')).toBeInTheDocument();
@@ -717,20 +717,20 @@ describe('ReportFileRadarEntry', () => {
     );
 
     renderWithProviders(<ReportFileRadarEntry content={eightReport} />);
-    fireEvent.click(screen.getByRole('button', { name: '加入 Radar（8）' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入雷达档（8）' }));
 
     const popover = await screen.findByTestId('report-file-radar-popover');
     await waitFor(() =>
       expect(within(popover).getByTestId('report-file-radar-list')).toBeInTheDocument(),
     );
 
-    fireEvent.click(within(popover).getByRole('button', { name: '加入 Radar（8）' }));
+    fireEvent.click(within(popover).getByRole('button', { name: '加入雷达档（8）' }));
 
     const confirmBox = await within(popover).findByTestId('report-file-radar-confirm');
-    expect(confirmBox).toHaveTextContent('确认将 6 只标的加入本人 Radar？');
+    expect(confirmBox).toHaveTextContent('确认将 6 只标的加入我的雷达档？');
     expect(within(popover).getByText('已在核心档')).toBeInTheDocument();
 
-    fireEvent.click(within(confirmBox).getByRole('button', { name: '确认加入雷达' }));
+    fireEvent.click(within(confirmBox).getByRole('button', { name: '确认加入雷达档' }));
 
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
     expect(mutateMock).toHaveBeenCalledWith({
@@ -740,7 +740,7 @@ describe('ReportFileRadarEntry', () => {
 
     const result = await within(popover).findByTestId('report-file-radar-result');
     expect(result).toHaveTextContent(
-      '已加入本人雷达档：AAPL, PLTR, NET, DDOG, SNOW, AMD；未找到：GHOST；已在观察名单中已跳过：NVDA',
+      '已加入我的雷达档：AAPL, PLTR, NET, DDOG, SNOW, AMD；未找到：GHOST；已在关注列表中，已跳过：NVDA',
     );
   });
 });

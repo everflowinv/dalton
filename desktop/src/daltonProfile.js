@@ -217,8 +217,8 @@ function profileTrayIconsDir(profileName, targetPlatform, { desktopRoot = DESKTO
   return path.join(profileOutputDir(profileName, targetPlatform, { desktopRoot }), 'tray-icons')
 }
 
-function profileOutageDir(profileName, targetPlatform, { desktopRoot = DESKTOP_ROOT } = {}) {
-  return path.join(profileOutputDir(profileName, targetPlatform, { desktopRoot }), 'outage')
+function profilePageDir(profileName, targetPlatform, page, { desktopRoot = DESKTOP_ROOT } = {}) {
+  return path.join(profileOutputDir(profileName, targetPlatform, { desktopRoot }), page)
 }
 
 /**
@@ -255,6 +255,6 @@ module.exports = {
   profileAssetsDir,
   profileOutputDir,
   profileTrayIconsDir,
-  profileOutageDir,
+  profilePageDir,
   readBuildBrandName,
 }

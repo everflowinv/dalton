@@ -39,12 +39,12 @@ _SHORT_CARD: dict[str, Any] = {
 
 
 def test_target_format_errors_name_the_kind_or_list_the_forms() -> None:
-    assert target_format_error("feishu:chat:not_oc") == "非法的飞书群目标格式: 'feishu:chat:not_oc'"
-    assert target_format_error("weixin:user:a b") == "非法的微信私信目标格式: 'weixin:user:a b'"
+    assert target_format_error("feishu:chat:not_oc") == "飞书群的发送目标格式不正确：'feishu:chat:not_oc'"
+    assert target_format_error("weixin:user:a b") == "微信私信的发送目标格式不正确：'weixin:user:a b'"
     forms = " / ".join(TARGET_FORMATS)
     assert target_format_error("feishu:@me") == f"暂不支持该目标格式 'feishu:@me'；仅支持 {forms}"
-    assert target_format_error("slack:x") == f"非法的发送目标格式 'slack:x'；应使用 {forms}"
-    with pytest.raises(rd_svc.ReportDeliveryError, match="非法的 ?Discord 频道目标格式"):
+    assert target_format_error("slack:x") == f"发送目标格式不正确：'slack:x'，应使用 {forms}"
+    with pytest.raises(rd_svc.ReportDeliveryError, match="Discord 频道的发送目标格式不正确"):
         rd_svc.parse_delivery_target("discord:channel:abc")
 
 

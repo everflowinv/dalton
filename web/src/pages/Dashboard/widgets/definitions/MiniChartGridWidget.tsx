@@ -279,7 +279,8 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                   key={cell.symbol}
                   type="button"
                   onClick={() => navigate(`/market?symbol=${encodeURIComponent(cell.symbol)}`)}
-                  className="widget-drag-cancel p-2 rounded-lg border text-left transition-colors border-(--color-border-muted) hover:border-(--color-border-default)"
+                  // DALTON-HOOK(listing-names): allow grid item to shrink so a long name truncates
+                  className="widget-drag-cancel min-w-0 p-2 rounded-lg border text-left transition-colors border-(--color-border-muted) hover:border-(--color-border-default)"
                   style={{
                     backgroundColor: 'var(--color-bg-card)',
                   }}
@@ -287,10 +288,10 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                   {/* DALTON-HOOK(listing-names): a long company name truncates before the move */}
                   <div className="flex items-center justify-between gap-1">
                     <span
-                      className="font-bold text-xs min-w-0 truncate"
+                      className="font-bold text-xs min-w-0 flex-1 truncate"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
-                      <TickerLabel symbol={cell.symbol}><ListingText symbol={cell.symbol} nameOnly /></TickerLabel>
+                      <TickerLabel symbol={cell.symbol} className="flex min-w-0 items-center"><ListingText symbol={cell.symbol} nameOnly /></TickerLabel>
                     </span>
                     <span
                       className="text-[0.6875rem] dashboard-mono shrink-0"

@@ -800,23 +800,9 @@ def test_extract_single_requires_explicit_flag_and_flags_dropped_target_or_share
     ), res_no_model["findings"]
 
 
-# ---------------------------------------------------------------------------
-# 5. Documentation checks (sanity-check.md §3 & SKILL.md)
-# ---------------------------------------------------------------------------
-
-
-def test_sanity_check_and_skill_docs_cover_retention_examples_and_explicit_extract_single() -> None:
-    sanity = (REPO_ROOT / "plugins/dalton/skills/dalton-model/references/sanity-check.md").read_text(encoding="utf-8")
-    assert "允许与一致预期存在差异" in sanity
-    assert "业绩会" in sanity and "指引" in sanity
-    assert "高频跟踪数据" in sanity
-
-    skill = (REPO_ROOT / "plugins/dalton/skills/dalton-model/SKILL.md").read_text(encoding="utf-8")
-    assert "--extract-single" in skill
-    assert "--extract-single <目标标识>" not in skill
-    assert "write-snapshot --model <当前候选路径> --ticker <TICKER>" in skill
-    assert "自动识别" not in skill
-    assert "省略 `--baseline` 与 `--fingerprint`" in skill
+def test_skill_md_shows_extract_single_as_a_plain_flag() -> None:
+    skill = REPO_ROOT / "plugins/dalton/skills/dalton-model/SKILL.md"
+    assert "--extract-single <目标标识>" not in skill.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

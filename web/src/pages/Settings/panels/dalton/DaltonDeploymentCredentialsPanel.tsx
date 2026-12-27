@@ -508,7 +508,7 @@ const CHANNEL_BACKEND_ROWS: readonly FieldRow[] = [
     noteKey: 'settings:dalton.deploymentCredentials.weixinMaxConcurrentAccountsHint',
     channel: {
       on: 'weixin',
-      labelZh: '微信最大并发账号数',
+      labelZh: '微信同时在线账号上限',
       labelEn: 'Weixin Max Concurrent Accounts',
       inputKind: 'text',
     },
@@ -528,7 +528,7 @@ const CHANNEL_GATEWAY_ROWS: readonly FieldRow[] = [
     noteKey: 'settings:dalton.deploymentCredentials.webBaseUrlHint',
     channel: {
       on: 'gateway',
-      labelZh: '网关卡片跳转前端基址',
+      labelZh: '卡片跳转网页地址',
       labelEn: 'Gateway Web Base URL',
       inputKind: 'url',
       requiresRestart: 'gateway_hint',
@@ -4935,7 +4935,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 className="text-xs font-medium text-[var(--color-text-secondary)]"
                               >
                                 {isZh
-                                  ? (embeddingProviderField?.label_zh ?? '向量嵌入服务提供商')
+                                  ? (embeddingProviderField?.label_zh ?? '语义检索服务商')
                                   : (embeddingProviderField?.label_en ?? 'Embedding Provider')}
                               </label>
                               <FieldStatusBadge
@@ -4973,7 +4973,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                               >
                                 {isZh
                                   ? (embeddingDimensionsField?.label_zh ??
-                                    '向量维度大小（1–4000）')
+                                    '向量维度（1–4000）')
                                   : (embeddingDimensionsField?.label_en ??
                                     'Embedding Dimensions (1–4000)')}
                               </label>
@@ -5012,7 +5012,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 className="text-xs font-medium text-[var(--color-text-secondary)]"
                               >
                                 {isZh
-                                  ? (embeddingModelField?.label_zh ?? '向量嵌入模型逻辑名称')
+                                  ? (embeddingModelField?.label_zh ?? '语义检索模型名称')
                                   : (embeddingModelField?.label_en ?? 'Embedding Model Name')}
                               </label>
                               <FieldStatusBadge
@@ -5049,7 +5049,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                               >
                                 {isZh
                                   ? (embeddingApiModelField?.label_zh ??
-                                    '向量嵌入上游 API 模型覆盖名')
+                                    '调用接口时使用的模型名')
                                   : (embeddingApiModelField?.label_en ??
                                     'Embedding API Model Override')}
                               </label>
@@ -5088,7 +5088,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 className="text-xs font-medium text-[var(--color-text-secondary)]"
                               >
                                 {isZh
-                                  ? (embeddingApiKeyField?.label_zh ?? '向量嵌入服务专用 API 密钥')
+                                  ? (embeddingApiKeyField?.label_zh ?? '语义检索专用 API 密钥')
                                   : (embeddingApiKeyField?.label_en ??
                                     'Embedding Dedicated API Key')}
                               </label>
@@ -5134,7 +5134,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 >
                                   {isZh
                                     ? (embeddingConcurrencyField?.label_zh ??
-                                      '向量嵌入单进程最大并发数（1–16）')
+                                      '语义检索同时处理上限（1–16）')
                                     : (embeddingConcurrencyField?.label_en ??
                                       'Embedding Max Concurrency (1–16)')}
                                 </label>
@@ -5174,7 +5174,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 >
                                   {isZh
                                     ? (embeddingTaskDocField?.label_zh ??
-                                      '文档入库向量 task_type 参数')
+                                      '文档入库时的 task_type 参数')
                                     : (embeddingTaskDocField?.label_en ??
                                       'Embedding Document Task Type')}
                                 </label>
@@ -5214,7 +5214,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 >
                                   {isZh
                                     ? (embeddingTaskQueryField?.label_zh ??
-                                      '检索查询向量 task_type 参数')
+                                      '搜索查询时的 task_type 参数')
                                     : (embeddingTaskQueryField?.label_en ??
                                       'Embedding Query Task Type')}
                                 </label>
@@ -5625,7 +5625,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                 <span className="settings-row-label text-xs">
                                   {isZh
                                     ? (whisperAllowNoAuthField?.label_zh ??
-                                      '允许授信自建免鉴权 Whisper 端点')
+                                      '允许免密钥连接自建 Whisper 服务')
                                     : (whisperAllowNoAuthField?.label_en ??
                                       'Allow Unauthenticated Self-Hosted Whisper Endpoint')}
                                 </span>
@@ -5642,7 +5642,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                   ariaLabel={
                                     isZh
                                       ? (whisperAllowNoAuthField?.label_zh ??
-                                        '允许授信自建免鉴权 Whisper 端点')
+                                        '允许免密钥连接自建 Whisper 服务')
                                       : (whisperAllowNoAuthField?.label_en ??
                                         'Allow Unauthenticated Self-Hosted Whisper Endpoint')
                                   }

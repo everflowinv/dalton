@@ -48,15 +48,14 @@ CONTINUED_FROM_KWARG = "continued_from_message_id"
 
 #: Deterministic notices for outlets when business tools ran but final text is empty (§5.3).
 CHANNEL_EMPTY_AFTER_TOOLS_NOTICE = (
-    "已完成工具执行，但未生成最终文字总结；可回复“继续”获取结论，或在工作区查看执行结果。"
+    "相关操作已完成，但未输出文字总结。可回复“继续”获取结论，或到工作区查看结果。"
 )
 CHANNEL_SEND_FAILED_AFTER_TOOLS_NOTICE = (
-    "已完成工具执行，但向当前会话发送结果未成功且未生成文字总结；"
-    "可回复“继续”重发结论，或在工作区查看执行结果。"
+    "相关操作已完成，但未能将结果发到当前对话，也未输出文字总结。可回复“继续”重发结论，或到工作区查看结果。"
 )
-AUTOMATION_EMPTY_AFTER_TOOLS_SUMMARY = "已完成工具步骤执行，未输出文字摘要。"
-AUTOMATION_FILES_ONLY_EXCERPT = "已通过渠道发送附件结果。"
-AUTOMATION_TEXT_DELIVERED_EXCERPT = "已通过渠道发送文字结果。"
+AUTOMATION_EMPTY_AFTER_TOOLS_SUMMARY = "已完成操作，但未输出文字摘要。"
+AUTOMATION_FILES_ONLY_EXCERPT = "附件结果已发送。"
+AUTOMATION_TEXT_DELIVERED_EXCERPT = "文字结果已发送。"
 
 
 @dataclass(frozen=True)

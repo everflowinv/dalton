@@ -10,7 +10,6 @@ This module does not send a report, write broadcast seen, or schedule a job.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import math
@@ -37,12 +36,36 @@ try:
         canonical_record,
     )
     from scripts.dalton.ai_finance.alphaengine_earnings_ai_scan import parse_hkt
+    from scripts.dalton.ai_finance_common import (
+        _atomic_write_fd as _atomic_write,
+        _canonical,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _read_file,
+        _real_dir,
+        _require_root,
+    )
     from scripts.dalton.bridge_subprocess_env import build_nonarchive_subprocess_env
     from scripts.dalton.market_digest_inputs import ChildResult, run_json_command
 except ImportError:
     from ai_finance.ai_finance_daily_validate import validate_records
     from ai_finance.ai_finance_signal_memory import EMBEDDING_DIM, EMBEDDING_MODEL, canonical_record
     from ai_finance.alphaengine_earnings_ai_scan import parse_hkt
+    from ai_finance_common import (
+        _atomic_write_fd as _atomic_write,
+        _canonical,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _read_file,
+        _real_dir,
+        _require_root,
+    )
     from bridge_subprocess_env import build_nonarchive_subprocess_env
     from market_digest_inputs import ChildResult, run_json_command
 
@@ -1692,18 +1715,6 @@ def _ensure_real_dir(path: Path) -> bool:
     return _real_dir(path) is True
 
 
-def _real_dir(path: Path) -> bool | None:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return False
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        return False
-    return True
-
-
 def _read_named(directory: Path, name: str) -> bytes | None:
     if name != Path(name).name or name in {".", ".."}:
         return None
@@ -1723,60 +1734,6 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data
 
 
-def _read_file(path: Path, *, max_bytes: int) -> bytes | None:
-    try:
-        info = path.lstat()
-    except OSError:
-        return None
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            block = os.read(fd, 1024 * 1024)
-            if not block:
-                break
-            total += len(block)
-            if total > max_bytes:
-                return None
-            chunks.append(block)
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
-
-
-def _atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-        os.close(fd)
-        fd = -1
-        os.replace(temporary, path)
-        temporary = ""
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if temporary:
-            with contextlib.suppress(OSError):
-                os.unlink(temporary)
-
-
-def _canonical(document: Mapping[str, Any]) -> bytes:
-    return json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
-
-
-def _encode(payload: Mapping[str, Any]) -> bytes:
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
-
-
 def _error(code: str, **extra: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "ok": False,
@@ -1794,59 +1751,6 @@ def _cancelled(cancelled: threading.Event | None) -> bool:
     return cancelled is not None and cancelled.is_set()
 
 
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str) or len(value) != 10:
-        return None
-    try:
-        parsed = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != value:
-        return None
-    return value
-
-
-def _parse_instant(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value or len(value) > 64 or "/" in value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
-        return None
-    return parsed
-
-
-def _require_root(state_root: Path) -> Path | dict[str, Any]:
-    if not isinstance(state_root, Path) or not state_root.is_absolute():
-        return _error("config_invalid")
-    if any(part in {".openclaw", ".feishu-daily-ai-finance"} for part in state_root.parts):
-        return _error("config_invalid")
-    try:
-        if state_root.is_symlink() or not state_root.is_dir():
-            return _error("config_invalid")
-    except OSError:
-        return _error("config_invalid")
-    return state_root
-
-
 def _batch_thread_lock(batch_id: str) -> threading.Lock:
     with _BATCH_GUARD:
         lock = _BATCH_THREADS.get(batch_id)
@@ -1854,21 +1758,6 @@ def _batch_thread_lock(batch_id: str) -> threading.Lock:
             lock = threading.Lock()
             _BATCH_THREADS[batch_id] = lock
         return lock
-
-
-@contextlib.contextmanager
-def _flock(path: Path, thread_lock: threading.Lock) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        with thread_lock:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 
 @contextlib.contextmanager

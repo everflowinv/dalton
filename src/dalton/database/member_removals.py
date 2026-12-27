@@ -177,15 +177,6 @@ async def get_active_removal_phase_by_email(
             return phase if phase in ACTIVE_BLOCKING_PHASE_SET else None
 
 
-async def has_active_member_removal_by_email(
-    email: str,
-    *,
-    conn: Any = None,
-) -> bool:
-    """Return True iff normalized ``email`` has an active blocking removal row."""
-    return await get_active_removal_phase_by_email(email, conn=conn) is not None
-
-
 async def list_active_removal_identities(
     *,
     conn: Any = None,
@@ -219,57 +210,6 @@ async def list_active_removal_identities(
         if email and phase in ACTIVE_BLOCKING_PHASE_SET:
             emails.add(email)
     return user_ids, emails
-
-
-async def get_active_member_removal(
-    user_id: str,
-    *,
-    conn: Any = None,
-) -> dict[str, Any] | None:
-    """Return the active blocking ``dalton_member_removals`` row for ``user_id``, or None."""
-    uid = str(user_id or "").strip()
-    if not uid:
-        return None
-    async with get_db_connection(conn) as c:
-        async with c.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT
-                    removal_id::text AS removal_id,
-                    target_user_id,
-                    actor_user_id,
-                    mode,
-                    phase,
-                    step,
-                    previous_tier,
-                    email_snapshot,
-                    name_snapshot,
-                    removed_at,
-                    purge_after,
-                    settled_at,
-                    restored_by_user_id,
-                    restored_at,
-                    runtime_stopped,
-                    supabase_synced,
-                    coverage_unbound,
-                    coverage_restored,
-                    attempt_gen,
-                    lease_owner,
-                    lease_expires_at,
-                    attempt_count,
-                    next_retry_at,
-                    last_error,
-                    automation_snapshot,
-                    summary_json,
-                    updated_at
-                FROM dalton_member_removals
-                WHERE target_user_id = %s
-                  AND phase IN ('transferring', 'sealed', 'trashed', 'purging')
-                LIMIT 1
-                """,
-                (uid,),
-            )
-            return _normalize_row(await cur.fetchone())
 
 
 async def list_active_member_removals(

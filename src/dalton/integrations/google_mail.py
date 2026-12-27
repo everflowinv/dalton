@@ -843,16 +843,6 @@ async def get_personal_gmail_token(
     )
 
 
-_default_gmail_personal_mail_client: GmailPersonalMailClientProtocol | None = None
-
-
-def get_gmail_personal_mail_client() -> GmailPersonalMailClientProtocol:
-    global _default_gmail_personal_mail_client
-    if _default_gmail_personal_mail_client is None:
-        _default_gmail_personal_mail_client = GmailPersonalMailClient()
-    return _default_gmail_personal_mail_client
-
-
 __all__ = [
     "GMAIL_API_V1_BASE",
     "GMAIL_PERSONAL_USER_ID",
@@ -863,7 +853,6 @@ __all__ = [
     "decode_mime_header",
     "extract_body_and_links",
     "extract_http_links",
-    "get_gmail_personal_mail_client",
     "get_personal_gmail_token",
     "html_to_plain_text",
     "normalize_gmail_message",

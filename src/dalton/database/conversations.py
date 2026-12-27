@@ -28,39 +28,6 @@ def _format_vector_literal(vec: list[float] | None) -> str | None:
     return "[" + ",".join(f"{float(x):.8f}" for x in vec) + "]"
 
 
-def build_card_search_text(card: dict[str, Any]) -> str:
-    """Build combined `search_text` column for `pg_trgm` GIN keyword search."""
-    parts: list[str] = []
-    for key in ("topic_label", "claim", "quote"):
-        val = str(card.get(key) or "").strip()
-        if val:
-            parts.append(val)
-    for arr_key in ("tickers", "entities", "sectors"):
-        arr = card.get(arr_key) or []
-        if isinstance(arr, list) and arr:
-            parts.append(" ".join(str(x) for x in arr if x))
-    figs = card.get("figures") or []
-    if isinstance(figs, list):
-        for fig in figs:
-            if isinstance(fig, dict):
-                f_str = " ".join(
-                    str(fig.get(k) or "")
-                    for k in ("metric", "value", "unit", "period")
-                    if fig.get(k) is not None
-                ).strip()
-                if f_str:
-                    parts.append(f_str)
-    sp = card.get("speaker")
-    if isinstance(sp, dict) and sp.get("name"):
-        parts.append(str(sp["name"]))
-    uploader = sp.get("uploaded_by") if isinstance(sp, dict) else None
-    if not isinstance(uploader, dict):
-        uploader = card.get("uploaded_by")
-    if isinstance(uploader, dict) and uploader.get("name"):
-        parts.append(str(uploader["name"]))
-    return " | ".join(parts)
-
-
 def _build_search_filter_clauses(
     *,
     tickers: list[str] | None = None,

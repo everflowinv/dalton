@@ -174,7 +174,7 @@ function makeSettingsResponse(
       {
         name: 'DALTON_DISABLED_PROVIDERS',
         section: 'general_policy',
-        label_zh: '全局熔断禁用模型供应商列表',
+        label_zh: '全局停用的模型服务商列表',
         label_en: 'Globally Disabled Model Providers',
         secret: false,
         credential_group: null,
@@ -192,7 +192,7 @@ function makeSettingsResponse(
       {
         name: 'DALTON_ASSIST_FALLBACK_MODEL',
         section: 'general_policy',
-        label_zh: '辅助任务兜底模型列表',
+        label_zh: '辅助任务备用模型列表',
         label_en: 'Assist Task Fallback Models',
         secret: false,
         credential_group: null,

@@ -456,9 +456,6 @@ export class AgentRoutesHandler {
               automationName: autoRun.automation_name,
               finishStatus: autoRun.finish_status ?? "completed",
               finalText: autoRun.final_text,
-              strictDeliverableTextEnabled:
-                autoRun.strict_deliverable_text_enabled ??
-                dbFinishing.strict_deliverable_text_enabled,
               failureNoticeEnabled:
                 autoRun.failure_notice_enabled ??
                 dbFinishing.failure_notice_enabled,
@@ -1403,7 +1400,6 @@ export class AgentRoutesHandler {
               claimed.data.finish_status ??
               "completed") as AgentAutomationRunFinishRequest["status"],
           finalText: body.final_text ?? claimed.data.final_text ?? null,
-          strictDeliverableTextEnabled: claimed.data.strict_deliverable_text_enabled,
           failureNoticeEnabled: claimed.data.failure_notice_enabled === true,
           forceSealNoticeFailure: body.final_attempt === true,
           isRecovery: false,
@@ -1457,7 +1453,6 @@ export class AgentRoutesHandler {
     automationName: string;
     finishStatus: AgentAutomationRunFinishRequest["status"];
     finalText: string | null;
-    strictDeliverableTextEnabled?: boolean;
     failureNoticeEnabled?: boolean;
     recoveryRetryDelayMs?: number;
     fromPeriodicSweeper?: boolean;
@@ -1479,7 +1474,6 @@ export class AgentRoutesHandler {
     automationName: string;
     finishStatus: AgentAutomationRunFinishRequest["status"];
     finalText: string | null;
-    strictDeliverableTextEnabled?: boolean;
     failureNoticeEnabled?: boolean;
     recoveryRetryDelayMs?: number;
     fromPeriodicSweeper?: boolean;
@@ -1628,7 +1622,6 @@ export class AgentRoutesHandler {
       automationName: string;
       finishStatus: AgentAutomationRunFinishRequest["status"];
       finalText: string | null;
-      strictDeliverableTextEnabled?: boolean;
       failureNoticeEnabled?: boolean;
       forceSealNoticeFailure?: boolean;
       isRecovery?: boolean;
@@ -1995,7 +1988,7 @@ export class AgentRoutesHandler {
             continue;
           }
 
-          if (!replayDenied && params.strictDeliverableTextEnabled !== false) {
+          if (!replayDenied) {
             const emptySummaryRes = await this.deliveryService.executeDelivery({
               deliveryKey: `automation:${executionId}:${t.entry}:summary`,
               kind: "automation",

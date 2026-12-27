@@ -88,9 +88,9 @@ from src.server.database.user import (
 logger = logging.getLogger(__name__)
 
 UNAUTHORIZED_GROUP_MESSAGE = "这个群还没有开通报告接收，请联系管理员开通"
-REST_GROUP_TARGET_FORBIDDEN_MESSAGE = "非管理员不能通过 REST 接口设置群发送目标，请在对话里让 Dalton 设置。"
+REST_GROUP_TARGET_FORBIDDEN_MESSAGE = "普通成员不能直接设置群发送目标，请在对话里让 Dalton 帮你设置。"
 MISSING_REPORT_PROFILE_WARNING = (
-    "这个任务目前发不出去：还没有设置发送对象，可以让我用 dalton_report_delivery 设置"
+    "这个任务还没有设置发送对象，目前发不出去。你可以直接让我帮你设置。"
 )
 REPORT_PROFILE_MISSING_NOTIFIED_KEY = "report_profile_missing_notified_at"
 REPORT_PROFILE_MISSING_NOTICE_KEY = "report_profile_missing_notice"
@@ -100,17 +100,16 @@ MISSING_NOTICE_STALE_PENDING_S = 300
 ADMIN_NOTIFY_COALESCE_WINDOW_S = 600
 REPORT_DELIVERY_CONFIRMATION_TTL_S = 300
 CONFIRMATION_REQUIRED_MESSAGE = (
-    "配置群/频道目标或非本人私信目标必须先经用户真实确认，请通过确认卡片确认后再提交。"
+    "发送给群、频道或其他人之前需要你先确认，请在确认卡片中点击确认。"
 )
 REST_NON_INTERACTIVE_CONFIRM_REFUSED_MESSAGE = (
-    "非交互令牌（computer / oauth / pat）不可直接配置群/频道目标或非本人私信目标，请在网页端确认或在对话中由本人确认。"
+    "不能自动设置群、频道或他人的接收目标，请在网页端或对话中由本人确认。"
 )
 CONFIRMATION_INVALID_MESSAGE = (
-    "一次性确认凭据无效、已过期、已使用或与当前提交目标不一致，请重新确认后再提交。"
+    "确认已失效或与当前选择的发送目标不一致，请重新确认。"
 )
 PASSWORDLESS_OSS_CONFIRM_REFUSED_MESSAGE = (
-    "当前为免密 OSS 部署模式，缺少可验证的网页登录会话，拒绝签发或批准定时报告外发确认；"
-    "请管理员先启用登录认证（DALTON_AUTH_MODE=local 或 supabase）后再操作。"
+    "当前未开启账号登录，无法确认定时报告的对外发送。请管理员先开启登录认证后再试。"
 )
 
 _GROUP_CHECK_CONCURRENCY = 4
@@ -568,22 +567,6 @@ async def list_caller_dm_identities(
             }
         )
     return result
-
-
-def default_failure_targets_for_identities(
-    identities: Sequence[Mapping[str, Any]],
-) -> list[str]:
-    """Choose the default ``failure_targets`` from bound identities.
-
-    ``parse_report_profile`` accepts only ``discord:user:<digits>`` in ``failure_targets``.
-    When no Discord identity is bound, return ``[]``.
-    """
-    for item in identities:
-        if str(item.get("platform") or "").strip().lower() == "discord":
-            target = str(item.get("target") or "").strip()
-            if target.startswith("discord:user:"):
-                return [target]
-    return []
 
 
 async def list_authorized_group_bindings(
@@ -1331,6 +1314,7 @@ async def notify_owner_missing_report_profile_once(
     automation_id: str,
     automation_name: str | None = None,
     execution_id: str | None = None,
+    profile_error: str | None = None,
     conn: Any = None,
     resolve_targets_fn: Callable[[str], Awaitable[list[str]]] | None = None,
     list_dm_identities_fn: Callable[[str], Awaitable[list[dict[str, Any]]]] | None = None,
@@ -1393,9 +1377,12 @@ async def notify_owner_missing_report_profile_once(
         return False, "no_dm_targets"
 
     task_label = str(automation_name or "").strip() or automation_id
+    reason_text = (
+        "发送设置有误" if profile_error == "profile_invalid" else "还没设置接收对象"
+    )
     lines = [
-        f"定时任务「{task_label}」({automation_id}) 本次执行被拒：尚未配置有效的发送对象（report_profile）。",
-        "你可以直接对 Dalton 说“帮我配置这个任务的报告发送对象”，由 Dalton 通过 dalton_report_delivery 设置（最多提醒 3 次）。",
+        f"自动化「{task_label}」（{automation_id}）已运行，但报告没有发出：{reason_text}。",
+        "请在「自动化」页面打开该任务的编辑页修改发送设置，或直接对研究总监说“帮我设置这个任务的发送对象”（最多提醒 3 次）。",
     ]
     if execution_id:
         lines.append(f"execution_id: {execution_id}")
@@ -1407,7 +1394,7 @@ async def notify_owner_missing_report_profile_once(
             "source": "report_delivery_missing_profile_notice",
             "user_id": cleaned_uid,
             "targets": dm_targets,
-            "title": "定时报告缺少发送配置",
+            "title": "报告没有发出",
             "text": "\n".join(lines),
             "automation_id": automation_id,
             "execution_id": execution_id,
@@ -1479,6 +1466,7 @@ async def handle_missing_report_profile_rejection(
                     return False
                 eff_owner = str(row.get("user_id") or eff_owner).strip()
                 eff_name = row.get("name") or eff_name
+                profile_err_kind = err
                 claimed_attempt = await claim_missing_report_profile_notice(cur, row)
 
     if claimed_attempt is None:
@@ -1492,6 +1480,7 @@ async def handle_missing_report_profile_rejection(
             automation_id=cleaned_aid,
             automation_name=eff_name,
             execution_id=execution_id,
+            profile_error=profile_err_kind,
             resolve_targets_fn=resolve_targets_fn,
             list_dm_identities_fn=list_dm_identities_fn,
             gateway_send_fn=gateway_send_fn,
@@ -1527,7 +1516,7 @@ async def _load_automation_for_actor(
 
     if caller_tier != "admin":
         raise ReportDeliveryError(
-            "未找到该定时任务，或你不是该任务的属主（仅任务属主本人或管理员可修改）",
+            "未找到该定时任务，或你没有修改权限（仅任务创建者或管理员可修改）。",
             code="forbidden_or_not_found",
         )
 
@@ -2033,13 +2022,13 @@ def check_verifiable_web_login_session(
     from src.server.auth import owner_requests
 
     if principal is None or raw_request is None:
-        return False, "仅允许可验证的网页登录会话签发或批准定时报告外发确认。"
+        return False, "请在已登录的网页端确认定时报告的发送设置。"
     auth_kind = str(getattr(principal, "auth", "") or "").strip().lower()
     if auth_kind != "session":
-        return False, "仅允许网页登录会话通过确认卡片签发或批准定时报告外发确认。"
+        return False, "请在已登录的网页端通过确认卡片完成确认。"
     headers = getattr(raw_request, "headers", None)
     if headers is None:
-        return False, "缺少有效请求头，无法验证网页登录会话。"
+        return False, "无法验证当前登录状态，请刷新网页后重试。"
     if str(headers.get("x-service-token") or "").strip():
         return False, "服务令牌不可签发或批准定时报告外发确认。"
 
@@ -2110,7 +2099,7 @@ def verify_report_delivery_interrupt_resume(
             status_code=403,
             detail={
                 "code": "confirm_token_mismatch",
-                "message": "确认凭据无效或与待确认外发目标不一致，请重新确认。",
+                "message": "确认已失效或与当前发送目标不一致，请重新确认。",
             },
         )
 
@@ -2501,7 +2490,7 @@ async def check_target_for_sender(
             )
         if caller_tier == "admin" and canonical not in (ctx.caller_dm_set | ctx.owner_dm_set):
             raise ReportDeliveryError(
-                f"私信目标 {canonical} 未绑定在调用者或任务属主的账号下。",
+                f"私信目标 {canonical} 未绑定在你的账号或任务创建者的账号下。",
                 code="dm_not_bound",
             )
         if canonical not in ctx.caller_dm_set:
@@ -2536,7 +2525,7 @@ async def check_target_for_sender(
                 )
                 if not ok_ws:
                     raise ReportDeliveryError(
-                        f"任务属主对群 {binding['chat_name']} 绑定的工作区没有写权限。",
+                        f"任务创建者对群 {binding['chat_name']} 绑定的工作区没有编辑权限。",
                         code="workspace_forbidden",
                     )
 
@@ -3659,7 +3648,7 @@ async def evaluate_route_warning_best_effort(
                 aid_str,
                 exc_info=True,
             )
-        return f"已写入 report_profile，但路由状态检查失败（{type(exc).__name__}），请稍后核对通知资格。"
+        return "已保存发送设置，但暂时无法检查通知状态，请稍后核对。"
 
 
 @dataclass(frozen=True)
@@ -3737,7 +3726,7 @@ async def prepare_rest_report_profile_write(
         and expected_config_version != row_cv
     ):
         raise ReportDeliveryError(
-            "确认期间任务配置版本已变更，请刷新后重新确认。",
+            "确认期间任务配置已被修改，请刷新页面后重新确认。",
             code="conflict",
         )
     return RestReportProfileWritePlan(
@@ -3967,7 +3956,7 @@ async def set_report_delivery_config(
     current_cv = _coerce_config_version(auto.get("config_version"))
     if expected_config_version is not None and current_cv != expected_config_version:
         raise ReportDeliveryError(
-            "确认期间任务配置已变更（可能发生并发修改），请重新发起。",
+            "确认期间任务配置已被其他人修改，请重新发起。",
             code="conflict",
         )
 
@@ -4080,12 +4069,12 @@ async def set_report_delivery_config(
                     )
             except AutomationVersionConflictError as exc:
                 raise ReportDeliveryError(
-                    "更新任务 metadata 失败（可能发生并发修改，请重试）",
+                    "保存任务设置失败（可能正在被同时修改），请重试。",
                     code="conflict",
                 ) from exc
             if updated is None:
                 raise ReportDeliveryError(
-                    "更新任务 metadata 失败（可能发生并发修改，请重试）",
+                    "保存任务设置失败（可能正在被同时修改），请重试。",
                     code="conflict",
                 )
 
@@ -4172,7 +4161,7 @@ async def set_report_delivery_config(
         master_enabled = allowed_now = None
         skip_reason = "route_warning_unavailable"
         missing_from_route = []
-        route_warning = f"已保存发送配置，但路由状态检查失败（{type(exc).__name__}），请稍后核对通知资格。"
+        route_warning = "已保存发送设置，但暂时无法检查通知状态，请稍后核对。"
 
     return {
         "ok": True,
@@ -4203,8 +4192,8 @@ async def set_report_delivery_config(
         ),
         "master_switch_warning": (
             None
-            if master_enabled
-            else "属主的推送总开关目前关闭（请在 设置 → 模型 开启推送总开关），开启后报告才会实际发出。"
+            if master_enabled is not False
+            else "任务创建者的推送总开关目前没有打开，请到「设置 → 消息与渠道」打开后，报告才会发出。"
         ),
     }
 
@@ -4267,12 +4256,12 @@ async def clear_report_delivery_config(
                     )
             except AutomationVersionConflictError as exc:
                 raise ReportDeliveryError(
-                    "清除任务 metadata 失败（可能发生并发修改，请重试）",
+                    "清除任务设置失败（可能正在被同时修改），请重试。",
                     code="conflict",
                 ) from exc
             if updated is None:
                 raise ReportDeliveryError(
-                    "清除任务 metadata 失败（可能发生并发修改，请重试）",
+                    "清除任务设置失败（可能正在被同时修改），请重试。",
                     code="conflict",
                 )
 

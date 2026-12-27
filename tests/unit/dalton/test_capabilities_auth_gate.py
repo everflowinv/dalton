@@ -1201,12 +1201,10 @@ class TestB1AndB6OwnerHeaderAndEnvContracts:
             ("/api/v1/threads/tid-b6-1/messages/replay", auth_hdrs),
         ]
 
-    def test_b6_does_not_assert_stale_oss_default_on_init_env(self) -> None:
+    def test_b6_restore_and_upgrade_pass_owner_secret(self) -> None:
         b6_src = (
             REPO_ROOT / "tests" / "standalone" / "checks" / "b6_tls_backup_upgrade.py"
         ).read_text(encoding="utf-8")
-        assert 'assert cur_env_map.get("DALTON_AUTH_MODE") == "local"' in b6_src
-        assert 'assert cur_env_map.get("DALTON_AUTH_MODE") == "oss"' not in b6_src
         assert '_lib.OWNER_SECRET_ENV_KEY: restore_owner_secret' in b6_src
         assert '_lib.OWNER_SECRET_ENV_KEY: upgrade_owner_secret' in b6_src
 

@@ -44,6 +44,7 @@ from psycopg.rows import dict_row
 from src.dalton.auth.dispatch import (
     _normalize_origin_str,
     _scope_headers_map,
+    get_trusted_app_origins,
     is_trusted_oss_local_owner,
 )
 from src.dalton.settings import (
@@ -52,7 +53,6 @@ from src.dalton.settings import (
     get_dalton_auth_mode,
     get_dalton_chat_upload_signing_secret,
     get_dalton_media_signing_secret,
-    get_dalton_trusted_app_origins,
     get_internal_service_token,
     get_jwt_signing_secret,
     get_storage_object_acl_env_mode,
@@ -1018,27 +1018,6 @@ def _sha256_hex(val: str) -> str:
     return hashlib.sha256(val.encode("utf-8")).hexdigest()
 
 
-def get_trusted_app_origins() -> frozenset[str]:
-    """Build exact ``scheme://host[:port]`` set of trusted primary app origins."""
-    from src.config import env
-    from src.config.settings import get_allowed_origins
-
-    origins: set[str] = set()
-    for candidate in (
-        getattr(env, "PUBLIC_APP_URL", ""),
-        getattr(env, "SERVER_BASE_URL", ""),
-        *(get_allowed_origins() or ()),
-        *get_dalton_trusted_app_origins(),
-    ):
-        cand = str(candidate or "").strip()
-        if not cand or "*" in cand:
-            continue
-        norm = _normalize_origin_str(cand)
-        if norm:
-            origins.add(norm)
-    return frozenset(origins)
-
-
 def _request_own_origin(request: Request) -> str | None:
     headers = _scope_headers_map(request.scope)
     host = headers.get("host", "").strip()
@@ -1856,32 +1835,6 @@ def _collect_thread_media_registry(
                 )
 
     return registry
-
-
-def _extract_registered_query_attachment_keys_and_ids(
-    queries: Iterable[Mapping[str, Any]],
-) -> tuple[set[str], set[str], set[str]]:
-    """Return ``(normalized_keys, attachment_ids, upload_ids)`` from persisted query metadata."""
-    reg = _collect_thread_media_registry("", owner_id="__any__", queries=queries)
-    return reg.attachment_keys, reg.attachment_ids, set(reg.upload_id_owners)
-
-
-async def _load_thread_query_metadata_rows(thread_id: str) -> list[dict[str, Any]]:
-    """Load persisted ``conversation_queries`` metadata for ``thread_id``."""
-    from src.server.database.pool import get_db_connection
-
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT metadata
-                FROM conversation_queries
-                WHERE conversation_thread_id = %s::uuid
-                  AND metadata IS NOT NULL
-                """,
-                (str(thread_id),),
-            )
-            return [dict(r) for r in await cur.fetchall()]
 
 
 async def _load_thread_media_registry_from_db(

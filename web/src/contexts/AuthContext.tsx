@@ -15,6 +15,7 @@ import { composerDraftsClearer } from '../lib/composerDrafts';
 import { detectedTimezone } from '@/lib/deviceTimezone';
 import { revokeAllConnectedApps } from '@/api/connectedApps';
 import { toast } from '@/components/ui/use-toast'; // DALTON-HOOK(dalton-auth): notify when /auth/sync returns 403
+import i18n from '@/i18n'; // DALTON-HOOK(dalton-auth): localize 403 toast
 
 import type {
   AuthError,
@@ -224,7 +225,7 @@ function SupabaseAuthProvider({
         if (isDaltonAuth && res.status === 403) {
           toast({
             variant: 'destructive',
-            title: '该账号无权访问',
+            title: i18n.t('auth.errors.accessDenied'),
           });
           await sb.auth.signOut();
           queryClient.clear();

@@ -41,7 +41,7 @@ OVERLAY_SCRIPT = (
 )
 SEED_SCRIPT = REPO_ROOT / "scripts" / "dalton" / "seed_openclaw_data.sh"
 T26_JOB_KEY = "us-topbottom-dm-v23"
-EXPECTED_DISCORD_TARGET = "user:1134818575211839498"
+EXPECTED_DISCORD_TARGET = "user:100000000000000001"
 SKILL_CLI_REL_PATHS: dict[str, str] = {
     "us-bottom-monitor": "skills/us-bottom-monitor/scripts/us_bottom_monitor_cli.py",
     "us-top-monitor": "skills/us-top-monitor/scripts/us_top_monitor_cli.py",

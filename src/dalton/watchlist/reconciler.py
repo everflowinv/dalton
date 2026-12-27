@@ -1265,8 +1265,6 @@ class TierPolicyReconciler:
                         "company_results": company_results,
                         "job": None,
                     }
-            import inspect as _inspect
-
             yaml_lease_lost = False
 
             async def _verify_yaml_lease(lock_conn: Any = None) -> bool:
@@ -1285,36 +1283,23 @@ class TierPolicyReconciler:
                     yaml_lease_lost = True
                 return held
 
-            sync_kwargs: dict[str, Any] = {}
-            backend_resolve_failed = False
-            try:
-                _sync_params = _inspect.signature(sync_user_coverage_to_home).parameters
-                _has_var_kw = any(
-                    p.kind == _inspect.Parameter.VAR_KEYWORD for p in _sync_params.values()
-                )
-                if "roster_revision" in _sync_params or _has_var_kw:
-                    sync_kwargs["roster_revision"] = job_roster_revision
-                if claim_token is not None and ("lease_check" in _sync_params or _has_var_kw):
-                    sync_kwargs["lease_check"] = _verify_yaml_lease
-                if "backend" in _sync_params or _has_var_kw:
-                    from src.dalton.coverage import service as coverage_svc
+            from src.dalton.coverage import service as coverage_svc
 
-                    # Pre-resolve Home sandbox backend BEFORE entering sync_user_coverage_to_home's
-                    # YAML advisory lock so pool max_size=1 never deadlocks on a second checkout.
-                    if sync_user_coverage_to_home is coverage_svc.sync_user_coverage_to_home:
-                        try:
-                            sync_kwargs["backend"] = await coverage_svc._resolve_home_sandbox_backend(
-                                uid
-                            )
-                        except Exception as exc:
-                            logger.info(
-                                "[WATCHLIST_RECONCILE] skipped or failed resolving Home backend for user=%s: %s",
-                                uid,
-                                exc,
-                            )
-                            backend_resolve_failed = True
-            except (TypeError, ValueError):
-                sync_kwargs["roster_revision"] = job_roster_revision
+            sync_kwargs: dict[str, Any] = {"roster_revision": job_roster_revision}
+            if claim_token is not None:
+                sync_kwargs["lease_check"] = _verify_yaml_lease
+            backend_resolve_failed = False
+            # Pre-resolve Home sandbox backend BEFORE entering sync_user_coverage_to_home's
+            # YAML advisory lock so pool max_size=1 never deadlocks on a second checkout.
+            try:
+                sync_kwargs["backend"] = await coverage_svc._resolve_home_sandbox_backend(uid)
+            except Exception as exc:
+                logger.info(
+                    "[WATCHLIST_RECONCILE] skipped or failed resolving Home backend for user=%s: %s",
+                    uid,
+                    exc,
+                )
+                backend_resolve_failed = True
             synced = (
                 False
                 if backend_resolve_failed

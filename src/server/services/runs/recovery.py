@@ -186,6 +186,11 @@ class RecoveryScanner:
         # conditional on there being open runs to recover.
         await self.heal_task_chains()
 
+        # DALTON-HOOK(channel-card-recovery): reconcile stale channel action tokens and resumes each scan
+        from src.dalton.channel_action_tokens import run_channel_card_recovery_scan
+
+        await run_channel_card_recovery_scan()
+
         # Same reasoning for billing settle: a terminal row whose settle stamp
         # never landed sits unnoticed precisely when nothing is running. But
         # it is two unbounded UPDATEs over both hot run tables, fired by every

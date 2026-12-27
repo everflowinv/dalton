@@ -78,7 +78,7 @@ def _build_confirm_card_payload(
         "snapshot_id": snapshot.get("snapshot_id"),
         "owner_user_id": str(snapshot.get("owner_user_id") or user_id),
         "raw_action": str(snapshot.get("raw_action") or raw_action),
-        "name": str(snapshot.get("card_title") or "确认修改个人观察名单"),
+        "name": str(snapshot.get("card_title") or "确认修改个人关注列表"),
         "description": str(snapshot.get("card_description") or ""),
         "expected_roster_hash": snapshot.get("expected_roster_hash"),
         "expected_policy_versions": dict(snapshot.get("expected_policy_versions") or {}),
@@ -149,7 +149,7 @@ def build_coverage_tools(*, role: str = "chief_of_staff") -> list[BaseTool]:
             )
         if is_company_system_user(user_id):
             return error_command(
-                "个人观察名单仅限用户本人读写。",
+                "个人关注列表仅限用户本人读写。",
                 tool_call_id,
                 ok=False,
                 code="company_system_forbidden",

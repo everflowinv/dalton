@@ -23,7 +23,6 @@ import fcntl
 import importlib.util
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -59,59 +58,6 @@ from src.dalton.tools import ingest_tools as ingest_tools_mod
 from src.dalton.tools import wiki_tools as wiki_tools_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _snapshot_working_tree_repo(tmp_path: Path) -> Path:
-    """Return REPO_ROOT if clean, else a temp git repo snapshotting HEAD + working-tree changes."""
-    status = subprocess.run(
-        ["git", "status", "--porcelain"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    if not status.strip():
-        return REPO_ROOT
-
-    snap = tmp_path / "working-tree-repo"
-    snap.mkdir()
-    archive = subprocess.Popen(
-        ["git", "archive", "--format=tar", "HEAD"],
-        cwd=str(REPO_ROOT),
-        stdout=subprocess.PIPE,
-    )
-    try:
-        subprocess.run(["tar", "-xf", "-", "-C", str(snap)], stdin=archive.stdout, check=True)
-    finally:
-        if archive.stdout is not None:
-            archive.stdout.close()
-        assert archive.wait() == 0
-
-    for line in status.splitlines():
-        if len(line) < 4:
-            continue
-        xy = line[:2]
-        rel = line[3:].strip().strip('"')
-        if " -> " in rel:
-            old_rel, rel = rel.split(" -> ", 1)
-            old_dst = snap / old_rel
-            if old_dst.exists() or old_dst.is_symlink():
-                old_dst.unlink()
-        src = REPO_ROOT / rel
-        dst = snap / rel
-        if "D" in xy and not src.exists():
-            if dst.exists() or dst.is_symlink():
-                dst.unlink()
-        elif src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-
-    subprocess.run(["git", "init", "-q"], cwd=str(snap), check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(snap), check=True)
-    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(snap), check=True)
-    subprocess.run(["git", "add", "-A", "-f"], cwd=str(snap), check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "working-tree-snapshot"], cwd=str(snap), check=True)
-    return snap
 
 
 def _load_module_from_path(name: str, path: Path) -> Any:
@@ -2978,11 +2924,13 @@ async def test_r6_core_isolation_error_copy_sec_yfinance_and_default_core_health
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("core_release_package")
 @pytest.mark.asyncio
 async def test_r7_wiki_pause_writes_shared_dotenv_interpolation_host_allowlist_and_core_isolation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    core_release_exporter,
 ) -> None:
     """Items #1 (API), #3, #4: pause-writes admin API, shared .env variable interpolation parity,
     host env allowlist with warnings, Core /healthz & package_release.sh & commercial lock gating."""
@@ -3203,23 +3151,9 @@ async def test_r7_wiki_pause_writes_shared_dotenv_interpolation_host_allowlist_a
     exclusions_src = (REPO_ROOT / "scripts" / "standalone" / "release_exclusions.py").read_text(encoding="utf-8")
     assert '"docs-site/src/content/docs/everflow"' in exclusions_src
     # Run package_release.sh against current repo working tree (or HEAD when clean) to verify exported dir
-    source_repo = _snapshot_working_tree_repo(tmp_path)
-    pkg_out = tmp_path / "core_release_export"
-    pkg_res = subprocess.run(
-        [
-            "bash",
-            str(REPO_ROOT / "scripts" / "standalone" / "package_release.sh"),
-            "--repo",
-            str(source_repo),
-            "--ref",
-            "HEAD",
-            "--output",
-            str(pkg_out),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    pkg = core_release_exporter("working_tree")
+    pkg_out = pkg.export_dir
+    pkg_res = pkg.proc
     assert pkg_res.returncode == 0, f"package_release stderr:\n{pkg_res.stderr}"
     assert not (pkg_out / "docs-site" / "src" / "content" / "docs" / "everflow").exists()
     assert (pkg_out / "docs-site" / "astro.config.mjs").is_file()
@@ -3386,10 +3320,12 @@ async def test_r7_raw_byte_attachment_secrets_unified_host_url_sec_strict_json_a
 
 
 
+@pytest.mark.xdist_group("core_release_package")
 @pytest.mark.asyncio
 async def test_r8_wiki_pause_lease_owner_ttl_dotenv_disabled_feishu_pkg_and_sec_nat(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    core_release_exporter,
 ) -> None:
     """r8 closing checks:
     1. Pause lease ownership (409 on foreign pause/resume) and TTL auto-expiry;
@@ -3522,23 +3458,9 @@ async def test_r8_wiki_pause_lease_owner_ttl_dotenv_disabled_feishu_pkg_and_sec_
         assert r_unblocked.status_code == 200 and r_unblocked.json()["ok"] is True
 
     # 2. r8 #3: Core release package excludes deliver-to-feishu.mdx & everflow/ AND b3_skills_prompts_ui check passes
-    source_repo = _snapshot_working_tree_repo(tmp_path)
-    pkg_out = tmp_path / "core_release_r8"
-    pkg_res = subprocess.run(
-        [
-            "bash",
-            str(REPO_ROOT / "scripts" / "standalone" / "package_release.sh"),
-            "--repo",
-            str(source_repo),
-            "--ref",
-            "HEAD",
-            "--output",
-            str(pkg_out),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    pkg = core_release_exporter("working_tree")
+    pkg_out = pkg.export_dir
+    pkg_res = pkg.proc
     assert pkg_res.returncode == 0, pkg_res.stderr
     assert not (pkg_out / "docs-site" / "src" / "content" / "docs" / "everflow").exists()
     assert not (pkg_out / "docs-site" / "src" / "content" / "docs" / "explore" / "deliver-to-feishu.mdx").exists()
@@ -5485,9 +5407,10 @@ async def test_r5_as_of_inherited_when_status_json_missing_but_rejected_on_misma
     run_dir = ".agents/threads/abcdef12/workflows/wf-r5"
     args = json.dumps({"as_of": "2026-11-20"})
 
-    # status.json never written: explicit run keeps its as_of.
+    # status.json never written: explicit run keeps its args.json (with as_of).
     backend = _R5FilesBackend({f"{run_dir}/args.json": args})
-    assert await cdt._run_args_as_of(backend, "topic-research", "wf-r5", thread_id) == "2026-11-20"
+    loaded = await cdt._load_run_args(backend, "topic-research", "wf-r5", thread_id)
+    assert isinstance(loaded, dict) and loaded.get("as_of") == "2026-11-20"
     # The strict loader used for the internal-memory skip still refuses it.
     doc, _ = await cdt._load_run_args_with_dir(backend, "topic-research", "wf-r5", thread_id)
     assert doc is None
@@ -5499,7 +5422,7 @@ async def test_r5_as_of_inherited_when_status_json_missing_but_rejected_on_misma
             f"{run_dir}/status.json": json.dumps({"name": "other-workflow", "run_id": "wf-r5"}),
         }
     )
-    assert await cdt._run_args_as_of(backend, "topic-research", "wf-r5", thread_id) is None
+    assert await cdt._load_run_args(backend, "topic-research", "wf-r5", thread_id) is None
 
 
 def test_wiki_and_sales_notes_dry_run_preview_zero_server_side_writes(tmp_path: Path) -> None:

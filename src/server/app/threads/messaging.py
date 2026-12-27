@@ -3,7 +3,8 @@
 import json
 from dataclasses import dataclass
 from functools import partial  # DALTON-HOOK(multi-sender)
-from typing import Annotated, Any, Literal, Optional  # DALTON-HOOK(colleague-dispatch): typing for foreign-thread dispatch helpers
+from typing import Annotated, Literal, Optional
+from typing import Any  # DALTON-HOOK(colleague-dispatch): typing for foreign-thread dispatch helpers
 from uuid import UUID, uuid4
 
 import asyncio
@@ -36,13 +37,9 @@ from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
 from src.server.services.prompt_suggestion import store as prompt_suggestion_store
-# DALTON-HOOK(colleague-dispatch): retain Access, turn_access and thread_access for foreign-thread write authorization
-from src.server.services.shared_workspaces.access import (
-    Access,
-    ThreadWatch,
-    thread_access,
-    turn_access,
-)
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
+# DALTON-HOOK(colleague-dispatch): retain Access for foreign-thread write authorization
+from src.server.services.shared_workspaces.access import Access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
 from src.server.database.shared_workspaces import is_holder

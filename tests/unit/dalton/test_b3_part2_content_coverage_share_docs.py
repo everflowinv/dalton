@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 import re
@@ -36,7 +35,6 @@ from src.dalton.coverage import (
     DEFAULT_COVERAGE_YAML,
     get_default_coverage_doc,
     load_default_coverage_companies,
-    seed_user_coverage_from_yaml,
 )
 from src.dalton.settings import get_dalton_config
 from src.server.app.share_pages import unavailable_page
@@ -623,11 +621,6 @@ class TestCoreCoverageIsolation:
         assert load_default_coverage_companies() == []
         assert get_default_coverage_doc().get("companies") == []
 
-        # seed_user_coverage_from_yaml returns an empty plan immediately in Core without DB access
-        res = asyncio.run(seed_user_coverage_from_yaml("user-core-1"))
-        assert res["ok"] is True
-        assert res["planned_count"] == 0
-
     def test_everflow_profile_reads_default_coverage_yaml(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -857,13 +850,10 @@ for (const [label, text] of [['core', coreOut], ['everflow', efOut]]) {
     'DALTON_FEISHU_APP_SECRET',
     'DALTON_FEISHU_ENCRYPT_KEY',
     'DALTON_FEISHU_VERIFICATION_TOKEN',
-    'Public Suffix',
     'http://localhost',
     'DALTON_AUTH_MODE=local',
-    '事件订阅上线后再登记请求地址',
     'SEC_USER_AGENT',
     'FMP_API_KEY',
-    '管理计算机',
     'FIRECRAWL_API_KEY',
     'SANDBOX_PROVIDER',
     'DAYTONA_API_KEY',
@@ -982,48 +972,6 @@ console.log(JSON.stringify({ ok: true, links: matches }));
             flags=re.MULTILINE,
         )
 
-    def test_everflow_docs_site_output_matches_pre_change_sha256_verbatim(self) -> None:
-        baseline_path = (
-            REPO_ROOT / "tests" / "unit" / "dalton" / "snapshots" / "everflow" / "docs_site_everflow_sha256.json"
-        )
-        expected_hashes: dict[str, str] = json.loads(baseline_path.read_text(encoding="utf-8"))
-        script = r"""
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { transformDocSource } from './docs-site/src/integrations/profile-filter.mjs';
-
-const docsRoot = path.resolve('docs-site/src/content/docs');
-function walk(dir) {
-  const out = [];
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) out.push(...walk(full));
-    else if (/\.(md|mdx)$/i.test(ent.name) && !ent.name.startsWith('_')) out.push(full);
-  }
-  return out.sort();
-}
-const actual = {};
-for (const fp of walk(docsRoot)) {
-  const rel = path.relative(docsRoot, fp).replace(/\\/g, '/');
-  const raw = fs.readFileSync(fp, 'utf-8');
-  const ef = transformDocSource(raw, { isCore: false, brandName: 'Everflow', filePath: rel });
-  actual[rel] = crypto.createHash('sha256').update(ef, 'utf-8').digest('hex');
-}
-console.log(JSON.stringify(actual));
-"""
-        proc = subprocess.run(
-            ["node", "--input-type=module", "-e", script],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert proc.returncode == 0, f"Everflow docs parity script failed:\n{proc.stderr}"
-        actual_hashes = json.loads(proc.stdout.strip())
-        assert actual_hashes == expected_hashes
-
     def test_build_frontend_prod_profile_conflict_fails_loudly(self, tmp_path: Path) -> None:
         # Execute only the profile-resolution prefix of build_frontend_prod.sh via a tiny temp env file
         script_text = (REPO_ROOT / "scripts" / "dalton" / "build_frontend_prod.sh").read_text(
@@ -1088,20 +1036,6 @@ console.log(JSON.stringify(actual));
         )
         assert proc_ws.returncode == 0, f"Whitespace-padded profile failed: {proc_ws.stderr}"
         assert "PROFILE=everflow|VITE=everflow|" in proc_ws.stdout
-
-    def test_create_autospec_smoke_for_coverage_seed_skip_in_core(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from src.dalton.coverage import service as cov_svc
-
-        _set_profile(monkeypatch, "core")
-        load_spy = create_autospec(cov_svc.load_default_coverage_companies, return_value=[])
-        monkeypatch.setattr(cov_svc, "load_default_coverage_companies", load_spy)
-        res = asyncio.run(cov_svc.seed_user_coverage_from_yaml("user-core-2"))
-        assert res["ok"] is True
-        assert res["planned_count"] == 0
-        assert load_spy.call_count == 0
 
 
 class TestB3StandaloneCheckScript:

@@ -75,6 +75,8 @@ AUDIT_EXEMPT_FILES = {
     # uv 0.6.17 (`uvx --from "uv==0.6.17" uv lock`) so the upstream format
     # (revision 2, upload_time) is kept and the diff is only Dalton's packages.
     "uv.lock",
+    # DALTON-HOOK(dependency-security): security bumps ahead of upstream; same reason
+    "web/pnpm-lock.yaml",
     # The fork replaces the whole README (marked once at its top, DALTON-HOOK(docs-readme)),
     # so every edit is Dalton's and a per-hunk marker would only be noise.
     "README.md",

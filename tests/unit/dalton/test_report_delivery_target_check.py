@@ -221,7 +221,7 @@ async def test_feishu_sender_group_checks(monkeypatch: pytest.MonkeyPatch) -> No
     _fns(monkeypatch, is_member=False, member_err=None)
     assert await FEISHU_SENDER.check_group_sender("", target) == GroupSenderDenial(
         code="feishu_not_bound",
-        message="你尚未绑定飞书账号（open_id），无法核对飞书群成员资格。",
+        message="你尚未绑定飞书账号，无法核对是否在该飞书群内。",
     )
     assert await FEISHU_SENDER.check_group_sender(
         "ou_example_own_user", target

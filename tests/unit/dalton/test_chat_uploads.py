@@ -365,37 +365,6 @@ class InMemoryChatUploadLedger:
             row["updated_at"] = now
             return dict(row)
 
-    async def mark_used(
-        self,
-        upload_id: str,
-        *,
-        user_id: str,
-        workspace_id: str,
-        now: datetime | None = None,
-    ) -> dict[str, Any] | None:
-        eff_now = now or datetime.now(timezone.utc)
-        async with self._lock:
-            row = self.rows.get(upload_id)
-            if (
-                not row
-                or row["user_id"] != user_id
-                or row["workspace_id"] != workspace_id
-                or row["state"] != "ready"
-                or row["cleaned_at"] is not None
-            ):
-                return None
-            if (
-                row["used_at"] is None
-                and (row["expires_at"] is None or row["expires_at"] <= eff_now)
-                and not self._has_live_claim(row, eff_now)
-            ):
-                return None
-            row["used_at"] = row["used_at"] or eff_now
-            row["expires_at"] = None
-            row["pending_claims"] = self._pruned_claims(row, eff_now)
-            row["updated_at"] = eff_now
-            return dict(row)
-
     async def claim_provisional_batch(
         self,
         upload_ids: Sequence[str],
@@ -882,7 +851,6 @@ def upload_env(monkeypatch: pytest.MonkeyPatch):
         "mark_failed",
         "abort_upload",
         "reopen_terminal_cleanup",
-        "mark_used",
         "claim_provisional_batch",
         "confirm_provisional_claims",
         "release_provisional_claims",
@@ -4715,10 +4683,22 @@ async def test_target_lock_inode_stability_and_multiprocess_flock_coordination(
         "PYTHONPATH": f"{src_dir}:{repo_root}:{os.path.join(repo_root, 'libs', 'chartkit')}:{os.path.join(repo_root, 'libs', 'market-protocol')}",
     }
 
+    rt_path = str(
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "harness"
+        / "core"
+        / "sandbox"
+        / "wsfiles_transfer_runtime.py"
+    )
     direct_worker_code = (
-        "import json, os, sys\n"
-        "from harness.core.sandbox import wsfiles_transfer_runtime as rt\n"
-        "tmp_p, final_p, item_json, out_p = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]\n"
+        "import importlib.util, json, sys\n"
+        "rt_path, tmp_p, final_p, item_json, out_p = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]\n"
+        "spec = importlib.util.spec_from_file_location('wsfiles_transfer_runtime', rt_path)\n"
+        "assert spec is not None and spec.loader is not None\n"
+        "rt = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = rt\n"
+        "spec.loader.exec_module(rt)\n"
         "item = json.loads(item_json)\n"
         "res = rt._place(tmp_p, final_p, item, 200)\n"
         "with open(out_p, 'w', encoding='utf-8') as f:\n"
@@ -4787,6 +4767,7 @@ async def test_target_lock_inode_stability_and_multiprocess_flock_coordination(
                         sys.executable,
                         "-c",
                         direct_worker_code,
+                        rt_path,
                         stage_p,
                         target_abs,
                         json.dumps(item),
@@ -4898,6 +4879,8 @@ async def test_target_lock_inode_stability_and_multiprocess_flock_coordination(
             assert del_entered_ns >= a_release_ns > a_cs_Active_ns
 
             # 7. While Delete holds LOCK_EX, overlapping Restore Attempt C starts and blocks on LOCK_EX
+            open_ready_c = mode_dir / "open_ready_c.flag"
+            open_resume_c = mode_dir / "open_resume_c.flag"
             grant_ready_c = mode_dir / "grant_ready_c.flag"
             proc_c, stage_c = _spawn_publish(
                 "c",
@@ -4906,10 +4889,17 @@ async def test_target_lock_inode_stability_and_multiprocess_flock_coordination(
                 sha_1,
                 grant_c,
                 lock_1,
-                {"WSFILES_TEST_PAUSE_AFTER_GRANT_CHECK": f"{grant_ready_c}:{grant_resume_a}"},
+                {
+                    "WSFILES_TEST_PAUSE_AFTER_LOCK_OPEN": f"{open_ready_c}:{open_resume_c}",
+                    "WSFILES_TEST_PAUSE_AFTER_GRANT_CHECK": f"{grant_ready_c}:{grant_resume_a}",
+                },
             )
+            open_info_c = await _wait_for_flag(open_ready_c)
+            assert int(open_info_c.split(":")[1]) == initial_lock_ino
+            open_resume_c.write_text("go", encoding="utf-8")
             await asyncio.sleep(0.08)
             assert proc_c.poll() is None, "Restore C did not block on Delete's LOCK_EX!"
+            assert not grant_ready_c.exists(), "Restore C entered critical section while Delete held LOCK_EX!"
 
             # Release Delete: it revokes grant_c and unlinks abs_1 (which A had just published)
             del_in_lock_resume.write_text("go", encoding="utf-8")

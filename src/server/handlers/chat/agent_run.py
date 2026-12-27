@@ -956,7 +956,7 @@ async def astream_agent_workflow(
                                 detail={
                                     "type": "dalton_budget_unavailable",
                                     "message": admission.message
-                                    or "无人值守现金保底额度预留失败，请稍后重试。",
+                                    or "按量计费保底额度检查失败，请稍后重试。",
                                 },
                             )
                         _pending_ucash["verdict"] = admission.verdict
@@ -1211,6 +1211,7 @@ async def astream_agent_workflow(
                     subject_id=identity.recorded_as,
                     model_name=_ucash_selected_model,
                     task_label=_ucash_task_label,
+                    notice_kind=_fb_meta.get("notice_kind") if isinstance(_fb_meta, dict) else None,
                     thread_id=thread_id,
                     run_id=run_id,
                 ),

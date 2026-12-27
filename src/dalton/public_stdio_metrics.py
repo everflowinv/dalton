@@ -29,8 +29,6 @@ def resolve_public_stdio_metrics_path(path: Path | str | None = None) -> Path | 
     raw_path = os.environ.get("DALTON_PUBLIC_STDIO_METRICS_FILE", "").strip()
     if raw_path:
         return Path(raw_path).expanduser()
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return None
     repo_var = Path(__file__).resolve().parents[2] / "var" / "dalton"
     if not repo_var.is_dir():
         return None
@@ -129,51 +127,6 @@ def _apply_sample(
                 str(error_code or "business_error").strip() or "business_error"
             )
     bucket["last_sample_at"] = ts_iso
-
-
-def ensure_public_stdio_metrics_file(
-    path: Path | str | None = None,
-    *,
-    now: datetime | None = None,
-) -> Path | None:
-    """Atomically initialize an empty v2 zero-baseline metrics file if it does not exist yet.
-
-    Never overwrites an existing file (valid or unreadable) so historical counters are preserved
-    and read-failure recovery keeps establishing a baseline without backfilling pre-window traffic.
-    """
-    target = resolve_public_stdio_metrics_path(path)
-    if target is None:
-        return None
-    ts = (now or datetime.now(UTC)).astimezone(UTC)
-    ts_iso = ts.isoformat()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = target.with_name(f"{target.name}.lock")
-    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    with lock_path.open("a+", encoding="utf-8") as lock_fh:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
-        try:
-            if target.exists():
-                return target
-            doc: dict[str, Any] = {
-                "schema_version": 2,
-                "series_id": f"stdio-{uuid.uuid4().hex[:12]}",
-                "created_at": ts_iso,
-                "updated_at": ts_iso,
-                "sources": {},
-                "probes": {},
-            }
-            rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-            tmp_path.write_text(rendered, encoding="utf-8")
-            os.chmod(tmp_path, 0o644)
-            os.replace(tmp_path, target)
-            return target
-        finally:
-            try:
-                if tmp_path.exists():
-                    tmp_path.unlink()
-            except OSError:
-                pass
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
 
 
 def record_public_stdio_call(
@@ -385,7 +338,6 @@ def load_public_stdio_metrics_document(
 
 __all__ = [
     "PUBLIC_STDIO_SOURCES",
-    "ensure_public_stdio_metrics_file",
     "load_public_stdio_metrics_document",
     "record_public_stdio_call",
     "record_public_stdio_direct_call",

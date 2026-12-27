@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
@@ -2283,12 +2284,22 @@ def test_image_worker_mcp_auth_and_transport_error_halts_preserves_attempts_and_
             research_image_ingest.mcp("download_document", {"doc_id": job["payload"]["doc_id"]})
             return []
 
-        def failing_urlopen(_req: Any, timeout: int = 35, _factory: Any = exc_factory) -> Any:
+        def failing_open(_req: Any, timeout: int = 35, _factory: Any = exc_factory) -> Any:
             _ = timeout
             raise _factory()
 
+        proxy_handlers: list[urllib.request.ProxyHandler] = []
+        fake_opener = create_autospec(urllib.request.OpenerDirector, instance=True)
+        fake_opener.open.side_effect = failing_open
+
+        def fake_build_opener(*handlers: Any) -> Any:
+            for h in handlers:
+                if isinstance(h, urllib.request.ProxyHandler):
+                    proxy_handlers.append(h)
+            return fake_opener
+
         monkeypatch.setattr(research_image_ingest, "discover", fake_discover)
-        monkeypatch.setattr(research_image_ingest.urllib.request, "urlopen", failing_urlopen)
+        monkeypatch.setattr(research_image_ingest.urllib.request, "build_opener", fake_build_opener)
 
         img_store = research_images.ImageStore(root=case_root, code_root=CODE_ROOT)
         alerts: list[dict[str, Any]] = []
@@ -2306,6 +2317,7 @@ def test_image_worker_mcp_auth_and_transport_error_halts_preserves_attempts_and_
             ),
         )
         # Worker stopped after the 1st job and returned whitelisted error code
+        assert proxy_handlers and all(h.proxies == {} for h in proxy_handlers)
         assert len(attempted_docs) == 1
         assert res["image_drain"]["ok"] is False
         assert res["image_drain"]["error"] == expected_code

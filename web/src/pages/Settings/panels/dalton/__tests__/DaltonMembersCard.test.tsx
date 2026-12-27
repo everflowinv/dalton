@@ -294,7 +294,7 @@ describe('DaltonMembersCard', () => {
           data: {
             detail: {
               code: 'credential_holder',
-              message: '当前成员是团队凭据持有人，请先转移凭据持有人身份后再调整档位。',
+              message: '当前成员是团队密钥持有人，请先转移密钥持有人身份后再调整档位。',
             },
           },
         }),

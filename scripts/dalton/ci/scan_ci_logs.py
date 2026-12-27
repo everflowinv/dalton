@@ -386,13 +386,6 @@ def _decode_scannable_bytes(path: Path, raw: bytes) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def _read_scannable_text(path: Path) -> str | None:
-    if _is_skipped_file_type(path):
-        return None
-    raw = path.read_bytes()
-    return _decode_scannable_bytes(path, raw)
-
-
 def _safe_stage_relpath(display_name: str, index: int) -> Path:
     parts = [p for p in Path(display_name).parts if p not in ("", ".", "..", "/")]
     if not parts:

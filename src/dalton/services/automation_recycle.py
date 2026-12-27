@@ -1056,7 +1056,7 @@ async def _resolve_rollback_pinned_thread(
     if meta is None:
         return (
             None,
-            "历史快照中的固定线程已删除，本次回退已清空固定线程，后续运行将按线程策略解析新线程。",
+            "原绑定的对话已删除，恢复历史版本时已清除该绑定，后续运行会自动使用新对话。",
         )
     meta_ws = str(meta.get("workspace_id") or "").strip().lower()
     target_ws = str(workspace_id).lower() if workspace_id is not None else ""
@@ -1065,7 +1065,7 @@ async def _resolve_rollback_pinned_thread(
     if not target_ws or meta_ws != target_ws or not target_owner or meta_owner != target_owner:
         return (
             None,
-            "历史快照中的固定线程已变更工作区或归属用户，本次回退已清空固定线程，后续运行将按线程策略解析新线程。",
+            "原绑定的对话已变更工作区或所有者，恢复历史版本时已清除该绑定，后续运行会自动使用新对话。",
         )
     return candidate_thread_id, None
 
@@ -1275,7 +1275,7 @@ async def rollback_automation(
                     if await get_user_tier(actor_user_id) != "admin":
                         raise HTTPException(
                             status_code=403,
-                            detail="仅管理员可回退公司公共任务的推送设置",
+                            detail="只有管理员可以恢复公司公共任务的推送设置。",
                         )
             if not company:
                 from src.dalton.notify.delivery_mutex import (

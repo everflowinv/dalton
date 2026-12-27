@@ -250,12 +250,6 @@ def load_jepq_state(state_path: Path) -> dict[str, str] | None:
     }
 
 
-def load_jepq_light(state_path: Path) -> str | None:
-    """读取上一次记录的 JEPQ 灯色；文件缺失或损坏时返回 None。"""
-    state = load_jepq_state(state_path)
-    return state["light"] if state else None
-
-
 def save_jepq_light(state_path: Path, light: str, asof: str = "") -> None:
     """原子写回最新灯色与 asof，仅在卡片成功生成后调用。"""
     if light not in JEPQ_VALID_LIGHTS:

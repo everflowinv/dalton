@@ -138,13 +138,13 @@ _TWO_PART_STABLE_PREFIXES: frozenset[str] = frozenset(
 
 _REASON_LABELS_ZH: dict[str, str] = {
     "usage_limit": "模型使用额度已达上限",
-    "claude_plan": "Claude 订阅计划额度已用尽",
-    "plan_limit": "订阅模型配额已用尽",
-    "subscription_quota_exhausted": "订阅模型配额已耗尽",
-    "oauth_auth_unavailable": "订阅模型授权已失效，需要重新登录授权",
-    "provider_auth": "模型服务商认证被拒绝，请检查凭据",
-    "server_error": "服务端或上游模型临时异常",
-    "interrupted": "执行因服务重启中断",
+    "claude_plan": "Claude 订阅额度已用完",
+    "plan_limit": "订阅模型额度已用完",
+    "subscription_quota_exhausted": "订阅模型额度已用完",
+    "oauth_auth_unavailable": "订阅模型授权已失效，请重新登录。",
+    "provider_auth": "模型服务商验证失败，请检查账号连接或密钥。",
+    "server_error": "系统或模型服务暂时异常",
+    "interrupted": "服务重启，任务已中断",
     "timeout": "执行超时",
 }
 

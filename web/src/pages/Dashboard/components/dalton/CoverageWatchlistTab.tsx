@@ -354,18 +354,20 @@ export function CoverageWatchlistRowItem({
       onClick={() => navigate(`/market?symbol=${encodeURIComponent(item.symbol)}`)}
     >
       <td className="term-fill term-code term-strong dash-attach-cell">
-        <TickerLabel symbol={item.symbol}>
-          <ListingText symbol={item.symbol} name={item.name} />
-        </TickerLabel>
-        <span
-          className="ml-1.5 text-[10px] font-normal px-1 py-0.5 rounded"
-          style={{
-            backgroundColor: 'var(--color-bg-elevated)',
-            color: 'var(--color-text-tertiary)',
-          }}
-        >
-          {t(COVERAGE_TIER_LABEL_KEY[item.tier])}
-        </span>
+        <div className="flex min-w-0 items-center">
+          <TickerLabel symbol={item.symbol} className="flex min-w-0 items-center">
+            <ListingText symbol={item.symbol} name={item.name} nameOnly />
+          </TickerLabel>
+          <span
+            className="ml-1.5 shrink-0 whitespace-nowrap text-[10px] font-normal px-1 py-0.5 rounded"
+            style={{
+              backgroundColor: 'var(--color-bg-elevated)',
+              color: 'var(--color-text-tertiary)',
+            }}
+          >
+            {t(COVERAGE_TIER_LABEL_KEY[item.tier])}
+          </span>
+        </div>
         {attach}
       </td>
       <td className="term-num">

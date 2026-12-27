@@ -84,7 +84,7 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
       return (
         <span key={column.key} className="quote-list-sym">
           <span className="quote-list-logo"><TickerLogo symbol={row.symbol} /></span>
-          <span className="quote-list-ticker"><ListingText symbol={row.symbol} /></span>{/* DALTON-HOOK(listing-names) */}
+          <span className="quote-list-ticker min-w-0"><ListingText symbol={row.symbol} nameOnly /></span>{/* DALTON-HOOK(listing-names) */}
         </span>
       );
     }

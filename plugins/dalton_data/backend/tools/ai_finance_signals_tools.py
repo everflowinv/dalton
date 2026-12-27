@@ -14,9 +14,8 @@ import json
 import logging
 import math
 import re
-import uuid
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -28,6 +27,16 @@ from plugins.dalton_data.backend.database.ai_finance import (
     authorize_ai_finance_execution,
 )
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
+from plugins.dalton_data.backend.tools.ai_finance_common import (
+    _TOKEN,
+    _canonical_identity,
+    _canonical_uuid,
+    _iso_date,
+    _pathlike,
+    _read_capped_128k as _read_capped,
+    _refuse,
+    _token,
+)
 from scripts.dalton.ai_finance_signals import (
     DEFAULT_WINDOW_LIMIT,
     MAX_WINDOW_DAYS,
@@ -51,9 +60,7 @@ _HTTP_TIMEOUT_SAVE_S = 60.0
 _HTTP_TIMEOUT_WINDOW_S = 30.0
 _HTTP_TIMEOUT_STATS_S = 90.0
 _HTTP_TIMEOUT_INGEST_S = 960.0
-_MAX_HOST_RESPONSE_BYTES = 128 * 1024
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _EMBEDDING_EXCEPTIONS = frozenset({
     "RuntimeError",
     "HTTPError",
@@ -637,60 +644,6 @@ def _host_failure(payload: Mapping[str, Any] | None, *, expected_profile: str) -
     return json.dumps(body, ensure_ascii=False)
 
 
-def _canonical_identity(identity: Mapping[str, str]) -> dict[str, str] | None:
-    cleaned: dict[str, str] = {}
-    for key in (
-        "user_id",
-        "workspace_id",
-        "thread_id",
-        "run_id",
-        "turn_origin_automation_id",
-        "automation_execution_id",
-    ):
-        value = _canonical_uuid(identity.get(key))
-        if value is None:
-            return None
-        cleaned[key] = value
-    return cleaned
-
-
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 10 or text != value:
-        return None
-    try:
-        parsed = datetime.strptime(text, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != text:
-        return None
-    return text
-
-
-def _token(value: object) -> str | None:
-    if isinstance(value, str) and _TOKEN.fullmatch(value):
-        return value
-    return None
-
-
 def _safe_text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -701,16 +654,6 @@ def _safe_text(value: object) -> str | None:
     if any(needle in folded for needle in ("secret", "token", "api_key", "gemini_api")):
         return None
     return text
-
-
-def _pathlike(value: str) -> bool:
-    folded = value.lower()
-    if value.startswith(("/", "~", "\\")) or "\\" in value or "file:" in folded:
-        return True
-    return any(
-        needle in folded
-        for needle in ("/users/", "/home/", "/var/", "/tmp/", "/private/", "/opt/")
-    )
 
 
 async def _post_json(
@@ -745,29 +688,6 @@ async def _post_json(
     if not isinstance(data, dict):
         return status, None
     return status, data
-
-
-async def _read_capped(resp: httpx.Response) -> bytes | None:
-    declared = resp.headers.get("content-length")
-    if declared is not None:
-        try:
-            size = int(declared)
-        except ValueError:
-            return None
-        if size < 0 or size > _MAX_HOST_RESPONSE_BYTES:
-            return None
-    buf = bytearray()
-    async for chunk in resp.aiter_bytes():
-        if not chunk:
-            continue
-        if len(buf) + len(chunk) > _MAX_HOST_RESPONSE_BYTES:
-            return None
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def _refuse(code: str, error: str) -> str:
-    return json.dumps({"ok": False, "code": code, "error": error}, ensure_ascii=False)
 
 
 __all__ = ["create_ai_finance_signals_tools"]

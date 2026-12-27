@@ -65,7 +65,6 @@ from src.dalton.llm.complete import dalton_complete
 from src.dalton.coverage.locked_recheck import (
     WORKSPACE_COMPANY_TICKER_CONFIG_KEY,
     is_dedup_excluded_workspace,
-    row_is_historical_duplicate,
     row_is_home_stand_in,
 )
 from src.dalton import settings as dalton_settings_mod
@@ -506,16 +505,6 @@ def _row_is_home_stand_in(
     config_key: str = "config",
 ) -> bool:
     return row_is_home_stand_in(row, config_key=config_key)
-
-
-def _row_is_stand_in_or_historical(
-    row: Mapping[str, Any],
-    *,
-    config_key: str = "config",
-) -> bool:
-    return row_is_home_stand_in(row, config_key=config_key) or row_is_historical_duplicate(
-        row, config_key=config_key
-    )
 
 
 def _is_excluded_workspace(
@@ -1138,15 +1127,6 @@ def _parse_llm_payload(
         raw_s_kind, raw_s_conf, raw_s_ticker, raw_s_display
     )
     return ranked, suggestion
-
-
-def _parse_llm_matches(
-    comp: Any,
-    batch_by_id: Mapping[str, _CandidateEntry],
-) -> list[tuple[_CandidateEntry, str, str]]:
-    """Parse structured LLM output and filter confidence & IDs."""
-    matches, _ = _parse_llm_payload(comp, batch_by_id)
-    return matches
 
 
 async def _run_batch_with_fallback(

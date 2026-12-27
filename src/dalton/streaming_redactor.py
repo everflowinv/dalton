@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import heapq
 import re
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 
 from src.server.utils.secret_redactor import MIN_REDACT_SECRET_LEN, get_redactor
 
@@ -308,18 +308,6 @@ class StreamingSecretRedactor:
         self._covered_prefix = 0
         return self._process(buf, covered=covered, final=True)
 
-    async def redact_stream(
-        self, chunks: AsyncIterator[bytes]
-    ) -> AsyncIterator[bytes]:
-        """Yield redacted byte chunks from an async byte iterator."""
-        async for chunk in chunks:
-            out = self.feed(chunk)
-            if out:
-                yield out
-        tail = self.flush()
-        if tail:
-            yield tail
-
     def _collect_merged_spans(
         self, buf: bytes, *, covered: int
     ) -> list[tuple[int, int, bytes, str | None]]:
@@ -537,14 +525,3 @@ class StreamingSecretRedactor:
         self._tail = buf[hold_start:]
         self._covered_prefix = 0
         return b"".join(out)
-
-
-async def redact_stream(
-    chunks: AsyncIterator[bytes],
-    *,
-    vault_secrets: Mapping[str, str] | None = None,
-) -> AsyncIterator[bytes]:
-    """Convenience wrapper applying :class:`StreamingSecretRedactor` to ``chunks``."""
-    redactor = StreamingSecretRedactor(vault_secrets=vault_secrets)
-    async for out in redactor.redact_stream(chunks):
-        yield out

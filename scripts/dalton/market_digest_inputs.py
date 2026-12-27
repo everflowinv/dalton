@@ -1859,17 +1859,6 @@ def _covering_attempt(state_root: Path, period: str, started: str) -> dict[str, 
     return None
 
 
-def _feishu_attempt_has_live_digest(attempt: Mapping[str, Any]) -> bool:
-    """Return True iff ``attempt`` has a ``still_running`` digest child whose PID is still alive."""
-    digest_obj = attempt.get("digest")
-    if not isinstance(digest_obj, Mapping) or not digest_obj.get("still_running"):
-        return False
-    pid = digest_obj.get("pid")
-    if isinstance(pid, int):
-        return _pid_alive(pid)
-    return True
-
-
 def _reconcile_running_digests(
     state_root: Path,
     period: str,

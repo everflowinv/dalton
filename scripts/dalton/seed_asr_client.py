@@ -178,13 +178,6 @@ def build_asr_subprocess_env(
     return env
 
 
-def has_asr_credentials_in_env(
-    env: Mapping[str, str] | None = None,
-) -> bool:
-    """Return True if `env` contains any stripped ASR, TOS, Feishu, gateway, or broker variable."""
-    return _bridge_subprocess_env.has_asr_credentials_in_env(env)
-
-
 def strip_asr_credentials_from_env(
     env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:

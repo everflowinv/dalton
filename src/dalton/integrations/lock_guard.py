@@ -9,9 +9,9 @@ Usage:
 - Wrap every PG advisory lock acquisition with ``track_advisory_lock(name, key)``.
 - Call ``assert_no_advisory_lock_held(operation)`` right before external HTTP calls
   (both in concrete ``httpx`` clients and at service call sites before Protocol calls).
-- Enabled automatically under pytest (``PYTEST_CURRENT_TEST``), via
-  ``DALTON_INTEGRATION_LOCK_HTTP_GUARD=1``, or programmatically via
-  ``advisory_lock_http_guard(True)`` / ``set_advisory_lock_http_guard(True)``.
+- Enabled via ``DALTON_INTEGRATION_LOCK_HTTP_GUARD=1`` (set by test
+  ``conftest.py``), or programmatically via ``advisory_lock_http_guard(True)`` /
+  ``set_advisory_lock_http_guard(True)``.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def is_advisory_lock_http_guard_enabled() -> bool:
         return True
     if env_flag in ("0", "false", "no", "off"):
         return False
-    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    return False
 
 
 @contextmanager

@@ -68,33 +68,6 @@ def _insert_wb_element_in_schema_order(wb_root: Any, elem: Any) -> None:
     wb_root.append(elem)
 
 
-def restore_preserved_calcpr(package: Any) -> None:
-    """Restore ``xl/workbook.xml`` ``<calcPr>`` to its pre-insert ``fullCalcOnLoad`` state."""
-    orig_bytes = package.original.get("xl/workbook.xml")
-    if not orig_bytes:
-        return
-    orig_root = etree.fromstring(orig_bytes, _XML)
-    orig_calc = orig_root.find(f"{{{_SML}}}calcPr")
-
-    cur_wb = package.workbook
-    cur_calc = cur_wb.find(f"{{{_SML}}}calcPr")
-    if orig_calc is None:
-        if cur_calc is not None:
-            cur_wb.remove(cur_calc)
-        return
-
-    if cur_calc is None:
-        cur_calc = etree.Element(f"{{{_SML}}}calcPr")
-        _insert_wb_element_in_schema_order(cur_wb, cur_calc)
-
-    orig_full = orig_calc.get("fullCalcOnLoad")
-    if orig_full is None:
-        if "fullCalcOnLoad" in cur_calc.attrib:
-            del cur_calc.attrib["fullCalcOnLoad"]
-    else:
-        cur_calc.set("fullCalcOnLoad", orig_full)
-
-
 def execute_preserve_calcpr(insert_mod: Any, argv: list[str]) -> dict[str, Any]:
     """Run ``insert.py:execute`` while preserving the original workbook's ``<calcPr>``."""
     clean_argv = [a for a in argv if a != "--preserve-calcpr"]
@@ -1710,21 +1683,6 @@ def _extract_donor_cells(
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Read full cell cache & formula metadata ``{sheet: {COORD: {...}}}`` from donor OOXML."""
     return extract_raw_xml_cell_states(donor_path)
-
-
-def _extract_donor_cache(
-    donor_path: Path,
-) -> dict[str, dict[str, tuple[str | None, str | None]]]:
-    """Read ``{sheet: {COORD: (t_attr, v_text)}}`` for all cells with ``<v>`` in donor."""
-    full = _extract_donor_cells(donor_path)
-    out: dict[str, dict[str, tuple[str | None, str | None]]] = {}
-    for sh, cmap in full.items():
-        out[sh] = {
-            ref: (meta["t"], meta["v"])
-            for ref, meta in cmap.items()
-            if meta["has_v"] and meta["v"] is not None
-        }
-    return out
 
 
 def _apply_cached_value(cell_el: Any, t: str | None, text: str) -> None:

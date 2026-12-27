@@ -220,7 +220,7 @@
       "uploading": "上传中",
       "uploadFailed": "上传失败",
       "retryUpload": "重试",
-      "inFlightDraftRestored": "上次发送可能已被受理，发送前请先确认对话里是否已经有这条消息。",
+      "inFlightDraftRestored": "上次可能已经发出，重发前请先确认对话里是否已有这条消息。",
       "draftAttachmentsRestored": "草稿不保留附件，重新发送前请重新添加。",
       "inFlightDraftRestore": "放回输入框",
       "inFlightDraftDiscard": "丢弃",
@@ -327,6 +327,8 @@
     "errorLinkAddApiKey": "添加 API 密钥",
     "errorLinkChooseModel": "选择模型",
     "modelRequired": "请先选择一个用于对话的模型，你还没有设置默认模型。",
+    "resumeVerificationUnavailable": "暂时无法确认这一轮的模型设置，请稍后重试。",
+    "catalogRouteChanged": "这一轮中断期间团队的模型设置已更新，请重新发送消息。",
     "errorUpstreamHeadlineModel": "{{model}} 返回错误",
     "errorUpstreamHeadlineModelStatus": "{{model}} 返回错误 ({{status}})",
     "errorAttemptedModels": "还尝试了：",
@@ -488,7 +490,7 @@
       "sentMessages_other": "{{sender}} 发来 {{count}} 条消息",
       "messagesFromAgents_other": "{{agents}} 个 Agent 发来 {{count}} 条消息",
       "stoppedRunning": "已停止运行",
-      "reportedBackUnfinished": "已回报，后台仍有未完成工作"
+      "reportedBackUnfinished": "已汇报，后台仍有未完成的工作"
     },
     "messageSlip": {
       "to": "发给 {{title}} 的消息",
@@ -649,8 +651,8 @@
       "summaryCouldntStart": "{{count}} 位未能启动",
       "alwaysApprove": "始终允许",
       "alwaysApproveHint": "这次及以后交给分析师的任务都不再询问，可在设置中关闭。",
-      "summaryUnfinished": "{{count}} 位已回报但后台未完成",
-      "finishedUnfinished": "已回报，后台仍有未完成工作"
+      "summaryUnfinished": "{{count}} 位已汇报，后台仍在处理",
+      "finishedUnfinished": "已汇报，后台仍有未完成的工作"
     },
     "wakeups": {
       "chipShort_one": "{{time}}",
@@ -933,16 +935,16 @@
       "createdStatus": "已创建工作区",
       "declined": "已取消创建工作区",
       "alwaysApprove": "始终允许",
-      "alwaysApproveHint": "这次及以后在云端电脑创建工作区都不再询问，可在设置中关闭。",
+      "alwaysApproveHint": "这次及以后在云端计算机创建工作区都不再询问，可在设置中关闭。",
       "creating": "创建中...",
       "createdOnComputer": "已在 {{computer}} 创建工作区：{{name}}",
-      "targetComputer": "目标电脑：{{computer}}",
-      "newCloudComputer": "新建托管云端电脑",
+      "targetComputer": "目标计算机：{{computer}}",
+      "newCloudComputer": "新建云端计算机",
       "scopeChanged": "情况已变化，请重新发起",
       "failed": "创建工作区失败",
       "failedWithReason": "创建工作区失败：{{reason}}",
       "duplicateExists": "已有相似的工作区：{{duplicate}}，可直接使用它，不必重复创建。",
-      "duplicateUnknown": "无法确认是否已有同名或同 ticker 的工作区。"
+      "duplicateUnknown": "无法确认是否已有同名或相同股票代码的工作区。"
     },
     "secretaryConfirm": {
       "deleteWorkspace": {
@@ -966,14 +968,14 @@
       "confirm": "确认",
       "decline": "拒绝",
       "archiveWorkspace": {
-        "title": "归档电脑",
-        "approved": "已归档电脑 {{computer}}（含 {{count}} 个工作区）",
+        "title": "归档计算机",
+        "approved": "已归档计算机 {{computer}}（含 {{count}} 个工作区）",
         "rejected": "已取消归档",
         "failed": "归档失败",
         "failedWithReason": "归档失败：{{reason}}",
         "scopeChanged": "情况已变化，请重新发起",
-        "computerLabel": "目标电脑：",
-        "affectedHint": "将归档该电脑上的全部 {{count}} 个工作区：",
+        "computerLabel": "目标计算机：",
+        "affectedHint": "将一并归档这台计算机上的全部 {{count}} 个工作区：",
         "confirm": "确认归档",
         "archiving": "归档中...",
         "decline": "取消",
@@ -1069,9 +1071,9 @@
     "openChat": "打开对话",
     "watchlistConfirm": {
       "actions": {
-        "watchlist_batch_add": "批量添加到个人观察名单",
-        "watchlist_set_tier": "调整观察名单分档",
-        "watchlist_remove": "从观察名单移除标的",
+        "watchlist_batch_add": "批量添加到关注列表",
+        "watchlist_set_tier": "调整关注列表分档",
+        "watchlist_remove": "从关注列表移除标的",
         "watchlist_tier_policy": "更新分档监控策略"
       },
       "tiers": {
@@ -1081,23 +1083,23 @@
       },
       "tasks": {
         "watch": "盘中盯盘",
-        "delta": "论点增量",
+        "delta": "论点更新",
         "move": "涨跌异动快评",
         "earningsCalendar": "加入财报日历",
         "earnings": "财报自动写稿"
       },
       "summary": {
         "create": "新建 {{count}} 项任务",
-        "update": "改频 {{count}} 项任务",
+        "update": "调整 {{count}} 项任务频率",
         "resume": "恢复 {{count}} 项任务",
         "pause": "暂停 {{count}} 项任务"
       },
       "settled": {
-        "approved": "个人观察名单已更新",
-        "partial": "名单已更新（部分后台任务待补齐）",
-        "rejected": "已取消观察名单修改",
-        "failed": "观察名单修改失败",
-        "failedWithReason": "观察名单修改失败：{{reason}}",
+        "approved": "关注列表已更新",
+        "partial": "关注列表已更新，但部分后台任务尚未同步",
+        "rejected": "已取消修改关注列表",
+        "failed": "关注列表修改失败",
+        "failedWithReason": "关注列表修改失败：{{reason}}",
         "scopeChanged": "情况已变化，请重新发起"
       },
       "affectedCompanies": "受影响公司（{{count}}）",
@@ -1108,14 +1110,14 @@
       "confirm": "确认执行",
       "submitting": "执行中…",
       "decline": "取消",
-      "retryReconcile": "一键补齐同步",
-      "retrying": "补齐中…",
+      "retryReconcile": "重新同步任务",
+      "retrying": "同步中…",
       "retryRunningError": "同步任务正在后台运行，请稍后重试",
       "retryPartialError": "仍有部分任务未完成同步，请稍后重试",
-      "retryFailedError": "补齐同步失败，请稍后重试",
+      "retryFailedError": "同步失败，请稍后重试",
       "changeLabels": {
         "create": "新建",
-        "update": "改频",
+        "update": "调整频率",
         "resume": "恢复",
         "pause": "暂停",
         "preserveUserPause": "保留手动暂停",
@@ -1126,7 +1128,7 @@
     "attachmentTooLarge": "{{name}} 超过 {{max}} MB 上限，未添加。",
     "attachmentsTotalTooLarge": "{{name}} 未添加：单条消息的附件总大小不能超过 {{max}} MB。",
     "attachmentsTooMany": "未添加：单条消息的附件总数（含截图）不能超过 {{max}} 个。",
-    "steerTemporaryRetry": "暂时失败，可重试。"
+    "steerTemporaryRetry": "暂时未能发出，请重试。"
   },
   "report": {
     "bannerAction": "报告此问题",

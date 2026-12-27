@@ -2,7 +2,7 @@
 - Server-side historical disclosure number verification (`check_model_numbers`),
 - Workflow read-only attachment injection (`attachFiles` + controlled truncation),
 - Zero-tool independent model reviewer (`dalton-model-reviewer`, `tools == []`),
-- Dynamic cross-family reviewer model selection + single-family fallback (`未能异族审查`),
+- Dynamic cross-family reviewer model selection + single-family fallback,
 - P1 Stages 4 & 5 wired into `modeling_stages.js` (including `report_revision` version chaining),
 - Acceptance follow-ups 3a (subscription `$0` pool quota retry once), 3b (receipt `temp_files` cleanup),
   and 3c (`consensus-diff` EPS unit & quarterly/annual split).
@@ -973,7 +973,7 @@ async def test_p1_workflow_audit_fail_fixed_in_one_round_and_first_audit_timeout
         audit_failed=True,
         review_result={"verdict": "pass", "summary": "ok", "must_fix": [], "notes": ["缺证据：数字核验超时"]},
         review_mode="same_family_fallback",
-        review_note="未能异族审查（核心安装仅单一模型家族可用）",
+        review_note="没有可用的不同厂商模型，改用同一厂商或无法识别厂商的模型复审。",
         review_attached_files=[
             {
                 "path": f"{r_rel}/model_dump/model-review-pack.md",
@@ -1360,7 +1360,7 @@ async def test_p1_cross_family_model_selection_and_core_single_family_fallback(
 ) -> None:
     """§7.2 #3 & lead decision: pick reviewer from a different family than the ACTUAL
     modeling subagent's effective model; under single-family DALTON_PROFILE=core,
-    pick another model in the same family and record '未能异族审查' without blocking."""
+    pick another model in the same family and record a note without blocking."""
     from harness.agent.subagents.definition import SubagentDefinition
     from harness.agent.subagents.merge import ResolvedSubagents
     from src.server.services.llm.subagents import resolve_cross_family_model_reviewer
@@ -1393,7 +1393,7 @@ async def test_p1_cross_family_model_selection_and_core_single_family_fallback(
     assert updated_1.definitions["dalton-model-reviewer"].model == "gpt-6.2-sol-oauth"
 
     # Case 2: DALTON_PROFILE=core with ONLY one family available (two OpenAI models) ->
-    # picks the OTHER model in same family and records "未能异族审查"
+    # picks the OTHER model in same family and records a note
     monkeypatch.setenv("DALTON_PROFILE", "core")
     roster_2 = _make_roster("gpt-5.2")
     with patch("src.dalton.publish.review._is_usable_core_fallback", autospec=True, return_value=True):
@@ -1409,7 +1409,7 @@ async def test_p1_cross_family_model_selection_and_core_single_family_fallback(
     assert meta_2["review_mode"] == "same_family_fallback"
     assert meta_2["reviewer_model"] == "gpt-5.2-mini"
     assert meta_2["reviewer_model"] != meta_2["modeling_model"]
-    assert meta_2["review_note"] and "未能异族审查" in meta_2["review_note"]
+    assert meta_2["review_note"] and "没有可用的不同厂商模型，改用" in meta_2["review_note"]
     assert updated_2.definitions["dalton-model-reviewer"].model == "gpt-5.2-mini"
 
 
@@ -2486,7 +2486,7 @@ async def test_p1_r2_item5_runtime_actual_writer_model_and_next_verified_candida
     assert meta2 is not None
     assert meta2["review_mode"] == "same_family_fallback"
     assert meta2["reviewer_model"] == "gpt-5.2-nano"
-    assert "未能异族审查" in (meta2["review_note"] or "")
+    assert "没有可用的不同厂商模型，改用" in (meta2["review_note"] or "")
     assert upd2.definitions["dalton-model-reviewer"].model == "gpt-5.2-nano"
 
 

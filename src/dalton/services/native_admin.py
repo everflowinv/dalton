@@ -266,7 +266,7 @@ async def run_native_sync(*, user_id: str, model_keys: list[str]) -> dict[str, A
                     status_code=409,
                     detail={
                         "code": "key_conflict",
-                        "message": "以下建议的 key 存在冲突，需人工确认命名后再同步：",
+                        "message": "以下模型标识存在冲突，请先手动确认名称再同步：",
                         "models": [
                             f"{k}（{added_by_key[k].get('conflict_reason') or '冲突'}）"
                             for k in conflicting
@@ -296,7 +296,7 @@ async def run_native_sync(*, user_id: str, model_keys: list[str]) -> dict[str, A
                     status_code=503,
                     detail={
                         "code": "retired_list_unreadable",
-                        "message": "无法读取团队模型目录的已下线名单（dalton_team_model_catalog 缺失），已拒绝同步。",
+                        "message": "无法读取团队模型目录的已下线名单，同步已取消，请稍后重试或联系管理员。",
                     },
                 )
 
@@ -331,7 +331,7 @@ async def run_native_sync(*, user_id: str, model_keys: list[str]) -> dict[str, A
                             status_code=503,
                             detail={
                                 "code": "retired_list_unreadable",
-                                "message": "无法读取团队模型目录的已下线名单（dalton_team_model_catalog 缺失），已拒绝同步。",
+                                "message": "无法读取团队模型目录的已下线名单，同步已取消，请稍后重试或联系管理员。",
                             },
                         )
                     cur_rev = int(cat_row["revision"])
@@ -479,7 +479,7 @@ async def run_native_retire(*, user_id: str, model_keys: list[str]) -> dict[str,
                             detail={
                                 "error": "reference_check_failed",
                                 "source": exc.source,
-                                "message": f"引用检查失败（{exc.source}），已拒绝下线；请稍后重试或查看服务端日志。",
+                                "message": f"无法检查模型是否仍在使用（{exc.source}），暂不能下线，请稍后重试。",
                             },
                         ) from exc.cause
 
@@ -490,7 +490,7 @@ async def run_native_retire(*, user_id: str, model_keys: list[str]) -> dict[str,
                             detail={
                                 "code": "catalog_unavailable",
                                 "error": "catalog_unavailable",
-                                "message": "团队模型目录未初始化（缺少 dalton_team_model_catalog 基线行），已拒绝下线。",
+                                "message": "团队模型目录尚未初始化，无法下线模型，请联系管理员。",
                             },
                         )
                     cur_rev = int(cat_row["revision"])
@@ -632,7 +632,7 @@ async def run_native_restore(*, user_id: str, model_keys: list[str]) -> dict[str
                             detail={
                                 "code": "catalog_unavailable",
                                 "error": "catalog_unavailable",
-                                "message": "团队模型目录未初始化（缺少 dalton_team_model_catalog 基线行），已拒绝恢复。",
+                                "message": "团队模型目录尚未初始化，无法恢复模型，请联系管理员。",
                             },
                         )
                     cur_rev = int(cat_row["revision"])
@@ -653,7 +653,7 @@ async def run_native_restore(*, user_id: str, model_keys: list[str]) -> dict[str
                             detail={
                                 "code": "legacy_retired_locked_until_import_resolved",
                                 "models": locked_legacy,
-                                "message": "以下模型属于导入失败期间的只读遗产退役集，需先执行重试导入或确认放弃旧文件后才可恢复。",
+                                "message": "以下模型因旧配置导入未完成而暂时锁定，请先重试导入或确认放弃旧配置，再恢复这些模型。",
                             },
                         )
 
@@ -666,7 +666,7 @@ async def run_native_restore(*, user_id: str, model_keys: list[str]) -> dict[str
                             detail={
                                 "code": "factory_retired_immutable",
                                 "models": factory_locked,
-                                "message": "出厂硬退役模型不可恢复。",
+                                "message": "系统默认停用的旧模型不可恢复。",
                             },
                         )
 

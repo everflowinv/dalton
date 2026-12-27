@@ -800,14 +800,6 @@ def _normalize_period(raw: Any) -> tuple[str, str, int | None, int | None]:
     return s_clean, "other", None, None
 
 
-def _is_forecast_header(raw: Any) -> bool:
-    parsed = _model_fingerprint.parse_extended_period_header(raw)
-    if isinstance(parsed, dict):
-        return bool(parsed.get("is_forecast"))
-    s = str(raw or "").strip().upper()
-    return bool(s) and (s.endswith("E") or s.endswith("F") or "EST" in s)
-
-
 def _parse_unit_scale(unit_text: str | None, raw_scale: Any = None) -> tuple[float | None, bool]:
     """Return ``(unit_scale, is_explicit)``. Never guesses a monetary scale if absent."""
     if isinstance(raw_scale, (int, float)) and not isinstance(raw_scale, bool) and float(raw_scale) > 0:
@@ -1144,17 +1136,6 @@ def _parse_all_single_ended_period_dates(text: str) -> list[tuple[str, str]]:
             )
         )
     return out
-
-
-def _parse_single_ended_period_dates(text: str) -> tuple[str | None, str | None]:
-    """Derive ``(start_iso, end_iso)`` from a single unambiguous single-ended period cue.
-
-    Returns ``(None, None)`` when multiple distinct period-end dates appear in the same note.
-    """
-    spans = _parse_all_single_ended_period_dates(text)
-    if len(spans) == 1:
-        return spans[0]
-    return None, None
 
 
 def _extract_filed_dates(text: str) -> list[str]:

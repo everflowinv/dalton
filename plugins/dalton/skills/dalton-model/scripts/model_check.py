@@ -6785,8 +6785,8 @@ def update_p1_ledger(
     # --- Stage 5: review ---
     eff_review_mode = review_mode or ledger.get("review_mode")
     eff_review_note = review_note if review_note is not None else ledger.get("review_note")
-    if eff_review_mode == "same_family_fallback" and not (eff_review_note and "未能异族审查" in str(eff_review_note)):
-        eff_review_note = "未能异族审查（当前仅单一模型家族可用，已按同家族回退执行）"
+    if eff_review_mode == "same_family_fallback" and not str(eff_review_note or "").strip():
+        eff_review_note = "没有可用的不同厂商模型，改用同一厂商或无法识别厂商的模型复审。"
 
     if "review" in eff_enabled:
         review_pack_p = dump_dir / "model-review-pack.md"
@@ -7139,10 +7139,8 @@ def write_fallback_ledger(
                     rp_file_sha = hashlib.sha256(review_pack_p.read_bytes()).hexdigest()
                 eff_rmode = review_mode or (existing or {}).get("review_mode")
                 eff_rnote = review_note if review_note is not None else (existing or {}).get("review_note")
-                if eff_rmode == "same_family_fallback" and not (
-                    eff_rnote and "未能异族审查" in str(eff_rnote)
-                ):
-                    eff_rnote = "未能异族审查（当前仅单一模型家族可用，已按同家族回退执行）"
+                if eff_rmode == "same_family_fallback" and not str(eff_rnote or "").strip():
+                    eff_rnote = "没有可用的不同厂商模型，改用同一厂商或无法识别厂商的模型复审。"
                 eff_att_list = review_attached_files
                 if not eff_att_list:
                     tmp_att_p = dump_dir / ".tmp_review_attached.json"
@@ -7852,8 +7850,8 @@ def verify_done(
                 r_mode = str(ev_rev.get("review_mode") or ledger.get("review_mode") or "").strip()
                 if r_mode == "same_family_fallback":
                     r_note = str(ev_rev.get("review_note") or ledger.get("review_note") or "")
-                    if "未能异族审查" not in r_note:
-                        errors.append("same_family_fallback review must record '未能异族审查' note in ledger")
+                    if not r_note.strip():
+                        errors.append("same_family_fallback review must record a review_note in ledger")
 
         # Deep-update note rules (§3.2 item 3)
         effective_wf = want_wf or ledger_wf

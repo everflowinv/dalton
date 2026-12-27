@@ -1277,20 +1277,6 @@ def _validate_deep_run_args(
     return None
 
 
-async def _run_args_doc(
-    backend: Any, workflow: str, run_id: str | None, thread_id: str | None
-) -> dict[str, Any] | None:
-    """Read this run's ``args.json`` object (named ``run_id`` or latest run of ``workflow``)."""
-    try:
-        run_dir, _err = await _resolve_located_run_dir(backend, workflow, run_id, thread_id)
-    except _CannotVerify:
-        return None
-    if run_dir is None:
-        return None
-    doc, _args_err = await _read_run_args_checked(backend, run_dir)
-    return doc
-
-
 def _parse_run_dir_identity(run_dir: str | None) -> tuple[str | None, str | None]:
     """Extract ``(short_thread_id, run_id)`` from ``.agents/threads/<short>/workflows/<run_id>``."""
     if not isinstance(run_dir, str) or not run_dir:
@@ -1402,40 +1388,6 @@ async def _load_run_args(
         backend, workflow, run_id, thread_id, allow_missing_status=True
     )
     return doc
-
-
-async def _run_args_as_of(
-    backend: Any, workflow: str, run_id: str | None, thread_id: str | None
-) -> str | None:
-    """The effective ``as_of`` recorded in this run's ``args.json``.
-
-    Resolution mirrors the run checks: the named run when ``run_id`` was
-    passed, else the thread's latest run of the same workflow. The date is
-    read, never recomputed — the launch path's trading-day default is what
-    the run's artifacts are keyed on. An unreadable record inherits nothing;
-    the missing-parameter check then names the gap honestly.
-    """
-    doc = await _load_run_args(backend, workflow, run_id, thread_id)
-    if not isinstance(doc, dict):
-        return None
-    as_of = doc.get("as_of")
-    if isinstance(as_of, str) and as_of.strip() and as_of.strip() != "latest":
-        return as_of.strip()
-    return None
-
-
-async def _run_args_model_path(
-    backend: Any, workflow: str, run_id: str | None, thread_id: str | None
-) -> str | None:
-    """The ``model_path`` recorded in this run's ``args.json`` (used by ``company-model``
-    so closing routing hits the same sector single-track pass-through as launch, §8.8 #5)."""
-    doc = await _run_args_doc(backend, workflow, run_id, thread_id)
-    if not doc:
-        return None
-    model_path = doc.get("model_path")
-    if isinstance(model_path, str) and model_path.strip():
-        return model_path.strip()
-    return None
 
 
 def _apply_run_internal_memory_decision(

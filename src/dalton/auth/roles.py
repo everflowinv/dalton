@@ -452,31 +452,6 @@ async def count_active_admins(*, conn: Any = None) -> int:
     return int(val or 0)
 
 
-async def get_roster_import_state(*, conn: Any = None) -> dict[str, Any] | None:
-    """Return the singleton ``dalton_roster_import_state`` row, or ``None`` if absent."""
-    sql = (
-        "SELECT singleton_id, roles_sealed, holder_sealed, imported_at "
-        "FROM dalton_roster_import_state WHERE singleton_id = 1"
-    )
-    if conn is not None:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(sql)
-            row = await cur.fetchone()
-    else:
-        async with get_db_connection() as db_conn:
-            async with db_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(sql)
-                row = await cur.fetchone()
-    if not isinstance(row, Mapping):
-        return None
-    return {
-        "singleton_id": 1,
-        "roles_sealed": bool(row.get("roles_sealed")),
-        "holder_sealed": bool(row.get("holder_sealed")),
-        "imported_at": row.get("imported_at"),
-    }
-
-
 async def record_pending_invite_role(
     *,
     user_id: str,

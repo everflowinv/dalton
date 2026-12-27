@@ -321,7 +321,7 @@ async def test_access_tiers_admin_helpers_local_vs_everflow(monkeypatch):
     assert await access_tiers.is_admin_user("pm-1") is False
     assert await access_tiers.list_admin_user_ids() == ["local-admin-1"]
     assert await access_tiers.get_primary_admin_user_id() == "local-admin-1"
-    assert await access_tiers.is_team_member_user("local-admin-1") is True
+    assert await access_tiers.check_team_member_status_live("local-admin-1") == "active"
 
 
 @pytest.mark.asyncio
@@ -369,10 +369,9 @@ async def test_item4_admin_callers_follow_access_tiers_in_local_mode(monkeypatch
     with pytest.raises(PermissionError):
         await system_jobs.require_pm_user_async("legacy-pm-ignored")
 
-    # router._require_feishu_admin & _require_pm_user_async
+    # router._require_feishu_admin
     from src.dalton.app import router as dalton_router
 
-    await dalton_router._require_pm_user_async("local-admin")
     await dalton_router._require_feishu_admin("local-admin")
     with pytest.raises(HTTPException) as feishu_exc:
         await dalton_router._require_feishu_admin("legacy-pm-ignored")

@@ -35,7 +35,6 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
 
-
 # Google retired gemini-embedding-2-preview on 2026-11-19. The GA model returns the
 # same vectors for the same text (cosine 1.0, checked on the sales-notes and wiki
 # indexes), so stored labels and configs keep the old name and only the API call maps it.
@@ -392,31 +391,6 @@ def store_email_chunks(conn, chunks, embeddings, *, batch_id=None, commit=True):
         conn.commit()
 
 
-def index_raw_emails(emails, date_str, config):
-    """Index raw email bodies into the vector DB (Layer 1)."""
-    all_chunks = []
-    for email in emails:
-        chunks = chunk_email(email, date_str)
-        all_chunks.extend(chunks)
-
-    if not all_chunks:
-        log("No email chunks to index")
-        return 0
-
-    log(f"Indexing {len(all_chunks)} raw email chunks from {len(emails)} emails")
-
-    texts_to_embed = [c["content"] for c in all_chunks]
-    try:
-        embeddings = embed_texts(texts_to_embed, config)
-        conn = init_db()
-        store_email_chunks(conn, all_chunks, embeddings)
-        conn.close()
-    except Exception as e:
-        print(f"WARNING: Failed to index raw emails (Layer 1): {e}", file=sys.stderr)
-
-    return len(all_chunks)
-
-
 # ---------------------------------------------------------------------------
 # Digest: chunking for indexing (Layer 2 — summaries)
 # ---------------------------------------------------------------------------
@@ -519,21 +493,6 @@ def run_funda_index_pending(config, received_count=0):
     except (Exception, SystemExit) as exc:
         return {"ok": False, "status": "partial", "received": int(received_count), "error": type(exc).__name__,
                 "hint": "FUNDA AI 原件和正文已保存；embedding 待下次 digest 或 funda_ai.sh index 重试。"}
-
-
-def ingest_funda_emails(emails, config):
-    """Archive before labelling; provider failures leave a retryable local backlog."""
-    if str(CODE_ROOT / "scripts") not in sys.path:
-        sys.path.insert(0, str(CODE_ROOT / "scripts"))
-    from funda_ai import Store, is_funda
-    store = Store(DATA_ROOT)
-    selected = [e for e in emails if is_funda(e)]
-    for mail in selected:
-        captured = store.capture(mail, received_at=mail.get("_mime_payload", {}).get("internalDate"))
-        mail.update(source="funda-ai", document_id=captured["document_id"],
-                    image_job=captured.get("image_job"), original_path=captured["original_path"],
-                    research_eligible=not bool(captured.get("skipped")))
-    return run_funda_index_pending(config, received_count=len(selected))
 
 
 def queue_feishu_sales_images(email, date_str):
@@ -1291,20 +1250,6 @@ def _feishu_page_budgets(config):
     max_top = int(fcfg.get("max_top_pages") or fmi.DEFAULT_MAX_TOP_PAGES)
     max_bf = int(fcfg.get("max_backfill_pages") or fmi.DEFAULT_MAX_BACKFILL_PAGES)
     return max(1, max_top), max(1, max_bf)
-
-
-def _index_single_sales_email(email, date_str, config, vec_conn):
-    """Deterministically clean partial chunks for ``email['id']`` then insert & commit Layer 1 chunks."""
-    chunks = chunk_email(email, date_str)
-    if not chunks:
-        return 0
-    rfc_mid = email.get("rfc_message_id") or ""
-    for c in chunks:
-        c["message_id"] = rfc_mid
-    embeddings = embed_texts([c["content"] for c in chunks], config)
-    vec_conn.execute("DELETE FROM email_chunks WHERE email_id = ?", (email["id"],))
-    store_email_chunks(vec_conn, chunks, embeddings)
-    return len(chunks)
 
 
 def _finalize_staged_feishu_messages(staged_items, ledger, fmi):

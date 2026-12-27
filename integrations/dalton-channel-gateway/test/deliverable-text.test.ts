@@ -171,7 +171,7 @@ describe("resolveChannelFallbackText four send_message branches (§5.5)", () => 
     ).toBe("");
   });
 
-  it("5. DALTON_STRICT_DELIVERABLE_TEXT=0 from backend falls back to legacy pre-tool text", () => {
+  it("5. text written only before a tool call is replaced by the fixed notice", () => {
     const acc = new DeliverableTextAccumulator();
     acc.pushEvent("message_chunk", {
       agent: "main",
@@ -194,20 +194,8 @@ describe("resolveChannelFallbackText four send_message branches (§5.5)", () => 
         extractedText: acc.result().text,
         sawBusinessToolCall: acc.result().sawBusinessToolCall,
         sentToCurrentCount: 0,
-        strictDeliverableTextEnabled: true,
-        legacyText: acc.legacyResult(),
       }),
     ).toBe(CHANNEL_EMPTY_AFTER_TOOLS_NOTICE);
-    // Rollback mode (backend strict_deliverable_text_enabled=false): legacy pre-tool text.
-    expect(
-      resolveChannelFallbackText({
-        extractedText: acc.result().text,
-        sawBusinessToolCall: acc.result().sawBusinessToolCall,
-        sentToCurrentCount: 0,
-        strictDeliverableTextEnabled: false,
-        legacyText: acc.legacyResult(),
-      }),
-    ).toBe("工具前的过渡话术");
   });
 });
 
@@ -468,7 +456,7 @@ describe("R3 fixes: per-message image parity, agent_send imgfix, replay attach &
     }
   });
 
-  it("consumeInFlightReplayRunStream returns distinct strict and legacy text for rollback flag", async () => {
+  it("consumeInFlightReplayRunStream leaves out text written before a tool call", async () => {
     const h = createTestHarness();
     try {
       vi.mocked(h.backend.streamThreadMessages).mockResolvedValueOnce({
@@ -509,7 +497,6 @@ describe("R3 fixes: per-message image parity, agent_send imgfix, replay attach &
         consumeInFlightReplayRunStream: (p: Record<string, unknown>) => Promise<{
           settled: boolean;
           assistantText: string;
-          legacyText: string;
           sawBusinessToolCall: boolean;
         }>;
       };
@@ -519,53 +506,13 @@ describe("R3 fixes: per-message image parity, agent_send imgfix, replay attach &
         runId: RUN_ID,
         lastEventId: null,
         preCursorText: "",
-        preCursorLegacyText: "",
         turnIndex: 1,
         platform: "feishu",
         targetAddress: "feishu:@me",
       });
       expect(res.settled).toBe(true);
       expect(res.assistantText).toBe("");
-      expect(res.legacyText).toBe("工具前旧文案");
       expect(res.sawBusinessToolCall).toBe(true);
-    } finally {
-      await h.cleanup();
-    }
-  });
-
-  it("recoverSingleAutomationRun forwards strict_deliverable_text_enabled=false so empty summary is suppressed", async () => {
-    const h = createTestHarness();
-    try {
-      const execSpy = vi.spyOn(h.app.agentRoutes, "executeAutomationRunFinish").mockResolvedValueOnce([]);
-      const orch = h.app.orchestrator as unknown as {
-        recoverSingleAutomationRun: (
-          row: Record<string, unknown>,
-          recoveryStrict?: boolean,
-        ) => Promise<void>;
-      };
-      await orch.recoverSingleAutomationRun(
-        {
-          execution_id: "exec-r3-1",
-          user_id: USER_ID,
-          workspace_id: null,
-          thread_id: THREAD_ID,
-          run_id: RUN_ID,
-          automation_name: "早报",
-          entries: ["feishu:@me"],
-          status: "finishing",
-          finish_status: "completed",
-          final_text: null,
-          targets: [],
-          strict_deliverable_text_enabled: false,
-        },
-        true,
-      );
-      expect(execSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          executionId: "exec-r3-1",
-          strictDeliverableTextEnabled: false,
-        }),
-      );
     } finally {
       await h.cleanup();
     }
@@ -680,7 +627,6 @@ describe("R4 fixes: empty tool-call clear, workspace-aware dedup digest, origina
             unresolved_image_paths: ["charts/live_raw.png"],
           },
         ],
-        strict_deliverable_text_enabled: true,
       });
       const liveEvents = [
         {
@@ -762,7 +708,6 @@ describe("R4 fixes: empty tool-call clear, workspace-aware dedup digest, origina
             unresolved_image_paths: ["charts/unavail.png"],
           },
         ],
-        strict_deliverable_text_enabled: true,
       });
       const ackEvents = [
         {
@@ -882,7 +827,6 @@ describe("R4 fixes: empty tool-call clear, workspace-aware dedup digest, origina
         resolved_run_images: {
           "charts/replay_raw.png": "https://cdn.example/replay_resolved.png",
         },
-        strict_deliverable_text_enabled: true,
       });
 
       const orch = h.app.orchestrator as unknown as {
@@ -1076,7 +1020,6 @@ describe("R5 fixes: named tool_calls + MALFORMED preserves text, per-delivery tw
         resolved_run_images: {
           "charts/price.png": "https://cdn.example/v2.png",
         },
-        strict_deliverable_text_enabled: true,
       });
       const liveEvents = [
         {
@@ -1217,7 +1160,6 @@ describe("R5 fixes: named tool_calls + MALFORMED preserves text, per-delivery tw
           "msg-v1": { "charts/price.png": "https://cdn.example/v1.png" },
           "msg-v2": { "charts/price.png": "https://cdn.example/v2.png" },
         },
-        strict_deliverable_text_enabled: true,
       });
 
       const orch = hReplay.app.orchestrator as unknown as {
@@ -2299,100 +2241,97 @@ describe("channel fallback standalone notice delivery across feishu / weixin / d
 
 describe("Bot send_message bubbles and posted_nothing silent suppression (seam 3a)", () => {
   it("deliverReplayFallback suppresses hidden closing prose and empty notice when user_message carries posted_nothing=true", async () => {
-    for (const strictEnabled of [true, false]) {
-      const h = createTestHarness();
-      try {
-        vi.mocked(h.backend.replayThreadMessages).mockResolvedValueOnce({
-          status: 200,
-          isSse: true,
-          events: makeSseEventsFromFixture([
-            {
-              event: "user_message",
-              data: {
-                thread_id: THREAD_ID,
-                turn_index: 2,
-                run_id: RUN_ID,
-                run_completed_at: "2026-12-15T08:00:00Z",
-                query_type: "system",
-                posted_nothing: true,
-                content: "后台唤醒巡检",
-              },
+    const h = createTestHarness();
+    try {
+      vi.mocked(h.backend.replayThreadMessages).mockResolvedValueOnce({
+        status: 200,
+        isSse: true,
+        events: makeSseEventsFromFixture([
+          {
+            event: "user_message",
+            data: {
+              thread_id: THREAD_ID,
+              turn_index: 2,
+              run_id: RUN_ID,
+              run_completed_at: "2026-12-15T08:00:00Z",
+              query_type: "system",
+              posted_nothing: true,
+              content: "后台唤醒巡检",
             },
-            {
-              event: "tool_calls",
-              data: {
-                agent: "main",
-                turn_index: 2,
-                response_id: RUN_ID,
-                id: "m-work",
-                tool_calls: [{ id: "tc-work", name: "sec_query", args: {} }],
-              },
+          },
+          {
+            event: "tool_calls",
+            data: {
+              agent: "main",
+              turn_index: 2,
+              response_id: RUN_ID,
+              id: "m-work",
+              tool_calls: [{ id: "tc-work", name: "sec_query", args: {} }],
             },
-            {
-              event: "tool_call_result",
-              data: {
-                agent: "main",
-                turn_index: 2,
-                response_id: RUN_ID,
-                tool_call_id: "tc-work",
-                content: "no changes",
-              },
+          },
+          {
+            event: "tool_call_result",
+            data: {
+              agent: "main",
+              turn_index: 2,
+              response_id: RUN_ID,
+              tool_call_id: "tc-work",
+              content: "no changes",
             },
-            {
-              event: "message_chunk",
-              data: {
-                agent: "main",
-                turn_index: 2,
-                response_id: RUN_ID,
-                id: "m-hidden-close",
-                content_type: "text",
-                content: "已检查完毕，本次无需发送消息。",
-              },
+          },
+          {
+            event: "message_chunk",
+            data: {
+              agent: "main",
+              turn_index: 2,
+              response_id: RUN_ID,
+              id: "m-hidden-close",
+              content_type: "text",
+              content: "已检查完毕，本次无需发送消息。",
             },
-            {
-              event: "replay_done",
-              data: {
-                thread_id: THREAD_ID,
-                latest_run_id: RUN_ID,
-                latest_turn_index: 2,
-                oldest_turn_index: 2,
-                has_more: false,
-              },
+          },
+          {
+            event: "replay_done",
+            data: {
+              thread_id: THREAD_ID,
+              latest_run_id: RUN_ID,
+              latest_turn_index: 2,
+              oldest_turn_index: 2,
+              has_more: false,
             },
-          ]),
-        });
-        vi.mocked(h.backend.updateInboundProgress).mockResolvedValue({
-          ok: true,
-          run_id: RUN_ID,
-          has_in_flight_current_text: false,
-          has_unknown_current_text: false,
-          has_in_flight_or_unknown_current_text: false,
-          sent_to_current_count: 0,
-          has_delivered_current_agent_send: false,
-          has_failed_current_agent_send: false,
-          strict_deliverable_text_enabled: strictEnabled,
-        });
+          },
+        ]),
+      });
+      vi.mocked(h.backend.updateInboundProgress).mockResolvedValue({
+        ok: true,
+        run_id: RUN_ID,
+        has_in_flight_current_text: false,
+        has_unknown_current_text: false,
+        has_in_flight_or_unknown_current_text: false,
+        sent_to_current_count: 0,
+        has_delivered_current_agent_send: false,
+        has_failed_current_agent_send: false,
+      });
 
-        const orch = h.app.orchestrator as unknown as {
-          deliverReplayFallback: (p: Record<string, unknown>) => Promise<boolean>;
-        };
-        const ok = await orch.deliverReplayFallback({
-          userId: USER_ID,
-          threadId: THREAD_ID,
-          runId: RUN_ID,
-          turnIndex: 2,
-          platform: "feishu",
-          targetAddress: "feishu:@me",
-          scopeKey: "feishu:dm:ou_alice",
-          generation: 1,
-          isBackgroundRun: true,
-        });
-        expect(ok).toBe(true);
-        expect(h.feishuAdapter.sentTexts).toHaveLength(0);
-        expect(h.backend.deliveryClaims).toHaveLength(0);
-      } finally {
-        await h.cleanup();
-      }
+      const orch = h.app.orchestrator as unknown as {
+        deliverReplayFallback: (p: Record<string, unknown>) => Promise<boolean>;
+      };
+      const ok = await orch.deliverReplayFallback({
+        userId: USER_ID,
+        threadId: THREAD_ID,
+        runId: RUN_ID,
+        turnIndex: 2,
+        platform: "feishu",
+        targetAddress: "feishu:@me",
+        scopeKey: "feishu:dm:ou_alice",
+        generation: 1,
+        isBackgroundRun: true,
+      });
+      expect(ok).toBe(true);
+      expect(h.feishuAdapter.sentTexts).toHaveLength(0);
+      expect(h.backend.deliveryClaims).toHaveLength(0);
+    } finally {
+      await h.cleanup();
     }
   });
 
@@ -2508,7 +2447,6 @@ describe("Bot send_message bubbles and posted_nothing silent suppression (seam 3
         resolved_run_images: {
           "charts/rev.png": "https://cdn.example/rev_signed.png",
         },
-        strict_deliverable_text_enabled: true,
       });
 
       const orch = h.app.orchestrator as unknown as {
@@ -2851,7 +2789,6 @@ describe("Bot send_message bubbles and posted_nothing silent suppression (seam 3
         sent_to_current_count: 0,
         has_delivered_current_agent_send: false,
         has_failed_current_agent_send: false,
-        strict_deliverable_text_enabled: true,
       });
 
       const handle = {

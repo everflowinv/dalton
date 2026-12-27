@@ -220,11 +220,11 @@ def _sample_snapshot(
         "expected_config_version": 3,
         "args": {
             "任务名称": "每日美股早报",
-            "当前调度": "Cron: 0 8 * * 1-5（Asia/Shanghai）",
+            "定时规则": "Cron: 0 8 * * 1-5（Asia/Shanghai）",
             "推送概览": "开启（feishu:chat:oc_old_group）",
-            "基准版本": "v3",
+            "当前版本": "v3",
         },
-        "description": "确认暂停公司公共任务「每日美股早报」（基准版本 v3）。",
+        "description": "确认暂停公司公共任务「每日美股早报」（当前版本 v3）。",
         "tool_call_id": tool_call_id,
         "confirm_token": token,
     }
@@ -312,7 +312,7 @@ async def test_build_create_snapshot_preallocates_uuid_and_sets_action_req_confi
     assert card["args"]["任务名称"] == "每日财报追踪"
     assert "每日财报追踪-2" in card["args"]["执行工作区"]
     assert card["args"]["推送目标"] == "feishu:chat:oc_team_1"
-    assert card["args"]["观察名单负责人"] == "未绑定（运行时将跳过个人观察名单）"
+    assert card["args"]["关注列表负责人"] == "未绑定（运行时将跳过个人关注列表）"
     assert card["args"]["执行指令"] == "使用 dalton-richard-coverage-weekly 技能总结覆盖周报"
 
 
@@ -341,7 +341,7 @@ async def test_build_create_once_snapshot_attaches_task_timezone(
     )
     assert snap is not None
     assert snap["frozen_plan"]["next_run_at"].endswith("+08:00")
-    assert "+08:00" in snap["card_payload"]["args"]["调度规则"]
+    assert "+08:00" in snap["card_payload"]["args"]["运行时间"]
 
 
 @pytest.mark.asyncio
@@ -372,7 +372,7 @@ async def test_build_update_snapshot_renders_old_to_new_diffs(
     assert card["name"] == "修改公司公共任务"
     assert card["confirm_token"] == snap["confirm_token"]
     assert card["args"]["任务名称"] == "每日美股早报"
-    assert card["args"]["基准版本"] == "v3"
+    assert card["args"]["当前版本"] == "v3"
     assert card["args"]["任务名称（变更）"] == "每日美股早报 → 每日美股盘前速递"
     assert card["args"]["Cron 表达式"] == "0 8 * * 1-5 → 30 8 * * 1-5"
     assert card["args"]["推送开关"] == "开启 → 关闭"
@@ -417,7 +417,7 @@ async def test_build_update_snapshot_omits_unchanged_cron_and_timezone_from_upda
     card_args = snap["card_payload"]["args"]
     assert card_args == {
         "任务名称": "每日美股早报",
-        "基准版本": "v3",
+        "当前版本": "v3",
         "执行指令": "汇总隔夜重要公告 → 新增盘前要点汇总",
     }
 
@@ -463,7 +463,7 @@ async def test_build_update_snapshot_includes_legacy_antigravity_effort_clear_in
     assert "llm_model" not in updates
     assert snap["card_payload"]["args"] == {
         "任务名称": "每日美股早报",
-        "基准版本": "v3",
+        "当前版本": "v3",
         "执行指令": "汇总隔夜重要公告 → 新增盘前要点汇总",
         "推理强度": "high → 清空",
     }
@@ -558,7 +558,7 @@ async def test_build_update_snapshot_freezes_unchanged_reasoning_effort_when_mod
     }
     assert snap["card_payload"]["args"] == {
         "任务名称": "每日美股早报",
-        "基准版本": "v3",
+        "当前版本": "v3",
         "模型": "team-model-a → team-model-b",
     }
 
@@ -594,8 +594,8 @@ async def test_build_pause_resume_delete_snapshots(
     assert card["confirm_token"] == snap["confirm_token"]
     assert card["tool_call_id"] == TOOL_CALL_ID
     assert card["args"]["任务名称"] == "每日美股早报"
-    assert card["args"]["基准版本"] == "v3"
-    assert "0 8 * * 1-5" in card["args"]["当前调度"]
+    assert card["args"]["当前版本"] == "v3"
+    assert "0 8 * * 1-5" in card["args"]["定时规则"]
     assert "feishu:chat:oc_old_group" in card["args"]["推送概览"]
 
 

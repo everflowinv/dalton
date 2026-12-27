@@ -1013,7 +1013,6 @@ def test_langalpha_doc_drive_restores_upstream_and_adds_dalton_overlay_note():
     source = LANGALPHA_DOC_DRIVE.read_text(encoding="utf-8")
     assert "config.dalton.yaml" not in source
     assert "config.core.yaml" not in source
-    assert "You have the Drive when your prompt has a `<drive_system>` section." in source
 
     assembled = content_assembly.read_assembled_text(LANGALPHA_DOC_DRIVE)
     assert "## What it is" in assembled

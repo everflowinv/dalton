@@ -235,7 +235,7 @@ function makePersonalConnectorSwitchFields(
     {
       name: 'DALTON_CAP_GOOGLE_CALENDAR',
       section: 'calendar_mail',
-      label_zh: 'Google 个人日历连接能力',
+      label_zh: 'Google 个人日历连接',
       label_en: 'Google Personal Calendar',
       secret: false,
       credential_group: null,
@@ -253,7 +253,7 @@ function makePersonalConnectorSwitchFields(
     {
       name: 'DALTON_CAP_GOOGLE_GMAIL',
       section: 'calendar_mail',
-      label_zh: 'Gmail 个人邮箱连接能力',
+      label_zh: 'Gmail 个人邮箱连接',
       label_en: 'Gmail Personal Mail',
       secret: false,
       credential_group: null,
@@ -271,7 +271,7 @@ function makePersonalConnectorSwitchFields(
     {
       name: 'DALTON_CAP_FEISHU_CALENDAR',
       section: 'feishu_app',
-      label_zh: '飞书个人日历连接能力',
+      label_zh: '飞书个人日历连接',
       label_en: 'Feishu Personal Calendar',
       secret: false,
       credential_group: null,
@@ -289,7 +289,7 @@ function makePersonalConnectorSwitchFields(
     {
       name: 'DALTON_CAP_FEISHU_MAIL',
       section: 'feishu_app',
-      label_zh: '飞书个人邮箱连接能力',
+      label_zh: '飞书个人邮箱连接',
       label_en: 'Feishu Personal Mail',
       secret: false,
       credential_group: null,
@@ -408,7 +408,7 @@ describe('DaltonDeploymentCredentialsPanel', () => {
 
     const banner = await screen.findByTestId('google-redirect-uri-ineligible-banner');
     expect(banner).toBeInTheDocument();
-    expect(banner.textContent).toContain('公共顶级域名后缀');
+    expect(banner.textContent).toContain('公网 HTTPS 域名');
 
     // Copyable Google callback URI works
     expect(screen.getByTestId('google-redirect-uri')).toHaveTextContent(
@@ -425,7 +425,7 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     for (const key of ['DALTON_CAP_GOOGLE_CALENDAR', 'DALTON_CAP_GOOGLE_GMAIL']) {
       const switchRow = screen.getByTestId(`switch-row-${key}`);
       expect(switchRow.querySelector('button[role="switch"]')).toBeDisabled();
-      expect(switchRow.textContent).toContain('请先配置满足 Google OAuth 要求的 HTTPS 域名后再开启');
+      expect(switchRow.textContent).toContain('请先配置符合 Google 授权要求的 HTTPS 域名再开启');
     }
     for (const key of ['DALTON_CAP_FEISHU_CALENDAR', 'DALTON_CAP_FEISHU_MAIL']) {
       const switchRow = screen.getByTestId(`switch-row-${key}`);
@@ -482,8 +482,8 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     expect(gcalText?.firstElementChild).toHaveClass('settings-row-label');
 
     // Hint text stays visible on both Google rows
-    expect(gcalRow.textContent).toContain('请先配置满足 Google OAuth 要求的 HTTPS 域名后再开启');
-    expect(gmailRow.textContent).toContain('请先配置满足 Google OAuth 要求的 HTTPS 域名后再开启');
+    expect(gcalRow.textContent).toContain('请先配置符合 Google 授权要求的 HTTPS 域名再开启');
+    expect(gmailRow.textContent).toContain('请先配置符合 Google 授权要求的 HTTPS 域名再开启');
 
     // OFF Google switch stays disabled (cannot turn on)
     expect(gmailRow.querySelector('button[role="switch"]')).toBeDisabled();
@@ -551,10 +551,10 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     expect(gmailRow.querySelector('button[role="switch"]')).toHaveAttribute('aria-checked', 'false');
     expect(fcalRow.querySelector('button[role="switch"]')).toHaveAttribute('aria-checked', 'false');
     expect(fmailRow.querySelector('button[role="switch"]')).toHaveAttribute('aria-checked', 'false');
-    expect(gcalRow).toHaveTextContent('Google 个人日历连接能力');
-    expect(gmailRow).toHaveTextContent('Gmail 个人邮箱连接能力');
-    expect(fcalRow).toHaveTextContent('飞书个人日历连接能力');
-    expect(fmailRow).toHaveTextContent('飞书个人邮箱连接能力');
+    expect(gcalRow).toHaveTextContent('Google 个人日历连接');
+    expect(gmailRow).toHaveTextContent('Gmail 个人邮箱连接');
+    expect(fcalRow).toHaveTextContent('飞书个人日历连接');
+    expect(fmailRow).toHaveTextContent('飞书个人邮箱连接');
 
     // Zero coming-soon placeholders or badges anywhere in the panel
     expect(screen.queryByTestId('switch-row-coming-soon-google')).not.toBeInTheDocument();
@@ -834,7 +834,7 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     );
     fireEvent.click(screen.getByTestId('save-google-oauth-btn'));
     const err422 = await screen.findByTestId('deployment-credentials-notice');
-    expect(err422.textContent).toContain('成对填写完整');
+    expect(err422.textContent).toContain('成对填全');
     expect(mocks.updateMock).toHaveBeenCalledWith({
       expected_revision: 5,
       values: {
@@ -890,7 +890,7 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     });
     fireEvent.click(screen.getByTestId('test-google-oauth-btn'));
     const probeOk = await screen.findByTestId('google-oauth-probe-result');
-    expect(probeOk.textContent).toContain('凭据有效');
+    expect(probeOk.textContent).toContain('连接成功，密钥有效');
     expect(mocks.testMock).toHaveBeenLastCalledWith(
       'google_oauth',
       {
@@ -1070,7 +1070,7 @@ describe('DaltonDeploymentCredentialsPanel', () => {
     await i18n.changeLanguage('zh-CN');
     fireEvent.click(screen.getByTestId('test-feishu-app-btn'));
     const greenBadge = await screen.findByTestId('feishu-app-probe-result');
-    expect(greenBadge.textContent).toContain('凭据有效');
+    expect(greenBadge.textContent).toContain('连接成功，密钥有效');
 
     // Vault key rotated out-of-band without incrementing deployment revision -> Refresh must clear old green badge
     fireEvent.click(screen.getByTestId('deployment-credentials-refresh'));
@@ -1206,7 +1206,7 @@ function makeBatch2Fields(
     {
       name: 'FIRECRAWL_API_KEY',
       section: 'web_search',
-      label_zh: 'Firecrawl 网页抓取密钥池',
+      label_zh: 'Firecrawl 网页抓取 API 密钥列表',
       label_en: 'Firecrawl API Key Pool',
       secret: true,
       credential_group: 'firecrawl_keys',
@@ -1327,7 +1327,7 @@ function makeBatch2Fields(
     {
       name: 'DALTON_DISABLED_PROVIDERS',
       section: 'general_policy',
-      label_zh: '全局熔断禁用模型供应商列表',
+      label_zh: '全局停用的模型服务商列表',
       label_en: 'Globally Disabled Model Providers',
       secret: false,
       credential_group: null,
@@ -1344,7 +1344,7 @@ function makeBatch2Fields(
     {
       name: 'DALTON_ASSIST_FALLBACK_MODEL',
       section: 'general_policy',
-      label_zh: '辅助任务兜底模型列表',
+      label_zh: '辅助任务备用模型列表',
       label_en: 'Assist Task Fallback Models',
       secret: false,
       credential_group: null,
@@ -1361,8 +1361,8 @@ function makeBatch2Fields(
     {
       name: 'DALTON_BUDGET_GATE',
       section: 'general_policy',
-      label_zh: '团队每日费用硬门禁开关',
-      label_en: 'Team Daily Budget Hard Gate',
+      label_zh: '团队每日费用超额拦截开关',
+      label_en: 'Team Daily Spend Hard-Stop Switch',
       secret: false,
       credential_group: null,
       pair_with: null,
@@ -1379,7 +1379,7 @@ function makeBatch2Fields(
     {
       name: 'DALTON_ARTIFACT_PUBLISHING_ENABLED',
       section: 'general_policy',
-      label_zh: '产物发布、版本与划词评论总开关',
+      label_zh: '研报发布、版本管理与划词评论开关',
       label_en: 'Artifact Publishing & Comments',
       secret: false,
       credential_group: null,
@@ -1397,7 +1397,7 @@ function makeBatch2Fields(
     {
       name: 'DALTON_CAP_COLLEAGUE_SHARING',
       section: 'general_policy',
-      label_zh: '同事工作区共享与跨区访问能力',
+      label_zh: '同事工作区共享与跨工作区访问',
       label_en: 'Colleague Workspace Sharing',
       secret: false,
       credential_group: null,
@@ -1609,7 +1609,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
     // E2B is required via YAML offered_providers -> clear button disabled with explanation even with 0 computers
     expect(screen.getByTestId('clear-E2B_API_KEY-btn')).toBeDisabled();
-    expect(screen.getByTestId('cloud-clear-blocked-e2b')).toHaveTextContent('YAML');
+    expect(screen.getByTestId('cloud-clear-blocked-e2b')).toHaveTextContent('服务器配置正在使用此密钥');
 
     // Daytona has 3 existing computers -> rotating key opens confirmation dialog before calling PUT
     fireEvent.change(screen.getByTestId('input-DAYTONA_API_KEY'), {
@@ -2218,8 +2218,8 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
     const hint = screen.getByTestId('web-search-routing-hint');
     expect(hint).toHaveTextContent('gemini_grounding');
-    expect(hint).toHaveTextContent('尚未配置可用的默认主搜索服务商');
-    expect(hint).not.toHaveTextContent('当前生效默认主搜索服务商为 Gemini Grounding');
+    expect(hint).toHaveTextContent('尚未配置默认搜索引擎');
+    expect(hint).not.toHaveTextContent('当前默认搜索引擎为 Gemini Grounding');
   });
 
   it('Card B renders backend-resolved primary search provider and member selectability (Bocha + Exa only)', async () => {
@@ -2252,7 +2252,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     expect(screen.getByTestId('web-search-routing-hint')).toHaveTextContent('Bocha');
     expect(screen.getByTestId('web-search-routing-hint')).toHaveTextContent('tavily');
     // Bocha is primary per backend manifest resolver even though Exa appears earlier in the form list
-    expect(screen.getByTestId('search-route-badge-BOCHA_API_KEY')).toHaveTextContent('当前默认主搜索');
+    expect(screen.getByTestId('search-route-badge-BOCHA_API_KEY')).toHaveTextContent('当前默认');
     expect(screen.getByTestId('search-route-badge-EXA_API_KEY')).toHaveTextContent('成员可选');
     expect(screen.getByTestId('search-route-badge-TAVILY_API_KEY')).toHaveTextContent('待配置');
   });
@@ -2661,7 +2661,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_CHANNEL_GATEWAY',
         section: 'channels',
-        label_zh: '消息渠道网关总能力开关',
+        label_zh: '消息渠道总开关',
         label_en: 'Channel Gateway Capability',
         secret: false,
         credential_group: null,
@@ -2678,7 +2678,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_CHANNEL_FEISHU',
         section: 'channels',
-        label_zh: '飞书机器人与卡片通知能力开关',
+        label_zh: '飞书机器人与通知卡片开关',
         label_en: 'Feishu Channel Capability',
         secret: false,
         credential_group: null,
@@ -2695,7 +2695,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_CHANNEL_DISCORD',
         section: 'channels',
-        label_zh: 'Discord 机器人频道与私信能力开关',
+        label_zh: 'Discord 机器人与私信开关',
         label_en: 'Discord Channel Capability',
         secret: false,
         credential_group: null,
@@ -2712,7 +2712,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_CHANNEL_WEIXIN',
         section: 'channels',
-        label_zh: '微信机器人能力开关',
+        label_zh: '微信机器人开关',
         label_en: 'Weixin Channel Capability',
         secret: false,
         credential_group: null,
@@ -2796,7 +2796,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'WEB_BASE_URL',
         section: 'channels',
-        label_zh: '渠道消息卡片前端跳转根地址',
+        label_zh: '消息卡片跳转网址',
         label_en: 'Channel Card Web Base URL',
         secret: false,
         credential_group: null,
@@ -2958,7 +2958,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         expect.objectContaining({ expectedRevision: 40 }),
       );
     });
-    expect(await screen.findByTestId('discord-bot-probe-result')).toHaveTextContent('凭据有效');
+    expect(await screen.findByTestId('discord-bot-probe-result')).toHaveTextContent('连接成功，密钥有效');
 
     mocks.updateMock.mockResolvedValueOnce({
       revision: 41,
@@ -2978,7 +2978,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     });
 
     const restartBanner = await screen.findByTestId('deployment-credentials-gateway-restart-banner');
-    expect(restartBanner).toHaveTextContent('保存后重启渠道网关服务生效');
+    expect(restartBanner).toHaveTextContent('保存后需重启渠道网关才能生效');
     expect(restartBanner).toHaveTextContent('DALTON_FEISHU_CREDENTIAL_SOURCE=deployment');
     expect(restartBanner).not.toHaveTextContent('launchctl');
     expect(restartBanner).not.toHaveTextContent('com.dalton.channel-gateway');
@@ -3022,7 +3022,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
     fireEvent.click(screen.getByTestId('save-feishu-app-btn'));
     const confirmDialog = await screen.findByTestId('feishu-app-id-change-dialog');
     expect(confirmDialog).toHaveTextContent('重启渠道网关');
-    expect(confirmDialog).toHaveTextContent('重新完成飞书授权与账号绑定');
+    expect(confirmDialog).toHaveTextContent('重新授权并绑定飞书账号');
     expect(mocks.updateMock).toHaveBeenCalledTimes(2);
 
     // Cancel aborts save
@@ -3135,7 +3135,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_CONVERSATION_ARCHIVE',
         section: 'llm_embedding_asr',
-        label_zh: '历史对话语义归档与检索能力开关',
+        label_zh: '历史对话归档与搜索开关',
         label_en: 'Conversation Archive Capability',
         secret: false,
         credential_group: null,
@@ -3154,7 +3154,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
       {
         name: 'DALTON_CAP_TRANSCRIPTION',
         section: 'llm_embedding_asr',
-        label_zh: '音视频会议录音转写能力总开关',
+        label_zh: '会议录音转写开关',
         label_en: 'Audio Transcription Capability',
         secret: false,
         credential_group: 'transcription',
@@ -3196,7 +3196,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         {
           name: 'DALTON_EMBEDDING_DIMENSIONS',
           section: 'llm_embedding_asr',
-          label_zh: '向量维度大小（1–4000）',
+          label_zh: '向量维度（1–4000）',
           label_en: 'Embedding Dimensions (1–4000)',
           secret: false,
           credential_group: 'embedding',
@@ -3338,7 +3338,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
         expect.objectContaining({ expectedRevision: 50 }),
       );
     });
-    expect(await screen.findByTestId('acme_llm_llm-probe-result')).toHaveTextContent('凭据有效');
+    expect(await screen.findByTestId('acme_llm_llm-probe-result')).toHaveTextContent('连接成功，密钥有效');
 
     // Sub-section 2: Embedding starts collapsed when DALTON_CAP_CONVERSATION_ARCHIVE is off
     expect(screen.queryByTestId('embedding-subordinate-fields')).not.toBeInTheDocument();
@@ -3352,7 +3352,7 @@ describe('DaltonDeploymentCredentialsPanel Batch 2 (Cards A-E)', () => {
 
     // Draft toggle immediately expands embedding fields and shows vector dimension consistency hint
     expect(screen.getByTestId('embedding-subordinate-fields')).toBeInTheDocument();
-    expect(screen.getByTestId('embedding-dimensions-hint')).toHaveTextContent('向量维度');
+    expect(screen.getByTestId('embedding-dimensions-hint')).toHaveTextContent('维度（1–4000）须与现有数据索引一致');
     expect(screen.getByTestId('archive-switch-draft-notice')).toBeInTheDocument();
 
     // Toggling back off immediately collapses subordinate fields without issuing a PUT

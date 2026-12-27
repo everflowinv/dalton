@@ -2,7 +2,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -730,6 +730,25 @@ function readEnvFileValue(envFile, key) {
 
 function readGatewayServiceToken(envFile = GATEWAY_ENV_FILE) {
   return readEnvFileValue(envFile, "INTERNAL_SERVICE_TOKEN");
+}
+
+function resolveMcpAuthToken({ env = process.env, envFile } = {}) {
+  const direct = String(env?.DALTON_ALPHAENGINE_MCP_TOKEN || "").trim();
+  if (direct) return direct;
+  const targetFile =
+    envFile !== undefined ? envFile : env?.DALTON_RESEARCH_HOST_ENV_FILE || RESEARCH_HOST_ENV_FILE;
+  return String(readEnvFileValue(targetFile, "DALTON_ALPHAENGINE_MCP_TOKEN") || "").trim();
+}
+
+function isAuthorizedBearerRequest(request, expectedToken) {
+  if (!expectedToken) return true;
+  const authHeader = request?.headers?.authorization ?? request?.headers?.Authorization ?? "";
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) return false;
+  const provided = authHeader.slice("Bearer ".length).trim();
+  if (!provided) return false;
+  const expectedDigest = createHash("sha256").update(expectedToken, "utf8").digest();
+  const providedDigest = createHash("sha256").update(provided, "utf8").digest();
+  return timingSafeEqual(expectedDigest, providedDigest);
 }
 
 function resolveInstitutionChatId({ institutionChatId, env = process.env, envFiles } = {}) {
@@ -4256,20 +4275,36 @@ async function readJsonBody(request) {
   return JSON.parse(body || "{}");
 }
 
-function createHttpHandler(manager = defaultAccountManager) {
+function createHttpHandler(manager = defaultAccountManager, { authToken } = {}) {
+  const resolvedToken =
+    authToken !== undefined ? String(authToken || "").trim() : resolveMcpAuthToken();
   return async (request, response) => {
     try {
       if (request.method === "GET" && request.url === "/health") {
         const status = await authStatus({}, manager, { firstAccountOnly: true });
+        const upstreamRejected = status.upstream_auth_rejected
+          ? {
+              rejected_at: status.upstream_auth_rejected.rejected_at,
+              reason: status.upstream_auth_rejected.reason,
+            }
+          : null;
         return writeJson(response, 200, {
           ok: true,
           service: "alphaengine-mcp",
           version: VERSION,
-          ...status,
+          status: status.status,
+          app_running: status.app_running,
+          desktop_renderer_processes: status.desktop_renderer_processes,
+          authenticated: status.authenticated,
+          auth_reason: status.auth_reason,
+          upstream_auth_rejected: upstreamRejected,
         });
       }
       if (request.method !== "POST" || request.url !== "/mcp") {
         return writeJson(response, 404, { error: "Not found" });
+      }
+      if (!isAuthorizedBearerRequest(request, resolvedToken)) {
+        return writeJson(response, 401, { error: "Unauthorized" });
       }
       const abortController = new AbortController();
       const onClose = () => {
@@ -4301,7 +4336,13 @@ function createHttpHandler(manager = defaultAccountManager) {
 }
 
 function startHttp() {
-  const server = http.createServer(createHttpHandler(defaultAccountManager));
+  const authToken = resolveMcpAuthToken();
+  if (!authToken) {
+    process.stderr.write(
+      "[alphaengine-mcp] WARNING: DALTON_ALPHAENGINE_MCP_TOKEN is not configured; /mcp is running without authentication\n",
+    );
+  }
+  const server = http.createServer(createHttpHandler(defaultAccountManager, { authToken }));
   server.listen(PORT, HOST, () => {
     process.stderr.write(`[alphaengine-mcp] listening on http://${HOST}:${PORT}/mcp (v${VERSION})\n`);
   });
@@ -4338,7 +4379,7 @@ export { isValidDocumentId, fetchDocumentDetail, searchLibrary, withUpstreamRequ
   createRequestQueue, createRequestLogger, resolveRequestLogDir, accountLogLabel,
   classifyUpstreamError, resolveEndpointQuotaType, ENDPOINT_QUOTA_RULES,
   formatSanitizedErrorSnippet, sanitizeErrorValue, fetchWithToken, apiRequest, downloadDocument,
-  authStatus, createHttpHandler, redactSecrets, sendDefaultOpsAlert };
+  authStatus, createHttpHandler, resolveMcpAuthToken, isAuthorizedBearerRequest, redactSecrets, sendDefaultOpsAlert };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes("--stdio")) startStdio();
   else startHttp();

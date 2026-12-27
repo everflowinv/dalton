@@ -7177,9 +7177,9 @@ def test_discord_native_interactions_session_command_and_recovery_unit(channel_t
     channel_test_env["tiers"]["u-alice"] = "internal"
     channel_test_env["tiers"]["u-bob"] = "internal"
 
-    guild_id = "932170193180958741"
-    channel_id = "1481256083589697566"
-    subthread_id = "1481256083589699999"
+    guild_id = "700000000000000001"
+    channel_id = "100000000000000003"
+    subthread_id = "300000000000000099"
     guild_chat_id = f"{guild_id}/{channel_id}"
     guild_addr = f"discord:{guild_chat_id}"
     guild_scope = f"chat:{guild_chat_id}"
@@ -8067,7 +8067,7 @@ async def test_update_user_channel_settings_discord_channel_deliverable(
     """Adding `discord:<channel_id>` via `update_user_channel_settings` makes `discord:channel:<channel_id>` deliverable."""
     from src.dalton.database.data_task_notifications import _parse_requested_notify_target
 
-    channel_id = "1481256083589697566"
+    channel_id = "100000000000000003"
     chat_addr = f"discord:{channel_id}"
     notify_target = f"discord:channel:{channel_id}"
 
@@ -8168,7 +8168,7 @@ async def test_shared_group_binding_preserves_workspace_on_add_and_keeps_row_on_
     writable_by_user["u-admin-2"] = {ws_shared: "Shared WS", ws_other: "Other WS"}
 
     for platform, chat_addr in (
-        ("discord", "discord:1481256083589697566"),
+        ("discord", "discord:100000000000000003"),
         ("feishu", "feishu:oc_shared_group_1"),
     ):
         # 1. u-admin registers chat with ws_shared
@@ -8387,7 +8387,7 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     }
     writable_by_user["u-admin"] = {ws_live: "Semi Research WS"}
 
-    channel_id = "1481256083589697566"
+    channel_id = "100000000000000003"
     chat_addr = f"discord:{channel_id}"
     store.user_settings["u-admin"] = {
         "user_id": "u-admin",
@@ -8770,7 +8770,7 @@ async def test_discord_channel_entry_endpoint_isolation_and_reference_guard(
     assert r_unverified.status_code == 409
     unverified_body = r_unverified.json()
     assert unverified_body["code"] == "channel_in_use"
-    assert "运维通知目标未能核对" in unverified_body["message"]
+    assert "暂时无法核对运维通知设置" in unverified_body["message"]
     assert unverified_body["references"] == [{"kind": "ops_notify_unverified"}]
     assert ("discord", chat_addr) in store.chat_bindings
 
@@ -9211,10 +9211,10 @@ async def test_discord_native_interactions_real_postgres_concurrency_and_state(
         active_rid = str(uuid4())
         macro_thread_id = str(uuid4())
         home_thread_id = str(uuid4())
-        guild_chat_id = f"932170193180958741/14812560{prefix}"
+        guild_chat_id = f"700000000000000001/30000000{prefix}"
         guild_addr = f"discord:{guild_chat_id}"
         guild_scope = f"chat:{guild_chat_id}"
-        revoke_chat_id = f"932170193180958741/14812569{prefix}"
+        revoke_chat_id = f"700000000000000001/30000009{prefix}"
         revoke_addr = f"discord:{revoke_chat_id}"
         revoke_scope = f"chat:{revoke_chat_id}"
 

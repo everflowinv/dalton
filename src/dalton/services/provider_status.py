@@ -359,7 +359,7 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                                 warnings.append(
                                     {
                                         "code": "oauth_token_expired",
-                                        "message": "xAI OAuth 令牌已过期（401/403），请重新连接。",
+                                        "message": "xAI 登录授权已过期，请重新连接。",
                                     }
                                 )
                         else:
@@ -367,7 +367,7 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                             warnings.append(
                                 {
                                     "code": "oauth_token_expired",
-                                    "message": "xAI OAuth 令牌刷新失败或已过期，请重新连接。",
+                                    "message": "xAI 登录授权已过期，请重新连接。",
                                 }
                             )
                     except Exception as qexc:
@@ -418,9 +418,9 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                             {
                                 "code": "muse_reconnect_required",
                                 "message": (
-                                    "Muse 凭据已失效（401 invalid_api_key），请重新连接 Muse。"
+                                    "Muse 登录授权已失效，请重新连接 Muse。"
                                     if is_invalidated_muse_token(row_check)
-                                    else "Muse 凭据已失效或为未换发 API key 的旧版 token，请重新连接 Muse。"
+                                    else "Muse 登录授权已失效或版本过旧，请重新连接 Muse。"
                                 ),
                             }
                         )
@@ -698,7 +698,7 @@ async def probe_provider(
             "model": None,
             "latency_ms": 0,
             "error_kind": "model_not_found",
-            "message": f"供应商 {provider} 下没有可探测的模型。",
+            "message": f"服务商 {provider} 下没有可测试的模型。",
         }
 
     t0 = time.perf_counter()
@@ -718,7 +718,7 @@ async def probe_provider(
             ignore_custom_models=True,
         )
         if resolved.client is None:
-            raise RuntimeError(f"供应商 {provider} ({selected_model}) 凭据未配置或未连接。")
+            raise RuntimeError(f"服务商 {provider}（{selected_model}）尚未配置密钥或连接账号。")
 
         probe_scope = f"probe:{provider}:{uuid.uuid4().hex[:12]}"
         comp = await dalton_complete(
@@ -775,7 +775,7 @@ async def probe_provider(
             "cash_usd": comp.cash_usd,
             "notional_usd": comp.notional_usd,
             "error_kind": None if ok else "unexpected_reply",
-            "message": f"PONG ({latency_ms} ms)" if ok else f"收到非预期回复: {sanitize_error_text(text[:40])}",
+            "message": f"PONG ({latency_ms} ms)" if ok else f"返回内容异常：{sanitize_error_text(text[:40])}",
         }
     except Exception as exc:
         latency_ms = int((time.perf_counter() - t0) * 1000)

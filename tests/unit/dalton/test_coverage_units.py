@@ -660,7 +660,7 @@ async def test_bind_happy_path_locks_unit_before_workspace_checks(
 
 
 # ---------------------------------------------------------------------------
-# 绑定关系变化时同步成员投影（codex r3）：投影的定义是"该行业单元当前
+# 绑定关系变化时同步成员投影（codex r3）：投影的定义是"该行业当前
 # 绑定的工作区的最新 schema_valid 行业文档"。bind 在同一事务里（单元行锁
 # → 工作区 advisory 锁）重同步；unbind/archive 清空。真实
 # sync_projection_to_latest_doc / sync_members_projection 全程在测，只有
@@ -790,7 +790,7 @@ async def test_rebind_refused_in_phase1_and_same_workspace_idempotent(
     assert same["workspace_id"] == _BIND_WS
     assert executed.locks == []
 
-    with pytest.raises(ValueError, match="请先解绑再绑定到新的工作区"):
+    with pytest.raises(ValueError, match="请先解除关联，再绑定到新的工作区"):
         await cu_db.bind_coverage_unit_workspace(_BIND_UNIT_SECTOR_A, ws_new, _BIND_USER)
     assert executed.locks == []
 
@@ -831,7 +831,7 @@ async def test_bind_lock_key_uses_normalized_workspace_id(
 async def test_bind_sector_unit_to_workspace_without_doc_clears_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """行业单元绑到无有效文档的工作区：其旧投影被清空（投影=文档，文档无则无）。"""
+    """行业绑到无有效文档的工作区：其旧投影被清空（投影=文档，文档无则无）。"""
     _install_units_flag(monkeypatch, True)
     unit_b = _bind_unit_row(
         unit_id=_BIND_UNIT_SECTOR_B, kind="sector", slug="sector-b", ticker=None
@@ -896,7 +896,7 @@ async def test_bind_company_unit_never_touches_projection(
 async def test_unbind_and_archive_clear_sector_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """解绑 / 归档行业单元：同一事务内对原工作区取锁后清空投影。"""
+    """解绑 / 归档行业：同一事务内对原工作区取锁后清空投影。"""
     _install_units_flag(monkeypatch, True)
     sector = _bind_unit_row(
         unit_id=_BIND_UNIT_SECTOR_A, kind="sector", slug="sector-a",
@@ -1370,7 +1370,7 @@ async def test_round9_unbind_and_archive_refuse_active_managed_tasks_and_unstart
         await cu_db.unbind_coverage_unit_workspace(_BIND_UNIT_OWN, _BIND_USER)
     assert classify_coverage_unit_error(unbind_exc.value) == ("active_tracking_blocks_unbind", 409)
     msg_u = str(unbind_exc.value)
-    assert "请先关闭该单元的跟踪（会暂停相关任务），再解绑" in msg_u
+    assert "请先关闭该条目的自动跟踪（相关任务会同步暂停），再解绑" in msg_u
     assert "dalton-nvda-watch" in msg_u and "dalton-nvda-earn-2026q4-t0" in msg_u
     assert "custom-nvda-extra" not in msg_u and " 等" in msg_u
     assert not any("UPDATE dalton_coverage_units" in s for s in executed_sql)
@@ -1380,7 +1380,7 @@ async def test_round9_unbind_and_archive_refuse_active_managed_tasks_and_unstart
     with pytest.raises(ValueError) as archive_exc:
         await cu_db.set_coverage_unit_status(_BIND_UNIT_OWN, _BIND_USER, "archived")
     assert classify_coverage_unit_error(archive_exc.value) == ("active_tracking_blocks_unbind", 409)
-    assert "请先关闭该单元的跟踪（会暂停相关任务），再归档" in str(archive_exc.value)
+    assert "请先关闭该条目的自动跟踪（相关任务会同步暂停），再归档" in str(archive_exc.value)
     assert not any("UPDATE dalton_coverage_units" in s for s in executed_sql)
 
     # 2. Race between precheck and FOR UPDATE is caught by read-only recheck inside FOR UPDATE tx
@@ -1640,7 +1640,7 @@ async def test_round10_unbind_409_hides_task_names_without_web_read_and_normaliz
         with pytest.raises(cu_db.CoverageUnitConflictError) as exc_info:
             await call
         msg = str(exc_info.value)
-        assert "该单元下仍有 2 个运行中的受管任务" in msg
+        assert "目前仍有 2 个自动跟踪任务运行中或等待运行" in msg
         assert "dalton-nvda-watch" not in msg
         assert "dalton-nvda-earn-2026q4-t0" not in msg
         assert "blocking_automations" not in exc_info.value.conflict
@@ -1800,7 +1800,7 @@ async def test_cross_user_bind_rebind_transfer_and_pm_permissions(
         await bind_coverage_unit_workspace(_BIND_UNIT_OWN, ws_new, "ro-user")
 
     # Binding an already-bound unit to a different workspace is refused (409) in Phase 1
-    with pytest.raises(ValueError, match="请先解绑再绑定到新的工作区"):
+    with pytest.raises(ValueError, match="请先解除关联，再绑定到新的工作区"):
         await bind_coverage_unit_workspace(_BIND_UNIT_OWN, ws_new, _BIND_USER)
 
     # Item 3: duplicate bind to SAME workspace is idempotent and preserves lead analyst ("owner-a")

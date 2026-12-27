@@ -25,7 +25,6 @@ from src.dalton.auth import (
 )
 from src.dalton.database.wiki_ingests import (
     create_pending_wiki_ingest,
-    record_wiki_ingest,
     resolve_user_email,
     update_wiki_ingest_status,
 )
@@ -774,5 +773,4 @@ __all__ = [
     "call_bridge_wiki_ingest",
     "check_and_increment_wiki_ingest_rate_limit",
     "derive_wiki_ingest_request_id",
-    "record_wiki_ingest",
 ]

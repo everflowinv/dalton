@@ -157,37 +157,6 @@ export function extractFeishuApiErrorMeta(error: unknown): FeishuApiErrorMeta {
   };
 }
 
-export function formatFeishuApiError(error: unknown): string {
-  if (!isRecord(error)) {
-    return typeof error === "string" ? error : JSON.stringify(error);
-  }
-  const meta = extractFeishuApiErrorMeta(error);
-  return JSON.stringify({
-    message: meta.message,
-    code: meta.code,
-    http_status: meta.httpStatus,
-    feishu_code: meta.feishuCode,
-    feishu_msg: meta.feishuMsg,
-    feishu_log_id: meta.feishuLogId || meta.nestedErrorLogId,
-    feishu_troubleshooter: meta.troubleshooter,
-  });
-}
-
-export function getFeishuSendRateLimitCode(error: unknown): number | undefined {
-  if (!isRecord(error)) {
-    return undefined;
-  }
-  const response = isRecord(error.response) ? error.response : undefined;
-  if (response?.status === 429) {
-    return 429;
-  }
-  const data = isRecord(response?.data) ? response.data : error;
-  const code = typeof data.code === "number" ? data.code : undefined;
-  return code !== undefined && FEISHU_SEND_RATE_LIMIT_CODES.has(code)
-    ? code
-    : undefined;
-}
-
 export function isWithdrawnReplyError(err: unknown): boolean {
   if (!isRecord(err)) {
     return false;

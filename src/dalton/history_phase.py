@@ -74,20 +74,6 @@ def _coalesce_phase_segments(
     return [("".join(parts), phase) for parts, phase in grouped if "".join(parts)]
 
 
-def _visible_assistant_text_nested(
-    text: str,
-    *,
-    followed_by_tool_call: bool,
-) -> str:
-    """Strip opening thinking markers using full-message code-aware stack scanning."""
-    if not text:
-        return text
-    segments, _ = split_content_blocks_by_phase(
-        text, followed_by_tool_call=followed_by_tool_call
-    )
-    return "".join(seg for seg, _ in segments)
-
-
 def split_content_blocks_by_phase(
     content: Any,
     *,

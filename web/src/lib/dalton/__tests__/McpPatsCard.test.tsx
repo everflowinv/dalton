@@ -236,7 +236,7 @@ describe('DaltonMcpPatsCard', () => {
     // Confirming calls DELETE and removes the row.
     fireEvent.click(screen.getByTestId('mcp-pat-revoke-pat-202'));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByRole('button', { name: /Revoke token|确认吊销/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Revoke token|确认撤销/i }));
 
     await waitFor(() => {
       expect(mocks.delete).toHaveBeenCalledWith('/api/v1/oauth/mcp/pats/pat-202');
@@ -346,7 +346,7 @@ describe('DaltonMcpPatsCard', () => {
     // Revoke failure: 404 maps to localized revokeNotFound instead of raw backend English.
     fireEvent.click(screen.getByTestId('mcp-pat-revoke-pat-404'));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByRole('button', { name: /Revoke token|确认吊销/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Revoke token|确认撤销/i }));
 
     await waitFor(() => {
       expect(
@@ -467,12 +467,12 @@ describe('DaltonMcpPatsCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '确认生成' }));
     expect(
-      await screen.findByText('当前账号需要相应操作权限，请联系团队管理员确认后再试。'),
+      await screen.findByText('当前账号没有此操作权限，请联系管理员开通后再试。'),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '确认生成' }));
     expect(
-      await screen.findByText('该操作需要处于正常启用状态的账号，请联系管理员确认账号状态后再试。'),
+      await screen.findByText('当前账号未处于正常启用状态，请联系管理员确认后再试。'),
     ).toBeInTheDocument();
   });
 

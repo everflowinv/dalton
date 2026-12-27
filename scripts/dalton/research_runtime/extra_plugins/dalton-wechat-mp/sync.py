@@ -314,7 +314,16 @@ def mcp_call(
             "params": {"name": name, "arguments": arguments},
         }
     ).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    runtime_dir = _PLUGIN_DIR.parents[1]
+    if str(runtime_dir) not in sys.path:
+        sys.path.insert(0, str(runtime_dir))
+    from legacy_shared_loader import get_legacy_shared
+
+    headers = {"Content-Type": "application/json"}
+    token = get_legacy_shared(runtime_dir).resolve_alphaengine_mcp_token(url)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=body, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     attempts = len(retry_delays) + 1

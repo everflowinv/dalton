@@ -204,7 +204,7 @@ describe('IndustryRadarQuickAdd', () => {
     await waitFor(() => expect(screen.getByTestId('industry-radar-confirm')).toBeTruthy());
     expect(mocks.mutateMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: /确认加入雷达/i }));
+    fireEvent.click(screen.getByRole('button', { name: /确认加入雷达档/i }));
     await waitFor(() => expect(mocks.mutateMock).toHaveBeenCalledTimes(1));
     expect(mocks.mutateMock).toHaveBeenCalledWith({
       action: 'add',

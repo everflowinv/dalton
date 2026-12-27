@@ -52,27 +52,29 @@ export function watchFace(watch: MarketWatchState, density: TrayDensity, { t, lo
       <>
         <PulseDot />
         {density === 'tight' ? (
-          <span className="flex items-center gap-1.5">
+          // DALTON-HOOK(listing-names): let tight-chip listing names shrink before the overflow count
+          <span className="flex min-w-0 items-center gap-1.5">
             <span className="sr-only">{watching}</span>
             {watch.symbols.slice(0, WATCH_MARKED_MAX).map((symbol) => (
               <MarkedTicker key={symbol} symbol={symbol} quote={quotes[symbol]} />
             ))}
             {watch.symbols.length > WATCH_MARKED_MAX && (
-              <span aria-hidden="true" className="tabular-nums">+{watch.symbols.length - WATCH_MARKED_MAX}</span>
+              <span aria-hidden="true" className="shrink-0 tabular-nums">+{watch.symbols.length - WATCH_MARKED_MAX}</span>
             )}
           </span>
         ) : priced ? (
           // The prices tick, so they are not a live region; the name says what is watched.
-          <span className="flex items-center gap-1.5 tabular-nums">
+          // DALTON-HOOK(listing-names): let priced-chip listing names shrink before prices and moves
+          <span className="flex min-w-0 items-center gap-1.5 tabular-nums">
             <span className="sr-only">{watching}</span>
             {watch.symbols.map((symbol, i) => {
               const quote = quotes[symbol];
               return (
-                <span key={symbol} aria-hidden="true" className="flex items-center gap-1">
-                  {i > 0 && !short && <span style={{ color: 'var(--color-text-quaternary)' }}>·</span>}
-                  <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}><ListingText symbol={symbol} nameOnly /></span>{/* DALTON-HOOK(listing-names) */}
-                  {!short && <span>{quotePrice(quote, locale)}</span>}
-                  {quote.pct != null && <span style={{ color: moveTone(quote.pct, places) }}>{signedPercent(quote.pct, places)}</span>}
+                <span key={symbol} aria-hidden="true" className="flex min-w-0 items-center gap-1">
+                  {i > 0 && !short && <span className="shrink-0" style={{ color: 'var(--color-text-quaternary)' }}>·</span>}
+                  <span className="flex min-w-0 font-medium" style={{ color: 'var(--color-text-secondary)' }}><ListingText symbol={symbol} nameOnly /></span>{/* DALTON-HOOK(listing-names) */}
+                  {!short && <span className="shrink-0">{quotePrice(quote, locale)}</span>}
+                  {quote.pct != null && <span className="shrink-0" style={{ color: moveTone(quote.pct, places) }}>{signedPercent(quote.pct, places)}</span>}
                 </span>
               );
             })}

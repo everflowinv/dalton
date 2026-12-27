@@ -75,7 +75,7 @@ export function buildUnitsResponse(
         ],
       },
       {
-        // 同事的行业单元：可见但只能委派（web 不可读），不进侧栏导航树
+        // 同事的行业：可见但只能委派（web 不可读），不进侧栏导航树
         unit_id: DELEG_SECTOR_UNIT_ID,
         kind: 'sector',
         slug: 'colleague-energy',

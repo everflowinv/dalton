@@ -452,7 +452,7 @@ def test_bad_manifest_does_not_block_a_feishu_text_plan(tmp_path: Path, monkeypa
             raw_outbox={"text": "飞书正文"},
             run_artifacts_dir=tmp_path / "run",
             delivery_platform="feishu",
-            delivery_target="feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1",
+            delivery_target="feishu:chat:oc_00000000000000000000000000000002",
         )
         assert (
             _requested_target_is_snapshotted_channel_mirror(
@@ -460,7 +460,7 @@ def test_bad_manifest_does_not_block_a_feishu_text_plan(tmp_path: Path, monkeypa
                 run_id,
                 "us-etf-monthly-flows",
                 "feishu",
-                "feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1",
+                "feishu:chat:oc_00000000000000000000000000000002",
                 path_map,
             )
             is False
@@ -878,7 +878,7 @@ async def test_feishu_group_mirror_checks_binding_in_authorize_run_and_target(
     from src.dalton.database import data_task_notifications as dtn_db
     from tests.unit.dalton.conftest import wire_db_roster_doubles
 
-    feishu_chat_id = "oc_a6b59323f034cb246c80e1b3684e71d1"
+    feishu_chat_id = "oc_00000000000000000000000000000002"
     feishu_target = f"feishu:chat:{feishu_chat_id}"
     run_id = str(uuid.uuid4())
     base = load_data_task_manifest().tasks[0]
@@ -976,8 +976,8 @@ async def test_channel_mirror_writeback_fails_on_channel_mismatch_or_skipped_tar
     from src.dalton.data_jobs.container_runner import build_path_map
     from src.dalton.notify.channel_transport import post_data_task_gateway_notify
 
-    discord_target = "discord:channel:1480405100672581875"
-    feishu_target = "feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1"
+    discord_target = "discord:channel:300000000000000001"
+    feishu_target = "feishu:chat:oc_00000000000000000000000000000002"
     run_id = str(uuid.uuid4())
 
     base = load_data_task_manifest().tasks[0]
@@ -1026,7 +1026,7 @@ async def test_channel_mirror_writeback_fails_on_channel_mismatch_or_skipped_tar
     post_double.assert_not_awaited()
 
     # 2) Plugin returns a Discord target not in the snapshot (would fall back to main plan).
-    apply_double.return_value = ["discord:channel:1480405100672581999"]
+    apply_double.return_value = ["discord:channel:300000000000000099"]
     status = await scheduler._complete_confirmed_delivery_writeback(
         None,
         run_id=run_id,
@@ -1085,8 +1085,8 @@ async def test_channel_mirror_writeback_fails_on_channel_mismatch_or_skipped_tar
     post_double.reset_mock()
     apply_double.return_value = [
         feishu_target,
-        " Discord:Channel:1480405100672581875 ",
-        "discord:1480405100672581875",
+        " Discord:Channel:300000000000000001 ",
+        "discord:300000000000000001",
     ]
     post_double.return_value = {
         "ok": True,

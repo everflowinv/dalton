@@ -97,7 +97,7 @@ export function IndustryRadarQuickAdd({ tickers }: IndustryRadarQuickAddProps): 
           style={{ color: 'var(--color-text-secondary)' }}
         >
           <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('automation:radarQuickAddLabel', { defaultValue: '一键加入本人雷达档' })}
+          {t('automation:radarQuickAddLabel', { defaultValue: '一键加入我的雷达档' })}
         </span>
         {verifiedTickers.map((ticker) => {
           const added = addedTickers.has(ticker);

@@ -54,6 +54,8 @@
   },
   "auth": {
     "login": "Sign in",
+    "accountSwitched": "Another tab signed in to a different account. Please refresh.",
+    "logoutFailed": "Could not sign out. Please try again.",
     "signup": "Sign up",
     "loggingIn": "Signing in…",
     "creatingAccount": "Creating account…",
@@ -132,7 +134,8 @@
       "loginFailed": "Login failed",
       "signupFailed": "Sign up failed",
       "linkNotSent": "Failed to send link",
-      "emailNotSent": "Failed to send email"
+      "emailNotSent": "Failed to send email",
+      "accessDenied": "This account does not have access"
     },
     "reqLengthMin": "At least {{count}} characters",
     "emailOrUsername": "Email or username",

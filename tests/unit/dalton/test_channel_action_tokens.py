@@ -20,6 +20,7 @@ import ast
 from contextlib import asynccontextmanager
 import copy
 from datetime import datetime, timedelta, timezone
+import logging
 from pathlib import Path
 import subprocess
 import sys
@@ -572,7 +573,10 @@ class _FakeCursorState:
             return
 
         # --- conversation_responses ---
-        if "FROM CONVERSATION_RESPONSES" in norm:
+        if (
+            "FROM CONVERSATION_RESPONSES" in norm
+            and "FROM DALTON_CHANNEL_INTERRUPT_RESUMES" not in norm
+        ):
             if "WHERE CONVERSATION_RESPONSE_ID = %S" in norm:
                 row = self.db.responses.get(str(p[0]))
                 self._one = dict(row) if row else None
@@ -4923,3 +4927,205 @@ def test_resolve_channel_card_presentation_matches_web_copy_and_skips_legacy() -
         "card_title": "Create Bot",
         "card_summary": f"{bot_header}\n- Name: Alpha\n- Handle: @alpha",
     }
+
+
+@pytest.mark.asyncio
+async def test_recovery_scanner_calls_channel_card_recovery_respecting_capability_and_idle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From RecoveryScanner.scan_once() entry: runs even when idle if CHANNEL_GATEWAY is enabled,
+    and skips when CHANNEL_GATEWAY is disabled."""
+    from src.server.services.runs import recovery as recovery_mod
+
+    monkeypatch.setattr(
+        recovery_mod.tl_db,
+        "list_open_runs",
+        create_autospec(recovery_mod.tl_db.list_open_runs, return_value=[]),
+    )
+    monkeypatch.setattr(
+        recovery_mod.sr_db,
+        "list_open_task_runs",
+        create_autospec(recovery_mod.sr_db.list_open_task_runs, return_value=[]),
+    )
+    monkeypatch.setattr(
+        recovery_mod.RecoveryScanner,
+        "heal_task_chains",
+        create_autospec(recovery_mod.RecoveryScanner.heal_task_chains, return_value={"rewound": 0, "deleted": 0}),
+    )
+    monkeypatch.setattr(
+        recovery_mod.RecoveryScanner,
+        "settle_abandoned_usage",
+        create_autospec(recovery_mod.RecoveryScanner.settle_abandoned_usage, return_value=None),
+    )
+    monkeypatch.setattr(
+        "src.server.services.artifacts.comments.release_abandoned_claims",
+        create_autospec(
+            __import__(
+                "src.server.services.artifacts.comments", fromlist=["release_abandoned_claims"]
+            ).release_abandoned_claims,
+            return_value=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "src.dalton.channel_chart_snapshots.expire_stale_pending_chart_snapshots",
+        create_autospec(
+            __import__(
+                "src.dalton.channel_chart_snapshots",
+                fromlist=["expire_stale_pending_chart_snapshots"],
+            ).expire_stale_pending_chart_snapshots,
+            return_value=0,
+        ),
+    )
+    reconcile_spy = create_autospec(
+        cat.reconcile_stale_interrupt_resumes,
+        return_value={
+            "expired_pending_bind_tokens": 0,
+            "disabled_platform_tokens": 0,
+            "bt2_lease_reclaimed": 0,
+            "bt2_terminal_failed": 0,
+            "resumes_reconciled": 0,
+            "resumes_acked": 0,
+        },
+    )
+    monkeypatch.setattr(cat, "reconcile_stale_interrupt_resumes", reconcile_spy)
+
+    has_cap_spy = create_autospec(cat.has_capability, return_value=True)
+    monkeypatch.setattr(cat, "has_capability", has_cap_spy)
+    assert await recovery_mod.RecoveryScanner().scan_once(assume_dead=True) == 0
+    assert reconcile_spy.await_count == 1
+    assert has_cap_spy.call_args.args == (CapabilityId.CHANNEL_GATEWAY,)
+
+    reconcile_spy.reset_mock()
+    has_cap_spy.reset_mock()
+    has_cap_spy.return_value = False
+    assert await recovery_mod.RecoveryScanner().scan_once(assume_dead=True) == 0
+    assert reconcile_spy.await_count == 0
+    assert has_cap_spy.call_args.args == (CapabilityId.CHANNEL_GATEWAY,)
+
+
+@pytest.mark.asyncio
+async def test_recovery_scanner_continues_when_channel_card_recovery_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An exception inside channel card recovery must only log and never abort scan_once()."""
+    from src.server.services.runs import recovery as recovery_mod
+
+    monkeypatch.setattr(
+        recovery_mod.tl_db,
+        "list_open_runs",
+        create_autospec(recovery_mod.tl_db.list_open_runs, return_value=[]),
+    )
+    monkeypatch.setattr(
+        recovery_mod.sr_db,
+        "list_open_task_runs",
+        create_autospec(recovery_mod.sr_db.list_open_task_runs, return_value=[]),
+    )
+    monkeypatch.setattr(
+        recovery_mod.RecoveryScanner,
+        "heal_task_chains",
+        create_autospec(recovery_mod.RecoveryScanner.heal_task_chains, return_value={"rewound": 0, "deleted": 0}),
+    )
+    settle_spy = create_autospec(recovery_mod.RecoveryScanner.settle_abandoned_usage, return_value=None)
+    monkeypatch.setattr(recovery_mod.RecoveryScanner, "settle_abandoned_usage", settle_spy)
+    monkeypatch.setattr(
+        "src.server.services.artifacts.comments.release_abandoned_claims",
+        create_autospec(
+            __import__(
+                "src.server.services.artifacts.comments", fromlist=["release_abandoned_claims"]
+            ).release_abandoned_claims,
+            return_value=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "src.dalton.channel_chart_snapshots.expire_stale_pending_chart_snapshots",
+        create_autospec(
+            __import__(
+                "src.dalton.channel_chart_snapshots",
+                fromlist=["expire_stale_pending_chart_snapshots"],
+            ).expire_stale_pending_chart_snapshots,
+            return_value=0,
+        ),
+    )
+    monkeypatch.setattr(
+        cat,
+        "has_capability",
+        create_autospec(cat.has_capability, return_value=True),
+    )
+    monkeypatch.setattr(
+        cat,
+        "reconcile_stale_interrupt_resumes",
+        create_autospec(
+            cat.reconcile_stale_interrupt_resumes,
+            side_effect=RuntimeError("boom from card recovery"),
+        ),
+    )
+
+    with caplog.at_level(logging.WARNING, logger=cat.logger.name):
+        assert await recovery_mod.RecoveryScanner().scan_once(assume_dead=True) == 0
+
+    assert settle_spy.await_count == 1
+    assert any(
+        r.name == cat.logger.name
+        and r.levelno == logging.WARNING
+        and r.exc_info is not None
+        and isinstance(r.exc_info[1], RuntimeError)
+        for r in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_stale_interrupt_resumes_skips_failing_row_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One failing candidate row (e.g. LockNotAvailable or exhausted lock-set retries)
+    must log a warning and never block subsequent rows."""
+    db = _InMemoryBatch3DB()
+    _install_db(monkeypatch, db)
+    tid1, tid2 = str(uuid4()), str(uuid4())
+    for idx, tid in enumerate((tid1, tid2), start=1):
+        db.resumes[(tid, f"run-{idx}", f"int-{idx}")] = {
+            "thread_id": tid,
+            "run_id": f"run-{idx}",
+            "interrupt_id": f"int-{idx}",
+            "claim_id": str(uuid4()),
+            "settled_via": "channel_button",
+            "settled_by_user_id": "u-alice",
+            "platform": "feishu",
+            "request_key": str(uuid4()),
+            "resume_payload": {},
+            "card_targets": [],
+            "resume_status": "terminal_failed",
+            "requires_gateway_ack": True,
+            "delivery_settled": False,
+            "lease_expires_at": None,
+            "run_consumed_at": None,
+            "channel_ack_at": None,
+            "created_at": db.now - timedelta(minutes=5),
+            "updated_at": db.now - timedelta(minutes=5 - idx),
+        }
+
+    single_spy = create_autospec(
+        cat._reconcile_single_interrupt_resume,
+        side_effect=[
+            psycopg.errors.LockNotAvailable("canceling statement due to lock timeout"),
+            {"changed": True, "acked": True},
+        ],
+    )
+    monkeypatch.setattr(cat, "_reconcile_single_interrupt_resume", single_spy)
+
+    with caplog.at_level(logging.WARNING, logger=cat.logger.name):
+        stats = await cat.reconcile_stale_interrupt_resumes()
+
+    assert single_spy.await_count == 2
+    assert stats["resumes_reconciled"] == 1
+    assert stats["resumes_acked"] == 1
+    assert any(
+        r.name == cat.logger.name
+        and r.levelno == logging.WARNING
+        and r.exc_info is not None
+        and isinstance(r.exc_info[1], psycopg.errors.LockNotAvailable)
+        and r.args == (tid1, "run-1", "int-1")
+        for r in caplog.records
+    )

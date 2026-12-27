@@ -38,8 +38,6 @@ export interface DaltonUserSettingsResponse {
   updated_at?: string | null;
 }
 
-export type UserTeamMemorySettings = DaltonUserSettingsResponse;
-
 async function fetchDaltonUserSettings(): Promise<DaltonUserSettingsResponse> {
   const { data } = await api.get<DaltonUserSettingsResponse>('/api/v1/dalton/user-settings');
   return data;

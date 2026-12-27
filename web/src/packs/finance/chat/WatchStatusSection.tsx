@@ -43,8 +43,9 @@ function WatchQuoteRow({ symbol, quote }: { symbol: string; quote: ThreadQuote |
   const locale = useLocale();
   const tone = moveTone(quote?.pct);
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem] items-center gap-3 px-2 py-1.5">
-      <span className="truncate text-xs font-semibold tabular-nums" style={{ color: 'var(--color-text-primary)' }}><ListingText symbol={symbol} /></span>{/* DALTON-HOOK(listing-names) */}
+    // DALTON-HOOK(listing-names): stack ticker above figures below sm so narrow panels never clip names or codes
+    <li className="grid grid-cols-[6rem_minmax(0,1fr)_4rem] sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem] items-center gap-x-3 gap-y-1 sm:gap-y-0 px-2 py-1.5">
+      <span className="col-span-3 sm:col-span-1 flex min-w-0 text-xs font-semibold tabular-nums" style={{ color: 'var(--color-text-primary)' }}><ListingText symbol={symbol} nameOnly /></span>{/* DALTON-HOOK(listing-names) */}
       <span className="h-6">
         {quote && quote.line.length > 1 && (
           <Sparkline values={quote.line} color={tone} width={96} height={24} stretch={false} fill dot strokeWidth={1.25} />
@@ -119,7 +120,8 @@ export function WatchStatusSection({ status, hasOther }: StatusSectionProps): Re
             {symbols.map((symbol) => (
               <span
                 key={symbol}
-                className="inline-flex items-center rounded-md px-2 py-0.5 text-sm font-medium"
+                // DALTON-HOOK(listing-names): constrain unquoted badge width so long names/codes truncate inside narrow panels
+                className="inline-flex max-w-full min-w-0 items-center rounded-md px-2 py-0.5 text-sm font-medium"
                 style={{
                   background: 'var(--color-bg-subtle)',
                   color: 'var(--color-text-primary)',

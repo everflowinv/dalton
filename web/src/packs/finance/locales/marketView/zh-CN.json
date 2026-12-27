@@ -607,16 +607,16 @@
     "chatPlaceholder": "询问当前关注列表统计、排序或调整分档…",
     "loading": "正在加载关注列表…",
     "loadError": "加载关注列表失败",
-    "emptyState": "个人关注列表为空，点击「添加关注」加入第一只公司。",
+    "emptyState": "关注列表还是空的，点击「添加关注」加入第一家公司。",
     "emptyFilterState": "当前筛选条件下暂无匹配标的。",
     "unlisted": "未上市",
     "holdingBadge": "持仓",
     "openWorkspace": "打开研究工作区",
     "noWorkspaceBadge": "待建工作区",
     "submitting": "提交中…",
-    "pendingReconcileBanner": "有 {{count}} 条后台任务同步待补齐",
-    "retryReconcile": "立即补齐",
-    "reconcileTriggered": "已触发任务同步补齐",
+    "pendingReconcileBanner": "有 {{count}} 项后台任务尚未同步",
+    "retryReconcile": "立即同步",
+    "reconcileTriggered": "已开始同步任务",
     "changeTierAria": "调整 {{symbol}} 分档",
     "removeAria": "从关注列表移除 {{symbol}}",
     "tiers": {
@@ -650,17 +650,19 @@
     },
     "customColumns": {
       "sectionTitle": "自定义指标列",
-      "pending": "待重查",
+      "pending": "计算中",
       "pendingTooltip": "正在后台计算，完成后会自动更新",
       "timeoutPendingTooltip": "计算超时，正在分批重试，完成后会自动更新",
       "timeoutTooltip": "计算超时，稍后将自动重试",
       "maxSymbolsTooltip": "标的数超出单次计算上限，请缩小筛选范围后重试",
       "errorTooltip": "自定义指标暂不可用",
       "deleteAria": "删除自定义列 {{label}}",
+      "deleteConfirmTitle": "删除自定义列",
+      "deleteConfirmMessage": "确定删除自定义列「{{label}}」吗？引用它的表头预设也会移除该列。",
       "createdToast": "已添加自定义列「{{label}}」",
       "deletedToast": "已删除自定义列「{{label}}」",
       "errors": {
-        "inUse": "该自定义列正被其他自定义列引用，请先修改或删除依赖列",
+        "inUse": "其他自定义列正在使用这一列，请先修改或删除那些列",
         "notFound": "未找到对应的自定义指标列"
       }
     },
@@ -683,6 +685,8 @@
       "saveNew": "保存新预设",
       "updateCurrent": "更新当前预设",
       "deleteAria": "删除预设 {{name}}",
+      "deleteConfirmTitle": "删除表头预设",
+      "deleteConfirmMessage": "确定删除表头预设「{{name}}」吗？删除后需要重新配置。",
       "savedToast": "已保存预设「{{name}}」",
       "updatedToast": "已更新预设「{{name}}」",
       "deletedToast": "已删除预设「{{name}}」",
@@ -709,9 +713,9 @@
       "lossTooltip": "一致预期 EPS ≤ 0（亏损，市盈率无意义）",
       "noCoverageTooltip": "暂无一致预期覆盖",
       "unitUnverifiedTooltip": "待核对存托凭证换算比例",
-      "staleTooltip": "缓存数据已过期，正在后台刷新",
+      "staleTooltip": "当前显示的是较早的数据，正在后台更新",
       "staleBadge": "旧",
-      "rateLimitedTooltip": "上游数据限流（429），正在重试",
+      "rateLimitedTooltip": "数据源请求过多，正在自动重试",
       "rateLimitedLabel": "重试中"
     },
     "addModal": {
@@ -727,8 +731,8 @@
     "confirmModal": {
       "title": "确认修改关注列表",
       "confirm": "确认执行",
-      "affectedWorkspaces": "将同步更新 {{count}} 个研究工作区的受管任务",
-      "removeAction": "从名单移除"
+      "affectedWorkspaces": "将同步更新 {{count}} 个工作区的自动化",
+      "removeAction": "从关注列表移除"
     },
     "errors": {
       "previewFailed": "预览失败，请稍后重试",

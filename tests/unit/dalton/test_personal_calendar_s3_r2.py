@@ -1019,7 +1019,7 @@ async def test_personal_thread_outbound_gates_send_message_and_delegate_to_analy
         conn=_ScriptedConn([]),
     )
     assert ok_priv is False and err_priv is not None
-    assert "不支持向其他工作区或线程转派任务" in err_priv
+    assert "不能转派到其他工作区或对话" in err_priv
 
     # 5. End-to-end hook in src/tools/secretary/dispatch.py refuses BEFORE hitl_confirm
     monkeypatch.setattr(

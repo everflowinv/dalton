@@ -152,18 +152,18 @@ describe('localAuth HTTP client', () => {
     setItemSpy.mockRestore();
   });
 
-  it('throws LocalAuthError("登出未完成，请重试") on 500 or network failure, and succeeds on 401', async () => {
+  it('throws LocalAuthError with error code on 500 or network failure, and succeeds on 401', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
     await expect(localLogout()).rejects.toMatchObject({
       name: 'LocalAuthError',
-      message: '登出未完成，请重试',
+      code: 'logout_failed',
       status: 500,
     });
 
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(localLogout()).rejects.toMatchObject({
       name: 'LocalAuthError',
-      message: '登出未完成，请重试',
+      code: 'logout_failed',
       status: 0,
     });
 
@@ -179,9 +179,8 @@ describe('localAuth HTTP client', () => {
     );
     await expect(localLogout('user-a')).rejects.toMatchObject({
       name: 'LocalAuthError',
-      message: '另一个标签页已切换账号，请刷新',
-      status: 409,
       code: 'account_switched',
+      status: 409,
     });
     expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/v1/dalton/auth/local/logout',

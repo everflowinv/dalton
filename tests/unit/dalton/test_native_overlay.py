@@ -21,7 +21,6 @@ from src.dalton.llm.providers import (
     ProviderDisabledError,
     build_dalton_client,
     ensure_provider_enabled,
-    is_dalton_oauth_provider,
 )
 from src.dalton.llm.providers.antigravity import AntigravityApiError, ChatAntigravity
 from src.dalton.llm.providers.antigravity.client import (
@@ -180,10 +179,6 @@ def test_oauth_dispatch_helpers():
     # the unified refresh protocol behind the subscription registry.
     from src.server.services.oauth_providers import SUBSCRIPTIONS
 
-    assert is_dalton_oauth_provider("antigravity-oauth")
-    assert is_dalton_oauth_provider("muse-oauth")
-    assert is_dalton_oauth_provider("xai-oauth")
-    assert not is_dalton_oauth_provider("codex-oauth")
     assert "antigravity-oauth" in SUBSCRIPTIONS
     assert "muse-oauth" in SUBSCRIPTIONS
     assert "xai-oauth" in SUBSCRIPTIONS
@@ -697,7 +692,7 @@ async def test_muse_mint_failure_aborts_connection_and_never_echoes_upstream_bod
 
     assert exc_info.value.status_code == 400
     detail_str = str(exc_info.value.detail)
-    assert "换发失败" in detail_str
+    assert "获取 Muse 授权失败" in detail_str
     assert "HTTP 403: invalid_grant" in detail_str
     assert secret_oauth_token not in detail_str
     assert upstream_token_like not in detail_str
@@ -2413,9 +2408,9 @@ def test_five_onboarding_series_ratings_and_metadata_plain_language(monkeypatch)
         "claude-opus-5-6": (5, 3, 4),
         "claude-opus-5-6-oauth": (5, 3, 4),
         "claude-opus-5-6-code": (5, 3, 4),
-        # GPT-6.3 Astra: intelligence=5, speed=2, plain_language=3
-        "gpt-6.3-astra": (5, 2, 3),
-        "gpt-6.3-astra-oauth": (5, 2, 3),
+        # GPT-6.3 Astra: intelligence=5, speed=2, plain_language=4
+        "gpt-6.3-astra": (5, 2, 4),
+        "gpt-6.3-astra-oauth": (5, 2, 4),
         # GPT-6.2 Sol: intelligence=4, speed=3, plain_language=3
         "gpt-6.2-sol": (4, 3, 3),
         "gpt-6.2-sol-oauth": (4, 3, 3),

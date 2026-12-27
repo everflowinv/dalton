@@ -86,6 +86,9 @@ async def test_options_lists_general_and_post_and_patch_accept_general_profile(
 
     assert options_resp.status_code == 200
     assert "general" in [p["name"] for p in options_resp.json()["profiles"]]
+    offered = [set(p["switches"]) for p in options_resp.json()["profiles"]]
+    assert any("connectors" in names for names in offered)
+    assert all("brokerages" not in names for names in offered)
 
     assert post_resp.status_code == 201
     assert post_resp.json()["settings"]["profile"] == "general"

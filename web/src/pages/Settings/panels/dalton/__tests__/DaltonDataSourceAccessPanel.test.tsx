@@ -355,7 +355,7 @@ describe('DaltonDataSourceAccessPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId(`team-connector-row-${shared.id}`)).toBeInTheDocument();
     });
-    expect(screen.getByTestId(`team-connector-auth-badge-${shared.id}`)).toHaveTextContent('团队共用凭据');
+    expect(screen.getByTestId(`team-connector-auth-badge-${shared.id}`)).toHaveTextContent('团队共用密钥');
     expect(screen.getByTestId(`team-connector-auth-badge-${member.id}`)).toHaveTextContent('成员各自登录');
 
     // Toggle enabled switch on shared connector
@@ -384,7 +384,7 @@ describe('DaltonDataSourceAccessPanel', () => {
     // Delete opens ConfirmDialog mentioning disconnecting member sign-ins
     fireEvent.click(screen.getByTestId(`team-connector-delete-${member.id}`));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/成员登录将被断开/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/所有成员都会断开该连接器/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }));
 
     await waitFor(() => {
@@ -422,8 +422,8 @@ describe('DaltonDataSourceAccessPanel', () => {
     fireEvent.click(screen.getByTestId(`team-connector-edit-${shared.id}`));
     const modal = await screen.findByRole('dialog');
     expect(within(modal).getByTestId('team-connector-token-input')).toHaveValue('');
-    expect(within(modal).getByText(/留空则保持原有凭据不变。/)).toBeInTheDocument();
-    expect(within(modal).getByText(/填写新凭据会替换原来的全部请求头。/)).toBeInTheDocument();
+    expect(within(modal).getByText(/留空则沿用原有密钥。/)).toBeInTheDocument();
+    expect(within(modal).getByText(/填写新密钥会替换原来的全部请求头。/)).toBeInTheDocument();
     expect(within(modal).queryByText('common.cancel')).not.toBeInTheDocument();
     expect(within(modal).queryByText('外部成员可用')).not.toBeInTheDocument();
     // Advanced headers fold is closed by default
@@ -435,8 +435,8 @@ describe('DaltonDataSourceAccessPanel', () => {
     fireEvent.change(within(modal).getByTestId('team-connector-url-input'), {
       target: { value: 'https://new-docs.example.com/mcp' },
     });
-    expect(within(modal).queryByText(/留空则保持原有凭据不变。/)).not.toBeInTheDocument();
-    expect(within(modal).getByText(/地址已更改，需要重新填写凭据。/)).toBeInTheDocument();
+    expect(within(modal).queryByText(/留空则沿用原有密钥。/)).not.toBeInTheDocument();
+    expect(within(modal).getByText(/地址已更改，需要重新填写密钥。/)).toBeInTheDocument();
 
     fireEvent.click(within(modal).getByTestId('team-connector-modal-submit'));
     expect(await within(modal).findByTestId('team-connector-error-headers')).toBeInTheDocument();
@@ -465,7 +465,7 @@ describe('DaltonDataSourceAccessPanel', () => {
     fireEvent.click(screen.getByTestId(`team-connector-edit-${member.id}`));
     const memberModal = await screen.findByRole('dialog');
     fireEvent.click(within(memberModal).getByTestId('team-connector-auth-shared'));
-    expect(within(memberModal).getByText('切换为团队共用凭据后，需要填写凭据。')).toBeInTheDocument();
+    expect(within(memberModal).getByText('切换为团队共用密钥后，请填写密钥。')).toBeInTheDocument();
     fireEvent.click(within(memberModal).getByTestId('team-connector-modal-submit'));
     expect(await within(memberModal).findByTestId('team-connector-error-headers')).toBeInTheDocument();
   });
@@ -736,7 +736,7 @@ describe('DaltonDataSourceAccessPanel', () => {
 
     // Token must be cleared and re-fill hint shown
     expect(within(modal).getByTestId('team-connector-token-input')).toHaveValue('');
-    expect(within(modal).getByText(/地址已更改，需要重新填写凭据。/)).toBeInTheDocument();
+    expect(within(modal).getByText(/地址已更改，需要重新填写密钥。/)).toBeInTheDocument();
     fireEvent.click(within(modal).getByTestId('team-connector-modal-submit'));
     expect(await within(modal).findByTestId('team-connector-error-headers')).toBeInTheDocument();
     expect(mocks.updateTeamMock).not.toHaveBeenCalled();
@@ -776,7 +776,7 @@ describe('DaltonDataSourceAccessPanel', () => {
     fireEvent.click(screen.getByTestId(`team-connector-enabled-toggle-${shared.id}`));
     await waitFor(() => {
       expect(screen.getByTestId('team-connectors-feedback')).toHaveTextContent(
-        '当前部署尚未配置加密主密钥',
+        '服务器尚未配置加密主密钥',
       );
     });
 
@@ -787,7 +787,7 @@ describe('DaltonDataSourceAccessPanel', () => {
     fireEvent.click(screen.getByTestId('data-source-toggle-acme-notes'));
     await waitFor(() => {
       expect(screen.getByTestId('data-source-access-feedback')).toHaveTextContent(
-        '当前部署尚未配置加密主密钥',
+        '服务器尚未配置加密主密钥',
       );
     });
   });

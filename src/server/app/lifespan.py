@@ -1632,6 +1632,11 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Error closing Redis cache: {e}")
 
+    # DALTON-HOOK(ws-ticket-redis): close dedicated WS-ticket Redis pool (best-effort internally)
+    from src.dalton.auth.dispatch import close_ws_ticket_redis_client
+
+    await close_ws_ticket_redis_client()
+
     # 9. Close usage-limits HTTP client
     try:
         from src.server.utils.http_client import close_http_client

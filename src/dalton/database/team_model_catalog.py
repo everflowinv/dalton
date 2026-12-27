@@ -551,16 +551,6 @@ def list_catalog_provider_credentials_sync() -> dict[str, dict[str, Any]]:
             }
 
 
-async def delete_catalog_provider_credential(conn: Any, provider_slug: str) -> bool:
-    """Delete a catalog variant's bound credential row."""
-    async with conn.cursor() as cur:
-        await cur.execute(
-            "DELETE FROM dalton_catalog_provider_credentials WHERE provider_slug = %s",
-            (str(provider_slug).strip(),),
-        )
-        return cur.rowcount > 0
-
-
 # ---------------------------------------------------------------------------
 # Conditional run snapshot backfill for pre-feature legacy runs
 # ---------------------------------------------------------------------------

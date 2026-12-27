@@ -63,7 +63,7 @@ export function QuoteRowButton({
     <li>
       <button type="button" className="mb-row mb-row-btn" onClick={onOpen} aria-busy={pending || undefined}>
         <span className="mb-sym">
-          <TickerLabel symbol={symbol}><ListingText symbol={symbol} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
+          <TickerLabel symbol={symbol} className="flex min-w-0 items-center"><ListingText symbol={symbol} nameOnly={Boolean(aside)} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
         </span>
         {aside}
         <span className="mb-figs">

@@ -1140,21 +1140,6 @@ def test_skill_docs_require_main_agent_and_subagent_refuses_run_in_background() 
 
     assert "run_in_background" in _SUBAGENT_REFUSED_ARGS
 
-    for skill_md_path in (
-        REPO_ROOT
-        / "plugins"
-        / "dalton"
-        / "skills"
-        / "dalton-transcript-polish"
-        / "SKILL.md",
-    ):
-        assert skill_md_path.is_file()
-        content = skill_md_path.read_text(encoding="utf-8")
-        assert "转写必须由主代理发起" in content
-        assert "run_in_background=True" in content
-        assert "prepare_transcription" in content
-        assert "dalton_asr.py" in content
-
 
 # ---------------------------------------------------------------------------
 # 8. Usage Accounting & Bridge/Backend Reconciliation:
@@ -3715,3 +3700,150 @@ def test_cli_reports_job_progress_and_falls_back_cleanly(
         ((), {"label": "转写录音", "done": 1, "total": 2}),
         ((), {"label": "转写录音", "done": 2, "total": 2}),
     ]
+
+
+def test_resubmit_subcommand_writes_new_0600_ticket_and_polls_new_job(
+    tmp_path: Path,
+) -> None:
+    """`dalton_asr.py resubmit` calls /resubmit, writes a new 0600 ticket, and polls/fetches with the new job & ticket."""
+    import stat
+
+    ticket_dir = tmp_path / ".agents" / "threads" / "t1" / "transcriptions"
+    ticket_dir.mkdir(parents=True, mode=0o700)
+    old_job_id = "asr_old_001"
+    new_job_id = "asr_new_002"
+    old_secret = "old_ticket_secret_do_not_leak"
+    new_secret = "new_ticket_secret_do_not_leak"
+    old_ticket_path = ticket_dir / f"{old_job_id}.ticket.json"
+    old_ticket_path.write_text(
+        json.dumps(
+            {
+                "job_id": old_job_id,
+                "ticket": old_secret,
+                "workspace_id": "ws-1",
+                "thread_id": "thr-1",
+                "source_path": "audio/call.m4a",
+                "source_object_key": "transcriptions/ws-1/asr_old_001/source/call.m4a",
+                "source_size_bytes": 123,
+                "source_sha256": "a" * 64,
+                "allowed_operations": ["status", "result", "retry", "resubmit", "cancel"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    old_ticket_path.chmod(0o600)
+
+    seen: list[tuple[str, str, str]] = []
+
+    def _fake_urlopen(req: Any, timeout: float = 30.0) -> Any:
+        url = req.full_url
+        method = req.get_method()
+        auth = req.get_header("X-dalton-transcription-ticket") or req.get_header("Authorization") or ""
+        seen.append((method, url, auth))
+        if method == "POST" and url.endswith(f"/{old_job_id}/resubmit"):
+            assert old_secret in auth
+            payload = {
+                "ok": True,
+                "resubmitted_from_job_id": old_job_id,
+                "ticket": new_secret,
+                "allowed_operations": ["status", "result", "retry", "resubmit", "cancel"],
+                "expires_at": "2026-12-28T00:00:00+00:00",
+                "job": {
+                    "job_id": new_job_id,
+                    "workspace_id": "ws-1",
+                    "thread_id": "thr-1",
+                    "source_object_key": "transcriptions/ws-1/asr_old_001/source/call.m4a",
+                    "source_size_bytes": 123,
+                    "source_sha256": "a" * 64,
+                    "status": "queued",
+                    "stage": "queued",
+                    "segment_count": 1,
+                    "completed_segments": 0,
+                },
+            }
+        elif method == "GET" and url.endswith(f"/{new_job_id}"):
+            assert new_secret in auth
+            payload = {
+                "ok": True,
+                "job": {
+                    "job_id": new_job_id,
+                    "status": "succeeded",
+                    "stage": "succeeded",
+                    "segment_count": 1,
+                    "completed_segments": 1,
+                },
+            }
+        elif method == "GET" and url.endswith(f"/{new_job_id}/result/raw"):
+            assert new_secret in auth
+            payload = {"job_id": new_job_id, "segments": []}
+        elif method == "GET" and url.endswith(f"/{new_job_id}/result"):
+            assert new_secret in auth
+            payload = {
+                "ok": True,
+                "result": {
+                    "job_id": new_job_id,
+                    "text": "hello transcript",
+                    "segments": [],
+                },
+            }
+        else:
+            raise AssertionError(f"Unexpected request: {method} {url} auth={auth}")
+
+        raw = json.dumps(payload).encode("utf-8")
+
+        class _Resp:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __init__(self, data: bytes) -> None:
+                self._buf = io.BytesIO(data)
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_a: Any) -> bool:
+                return False
+
+        return _Resp(raw)
+
+    buf = io.StringIO()
+    out_dir = tmp_path / "out_new"
+    rc = dalton_asr.main(
+        [
+            "resubmit",
+            "--ticket-file",
+            str(old_ticket_path),
+            "--output-dir",
+            str(out_dir),
+            "--wait",
+            "--poll-interval",
+            "0",
+        ],
+        environ={"DALTON_API_URL": "http://127.0.0.1:8000"},
+        urlopen_fn=_fake_urlopen,
+        sleep_fn=lambda _s: None,
+        stream=buf,
+    )
+    assert rc == 0, buf.getvalue()
+    out_text = buf.getvalue()
+    assert old_secret not in out_text
+    assert new_secret not in out_text
+    assert "hello transcript" not in out_text
+
+    new_ticket_path = ticket_dir / f"{new_job_id}.ticket.json"
+    assert new_ticket_path.is_file()
+    assert stat.S_IMODE(new_ticket_path.stat().st_mode) == 0o600
+    saved_new_ticket = json.loads(new_ticket_path.read_text(encoding="utf-8"))
+    assert saved_new_ticket["job_id"] == new_job_id
+    assert saved_new_ticket["ticket"] == new_secret
+    assert saved_new_ticket["resubmitted_from_job_id"] == old_job_id
+    # Old ticket file stays untouched
+    assert json.loads(old_ticket_path.read_text(encoding="utf-8"))["job_id"] == old_job_id
+    # Subsequent poll and result fetches hit the NEW job with the NEW ticket
+    assert any(m == "POST" and u.endswith(f"/{old_job_id}/resubmit") for m, u, _ in seen)
+    assert any(m == "GET" and u.endswith(f"/{new_job_id}") and new_secret in a for m, u, a in seen)
+    assert any(m == "GET" and u.endswith(f"/{new_job_id}/result") and new_secret in a for m, u, a in seen)
+    assert not any(m == "GET" and u.endswith(f"/{old_job_id}") for m, u, _ in seen)

@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -32,7 +31,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, create_autospec
 
-import boto3
 import psycopg
 import pytest
 from botocore.exceptions import ClientError
@@ -165,16 +163,6 @@ def _make_autospec_async_db_conn(rows_by_query_fn: Any) -> Any:
 
 
 def _pg_dump_signature(snapshot_id: str, out_path: Path) -> None: ...
-
-
-def _load_minio_init_module() -> Any:
-    spec = importlib.util.spec_from_file_location(
-        "minio_init_r4_test", REPO_ROOT / "scripts/standalone/minio_init.py"
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 # ---------------------------------------------------------------------------
@@ -1003,7 +991,7 @@ def test_r4_standalone_backup_sigterm_stops_bundle_reader_children(tmp_path: Pat
 # ---------------------------------------------------------------------------
 
 
-def test_r4_storage_refs_and_minio_init_do_not_leak_raw_sdk_exception_text(
+def test_r4_storage_refs_do_not_leak_raw_sdk_exception_text(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1081,43 +1069,24 @@ def test_r4_storage_refs_and_minio_init_do_not_leak_raw_sdk_exception_text(
     assert "ListObjectsV2" in xml_detail
     assert secret_body not in xml_detail
 
-    # 4b. minio_init.py lifecycle & policy error branches sanitize raw SDK text/body
-    minio_init = _load_minio_init_module()
-    s3_spec = boto3.session.Session().client(
-        "s3",
-        endpoint_url="http://minio:9000",
-        aws_access_key_id="ak",
-        aws_secret_access_key="sk",
-        region_name="us-east-1",
-    )
+    # 4b. _apply_managed_bucket_rules preserves status code & RequestId without leaking raw Message
+    import scripts.standalone.minio_init as minio_init
 
-    fake_xml_client = create_autospec(s3_spec)
-    fake_xml_client.get_bucket_lifecycle_configuration.side_effect = ResponseParserError(
-        f"Invalid XML body: <Credentials>{secret_body}</Credentials>"
+    apply_spy = create_autospec(
+        minio_init.apply_bucket_rules,
+        side_effect=ClientError(
+            {
+                "Error": {"Code": "InternalError", "Message": secret_msg},
+                "ResponseMetadata": {"HTTPStatusCode": 500, "RequestId": "req-500-abc"},
+            },
+            "ApplyBucketRules",
+        ),
     )
-    rc_xml = minio_init._ensure_secondary_lifecycle(
-        fake_xml_client,
+    monkeypatch.setattr(minio_init, "apply_bucket_rules", apply_spy)
+    rc_ce = minio_init._apply_managed_bucket_rules(
+        object(),
         bucket="dalton-asr",
-        key_prefix="",
-        endpoint="http://minio:9000",
-    )
-    assert rc_xml == 1
-    err_xml = capsys.readouterr().err
-    assert "ResponseParserError" in err_xml
-    assert "GetBucketLifecycleConfiguration" in err_xml
-    assert secret_body not in err_xml
-
-    fake_ce_client = create_autospec(s3_spec)
-    fake_ce_client.get_bucket_lifecycle_configuration.side_effect = ClientError(
-        {
-            "Error": {"Code": "InternalError", "Message": secret_msg},
-            "ResponseMetadata": {"HTTPStatusCode": 500, "RequestId": "req-500-abc"},
-        },
-        "GetBucketLifecycleConfiguration",
-    )
-    rc_ce = minio_init._ensure_secondary_lifecycle(
-        fake_ce_client,
-        bucket="dalton-asr",
+        role=minio_init.ROLE_SECONDARY,
         key_prefix="",
         endpoint="http://minio:9000",
     )

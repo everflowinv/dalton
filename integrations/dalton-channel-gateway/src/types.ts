@@ -23,23 +23,6 @@ export function isSupportedPlatform(value: string): value is ChannelPlatform {
 // §1.3.3 Internal Outcomes vs Public Statuses (strictly separated)
 // ---------------------------------------------------------------------------
 
-/**
- * Internal `conversation_turns.outcome` / `hook_outbox` values returned by `I-7 steers/reconcile` (§1.3.3).
- */
-export const INTERNAL_OUTCOMES: ReadonlySet<string> = new Set([
-  "success",
-  "error",
-  "interrupted",
-  "cancelled",
-  "stale_recovery",
-  "delivered",
-  "turn",
-  "resumed",
-  "returned",
-  "dropped",
-  "not_running",
-]);
-
 export const INTERNAL_REPLAY_NEEDED_OUTCOMES: ReadonlySet<string> = new Set([
   "success",
   "interrupted",
@@ -59,16 +42,6 @@ export const PUBLIC_LIVE_STATUSES: ReadonlySet<string> = new Set([
   "recovering",
   "stopping",
   "compacting",
-]);
-
-export const PUBLIC_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
-  "idle",
-  "completed",
-  "interrupted",
-  "error",
-  "failed",
-  "cancelled",
-  "not_found",
 ]);
 
 export const PUBLIC_REPLAY_NEEDED_STATUSES: ReadonlySet<string> = new Set([

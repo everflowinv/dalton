@@ -113,7 +113,6 @@ vi.mock('@/hooks/useCallerIdentity', () => ({
 }));
 
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'team',
     enabled: true,

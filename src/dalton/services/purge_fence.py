@@ -23,7 +23,7 @@ from src.server.utils.pg_sanitize import normalize_uuid
 logger = logging.getLogger(__name__)
 
 PURGE_IN_PROGRESS_CODE = "personal_data_purge_in_progress"
-PURGE_IN_PROGRESS_MESSAGE = "正在清除该对话中的个人集成数据，请稍后重试。"
+PURGE_IN_PROGRESS_MESSAGE = "正在清除这段对话中的个人数据，请稍后重试。"
 PURGE_RETRY_AFTER_SECONDS = "3"
 
 
@@ -935,66 +935,3 @@ async def save_stored_transcript_fenced(
     finally:
         if not committed and uploaded_stamps:
             await _release_uploaded_blobs(user_id, uploaded_stamps)
-
-
-# ---------------------------------------------------------------------------
-# Archive & memory skip helpers (§4.5(1) item 2)
-# ---------------------------------------------------------------------------
-
-
-async def is_personal_integration_thread(
-    thread_or_session_id: str | None,
-    *,
-    session_key: str | None = None,
-    conn: Any = None,
-) -> bool:
-    """Return True if the thread identified by ``thread_or_session_id`` (or UUID embedded
-    in ``session_key``) has ``has_personal_integration_data = TRUE``.
-
-    Safe to call from archive extraction and memory extraction entrypoints.
-    """
-    candidates: list[str] = []
-    for raw in (thread_or_session_id, session_key):
-        if not raw:
-            continue
-        direct = normalize_uuid(str(raw).strip())
-        if direct and direct not in candidates:
-            candidates.append(direct)
-            continue
-        # Handle composite session keys such as "ptc:<uuid>" or "thread:<uuid>:..."
-        for token in str(raw).replace(":", "/").split("/"):
-            uid = normalize_uuid(token.strip())
-            if uid and uid not in candidates:
-                candidates.append(uid)
-    if not candidates:
-        return False
-    try:
-        async with get_db_connection(conn) as db_conn:
-            async with db_conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    SELECT 1
-                    FROM conversation_threads
-                    WHERE conversation_thread_id = ANY(%s::uuid[])
-                      AND has_personal_integration_data IS TRUE
-                    LIMIT 1
-                    """,
-                    (candidates,),
-                )
-                return (await cur.fetchone()) is not None
-    except Exception:
-        # In pure unit tests without a live DB pool, do not crash unrelated extractors.
-        logger.debug(
-            "[purge-fence] personal integration thread probe skipped (db unavailable)",
-            exc_info=True,
-        )
-        return False
-
-
-async def should_skip_memory_extraction_for_thread(
-    thread_id: str | None,
-    *,
-    conn: Any = None,
-) -> bool:
-    """Return True when long-term memory extraction must skip ``thread_id`` (§4.5(1) item 2)."""
-    return await is_personal_integration_thread(thread_id, conn=conn)

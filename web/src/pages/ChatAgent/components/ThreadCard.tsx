@@ -126,7 +126,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
               }}
             >
               {t('dalton:sharing.dispatchedByBadge', {
-                name: dispatchedBy.name || dispatchedBy.user_id || '同事',
+                name: dispatchedBy.name || dispatchedBy.user_id || t('dalton.sharing.colleagueFallback'),
               })}
             </span>
           )}

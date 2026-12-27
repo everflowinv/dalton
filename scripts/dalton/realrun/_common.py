@@ -692,19 +692,6 @@ def preflight_realrun_script(
     )
 
 
-def new_test_user_id(
-    family: str,
-    *,
-    record: bool | None = None,
-) -> str:
-    """Create a fresh, unique test user ID so runs never hit stale cached journal rows."""
-    assert_clean_and_synced_environment(record=record)
-    slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    short_uid = uuid.uuid4().hex[:8]
-    return f"realrun-{slug}-{stamp}-{short_uid}"
-
-
 def build_evidence_envelope(
     *,
     script: str,

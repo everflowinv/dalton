@@ -2191,7 +2191,7 @@ describe("Unbounded `/messages/replay` Pagination, Reasoning/Subagent Filter & T
       ok: true, run_id: runId, has_in_flight_current_text: false, has_unknown_current_text: false,
       has_in_flight_or_unknown_current_text: false, sent_to_current_count: 1,
       has_delivered_current_agent_send: true, has_failed_current_agent_send: false,
-      has_unresolved_current_agent_send_images: true, strict_deliverable_text_enabled: true,
+      has_unresolved_current_agent_send_images: true,
       unresolved_current_agent_sends: [
         { delivery_key: `${runId}:send-1`, delivered_text: "图一：\n![a](charts/a.png)", unresolved_image_paths: ["charts/a.png"] },
         { delivery_key: `${runId}:send-2`, delivered_text: "图二：\n![b](charts/b.png)", unresolved_image_paths: ["charts/b.png"] },

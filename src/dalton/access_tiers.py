@@ -91,9 +91,7 @@ __all__ = [
     "is_admin_user_sync",
     "is_internal_or_admin",
     "is_internal_tier",
-    "is_team_member_user",
     "list_admin_user_ids",
-    "list_admin_user_ids_sync",
     "publish_user_roles_changed",
     "reset_access_tier_caches_for_test",
     "run_user_roles_invalidation_loop",
@@ -372,29 +370,6 @@ def _fetch_owner_tier_sync_row(user_id: str) -> tuple[RoleTier | None, str, bool
     return tier, norm_email, True
 
 
-def _list_local_admin_ids_sync() -> list[str]:
-    """Return ordered admin user IDs from ``dalton_user_roles`` synchronously (fail-closed ``[]``)."""
-    try:
-        import psycopg
-
-        from src.server.database.pool import get_db_connection_string
-
-        with psycopg.connect(get_db_connection_string(), connect_timeout=3) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT user_id FROM dalton_user_roles "
-                    "WHERE tier = 'admin' ORDER BY created_at ASC, user_id ASC"
-                )
-                rows = cur.fetchall()
-        return [str(r[0]).strip() for r in rows if r and r[0] and str(r[0]).strip()]
-    except Exception as exc:
-        logger.warning(
-            "_list_local_admin_ids_sync failed (fail-closed []): %s",
-            type(exc).__name__,
-        )
-        return []
-
-
 _LOCAL_CREDENTIAL_HOLDER_ADMIN_SQL = (
     "SELECT h.holder_user_id "
     "FROM dalton_credential_holder h "
@@ -557,25 +532,6 @@ async def list_admin_user_ids(
     return []
 
 
-def list_admin_user_ids_sync(*, include_config_defaults: bool = False) -> list[str]:
-    """Synchronous counterpart of :func:`list_admin_user_ids`."""
-    if dalton_settings.is_dalton_single_user_oss_mode():
-        if include_config_defaults:
-            return [
-                str(u).strip()
-                for u in dalton_settings.get_dalton_settings().pm_user_ids
-                if str(u).strip()
-            ]
-        return []
-    if is_dalton_auth_enabled():
-        admins = _list_local_admin_ids_sync()
-        holder = _fetch_local_primary_admin_sync()
-        if holder and holder in admins and admins[0] != holder:
-            admins = [holder, *[u for u in admins if u != holder]]
-        return admins
-    return []
-
-
 async def _resolve_primary_admin_async_raw(*, conn: Any = None) -> str | None:
     from src.dalton.auth.roles import (
         get_credential_holder_id,
@@ -681,22 +637,6 @@ def get_primary_admin_user_id_sync(*, sa_conn: Any = None) -> str | None:
     if not is_dalton_auth_enabled():
         return None
     return _fetch_local_primary_admin_sync()
-
-
-async def is_team_member_user(
-    user_id: str | None,
-    *,
-    email: str | None = None,
-    conn: Any = None,
-) -> bool:
-    """Return True when the user is an active member of this Dalton deployment."""
-    uid = str(user_id or "").strip()
-    if not uid or is_company_system_user(uid):
-        return False
-    if dalton_settings.is_dalton_single_user_oss_mode():
-        return True
-    status = await check_team_member_status_live(uid, email=email, conn=conn)
-    return status == "active"
 
 
 async def check_team_member_status_live(

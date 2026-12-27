@@ -114,7 +114,19 @@ def test_overlay_self_test_runs_without_openclaw_home(
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
     ws = tmp_path / "data"
-    ws.mkdir()
+    audit_dst = ws / "skills" / "transcript-polish" / "scripts" / "audit_numeric_units.py"
+    audit_dst.parent.mkdir(parents=True)
+    audit_dst.write_bytes(
+        (
+            REPO_ROOT
+            / "plugins"
+            / "dalton"
+            / "skills"
+            / "dalton-transcript-polish"
+            / "scripts"
+            / "audit_numeric_units.py"
+        ).read_bytes()
+    )
     monkeypatch.setenv("OPENCLAW_WORKSPACE", str(ws))
     cli.configure_workspace(ws)
 
@@ -3822,10 +3834,13 @@ def test_podcast_weekly_config_json_is_included_in_data_assets_drift_sync(tmp_pa
     drift_mod = _load_module("check_data_assets_drift_podcast_cfg", drift_path)
     src_root = REPO_ROOT / "scripts" / "dalton" / "data_assets"
     cfg_rel = "skills/podcast-weekly-digest/references/config.json"
+    audit_rel = "skills/podcast-weekly-digest/scripts/audit_numeric_units.py"
     assert (src_root / cfg_rel).is_file()
+    assert not (src_root / audit_rel).exists()
 
     report = drift_mod.compare_data_assets(src_root, tmp_path)
     assert cfg_rel in report.repo_only
+    assert audit_rel in report.repo_only
 
     proc = subprocess.run(
         ["bash", str(REPO_ROOT / "scripts" / "dalton" / "seed_openclaw_data.sh"), "--dry-run", "--target", str(tmp_path)],
@@ -3835,6 +3850,7 @@ def test_podcast_weekly_config_json_is_included_in_data_assets_drift_sync(tmp_pa
     )
     assert proc.returncode == 0, proc.stderr
     assert cfg_rel in proc.stdout
+    assert audit_rel in proc.stdout
 
 
 @pytest.mark.asyncio

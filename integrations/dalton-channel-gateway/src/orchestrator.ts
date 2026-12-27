@@ -261,7 +261,7 @@ const GROUP_APPROVAL_POINTER_COPY: Readonly<
   zh: {
     defaultActionLabel: "确认操作",
     notice: (actionLabel, webUrl) =>
-      `「${actionLabel}」需要确认，已向发起人发送私聊确认卡片，也可在网页端处理：${webUrl}`,
+      `「${actionLabel}」需要确认，已发私聊卡片给发起人，也可以在网页处理：${webUrl}`,
     webOnlyPrompt: (actionLabel, webUrl) =>
       `「${actionLabel}」需要在网页上确认，请打开：${webUrl}`,
   },
@@ -685,7 +685,7 @@ export class ChannelGatewayOrchestrator {
           event,
           resolved.dalton_user_id,
           `notice:${event.platform}:${event.messageId}:merged_forward_unsupported`,
-          "暂无法直接解析微信『合并转发』的聊天记录，请改用『逐条转发』或发送聊天长截图。",
+          "暂无法直接读取微信「合并转发」的聊天记录，请改用「逐条转发」或发送聊天长截图。",
         );
       }
       return;
@@ -973,7 +973,7 @@ export class ChannelGatewayOrchestrator {
         event,
         userId,
         `notice:${event.platform}:${event.messageId}:voice_no_text`,
-        "无法读取这条语音消息的文字内容（当前未包含语音转写）。请在微信中开启语音转文字后重试，或直接发送文字消息。",
+        "无法读取这条语音消息的内容。请在微信中开启「语音转文字」后重试，或直接发送文字。",
       );
       return;
     }
@@ -1858,11 +1858,11 @@ export class ChannelGatewayOrchestrator {
       case "draft_already_consumed":
         return "该研判请求已提交，请勿重复提交。";
       case "clicker_mismatch":
-        return "只有发起该操作的本人可以提交此研判请求。";
+        return "只有发起人本人可以提交这项研判。";
       case "public_thread_not_allowed":
-        return "当前频道不支持公开建帖，请重新操作并选择「发到我的机器人私聊」。";
+        return "当前频道不支持新建公开子区，请重新操作并选择「发到我的机器人私聊」。";
       default:
-        return "暂时无法处理此研判请求，请确认原消息仍可访问后重新操作。";
+        return "暂时无法处理此研判请求，请确认原消息仍可查看后重试。";
     }
   }
 
@@ -2087,7 +2087,7 @@ export class ChannelGatewayOrchestrator {
       const entry = this.contextMenuResponders.get(event.messageId);
       if (entry && !entry.responder.isExpired()) {
         await entry.responder.sendPrivateReply(
-          "请确认原消息仍可访问后重新操作。",
+          "无法读取原消息，请确认它仍可查看后重试。",
         );
       }
       return false;
@@ -2115,7 +2115,7 @@ export class ChannelGatewayOrchestrator {
       const entry = this.contextMenuResponders.get(event.messageId);
       if (entry && !entry.responder.isExpired()) {
         await entry.responder.sendPrivateReply(
-          "暂时无法读取原消息，请稍后重试或确认原消息仍可访问。",
+          "暂时无法读取原消息，请确认它仍可查看，或稍后重试。",
         );
       }
       return false;
@@ -4769,7 +4769,7 @@ export class ChannelGatewayOrchestrator {
         platform: event.platform,
         target: event.chatAddress,
         inboundMessageId: event.messageId,
-        text: "这条补充已排队，宿主回合结束后会处理。",
+        text: "这条补充已收到，当前任务结束后会接着处理。",
         replyToMessageId: event.messageId,
         threadScopeKey: event.threadScopeKey,
       });
@@ -6064,10 +6064,10 @@ export class ChannelGatewayOrchestrator {
               );
               const targetLabel =
                 ctxEntry.deliveryMode === "public_thread"
-                  ? "所属公开频道的新建子区"
+                  ? "当前公开频道的新建子区"
                   : "你的机器人私聊";
               const msg = deepLink
-                ? `已转入研判，结果将发往${targetLabel}。也可前往网页端查看：${deepLink}`
+                ? `已转入研判，结果将发往${targetLabel}。也可前往网页查看：${deepLink}`
                 : `已转入研判，结果将发往${targetLabel}。`;
               void ctxEntry.responder.sendPrivateReply(msg).catch(() => undefined);
             }
@@ -6667,10 +6667,6 @@ export class ChannelGatewayOrchestrator {
     });
 
     let fallbackDeliveryFailed = false;
-    const strictDeliverable =
-      prog.strict_deliverable_text_enabled ??
-      resolved.strict_deliverable_text_enabled ??
-      true;
     const turnChannelFallbackNotice =
       prog.channel_fallback_notice ?? runEndChannelFallbackNotice;
     const turnChannelFallbackModel =
@@ -6694,8 +6690,6 @@ export class ChannelGatewayOrchestrator {
       sentToCurrentCount: prog.sent_to_current_count,
       hasDeliveredCurrentAgentSend: prog.has_delivered_current_agent_send,
       hasFailedCurrentAgentSend: prog.has_failed_current_agent_send,
-      strictDeliverableTextEnabled: strictDeliverable,
-      legacyText: deliverableAcc.legacyResult(),
     });
     const hasUnresolvedAgentSendImages =
       prog.has_unresolved_current_agent_send_images === true;
@@ -7182,7 +7176,7 @@ export class ChannelGatewayOrchestrator {
         platform: event.platform,
         target: event.chatAddress,
         inboundMessageId: event.messageId,
-        text: "这条补充已排队，宿主回合结束后会处理。",
+        text: "这条补充已收到，当前任务结束后会接着处理。",
         replyToMessageId: event.messageId,
         threadScopeKey: event.threadScopeKey,
       });
@@ -7277,7 +7271,6 @@ export class ChannelGatewayOrchestrator {
     };
 
     let foundText = "";
-    let foundLegacyText = "";
     let foundSawBusinessToolCall = false;
     let foundImageUrls: Record<string, string> = {};
     let foundImagesByMessage: Record<string, Record<string, string>> = {};
@@ -7946,19 +7939,12 @@ export class ChannelGatewayOrchestrator {
                 : undefined) ??
               accByRun.get(activeMainRunFromSnapshot.runId)?.result().text ??
               "";
-            const preCursorLegacyText =
-              (latestTurnInBatch !== null
-                ? accByTurn.get(latestTurnInBatch)?.legacyResult()
-                : undefined) ??
-              accByRun.get(activeMainRunFromSnapshot.runId)?.legacyResult() ??
-              "";
             const liveSettled = await this.consumeInFlightReplayRunStream({
               userId,
               threadId,
               runId: activeMainRunFromSnapshot.runId,
               lastEventId: activeMainRunFromSnapshot.lastEventId,
               preCursorText,
-              preCursorLegacyText,
               turnIndex: latestTurnInBatch ?? turnIndex,
               platform,
               targetAddress,
@@ -7977,7 +7963,6 @@ export class ChannelGatewayOrchestrator {
               break;
             }
             foundText = liveSettled.assistantText;
-            foundLegacyText = liveSettled.legacyText;
             foundSawBusinessToolCall =
               foundSawBusinessToolCall || liveSettled.sawBusinessToolCall;
             foundImageUrls = {
@@ -8288,7 +8273,6 @@ export class ChannelGatewayOrchestrator {
               : turnToRunId.get(turnIndex) === runId);
           const turnAccRes = accByTurn.get(turnIndex)?.result();
           const candidateText = turnAccRes?.text ?? "";
-          const candidateLegacyText = accByTurn.get(turnIndex)?.legacyResult() ?? "";
           const candidateSawTools = Boolean(turnAccRes?.sawBusinessToolCall);
           const isTipTurnWithHandledInterrupt =
             isFirstPage &&
@@ -8300,7 +8284,6 @@ export class ChannelGatewayOrchestrator {
             (candidateText.trim().length > 0 || isTipTurnWithHandledInterrupt)
           ) {
             foundText = candidateText;
-            foundLegacyText = candidateLegacyText;
             foundSawBusinessToolCall = candidateSawTools;
             matchedAcc = accByTurn.get(turnIndex) ?? null;
             collectAccImages(accByTurn.get(turnIndex));
@@ -8336,7 +8319,6 @@ export class ChannelGatewayOrchestrator {
               (await resolveTerminalEmptyTurn(turnIndex, candidateRunId))
             ) {
               foundText = "";
-              foundLegacyText = candidateLegacyText;
               foundSawBusinessToolCall = candidateSawTools;
               collectAccImages(accByTurn.get(turnIndex));
               foundTargetTurn = true;
@@ -8351,14 +8333,12 @@ export class ChannelGatewayOrchestrator {
         } else if (runId) {
           const runAccRes = accByRun.get(runId)?.result();
           const runCandidateText = runAccRes?.text ?? "";
-          const runCandidateLegacyText = accByRun.get(runId)?.legacyResult() ?? "";
           const runCandidateSawTools = Boolean(runAccRes?.sawBusinessToolCall);
           if (
             settledRunsInBatch.has(runId) &&
             runCandidateText.trim().length > 0
           ) {
             foundText = runCandidateText;
-            foundLegacyText = runCandidateLegacyText;
             foundSawBusinessToolCall = runCandidateSawTools;
             matchedAcc = accByRun.get(runId) ?? null;
             collectAccImages(accByRun.get(runId));
@@ -8371,10 +8351,6 @@ export class ChannelGatewayOrchestrator {
             latestTurnInBatch !== null
               ? accByTurn.get(latestTurnInBatch)?.result()
               : undefined;
-          const latestTurnLegacy =
-            latestTurnInBatch !== null
-              ? (accByTurn.get(latestTurnInBatch)?.legacyResult() ?? "")
-              : "";
           if (
             isFirstPage &&
             latestTurnInBatch !== null &&
@@ -8385,7 +8361,6 @@ export class ChannelGatewayOrchestrator {
             (latestTurnRes?.text ?? "").trim().length > 0
           ) {
             foundText = latestTurnRes?.text ?? "";
-            foundLegacyText = latestTurnLegacy;
             foundSawBusinessToolCall = Boolean(latestTurnRes?.sawBusinessToolCall);
             matchedAcc = accByTurn.get(latestTurnInBatch) ?? null;
             collectAccImages(accByTurn.get(latestTurnInBatch));
@@ -8408,7 +8383,6 @@ export class ChannelGatewayOrchestrator {
           ) {
             if (await resolveTerminalEmptyTurn(runCandidateTurnIdx, runId)) {
               foundText = "";
-              foundLegacyText = runCandidateLegacyText || latestTurnLegacy;
               foundSawBusinessToolCall =
                 runCandidateSawTools ||
                 Boolean(
@@ -8434,10 +8408,6 @@ export class ChannelGatewayOrchestrator {
             latestTurnInBatch !== null
               ? accByTurn.get(latestTurnInBatch)?.result()
               : undefined;
-          const latestTurnLegacy =
-            latestTurnInBatch !== null
-              ? (accByTurn.get(latestTurnInBatch)?.legacyResult() ?? "")
-              : "";
           const lastTurnRes = lastTurnAcc.result();
           if (
             latestTurnInBatch !== null &&
@@ -8445,7 +8415,6 @@ export class ChannelGatewayOrchestrator {
             (latestTurnRes?.text ?? "").trim().length > 0
           ) {
             foundText = latestTurnRes?.text ?? "";
-            foundLegacyText = latestTurnLegacy;
             foundSawBusinessToolCall = Boolean(latestTurnRes?.sawBusinessToolCall);
             matchedAcc = accByTurn.get(latestTurnInBatch) ?? null;
             collectAccImages(accByTurn.get(latestTurnInBatch));
@@ -8461,7 +8430,6 @@ export class ChannelGatewayOrchestrator {
           }
           if (lastTurnRes.text.trim().length > 0 && accByTurn.size === 0) {
             foundText = lastTurnRes.text;
-            foundLegacyText = lastTurnAcc.legacyResult();
             foundSawBusinessToolCall = lastTurnRes.sawBusinessToolCall;
             matchedAcc = lastTurnAcc;
             collectAccImages(lastTurnAcc);
@@ -8601,7 +8569,6 @@ export class ChannelGatewayOrchestrator {
         );
       }
       foundText = matchedAcc.result().text;
-      foundLegacyText = matchedAcc.legacyResult();
     }
 
     const fallbackEntryKey =
@@ -8770,8 +8737,6 @@ export class ChannelGatewayOrchestrator {
       sentToCurrentCount: prog.sent_to_current_count,
       hasDeliveredCurrentAgentSend: prog.has_delivered_current_agent_send,
       hasFailedCurrentAgentSend: prog.has_failed_current_agent_send,
-      strictDeliverableTextEnabled: prog.strict_deliverable_text_enabled !== false,
-      legacyText: foundLegacyText,
     });
     const fallbackDeliveryKey = resolvedRunId
       ? `fallback:${resolvedRunId}`
@@ -8988,7 +8953,6 @@ export class ChannelGatewayOrchestrator {
     runId: string;
     lastEventId: string | null;
     preCursorText?: string;
-    preCursorLegacyText?: string;
     turnIndex: number | null;
     platform: ChannelPlatform;
     targetAddress: string;
@@ -8999,7 +8963,6 @@ export class ChannelGatewayOrchestrator {
     settled: boolean;
     runEnded: boolean;
     assistantText: string;
-    legacyText: string;
     sawBusinessToolCall: boolean;
     postedNothing?: boolean;
     charts: CollectedChartLayerRef[];
@@ -9011,7 +8974,6 @@ export class ChannelGatewayOrchestrator {
     toolCallMessageIds?: Record<string, string>;
   }> {
     const emptyArtifacts = {
-      legacyText: "",
       sawBusinessToolCall: false,
       charts: [] as CollectedChartLayerRef[],
       widgets: [] as CollectedHtmlWidgetRef[],
@@ -9032,7 +8994,6 @@ export class ChannelGatewayOrchestrator {
       }
 
       const preCursorText = params.preCursorText ?? "";
-      const preCursorLegacyText = params.preCursorLegacyText ?? preCursorText;
       const deliverableAcc = new DeliverableTextAccumulator();
       let sawPostCursorToolCalls = false;
       let sawStreamGap = false;
@@ -9217,7 +9178,6 @@ export class ChannelGatewayOrchestrator {
             settled: true,
             runEnded: true,
             assistantText: "",
-            legacyText: "",
             sawBusinessToolCall: false,
             postedNothing: true,
             charts: [...collectedCharts.values()],
@@ -9231,7 +9191,6 @@ export class ChannelGatewayOrchestrator {
         }
         const postCursorRes = deliverableAcc.result();
         const postCursorText = postCursorRes.text;
-        const postCursorLegacyText = deliverableAcc.legacyResult();
         // Backend `src/server/handlers/chat/run_stream_reader.py:183` only yields events strictly AFTER `last_event_id`
         // (`cursor = f"{last_event_id}-0"`), and `src/server/services/history/replay/stubs.py:88` emits `archived = []`
         // (only `user_message`) for an in-flight turn (`open_run`). Even if a post-cursor `tool_calls` started a new
@@ -9241,25 +9200,16 @@ export class ChannelGatewayOrchestrator {
         // pre-cursor replay content (or on `sawStreamGap` / empty text) so `deliverReplayFallback` immediately re-reads
         // the full committed `/messages/replay` before settling.
         const missingPreCursorPrefix =
-          params.lastEventId !== null &&
-          preCursorText.length === 0 &&
-          preCursorLegacyText.length === 0;
+          params.lastEventId !== null && preCursorText.length === 0;
         const combinedText = sawPostCursorToolCalls
           ? postCursorText
           : `${preCursorText}${postCursorText}`;
-        const combinedLegacyText = sawPostCursorToolCalls
-          ? postCursorLegacyText.trim().length > 0
-            ? postCursorLegacyText
-            : preCursorLegacyText
-          : `${preCursorLegacyText}${postCursorLegacyText}`;
         const combinedSawTool =
           sawPostCursorToolCalls || postCursorRes.sawBusinessToolCall;
         if (
           sawStreamGap ||
           missingPreCursorPrefix ||
-          (combinedText.trim().length === 0 &&
-            combinedLegacyText.trim().length === 0 &&
-            !combinedSawTool)
+          (combinedText.trim().length === 0 && !combinedSawTool)
         ) {
           return { settled: false, runEnded: true, assistantText: "", ...emptyArtifacts };
         }
@@ -9267,7 +9217,6 @@ export class ChannelGatewayOrchestrator {
           settled: true,
           runEnded: true,
           assistantText: combinedText,
-          legacyText: combinedLegacyText,
           sawBusinessToolCall: combinedSawTool,
           charts: [...collectedCharts.values()],
           widgets: [...collectedWidgets.values()],
@@ -11387,8 +11336,6 @@ export class ChannelGatewayOrchestrator {
             sentToCurrentCount: prog.sent_to_current_count,
             hasDeliveredCurrentAgentSend: prog.has_delivered_current_agent_send,
             hasFailedCurrentAgentSend: prog.has_failed_current_agent_send,
-            strictDeliverableTextEnabled: prog.strict_deliverable_text_enabled !== false,
-            legacyText: deliverableAcc.legacyResult(),
           });
           const bgFallbackDeliveryKey = `fallback:${runId}`;
           const bgHasUnresolvedAgentSendImages =
@@ -12095,7 +12042,6 @@ export class ChannelGatewayOrchestrator {
       ...(recovery.automation_runs ?? []).map((autoRun) =>
         this.recoverSingleAutomationRun(
           autoRun,
-          recovery.strict_deliverable_text_enabled,
           recovery.failure_notice_enabled,
         ),
       ),
@@ -13102,7 +13048,6 @@ export class ChannelGatewayOrchestrator {
 
   private async recoverSingleAutomationRun(
     autoRun: RecoverAutomationRunRow,
-    recoveryStrictDeliverableTextEnabled?: boolean,
     recoveryFailureNoticeEnabled?: boolean,
   ): Promise<void> {
     if (autoRun.status !== "finishing") return;
@@ -13117,9 +13062,6 @@ export class ChannelGatewayOrchestrator {
       automationName: autoRun.automation_name,
       finishStatus: autoRun.finish_status ?? "completed",
       finalText: autoRun.final_text,
-      strictDeliverableTextEnabled:
-        autoRun.strict_deliverable_text_enabled ??
-        recoveryStrictDeliverableTextEnabled,
       failureNoticeEnabled:
         autoRun.failure_notice_enabled ?? recoveryFailureNoticeEnabled,
       targets: autoRun.targets ?? [],
@@ -14008,8 +13950,8 @@ export class ChannelGatewayOrchestrator {
               dmFallbackHandle,
             );
             const fallbackNotice = deepLink
-              ? `已生成研判结果，但你的 Discord 隐私设置关闭了服务器成员私信（50007），无法私聊投递，请前往网页端查看：${deepLink}`
-              : "已生成研判结果，但你的 Discord 隐私设置关闭了服务器成员私信（50007），无法私聊投递，请前往网页工作区查看。";
+              ? `研判结果已生成，但你的 Discord 隐私设置关闭了服务器成员私信，无法私聊发送。请前往网页查看：${deepLink}`
+              : "研判结果已生成，但你的 Discord 隐私设置关闭了服务器成员私信，无法私聊发送。请前往网页工作区查看。";
             const replyRes =
               await ctxEntry.responder.sendPrivateReply(fallbackNotice);
             if (replyRes.outcome === "sent") {

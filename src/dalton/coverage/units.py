@@ -139,8 +139,7 @@ async def lock_and_assert_managed_unit_write_allowed(
         raise HTTPException(
             status_code=403,
             detail=(
-                f"工作区 {ws_id} 已绑定覆盖单元，受管自动任务仅可由当前主分析师（{lead_uid}）"
-                "创建、恢复或修改。"
+                f"工作区 {ws_id} 已加入覆盖结构，自动跟踪任务仅可由当前主分析师（{lead_uid}）创建、恢复或修改。"
             ),
         )
     return unit
@@ -547,51 +546,51 @@ def _build_auto_register_warning(
     if code == "unsupported_kind":
         kind_val = clean_params.get("kind", "")
         return (
-            f"不支持的覆盖类型 {kind_val!r}，工作区已创建但未登记覆盖单元。",
+            f"不支持的覆盖类型 {kind_val!r}。工作区已创建，但未加入覆盖结构。",
             detail,
         )
     if code == "feature_disabled":
-        return "覆盖单元功能未开启，工作区已创建但未登记覆盖单元。", detail
+        return "覆盖结构功能未开启。工作区已创建，但未加入覆盖结构。", detail
     if code == "token_not_allowed":
-        return "当前访问令牌无权登记团队覆盖单元，工作区已创建但未自动登记。", detail
+        return "当前账号无权修改团队覆盖结构。工作区已创建，但未自动登记。", detail
     if code == "authentication_required":
-        return "未验证用户身份，工作区已创建但未自动登记覆盖单元。", detail
+        return "无法确认当前账号身份。工作区已创建，但未自动加入覆盖结构。", detail
     if code == "external_member_forbidden":
-        return "外部成员无权登记团队覆盖单元，工作区已创建但未自动登记。", detail
+        return "外部成员无权修改团队覆盖结构。工作区已创建，但未自动登记。", detail
     if code == "ticker_too_long":
         max_len = clean_params.get("max_length", AUTO_REGISTER_MAX_TICKER_LEN)
         return (
-            f"股票代码长度不能超过 {max_len} 个字符，工作区已创建但未自动登记覆盖单元。",
+            f"股票代码不能超过 {max_len} 个字符。工作区已创建，但未自动加入覆盖结构。",
             detail,
         )
     if code == "display_name_too_long":
         max_len = clean_params.get("max_length", AUTO_REGISTER_MAX_DISPLAY_NAME_LEN)
         return (
-            f"覆盖名称长度不能超过 {max_len} 个字符，工作区已创建但未自动登记覆盖单元。",
+            f"名称不能超过 {max_len} 个字符。工作区已创建，但未自动加入覆盖结构。",
             detail,
         )
     if code == "ticker_conflict":
         ticker = clean_params.get("ticker")
         t_label = f" {ticker}" if ticker else ""
         return (
-            f"股票代码{t_label} 已被其他覆盖单元登记，工作区已创建但未自动登记覆盖单元。",
+            f"股票代码{t_label} 已在覆盖结构中登记。工作区已创建，但未重复加入。",
             detail,
         )
     if code == "slug_conflict":
-        return "同名覆盖单元已被登记，工作区已创建但未自动登记覆盖单元。", detail
+        return "覆盖结构中已有同名条目。工作区已创建，但未重复加入。", detail
     if code == "workspace_conflict":
-        return "该工作区已绑定其他覆盖单元。", detail
+        return "这个工作区已关联覆盖结构中的其他条目。", detail
     if code == "invalid_ticker":
         return (
-            f"股票代码格式无效，工作区已创建但未自动登记覆盖单元"
+            f"股票代码格式不正确。工作区已创建，但未自动加入覆盖结构"
             f"{f'（{fallback_exc}）' if fallback_exc else ''}。",
             detail,
         )
     if code == "sector_ticker_refused":
-        return "行业覆盖单元不能填写股票代码，工作区已创建但未自动登记覆盖单元。", detail
+        return "行业条目不能填写股票代码。工作区已创建，但未自动加入覆盖结构。", detail
     return (
-        f"覆盖单元自动登记未成功，工作区已创建但未绑定覆盖单元"
-        f"{f'（{fallback_exc}）' if fallback_exc else '，可在覆盖管理中手动登记'}。",
+        f"工作区已创建，但未能自动加入覆盖结构"
+        f"{f'（{fallback_exc}）' if fallback_exc else '，可稍后在覆盖结构管理中手动添加'}。",
         detail,
     )
 

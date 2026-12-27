@@ -701,7 +701,7 @@ async def test_quota_fallback_skips_rate_limited_and_reports_empty_fallback_chai
         cooldown_reason="out_of_credit",
     )
     assert picked_empty is None
-    assert "当前无可用回退模型" in err_empty
+    assert "当前没有可用的备用模型" in err_empty
 
 
 # ---------------------------------------------------------------------------
@@ -901,7 +901,7 @@ async def test_dispatch_subagent_does_not_fallback_on_rate_limited_reason() -> N
         user_id: str | None = None,
         client: Any = None,
     ) -> tuple[str | None, str | None]:
-        return ("claude-opus-oauth 当前触发请求频率限制；可以换用其他模型派发，或稍后再派", "rate_limited")
+        return ("claude-opus-oauth 当前触发请求频率限制；可以换用其他模型，或稍后再试", "rate_limited")
 
     mw = SimpleNamespace(
         model_client_for=lambda _st: SimpleNamespace(),

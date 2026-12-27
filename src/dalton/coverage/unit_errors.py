@@ -46,6 +46,9 @@ DEFAULT_STATUS = 400
 
 def classify_coverage_unit_error(exc: ValueError) -> tuple[str, int]:
     """Map a service-layer ``ValueError`` to ``(error_code, http_status)``."""
+    error_code = getattr(exc, "error_code", None)
+    if isinstance(error_code, str) and error_code:
+        return error_code, 409
     message = str(exc)
     for prefix, code, status in _ERROR_PREFIXES:
         if message.startswith(prefix):

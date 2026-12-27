@@ -670,66 +670,6 @@ async def _pick_first_usable_core_candidate(
     return ""
 
 
-async def resolve_customer_configured_model(
-    user_id: str | None = None,
-    *,
-    prefer_slot: Literal["primary", "background"] = "primary",
-    deployment_only: bool = False,
-    excluded: set[str] | None = None,
-) -> str:
-    """Resolve the customer's configured primary, background, or custom model (Core profile).
-
-    Never falls back to upstream ``agent_config`` defaults: when customer preferences
-    are empty or ``deployment_only=True``, returns ``""``.
-    """
-    if deployment_only:
-        return ""
-
-    from src.dalton.llm.model_prefs import _read_user_model_preference_map
-
-    uid = (user_id or "").strip()
-    exec_uid, exec_mp, keys_map, base_urls = await _load_execution_inference_state(uid)
-    caller_mp: dict[str, Any] | None = None
-    if uid and uid != exec_uid:
-        raw_caller = await _read_user_model_preference_map(uid)
-        caller_mp = dict(raw_caller) if isinstance(raw_caller, dict) else None
-    elif uid == exec_uid:
-        caller_mp = exec_mp
-
-    slot_keys = (
-        ("preferred_background_model", "preferred_model")
-        if prefer_slot == "background"
-        else ("preferred_model", "preferred_background_model")
-    )
-    candidates: list[str] = []
-    for mp in (caller_mp, exec_mp):
-        if not isinstance(mp, dict):
-            continue
-        for sk in slot_keys:
-            candidates.extend(_extract_candidate_strings(mp.get(sk)))
-
-    # Custom models defined under the execution account (resolved where dalton_complete runs).
-    if isinstance(exec_mp, dict):
-        custom_list = exec_mp.get("custom_models")
-        if isinstance(custom_list, list):
-            for entry in custom_list:
-                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
-                    candidates.append(entry["name"].strip())
-
-    if not candidates:
-        return ""
-
-    return await _pick_first_usable_core_candidate(
-        prefer_slot,
-        candidates,
-        exec_uid=exec_uid,
-        exec_mp=exec_mp,
-        keys_map=keys_map,
-        base_urls=base_urls,
-        excluded=excluded,
-    )
-
-
 async def resolve_effective_role_model(
     role: str = "assist",
     explicit_model: str | None = None,

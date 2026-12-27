@@ -69,7 +69,7 @@ CANONICAL_COMPANY_KEY_ORDER: tuple[str, ...] = (
 )
 
 DEFAULT_TIER_MEANINGS: dict[str, str] = {
-    "core": "每周五源复盘、每日跟踪、财报前瞻和点评全链",
+    "core": "每周五源复盘、每日跟踪，以及财报前瞻与点评",
     "watch": "只看异动；财报只做快讯",
     "radar": "观察清单，按需开启财报日历与后台监控",
 }

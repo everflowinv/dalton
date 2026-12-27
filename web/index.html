@@ -370,7 +370,7 @@
         var t = document.documentElement.getAttribute('data-theme');
         var favicon = document.querySelector('link[rel="icon"]');
         var isEverflow = '%VITE_BRAND_MARK%' === 'everflow'; // DALTON-HOOK(brand-name)
-        if (favicon) favicon.href = isEverflow ? (t === 'light' ? '/everflow/favicon.svg' : '/everflow/favicon-dark.svg') : (t === 'light' ? '/logo-favicon.svg' : '/logo-favicon-dark.svg'); // DALTON-HOOK(brand-name)
+        if (favicon) favicon.href = isEverflow ? '/everflow/favicon.svg' : (t === 'light' ? '/logo-favicon.svg' : '/logo-favicon-dark.svg'); // DALTON-HOOK(brand-name)
       })();
     </script>
     <div id="window-drag" aria-hidden="true"></div>

@@ -428,16 +428,6 @@ def _parse_combined_history_rows(
     )
 
 
-def _parse_combined_history_df(d: pd.DataFrame, first_date_row: int) -> list[dict]:
-    valid_rows, row_errors = _parse_combined_history_rows(d, first_date_row)
-    if row_errors:
-        detail = "; ".join(row_errors[:5])
-        raise ValueError(
-            f"Combined JPX margin history workbook contained {len(row_errors)} invalid numeric date row(s) ({detail})"
-        )
-    return valid_rows
-
-
 def _parse_legacy_mtgk_rows(
     d: pd.DataFrame,
     first_date_row: int,

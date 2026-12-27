@@ -33,7 +33,6 @@ from src.dalton.network import (
     resolve_verified_public_ips_sync,
 )
 from src.dalton.services.team_model_catalog.constants import (
-    CATALOG_VARIANT_CREDENTIAL_SOURCE_PREFIX,
     CatalogVariantCredentialRevokedError,
     CatalogVariantSecurityError,
     catalog_variant_source_tag,
@@ -758,7 +757,3 @@ def check_custom_model_against_catalog_variants(
                     "provider": matched_slug,
                 },
             )
-
-
-def is_catalog_variant_credential_tag(tag: str | None, provider_slug: str) -> bool:
-    return str(tag or "") == f"{CATALOG_VARIANT_CREDENTIAL_SOURCE_PREFIX}{provider_slug}"

@@ -540,12 +540,10 @@ def format_quota_cooldown_message(
     if isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool):
         when = _format_deployment_recovery_time(float(expires_at))
         return (
-            f"{label} 的订阅额度已用完，预计 {when} 恢复；"
-            "可以换用其他模型派发，或等恢复后再派"
+            f"{label} 的订阅额度已用完，预计 {when} 恢复。可以换用其他模型，或等恢复后再试。"
         )
     return (
-        f"{label} 的订阅额度已用完；"
-        "可以换用其他模型派发，或稍后再派"
+        f"{label} 的订阅额度已用完。可以换用其他模型，或稍后再试。"
     )
 
 
@@ -559,13 +557,13 @@ def format_cooldown_refusal_message(
     """Format a pre-dispatch cooldown refusal message according to the stored refusal reason."""
     label = model_name or "当前模型"
     if shared_antigravity_vendor:
-        tail_wait = "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或等恢复后再试"
-        tail_later = "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或稍后再试"
-        tail_topup = "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或充值后再试"
+        tail_wait = "同一 Antigravity 账户下，该厂商的模型共用额度限制；请改用其他厂商的模型，或等恢复后再试。"
+        tail_later = "同一 Antigravity 账户下，该厂商的模型共用额度限制；请改用其他厂商的模型，或稍后再试。"
+        tail_topup = "同一 Antigravity 账户下，该厂商的模型共用额度限制；请改用其他厂商的模型，或充值后再试。"
     else:
-        tail_wait = "可以换用其他模型派发，或等恢复后再派"
-        tail_later = "可以换用其他模型派发，或稍后再派"
-        tail_topup = "可以换用其他模型派发，或充值后再派"
+        tail_wait = "可以换用其他模型，或等恢复后再试"
+        tail_later = "可以换用其他模型，或稍后再试"
+        tail_topup = "可以换用其他模型，或充值后再试"
     if reason == "rate_limited":
         if isinstance(expires_at, (int, float)):
             when = _format_deployment_recovery_time(expires_at)
@@ -2188,7 +2186,7 @@ async def run_active_channel_fallback(
             from src.llms.provider_errors import ProviderRefusal
 
             active_exc = _RemoteQuotaExhaustedError(
-                f"{active_name} 订阅额度冷却中",
+                f"{active_name} 订阅额度暂不可用",
                 429,
                 provider_refusal=ProviderRefusal("plan_limit"),
                 reset_at_synthetic=True,

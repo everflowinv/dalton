@@ -438,28 +438,6 @@ export interface DaltonSystemJobsResponse {
   };
 }
 
-export interface DaltonSystemJobToggleResponse {
-  ok: boolean;
-  job?: DaltonSystemJobItem;
-  jobs?: DaltonSystemJobItem[];
-  error?: string;
-  message?: string;
-}
-
-export interface DaltonSystemJobRunResponse {
-  ok: boolean;
-  key: string;
-  scope: DaltonSystemJobScope;
-  async: boolean;
-  status: string;
-  already_running?: boolean;
-  execution_id?: string;
-  automation_id?: string;
-  where_to_check?: string;
-  message?: string;
-  error?: string;
-}
-
 export async function fetchDaltonSystemJobs(): Promise<DaltonSystemJobsResponse> {
   const { data } = await api.get<DaltonSystemJobsResponse>('/api/v1/dalton/system-jobs');
   return data;
@@ -926,18 +904,6 @@ export interface DaltonChannelChatConfig {
   workspace_id: string | null;
   name?: string | null;
   workspace?: string | null;
-  [extra: string]: unknown;
-}
-
-export interface DaltonChannelAppSettings {
-  preferred: string | null;
-  chats: Record<string, DaltonChannelChatConfig>;
-  automation_output: Record<string, string>;
-  agent_messages: {
-    enabled: boolean;
-    allowed: string[];
-    [extra: string]: unknown;
-  };
   [extra: string]: unknown;
 }
 

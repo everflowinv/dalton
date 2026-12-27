@@ -31,7 +31,7 @@ def validate_date_format(date_str: Optional[str]) -> Optional[str]:
 EMPTY_RESULTS_MESSAGE = "网页搜索返回空结果"
 EMPTY_GENERATION_MESSAGE = "搜索模型这次没有给出回答，可以换个说法重试一次"
 
-X_RATE_LIMITED_MESSAGE = "X 搜索触发限流，请稍后重试"
+X_RATE_LIMITED_MESSAGE = "X 搜索请求过于频繁，请稍后重试"
 X_EMPTY_RESULTS_MESSAGE = "X 搜索返回空结果"
 X_ANSWER_ONLY_HEADING = "X 搜索综合摘要（无来源链接）"
 X_ANSWER_WITH_SOURCES_HEADING = "X 搜索综合摘要（来源见下）"

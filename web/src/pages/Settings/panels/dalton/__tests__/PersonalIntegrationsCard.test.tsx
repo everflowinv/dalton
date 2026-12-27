@@ -1885,7 +1885,7 @@ describe('PersonalIntegrationsCard', () => {
     expect(
       screen.getByText(expectedCredentialsNotReady()),
     ).toBeInTheDocument();
-    expect(view.container.textContent).toContain('团队管理 → 集成凭据');
+    expect(view.container.textContent).toContain('团队管理 → 集成密钥');
     expect(view.container.textContent).not.toContain('部署设置');
     view.unmount();
   });
@@ -1911,7 +1911,7 @@ describe('PersonalIntegrationsCard', () => {
             detail: {
               code: 'personal_integrations_not_ready',
               message:
-                '管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，请先在「团队管理 → 集成凭据」配置后再连接。',
+                '管理员尚未完成该个人集成的 OAuth 凭据或加密环境配置，请先在「团队管理 → 集成密钥」配置后再连接。',
               provider: 'google',
               service: 'calendar',
               missing: ['oauth_credentials'],
@@ -1944,7 +1944,7 @@ describe('PersonalIntegrationsCard', () => {
             detail: {
               code: 'personal_integrations_not_ready',
               reason: 'langsmith_tracing_enabled',
-              message: '当前部署开启了调用追踪，个人日历不可用。',
+              message: '系统当前开启了运行追踪，个人日历暂不可用。',
               provider: 'google',
               service: 'calendar',
               missing: ['langsmith_tracing_disabled'],

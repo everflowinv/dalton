@@ -22,7 +22,7 @@ Output JSON schema (``schema_version = 1``)::
           "kind": "ops_db_backup",
           "scope": "ops",
           "title": "数据库备份",
-          "description": "宿主机 launchd 定时备份 PostgreSQL 数据库",
+          "description": "定时备份 PostgreSQL 数据库",
           "status": "on" | "off" | "partial" | "unknown",
           "last_run_at": "<ISO-8601 timestamp or null>",
           "last_result": "<sanitized status text or null>",
@@ -299,7 +299,7 @@ def inspect_pg_backup_job(
         "kind": "ops_db_backup",
         "scope": "ops",
         "title": "数据库备份",
-        "description": "宿主机 launchd 定时备份 PostgreSQL 数据库",
+        "description": "定时备份 PostgreSQL 数据库",
         "status": "unknown",
         "last_run_at": None,
         "last_result": None,
@@ -1068,8 +1068,8 @@ def inspect_backend_watchdog_job(
         "key": "ops-backend-watchdog",
         "kind": "ops_backend_watchdog",
         "scope": "ops",
-        "title": "后端看门狗",
-        "description": "宿主机 launchd 监控后端与桥接服务健康状态",
+        "title": "服务健康监控",
+        "description": "定时检查后端与消息服务的运行状态",
         "status": "unknown",
         "last_run_at": None,
         "last_result": None,
@@ -1571,26 +1571,6 @@ def _evaluate_redis_diag_alerts_with_patches(
 
     # A large frame alone needs no action: it stays in the summary, not in the push.
     return alerts, next_state
-
-
-def evaluate_redis_diag_alerts(
-    summary: dict[str, Any],
-    *,
-    state: dict[str, Any] | None = None,
-    now: datetime | None = None,
-    p1_window_seconds: int = 300,
-    p2_cooldown_seconds: int = DEFAULT_REDIS_ALERT_COOLDOWN_SECONDS,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Evaluate cluster-level P1/P2 alerts with event-window / 30-minute cooldown dedup."""
-    raw_alerts, next_state = _evaluate_redis_diag_alerts_with_patches(
-        summary,
-        state=state,
-        now=now,
-        p1_window_seconds=p1_window_seconds,
-        p2_cooldown_seconds=p2_cooldown_seconds,
-    )
-    clean_alerts = [{k: v for k, v in a.items() if k != "_state_update"} for a in raw_alerts]
-    return clean_alerts, next_state
 
 
 def post_gateway_ops_alert(

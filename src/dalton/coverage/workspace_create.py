@@ -441,7 +441,7 @@ async def create_workspace_for_web(
                     status_code=409,
                     detail={
                         "code": "coverage_suggestion",
-                        "message": f"「{request.name}」识别为{kind_label}{ticker_note}，是否自动登记覆盖单元并创建工作区？",
+                        "message": f"「{request.name}」已识别为{kind_label}{ticker_note}，是否同时加入覆盖结构并创建工作区？",
                         "suggestion": suggestion,
                     },
                 )

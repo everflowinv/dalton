@@ -79,7 +79,7 @@ UPLOAD_ENDED = "This upload has ended. Start it again."
 TOO_MANY_UPLOADS = "Too many uploads in progress. Wait for one to finish."
 ALREADY_SAVING = "This upload is already being saved to the workspace."
 # DALTON-HOOK(direct-upload-safety): explicit Chinese reason when direct upload is disabled/unavailable
-DIRECT_UPLOAD_NOT_ENABLED = "大文件需要对象存储直传，当前未启用"
+DIRECT_UPLOAD_NOT_ENABLED = "当前未开启大文件上传功能，暂无法上传此文件。"
 
 
 class BeginUploadRequest(BaseModel):

@@ -12,9 +12,7 @@ import json
 import logging
 import os
 import re
-import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
 import httpx
@@ -26,6 +24,13 @@ from plugins.dalton_data.backend.database.ai_finance import (
     authorize_ai_finance_execution,
 )
 from plugins.dalton_data.backend.settings import get_ai_finance_owner_user_id
+from plugins.dalton_data.backend.tools.ai_finance_common import (
+    _TOKEN,
+    _canonical_identity,
+    _canonical_uuid,
+    _iso_date,
+    _token,
+)
 from src.dalton.access_tiers import is_internal_or_admin
 from src.dalton.database.automation_reports import (
     automation_report_content_sha256,
@@ -49,7 +54,6 @@ _HTTP_TIMEOUT_SAVE_S = 60.0
 _HTTP_TIMEOUT_READ_S = 30.0
 _MAX_HOST_RESPONSE_BYTES = 384 * 1024
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _RETRY_STATUS = frozenset({"pending", "unknown", "failed"})
 _HOLD_STATUS = frozenset({"partial", "in_flight", "sent"})
 _FORBIDDEN_HOST_KEYS = frozenset({
@@ -695,60 +699,6 @@ def _host_error_text(code: str) -> str:
         "report_unavailable": "The daily could not be used.",
     }
     return sentences.get(code, "The report operation did not finish.")
-
-
-def _canonical_identity(identity: Mapping[str, str]) -> dict[str, str] | None:
-    cleaned: dict[str, str] = {}
-    for key in (
-        "user_id",
-        "workspace_id",
-        "thread_id",
-        "run_id",
-        "turn_origin_automation_id",
-        "automation_execution_id",
-    ):
-        value = _canonical_uuid(identity.get(key))
-        if value is None:
-            return None
-        cleaned[key] = value
-    return cleaned
-
-
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 10 or text != value:
-        return None
-    try:
-        parsed = datetime.strptime(text, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != text:
-        return None
-    return text
-
-
-def _token(value: object) -> str | None:
-    if isinstance(value, str) and _TOKEN.fullmatch(value):
-        return value
-    return None
 
 
 def _safe_text(value: object) -> str | None:

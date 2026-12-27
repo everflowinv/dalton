@@ -144,7 +144,6 @@ vi.mock('@/components/modelAccess/tokenLine', () => ({
 }));
 
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: 'team-hint',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'off',
     enabled: false,

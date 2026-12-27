@@ -69,7 +69,6 @@ import {
   chunkTextForOutbound,
   convertMarkdownTables,
 } from "../src/shared/text.js";
-import { downloadWorkspaceFileToBuffer } from "../src/shared/workspace-download.js";
 import { uploadAttachmentToWorkspace } from "../src/shared/workspace-upload.js";
 import {
   CHANNEL_ATTACHMENT_LIMITS,
@@ -5303,13 +5302,9 @@ describe("main.ts adapter registration & shared helpers", () => {
     ).toBe('{"app_secret":"[REDACTED]","token":"[REDACTED]"}');
   });
 
-  it("delegates workspace upload and download to BackendClient and sanitizes traversal filenames", async () => {
+  it("delegates workspace upload to BackendClient and sanitizes traversal filenames", async () => {
     const fakeBackend = {
       uploadWorkspaceFile: vi.fn(async () => undefined),
-      downloadWorkspaceFile: vi.fn(async () => ({
-        content: Buffer.from("report-bytes"),
-        mimeType: "application/pdf",
-      })),
     };
 
     const uploaded = await uploadAttachmentToWorkspace({
@@ -5327,20 +5322,6 @@ describe("main.ts adapter registration & shared helpers", () => {
       "uploads/feishu/om_msg_1/unsafe_chart.png",
     );
     expect(fakeBackend.uploadWorkspaceFile).toHaveBeenCalledOnce();
-
-    const downloaded = await downloadWorkspaceFileToBuffer({
-      backendClient: fakeBackend,
-      userId: "user_1",
-      workspaceId: "ws_home_1",
-      workspacePath: "reports/report.pdf",
-    });
-    expect(downloaded.filename).toBe("report.pdf");
-    expect(downloaded.sizeBytes).toBe(12);
-    expect(fakeBackend.downloadWorkspaceFile).toHaveBeenCalledWith(
-      "user_1",
-      "ws_home_1",
-      "reports/report.pdf",
-    );
 
     const converted = convertMarkdownTables(
       "| Col1 | Col2 |\n| --- | --- |\n| A | B |",
@@ -7012,7 +6993,7 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
             },
             {
               tag: "button",
-              text: { tag: "plain_text", content: "打开网页交互版" },
+              text: { tag: "plain_text", content: "打开网页版" },
               behaviors: [
                 {
                   type: "open_url",
@@ -7061,7 +7042,7 @@ describe("Feishu Schema 2.0 card normalization and 200621 fallback", () => {
     );
     // Verified public button link preserved in fallback markdown; local button dropped
     expect(md).toContain(
-      "[打开网页交互版](https://dalton.example.com/chat/t/t-1?chart=NVDA%3A1day&layer=l-1)",
+      "[打开网页版](https://dalton.example.com/chat/t/t-1?chart=NVDA%3A1day&layer=l-1)",
     );
     expect(md).not.toContain("本地按钮");
   });

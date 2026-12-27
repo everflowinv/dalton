@@ -7,6 +7,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 // DALTON-HOOK(automations-ux): gate completed delivery-failure dismiss on server capability
 import { useCapabilities } from '@/hooks/useCapabilities';
+import { formatDeliveryFailureReason } from '@/lib/dalton/executionDelivery';
 import { relativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Automation } from '@/types/automation';
@@ -199,7 +200,7 @@ function AttentionRow({
     // DALTON-HOOK(automations-ux): surface delivery failure and unconfirmed outbound target reasons in the feed rail
     case 'delivery_failed':
       quoted = !!last?.delivery_summary?.failure_reason;
-      reason = last?.delivery_summary?.failure_reason || t('automation:deliveryStatusFailed');
+      reason = formatDeliveryFailureReason(last?.delivery_summary?.failure_code, last?.delivery_summary?.failure_reason, t) || t('automation:deliveryStatusFailed');
       break;
     case 'delivery_unconfirmed':
       quoted = !!(a.report_delivery_warning || a.route_warning);

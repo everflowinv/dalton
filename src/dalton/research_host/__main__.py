@@ -84,10 +84,6 @@ def _apply_extra_module_host_env_overrides(
                 logger.debug("Skipping apply_host_env_overrides for %s: %s", getattr(mod, "__name__", mod), exc)
 
 
-def _is_allowed_host_env_key(key: str) -> bool:
-    return key.strip() in ALLOWED_HOST_ENV_KEYS
-
-
 def load_shared_and_host_env(
     *,
     env_file: str | None = None,

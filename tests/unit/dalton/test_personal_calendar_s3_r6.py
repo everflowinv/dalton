@@ -257,11 +257,11 @@ async def test_r6_langsmith_tracing_disables_calendar_readiness_blocks_oauth_and
 
     auth_resp = client.post("/api/v1/dalton/integrations/google/calendar/authorize")
     assert auth_resp.status_code == 503
-    assert "当前部署开启了调用追踪，个人日历不可用" in json.dumps(
+    assert "系统当前开启了运行追踪，个人日历暂不可用" in json.dumps(
         auth_resp.json(), ensure_ascii=False
     )
 
-    with pytest.raises(IntegrationCredentialsNotReadyError, match="调用追踪"):
+    with pytest.raises(IntegrationCredentialsNotReadyError, match="运行追踪"):
         await oauth_mod.start_oauth_authorization(
             user_id="user-1",
             provider="google",
@@ -280,7 +280,7 @@ async def test_r6_langsmith_tracing_disables_calendar_readiness_blocks_oauth_and
     payload = _tool_payload(cmd)
     assert payload["ok"] is False
     assert payload["error"] == "langsmith_tracing_incompatible"
-    assert "当前部署开启了调用追踪，个人日历不可用" in payload["message"]
+    assert "系统当前开启了运行追踪，个人日历暂不可用" in payload["message"]
 
 
 # ===========================================================================

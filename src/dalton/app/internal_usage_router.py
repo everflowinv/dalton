@@ -9,7 +9,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.rows import dict_row
-from pydantic import BaseModel
 
 from src.dalton.app.channels_router import require_channel_service_token
 from src.dalton.budget.service import call_pricing_failed, is_by_model_pricing_failed
@@ -84,45 +83,6 @@ FROM conversation_usages u
 WHERE u.created_at >= %(from_dt)s
   AND u.created_at < %(to_dt)s
 """
-
-
-class ModelUsageAggregate(BaseModel):
-    model: str
-    calls: int
-    fresh_input: int
-    cache_read: int
-    cache_write: int
-    output: int
-    total_tokens: int
-    runs: int
-    date: str | None = None
-    app_cost_usd: float | None = None
-    app_unpriced_tokens: int | None = None
-
-
-class UsageAggregateTotals(BaseModel):
-    calls: int
-    fresh_input: int
-    cache_read: int
-    cache_write: int
-    output: int
-    total_tokens: int
-    runs: int
-
-
-class UsageByModelResponse(BaseModel):
-    window_from: str
-    window_to: str
-    input_includes_cached: bool = True
-    models: list[ModelUsageAggregate]
-    totals: UsageAggregateTotals
-
-    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
-        # Expose `from`/`to` in serialized payloads without reserved keyword clashes.
-        data = super().model_dump(**kwargs)
-        data["from"] = data.pop("window_from")
-        data["to"] = data.pop("window_to")
-        return data
 
 
 def _parse_iso_utc(raw: str, *, field_name: str) -> datetime:

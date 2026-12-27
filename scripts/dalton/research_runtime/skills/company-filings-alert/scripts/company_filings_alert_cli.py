@@ -136,23 +136,6 @@ def run_findata(command: str, args: list) -> dict:
 import re
 
 
-def _parse_json_output(stdout: str) -> dict:
-    """Extract first JSON object from potentially multi-line CLI output."""
-    if not stdout:
-        return {}
-    for line in stdout.strip().split("\n"):
-        line = line.strip()
-        if line.startswith("{"):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                continue
-    try:
-        return json.loads(stdout.strip())
-    except (json.JSONDecodeError, ValueError):
-        return {}
-
-
 def parse_insider_detail(content: str) -> dict:
     """Parse Form 4 content to extract insider name, position, transaction summary with amounts."""
     result = {"insider": "", "position": "", "transactions": [], "net_change": "", "avg_sell_price": ""}

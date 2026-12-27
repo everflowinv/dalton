@@ -455,7 +455,7 @@ describe('Monitor deletion UI', () => {
       Object.assign(new Error('Forbidden'), {
         response: {
           status: 403,
-          data: { detail: '该文档已由分享文档接管，旧监控入口仅保留历史只读记录' },
+          data: { detail: '该文档已转为分享文档，这里仅保留历史记录，无法修改。' },
         },
       }),
     );
@@ -477,7 +477,7 @@ describe('Monitor deletion UI', () => {
 
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith({
-        description: '该文档已由分享文档接管，旧监控入口仅保留历史只读记录',
+        description: '该文档已转为分享文档，这里仅保留历史记录，无法修改。',
         variant: 'destructive',
       });
     });

@@ -20,18 +20,16 @@ from src.dalton.database.automation_reports import (
 )
 
 BUILTIN_DELIVERY_CONFLICT_MSG = (
-    "此任务的推送由 Dalton 通知设置管理，不能同时配置渠道投递（delivery_config.methods）。"
+    "这项任务已在 Dalton 通知设置中管理推送，不能同时开启任务里的渠道推送。"
 )
 REPORT_PROFILE_DELIVERY_CONFLICT_MSG = (
-    "此任务已配置报告外发（report_profile），不能同时配置渠道投递（delivery_config.methods）。"
+    "这项任务已设置报告发送，不能同时开启任务里的渠道推送。"
 )
 NOTIFY_ROUTE_DELIVERY_CONFLICT_MSG = (
-    "此任务已配置 Dalton 通知推送路由，不能同时启用渠道投递（delivery_config.methods）；"
-    "请先清空其中一侧的推送配置。"
+    "这项任务已设置 Dalton 通知推送，不能同时开启任务里的渠道推送，请先清空其中一侧的设置。"
 )
 ROUTE_HELD_DELIVERY_CONFLICT_MSG = (
-    "此任务已配置渠道投递（delivery_config.methods），不能同时启用 Dalton 通知推送路由；"
-    "请先在任务编辑页清空推送渠道后再配置 Dalton 推送路由。"
+    "这项任务已设置渠道推送，不能同时开启 Dalton 通知推送。请先在任务编辑页清空推送渠道，再来设置。"
 )
 
 

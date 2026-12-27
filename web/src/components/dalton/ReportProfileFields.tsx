@@ -226,7 +226,7 @@ export default function ReportProfileFields({ value, onChange }: ReportProfileFi
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
             {t(
               'automation:reportDeliveryProfileGeneralHint',
-              '适用于常规定时任务：卡片发给报告卡片目标，请至少选择一个飞书卡片目标。',
+              '适用于常规自动化，报告以飞书卡片发送，请至少选择一个飞书接收对象。',
             )}
           </p>
         )}
@@ -282,7 +282,7 @@ export default function ReportProfileFields({ value, onChange }: ReportProfileFi
 
       <div className="space-y-1.5">
         <label htmlFor={`${uid}-failure-mode`} className="block text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('automation:reportDeliveryConfirmFailureTargets', '失败告警目标')}
+          {t('automation:reportDeliveryConfirmFailureTargets', '失败提醒目标')}
         </label>
         <Select
           id={`${uid}-failure-mode`}
@@ -290,14 +290,14 @@ export default function ReportProfileFields({ value, onChange }: ReportProfileFi
           value={failureMode}
           onChange={(e) => handleFailureModeChange(e.target.value as FailureTargetMode)}
         >
-          <option value="inherit">{t('automation:reportDeliveryFailureModeInherit', '跟随全局运维通知设置')}</option>
+          <option value="inherit">{t('automation:reportDeliveryFailureModeInherit', '跟随系统默认通知设置')}</option>
           <option value="custom">{t('automation:reportDeliveryFailureModeCustom', '指定失败提醒目标')}</option>
           <option value="none">{t('automation:reportDeliveryFailureModeNone', '关闭失败提醒')}</option>
         </Select>
         {failureMode === 'custom' && (
           <ChannelTargetPicker
             id={`${uid}-failure`}
-            ariaLabel={t('automation:reportDeliveryConfirmFailureTargets', '失败告警目标')}
+            ariaLabel={t('automation:reportDeliveryConfirmFailureTargets', '失败提醒目标')}
             value={current.failure_targets ?? []}
             onChange={(next) => {
               setCustomFailureDraft(next);

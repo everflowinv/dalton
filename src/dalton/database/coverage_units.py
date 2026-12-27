@@ -90,9 +90,11 @@ class CoverageUnitConflictError(ValueError):
         message: str,
         *,
         conflict: dict[str, Any] | None = None,
+        error_code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.conflict = conflict or {}
+        self.error_code = error_code
 
 
 def _friendly_unique_error(
@@ -678,20 +680,20 @@ def _active_tracking_conflict_error(
     if include_names:
         shown = "、".join(names[:5]) + (" 等" if has_more else "")
         return CoverageUnitConflictError(
-            "coverage unit still has active automations or unstarted executions: "
-            f"请先关闭该单元的跟踪（会暂停相关任务），再{op_label}（相关任务：{shown}）",
+            f"请先关闭该条目的自动跟踪（相关任务会同步暂停），再{op_label}。相关任务：{shown}",
             conflict={
                 "blocking_automations": list(names[:5]),
                 "blocking_automations_has_more": bool(has_more),
                 "blocking_automations_count": int(count),
             },
+            error_code="active_tracking_blocks_unbind",
         )
     return CoverageUnitConflictError(
-        "coverage unit still has active automations or unstarted executions: "
-        f"请先关闭该单元的跟踪（会暂停相关任务），再{op_label}（该单元下仍有 {count} 个运行中的受管任务）",
+        f"请先关闭该条目的自动跟踪，再{op_label}（目前仍有 {count} 个自动跟踪任务运行中或等待运行）。",
         conflict={
             "blocking_automations_count": int(count),
         },
+        error_code="active_tracking_blocks_unbind",
     )
 
 
@@ -1264,8 +1266,9 @@ async def bind_coverage_unit_workspace(
                         f"active coverage unit {unit_id} not found for this owner"
                     )
                 if previous_ws != target_req:
-                    raise ValueError(
-                        "coverage unit already bound to another workspace; 请先解绑再绑定到新的工作区"
+                    raise CoverageUnitConflictError(
+                        "该条目已关联其他工作区，请先解除关联，再绑定到新的工作区。",
+                        error_code="rebind_not_supported",
                     )
 
             ws_row = ws_by_id.get(target_req)

@@ -579,7 +579,3 @@ export function createEventDispatcher(
     verificationToken: creds.verificationToken,
   });
 }
-
-export function clearClientCache(): void {
-  clientCache.clear();
-}

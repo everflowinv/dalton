@@ -812,10 +812,16 @@ export function WatchlistFullTable({
   const renderSortIcon = (field: WatchlistSortField) => {
     if (sortField !== field) return null;
     return sortDir === 'asc' ? (
-      <ArrowUp className="inline h-3 w-3 ml-0.5" />
+      <ArrowUp className="inline h-3 w-3 ml-0.5 shrink-0" />
     ) : (
-      <ArrowDown className="inline h-3 w-3 ml-0.5" />
+      <ArrowDown className="inline h-3 w-3 ml-0.5 shrink-0" />
     );
+  };
+
+  const ariaSortFor = (field: WatchlistSortField): 'ascending' | 'descending' | 'none' | undefined => {
+    if (!isSortableWatchlistColumn(field)) return undefined;
+    if (sortField !== field) return 'none';
+    return sortDir === 'asc' ? 'ascending' : 'descending';
   };
 
   return (
@@ -835,12 +841,18 @@ export function WatchlistFullTable({
           <tr>
             {/* DALTON-HOOK(mobile-web): tighten sticky symbol column padding below md */}
             <th
-              className="sticky left-0 z-20 px-2 md:px-3 py-2 text-[11px] font-medium whitespace-nowrap cursor-pointer select-none"
+              aria-sort={ariaSortFor('ticker')}
+              className="sticky left-0 z-20 p-0 text-[11px] font-medium whitespace-nowrap select-none"
               style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-tertiary)' }}
-              onClick={() => toggleSort('ticker')}
             >
-              {t('marketView:watchlist.columns.symbolName')}
-              {renderSortIcon('ticker')}
+              <button
+                type="button"
+                onClick={() => toggleSort('ticker')}
+                className="inline-flex w-full min-h-9 md:min-h-0 items-center justify-start gap-0.5 px-2 md:px-3 py-2 text-left cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent-primary)"
+              >
+                <span>{t('marketView:watchlist.columns.symbolName')}</span>
+                {renderSortIcon('ticker')}
+              </button>
             </th>
             {visibleColumns.map((col) => {
               const customDef = isCustomColumnKey(col)
@@ -850,19 +862,34 @@ export function WatchlistFullTable({
                 ? (customDef?.label ?? col)
                 : t(COL_LABEL_KEY[col]);
               const alignLeft = col === 'tier' || col === 'peer_group' || col === 'tags';
+              const sortable = isSortableWatchlistColumn(col);
               return (
                 <th
                   key={col}
                   data-column-key={col}
+                  aria-sort={ariaSortFor(col)}
                   title={customDef?.description || undefined}
-                  className={`px-2.5 py-2 text-[11px] font-medium whitespace-nowrap cursor-pointer select-none ${
+                  className={`text-[11px] font-medium whitespace-nowrap select-none ${
+                    sortable ? 'p-0' : 'px-2.5 py-2'
+                  } ${
                     alignLeft ? 'text-left' : 'text-right'
                   }`}
                   style={{ color: 'var(--color-text-tertiary)' }}
-                  onClick={() => toggleSort(col)}
                 >
-                  {headerLabel}
-                  {renderSortIcon(col)}
+                  {sortable ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(col)}
+                      className={`inline-flex w-full min-h-9 md:min-h-0 items-center gap-0.5 px-2.5 py-2 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent-primary) ${
+                        alignLeft ? 'justify-start text-left' : 'justify-end text-right'
+                      }`}
+                    >
+                      <span>{headerLabel}</span>
+                      {renderSortIcon(col)}
+                    </button>
+                  ) : (
+                    headerLabel
+                  )}
                 </th>
               );
             })}
@@ -921,9 +948,17 @@ export function WatchlistFullTable({
                         )}
                         <div className="min-w-0 max-md:flex-1">
                           <div className="flex flex-wrap md:flex-nowrap items-center gap-x-1 gap-y-0.5 md:gap-1.5 min-w-0">
-                            <span className="font-mono text-xs font-semibold shrink-0" style={{ color: 'var(--color-text-primary)' }}>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectSymbol(company.ticker);
+                              }}
+                              className="inline-flex min-h-9 md:min-h-0 items-center font-mono text-xs font-semibold shrink-0 text-left hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent-primary)"
+                              style={{ color: 'var(--color-text-primary)' }}
+                            >
                               {company.ticker}
-                            </span>
+                            </button>
                             {isHeld && (
                               // DALTON-HOOK(ui-contrast): use high-contrast secondary text token instead of --color-accent-light on light elevated bg
                               <span
@@ -964,7 +999,7 @@ export function WatchlistFullTable({
                         type="button"
                         aria-label={t('marketView:watchlist.removeAria', { symbol: company.ticker })}
                         onClick={() => onRequestRemove(company)}
-                        className="p-1 rounded hover:bg-(--color-bg-hover)"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded hover:bg-(--color-bg-hover) md:h-auto md:w-auto md:p-1"
                         style={{ color: 'var(--color-text-tertiary)' }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />

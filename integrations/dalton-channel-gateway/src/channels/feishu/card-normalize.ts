@@ -26,7 +26,7 @@ const NESTED_ELEMENTS_CONTAINER_TAGS = new Set([
 ]);
 
 const FALLBACK_EMPTY_TEXT = "（卡片内容无法以原格式展示）";
-const FALLBACK_TRUNCATED_SUFFIX = "\n\n...(内容过长已截断)";
+const FALLBACK_TRUNCATED_SUFFIX = "\n\n…（内容过长，余下部分已省略）";
 
 const QUANTITY_CURR_PREFIX =
   "(?:US\\$|HK\\$|CN\\$|NT\\$|A\\$|C\\$|S\\$|[$€£¥￥]|(?:USD|HKD|CNY|RMB|EUR|GBP|JPY|TWD|KRW) )";

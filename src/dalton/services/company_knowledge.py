@@ -19,7 +19,7 @@ from src.server.database.drive.records import DriveError
 
 THREAD_PUBLISH_OWNER_OR_CREATOR_CODE = "thread_publish_owner_or_creator_only"
 THREAD_PUBLISH_OWNER_OR_CREATOR_MESSAGE = (
-    "只有工作区主人或对话发起人可以把这段对话发布到知识库。"
+    "只有工作区所有者或对话发起人可以把这段对话发布到知识库。"
 )
 
 

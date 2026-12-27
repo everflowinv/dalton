@@ -6,9 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaltonSystemJobsCard } from '../DaltonSystemJobsCard';
 import type {
   DaltonSystemJobItem,
-  DaltonSystemJobRunResponse,
   DaltonSystemJobsResponse,
-  DaltonSystemJobToggleResponse,
 } from '@/pages/Settings/utils/daltonApi';
 
 const h = vi.hoisted(() => ({
@@ -17,10 +15,6 @@ const h = vi.hoisted(() => ({
     ok: true,
     jobs: [],
   } as DaltonSystemJobsResponse,
-  toggleJob: vi.fn<
-    (key: string, enabled: boolean) => Promise<DaltonSystemJobToggleResponse>
-  >(),
-  runJob: vi.fn<(key: string) => Promise<DaltonSystemJobRunResponse>>(),
 }));
 
 // DALTON-HOOK(standalone-core): Everflow capability fallback
@@ -156,14 +150,6 @@ describe('DaltonSystemJobsCard', () => {
   beforeEach(() => {
     localStorage.removeItem('settings:modelMode');
     h.callerTier = 'internal';
-    h.toggleJob.mockReset().mockResolvedValue({ ok: true });
-    h.runJob.mockReset().mockResolvedValue({
-      ok: true,
-      key: 'job-1',
-      scope: 'company',
-      async: true,
-      status: 'running',
-    });
     h.jobsResponse = {
       ok: true,
       jobs: [

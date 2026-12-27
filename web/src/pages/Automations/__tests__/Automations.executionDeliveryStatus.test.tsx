@@ -129,7 +129,7 @@ const RUN_ALL_FAILED = makeExecution('782f546a', 19, {
   failed_count: 1,
   retrying_count: 0,
   failure_code: 'card_limit_exceeded',
-  failure_reason: '卡片超过 30 KB 上限',
+  failure_reason: '卡片内容过长，超过 30 KB 上限',
 });
 
 const RUN_PARTIAL_FAILED = makeExecution('run-partial', 18, {
@@ -139,7 +139,7 @@ const RUN_PARTIAL_FAILED = makeExecution('run-partial', 18, {
   failed_count: 1,
   retrying_count: 0,
   failure_code: 'target_failed',
-  failure_reason: '目标通道投递失败',
+  failure_reason: '接收渠道发送失败',
 });
 
 const RUN_RETRYING = makeExecution('run-retrying', 17, {
@@ -254,8 +254,8 @@ describe('execution history list and detail in Chinese (zh-CN)', () => {
 
     // Detail card (latest run = all failed)
     const reportCard = pane.querySelector('.automation-report') as HTMLElement;
-    expect(reportCard).toHaveTextContent('已完成 · 投递失败');
-    expect(reportCard).toHaveTextContent('投递失败：卡片超过 30 KB 上限');
+    expect(reportCard).toHaveTextContent('已完成 · 发送失败');
+    expect(reportCard).toHaveTextContent('发送失败：卡片内容过长，超过 30 KB 上限');
 
     const rowForDay = (day: string) => {
       const row = within(table).getByRole('button', { name: new RegExp(day) }).closest('tr')!;
@@ -265,24 +265,24 @@ describe('execution history list and detail in Chinese (zh-CN)', () => {
     // 1. Delivered
     const delivered = rowForDay('20');
     expect(delivered.row).toHaveTextContent('已完成');
-    expect(delivered.row).not.toHaveTextContent('投递失败');
-    expect(delivered.row).toHaveTextContent('已投递');
+    expect(delivered.row).not.toHaveTextContent('发送失败');
+    expect(delivered.row).toHaveTextContent('已发送');
 
     // 2. All failed (30 KB card limit)
     const allFailed = rowForDay('19');
-    expect(allFailed.row).toHaveTextContent('已完成 · 投递失败');
+    expect(allFailed.row).toHaveTextContent('已完成 · 发送失败');
     expect(allFailed.row).toHaveClass('has-error');
-    expect(allFailed.next).toHaveTextContent('卡片超过 30 KB 上限');
+    expect(allFailed.next).toHaveTextContent('卡片内容过长，超过 30 KB 上限');
 
     // 3. Partial failed
     const partial = rowForDay('18');
-    expect(partial.row).toHaveTextContent('已完成 · 部分投递失败');
+    expect(partial.row).toHaveTextContent('已完成 · 部分发送失败');
     expect(partial.row).toHaveClass('has-error');
-    expect(partial.next).toHaveTextContent('目标通道投递失败');
+    expect(partial.next).toHaveTextContent('接收渠道发送失败');
 
     // 4. Retrying
     const retrying = rowForDay('17');
-    expect(retrying.row).toHaveTextContent('已完成 · 投递中');
+    expect(retrying.row).toHaveTextContent('已完成 · 发送中');
     expect(retrying.row).not.toHaveClass('has-error');
 
     // 5. No delivery configured
@@ -296,20 +296,20 @@ describe('execution history list and detail in Chinese (zh-CN)', () => {
     renderPage('/automations?view=feed');
 
     const failedEntry = (await screen.findByText('Excerpt 782f546a')).closest('article')!;
-    expect(failedEntry).toHaveTextContent('已完成 · 投递失败');
-    expect(failedEntry).toHaveTextContent('投递失败：卡片超过 30 KB 上限');
+    expect(failedEntry).toHaveTextContent('已完成 · 发送失败');
+    expect(failedEntry).toHaveTextContent('发送失败：卡片内容过长，超过 30 KB 上限');
 
     const partialEntry = screen.getByText('Excerpt run-partial').closest('article')!;
-    expect(partialEntry).toHaveTextContent('已完成 · 部分投递失败');
-    expect(partialEntry).toHaveTextContent('部分投递失败（1/2 个目标失败）：目标通道投递失败');
+    expect(partialEntry).toHaveTextContent('已完成 · 部分发送失败');
+    expect(partialEntry).toHaveTextContent('部分发送失败（1/2 个对象失败）：接收渠道发送失败');
 
     const retryingEntry = screen.getByText('Excerpt run-retrying').closest('article')!;
-    expect(retryingEntry).toHaveTextContent('已完成 · 投递中');
-    expect(retryingEntry).toHaveTextContent('投递中，正在重试发送。');
+    expect(retryingEntry).toHaveTextContent('已完成 · 发送中');
+    expect(retryingEntry).toHaveTextContent('正在重试发送。');
 
     const plainEntry = screen.getByText('Excerpt run-none').closest('article')!;
-    expect(plainEntry).not.toHaveTextContent('投递失败');
-    expect(plainEntry).not.toHaveTextContent('投递中');
+    expect(plainEntry).not.toHaveTextContent('发送失败');
+    expect(plainEntry).not.toHaveTextContent('发送中');
   });
 });
 
@@ -347,7 +347,7 @@ describe('round-2 review regressions in inspector history and detail', () => {
         failed_count: 1,
         retrying_count: 0,
         failure_code: 'card_limit_exceeded',
-        failure_reason: '卡片超过 30 KB 上限',
+        failure_reason: '卡片内容过长，超过 30 KB 上限',
         targets: [
           {
             target: 'feishu:chat:oc_market_pm',
@@ -355,7 +355,7 @@ describe('round-2 review regressions in inspector history and detail', () => {
             name: '投研大群',
             status: 'failed',
             error_code: 'card_limit_exceeded',
-            error_message: '卡片超过 30 KB 上限',
+            error_message: '卡片内容过长，超过 30 KB 上限',
           },
         ],
       }),
@@ -423,24 +423,24 @@ describe('round-2 review regressions in inspector history and detail', () => {
     // Carbon Med #6: detail RunReport strips fallback synced suffix from excerpt
     const reportCard = pane.querySelector('.automation-report') as HTMLElement;
     expect(reportCard).toHaveTextContent('晚报已生成');
-    expect(reportCard).toHaveTextContent('投递失败：卡片超过 30 KB 上限');
+    expect(reportCard).toHaveTextContent('发送失败：卡片内容过长，超过 30 KB 上限');
     expect(reportCard).not.toHaveTextContent('已生成但未送达');
     expect(reportCard).not.toHaveTextContent('not_allowed');
 
-    // Carbon High #1 / Codex Med #4: history table shows 30 KB reason from delivery_summary, NOT 投递被拒绝
+    // Carbon High #1 / Codex Med #4: history table shows 30 KB reason from delivery_summary, NOT 发送被拒绝
     const failedRow = within(table).getByRole('button', { name: /19/ }).closest('tr')!;
     const failedErrRow = failedRow.nextElementSibling as HTMLElement;
     expect(failedRow).toHaveClass('has-error');
-    expect(failedErrRow).toHaveTextContent('投研大群：卡片超过 30 KB 上限');
-    expect(failedErrRow).not.toHaveTextContent('投递被拒绝');
+    expect(failedErrRow).toHaveTextContent('投研大群：卡片内容过长，超过 30 KB 上限');
+    expect(failedErrRow).not.toHaveTextContent('发送被拒绝');
 
     // Codex Med #4: retrying target has NO failure icon and NO error row even though delivery_result has success: false
     const retryingRow = within(table).getByRole('button', { name: /18/ }).closest('tr')!;
-    expect(retryingRow).toHaveTextContent('已完成 · 投递中');
-    expect(retryingRow).toHaveTextContent('交易群 投递中');
+    expect(retryingRow).toHaveTextContent('已完成 · 发送中');
+    expect(retryingRow).toHaveTextContent('交易群 发送中');
     expect(retryingRow).not.toHaveClass('has-error');
     expect(within(retryingRow).queryByLabelText('失败')).not.toBeInTheDocument();
-    expect(within(retryingRow).getByLabelText('投递中')).toBeInTheDocument();
+    expect(within(retryingRow).getByLabelText('发送中')).toBeInTheDocument();
   });
 
   it('keeps detail card in sync with polled execution history by execution id when last_execution is stale', async () => {
@@ -461,7 +461,7 @@ describe('round-2 review regressions in inspector history and detail', () => {
       failed_count: 1,
       retrying_count: 0,
       failure_code: 'card_limit_exceeded',
-      failure_reason: '卡片超过 30 KB 上限',
+      failure_reason: '卡片内容过长，超过 30 KB 上限',
     });
 
     const auto = { ...AUTOMATION, last_execution: staleLast };
@@ -478,9 +478,9 @@ describe('round-2 review regressions in inspector history and detail', () => {
     await within(pane).findByRole('table');
 
     const reportCard = pane.querySelector('.automation-report') as HTMLElement;
-    expect(reportCard).toHaveTextContent('已完成 · 投递失败');
-    expect(reportCard).toHaveTextContent('投递失败：卡片超过 30 KB 上限');
-    expect(reportCard).not.toHaveTextContent('已完成 · 投递中');
+    expect(reportCard).toHaveTextContent('已完成 · 发送失败');
+    expect(reportCard).toHaveTextContent('发送失败：卡片内容过长，超过 30 KB 上限');
+    expect(reportCard).not.toHaveTextContent('已完成 · 发送中');
   });
 });
 
@@ -509,7 +509,7 @@ describe('round-3 review regressions', () => {
       name: null,
       status: 'failed' as const,
       error_code: 'card_limit_exceeded',
-      error_message: '卡片超过 30 KB 上限',
+      error_message: '卡片内容过长，超过 30 KB 上限',
     };
 
     // Normalized address matches A (`feishu:oc_group_a` === `feishu:chat:oc_group_a`),
@@ -526,7 +526,7 @@ describe('round-3 review regressions', () => {
         failed_count: 1,
         retrying_count: 0,
         failure_code: 'card_limit_exceeded',
-        failure_reason: '卡片超过 30 KB 上限',
+        failure_reason: '卡片内容过长，超过 30 KB 上限',
         targets: [targetGroupA, targetGroupB],
       }),
       delivery_result: [attemptGroupA],
@@ -548,7 +548,7 @@ describe('round-3 review regressions', () => {
     const row = within(table).getByRole('button', { name: /20/ }).closest('tr')!;
     const errRow = row.nextElementSibling as HTMLElement;
     expect(row).toHaveTextContent('已发送到 飞书群 A');
-    expect(errRow).toHaveTextContent('卡片超过 30 KB 上限');
+    expect(errRow).toHaveTextContent('卡片内容过长，超过 30 KB 上限');
     expect(errRow).not.toHaveTextContent('飞书群 A');
   });
 
@@ -562,8 +562,8 @@ describe('round-3 review regressions', () => {
         failed_count: 2,
         retrying_count: 0,
         failure_code: 'card_limit_exceeded',
-        failure_reason: '卡片超过 30 KB 上限',
-        failure_reasons: ['卡片超过 30 KB 上限', '通知网关连接或服务异常'],
+        failure_reason: '卡片内容过长，超过 30 KB 上限',
+        failure_reasons: ['卡片内容过长，超过 30 KB 上限', '消息推送服务暂时异常，请稍后重试'],
         targets: [
           {
             target: 'feishu:chat:oc_group_a',
@@ -571,7 +571,7 @@ describe('round-3 review regressions', () => {
             name: '投研大群',
             status: 'failed',
             error_code: 'card_limit_exceeded',
-            error_message: '卡片超过 30 KB 上限',
+            error_message: '卡片内容过长，超过 30 KB 上限',
           },
           {
             target: 'feishu:chat:oc_group_b',
@@ -579,7 +579,7 @@ describe('round-3 review regressions', () => {
             name: '风控群',
             status: 'failed',
             error_code: 'connecterror',
-            error_message: '通知网关连接或服务异常',
+            error_message: '消息推送服务暂时异常，请稍后重试',
           },
         ],
       }),
@@ -599,8 +599,8 @@ describe('round-3 review regressions', () => {
     await within(pane).findByRole('table');
 
     const reportCard = pane.querySelector('.automation-report') as HTMLElement;
-    expect(reportCard).toHaveTextContent('投研大群 发送失败：卡片超过 30 KB 上限');
-    expect(reportCard).toHaveTextContent('风控群 发送失败：通知网关连接或服务异常');
+    expect(reportCard).toHaveTextContent('投研大群 发送失败：卡片内容过长，超过 30 KB 上限');
+    expect(reportCard).toHaveTextContent('风控群 发送失败：消息推送服务暂时异常，请稍后重试');
   });
 
   it('polls ScriptInspector execution history while pending_dispatch and stops once terminal result arrives', async () => {
@@ -708,7 +708,7 @@ describe('round-3 review regressions', () => {
       />,
     );
 
-    expect(await screen.findByText(/投递中/)).toBeInTheDocument();
+    expect(await screen.findByText(/发送中/)).toBeInTheDocument();
     expect(execReadMock).toHaveBeenCalledTimes(1);
 
     // Advance by LIVE_POLL_MS: refetches and transitions from retrying -> delivered
@@ -717,7 +717,7 @@ describe('round-3 review regressions', () => {
     });
     await waitFor(() => {
       expect(execReadMock).toHaveBeenCalledTimes(2);
-      expect(screen.queryByText(/投递中/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/发送中/)).not.toBeInTheDocument();
     });
 
     // Advance well past several poll intervals: polling has stopped once terminal status arrived
@@ -804,9 +804,9 @@ describe('round-4 review regressions', () => {
     expect(reconciledEntry).not.toHaveTextContent('发送失败');
 
     const staleEntry = screen.getByText('Excerpt run-stale-retrying').closest('article')!;
-    expect(staleEntry).toHaveTextContent('已完成 · 投递失败');
+    expect(staleEntry).toHaveTextContent('已完成 · 发送失败');
     expect(staleEntry).toHaveTextContent('#desk 发送失败');
-    expect(staleEntry).not.toHaveTextContent('#desk 投递中');
+    expect(staleEntry).not.toHaveTextContent('#desk 发送中');
     unmount();
 
     // 3) RunReport detail card renders delivered target when only notify-table summary exists (delivery_result is null)
@@ -881,14 +881,14 @@ describe('round-4 review regressions', () => {
       failed_count: 1,
       retrying_count: 0,
       failure_code: 'delivery_uncertain',
-      failure_reason: '投递状态未确认',
+      failure_reason: '发送结果尚未确认',
       targets: [
         {
           target: 'feishu:chat:oc_ops',
           channel: 'feishu',
           status: 'failed',
           error_code: 'delivery_uncertain',
-          error_message: '投递状态未确认',
+          error_message: '发送结果尚未确认',
         },
       ],
     });
@@ -908,7 +908,7 @@ describe('round-4 review regressions', () => {
       failed_count: 1,
       retrying_count: 0,
       failure_code: 'card_limit_exceeded',
-      failure_reason: '卡片超过 30 KB 上限',
+      failure_reason: '卡片内容过长，超过 30 KB 上限',
     });
 
     // Unconfirmed pending_dispatch polls slowly (30s), truly terminal card_limit stops (false).
@@ -970,7 +970,7 @@ describe('round-4 review regressions', () => {
       />,
     );
 
-    expect(await screen.findByText(/投递状态未确认/)).toBeInTheDocument();
+    expect(await screen.findByText(/发送结果尚未确认/)).toBeInTheDocument();
     expect(execReadMock).toHaveBeenCalledTimes(1);
 
     // At 5s (LIVE_POLL_MS): still no second fetch because unconfirmed uses 30s slow polling
@@ -985,7 +985,7 @@ describe('round-4 review regressions', () => {
     });
     await waitFor(() => {
       expect(execReadMock).toHaveBeenCalledTimes(2);
-      expect(screen.queryByText(/投递状态未确认/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/发送结果尚未确认/)).not.toBeInTheDocument();
     });
 
     // Further intervals make zero additional fetches — stopped once terminal
@@ -1067,14 +1067,14 @@ describe('round-4 review regressions', () => {
         retrying_count: 0,
         awaiting_receipt: true,
         failure_code: 'attempts_exhausted',
-        failure_reason: '多次重试后仍投递失败',
+        failure_reason: '多次重试后仍发送失败',
         targets: [
           {
             target: 'feishu:chat:oc_ops',
             channel: 'feishu',
             status: 'failed' as const,
             error_code: 'attempts_exhausted',
-            error_message: '多次重试后仍投递失败',
+            error_message: '多次重试后仍发送失败',
           },
         ],
       },
@@ -1089,7 +1089,7 @@ describe('round-4 review regressions', () => {
         retrying_count: 0,
         awaiting_receipt: false,
         failure_code: 'card_limit_exceeded',
-        failure_reason: '卡片超过 30 KB 上限',
+        failure_reason: '卡片内容过长，超过 30 KB 上限',
       },
     };
 
@@ -1137,7 +1137,7 @@ describe('round-4 review regressions', () => {
         failed_count: 1,
         retrying_count: 0,
         failure_code: 'card_limit_exceeded',
-        failure_reason: '卡片内容超限导致投递失败的长说明文案',
+        failure_reason: '卡片内容超限导致发送失败的长说明文案',
       }),
       makeRun('srun-2', 'succeeded', '2026-11-20T13:00:00Z', '2026-11-20T13:01:00Z', null),
       makeRun('srun-3', 'failed', '2026-11-19T13:00:00Z', '2026-11-19T13:01:00Z', null),
@@ -1199,7 +1199,7 @@ describe('round-4 review regressions', () => {
     const list = await screen.findByRole('list');
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(3);
-    expect(items[0]).toHaveTextContent(/投递失败.*卡片超过 30 KB 上限/);
+    expect(items[0]).toHaveTextContent(/发送失败.*卡片内容过长，超过 30 KB 上限/);
     expect(items[2]).toHaveTextContent(/失败|Failed/);
   });
 });

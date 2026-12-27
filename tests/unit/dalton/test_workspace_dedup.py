@@ -5009,7 +5009,7 @@ async def test_auto_register_ticker_conflict_keeps_workspace_and_returns_hint(
     assert body["workspace_id"] == WS_5
     assert body["coverage_unit"] is None
     assert "NVDA" in (body["coverage_unit_warning"] or "")
-    assert "已被" in (body["coverage_unit_warning"] or "")
+    assert "已在覆盖结构中登记" in (body["coverage_unit_warning"] or "")
 
 
 @pytest.mark.asyncio
@@ -5499,7 +5499,7 @@ async def test_workspace_write_only_pat_cannot_auto_register_coverage_unit(
         "code": "token_not_allowed",
         "params": {},
     }
-    assert "令牌" in (body["coverage_unit_warning"] or "")
+    assert "无权修改团队覆盖结构" in (body["coverage_unit_warning"] or "")
     reg_spy.assert_not_awaited()
 
 

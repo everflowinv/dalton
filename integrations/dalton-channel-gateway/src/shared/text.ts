@@ -297,15 +297,6 @@ export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 /**
  * Truncates `value` to at most `maxChars` UTF-16 code units without splitting
  * a surrogate pair at the boundary.
@@ -364,50 +355,6 @@ export function stripTitleFromUrl(raw: string): string {
   const trimmed = raw.trim();
   const match = trimmed.match(/^(\S+?)(?:\s+["'(][\s\S]*["')])?$/);
   return match ? match[1] : trimmed;
-}
-
-const MARKDOWN_LINK_RE = /!?\[([^\]]*)\]\(([^)]+)\)/g;
-
-export function protectMarkdownLinks(text: string): {
-  text: string;
-  restore: (input: string) => string;
-  links: Array<{ placeholder: string; label: string; url: string; raw: string }>;
-} {
-  const codeRegions = findCodeRegions(text);
-  const links: Array<{
-    placeholder: string;
-    label: string;
-    url: string;
-    raw: string;
-  }> = [];
-  let counter = 0;
-
-  const replaced = text.replace(
-    MARKDOWN_LINK_RE,
-    (raw, label: string, urlPart: string, offset: number) => {
-      if (isInsideCode(offset, codeRegions)) {
-        return raw;
-      }
-      const placeholder = `\u0000MDLNK_${counter++}\u0000`;
-      links.push({
-        placeholder,
-        label,
-        url: stripTitleFromUrl(urlPart),
-        raw,
-      });
-      return placeholder;
-    },
-  );
-
-  const restore = (input: string): string => {
-    let result = input;
-    for (const item of links) {
-      result = result.replaceAll(item.placeholder, item.raw);
-    }
-    return result;
-  };
-
-  return { text: replaced, restore, links };
 }
 
 /**

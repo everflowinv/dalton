@@ -25,7 +25,7 @@ pnpm test        # 运行 Vitest 单元测试
 - `DALTON_GATEWAY_MODE=outgoing`（或 CLI 参数 `--outgoing-only` / `--mode=outgoing`）：专用于出站通知与数据任务报告投递，不启动飞书 WebSocket 长连接、不加载微信状态、不执行入站会话恢复。
 - `DALTON_GATEWAY_MODE=incoming`（默认）：同时启动入站消息监听、恢复扫描与出站投递。
 
-推荐通过部署级凭据来源 `DALTON_FEISHU_CREDENTIAL_SOURCE=deployment` 启动网关，凭据统一由管理员在网页 **「设置 → 团队管理 → 集成凭据」** 维护并加密存入 PostgreSQL `deployment_settings` 表：
+推荐通过部署级凭据来源 `DALTON_FEISHU_CREDENTIAL_SOURCE=deployment` 启动网关，凭据统一由管理员在网页 **「设置 → 团队管理 → 集成密钥」** 维护并加密存入 PostgreSQL `deployment_settings` 表：
 
 1. **后端受控内部接口**：网关启动时使用 `INTERNAL_SERVICE_TOKEN`（`X-Service-Token`）向后端拉取当前启用的渠道能力开关、飞书 / Discord 凭据、前端根地址及状态反馈开关，响应禁止缓存（`Cache-Control: no-store`）。
 2. **启动期内存加载**：`prepareGatewayRuntime()` 在构造适配器与监听端口**之前**以有界超时、`redirect: "error"` 与 `cache: "no-store"` 完成拉取并校验，凭据仅存于当前进程内存。拉取运行凭据遇到网络不可用（`vault_unavailable`）或超时（`vault_timeout`）时，网关会按指数退避重试，重试用尽后退出；`INTERNAL_SERVICE_TOKEN` 缺失或不足 32 位、鉴权失败或返回凭据含非法空白 / 前缀时也会退出；单个已启用渠道缺少必需凭据时，仅跳过该渠道适配器，网关照常为其余渠道启动。日志与错误消息绝不输出凭据值或原始响应体。
@@ -44,7 +44,7 @@ pnpm test        # 运行 Vitest 单元测试
 
 网关运行期间不会在投递中途热替换内存凭据，以保证正在进行的卡片或图表上传原子一致。更新凭据的标准步骤：
 
-1. 管理员在 Dalton Web **「设置 → 团队管理 → 集成凭据」** 保存更新后的渠道开关或凭据。
+1. 管理员在 Dalton Web **「设置 → 团队管理 → 集成密钥」** 保存更新后的渠道开关或凭据。
 2. 在确认无在途关键投递窗口后重启网关：宿主机 `launchd` 部署执行 `launchctl kickstart -k gui/$(id -u)/com.dalton.channel-gateway`；独立核心容器部署执行 `docker compose ... restart channel-gateway`。
 3. 新进程在对外就绪（`server.listen`）前重新向后端拉取最新配置。拉取失败或返回凭据格式非法时新进程退出；某个渠道缺少必需凭据时仅跳过该渠道，其余渠道照常运行。
 
@@ -91,9 +91,9 @@ pnpm test        # 运行 Vitest 单元测试
 | 命令名 | 中文说明 | 参数结构 |
 |---|---|---|
 | `main` | 返回 Chief of Staff | 无参数 |
-| `workspace` | 查看可访问的工作区 | Discord：1 个可选 `STRING` 参数 `workspace`（`autocomplete: true`，无静态选项）；飞书：使用平台支持的命令描述结构 |
+| `workspace` | 查看可用的工作区 | Discord：1 个可选 `STRING` 参数 `workspace`（`autocomplete: true`，无静态选项）；飞书：使用平台支持的命令描述结构 |
 | `bot` | 查看或切换个人 Bot（仅私聊） | Discord：1 个可选 `STRING` 参数 `bot`（`autocomplete: false`，仅在机器人私聊上下文 `BOT_DM = 1` 注册，指定 `--guild-id` 同步时不注册）；飞书：使用平台支持的命令描述结构（运行时仅私聊生效） |
-| `new` | 在当前工作区新建会话 | 无参数 |
+| `new` | 在当前工作区新建对话 | 无参数 |
 | `stop` | 停止当前任务 | 无参数 |
 
 ### 凭据与平台权限要求

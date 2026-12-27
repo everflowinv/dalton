@@ -196,7 +196,6 @@ export interface I1RegisterAndResolveResponse {
   workspace_owner_id?: string | null;
   external_thread_id: string | null;
   generation: number;
-  strict_deliverable_text_enabled?: boolean;
   fallback_pending: boolean;
   sent_to_current_count: number;
   uploaded_attachments: UploadedAttachmentRecord[];
@@ -895,7 +894,6 @@ export interface I7InboundProgressResponse {
   resolved_run_images?: Record<string, string>;
   resolved_run_images_by_message?: Record<string, Record<string, string>>;
   session_is_current_for_interrupt?: boolean | null;
-  strict_deliverable_text_enabled?: boolean;
   channel_fallback_notice?: string | null;
   channel_fallback_model?: string | null;
 }
@@ -1015,14 +1013,12 @@ export interface RecoverAutomationRunRow {
     | null;
   final_text: string | null;
   targets: AutomationRunTargetRecord[];
-  strict_deliverable_text_enabled?: boolean;
   failure_notice_enabled?: boolean;
   updated_at?: string | null;
 }
 
 export interface I7RecoverResponse {
   mode: "startup" | "watch_reconnect";
-  strict_deliverable_text_enabled?: boolean;
   failure_notice_enabled?: boolean;
   inbound_events?: RecoverInboundEventRow[];
   background_runs: RecoverBackgroundRunRow[];
@@ -1067,7 +1063,6 @@ export interface I8AutomationRunFinishResponse {
   finish_status: string | null;
   final_text: string | null;
   targets: AutomationRunTargetRecord[];
-  strict_deliverable_text_enabled?: boolean;
   failure_notice_enabled?: boolean;
 }
 
@@ -2032,7 +2027,6 @@ export interface BackendClient {
 
 export interface I8FinishingAutomationRunsResponse {
   automation_runs: RecoverAutomationRunRow[];
-  strict_deliverable_text_enabled?: boolean;
   failure_notice_enabled?: boolean;
 }
 

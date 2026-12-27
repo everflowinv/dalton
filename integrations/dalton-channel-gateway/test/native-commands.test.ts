@@ -207,9 +207,9 @@ describe("Native command manifest & standalone config invariants", () => {
     ]);
     expect(DALTON_NATIVE_COMMANDS.map((c) => c.description)).toEqual([
       "返回 Chief of Staff",
-      "查看可访问的工作区",
+      "查看可用的工作区",
       "查看或切换个人 Bot（仅私聊）",
-      "在当前工作区新建会话",
+      "在当前工作区新建对话",
       "停止当前任务",
     ]);
 
@@ -222,7 +222,7 @@ describe("Native command manifest & standalone config invariants", () => {
     expect(ws.options).toEqual([
       {
         name: "workspace",
-        description: "要切换的工作区名称，留空查看可访问列表",
+        description: "要切换的工作区名称，留空查看列表",
         type: "string",
         required: false,
         autocomplete: true,
@@ -527,7 +527,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
     const patchReq = srv.requests[2]!;
     expect(patchReq.jsonBody).toEqual({
       description: {
-        default_value: "查看可访问的工作区",
+        default_value: "查看可用的工作区",
         i18n: { en_us: "View accessible workspaces" },
       },
     });
@@ -541,7 +541,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
     const createNewReq = srv.requests[4]!;
     expect(createNewReq.jsonBody).toEqual({
       command: "new",
-      description: { default_value: "在当前工作区新建会话" },
+      description: { default_value: "在当前工作区新建对话" },
     });
 
     const createStopReq = srv.requests[5]!;
@@ -635,7 +635,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
                 {
                   command_id: "cmd_w",
                   command: "workspace",
-                  description: { default_value: "查看可访问的工作区" },
+                  description: { default_value: "查看可用的工作区" },
                 },
               ],
               has_more: true,
@@ -658,7 +658,7 @@ describe("Feishu native slash-command registration (local HTTP server)", () => {
                 {
                   command_id: "cmd_n",
                   command: "new",
-                  description: { default_value: "在当前工作区新建会话" },
+                  description: { default_value: "在当前工作区新建对话" },
                 },
                 {
                   command_id: "cmd_s",
@@ -1253,12 +1253,12 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
 
     // PATCH body updates only changed managed fields, strips static choices, adds BOT_DM context, preserves option localizations
     expect(srv.requests[2]!.jsonBody).toEqual({
-      description: "查看可访问的工作区",
+      description: "查看可用的工作区",
       contexts: [...DISCORD_GLOBAL_CONTEXTS],
       options: [
         {
           name: "workspace",
-          description: "要切换的工作区名称，留空查看可访问列表",
+          description: "要切换的工作区名称，留空查看列表",
           type: DISCORD_COMMAND_OPTION_TYPE_STRING,
           required: false,
           autocomplete: true,
@@ -1293,7 +1293,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
     expect(srv.requests[4]!.jsonBody).toEqual({
       name: "new",
       type: DISCORD_APPLICATION_COMMAND_TYPE_CHAT_INPUT,
-      description: "在当前工作区新建会话",
+      description: "在当前工作区新建对话",
       integration_types: [...DISCORD_GLOBAL_INTEGRATION_TYPES],
       contexts: [...DISCORD_GLOBAL_CONTEXTS],
     });
@@ -1468,13 +1468,13 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
         id: "cmd_w",
         type: 1,
         name: "workspace",
-        description: "查看可访问的工作区",
+        description: "查看可用的工作区",
         integration_types: [0],
         contexts: [0, 1],
         options: [
           {
             name: "workspace",
-            description: "要切换的工作区名称，留空查看可访问列表",
+            description: "要切换的工作区名称，留空查看列表",
             type: 3,
             required: false,
             autocomplete: true,
@@ -1502,7 +1502,7 @@ describe("Discord API v10 native command registration (local HTTP server)", () =
         id: "cmd_n",
         type: 1,
         name: "new",
-        description: "在当前工作区新建会话",
+        description: "在当前工作区新建对话",
         integration_types: [0],
         contexts: [0, 1],
       },
@@ -1941,7 +1941,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         id: "g_new",
         type: 1,
         name: "new",
-        description: "在当前工作区新建会话",
+        description: "在当前工作区新建对话",
         integration_types: [0],
         contexts: [0, 1],
       },
@@ -1975,7 +1975,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         id: "guild_new",
         type: 1,
         name: "new",
-        description: "在当前工作区新建会话",
+        description: "在当前工作区新建对话",
       },
     ];
     const guildPage2: Array<Record<string, unknown>> = [
@@ -2081,11 +2081,11 @@ describe("Localization query preservation, PATCH verification, partial-apply out
       `PATCH /api/v10/applications/${TEST_DISCORD_APP_ID}/commands/g_ws`,
     ]);
     expect(srv.requests[3]!.jsonBody).toEqual({
-      description: "查看可访问的工作区",
+      description: "查看可用的工作区",
       options: [
         {
           name: "workspace",
-          description: "要切换的工作区名称，留空查看可访问列表",
+          description: "要切换的工作区名称，留空查看列表",
           type: 3,
           required: false,
           autocomplete: true,
@@ -2143,13 +2143,13 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         id: "dc_w",
         type: 1,
         name: "workspace",
-        description: "查看可访问的工作区",
+        description: "查看可用的工作区",
         integration_types: [0],
         contexts: [0, 1],
         options: [
           {
             name: "workspace",
-            description: "要切换的工作区名称，留空查看可访问列表",
+            description: "要切换的工作区名称，留空查看列表",
             type: 3,
             required: false,
             autocomplete: true,
@@ -2177,7 +2177,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
         id: "dc_n",
         type: 1,
         name: "new",
-        description: "在当前工作区新建会话",
+        description: "在当前工作区新建对话",
         integration_types: [0],
         contexts: [0, 1],
       },
@@ -2285,7 +2285,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
       {
         command_id: "fs_w",
         command: "workspace",
-        description: { default_value: "查看可访问的工作区" },
+        description: { default_value: "查看可用的工作区" },
       },
       {
         command_id: "fs_b",
@@ -2295,7 +2295,7 @@ describe("Localization query preservation, PATCH verification, partial-apply out
       {
         command_id: "fs_n",
         command: "new",
-        description: { default_value: "在当前工作区新建会话" },
+        description: { default_value: "在当前工作区新建对话" },
       },
       {
         command_id: "fs_s",
@@ -3237,7 +3237,7 @@ describe("Structured result sanitization, JSON integrity, and dynamic token scru
       );
       expect(patchReq.jsonBody).toEqual({
         description: {
-          default_value: "查看可访问的工作区",
+          default_value: "查看可用的工作区",
           i18n: { en_us: `Switch workspace ${DYN_TENANT_TOKEN}` },
         },
       });

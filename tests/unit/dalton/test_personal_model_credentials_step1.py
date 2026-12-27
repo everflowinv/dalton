@@ -795,13 +795,16 @@ async def test_personal_api_key_crud_reuses_existing_api_keys_storage(
     monkeypatch.setattr(api_keys_db, "resolve_credential_write_holder", resolve_holder_spy)
 
     conn, executed = _make_autospec_conn(fetchone_queue=[{"byok_enabled": True}])
-    await pc_mod.upsert_personal_api_key(
+    await api_keys_db.upsert_api_key(
         ALICE_ID,
         "openai",
         "sk-personal-123",
-        "https://api.openai.com/v1",
-        enable_byok=True,
+        base_url="https://api.openai.com/v1",
         conn=conn,
+        owner_user_id=ALICE_ID,
+    )
+    await api_keys_db.set_byok_enabled(
+        ALICE_ID, True, conn=conn, owner_user_id=ALICE_ID
     )
     assert len(executed) == 2
     insert_sql, insert_params = executed[0]
@@ -812,18 +815,43 @@ async def test_personal_api_key_crud_reuses_existing_api_keys_storage(
     assert "UPDATE users SET byok_enabled = %s" in update_sql
     assert update_params == (True, ALICE_ID)
 
-    with pytest.raises(ValueError, match="company system"):
-        await pc_mod.upsert_personal_api_key(
-            COMPANY_SYSTEM_USER_ID, "openai", "sk-bad", conn=conn
-        )
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
-    updated = await pc_mod.update_personal_base_url(
-        ALICE_ID, "openai", "https://custom.example/v1", conn=conn
+    from src.server.app import api_keys as api_keys_router
+    from src.server.utils import api as api_utils
+
+    svc_tok = "svc-tok-step1-test-0123456789abcdef"
+    monkeypatch.setattr(api_utils, "_SERVICE_TOKEN", svc_tok)
+    upsert_spy = create_autospec(api_keys_router.upsert_api_key)
+    monkeypatch.setattr(api_keys_router, "upsert_api_key", upsert_spy)
+    test_app = FastAPI()
+    test_app.include_router(api_keys_router.router)
+    with TestClient(test_app) as client:
+        resp = client.put(
+            "/api/v1/users/me/api-keys",
+            headers={
+                "X-Service-Token": svc_tok,
+                "X-User-Id": COMPANY_SYSTEM_USER_ID,
+            },
+            json={"api_keys": {"openai": "sk-bad"}, "byok_enabled": True},
+        )
+    assert resp.status_code == 401
+    upsert_spy.assert_not_called()
+
+    updated = await api_keys_db.update_base_url(
+        ALICE_ID,
+        "openai",
+        "https://custom.example/v1",
+        conn=conn,
+        owner_user_id=ALICE_ID,
     )
     assert updated is True
     assert executed[2][1] == ("https://custom.example/v1", ALICE_ID, "openai")
 
-    await pc_mod.delete_personal_api_key(ALICE_ID, "openai", conn=conn)
+    await api_keys_db.delete_api_key(
+        ALICE_ID, "openai", conn=conn, owner_user_id=ALICE_ID
+    )
     assert executed[3][1] == (ALICE_ID, "openai")
 
     holder_spy.assert_not_called()
@@ -873,15 +901,18 @@ async def test_personal_oauth_crud_reuses_connection_change_lock_and_existing_st
 
     # Without external conn: acquires pg_advisory_xact_lock via upstream connection_change
     # on ALICE_ID (not holder) and invalidates cache for ALICE_ID.
-    await pc_mod.upsert_personal_oauth_tokens(
-        ALICE_ID,
-        "codex-oauth",
-        "acc-1",
-        "ref-1",
-        "acct-1",
-        email="alice@example.com",
-        plan_type="pro",
-    )
+    async with pc_mod.personal_oauth_connection_change(ALICE_ID, "codex-oauth") as tx_conn:
+        await oauth_tokens_db.upsert_oauth_tokens(
+            ALICE_ID,
+            "codex-oauth",
+            "acc-1",
+            "ref-1",
+            "acct-1",
+            email="alice@example.com",
+            plan_type="pro",
+            conn=tx_conn,
+            owner_user_id=ALICE_ID,
+        )
     assert "pg_advisory_xact_lock" in executed[0][0]
     assert "INSERT INTO user_oauth_tokens" in executed[1][0]
     assert executed[1][1][0] == ALICE_ID
@@ -897,14 +928,18 @@ async def test_personal_oauth_crud_reuses_connection_change_lock_and_existing_st
     assert executed[2][1][-2:] == (ALICE_ID, "codex-oauth")
 
     # Disconnect acquires the exact same connection_change advisory lock.
-    await pc_mod.delete_personal_oauth_tokens(ALICE_ID, "codex-oauth")
+    async with pc_mod.personal_oauth_connection_change(ALICE_ID, "codex-oauth") as tx_conn:
+        await oauth_tokens_db.delete_oauth_tokens(
+            ALICE_ID, "codex-oauth", conn=tx_conn, owner_user_id=ALICE_ID
+        )
     assert "pg_advisory_xact_lock" in executed[3][0]
     assert executed[3][1] == executed[0][1]  # same advisory_key("OAUTH", ALICE_ID, "codex-oauth")
     assert "DELETE FROM user_oauth_tokens" in executed[4][0]
     assert executed[4][1] == (ALICE_ID, "codex-oauth")
 
     with pytest.raises(ValueError, match="company system"):
-        await pc_mod.delete_personal_oauth_tokens(COMPANY_SYSTEM_USER_ID, "codex-oauth")
+        async with pc_mod.personal_oauth_connection_change(COMPANY_SYSTEM_USER_ID, "codex-oauth"):
+            pass
 
     holder_spy.assert_not_called()
     assert not any("dalton_user_roles" in sql for sql, _ in executed)

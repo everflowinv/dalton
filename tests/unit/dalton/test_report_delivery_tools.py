@@ -1033,7 +1033,7 @@ async def test_unified_validation_blocks_rest_groups_and_prefs_routes(
             },
         )
     assert exc_rest_grp.value.status_code == 403
-    assert "请在对话里让 Dalton 设置" in str(exc_rest_grp.value.detail)
+    assert "请在对话里让 Dalton 帮你设置" in str(exc_rest_grp.value.detail)
     handler_update.assert_not_awaited()
 
     # Non-admin REST PATCH with unbound DM target is rejected
@@ -1123,7 +1123,7 @@ async def test_unified_validation_blocks_rest_groups_and_prefs_routes(
             user_confirmed=False,
         )
     assert exc_pref_grp.value.status_code == 403
-    assert "请在对话里让 Dalton 设置" in str(exc_pref_grp.value.detail)
+    assert "请在对话里让 Dalton 帮你设置" in str(exc_pref_grp.value.detail)
 
 
 @pytest.mark.asyncio
@@ -1639,7 +1639,7 @@ async def test_feishu_gateway_membership_timeout_distinction_and_admin_external_
         "oc_group_auth_1", "ou_chao_open_1"
     )
     assert (ok_down, status_down) == (False, "check_unavailable")
-    assert "无法连接渠道网关" in (msg_down or "")
+    assert "暂时无法连接消息服务，请稍后重试。" in (msg_down or "")
     bridge.side_effect = None
     bridge.return_value = {"ok": False, "error": "feishu_not_configured"}
     assert (await feishu_membership._verify_feishu_chat_member_detailed("oc_group_auth_1", "ou_chao_open_1"))[1] == "check_unavailable"
@@ -1726,7 +1726,7 @@ async def test_r3_1_rest_all_effective_route_keys_reject_groups_and_tool_uses_uu
                 via_rest=True,
             )
         assert exc.value.status_code == 403
-        assert "请在对话里让 Dalton 设置" in str(exc.value.detail)
+        assert "请在对话里让 Dalton 帮你设置" in str(exc.value.detail)
 
         with pytest.raises(HTTPException) as exc_lock:
             await model_prefs_mod.validate_dalton_notify_routes_for_user(
@@ -2049,6 +2049,7 @@ async def test_r3_4_10_missing_profile_stable_notice_id_gateway_dedup_and_clear_
         )
     assert ok_send is True and err_send is None
     assert gw_mock.await_args.kwargs["notice_id"] == f"report-profile-missing:{_AUTO_UUID}"
+    assert "已运行，但报告没有发出：还没设置接收对象" in gw_mock.await_args.kwargs["text"]
 
     # 3. reconcile_uncertain_automation_notify_deliveries includes report_delivery_missing_profile_notice
     captured_sqls: list[str] = []
@@ -3706,7 +3707,7 @@ async def test_r5_4_compute_route_warning_failure_logs_and_audits_without_500(
             ),
         )
     assert saved_row is not None
-    assert rest_warning is not None and "RuntimeError" in rest_warning
+    assert rest_warning is not None and "暂时无法检查通知状态" in rest_warning and "RuntimeError" not in rest_warning
     assert "route_warning_error" in stored_history[0]["report_delivery_audit"]
     assert "RuntimeError: db blip" in stored_history[0]["report_delivery_audit"]["route_warning_error"]["error"]
     assert "route_warning evaluation failed" in caplog.text
@@ -3769,7 +3770,7 @@ async def test_r5_4_compute_route_warning_failure_logs_and_audits_without_500(
             via_rest=True,
         )
     assert sched_res["ok"] is True
-    assert sched_res["route_warning"] is not None and "RuntimeError" in sched_res["route_warning"]
+    assert sched_res["route_warning"] is not None and "暂时无法检查通知状态" in sched_res["route_warning"] and "RuntimeError" not in sched_res["route_warning"]
     assert "route_warning_error" in stored_history[0]["report_delivery_audit"]
     assert "route_warning evaluation failed" in caplog.text
 
@@ -3784,7 +3785,7 @@ async def test_sync_owner_group_chat_settings_always_includes_workspace_id() -> 
     cursor = create_autospec(psycopg.AsyncCursor, instance=True)
     executed: list[tuple[str, Any]] = []
     live_bindings = {
-        ("discord", "discord:1481256083589697566"): {"workspace_id": None, "chat_name": "Reports"},
+        ("discord", "discord:100000000000000003"): {"workspace_id": None, "chat_name": "Reports"},
         ("feishu", "feishu:oc_g1"): {"workspace_id": _WS_UUID, "chat_name": "Team"},
     }
 
@@ -3813,7 +3814,7 @@ async def test_sync_owner_group_chat_settings_always_includes_workspace_id() -> 
     await rd_svc.sync_owner_group_chat_settings(
         _OWNER,
         [
-            {"platform": "discord", "chat_address": "discord:1481256083589697566", "chat_name": "Reports"},
+            {"platform": "discord", "chat_address": "discord:100000000000000003", "chat_name": "Reports"},
             {"platform": "feishu", "chat_address": "feishu:oc_g1", "chat_name": "Team", "workspace_id": _WS_UUID},
         ],
         conn=conn,
@@ -3829,13 +3830,13 @@ async def test_sync_owner_group_chat_settings_always_includes_workspace_id() -> 
     ]
     assert group_locks == [
         "dalton_group_chat:feishu:feishu:oc_g1",
-        "dalton_group_chat:discord:discord:1481256083589697566",
+        "dalton_group_chat:discord:discord:100000000000000003",
     ]
 
     inserts = [p for sql, p in executed if "INSERT INTO dalton_channel_user_settings" in sql]
     assert len(inserts) == 1
     apps = json.loads(inserts[0][2])
-    assert apps["discord"]["chats"]["discord:1481256083589697566"] == {
+    assert apps["discord"]["chats"]["discord:100000000000000003"] == {
         "name": "Reports",
         "workspace_id": None,
     }
@@ -4631,7 +4632,7 @@ async def test_ad5_rest_post_and_patch_require_one_time_credential_and_block_tok
             http_req,
         )
     assert exc_replay.value.status_code == 403
-    assert "凭据" in str(exc_replay.value.detail)
+    assert "确认已失效" in str(exc_replay.value.detail)
 
     # 3. Issue one-time credential for PATCH; tampered target fails, matching target succeeds once.
     issued_patch = await rd_svc.issue_report_delivery_confirmation(
@@ -4666,7 +4667,7 @@ async def test_ad5_rest_post_and_patch_require_one_time_credential_and_block_tok
             },
         )
     assert exc_tamper.value.status_code == 403
-    assert "凭据" in str(exc_tamper.value.detail)
+    assert "确认已失效" in str(exc_tamper.value.detail)
 
     # Original matching target succeeds once!
     patch_ok = await automations_app.update_automation(
@@ -5172,14 +5173,14 @@ async def test_ad5_r3_passwordless_oss_rejects_precheck_issue_and_rest_confirm_w
             body, sess_principal, _same_origin_req()
         )
     assert exc_pre.value.status_code == 403
-    assert "启用登录" in str(exc_pre.value.detail)
+    assert "开启登录" in str(exc_pre.value.detail)
 
     with pytest.raises(HTTPException) as exc_iss:
         await dalton_router.issue_report_delivery_confirmation_endpoint(
             body, sess_principal, _same_origin_req()
         )
     assert exc_iss.value.status_code == 403
-    assert "启用登录" in str(exc_iss.value.detail)
+    assert "开启登录" in str(exc_iss.value.detail)
     issued_spy.assert_not_awaited()
 
     with pytest.raises(HTTPException) as exc_post:
@@ -5197,7 +5198,7 @@ async def test_ad5_r3_passwordless_oss_rejects_precheck_issue_and_rest_confirm_w
             _same_origin_req(),
         )
     assert exc_post.value.status_code == 403
-    assert "启用登录" in str(exc_post.value.detail)
+    assert "开启登录" in str(exc_post.value.detail)
 
     # 2. Desktop OSS with LANGALPHA_OWNER_SECRET requires matching x-langalpha-owner header.
     monkeypatch.setenv("LANGALPHA_OWNER_SECRET", "desktop-secret-xyz")

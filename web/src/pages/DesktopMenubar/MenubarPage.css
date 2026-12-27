@@ -331,6 +331,7 @@ html:has(.mb-root) body {
    extended-hours move when there is one (the row grows a line for it). */
 .mb-figs {
   display: flex;
+  flex-shrink: 0; /* DALTON-HOOK(listing-names) */
   flex-direction: column;
   align-items: flex-end;
   padding: 3px 0;
@@ -365,6 +366,7 @@ html:has(.mb-root) body {
 }
 
 .mb-weight {
+  flex-shrink: 0; /* DALTON-HOOK(listing-names) */
   font-size: 11px;
   color: var(--color-text-quaternary);
 }

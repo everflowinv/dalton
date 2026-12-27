@@ -1218,6 +1218,7 @@ async def get_execution_fallback_notice(
     cash_run_ids: list[str] = []
     cash_seen_ids: set[str] = set()
     cash_model_name: str | None = None
+    cash_notice_kind: str | None = None
 
     def _add(notice: str | None) -> None:
         if notice and notice not in seen:
@@ -1225,10 +1226,13 @@ async def get_execution_fallback_notice(
             notices.append(notice)
 
     def _note_cash_run(meta: Any, rid: Any) -> None:
-        nonlocal cash_model_name
+        nonlocal cash_model_name, cash_notice_kind
         found_model = _cash_fallback_model_from_metadata(meta)
         if not cash_model_name:
             cash_model_name = found_model
+        # A subscription switch on the main model says nothing about why a subagent paid.
+        if not cash_notice_kind and _is_cash_fallback_metadata(meta):
+            cash_notice_kind = (meta.get("subscription_fallback") or {}).get("notice_kind")
         clean_rid = str(rid or "").strip()
         if clean_rid and clean_rid not in cash_seen_ids:
             cash_seen_ids.add(clean_rid)
@@ -1332,6 +1336,7 @@ async def get_execution_fallback_notice(
         cash_line = format_cash_fallback_summary_line(
             charge_usd=total_charge,
             model_name=cash_model_name,
+            notice_kind=cash_notice_kind,
         )
         if cash_line not in seen:
             seen.add(cash_line)

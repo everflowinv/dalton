@@ -323,7 +323,7 @@ describe("Personal integration channel egress guard (automation, fallback & retr
 
   it("delivers personal_integration_notice once per thread in verified 1:1 DM (including on cancelled approval) and never in group", async () => {
     const firstTouchMsg =
-      "提示：本对话已接入你的个人日历私密数据，仅限创建者本人访问；后续若断开该连接，将从本轮起向后清除同线程产生的后续对话内容，纯研究讨论建议另开新线程。";
+      "提示：这段对话用到了你的个人日历，仅你本人可见。之后如果断开日历连接，本轮及之后的对话内容会被清除；纯研究讨论建议另开新对话。";
     const dmThreadId = "44444444-5555-6666-7777-888888888881";
 
     // Simulate a Feishu 1:1 DM turn that emits personal_integration_notice twice (e.g. live + replay)

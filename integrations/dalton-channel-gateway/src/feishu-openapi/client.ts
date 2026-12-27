@@ -86,20 +86,6 @@ const FEISHU_STATIC_PATH_SEGMENTS: ReadonlySet<string> = new Set([
   "fields",
 ]);
 
-const FEISHU_DYNAMIC_ID_KEYS: ReadonlySet<string> = new Set([
-  "document_id",
-  "block_id",
-  "node_token",
-  "space_id",
-  "folder_token",
-  "parent_node_token",
-  "obj_token",
-  "origin_node_token",
-  "origin_space_id",
-  "token",
-  "member_id",
-]);
-
 const FEISHU_AUTH_TOKEN_RE =
   /\b(?:(?:t|u)-[A-Za-z0-9._-]{6,}|cli_[A-Za-z0-9._-]{6,})\b/gi;
 const FEISHU_OPEN_ID_RE = /\bou_[A-Za-z0-9_-]+/g;
@@ -335,79 +321,6 @@ export function feishuPathTemplate(path: string): string {
     }
   }
   return `/${out.join("/")}`;
-}
-
-function collectDynamicIds(node: unknown, ids: string[]): void {
-  if (isPlainRecord(node)) {
-    for (const [key, val] of Object.entries(node)) {
-      if (
-        key.endsWith("_id") ||
-        key.endsWith("_token") ||
-        key === "children" ||
-        key === "cells"
-      ) {
-        if (typeof val === "string") {
-          const trimmed = val.trim();
-          if (trimmed) {
-            ids.push(trimmed);
-          }
-          continue;
-        }
-        if (Array.isArray(val)) {
-          for (const item of val) {
-            if (typeof item === "string") {
-              const trimmed = item.trim();
-              if (trimmed) {
-                ids.push(trimmed);
-              }
-            } else {
-              collectDynamicIds(item, ids);
-            }
-          }
-          continue;
-        }
-      }
-      collectDynamicIds(val, ids);
-    }
-  } else if (Array.isArray(node)) {
-    for (const item of node) {
-      collectDynamicIds(item, ids);
-    }
-  }
-}
-
-export function feishuRequestDynamicIds(
-  path: string,
-  query?: Record<string, unknown>,
-  jsonBody?: Record<string, unknown>,
-): string[] {
-  let clean = "/";
-  try {
-    clean = new URL(path || "/", "https://open.feishu.cn").pathname || "/";
-  } catch {
-    clean = path || "/";
-  }
-  const ids: string[] = [];
-  for (const seg of clean.split("/")) {
-    if (seg && !FEISHU_STATIC_PATH_SEGMENTS.has(seg)) {
-      ids.push(seg);
-    }
-  }
-  if (query) {
-    for (const [key, val] of Object.entries(query)) {
-      if (
-        FEISHU_DYNAMIC_ID_KEYS.has(key) &&
-        typeof val === "string" &&
-        val.trim()
-      ) {
-        ids.push(val.trim());
-      }
-    }
-  }
-  if (jsonBody) {
-    collectDynamicIds(jsonBody, ids);
-  }
-  return [...new Set(ids)].sort((a, b) => b.length - a.length);
 }
 
 export function cleanLogField(raw: unknown, maxLen: number): string {

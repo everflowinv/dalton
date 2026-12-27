@@ -874,7 +874,7 @@ async def test_oauth_account_switch_uses_distinct_redis_key_and_pre_dispatch_blo
         datetime(2026, 11, 21, 8, 30, tzinfo=timezone.utc)
     )
     assert expected_when in msg_a
-    assert "可以换用其他模型派发，或等恢复后再派" in msg_a
+    assert "可以换用其他模型，或等恢复后再试" in msg_a
     assert await check_oauth_quota_cooldown(client_b) is None
 
     # 2. Pre-dispatch refuses Task init without registering or spawning subagent
@@ -2485,7 +2485,7 @@ async def test_cooldown_extension_syncs_refusal_until_across_redis_and_local(
     pre_msg_1 = await check_oauth_quota_cooldown(client_a)
     assert pre_msg_1 == (
         f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_30m_label} 恢复；"
-        "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或等恢复后再试"
+        "同一 Antigravity 账户下，该厂商的模型共用额度限制；请改用其他厂商的模型，或等恢复后再试。"
     )
 
     scope_key = mw_local_1._quota_scope_key("gemini-4-neon-high-oauth", client_a)
@@ -2539,7 +2539,7 @@ async def test_cooldown_extension_syncs_refusal_until_across_redis_and_local(
     pre_msg_2 = await check_oauth_quota_cooldown(client_a)
     assert pre_msg_2 == (
         f"gemini-4-neon-high-oauth 的订阅额度已用完，预计 {exp_2h_label} 恢复；"
-        "同一 Antigravity 账户下，该厂商的模型共用冷却；请选择其他厂商的可用模型，或等恢复后再试"
+        "同一 Antigravity 账户下，该厂商的模型共用额度限制；请改用其他厂商的模型，或等恢复后再试。"
     )
 
     local_exc_2, _ = mw_local_2._build_benched_refusal(

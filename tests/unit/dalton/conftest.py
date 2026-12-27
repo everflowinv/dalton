@@ -12,8 +12,13 @@ mark a test with ``@pytest.mark.real_heavy_subprocess`` to keep the real runner.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+import os
 from pathlib import Path
-from typing import Any
+import shutil
+import subprocess
+from typing import Any, Literal
 from unittest.mock import create_autospec
 
 import pytest
@@ -115,6 +120,11 @@ def _isolated_alphaengine_ledger_and_cache(
         "DALTON_BRIDGE_CACHE_DIR",
         str(tmp_path / "bridge_cache"),
     )
+    monkeypatch.setenv(
+        "DALTON_PUBLIC_STDIO_METRICS_FILE",
+        str(tmp_path / "public_stdio_metrics.json"),
+    )
+    monkeypatch.setenv("DALTON_INTEGRATION_LOCK_HTTP_GUARD", "1")
 
 
 @pytest.fixture(autouse=True)
@@ -244,10 +254,8 @@ def _capture_roster_originals() -> dict[str, Any]:
         "get_owner_tier_rows_batch": roles_mod.get_owner_tier_rows_batch,
         "list_admin_user_ids": roles_mod.list_admin_user_ids,
         "get_credential_holder_id": roles_mod.get_credential_holder_id,
-        "get_roster_import_state": roles_mod.get_roster_import_state,
         "_fetch_local_role_sync": at_mod._fetch_local_role_sync,
         "_fetch_owner_tier_sync_row": at_mod._fetch_owner_tier_sync_row,
-        "_list_local_admin_ids_sync": at_mod._list_local_admin_ids_sync,
         "_fetch_local_primary_admin_sync": at_mod._fetch_local_primary_admin_sync,
         "_fetch_local_is_admin_sync": cred_mod._fetch_local_is_admin_sync,
         "list_local_role_member_emails": members_db.list_local_role_member_emails,
@@ -270,7 +278,6 @@ def wire_db_roster_doubles(
     member_emails: set[str] | None = None,
     pending_emails: set[str] | None = None,
     pending_role_user_ids: set[str] | None = None,
-    holder_sealed: bool = True,
     patch_members_db: bool = True,
 ) -> None:
     """Install ``create_autospec`` DB doubles for Step 2 unified DB tier/credential lookups."""
@@ -320,9 +327,6 @@ def wire_db_roster_doubles(
     async def _get_holder(*, conn: Any = None) -> str | None:
         return holder_user_id
 
-    async def _get_import_state(*, conn: Any = None) -> dict[str, Any]:
-        return {"singleton_id": 1, "roles_sealed": True, "holder_sealed": holder_sealed, "imported_at": None}
-
     def _fetch_role_sync(uid: str) -> Any:
         return roles.get(str(uid or "").strip())
 
@@ -348,10 +352,8 @@ def wire_db_roster_doubles(
     monkeypatch.setattr(roles_mod, "get_owner_tier_rows_batch", create_autospec(_ROSTER_ORIGINALS["get_owner_tier_rows_batch"], side_effect=_get_owner_tier_rows_batch))
     monkeypatch.setattr(roles_mod, "list_admin_user_ids", create_autospec(_ROSTER_ORIGINALS["list_admin_user_ids"], side_effect=_list_admins))
     monkeypatch.setattr(roles_mod, "get_credential_holder_id", create_autospec(_ROSTER_ORIGINALS["get_credential_holder_id"], side_effect=_get_holder))
-    monkeypatch.setattr(roles_mod, "get_roster_import_state", create_autospec(_ROSTER_ORIGINALS["get_roster_import_state"], side_effect=_get_import_state))
     monkeypatch.setattr(at_mod, "_fetch_local_role_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_role_sync"], side_effect=_fetch_role_sync))
     monkeypatch.setattr(at_mod, "_fetch_owner_tier_sync_row", create_autospec(_ROSTER_ORIGINALS["_fetch_owner_tier_sync_row"], side_effect=_fetch_owner_sync))
-    monkeypatch.setattr(at_mod, "_list_local_admin_ids_sync", create_autospec(_ROSTER_ORIGINALS["_list_local_admin_ids_sync"], return_value=list(admins)))
     monkeypatch.setattr(at_mod, "_fetch_local_primary_admin_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_primary_admin_sync"], side_effect=_fetch_primary_admin_sync))
     monkeypatch.setattr(cred_mod, "_fetch_local_is_admin_sync", create_autospec(_ROSTER_ORIGINALS["_fetch_local_is_admin_sync"], side_effect=_fetch_is_admin_sync))
 
@@ -451,3 +453,158 @@ def stub_macro_health_probes(monkeypatch: pytest.MonkeyPatch) -> None:
             },
         ),
     )
+
+
+def clear_profile_config_caches() -> None:
+    """Forget config read under a test's APP_ENV / DALTON_PROFILE."""
+    from src.config.core import clear_config_cache
+    from src.dalton.settings import get_dalton_config
+
+    clear_config_cache()
+    get_dalton_config.cache_clear()
+
+
+@pytest.fixture
+def drop_profile_config_caches():
+    """monkeypatch restores the env but not the config caches, so a later test in the
+    same worker would read this test's overlay. Clear them on the way out."""
+    yield
+    clear_profile_config_caches()
+
+
+@dataclass(frozen=True)
+class CoreReleaseExport:
+    export_dir: Path
+    source_repo: Path
+    proc: subprocess.CompletedProcess[str]
+
+
+def _snapshot_working_tree_for_core_release(repo_root: Path, dest_dir: Path) -> Path:
+    """Copy HEAD plus uncommitted working-tree changes into a temporary git repo."""
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    archive = subprocess.Popen(
+        ["git", "archive", "--format=tar", "HEAD"],
+        cwd=str(repo_root),
+        stdout=subprocess.PIPE,
+    )
+    try:
+        subprocess.run(["tar", "-xf", "-", "-C", str(dest_dir)], stdin=archive.stdout, check=True)
+    finally:
+        if archive.stdout is not None:
+            archive.stdout.close()
+        assert archive.wait() == 0
+
+    for line in status.splitlines():
+        if len(line) < 4:
+            continue
+        xy = line[:2]
+        rel = line[3:].strip().strip('"')
+        if " -> " in rel:
+            old_rel, rel = rel.split(" -> ", 1)
+            old_dst = dest_dir / old_rel
+            if old_dst.exists() or old_dst.is_symlink():
+                old_dst.unlink()
+        src = repo_root / rel
+        dst = dest_dir / rel
+        if "D" in xy and not src.exists():
+            if dst.exists() or dst.is_symlink():
+                dst.unlink()
+        elif src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    subprocess.run(["git", "init", "-q"], cwd=str(dest_dir), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(dest_dir), check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(dest_dir), check=True)
+    subprocess.run(["git", "add", "-A", "-f"], cwd=str(dest_dir), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "working-tree-snapshot"], cwd=str(dest_dir), check=True)
+    return dest_dir
+
+
+@pytest.fixture(scope="session")
+def core_release_exporter(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Literal["head", "working_tree"]], CoreReleaseExport]:
+    """Run ``scripts/standalone/package_release.sh`` on demand, cached per session by input.
+
+    ``"head"`` exports ``HEAD`` from the real repo directly. ``"working_tree"`` snapshots
+    uncommitted changes into a temporary git repo first. When the working tree is clean,
+    both resolve to the same ``HEAD`` input and share a single export.
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    pkg_script = repo_root / "scripts" / "standalone" / "package_release.sh"
+    cache_root = tmp_path_factory.mktemp("core_release_exports")
+    cache: dict[str, CoreReleaseExport] = {}
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("DALTON_", "APP_ENV"))
+    }
+
+    def _export(source: Literal["head", "working_tree"]) -> CoreReleaseExport:
+        if source not in ("head", "working_tree"):
+            raise ValueError(f"Unsupported core release export source: {source!r}")
+
+        if source == "head":
+            cache_key = "head"
+            if cache_key in cache:
+                return cache[cache_key]
+            source_repo = repo_root
+            cmd = ["bash", str(pkg_script), "--ref", "HEAD", "--output"]
+        else:
+            status = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            if not status.strip():
+                cache_key = "head"
+                if cache_key in cache:
+                    return cache[cache_key]
+                source_repo = repo_root
+            else:
+                cache_key = "working_tree"
+                if cache_key in cache:
+                    return cache[cache_key]
+                source_repo = _snapshot_working_tree_for_core_release(
+                    repo_root, cache_root / "working-tree-repo"
+                )
+            cmd = ["bash", str(pkg_script), "--repo", str(source_repo), "--ref", "HEAD", "--output"]
+
+        export_dir = cache_root / f"export_{cache_key}"
+        cmd.append(str(export_dir))
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        result = CoreReleaseExport(
+            export_dir=export_dir,
+            source_repo=source_repo,
+            proc=proc,
+        )
+        cache[cache_key] = result
+        return result
+
+    def _checked(source: Literal["head", "working_tree"]) -> CoreReleaseExport:
+        # The leak scan names the file and rule on stdout, only its summary on stderr.
+        result = _export(source)
+        assert result.proc.returncode == 0, (
+            f"package_release failed\nstdout:\n{result.proc.stdout}\nstderr:\n{result.proc.stderr}"
+        )
+        return result
+
+    return _checked

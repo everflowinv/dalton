@@ -613,7 +613,7 @@ export default function ChannelTargetPicker({
                       }
                     }}
                     placeholder={placeholder || t('automation:channelTargetManualPlaceholder')}
-                    className="h-7 font-mono text-xs"
+                    className="h-9 font-mono text-base md:h-7 md:text-xs"
                   />
                   <Button
                     type="button"

@@ -1185,8 +1185,8 @@ def format_unattended_quota_notice(
         return f"{label} 的登录授权已失效，需要到设置里重新连接授权后才能继续运行。"
     if kind in ("subscription_capacity_unavailable", "capacity_unavailable"):
         if fallback_model:
-            return f"{label} 订阅模型暂时没有容量，本次已改用 {fallback_model}。"
-        return f"{label} 订阅模型暂时没有容量，请稍后重试或切换可用模型。"
+            return f"{label} 当前繁忙，本次已改用 {fallback_model}。"
+        return f"{label} 当前繁忙，请稍后重试或换用其他模型。"
     now_utc = ensure_utc(now) if now is not None else _utc_now()
     reset_utc = ensure_utc(reset_at) if reset_at is not None else None
     # A provider reset time that has already passed is not an "expected recovery" time.
@@ -1247,7 +1247,7 @@ def format_channel_quota_fallback_notice(
     if kind == "oauth_auth_unavailable":
         return f"（注：{orig_label} 订阅授权暂不可用，本条由 {fb_label} 代答）"
     if kind in ("subscription_capacity_unavailable", "capacity_unavailable"):
-        return f"（注：{orig_label} 订阅模型暂时没有容量，本条由 {fb_label} 代答）"
+        return f"（注：{orig_label} 当前繁忙，本条由 {fb_label} 回答）"
     now_utc = ensure_utc(now) if now is not None else _utc_now()
     reset_utc = ensure_utc(reset_at) if reset_at is not None else None
     # A provider reset time that has already passed is not an "expected recovery" time.
@@ -1260,8 +1260,8 @@ def format_channel_quota_fallback_notice(
             if reset_local.date() == now_local.date()
             else reset_local.strftime("%m-%d %H:%M")
         )
-        return f"（注：{orig_label} 订阅额度冷却中，预计 {when} 恢复，本条由 {fb_label} 代答）"
-    return f"（注：{orig_label} 订阅额度冷却中，本条由 {fb_label} 代答）"
+        return f"（注：{orig_label} 订阅额度已用完，预计 {when} 恢复，本条由 {fb_label} 回答）"
+    return f"（注：{orig_label} 订阅额度已用完，本条由 {fb_label} 回答）"
 
 
 def format_channel_fallback_notice_from_record(
