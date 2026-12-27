@@ -1496,14 +1496,9 @@ def test_d049_migration_schema_copy_only_not_valid_fks_and_fk_validator(
     ):
         assert forbidden not in upgrade_body
 
-    # Both split ops wrappers exist and are executable
-    for rel in (
-        "scripts/dalton/ops/prod/validate_d049_fks.sh",
-        "scripts/standalone/validate_d049_fks.sh",
-    ):
-        script_path = REPO_ROOT / rel
-        assert script_path.exists()
-        assert script_path.stat().st_mode & 0o111
+    script_path = REPO_ROOT / "scripts/standalone/validate_d049_fks.sh"
+    assert script_path.exists()
+    assert script_path.stat().st_mode & 0o111
 
     # Post-deploy validator executes 5 separate transactions with lock_timeout and checks convalidated
     executed_txs: list[list[str]] = []

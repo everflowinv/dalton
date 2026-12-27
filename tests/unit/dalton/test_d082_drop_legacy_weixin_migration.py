@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -16,14 +15,6 @@ from src.dalton.migrations.versions import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = REPO_ROOT / "scripts/dalton/ops/prod/check_d082_legacy_weixin_readonly.py"
-
-
-def _load_check_module():
-    spec = importlib.util.spec_from_file_location("check_d082_legacy_weixin_readonly", CHECK_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def test_d082_offline_upgrade_sql_order_keys_and_inflight_guard() -> None:
@@ -82,102 +73,3 @@ def test_d082_downgrade_raises_runtime_error() -> None:
         r"downgrading past this revision is unsupported\.",
     ):
         d082.downgrade()
-
-
-def test_d082_readonly_check_script_print_sql_and_gates() -> None:
-    assert CHECK_SCRIPT.exists()
-    assert CHECK_SCRIPT.stat().st_mode & 0o111
-
-    env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1"}
-    for phase in ("pre", "post"):
-        proc = subprocess.run(
-            [sys.executable, str(CHECK_SCRIPT), "--phase", phase, "--print-sql"],
-            cwd=str(REPO_ROOT),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, f"phase={phase}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-        out = proc.stdout
-        assert "BEGIN TRANSACTION READ ONLY;" in out
-        assert "SET LOCAL lock_timeout = '5s';" in out
-        for forbidden in ("DELETE ", "UPDATE ", "DROP ", "ALTER ", "INSERT "):
-            assert forbidden not in out
-        for key in d082.RAW_PAYLOAD_TOP_LEVEL_DROP_KEYS:
-            assert f"'{key}'" in out
-        for key in d082.RAW_PAYLOAD_MEDIA_DROP_KEYS:
-            assert f"'{key}'" in out
-        assert "'hitl_claimed'" in out
-
-    mod = _load_check_module()
-    assert not hasattr(mod, "_sql_text_array")
-    ok, failures = mod.evaluate_gates(
-        "pre",
-        {
-            "legacy_singleton_uncovered": 0,
-            "active_accounts_missing_token": 0,
-            "inflight_unencrypted_secret_rows": 0,
-        },
-    )
-    assert ok is True and failures == []
-
-    ok, failures = mod.evaluate_gates(
-        "pre",
-        {
-            "legacy_singleton_uncovered": 1,
-            "active_accounts_missing_token": 2,
-            "inflight_unencrypted_secret_rows": 1,
-        },
-    )
-    assert ok is False and len(failures) == 3
-
-    ok, failures = mod.evaluate_gates(
-        "post",
-        {
-            "dropped_tables_remaining": 0,
-            "dropped_identity_columns_remaining": 0,
-            "weixin_identities": 0,
-            "weixin_bind_codes": 0,
-            "inbound_scrub_eligible_remaining": 0,
-        },
-    )
-    assert ok is True and failures == []
-
-    ok, failures = mod.evaluate_gates(
-        "post",
-        {
-            "dropped_tables_remaining": 1,
-            "dropped_identity_columns_remaining": 0,
-            "weixin_identities": 0,
-            "weixin_bind_codes": 2,
-            "inbound_scrub_eligible_remaining": 1,
-        },
-    )
-    assert ok is False and len(failures) == 3
-
-
-def test_d082_readonly_check_script_connection_failure_hides_dsn() -> None:
-    """CLI reports a fixed message + exception type on connect errors without echoing DSN/secrets."""
-    env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1"}
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(CHECK_SCRIPT),
-            "--phase",
-            "pre",
-            "--dsn",
-            "host=127.0.0.1 password=secret_tok_987 unquoted_secret_frag",
-        ],
-        cwd=str(REPO_ROOT),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode != 0
-    assert proc.stdout == ""
-    assert "database connection failed (ProgrammingError)" in proc.stderr
-    assert "secret_tok_987" not in proc.stderr
-    assert "unquoted_secret_frag" not in proc.stderr
-    assert "127.0.0.1" not in proc.stderr

@@ -1,24 +1,21 @@
 """Unit tests for HF2 Round 2: Antigravity multimodal delivery, parallel tool ordering,
-cross-family signature isolation, safety-refusal notice scope, and live probe script.
+cross-family signature isolation, and safety-refusal notice scope.
 """
 
 from __future__ import annotations
 
 import base64
-import io
 import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import create_autospec
 
-import pypdf
 import pytest
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_core.load import dumpd, dumps
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.config import get_config
-from PIL import Image
 from pydantic import SecretStr
 
 from harness.agent.middleware.file_operations.multimodal import build_content_blocks
@@ -28,17 +25,6 @@ from harness.agent.middleware.tool.empty_call_retry import (
     _EMPTY_REPLY_NOTICE,
     _OUTPUT_CAP_NOTICE,
     EmptyToolCallRetryMiddleware,
-)
-from scripts.dalton.ops.prod import probe_antigravity_multimodal as probe_mod
-from scripts.dalton.ops.prod.probe_antigravity_multimodal import (
-    _DUMMY_READ_TOOL,
-    _answer_matches,
-    _answer_matches_all,
-    _build_probe_messages,
-    _build_readonly_client,
-    _format_safe_error,
-    make_number_pdf,
-    make_number_png,
 )
 from src.dalton.llm.providers.antigravity.client import (
     _CALL_SIGNATURES_KEY,
@@ -55,8 +41,6 @@ from src.dalton.middleware.refusal_fallback import (
     refusal_notice_text,
     supports_slash_new,
 )
-from src.llms.llm import LLM as LLMFactory
-from src.server.database import oauth_tokens as oauth_tokens_db
 
 IMG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\nHF2IMAGEPAYLOAD" * 3).decode("ascii")
 IMG2_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\nHF2SECONDIMAGE!!" * 3).decode("ascii")
@@ -556,7 +540,9 @@ class TestAntigravitySecretRedaction:
     def test_api_key_excluded_from_repr_model_dump_and_langchain_dumpd(self) -> None:
         secret = "ya29.a0HF2_SUPER_SECRET_OAUTH_TOKEN_987654321"
         client = ChatAntigravity(model="gemini-4-neon-medium", api_key=secret)
-        bound = client.bind_tools([_DUMMY_READ_TOOL])
+        bound = client.bind_tools(
+            [{"type": "function", "function": {"name": "Read", "parameters": {"type": "object", "properties": {}}}}]
+        )
 
         for inst in (client, bound):
             assert secret not in repr(inst)
@@ -578,22 +564,6 @@ class TestAntigravitySecretRedaction:
 
         empty_client = ChatAntigravity(model="gemini-4-neon-medium", api_key=None)
         assert empty_client._request_headers()["Authorization"] == "Bearer "
-
-    def test_probe_format_safe_error_strips_headers_and_tokens(self) -> None:
-        secret = "ya29.a0HF2_PROBE_LIVE_TOKEN_1234567890"
-        raw_err = RuntimeError(
-            "upstream failed\n"
-            f"headers={{'Authorization': 'Bearer {secret}', 'Cookie': 'sid=abc123'}}\n"
-            f"refresh_token=1//0gREFRESH_SECRET_XYZ raw={secret}"
-        )
-        summary = _format_safe_error(raw_err, secrets=(secret,))
-        assert "\n" not in summary
-        assert secret not in summary
-        assert "1//0gREFRESH_SECRET_XYZ" not in summary
-        assert "sid=abc123" not in summary
-        assert "Authorization" not in summary
-        assert "RuntimeError" in summary
-
 
 # ---------------------------------------------------------------------------
 # Safety refusal notice scope & no backup model switch
@@ -819,83 +789,3 @@ class TestRefusalNoticeAndScope:
 # ---------------------------------------------------------------------------
 # Offline verification of probe script assets & startup path
 # ---------------------------------------------------------------------------
-
-
-class TestProbeScriptAssets:
-    def test_generated_png_and_pdf_are_valid_and_build_four_expected_payloads(self) -> None:
-        png_bytes = make_number_png("7391")
-        png2_bytes = make_number_png("4816")
-        img = Image.open(io.BytesIO(png_bytes))
-        assert img.format == "PNG"
-        assert img.width > 100 and img.height > 50
-
-        pdf_bytes = make_number_pdf("5924")
-        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-        assert len(reader.pages) == 1
-        assert "5924" in (reader.pages[0].extract_text() or "")
-
-        img_b64 = base64.b64encode(png_bytes).decode("ascii")
-        img2_b64 = base64.b64encode(png2_bytes).decode("ascii")
-        pdf_b64 = base64.b64encode(pdf_bytes).decode("ascii")
-        probes = _build_probe_messages(img_b64, pdf_b64, img2_b64)
-        assert len(probes) == 4
-
-        # Verify all 4 probe payloads deliver inlineData through _messages_to_gemini
-        for _label, expected, messages, _use_tools in probes:
-            _, contents = _messages_to_gemini(messages, gemini_target=True)
-            assert any("inlineData" in p for c in contents for p in c["parts"])
-            assert _answer_matches_all(" ".join(expected), expected)
-            for code in expected:
-                assert _answer_matches(f"The number is {code}.", code)
-                assert not _answer_matches(f"The number is 1{code}.", code)
-
-        # Probe 4: two parallel Read calls each with an image -> one user turn [FR1, FR2, img1, img2]
-        label_4, expected_4, messages_4, use_tools_4 = probes[3]
-        assert "parallel" in label_4
-        assert expected_4 == ("7391", "4816")
-        assert use_tools_4 is True
-        _, contents_4 = _messages_to_gemini(messages_4, gemini_target=True)
-        assert len(contents_4) == 3
-        parts_4 = contents_4[2]["parts"]
-        assert len(parts_4) == 4
-        assert [p["functionResponse"]["id"] for p in parts_4[:2]] == [
-            "probe_call_parallel_1",
-            "probe_call_parallel_2",
-        ]
-        assert [p["inlineData"]["data"] for p in parts_4[2:]] == [img_b64, img2_b64]
-
-    @pytest.mark.asyncio
-    async def test_build_readonly_client_validates_antigravity_provider_and_passes_custom_entry(
-        self, monkeypatch
-    ) -> None:
-        # Ensure we exercise the real subscription_route signature (requires keyword-only custom_entry).
-        mc = LLMFactory.get_model_config()
-        assert mc.get_model_config("gemini-4-neon-medium-oauth") is not None
-
-        # Non-antigravity OAuth model (Claude direct OAuth) must be rejected before any DB/network call.
-        get_tokens_mock = create_autospec(oauth_tokens_db.get_oauth_tokens)
-        monkeypatch.setattr(oauth_tokens_db, "get_oauth_tokens", get_tokens_mock)
-        with pytest.raises(RuntimeError, match="antigravity-oauth"):
-            await _build_readonly_client("claude-sonnet-5-5-oauth", "u-1")
-        assert get_tokens_mock.await_count == 0
-
-        # Valid Antigravity OAuth model resolves read-only via get_oauth_tokens + create_llm.
-        from src.llms import llm as llm_mod
-
-        fake_client = _fake_model("gemini-4-neon-medium", "gemini-4-neon-medium-oauth")
-        get_tokens_mock.return_value = {
-            "access_token": "tok-readonly-never-logged",
-            "refresh_token": "ref-unused",
-            "expires_at": "2099-01-01T00:00:00+00:00",
-        }
-        create_llm_mock = create_autospec(llm_mod.create_llm, return_value=fake_client)
-        monkeypatch.setattr(llm_mod, "create_llm", create_llm_mock)
-
-        client = await _build_readonly_client("gemini-4-neon-medium-oauth", "u-1")
-        assert client is fake_client
-        get_tokens_mock.assert_awaited_once_with("u-1", "antigravity-oauth")
-        create_llm_mock.assert_called_once_with(
-            "gemini-4-neon-medium-oauth", api_key="tok-readonly-never-logged"
-        )
-        # Help text must not point operators at direct Claude OAuth.
-        assert "claude-sonnet-5-5-medium-oauth" in (probe_mod.__doc__ or "")

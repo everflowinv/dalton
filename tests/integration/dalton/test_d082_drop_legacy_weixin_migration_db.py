@@ -1,8 +1,7 @@
 """Real PostgreSQL integration test for Dalton migration d082 (irreversible legacy WeChat cleanup).
 
 Verifies on an isolated ``*_test`` database upgraded from ``d081`` to ``d082``:
-1. Pre-deploy read-only verification script (gates ①② + counts ③④) against real PG.
-2. ``d082.upgrade()``:
+1. ``d082.upgrade()``:
    - Drops ``dalton_channel_weixin_state`` and ``dalton_channel_weixin_context_tokens``.
    - Deletes all ``platform = 'weixin'`` rows in ``dalton_channel_identities`` and
      ``dalton_channel_bind_codes`` (asserting WeChat bind codes drop to 0) while preserving
@@ -19,17 +18,14 @@ Verifies on an isolated ``*_test`` database upgraded from ``d081`` to ``d082``:
      pending attachments remain recoverable.
    - Scrubs in-flight WeChat inbound rows that ALREADY carry ``encrypted_weixin_media_meta``,
      keeping the encrypted column intact so recovery decrypts the attachment metadata cleanly.
-3. Post-deploy read-only verification script confirms logical cleanup with preserved Feishu/Discord counts.
-4. ``d082.downgrade()`` raises ``RuntimeError`` unconditionally.
+2. ``d082.downgrade()`` raises ``RuntimeError`` unconditionally.
 """
 
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import os
-from pathlib import Path
 from uuid import uuid4
 
 from alembic import command
@@ -44,21 +40,9 @@ from tests.integration.dalton._isolated_migration_db import async_isolated_dalto
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-CHECK_SCRIPT = REPO_ROOT / "scripts/dalton/ops/prod/check_d082_legacy_weixin_readonly.py"
-
-
-def _load_check_module():
-    spec = importlib.util.spec_from_file_location("check_d082_legacy_weixin_readonly", CHECK_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
 
 async def test_d082_drop_legacy_weixin_single_account_real_pg(test_db_uri: str) -> None:
     enc_key = os.environ.get("BYOK_ENCRYPTION_KEY", "").strip() or "d082-real-pg-test-encryption-key!!"
-    check_mod = _load_check_module()
 
     async with async_isolated_dalton_db(
         test_db_uri, target_revision="d081", prefix="d082_mig"
@@ -408,23 +392,6 @@ async def test_d082_drop_legacy_weixin_single_account_real_pg(test_db_uri: str) 
                 )
             conn.commit()
 
-        # Pre-deploy read-only verification against d081 DB
-        pre_report = await asyncio.to_thread(
-            check_mod.run_readonly_checks, iso_dsn, phase="pre"
-        )
-        pre_m = pre_report["metrics"]
-        assert pre_m["legacy_singleton_uncovered"] == 0
-        assert pre_m["active_accounts_missing_token"] == 0
-        assert pre_m["weixin_identities"] == 1
-        assert pre_m["weixin_bind_codes"] == 2
-        assert pre_m["feishu_identities"] == 1
-        assert pre_m["discord_identities"] == 1
-        assert pre_m["feishu_bind_codes"] == 1
-        assert pre_m["discord_bind_codes"] == 1
-        assert pre_m["inbound_scrub_eligible_rows"] == 2
-        assert pre_m["inflight_unencrypted_secret_rows"] == 3
-        assert pre_report["ok"] is False  # flags the 3 unencrypted in-flight rows for review
-
         # Upgrade d081 -> d082
         await asyncio.to_thread(command.upgrade, dalton_cfg, "d082")
 
@@ -547,23 +514,6 @@ async def test_d082_drop_legacy_weixin_single_account_real_pg(test_db_uri: str) 
                     (mid_feishu,),
                 )
                 assert cur.fetchone()["raw_payload"] == feishu_payload
-
-        # Post-deploy read-only verification passes cleanly and preserves Feishu/Discord baseline
-        post_report = await asyncio.to_thread(
-            check_mod.run_readonly_checks, iso_dsn, phase="post"
-        )
-        assert post_report["ok"] is True, post_report
-        post_m = post_report["metrics"]
-        assert post_m["dropped_tables_remaining"] == 0
-        assert post_m["dropped_identity_columns_remaining"] == 0
-        assert post_m["weixin_identities"] == 0
-        assert post_m["weixin_bind_codes"] == 0
-        assert post_m["inbound_scrub_eligible_remaining"] == 0
-        assert post_m["inbound_skipped_inflight_secret_rows"] == 3
-        assert post_m["feishu_identities"] == pre_m["feishu_identities"]
-        assert post_m["discord_identities"] == pre_m["discord_identities"]
-        assert post_m["feishu_bind_codes"] == pre_m["feishu_bind_codes"]
-        assert post_m["discord_bind_codes"] == pre_m["discord_bind_codes"]
 
         # Downgrade past d082 raises RuntimeError unconditionally
         with pytest.raises(

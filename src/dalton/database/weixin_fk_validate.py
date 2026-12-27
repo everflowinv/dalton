@@ -5,8 +5,7 @@ in its own independent PostgreSQL transaction with ``SET LOCAL lock_timeout = '5
 so online reads and writes are never blocked (only ``SHARE UPDATE EXCLUSIVE`` is
 acquired per constraint).
 
-Shared logic invoked by both Everflow (``scripts/dalton/ops/prod/validate_d049_fks.sh``)
-and Standalone Core (``scripts/standalone/validate_d049_fks.sh``).
+Invoked by Standalone Core (``scripts/standalone/validate_d049_fks.sh``).
 """
 
 from __future__ import annotations

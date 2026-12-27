@@ -583,52 +583,6 @@ async def test_restore_probe_models_budget_fallback_and_complete_empty_model_gua
         await complete_mod.dalton_complete(user_id="u1", user_prompt="hello")
 
 
-def test_apply_role_models_script_dry_run_and_normal_mode(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Verify scripts/dalton/apply_role_models.py writes valid catalog model names in --dry-run and normal mode."""
-    import json
-    import scripts.dalton.apply_role_models as apply_mod
-    from src.llms.llm import ModelConfig
-
-    catalog_keys = set((ModelConfig().llm_config or {}).keys())
-    orig_md = apply_mod.REVIEWER_MD_PATH.read_text(encoding="utf-8")
-    temp_md = tmp_path / "dalton-reviewer.md"
-    temp_md.write_text(
-        orig_md.replace("model: gpt-6.2-sol-oauth", "model: placeholder-model"),
-        encoding="utf-8",
-    )
-
-    monkeypatch.setattr(apply_mod, "REVIEWER_MD_PATH", temp_md)
-    monkeypatch.setattr(
-        apply_mod,
-        "explain_model_availability",
-        create_autospec(apply_mod.explain_model_availability, return_value={}),
-    )
-
-    # 1. --dry-run outputs valid model names and does not modify file on disk
-    rc_dry = apply_mod.main(["--dry-run"])
-    assert rc_dry == 0
-    out_dry = json.loads(capsys.readouterr().out)
-    assert out_dry["subagent_reviewer_model"] in catalog_keys
-    assert out_dry["server_reviewer_model"] in catalog_keys
-    assert out_dry["reviewer_md_updated"] is False
-    assert "model: placeholder-model" in temp_md.read_text(encoding="utf-8")
-
-    # 2. Normal mode writes the selected valid model name into dalton-reviewer.md frontmatter
-    rc_normal = apply_mod.main([])
-    assert rc_normal == 0
-    out_normal = json.loads(capsys.readouterr().out)
-    chosen = out_normal["subagent_reviewer_model"]
-    assert chosen in catalog_keys
-    assert out_normal["reviewer_md_updated"] is True
-    updated_md = temp_md.read_text(encoding="utf-8")
-    assert f"model: {chosen}" in updated_md
-    assert "coroutine" not in updated_md
-
-
 @pytest.mark.asyncio
 async def test_provider_status_uses_dalton_model_pref_for_assist_and_reviewer_roles(
     monkeypatch: pytest.MonkeyPatch,

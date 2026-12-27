@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import importlib.util
 import io
 import json
 import logging
@@ -39,14 +38,6 @@ for _p in (str(RUNTIME_ROOT), str(RUNTIME_SCRIPTS_DIR)):
 
 from host_connectors import shared_runtime, wiki_images  # noqa: E402
 import research_images  # noqa: E402
-
-
-def _load_backfill_module() -> Any:
-    spec = importlib.util.spec_from_file_location("dalton_backfill_wiki_images_test", BACKFILL_SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _make_minimal_pdf(text: str = "NVIDIA Q3 revenue grew 94 percent") -> bytes:
@@ -1250,95 +1241,3 @@ def _seed_backfill_fixture(tmp_path: Path) -> dict[str, Any]:
         "doc_md_only": doc_md_only,
         "doc_no_fm_orig": doc_no_fm_orig,
     }
-
-
-def test_backfill_wiki_images_dry_run_does_not_write_queue(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    fx = _seed_backfill_fixture(tmp_path)
-    mod = _load_backfill_module()
-    queue_dir = tmp_path / "state" / "research-images" / "queue"
-    before_files = sorted(p.name for p in queue_dir.glob("*.json"))
-    assert before_files == [f"{fx['existing_job']}.json"]
-
-    rc = mod.main(["--data-root", str(tmp_path), "--since", "2026-11-28"])
-    out = capsys.readouterr().out
-
-    assert rc == 0
-    assert sorted(p.name for p in queue_dir.glob("*.json")) == before_files
-    assert fx["doc_missing_pdf"] in out
-    assert fx["doc_missing_docx"] in out
-    assert fx["doc_old"] not in out
-    assert fx["doc_existing"] not in out
-    assert fx["doc_png"] not in out
-    assert fx["doc_md_only"] not in out
-    assert fx["doc_no_fm_orig"] not in out
-    assert "mode=dry-run" in out
-    assert "candidates=2 enqueued=0" in out
-
-
-def test_backfill_wiki_images_apply_enqueues_only_missing_and_never_drains(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    fx = _seed_backfill_fixture(tmp_path)
-    mod = _load_backfill_module()
-    drain_stub = create_autospec(research_images.drain)
-    monkeypatch.setattr(research_images, "drain", drain_stub)
-
-    rc = mod.main(["--data-root", str(tmp_path), "--since", "2026-11-28", "--apply"])
-    out = capsys.readouterr().out
-
-    assert rc == 0
-    assert "mode=apply" in out
-    assert "candidates=2 enqueued=2" in out
-    assert drain_stub.call_count == 0
-
-    queue_dir = tmp_path / "state" / "research-images" / "queue"
-    job_files = sorted(queue_dir.glob("*.json"))
-    assert len(job_files) == 3
-
-    jobs_by_doc_key = {
-        json.loads(p.read_text(encoding="utf-8"))["doc_key"]: json.loads(p.read_text(encoding="utf-8"))
-        for p in job_files
-    }
-    assert set(jobs_by_doc_key.keys()) == {
-        fx["doc_existing"],
-        fx["doc_missing_pdf"],
-        fx["doc_missing_docx"],
-    }
-
-    pdf_job = jobs_by_doc_key[fx["doc_missing_pdf"]]
-    assert pdf_job["source"] == "company-wiki"
-    assert pdf_job["kind"] == "file"
-    assert pdf_job["payload"] == {"path": str(fx["orig_missing_pdf"].resolve())}
-    assert pdf_job["metadata"] == {
-        "title": "tsm-note.md",
-        "date": "2026-11-29",
-        "parent_document_id": fx["doc_missing_pdf"],
-        "original_source": "broker-desk",
-        "company": "TSM",
-        "sector": None,
-        "tags": ["research-report"],
-    }
-
-    docx_job = jobs_by_doc_key[fx["doc_missing_docx"]]
-    assert docx_job["payload"] == {"path": str(fx["orig_missing_docx"].resolve())}
-    assert docx_job["metadata"] == {
-        "title": "cloud-call.md",
-        "date": "2026-12-01",
-        "parent_document_id": fx["doc_missing_docx"],
-        "original_source": "company-wiki",
-        "company": None,
-        "sector": "cloud-ai",
-        "tags": ["expert-call"],
-    }
-
-    # Second --apply run is a no-op
-    rc2 = mod.main(["--data-root", str(tmp_path), "--since", "2026-11-28", "--apply"])
-    out2 = capsys.readouterr().out
-    assert rc2 == 0
-    assert "candidates=0 enqueued=0" in out2
-    assert drain_stub.call_count == 0
