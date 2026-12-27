@@ -402,7 +402,9 @@ if url.endswith("/admin/health"):
     }}))
     sys.exit(0)
 if url.endswith("/health"):
-    print("200", end="")
+    # The real backend answers 503 while research-host is down.
+    loaded = json.loads(Path(os.environ["FAKE_LOADED_FILE"]).read_text(encoding="utf-8"))
+    print("200" if any("research-host" in label for label in loaded) else "503", end="")
     sys.exit(0)
 if url.endswith("/admin/drain"):
     if "POST" in args:
@@ -563,15 +565,15 @@ def test_apply_happy_path_order_clean_gate_env_and_secret_hygiene(tmp_path: Path
     assert pg_ev["log_statement_none"] is True
     assert pg_ev["log_min_error_panic"] is True
 
-    # Step 8 order: backend /health BEFORE TCP auth check -> research-host DB check -> gate resume -> watchdog restore
+    # Step 8 order: research-host first (backend /health needs it) -> /health -> TCP auth check -> gate resume -> watchdog
     idx_up = next(i for i, e in enumerate(events) if e.get("tool") == "compose" and e.get("cmd") == "up")
-    idx_health = next(i for i in range(idx_up, len(events)) if events[i].get("tool") == "curl" and events[i]["url"].endswith("/health"))
+    idx_health = next(i for i in range(idx_up, len(events)) if events[i].get("tool") == "curl" and events[i]["url"].endswith(":8000/health"))
     idx_tcp = next(i for i, e in enumerate(events) if e.get("tool") == "compose" and e.get("cmd") == "tcp_verify")
-    idx_rh_db = next(i for i in range(idx_tcp, len(events)) if events[i].get("tool") == "rh_db_check")
+    idx_rh_db = next(i for i in range(idx_up, len(events)) if events[i].get("tool") == "rh_db_check")
     idx_gate_open = next(i for i, e in enumerate(events) if e.get("tool") == "gate" and e.get("cmd") == "set" and e.get("paused") is False)
     idx_wd_start = next(i for i, e in enumerate(events) if e.get("tool") == "launchctl" and e["argv"][:1] == ["bootstrap"] and "backend-watchdog" in e["argv"][2])
     assert (events[idx_rh_db]["sql"], events[idx_rh_db]["uses_old_password"]) == ("SELECT 1", False)
-    assert idx_up < idx_health < idx_tcp < idx_rh_db < idx_gate_open < idx_wd_start
+    assert idx_up < idx_rh_db < idx_health < idx_tcp < idx_gate_open < idx_wd_start
     assert events[idx_up]["services"] == ["redis", "backend"]
     assert events[idx_up]["stale_env"] == []
     assert events[idx_tcp]["checks_auth_err"] is True
