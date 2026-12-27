@@ -334,6 +334,8 @@
     "errorLinkAddApiKey": "Add an API key",
     "errorLinkChooseModel": "Choose a model",
     "modelRequired": "Choose a model to chat with. You have no default model yet.",
+    "resumeVerificationUnavailable": "Unable to verify this turn's model configuration right now. Please retry later.",
+    "catalogRouteChanged": "The team model configuration changed while this turn was interrupted. Please send a new message.",
     "errorUpstreamHeadlineModel": "{{model}} returned an error",
     "errorUpstreamHeadlineModelStatus": "{{model}} returned an error ({{status}})",
     "errorAttemptedModels": "Also tried:",

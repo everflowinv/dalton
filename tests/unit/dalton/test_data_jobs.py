@@ -86,7 +86,6 @@ from src.dalton.settings import (
     get_data_task_min_free_mem_mb,
     is_data_jobs_enabled,
 )
-from tests.fakes.notify_sender import post_notify_spec
 
 # Everflow manifest job keys used throughout these tests.
 T1_JOB_KEY = "bbg-data-pull-asia"
@@ -4735,9 +4734,11 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
         evaluate_user_notify_eligibility,
         return_value=(True, None, ["feishu:ou_pm", "feishu:chat:oc_alert"]),
     )
+    from src.dalton.notify.channel_transport import post_data_task_gateway_notify
+
     post_mock_1 = create_autospec(
-        post_notify_spec,
-        side_effect=lambda targets, text, card=None: {
+        post_data_task_gateway_notify,
+        side_effect=lambda targets, *, run_id=None: {
             "ok": True,
             "status_code": 200,
             "results": [{"target": t, "ok": True} for t in targets],
@@ -4800,10 +4801,10 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
 
     async def _post_mixed(
         targets: list[str],
-        text: str,
-        card: dict[str, Any] | None = None,
+        *,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
-        assert "Quantum EW signal" in text
+        _ = run_id
         t = targets[0]
         if t == "feishu:ou_ok":
             return {"ok": True, "status_code": 200, "results": [{"target": t, "ok": True}]}
@@ -4819,7 +4820,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
             "results": [{"target": t, "ok": False, "status": "skipped", "reason": "target_removed"}],
         }
 
-    post_mock_2 = create_autospec(post_notify_spec, side_effect=_post_mixed)
+    post_mock_2 = create_autospec(post_data_task_gateway_notify, side_effect=_post_mixed)
     lock_conn_2, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(12)])
     conn_2, state_2 = _make_autospec_db([{"rowcount": 1}])
 
@@ -4849,6 +4850,10 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
         ("skipped", "target_removed"),
     ]
     assert state_2["executed"][-1][1]["notify_status"] == "pending_dispatch"
+    assert any(
+        "Quantum EW signal" in str((call.kwargs.get("payload") or {}).get("text") or "")
+        for call in claim_mock.await_args_list
+    )
 
     # Case 3: Ineligible (toggle_off with candidate target) -> target transitions pending -> skipped, run notify_status = 'skipped'
     run_id_3 = "33333333-3333-3333-3333-333333333333"
@@ -4856,7 +4861,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
         evaluate_user_notify_eligibility,
         return_value=(False, "toggle_off", ["feishu:ou_muted"]),
     )
-    post_mock_3 = create_autospec(post_notify_spec)
+    post_mock_3 = create_autospec(post_data_task_gateway_notify)
     lock_conn_3, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(8)])
     conn_3, state_3 = _make_autospec_db([{"rowcount": 1}])
 
@@ -4882,7 +4887,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
 
     # Case 4: Losing scheduler lock before the notify send aborts before external HTTP call
     run_id_4 = "44444444-4444-4444-4444-444444444444"
-    post_mock_4 = create_autospec(post_notify_spec)
+    post_mock_4 = create_autospec(post_data_task_gateway_notify)
     lock_conn_4, _ = _make_autospec_db(
         [
             {"fetchone": (1,)},  # before evaluate_user_notify_eligibility
@@ -4909,7 +4914,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
     # Case 5 (Item 2): Task disabled (enabled=False or notify_enabled=False) -> marked 'skipped', not sent
     run_id_disabled = "55555555-5555-5555-5555-555555555555"
     run_id_notify_off = "55555555-5555-5555-5555-555555555556"
-    post_mock_disabled = create_autospec(post_notify_spec)
+    post_mock_disabled = create_autospec(post_data_task_gateway_notify)
     claim_mock_disabled = create_autospec(claim_target_delivery)
     lock_conn_5, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(6)])
     conn_5, state_5 = _make_autospec_db(
@@ -4957,7 +4962,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
 
     # Case 6 (Item 7): Non-T27/T32 task missing outbox does NOT fall back to log_tail; marks 'skipped' (outbox_missing)
     run_id_no_outbox = "66666666-6666-6666-6666-666666666666"
-    post_mock_6 = create_autospec(post_notify_spec)
+    post_mock_6 = create_autospec(post_data_task_gateway_notify)
     claim_mock_6 = create_autospec(claim_target_delivery)
     lock_conn_6, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(4)])
     conn_6, state_6 = _make_autospec_db([{"rowcount": 1}])
@@ -4997,7 +5002,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
 
     fetch_mock_7 = create_autospec(fetch_execution_deliveries, side_effect=_fetch_deliv_7)
     claim_unclaimed = create_autospec(claim_target_delivery, return_value=False)
-    post_mock_7 = create_autospec(post_notify_spec)
+    post_mock_7 = create_autospec(post_data_task_gateway_notify)
     lock_conn_7a, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(8)])
     conn_7a, state_7a = _make_autospec_db([{"rowcount": 1}])
 
@@ -5058,8 +5063,8 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
     claim_mock_7b = create_autospec(claim_target_delivery, side_effect=_claim_and_update_7b)
     mark_mock_7b = create_autospec(mark_target_delivery, side_effect=_mark_and_update_7b)
     post_mock_7b = create_autospec(
-        post_notify_spec,
-        side_effect=lambda targets, text, card=None: {
+        post_data_task_gateway_notify,
+        side_effect=lambda targets, *, run_id=None: {
             "ok": True,
             "status_code": 200,
             "results": [{"target": t, "ok": True} for t in targets],
@@ -5086,15 +5091,14 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
     claim_mock_7b.assert_awaited_once()
     post_mock_7b.assert_awaited_once_with(
         ["feishu:chat:oc_alert"],
-        "SoftBank NAV",
-        card=None,
+        run_id=run_id_failover,
     )
 
     # 7c: Mixed 'sent' + 'skipped' across targets -> converges to 'dispatched' (never stuck in 'pending_dispatch')
     persisted_rows_7["feishu", "feishu:ou_pm"] = "sent"
     persisted_rows_7["feishu", "feishu:chat:oc_alert"] = "skipped"
     claim_mock_7c = create_autospec(claim_target_delivery)
-    post_mock_7c = create_autospec(post_notify_spec)
+    post_mock_7c = create_autospec(post_data_task_gateway_notify)
     lock_conn_7c, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(6)])
     conn_7c, state_7c = _make_autospec_db([{"rowcount": 1}])
     status_7c = await dispatch_data_task_run_notification(
@@ -5119,7 +5123,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
     persisted_rows_7["feishu", "feishu:ou_pm"] = "skipped"
     persisted_rows_7["feishu", "feishu:chat:oc_alert"] = "skipped"
     claim_mock_7d = create_autospec(claim_target_delivery)
-    post_mock_7d = create_autospec(post_notify_spec)
+    post_mock_7d = create_autospec(post_data_task_gateway_notify)
     lock_conn_7d, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(6)])
     conn_7d, state_7d = _make_autospec_db([{"rowcount": 1}])
     status_7d = await dispatch_data_task_run_notification(
@@ -5144,7 +5148,7 @@ async def test_pr04_scheduler_notify_dispatch_target_transitions_and_terminal_st
     persisted_rows_7["feishu", "feishu:ou_pm"] = "sent"
     persisted_rows_7["feishu", "feishu:chat:oc_alert"] = "failed"
     claim_mock_7e = create_autospec(claim_target_delivery, return_value=False)
-    post_mock_7e = create_autospec(post_notify_spec)
+    post_mock_7e = create_autospec(post_data_task_gateway_notify)
     lock_conn_7e, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(6)])
     conn_7e, state_7e = _make_autospec_db([{"rowcount": 1}])
     status_7e = await dispatch_data_task_run_notification(
@@ -5734,7 +5738,7 @@ async def test_pr11_manual_run_enqueue_claim_when_disabled_and_preview_only_noti
     tmp_path: Path,
 ) -> None:
     """Verify PR 1-1 Round 3 distinction between trial runs (`enabled = False`) and immediate runs (`enabled = True`):
-    - `enqueue_manual_task_run` succeeds when task `enabled = False` and rejects with `"任务已开启，请用对话里的立即运行"` when `enabled = True`;
+    - `enqueue_manual_task_run` succeeds when task `enabled = False` and rejects with `"任务已开启，请在对话中让研究总监运行"` when `enabled = True`;
     - Rejects creating a manual run when a queued or active (`queued`, `starting`, `running`) run already exists (whether `cron` or `manual`);
     - `enqueue_due_cron_tasks` only supersedes prior queued `cron` runs and does NOT supersede queued `manual` runs;
     - At claim time, `ClaimedTaskRun.is_trial` is `True` when `trigger_source == 'manual' and not enabled`, and `False` when `enabled = True`;
@@ -5798,7 +5802,7 @@ async def test_pr11_manual_run_enqueue_claim_when_disabled_and_preview_only_noti
             }
         ]
     )
-    with pytest.raises(ManualTaskRunConflictError, match="任务已开启，请用对话里的立即运行"):
+    with pytest.raises(ManualTaskRunConflictError, match="任务已开启，请在对话中让研究总监运行"):
         await enqueue_manual_task_run(conn_enabled, "T18", now_utc=now)
 
     # 2. Rejects creating manual run when a queued or running run already exists (cron or manual)
@@ -6389,7 +6393,7 @@ async def test_pr11_data_task_run_now_script_wait_and_no_wait(
     - When scheduler lock is held by daemon (`try_scheduler_lock -> False`), polls until terminal;
     - When lock is acquired but `claim_next_queued_run` returns `None` initially, releases lock and retries until claimed & terminal;
     - When `deadline_utc + 10 minutes` is exceeded while still non-terminal, exits with non-zero code (1) and prints current status;
-    - When task is already enabled (`enabled = True`), rejects with `"任务已开启，请用对话里的立即运行"` and exits with non-zero code (1).
+    - When task is already enabled (`enabled = True`), rejects with `"任务已开启，请在对话中让研究总监运行"` and exits with non-zero code (1).
     """
     import scripts.dalton.data_task_run_now as run_now_mod
     from src.dalton.data_jobs.scheduler import ClaimedTaskRun, ManualTaskRunConflictError
@@ -6642,20 +6646,20 @@ async def test_pr11_data_task_run_now_script_wait_and_no_wait(
     assert "status: queued" in timeout_io.out
     assert "超时" in timeout_io.err
 
-    # - enabled task (`enabled = True`) -> non-zero exit (1) and prints "任务已开启，请用对话里的立即运行"
+    # - enabled task (`enabled = True`) -> non-zero exit (1) and prints "任务已开启，请在对话中让研究总监运行"
     monkeypatch.setattr(
         run_now_mod,
         "run_manual_task_now",
         create_autospec(
             orig_run_manual,
             side_effect=ManualTaskRunConflictError(
-                f"任务已开启，请用对话里的立即运行 (job_key={T18_JOB_KEY})"
+                f"任务已开启，请在对话中让研究总监运行 (job_key={T18_JOB_KEY})"
             ),
         ),
     )
     assert await run_now_mod.async_main(["--job-key", "T18"]) == 1
     enabled_io = capsys.readouterr()
-    assert "任务已开启，请用对话里的立即运行" in enabled_io.err
+    assert "任务已开启，请在对话中让研究总监运行" in enabled_io.err
 
 
 def test_pr11_seed_openclaw_data_script_dry_run_and_apply_exclusions(
@@ -6752,14 +6756,14 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import src.dalton.notify.dispatch as dispatch_mod
     from src.dalton.data_jobs.scheduler import (
-        _resolve_run_notify_payload,
         dispatch_data_task_run_notification,
     )
+    from src.dalton.notify.channel_transport import post_data_task_gateway_notify
     from src.dalton.notify.dispatch import (
         claim_target_delivery,
         evaluate_user_notify_eligibility,
+        fetch_execution_deliveries,
         mark_target_delivery,
     )
 
@@ -6771,13 +6775,6 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
         create_autospec(
             access_tiers_mod.get_primary_admin_user_id, return_value="pm-user-1"
         ),
-    )
-    # Card progress is stored per delivery row; this test has no database.
-    real_update_cards_sent = dispatch_mod.update_delivery_cards_sent
-    monkeypatch.setattr(
-        dispatch_mod,
-        "update_delivery_cards_sent",
-        create_autospec(real_update_cards_sent, return_value=True),
     )
 
     path_map = build_path_map(
@@ -6836,52 +6833,115 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
         ],
     }
 
-    _text, _card, resolved_payload = _resolve_run_notify_payload(
-        run_id,
-        "softbank-nav-monitor",
-        db_outbox_payload=raw_outbox,
-        path_map=path_map,
-    )
-    assert resolved_payload is not None
-    assert len(resolved_payload["feishu_cards"]) == 2
-
-    # 1. Dispatch with `feishu_cards`: sends each card in order as-is (deep-equal, no "在 Dalton 中打开" button, no link stripping)
-    #    and routes via `data:<job_key>` (ignoring `chat_id` inside `feishu_cards`)
+    target = "feishu:chat:oc_routed_target"
     eval_mock = create_autospec(
         evaluate_user_notify_eligibility,
-        return_value=(True, None, ["feishu:chat:oc_routed_target"]),
+        return_value=(True, None, [target]),
     )
-    claim_mock = create_autospec(claim_target_delivery, return_value=True)
-    post_calls: list[dict[str, Any]] = []
+    ledger: dict[tuple[str, str, str], dict[str, Any]] = {}
+    marked: list[tuple[str, str, str | None]] = []
 
-    async def _record_post_notify(
-        targets: list[str],
-        message: str,
+    async def _fake_claim(
+        execution_id: str,
+        channel: str,
+        tgt: str,
         *,
-        card: dict[str, Any] | None = None,
-        images: list[dict[str, str]] | None = None,
+        user_id: str = "",
+        automation_id: str | None = None,
+        payload: Any = None,
+        stale_pending_minutes: int = 10,
+        return_attempt_count: bool = False,
+    ) -> bool | tuple[bool, int]:
+        _ = (user_id, automation_id, stale_pending_minutes)
+        key = (execution_id, channel, tgt)
+        prev = ledger.get(key)
+        attempt = int(prev["attempt_count"]) + 1 if prev else 1
+        ledger[key] = {
+            "execution_id": execution_id,
+            "channel": channel,
+            "target": tgt,
+            "status": "pending",
+            "attempt_count": attempt,
+            "payload_json": json.loads(json.dumps(payload)) if payload is not None else {},
+        }
+        return (True, attempt) if return_attempt_count else True
+
+    async def _fake_mark(
+        execution_id: str,
+        channel: str,
+        tgt: str,
+        *,
+        status: str,
+        error_code: str | None = None,
+        reason: str | None = None,
+        expected_status: Any = None,
+        expected_attempt_count: int | None = None,
+        expected_updated_at: Any = None,
+        exclude_uncertain_data_task: bool = False,
+    ) -> bool:
+        _ = (expected_status, expected_attempt_count, expected_updated_at, exclude_uncertain_data_task)
+        key = (execution_id, channel, tgt)
+        if key in ledger:
+            ledger[key]["status"] = status
+            ledger[key]["error_code"] = reason or error_code
+        marked.append((tgt, status, reason or error_code))
+        return True
+
+    async def _fake_fetch(exec_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(row) for (eid, _ch, _tgt), row in ledger.items() if eid == exec_id
+        ]
+
+    # Gateway double reads the claimed delivery plan (`feishu_cards`) and sends in order starting at `cards_sent`.
+    sent_cards: list[dict[str, Any]] = []
+    fail_on_card_idx: int | None = None
+
+    async def _fake_gateway_send(
+        targets: list[str],
+        *,
         run_id: str | None = None,
     ) -> dict[str, Any]:
-        post_calls.append(
-            {
-                "targets": list(targets),
-                "message": message,
-                "card": json.loads(json.dumps(card)) if card is not None else None,
-                "images": list(images) if images is not None else None,
-                "run_id": run_id,
-            }
-        )
+        assert run_id is not None
+        assert targets == [target]
+        row = ledger[(run_id, "feishu", target)]
+        payload = row["payload_json"]
+        cards = payload["feishu_cards"]
+        start_idx = int(payload.get("cards_sent") or 0)
+        for idx in range(start_idx, len(cards)):
+            item = cards[idx]
+            sent_cards.append(
+                {
+                    "idx": idx,
+                    "targets": list(targets),
+                    "card": json.loads(json.dumps(item["card"])),
+                    "images": list(item["images"]) if item.get("images") else None,
+                    "run_id": run_id,
+                }
+            )
+            if fail_on_card_idx is not None and idx == fail_on_card_idx:
+                return {
+                    "ok": False,
+                    "status": "failed",
+                    "status_code": 502,
+                    "error_code": "http_502",
+                    "results": [{"target": target, "ok": False, "error": "http_502"}],
+                }
+            payload["cards_sent"] = idx + 1
         return {
             "ok": True,
+            "status": "sent",
             "status_code": 200,
-            "results": [{"target": t, "ok": True} for t in targets],
+            "results": [{"target": target, "ok": True}],
         }
 
-    post_mock = create_autospec(post_notify_spec, side_effect=_record_post_notify)
-    mark_mock = create_autospec(mark_target_delivery, return_value=True)
+    claim_mock = create_autospec(claim_target_delivery, side_effect=_fake_claim)
+    mark_mock = create_autospec(mark_target_delivery, side_effect=_fake_mark)
+    fetch_mock = create_autospec(fetch_execution_deliveries, side_effect=_fake_fetch)
+    gateway_mock = create_autospec(post_data_task_gateway_notify, side_effect=_fake_gateway_send)
+
+    # 1. All cards sent in raw order (preserving images & run_id, no button, ignoring chat_id)
     lock_conn, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(10)])
     conn, _ = _make_autospec_db([{"rowcount": 1}])
-
     status = await dispatch_data_task_run_notification(
         conn,
         lock_conn=lock_conn,
@@ -6891,107 +6951,53 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
         path_map=path_map,
         evaluate_eligibility_fn=eval_mock,
         claim_target_fn=claim_mock,
-        post_notify_fn=post_mock,
+        post_notify_fn=gateway_mock,
         mark_target_fn=mark_mock,
+        fetch_deliveries_fn=fetch_mock,
     )
     assert status == "dispatched"
-    assert len(post_calls) == 2
-    assert post_calls[0]["targets"] == ["feishu:chat:oc_routed_target"]
-    assert post_calls[0]["card"] == card_1
-    assert post_calls[0]["images"] == [
-        {
-            "placeholder": "/tmp/chart1.png",
-            "path": "outbox_images/000_chart1.png",
-        }
+    assert [c["idx"] for c in sent_cards] == [0, 1]
+    assert sent_cards[0]["card"] == card_1
+    assert sent_cards[0]["images"] == [
+        {"placeholder": "/tmp/chart1.png", "path": "outbox_images/000_chart1.png"}
     ]
-    assert post_calls[0]["run_id"] == run_id
-    assert "在 Dalton 中打开" not in json.dumps(
-        post_calls[0]["card"], ensure_ascii=False
-    )
-
-    assert post_calls[1]["targets"] == ["feishu:chat:oc_routed_target"]
-    assert post_calls[1]["card"] == card_2
-    assert post_calls[1]["images"] is None
-    assert post_calls[1]["run_id"] == run_id
-
-    # Claim persisted payload_json with feishu_cards and run_id for retry
-    claimed_payload = claim_mock.await_args.kwargs["payload"]
+    assert sent_cards[0]["run_id"] == run_id
+    assert "在 Dalton 中打开" not in json.dumps(sent_cards[0]["card"], ensure_ascii=False)
+    assert sent_cards[1]["card"] == card_2
+    assert sent_cards[1]["images"] is None
+    claimed_payload = ledger[(run_id, "feishu", target)]["payload_json"]
     assert claimed_payload["run_id"] == run_id
-    assert len(claimed_payload["feishu_cards"]) == 2
+    assert claimed_payload["expected_item_count"] == 2
     assert claimed_payload["cards_sent"] == 2
 
-    # Calling dispatch again when all cards are already sent (cards_sent == 2) sends nothing
-    post_calls.clear()
-    await dispatch_mod.dispatch_target_with_payload(
-        post_mock,
-        ["feishu:chat:oc_routed_target"],
-        "SoftBank NAV #1",
-        None,
-        claimed_payload,
+    # Next scheduler tick sees the target is already 'sent' and does NOT send again
+    sent_cards.clear()
+    lock_conn_re, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(6)])
+    conn_re, _ = _make_autospec_db([{"rowcount": 1}])
+    status_re = await dispatch_data_task_run_notification(
+        conn_re,
+        lock_conn=lock_conn_re,
         run_id=run_id,
-        channel="feishu",
+        job_key="softbank-nav-monitor",
+        db_outbox_payload=raw_outbox,
+        path_map=path_map,
+        evaluate_eligibility_fn=eval_mock,
+        claim_target_fn=claim_mock,
+        post_notify_fn=gateway_mock,
+        mark_target_fn=mark_mock,
+        fetch_deliveries_fn=fetch_mock,
     )
-    assert len(post_calls) == 0
+    assert status_re == "dispatched"
+    assert sent_cards == []
 
-    # 2. Partial failure (card 1 succeeds, card 2 fails) -> records cards_sent=1 -> retry sends ONLY card 2
+    # 2. Partial failure (card 1 succeeds, card 2 fails) -> records failed / cards_sent=1 -> retry sends ONLY card 2
     partial_run_id = "run-cards-partial-2"
-    partial_post_calls: list[dict[str, Any]] = []
-
-    async def _record_partial_post(
-        targets: list[str],
-        message: str,
-        *,
-        card: dict[str, Any] | None = None,
-        images: list[dict[str, str]] | None = None,
-        run_id: str | None = None,
-    ) -> dict[str, Any]:
-        call_idx = len(partial_post_calls)
-        partial_post_calls.append(
-            {
-                "targets": list(targets),
-                "message": message,
-                "card": json.loads(json.dumps(card)) if card is not None else None,
-                "images": list(images) if images is not None else None,
-                "run_id": run_id,
-            }
-        )
-        if call_idx == 0:
-            return {
-                "ok": True,
-                "status_code": 200,
-                "results": [{"target": t, "ok": True} for t in targets],
-            }
-        return {
-            "ok": False,
-            "status_code": 502,
-            "error_code": "http_502",
-            "results": [{"target": t, "ok": False, "error": "http_502"} for t in targets],
-        }
-
-    partial_claim_mock = create_autospec(claim_target_delivery, return_value=True)
-    partial_post_mock = create_autospec(
-        post_notify_spec, side_effect=_record_partial_post
-    )
-    partial_mark_mock = create_autospec(mark_target_delivery, return_value=True)
-    persisted_progress: list[tuple[str, str, str, int]] = []
-
-    async def _record_cards_sent(
-        execution_id: str, channel: str, target: str, cards_sent: int
-    ) -> bool:
-        persisted_progress.append((execution_id, channel, target, cards_sent))
-        return True
-
-    monkeypatch.setattr(
-        dispatch_mod,
-        "update_delivery_cards_sent",
-        create_autospec(
-            real_update_cards_sent, side_effect=_record_cards_sent
-        ),
-    )
+    sent_cards.clear()
+    marked.clear()
+    fail_on_card_idx = 1
 
     partial_lock_conn, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(10)])
     partial_conn, _ = _make_autospec_db([{"rowcount": 1}])
-
     partial_status = await dispatch_data_task_run_notification(
         partial_conn,
         lock_conn=partial_lock_conn,
@@ -7000,19 +7006,40 @@ async def test_pr12_dispatch_feishu_cards_raw_order_and_fallback(
         db_outbox_payload=raw_outbox,
         path_map=path_map,
         evaluate_eligibility_fn=eval_mock,
-        claim_target_fn=partial_claim_mock,
-        post_notify_fn=partial_post_mock,
-        mark_target_fn=partial_mark_mock,
+        claim_target_fn=claim_mock,
+        post_notify_fn=gateway_mock,
+        mark_target_fn=mark_mock,
+        fetch_deliveries_fn=fetch_mock,
     )
     assert partial_status == "pending_dispatch"
-    assert len(partial_post_calls) == 2
-    assert partial_post_calls[0]["card"] == card_1
-    assert partial_post_calls[1]["card"] == card_2
-    partial_claimed_payload = partial_claim_mock.await_args.kwargs["payload"]
-    assert partial_claimed_payload["cards_sent"] == 1
-    assert persisted_progress == [
-        (partial_run_id, "feishu", "feishu:chat:oc_routed_target", 1)
-    ]
+    assert [c["idx"] for c in sent_cards] == [0, 1]
+    assert ledger[(partial_run_id, "feishu", target)]["status"] == "failed"
+    assert ledger[(partial_run_id, "feishu", target)]["payload_json"]["cards_sent"] == 1
+    assert marked == [(target, "failed", "http_502")]
+
+    # Resume tick: scheduler carries cards_sent=1 forward, gateway sends ONLY card 2, run becomes 'dispatched'
+    sent_cards.clear()
+    fail_on_card_idx = None
+    resume_lock_conn, _ = _make_autospec_db([{"fetchone": (1,)} for _ in range(10)])
+    resume_conn, _ = _make_autospec_db([{"rowcount": 1}])
+    resume_status = await dispatch_data_task_run_notification(
+        resume_conn,
+        lock_conn=resume_lock_conn,
+        run_id=partial_run_id,
+        job_key="softbank-nav-monitor",
+        db_outbox_payload=raw_outbox,
+        path_map=path_map,
+        evaluate_eligibility_fn=eval_mock,
+        claim_target_fn=claim_mock,
+        post_notify_fn=gateway_mock,
+        mark_target_fn=mark_mock,
+        fetch_deliveries_fn=fetch_mock,
+    )
+    assert resume_status == "dispatched"
+    assert [c["idx"] for c in sent_cards] == [1]
+    assert sent_cards[0]["card"] == card_2
+    assert ledger[(partial_run_id, "feishu", target)]["status"] == "sent"
+    assert ledger[(partial_run_id, "feishu", target)]["payload_json"]["cards_sent"] == 2
 
 
 

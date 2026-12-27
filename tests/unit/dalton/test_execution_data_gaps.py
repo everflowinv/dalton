@@ -1021,8 +1021,8 @@ async def test_settlement_merges_preflight_degraded_sources_into_completed_execu
     assert db_state.gap_updates == 1
     assert db_state.data_gaps == [
         {"item": "韩国信用余额", "reason": "接口超时"},
-        {"item": "fmp", "reason": "数据源降级", "source": "preflight"},
-        {"item": "news", "reason": "数据源降级", "source": "preflight"},
+        {"item": "fmp", "reason": "数据源部分不可用", "source": "preflight"},
+        {"item": "news", "reason": "数据源部分不可用", "source": "preflight"},
     ]
 
 
@@ -1251,7 +1251,7 @@ async def test_data_job_finalize_reads_data_gaps_json_and_merges_evaluator_warni
     assert json.loads(update_params["data_gaps"]) == [
         {"item": "韩国信用余额", "reason": "接口超时", "source": "kr-leverage"},
         {"item": "aux.northbound", "reason": "timeout", "source": "evaluator"},
-        {"item": "自定义告警", "reason": "评估器告警", "source": "evaluator"},
+        {"item": "自定义告警", "reason": "数据检查提醒", "source": "evaluator"},
     ]
 
 
@@ -1515,8 +1515,8 @@ async def test_settlement_merges_preflight_degraded_sources_regardless_of_automa
     assert db_state.preflight_queries == 1
     assert db_state.gap_updates == 1
     assert db_state.data_gaps == [
-        {"item": "sec", "reason": "数据源降级", "source": "preflight"},
-        {"item": "fmp", "reason": "数据源降级", "source": "preflight"},
+        {"item": "sec", "reason": "数据源部分不可用", "source": "preflight"},
+        {"item": "fmp", "reason": "数据源部分不可用", "source": "preflight"},
     ]
 
 

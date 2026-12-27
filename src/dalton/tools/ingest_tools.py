@@ -137,35 +137,6 @@ async def call_bridge_sales_notes_ingest(payload: dict[str, Any]) -> tuple[int, 
         return resp.status_code, data
 
 
-async def _resolve_ingest_identity(
-    config: RunnableConfig,
-    filesystem_backend: Any,
-    *,
-    allow_home_workspace: bool,
-) -> tuple[str, str, str | None, str | None]:
-    """`(user_id, workspace_id, resolved_home_error, file_read_error_marker)`.
-
-    Returns the caller identity after the same gates `ingest_company_wiki`
-    applies; an error string in place three aborts the call.
-    """
-    user_id, workspace_id, thread_id, _ = _extract_run_identity(config)
-    if not user_id:
-        return "", "", "ERROR: user_id and workspace_id are required in RunnableConfig.", None
-    if allow_home_workspace and (not workspace_id or workspace_id.strip().lower() == "home"):
-        try:
-            workspace_id = await resolve_caller_home_workspace_id(user_id)
-        except Exception as exc:
-            detail = getattr(exc, "detail", None) or str(exc)
-            return user_id, "", f"ERROR: {detail}", None
-    if not workspace_id or workspace_id.strip().lower() == "home":
-        return user_id, "", "ERROR: user_id and workspace_id are required in RunnableConfig.", None
-    try:
-        await verify_workspace_access(workspace_id, user_id, owner_only=True)
-    except HTTPException as exc:
-        return user_id, workspace_id, f"ERROR: {exc.detail}", None
-    return user_id, workspace_id, thread_id, None
-
-
 async def _ingest_file_payload(
     filesystem_backend: Any, file_path: str
 ) -> tuple[dict[str, Any] | None, str, str | None]:
@@ -456,6 +427,19 @@ def build_ingest_research_tool(
     allow_home_workspace: bool = False,
 ) -> BaseTool:
     """Build `ingest_research`: route material to sales notes or the wiki by who speaks."""
+    from src.dalton.capabilities import CapabilityId, has_capability
+
+    enabled = [
+        speaker
+        for speaker, capability in (
+            ("sell_side", CapabilityId.SALES_NOTES),
+            ("expert_or_company", CapabilityId.COMPANY_WIKI),
+        )
+        if has_capability(capability)
+    ]
+    only_enabled = (
+        f"当前部署只能入库 speaker='{enabled[0]}' 的资料，其他资料不入库。" if len(enabled) == 1 else ""
+    )
 
     @tool("ingest_research")
     async def _ingest_research(
@@ -532,6 +516,11 @@ def build_ingest_research_tool(
         )
         if speaker not in ("sell_side", "expert_or_company"):
             return undecided
+        if only_enabled and speaker != enabled[0]:
+            return json.dumps(
+                {"ok": False, "status": "destination_disabled", "error": only_enabled},
+                ensure_ascii=False,
+            )
 
         workspace_id, _thread_id, id_err = await _ingest_workspace_identity(
             config, allow_home_workspace
@@ -709,6 +698,8 @@ def build_ingest_research_tool(
             return _duplicate_question("company-wiki", resp)
         return _render_ingest_receipt("company-wiki", resp, auto_ingest, effective_confirm)
 
+    if only_enabled:
+        _ingest_research.description = f"{only_enabled}\n{_ingest_research.description}"
     return _ingest_research
 
 

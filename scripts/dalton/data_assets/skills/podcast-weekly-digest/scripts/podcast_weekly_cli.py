@@ -213,16 +213,6 @@ def mmss(sec: float) -> str:
     return f"{sec // 60}:{sec % 60:02d}"
 
 
-def parse_ts(value) -> float:
-    if isinstance(value, (int, float)):
-        return float(value)
-    parts = [float(p) for p in str(value).strip().split(":")]
-    total = 0.0
-    for p in parts:
-        total = total * 60 + p
-    return total
-
-
 # ---------- 列节目 ----------
 
 def list_channel(handle: str, limit: int) -> list[dict]:

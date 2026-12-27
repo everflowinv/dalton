@@ -323,7 +323,7 @@ _UNATTENDED_ORIGINS: frozenset[str] = frozenset(
 )
 _UNATTENDED_QUERY_TYPES: frozenset[str] = frozenset({"system", "market_target", "wakeup"})
 UNATTENDED_CALENDAR_REFUSAL_MESSAGE = (
-    "个人日历只能在你本人的对话里使用，自动任务暂不支持。"
+    "个人日历只能在你本人的对话里使用，暂不支持自动化。"
 )
 
 
@@ -420,7 +420,7 @@ def _provider_not_ready_command(
         not bool((summary.get(p) or {}).get("credentials_ready")) for p in not_ready
     )
     if tracing_blocked:
-        msg = "当前部署开启了调用追踪，个人日历不可用。"
+        msg = "系统当前开启了运行追踪，个人日历暂不可用。"
     elif missing_creds:
         msg = format_provider_credentials_missing_guidance(names)
     else:
@@ -1365,7 +1365,7 @@ def create_calendar_tools(
         if is_langsmith_tracing_active():
             return _error_command(
                 "langsmith_tracing_incompatible",
-                "当前部署开启了调用追踪，个人日历不可用。",
+                "系统当前开启了运行追踪，个人日历暂不可用。",
                 tool_call_id,
             )
 

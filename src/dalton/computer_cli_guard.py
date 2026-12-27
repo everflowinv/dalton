@@ -51,8 +51,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_INVALID_COMPUTER_TOKEN_MESSAGE = "Invalid or expired computer token"
 COLLEAGUE_ACTIVE_TOKEN_PAUSED_MESSAGE = (
-    "当前电脑有同事任务正在运行，电脑命令行令牌已暂时停用；"
-    "请等待同事任务结束后再试（结束后将由下次回合或约 5 分钟巡检自动恢复）。"
+    "当前电脑有同事的任务正在运行，命令行已暂时停用。请等任务结束后再试（约 5 分钟内会自动恢复）。"
 )
 CHANNEL_BOUND_CLI_SEND_REFUSAL = (
     "不能通过电脑命令行向绑定了外部渠道的对话发送消息"

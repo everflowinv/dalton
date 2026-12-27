@@ -241,7 +241,7 @@ async def _demote_unservable(
 # model for a reviewer subagent whose bundled package declares
 # `cross_family_of: <subagent>`, based on that subagent's effective model, with
 # non-blocking single-family fallback picking another model from the same
-# family and noting "未能异族审查" for the verification ledger.
+# family and noting the fallback for the verification ledger.
 
 
 async def select_verified_model_reviewer_candidate(
@@ -260,7 +260,7 @@ async def select_verified_model_reviewer_candidate(
     Selection order:
     1. Verified-available candidates from a DIFFERENT model family (cross-family).
     2. Verified-available OTHER model from the SAME family (single-family fallback,
-       recording ``review_mode="same_family_fallback"`` and ``"未能异族审查"``).
+       recording ``review_mode="same_family_fallback"`` and a note).
     3. Any other verified-available model different from ``actual_modeling_model``.
     4. Only if no other model is available, fall back to ``actual_modeling_model``.
 
@@ -408,7 +408,7 @@ async def select_verified_model_reviewer_candidate(
 
     if review_mode != "cross_family":
         review_note = (
-            f"未能异族审查（建模模型 {actual_modeling_model} 与审查模型 {chosen} 属于同一家族或未能判定异族，已按单家族回退继续交付）"
+            f"没有可用的不同厂商模型，改用 {chosen} 复审。"
         )
 
     meta: dict[str, Any] = {

@@ -56,9 +56,9 @@ _PROVIDER_DISPLAY_LABELS: dict[str, str] = {
 }
 
 _REASON_FIXED_DESCRIPTIONS: dict[str, str] = {
-    "client_attestation_denied": "上游拒绝当前客户端凭据校验（HTTP 403）",
-    "tos_violation": "上游因违反服务条款停用该账号服务（HTTP 403）",
-    "capacity_exhausted_503": "上游模型服务持续无可用容量（HTTP 503）",
+    "client_attestation_denied": "模型服务商拒绝了当前的账号授权（HTTP 403）",
+    "tos_violation": "模型服务商因条款限制停用了该账号（HTTP 403）",
+    "capacity_exhausted_503": "模型服务商当前资源不足，暂时无法响应（HTTP 503）",
 }
 
 _MARK_OAUTH_BAN_SQL = """
@@ -285,7 +285,7 @@ def capacity_unavailable_redis_key(
 
 def _fixed_reason_description(reason_code: str) -> str:
     code = str(reason_code or "").strip()
-    return _REASON_FIXED_DESCRIPTIONS.get(code, "上游模型服务返回不可用错误")
+    return _REASON_FIXED_DESCRIPTIONS.get(code, "模型服务暂时不可用")
 
 
 async def record_account_ban(
@@ -515,22 +515,22 @@ def format_model_unavailable_detail(
 
     if kind == "account_ban":
         text = (
-            f"订阅凭据失效（HTTP 403）"
-            f"｜提供商：{prov_label}"
+            f"订阅授权失效（HTTP 403）"
+            f"｜服务商：{prov_label}"
             f"｜模型：{model_label}"
             f"｜原因码：{reason_label}"
             f"｜说明：{fixed_desc}"
-            f"｜处置：已将该凭据标记为需重新授权，请管理员前往「设置 → 模型服务」更换或重新连接账号。"
+            f"｜处理方式：已标记为需重新授权，请管理员前往「设置 → 模型服务」更换或重新连接账号。"
         )
     else:
         target_label = str(scope_target or "").strip() or capacity_scope_target(provider, model_label)[1]
         text = (
-            f"订阅模型持续无容量（HTTP 503）"
-            f"｜提供商：{prov_label}"
+            f"订阅模型暂时繁忙（HTTP 503）"
+            f"｜服务商：{prov_label}"
             f"｜模型：{model_label}（系列：{target_label}）"
             f"｜原因码：{reason_label}"
             f"｜说明：{fixed_desc}"
-            f"｜处置：已标记短时不可用（10 分钟后自动恢复），请观察上游容量恢复情况。"
+            f"｜处理方式：已暂停使用 10 分钟，之后会自动恢复。"
         )
     return text[:OPS_ALERT_DETAIL_MAX_CHARS]
 

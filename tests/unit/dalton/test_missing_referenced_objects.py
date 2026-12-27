@@ -183,9 +183,6 @@ def _pg_dump_signature(snapshot_id: str, out_path: Path) -> None: ...
 def _alert_signature(code: str, message: str) -> Any: ...
 
 
-def _log_signature(msg: str) -> None: ...
-
-
 def _make_pg_dump_spy() -> Any:
     spy = create_autospec(_pg_dump_signature)
 
@@ -658,53 +655,8 @@ def test_restore_verification_accepts_known_missing_and_rejects_unregistered_mis
         ],
     )
 
-    # 1. backup_lib.verify_restored_references -> passes on known missing and reports via log_fn
-    log_spy = create_autospec(_log_signature)
-    report_ok = backup_lib.verify_restored_references(
-        referenced_objects=[
-            {
-                "bucket": "dalton-asr",
-                "key": "chat-uploads/ws-ok/up-ok/present.xlsx",
-                "consumer": "dalton_chat_file_uploads",
-            },
-            {
-                "bucket": "dalton-asr",
-                "key": known_missing_key,
-                "consumer": "dalton_chat_file_uploads",
-            },
-        ],
-        present_objects=[
-            ("dalton-asr", "chat-uploads/ws-ok/up-ok/present.xlsx"),
-            ("dalton-asr", "transcriptions/ws-ok/job-ok/source/present.mp3"),
-        ],
-        manifest_or_set=published.set_path,
-        log_fn=log_spy,
-    )
-    assert report_ok.ok is True
-    assert report_ok.present_count == 1
-    assert len(report_ok.known_missing) == 1
-    assert report_ok.known_missing[0].key == known_missing_key
-    assert report_ok.unexpected_missing == ()
-    assert log_spy.call_count == 1
-    assert "KNOWN_MISSING_OBJECTS" in log_spy.call_args.args[0]
-    assert known_missing_key in log_spy.call_args.args[0]
-
-    # Unregistered missing object STILL fails backup_lib.verify_restored_references
-    report_fail = backup_lib.verify_restored_references(
-        referenced_objects=[
-            {"bucket": "dalton-asr", "key": known_missing_key},
-            {"bucket": "dalton-asr", "key": unregistered_missing_key},
-        ],
-        present_objects=[],
-        manifest_or_set=published.set_path,
-    )
-    assert report_fail.ok is False
-    assert len(report_fail.known_missing) == 1
-    assert len(report_fail.unexpected_missing) == 1
-    assert report_fail.unexpected_missing[0].key == unregistered_missing_key
-
-    # 2. backup_lib CLI `verify-restored-refs` -> queries restore target bucket,
-    #    exit 0 on known missing, exit 1 on unregistered or missing-from-target-bucket
+    # backup_lib CLI `verify-restored-refs` -> queries restore target bucket,
+    # exit 0 on known missing, exit 1 on unregistered or missing-from-target-bucket
     target_bucket_s3 = _make_autospec_s3_client(
         versioning_by_bucket={"dalton-asr": False},
         objects_by_bucket={

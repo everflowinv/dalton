@@ -658,7 +658,7 @@ async def test_subagent_dispatch_falls_back_when_primary_in_quota_cooldown(
         )
     msg = str(exc_info.value)
     assert "grok-4.7-oauth 的账户余额已用完" in msg
-    assert "已按回退链尝试" in msg
+    assert "已依次尝试备用模型" in msg
     assert reg_spy.call_count == 0
 
 

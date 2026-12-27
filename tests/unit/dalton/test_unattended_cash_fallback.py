@@ -892,11 +892,29 @@ async def test_daily_admin_notice_dedup_and_capability_gate():
         model_name="gpt-6-luna",
         task_label="美股盘前异动扫描",
     )
-    assert "【现金保底提醒】" in msg
+    assert "【按量计费提醒】" in msg
     assert "公司定时任务（美股盘前异动扫描）" in msg
     assert "GPT-6 Luna" in msg
     assert "$10.00" in msg
-    assert "仅提醒此 1 次" in msg
+    assert "同一位付费人今天只提醒一次" in msg
+    assert "订阅暂时用不了（额度用完或登录失效）" in msg
+
+    msg_quota = format_daily_admin_cash_fallback_notice(
+        subject_id=COMPANY_SYSTEM_USER_ID,
+        cap_usd=Decimal("10.00"),
+        model_name="gpt-6-luna",
+        task_label="美股盘前异动扫描",
+        notice_kind="subscription_quota_exhausted",
+    )
+    assert "订阅额度已用完" in msg_quota
+    msg_auth = format_daily_admin_cash_fallback_notice(
+        subject_id=COMPANY_SYSTEM_USER_ID,
+        cap_usd=Decimal("10.00"),
+        model_name="gpt-6-luna",
+        task_label="美股盘前异动扫描",
+        notice_kind="oauth_auth_unavailable",
+    )
+    assert "订阅登录已失效" in msg_auth
 
     # 1) Disabled CHANNEL_GATEWAY skips cleanly
     with patch(
@@ -1033,9 +1051,11 @@ async def test_execution_summary_first_line_includes_model_and_charge_usd(
 
     mock_charge.assert_awaited_once_with(run_id)
     expected_first = format_cash_fallback_summary_line(
-        charge_usd=Decimal("0.06"), model_name="gpt-6-luna"
+        charge_usd=Decimal("0.06"),
+        model_name="gpt-6-luna",
+        notice_kind="subscription_quota_exhausted",
     )
-    assert expected_first == "（注：订阅模型均在冷却，本次由按量模型 GPT-6 Luna 完成，花费 $0.06）"
+    assert expected_first == "（注：订阅额度已用完，本次改由按量模型 GPT-6 Luna 完成，花费 $0.06）"
     assert new_excerpt is not None and new_excerpt.startswith(f"{expected_first}\n")
     assert new_text is not None and new_text.startswith(f"{expected_first}\n\n")
 
@@ -1049,6 +1069,7 @@ async def test_execution_summary_first_line_includes_model_and_charge_usd(
             "original_model": "claude-opus-5-5-oauth",
             "fallback_model": "gpt-6-oauth",
             "notice": "claude-opus-5-5-oauth 已切到 gpt-6-oauth",
+            "notice_kind": "oauth_auth_unavailable",
         },
         "unattended_cash_fallback_model": "glm-5.3-flash",
     }
@@ -1077,6 +1098,7 @@ async def test_execution_summary_first_line_includes_model_and_charge_usd(
     assert sub_excerpt is not None
     assert "GLM-5.3 Flash" in sub_excerpt
     assert "gpt-6-oauth" not in sub_excerpt
+    assert "订阅登录已失效" not in sub_excerpt
     assert "$0.04" in sub_excerpt
 
     # Subagent-only cash fallback before metadata persistence: reads shared CreditLease.unattended_fallback_model

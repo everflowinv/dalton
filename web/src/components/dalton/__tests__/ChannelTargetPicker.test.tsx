@@ -261,10 +261,10 @@ describe('ChannelTargetPicker', () => {
     await screen.findByRole('checkbox', { name: /Eve tracking/ });
 
     // Secondary manual input starts collapsed when channel options exist
-    expect(screen.queryByLabelText('手动输入目标标识')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('手动输入目标 ID')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '手动输入目标' }));
-    const manualInput = screen.getByLabelText('手动输入目标标识');
+    const manualInput = screen.getByLabelText('手动输入目标 ID');
     fireEvent.change(manualInput, {
       target: { value: 'feishu:chat:oc_custom_1, feishu:user:ou_custom_2' },
     });
@@ -317,13 +317,13 @@ describe('ChannelTargetPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择目标/ }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('手动输入目标标识')).toBeInTheDocument();
+      expect(screen.getByLabelText('手动输入目标 ID')).toBeInTheDocument();
     });
     expect(h.fetchGroups).not.toHaveBeenCalled();
     expect(h.fetchBindings).not.toHaveBeenCalled();
     expect(screen.queryByText('飞书')).not.toBeInTheDocument();
 
-    const manualInput = screen.getByLabelText('手动输入目标标识');
+    const manualInput = screen.getByLabelText('手动输入目标 ID');
     fireEvent.change(manualInput, { target: { value: 'custom:room:42' } });
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
 
@@ -340,9 +340,9 @@ describe('ChannelTargetPicker', () => {
     await screen.findByRole('checkbox', { name: /Eve tracking/ });
 
     fireEvent.click(screen.getByRole('button', { name: '手动输入目标' }));
-    expect(screen.getByText('关闭弹层时会自动添加')).toBeInTheDocument();
+    expect(screen.getByText('关闭弹窗时会自动添加')).toBeInTheDocument();
 
-    const manualInput = screen.getByLabelText('手动输入目标标识');
+    const manualInput = screen.getByLabelText('手动输入目标 ID');
     fireEvent.change(manualInput, {
       target: { value: 'feishu:chat:oc_unclicked_1, feishu:user:ou_unclicked_2' },
     });
@@ -367,7 +367,7 @@ describe('ChannelTargetPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择目标/ }));
 
     expect(screen.getByText('正在加载可选目标…')).toBeInTheDocument();
-    const manualInput = screen.getByLabelText('手动输入目标标识');
+    const manualInput = screen.getByLabelText('手动输入目标 ID');
     fireEvent.change(manualInput, { target: { value: 'feishu:chat:oc_loading_1' } });
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
 
@@ -381,13 +381,13 @@ describe('ChannelTargetPicker', () => {
     renderWithProviders(<StatefulPicker onChangeSpy={onChangeSpy} />);
 
     fireEvent.click(screen.getByRole('button', { name: /选择目标/ }));
-    const manualInput = screen.getByLabelText('手动输入目标标识');
+    const manualInput = screen.getByLabelText('手动输入目标 ID');
     fireEvent.change(manualInput, { target: { value: 'feishu:user:ou_partial' } });
 
     resolveGroups({ ok: true, groups: [{ chat_id: 'oc_eve_1', name: 'Eve tracking' }] });
     await screen.findByRole('checkbox', { name: /Eve tracking/ });
 
-    expect(screen.getByLabelText('手动输入目标标识')).toHaveValue('feishu:user:ou_partial');
+    expect(screen.getByLabelText('手动输入目标 ID')).toHaveValue('feishu:user:ou_partial');
   });
 
   it('portals the target picker popover outside an overflow-hidden container and closes on Escape', async () => {
@@ -568,9 +568,9 @@ describe('ReportProfileFields with ChannelTargetPicker', () => {
     fireEvent.click(textTrigger);
 
     // Failure alert mode switches to custom and selects ops group
-    expect(screen.queryByRole('group', { name: '失败告警目标' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '失败提醒目标' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('失败提醒方式'), { target: { value: 'custom' } });
-    const failureGroup = screen.getByRole('group', { name: '失败告警目标' });
+    const failureGroup = screen.getByRole('group', { name: '失败提醒目标' });
     fireEvent.click(within(failureGroup).getByRole('button', { name: /选择目标/ }));
     fireEvent.click(await screen.findByRole('checkbox', { name: /运维告警群/ }));
 
@@ -764,7 +764,7 @@ describe('ReportProfileFields with ChannelTargetPicker', () => {
 
     fireEvent.change(profileSelect, { target: { value: 'general-card-report' } });
     expect(snapshotsOn[snapshotsOn.length - 1]?.profile).toBe('general-card-report');
-    expect(screen.getByText(/卡片发给报告卡片目标/)).toBeInTheDocument();
+    expect(screen.getByText(/适用于常规自动化，报告以飞书卡片发送，请至少选择一个飞书接收对象/)).toBeInTheDocument();
 
     // English locale shows General Card Report option
     await i18n.changeLanguage('en-US');

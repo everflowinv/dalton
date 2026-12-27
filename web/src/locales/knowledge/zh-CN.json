@@ -77,7 +77,7 @@
     "policyOrganization": "你的组织不允许你发布到组织知识库。",
     "policyDeployment": "此部署不允许发布到组织知识库。",
     "forbiddenUpdate": "只有发布人或管理员可以更新、撤下这个条目。",
-    "ownerOrCreatorOnly": "只有工作区主人或对话发起人可以把这段对话发布到知识库。",
+    "ownerOrCreatorOnly": "只有工作区所有者或对话发起人可以把这段对话发布到知识库。",
     "sourceMoved": "发布来源已被移动或替换。请关闭后重新发布更新。",
     "sourceMovedTo": "发布来源已移动到 {{path}}。请关闭后从新位置重新发布更新。",
     "exists": "知识库里已有同名条目。请改名后再发布。",

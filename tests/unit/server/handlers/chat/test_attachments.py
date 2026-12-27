@@ -82,7 +82,10 @@ async def test_a_saved_pdf_is_a_note_with_its_page_count():
     assert words == "look"
 
 
-@pytest.mark.parametrize("data", [_pdf(2, password="secret"), "data:application/pdf;base64,JVBERi0xLjQKbm90"])
+# DALTON-HOOK(dependency-security): pypdf 7 stamps a random id into each file, so the case is named, not its bytes
+@pytest.mark.parametrize(
+    "data", [_pdf(2, password="secret"), "data:application/pdf;base64,JVBERi0xLjQKbm90"], ids=["encrypted", "broken"]
+)
 async def test_a_pdf_whose_pages_cannot_be_counted_is_noted_without_them(data):
     note, _ = _texts(await _attach([("locked.pdf", data)], _session()))
 

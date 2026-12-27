@@ -12,7 +12,8 @@ export interface WatchlistViewPresetsMenuProps {
   onSelectView: (view: WatchlistViewPreset) => void;
   onCreateView: (name: string) => Promise<boolean>;
   onUpdateActiveView: () => Promise<void>;
-  onDeleteView: (view: WatchlistViewPreset) => Promise<void>;
+  onDeleteView: (view: WatchlistViewPreset) => void | Promise<void>;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 export function WatchlistViewPresetsMenu({
@@ -23,17 +24,28 @@ export function WatchlistViewPresetsMenu({
   onCreateView,
   onUpdateActiveView,
   onDeleteView,
+  triggerRef: externalTriggerRef,
 }: WatchlistViewPresetsMenuProps): React.ReactElement {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [draftName, setDraftName] = useState('');
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localTriggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTriggerRef ?? localTriggerRef;
   const pickedViewRef = useRef(false);
+  const deletingViewRef = useRef(false);
 
   // Inside the phone More menu, picking a preset hands focus back to this
   // button so the next key press starts from here, unless another control
   // (the Columns panel opened during the exit animation) already holds it.
+  // When closing to open the delete confirmation dialog, skip autofocus so
+  // the dialog owns focus.
   const handleCloseAutoFocus = (event: Event) => {
+    const deleting = deletingViewRef.current;
+    deletingViewRef.current = false;
+    if (deleting) {
+      event.preventDefault();
+      return;
+    }
     const picked = pickedViewRef.current;
     pickedViewRef.current = false;
     const trigger = triggerRef.current;
@@ -123,7 +135,7 @@ export function WatchlistViewPresetsMenu({
                 return (
                   <div
                     key={view.view_id}
-                    className="flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs hover:bg-(--color-bg-hover)"
+                    className="flex items-center justify-between gap-2 px-1.5 rounded text-xs hover:bg-(--color-bg-hover)"
                   >
                     <button
                       type="button"
@@ -133,7 +145,7 @@ export function WatchlistViewPresetsMenu({
                         onSelectView(view);
                         setOpen(false);
                       }}
-                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                      className="flex items-center gap-1.5 min-w-0 min-h-9 md:min-h-7 py-1 flex-1 text-left"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
                       {/* DALTON-HOOK(ui-contrast): use --color-accent-primary instead of --color-accent-light for higher contrast on the light theme */}
@@ -148,12 +160,14 @@ export function WatchlistViewPresetsMenu({
                       aria-label={t('marketView:watchlist.presets.deleteAria', { name: view.name })}
                       onClick={(e) => {
                         e.stopPropagation();
+                        deletingViewRef.current = true;
+                        setOpen(false);
                         void onDeleteView(view);
                       }}
-                      className="p-0.5 rounded opacity-60 hover:opacity-100 disabled:opacity-30 shrink-0"
+                      className="inline-flex h-9 w-9 md:h-7 md:w-7 shrink-0 items-center justify-center rounded opacity-60 hover:opacity-100 hover:bg-(--color-bg-hover) disabled:opacity-30"
                       style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5 md:h-3 md:w-3" />
                     </button>
                   </div>
                 );

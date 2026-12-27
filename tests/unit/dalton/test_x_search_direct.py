@@ -316,7 +316,7 @@ async def test_rate_limit_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None
     client = DirectXSearchClient(token=TOKEN, transport=httpx.MockTransport(handler))
     content, artifact = await build_direct_x_search_tool(client=client).coroutine(query="NVDA")
     assert artifact["code"] == "PROVIDER_RATE_LIMITED"
-    assert "限流" in content
+    assert "请求过于频繁" in content
     assert "slow" not in content
     assert cache.sets == []
 

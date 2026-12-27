@@ -290,12 +290,6 @@ async def _grant_admin_for_user_id_with_state(user_id: str) -> tuple[str, bool]:
             return uid, True
 
 
-async def grant_admin_for_user_id(user_id: str) -> str:
-    """Grant ``admin`` role in ``dalton_user_roles`` (or stage in ``dalton_pending_roles_by_uuid`` if unseen)."""
-    resolved_uid, _pending = await _grant_admin_for_user_id_with_state(user_id)
-    return resolved_uid
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.dalton.auth.cli",

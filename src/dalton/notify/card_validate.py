@@ -1248,7 +1248,7 @@ def format_feishu_rejection_reason(
         except Exception:
             # Never let error-text cleanup stop the owner alert.
             fallback = ""
-        return f"飞书返回: {fallback}" if fallback else "飞书拒收（错误原文无法解析）"
+        return f"飞书返回: {fallback}" if fallback else "飞书拒收了这条消息（无法识别具体原因）"
 
 
 def log_feishu_card_rejection(

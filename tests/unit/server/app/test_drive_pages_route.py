@@ -116,7 +116,8 @@ async def test_a_page_comes_with_the_bridge_asked_for(client, monkeypatch, injec
     head = resp.content.index(b"<head>")
     assert head < resp.content.index(bridge.script) < resp.content.index(b"<title>")
     # The framed copy is a different document from the bytes as they are.
-    assert resp.headers["etag"] == f'"{SHA}.{bridge.digest}"' and "vary" not in resp.headers
+    # DALTON-HOOK(dependency-security): Starlette 1.7+ CORS adds "Origin" to every Vary
+    assert resp.headers["etag"] == f'"{SHA}.{bridge.digest}"' and resp.headers["vary"] == "Origin"
     asked.assert_awaited_once_with("grant", "Q3/page.html", 3)
     kept = {**FRAME, "If-None-Match": resp.headers["etag"]}
     again = await client.get(PAGE_URL, params={"inject": inject}, headers=kept)
@@ -129,7 +130,9 @@ async def test_a_page_another_frames_takes_the_nested_bridge_and_a_fetch_of_it_n
     fetched = await client.get(PAGE_URL, headers={**FRAME, "Sec-Fetch-Dest": "empty"})
     assert bridge_for("nested").script in framed.content and fetched.content == PAGE
     # One address, two bodies: neither may stand for the other in a cache.
-    assert framed.headers["vary"] == fetched.headers["vary"] == "Sec-Fetch-Dest"
+    # DALTON-HOOK(dependency-security): Starlette 1.7+ CORS adds "Origin" to every Vary
+    for resp in (framed, fetched):
+        assert sorted(resp.headers["vary"].split(", ")) == ["Origin", "Sec-Fetch-Dest"]
 
 
 @pytest.mark.parametrize("content_type", ["text/plain", "application/xhtml+xml"])

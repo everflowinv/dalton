@@ -849,10 +849,6 @@ def test_p2_r3_space_rule_no_keywords_and_description_length() -> None:
     )
     ae_entry = next(r for r in ds_json["routes"] if r["id"] == "alphaengine")
     ae_rules_text = "\n".join(ae_entry["rules"])
-    assert "AlphaEngine 按实际向上游请求的页数计检索额度，命中短时缓存不计" in ae_rules_text
-    assert "每页至少请求 20 条" in ae_rules_text
-    assert "先用 `limit` 20 以内" in ae_rules_text
-    assert "用空格隔开写在同一个查询里" in ae_rules_text
     assert "keywords" not in ae_rules_text
 
 

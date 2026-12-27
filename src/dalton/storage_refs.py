@@ -4051,13 +4051,6 @@ def _index_manifest_objects_with_duplicates(
     return indexed, duplicates
 
 
-def _index_manifest_objects(
-    manifest_objects: Mapping[tuple[str, str], Mapping[str, Any]] | Sequence[Mapping[str, Any]],
-) -> dict[tuple[str, str], Mapping[str, Any]]:
-    indexed, _dups = _index_manifest_objects_with_duplicates(manifest_objects)
-    return indexed
-
-
 def _read_asr_archive_json(
     archive_members: Mapping[str, bytes] | None,
     asr_dir: Path | None,

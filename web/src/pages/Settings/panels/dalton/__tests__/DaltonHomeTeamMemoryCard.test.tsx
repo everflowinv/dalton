@@ -6,14 +6,14 @@ import { ApiError } from '@/api/client';
 import { queryKeys } from '@/lib/queryKeys';
 import {
   DaltonHomeTeamMemoryCard,
-  type UserTeamMemorySettings,
+  type DaltonUserSettingsResponse,
 } from '../DaltonHomeTeamMemoryCard';
 
 const h = vi.hoisted(() => ({
-  get: vi.fn<() => Promise<{ data: UserTeamMemorySettings }>>(),
+  get: vi.fn<() => Promise<{ data: DaltonUserSettingsResponse }>>(),
   put: vi.fn<
     (url: string, body: { home_team_memory_enabled: boolean }) => Promise<{
-      data: UserTeamMemorySettings;
+      data: DaltonUserSettingsResponse;
     }>
   >(),
   revalidate: vi.fn(async () => undefined),
@@ -266,7 +266,7 @@ describe('DaltonHomeTeamMemoryCard', () => {
     );
     expect(screen.queryByTestId('dalton-home-team-memory-error')).toBeNull();
     expect(
-      client.getQueryData<UserTeamMemorySettings>(queryKeys.dalton.userSettings())
+      client.getQueryData<DaltonUserSettingsResponse>(queryKeys.dalton.userSettings())
         ?.home_team_memory_enabled,
     ).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.dalton.capabilities() });

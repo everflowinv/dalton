@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { Columns3, RotateCcw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -17,6 +17,7 @@ interface WatchlistColumnPickerProps {
   onChange: (next: WatchlistAnyColumnKey[]) => void;
   customColumns?: readonly WatchlistCustomColumn[];
   onDeleteCustomColumn?: (col: WatchlistCustomColumn) => void;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 const COLUMN_LABEL_KEYS: Record<WatchlistColumnKey, string> = {
@@ -46,8 +47,13 @@ export function WatchlistColumnPicker({
   onChange,
   customColumns = [],
   onDeleteCustomColumn,
+  triggerRef: externalTriggerRef,
 }: WatchlistColumnPickerProps): React.ReactElement {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const localTriggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTriggerRef ?? localTriggerRef;
+  const deletingColumnRef = useRef(false);
 
   const visibleSet = new Set<string>(visibleColumns);
 
@@ -70,9 +76,10 @@ export function WatchlistColumnPicker({
   };
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           aria-label={t('marketView:watchlist.columnPicker')}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors hover:bg-(--color-bg-hover)"
@@ -91,6 +98,11 @@ export function WatchlistColumnPicker({
         align="end"
         sideOffset={6}
         collisionPadding={8}
+        onCloseAutoFocus={(event) => {
+          const deleting = deletingColumnRef.current;
+          deletingColumnRef.current = false;
+          if (deleting) event.preventDefault();
+        }}
         aria-label={t('marketView:watchlist.columnPickerTitle')}
         className="w-60 max-w-[calc(100vw-16px)] max-h-(--radix-popover-content-available-height) flex flex-col rounded-lg p-2.5 shadow-lg"
         style={{
@@ -150,20 +162,32 @@ export function WatchlistColumnPicker({
                   return (
                     <div
                       key={key}
-                      className="flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs hover:bg-(--color-bg-hover)"
+                      className="flex items-start justify-between gap-2 px-1.5 rounded text-xs hover:bg-(--color-bg-hover)"
                     >
                       <label
                         title={col.description || col.label}
-                        className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
+                        className={`flex gap-2 min-w-0 min-h-9 md:min-h-7 py-1.5 flex-1 cursor-pointer ${
+                          col.description ? 'items-start' : 'items-center'
+                        }`}
                         style={{ color: 'var(--color-text-primary)' }}
                       >
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleColumn(key)}
-                          className="rounded shrink-0"
+                          className={`rounded shrink-0 ${col.description ? 'mt-0.5' : ''}`}
                         />
-                        <span className="truncate">{col.label}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{col.label}</span>
+                          {col.description && (
+                            <span
+                              className="block text-[11px] leading-snug whitespace-normal break-words"
+                              style={{ color: 'var(--color-text-tertiary)' }}
+                            >
+                              {col.description}
+                            </span>
+                          )}
+                        </span>
                       </label>
                       {onDeleteCustomColumn && (
                         <button
@@ -171,12 +195,14 @@ export function WatchlistColumnPicker({
                           aria-label={t('marketView:watchlist.customColumns.deleteAria', { label: col.label })}
                           onClick={(e) => {
                             e.stopPropagation();
+                            deletingColumnRef.current = true;
+                            setOpen(false);
                             onDeleteCustomColumn(col);
                           }}
-                          className="p-0.5 rounded opacity-60 hover:opacity-100 shrink-0"
+                          className="inline-flex h-9 w-9 md:h-7 md:w-7 shrink-0 items-center justify-center rounded opacity-60 hover:opacity-100 hover:bg-(--color-bg-hover)"
                           style={{ color: 'var(--color-text-tertiary)' }}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5 md:h-3 md:w-3" />
                         </button>
                       )}
                     </div>

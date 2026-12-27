@@ -15,14 +15,6 @@ from src.dalton.tools.knowledge_tools import create_knowledge_tools
 SERVICE_PY = (
     Path(__file__).resolve().parents[3] / "src" / "dalton" / "knowledge" / "service.py"
 )
-SKILL_MD = (
-    Path(__file__).resolve().parents[3]
-    / "plugins"
-    / "dalton"
-    / "skills"
-    / "dalton-knowledge"
-    / "SKILL.md"
-)
 
 
 def test_knowledge_update_docstring_points_to_knowledge_read() -> None:
@@ -48,7 +40,6 @@ def test_version_conflict_remedy_points_to_knowledge_read() -> None:
         assert "latest_version_no" in remedy
 
 
-def test_skill_md_takes_base_version_from_knowledge_read() -> None:
-    text = SKILL_MD.read_text(encoding="utf-8")
-    assert "取返回的 `latest_version_no` 作为 `base_version`" in text
-    assert "调用前先读 `data/<doc>.json`" not in text
+def test_skill_md_does_not_take_base_version_from_the_data_file() -> None:
+    skill_md = SERVICE_PY.parents[3] / "plugins/dalton/skills/dalton-knowledge/SKILL.md"
+    assert "调用前先读 `data/<doc>.json`" not in skill_md.read_text(encoding="utf-8")

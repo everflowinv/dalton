@@ -155,7 +155,8 @@ async def bot_options(user_id: Reader) -> BotOptionsOut:
             BotProfileOption(
                 name=p.name,
                 tool_words=list(agent_profiles.tool_words(p.name)),
-                switches=list(agent_profiles.switches(p.name)),
+                # DALTON-HOOK(hide-trading): brokerage connections are disabled, so offer no switch for them
+                switches=[s for s in agent_profiles.switches(p.name) if s != "brokerages"],
             )
             for p in agent_profiles.profiles()
         ],

@@ -323,8 +323,8 @@
     "executing": "运行中"
   },
   "discarded": {
-    "output_cap": "工具调用未执行：回复超出输出上限被截断",
-    "malformed_call": "工具调用未执行：调用格式错误",
-    "interrupted": "工具调用未执行：模型输出中断"
+    "output_cap": "操作未执行：模型回复过长被截断",
+    "malformed_call": "操作未执行：模型输出格式有误",
+    "interrupted": "操作未执行：模型输出意外中断"
   }
 }

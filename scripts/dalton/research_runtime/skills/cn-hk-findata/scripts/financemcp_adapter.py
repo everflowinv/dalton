@@ -511,10 +511,6 @@ def _build_resolver_map(question: str, ticker: str | None) -> dict:
     }
 
 
-def _resolve_placeholders(args_template: dict, question: str, ticker: str | None) -> dict:
-    return _apply_resolver_map(args_template, _build_resolver_map(question, ticker))
-
-
 def _apply_resolver_map(args_template: dict, resolver_map: dict) -> dict:
     resolved = {}
     for k, v in args_template.items():
@@ -736,19 +732,6 @@ def _score_intent(entry: dict, question: str) -> int:
             score += 1
 
     return score
-
-
-def _match_intent(question: str) -> tuple[dict | None, int]:
-    """Return best matching registry entry and its score."""
-    registry = _load_registry()
-    best = None
-    best_score = 0
-    for entry in registry:
-        s = _score_intent(entry, question)
-        if s > best_score:
-            best_score = s
-            best = entry
-    return best, best_score
 
 
 def _match_multi_intents(question: str, min_score: int = 3, max_intents: int = 4,

@@ -58,11 +58,11 @@ OVERLAY_SCRIPT = (
 )
 WS = "/Users/everflow/.openclaw/workspace"
 RUN_ID = "11111111-1111-4111-8111-111111111111"
-V_DM = "user:1134818575211839498"
-ASIA = "chat:oc_a6b59323f034cb246c80e1b3684e71d1"
-DISCORD_DM = "discord:user:1134818575211839498"
-FEISHU_DM = "feishu:user:ou_75b483fb76c31370c715e3a3df1e0a61"
-FEISHU_CHAT = "feishu:chat:oc_a6b59323f034cb246c80e1b3684e71d1"
+V_DM = "user:100000000000000001"
+ASIA = "chat:oc_00000000000000000000000000000002"
+DISCORD_DM = "discord:user:100000000000000001"
+FEISHU_DM = "feishu:user:ou_00000000000000000000000000000001"
+FEISHU_CHAT = "feishu:chat:oc_00000000000000000000000000000002"
 ATTACHMENT_TEXT = "📎 e-watch 全文（含未触发清单与口径）"
 A_SHARE_FAIL = "底部放量监控：腾讯行情已连续约 16 分钟取不到数据，这段时间的放量没法提醒，恢复后自动继续。\n"
 
@@ -610,7 +610,7 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
     assert canonical_route_target("discord", V_DM) == DISCORD_DM
     assert canonical_route_target("feishu", FEISHU_DM.removeprefix("feishu:")) == FEISHU_DM
     assert canonical_route_target("feishu", ASIA) == FEISHU_CHAT
-    assert canonical_route_target("feishu", "oc_a6b59323f034cb246c80e1b3684e71d1") == FEISHU_CHAT
+    assert canonical_route_target("feishu", "oc_00000000000000000000000000000002") == FEISHU_CHAT
 
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
     monkeypatch.setenv("DALTON_PM_USER_IDS", "pm-batch4")
@@ -670,14 +670,14 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
         }
 
     rows["run"] = _succeeded("e-watch-intraday")
-    rows["binding"] = {"platform_user_id": "1134818575211839498"}
+    rows["binding"] = {"platform_user_id": "100000000000000001"}
     eligible.return_value = (True, None, [DISCORD_DM])
     allowed = await _authorize(cursor, DISCORD_DM)
     assert allowed.allowed is True
     assert allowed.target_kind == "dm"
     assert allowed.platform == "discord"
     assert allowed.canonical_target_address == "discord:@me"
-    assert allowed.recipient_id == "1134818575211839498"
+    assert allowed.recipient_id == "100000000000000001"
     assert any("FROM dalton_channel_identities" in sql and "user_id = %s" in sql for sql in seen_sql)
     assert verify.call_args_list == []
 
@@ -691,7 +691,7 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
 
     seen_sql.clear()
     eligible.return_value = (True, None, ["discord:user:1"])
-    rows["binding"] = {"platform_user_id": "1134818575211839498"}
+    rows["binding"] = {"platform_user_id": "100000000000000001"}
     unrouted = await _authorize(cursor, DISCORD_DM)
     assert unrouted.allowed is False
     assert unrouted.deny_code == "target_not_routed"
@@ -704,7 +704,7 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
     assert unlinked.deny_code == "not_linked"
 
     rows["run"] = _succeeded("a-share-bottom-volume-watch")
-    rows["binding"] = {"platform_user_id": "ou_75b483fb76c31370c715e3a3df1e0a61"}
+    rows["binding"] = {"platform_user_id": "ou_00000000000000000000000000000001"}
     rows["other"] = None
     eligible.return_value = (True, None, [FEISHU_DM])
     personal.reset_mock()
@@ -713,7 +713,7 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
     assert feishu.target_kind == "dm"
     assert feishu.platform == "feishu"
     assert feishu.canonical_target_address == "feishu:@me"
-    assert feishu.recipient_id == "ou_75b483fb76c31370c715e3a3df1e0a61"
+    assert feishu.recipient_id == "ou_00000000000000000000000000000001"
     assert personal.call_count == 0
 
     rows["binding"] = {"platform_user_id": "ou_dalton_app_bound"}
@@ -740,7 +740,7 @@ async def test_personal_targets_use_the_binding_check(monkeypatch: pytest.Monkey
     assert group.deny_code == "not_allowed"
     assert verify.call_count == 1
     assert verify.call_args.kwargs["platform"] == "feishu"
-    assert verify.call_args.kwargs["chat_address"] == "feishu:oc_a6b59323f034cb246c80e1b3684e71d1"
+    assert verify.call_args.kwargs["chat_address"] == "feishu:oc_00000000000000000000000000000002"
 
 
 def _child_env(workspace: Path, staging: Path, job_key: str) -> dict[str, str]:
@@ -903,7 +903,7 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
     from src.dalton.data_jobs.container_runner import build_path_map
     from src.dalton.data_jobs.notification_payloads import safe_channel_mirror_decl
 
-    discord_channel = "discord:channel:1480405100672581875"
+    discord_channel = "discord:channel:300000000000000001"
     mirror_decl = safe_channel_mirror_decl("us-etf-monthly-flows")
     assert mirror_decl is not None
     snapshot_rel = mirror_decl.snapshot
@@ -989,7 +989,7 @@ async def test_discord_copy_exemption_covers_only_snapshotted_discord_targets(
     assert (await _authorize_target(FEISHU_CHAT)).deny_code == "target_not_routed"
 
     # A snapshot with no targets wins over a writeback record listing an extra Discord channel.
-    extra_channel = "discord:channel:1480405100672581999"
+    extra_channel = "discord:channel:300000000000000099"
     snapshot.write_text(
         json.dumps({"skipped": False, "messages": ["副本正文"], "targets": [], "images": []}),
         encoding="utf-8",
@@ -1028,7 +1028,7 @@ async def test_channel_mirror_continues_after_team_channel_removed(
     mirror_decl = safe_channel_mirror_decl("us-etf-monthly-flows")
     assert mirror_decl is not None
     snapshot_rel = mirror_decl.snapshot
-    channel_id = "1481256083589697566"
+    channel_id = "100000000000000003"
     discord_target = f"discord:channel:{channel_id}"
 
     monkeypatch.setenv("DALTON_AUTH_MODE", "supabase")
@@ -1146,7 +1146,7 @@ async def test_load_authorized_artifact_falls_back_to_channel_mirror_plan(
             {
                 "skipped": False,
                 "messages": ["ETF 镜像正文"],
-                "targets": [f"{mirror_decl.channel}:channel:1480405100672581875"],
+                "targets": [f"{mirror_decl.channel}:channel:300000000000000001"],
                 "images": [
                     {
                         "rel": chart_rel,

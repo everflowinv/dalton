@@ -27,7 +27,6 @@ from psycopg.errors import UndefinedTable
 from psycopg.rows import dict_row
 
 from src.dalton.capabilities import is_bundled_plugin_enabled_by_capability
-from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
 
@@ -128,64 +127,6 @@ async def read_account_disables_atomic(
     reenabled = frozenset(r["name"] for r in rows if r["kind"] == "override")
     effective_bundles = expand_effective_disabled_bundles(raw_bundles, reenabled)
     return servers, effective_bundles
-
-
-async def list_reenabled_bundles(
-    user_id: str,
-    *,
-    conn: Any = None,
-) -> frozenset[str]:
-    """Return bundle names explicitly re-enabled by ``user_id`` in ``dalton_plugin_disable_overrides``.
-
-    Treats a missing table (``UndefinedTable``) as no re-enable overrides; other
-    database errors propagate.
-    """
-    async with get_db_connection(conn) as db:
-        try:
-            async with db.transaction():
-                async with db.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(
-                        "SELECT bundle_name FROM dalton_plugin_disable_overrides WHERE user_id = %s",
-                        (user_id,),
-                    )
-                    rows = await cur.fetchall()
-        except UndefinedTable:
-            logger.warning(
-                "[plugin_disable_overrides] table dalton_plugin_disable_overrides is "
-                "missing; treating re-enable overrides as empty"
-            )
-            return frozenset()
-    return frozenset(
-        str(r["bundle_name"])
-        for r in rows
-        if isinstance(r, Mapping) and r.get("bundle_name")
-    )
-
-
-async def resolve_effective_disabled_bundles(
-    user_id: str,
-    raw_bundles: frozenset[str],
-    *,
-    conn: Any = None,
-) -> frozenset[str]:
-    """Expand ``raw_bundles`` with legacy split inheritance minus explicit d045 overrides.
-
-    Fast-paths without touching ``dalton_plugin_disable_overrides`` whenever
-    ``raw_bundles`` contains no legacy split parent (or every affected child is
-    already explicitly disabled).
-    """
-    if not (raw_bundles & _ALL_LEGACY_SPLIT_PARENTS):
-        return raw_bundles
-
-    needs_override_lookup = any(
-        child not in raw_bundles and any(parent in raw_bundles for parent in parents)
-        for child, parents in LEGACY_BUNDLE_SPLIT_PARENTS.items()
-    )
-    if not needs_override_lookup:
-        return raw_bundles
-
-    reenabled = await list_reenabled_bundles(user_id, conn=conn)
-    return expand_effective_disabled_bundles(raw_bundles, reenabled)
 
 
 async def acquire_bundle_toggle_lock_in_tx(

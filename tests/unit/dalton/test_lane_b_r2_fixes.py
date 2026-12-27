@@ -652,7 +652,7 @@ class TestFmpQuotaClassification:
 
         response = await md_app.get_analyst_data("NVDA", USER_ID, grade_limit=5)
         assert response.grades == []
-        assert "FMP 当日额度已用完" in (response.gradesNote or "")
+        assert "今日 FMP 额度已用完" in (response.gradesNote or "")
 
 
 # ---------------------------------------------------------------------------

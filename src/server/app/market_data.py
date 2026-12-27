@@ -797,7 +797,7 @@ async def get_analyst_data(
                 logger.warning("Grade records unavailable for %s: FMP quota exhausted", symbol_upper)
                 return (
                     [],
-                    f"逐条评级记录暂不可用：FMP 当日额度已用完（{exc}）；一致预期价格目标仍来自 yfinance/FMP。",
+                    f"暂无法获取逐条评级记录：今日 FMP 额度已用完（{exc}）；一致预期目标价仍来自 yfinance/FMP。",
                     "unavailable",
                     None,
                     None,
@@ -806,7 +806,7 @@ async def get_analyst_data(
                 logger.warning("Failed to fetch grades for %s", symbol_upper, exc_info=True)
                 return (
                     [],
-                    "逐条评级记录暂不可用（FMP 评级接口失败）；yfinance 只有一致预期计数，没有逐条评级。",
+                    "暂无法获取逐条评级记录（FMP 数据获取失败）；yfinance 仅提供汇总人数，不含逐条记录。",
                     "unavailable",
                     None,
                     None,
@@ -856,7 +856,7 @@ async def get_analyst_data(
                 ))
         # DALTON-HOOK(market-data-fallback): state why the grade list is empty.
         if not grades and grades_note is None:
-            grades_note = "没有取到逐条评级记录（FMP 返回为空）；yfinance 只有一致预期计数，没有逐条评级。"
+            grades_note = "暂无逐条评级记录；yfinance 仅提供汇总人数，不含逐条记录。"
 
         response = AnalystDataResponse(
             symbol=_requested(symbol),

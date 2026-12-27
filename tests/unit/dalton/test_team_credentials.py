@@ -1877,7 +1877,7 @@ async def test_all_oauth_and_key_write_entrypoints_reject_non_admin_and_external
             with pytest.raises(HTTPException) as exc_info:
                 await call()
             assert exc_info.value.status_code == 403
-            assert exc_info.value.detail == "团队共用凭据只能由管理员设置"
+            assert exc_info.value.detail == "团队共用连接只能由管理员设置。"
 
         # Loopback Google callback in team scope also refuses non-admin without touching Redis or DB
         reader = asyncio.StreamReader()

@@ -2,7 +2,6 @@
 
 from src.dalton.workflows.contracts import (
     ContractError,
-    check_draft_path,
     list_skill_contracts,
     list_workflow_contracts,
     load_contract,
@@ -18,7 +17,6 @@ from src.dalton.workflows.contracts import (
 
 __all__ = [
     "ContractError",
-    "check_draft_path",
     "list_skill_contracts",
     "list_workflow_contracts",
     "load_contract",

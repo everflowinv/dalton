@@ -545,17 +545,6 @@ def _extract_visitor_required_references(
     return resolved_refs, escaped_refs
 
 
-def _extract_required_local_references(path: str, raw_bytes: bytes) -> list[str]:
-    """Extract required local relative references (JS, CSS, page assets) loaded by ``path``.
-
-    Uses upstream ``file_references`` + ``resolve_ref`` filtered strictly to required load
-    reasons (``REASON_PAGE``, ``REASON_STYLE``), ignoring external URLs, origin-root paths,
-    and optional hyperlinks/script guesses.
-    """
-    resolved, _escaped = _extract_visitor_required_references(path, path, raw_bytes)
-    return resolved
-
-
 def _build_internal_monitor_asgi_app() -> Any:
     """Return the loaded production FastAPI app when available, else a minimal app with monitors router."""
     setup_mod = sys.modules.get("src.server.app.setup")

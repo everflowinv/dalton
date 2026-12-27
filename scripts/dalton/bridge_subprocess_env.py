@@ -244,7 +244,6 @@ ARCHIVE_DB_OPTIONAL_KEYS: tuple[str, ...] = ("DB_SSLMODE",)
 
 ARCHIVE_OWNER_REQUIRED_KEYS: tuple[str, ...] = (
     "AUTH_USER_ID",
-    "DALTON_ENABLED",
 )
 ARCHIVE_OWNER_OPTIONAL_MODE_KEYS: tuple[str, ...] = (
     "HOST_MODE",
@@ -275,11 +274,6 @@ XAI_OAUTH_ALLOWED_ENV_KEYS: frozenset[str] = frozenset(
     {
         "DALTON_XAI_OAUTH_CLIENT_ID",
         "DALTON_XAI_GROK_CLIENT_VERSION",
-    }
-)
-XAI_OAUTH_REQUIRED_ENV_KEYS: frozenset[str] = frozenset(
-    {
-        "DALTON_XAI_OAUTH_CLIENT_ID",
     }
 )
 
@@ -329,12 +323,6 @@ def _is_stripped_credential_key(key: str) -> bool:
         or upper in ASR_STORAGE_ENV_KEYS
         or any(upper.startswith(prefix) for prefix in STRIPPED_CREDENTIAL_ENV_PREFIXES)
     )
-
-
-def has_asr_credentials_in_env(env: Mapping[str, str] | None = None) -> bool:
-    """Return True if `env` contains any stripped ASR, TOS, Feishu, gateway, or broker key."""
-    src = env if env is not None else os.environ
-    return any(_is_stripped_credential_key(k) for k in src)
 
 
 def strip_asr_credentials_from_env(
@@ -622,92 +610,6 @@ def _load_catalog_maps(
                     model_to_provider[str(m_key)] = m_cfg["provider"].strip()
 
     return model_to_provider, provider_info, all_provider_env_keys
-
-
-def _infer_provider_from_model_name(model: str) -> str | None:
-    m = model.strip()
-    if not m:
-        return None
-    lower = m.lower()
-    if lower == "grok-oauth" or (lower.startswith("grok-") and lower.endswith("-oauth")):
-        return "xai-oauth"
-    if lower.endswith("-oauth"):
-        if lower.startswith("muse-"):
-            return "muse-oauth"
-        if lower.startswith("gemini-") or lower.startswith("gpt-oss-"):
-            return "antigravity-oauth"
-        if lower.startswith("claude-") and any(
-            lower.endswith(sfx) for sfx in ("-low-oauth", "-medium-oauth", "-high-oauth")
-        ):
-            return "antigravity-oauth"
-        if lower.startswith("claude-"):
-            return "claude-oauth"
-        if lower.startswith("gpt-"):
-            return "codex-oauth"
-        return "oauth"
-    if lower.startswith("deepseek-"):
-        return "deepseek"
-    if lower.startswith("gemini-"):
-        return "gemini"
-    if lower.startswith("grok-"):
-        return "xai"
-    if lower.startswith("claude-"):
-        return "anthropic"
-    if lower.startswith("gpt-"):
-        return "openai"
-    if lower.startswith("glm-") and lower.endswith("-plan"):
-        return "z-ai-cn-coding"
-    if lower.startswith("glm-") and lower.endswith("-cn"):
-        return "z-ai-cn"
-    if lower.startswith("glm-"):
-        return "z-ai"
-    if lower.startswith("qwen") and lower.endswith("-intl"):
-        return "dashscope-intl"
-    if lower.startswith("qwen"):
-        return "dashscope"
-    if lower.startswith("kimi-") and lower.endswith("-coding"):
-        return "moonshot-coding"
-    if lower.startswith("kimi-"):
-        return "moonshot"
-    if lower.startswith("minimax-"):
-        return "minimax"
-    return None
-
-
-def resolve_provider_env_keys_for_models(
-    models: Iterable[str | None],
-    *,
-    repo_root: Path | None = None,
-) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
-    """Resolve `(allowed_provider_keys, conditionally_required_keys, all_known_provider_keys)` for `models`."""
-    model_to_provider, provider_info, all_provider_keys = _load_catalog_maps(repo_root)
-    allowed: set[str] = set()
-    required: set[str] = set()
-
-    for raw_model in models:
-        m = str(raw_model or "").strip()
-        if not m:
-            continue
-        provider = model_to_provider.get(m) or _infer_provider_from_model_name(m)
-        if not provider:
-            continue
-        if provider == "xai-oauth":
-            allowed.update(XAI_OAUTH_ALLOWED_ENV_KEYS)
-            required.update(XAI_OAUTH_REQUIRED_ENV_KEYS)
-            continue
-        if provider.endswith("-oauth") or provider == "oauth":
-            continue
-        p_meta = provider_info.get(provider) or {}
-        env_key = p_meta.get("env_key")
-        if (
-            isinstance(env_key, str)
-            and env_key
-            and not _is_stripped_credential_key(env_key)
-            and env_key not in BRIDGE_TOKEN_ENV_KEYS
-        ):
-            allowed.add(env_key)
-
-    return frozenset(allowed), frozenset(required), frozenset(all_provider_keys)
 
 
 def _merge_no_proxy(existing: str | None) -> str:

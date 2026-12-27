@@ -1718,67 +1718,6 @@ class AlphaEngineSearchCache:
             date_to=date_to,
         )
 
-    def record_doc_read_sync(self, doc_id: str) -> bool:
-        """Record a successful `get_document` read; return True if this is the first open."""
-        clean_id = str(doc_id or "").strip()
-        if not clean_id:
-            return True
-        self._begin_write_thread()
-        try:
-            with self._lock:
-                self._assert_lock_held("record_doc_read_sync")
-                if self._sealed:
-                    raise AlphaEngineCacheSealedError("AlphaEngineSearchCache is sealed for handoff")
-                conn: sqlite3.Connection | None = None
-                try:
-                    conn = self._open_conn()
-                    now = self._now_fn()
-                    conn.execute("BEGIN IMMEDIATE")
-                    try:
-                        row = conn.execute(
-                            "SELECT first_read_at FROM ae_read_docs WHERE doc_id = ?",
-                            (clean_id,),
-                        ).fetchone()
-                        if row is None:
-                            conn.execute(
-                                """
-                                INSERT INTO ae_read_docs (doc_id, first_read_at, last_read_at, read_count)
-                                VALUES (?, ?, ?, 1)
-                                """,
-                                (clean_id, now, now),
-                            )
-                            is_first = True
-                        else:
-                            conn.execute(
-                                """
-                                UPDATE ae_read_docs
-                                SET last_read_at = ?, read_count = read_count + 1
-                                WHERE doc_id = ?
-                                """,
-                                (now, clean_id),
-                            )
-                            is_first = False
-                        conn.execute("COMMIT")
-                    except Exception:
-                        conn.execute("ROLLBACK")
-                        raise
-                    self._chmod_secure()
-                    return is_first
-                except (sqlite3.Error, OSError, ValueError) as exc:
-                    self._warn_degraded("record_doc_read", exc)
-                    return True
-                finally:
-                    if conn is not None:
-                        try:
-                            conn.close()
-                        except sqlite3.Error:
-                            pass
-        finally:
-            self._end_write_thread()
-
-    async def record_doc_read(self, doc_id: str) -> bool:
-        return await self._run_in_write_thread(self.record_doc_read_sync, doc_id)
-
     def try_consume_user_search_quota_sync(
         self,
         user_id: str,
@@ -2200,9 +2139,6 @@ class AlphaEngineSearchCache:
         finally:
             self._end_write_thread()
 
-    async def sync_usage_ledger_on_startup(self, usage_file: Path | str | None) -> dict[str, Any]:
-        return await asyncio.to_thread(self.sync_usage_ledger_on_startup_sync, usage_file)
-
     def record_doc_read_and_publish_sync(
         self,
         doc_id: str,
@@ -2539,13 +2475,6 @@ class AlphaEngineSearchCache:
                             pass
         finally:
             self._end_write_thread()
-
-    async def wal_recover_and_check(self, *, include_quick_check: bool = True) -> dict[str, Any]:
-        return await asyncio.to_thread(
-            self.wal_recover_and_check_sync,
-            include_quick_check=include_quick_check,
-        )
-
 
 class AlphaEngineSearchCircuitBreaker:
     """In-process circuit breaker for AlphaEngine search (`search_library` / `transcript`).
@@ -3414,42 +3343,6 @@ class AlphaEngineCompanySearchTracker:
             advice_kind=advice_kind,
         )
 
-    def record_and_check(
-        self,
-        *,
-        caller_identity: dict[str, Any] | None,
-        query: Any,
-        keywords: Any = None,
-        ticker: Any = "",
-        raw_query: Any = _UNSET,
-        operation: str = "search_library",
-        has_cursor: bool = False,
-        ok: bool = True,
-        result_count: int | None = None,
-        returned_docs: list[dict[str, str]] | None = None,
-        is_personal: bool = False,
-        record_docs: bool = True,
-        mode: str = "fetch",
-    ) -> tuple[list[str], str | None]:
-        """Record search and return `(companies, advice_or_none)`."""
-        res = self.record_and_evaluate(
-            caller_identity=caller_identity,
-            query=query,
-            keywords=keywords,
-            ticker=ticker,
-            raw_query=raw_query,
-            operation=operation,
-            has_cursor=has_cursor,
-            ok=ok,
-            result_count=result_count,
-            returned_docs=returned_docs,
-            is_personal=is_personal,
-            record_docs=record_docs,
-            mode=mode,
-        )
-        return res.companies, res.advice
-
-
 # ---------------------------------------------------------------------------
 # Team-scope search query & params text logger (0600, 7-day daily rotation)
 # ---------------------------------------------------------------------------
@@ -3484,15 +3377,6 @@ class AlphaEngineTeamQueryLogger:
         self._lock = threading.Lock()
         self._write_threads_lock = threading.Lock()
         self._active_write_threads: int = 0
-
-    def set_write_guards(
-        self,
-        *,
-        lock_check_fn: Callable[[], bool] | None = None,
-        sealed_check_fn: Callable[[], bool] | None = None,
-    ) -> None:
-        self._lock_check_fn = lock_check_fn
-        self._sealed_check_fn = sealed_check_fn
 
     def _can_write_locked(self) -> bool:
         if self._lock_check_fn is not None and not bool(self._lock_check_fn()):

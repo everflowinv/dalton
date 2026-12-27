@@ -585,7 +585,7 @@ export function MonitorViewer({ slug, publicMode = false }: MonitorViewerProps):
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1 whitespace-normal break-words leading-relaxed">
             {t('monitors:recentPublishIssue', {
-              defaultValue: '最近一次更新未生效，当前展示上一可用版本',
+              defaultValue: '最近一次更新未生效，当前显示的是之前的正常版本',
             })}
           </span>
         </div>

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { isNumberedListing, listingName } from './listingName';
+import { isNumberedListing, listingName, listingVenue } from './listingName';
 import { quoteKey, quoteQueryOptions } from '@/lib/quotes';
 
 /** The line naming what the agent watches, a numbered listing by its company's name once its quote is cached. */
@@ -16,7 +16,15 @@ function NamedWatching({ symbols }: { symbols: readonly string[] }): ReactElemen
   const queryClient = useQueryClient();
   const names = useQueries({
     queries: symbols.map((symbol) => ({ ...quoteQueryOptions(queryClient, quoteKey(symbol)), enabled: false })),
-    combine: (rows) => symbols.map((symbol, i) => listingName(symbol, rows[i]?.data) ?? symbol).join(', '),
+    combine: (rows) =>
+      symbols
+        .map((symbol, i) => {
+          const name = listingName(symbol, rows[i]?.data);
+          if (!name) return symbol;
+          const venue = listingVenue(symbol);
+          return venue ? `${name} ${venue}` : name;
+        })
+        .join(', '),
   });
   return <>{t('chatView:chat.marketWatch.watching', { symbols: names })}</>;
 }

@@ -116,6 +116,6 @@ describe('BrandMark, EverflowMark & favicon switching', () => {
       </ThemeProvider>,
     );
 
-    expect(link.getAttribute('href')).toBe('/everflow/favicon-dark.svg');
+    expect(link.getAttribute('href')).toBe('/everflow/favicon.svg');
   });
 });

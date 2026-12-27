@@ -26,6 +26,7 @@ import {
 import { createdThreadIdForTuning, createdThreadIdFromSend, type CreatedThreadTuning } from '@/lib/dalton/threadTuningDalton';
 // DALTON-HOOK(model-picker-races): resolve live composer tuning/Antigravity variant on queued sends and sanitize Antigravity effort via useCapabilities()
 import { useDaltonQueuedSendTuning } from '@/lib/dalton/threadModelDalton';
+import { daltonResumeRefusal, isCatalogRouteChanged } from '@/lib/dalton/resumeRefusal'; // DALTON-HOOK(team-model-catalog)
 // DALTON-HOOK(watchlist): live watchlist tool result callback type for MarketView chat integration
 import type { WatchlistChatToolEvent } from '@/lib/dalton/watchlistEvents';
 import { queryKeys } from '@/lib/queryKeys';
@@ -35,7 +36,8 @@ import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { getIsMobileSnapshot } from '@/hooks/useIsMobile';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useUser } from '@/hooks/useUser';
-import { sendChatMessageStream, sendRetryStream, getWorkflowStatus, getHandoffLiveness, sendHitlResponse, fetchThreadTurns, cancelWorkflow } from '../utils/api';
+import { sendChatMessageStream, sendRetryStream, getWorkflowStatus, sendHitlResponse, fetchThreadTurns, cancelWorkflow } from '../utils/api';
+import { getHandoffLiveness } from '../utils/api'; // DALTON-HOOK(antigravity-series): HITL resume liveness probe
 import { readWorkflowStatus } from '../utils/primedStatus';
 import { useLocalRunPublisher } from '@/lib/threadLifecycle/useLocalRunPublisher';
 import { subscribeThreadCompactions } from '@/lib/threadLifecycle/feedClient';
@@ -67,15 +69,18 @@ import { bumpThreadNavOrder } from './navOrderFreeze';
 import { invalidateNewWorkspace } from './workspaceRowActions';
 import { ensureThreadId } from '../session/threadCreation';
 export { removeStoredThreadId } from './utils/threadStorage';
+import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
 // DALTON-HOOK(chat-large-upload): normalize server-verified and caller-owned steer attachments
-import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage, mergeAcceptedAttachments, normalizeAttachments } from './utils/messageHelpers';
-import { inlinePicturesOf, namesStagedFiles, needsOwnTurn, sentFilesOf, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
+import { mergeAcceptedAttachments, normalizeAttachments } from './utils/messageHelpers';
+import { inlinePicturesOf, namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
+import { sentFilesOf } from '../utils/fileUpload'; // DALTON-HOOK(chat-large-upload): restore files shown on returned steers
 import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
-import type { ComposerDraft, HeldFile, ReturnedDraft } from '@/components/ui/chat-input.types';
+import type { ComposerDraft, ReturnedDraft } from '@/components/ui/chat-input.types';
+import type { HeldFile } from '@/components/ui/chat-input.types'; // DALTON-HOOK(chat-large-upload): files carried by returned steers
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
 import { onSideChatAccepted, returnedSideDrafts, rewindShared, undoReturnedShares } from './utils/sideChatBookmarks';
 import { createRequestKeyTracker, sendFingerprint, sharedSideIds, type SendOutcome } from './utils/requestKey';
@@ -99,8 +104,9 @@ import type {
   ModelStatus, FallbackSuggestion, TurnStatus,
 } from '../session/types';
 import { NO_TURN_STATUS } from '../session/types';
+import { createAnswerBoard } from '../session/interrupts/answerBoard';
 // DALTON-HOOK(cos-settings-tools): import failProposalsScopeChanged for terminal 409 scope_changed card settlement
-import { createAnswerBoard, failProposalsScopeChanged } from '../session/interrupts/answerBoard';
+import { failProposalsScopeChanged } from '../session/interrupts/answerBoard';
 import { createPauseSlot } from '../session/interrupts/pauseSlot';
 import { useInterruptAnswers } from '../session/interrupts/useInterruptAnswers';
 export type { ModelStatus, FallbackSuggestion, TurnStatus } from '../session/types';
@@ -3920,7 +3926,9 @@ export function useChatMessages(
       const errObj = err as Record<string, unknown>;
       const quotaAnswer = errObj.status === 429
         || (errObj.status === 503 && (errObj.errorInfo as { type?: unknown } | undefined)?.type !== 'oauth_refresh_unavailable');
-      if (quotaAnswer && packTurnRefusal(err, t) === null) {
+      // DALTON-HOOK(team-model-catalog): let Dalton resume refusals bypass the 503 quota path
+      const daltonResume = daltonResumeRefusal(errObj.errorInfo as Record<string, unknown> | undefined, t);
+      if (quotaAnswer && packTurnRefusal(err, t) === null && daltonResume === null) {
         // Only a 429 carries `rateLimitInfo`; the transport routes every other
         // structured detail into `errorInfo`. Reading just the first left a 503
         // with an empty object, which loses the outage copy and — because the
@@ -3934,13 +3942,8 @@ export function useChatMessages(
           updateMessage(prev, assistantMessageId, (msg) => finalizeAssistantMessage(msg, wasInterruptedRef.current ? 'paused' : 'completed'))
         );
       } else {
-        // DALTON-HOOK(team-model-catalog): on catalog_route_changed, surface the notice banner,
-        // clear the stale HITL pause card (pauseGone = true), and settle the empty assistant bubble
-        // so the composer unlocks for the user to send a fresh message.
-        const errInfo = errObj.errorInfo as { type?: unknown; code?: unknown } | undefined;
-        const isCatalogRouteChanged =
-          errInfo?.type === 'catalog_route_changed' || errInfo?.code === 'catalog_route_changed';
-        if (isCatalogRouteChanged) {
+        // DALTON-HOOK(team-model-catalog): catalog_route_changed clears the pause card and settles unadmitted
+        if (isCatalogRouteChanged(errObj.errorInfo as Record<string, unknown> | undefined)) {
           pauseGone = true;
           const { banner } = meetRefusal(err);
           if (banner !== null) setMessageError(banner);
@@ -3955,8 +3958,10 @@ export function useChatMessages(
           const { banner } = meetRefusal(err);
           if (banner !== null) setMessageError(banner);
           setMessages((prev) =>
-            updateMessage(prev, assistantMessageId, (msg) =>
-              failAssistantMessage(msg, { message: t('chatView:chat.resumeFailedRetry') }))
+            updateMessage(prev, assistantMessageId, (msg) => {
+              const failed = failAssistantMessage(msg, { message: t('chatView:chat.resumeFailedRetry') });
+              return daltonResume ? { ...failed, unadmitted: true } : failed; // DALTON-HOOK(team-model-catalog)
+            })
           );
         }
       }
@@ -4505,14 +4510,8 @@ export function useChatMessages(
         return;
       }
       admission?.unadmit();
-      // DALTON-HOOK(team-model-catalog): on catalog_route_changed (e.g. /retry after catalog mutation),
-      // surface the notice banner and settle the empty bubble without stacking a generic retry fault.
-      const ckptErrInfo = (err as Record<string, unknown>)?.errorInfo as
-        | { type?: unknown; code?: unknown }
-        | undefined;
-      const isCatalogRouteChanged =
-        ckptErrInfo?.type === 'catalog_route_changed' ||
-        ckptErrInfo?.code === 'catalog_route_changed';
+      // DALTON-HOOK(team-model-catalog): settle catalog_route_changed empty bubble without a generic retry fault
+      const routeChanged = isCatalogRouteChanged((err as Record<string, unknown>)?.errorInfo as Record<string, unknown> | undefined);
       const { banner, answered } = meetRefusal(err);
       if (plainSend && sendUserId !== null && request.sideDraftKey && admission?.unstarted() && (answered || isClientError(err))) {
         ended = { refused: banner };
@@ -4521,7 +4520,7 @@ export function useChatMessages(
       // A resend's comments wait with the reason, as its first send's did.
       ended = { refused: banner };
       if (banner !== null) setMessageError(banner);
-      if (isCatalogRouteChanged) {
+      if (routeChanged) {
         setMessages((prev) =>
           updateMessage(prev, assistantMessageId, (msg) => ({
             ...finalizeAssistantMessage(msg, 'completed'),

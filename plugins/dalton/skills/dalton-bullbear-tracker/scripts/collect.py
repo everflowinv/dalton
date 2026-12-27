@@ -1770,12 +1770,6 @@ def _read_bullbear_last_run_with_source(paths: dict[str, Path]) -> tuple[dict[st
     return {}, False
 
 
-def _read_bullbear_last_run(paths: dict[str, Path]) -> dict[str, Any]:
-    """优先读独立进度文件 bullbear_last_run.json；首次运行兼容旧 last_run.json。"""
-    data, _from_legacy = _read_bullbear_last_run_with_source(paths)
-    return data
-
-
 def _has_any_bullbear_ae_state(last_run: Any) -> bool:
     if not isinstance(last_run, dict):
         return False
@@ -1925,8 +1919,6 @@ def _earnings_calendar_enabled(cfg: dict[str, Any]) -> bool:
     if isinstance(sources, dict):
         return sources.get("earnings_calendar") is True
     return False
-
-
 
 
 def _alphaengine_capability_enabled(cfg: dict[str, Any] | None = None) -> bool:

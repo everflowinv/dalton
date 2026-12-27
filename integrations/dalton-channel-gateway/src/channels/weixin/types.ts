@@ -299,9 +299,3 @@ export interface WeixinQrPublicResult {
   need_rescan?: boolean;
   message?: string;
 }
-
-export interface WeixinQrInternalConfirmedResult extends WeixinQrPublicResult {
-  bot_token?: string;
-  base_url?: string;
-  bot_generation?: number;
-}

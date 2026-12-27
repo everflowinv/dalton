@@ -112,19 +112,3 @@ export function makeCreditSupplementSteerKey(
 ): string {
   return uuidv5(DALTON_CHANNEL_NAMESPACE, `${platform}:${messageId}:steer:${runId}`);
 }
-
-/**
- * Compute deterministic `external_thread_id` (§3.1 / §3.3):
- * `uuidv5(DALTON_CHANNEL_NAMESPACE, "${platform}:${scope_key}:${dalton_user_id}:gen:${generation}")`
- */
-export function makeExternalThreadId(
-  platform: string,
-  scopeKey: string,
-  daltonUserId: string,
-  generation: number,
-): string {
-  return uuidv5(
-    DALTON_CHANNEL_NAMESPACE,
-    `${platform}:${scopeKey}:${daltonUserId}:gen:${generation}`,
-  );
-}

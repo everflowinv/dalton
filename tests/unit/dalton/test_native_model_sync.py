@@ -1624,7 +1624,7 @@ async def test_native_model_retire_reference_failure_is_sanitized(monkeypatch, t
     assert detail["source"] == "automations"
     # Fixed sentence plus the source name — nothing of the exception itself.
     assert secret not in str(detail)
-    assert "引用检查失败（automations）" in detail["message"]
+    assert "无法检查模型是否仍在使用（automations）" in detail["message"]
     assert "exploded" not in str(detail)
 
     recorded_error = next(

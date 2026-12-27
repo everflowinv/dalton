@@ -464,46 +464,6 @@ async def reopen_terminal_cleanup(upload_id: str) -> dict[str, Any] | None:
             return await cur.fetchone()
 
 
-async def mark_used(
-    upload_id: str,
-    *,
-    user_id: str,
-    workspace_id: str,
-    now: datetime | None = None,
-) -> dict[str, Any] | None:
-    """Stamp ``used_at`` and clear ``expires_at`` so an accepted upload stays durable for workspace life."""
-    now_expr = "COALESCE(%(now)s::timestamptz, NOW())"
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                UPDATE dalton_chat_file_uploads AS u
-                SET used_at = COALESCE(u.used_at, {now_expr}),
-                    expires_at = NULL,
-                    pending_claims = {_pruned_claims_sql("u", now_expr=now_expr)},
-                    updated_at = {now_expr}
-                WHERE u.upload_id = %(upload_id)s
-                  AND u.user_id = %(user_id)s
-                  AND u.workspace_id = %(workspace_id)s
-                  AND u.state = 'ready'
-                  AND u.cleaned_at IS NULL
-                  AND (
-                      u.used_at IS NOT NULL
-                      OR (u.expires_at IS NOT NULL AND u.expires_at > {now_expr})
-                      OR {_live_provisional_sql("u", now_expr)}
-                  )
-                RETURNING {_U_COLUMNS}
-                """,
-                {
-                    "now": now,
-                    "upload_id": upload_id,
-                    "user_id": user_id,
-                    "workspace_id": workspace_id,
-                },
-            )
-            return await cur.fetchone()
-
-
 async def claim_provisional_batch(
     upload_ids: Sequence[str],
     *,

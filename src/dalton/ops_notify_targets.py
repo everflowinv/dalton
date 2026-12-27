@@ -638,7 +638,7 @@ async def send_ops_notify_target_test(
             "target": cleaned,
             "message_id": None,
             "error_code": "gateway_unconfigured",
-            "detail": "渠道网关未配置。",
+            "detail": "消息服务尚未配置。",
         }
 
     url = f"{base_url}/internal/ops-alerts/test"
@@ -662,7 +662,7 @@ async def send_ops_notify_target_test(
             "target": cleaned,
             "message_id": None,
             "error_code": "gateway_unreachable",
-            "detail": "无法连接渠道网关，请确认网关服务运行正常。",
+            "detail": "无法连接消息服务，请检查服务是否正常运行。",
         }
 
     try:

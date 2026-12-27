@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Calendar, Check, ShieldAlert, X } from 'lucide-react';
+import type { TFunction } from 'i18next';
+import { CheckboxChoice } from '@/components/ui/choice';
 import type { ElicitationResponseEntry } from '@/types/api';
 import type { ToolApprovalState } from '@/types/chat';
 import type { ToolApprovalDecisionExtra } from '../../session/interrupts/answerBoard';
@@ -17,6 +20,8 @@ interface PersonalIntegrationApprovalCardProps {
 function parseUnconfirmedWriteNotice(
   toolResultContent: unknown,
   resultLost: boolean | undefined,
+  t: TFunction,
+  isChinese: boolean,
 ): string | null {
   if (toolResultContent !== undefined && toolResultContent !== null) {
     let parsed: Record<string, unknown> | null = null;
@@ -33,13 +38,20 @@ function parseUnconfirmedWriteNotice(
       parsed = toolResultContent as Record<string, unknown>;
     }
     if (parsed && parsed.error === 'write_result_unconfirmed') {
-      return typeof parsed.message === 'string' && parsed.message.trim()
-        ? parsed.message.trim()
-        : '日程写入请求已发出但结果未确认，请前往你的日历中核对确认，避免重复操作。';
+      if (isChinese && typeof parsed.message === 'string' && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+      if (parsed.status === 'event_created_attendees_unconfirmed') {
+        const eventId = typeof parsed.event_id === 'string' ? parsed.event_id.trim() : '';
+        return eventId
+          ? t('dalton:personalIntegrationApproval.unconfirmedAttendeesWithId', { eventId })
+          : t('dalton:personalIntegrationApproval.unconfirmedAttendees');
+      }
+      return t('dalton:personalIntegrationApproval.unconfirmedWriteResult');
     }
   }
   if (resultLost) {
-    return '日程写入请求已发出但未收到确认结果，请前往你的日历中核对确认，避免重复操作。';
+    return t('dalton:personalIntegrationApproval.unconfirmedWriteLost');
   }
   return null;
 }
@@ -132,14 +144,24 @@ function extractEventBound(
   return null;
 }
 
-const ACTION_TITLES: Record<string, string> = {
-  dalton_calendar_create_event: '确认新建个人日程',
-  dalton_calendar_update_event: '确认修改个人日程',
-  dalton_calendar_delete_event: '确认删除个人日程',
-  dalton_google_mcp_elicitation: 'Google 日历安全确认',
-  dalton_mail_create_draft: '确认保存邮件草稿',
-  dalton_mail_send: '确认发送个人邮件',
-};
+function getActionTitle(actionType: string, t: TFunction): string {
+  switch (actionType) {
+    case 'dalton_calendar_create_event':
+      return t('dalton:personalIntegrationApproval.titles.createEvent');
+    case 'dalton_calendar_update_event':
+      return t('dalton:personalIntegrationApproval.titles.updateEvent');
+    case 'dalton_calendar_delete_event':
+      return t('dalton:personalIntegrationApproval.titles.deleteEvent');
+    case 'dalton_google_mcp_elicitation':
+      return t('dalton:personalIntegrationApproval.titles.elicitation');
+    case 'dalton_mail_create_draft':
+      return t('dalton:personalIntegrationApproval.titles.mailCreateDraft');
+    case 'dalton_mail_send':
+      return t('dalton:personalIntegrationApproval.titles.mailSend');
+    default:
+      return t('dalton:personalIntegrationApproval.titles.default');
+  }
+}
 
 export function PersonalIntegrationApprovalCard({
   data,
@@ -148,8 +170,11 @@ export function PersonalIntegrationApprovalCard({
   resultLost,
   toolResultContent,
 }: PersonalIntegrationApprovalCardProps): React.ReactElement {
+  const { t, i18n } = useTranslation();
+  const isChinese = (i18n.resolvedLanguage ?? i18n.language ?? '').toLowerCase().startsWith('zh');
   const actionType = data.actionType || data.toolName;
   const isElicitation = actionType === 'dalton_google_mcp_elicitation';
+  const isCalendarAction = actionType.startsWith('dalton_calendar_') || isElicitation;
   const requiresSecondConfirm = Boolean(data.requiresSecondConfirm);
   const canAct = !!onApprove || !!onReject;
   const isApproved = data.status === 'approved';
@@ -168,11 +193,15 @@ export function PersonalIntegrationApprovalCard({
 
   const args = data.args || {};
   const providerLabel =
-    typeof args.provider_label === 'string'
-      ? args.provider_label
-      : args.provider === 'feishu'
-        ? '飞书日历'
-        : 'Google 日历';
+    isCalendarAction && args.provider === 'feishu'
+      ? t('dalton:personalIntegrationApproval.provider.feishu')
+      : isCalendarAction && args.provider === 'google'
+        ? t('dalton:personalIntegrationApproval.provider.google')
+        : typeof args.provider_label === 'string'
+          ? args.provider_label
+          : args.provider === 'feishu'
+            ? t('dalton:personalIntegrationApproval.provider.feishu')
+            : t('dalton:personalIntegrationApproval.provider.google');
   const externalAttendees = Array.isArray(args.external_attendees)
     ? args.external_attendees.filter((a): a is string => typeof a === 'string')
     : [];
@@ -231,31 +260,37 @@ export function PersonalIntegrationApprovalCard({
       : typeof normalizedPayload?.useDefaultReminders === 'boolean'
         ? normalizedPayload.useDefaultReminders
         : null;
+  const listSeparator = t('dalton:personalIntegrationApproval.listSeparator');
   const reminderLabel = useMemo(() => {
     if (remindersArray !== null) {
       if (remindersArray.length === 0) {
-        return '移除全部提醒';
+        return t('dalton:personalIntegrationApproval.reminderRemoveAll');
       }
       return remindersArray
         .map((r) => {
           const obj = r && typeof r === 'object' ? (r as Record<string, unknown>) : {};
-          const method = obj.method === 'email' ? '邮件' : '';
-          return `${method}提前 ${String(obj.minutes ?? 10)} 分钟`;
+          const minutes = String(obj.minutes ?? 10);
+          return obj.method === 'email'
+            ? t('dalton:personalIntegrationApproval.reminderEmailMinutesBefore', { minutes })
+            : t('dalton:personalIntegrationApproval.reminderMinutesBefore', { minutes });
         })
-        .join('、');
+        .join(listSeparator);
     }
     if (useDefaultReminders === true) {
-      return '使用日历默认提醒';
+      return t('dalton:personalIntegrationApproval.reminderDefaultOn');
     }
     if (useDefaultReminders === false) {
-      return '关闭默认提醒（不提醒）';
+      return t('dalton:personalIntegrationApproval.reminderDefaultOff');
     }
     return null;
-  }, [remindersArray, useDefaultReminders]);
+  }, [remindersArray, useDefaultReminders, listSeparator, t]);
 
   const unconfirmedWriteNotice = useMemo(
-    () => (isApproved && !isElicitation ? parseUnconfirmedWriteNotice(toolResultContent, resultLost) : null),
-    [isApproved, isElicitation, toolResultContent, resultLost],
+    () =>
+      isApproved && !isElicitation
+        ? parseUnconfirmedWriteNotice(toolResultContent, resultLost, t, isChinese)
+        : null,
+    [isApproved, isElicitation, toolResultContent, resultLost, t, isChinese],
   );
 
   const hasAttendeesChange =
@@ -295,7 +330,7 @@ export function PersonalIntegrationApprovalCard({
       ? args.attendees_cleared
       : targetAttendees.length === 0);
 
-  const title = ACTION_TITLES[actionType] || '确认个人日历操作';
+  const title = getActionTitle(actionType, t);
   const recurrenceRules = Array.isArray(args.recurrence)
     ? args.recurrence.filter((r): r is string => typeof r === 'string' && r.length > 0)
     : [];
@@ -303,12 +338,12 @@ export function PersonalIntegrationApprovalCard({
   const recurrenceScopeLabel =
     args.recurrence_scope === 'series'
       ? isDelete
-        ? '这是重复日程：将删除整个系列'
-        : '这是重复日程：将修改整个系列'
+        ? t('dalton:personalIntegrationApproval.recurrenceScope.seriesDelete')
+        : t('dalton:personalIntegrationApproval.recurrenceScope.seriesUpdate')
       : args.recurrence_scope === 'instance'
         ? isDelete
-          ? '这是重复日程中的一次：仅删除这一次'
-          : '这是重复日程中的一次：仅修改这一次'
+          ? t('dalton:personalIntegrationApproval.recurrenceScope.instanceDelete')
+          : t('dalton:personalIntegrationApproval.recurrenceScope.instanceUpdate')
         : null;
 
   const handleApproveStandard = () => {
@@ -446,12 +481,19 @@ export function PersonalIntegrationApprovalCard({
       style={{ border: '1px solid var(--color-border-muted)' }}
     >
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-(--color-text-secondary)">
-        <span>平台：{providerLabel}</span>
+        <span>{t('dalton:personalIntegrationApproval.fieldPlatform', { provider: providerLabel })}</span>
         {typeof args.calendar_id === 'string' && (
-          <span>日历：{args.calendar_id === 'primary' ? '主日历' : args.calendar_id}</span>
+          <span>
+            {t('dalton:personalIntegrationApproval.fieldCalendar', {
+              calendar:
+                args.calendar_id === 'primary'
+                  ? t('dalton:personalIntegrationApproval.primaryCalendar')
+                  : args.calendar_id,
+            })}
+          </span>
         )}
         {typeof args.account_email === 'string' && args.account_email && (
-          <span>账号：{args.account_email}</span>
+          <span>{t('dalton:personalIntegrationApproval.fieldAccount', { email: args.account_email })}</span>
         )}
       </div>
       {typeof args.summary === 'string' && args.summary && (
@@ -462,7 +504,9 @@ export function PersonalIntegrationApprovalCard({
           data-testid="calendar-approval-time"
           className="text-(--color-text-secondary)"
         >
-          {actionType === 'dalton_calendar_delete_event' ? '原时间：' : '时间：'}
+          {actionType === 'dalton_calendar_delete_event'
+            ? t('dalton:personalIntegrationApproval.fieldOriginalTime')
+            : t('dalton:personalIntegrationApproval.fieldTime')}
           {String(displayStart || '')} → {String(displayEnd || '')}
           {typeof args.timezone === 'string' ? ` (${args.timezone})` : ''}
         </div>
@@ -473,7 +517,13 @@ export function PersonalIntegrationApprovalCard({
           className="rounded-md p-2 bg-(--color-warning-soft) text-(--color-text-primary) space-y-0.5"
         >
           <div className="font-medium">{recurrenceScopeLabel}</div>
-          {recurrenceRules.length > 0 && <div>重复规则：{recurrenceRules.join('；')}</div>}
+          {recurrenceRules.length > 0 && (
+            <div>
+              {t('dalton:personalIntegrationApproval.fieldRecurrenceRules', {
+                rules: recurrenceRules.join(t('dalton:personalIntegrationApproval.semicolonSeparator')),
+              })}
+            </div>
+          )}
         </div>
       )}
       {hasLocationChange && !(isDelete && !locationValue) && (
@@ -481,7 +531,12 @@ export function PersonalIntegrationApprovalCard({
           data-testid="calendar-approval-location"
           className="text-(--color-text-secondary)"
         >
-          地点：{locationValue.length > 0 ? locationValue : '（清空地点）'}
+          {t('dalton:personalIntegrationApproval.fieldLocation', {
+            location:
+              locationValue.length > 0
+                ? locationValue
+                : t('dalton:personalIntegrationApproval.clearLocation'),
+          })}
         </div>
       )}
       {hasDescriptionChange && !(isDelete && !descriptionValue) && (
@@ -489,7 +544,12 @@ export function PersonalIntegrationApprovalCard({
           data-testid="calendar-approval-description"
           className="text-(--color-text-secondary) whitespace-pre-wrap"
         >
-          描述：{descriptionValue.length > 0 ? descriptionValue : '（清空描述）'}
+          {t('dalton:personalIntegrationApproval.fieldDescription', {
+            description:
+              descriptionValue.length > 0
+                ? descriptionValue
+                : t('dalton:personalIntegrationApproval.clearDescription'),
+          })}
         </div>
       )}
       {reminderLabel && (
@@ -497,7 +557,7 @@ export function PersonalIntegrationApprovalCard({
           data-testid="calendar-approval-reminders"
           className="text-(--color-text-secondary)"
         >
-          提醒：{reminderLabel}
+          {t('dalton:personalIntegrationApproval.fieldReminders', { reminder: reminderLabel })}
         </div>
       )}
       {hasAttendeesChange &&
@@ -508,20 +568,39 @@ export function PersonalIntegrationApprovalCard({
           >
             {attendeesCleared ? (
               <div>
-                参会人变更：清空全部参会人
-                {removedAttendees.length > 0 ? `（将移除：${removedAttendees.join('、')}）` : ''}
+                {removedAttendees.length > 0
+                  ? t('dalton:personalIntegrationApproval.attendeesClearedWithRemoved', {
+                      list: removedAttendees.join(listSeparator),
+                    })
+                  : t('dalton:personalIntegrationApproval.attendeesCleared')}
               </div>
             ) : actionType === 'dalton_calendar_create_event' ? (
-              <div>参会人：{targetAttendees.join('、')}</div>
+              <div>
+                {t('dalton:personalIntegrationApproval.fieldAttendees', {
+                  list: targetAttendees.join(listSeparator),
+                })}
+              </div>
             ) : (
               <>
                 {addedAttendees.length > 0 && (
-                  <div>新增参会人：{addedAttendees.join('、')}</div>
+                  <div>
+                    {t('dalton:personalIntegrationApproval.fieldAttendeesAdded', {
+                      list: addedAttendees.join(listSeparator),
+                    })}
+                  </div>
                 )}
                 {removedAttendees.length > 0 && (
-                  <div>移除参会人：{removedAttendees.join('、')}</div>
+                  <div>
+                    {t('dalton:personalIntegrationApproval.fieldAttendeesRemoved', {
+                      list: removedAttendees.join(listSeparator),
+                    })}
+                  </div>
                 )}
-                <div>变更后参会人：{targetAttendees.join('、')}</div>
+                <div>
+                  {t('dalton:personalIntegrationApproval.fieldAttendeesAfter', {
+                    list: targetAttendees.join(listSeparator),
+                  })}
+                </div>
               </>
             )}
           </div>
@@ -529,24 +608,39 @@ export function PersonalIntegrationApprovalCard({
       {beforeEvent && (
         <div className="pt-1 border-t border-(--color-border-muted) text-(--color-text-tertiary) space-y-0.5">
           {typeof beforeEvent.summary === 'string' && (
-            <div>原日程标题：{beforeEvent.summary}</div>
+            <div>
+              {t('dalton:personalIntegrationApproval.fieldBeforeSummary', {
+                summary: beforeEvent.summary,
+              })}
+            </div>
           )}
           {(beforeStart || beforeEnd) && actionType !== 'dalton_calendar_delete_event' && (
             <div data-testid="calendar-approval-before-time">
-              原日程时间：{String(beforeStart || '')} → {String(beforeEnd || '')}
+              {t('dalton:personalIntegrationApproval.fieldBeforeTime')}
+              {String(beforeStart || '')} → {String(beforeEnd || '')}
             </div>
           )}
           {typeof beforeEvent.location === 'string' &&
             beforeEvent.location &&
             actionType !== 'dalton_calendar_delete_event' && (
-              <div>原日程地点：{beforeEvent.location}</div>
+              <div>
+                {t('dalton:personalIntegrationApproval.fieldBeforeLocation', {
+                  location: beforeEvent.location,
+                })}
+              </div>
             )}
           {typeof beforeEvent.description === 'string' && beforeEvent.description && (
-            <div className="whitespace-pre-wrap">原日程描述：{beforeEvent.description}</div>
+            <div className="whitespace-pre-wrap">
+              {t('dalton:personalIntegrationApproval.fieldBeforeDescription', {
+                description: beforeEvent.description,
+              })}
+            </div>
           )}
           {actionType === 'dalton_calendar_delete_event' && beforeAttendees.length > 0 && (
             <div data-testid="calendar-approval-delete-attendees">
-              参会人：{beforeAttendees.join('、')}
+              {t('dalton:personalIntegrationApproval.fieldAttendees', {
+                list: beforeAttendees.join(listSeparator),
+              })}
             </div>
           )}
         </div>
@@ -558,9 +652,9 @@ export function PersonalIntegrationApprovalCard({
         >
           <div className="flex items-center gap-1.5 font-medium">
             <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-            确认后会向以下参会人发送日程通知
+            {t('dalton:personalIntegrationApproval.l2WarningTitle')}
           </div>
-          <div className="text-(--color-text-secondary)">{externalAttendees.join('、')}</div>
+          <div className="text-(--color-text-secondary)">{externalAttendees.join(listSeparator)}</div>
         </div>
       )}
     </div>
@@ -583,10 +677,10 @@ export function PersonalIntegrationApprovalCard({
             reason={isRejected ? data.reason : null}
             label={
               unconfirmedWriteNotice
-                ? `写入结果待确认：${title}`
+                ? t('dalton:personalIntegrationApproval.statusUnconfirmed', { title })
                 : isApproved
-                  ? `已确认：${title}`
-                  : `已取消：${title}`
+                  ? t('dalton:personalIntegrationApproval.statusApproved', { title })
+                  : t('dalton:personalIntegrationApproval.statusRejected', { title })
             }
           >
             {detailContent}
@@ -620,15 +714,13 @@ export function PersonalIntegrationApprovalCard({
         {detailContent}
 
         {canAct && !isElicitation && requiresSecondConfirm && (
-          <label className="flex items-center gap-2 text-xs text-(--color-text-primary) cursor-pointer">
-            <input
-              type="checkbox"
-              checked={secondConfirmed}
-              onChange={(e) => setSecondConfirmed(e.target.checked)}
-              data-testid="l2-second-confirm-checkbox"
-            />
-            <span>我已核对全部参会人并确认发送日程通知</span>
-          </label>
+          <CheckboxChoice
+            checked={secondConfirmed}
+            onCheckedChange={setSecondConfirmed}
+            className="items-center gap-2 text-xs text-(--color-text-primary)"
+          >
+            <span>{t('dalton:personalIntegrationApproval.secondConfirmLabel')}</span>
+          </CheckboxChoice>
         )}
 
         {canAct && !isElicitation && (
@@ -644,7 +736,7 @@ export function PersonalIntegrationApprovalCard({
               }}
             >
               <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-              确认执行
+              {t('dalton:personalIntegrationApproval.approveButton')}
             </button>
             <button
               type="button"
@@ -657,15 +749,15 @@ export function PersonalIntegrationApprovalCard({
               }}
             >
               <X className="h-3.5 w-3.5" />
-              取消
+              {t('dalton:personalIntegrationApproval.cancelButton')}
             </button>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={200}
-              placeholder="可选：填写取消原因或修改意见"
-              aria-label="取消原因"
+              placeholder={t('dalton:personalIntegrationApproval.reasonPlaceholder')}
+              aria-label={t('dalton:personalIntegrationApproval.reasonAriaLabel')}
               className="flex-1 min-w-40 text-sm px-3 py-2 rounded-md bg-transparent outline-hidden"
               style={{
                 border: '1px solid var(--color-border-muted)',
@@ -689,7 +781,7 @@ export function PersonalIntegrationApprovalCard({
                 }}
               >
                 <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                提交确认
+                {t('dalton:personalIntegrationApproval.submitElicitationButton')}
               </button>
             )}
             <button
@@ -703,7 +795,7 @@ export function PersonalIntegrationApprovalCard({
               }}
             >
               <X className="h-3.5 w-3.5" />
-              拒绝
+              {t('dalton:personalIntegrationApproval.declineButton')}
             </button>
             <button
               type="button"
@@ -715,7 +807,7 @@ export function PersonalIntegrationApprovalCard({
                 color: 'var(--color-text-tertiary)',
               }}
             >
-              关闭并取消
+              {t('dalton:personalIntegrationApproval.closeCancelButton')}
             </button>
           </div>
         )}

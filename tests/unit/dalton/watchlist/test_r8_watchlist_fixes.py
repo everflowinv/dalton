@@ -529,7 +529,7 @@ def test_render_watchlist_csv_supports_tier_custom_columns_and_formula_neutraliz
         }
     ]
 
-    csv_text = views_mod.render_watchlist_csv(
+    csv_text, _ = views_mod.render_watchlist_csv_with_stats(
         companies=companies,
         metrics_by_ticker=metrics_by_ticker,
         custom_columns=custom_cols,

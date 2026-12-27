@@ -128,7 +128,7 @@ describe('ThreadSharePanel redaction summary, boundary notice, and audience prev
     const view1 = renderWithProviders(<ThreadSharePanel threadId="th-nonzero" open={true} />);
     expect(await screen.findByText('分享内容包括模型回答的全部文字')).toBeInTheDocument();
     expect(
-      screen.getByText('将自动隐藏本对话中的 2 个交互组件（显示通用占位）、9 次工具调用与思考过程、3 张图片及 1 个附件'),
+      screen.getByText('将自动隐藏本对话中的 2 个交互组件（仅显示隐藏提示）、9 次工具调用与思考过程、3 张图片及 1 个附件'),
     ).toBeInTheDocument();
     view1.unmount();
 
@@ -180,10 +180,10 @@ describe('ThreadSharePanel redaction summary, boundary notice, and audience prev
     );
     const viewLegacyPub = renderWithProviders(<ThreadSharePanel threadId="th-legacy-pub" open={true} />);
     expect(
-      await screen.findByText('公开链接仅分享对话文字，工作区文件仅在「内部人可见」下开放。'),
+      await screen.findByText('公开链接仅分享对话文字，工作区文件仅在「内部可见」下开放。'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('将自动隐藏本对话中的 2 个交互组件（显示通用占位）、9 次工具调用与思考过程、3 张图片及 1 个附件'),
+      screen.getByText('将自动隐藏本对话中的 2 个交互组件（仅显示隐藏提示）、9 次工具调用与思考过程、3 张图片及 1 个附件'),
     ).toBeInTheDocument();
     viewLegacyPub.unmount();
 

@@ -113,6 +113,5 @@ class TestLedgerDocMatchesChecker:
             f"facts-ledger.md 与 facts.py 的季度序列键名不一致: {documented}"
         )
 
-    def test_doc_no_longer_documents_opinc(self) -> None:
-        text = FACTS_LEDGER_MD.read_text(encoding="utf-8")
-        assert "opinc_q" not in text
+    def test_doc_does_not_document_the_retired_key(self) -> None:
+        assert "opinc_q" not in FACTS_LEDGER_MD.read_text(encoding="utf-8")

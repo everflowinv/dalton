@@ -1730,25 +1730,6 @@ async def delete_oauth_state(
             )
 
 
-async def delete_pending_confirmation_by_hash(
-    confirmation_hash: str,
-    user_id: str,
-    *,
-    conn: Any = None,
-) -> None:
-    """Delete a pending confirmation (or internal commit-guard row) owned by ``user_id``."""
-    async with get_db_connection(conn) as db_conn:
-        async with db_conn.cursor() as cur:
-            await cur.execute(
-                """
-                DELETE FROM dalton_user_integration_pending_confirmations
-                WHERE confirmation_hash = %s
-                  AND user_id = %s
-                """,
-                (confirmation_hash, user_id),
-            )
-
-
 async def list_pending_confirmations_for_user_provider(
     user_id: str,
     provider: str,
@@ -2543,33 +2524,6 @@ async def peek_pending_confirmation(
             else None
         ),
     )
-
-
-async def update_connection_preferences(
-    user_id: str,
-    provider: str,
-    service: str,
-    *,
-    preferences: dict[str, Any],
-    conn: Any = None,
-) -> IntegrationRow | None:
-    """Replace ``preferences`` on an existing integration row."""
-    async with get_db_connection(conn) as db_conn:
-        async with db_conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                UPDATE dalton_user_integrations
-                SET preferences = %s,
-                    updated_at = NOW()
-                WHERE user_id = %s
-                  AND provider = %s
-                  AND service = %s
-                RETURNING {_INTEGRATION_META_COLS}
-                """,
-                (Jsonb(preferences), user_id, provider, service),
-            )
-            row = await cur.fetchone()
-    return _row_to_integration(dict(row)) if row is not None else None
 
 
 async def patch_connection_preferences(

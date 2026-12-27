@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import posixpath
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -287,7 +286,7 @@ async def has_workspace_auto_update_monitors(workspace_id: str) -> bool:
 
 
 SHARED_DOC_MONITOR_PUBLISH_CONFLICT_DETAIL = (
-    "该文件已通过普通分享发布，请先切换为看板后再发布"
+    "该文件当前是普通分享，请先切换为看板后再发布。"
 )
 
 
@@ -296,7 +295,7 @@ class MonitorSupersededBySharedDocumentError(HTTPException):
 
     def __init__(
         self,
-        detail: str = "该文档已由分享文档接管，旧监控入口仅保留历史只读记录",
+        detail: str = "该文档已转为分享文档，这里仅保留历史记录，无法修改。",
     ) -> None:
         super().__init__(status_code=403, detail=detail)
 
@@ -903,20 +902,10 @@ async def update_monitor_settings_tx(
     return loaded
 
 
-def _signature_accepts_conn(fn: Any) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return False
-    return "conn" in sig.parameters or any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
-
-
 async def _call_with_optional_conn(
     fn: Callable[..., Awaitable[Any]], arg: str, *, conn: Any
 ) -> Any:
-    if conn is not None and _signature_accepts_conn(fn):
+    if conn is not None:
         return await fn(arg, conn=conn)
     return await fn(arg)
 

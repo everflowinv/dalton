@@ -28,7 +28,6 @@ import logging
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
 from typing import Any
@@ -885,16 +884,13 @@ async def test_item11_transcript_cache_singleflight_breaker_soft_reminder_and_ma
             assert "/tmp/cache" not in json.dumps(new_business, ensure_ascii=False)
 
 
-def test_item14_real_core_release_package_export_and_public_scan(tmp_path: Path) -> None:
-    export_dir = tmp_path / "core_export"
-    proc = subprocess.run(
-        ["bash", str(REPO_ROOT / "scripts" / "standalone" / "package_release.sh"), "--ref", "HEAD", "--output", str(export_dir)],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+@pytest.mark.xdist_group("core_release_package")
+def test_item14_real_core_release_package_export_and_public_scan(
+    core_release_exporter,
+) -> None:
+    pkg = core_release_exporter("head")
+    export_dir = pkg.export_dir
+    proc = pkg.proc
     assert proc.returncode == 0, f"package_release.sh failed: {proc.stdout}\n{proc.stderr}"
     assert (export_dir / "plugins" / "dalton_discord_history").is_dir()
     assert (export_dir / "plugins" / "dalton_sec").is_dir()

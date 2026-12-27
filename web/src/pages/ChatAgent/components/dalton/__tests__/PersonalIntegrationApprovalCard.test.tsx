@@ -1,10 +1,19 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import i18n from '@/i18n';
 import type { ToolApprovalState } from '@/types/chat';
 import { PersonalIntegrationApprovalCard } from '../PersonalIntegrationApprovalCard';
 
+const CJK_RE = /[\u4e00-\u9fff]/;
+
 describe('PersonalIntegrationApprovalCard', () => {
+  afterEach(async () => {
+    if (i18n.language !== 'en-US') {
+      await i18n.changeLanguage('en-US');
+    }
+  });
+
   it('renders normalized description, time bounds, and before event details on the confirmation card', () => {
     const data: ToolApprovalState = {
       toolName: 'dalton_calendar',
@@ -42,7 +51,13 @@ describe('PersonalIntegrationApprovalCard', () => {
       'Review final Q4 guidance and deck',
     );
     expect(screen.getByText(/2026-12-04T14:30:00\+08:00 → 2026-12-04T15:00:00\+08:00/)).toBeInTheDocument();
-    expect(screen.getByText(/原日程描述：Initial notes/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        i18n.t('dalton:personalIntegrationApproval.fieldBeforeDescription', {
+          description: 'Initial notes',
+        }),
+      ),
+    ).toBeInTheDocument();
   });
 
   it('displays original start/end time on delete_event confirmation card', () => {
@@ -76,7 +91,9 @@ describe('PersonalIntegrationApprovalCard', () => {
 
     render(<PersonalIntegrationApprovalCard data={data} onApprove={vi.fn()} onReject={vi.fn()} />);
 
-    expect(screen.getByText('确认删除个人日程')).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t('dalton:personalIntegrationApproval.titles.deleteEvent')),
+    ).toBeInTheDocument();
     expect(screen.getByText('Cancelled Sync')).toBeInTheDocument();
     expect(
       screen.getByText(/2026-12-05T10:00:00\+08:00 → 2026-12-05T11:00:00\+08:00/),
@@ -113,12 +130,18 @@ describe('PersonalIntegrationApprovalCard', () => {
 
     render(<PersonalIntegrationApprovalCard data={data} onApprove={vi.fn()} onReject={vi.fn()} />);
 
-    expect(screen.getByText('日历：主日历')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        i18n.t('dalton:personalIntegrationApproval.fieldCalendar', {
+          calendar: i18n.t('dalton:personalIntegrationApproval.primaryCalendar'),
+        }),
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('calendar-approval-delete-attendees')).toHaveTextContent(
-      '参会人：bob@partner.com',
+      i18n.t('dalton:personalIntegrationApproval.fieldAttendees', { list: 'bob@partner.com' }),
     );
     expect(screen.getByTestId('l2-attendees-warning')).toHaveTextContent(
-      '确认后会向以下参会人发送日程通知',
+      i18n.t('dalton:personalIntegrationApproval.l2WarningTitle'),
     );
   });
 
@@ -152,8 +175,14 @@ describe('PersonalIntegrationApprovalCard', () => {
     render(<PersonalIntegrationApprovalCard data={data} onApprove={vi.fn()} onReject={vi.fn()} />);
 
     const recurrence = screen.getByTestId('calendar-approval-recurrence');
-    expect(recurrence).toHaveTextContent('这是重复日程：将删除整个系列');
-    expect(recurrence).toHaveTextContent('重复规则：RRULE:FREQ=WEEKLY;BYDAY=MO');
+    expect(recurrence).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.recurrenceScope.seriesDelete'),
+    );
+    expect(recurrence).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.fieldRecurrenceRules', {
+        rules: 'RRULE:FREQ=WEEKLY;BYDAY=MO',
+      }),
+    );
     expect(screen.queryByTestId('calendar-approval-location')).not.toBeInTheDocument();
     expect(screen.queryByTestId('calendar-approval-description')).not.toBeInTheDocument();
   });
@@ -198,9 +227,15 @@ describe('PersonalIntegrationApprovalCard', () => {
       />,
     );
 
-    expect(screen.getByTestId('calendar-approval-description')).toHaveTextContent('（清空描述）');
-    expect(screen.getByTestId('calendar-approval-location')).toHaveTextContent('（清空地点）');
-    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent('移除全部提醒');
+    expect(screen.getByTestId('calendar-approval-description')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.clearDescription'),
+    );
+    expect(screen.getByTestId('calendar-approval-location')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.clearLocation'),
+    );
+    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.reminderRemoveAll'),
+    );
 
     rerender(
       <PersonalIntegrationApprovalCard
@@ -226,7 +261,9 @@ describe('PersonalIntegrationApprovalCard', () => {
         onReject={vi.fn()}
       />,
     );
-    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent('使用日历默认提醒');
+    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.reminderDefaultOn'),
+    );
 
     rerender(
       <PersonalIntegrationApprovalCard
@@ -252,7 +289,9 @@ describe('PersonalIntegrationApprovalCard', () => {
         onReject={vi.fn()}
       />,
     );
-    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent('关闭默认提醒（不提醒）');
+    expect(screen.getByTestId('calendar-approval-reminders')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.reminderDefaultOff'),
+    );
   });
 
   it('displays actual attendee changes (including clearing all attendees) separately from L2 notification recipients', () => {
@@ -299,11 +338,14 @@ describe('PersonalIntegrationApprovalCard', () => {
       />,
     );
 
+    const sep = i18n.t('dalton:personalIntegrationApproval.listSeparator');
     const attendeesBlock = screen.getByTestId('calendar-approval-attendees');
-    expect(attendeesBlock).toHaveTextContent('清空全部参会人');
-    expect(attendeesBlock).toHaveTextContent('bob@example.com、carol@example.com');
+    expect(attendeesBlock).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.attendeesCleared'),
+    );
+    expect(attendeesBlock).toHaveTextContent(`bob@example.com${sep}carol@example.com`);
     expect(screen.getByTestId('l2-attendees-warning')).toHaveTextContent(
-      'bob@example.com、carol@example.com',
+      `bob@example.com${sep}carol@example.com`,
     );
 
     rerender(
@@ -341,9 +383,21 @@ describe('PersonalIntegrationApprovalCard', () => {
     );
 
     const diffBlock = screen.getByTestId('calendar-approval-attendees');
-    expect(diffBlock).toHaveTextContent('新增参会人：dave@example.com');
-    expect(diffBlock).toHaveTextContent('移除参会人：carol@example.com');
-    expect(diffBlock).toHaveTextContent('变更后参会人：bob@example.com、dave@example.com');
+    expect(diffBlock).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.fieldAttendeesAdded', {
+        list: 'dave@example.com',
+      }),
+    );
+    expect(diffBlock).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.fieldAttendeesRemoved', {
+        list: 'carol@example.com',
+      }),
+    );
+    expect(diffBlock).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.fieldAttendeesAfter', {
+        list: `bob@example.com${sep}dave@example.com`,
+      }),
+    );
   });
 
   it('does not show clearing all attendees when the update sends no attendee change', () => {
@@ -381,12 +435,14 @@ describe('PersonalIntegrationApprovalCard', () => {
     );
 
     expect(screen.getByTestId('calendar-approval-attendees')).not.toHaveTextContent(
-      '清空全部参会人',
+      i18n.t('dalton:personalIntegrationApproval.attendeesCleared'),
     );
   });
 
-  it('prompts user to verify in calendar when approved write returns write_result_unconfirmed', () => {
-    render(
+  it('prompts user to verify in calendar with server message in zh-CN when write_result_unconfirmed', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const serverMessage = '新建日程请求已发出但未能核实是否生效，请前往你的日历中确认后再决定是否重试。';
+    const { rerender } = render(
       <PersonalIntegrationApprovalCard
         data={{
           toolName: 'dalton_calendar',
@@ -411,13 +467,284 @@ describe('PersonalIntegrationApprovalCard', () => {
         toolResultContent={JSON.stringify({
           ok: false,
           error: 'write_result_unconfirmed',
-          message: '新建日程请求已发出但未能核实是否生效，请前往你的日历中确认后再决定是否重试。',
+          status: 'unconfirmed',
+          message: serverMessage,
         })}
       />,
     );
 
-    expect(screen.getByText('写入结果待确认：确认新建个人日程')).toBeInTheDocument();
-    const notice = screen.getByTestId('calendar-write-unconfirmed-notice');
-    expect(notice).toHaveTextContent('请前往你的日历中确认');
+    expect(
+      screen.getByText(
+        i18n.t('dalton:personalIntegrationApproval.statusUnconfirmed', {
+          title: i18n.t('dalton:personalIntegrationApproval.titles.createEvent'),
+        }),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('calendar-write-unconfirmed-notice')).toHaveTextContent(serverMessage);
+    fireEvent.click(screen.getByRole('button', { name: /操作结果待确认/ }));
+    expect(screen.getByText('平台：Google 日历')).toBeInTheDocument();
+
+    const feishuPartialMsg =
+      '日程已创建（事件 ID：evt-feishu-1），但添加参会人请求未收到明确结果。请先到飞书日历核对该日程的参会人是否已加上，不要重复新建日程。';
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_calendar',
+          server: '',
+          tool: 'dalton_calendar',
+          actionType: 'dalton_calendar_create_event',
+          approvalId: 'appr-feishu-partial',
+          payloadSha256: 'sha-feishu-partial',
+          riskLevel: 'L2',
+          requiresSecondConfirm: true,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'approved',
+          reason: null,
+          args: {
+            provider: 'feishu',
+            provider_label: '飞书日历',
+            calendar_id: 'primary',
+            summary: 'Team Sync',
+          },
+        }}
+        toolResultContent={JSON.stringify({
+          ok: false,
+          partial_success: true,
+          error: 'write_result_unconfirmed',
+          status: 'event_created_attendees_unconfirmed',
+          event_id: 'evt-feishu-1',
+          message: feishuPartialMsg,
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId('calendar-write-unconfirmed-notice')).toHaveTextContent(feishuPartialMsg);
+    expect(screen.getByText('平台：飞书日历')).toBeInTheDocument();
+  });
+
+  it('renders no Chinese characters in English locale with real backend payloads and toggles second confirm via CheckboxChoice', async () => {
+    await i18n.changeLanguage('en-US');
+    const onApprove = vi.fn();
+
+    const { container, rerender } = render(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_calendar',
+          server: '',
+          tool: 'dalton_calendar',
+          actionType: 'dalton_calendar_update_event',
+          approvalId: 'appr-en-1',
+          payloadSha256: 'sha-en-1',
+          riskLevel: 'L2',
+          requiresSecondConfirm: true,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'pending',
+          reason: null,
+          args: {
+            provider: 'feishu',
+            provider_label: '飞书日历',
+            calendar_id: 'primary',
+            account_email: 'alice@example.com',
+            summary: 'Quarterly Review',
+            start_time: '2026-12-06T09:00:00Z',
+            end_time: '2026-12-06T10:00:00Z',
+            timezone: 'UTC',
+            location: '',
+            location_set: true,
+            description: '',
+            description_set: true,
+            reminders: [{ method: 'email', minutes: 15 }, { minutes: 5 }],
+            recurrence: ['RRULE:FREQ=WEEKLY'],
+            recurrence_scope: 'series',
+            attendees: ['bob@example.com', 'dave@example.com'],
+            attendees_set: true,
+            attendees_added: ['dave@example.com'],
+            attendees_removed: ['carol@example.com'],
+            before_attendees: ['bob@example.com', 'carol@example.com'],
+            external_attendees: ['bob@example.com', 'dave@example.com'],
+            before: {
+              summary: 'Old Review',
+              location: 'Room A',
+              description: 'Old notes',
+              start: { dateTime: '2026-12-05T09:00:00Z' },
+              end: { dateTime: '2026-12-05T10:00:00Z' },
+            },
+          },
+        }}
+        onApprove={onApprove}
+        onReject={vi.fn()}
+      />,
+    );
+
+    expect(container.textContent).not.toMatch(CJK_RE);
+    expect(screen.getByText('Feishu Calendar · L2')).toBeInTheDocument();
+    expect(screen.getByTestId('l2-attendees-warning')).toHaveTextContent(
+      'calendar notifications',
+    );
+    const reasonInput = screen.getByRole('textbox');
+    expect(reasonInput).not.toHaveAttribute('placeholder', expect.stringMatching(CJK_RE));
+    expect(reasonInput).not.toHaveAttribute('aria-label', expect.stringMatching(CJK_RE));
+
+    const checkbox = screen.getByRole('checkbox');
+    const confirmBtn = screen.getByRole('button', {
+      name: i18n.t('dalton:personalIntegrationApproval.approveButton'),
+    });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.click(checkbox);
+    expect(confirmBtn).toBeEnabled();
+    fireEvent.click(confirmBtn);
+    expect(onApprove).toHaveBeenCalledWith({
+      secondConfirmAcknowledged: true,
+      confirmedPayloadSha256: 'sha-en-1',
+    });
+
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_google_mcp_elicitation',
+          server: '',
+          tool: 'dalton_google_mcp_elicitation',
+          actionType: 'dalton_google_mcp_elicitation',
+          approvalId: 'appr-en-elicit',
+          riskLevel: 'L1',
+          requiresSecondConfirm: false,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'pending',
+          reason: null,
+          args: { provider: 'google', provider_label: 'Google 日历' },
+          inputRequests: {
+            req1: {
+              params: {
+                message: 'Please confirm your choice',
+                requestedSchema: {
+                  properties: { note: { title: 'Note', type: 'string' } },
+                },
+              },
+            },
+          },
+        }}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(container.textContent).not.toMatch(CJK_RE);
+    expect(screen.getByText('Google Calendar · L1')).toBeInTheDocument();
+
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_calendar',
+          server: '',
+          tool: 'dalton_calendar',
+          actionType: 'dalton_calendar_create_event',
+          approvalId: 'appr-en-unconfirmed',
+          riskLevel: 'L1',
+          requiresSecondConfirm: false,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'approved',
+          reason: null,
+          args: {
+            provider: 'google',
+            provider_label: 'Google 日历',
+            summary: 'Board Call',
+          },
+        }}
+        toolResultContent={JSON.stringify({
+          ok: false,
+          error: 'write_result_unconfirmed',
+          status: 'unconfirmed',
+          message: '新建日程请求已发出，但没有收到明确结果。请先到你的日历里核对是否已生效，确认没有生效再让我重试，避免重复写入。',
+        })}
+      />,
+    );
+    expect(container.textContent).not.toMatch(CJK_RE);
+    expect(screen.getByTestId('calendar-write-unconfirmed-notice')).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.unconfirmedWriteResult'),
+    );
+
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_calendar',
+          server: '',
+          tool: 'dalton_calendar',
+          actionType: 'dalton_calendar_create_event',
+          approvalId: 'appr-en-feishu-attendees',
+          riskLevel: 'L2',
+          requiresSecondConfirm: true,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'approved',
+          reason: null,
+          args: {
+            provider: 'feishu',
+            provider_label: '飞书日历',
+            summary: 'Partner Sync',
+          },
+        }}
+        toolResultContent={JSON.stringify({
+          ok: false,
+          partial_success: true,
+          error: 'write_result_unconfirmed',
+          status: 'event_created_attendees_unconfirmed',
+          event_id: 'evt-feishu-1',
+          message:
+            '日程已创建（事件 ID：evt-feishu-1），但添加参会人请求未收到明确结果。请先到飞书日历核对该日程的参会人是否已加上，不要重复新建日程。',
+        })}
+      />,
+    );
+    expect(container.textContent).not.toMatch(CJK_RE);
+    const attendeesNotice = screen.getByTestId('calendar-write-unconfirmed-notice');
+    expect(attendeesNotice).toHaveTextContent(
+      i18n.t('dalton:personalIntegrationApproval.unconfirmedAttendeesWithId', { eventId: 'evt-feishu-1' }),
+    );
+    expect(attendeesNotice).toHaveTextContent('evt-feishu-1');
+
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_calendar',
+          server: '',
+          tool: 'dalton_calendar',
+          actionType: 'dalton_calendar_create_event',
+          approvalId: 'appr-en-lost',
+          riskLevel: 'L1',
+          requiresSecondConfirm: false,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'approved',
+          reason: null,
+          args: { provider: 'google', provider_label: 'Google 日历', summary: 'Board Call' },
+        }}
+        resultLost
+      />,
+    );
+    expect(container.textContent).not.toMatch(CJK_RE);
+
+    rerender(
+      <PersonalIntegrationApprovalCard
+        data={{
+          toolName: 'dalton_mail_send',
+          server: '',
+          tool: 'dalton_mail_send',
+          actionType: 'dalton_mail_send',
+          approvalId: 'appr-en-mail',
+          riskLevel: 'L2',
+          requiresSecondConfirm: true,
+          actionIndex: 0,
+          actionCount: 1,
+          status: 'pending',
+          reason: null,
+          args: { provider: 'custom', provider_label: 'Custom Mail' },
+        }}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Custom Mail · L2')).toBeInTheDocument();
   });
 });

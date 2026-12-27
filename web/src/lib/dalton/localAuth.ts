@@ -207,16 +207,16 @@ export async function localLogout(expectedSub?: string | null): Promise<void> {
     }
     res = await fetch(`${baseURL}/api/v1/dalton/auth/local/logout`, init);
   } catch {
-    throw new LocalAuthError('登出未完成，请重试', 0);
+    throw new LocalAuthError('logout_failed', 0, { code: 'logout_failed' });
   }
   if (res.status === 409) {
-    throw new LocalAuthError('另一个标签页已切换账号，请刷新', 409, {
+    throw new LocalAuthError('account_switched', 409, {
       code: 'account_switched',
     });
   }
   // 401 means the server session is already absent/revoked and the cookie was cleared.
   if (!res.ok && res.status !== 401) {
-    throw new LocalAuthError('登出未完成，请重试', res.status);
+    throw new LocalAuthError('logout_failed', res.status, { code: 'logout_failed' });
   }
 }
 

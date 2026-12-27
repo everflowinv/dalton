@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Layers, Search, MessageSquare, AlertTriangle, RefreshCw, Sliders, Download, MoreHorizontal } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { useSheetSwipeHold } from '@/lib/dalton/sheetSwipeHold';
+import { lastInputWasPointer } from '@/lib/inputModality';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import type { ComposerScope } from '@/components/ui/chat-input.types';
 import type { Workspace } from '@/types/api';
@@ -111,6 +113,10 @@ interface PendingConfirmAction {
   nextTier?: WatchlistTier;
   preview: WatchlistPreviewResponse;
 }
+
+type PendingToolbarDelete =
+  | { kind: 'preset'; view: WatchlistViewPreset }
+  | { kind: 'custom_column'; col: WatchlistCustomColumn };
 
 function loadSavedColumns(): WatchlistAnyColumnKey[] {
   try {
@@ -349,6 +355,15 @@ export function WatchlistWorkspace({
   const [confirmSubmitting, setConfirmSubmitting] = useState(false);
   const swipeHold = useSheetSwipeHold(confirmSubmitting);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [toolbarDeleteOpen, setToolbarDeleteOpen] = useState(false);
+  const [toolbarDeleteContent, setToolbarDeleteContent] = useState<PendingToolbarDelete | null>(null);
+  const [toolbarDeleteBusy, setToolbarDeleteBusy] = useState(false);
+  const toolbarDeleteInFlightRef = useRef(false);
+  const toolbarDeleteReturnFocusRef = useRef<HTMLElement | null>(null);
+  const presetsTriggerRef = useRef<HTMLButtonElement>(null);
+  const columnsTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const [prefillMessage, setPrefillMessage] = useState('');
 
   const tableStateRef = useRef({
@@ -731,6 +746,37 @@ export function WatchlistWorkspace({
     [activeViewId, queryClient, toast, t],
   );
 
+  const handleRequestDeleteCustomColumn = useCallback((col: WatchlistCustomColumn) => {
+    toolbarDeleteReturnFocusRef.current = isMobile ? moreTriggerRef.current : columnsTriggerRef.current;
+    setMoreOpen(false);
+    setToolbarDeleteContent({ kind: 'custom_column', col });
+    setToolbarDeleteOpen(true);
+  }, [isMobile]);
+
+  const handleRequestDeleteViewPreset = useCallback((view: WatchlistViewPreset) => {
+    toolbarDeleteReturnFocusRef.current = isMobile ? moreTriggerRef.current : presetsTriggerRef.current;
+    setMoreOpen(false);
+    setToolbarDeleteContent({ kind: 'preset', view });
+    setToolbarDeleteOpen(true);
+  }, [isMobile]);
+
+  const handleConfirmToolbarDelete = useCallback(async () => {
+    if (!toolbarDeleteContent || toolbarDeleteInFlightRef.current) return;
+    toolbarDeleteInFlightRef.current = true;
+    setToolbarDeleteBusy(true);
+    try {
+      if (toolbarDeleteContent.kind === 'preset') {
+        await handleDeleteViewPreset(toolbarDeleteContent.view);
+      } else {
+        await handleDeleteCustomColumn(toolbarDeleteContent.col);
+      }
+    } finally {
+      toolbarDeleteInFlightRef.current = false;
+      setToolbarDeleteBusy(false);
+      setToolbarDeleteOpen(false);
+    }
+  }, [toolbarDeleteContent, handleDeleteViewPreset, handleDeleteCustomColumn]);
+
   const handleExportCsv = useCallback(async () => {
     setExportingCsv(true);
     try {
@@ -931,17 +977,19 @@ export function WatchlistWorkspace({
         views={savedViews}
         activeViewId={activeViewId}
         busy={presetBusy}
+        triggerRef={presetsTriggerRef}
         onSelectView={handleSelectViewPreset}
         onCreateView={handleCreateViewPreset}
         onUpdateActiveView={handleUpdateActiveViewPreset}
-        onDeleteView={handleDeleteViewPreset}
+        onDeleteView={handleRequestDeleteViewPreset}
       />
 
       <WatchlistColumnPicker
         visibleColumns={visibleColumns}
         onChange={handleColumnsChange}
         customColumns={customColumns}
-        onDeleteCustomColumn={handleDeleteCustomColumn}
+        triggerRef={columnsTriggerRef}
+        onDeleteCustomColumn={handleRequestDeleteCustomColumn}
       />
 
       <button
@@ -1073,9 +1121,10 @@ export function WatchlistWorkspace({
             </button>
 
             {isMobile && (
-              <Popover>
+              <Popover open={moreOpen} onOpenChange={setMoreOpen}>
                 <PopoverTrigger asChild>
                   <button
+                    ref={moreTriggerRef}
                     type="button"
                     data-testid="watchlist-more-button"
                     aria-label={t('marketView:watchlist.moreActions')}
@@ -1279,6 +1328,36 @@ export function WatchlistWorkspace({
         onClose={() => setAddModalOpen(false)}
         onSuccess={() => {
           void queryClient.invalidateQueries({ queryKey: queryKeys.dalton.watchlist() });
+        }}
+      />
+
+      <ConfirmDialog
+        open={toolbarDeleteOpen}
+        title={
+          toolbarDeleteContent?.kind === 'custom_column'
+            ? t('marketView:watchlist.customColumns.deleteConfirmTitle')
+            : t('marketView:watchlist.presets.deleteConfirmTitle')
+        }
+        message={
+          toolbarDeleteContent?.kind === 'custom_column'
+            ? t('marketView:watchlist.customColumns.deleteConfirmMessage', { label: toolbarDeleteContent.col.label })
+            : toolbarDeleteContent?.kind === 'preset'
+              ? t('marketView:watchlist.presets.deleteConfirmMessage', { name: toolbarDeleteContent.view.name })
+              : ''
+        }
+        confirmDisabled={toolbarDeleteBusy}
+        closeDisabled={toolbarDeleteBusy}
+        onConfirm={handleConfirmToolbarDelete}
+        onCloseAutoFocus={(e) => {
+          if (lastInputWasPointer()) return;
+          const target = toolbarDeleteReturnFocusRef.current;
+          if (target?.isConnected) {
+            e.preventDefault();
+            target.focus();
+          }
+        }}
+        onOpenChange={(open) => {
+          if (!open && !toolbarDeleteBusy && !toolbarDeleteInFlightRef.current) setToolbarDeleteOpen(false);
         }}
       />
 

@@ -1250,6 +1250,12 @@ class AlphaEngineConnector:
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
+        upstream_token = _legacy_shared.resolve_alphaengine_mcp_token(
+            self.upstream_url,
+            environ=self._environ,
+        )
+        if upstream_token:
+            headers["Authorization"] = f"Bearer {upstream_token}"
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
         async with self._http_client_factory(timeout=max(0.1, float(timeout_s)), trust_env=False) as client:

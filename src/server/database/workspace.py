@@ -1902,7 +1902,7 @@ class WorkspaceHasPublishedReportsError(WorkspaceBusyError):
 
 
 # DALTON-HOOK(coverage-units): refuse soft-deleting a workspace bound to an active coverage unit.
-ACTIVE_COVERAGE_UNIT_DELETE_REFUSAL = "该工作区已绑定覆盖单元，请先解绑或归档后再删除。"
+ACTIVE_COVERAGE_UNIT_DELETE_REFUSAL = "这个工作区已加入覆盖结构，请先解除关联或归档后再删除。"
 
 
 class WorkspaceBoundToCoverageUnitError(WorkspaceBusyError):

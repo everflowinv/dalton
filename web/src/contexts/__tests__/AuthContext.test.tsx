@@ -5,6 +5,7 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { requestsInFlight } from '../../lib/reloadHolds';
 import { runAuthResets } from '../../lib/authResets';
+import i18n from '@/i18n'; // DALTON-HOOK(dalton-auth)
 
 // Enable platform auth code path (AuthProvider checks VITE_HOST_MODE)
 // Must be set before the dynamic import below.
@@ -474,7 +475,7 @@ describe('AuthContext', () => {
       await waitFor(() => expect(mockSignOut).toHaveBeenCalledTimes(1));
       expect(mockToast).toHaveBeenCalledWith({
         variant: 'destructive',
-        title: '该账号无权访问',
+        title: i18n.t('auth.errors.accessDenied'),
       });
 
       fetchSpy.mockRestore();

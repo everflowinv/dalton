@@ -1288,47 +1288,6 @@ class TestNoOwnerFallbackWhenUserMissing:
         )
         assert "ERROR:" in err_msg and "user_id" in err_msg
 
-    @pytest.mark.asyncio
-    async def test_scripts_pass_keyword_user_id_for_bootstrap_and_week_report(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from scripts.dalton import (
-            autonomy_week_report,
-            bootstrap_watch,
-        )
-
-        # 1. bootstrap_watch._upsert_automation_spec passes user_id= keyword arg
-        mock_sched = create_autospec(
-            bootstrap_watch.schedule_dalton_automation_helper,
-            return_value={"status": "created"},
-        )
-        monkeypatch.setattr(
-            bootstrap_watch, "schedule_dalton_automation_helper", mock_sched
-        )
-        spec = {"name": "dalton-meta-watch", "workspace_id": "ws-meta"}
-        res = await bootstrap_watch._upsert_automation_spec("user-uuid-1", spec)
-        assert res == {"status": "created"}
-        mock_sched.assert_awaited_once_with(
-            "dalton-meta-watch",
-            spec,
-            user_id="user-uuid-1",
-            workspace_id="ws-meta",
-        )
-
-        # 2. autonomy_week_report requires --user-id and _run passes user_id= keyword arg
-        with pytest.raises(SystemExit):
-            autonomy_week_report.main([])
-
-        mock_report = create_autospec(
-            autonomy_week_report.generate_weekly_autonomy_report,
-            return_value={"markdown": "# Week Report"},
-        )
-        monkeypatch.setattr(
-            autonomy_week_report, "generate_weekly_autonomy_report", mock_report
-        )
-        await autonomy_week_report._run(7, "user-uuid-3", None, False)
-        mock_report.assert_awaited_once_with(days=7, user_id="user-uuid-3")
-
     def test_apply_role_models_passes_keyword_user_id_and_does_not_swallow_type_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2660,13 +2619,10 @@ class TestDaltonAuthRound6WriteIsolation:
         assert json.loads(res_bob_raw)["ok"] is True
         assert tx_entries.count("enter") == 2 and tx_entries.count("exit") == 2
 
-        alice_plan = await plans_db.get_daily_plan("2026-10-21", user_id="user-alice")
-        bob_plan = await plans_db.get_daily_plan("2026-10-21", user_id="user-bob")
+        alice_plan = store.get(("user-alice", date(2026, 10, 21)))
+        bob_plan = store.get(("user-bob", date(2026, 10, 21)))
         assert alice_plan is not None and alice_plan["dispatches"][0]["ticker"] == "AAPL"
         assert bob_plan is not None and bob_plan["dispatches"][0]["ticker"] == "MSFT"
-
-        alice_list = await plans_db.list_daily_plans(user_id="user-alice")
-        assert len(alice_list) == 1 and alice_list[0]["user_id"] == "user-alice"
 
         # 4. Snapshot without owner (or existing DB row without snapshot owner) is rejected with 403
         with pytest.raises(HTTPException) as exc_no_snap_owner:

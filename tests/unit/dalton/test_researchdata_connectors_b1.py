@@ -68,7 +68,6 @@ from src.dalton.embeddings import (
     ensure_conversation_embedding_schema,
     resolve_api_model_name,
     resolve_embedding_config,
-    upsert_embedding_metadata,
     validate_embedding_metadata_match,
 )
 from src.dalton.embeddings import client as emb_client
@@ -397,7 +396,6 @@ async def test_gemini_batch_uses_per_text_content_and_maps_api_model_name(
     assert returned_label == "gemini-embedding-2-preview"
     assert len(vecs) == 2
     assert len(vecs[0]) == 3072
-    assert conv_search.cosine_similarity(vecs[0], vecs[0]) == pytest.approx(1.0)
 
     assert len(captured_calls) == 1
     call = captured_calls[0]
@@ -1456,9 +1454,8 @@ async def test_configured_and_invalid_gemini_task_types_enforced_end_to_end(
 
     monkeypatch.delenv("DALTON_EMBEDDING_TASK_TYPE_QUERY")
     with pytest.raises(EmbeddingConfigError, match="task_type_doc"):
-        await upsert_embedding_metadata(
-            EmbeddingMetadata(
-                scope="conversation_archive",
+        await ensure_conversation_embedding_schema(
+            EmbeddingConfig(
                 provider="gemini",
                 model_label="gemini-embedding-2-preview",
                 api_model_name="gemini-embedding-2",

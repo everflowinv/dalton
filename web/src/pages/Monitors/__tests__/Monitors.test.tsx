@@ -282,9 +282,6 @@ describe('Monitors page (Checklist 8)', () => {
     expect(header).toHaveClass('automations-header');
     expect(header?.parentElement).toHaveClass('automations-frame');
     expect(within(header!).getByRole('button', { name: /Retry|Refresh/i })).toBeInTheDocument();
-
-    expect(monitorsEn.subtitle).toBe('Pin workspace pages or data as always-on dashboards');
-    expect(monitorsZh.subtitle).toBe('将工作区网页或数据设置为常驻任务看板');
   });
 
   it('viewer copies fixed permalink without grant, uses opaque sandbox, and navigates on bridge message', async () => {
@@ -1101,7 +1098,7 @@ describe('Monitors page (Checklist 8)', () => {
     expect(screen.queryByTestId('monitor-publish-error')).toBeNull();
     expect(screen.queryByTestId('monitor-publish-issue')).toBeNull();
 
-    expect(monitorsZh.waitingForSourceWithRetry).toBe('等待数据源，将于 {{time}} 自动补跑');
+    expect(monitorsZh.waitingForSourceWithRetry).toBe('等待数据源，将于 {{time}} 自动重试');
     expect(monitorsEn.waitingForSourceWithRetry).toBe('Waiting for data source, auto-retry at {{time}}');
   });
 

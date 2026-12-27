@@ -24,10 +24,10 @@ from src.dalton.database.execution_data_gaps import (
 
 logger = logging.getLogger(__name__)
 
-PREFLIGHT_DEGRADED_REASON = "数据源降级"
+PREFLIGHT_DEGRADED_REASON = "数据源部分不可用"
 PREFLIGHT_DEGRADED_SOURCE = "preflight"
 EVALUATOR_WARNING_SOURCE = "evaluator"
-EVALUATOR_WARNING_DEFAULT_REASON = "评估器告警"
+EVALUATOR_WARNING_DEFAULT_REASON = "数据检查提醒"
 
 
 def degraded_sources_to_data_gaps(

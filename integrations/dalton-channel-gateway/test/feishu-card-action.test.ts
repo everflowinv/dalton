@@ -1368,7 +1368,7 @@ describe("Feishu `card_action.ts` callback handling (3s budget, wrong clicker, e
       action: { value: { action_id: "dlt:apv:nonce_dup_001:approve" } },
     });
     expect(resp1).toEqual({
-      toast: { type: "info", content: "已记录，正在恢复执行…" },
+      toast: { type: "info", content: "已收到，正在继续处理…" },
     });
     expect(patchedMessages).toHaveLength(0);
     await vi.waitFor(() => {
@@ -1462,7 +1462,7 @@ describe("Feishu `card_action.ts` callback handling (3s budget, wrong clicker, e
       action: { value: { action_id: "dlt:apv:nonce_web_001:approve" } },
     });
     expect(respPending).toEqual({
-      toast: { type: "info", content: "该请求正在其他入口处理中，请稍候" },
+      toast: { type: "info", content: "这项操作正在别处处理，请稍候" },
     });
     expect(patchedMessages).toHaveLength(0);
 
@@ -1481,12 +1481,12 @@ describe("Feishu `card_action.ts` callback handling (3s budget, wrong clicker, e
       action: { value: { action_id: "dlt:apv:nonce_web_001:approve" } },
     });
     expect(respSettled).toEqual({
-      toast: { type: "info", content: "已在网页端处理" },
+      toast: { type: "info", content: "已在网页处理" },
     });
     await vi.waitFor(() => {
       expect(patchedMessages).toHaveLength(1);
     });
-    expect(patchedMessages[0]!.content).toContain("已在网页端处理");
+    expect(patchedMessages[0]!.content).toContain("已在网页处理");
   });
 });
 
@@ -1644,7 +1644,7 @@ describe("End-to-end FeishuChannelAdapter + Orchestrator (real EventDispatcher &
         action: { value: { action_id: "dlt:apv:nonce_e2e_approve:approve" } },
       });
       expect(toastResp).toEqual({
-        toast: { type: "info", content: "已记录，正在恢复执行…" },
+        toast: { type: "info", content: "已收到，正在继续处理…" },
       });
 
       await vi.waitFor(() => {

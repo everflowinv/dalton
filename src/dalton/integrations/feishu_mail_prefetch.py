@@ -426,7 +426,7 @@ async def prefetch_feishu_mail_attachments(
     except FeishuMailAPIError as exc:
         raise FeishuMailPrefetchError("feishu_mail_api_error", str(exc)) from None
     except SafeFsError as exc:
-        raise FeishuMailPrefetchError("feishu_mail_write_failed", f"附件落盘失败（{exc.code}）") from None
+        raise FeishuMailPrefetchError("feishu_mail_write_failed", f"附件保存失败（{exc.code}）") from None
 
     return written
 

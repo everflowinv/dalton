@@ -779,3 +779,33 @@ class TestCrawlServiceTimings:
             "close_ms",
         }
         assert all(isinstance(v, float) and v >= 0 for v in reply["timings"].values())
+
+
+def test_core_crawler_starts_without_the_other_secrets_in_env_file() -> None:
+    """The core stack hands every service the whole ``.env``; the crawler renders untrusted pages."""
+    import subprocess
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[3] / "docker-compose.core.yml").read_text(encoding="utf-8")
+    # Compose's own ``!reset`` tag keeps a plain YAML loader out, so cut the script by its first and last line.
+    start = compose.index("for name in $$(compgen -e); do")
+    end = compose.index("exec /usr/bin/tini -s -- uv run --no-sync python -m src.dalton.crawl_service")
+    script = compose[start:end].replace("$$", "$")
+    out = subprocess.run(
+        ["/bin/bash", "-c", script + "exec /usr/bin/env"],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "INTERNAL_SERVICE_TOKEN": "tok",
+            "CRAWL_SERVICE_PORT": "8101",
+            "DB_PASSWORD": "db",
+            "BYOK_ENCRYPTION_KEY": "byok",
+            "OPENAI_API_KEY": "key",
+            "UV_INDEX_PRIVATE_PASSWORD": "idx",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    seen = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    assert seen["INTERNAL_SERVICE_TOKEN"] == "tok" and seen["CRAWL_SERVICE_PORT"] == "8101"
+    assert not {"DB_PASSWORD", "BYOK_ENCRYPTION_KEY", "OPENAI_API_KEY", "UV_INDEX_PRIVATE_PASSWORD"} & seen.keys()

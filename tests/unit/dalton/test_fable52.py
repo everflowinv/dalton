@@ -167,10 +167,6 @@ def test_merged_catalogue_registers_both_routes_without_touching_upstream():
 
 
 def test_shipped_defaults_and_protected_files_do_not_name_fable_52():
-    dalton = (REPO_ROOT / "agent_config.dalton.yaml").read_text(encoding="utf-8")
-    upstream = (REPO_ROOT / "agent_config.yaml").read_text(encoding="utf-8")
-    assert 'name: "gemini-4-neon-high-oauth"' in dalton
-    assert 'name: "claude-opus-5-6"' in upstream
     for rel in _UNTOUCHED:
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert MODEL_ID not in text, rel

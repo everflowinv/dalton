@@ -203,7 +203,6 @@ vi.mock('@/config/daltonAuth', async (importOriginal) => {
 // DALTON-HOOK(team-credentials): the model-access panel reads the shared-credential hint and shared status fetcher
 // DALTON-HOOK(settings-reorg): expose mutable team credentials state for loading/error fail-closed tests
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: h.teamCreds.isShared ? 'team' : 'off',
     enabled: h.teamCreds.isShared,

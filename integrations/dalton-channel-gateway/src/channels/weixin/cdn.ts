@@ -207,14 +207,6 @@ export function inferMimeFromFilename(filename: string): string {
   return EXTENSION_TO_MIME[ext] ?? "application/octet-stream";
 }
 
-export function isImageAttachment(filename: string, mimeType?: string): boolean {
-  if (mimeType && mimeType.trim().toLowerCase().startsWith("image/")) {
-    return true;
-  }
-  const inferred = inferMimeFromFilename(filename);
-  return inferred.startsWith("image/");
-}
-
 export function normalizeAndValidateCdnBaseUrl(
   rawCdnBaseUrl: string | undefined,
   allowedCdnDomains: readonly string[] = OFFICIAL_WEIXIN_CDN_DOMAINS,

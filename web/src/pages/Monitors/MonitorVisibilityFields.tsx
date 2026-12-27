@@ -142,7 +142,7 @@ export function MonitorVisibilityFields({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-6 px-2 text-xs"
+                  className="h-9 md:h-6 px-2 text-xs"
                   onClick={onRetryCompanyMembers}
                 >
                   {t('common.retry')}

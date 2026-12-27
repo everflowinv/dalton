@@ -480,44 +480,6 @@ def validate_callback_location(location: str) -> bool:
     return _is_known_in_app_path(normalized_path)
 
 
-async def _resolve_channel_gateway_feishu_app_id() -> str | None:
-    """Return the Feishu App ID actively used by the channel gateway, or None when disabled/unavailable (§4.3 item 2).
-
-    1. When a live channel gateway has reported its active ``feishu_app_id`` via the
-       deployment lease (``dalton_integration_gateway_runtime``), returns that exact
-       in-use App ID.
-    2. Otherwise falls back strictly to ``get_credential_group("feishu_app")``
-       (never reading environment variables or live Vault directly).
-    3. When ``CHANNEL_FEISHU`` is enabled but the gateway's App ID cannot be determined,
-       logs a warning and returns ``None``.
-    """
-    if not has_capability(CapabilityId.CHANNEL_FEISHU):
-        return None
-    has_live_gw, live_app_id = await db.get_active_channel_gateway_feishu_app_id()
-    if has_live_gw:
-        if live_app_id:
-            return live_app_id
-        logger.warning(
-            "[integration-oauth] live channel gateway reported no active Feishu App ID; skipping open_id check"
-        )
-        return None
-    feishu_group = get_credential_group("feishu_app")
-    if not feishu_group.ready:
-        logger.warning(
-            "[integration-oauth] channel gateway Feishu credentials not ready (source=%s); skipping open_id check",
-            feishu_group.source,
-        )
-        return None
-    app_id = str(feishu_group.values.get(FEISHU_APP_ID_KEY) or "").strip() or None
-    if not app_id:
-        logger.warning(
-            "[integration-oauth] channel gateway Feishu App ID unavailable (source=%s); skipping open_id check",
-            feishu_group.source,
-        )
-        return None
-    return app_id
-
-
 def _parse_scopes(scope_str: str | None) -> list[str]:
     if not scope_str:
         return []
@@ -542,7 +504,7 @@ def _load_provider_oauth_credentials(provider: str) -> tuple[str, str]:
         group = get_credential_group("google_oauth")
         if not group.ready:
             raise IntegrationCredentialsNotReadyError(
-                f"管理员尚未配置 Google OAuth 客户端凭据，请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。",
+                f"管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成 Google 连接配置，暂时无法连接。",
                 details={"provider": "google", "group": "google_oauth", "source": group.source},
             )
         return (
@@ -553,7 +515,7 @@ def _load_provider_oauth_credentials(provider: str) -> tuple[str, str]:
         group = get_credential_group("feishu_app")
         if not group.ready:
             raise IntegrationCredentialsNotReadyError(
-                f"管理员尚未配置飞书应用凭据，请先在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」配置后再连接。",
+                f"管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成飞书应用配置，暂时无法连接。",
                 details={"provider": "feishu", "group": "feishu_app", "source": group.source},
             )
         return (
@@ -566,7 +528,7 @@ def _load_provider_oauth_credentials(provider: str) -> tuple[str, str]:
 def _ensure_redirect_uri_and_encryption(provider: str) -> str:
     if not encryption_configured():
         raise IntegrationCredentialsNotReadyError(
-            "管理员尚未配置数据加密密钥（BYOK_ENCRYPTION_KEY），暂时无法保存个人集成凭据。",
+            "管理员尚未配置数据加密密钥，暂时无法保存个人连接。",
             details={"provider": provider, "missing": ["encryption_key"]},
         )
     public_url = get_dalton_public_app_url().strip()
@@ -574,13 +536,13 @@ def _ensure_redirect_uri_and_encryption(provider: str) -> str:
         eligible, reason = google_redirect_uri_eligible(public_url)
         if not eligible:
             raise IntegrationCredentialsNotReadyError(
-                "管理员尚未配置符合 Google OAuth 要求的公网回调地址（PUBLIC_APP_URL），暂时无法连接。",
+                "管理员尚未配置公网访问地址，暂时无法连接 Google。",
                 details={"provider": provider, "reason": reason or "https_required"},
             )
     redirect_uri = build_integration_redirect_uri(provider)
     if not redirect_uri:
         raise IntegrationCredentialsNotReadyError(
-            "管理员尚未配置公网访问地址（PUBLIC_APP_URL），暂时无法生成 OAuth 回调地址。",
+            "管理员尚未配置公网访问地址，暂时无法发起授权连接。",
             details={"provider": provider, "missing": ["public_app_url"]},
         )
     return redirect_uri
@@ -999,7 +961,7 @@ async def start_oauth_authorization(
     norm_service = str(service or "").strip().lower()
     if allow_send_mail:
         raise PersonalIntegrationError(
-            "当前阶段飞书邮箱仅支持只读授权，暂不开放发信权限。",
+            "飞书邮箱目前仅支持查看邮件，暂不支持发信。",
             code="feishu_mail_send_not_enabled",
             status_code=400,
         )
@@ -1017,7 +979,7 @@ async def start_oauth_authorization(
         )
     if norm_service == "calendar" and is_langsmith_tracing_active():
         raise IntegrationCredentialsNotReadyError(
-            "当前部署开启了调用追踪，个人日历不可用。",
+            "系统当前开启了运行追踪，个人日历暂不可用。",
             details={"provider": norm_provider, "reason": "langsmith_tracing_enabled"},
         )
 
@@ -2514,8 +2476,7 @@ async def handle_oauth_callback(
                     return_to=safe_return_to,
                     error_code="unexpected_write_scopes",
                     error_message=(
-                        "飞书返回了超出只读档位的发信/写入权限，为安全起见本次连接未保存；"
-                        "请先在飞书撤销旧授权后再重新连接只读权限。"
+                        "飞书返回了超出查看范围的发信或写入权限，为安全起见本次未保存。请先在飞书撤销旧授权，再重新连接。"
                     ),
                 )
 
@@ -2588,7 +2549,7 @@ async def handle_oauth_callback(
                     service=state_row.service,
                     return_to=safe_return_to,
                     error_code="missing_refresh_token_on_account_switch",
-                    error_message="切换账号时未获得新的刷新令牌，已保留原账号连接不变。",
+                    error_message="切换账号时未拿到新的授权，已保留原账号连接不变。",
                 )
             raw_confirm = secrets.token_urlsafe(32)
             confirm_hash = _sha256_hex(raw_confirm)
@@ -3593,7 +3554,7 @@ async def _commit_refresh_success_tx(
                             },
                         )
                 deferred_exc = IntegrationNeedsReauthError(
-                    "Google 刷新返回了超出原授权范围的写入权限，已拒绝保存，请重新授权。",
+                    "Google 更新授权时返回了未请求的写入权限，已拒绝保存，请重新授权。",
                     code="unexpected_write_scopes",
                 )
                 return
@@ -3650,7 +3611,7 @@ async def _commit_refresh_success_tx(
                             },
                         )
                 deferred_exc = IntegrationNeedsReauthError(
-                    "飞书邮箱刷新返回了超出只读档位的发信/写入权限，已拒绝保存，请重新授权。",
+                    "飞书邮箱更新授权时返回了超出查看范围的发信或写入权限，已拒绝保存，请重新授权。",
                     code="unexpected_write_scopes",
                 )
                 return

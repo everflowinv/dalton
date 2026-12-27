@@ -42,7 +42,7 @@ from src.dalton.data_jobs.scheduler import (
     start_claimed_container_run,
     try_scheduler_lock,
 )
-from tests.fakes.notify_sender import post_notify_spec
+from src.dalton.notify.channel_transport import post_data_task_gateway_notify
 
 pytestmark = pytest.mark.integration
 
@@ -1050,11 +1050,11 @@ async def test_pending_dispatch_run_notification_writes_deliveries_and_terminal_
 
         async def _fake_post_bridge(
             targets: list[str],
-            text: str,
-            card: dict | None = None,
+            *,
+            run_id: str | None = None,
         ) -> dict:
             nonlocal call_num
-            _ = (text, card)
+            _ = run_id
             call_num += 1
             t = targets[0]
             # For the second run's chat target, simulate a transient failure
@@ -1070,7 +1070,7 @@ async def test_pending_dispatch_run_notification_writes_deliveries_and_terminal_
                 "results": [{"target": t, "ok": True}],
             }
 
-        post_double = create_autospec(post_notify_spec, side_effect=_fake_post_bridge)
+        post_double = create_autospec(post_data_task_gateway_notify, side_effect=_fake_post_bridge)
 
         outcomes = await dispatch_pending_data_task_notifications(
             admin_conn,
@@ -1119,8 +1119,6 @@ async def test_pending_dispatch_run_notification_writes_deliveries_and_terminal_
         )
 
         # Now run retry_failed_notify_deliveries against real Postgres (LEFT JOIN automations is NULL)
-        from src.dalton.notify.channel_transport import post_data_task_gateway_notify
-
         retry_gateway_double = create_autospec(
             post_data_task_gateway_notify,
             return_value={
@@ -1149,7 +1147,7 @@ async def test_pending_dispatch_run_notification_writes_deliveries_and_terminal_
         assert retried_row["attempt_count"] == 2
 
         # Next scheduler tick aggregates the now-all-sent delivery rows to 'dispatched' without re-sending
-        followup_post_double = create_autospec(post_notify_spec)
+        followup_post_double = create_autospec(post_data_task_gateway_notify)
         followup_outcomes = await dispatch_pending_data_task_notifications(
             admin_conn,
             lock_conn=lock_conn,
@@ -1354,7 +1352,7 @@ async def test_pr04_failover_aggregates_existing_sent_deliveries_without_reclaim
             claim_target_delivery,
             side_effect=claim_target_delivery,
         )
-        post_double = create_autospec(post_notify_spec)
+        post_double = create_autospec(post_data_task_gateway_notify)
 
         outcomes = await dispatch_pending_data_task_notifications(
             admin_conn,
@@ -1529,7 +1527,7 @@ async def test_manual_run_while_disabled_claims_succeeds_with_preview_only_and_z
         assert committed is True
         assert cf is None
 
-        post_double = create_autospec(post_notify_spec)
+        post_double = create_autospec(post_data_task_gateway_notify)
         dispatched = await dispatch_pending_data_task_notifications(
             admin_conn,
             lock_conn=lock_conn,

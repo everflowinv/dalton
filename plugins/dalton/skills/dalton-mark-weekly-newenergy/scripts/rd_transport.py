@@ -213,9 +213,3 @@ def _items_from_content_blocks(content: Any, seen: set[int]) -> list[dict[str, A
         if nested is not None:
             return nested
     return None
-
-
-def extract_route_items(data: Any) -> list[dict[str, Any]]:
-    """List form of find_result_items. Missing containers become an empty list."""
-    found = find_result_items(data)
-    return found if found is not None else []

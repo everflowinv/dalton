@@ -907,12 +907,6 @@ def classify_card_failure(report: dict[str, Any] | None) -> tuple[str, str]:
     return _classify_error_fields(report)
 
 
-def is_permanent_card_rejection(report: dict[str, Any] | None) -> bool:
-    """True when status error fields show the card format/content itself was rejected."""
-    kind, _ = classify_card_failure(report)
-    return kind == "permanent_rejection"
-
-
 def next_step(
     review: dict[str, Any],
     report: dict[str, Any] | None,

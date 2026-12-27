@@ -264,7 +264,7 @@ function MandateBody({
             {canEdit ? (
               <span className="flex items-center gap-1 shrink-0">
                 <Input
-                  className="h-8 w-24 text-right"
+                  className="h-9 md:h-8 w-24 text-right"
                   inputMode="decimal"
                   value={values[f]}
                   aria-label={t(`settings:dalton.mandate.fields.${f}`)}

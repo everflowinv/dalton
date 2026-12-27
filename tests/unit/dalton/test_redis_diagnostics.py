@@ -487,7 +487,7 @@ async def test_slim_worker_and_server_snapshots_expose_only_ops_status_fields(
 
     exporter = _load_ops_exporter()
     summary = exporter.aggregate_redis_diagnostics(tmp_path, prune_stale=False)
-    alerts, _ = exporter.evaluate_redis_diag_alerts(summary, state={})
+    alerts, _ = exporter._evaluate_redis_diag_alerts_with_patches(summary, state={})
     assert [a["code"] for a in alerts] == ["redis_diag_p1", "redis_diag_p2"]
 
 
@@ -772,7 +772,7 @@ def test_p2_detail_names_a_backend_stall_when_loop_lag_is_the_only_reason(
 ) -> None:
     summary = {"cluster": {"active_worker_count": 1, "max_loop_lag_60s_ms": 2506.4, **extra}, "server": None}
     core = rd.evaluate_cluster_alerts(summary)
-    exported, _ = _load_ops_exporter().evaluate_redis_diag_alerts(summary, state={})
+    exported, _ = _load_ops_exporter()._evaluate_redis_diag_alerts_with_patches(summary, state={})
     for alerts in (core, exported):
         assert [a["code"] for a in alerts] == ["redis_diag_p2"]
         assert alerts[0]["detail"].startswith(prefix)
@@ -1267,7 +1267,7 @@ def test_stale_server_snapshot_treated_as_no_data_and_suppresses_p2(tmp_path: Pa
     )
     fresh_summary = exporter.aggregate_redis_diagnostics(tmp_path, now=now, prune_stale=False)
     assert fresh_summary["server"] is not None
-    fresh_alerts, _ = exporter.evaluate_redis_diag_alerts(fresh_summary, state={}, now=now)
+    fresh_alerts, _ = exporter._evaluate_redis_diag_alerts_with_patches(fresh_summary, state={}, now=now)
     assert [a["code"] for a in fresh_alerts] == ["redis_diag_p2"]
 
     fresh_core = rd.aggregate_redis_diagnostics(tmp_path, now=now, prune_stale_workers=False)
@@ -1294,7 +1294,7 @@ def test_stale_server_snapshot_treated_as_no_data_and_suppresses_p2(tmp_path: Pa
     )
     stale_summary = exporter.aggregate_redis_diagnostics(tmp_path, now=now, prune_stale=False)
     assert stale_summary["server"] is None
-    stale_alerts, _ = exporter.evaluate_redis_diag_alerts(stale_summary, state={}, now=now)
+    stale_alerts, _ = exporter._evaluate_redis_diag_alerts_with_patches(stale_summary, state={}, now=now)
     assert stale_alerts == []
 
     stale_core = rd.aggregate_redis_diagnostics(tmp_path, now=now, prune_stale_workers=False)

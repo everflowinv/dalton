@@ -373,7 +373,7 @@ async def resolve_live_route_fingerprint(
                 detail={
                     "type": "catalog_credential_check_unavailable",
                     "code": "catalog_credential_check_unavailable",
-                    "message": "暂时无法校验团队模型凭据，请稍后重试。",
+                    "message": "暂时无法核对团队模型连接状态，请稍后重试。",
                     "provider": prov,
                 },
             ) from exc

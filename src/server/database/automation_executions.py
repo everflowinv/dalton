@@ -2194,7 +2194,8 @@ async def create_execution_for_live_parent(
                                     ):
                                         raise HTTPException(
                                             status_code=403,
-                                            detail="受管自动任务关联的覆盖单元已解绑、改绑或归档，拒绝触发。",
+                                            # DALTON-HOOK(coverage-units): covers unbind, archive, and lead handoff
+                                            detail="关联的覆盖条目已变化（已解除绑定、归档或负责人已变更），未运行该自动跟踪任务。",
                                         )
                             if (
                                 parent_ws
@@ -2213,8 +2214,7 @@ async def create_execution_for_live_parent(
                                     raise HTTPException(
                                         status_code=403,
                                         detail=(
-                                            f"受管自动任务仅可由当前主分析师（{lead_uid}）运行，"
-                                            "当前持有者已不再担任该单元主分析师。"
+                                            f"自动跟踪任务只能由当前主分析师（{lead_uid}）运行，任务创建者已不再担任该条目的主分析师。"
                                         ),
                                     )
                         # DALTON-HOOK(coverage-units): stamp actual write time so concurrent pause cutoffs never mis-skip live-parent inserts

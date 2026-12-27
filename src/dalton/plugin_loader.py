@@ -734,15 +734,6 @@ class PluginIndex:
             and srv in owner.trusted_provenance_servers
         )
 
-    def image_source_ids(self) -> frozenset[str]:
-        ids: set[str] = set()
-        for decl in self.declarations:
-            if decl.is_valid and decl.has_dalton_extension:
-                src_id = decl.effective_image_source_id
-                if src_id:
-                    ids.add(src_id)
-        return frozenset(ids)
-
     def required_any_tools_map(self) -> dict[str, frozenset[str]]:
         result: dict[str, frozenset[str]] = {}
         for decl in self.declarations:

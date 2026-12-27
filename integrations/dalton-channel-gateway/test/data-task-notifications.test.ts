@@ -723,7 +723,7 @@ describe("Dalton data-task report delivery via channel gateway", () => {
     const secondText = "第二条没有换行";
     const fileBody = Buffer.from("全文第一行\n未触发：ABC\n", "utf8");
     const runId = "88888888-8888-4888-8888-888888888888";
-    const recipient = "1134818575211839498";
+    const recipient = "200000000000000001";
 
     const plan: DataTaskAuthorizePlanResponse = {
       authorized: true,

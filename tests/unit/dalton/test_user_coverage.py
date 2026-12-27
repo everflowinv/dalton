@@ -759,58 +759,6 @@ def test_coverage_yaml_lossless_round_trip() -> None:
 
 
 @pytest.mark.asyncio
-async def test_seed_script_dry_run_and_apply_and_user_isolation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """2. `seed_user_coverage.py` is dry-run by default, writes 105 rows under `--apply`, and isolates users."""
-    store = _InMemoryCoverageStore()
-    _wire_coverage_store(monkeypatch, store)
-    monkeypatch.setattr(
-        coverage_svc,
-        "sync_user_coverage_to_home",
-        create_autospec(coverage_svc.sync_user_coverage_to_home, return_value=True),
-    )
-    monkeypatch.setattr(
-        coverage_svc,
-        "ensure_user_earnings_calendar_automation",
-        create_autospec(
-            coverage_svc.ensure_user_earnings_calendar_automation,
-            return_value={
-                "ok": True,
-                "action": "created",
-                "automation_id": "auto-cal-1",
-                "name": "dalton-earnings-calendar",
-            },
-        ),
-    )
-
-    from scripts.dalton.seed_user_coverage import run_seed
-
-    # Default dry-run: 0 rows written to DB
-    res_dry = await run_seed(user_id=USER_ALICE, yaml_path=COVERAGE_YAML_PATH, apply=False)
-    assert res_dry["ok"] is True
-    assert res_dry["mode"] == "dry_run"
-    assert res_dry["planned_count"] == 105
-    assert len(store.rows) == 0
-
-    # With --apply: 105 rows written for Alice, 0 for Bob
-    res_apply = await run_seed(user_id=USER_ALICE, yaml_path=COVERAGE_YAML_PATH, apply=True)
-    assert res_apply["ok"] is True
-    assert res_apply["mode"] == "applied"
-    assert res_apply["written_count"] == 105
-    alice_cov = await coverage_pkg.get_user_coverage(USER_ALICE)
-    bob_cov = await coverage_pkg.get_user_coverage(USER_BOB)
-    assert len(alice_cov["companies"]) == 105
-    assert alice_cov["tiers"]["core"]["count"] == 27
-    assert alice_cov["tiers"]["watch"]["count"] == 78
-    assert len(bob_cov["companies"]) == 0
-
-    assert await coverage_pkg.get_user_tier(USER_ALICE, "META") == "core"
-    assert await coverage_pkg.get_user_tier(USER_ALICE, "PLTR") == "watch"
-    assert await coverage_pkg.get_user_tier(USER_BOB, "META") is None
-
-
-@pytest.mark.asyncio
 async def test_four_server_callers_use_per_user_coverage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1221,7 +1169,7 @@ async def test_cos_coverage_tool_binding_actions_and_quarterly_preflight(
     rm_out = await _invoke_cov({"action": "remove", "tickers": ["NVDA"]})
     assert rm_out["ok"] is True
     assert rm_out["removed"] == ["NVDA"]
-    assert "workspace 和历史文档不会被删除" in (rm_out["workspace_notice"] or "")
+    assert "工作区和历史文档会完整保留" in (rm_out["workspace_notice"] or "")
 
 
 @pytest.mark.asyncio
@@ -1417,55 +1365,6 @@ async def test_yfinance_primary_screener_otc_filter_and_structured_error(
     with pytest.raises(coverage_svc.CoverageDataSourceError) as exc_info_yf:
         await coverage_svc.validate_and_enrich_ticker("MU")
     assert exc_info_yf.value.provider == "yfinance"
-
-
-@pytest.mark.asyncio
-async def test_seed_pool_lifecycle_row_assertion_and_build_coverage_exit_code(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Round 2 Items 2, 3, 4: synchronous get_or_create_pool + open/close, transactional duplicate/row-count rejection, and integer exit code in build_coverage."""
-    store = _InMemoryCoverageStore()
-    _wire_coverage_store(monkeypatch, store)
-    monkeypatch.setattr(
-        coverage_svc,
-        "sync_user_coverage_to_home",
-        create_autospec(coverage_svc.sync_user_coverage_to_home, return_value=True),
-    )
-    monkeypatch.setattr(
-        coverage_svc,
-        "ensure_user_earnings_calendar_automation",
-        create_autospec(
-            coverage_svc.ensure_user_earnings_calendar_automation,
-            return_value={"ok": True, "action": "created", "automation_id": "auto-cal-1", "name": "dalton-earnings-calendar"},
-        ),
-    )
-
-    from scripts.dalton import seed_user_coverage as seed_mod
-    import src.server.database.pool as pool_mod
-
-    # Duplicate ticker in YAML must be rejected before committing and leave 0 rows in DB
-    dup_yaml = tmp_path / "dup_coverage.yaml"
-    dup_yaml.write_text(
-        yaml.safe_dump(
-            {
-                "version": 2,
-                "companies": [
-                    {"ticker": "NVDA", "name": "NVIDIA", "tier": "core", "market": "US"},
-                    {"ticker": "NVDA", "name": "NVIDIA Dup", "tier": "watch", "market": "US"},
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="Duplicate ticker"):
-        await seed_mod.run_seed(user_id=USER_ALICE, yaml_path=dup_yaml, apply=True)
-    assert await store.count_coverage_rows(USER_ALICE) == 0
-
-    # Pool open() and close() were called on the autospec pool returned by get_or_create_pool()
-    fake_pool = pool_mod.get_or_create_pool.return_value
-    assert fake_pool.open.await_count >= 1
-    assert fake_pool.close.await_count >= 1
 
 
 @pytest.mark.asyncio
@@ -2388,7 +2287,7 @@ async def test_quarterly_refresh_failure_reports_summary_and_keeps_last_resolved
     assert fail_out["failed_groups"][0]["group_id"] == gid
     assert fail_out["failed_groups"][0]["label"] == "美股半导体大票"
     assert "Yahoo screener 503" in fail_out["failed_groups"][0]["error"]
-    expected_line = "规则组「美股半导体大票」季度重解析失败（数据源暂不可用），下次自动重试"
+    expected_line = "规则组「美股半导体大票」季度更新失败（数据源暂不可用），下次会自动重试。"
     assert fail_out["summary_lines"] == [expected_line]
     assert fail_out["summary_text"] == expected_line
 

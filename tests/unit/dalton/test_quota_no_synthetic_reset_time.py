@@ -72,7 +72,7 @@ def test_formatters_omit_time_when_expires_at_is_none() -> None:
     msg = format_quota_cooldown_message("demo-model", None)
     assert "demo-model" in msg
     assert "预计" not in msg
-    assert "稍后再派" in msg
+    assert "稍后再试" in msg
 
     vendor_msg = format_cooldown_refusal_message(
         "demo-model", None, shared_antigravity_vendor=True

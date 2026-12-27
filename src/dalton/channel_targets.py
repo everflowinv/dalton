@@ -109,12 +109,12 @@ def target_format_error(raw: str) -> str:
     cleaned = str(raw or "").strip()
     for prefix, label in _KIND_PREFIX_LABELS:
         if cleaned.startswith(prefix):
-            return f"非法的{label}目标格式: {raw!r}"
+            return f"{label}的发送目标格式不正确：{raw!r}"
     formats = " / ".join(TARGET_FORMATS)
     # Group-shaped ids of channels without groups, and the ``@me`` shorthand.
     if ":chat:" in cleaned or ":channel:" in cleaned or cleaned.endswith(":@me"):
         return f"暂不支持该目标格式 {raw!r}；仅支持 {formats}"
-    return f"非法的发送目标格式 {raw!r}；应使用 {formats}"
+    return f"发送目标格式不正确：{raw!r}，应使用 {formats}"
 
 
 def is_unprompted_dm(raw: str) -> bool:

@@ -74,7 +74,7 @@ from scripts.dalton.research_runtime.host_runner.manager import (  # noqa: E402
     HostTaskManager,
 )
 
-TRACKING = "oc_397207208fb52a0b09969794ef3cd421"
+TRACKING = "oc_00000000000000000000000000000001"
 RUN_ID = "11111111-1111-4111-8111-111111111111"
 WS = "/Users/everflow/.openclaw/workspace"
 
@@ -893,7 +893,7 @@ def test_notify_on_failure_status_matrix() -> None:
 
 
 def test_discord_channel_route_is_not_a_personal_or_feishu_target() -> None:
-    channel = "discord:channel:1481256083589697566"
+    channel = "discord:channel:100000000000000003"
     assert is_valid_dalton_notify_target(channel) is True
     assert is_valid_dalton_personal_target(channel) is False
     assert is_dalton_chat_target(channel) is False
@@ -1215,7 +1215,7 @@ async def test_authorize_failure_notify_and_skip_discord_group_binding(
     monkeypatch.setattr(dtn_db, "_verify_group_target_deliverable", verify)
     eligible = create_autospec(
         dtn_db.evaluate_user_notify_eligibility,
-        return_value=(True, None, ["discord:channel:1481256083589697566", "feishu:chat:oc_abc"]),
+        return_value=(True, None, ["discord:channel:100000000000000003", "feishu:chat:oc_abc"]),
     )
     monkeypatch.setattr(dtn_db, "evaluate_user_notify_eligibility", eligible)
 
@@ -1246,7 +1246,7 @@ async def test_authorize_failure_notify_and_skip_discord_group_binding(
         cursor,
         object(),
         run_id=RUN_ID,
-        target="discord:channel:1481256083589697566",
+        target="discord:channel:100000000000000003",
         require_plan=False,
     )
     assert denied.allowed is False
@@ -1257,12 +1257,12 @@ async def test_authorize_failure_notify_and_skip_discord_group_binding(
         cursor,
         object(),
         run_id=RUN_ID,
-        target="discord:channel:1481256083589697566",
+        target="discord:channel:100000000000000003",
         require_plan=False,
     )
     assert allowed.allowed is True
     assert allowed.platform == "discord"
-    assert allowed.recipient_id == "1481256083589697566"
+    assert allowed.recipient_id == "100000000000000003"
     assert verify.call_args_list == []
     assert no_report.call_count >= 1
     assert eligible.call_count >= 1
@@ -1281,8 +1281,8 @@ async def test_authorize_failure_notify_and_skip_discord_group_binding(
     assert os.environ["DALTON_PM_USER_IDS"] == "pm-batch3"
 
 
-CHANNEL_TARGET = "discord:channel:1481256083589697566"
-USER_TARGET = "discord:user:1481256083589697566"
+CHANNEL_TARGET = "discord:channel:100000000000000003"
+USER_TARGET = "discord:user:100000000000000003"
 RUN_FAIL = "22222222-2222-4222-8222-222222222222"
 RUN_RETRY = "33333333-3333-4333-8333-333333333333"
 RUN_LATE = "44444444-4444-4444-8444-444444444444"
@@ -1383,7 +1383,7 @@ def _stage_semi_rescue(
 
 
 async def _already_sent(_run_id: str) -> list[dict[str, str]]:
-    return [{"channel": "discord", "target": "channel:1481256083589697566", "status": "sent"}]
+    return [{"channel": "discord", "target": "channel:100000000000000003", "status": "sent"}]
 
 
 async def _allow_eligibility(*_args: object, **_kwargs: object) -> tuple[bool, None, list[str]]:
@@ -1592,8 +1592,8 @@ def _write_etf_mirror_helper(workspace: Path) -> None:
         "    'enabled': True,\n"
         f"    'source_chat_id': {TRACKING!r},\n"
         "    'targets': [\n"
-        "        {'channel': 'discord', 'target': 'user:1481256083589697566'},\n"
-        "        {'channel': 'discord', 'target': 'channel:1480405100672581875'},\n"
+        "        {'channel': 'discord', 'target': 'user:100000000000000003'},\n"
+        "        {'channel': 'discord', 'target': 'channel:300000000000000001'},\n"
         "        {'channel': 'feishu', 'target': 'chat:oc_not_discord'},\n"
         "    ],\n"
         "}\n"
@@ -1636,7 +1636,7 @@ async def test_etf_channel_mirror_is_sent_only_after_feishu_confirm(tmp_path: Pa
     workspace = path_map.backend_data_root
     _write_etf_mirror_helper(workspace)
     expected_text = "ETF 月度资金流\n\n同步自飞书 Eve tracking 群"
-    expected_targets = [USER_TARGET, "discord:channel:1480405100672581875"]
+    expected_targets = [USER_TARGET, "discord:channel:300000000000000001"]
     captured = capture_delivery_writeback_snapshot(
         _etf_outbox(),
         workspace=workspace,
@@ -1788,10 +1788,10 @@ async def test_discord_channel_target_must_be_guild_text(
         patch_members_db=False,
     )
     monkeypatch.delenv("DALTON_DISCORD_BOT_TOKEN", raising=False)
-    unchecked, unchecked_message = await discord_tc.verify_discord_channel_is_guild_text("1481256083589697566")
+    unchecked, unchecked_message = await discord_tc.verify_discord_channel_is_guild_text("100000000000000003")
     assert unchecked is True
     assert unchecked_message is None
-    assert await discord_tc.lookup_discord_guild_text_channel("1481256083589697566") == (True, None, None)
+    assert await discord_tc.lookup_discord_guild_text_channel("100000000000000003") == (True, None, None)
 
     monkeypatch.setattr(dtn_db, "_authorize_saved_report_in_tx", create_autospec(dtn_db._authorize_saved_report_in_tx, return_value=None))
     group_verify = create_autospec(dtn_db._verify_group_target_deliverable, return_value=(False, "not bound", None))
@@ -1872,8 +1872,8 @@ async def test_discord_channel_target_must_be_guild_text(
         )
         assert allowed.allowed is True
         assert allowed.platform == "discord"
-        assert allowed.recipient_id == "1481256083589697566"
-    assert [item[0] for item in fetched] == ["1481256083589697566"] * 5
+        assert allowed.recipient_id == "100000000000000003"
+    assert [item[0] for item in fetched] == ["100000000000000003"] * 5
     assert {item[1] for item in fetched} == {"bot-token"}
     assert group_verify.call_count == 0
 

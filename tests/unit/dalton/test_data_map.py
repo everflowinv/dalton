@@ -792,15 +792,15 @@ async def test_health_check_isolation_separate_backends_and_dedicated_lock(
 
 
 @pytest.mark.asyncio
-async def test_startup_health_check_loop_cross_day_exception_and_cancel(
+async def test_startup_health_check_once_skips_when_paused_error_or_cached(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """`run_startup_health_check_loop` exercises real `_is_data_health_paused_by_user` (mocking only DB queries):
+    """`run_startup_health_check_once` exercises real `_is_data_health_paused_by_user` (mocking only DB queries):
     1) Skips when `dalton-data-health` row is paused / `paused_by_user=True`;
     2) Skips and logs warning when pause-state DB query fails (never treats error as unpaused);
     3) Skips when a health check record exists within the last 24 hours;
-    4) Runs once when neither condition holds, without entering a periodic sleep loop.
+    4) Runs once when neither condition holds.
     """
     from contextlib import asynccontextmanager
 
@@ -910,24 +910,19 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
     monkeypatch.setattr(health_mod, "refresh_daily_data_map", mock_refresh_map)
     monkeypatch.setattr(health_mod, "_execute_probes", mock_execute_probes)
 
-    mock_sleep = create_autospec(asyncio.sleep)
-
     # 1) Skipped when dalton-data-health is paused by user (via real _is_data_health_paused_by_user)
-    res_paused = await health_mod.run_startup_health_check_loop(
+    res_paused = await health_mod.run_startup_health_check_once(
         open_lock_connection=mock_open_lock,
-        sleep_fn=mock_sleep,
     )
     assert res_paused is not None
     assert res_paused["skipped"] == "paused_by_user"
     assert mock_open_lock.await_count == 0
-    assert mock_sleep.await_count == 0
 
     # 2) Skipped and logged when pause-state DB query fails (never treated as unpaused)
     raise_db_error[0] = True
     with caplog.at_level("WARNING"):
-        res_err = await health_mod.run_startup_health_check_loop(
+        res_err = await health_mod.run_startup_health_check_once(
             open_lock_connection=mock_open_lock,
-            sleep_fn=mock_sleep,
         )
     assert res_err is not None
     assert res_err["skipped"] == "pause_query_failed"
@@ -938,27 +933,23 @@ async def test_startup_health_check_loop_cross_day_exception_and_cancel(
     # 3) Skipped when a recent health check record exists within 24h
     raise_db_error[0] = False
     automation_rows.clear()
-    res_cached = await health_mod.run_startup_health_check_loop(
+    res_cached = await health_mod.run_startup_health_check_once(
         open_lock_connection=mock_open_lock,
-        sleep_fn=mock_sleep,
     )
     assert res_cached is not None
     assert res_cached["skipped"] == "already_cached"
     assert mock_open_lock.await_count == 0
-    assert mock_sleep.await_count == 0
 
-    # 4) Runs once on a fresh day with no 24h record and returns immediately (no sleep loop)
+    # 4) Runs once on a fresh day with no 24h record
     current_day[0] = date(2026, 10, 23)
-    res_ran = await health_mod.run_startup_health_check_loop(
+    res_ran = await health_mod.run_startup_health_check_once(
         open_lock_connection=mock_open_lock,
-        sleep_fn=mock_sleep,
     )
     assert res_ran is not None
     assert res_ran.get("skipped") is None
     assert refreshed_dates == [date(2026, 10, 23)]
     mock_open_lock.assert_awaited_once()
     mock_execute_probes.assert_awaited_once()
-    assert mock_sleep.await_count == 0
 
 
 def test_conversation_search_docstring_contract() -> None:

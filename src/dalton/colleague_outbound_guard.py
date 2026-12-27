@@ -99,14 +99,6 @@ def is_interactive_owner_session(
     return True
 
 
-async def get_interactive_session_flag(
-    request: Any,
-    user_id: str,
-) -> bool:
-    """Shared helper for FastAPI dependencies verifying an interactive owner session."""
-    return is_interactive_owner_session(request, expected_user_id=user_id)
-
-
 ClearPauseStatus = Literal[
     "cleared",
     "not_paused",

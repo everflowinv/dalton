@@ -30,6 +30,7 @@ _DEFAULT_CODE_ROOT = Path(__file__).resolve().parent.parent
 
 if str(_DEFAULT_CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(_DEFAULT_CODE_ROOT))
+from legacy_shared_loader import get_legacy_shared as _get_legacy_shared  # noqa: E402
 from research_roots import resolve_research_roots  # noqa: E402
 
 CODE_ROOT, DATA_ROOT = resolve_research_roots(_DEFAULT_CODE_ROOT)
@@ -78,9 +79,14 @@ def mcp_call(name, arguments, timeout=180):
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": name, "arguments": arguments},
     }).encode()
-    req = urllib.request.Request(MCP_URL, data=body, headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    token = _get_legacy_shared().resolve_alphaengine_mcp_token(MCP_URL)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(MCP_URL, data=body, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             payload = json.load(resp)
     except (urllib.error.URLError, TimeoutError) as e:
         raise AlphaEngineError(f"E_MCP_UNREACHABLE: {e}") from e

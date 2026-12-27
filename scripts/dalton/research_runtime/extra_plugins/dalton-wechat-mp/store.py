@@ -395,13 +395,6 @@ class Store:
         with self.connect(write=True):
             pass
 
-    def has_alias(self, alias_key: str) -> bool:
-        if not self.db.exists():
-            return False
-        with self.connect(write=False) as conn:
-            row = conn.execute("SELECT 1 FROM aliases WHERE alias_key = ?", (alias_key,)).fetchone()
-            return row is not None
-
     def existing_ae_doc_ids(self) -> set[str]:
         if not self.db.exists():
             return set()

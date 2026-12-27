@@ -647,11 +647,6 @@ def check_record_manifest_status(base_dir: Path, record: BackupRecord) -> tuple[
         return False, f"path={manifest_hint}:{type(exc).__name__}:{exc}"
 
 
-def record_has_valid_manifest(base_dir: Path, record: BackupRecord) -> bool:
-    ok, _detail = check_record_manifest_status(base_dir, record)
-    return ok
-
-
 def read_manifest_system_identifier(manifest_path: Path) -> str | None:
     """Read top-level ``System-Identifier`` from a PostgreSQL 17/18 ``backup_manifest`` JSON file."""
     try:
@@ -1814,19 +1809,6 @@ def load_restore_run_record_by_token(restore_root: Path, run_token: str) -> dict
     if rec_tok == tok and cid and cname and cdir:
         return raw
     return None
-
-
-def load_restore_run_records(restore_root: Path) -> dict[str, dict[str, Any]]:
-    """Read-only load of per-run restore records under ``restore_root/.runs/*.json``."""
-    runs_dir = restore_root / RESTORE_RUNS_DIRNAME
-    if runs_dir.is_symlink() or not runs_dir.is_dir():
-        return {}
-    records: dict[str, dict[str, Any]] = {}
-    for path in sorted(runs_dir.glob("*.json")):
-        rec = load_restore_run_record_by_token(restore_root, path.stem)
-        if rec is not None:
-            records[path.stem] = rec
-    return records
 
 
 def is_verified_tool_restore_container(

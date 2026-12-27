@@ -627,7 +627,7 @@ async def test_r7_langsmith_tracing_only_blocks_calendar_leaving_mail_connect_an
     for prov in ("google", "feishu"):
         cal_resp = client.post(f"/api/v1/dalton/integrations/{prov}/calendar/authorize")
         assert cal_resp.status_code == 503
-        assert "当前部署开启了调用追踪，个人日历不可用" in json.dumps(
+        assert "系统当前开启了运行追踪，个人日历暂不可用" in json.dumps(
             cal_resp.json(), ensure_ascii=False
         )
 

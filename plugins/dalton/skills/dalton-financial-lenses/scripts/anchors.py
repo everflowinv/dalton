@@ -374,18 +374,6 @@ def build_anchors(
     }
 
 
-def convert_reporting_to_usd(amount_reporting: float, anchors: dict[str, Any]) -> float:
-    """Convert a financial statement figure (in `financial_currency`) into USD."""
-    rate = float(anchors["fx"]["rate"])
-    return round(float(amount_reporting) * rate, 2)
-
-
-def convert_listing_to_usd(amount_listing: float, anchors: dict[str, Any]) -> float:
-    """Convert a market/listing figure (in `listing_currency`) into USD."""
-    rate = float(anchors["listing_fx"]["rate"])
-    return round(float(amount_listing) * rate, 2)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build unified period-end, FX, and market-cap anchors for Dalton Financial Lenses."

@@ -12,6 +12,7 @@ vi.mock('@/lib/sentry', () => ({
   setSentryUser: vi.fn(),
 }));
 
+import i18n from '@/i18n';
 import { useAuth } from '@/contexts/AuthContext';
 import { LocalAuthProvider } from '../LocalAuthProvider';
 
@@ -24,7 +25,8 @@ function makeJwt(payload: Record<string, unknown>): string {
 describe('LocalAuthProvider logout error handling', () => {
   const fetchMock = vi.fn();
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
     mockToast.mockReset();
@@ -72,7 +74,7 @@ describe('LocalAuthProvider logout error handling', () => {
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({
         variant: 'destructive',
-        title: '登出未完成，请重试',
+        title: '未能退出登录，请重试',
       }),
     );
     expect(result.current.isLoggedIn).toBe(true);
@@ -103,6 +105,19 @@ describe('LocalAuthProvider logout error handling', () => {
     );
     expect(result.current.isLoggedIn).toBe(true);
     expect(result.current.userId).toBe('u-local-1');
+
+    // English locale shows English copy
+    await i18n.changeLanguage('en-US');
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        variant: 'destructive',
+        title: 'Could not sign out. Please try again.',
+      }),
+    );
 
     // Retry succeeds -> local state clears
     fetchMock.mockResolvedValueOnce(

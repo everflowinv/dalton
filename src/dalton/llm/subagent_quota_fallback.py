@@ -264,7 +264,7 @@ async def _try_subagent_cash_fallback(
         allow_byok=allow_byok,
     )
     if admission.status == "budget_exhausted":
-        msg = admission.message or f"{quota_msg}（无人值守现金保底每日上限已用完）"
+        msg = admission.message or f"{quota_msg}（自动化每日按量计费上限已用完）"
         return None, msg
     if not admission.admitted or admission.verdict is None or not admission.model_name:
         return None, None
@@ -441,7 +441,7 @@ async def resolve_subscription_pool_fallback(
                 return cash_tm, ""
             if cash_err:
                 return None, cash_err
-        return None, f"{quota_msg}（已授权 $0 订阅池无其他可用模型）" if quota_msg else "已授权 $0 订阅池无其他可用模型"
+        return None, f"{quota_msg}（当前已连接的订阅模型均不可用）" if quota_msg else "当前已连接的订阅模型均不可用"
 
     _, clients_by_name = _candidate_names_and_clients(mw, failed_name)
     task_models = getattr(mw, "task_models", None)
@@ -687,9 +687,9 @@ async def resolve_subscription_pool_fallback(
 
     detail_str = "、".join(tried_details[:6])
     suffix = (
-        f"（已尝试 $0 订阅池 {detail_str}，均不可用或处于额度冷却）"
+        f"（已尝试备用订阅模型 {detail_str}，目前均不可用或额度已用完）"
         if detail_str
-        else "（已授权 $0 订阅池无可用模型）"
+        else "（当前没有可用的备用订阅模型）"
     )
     return None, f"{quota_msg}{suffix}" if quota_msg else suffix.strip("（）")
 
@@ -843,15 +843,15 @@ async def resolve_subagent_quota_fallback(
                 else pool_err.strip().strip("（）")
             )
             detail = f"；{pool_detail}" if pool_detail else ""
-            return None, f"{quota_msg}（当前无可用回退模型{detail}）"
+            return None, f"{quota_msg}（当前没有可用的备用模型{detail}）"
 
     if not candidates:
-        return None, f"{quota_msg}（当前无可用回退模型）"
+        return None, f"{quota_msg}（当前没有可用的备用模型）"
 
     detail_str = "、".join(tried_details[:6])
     suffix = (
-        f"（已按回退链尝试 {detail_str}，均不可用或处于额度冷却）"
+        f"（已依次尝试备用模型 {detail_str}，目前均不可用或额度已用完）"
         if detail_str
-        else "（当前未配置可用回退模型）"
+        else "（当前未设置备用模型）"
     )
     return None, f"{quota_msg}{suffix}"

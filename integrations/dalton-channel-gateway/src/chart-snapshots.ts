@@ -886,14 +886,14 @@ function buildTextDeepLinkMessage(params: {
   const prefix = params.isWidget ? "交互组件" : "看盘图表";
   if (params.fixedCopy || params.isWidget) {
     if (params.webUrl) {
-      return `${prefix}已生成，请登录后在网页端查看：\n${params.webUrl}`;
+      return `${prefix}已生成，请登录网页查看：\n${params.webUrl}`;
     }
-    return `${prefix}已生成，请登录后在网页端对应会话或工作区查看。`;
+    return `${prefix}已生成，请登录网页，在对应对话或工作区查看。`;
   }
   if (params.webUrl) {
-    return `${prefix}：${params.title}\n网页交互版：${params.webUrl}`;
+    return `${prefix}：${params.title}\n网页版：${params.webUrl}`;
   }
-  return `${prefix}：${params.title}\n请在网页端对应会话或工作区查看。`;
+  return `${prefix}：${params.title}\n请在网页对应的对话或工作区查看。`;
 }
 
 async function resolveWeixinPreflightForChart(
@@ -1345,7 +1345,7 @@ export async function deliverTurnChartsAndWidgets(
 
       // 2. Discord: multipart PNG + ActionRow Link Button in DM; text + Link Button otherwise
       if (params.platform === "discord") {
-        const buttonLabel = opts.isWidget ? "打开网页交互组件" : "打开网页交互版";
+        const buttonLabel = opts.isWidget ? "在网页打开" : "打开网页版";
         const components = opts.webUrl
           ? buildDiscordLinkButtonRow(buttonLabel, opts.webUrl)
           : undefined;
@@ -1444,7 +1444,7 @@ export async function deliverTurnChartsAndWidgets(
         sentImages += 1;
         // Also send public web interactive deep link text when reachable (§2.3(2))
         if (opts.webUrl) {
-          const linkText = `网页交互版：${opts.webUrl}`;
+          const linkText = `网页版：${opts.webUrl}`;
           const linkRes = await adapter.sendTextChunk({
             targetAddress: effectiveTarget,
             recipientPlatformUserId: recipientId,

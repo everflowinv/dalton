@@ -42,7 +42,6 @@ from src.dalton.llm.role_policy import (
     clear_tool_capability_cache,
     enforce_role_policy_on_startup,
     family_of_for_config,
-    resolve_customer_configured_model,
     resolve_effective_role_model,
     resolve_model_family,
 )
@@ -356,7 +355,6 @@ class TestUnifiedEffectiveRoleModelResolution:
         # agent_config.core.yaml's upstream Claude default when customer prefs and dalton.core.yaml are empty.
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-should-not-be-picked")
 
-        assert await resolve_customer_configured_model("u-empty", prefer_slot="primary") == ""
         assert await resolve_effective_role_model(role="assist", user_id="u-empty") == ""
         assert await resolve_effective_role_model(role="audit", user_id="u-empty") == ""
 
@@ -367,7 +365,6 @@ class TestUnifiedEffectiveRoleModelResolution:
             keys_by_user={"u-has-pref": _custom_gw_keys()},
         )
         assert await resolve_effective_role_model(role="assist", user_id="u-has-pref", deployment_only=True) == ""
-        assert await resolve_customer_configured_model("u-has-pref", deployment_only=True) == ""
 
     @pytest.mark.asyncio
     async def test_core_deployment_only_with_configured_model_resolves_without_none_crash(
@@ -810,7 +807,7 @@ class TestAuditTwoRoundLanguageAndBannerDisplay:
         _set_profile(monkeypatch, app_env="dalton")
         ef_new = publish_files.prepend_publication_banner("# Body", **common, review_mode="cross_family")
         assert "> - **独立审稿**：`gpt-6.2-sol`（`openai-gpt`）· 通过\n" in ef_new
-        assert "跨家族独立审稿" not in ef_new
+        assert "不同厂商模型独立审稿" not in ef_new
 
         ef_legacy = publish_files.prepend_publication_banner("# Body", **common, review_mode=None)
         assert "> - **独立审稿**：`gpt-6.2-sol`（`openai-gpt`）· 通过\n" in ef_legacy
@@ -1550,7 +1547,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
         probe_mod.clear_tool_probe_cache()
         monkeypatch.setattr(probe_mod, "_get_redis_client", create_autospec(probe_mod._get_redis_client, return_value=None))
 
-        expected_hint = "网关只支持 Responses 接口，请在提供商设置里打开 Responses 格式"
+        expected_hint = "当前服务只支持 Responses 格式，请在模型服务商设置中开启该选项。"
         models_status = 404
         paths_hit: list[str] = []
 
@@ -2013,7 +2010,7 @@ class TestModelsEndpointToolCapabilityAndKeyProbe:
             transport=httpx.MockTransport(_responses_only_handler),
         )
         assert res_unverified["tool_calling"] is None
-        assert res_unverified["tool_calling_hint"] == "网关只支持 Responses 接口，请在提供商设置里打开 Responses 格式"
+        assert res_unverified["tool_calling_hint"] == "当前服务只支持 Responses 格式，请在模型服务商设置中开启该选项。"
 
         # Clear local cache so read comes purely from Redis: stale True must NOT be returned.
         probe_mod.clear_tool_probe_cache("u-overwrite")

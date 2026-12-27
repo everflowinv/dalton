@@ -16,8 +16,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+import urllib.request
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 try:
@@ -121,9 +121,21 @@ def resolve_alphaengine_transport_config(
     token = str(env.get("DALTON_RESEARCH_HOST_TOKEN") or "").strip()
     if explicit_url:
         cleaned = str(explicit_url).strip()
+        if "/mcp/alphaengine" in cleaned:
+            bearer = token
+        else:
+            runtime_dir = Path(__file__).resolve().parent.parent / "research_runtime"
+            if str(runtime_dir) not in sys.path:
+                sys.path.insert(0, str(runtime_dir))
+            from legacy_shared_loader import get_legacy_shared
+
+            bearer = get_legacy_shared(runtime_dir).resolve_alphaengine_mcp_token(
+                cleaned,
+                environ=env,
+            )
         return {
             "url": cleaned,
-            "bearer_token": token if "/mcp/alphaengine" in cleaned else "",
+            "bearer_token": bearer,
         }
     try:
         from src.dalton.capabilities import CapabilityId, effective_capabilities
@@ -199,12 +211,13 @@ def _http_rpc(
         }
         if bearer_token:
             headers["Authorization"] = f"Bearer {bearer_token}"
-        req = Request(
+        req = urllib.request.Request(
             url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers=headers,
         )
-        with urlopen(req, timeout=timeout) as response:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as response:
             data = json.load(response)
         if data.get("error"):
             raise RuntimeError(data["error"].get("message") or str(data["error"]))
@@ -224,7 +237,16 @@ def _http_rpc(
 def rpc_from_transport(transport: Any, *, timeout: int = 150) -> Callable[..., dict[str, Any]]:
     """Adapt an explicit callable or URL into search_library/auth_status/get_document calls."""
     if isinstance(transport, str):
-        return _http_rpc(transport, timeout)
+        if "/mcp/alphaengine" in transport:
+            bearer = ""
+        else:
+            runtime_dir = Path(__file__).resolve().parent.parent / "research_runtime"
+            if str(runtime_dir) not in sys.path:
+                sys.path.insert(0, str(runtime_dir))
+            from legacy_shared_loader import get_legacy_shared
+
+            bearer = get_legacy_shared(runtime_dir).resolve_alphaengine_mcp_token(transport)
+        return _http_rpc(transport, timeout, bearer_token=bearer)
     if isinstance(transport, Mapping):
         callback = transport.get("call", transport.get("rpc"))
         if callback is not None:
@@ -720,7 +742,10 @@ def main() -> int:
     )
     scan_cmd.add_argument("--candidate-dir", type=Path, default=None)
     scan_cmd.add_argument("--output", type=Path)
-    scan_cmd.add_argument("--transport-url", help="explicit AlphaEngine MCP endpoint; no token is read")
+    scan_cmd.add_argument(
+        "--transport-url",
+        help="explicit AlphaEngine MCP endpoint (attaches token only for local loopback /mcp or /mcp/alphaengine)",
+    )
     scan_cmd.add_argument("--relative-root", type=Path)
     scan_cmd.add_argument("--now", help="fixed timezone-aware ISO timestamp")
 

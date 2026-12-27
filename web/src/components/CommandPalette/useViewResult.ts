@@ -17,15 +17,14 @@ import {
   resolveNavThreadPermissions,
 } from '@/lib/dalton/navPermissions';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
-import type { Thread, Workspace } from '@/types/api';
+import type { Thread } from '@/types/api';
+import type { Workspace } from '@/types/api'; // DALTON-HOOK(colleague-sharing)
 import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
 import type { Found } from '@/pages/ChatAgent/utils/findRoute';
 import {
   askRow,
-  fileContentRow,
   fileRow,
   foundOf,
-  searchFileContentRow,
   sharedLinkRow,
   threadOfHit,
   threadOfList,
@@ -33,12 +32,16 @@ import {
   turnRow,
   type Verbs,
 } from './rows';
+// DALTON-HOOK(global-search): Dalton workspace file-content row builders
+import { fileContentRow, searchFileContentRow } from './rows';
 import { usePaletteAccess, usePaletteAskAllowed } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
 import { searchWithin } from './scope';
-import { arrangeSearch, daltonDocGroup, findItems, mergeThreads, serverGroup } from './search';
+import { arrangeSearch, findItems, mergeThreads, serverGroup } from './search';
+import { daltonDocGroup } from './search'; // DALTON-HOOK(global-search)
 import type { LocalSources } from './useLocalSources';
+import { useConversationSearch, useSearchPages, type SearchFailure } from './useServerSearch';
 // DALTON-HOOK(global-search): query Dalton workspace file-content hits
-import { useConversationSearch, useDaltonDocumentSearch, useSearchPages, type SearchFailure } from './useServerSearch';
+import { useDaltonDocumentSearch } from './useServerSearch';
 import { isTermLens, type PaletteGroup, type PaletteItem, type PreviewTarget, type ViewSpec } from './types';
 
 /** How many rows each group of a view of everything shows. */

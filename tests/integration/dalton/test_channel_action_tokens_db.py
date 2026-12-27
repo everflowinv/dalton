@@ -2108,3 +2108,194 @@ async def test_pg_r4_item5_watch_reconnect_skips_locked_watch_without_waiting(
             )
             cnt_after = await cur.fetchone()
             assert cnt_after is not None and int(cnt_after["cnt"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_pg_reconcile_skips_enabled_pending_card_converges_disabled_and_avoids_limit_starvation(
+    pg_b3_env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real-DB verification of the narrowed Step 4 candidate query:
+    1) An admitted, consumed, delivery_settled=TRUE row whose enabled platform card is still
+       ``pending`` is NOT selected and keeps its exact ``updated_at``.
+    2) A disabled-platform expired ``pending_dispatch`` row IS converged even when seated
+       behind >100 older non-convergent rows (no ``LIMIT 100`` starvation).
+    """
+    pool = pg_b3_env["pool"]
+    uid = pg_b3_env["uid"]
+    tid = pg_b3_env["tid"]
+    prefix = pg_b3_env["prefix"]
+    wx_mid = f"{prefix}_wx_disabled"
+
+    monkeypatch.setenv("DALTON_CAP_CHANNEL_WEIXIN", "false")
+
+    async with pool.connection() as conn:
+        async with conn.cursor() as cur:
+            # 1) Enabled-platform row with pending card (must stay untouched)
+            await cur.execute(
+                """
+                INSERT INTO dalton_channel_interrupt_resumes (
+                    thread_id, run_id, interrupt_id, settled_via, settled_by_user_id,
+                    platform, request_key, resume_payload, card_targets,
+                    resume_status, requires_gateway_ack, delivery_settled,
+                    run_consumed_at, channel_ack_at, updated_at
+                )
+                VALUES (
+                    %s::uuid, 'r-enabled-pending', 'i-enabled-pending', 'web', %s,
+                    'feishu', %s::uuid, '{}'::jsonb,
+                    '[{"platform":"feishu","token_hash":"th_fs_1","patch_status":"pending"}]'::jsonb,
+                    'admitted', TRUE, TRUE,
+                    NOW() - INTERVAL '3 hours', NULL, NOW() - INTERVAL '3 hours'
+                )
+                RETURNING updated_at
+                """,
+                (tid, uid, str(uuid4())),
+            )
+            enabled_updated_at = (await cur.fetchone())["updated_at"]
+
+            # 2) Seed 104 additional older non-convergent rows (>100 total before the disabled row)
+            for idx in range(104):
+                if idx % 3 == 0:
+                    # Enabled-platform pending_card row (already delivery_settled=TRUE)
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_interrupt_resumes (
+                            thread_id, run_id, interrupt_id, settled_via, settled_by_user_id,
+                            platform, request_key, resume_payload, card_targets,
+                            resume_status, requires_gateway_ack, delivery_settled,
+                            run_consumed_at, channel_ack_at, updated_at
+                        )
+                        VALUES (
+                            %s::uuid, %s, %s, 'web', %s,
+                            'feishu', %s::uuid, '{}'::jsonb,
+                            '[{"platform":"feishu","token_hash":"th_fs_x","patch_status":"pending"}]'::jsonb,
+                            'admitted', TRUE, TRUE,
+                            NOW() - INTERVAL '2 hours', NULL,
+                            NOW() - (%s || ' minutes')::interval
+                        )
+                        """,
+                        (tid, f"r-nc-{idx}", f"i-nc-{idx}", uid, str(uuid4()), str(120 + idx)),
+                    )
+                elif idx % 3 == 1:
+                    # Unconsumed admitted row
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_interrupt_resumes (
+                            thread_id, run_id, interrupt_id, settled_via, settled_by_user_id,
+                            platform, request_key, resume_payload, card_targets,
+                            resume_status, requires_gateway_ack, delivery_settled,
+                            run_consumed_at, channel_ack_at, updated_at
+                        )
+                        VALUES (
+                            %s::uuid, %s, %s, 'channel_button', %s,
+                            'feishu', %s::uuid, '{}'::jsonb, '[]'::jsonb,
+                            'admitted', TRUE, FALSE,
+                            NULL, NULL,
+                            NOW() - (%s || ' minutes')::interval
+                        )
+                        """,
+                        (tid, f"r-nc-{idx}", f"i-nc-{idx}", uid, str(uuid4()), str(120 + idx)),
+                    )
+                else:
+                    # Expired pending_dispatch on enabled platform with no matching run
+                    await cur.execute(
+                        """
+                        INSERT INTO dalton_channel_interrupt_resumes (
+                            thread_id, run_id, interrupt_id, settled_via, settled_by_user_id,
+                            platform, request_key, resume_payload, card_targets,
+                            resume_status, requires_gateway_ack, delivery_settled,
+                            lease_expires_at, channel_ack_at, updated_at
+                        )
+                        VALUES (
+                            %s::uuid, %s, %s, 'channel_button', %s,
+                            'feishu', %s::uuid, '{}'::jsonb, '[]'::jsonb,
+                            'pending_dispatch', TRUE, FALSE,
+                            NOW() - INTERVAL '10 minutes', NULL,
+                            NOW() - (%s || ' minutes')::interval
+                        )
+                        """,
+                        (tid, f"r-nc-{idx}", f"i-nc-{idx}", uid, str(uuid4()), str(120 + idx)),
+                    )
+
+            # 3) Newer convergent disabled-platform row sitting behind all 105 older non-convergent rows
+            await cur.execute(
+                """
+                INSERT INTO dalton_channel_inbound_events (
+                    platform, message_id, request_key, dalton_user_id,
+                    chat_type, chat_address, thread_scope_key, thread_id, run_id,
+                    status, raw_payload
+                )
+                VALUES (
+                    'weixin', %s, %s::uuid, %s,
+                    'dm', 'weixin:@me', %s, %s::uuid, 'r-wx-disabled',
+                    'hitl_claimed', '{}'::jsonb
+                )
+                """,
+                (wx_mid, str(uuid4()), uid, f"dm:{prefix}", tid),
+            )
+            await cur.execute(
+                """
+                INSERT INTO dalton_channel_interrupt_resumes (
+                    thread_id, run_id, interrupt_id, settled_via, settled_by_user_id,
+                    platform, inbound_message_id, request_key, resume_payload, card_targets,
+                    resume_status, requires_gateway_ack, delivery_settled,
+                    lease_expires_at, channel_ack_at, updated_at
+                )
+                VALUES (
+                    %s::uuid, 'r-wx-disabled', 'i-wx-disabled', 'channel_text', %s,
+                    'weixin', %s, %s::uuid, '{}'::jsonb,
+                    '[{"platform":"weixin","token_hash":"th_wx_1","patch_status":"pending"}]'::jsonb,
+                    'pending_dispatch', TRUE, FALSE,
+                    NOW() - INTERVAL '2 minutes', NULL, NOW() - INTERVAL '1 minute'
+                )
+                """,
+                (tid, uid, wx_mid, str(uuid4())),
+            )
+
+    stats = await cat.reconcile_stale_interrupt_resumes()
+    assert stats["resumes_reconciled"] == 1
+    assert stats["resumes_acked"] == 1
+
+    async with pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT resume_status, delivery_settled, channel_ack_at, card_targets, updated_at
+                FROM dalton_channel_interrupt_resumes
+                WHERE thread_id = %s::uuid AND run_id = 'r-enabled-pending' AND interrupt_id = 'i-enabled-pending'
+                """,
+                (tid,),
+            )
+            en_row = await cur.fetchone()
+            assert en_row is not None
+            assert en_row["channel_ack_at"] is None
+            assert en_row["card_targets"][0]["patch_status"] == "pending"
+            assert en_row["updated_at"] == enabled_updated_at
+
+            await cur.execute(
+                """
+                SELECT resume_status, delivery_settled, channel_ack_at, card_targets
+                FROM dalton_channel_interrupt_resumes
+                WHERE thread_id = %s::uuid AND run_id = 'r-wx-disabled' AND interrupt_id = 'i-wx-disabled'
+                """,
+                (tid,),
+            )
+            wx_row = await cur.fetchone()
+            assert wx_row is not None
+            assert wx_row["resume_status"] == "terminal_failed"
+            assert wx_row["delivery_settled"] is True
+            assert wx_row["channel_ack_at"] is not None
+            assert wx_row["card_targets"][0]["patch_status"] == "skipped_platform_disabled"
+
+            await cur.execute(
+                """
+                SELECT status, fallback_pending
+                FROM dalton_channel_inbound_events
+                WHERE platform = 'weixin' AND message_id = %s
+                """,
+                (wx_mid,),
+            )
+            inb_row = await cur.fetchone()
+            assert inb_row is not None
+            assert inb_row["status"] == "failed"
+            assert inb_row["fallback_pending"] is False

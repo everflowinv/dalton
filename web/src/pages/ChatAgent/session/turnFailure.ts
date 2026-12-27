@@ -14,6 +14,7 @@ import { buildRateLimitError, type PageLinkSpec, type StructuredError } from '@/
 import { BUSY_REFUSAL_KEYS, isBusyCode } from '../hooks/utils/forkRefusal';
 // DALTON-HOOK(company-task-channel-approval): localize channel-settled HITL refusal by error code
 import { channelSettledRefusalNotice } from '@/lib/dalton/channelApproval';
+import { daltonResumeRefusal } from '@/lib/dalton/resumeRefusal'; // DALTON-HOOK(team-model-catalog)
 import { isNeedsComputer, needsBackupError, needsBackupOf, needsComputerError } from '../utils/needsComputer';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
@@ -124,18 +125,10 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   // DALTON-HOOK(company-task-channel-approval): localize already_settled_in_channel / already_settled by code
   const channelSettled = channelSettledRefusalNotice(errorInfo, t);
   if (channelSettled) return answer({ message: channelSettled, kind: 'notice' }, true);
+  // DALTON-HOOK(team-model-catalog): localize resume_verification_unavailable / catalog_route_changed by code
+  const daltonResume = daltonResumeRefusal(errorInfo, t);
+  if (daltonResume) return answer(daltonResume.banner, daltonResume.answered);
   const worded = typeof errorInfo?.message === 'string' && errorInfo.message ? errorInfo.message : null;
-  // DALTON-HOOK(team-model-catalog): surface compare-and-reject resume refusal as a clear notice banner
-  // so the user can send a fresh message under the updated team model catalog configuration.
-  if (errorInfo?.type === 'catalog_route_changed' || errorInfo?.code === 'catalog_route_changed') {
-    return answer(
-      {
-        message: worded || '这个回合中断期间团队模型配置发生了变化，请重新发送消息',
-        kind: 'notice',
-      },
-      true,
-    );
-  }
   // A Claude Code turn the server cannot run says what to change, and a
   // retry meets the same refusal. Without a working token, the change is
   // one the user makes in Settings. A Claude plan's limit is worded where it

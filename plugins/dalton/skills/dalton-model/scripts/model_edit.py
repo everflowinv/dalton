@@ -1416,19 +1416,6 @@ def _build_post_edit_dep_graph(
         wb.close()
 
 
-def _node_in_rects(
-    node: tuple[str, str],
-    rects: list[tuple[str, int, int, int, int]],
-) -> bool:
-    sh, coord = node
-    col_s, row_i = coordinate_from_string(coord)
-    col_i = column_index_from_string(col_s)
-    for rsh, r1, c1, r2, c2 in rects:
-        if rsh == sh and r1 <= row_i <= r2 and c1 <= col_i <= c2:
-            return True
-    return False
-
-
 def _find_downstream_formulas(
     seed_nodes: set[tuple[str, str]],
     cell_deps: dict[tuple[str, str], set[tuple[str, str]]],

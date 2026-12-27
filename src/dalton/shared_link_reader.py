@@ -296,7 +296,7 @@ async def convert_bytes_to_text(
             text = await asyncio.to_thread(comment_agent.decode_entry_text, kind, raw)
         except HTTPException:
             return (
-                f"文件「{name}」（{mime_type}）无法按文本解码；请在分享页查看：{share_url}",
+                f"无法按文本读取文件「{name}」（{mime_type}），请在分享页查看：{share_url}",
                 "binary",
             )
         return text, kind

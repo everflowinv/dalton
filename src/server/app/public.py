@@ -30,7 +30,8 @@ Endpoints:
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response  # DALTON-HOOK(external-share-guard)
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import Depends  # DALTON-HOOK(external-share-guard)
 from pydantic import BaseModel
 
 from src.dalton.share_media import NoStorePublicAPIRoute  # DALTON-HOOK(share-redaction)
@@ -67,13 +68,14 @@ from src.server.services.artifacts import grants as artifact_grants
 from src.server.services.file_grants import grant_prefix, mint_file_grant, seconds_left
 from src.server.services.artifacts.snapshot import (
     LegacyRefused,
-    SnapshotAutoPublishPaused,  # DALTON-HOOK(colleague-access)
     SnapshotUnavailable,
     legacy_snapshot,
 )
+from src.server.services.artifacts.snapshot import SnapshotAutoPublishPaused  # DALTON-HOOK(colleague-access)
 from src.server.services.preview_base import artifact_base
 from src.server.services.preview_links import signed_url_expires_at
-from src.server.utils.api import PageViewer, Viewer, get_viewer  # DALTON-HOOK(external-share-guard)
+from src.server.utils.api import PageViewer, Viewer
+from src.server.utils.api import get_viewer  # DALTON-HOOK(external-share-guard)
 from src.utils.error_text import single_line
 from src.server.services.share_redaction import ShareRedaction
 

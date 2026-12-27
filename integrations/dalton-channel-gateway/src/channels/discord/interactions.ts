@@ -19,7 +19,6 @@ import {
   type DiscordChannelContext,
 } from "./inbound.js";
 
-export const DISCORD_INTERACTION_TYPE_PING = 1;
 export const DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND = 2;
 export const DISCORD_INTERACTION_TYPE_MESSAGE_COMPONENT = 3;
 export const DISCORD_INTERACTION_TYPE_APPLICATION_COMMAND_AUTOCOMPLETE = 4;
@@ -70,20 +69,6 @@ export interface DiscordRawInteractionData {
   component_type?: unknown;
   values?: unknown;
   components?: unknown;
-}
-
-export interface DiscordRawInteractionPayload {
-  id?: unknown;
-  application_id?: unknown;
-  type?: unknown;
-  token?: unknown;
-  version?: unknown;
-  guild_id?: unknown;
-  channel_id?: unknown;
-  channel?: unknown;
-  member?: unknown;
-  user?: unknown;
-  data?: unknown;
 }
 
 export interface ParsedDiscordInteractionBase {
@@ -1155,7 +1140,7 @@ export function buildDiscordContextMenuModalPayload(params: {
   if (params.allowPublicThread) {
     components.push({
       type: DISCORD_COMPONENT_TYPE_LABEL,
-      label: "研判结果投递位置",
+      label: "研判结果发送到",
       component: {
         type: DISCORD_COMPONENT_TYPE_STRING_SELECT,
         custom_id: DISCORD_CONTEXT_MENU_DELIVERY_MODE_CUSTOM_ID,
@@ -1169,7 +1154,7 @@ export function buildDiscordContextMenuModalPayload(params: {
             default: true,
           },
           {
-            label: "在所属公开频道新建子区讨论",
+            label: "在当前公开频道新建子区讨论",
             value: "public_thread",
             description: "在当前公开频道创建独立讨论子区",
             default: false,

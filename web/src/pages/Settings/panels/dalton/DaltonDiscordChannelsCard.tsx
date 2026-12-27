@@ -91,13 +91,6 @@ export function parseDiscordChannelInput(raw: string): ParsedDiscordChannelInput
   return { channelId: null, reason: 'invalid' };
 }
 
-/**
- * Extract a numeric Discord channel ID from a raw snowflake, channel URL, or message URL.
- */
-export function extractDiscordChannelId(raw: string): string | null {
-  return parseDiscordChannelInput(raw).channelId;
-}
-
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }

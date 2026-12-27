@@ -90,13 +90,13 @@ DEFAULT_OPS_JOBS: list[dict[str, Any]] = [
         "key": "ops-db-backup",
         "kind": "ops_db_backup",
         "title": "数据库备份",
-        "description": "宿主机 launchd 定时备份 PostgreSQL 数据库",
+        "description": "定时备份 PostgreSQL 数据库",
     },
     {
         "key": "ops-backend-watchdog",
         "kind": "ops_backend_watchdog",
-        "title": "后端看门狗",
-        "description": "宿主机 launchd 监控后端与桥接服务健康状态",
+        "title": "服务健康监控",
+        "description": "定时检查后端与消息服务的运行状态",
     },
 ]
 
@@ -208,7 +208,7 @@ def _summarize_last_execution(
                 return ts_str, reason_text[:80]
             return ts_str, f"已跳过（{skip_reason or 'skip'}）"
         if skip_reason == "precheck":
-            return ts_str, "预检完成（无新信号跳过）"
+            return ts_str, "检查完成（无新变化，已跳过）"
         return ts_str, f"已跳过（{skip_reason or 'skip'}）"
     if st == "failed":
         return ts_str, f"失败：{err_msg[:80]}" if err_msg else "执行失败"
@@ -475,7 +475,7 @@ async def _fetch_monitor_publish_ops_job(
     if not filtered:
         status = "on"
         last_run_at = None
-        last_result = "健康（无终态发布失败）"
+        last_result = "正常（近期无发布失败）"
     else:
         status = "partial"
         last_run_at = _iso_or_none(filtered[0].get("completed_at"))
@@ -488,8 +488,8 @@ async def _fetch_monitor_publish_ops_job(
         "key": "ops-monitor-publish",
         "kind": "ops_monitor_publish",
         "scope": "ops",
-        "title": "看板发布核验",
-        "description": "汇总数据任务看板发布终态失败或禁用记录（排除正常取代 superseded）",
+        "title": "看板发布检查",
+        "description": "汇总看板发布失败或被停用的记录",
         "status": status,
         "last_run_at": last_run_at,
         "last_result": last_result,
@@ -814,7 +814,7 @@ async def _build_company_job_entry(
         "scope": "company",
         "title": f"{ticker} 自动跟踪",
         "description": str(tracking.get("label") or ""),
-        "schedule": "盯盘每 30 分钟 · 内部资料 11:00（部署时区）扫描，Core 每交易日、Watch 每周 · 涨跌 ±4% 触发",
+        "schedule": "每 30 分钟盯盘 · 11:00 扫描内部资料（Core 每交易日、Watch 每周）· 涨跌 ±4% 触发",
         "workspace_id": str(workspace_id),
         "ticker": ticker,
         "tier": tracking.get("tier"),
@@ -864,7 +864,7 @@ async def _discover_sector_units(
         if degrade_on_error:
             return []
         raise CoverageIdentityUnavailableError(
-            "覆盖单元登记表暂时不可用，请稍后重试。"
+            "覆盖信息暂时无法读取，请稍后重试。"
         ) from exc
     return [
         dict(u)
@@ -918,7 +918,7 @@ def _build_sector_job_entry(
         "scope": "sector",
         "title": f"{display_name} 行业自动跟踪",
         "description": str(tracking.get("label") or ""),
-        "schedule": "议程到期每 2 小时（研究时区）· 内部资料每周六 11:00 增量扫描 · 不跑证券探针",
+        "schedule": "每 2 小时检查议程 · 每周六 11:00 扫描新增内部资料 · 不监测个股行情",
         "workspace_id": str(unit.get("workspace_id")),
         "unit_id": str(unit.get("unit_id") or "") or None,
         "sector_slug": slug,
@@ -997,18 +997,18 @@ def _parse_audit_history(raw: Any) -> list[dict[str, Any]]:
 def _validate_data_task_cron_expr(cron_expr: str) -> str:
     if not isinstance(cron_expr, str) or not cron_expr.strip():
         raise ValueError(
-            "非法 cron 表达式：cron_expr 必须为非空 5 段标准 cron 表达式（如 `30 7 * * 1-5`）"
+            "定时规则格式不正确：请填写 5 字段 cron 表达式（如 `30 7 * * 1-5`）。"
         )
     cleaned = cron_expr.strip()
     if len(cleaned.split()) != 5 or not croniter.is_valid(cleaned):
         raise ValueError(
-            f"非法 cron 表达式 `{cron_expr}`：必须为合法的 5 段标准 cron 表达式（如 `30 7 * * 1-5`）"
+            f"定时规则 `{cron_expr}` 格式不正确：请填写 5 字段 cron 表达式（如 `30 7 * * 1-5`）。"
         )
     try:
         croniter(cleaned, datetime.now(UTC)).get_next(datetime)
     except Exception as exc:
         raise ValueError(
-            f"非法 cron 表达式 `{cron_expr}`：必须为合法的 5 段标准 cron 表达式（如 `30 7 * * 1-5`）"
+            f"定时规则 `{cron_expr}` 格式不正确：请填写 5 字段 cron 表达式（如 `30 7 * * 1-5`）。"
         ) from exc
     return cleaned
 
@@ -1016,14 +1016,14 @@ def _validate_data_task_cron_expr(cron_expr: str) -> str:
 def _validate_data_task_timezone(tz_name: str) -> str:
     if not isinstance(tz_name, str) or not tz_name.strip():
         raise ValueError(
-            "非法时区：timezone 必须为非空 IANA 时区名称（如 `Asia/Shanghai`、`America/New_York`）"
+            "时区格式不正确：请填写标准时区名称（如 `Asia/Shanghai`、`America/New_York`）。"
         )
     cleaned = tz_name.strip()
     try:
         ZoneInfo(cleaned)
     except Exception as exc:
         raise ValueError(
-            f"非法时区 `{tz_name}`：必须为合法的 IANA 时区名称（如 `Asia/Shanghai`、`America/New_York`）"
+            f"时区 `{tz_name}` 格式不正确：请填写标准时区名称（如 `Asia/Shanghai`、`America/New_York`）。"
         ) from exc
     return cleaned
 
@@ -1098,12 +1098,12 @@ def _summarize_data_task_run(
     if st == "timed_out":
         return ts_str, (f"超时：{failure_reason[:60]}" if failure_reason else "运行超时"), st
     if st == "skipped_low_memory":
-        return ts_str, "宿主机可用内存不足跳过", st
+        return ts_str, "服务器可用内存不足，已跳过", st
     if st in ("failed", "aborted"):
         if failure_reason:
             return ts_str, f"失败：{failure_reason[:60]}", st
         if exit_code is not None:
-            return ts_str, f"失败 (exit={exit_code})", st
+            return ts_str, f"执行失败（错误码 {exit_code}）", st
         return ts_str, "执行失败", st
     return ts_str, (st or None), (st or None)
 
@@ -1366,7 +1366,7 @@ async def _fetch_single_data_system_job(
     manifest_map = _get_data_tasks_manifest_map()
     manifest_entry = manifest_map.get(job_key)
     if manifest_entry is None:
-        raise ValueError(f"未知的数据任务键：data:{job_key}")
+        raise ValueError(f"未找到对应的数据任务：{job_key}")
 
     def_row: dict[str, Any] | None = None
     latest_run: dict[str, Any] | None = None
@@ -1537,7 +1537,7 @@ async def _ensure_and_lock_data_task_def_row(
     )
     seeded = await cur.fetchone()
     if not isinstance(seeded, Mapping):
-        raise RuntimeError(f"无法初始化数据任务定义行: {manifest_entry.job_key}")
+        raise RuntimeError(f"无法初始化数据任务：{manifest_entry.job_key}")
     return dict(seeded)
 
 
@@ -1570,10 +1570,10 @@ async def _reject_enable_if_trial_run_active(
     active_trial = await cur.fetchone()
     if isinstance(active_trial, Mapping) and active_trial.get("run_id"):
         trial_run_id = str(active_trial["run_id"])
-        raise ValueError(f"试跑进行中（run_id={trial_run_id}），结束后再开启")
+        raise ValueError(f"试运行尚未结束（编号 {trial_run_id}），请等完成后再开启。")
     if isinstance(active_trial, (tuple, list)) and active_trial and active_trial[0]:
         trial_run_id = str(active_trial[0])
-        raise ValueError(f"试跑进行中（run_id={trial_run_id}），结束后再开启")
+        raise ValueError(f"试运行尚未结束（编号 {trial_run_id}），请等完成后再开启。")
 
 
 async def _write_pm_data_task_notify_route_in_tx(
@@ -1715,7 +1715,7 @@ async def _validate_data_task_weixin_route_change(
     }
     if new_wx_set != old_wx_set and actor_uid != pm_user_id:
         raise PermissionError(
-            "公共数据任务的个人微信推送目标仅可由首位管理员本人配置"
+            "公共数据任务的个人微信接收人只能由主管理员本人设置。"
         )
     if not (old_wx_set or new_wx_set):
         return None
@@ -1725,7 +1725,7 @@ async def _validate_data_task_weixin_route_change(
         unbound = sorted(t for t in added_wx if t not in bound_dm_targets)
         if unbound:
             raise ValueError(
-                f"个人微信推送目标仅支持本人当前已连接的微信账号，未绑定或已失效：{', '.join(unbound)}"
+                f"只能选择你当前已连接的个人微信，以下账号未连接或已失效：{', '.join(unbound)}"
             )
     return bound_dm_targets
 
@@ -1750,7 +1750,7 @@ async def rollback_data_task_config(
     norm_input = raw_key if raw_key.lower().startswith("data:") else f"data:{raw_key}"
     scope, target = classify_system_job_key(norm_input)
     if scope != "data":
-        raise ValueError(f"仅公司公共数据任务支持按版本链回退: {job_key}")
+        raise ValueError(f"只有公司公共数据任务支持恢复到历史版本：{job_key}")
 
     from src.dalton.access_tiers import get_primary_admin_user_id
 
@@ -1808,11 +1808,11 @@ async def rollback_data_task_config(
                         detail="target_version must be the previous active version",
                     )
             elif active_entry is None or previous is None:
-                raise ValueError("已处于最早配置版本，无法继续回退")
+                raise ValueError("已是最早版本，无法继续恢复。")
             target_ver = int(previous) if previous is not None else 0
             target_entry = _find_audit_entry(history, target_ver)
             if target_entry is None or not isinstance(target_entry.get("snapshot"), Mapping):
-                raise ValueError("已处于最早配置版本，无法继续回退")
+                raise ValueError("已是最早版本，无法继续恢复。")
 
             target_snapshot = target_entry["snapshot"]
             restored_enabled = bool(target_snapshot.get("enabled", False))
@@ -1886,7 +1886,7 @@ async def rollback_data_task_config(
                 restored_notify_enabled != old_notify_enabled
                 or routes_changed
             ) and actor_tier != "admin":
-                raise PermissionError("仅管理员可回退公司公共数据任务的推送设置")
+                raise PermissionError("只有管理员可以恢复公司公共数据任务的推送设置。")
 
             rollback_changes: dict[str, Any] = {
                 "enabled": {"old": old_enabled, "new": restored_enabled},
@@ -2329,7 +2329,7 @@ async def get_system_job_status(
         from src.dalton.capabilities import CapabilityId, has_capability
 
         if not has_capability(CapabilityId.DATA_JOBS):
-            raise ValueError(f"数据任务能力未启用: {key}")
+            raise ValueError(f"当前未开启数据任务功能：{key}")
         if await get_user_tier(uid) not in ("admin", "internal"):
             raise PermissionError("仅内部成员可查看公司公共数据任务")
         job = await _fetch_single_data_system_job(target)
@@ -2606,12 +2606,12 @@ async def _assert_unit_lead_for_managed_action(
     ).strip()
     if lead_uid and str(task_owner_user_id or "").strip() != lead_uid:
         raise PermissionError(
-            f"工作区 {workspace_id} 已绑定覆盖单元，受管自动任务仅归属于当前主分析师（{lead_uid}）"
+            f"工作区 {workspace_id} 已加入覆盖结构，自动跟踪任务仅归当前主分析师（{lead_uid}）管理。"
         )
     eff_actor = str(actor_user_id or task_owner_user_id or "").strip()
     if lead_uid and eff_actor != lead_uid and not is_pm_user(eff_actor):
         raise PermissionError(
-            f"工作区 {workspace_id} 的受管自动任务仅当前主分析师（{lead_uid}）或 PM 可操作"
+            f"工作区 {workspace_id} 的自动跟踪任务仅当前主分析师（{lead_uid}）或 PM 可操作。"
         )
 
 
@@ -2647,13 +2647,13 @@ async def toggle_system_job(
 
     scope, target = classify_system_job_key(key)
     if scope == "ops":
-        raise PermissionError("运维任务为只读，不支持在系统内开关")
+        raise PermissionError("运维任务不支持在这里开启或关闭。")
 
     if scope == "data":
         from src.dalton.capabilities import CapabilityId, has_capability
 
         if not has_capability(CapabilityId.DATA_JOBS):
-            raise PermissionError("数据任务能力未启用")
+            raise PermissionError("当前未开启数据任务功能。")
         actor_uid = str(actor_user_id if actor_user_id is not None else uid).strip()
         if not actor_uid or await get_user_tier(actor_uid) not in ("admin", "internal"):
             raise PermissionError("仅内部成员可操作公司公共数据任务")
@@ -3174,13 +3174,13 @@ async def run_system_job_now(
 
     scope, target = classify_system_job_key(key)
     if scope == "ops":
-        raise PermissionError("运维任务为只读，不支持立即运行")
+        raise PermissionError("运维任务不支持手动运行。")
 
     if scope == "data":
         from src.dalton.capabilities import CapabilityId, has_capability
 
         if not has_capability(CapabilityId.DATA_JOBS):
-            raise PermissionError("数据任务能力未启用")
+            raise PermissionError("当前未开启数据任务功能。")
         actor_uid = str(actor_user_id if actor_user_id is not None else uid).strip()
         if not actor_uid or await get_user_tier(actor_uid) not in ("admin", "internal"):
             raise PermissionError("仅内部成员可操作公司公共数据任务")
@@ -3254,7 +3254,7 @@ async def run_system_job_now(
                     )
                     run_status = "already_queued"
 
-        where_hint = "设置 → 自动任务 → 数据任务面板"
+        where_hint = "自动化 → 数据任务"
         return {
             "ok": True,
             "key": f"data:{target}",
@@ -3265,7 +3265,7 @@ async def run_system_job_now(
             "run_id": run_id,
             "triggered_by_user_id": actor_uid,
             "where_to_check": where_hint,
-            "message": f"已将「{title}」加入执行队列（run_id={run_id}），将由后台调度器异步执行，可在「{where_hint}」查看结果。",
+            "message": f"已安排运行「{title}」（编号 {run_id}），稍后将在后台开始，可在「{where_hint}」查看结果。",
         }
 
     if scope == "home" and not home_job_owner_manageable(target):
@@ -3313,9 +3313,9 @@ async def run_system_job_now(
             str(spec["metadata"].get("dalton_kind") or ""), target
         )
         where_hint = (
-            "设置 → 自动任务 / 数据源地图面板"
+            "自动化 / 数据源地图"
             if target == "dalton-data-health"
-            else "设置 → 自动任务 或 Home 工作区对话记录"
+            else "自动化 或 Home 工作区对话记录"
         )
         return {
             "ok": True,
@@ -3326,7 +3326,7 @@ async def run_system_job_now(
             "automation_id": trig["automation_id"],
             "execution_id": trig["execution_id"],
             "where_to_check": where_hint,
-            "message": f"已异步触发「{title}」（execution_id={trig['execution_id']}），请稍后在「{where_hint}」查看执行结果。",
+            "message": f"已开始运行「{title}」（编号 {trig['execution_id']}），请稍后在「{where_hint}」查看结果。",
         }
 
     # Sector scope: trigger the sector unit's agenda automation if it exists (P3)
@@ -3359,7 +3359,7 @@ async def run_system_job_now(
             raise ValueError("该行业未开启自动跟踪，请先开启")
         trig = await _trigger_automation_row_async(uid, row)
         s_name = str(s_unit.get("display_name") or s_slug)
-        where_hint = f"{s_name} 行业工作区或「设置 → 自动任务」面板"
+        where_hint = f"{s_name} 行业工作区或「自动化」"
         return {
             "ok": True,
             "key": f"sector:{s_slug}",
@@ -3369,7 +3369,7 @@ async def run_system_job_now(
             "automation_id": trig["automation_id"],
             "execution_id": trig["execution_id"],
             "where_to_check": where_hint,
-            "message": f"已异步触发 {s_name} 行业议程检查（execution_id={trig['execution_id']}），请稍后在{where_hint}查看运行结果。",
+            "message": f"已开始运行 {s_name} 行业议程检查（编号 {trig['execution_id']}），请稍后在{where_hint}查看结果。",
         }
 
     # Company scope: trigger the company's watch automation (`dalton-<t>-watch`) if it exists
@@ -3401,7 +3401,7 @@ async def run_system_job_now(
         raise ValueError("该公司未开启自动跟踪，请先开启")
 
     trig = await _trigger_automation_row_async(uid, row)
-    where_hint = f"{ticker} 公司工作区或「设置 → 自动任务」面板"
+    where_hint = f"{ticker} 公司工作区或「自动化」"
     return {
         "ok": True,
         "key": f"company:{ticker}",
@@ -3413,5 +3413,5 @@ async def run_system_job_now(
         "automation_id": trig["automation_id"],
         "execution_id": trig["execution_id"],
         "where_to_check": where_hint,
-        "message": f"已异步触发 {ticker} 自动盯盘检查（execution_id={trig['execution_id']}），请稍后在{where_hint}查看运行结果。",
+        "message": f"已开始运行 {ticker} 自动盯盘检查（编号 {trig['execution_id']}），请稍后在{where_hint}查看结果。",
     }

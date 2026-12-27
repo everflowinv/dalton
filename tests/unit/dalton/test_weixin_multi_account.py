@@ -3400,7 +3400,7 @@ async def test_r2_public_qr_errors_lock_order_reconcile_abort_preflight_retryabl
     err_known = ch_router_mod._build_public_weixin_qr_error("session_revoked", 409)
     assert err_known.status_code == 409
     assert err_known.detail["code"] == "session_revoked"
-    assert "撤销" in err_known.detail["message"]
+    assert "已取消" in err_known.detail["message"]
 
     err_unknown = ch_router_mod._build_public_weixin_qr_error("leaked_secret_code", 500)
     assert err_unknown.status_code == 503

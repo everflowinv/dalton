@@ -10,19 +10,15 @@ an embedding API.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import importlib.util
 import json
 import math
 import os
 import re
-import stat
 import tempfile
 import threading
-import uuid
 from collections.abc import Iterator, Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,12 +30,38 @@ try:
         validate_markdown,
         validate_records,
     )
+    from scripts.dalton.ai_finance_common import (
+        _atomic_write_fd as _atomic_write,
+        _canonical,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _read_file,
+        _real_dir,
+        _require_root,
+        _slice_page,
+    )
 except ImportError:
     from ai_finance.ai_finance_daily_validate import (
         CARD_TITLE,
         check_daily_structure,
         validate_markdown,
         validate_records,
+    )
+    from ai_finance_common import (
+        _atomic_write_fd as _atomic_write,
+        _canonical,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _read_file,
+        _real_dir,
+        _require_root,
+        _slice_page,
     )
 
 PROFILE = "ai-finance-daily"
@@ -745,15 +767,6 @@ def _page_body(public: dict[str, Any], markdown: str, offset: int, max_chars: in
     return _slice_page(shell, markdown, offset, best, total)
 
 
-def _slice_page(shell: Mapping[str, Any], full: str, offset: int, count: int, total: int) -> dict[str, Any]:
-    end = offset + count
-    page = dict(shell)
-    page["text"] = full[offset:end]
-    page["next_offset"] = None if end >= total else end
-    page["complete"] = end >= total
-    return page
-
-
 def _commit_seen_locked(root: Path, batch_id: str, loaded: Mapping[str, Any]) -> dict[str, Any]:
     report = loaded["report"]
     broadcast = loaded["broadcast"]
@@ -958,57 +971,6 @@ def _error(code: str, **extra: Any) -> dict[str, Any]:
     return payload
 
 
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str) or len(value.strip()) != 36:
-        return None
-    text = value.strip()
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str) or len(value) != 10:
-        return None
-    try:
-        parsed = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != value:
-        return None
-    return value
-
-
-def _parse_instant(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value or len(value) > 64 or "/" in value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
-        return None
-    return parsed
-
-
-def _require_root(state_root: Path) -> Path | dict[str, Any]:
-    if not isinstance(state_root, Path) or not state_root.is_absolute():
-        return _error("config_invalid")
-    if any(part in {".openclaw", ".feishu-daily-ai-finance"} for part in state_root.parts):
-        return _error("config_invalid")
-    try:
-        if state_root.is_symlink() or not state_root.is_dir():
-            return _error("config_invalid")
-    except OSError:
-        return _error("config_invalid")
-    return state_root
-
-
 def _thread_lock(name: str) -> threading.Lock:
     with _THREAD_GUARD:
         lock = _THREAD_LOCKS.get(name)
@@ -1016,21 +978,6 @@ def _thread_lock(name: str) -> threading.Lock:
             lock = threading.Lock()
             _THREAD_LOCKS[name] = lock
         return lock
-
-
-@contextlib.contextmanager
-def _flock(path: Path, thread_lock: threading.Lock) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        with thread_lock:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 
 @contextlib.contextmanager
@@ -1050,18 +997,6 @@ def _ensure_real_dir(path: Path) -> bool:
         return _real_dir(path) is True
     path.mkdir(parents=True)
     return _real_dir(path) is True
-
-
-def _real_dir(path: Path) -> bool | None:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return False
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        return False
-    return True
 
 
 def _is_symlink(path: Path) -> bool:
@@ -1084,59 +1019,5 @@ def _read_json(path: Path, max_bytes: int) -> dict[str, Any] | None:
     return data
 
 
-def _read_file(path: Path, *, max_bytes: int) -> bytes | None:
-    try:
-        info = path.lstat()
-    except OSError:
-        return None
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            block = os.read(fd, 1024 * 1024)
-            if not block:
-                break
-            total += len(block)
-            if total > max_bytes:
-                return None
-            chunks.append(block)
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
-
-
-def _atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-        os.close(fd)
-        fd = -1
-        os.replace(temporary, path)
-        temporary = ""
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if temporary:
-            with contextlib.suppress(OSError):
-                os.unlink(temporary)
-
-
-def _canonical(document: object) -> bytes:
-    return json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
-
-
 def _pretty(document: Mapping[str, Any]) -> bytes:
     return json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
-
-
-def _encode(payload: Mapping[str, Any]) -> bytes:
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")

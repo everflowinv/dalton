@@ -92,11 +92,6 @@ def current_mcp_grant_id() -> str | None:
     return _current_grant_id.get()
 
 
-def current_mcp_caller_ip() -> str | None:
-    """Return the resolved caller IP for the current `/mcp` request."""
-    return _current_caller_ip.get()
-
-
 class McpPermissionError(PermissionError, ToolError):
     """PermissionError whose message surfaces through mcp 2.4+ tool execution."""
 
@@ -211,7 +206,6 @@ def _is_origin_allowed(origin: str) -> bool:
         if norm and norm != "*":
             allowed.add(norm)
     return cleaned in allowed
-
 
 
 def _log_rejected_oauth_token(token: str, reason: str, scope: Scope) -> None:
@@ -527,12 +521,26 @@ async def mcp_gateway_lifespan() -> AsyncIterator[None]:
 
     server = get_mcp_server()
     manager = _new_stateless_session_manager(server)
-    async with manager.run():
-        _active_session_manager = manager
+    try:
+        async with manager.run():
+            _active_session_manager = manager
+            try:
+                yield
+            finally:
+                _active_session_manager = None
+    finally:
+        from src.dalton.mcp_gateway.guards import (
+            _SHUTDOWN_AUDIT_FLUSH_TIMEOUT_S,
+            flush_audit_tasks,
+        )
+
         try:
-            yield
-        finally:
-            _active_session_manager = None
+            await flush_audit_tasks(timeout_s=_SHUTDOWN_AUDIT_FLUSH_TIMEOUT_S)
+        except Exception:
+            logger.warning(
+                "Error flushing pending MCP audit writes on shutdown",
+                exc_info=True,
+            )
 
 
 def mount_mcp_gateway(app: FastAPI, *, server: MCPServer | None = None) -> None:
@@ -554,7 +562,6 @@ __all__ = [
     "McpConsentCspMiddleware",
     "McpGatewayASGIApp",
     "create_mcp_server",
-    "current_mcp_caller_ip",
     "current_mcp_grant_id",
     "current_mcp_principal",
     "get_mcp_server",

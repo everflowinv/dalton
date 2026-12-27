@@ -1275,17 +1275,6 @@ def read_model_cell(raw_bytes: bytes, sheet: str, cell: str) -> ModelCellReadRes
         return ModelCellReadResult(None, None, f"模型单元格读取失败：{e}")
 
 
-def read_xlsx_cell(xlsx_bytes: bytes, sheet_and_cell: str) -> tuple[float | None, str | None]:
-    spec = (sheet_and_cell or "").strip().lstrip("#")
-    sheet_name, cell_coord = spec.split("!", 1) if "!" in spec else ("", spec)
-    val, _, err = read_model_cell(xlsx_bytes, sheet_name, cell_coord)
-    if err is not None:
-        return None, err
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return float(val), None
-    return None, f"模型单元格 {spec} 非数值 ({val!r})"
-
-
 def count_unrecalculated_formulas(raw_bytes: bytes) -> int:
     """Count formula cells lacking cached ``<v>`` across all worksheets."""
     if not raw_bytes:

@@ -2980,7 +2980,7 @@ async def consume_channel_action_token(
                             detail={
                                 "code": "dm_only",
                                 "can_patch_terminal": False,
-                                "message": "公司公共任务仅支持在私聊中确认，请前往网页处理",
+                                "message": "公司公共任务不能在群聊中确认，请前往私聊或网页处理。",
                             },
                         )
                     if str(tok_dict["origin_chat_type"]) == "group":
@@ -3138,7 +3138,7 @@ async def consume_channel_action_token(
                                     detail={
                                         "code": "checkpoint_unavailable",
                                         "can_patch_terminal": False,
-                                        "message": "暂时无法校验确认状态，请到网页处理",
+                                        "message": "暂时无法核对确认状态，请到网页处理。",
                                     },
                                 )
                             pending_rec = live_pending_by_id.get(interrupt_id)
@@ -5294,7 +5294,7 @@ async def admit_interrupt_resume_in_start_tx(
             status_code=409,
             detail={
                 "code": "interrupt_claim_lost",
-                "message": "该确认请求已被其他操作接管或已过期",
+                "message": "这条确认已失效或被新操作替代，请重新发起。",
             },
         )
 
@@ -6050,22 +6050,30 @@ async def mark_interrupt_resume_consumed_by_run(
                 return int(cur.rowcount or 0)
 
 
+async def run_channel_card_recovery_scan() -> dict[str, int] | None:
+    """RecoveryScanner entrypoint: run stale channel card/resume cleanup when enabled."""
+    try:
+        if not has_capability(CapabilityId.CHANNEL_GATEWAY):
+            return None
+        return await reconcile_stale_interrupt_resumes()
+    except Exception:
+        logger.warning(
+            "[RecoveryScanner] stale interrupt resume reconciliation failed",
+            exc_info=True,
+        )
+        return None
+
+
 async def reconcile_stale_interrupt_resumes(
     *,
     conn: Any = None,
 ) -> dict[str, int]:
-    """Backend RecoveryScanner main-path reconciliation (Lock Order ⑩).
+    """Reconcile stale channel action tokens, BT2 deliveries, and interrupt resumes (Lock Order ⑩).
 
-    Covers:
-    1. Expired ``pending_dispatch`` rows.
-    2. ``admitted`` rows with ``run_consumed_at IS NULL`` (retryable rekey vs terminal_failed).
-    3. Tokens: ONLY never-sent ``pending_bind`` > 90s -> ``bind_expired``; disabled-platform tokens ->
-       ``skipped_platform_disabled``; keeps ``send_in_flight`` and ``send_unknown`` untouched for
-       enabled platforms.
-    4. BT2 deliveries: per-attempt lease expiry (``status = 'in_flight' AND claim_lease_expires_at < NOW()``)
-       -> ``unknown / attempt_lease_expired``; disabled-platform & exhausted (>= 8 attempts, non-active)
-       -> explicit terminal ``failed``.
-    5. Unacked ``interrupt_resumes`` re-entrant settlement for disabled platforms / all-terminal cards.
+    Expires never-sent ``pending_bind`` tokens past 90s, skips disabled-platform tokens/cards,
+    reclaims expired BT2 attempt leases or marks exhausted/disabled links ``failed``, and
+    reconciles only interrupt-resume rows this scanner can actually mutate (per-row errors
+    are logged and skipped).
     """
     enabled_platforms = get_enabled_channel_platforms()
     enabled_set = set(enabled_platforms)
@@ -6082,6 +6090,8 @@ async def reconcile_stale_interrupt_resumes(
     async with get_db_connection(conn) as owned_conn:
         async with owned_conn.transaction():
             async with owned_conn.cursor(row_factory=dict_row) as cur:
+                if conn is None:  # a caller's own transaction keeps its own lock wait
+                    await cur.execute("SET LOCAL lock_timeout = '2s'")
                 await cur.execute(
                     """
                     WITH target AS (
@@ -6158,7 +6168,7 @@ async def reconcile_stale_interrupt_resumes(
                           AND claim_attempt_id IS NOT NULL
                           AND claim_lease_expires_at IS NOT NULL
                           AND claim_lease_expires_at < NOW()
-                          AND (delivery_key LIKE 'deliverables-links:%%' OR bt2_enrolled = TRUE)
+                          AND (delivery_key LIKE 'deliverables-links:%' OR bt2_enrolled = TRUE)
                         ORDER BY delivery_key ASC
                         FOR UPDATE SKIP LOCKED
                     )
@@ -6215,17 +6225,19 @@ async def reconcile_stale_interrupt_resumes(
                         WHERE delivery_key LIKE 'deliverables-links:%%'
                           AND delivery_attempt >= %s
                           AND (
-                              status IN ('partial', 'unknown')
-                              OR (
-                                  status = 'in_flight'
-                                  AND claim_lease_expires_at IS NOT NULL
-                                  AND claim_lease_expires_at < NOW()
-                              )
+                              status IN ('in_flight', 'partial', 'unknown')
                               OR (
                                   status = 'failed'
                                   AND COALESCE(error_code, '') NOT IN (
                                       'not_allowed', 'max_attempts_exceeded', 'skipped_platform_disabled'
                                   )
+                              )
+                          )
+                          AND (
+                              status <> 'in_flight'
+                              OR (
+                                  claim_lease_expires_at IS NOT NULL
+                                  AND claim_lease_expires_at < NOW()
                               )
                           )
                         ORDER BY delivery_key ASC
@@ -6244,33 +6256,100 @@ async def reconcile_stale_interrupt_resumes(
                 exhausted_rows = await cur.fetchall()
                 stats["bt2_terminal_failed"] += len(exhausted_rows)
 
-    # Step 4: Per-row reconciliation of unacked / stale interrupt_resumes (Lock Order ⑩)
+    # Step 4: Per-row reconciliation of actionable interrupt_resumes only (Lock Order ⑩)
     async with get_db_connection(conn) as owned_conn:
         async with owned_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
-                SELECT thread_id::text AS thread_id,
-                       run_id,
-                       interrupt_id,
-                       claim_id::text AS claim_id
-                FROM dalton_channel_interrupt_resumes
-                WHERE (resume_status = 'pending_dispatch' AND lease_expires_at < NOW())
-                   OR (resume_status = 'admitted' AND run_consumed_at IS NULL)
-                   OR (requires_gateway_ack = TRUE AND channel_ack_at IS NULL)
-                ORDER BY updated_at ASC
+                SELECT r.thread_id::text AS thread_id,
+                       r.run_id,
+                       r.interrupt_id,
+                       r.claim_id::text AS claim_id
+                FROM dalton_channel_interrupt_resumes r
+                WHERE (
+                    r.resume_status = 'pending_dispatch'
+                    AND r.lease_expires_at < NOW()
+                    AND (
+                        (
+                            COALESCE(LOWER(BTRIM(r.platform)), '') <> ''
+                            AND NOT (COALESCE(LOWER(BTRIM(r.platform)), '') = ANY(%s::varchar[]))
+                        )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM conversation_responses cr
+                            WHERE cr.conversation_thread_id = r.thread_id
+                              AND cr.request_key = r.request_key
+                              AND cr.status = ANY(%s::varchar[])
+                        )
+                    )
+                )
+                OR (
+                    r.requires_gateway_ack = TRUE
+                    AND r.channel_ack_at IS NULL
+                    AND (
+                        EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(r.card_targets) elem
+                            WHERE elem->>'patch_status' = 'pending'
+                              AND NOT (COALESCE(LOWER(BTRIM(elem->>'platform')), '') = ANY(%s::varchar[]))
+                        )
+                        OR (
+                            r.delivery_settled = FALSE
+                            AND (
+                                r.resume_status = 'terminal_failed'
+                                OR (r.resume_status = 'admitted' AND r.run_consumed_at IS NOT NULL)
+                            )
+                            AND (
+                                r.settled_via = 'web'
+                                OR r.legacy_direct = TRUE
+                                OR (r.settled_via = 'channel_button' AND r.resume_status = 'terminal_failed')
+                                OR (
+                                    COALESCE(LOWER(BTRIM(r.platform)), '') <> ''
+                                    AND NOT (COALESCE(LOWER(BTRIM(r.platform)), '') = ANY(%s::varchar[]))
+                                )
+                            )
+                        )
+                        OR (
+                            r.delivery_settled = TRUE
+                            AND (
+                                r.resume_status = 'terminal_failed'
+                                OR (r.resume_status = 'admitted' AND r.run_consumed_at IS NOT NULL)
+                            )
+                            AND NOT (r.card_targets @> '[{"patch_status": "pending"}]'::jsonb)
+                        )
+                    )
+                )
+                ORDER BY r.updated_at ASC
                 LIMIT 100
-                """
+                """,
+                (
+                    enabled_platforms,
+                    list(ACTIVE_OR_ADVANCED_RUN_STATUSES),
+                    enabled_platforms,
+                    enabled_platforms,
+                ),
             )
             candidates = [dict(r) for r in await cur.fetchall()]
 
     for cand in candidates:
-        res_info = await _reconcile_single_interrupt_resume(
-            thread_id=str(cand["thread_id"]),
-            run_id=str(cand["run_id"]),
-            interrupt_id=str(cand["interrupt_id"]),
-            enabled_set=enabled_set,
-            conn=conn,
-        )
+        try:
+            res_info = await _reconcile_single_interrupt_resume(
+                thread_id=str(cand["thread_id"]),
+                run_id=str(cand["run_id"]),
+                interrupt_id=str(cand["interrupt_id"]),
+                enabled_set=enabled_set,
+                conn=conn,
+            )
+        except Exception:
+            logger.warning(
+                "[channel_action_tokens] reconcile_stale_interrupt_resumes skipped row "
+                "thread_id=%s run_id=%s interrupt_id=%s",
+                cand.get("thread_id"),
+                cand.get("run_id"),
+                cand.get("interrupt_id"),
+                exc_info=True,
+            )
+            continue
         if res_info.get("changed"):
             stats["resumes_reconciled"] += 1
         if res_info.get("acked"):
@@ -6287,7 +6366,12 @@ async def _reconcile_single_interrupt_resume(
     enabled_set: set[str],
     conn: Any = None,
 ) -> dict[str, Any]:
-    """Single-row Lock Order ⑩ reconciliation with immediate Weixin 3a check and claim_id verification."""
+    """Reconcile one interrupt-resume row under Lock Order ⑩ with claim_id verification.
+
+    Marks disabled-platform ``card_targets`` skipped, promotes expired ``pending_dispatch``
+    rows that already have an active/advanced run (or fails them when the platform is
+    disabled), and settles/acks unacked rows whose terminal CHECK conditions are met.
+    """
     async def _attempt(conn_arg: Any) -> dict[str, Any]:
         preview = await _preview_interrupt_context(
             thread_id=thread_id, run_id=run_id, interrupt_id=interrupt_id, conn=conn_arg
@@ -6301,7 +6385,8 @@ async def _reconcile_single_interrupt_resume(
         async with get_db_connection(conn_arg) as owned_conn:
             async with owned_conn.transaction():
                 async with owned_conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute("SET LOCAL lock_timeout = '2s'")
+                    if conn_arg is None:
+                        await cur.execute("SET LOCAL lock_timeout = '2s'")
                     locked_inb_keys = await _acquire_inbound_advisory_locks_in_tx(
                         cur, preview["inbound_keys"]
                     )

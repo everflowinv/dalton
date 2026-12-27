@@ -1726,6 +1726,32 @@ class TestSetupBackgroundLoopsGate:
         names_core_asr_off = await _run_lifespan()
         assert "dalton-transcription-reconcile" not in names_core_asr_off
 
+        # 7) Shutdown closes the dedicated WS-ticket Redis pool and isolates client/pool errors inside close_ws_ticket_redis_client().
+        import redis.asyncio as async_redis
+        from redis.asyncio.connection import ConnectionPool
+
+        from src.dalton.auth import dispatch as auth_dispatch_mod
+        from src.server.utils import http_client as http_client_mod
+
+        http_close_spy = create_autospec(
+            http_client_mod.close_http_client, return_value=None
+        )
+        monkeypatch.setattr(http_client_mod, "close_http_client", http_close_spy)
+
+        bad_client = create_autospec(async_redis.Redis, instance=True)
+        bad_client.aclose.side_effect = RuntimeError("ws ticket redis close boom")
+        bad_pool = create_autospec(ConnectionPool, instance=True)
+        bad_pool.disconnect.side_effect = RuntimeError("ws ticket pool disconnect boom")
+        monkeypatch.setattr(auth_dispatch_mod, "_ws_ticket_redis_client", bad_client)
+        monkeypatch.setattr(auth_dispatch_mod, "_ws_ticket_redis_pool", bad_pool)
+        monkeypatch.setattr(auth_dispatch_mod, "_ws_ticket_redis_key", ("redis://local", 1))
+        await _run_lifespan()
+        bad_client.aclose.assert_awaited_once()
+        bad_pool.disconnect.assert_awaited_once()
+        assert auth_dispatch_mod._ws_ticket_redis_client is None
+        assert auth_dispatch_mod._ws_ticket_redis_pool is None
+        http_close_spy.assert_awaited_once()
+
 
 # ---------------------------------------------------------------------------
 # 5. Messaging tools, individual channels, ingest, transcript health, data_jobs
@@ -1937,7 +1963,7 @@ class TestBackendCapabilityPruning:
         )
         res_wiki = json.loads(res_wiki_raw)
         assert res_wiki["ok"] is False
-        assert res_wiki["status"] == "capability_disabled"
+        assert res_wiki["status"] == "destination_disabled"
 
         # Now disable SALES_NOTES only (bridge still ON)
         monkeypatch.delenv("DALTON_CAP_COMPANY_WIKI", raising=False)
@@ -1946,6 +1972,7 @@ class TestBackendCapabilityPruning:
         assert code_s == 503
         assert body_s["status"] == "capability_disabled"
 
+        unified_tool = ingest_tools_mod.build_ingest_research_tool(allow_home_workspace=True)
         res_sales_raw = await unified_tool.ainvoke(
             {
                 "speaker": "sell_side",
@@ -1958,7 +1985,7 @@ class TestBackendCapabilityPruning:
         )
         res_sales = json.loads(res_sales_raw)
         assert res_sales["ok"] is False
-        assert res_sales["status"] == "capability_disabled"
+        assert res_sales["status"] == "destination_disabled"
         assert http_guard.call_count == 0
 
     @pytest.mark.asyncio
@@ -2637,16 +2664,8 @@ class TestBundledPluginsAndMcpRegistrationGate:
 
 
 @pytest.fixture(autouse=True)
-def _drop_profile_config_caches_after_test():
-    """These tests switch APP_ENV / DALTON_PROFILE and reload config; monkeypatch
-    restores the env afterwards but not the config caches, so a later test in the
-    same worker would read the Dalton or core overlay. Clear them on the way out."""
-    yield
-    from src.config.core import clear_config_cache as _clear_config_cache
-    from src.dalton.settings import get_dalton_config as _get_dalton_config
-
-    _clear_config_cache()
-    _get_dalton_config.cache_clear()
+def _drop_profile_config_caches_after_test(drop_profile_config_caches):
+    """Every test here may switch the deployment profile."""
 # 6. Anti-leakage gate #4 (Batch 3 Part 1): skills, sources.yaml, prompts & README
 # ---------------------------------------------------------------------------
 

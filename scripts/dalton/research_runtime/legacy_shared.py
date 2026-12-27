@@ -115,14 +115,6 @@ def pg_is_alive(pgid: int) -> bool:
         return False
 
 
-def kill_process_group(pgid: int) -> None:
-    """Force-terminate an entire subprocess process group."""
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
-
-
 async def reap_process(proc: Any) -> None:
     """Wait for a killed subprocess to exit even if this task is cancelled meanwhile."""
     waiter = asyncio.ensure_future(proc.wait())
@@ -2726,6 +2718,55 @@ def read_research_host_env_value(
     return ""
 
 
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+DEFAULT_ALPHAENGINE_MCP_PORT: int = 8950
+
+
+def is_alphaengine_mcp_loopback_url(
+    url: str,
+    *,
+    port: int = DEFAULT_ALPHAENGINE_MCP_PORT,
+) -> bool:
+    """Return True only when *url* targets the local loopback AlphaEngine MCP `/mcp` endpoint."""
+    try:
+        parsed = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS:
+        return False
+    try:
+        url_port = parsed.port
+    except ValueError:
+        return False
+    if url_port != port:
+        return False
+    return (parsed.path or "").rstrip("/") == "/mcp"
+
+
+def resolve_alphaengine_mcp_token(
+    target_url: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    port: int = DEFAULT_ALPHAENGINE_MCP_PORT,
+) -> str:
+    """Read ``DALTON_ALPHAENGINE_MCP_TOKEN`` (env first, then ``research-host.env``).
+
+    When *target_url* is provided, the token is returned only if *target_url* targets
+    the local loopback AlphaEngine MCP ``/mcp`` endpoint on *port*.
+    """
+    if target_url is not None and not is_alphaengine_mcp_loopback_url(target_url, port=port):
+        return ""
+    env = os.environ if environ is None else environ
+    direct = str(env.get("DALTON_ALPHAENGINE_MCP_TOKEN") or "").strip()
+    if direct:
+        return direct
+    return read_research_host_env_value("DALTON_ALPHAENGINE_MCP_TOKEN", environ=env)
+
+
 def resolve_guidepoint_mcp_url(
     environ: Mapping[str, str] | None = None,
 ) -> str:
@@ -2806,12 +2847,14 @@ __all__ = [
     "is_business_no_match_reason",
     "is_search_operation",
     "is_within_openclaw_tree",
-    "kill_process_group",
     "name_variants",
     "normalize_alphaengine_doc_id",
     "normalize_financial_script_output",
     "normalize_research_host_url",
+    "DEFAULT_ALPHAENGINE_MCP_PORT",
+    "is_alphaengine_mcp_loopback_url",
     "read_research_host_env_value",
+    "resolve_alphaengine_mcp_token",
     "resolve_guidepoint_mcp_url",
     "normalize_x_timeline_output",
     "normalize_xreach_item",

@@ -109,7 +109,7 @@ describe('brand configuration (VITE_BRAND_NAME & VITE_BRAND_MARK)', () => {
     expect(BRAND_MARK).toBe('everflow');
     expect(isDaltonBuild).toBe(true);
     expect(faviconHref('light')).toBe('/everflow/favicon.svg');
-    expect(faviconHref('dark')).toBe('/everflow/favicon-dark.svg');
+    expect(faviconHref('dark')).toBe('/everflow/favicon.svg');
   });
 
   it('renders original images, alt text, and 60x60 LogoIcon when both env vars are unset', async () => {

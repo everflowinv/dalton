@@ -257,7 +257,7 @@ class MuseAuthExpiredError(RuntimeError):
 
     def __init__(
         self,
-        message: str = "Muse API key 已失效（401 invalid_api_key），请重新连接 Muse。",
+        message: str = "Muse 登录授权已失效，请重新连接 Muse。",
         *,
         failed_key_fp: str = "",
     ) -> None:
@@ -819,7 +819,7 @@ class ChatMuseOpenAI(ChatCodexOpenAI):
                 owner_user_id=cred_uid,
             )
             raise MuseAuthExpiredError(
-                "Muse 凭据已失效（401 invalid_api_key），请重新连接 Muse。",
+                "Muse 登录授权已失效，请重新连接 Muse。",
                 failed_key_fp=_muse_key_fp(api_key),
             ) from exc
 

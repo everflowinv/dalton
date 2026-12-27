@@ -1,0 +1,512 @@
+"""Dalton-specific automation executor routing, colleague access, and post-wait tests."""
+
+import pytest
+
+from src.server.database.home_workspace import get_home_workspace_id
+from src.server.services.automation_executor import _Place
+from src.server.services.turn_runtime import turn_route
+
+_USER = "user-1"
+_WS = "11111111-1111-1111-1111-111111111111"
+_THREAD = "22222222-2222-2222-2222-222222222222"
+_HOME = get_home_workspace_id(_USER)
+
+
+def _automation(**overrides):
+    return {
+        "automation_id": "auto-1",
+        "user_id": _USER,
+        "workspace_id": _HOME,
+        "thread_strategy": "continue",
+        "conversation_thread_id": _THREAD,
+        **overrides,
+    }
+
+
+async def _async_val(val):
+    return val
+
+
+@pytest.mark.asyncio
+async def test_phase1_colleague_executor_web_write_precreate_and_revoked_errors(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """§3.2 Rows 1-3, G2, G3, G4:
+    - Auth enabled + web='write': _stored_workspace & _resolve_thread allow colleague;
+      _precreate_titled_thread explicitly passes automation.user_id.
+    - ColleagueAccessRevokedError / HTTPException(403/404) map to ValueError cleanly.
+    - Auth disabled (G3): non-owner colleague fails closed with ValueError.
+    """
+    from unittest.mock import create_autospec
+    from fastapi import HTTPException
+    from src.dalton import settings as dalton_settings
+    from src.dalton import sharing as dalton_sharing
+    from src.server.database import conversation as conv_db
+    from src.server.database import workspace as ws_db
+    from src.server.services import automation_executor as exec_mod
+
+    ws_row = {"workspace_id": _WS, "user_id": "owner-b", "status": "running"}
+    auto = _automation(
+        automation_id="auto-1",
+        name="Morning Brief",
+        workspace_id=_WS,
+        user_id="colleague-a",
+        conversation_thread_id=None,
+    )
+
+    monkeypatch.setattr(
+        ws_db,
+        "get_workspace",
+        create_autospec(ws_db.get_workspace, return_value=ws_row),
+    )
+
+    # sharing disabled -> non-owner fails closed
+    orig_sharing = dalton_settings.is_dalton_sharing_auth_enabled
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=False),
+    )
+    with pytest.raises(ValueError, match="does not belong to the automation owner"):
+        await exec_mod._stored_workspace(auto)
+    executor = exec_mod.AutomationExecutor()
+    with pytest.raises(ValueError, match="does not belong to the automation owner"):
+        await executor._resolve_thread(auto, _Place(ws_row, None), _WS)
+
+    # Sharing enabled and colleague web write allowed -> passes, and _precreate_titled_thread passes user_id
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=True),
+    )
+    orig_rwa = dalton_sharing.require_workspace_access
+    req_mock = create_autospec(orig_rwa, return_value=ws_row)
+    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
+    create_thread_mock = create_autospec(conv_db.create_thread, return_value=None)
+    monkeypatch.setattr(conv_db, "create_thread", create_thread_mock)
+
+    resolved_ws = await exec_mod._stored_workspace(auto)
+    assert resolved_ws["workspace_id"] == _WS
+    assert req_mock.await_args.args[:2] == (_WS, "colleague-a")
+
+    # Sharing enabled: read-only / external map to ValueError with original message prefix
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_workspace_access",
+        create_autospec(orig_rwa, side_effect=HTTPException(status_code=403, detail="Forbidden")),
+    )
+    with pytest.raises(ValueError, match="does not belong to the automation owner: Forbidden"):
+        await exec_mod._stored_workspace(auto)
+
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_workspace_access",
+        create_autospec(orig_rwa, side_effect=HTTPException(status_code=404, detail="Workspace not found")),
+    )
+    with pytest.raises(ValueError, match="does not belong to the automation owner: Workspace not found"):
+        await exec_mod._stored_workspace(auto)
+
+    await executor._precreate_titled_thread(auto, "thread-new-1", _WS)
+    assert create_thread_mock.await_args.kwargs["user_id"] == "colleague-a"
+
+    # G4: ColleagueAccessRevokedError / HTTPException(403/404) -> ValueError
+    monkeypatch.setattr(dalton_sharing, "require_workspace_access", req_mock)
+    for exc in (
+        dalton_sharing.ColleagueAccessRevokedError("revoked"),
+        HTTPException(status_code=403, detail="forbidden"),
+        HTTPException(status_code=404, detail="missing"),
+    ):
+        req_mock.side_effect = exc
+        with pytest.raises(ValueError, match="does not belong to the automation owner"):
+            await exec_mod._stored_workspace(auto)
+        with pytest.raises(ValueError, match="does not belong to the automation owner"):
+            await executor._resolve_thread(auto, _Place(ws_row, None), _WS)
+
+    # empty-owner contract through executor entrypoint: sharing off allows; sharing on raises ValueError
+    empty_ws = {**ws_row, "user_id": ""}
+    empty_auto = {**auto, "user_id": ""}
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=False),
+    )
+    await exec_mod._verify_executor_workspace_access(empty_ws, auto, _WS)
+    await exec_mod._verify_executor_workspace_access(ws_row, empty_auto, _WS)
+
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(orig_sharing, return_value=True),
+    )
+    with pytest.raises(
+        ValueError,
+        match="^The automation's workspace does not belong to the automation owner$",
+    ):
+        await exec_mod._verify_executor_workspace_access(empty_ws, auto, _WS)
+    with pytest.raises(
+        ValueError,
+        match="^The automation's workspace does not belong to the automation owner$",
+    ):
+        await exec_mod._verify_executor_workspace_access(ws_row, empty_auto, _WS)
+
+
+@pytest.mark.asyncio
+async def test_phase1_c3_handed_thread_and_post_wait_reverification_and_run_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """§3.2 Row 3 & C3:
+    - Cross-user _run_turn stamps workspace_owner_id and origin_channel='web'.
+    - handed_thread path refuses thread whose workspace_id or user_id differs from automation.
+    - _run_turn post-wait refuses drifted thread/owner before starting another workflow turn.
+    """
+    from unittest.mock import create_autospec
+    from fastapi import HTTPException
+    from src.dalton import settings as dalton_settings
+    from src.dalton import sharing as dalton_sharing
+    from src.server.database import conversation as conv_db
+    from src.server.database import workspace as ws_db
+    from src.server.services import automation_executor as exec_mod
+
+    ws_row = {"workspace_id": _WS, "user_id": "owner-b", "status": "running"}
+    auto = _automation(
+        automation_id="auto-c3",
+        name="Morning Brief",
+        instruction="Run brief",
+        workspace_id=_WS,
+        user_id="colleague-a",
+        conversation_thread_id=None,
+    )
+    # patch unified sharing auth gate
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_coverage_units_enabled",
+        create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
+    orig_get_ws = ws_db.get_workspace
+    monkeypatch.setattr(
+        ws_db, "get_workspace", create_autospec(orig_get_ws, return_value=ws_row)
+    )
+    monkeypatch.setattr(
+        dalton_sharing,
+        "require_workspace_access",
+        create_autospec(dalton_sharing.require_workspace_access, return_value=ws_row),
+    )
+
+    executor = exec_mod.AutomationExecutor()
+    # C3 handed_thread mismatch -> ValueError
+    orig_get_meta = conv_db.get_thread_auth_meta
+    get_meta_mock = create_autospec(
+        orig_get_meta,
+        return_value={"workspace_id": "ws-other", "user_id": "colleague-a"},
+    )
+    monkeypatch.setattr(conv_db, "get_thread_auth_meta", get_meta_mock)
+    with pytest.raises(ValueError, match="does not match automation workspace or owner"):
+        await exec_mod._verify_thread_matches_automation(
+            "t-handed", auto, expected_workspace_id=_WS
+        )
+
+    # C3 _run_turn cross-user metadata + post-wait drift rejection
+    captured_calls: list[dict] = []
+
+    async def _turn_stream(**kwargs):
+        captured_calls.append(kwargs)
+        yield "event: done\ndata: {}\n\n"
+
+    monkeypatch.setattr(
+        "src.server.handlers.chat.astream_agent_workflow",
+        _turn_stream,
+    )
+    route = await turn_route("colleague-a", ws_row).bind("colleague-a", ws_row)
+    firing = exec_mod._Firing(
+        automation=auto,
+        workspace_owner_id="owner-b",
+        route=route,
+        thread_id="t-colleague",
+    )
+    get_meta_mock.return_value = {"workspace_id": _WS, "user_id": "colleague-a"}
+    ok = await executor._run_turn("exec-c3", firing, has_byok=True, deadline=10**9)
+    assert ok is True
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["run_metadata"]["workspace_owner_id"] == "owner-b"
+    assert captured_calls[0]["run_metadata"]["origin_channel"] == "web"
+    assert captured_calls[0]["extra_configurable"]["workspace_owner_id"] == "owner-b"
+
+    # When _run_turn catches 403/ColleagueAccessRevokedError from astream_ptc_workflow -> ValueError (G4)
+    async def _turn_403(**kwargs):
+        raise HTTPException(status_code=403, detail="revoked mid-start")
+        yield
+
+    monkeypatch.setattr("src.server.handlers.chat.astream_agent_workflow", _turn_403)
+    with pytest.raises(ValueError, match="revoked mid-start"):
+        await executor._run_turn("exec-c3-deny", firing, has_byok=True, deadline=10**9)
+
+    # Post-wait drift in thread auth meta raises ValueError
+    async def _turn_lost(**kwargs):
+        from src.server.database.runs.lifecycle import RunSlotBusyError
+        raise RunSlotBusyError("t-colleague")
+        yield
+
+    monkeypatch.setattr("src.server.handlers.chat.astream_agent_workflow", _turn_lost)
+    wait_mock = create_autospec(executor._wait_for_thread, return_value=auto)
+    monkeypatch.setattr(executor, "_wait_for_thread", wait_mock)
+    get_meta_mock.return_value = {"workspace_id": _WS, "user_id": "someone-else"}
+    with pytest.raises(ValueError, match="does not match automation workspace or owner"):
+        await executor._run_turn("exec-c3-drift", firing, has_byok=True, deadline=10**9)
+
+    # Item 11: post-wait workspace move refuses reusing old thread without calling workflow again
+    ws_other = "ws-other-999"
+    ws_other_row = {"workspace_id": ws_other, "user_id": "colleague-a", "status": "running"}
+    moved_auto = {**auto, "workspace_id": ws_other}
+
+    async def _get_ws_switch(wid, **_kw):
+        return ws_other_row if str(wid) == ws_other else ws_row
+
+    monkeypatch.setattr(
+        ws_db, "get_workspace", create_autospec(orig_get_ws, side_effect=_get_ws_switch)
+    )
+    wait_mock.return_value = moved_auto
+    get_meta_mock.return_value = {"workspace_id": _WS, "user_id": "colleague-a"}
+    with pytest.raises(ValueError, match="workspace changed while waiting"):
+        await executor._run_turn("exec-c3-ws-drift", firing, has_byok=True, deadline=10**9)
+
+    # Item 11: post-wait pinned thread change refuses reusing old thread
+    rebound_pin_auto = {**auto, "thread_strategy": "continue", "conversation_thread_id": "t-new-pin"}
+    wait_mock.return_value = rebound_pin_auto
+    with pytest.raises(ValueError, match="pinned thread changed while waiting"):
+        await executor._run_turn("exec-c3-pin-drift", firing, has_byok=True, deadline=10**9)
+
+
+@pytest.mark.asyncio
+async def test_phase1_handed_thread_execute_refuses_mismatched_thread_and_settles_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Item 16 / C3: real AutomationExecutor.execute() with handed_thread rejects wrong workspace and settles FAILED."""
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, create_autospec
+    from src.dalton import settings as dalton_settings
+    from src.server.database import automation_executions as exec_db
+    from src.server.database import conversation as conv_db
+    from src.server.database import workspace as ws_db
+    from src.server.services import automation_executor as exec_mod
+
+    ws_row = {"workspace_id": _WS, "user_id": "owner-a", "status": "running"}
+    auto = _automation(
+        automation_id="11111111-1111-1111-1111-111111111111",
+        name="Morning Brief",
+        instruction="Run brief",
+        workspace_id=_WS,
+        user_id="owner-a",
+        conversation_thread_id=None,
+    )
+    # patch unified sharing auth gate
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_coverage_units_enabled",
+        create_autospec(dalton_settings.is_coverage_units_enabled, return_value=True),
+    )
+    monkeypatch.setattr(
+        dalton_settings,
+        "is_dalton_sharing_auth_enabled",
+        create_autospec(dalton_settings.is_dalton_sharing_auth_enabled, return_value=True),
+    )
+    orig_get_ws = ws_db.get_workspace
+    monkeypatch.setattr(
+        ws_db, "get_workspace", create_autospec(orig_get_ws, return_value=ws_row)
+    )
+    monkeypatch.setattr(
+        conv_db,
+        "get_thread_auth_meta",
+        create_autospec(
+            conv_db.get_thread_auth_meta,
+            return_value={"workspace_id": "ws-stale-other", "user_id": "owner-a"},
+        ),
+    )
+    monkeypatch.setattr(
+        exec_db,
+        "begin_execution_if_not_deleted",
+        create_autospec(
+            exec_db.begin_execution_if_not_deleted,
+            return_value={
+                "conversation_thread_id": "t-handed-bad",
+                "conversation_response_id": None,
+                "scheduled_at": datetime.now(timezone.utc),
+                "wait_reason": None,
+                "awaits_computer": False,
+                "checked_computer_id": None,
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        exec_db, "get_execution_for_settlement", AsyncMock(return_value={"conversation_thread_id": "t-handed-bad"})
+    )
+    monkeypatch.setattr(exec_mod, "park_for_computer", AsyncMock(return_value=False))
+    monkeypatch.setattr(exec_mod, "_credentials", AsyncMock(return_value=(True, True)))
+    monkeypatch.setattr(exec_mod, "enforce_credit_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "src.server.services.account.read_standing",
+        AsyncMock(return_value=type("S", (), {"refuse_if_suspended": lambda self: None})()),
+    )
+    settle_mock = create_autospec(exec_mod.settle, return_value=True)
+    monkeypatch.setattr(exec_mod, "settle", settle_mock)
+
+    executor = exec_mod.AutomationExecutor()
+    monkeypatch.setattr(executor, "_start_delivery_unstarted", AsyncMock())
+    await executor.execute(auto, "exec-handed-bad")
+
+    settle_mock.assert_awaited_once()
+    call_args = settle_mock.await_args
+    assert call_args.args[2] == exec_mod.Outcome.FAILED
+    assert "does not match automation workspace or owner" in (call_args.kwargs.get("error") or "")
+
+
+@pytest.mark.asyncio
+async def test_post_wait_thread_strategy_changed_from_continue_to_new_settles_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 4 Item 11 + Round 5 Item 7: cancelling fixed/continue thread while waiting
+    settles as Outcome.SKIPPED (skip_reason='user') instead of raising ValueError/FAILED."""
+    from unittest.mock import create_autospec
+
+    from src.server.database import conversation as conv_db
+    from src.server.database import workspace as ws_db
+    from src.server.services import automation_executor as exec_mod
+
+    ws_id = "11111111-1111-1111-1111-111111111111"
+    ws_row = {"workspace_id": ws_id, "user_id": "owner-a", "status": "running"}
+    auto = {
+        "automation_id": "auto-r4-11",
+        "user_id": "owner-a",
+        "workspace_id": ws_id,
+        "name": "continue-task",
+        "instruction": "run",
+        "thread_strategy": "continue",
+        "conversation_thread_id": "t-pinned-old",
+        "trigger_type": "cron",
+        "delivery_config": {},
+        "metadata": {},
+    }
+    monkeypatch.setattr(
+        ws_db, "get_workspace", create_autospec(ws_db.get_workspace, return_value=ws_row)
+    )
+    monkeypatch.setattr(
+        conv_db,
+        "get_thread_auth_meta",
+        create_autospec(
+            conv_db.get_thread_auth_meta,
+            return_value={"workspace_id": ws_id, "user_id": "owner-a"},
+        ),
+    )
+    monkeypatch.setattr(
+        "src.server.services.account.read_standing",
+        lambda *_a, **_kw: _async_val(type("S", (), {"refuse_if_suspended": lambda self: None})()),
+    )
+
+    async def _turn_lost(**kwargs):
+        from src.server.database.runs.lifecycle import RunSlotBusyError
+
+        raise RunSlotBusyError("t-pinned-old")
+        yield
+
+    monkeypatch.setattr("src.server.handlers.chat.astream_agent_workflow", _turn_lost)
+    executor = exec_mod.AutomationExecutor()
+    fresh_new_strategy = {
+        **auto,
+        "thread_strategy": "new",
+        "conversation_thread_id": None,
+    }
+    wait_mock = create_autospec(executor._wait_for_thread, return_value=fresh_new_strategy)
+    monkeypatch.setattr(executor, "_wait_for_thread", wait_mock)
+
+    # Round 6 Item 4: go through REAL settlement.settle (stubbing only DB layer & delete-check)
+    from src.server.services import automation_settlement as settlement_mod
+    from src.server.services.automation_outcomes import Outcome, POLICIES
+
+    assert POLICIES[Outcome.SKIPPED].from_statuses == ("waiting",)
+
+    exec_rows: dict[str, dict[str, str]] = {
+        "exec-r4-11": {"status": "running", "skip_reason": ""},
+        "exec-r5-pin-cleared": {"status": "running", "skip_reason": ""},
+        "exec-r6-already-done": {"status": "completed", "skip_reason": ""},
+    }
+
+    async def _fake_settle_execution(
+        execution_id,
+        *,
+        automation_id,
+        from_statuses,
+        to,
+        skip_reason=None,
+        **_kw,
+    ):
+        row = exec_rows[execution_id]
+        if row["status"] not in from_statuses:
+            return None
+        prior = row["status"]
+        row["status"] = to
+        row["skip_reason"] = skip_reason or ""
+        return {
+            "automation_execution_id": execution_id,
+            "automation_id": automation_id,
+            "status": to,
+            "settled_from": prior,
+            "conversation_thread_id": "t-pinned-old",
+            "conversation_response_id": None,
+            "delivery": None,
+            "result_excerpt": None,
+        }
+
+    monkeypatch.setattr(settlement_mod.exec_db, "settle_execution", _fake_settle_execution)
+    monkeypatch.setattr(
+        "src.dalton.database.automation_recycle.automation_is_soft_deleted",
+        create_autospec(
+            __import__("src.dalton.database.automation_recycle", fromlist=["automation_is_soft_deleted"]).automation_is_soft_deleted,
+            return_value=False,
+        ),
+    )
+
+    route = await turn_route("owner-a", ws_row).bind("owner-a", ws_row)
+    firing = exec_mod._Firing(
+        automation=auto,
+        workspace_owner_id="owner-a",
+        route=route,
+        thread_id="t-pinned-old",
+    )
+    ran = await executor._run_turn("exec-r4-11", firing, has_byok=True, deadline=10**9)
+    assert ran is False
+    assert exec_rows["exec-r4-11"] == {"status": "skipped", "skip_reason": "user"}
+
+    # Also test clearing pinned thread while keeping strategy -> settles as SKIPPED
+    wait_mock.return_value = {**auto, "thread_strategy": "continue", "conversation_thread_id": None}
+    firing2 = exec_mod._Firing(
+        automation=dict(auto),
+        workspace_owner_id="owner-a",
+        route=route,
+        thread_id="t-pinned-old",
+    )
+    ran_cleared = await executor._run_turn("exec-r5-pin-cleared", firing2, has_byok=True, deadline=10**9)
+    assert ran_cleared is False
+    assert exec_rows["exec-r5-pin-cleared"] == {"status": "skipped", "skip_reason": "user"}
+
+    # If execution already moved out of 'running', settle returns False and executor logs warning
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        exec_mod.logger,
+        "warning",
+        lambda msg, *a, **kw: warnings.append(msg % a if a else str(msg)),
+    )
+    wait_mock.return_value = dict(fresh_new_strategy)
+    firing3 = exec_mod._Firing(
+        automation=dict(auto),
+        workspace_owner_id="owner-a",
+        route=route,
+        thread_id="t-pinned-old",
+    )
+    ran_done = await executor._run_turn("exec-r6-already-done", firing3, has_byok=True, deadline=10**9)
+    assert ran_done is False
+    assert exec_rows["exec-r6-already-done"]["status"] == "completed"
+    assert any("exec-r6-already-done" in w for w in warnings)

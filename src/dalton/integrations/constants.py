@@ -228,14 +228,13 @@ DEFAULT_INTEGRATIONS_RETURN_TO = "/settings?tab=integrations"
 PERSONAL_INTEGRATIONS_SETTINGS_PATH = (
     f"{DEFAULT_INTEGRATIONS_RETURN_TO}#dalton-personal-integrations"
 )
-INTEGRATION_CREDENTIALS_NAV_LABEL = "团队管理 → 集成凭据"
+INTEGRATION_CREDENTIALS_NAV_LABEL = "团队管理 → 集成密钥"
 
 
 def format_provider_credentials_missing_guidance(names: str) -> str:
     """Return admin-setup guidance when personal integration client credentials are missing."""
     return (
-        f"当前部署已开启{names}功能，但管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成客户端凭据配置，"
-        f"暂无法自助连接，请联系管理员完成配置后再试。"
+        f"系统已开启{names}功能，但管理员尚未在「{INTEGRATION_CREDENTIALS_NAV_LABEL}」完成连接配置，暂无法使用。请联系管理员配置后再试。"
     )
 
 

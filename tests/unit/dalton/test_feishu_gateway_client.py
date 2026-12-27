@@ -444,10 +444,17 @@ async def test_doc_create_content_insert_failed_copy_distinguishes_unknown_vs_re
 
 
 def test_error_messages_reference_channel_gateway_not_researchdata_bridge() -> None:
-    for code in ("bridge_unreachable", "invalid_json", "feishu_not_configured", "gateway_unconfigured", "http_502"):
+    expected = {
+        "bridge_unreachable": "消息服务",
+        "invalid_json": "消息服务",
+        "feishu_not_configured": "飞书应用密钥",
+        "gateway_unconfigured": "消息服务",
+        "http_502": "消息服务",
+    }
+    for code, token in expected.items():
         msg = describe_feishu_error(code)
         assert "researchdata bridge" not in msg.lower()
-        assert "渠道网关" in msg
+        assert token in msg
 
 
 @pytest.mark.asyncio

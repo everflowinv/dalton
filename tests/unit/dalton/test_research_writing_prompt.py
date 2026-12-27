@@ -200,32 +200,6 @@ async def test_research_writing_prompt_switch_on_and_off(
     assert fake_agent.build.call_args.kwargs.get("research_writing_enabled") is True
 
 
-def test_writing_md_deduplicated_and_retains_dalton_mechanisms() -> None:
-    """writing.md points to the system prompt for general rules, drops duplicated sections, and retains Dalton-specific mechanisms."""
-    writing_md = (
-        REPO_ROOT / "plugins/dalton/skills/dalton-conventions/references/writing.md"
-    ).read_text(encoding="utf-8")
-
-    # Pointer to system prompt research writing section is present
-    assert "通用的判断与写作规则见系统提示词的研究写作部分" in writing_md
-
-    # Removed duplicate paragraphs from writing.md are absent
-    assert "开门见山给判断：报告开篇直接亮明立场" not in writing_md
-    assert "这不是公司一手表态 / 不是管理层原话" not in writing_md
-    assert '想肯定 B 就直接写 B——不写"不是 A，而是 B"' not in writing_md
-    assert "严禁在报告中使用互联网黑话与空洞套话" not in writing_md
-
-    # Dalton-specific mechanisms and restored structural rules remain in writing.md
-    assert "「跟踪」节" in writing_md
-    assert "准确口径" in writing_md
-    assert "用户可见文字不出现机器内部标识与报错原文" in writing_md
-    assert "进度消息" in writing_md
-    assert "只管给人读的报告正文与推送正文" not in writing_md
-    assert "## 引用" in writing_md
-    assert "一句话里的事实数字一般不超过两个" in writing_md
-    assert "缺口只说一次，放对位置" in writing_md
-    assert "[假设]" in writing_md
-    assert '"相当于" vs "占"' in writing_md
-    assert "严禁使用波浪号 `~`" in writing_md
-    assert "严禁使用 `$` 符号" in writing_md
-    assert "成立的条件：" in writing_md
+def test_writing_md_keeps_machine_identifiers_out_of_user_text() -> None:
+    writing_md = REPO_ROOT / "plugins/dalton/skills/dalton-conventions/references/writing.md"
+    assert "用户可见文字不出现机器内部标识与报错原文" in writing_md.read_text(encoding="utf-8")

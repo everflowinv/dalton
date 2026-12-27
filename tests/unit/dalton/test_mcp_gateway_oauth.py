@@ -920,6 +920,96 @@ class TestDiscoveryAndTransportSecurity:
         assert client.get("/.well-known/oauth-protected-resource/mcp").status_code == 503
         assert client.get("/.well-known/oauth-authorization-server").status_code == 503
 
+    def test_mcp_gateway_lifespan_flushes_pending_audit_tasks_and_caps_timeout(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.dalton.mcp_gateway import guards as guards_mod
+
+        _wire_gateway_test_env(monkeypatch)
+        monkeypatch.setenv("DALTON_PUBLIC_URL", "https://dalton.example.com")
+
+        completed: list[str] = []
+        write_started = asyncio.Event()
+        allow_finish = asyncio.Event()
+        hang_started = asyncio.Event()
+        hang_cancelled = asyncio.Event()
+
+        async def _controlled_write(record: dict[str, Any]) -> None:
+            write_started.set()
+            await allow_finish.wait()
+            completed.append(record["tool_name"])
+
+        write_spy = create_autospec(
+            guards_mod._write_audit_log_row, side_effect=_controlled_write
+        )
+        monkeypatch.setattr(guards_mod, "_write_audit_log_row", write_spy)
+
+        async def _exercise_flush() -> None:
+            entered = asyncio.Event()
+            release_exit = asyncio.Event()
+
+            async def _lifespan_owner() -> None:
+                async with mcp_server_mod.mcp_gateway_lifespan():
+                    entered.set()
+                    await release_exit.wait()
+
+            owner_task = asyncio.create_task(_lifespan_owner())
+            await entered.wait()
+            guards_mod._schedule_audit(
+                {
+                    "tool_name": "ping_tool",
+                    "user_id": "u-1",
+                    "user_tier": "internal",
+                    "status": "ok",
+                    "error_code": None,
+                    "duration_ms": 1,
+                    "response_chars": 2,
+                    "deduplicated": False,
+                }
+            )
+            await write_started.wait()
+            release_exit.set()
+            await asyncio.sleep(0)
+            assert not owner_task.done()
+            allow_finish.set()
+            await owner_task
+            assert completed == ["ping_tool"]
+
+        asyncio.run(_exercise_flush())
+
+        # Timeout cap cancels a stalled audit DB write without hanging shutdown (no real sleep).
+        async def _hanging_write(record: dict[str, Any]) -> None:
+            hang_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                hang_cancelled.set()
+                raise
+
+        monkeypatch.setattr(guards_mod, "_SHUTDOWN_AUDIT_FLUSH_TIMEOUT_S", 0.0)
+        write_spy.side_effect = _hanging_write
+
+        async def _exercise_timeout() -> None:
+            async with mcp_server_mod.mcp_gateway_lifespan():
+                guards_mod._schedule_audit(
+                    {
+                        "tool_name": "hang_tool",
+                        "user_id": "u-1",
+                        "user_tier": "internal",
+                        "status": "ok",
+                        "error_code": None,
+                        "duration_ms": 1,
+                        "response_chars": 2,
+                        "deduplicated": False,
+                    }
+                )
+                await hang_started.wait()
+            assert hang_started.is_set()
+            assert hang_cancelled.is_set()
+
+        asyncio.run(_exercise_timeout())
+
     def test_mcp_origin_header_enforcement(
         self,
         monkeypatch: pytest.MonkeyPatch,

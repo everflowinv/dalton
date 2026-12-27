@@ -28,6 +28,12 @@ function shortName(name: string): string {
   return short;
 }
 
+/** The exchange suffix after the last dot (`601318.SH` → `SH`), or empty when absent. */
+export function listingVenue(symbol: string): string {
+  const dot = symbol.lastIndexOf('.');
+  return dot > 0 ? symbol.slice(dot + 1) : '';
+}
+
 /** The short company name to print for a numbered listing, or null to print the symbol. */
 export function listingName(symbol: string, names: ListingNames | null | undefined): string | null {
   if (!names || !isNumberedListing(symbol)) return null;

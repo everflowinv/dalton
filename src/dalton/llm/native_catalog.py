@@ -639,7 +639,7 @@ def build_native_diff(
     for item in added:
         if item["suggested_key"] in llm_config:
             item["conflict"] = True
-            item["conflict_reason"] = "key 与现有模型重名（可能是上游改名），需人工确认"
+            item["conflict_reason"] = "模型标识与现有模型重名（可能是服务商改名），需要手动确认。"
 
     # Two additions suggesting the same key (across providers or within one)
     # must be surfaced, never silently overwritten.
@@ -652,7 +652,7 @@ def build_native_diff(
         providers = sorted({i["provider"] for i in items})
         for item in items:
             item["conflict"] = True
-            item["conflict_reason"] = f"key 与其他供应商的新增重复：{'、'.join(providers)}"
+            item["conflict_reason"] = f"模型标识与其他服务商的新增模型重复：{'、'.join(providers)}"
 
     # Several upstream ids sometimes share one display name (old aliases); flag
     # them so the PM picks at most one instead of syncing look-alike entries.

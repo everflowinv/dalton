@@ -128,11 +128,11 @@ def _channel_in_use_http_error(refs: list[dict[str, Any]]) -> HTTPException:
     has_unverified = any(r.get("kind") == "ops_notify_unverified" for r in refs)
     has_other = any(r.get("kind") != "ops_notify_unverified" for r in refs)
     if has_unverified and has_other:
-        message = "该 Discord 频道仍被生效配置引用，且运维通知目标未能核对，无法移除。"
+        message = "这个 Discord 频道仍被当前通知配置使用，且暂时无法核对运维通知设置，无法移除。"
     elif has_unverified:
-        message = "运维通知目标未能核对，无法确认该 Discord 频道是否仍被引用。"
+        message = "暂时无法核对运维通知设置，无法确认这个 Discord 频道是否仍在使用。"
     else:
-        message = "该 Discord 频道仍被生效配置引用，请先处理后再移除。"
+        message = "这个 Discord 频道仍被当前通知配置使用，请先取消绑定后再移除。"
     return HTTPException(
         status_code=409,
         detail={

@@ -450,7 +450,7 @@ async def test_large_file_when_direct_unavailable_returns_413_with_clear_chinese
     assert resp.status_code == 413
     detail = resp.json()["detail"]
     assert uploads.DIRECT_UPLOAD_NOT_ENABLED in detail
-    assert "大文件需要对象存储直传，当前未启用" in detail
+    assert "当前未开启大文件上传功能，暂无法上传此文件。" in detail
     m.open.assert_not_called()
     m.create.assert_not_awaited()
 

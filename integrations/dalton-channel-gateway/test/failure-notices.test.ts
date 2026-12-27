@@ -18,7 +18,7 @@ const FEISHU_TARGET = "feishu:user:ou_alice";
 const FAILURE_CARD = {
   schema: "2.0",
   header: { title: { tag: "plain_text", content: "定时任务执行失败提醒" }, template: "red" },
-  body: { elements: [{ tag: "markdown", content: "**原因**：订阅模型配额已用尽" }] },
+  body: { elements: [{ tag: "markdown", content: "**原因**：订阅模型额度已用完" }] },
 };
 
 function makeApp(

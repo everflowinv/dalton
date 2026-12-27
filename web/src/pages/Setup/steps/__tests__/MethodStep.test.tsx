@@ -42,7 +42,6 @@ vi.mock('@/hooks/useUpdatePreferences', () => ({
 vi.mock('@/hooks/useAllModels', () => ({ useAllModels: () => ({ metadata: {} }) }));
 // DALTON-HOOK(team-credentials): the step reads the shared-credential hint, status fetcher, and PM disconnect guard
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: 'off',
     enabled: false,

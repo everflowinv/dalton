@@ -43,7 +43,7 @@ const sidebar = [
       { label: '安装客户端', slug: 'get-started/apps' },
       { label: '用 ChatGPT、Claude 等 AI 客户端连接', slug: 'get-started/connect-ai-clients' },
       { label: '命令行工具', slug: 'get-started/cli' },
-      { label: '集成凭据配置', slug: 'get-started/admin-integrations' },
+      { label: '集成密钥配置', slug: 'get-started/admin-integrations' },
       { label: '独立核心安装与部署', slug: 'get-started/standalone-core' },
     ],
   },
@@ -54,12 +54,12 @@ const sidebar = [
       { label: '对话与回合', slug: 'concepts/threads-and-turns' },
       { label: '分析师与研究总监', slug: 'concepts/chief-of-staff-and-analysts' },
       { label: 'Bot（智能体机器人）', slug: 'concepts/bots' },
-      { label: '电脑与沙箱', slug: 'concepts/computers-and-sandboxes' },
+      { label: '计算机与沙箱', slug: 'concepts/computers-and-sandboxes' },
       { label: '文件', slug: 'concepts/files' },
       { label: '记忆、资料与草稿本', slug: 'concepts/memory-memos-scratchpad' },
       { label: '技能与插件', slug: 'concepts/skills-and-plugins' },
-      { label: '定时任务、唤醒与后台命令', slug: 'concepts/automations-wakeups-commands' },
-      { label: '分享与权限边界', slug: 'concepts/sharing' },
+      { label: '自动化、唤醒与后台命令', slug: 'concepts/automations-wakeups-commands' },
+      { label: '分享与权限', slug: 'concepts/sharing' },
       { label: '模型与额度', slug: 'concepts/models-and-budgets' },
       { label: 'Claude Code 模式', slug: 'concepts/claude-code' },
     ],
@@ -67,7 +67,7 @@ const sidebar = [
   ...(!isCore
     ? [
         {
-          label: 'Everflow 专有能力',
+          label: 'Everflow 专有功能',
           items: [
             { label: '监控面板', slug: 'everflow/monitors' },
             { label: '研究数据源', slug: 'everflow/research-data-sources' },
@@ -83,7 +83,7 @@ const sidebar = [
     label: '怎么选',
     items: [
       { label: '研究总监还是分析师？', slug: 'compare/chief-of-staff-or-analyst' },
-      { label: '定时任务还是唤醒？', slug: 'compare/automation-or-wakeup' },
+      { label: '自动化还是唤醒？', slug: 'compare/automation-or-wakeup' },
       { label: '记忆、资料还是草稿本？', slug: 'compare/memory-memo-or-scratchpad' },
       { label: '技能、插件还是数据源？', slug: 'compare/skill-plugin-or-mcp' },
     ],
@@ -133,8 +133,7 @@ export default defineConfig({
       ...(!isCore
         ? {
             logo: {
-              light: './src/assets/everflow-light.svg',
-              dark: './src/assets/everflow-dark.svg',
+              src: './src/assets/everflow.svg',
               alt: 'Everflow 文档',
               replacesTitle: false,
             },

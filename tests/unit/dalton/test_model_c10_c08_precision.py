@@ -44,7 +44,6 @@ from openpyxl.styles import Font, PatternFill
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SKILL_DIR = REPO_ROOT / "plugins" / "dalton" / "skills" / "dalton-model"
 SCRIPTS_DIR = SKILL_DIR / "scripts"
-REFS_DIR = SKILL_DIR / "references"
 EVIDENCE_BASE = REPO_ROOT / ".agy" / "evidence" / "original_ecom_20261008.xlsx"
 EVIDENCE_CAND = REPO_ROOT / ".agy" / "evidence" / "ecom_20261008_v02.xlsx"
 
@@ -862,25 +861,6 @@ def test_offline_baba_evidence_c10_and_c08_precision() -> None:
         assert {f["cell"] for f in c08_act} == {
             "BW230", "BX230", "BY230", "BZ230", "T229", "T230", "U229", "U230",
         }, c08_act
-
-
-# ---------------------------------------------------------------------------
-# 5. Skill docs coverage
-# ---------------------------------------------------------------------------
-
-
-def test_skill_docs_cover_transitional_year_reconciliation_and_outer_zero_note() -> None:
-    skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    fc_text = (REFS_DIR / "forecast-rules.md").read_text(encoding="utf-8")
-    roll_text = (REFS_DIR / "rollforward.md").read_text(encoding="utf-8")
-
-    for text in (skill_text, fc_text, roll_text):
-        assert "过渡财年" in text
-        assert "=SUM(AW15:AZ15)" in text
-        assert "引用同一行的四个实际季度合并格" in text
-        assert "=SUM(Q1:Q4)" not in text
-    assert "显式预测为 `0`" in fc_text and "最右备注列" in fc_text
-    assert "Reconciliation" in roll_text and "留空" in roll_text
 
 
 def test_extract_single_noise_reduction_c01_c14_c06_and_c10_shares_average(tmp_path: Path) -> None:

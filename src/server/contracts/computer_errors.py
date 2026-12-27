@@ -92,7 +92,7 @@ _REMOVAL_REFUSALS: dict[Retirement, str] = {
     ),
     # DALTON-HOOK(coverage-units)
     Retirement.ACTIVE_COVERAGE_UNIT: (
-        "该计算机下有工作区已绑定覆盖单元，请先解绑或归档对应覆盖单元后再移除。"
+        "这台计算机上有工作区已加入覆盖结构，请先解除关联或归档后再移除。"
     ),
     Retirement.HANDBACK_OWED: (
         "What Home's Chief of Staff wrote here while your own computer was away "

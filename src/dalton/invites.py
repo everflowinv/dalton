@@ -554,10 +554,10 @@ async def enforce_invite_rate_limit(
         cache = get_cache_client()
     except Exception as exc:
         logger.error("Failed to obtain Redis cache client for invite rate limit: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="限流服务不可用，请稍后重试") from exc
+        raise HTTPException(status_code=503, detail="服务暂时繁忙，请稍后重试。") from exc
 
     if cache is None or not getattr(cache, "enabled", False) or getattr(cache, "client", None) is None:
-        raise HTTPException(status_code=503, detail="限流服务不可用，请稍后重试")
+        raise HTTPException(status_code=503, detail="服务暂时繁忙，请稍后重试。")
 
     try:
         count = int(await cache.client.incr(redis_key))
@@ -567,7 +567,7 @@ async def enforce_invite_rate_limit(
         raise
     except Exception as exc:
         logger.error("Redis invite rate limit failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="限流服务不可用，请稍后重试") from exc
+        raise HTTPException(status_code=503, detail="服务暂时繁忙，请稍后重试。") from exc
 
     if count > limit:
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")

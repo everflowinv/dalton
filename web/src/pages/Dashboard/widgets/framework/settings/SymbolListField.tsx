@@ -106,9 +106,10 @@ export function SymbolListField({
         }}
       >
         {value.map((sym) => (
+          // DALTON-HOOK(listing-names): keep long listing names inside the chip without squeezing the remove button
           <span
             key={sym}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] dashboard-mono"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] dashboard-mono"
             style={{
               backgroundColor: 'var(--color-bg-subtle)',
               color: 'var(--color-text-primary)',
@@ -117,6 +118,7 @@ export function SymbolListField({
             <ListingText symbol={sym} />{/* DALTON-HOOK(listing-names) */}
             <button
               type="button"
+              className="shrink-0" // DALTON-HOOK(listing-names)
               onClick={() => remove(sym)}
               aria-label={t('dashboard:widgets.settings.symbolListRemove', { symbol: sym })}
               style={{ color: 'var(--color-text-tertiary)' }}

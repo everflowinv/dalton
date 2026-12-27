@@ -75,7 +75,7 @@ class CapabilityId(StrEnum):
     ALPHAENGINE = "alphaengine"  # 卖方研报与纪要（独立研究连接器，需 macOS 宿主）
     GUIDEPOINT = "guidepoint"  # 专家访谈库（独立研究连接器）
     COMPANY_WIKI = "company_wiki"  # 内部 Wiki 读写（开源研究宿主连接器）
-    SALES_NOTES = "sales_notes"  # 销售笔记检索与入库（独立研究连接器）
+    SALES_NOTES = "sales_notes"  # 销售纪要检索与入库（独立研究连接器）
     TMTB = "tmtb"  # TMT 总结库（独立研究连接器）
     FUNDA_AI = "funda_ai"  # FUNDA AI 研究库（独立研究连接器）
     BBG = "bbg"  # 彭博终端导出只读数据序列（独立研究连接器）
@@ -93,7 +93,7 @@ class CapabilityId(StrEnum):
     FUND_AUTOMATIONS = "fund_automations"  # 内部定时简报模板、市场摘要与播客周报工具
     PROBLEM_REPORTS = "problem_reports"  # 内部运行问题工单上报工具（report_issue）
     NATIVE_OAUTH_SYNC = "native_oauth_sync"  # 私有订阅 OAuth 模型目录与同步面板
-    COLLEAGUE_SHARING = "colleague_sharing"  # 同事工作区共享与智能体跨区访问
+    COLLEAGUE_SHARING = "colleague_sharing"  # 同事工作区共享与 Agent 跨区访问
     GOOGLE_CALENDAR = "google_calendar"  # 个人 Google 日历 OAuth 连接与对话工具（查看日程，确认后新建、修改、删除）
     FEISHU_CALENDAR = "feishu_calendar"  # 个人飞书日历 OAuth 连接与对话工具（查看日程，确认后新建、修改、删除）
     FEISHU_MAIL = "feishu_mail"  # 个人飞书邮箱 OAuth 连接与对话工具
@@ -145,7 +145,7 @@ _RAW_CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
     ),
     CapabilitySpec(
         id=CapabilityId.SALES_NOTES,
-        description="销售笔记检索与入库（独立研究连接器）",
+        description="销售纪要检索与入库（独立研究连接器）",
         depends_on=(),
         everflow_default=True,
         core_default=False,
@@ -266,7 +266,7 @@ _RAW_CAPABILITY_SPECS: tuple[CapabilitySpec, ...] = (
     ),
     CapabilitySpec(
         id=CapabilityId.COLLEAGUE_SHARING,
-        description="同事工作区共享与智能体跨区访问",
+        description="同事工作区共享与 Agent 跨区访问",
         everflow_default=True,
         core_default=False,
     ),

@@ -1118,7 +1118,8 @@ async def test_ad5_r3_passwordless_oss_rejects_report_delivery_approval_and_dele
         )
     assert exc_oss.value.status_code == 403
     assert exc_oss.value.detail["code"] == "web_session_required"
-    assert "启用登录" in exc_oss.value.detail["message"]
+    # DALTON-HOOK(report-delivery-auth-wording): match updated Dalton refusal copy
+    assert "开启登录" in exc_oss.value.detail["message"]
 
     # Explicit reject still succeeds so a pending card can be dismissed cleanly.
     settled_rej = await settle_resume_request(

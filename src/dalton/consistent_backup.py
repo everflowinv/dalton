@@ -1139,15 +1139,6 @@ async def commit_exported_snapshot(conn: Any) -> None:
         await cur.execute("COMMIT")
 
 
-async def rollback_exported_snapshot(conn: Any) -> None:
-    """Rollback the ``REPEATABLE READ READ ONLY`` snapshot transaction on failure."""
-    try:
-        async with conn.cursor() as cur:
-            await cur.execute("ROLLBACK")
-    except Exception:
-        pass
-
-
 # ---------------------------------------------------------------------------
 # Step 3a: Two-rule object version selection
 # ---------------------------------------------------------------------------

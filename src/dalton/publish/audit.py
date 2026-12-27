@@ -356,10 +356,6 @@ def format_audit_summary_from_dict(audit_info: dict[str, Any] | None, *, audit_p
     return f"{lead}共 {total_cnt} 个数字：{counts}{unc_part}{timeout_note}{f' → {audit_path}' if audit_path else ''}"
 
 
-def compute_audit_sources_sha256(**src_kwargs: Any) -> str:
-    return compute_audit_inputs_sha256(draft_markdown="", **src_kwargs)
-
-
 def _compute_inputs_and_sources_sha256(*, draft_markdown: str = "", **src_kwargs: Any) -> tuple[str, str]:
     return compute_audit_inputs_sha256(draft_markdown=draft_markdown, **src_kwargs), compute_audit_inputs_sha256(draft_markdown="", **src_kwargs)
 
@@ -2015,17 +2011,6 @@ def _resolve_source_period_and_date(
                 if res_d:
                     dt = res_d
     return fp, dt
-
-
-def _resolve_source_period_for_quote(
-    quote: str,
-    quote_num_raw: str,
-    target_src: dict[str, Any],
-    norm_src: str,
-    src_span: tuple[int, int] | None,
-) -> str:
-    fp, dt = _resolve_source_period_and_date(quote, quote_num_raw, target_src, norm_src, src_span)
-    return fp or dt
 
 
 def _periods_conflict(

@@ -678,12 +678,6 @@ def _parse_xl_meta(xl_meta_bytes: bytes) -> tuple[list[bytes], list[int], list[i
     return blobs, block_sizes, hash_lens
 
 
-def _extract_xl_meta_inline_blobs(xl_meta_bytes: bytes) -> list[bytes]:
-    """Extract inline binary object payloads stored inside a MinIO XL2 ``xl.meta`` file."""
-    blobs, _, _ = _parse_xl_meta(xl_meta_bytes)
-    return blobs
-
-
 def _strip_minio_bitrot_headers(raw: bytes, block_size: int = 1048576, hash_len: int = 32) -> bytes | None:
     """Strip per-block bitrot headers (32B HighwayHash256/SHA256 or 64B BLAKE2b512) from a MinIO single-drive blob."""
     if len(raw) <= hash_len or block_size <= 0:

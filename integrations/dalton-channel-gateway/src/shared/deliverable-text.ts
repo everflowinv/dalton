@@ -9,13 +9,13 @@
 import { createHash } from "node:crypto";
 
 export const CHANNEL_EMPTY_AFTER_TOOLS_NOTICE =
-  "已完成工具执行，但未生成最终文字总结；可回复“继续”获取结论，或在工作区查看执行结果。";
+  "相关操作已完成，但未输出文字总结。可回复“继续”获取结论，或到工作区查看结果。";
 
 export const CHANNEL_SEND_FAILED_AFTER_TOOLS_NOTICE =
-  "已完成工具执行，但向当前会话发送结果未成功且未生成文字总结；可回复“继续”重发结论，或在工作区查看执行结果。";
+  "相关操作已完成，但未能将结果发到当前对话，也未输出文字总结。可回复“继续”重发结论，或到工作区查看结果。";
 
 export const AUTOMATION_EMPTY_AFTER_TOOLS_SUMMARY =
-  "已完成工具步骤执行，未输出文字摘要。";
+  "已完成操作，但未输出文字摘要。";
 
 const OPENING_HOLD_LIMIT = 2000;
 const NEED_PHRASE = "need more thinking";
@@ -428,9 +428,6 @@ export class DeliverableTextAccumulator {
   >();
   private confirmedPostIds = new Set<string>();
   private _postedNothing = false;
-  // Legacy (pre-strict) fallback tracking when DALTON_STRICT_DELIVERABLE_TEXT=0.
-  private legacyCurrentSegmentText = "";
-  private legacyLastCompletedSegmentText = "";
   private _sawBusinessToolCall = false;
 
   public get postedNothing(): boolean {
@@ -462,10 +459,6 @@ export class DeliverableTextAccumulator {
     this.dropPendingToolCall(tcId);
     if (tcId === null) {
       this.hasPendingUnnamedToolCall = false;
-    }
-    if (this.legacyCurrentSegmentText.trim().length > 0) {
-      this.legacyLastCompletedSegmentText = this.legacyCurrentSegmentText;
-      this.legacyCurrentSegmentText = "";
     }
     this._sawBusinessToolCall = true;
     this.resetActive();
@@ -723,26 +716,6 @@ export class DeliverableTextAccumulator {
             ? payload.delta
             : "";
 
-    const finishReason =
-      typeof payload.finish_reason === "string" ? payload.finish_reason : null;
-
-    // Legacy tracking (mirrors pre-strict orchestrator behavior exactly).
-    if (eventType === "message") {
-      if (payload.role === "assistant" && typeof payload.content === "string") {
-        this.legacyCurrentSegmentText = payload.content;
-      }
-    } else {
-      if (delta.length > 0) {
-        this.legacyCurrentSegmentText += delta;
-      }
-      if (finishReason === "tool_calls") {
-        if (this.legacyCurrentSegmentText.trim().length > 0) {
-          this.legacyLastCompletedSegmentText = this.legacyCurrentSegmentText;
-          this.legacyCurrentSegmentText = "";
-        }
-      }
-    }
-
     if (payload.phase === "commentary") {
       return;
     }
@@ -870,22 +843,6 @@ export class DeliverableTextAccumulator {
       sawBusinessToolCall: this.sawBusinessToolCall,
     };
   }
-
-  /** Legacy pre-strict text extraction used when ``DALTON_STRICT_DELIVERABLE_TEXT=0``. */
-  public legacyResult(): string {
-    if (this._postedNothing) {
-      return "";
-    }
-    if (this.confirmedPostIds.size > 0 && this.postCandidates.size > 0) {
-      const strict = this.result();
-      if (strict.text.length > 0) {
-        return strict.text;
-      }
-    }
-    return this.legacyCurrentSegmentText.trim().length > 0
-      ? this.legacyCurrentSegmentText
-      : this.legacyLastCompletedSegmentText;
-  }
 }
 
 export function extractDeliverableTextFromEvents(
@@ -940,12 +897,7 @@ export function resolveChannelFallbackText(params: {
   sentToCurrentCount: number;
   hasDeliveredCurrentAgentSend?: boolean;
   hasFailedCurrentAgentSend?: boolean;
-  strictDeliverableTextEnabled?: boolean;
-  legacyText?: string;
 }): string {
-  if (params.strictDeliverableTextEnabled === false) {
-    return (params.legacyText ?? params.extractedText).trim();
-  }
   const trimmed = params.extractedText.trim();
   if (trimmed.length > 0) {
     return trimmed;

@@ -54,7 +54,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - `dalton_asr.py` 仅从 `--ticket-file` 读取 `0600` 常规文件，拒绝命令行或环境变量传凭证；`stdout` 只打印阶段进度与产物路径，不打印逐字稿正文。
    - 成功后在 `transcriptions/<job_id>/` 下生成：`raw_response.json`（原始分片响应与毫秒时间戳）、`transcript.txt`（带分段说话人前缀 `[S1-Speaker 1]` 的合并逐字稿）、`transcription_meta.json`（任务元数据与用量）。
 
-### 轮询中断恢复、`retry` 与 `cancel`
+### 轮询中断恢复、`retry`、`resubmit` 与 `cancel`
 
 - **后台轮询停止 ≠ 取消任务**：主代理回合结束满 1 小时触发后台命令停止或进程收到 `SIGTERM` 时，宿主机桥上的转写任务仍在继续。用 `status` 查看进度、用 `result` 取回产物：
   ```bash
@@ -64,7 +64,13 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
     --ticket-file .agents/threads/<thread8>/transcriptions/<job_id>.ticket.json \
     --output-dir transcriptions/<job_id>
   ```
-- **失败重试（`retry`）与显式取消（`cancel`）**：任务处于 `failed` / `indeterminate` 时，原发起者可执行 `dalton_asr.py retry --ticket-file ... --output-dir ... --wait` 复用已成功分片重试；仅当用户明确要求放弃任务时才执行 `dalton_asr.py cancel --ticket-file ...`（仅停止未提交分片，已提交给火山引擎的分片能否取消及是否计费未核实）。
+- **普通失败重试（`retry`）与显式取消（`cancel`）**：任务处于 `failed` / `indeterminate` 时，原发起者可执行 `dalton_asr.py retry --ticket-file ... --output-dir ... --wait` 复用已成功分片重试；仅当用户明确要求放弃任务时才执行 `dalton_asr.py cancel --ticket-file ...`（仅停止未提交分片，已提交给火山引擎的分片能否取消及是否计费未核实）。
+- **备份恢复后重新提交（`resubmit`，需用户确认）**：若任务报错提示「恢复后请重新提交」（`retry` 会返回 409），不能原地重试，须改用 `resubmit`；`resubmit` 会用已保存的音频重新转写一遍，**可能再收一次费**。先告诉用户，用户明确同意后再执行。命令会在旧票据同目录原子写入新任务的 `0600` 票据 `<new_job_id>.ticket.json`，后续 `status` / `result` 改用该新票据（加 `--wait --output-dir` 时会直接用新票据轮询新任务）：
+  ```bash
+  python3 .agents/skills/dalton-transcript-polish/scripts/dalton_asr.py resubmit \
+    --ticket-file .agents/threads/<thread8>/transcriptions/<job_id>.ticket.json \
+    --output-dir transcriptions/<new_output_dir> --wait
+  ```
 
 ---
 

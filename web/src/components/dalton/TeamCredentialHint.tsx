@@ -43,7 +43,7 @@ export function SetupConnectedProviderAction({
     <button
       type="button"
       onClick={() => onRemove(provider)}
-      className="text-xs shrink-0 px-2 py-1 rounded transition-colors hover:opacity-80"
+      className="inline-flex h-9 items-center text-xs shrink-0 px-2 rounded transition-colors hover:opacity-80 md:h-auto md:py-1"
       style={{ color: 'var(--color-loss)' }}
     >
       {provider.access_type === 'oauth' ? t('setup:disconnectProvider') : t('setup:removeProvider')}

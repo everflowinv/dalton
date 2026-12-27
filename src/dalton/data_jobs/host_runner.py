@@ -185,14 +185,6 @@ async def _post_bridge_data_tasks(
     return data
 
 
-# DALTON-HOOK(host-job-secrets): strip secret values before any request logging
-def strip_secrets_from_host_run_body(body: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy of a host-run payload without any ``secrets`` field."""
-    cleaned = dict(body)
-    cleaned.pop("secrets", None)
-    return cleaned
-
-
 async def post_bridge_host_run(
     *,
     generation: int,

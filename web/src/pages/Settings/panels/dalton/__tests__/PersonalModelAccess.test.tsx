@@ -70,7 +70,6 @@ vi.mock('@/hooks/useCapabilities', () => ({
 }));
 
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: 'team-hint',
   useTeamCredentials: () => h.teamCreds,
 }));
 

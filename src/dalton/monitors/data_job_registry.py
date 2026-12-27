@@ -236,7 +236,7 @@ def inspect_binding_source_health(
     for key in binding.required_status_sources:
         ent = sources.get(key)
         if not isinstance(ent, dict):
-            failures.append(f"{key}：缺少源状态")
+            failures.append(f"{key}：缺少数据源状态")
             failing_lag_flags.append(False)
             failure_categories.append(f"missing_source:{key}")
             continue

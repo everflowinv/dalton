@@ -66,7 +66,6 @@ const team = vi.hoisted(() => ({
   daltonAuth: false,
 }));
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: team.current.isShared ? 'team' : 'off',
     enabled: team.current.isShared,

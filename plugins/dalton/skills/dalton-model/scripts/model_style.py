@@ -232,11 +232,6 @@ def find_section_end_col(
     return blocks[0][2]
 
 
-def find_last_data_col(ws: Any, *, row: int | None = None) -> int:
-    """Alias for ``find_section_end_col`` (sparse-safe table right boundary)."""
-    return find_section_end_col(ws, row=row)
-
-
 # ---------------------------------------------------------------------------
 # 1b. Freeze Panes & Sheet View Helpers
 # ---------------------------------------------------------------------------

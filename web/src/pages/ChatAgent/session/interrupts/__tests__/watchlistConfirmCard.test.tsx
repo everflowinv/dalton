@@ -48,7 +48,7 @@ function makeWatchlistInterruptEvent(overrides: Record<string, unknown> = {}): S
         owner_user_id: 'user-alice',
         raw_action: 'set_tier',
         name: '确认调整 1 只标的至 雷达',
-        description: '调整 NVDA 至 雷达，影响 1 个已有研究工作区的受管任务。',
+        description: '调整 NVDA 至 雷达，影响 1 个已有研究工作区的监控任务。',
         target_tickers: ['NVDA'],
         target_tier: 'radar',
         affected_tickers: [
@@ -221,7 +221,7 @@ describe('WatchlistConfirmCard & interrupt bucket 4-state lifecycle', () => {
 
     // 2) Approved
     rerender(<WatchlistConfirmCard proposalData={{ ...base, status: 'approved' }} />);
-    expect(screen.getByTestId('proposal-settled').textContent).toMatch(/个人观察名单已更新|Personal watchlist updated/);
+    expect(screen.getByTestId('proposal-settled').textContent).toMatch(/关注列表已更新|Personal watchlist updated/);
 
     // 3) Rejected
     rerender(<WatchlistConfirmCard proposalData={{ ...base, status: 'rejected' }} />);
@@ -309,27 +309,27 @@ describe('WatchlistConfirmCard & interrupt bucket 4-state lifecycle', () => {
     // Task change verb is localized (not raw '(pause)')
     expect(screen.queryByText(/\(pause\)/)).toBeNull();
     expect(screen.getByText(/\(暂停\)|\(Pause\)/)).toBeTruthy();
-    const retryBtn = screen.getByRole('button', { name: /一键补齐同步|Retry sync/i });
+    const retryBtn = screen.getByRole('button', { name: /重新同步任务|Retry sync/i });
     fireEvent.click(retryBtn);
     await waitFor(() => {
       expect(screen.getByText(/仍有部分任务未完成同步|still pending sync/i)).toBeTruthy();
     });
     // Retry button stays visible when still partial
-    expect(screen.getByRole('button', { name: /一键补齐同步|Retry sync/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /重新同步任务|Retry sync/i })).toBeTruthy();
 
     // r5: If another worker is already running (status='running', claimed=false), keep Retry visible & show running notice
     spyReconcile.mockResolvedValueOnce({ ok: true, status: 'running', claimed: false });
-    fireEvent.click(screen.getByRole('button', { name: /一键补齐同步|Retry sync/i }));
+    fireEvent.click(screen.getByRole('button', { name: /重新同步任务|Retry sync/i }));
     await waitFor(() => {
       expect(screen.getByText(/正在后台运行|already running/i)).toBeTruthy();
     });
-    expect(screen.getByRole('button', { name: /一键补齐同步|Retry sync/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /重新同步任务|Retry sync/i })).toBeTruthy();
 
     // Final click succeeds (status='completed') -> Retry button disappears & settled label updates
     spyReconcile.mockResolvedValueOnce({ ok: true, status: 'completed' });
-    fireEvent.click(screen.getByRole('button', { name: /一键补齐同步|Retry sync/i }));
+    fireEvent.click(screen.getByRole('button', { name: /重新同步任务|Retry sync/i }));
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /一键补齐同步|Retry sync/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /重新同步任务|Retry sync/i })).toBeNull();
     });
     spyReconcile.mockRestore();
   });

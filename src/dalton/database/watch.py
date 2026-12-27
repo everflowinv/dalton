@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from typing import Any, Optional
 
 import psycopg
@@ -921,64 +920,3 @@ async def get_preflight_wake_degraded_sources(
     if not row:
         return []
     return _extract_degraded_sources_from_signals(row.get("signals"))
-
-
-async def list_preflight_logs(
-    *,
-    workspace_id: Optional[str] = None,
-    since: Optional[datetime] = None,
-    limit: int = 200,
-) -> list[dict[str, Any]]:
-    """Query preflight logs since a given timestamp."""
-    clauses: list[str] = []
-    params: list[Any] = []
-    if workspace_id:
-        clauses.append("workspace_id = %s")
-        params.append(uuid.UUID(str(workspace_id)))
-    if since:
-        clauses.append("checked_at >= %s")
-        params.append(since)
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    params.append(limit)
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT log_id, automation_id, automation_execution_id, workspace_id,
-                       decision, reason, signals, checked_at
-                FROM dalton_preflight_log
-                {where_sql}
-                ORDER BY checked_at DESC
-                LIMIT %s
-                """,
-                tuple(params),
-            )
-            rows = await cur.fetchall()
-            return [dict(r) for r in rows]
-
-
-async def list_signals_since(
-    since: datetime,
-    workspace_id: Optional[str] = None,
-) -> list[dict[str, Any]]:
-    """List signals detected since ``since``."""
-    clauses = ["detected_at >= %s"]
-    params: list[Any] = [since]
-    if workspace_id:
-        clauses.append("workspace_id = %s")
-        params.append(uuid.UUID(str(workspace_id)))
-    where_sql = " AND ".join(clauses)
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT signal_id, workspace_id, ticker, probe, signal_key, priority,
-                       summary, payload, detected_at, woken_execution_id, woken_at, resolved_at
-                FROM dalton_signals
-                WHERE {where_sql}
-                ORDER BY detected_at DESC
-                """,
-                tuple(params),
-            )
-            rows = await cur.fetchall()
-            return [dict(r) for r in rows]

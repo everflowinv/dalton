@@ -26,7 +26,7 @@ import {
 
 const MCP_TOKEN = "discord_history_dedicated_mcp_token_0123456789abcdef";
 const BOT_TOKEN = "BotSecretToken_9f3aDISCORD";
-const CHANNEL = "1482004383544639531";
+const CHANNEL = "1111000022223339531";
 const MARKER = "DISCORD_BODY_MARKER";
 const AUTHOR_SECRET = "DISCORD_AUTHOR_SECRET";
 const CDN_URL = "https://cdn.discordapp.com/attachments/1/note.pdf?sig=1";
@@ -666,13 +666,13 @@ describe("Discord History MCP endpoint (/mcp/discord-history)", () => {
     const emojiBoundaryContent = `${"a".repeat(299)}😀z`;
     const rawMessages = [
       {
-        id: "1482004383544639902",
+        id: "1111000022223339902",
         timestamp: "2026-11-15T00:00:00Z",
         content: emojiBoundaryContent,
         author: { id: "66", bot: false },
       },
       {
-        id: "1482004383544639901",
+        id: "1111000022223339901",
         timestamp: "2026-11-14T08:00:00Z",
         content: straddlingContent,
         author: { id: "55", bot: false },
@@ -687,7 +687,7 @@ describe("Discord History MCP endpoint (/mcp/discord-history)", () => {
         ],
       },
       {
-        id: "1482004383544639900",
+        id: "1111000022223339900",
         timestamp: "2026-11-13T15:04:05.000000+00:00",
         content: `alpha ${BOT_TOKEN} omega\nsecond line kept in title`,
         author: { id: "42", username: AUTHOR_SECRET, bot: false },
@@ -726,7 +726,7 @@ describe("Discord History MCP endpoint (/mcp/discord-history)", () => {
         ],
       },
       {
-        id: "1482004383544639899",
+        id: "1111000022223339899",
         content: "",
         timestamp: "",
         author: { id: "99", bot: true },
@@ -772,10 +772,10 @@ describe("Discord History MCP endpoint (/mcp/discord-history)", () => {
     expect(data.message_count).toBe(5);
     expect(data.messages.map((m) => m.id)).toEqual([
       "100",
-      "1482004383544639899",
-      "1482004383544639900",
-      "1482004383544639901",
-      "1482004383544639902",
+      "1111000022223339899",
+      "1111000022223339900",
+      "1111000022223339901",
+      "1111000022223339902",
     ]);
 
     const msg3 = data.messages[2]!;
@@ -823,7 +823,7 @@ describe("Discord History MCP endpoint (/mcp/discord-history)", () => {
       independent: true,
     });
     // Missing timestamp -> empty string as_of
-    expect(sources[1]!.title).toBe("Discord 1482004383544639899");
+    expect(sources[1]!.title).toBe("Discord 1111000022223339899");
     expect(sources[1]!.as_of).toBe("");
     // Multiline content preserved in full (up to 300 chars)
     expect(sources[2]!.title).toBe(

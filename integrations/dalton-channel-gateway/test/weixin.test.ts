@@ -2022,7 +2022,7 @@ describe("§7.2 #4 — Merged-Forward & Unsupported Item Handling", () => {
       await h.weixinAdapter.emitInbound(pureUnsupported);
       expect(h.weixinAdapter.sentTexts).toHaveLength(1);
       expect(h.weixinAdapter.sentTexts[0]?.text).toBe(
-        "暂无法直接解析微信『合并转发』的聊天记录，请改用『逐条转发』或发送聊天长截图。",
+        "暂无法直接读取微信「合并转发」的聊天记录，请改用「逐条转发」或发送聊天长截图。",
       );
       expect(h.backend.createThreadMessages).not.toHaveBeenCalled();
 

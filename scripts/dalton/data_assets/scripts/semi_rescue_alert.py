@@ -84,12 +84,6 @@ def fmt_pct(x, d=1, sign=True):
     return f"{x:+.{d}f}%" if sign else f"{x:.{d}f}%"
 
 
-def fmt_num(x, d=2):
-    if x is None or (isinstance(x, float) and math.isnan(x)):
-        return "—"
-    return f"{x:,.{d}f}"
-
-
 def md(d) -> str:
     d = d if isinstance(d, date) else datetime.fromisoformat(str(d)[:10]).date()
     return f"{d.month}/{d.day}"
@@ -1614,7 +1608,6 @@ def build_calendar(cfg, extra, days=16):
         tag = "今天" if dd == 0 else f"D-{dd}"
         lines.append(f"{md(d)} 周{WEEKDAY_CN[d.weekday()]}（{tag}）：" + "；".join(parts))
     return lines
-
 
 
 def build_key_events(cfg, extra):

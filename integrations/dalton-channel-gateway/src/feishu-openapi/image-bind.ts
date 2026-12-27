@@ -723,18 +723,6 @@ function inspectInsertedBlocks(
   return { resolvedImageBlockIds: [], insertedBlockIds };
 }
 
-export function resolveInsertedImageBlockIds(
-  convertedBlocks: ReadonlyArray<Record<string, unknown>> | undefined,
-  insertResponses:
-    | ReadonlyArray<Record<string, unknown>>
-    | Record<string, unknown>
-    | null
-    | undefined,
-): string[] {
-  return inspectInsertedBlocks(convertedBlocks, insertResponses)
-    .resolvedImageBlockIds;
-}
-
 function assertLeaseReady(isLeaseReady?: () => boolean): void {
   if (isLeaseReady && !isLeaseReady()) {
     throw new FeishuApiError("gateway_lease_lost", "gateway lease lost");

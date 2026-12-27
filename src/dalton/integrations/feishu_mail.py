@@ -1003,15 +1003,7 @@ class FeishuPublicMailboxClient:
         ]
 
 
-_default_personal_mail_client: FeishuPersonalMailClientProtocol | None = None
 _default_public_mailbox_client: FeishuPublicMailboxClientProtocol | None = None
-
-
-def get_feishu_personal_mail_client() -> FeishuPersonalMailClientProtocol:
-    global _default_personal_mail_client
-    if _default_personal_mail_client is None:
-        _default_personal_mail_client = FeishuPersonalMailClient()
-    return _default_personal_mail_client
 
 
 def get_feishu_public_mailbox_client() -> FeishuPublicMailboxClientProtocol:
@@ -1036,7 +1028,6 @@ __all__ = [
     "FeishuPublicMailboxClientProtocol",
     "FeishuPublicMailboxNotConfiguredError",
     "TenantAccessToken",
-    "get_feishu_personal_mail_client",
     "get_feishu_public_mailbox_client",
     "get_personal_feishu_mail_token",
     "normalize_feishu_folder",

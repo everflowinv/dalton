@@ -279,29 +279,6 @@ async def get_transcription_job(
     return _serialize_row(row)
 
 
-async def get_transcription_job_by_idempotency_key(
-    idempotency_key: str,
-    *,
-    conn: Any = None,
-) -> dict[str, Any] | None:
-    """Fetch a single transcription job by `idempotency_key`."""
-    cleaned_key = strip_pg_nul_str(str(idempotency_key or "")).strip()
-    if not cleaned_key:
-        return None
-    async with get_db_connection(conn) as owned_conn:
-        async with owned_conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_JOB_COLS}
-                FROM dalton_transcription_jobs
-                WHERE idempotency_key = %s
-                """,
-                (cleaned_key,),
-            )
-            row = await cur.fetchone()
-    return _serialize_row(row)
-
-
 async def update_transcription_job_versioned(
     job_id: str,
     *,
@@ -427,32 +404,6 @@ async def update_transcription_job_versioned(
             )
             current = await cur.fetchone()
     return False, _serialize_row(current)
-
-
-async def list_transcription_jobs_by_user(
-    user_id: str,
-    *,
-    limit: int = 50,
-    conn: Any = None,
-) -> list[dict[str, Any]]:
-    """Fetch recent transcription jobs created by `user_id`."""
-    cleaned_user = strip_pg_nul_str(str(user_id or "")).strip()
-    if not cleaned_user:
-        return []
-    async with get_db_connection(conn) as owned_conn:
-        async with owned_conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_JOB_COLS}
-                FROM dalton_transcription_jobs
-                WHERE created_by_user_id = %s
-                ORDER BY created_at DESC
-                LIMIT %s
-                """,
-                (cleaned_user, max(1, min(int(limit), 200))),
-            )
-            rows = await cur.fetchall()
-    return [_serialize_row(r) for r in rows if r is not None]  # type: ignore[misc]
 
 
 async def list_non_terminal_transcription_jobs(

@@ -518,7 +518,7 @@ describe('DaltonCoveragePanel & DaltonTierPolicyCard', () => {
           changed_fields: ['delta_timezone'],
         },
         card_title: '确认修改 核心 (Core) 监控策略',
-        card_description: '更新 核心 监控策略（变更 1 项配置），覆盖 2 家公司、影响 1 个已有研究工作区的受管任务。',
+        card_description: '更新 核心 监控策略（修改 1 项），涉及 2 家公司、影响 1 个已有研究工作区的监控任务。',
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -533,7 +533,7 @@ describe('DaltonCoveragePanel & DaltonTierPolicyCard', () => {
         affected_workspaces: [],
         task_summary: {},
         card_title: '确认恢复 核心 (Core) 默认监控策略',
-        card_description: '将 核心 监控策略恢复为默认值，覆盖 1 家公司、影响 0 个已有研究工作区的受管任务。',
+        card_description: '将 核心 监控策略恢复为默认，涉及 1 家公司、影响 0 个已有研究工作区的监控任务。',
       });
 
     renderWithProviders(<DaltonTierPolicyCard />);

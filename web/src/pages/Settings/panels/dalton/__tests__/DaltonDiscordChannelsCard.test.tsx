@@ -12,7 +12,6 @@ import {
 } from '@/pages/Settings/sections';
 import {
   DaltonDiscordChannelsCard,
-  extractDiscordChannelId,
   isValidDiscordSnowflake,
   MAX_DISCORD_CHANNEL_NAME_LENGTH,
   parseDiscordChannelInput,
@@ -109,7 +108,6 @@ vi.mock('@/config/daltonAuth', () => ({
 }));
 
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: '',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: h.isDaltonAuth ? 'team' : 'off',
     enabled: h.isDaltonAuth,
@@ -247,12 +245,12 @@ function makeBindings(
         discord: {
           preferred: 'discord:@me',
           chats: {
-            'discord:1528743490555740230': {
+            'discord:100000000000000004': {
               workspace_id: 'ws-semi',
               name: 'Semi Desk',
             },
           },
-          automation_output: { 'ws-semi': 'discord:1528743490555740230' },
+          automation_output: { 'ws-semi': 'discord:100000000000000004' },
           agent_messages: { enabled: true, allowed: ['discord:@me'] },
         },
       },
@@ -260,7 +258,7 @@ function makeBindings(
     chat_bindings: [
       {
         platform: 'discord',
-        chat_address: 'discord:1528743490555740230',
+        chat_address: 'discord:100000000000000004',
         chat_name: 'Semi Desk',
         workspace_id: 'ws-semi',
         bound_by_user_id: 'u-admin',
@@ -283,39 +281,50 @@ function renderCard() {
   );
 }
 
-describe('extractDiscordChannelId, parseDiscordChannelInput & isValidDiscordSnowflake', () => {
+describe('parseDiscordChannelInput & isValidDiscordSnowflake', () => {
   it('enforces 17-20 digit snowflakes < 2^64, accepts channel/message URLs, and rejects DM links', () => {
-    expect(isValidDiscordSnowflake('1481256083589697566')).toBe(true);
+    expect(isValidDiscordSnowflake('100000000000000003')).toBe(true);
     expect(isValidDiscordSnowflake('18446744073709551615')).toBe(true);
     expect(isValidDiscordSnowflake('18446744073709551616')).toBe(false);
     expect(isValidDiscordSnowflake('9'.repeat(32))).toBe(false);
     expect(isValidDiscordSnowflake('1234567890123456')).toBe(false);
 
-    expect(extractDiscordChannelId('1481256083589697566')).toBe('1481256083589697566');
+    expect(parseDiscordChannelInput('100000000000000003')).toEqual({
+      channelId: '100000000000000003',
+    });
     expect(
-      extractDiscordChannelId(
-        'https://discord.com/channels/700000001000000001/1481256083589697566',
+      parseDiscordChannelInput(
+        'https://discord.com/channels/700000001000000001/100000000000000003',
       ),
-    ).toBe('1481256083589697566');
+    ).toEqual({ channelId: '100000000000000003' });
     expect(
-      extractDiscordChannelId(
-        'https://discord.com/channels/700000001000000001/1481256083589697566/',
+      parseDiscordChannelInput(
+        'https://discord.com/channels/700000001000000001/100000000000000003/',
       ),
-    ).toBe('1481256083589697566');
+    ).toEqual({ channelId: '100000000000000003' });
     expect(
-      extractDiscordChannelId(
-        'https://discord.com/channels/700000001000000001/1481256083589697566/1481256999999999999',
+      parseDiscordChannelInput(
+        'https://discord.com/channels/700000001000000001/100000000000000003/300000000000000099',
       ),
-    ).toBe('1481256083589697566');
+    ).toEqual({ channelId: '100000000000000003' });
     expect(
-      parseDiscordChannelInput('https://discord.com/channels/@me/1481256083589697566'),
+      parseDiscordChannelInput('https://discord.com/channels/@me/100000000000000003'),
     ).toEqual({ channelId: null, reason: 'dm_link' });
     expect(
-      parseDiscordChannelInput('https://discord.com/channels/@me/1481256083589697566/999999'),
+      parseDiscordChannelInput('https://discord.com/channels/@me/100000000000000003/999999'),
     ).toEqual({ channelId: null, reason: 'dm_link' });
-    expect(extractDiscordChannelId('9'.repeat(32))).toBeNull();
-    expect(extractDiscordChannelId('not-a-channel')).toBeNull();
-    expect(extractDiscordChannelId('https://example.com/channels/1/2')).toBeNull();
+    expect(parseDiscordChannelInput('9'.repeat(32))).toEqual({
+      channelId: null,
+      reason: 'invalid',
+    });
+    expect(parseDiscordChannelInput('not-a-channel')).toEqual({
+      channelId: null,
+      reason: 'invalid',
+    });
+    expect(parseDiscordChannelInput('https://example.com/channels/1/2')).toEqual({
+      channelId: null,
+      reason: 'invalid',
+    });
   });
 });
 
@@ -339,15 +348,15 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     expect(await screen.findByText('Semi Desk')).toBeInTheDocument();
-    const row = screen.getByTestId('dalton-discord-channel-row-1528743490555740230');
-    expect(row).toHaveTextContent('1528743490555740230');
+    const row = screen.getByTestId('dalton-discord-channel-row-100000000000000004');
+    expect(row).toHaveTextContent('100000000000000004');
     expect(row).not.toHaveTextContent('lastUsedLabel');
     expect(row).not.toHaveTextContent('neverUsed');
     expect(
-      screen.getByTestId('dalton-discord-channel-remove-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-remove-100000000000000004'),
     ).toBeInTheDocument();
     expect(
-      screen.getByTestId('dalton-discord-channel-test-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-test-100000000000000004'),
     ).toBeInTheDocument();
   });
 
@@ -370,11 +379,11 @@ describe('DaltonDiscordChannelsCard', () => {
             discord: {
               preferred: 'discord:@me',
               chats: {
-                'discord:700000001000000001/1481256083589697566': {
+                'discord:700000001000000001/100000000000000003': {
                   workspace_id: 'ws-semi',
                   name: 'Gateway Thread Format',
                 },
-                'discord:1528743490555740230': {
+                'discord:100000000000000004': {
                   workspace_id: null,
                   name: 'Semi Desk',
                 },
@@ -390,7 +399,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'research-reports',
       detail: null,
     });
@@ -409,7 +418,7 @@ describe('DaltonDiscordChannelsCard', () => {
     );
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1528743490555740230' },
+      target: { value: '100000000000000004' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
@@ -418,15 +427,15 @@ describe('DaltonDiscordChannelsCard', () => {
     expect(h.verifyChannel).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
     await waitFor(() => {
-      expect(h.verifyChannel).toHaveBeenCalledWith('1481256083589697566');
+      expect(h.verifyChannel).toHaveBeenCalledWith('100000000000000003');
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'add',
-        channel_id: '1481256083589697566',
+        channel_id: '100000000000000003',
         version: 'v3',
         name: 'research-reports',
       });
@@ -439,7 +448,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'research-reports',
       detail: null,
     });
@@ -456,16 +465,16 @@ describe('DaltonDiscordChannelsCard', () => {
     const addBtn = screen.getByTestId('dalton-discord-channel-add-btn');
 
     fireEvent.change(idInput, {
-      target: { value: 'https://discord.com/channels/700000001000000001/1481256083589697566' },
+      target: { value: 'https://discord.com/channels/700000001000000001/100000000000000003' },
     });
     fireEvent.change(nameInput, { target: { value: 'Daily Reports' } });
     fireEvent.click(addBtn);
 
     await waitFor(() => {
-      expect(h.verifyChannel).toHaveBeenCalledWith('1481256083589697566');
+      expect(h.verifyChannel).toHaveBeenCalledWith('100000000000000003');
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'add',
-        channel_id: '1481256083589697566',
+        channel_id: '100000000000000003',
         version: 'v3',
         name: 'Daily Reports',
       });
@@ -478,7 +487,7 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: 'https://discord.com/channels/@me/1481256083589697566' },
+      target: { value: 'https://discord.com/channels/@me/100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
@@ -494,7 +503,7 @@ describe('DaltonDiscordChannelsCard', () => {
     );
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.change(screen.getByTestId('dalton-discord-channel-name-input'), {
       target: { value: 'x'.repeat(MAX_DISCORD_CHANNEL_NAME_LENGTH + 1) },
@@ -504,12 +513,12 @@ describe('DaltonDiscordChannelsCard', () => {
       `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
 
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-100000000000000004'));
     fireEvent.change(
-      screen.getByTestId('dalton-discord-channel-rename-input-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-rename-input-100000000000000004'),
       { target: { value: 'y'.repeat(MAX_DISCORD_CHANNEL_NAME_LENGTH + 1) } },
     );
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-100000000000000004'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
       `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
@@ -524,7 +533,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'reports',
       detail: null,
     });
@@ -542,7 +551,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     // 1. Add with 128 emojis (UTF-16 .length === 256) succeeds
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.change(screen.getByTestId('dalton-discord-channel-name-input'), {
       target: { value: emoji128 },
@@ -552,24 +561,24 @@ describe('DaltonDiscordChannelsCard', () => {
     await waitFor(() => {
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'add',
-        channel_id: '1481256083589697566',
+        channel_id: '100000000000000003',
         version: 'v3',
         name: emoji128,
       });
     });
 
     // 2. Rename to 255 emojis succeeds
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-100000000000000004'));
     fireEvent.change(
-      screen.getByTestId('dalton-discord-channel-rename-input-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-rename-input-100000000000000004'),
       { target: { value: emoji255 } },
     );
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-100000000000000004'));
 
     await waitFor(() => {
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'rename',
-        channel_id: '1528743490555740230',
+        channel_id: '100000000000000004',
         version: 'v3',
         name: emoji255,
       });
@@ -577,7 +586,7 @@ describe('DaltonDiscordChannelsCard', () => {
 
     // 3. Add with 256 emojis is rejected client-side
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697567' },
+      target: { value: '300000000000000056' },
     });
     fireEvent.change(screen.getByTestId('dalton-discord-channel-name-input'), {
       target: { value: emoji256 },
@@ -588,12 +597,12 @@ describe('DaltonDiscordChannelsCard', () => {
     );
 
     // 4. Rename to 256 emojis is rejected client-side
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-100000000000000004'));
     fireEvent.change(
-      screen.getByTestId('dalton-discord-channel-rename-input-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-rename-input-100000000000000004'),
       { target: { value: emoji256 } },
     );
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-100000000000000004'));
     expect(await screen.findByTestId('dalton-discord-channels-error')).toHaveTextContent(
       `dalton:discordChannels.nameTooLong:{"max":${MAX_DISCORD_CHANNEL_NAME_LENGTH}}`,
     );
@@ -610,7 +619,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1528743490555740230',
+      channel_id: '100000000000000004',
       channel_name: 'discord-server-default-name',
       detail: null,
     });
@@ -622,20 +631,20 @@ describe('DaltonDiscordChannelsCard', () => {
 
     renderCard();
 
-    const row = await screen.findByTestId('dalton-discord-channel-row-1528743490555740230');
+    const row = await screen.findByTestId('dalton-discord-channel-row-100000000000000004');
     expect(row).toHaveTextContent('dalton:discordChannels.missingBindingBadge');
     expect(row).not.toHaveTextContent('dalton:discordChannels.registeredBadge');
 
     fireEvent.change(screen.getByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1528743490555740230' },
+      target: { value: '100000000000000004' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
     await waitFor(() => {
-      expect(h.verifyChannel).toHaveBeenCalledWith('1528743490555740230');
+      expect(h.verifyChannel).toHaveBeenCalledWith('100000000000000004');
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'add',
-        channel_id: '1528743490555740230',
+        channel_id: '100000000000000004',
         version: 'v3',
       });
     });
@@ -647,7 +656,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'reports',
       detail: null,
     });
@@ -661,7 +670,7 @@ describe('DaltonDiscordChannelsCard', () => {
           message: 'Settings validation failed',
           problems: [
             {
-              field: 'discord.chats["discord:1481256083589697566"]',
+              field: 'discord.chats["discord:100000000000000003"]',
               message: 'already registered',
             },
           ],
@@ -672,14 +681,14 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
     const errBox = await screen.findByTestId('dalton-discord-channels-error');
     expect(errBox).toHaveTextContent('Settings validation failed');
     expect(errBox).toHaveTextContent(
-      'discord.chats["discord:1481256083589697566"]: already registered',
+      'discord.chats["discord:100000000000000003"]: already registered',
     );
     expect(errBox).not.toHaveTextContent('Request failed with status code 400');
   });
@@ -690,7 +699,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: false,
       reason: 'no_token',
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: null,
       detail: null,
     });
@@ -703,7 +712,7 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
@@ -719,7 +728,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: false,
       verified: false,
       reason: 'verification_failed',
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: null,
       detail: 'Discord channel target must be a guild text channel.',
     });
@@ -727,7 +736,7 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
@@ -743,7 +752,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'reports',
       detail: null,
     });
@@ -762,7 +771,7 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
 
@@ -782,15 +791,15 @@ describe('DaltonDiscordChannelsCard', () => {
 
     renderCard();
 
-    fireEvent.click(await screen.findByTestId('dalton-discord-channel-rename-1528743490555740230'));
-    const renameInput = screen.getByTestId('dalton-discord-channel-rename-input-1528743490555740230');
+    fireEvent.click(await screen.findByTestId('dalton-discord-channel-rename-100000000000000004'));
+    const renameInput = screen.getByTestId('dalton-discord-channel-rename-input-100000000000000004');
     fireEvent.change(renameInput, { target: { value: 'Semi Research' } });
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-100000000000000004'));
 
     await waitFor(() => {
       expect(h.mutateDiscordChannel).toHaveBeenCalledWith({
         action: 'rename',
-        channel_id: '1528743490555740230',
+        channel_id: '100000000000000004',
         version: 'v3',
         name: 'Semi Research',
       });
@@ -924,7 +933,7 @@ describe('DaltonDiscordChannelsCard', () => {
     const { unmount } = renderCard();
     expect(await screen.findByTestId('dalton-discord-channel-id-input')).toBeDisabled();
     expect(screen.getByTestId('dalton-discord-channel-add-btn')).toBeDisabled();
-    expect(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230')).toBeDisabled();
+    expect(screen.getByTestId('dalton-discord-channel-rename-100000000000000004')).toBeDisabled();
     unmount();
 
     // If identity downgrades while verify is in flight, runChannelMutation blocks the mutation synchronously.
@@ -946,7 +955,7 @@ describe('DaltonDiscordChannelsCard', () => {
       </QueryClientProvider>,
     );
     fireEvent.change(await screen.findByTestId('dalton-discord-channel-id-input'), {
-      target: { value: '1481256083589697566' },
+      target: { value: '100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-discord-channel-add-btn'));
     await waitFor(() => expect(h.verifyChannel).toHaveBeenCalledTimes(1));
@@ -957,7 +966,7 @@ describe('DaltonDiscordChannelsCard', () => {
       ok: true,
       verified: true,
       reason: null,
-      channel_id: '1481256083589697566',
+      channel_id: '100000000000000003',
       channel_name: 'research-reports',
       detail: null,
     });
@@ -977,13 +986,13 @@ describe('DaltonDiscordChannelsCard', () => {
         <DaltonDiscordChannelsCard />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-100000000000000004'));
     fireEvent.change(
-      screen.getByTestId('dalton-discord-channel-rename-input-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-rename-input-100000000000000004'),
       { target: { value: 'New Name' } },
     );
     h.callerTier = 'internal';
-    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-1528743490555740230'));
+    fireEvent.click(screen.getByTestId('dalton-discord-channel-rename-save-100000000000000004'));
     expect(h.mutateDiscordChannel).not.toHaveBeenCalled();
   });
 
@@ -996,14 +1005,14 @@ describe('DaltonDiscordChannelsCard', () => {
     });
 
     renderCard();
-    const testBtn = await screen.findByTestId('dalton-discord-channel-test-1528743490555740230');
+    const testBtn = await screen.findByTestId('dalton-discord-channel-test-100000000000000004');
     fireEvent.click(testBtn);
 
     await waitFor(() =>
-      expect(h.sendTest).toHaveBeenCalledWith('discord:channel:1528743490555740230'),
+      expect(h.sendTest).toHaveBeenCalledWith('discord:channel:100000000000000004'),
     );
     expect(
-      await screen.findByTestId('dalton-discord-channel-test-ok-1528743490555740230'),
+      await screen.findByTestId('dalton-discord-channel-test-ok-100000000000000004'),
     ).toBeInTheDocument();
   });
 
@@ -1054,12 +1063,12 @@ describe('DaltonDiscordChannelsCard', () => {
       });
 
     renderCard();
-    const testBtn = await screen.findByTestId('dalton-discord-channel-test-1528743490555740230');
+    const testBtn = await screen.findByTestId('dalton-discord-channel-test-100000000000000004');
 
     // 404 / discord_channel_not_registered
     fireEvent.click(testBtn);
     const err404 = await screen.findByTestId(
-      'dalton-discord-channel-test-err-1528743490555740230',
+      'dalton-discord-channel-test-err-100000000000000004',
     );
     expect(err404).toHaveTextContent('settings:dalton.discordChannelsTestNotRegistered');
     expect(err404).not.toHaveTextContent('后端中文未登记原文');
@@ -1068,51 +1077,51 @@ describe('DaltonDiscordChannelsCard', () => {
     fireEvent.click(testBtn);
     await waitFor(() =>
       expect(
-        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+        screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
       ).toHaveTextContent('settings:dalton.discordChannelsTestForbidden'),
     );
     expect(
-      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
     ).not.toHaveTextContent('后端中文权限原文');
 
     // 200 ok=false with error_code=capability_disabled
     fireEvent.click(testBtn);
     await waitFor(() =>
       expect(
-        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+        screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
       ).toHaveTextContent('settings:dalton.discordChannelsTestPushDisabled'),
     );
     expect(
-      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
     ).not.toHaveTextContent('后端中文推送关闭原文');
 
     // 200 ok=false with error_code=unavailable
     fireEvent.click(testBtn);
     await waitFor(() =>
       expect(
-        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+        screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
       ).toHaveTextContent('settings:dalton.discordChannelsTestServiceUnavailable'),
     );
     expect(
-      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
     ).not.toHaveTextContent('后端中文网关不可用原文');
 
     // 200 ok=false with error_code=toggle_off
     fireEvent.click(testBtn);
     await waitFor(() =>
       expect(
-        screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+        screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
       ).toHaveTextContent('settings:dalton.discordChannelsTestPushDisabled'),
     );
     expect(
-      screen.getByTestId('dalton-discord-channel-test-err-1528743490555740230'),
+      screen.getByTestId('dalton-discord-channel-test-err-100000000000000004'),
     ).not.toHaveTextContent('后端中文总开关关闭原文');
   });
 
   it('merges shared chat_bindings with personal chats, prefers bindingName, preserves missingBindingBadge, and removes with confirmation', async () => {
-    const sharedOnlyId = '1528743490555740301';
-    const residualPersonalId = '1528743490555740302';
-    const bothId = '1528743490555740303';
+    const sharedOnlyId = '400000000000000001';
+    const residualPersonalId = '400000000000000002';
+    const bothId = '400000000000000003';
 
     h.fetchBindings.mockResolvedValue({
       ...makeBindings(),
@@ -1196,7 +1205,7 @@ describe('DaltonDiscordChannelsCard', () => {
   });
 
   it('renders inline 409 channel_in_use references (including ops_notify_unverified), channel_concurrent_update, and 404 not_found notices', async () => {
-    const channelId = '1528743490555740399';
+    const channelId = '400000000000000099';
     h.fetchBindings.mockResolvedValue({
       ...makeBindings(),
       bindings: {
@@ -1348,10 +1357,10 @@ describe('DaltonDiscordChannelsCard', () => {
     const { unmount } = renderCard();
 
     expect(
-      await screen.findByTestId('dalton-discord-channel-row-1528743490555740230'),
+      await screen.findByTestId('dalton-discord-channel-row-100000000000000004'),
     ).toBeInTheDocument();
     expect(
-      screen.queryByTestId('dalton-discord-channel-remove-1528743490555740230'),
+      screen.queryByTestId('dalton-discord-channel-remove-100000000000000004'),
     ).not.toBeInTheDocument();
     expect(
       screen.getByTestId('dalton-discord-channels-remove-login-required'),
@@ -1364,7 +1373,7 @@ describe('DaltonDiscordChannelsCard', () => {
     renderCard();
 
     expect(
-      await screen.findByTestId('dalton-discord-channel-remove-1528743490555740230'),
+      await screen.findByTestId('dalton-discord-channel-remove-100000000000000004'),
     ).toBeInTheDocument();
     expect(
       screen.queryByTestId('dalton-discord-channels-remove-login-required'),

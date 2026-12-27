@@ -6,13 +6,12 @@ Endpoints mounted under ``/api/v1/dalton/integrations``:
 - ``GET    /api/v1/dalton/integrations/{provider}/callback``          (no Bearer; state-driven)
 - ``POST   /api/v1/dalton/integrations/confirm``                      (mode="connect")
 - ``PATCH  /api/v1/dalton/integrations/{provider}/{service}``         (mode="connect")
-- ``GET    /api/v1/dalton/integrations/google/calendar/calendars``    (google_calendar)
 - ``DELETE /api/v1/dalton/integrations/{provider}/{service}``         (mode="manage")
 - ``DELETE /api/v1/dalton/integrations/{provider}``                   (mode="manage")
 - ``POST   /api/v1/dalton/integrations/purges/{purge_id}/retry-revoke`` (mode="manage")
 - ``POST   /api/v1/dalton/integrations/feishu/events``                (no Bearer; mode="manage")
 
-Handlers register as ``CORE_CAPABILITY`` (the calendar list as ``GOOGLE_CALENDAR``) in ``DALTON_ROUTE_CAPABILITY_REGISTRY``
+Handlers register as ``CORE_CAPABILITY`` in ``DALTON_ROUTE_CAPABILITY_REGISTRY``
 and enforce per-service single-capability gating internally via
 ``require_personal_integration_capability(..., mode="connect" | "manage")`` (§6 item 1).
 """
@@ -60,16 +59,10 @@ from src.dalton.deployment_credentials.snapshot import get_credential_group
 from src.dalton.integrations.constants import (
     DEFAULT_INTEGRATIONS_RETURN_TO,
     GOOGLE_GMAIL_DRAFT_SCOPES,
-    GOOGLE_SCOPE_CALENDAR_LIST_RO,
     OAUTH_STATE_TTL_SECONDS,
     PERSONAL_INTEGRATION_CONNECTOR_SPECS,
     build_feishu_integration_events_url,
     build_integration_redirect_uri,
-)
-from src.dalton.integrations.google_calendar import (
-    GoogleCalendarAPIError,
-    filter_google_owner_calendars,
-    get_google_calendar_client,
 )
 from src.dalton.integrations.oauth_clients import (
     FeishuOAuthClientProtocol,
@@ -102,7 +95,6 @@ from src.dalton.services.user_integrations_oauth import (
     OAUTH_BROWSER_BINDING_COOKIE_NAME,
     PersonalIntegrationError,
     confirm_pending_integration,
-    ensure_fresh_access_token,
     handle_oauth_callback,
     is_calendar_write_authorized,
     sanitize_return_to,
@@ -260,7 +252,7 @@ class RedactedIntegrationsRoute(APIRoute):
                     status_code=400,
                     content={
                         "code": "missing_refresh_token_on_account_switch",
-                        "message": "切换账号时未获得新的刷新令牌，已保留原账号连接不变。",
+                        "message": "切换账号时未拿到新的授权，已保留原账号连接不变。",
                     },
                     headers=_NO_STORE_HEADERS,
                 )
@@ -530,7 +522,7 @@ async def authorize_personal_integration_endpoint(
     req = body or AuthorizeIntegrationRequest()
     if req.allow_send_mail:
         raise PersonalIntegrationError(
-            "当前阶段飞书邮箱仅支持只读授权，暂不开放发信权限。",
+            "飞书邮箱目前仅支持查看邮件，暂不支持发信。",
             code="feishu_mail_send_not_enabled",
             status_code=400,
         )
@@ -719,7 +711,7 @@ async def update_personal_integration_preferences_endpoint(
             )
     if patch.get("allow_send_mail") is True:
         raise PersonalIntegrationError(
-            "当前阶段飞书邮箱仅支持只读授权，暂不开放发信权限。",
+            "飞书邮箱目前仅支持查看邮件，暂不支持发信。",
             code="feishu_mail_send_not_enabled",
             status_code=400,
         )
@@ -749,69 +741,13 @@ async def update_personal_integration_preferences_endpoint(
         if latest is None:
             raise IntegrationNotFoundError("Integration connection not found.")
         raise PersonalIntegrationError(
-            "连接身份或授权代次已变更，请刷新后重试。",
+            "账号连接状态已变化，请刷新页面后重试。",
             code="integration_epoch_revoked",
             status_code=409,
         )
     return JSONResponse(
         status_code=200,
         content={"connection": _serialize_connection(updated)},
-        headers=_NO_STORE_HEADERS,
-    )
-
-
-def _require_google_calendar_capability() -> None:
-    require_personal_integration_capability("google", "calendar", mode="connect")
-
-
-@router.get(
-    "/google/calendar/calendars",
-    dependencies=[Depends(_require_google_calendar_capability)],
-)
-async def list_personal_google_calendars_endpoint(
-    session: CurrentIntegrationSession,
-    owner_only: bool = Query(default=False),
-) -> JSONResponse:
-    """List the caller's own Google calendars (owner only when ``owner_only=true``, else owner/writer)."""
-    try:
-        token = await ensure_fresh_access_token(
-            session.user_id,
-            "google",
-            "calendar",
-            required_scopes=(GOOGLE_SCOPE_CALENDAR_LIST_RO,),
-        )
-        calendars = await get_google_calendar_client().list_calendars(
-            access_token=token.access_token
-        )
-    except GoogleCalendarAPIError:
-        raise PersonalIntegrationError(
-            "读取 Google 日历列表失败，请稍后重试。",
-            code="calendar_list_failed",
-            status_code=502,
-        ) from None
-    candidates = (
-        filter_google_owner_calendars(calendars)
-        if owner_only
-        else [
-            c
-            for c in calendars
-            if c.get("calendar_id") and c.get("access_role") in ("owner", "writer")
-        ]
-    )
-    return JSONResponse(
-        status_code=200,
-        content={
-            "calendars": [
-                {
-                    "calendar_id": c["calendar_id"],
-                    "summary": c["summary"],
-                    "primary": c["primary"],
-                    "access_role": c.get("access_role"),
-                }
-                for c in candidates
-                if c.get("calendar_id")
-            ]
-        },
         headers=_NO_STORE_HEADERS,
     )
 

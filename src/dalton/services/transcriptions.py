@@ -80,8 +80,7 @@ EXTERNAL_TRANSCRIPTION_FORBIDDEN_MESSAGE = (
 )
 
 PROVIDER_CANCEL_UNVERIFIED_NOTICE = (
-    "已停止后续未提交的分片；已提交给火山 Seed-ASR 的分片能否在供应商侧取消"
-    "及是否仍计费未核实，已提交分片无法保证取消或免除计费。"
+    "已停止发送剩余音频。已提交给火山 Seed-ASR 的部分无法保证取消，仍可能产生费用。"
 )
 
 _TRANSCRIPTION_IDEMPOTENCY_NAMESPACE = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")

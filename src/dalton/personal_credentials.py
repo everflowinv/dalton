@@ -28,7 +28,6 @@ from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mappi
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -48,18 +47,11 @@ from src.dalton.credentials import (
     validate_credential_scope,
 )
 from src.server.database.api_keys import (
-    delete_api_key,
     get_byok_configs_for_providers,
-    invalidate_byok_cache,
-    key_writes,
-    set_byok_enabled,
-    update_base_url,
-    upsert_api_key,
 )
 from src.server.database.oauth_tokens import (
     CLAUDE_CODE_PROVIDER,
     connection_change,
-    delete_oauth_tokens,
     get_oauth_connection,
     upsert_oauth_tokens,
 )
@@ -480,67 +472,6 @@ def extract_dual_byok_cache(
 # ==================== Personal API Key Write Helpers ====================
 
 
-async def upsert_personal_api_key(
-    user_id: str,
-    provider: str,
-    api_key: str,
-    base_url: str | None = None,
-    *,
-    enable_byok: bool = True,
-    conn: Any = None,
-) -> None:
-    """Save a personal API key strictly under ``user_id`` reusing existing storage & locks."""
-    uid = _require_personal_user_id(user_id)
-    prov = _require_provider(provider)
-    if conn is not None:
-        await upsert_api_key(
-            uid, prov, api_key, base_url=base_url, conn=conn, owner_user_id=uid
-        )
-        if enable_byok:
-            await set_byok_enabled(uid, True, conn=conn, owner_user_id=uid)
-        return
-    async with key_writes(uid, owner_user_id=uid) as db_conn:
-        await upsert_api_key(
-            uid, prov, api_key, base_url=base_url, conn=db_conn, owner_user_id=uid
-        )
-        if enable_byok:
-            await set_byok_enabled(uid, True, conn=db_conn, owner_user_id=uid)
-    await invalidate_byok_cache(uid, owner_user_id=uid)
-
-
-async def update_personal_base_url(
-    user_id: str,
-    provider: str,
-    base_url: str | None,
-    *,
-    conn: Any = None,
-) -> bool:
-    """Update ``base_url`` on an existing personal API key row reusing existing storage & locks."""
-    uid = _require_personal_user_id(user_id)
-    prov = _require_provider(provider)
-    if conn is not None:
-        return await update_base_url(uid, prov, base_url, conn=conn, owner_user_id=uid)
-    async with key_writes(uid, owner_user_id=uid) as db_conn:
-        return await update_base_url(uid, prov, base_url, conn=db_conn, owner_user_id=uid)
-
-
-async def delete_personal_api_key(
-    user_id: str,
-    provider: str,
-    *,
-    conn: Any = None,
-) -> None:
-    """Delete a personal API key strictly for ``(user_id, provider)`` reusing existing storage."""
-    uid = _require_personal_user_id(user_id)
-    prov = _require_provider(provider)
-    if conn is not None:
-        await delete_api_key(uid, prov, conn=conn, owner_user_id=uid)
-        return
-    async with key_writes(uid, owner_user_id=uid) as db_conn:
-        await delete_api_key(uid, prov, conn=db_conn, owner_user_id=uid)
-    await invalidate_byok_cache(uid, owner_user_id=uid)
-
-
 # ==================== Personal OAuth Write Helpers ====================
 
 
@@ -554,66 +485,6 @@ async def personal_oauth_connection_change(
     prov = _require_provider(provider)
     async with connection_change(uid, prov, owner_user_id=uid) as db_conn:
         yield db_conn
-
-
-async def upsert_personal_oauth_tokens(
-    user_id: str,
-    provider: str,
-    access_token: str,
-    refresh_token: str,
-    account_id: str,
-    *,
-    email: str | None = None,
-    plan_type: str | None = None,
-    expires_at: datetime | None = None,
-    conn: Any = None,
-) -> None:
-    """Save personal OAuth tokens strictly under ``user_id`` under ``connection_change``."""
-    uid = _require_personal_user_id(user_id)
-    prov = _require_provider(provider)
-    if conn is not None:
-        await upsert_oauth_tokens(
-            uid,
-            prov,
-            access_token,
-            refresh_token,
-            account_id,
-            email=email,
-            plan_type=plan_type,
-            expires_at=expires_at,
-            conn=conn,
-            owner_user_id=uid,
-        )
-        return
-    async with connection_change(uid, prov, owner_user_id=uid) as db_conn:
-        await upsert_oauth_tokens(
-            uid,
-            prov,
-            access_token,
-            refresh_token,
-            account_id,
-            email=email,
-            plan_type=plan_type,
-            expires_at=expires_at,
-            conn=db_conn,
-            owner_user_id=uid,
-        )
-
-
-async def delete_personal_oauth_tokens(
-    user_id: str,
-    provider: str,
-    *,
-    conn: Any = None,
-) -> None:
-    """Delete personal OAuth tokens strictly for ``(user_id, provider)`` under ``connection_change``."""
-    uid = _require_personal_user_id(user_id)
-    prov = _require_provider(provider)
-    if conn is not None:
-        await delete_oauth_tokens(uid, prov, conn=conn, owner_user_id=uid)
-        return
-    async with connection_change(uid, prov, owner_user_id=uid) as db_conn:
-        await delete_oauth_tokens(uid, prov, conn=db_conn, owner_user_id=uid)
 
 
 async def is_user_custom_provider(
@@ -2676,8 +2547,6 @@ __all__ = [
     "credential_route_context",
     "current_route_credential_owner",
     "current_route_credential_scope",
-    "delete_personal_api_key",
-    "delete_personal_oauth_tokens",
     "disconnect_route_oauth",
     "egress_scope_context",
     "enforce_custom_model_endpoints_for_dalton",
@@ -2727,9 +2596,6 @@ __all__ = [
     "store_route_oauth_tokens",
     "subagent_has_scoped_byok_key",
     "subagent_has_scoped_oauth",
-    "update_personal_base_url",
-    "upsert_personal_api_key",
-    "upsert_personal_oauth_tokens",
     "validate_credential_scope",
     "verify_oauth_flow_state",
     "verify_oauth_state_binding",

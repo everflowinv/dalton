@@ -966,18 +966,6 @@ def _try_derive_quarter(
     }
 
 
-def _try_derive_q4(
-    grouped: dict[tuple[str, int, int], list[dict[str, Any]]],
-    target_fy_year: int,
-    fye_month: int,
-    restatement: str,
-    concept_name: str | None = None,
-) -> dict[str, Any] | None:
-    return _try_derive_quarter(
-        grouped, target_fy_year, 4, fye_month, restatement, concept_name=concept_name
-    )
-
-
 def _match_period_for_concept(
     grouped: dict[tuple[str, int, int], list[dict[str, Any]]],
     spec: dict[str, Any],

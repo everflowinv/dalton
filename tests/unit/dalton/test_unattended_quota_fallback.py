@@ -2036,7 +2036,7 @@ async def test_wakeup_non_subscription_held_model_error_keeps_account_default_fa
 
     resolved_calls: list[str | None] = []
 
-    async def _resolve_impl(model_name: str | None) -> Any:
+    async def _resolve_impl(model_name: str | None, **_kw: Any) -> Any:
         resolved_calls.append(model_name)
         if model_name == "my-custom-byok":
             raise HTTPException(
@@ -2211,7 +2211,7 @@ async def test_wakeup_default_fallback_checks_pre_dispatch_cooldown(
 
     calls_on: list[str | None] = []
 
-    async def _resolve_on(model_name: str | None) -> Any:
+    async def _resolve_on(model_name: str | None, **_kw: Any) -> Any:
         calls_on.append(model_name)
         if model_name == "my-custom-byok":
             raise HTTPException(
@@ -2258,7 +2258,7 @@ async def test_wakeup_default_fallback_checks_pre_dispatch_cooldown(
     )
     calls_plain: list[str | None] = []
 
-    async def _resolve_plain(model_name: str | None) -> Any:
+    async def _resolve_plain(model_name: str | None, **_kw: Any) -> Any:
         calls_plain.append(model_name)
         if model_name == "my-custom-byok":
             raise HTTPException(
@@ -3546,7 +3546,7 @@ def test_d10_channel_notice_omits_passed_or_legacy_recovery_times():
         original_model="claude-opus-5-5", fallback_model="gemini-4-neon",
         reset_at=now - timedelta(minutes=5), now=now, tz=timezone.utc,
     )
-    assert "预计" not in passed and "冷却中" in passed
+    assert "预计" not in passed and "订阅额度已用完" in passed
 
 
 def test_format_unattended_quota_notice_omits_passed_reset_at() -> None:
@@ -3808,7 +3808,7 @@ async def test_capacity_cooldown_switches_subscription_pre_dispatch_and_never_tr
     assert avail_neon_high.kind == "capacity_unavailable"
     assert avail_neon_high.refusal_code == "capacity_exhausted_503"
     assert avail_neon_high.cooldown_key == written_key
-    assert "订阅模型暂时没有容量" in (avail_neon_high.message or "")
+    assert "当前繁忙" in (avail_neon_high.message or "")
 
     avail_neon_med = await uf.inspect_subscription_availability(
         user_id, "gemini-4-neon-medium-oauth", include_capacity_cooldown=True
@@ -3910,7 +3910,7 @@ async def test_capacity_cooldown_switches_subscription_pre_dispatch_and_never_tr
     assert cfg.llm.name == "gemini-4-hydrogen-high-oauth"
     assert record is not None
     assert record["notice_kind"] == "subscription_capacity_unavailable"
-    assert "订阅模型暂时没有容量" in record["notice"]
+    assert "当前繁忙" in record["notice"]
     reserve_cash_spy.assert_not_called()
     check_cash_spy.assert_not_called()
 
@@ -4598,7 +4598,7 @@ async def test_capacity_cooled_candidates_preserve_whitelist_order_across_initia
         create_autospec(uf.acquire_fallback_candidate_live, side_effect=_fake_acquire),
     )
 
-    async def _resolve_variant(model_name: str | None) -> Any:
+    async def _resolve_variant(model_name: str | None, **_kw: Any) -> Any:
         actual = (
             "gemini-4-hydrogen-high-oauth"
             if model_name == "gemini-4-hydrogen-alias-oauth"
@@ -4794,7 +4794,7 @@ async def test_core_profile_empty_whitelist_naturally_skips_unattended_fallback(
             unattended_turn=True,
         )
         assert picked is None
-        assert "无其他可用模型" in err_msg
+        assert "均不可用" in err_msg
     finally:
         dalton_settings_mod.get_dalton_config.cache_clear()
 
@@ -5141,7 +5141,7 @@ async def test_core_profile_automation_turn_uses_user_fallback_models_on_oauth_r
 
         attempted: list[str | None] = []
 
-        async def _resolve(model_name: str | None) -> Any:
+        async def _resolve(model_name: str | None, **_kw: Any) -> Any:
             attempted.append(model_name)
             if model_name == "claude-opus-5-5-oauth":
                 raise reauth_exc

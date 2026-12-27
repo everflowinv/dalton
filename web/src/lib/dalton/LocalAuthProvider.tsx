@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthResponse } from '@supabase/supabase-js';
+import i18n from '@/i18n';
 import { AuthContext, type AuthContextValue } from '@/contexts/AuthContext';
 import { toast } from '@/components/ui/use-toast';
 import {
@@ -138,16 +139,19 @@ export function LocalAuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await localLogout(userId);
     } catch (err) {
-      if (err instanceof LocalAuthError && err.status === 409) {
+      if (
+        err instanceof LocalAuthError &&
+        (err.code === 'account_switched' || err.status === 409)
+      ) {
         toast({
           variant: 'destructive',
-          title: '另一个标签页已切换账号，请刷新',
+          title: i18n.t('auth.accountSwitched'),
         });
         return;
       }
       toast({
         variant: 'destructive',
-        title: '登出未完成，请重试',
+        title: i18n.t('auth.logoutFailed'),
       });
       return;
     }

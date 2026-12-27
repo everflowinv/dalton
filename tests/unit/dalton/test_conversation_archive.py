@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 import json
 import os
 from pathlib import Path
@@ -23,7 +22,6 @@ async def test_hybrid_search_rrf_fusion_and_conversation_search_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify RRF hybrid ranking and `conversation_search` authentication & team-shared retrieval."""
-    ref_date = date(2026, 10, 20)
     cards = [
         {
             "card_id": "cc_both_arms",
@@ -87,20 +85,6 @@ async def test_hybrid_search_rrf_fusion_and_conversation_search_tool(
         },
     ]
 
-    ranked = search_mod.rank_cards_in_memory(
-        cards,
-        query="NVDA Blackwell 毛利率",
-        query_embedding=[1.0, 0.0, 0.0, 0.0],
-        tickers=["NVDA"],
-        reference_date=ref_date,
-        limit=5,
-    )
-    assert len(ranked) == 3
-    assert ranked[0]["card_id"] == "cc_both_arms"
-    assert set(ranked[0]["matched_arms"]) == {"dense", "keyword"}
-    assert ranked[0]["source_type"] == "conversation"
-    assert ranked[0]["source_ref"] == "openclaw://main/sess-a#ev-a1"
-
     mock_embed_q = create_autospec(
         search_mod.embed_query,
         return_value=[1.0, 0.0, 0.0, 0.0],
@@ -156,7 +140,9 @@ async def test_hybrid_search_rrf_fusion_and_conversation_search_tool(
     parsed = json.loads(raw_json)
     assert parsed["ok"] is True
     assert parsed["source_type"] == "conversation"
+    assert len(parsed["cards"]) == 3
     assert parsed["cards"][0]["card_id"] == "cc_both_arms"
+    assert set(parsed["cards"][0]["matched_arms"]) == {"dense", "keyword"}
     assert parsed["cards"][0]["source_ref"] == "openclaw://main/sess-a#ev-a1"
 
 

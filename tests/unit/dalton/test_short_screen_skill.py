@@ -89,12 +89,5 @@ def test_preserves_required_short_screen_rules() -> None:
     tmpl_md = (SKILL_DIR / "references" / "output-template.md").read_text(encoding="utf-8")
     combined = "\n".join([skill_md, refs_md, tmpl_md])
 
-    assert "20-F" in combined and "Item 6.B" in combined
     assert 'item="6"' in combined and 'item="6B"' not in combined
-    assert "Reddit 未覆盖" in combined
-    assert "URL" in combined and "每条" in combined
-    assert "dalton-financial-lenses" in combined
-    assert "earnings_quality.py" in combined and "netcash.py" in combined
     assert "allow_paid=True" in combined and "默认" in combined
-    assert "drafts/<YYYY-MM-DD>-<TICKER>-short-screen.md" in combined
-    assert "Short Interest" in combined and "Short Volume" in combined

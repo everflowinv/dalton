@@ -86,7 +86,7 @@ subscribePublicConfig(() => {
  */
 export function faviconHref(theme: 'light' | 'dark'): string {
   if (getBrandMark() === 'everflow') {
-    return theme === 'light' ? '/everflow/favicon.svg' : '/everflow/favicon-dark.svg';
+    return '/everflow/favicon.svg';
   }
   return theme === 'light' ? '/logo-favicon.svg' : '/logo-favicon-dark.svg';
 }

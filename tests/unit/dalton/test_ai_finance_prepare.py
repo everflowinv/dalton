@@ -491,5 +491,3 @@ def test_package_has_no_legacy_credential_paths() -> None:
     assert "Path.home()" not in text
     assert ".openclaw/.env" not in text
     assert callable(package.prepare_batch)
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    assert len(digest) == 64

@@ -54,25 +54,6 @@ describe('readTurnFailure', () => {
     expect(failure({ type: 'service_unavailable' }, { status: 503 }).banner).toBeNull();
   });
 
-  // DALTON-HOOK(team-model-catalog): verify catalog_route_changed surfaces the resume notice cleanly
-  it('meets catalog_route_changed as an answered notice banner so the user can resend', () => {
-    const msg = '这个回合中断期间团队模型配置发生了变化，请重新发送消息';
-    expect(
-      failure({ type: 'catalog_route_changed', code: 'catalog_route_changed', message: msg }, { status: 400 }),
-    ).toEqual({
-      banner: { message: msg, kind: 'notice' },
-      answered: true,
-      holdsDraft: false,
-      reread: null,
-    });
-    expect(failure({ code: 'catalog_route_changed' }, { status: 400 })).toEqual({
-      banner: { message: msg, kind: 'notice' },
-      answered: true,
-      holdsDraft: false,
-      reread: null,
-    });
-  });
-
   // DALTON-HOOK(company-task-channel-approval): verify already_settled_in_channel uses Dalton i18n key, not raw Chinese
   it('localizes already_settled_in_channel by error code regardless of server message', () => {
     expect(

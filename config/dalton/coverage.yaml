@@ -12,7 +12,7 @@ sources:
   sha256: e2dc785a28ddbac55e3af54a26b4313f9397e88f4fff24d09effe040e382220e
 tiers:
   core:
-    meaning: 每周五源复盘、每日跟踪、财报前瞻和点评全链
+    meaning: 每周五源复盘、每日跟踪，以及财报前瞻与点评
     count: 27
   watch:
     meaning: 只看异动；财报只做快讯

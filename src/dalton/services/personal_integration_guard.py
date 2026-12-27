@@ -68,21 +68,17 @@ PERSONAL_INTEGRATION_NOT_PUBLISHABLE_MESSAGE = (
 )
 
 FIRST_TOUCH_NOTICE_CALENDAR = (
-    "提示：本对话已接入你的个人日历私密数据，仅限创建者本人访问；"
-    "后续若断开该连接，将从本轮起向后清除同线程产生的后续对话内容，纯研究讨论建议另开新线程。"
+    "提示：这段对话用到了你的个人日历，仅你本人可见。之后如果断开日历连接，本轮及之后的对话内容会被清除；纯研究讨论建议另开新对话。"
 )
 FIRST_TOUCH_NOTICE_GENERIC = (
-    "提示：本对话已接入个人日历/邮箱私密数据，仅限创建者本人访问；"
-    "后续若断开该连接，将从本轮起向后清除同线程产生的后续对话内容，纯研究讨论建议另开新线程。"
+    "提示：这段对话用到了你的个人日历或邮箱，仅你本人可见。之后如果断开连接，本轮及之后的对话内容会被清除；纯研究讨论建议另开新对话。"
 )
 
 NON_PRIVATE_SURFACE_GUIDE = (
-    "个人日历仅支持在私密会话中使用，请前往本人私人 Home 会话、1:1 私聊，"
-    "或仅本人可见的私密工作区中操作。"
+    "个人日历只能在私密对话中使用。请前往你自己的 Home、1:1 私聊，或仅自己可见的工作区操作。"
 )
 NON_PRIVATE_SURFACE_GUIDE_MAIL = (
-    "个人邮箱仅支持在私密会话或个人自动任务中使用，请前往本人私人 Home 会话、1:1 私聊，"
-    "或仅本人可见的私密工作区中操作。"
+    "个人邮箱只能在私密对话或个人自动化中使用。请前往你自己的 Home、1:1 私聊，或仅自己可见的工作区操作。"
 )
 
 
@@ -487,7 +483,7 @@ async def _verify_channel_dm_surface_tx(
     if src_table == "background_runs" and service == "calendar":
         raise PersonalSurfaceDeniedError(
             "unattended_turn_unsupported",
-            "个人日历只能在你本人的对话里使用，自动任务暂不支持。",
+            "个人日历只能在你本人的对话里使用，暂不支持自动化。",
         )
 
     if src_table == "inbound_events":
@@ -661,9 +657,9 @@ async def verify_personal_integration_surface(
     if not caller_user_id:
         raise PersonalSurfaceDeniedError(
             "missing_identity",
-            "无法识别当前调用者身份，请在本人登录会话或个人自动任务中使用个人邮箱功能。"
+            "无法确认当前账号身份，请登录后在本人对话或个人自动化中使用个人邮箱。"
             if service == "mail"
-            else "无法识别当前调用者身份，请在本人登录会话中使用个人日历功能。",
+            else "无法确认当前账号身份，请登录后在本人对话中使用个人日历。",
         )
     if not thread_id or normalize_uuid(thread_id) is None:
         raise PersonalSurfaceDeniedError(
@@ -1016,8 +1012,7 @@ async def check_personal_thread_send_allowed(
 
     cleaned_target = str(target or "").strip()
     refusal = (
-        "当前对话包含个人日历/邮箱私密数据，仅允许向本人已验证的 1:1 私聊发送消息，"
-        "不能发送到群聊、频道或未验证目标。"
+        "当前对话包含个人日历或邮箱内容，只能发送到你本人已绑定的私聊，不能发到群聊或频道。"
     )
 
     async def _run(db_conn: Any) -> tuple[bool, str | None]:
@@ -1060,8 +1055,7 @@ async def check_personal_thread_send_allowed(
 
 
 PERSONAL_THREAD_DISPATCH_REFUSAL = (
-    "当前对话包含个人日历/邮箱私密数据，不支持向其他工作区或线程转派任务；"
-    "请直接在当前私密对话中继续处理，或另开不含私密数据的研究对话后再转派。"
+    "当前对话包含个人日历或邮箱内容，不能转派到其他工作区或对话。请直接在当前对话处理，或另开新的研究对话后再转派。"
 )
 
 

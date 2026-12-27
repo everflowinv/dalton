@@ -313,38 +313,6 @@ async def process_revoke(
                 )
 
 
-async def supersede_pending_revokes(
-    google_project: str,
-    sub: str,
-) -> int:
-    """Supersede all pending/retryable tasks for ``(google_project, sub)``.
-
-    Called after Google issues a new token so stale revocation tasks cannot revoke
-    the newly issued grant in the same Google Cloud project.
-    """
-    lock_key = revoke_lock_key(google_project, sub)
-    async with get_db_connection() as tx_conn, tx_conn.transaction():
-        await tx_conn.execute("SELECT pg_advisory_xact_lock(%s)", (lock_key,))
-        with track_advisory_lock("revoke", lock_key):
-            active = await db.list_active_revokes_for_google_project_sub(
-                google_project, sub, decrypt_revoke_token=False, conn=tx_conn
-            )
-            count = 0
-            for row in active:
-                updated = await db.update_purge_ledger_remote_status(
-                    row.purge_id,
-                    remote_revoke_status=RemoteRevokeStatus.SUPERSEDED,
-                    clear_revoke_token=True,
-                    next_retry_at=None,
-                    last_remote_error="superseded_by_new_authorization",
-                    mark_remote_completed=True,
-                    conn=tx_conn,
-                )
-                if updated is not None:
-                    count += 1
-            return count
-
-
 async def revoke_before_new_authorization(
     google_project: str,
     sub: str,

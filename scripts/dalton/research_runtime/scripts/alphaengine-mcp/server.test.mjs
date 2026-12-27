@@ -11,7 +11,7 @@ import { searchLibrary, withUpstreamRequestCount, listFilters, listRecordingTask
   createRequestQueue, createRequestLogger, accountLogLabel,
   classifyUpstreamError,
   resolveEndpointQuotaType, formatSanitizedErrorSnippet, fetchWithToken, apiRequest, listAttachments,
-  downloadDocument, authStatus, createHttpHandler, sendDefaultOpsAlert, redactSecrets, TOOLS } from './server.mjs';
+  downloadDocument, authStatus, createHttpHandler, resolveMcpAuthToken, isAuthorizedBearerRequest, sendDefaultOpsAlert, redactSecrets, TOOLS } from './server.mjs';
 
 const TEST_REQUEST_LOG_DIR = mkdtempSync(path.join(tmpdir(), 'ae-test-req-logs-'));
 process.env.ALPHAENGINE_REQUEST_LOG_DIR = TEST_REQUEST_LOG_DIR;
@@ -2936,6 +2936,13 @@ test('upstream login rejection uses transport status, strips upstream body from 
     assert.equal(healthBefore.json.auth_reason, null);
     assert.equal(healthBefore.json.upstream_auth_rejected, null);
     assert.equal(healthBefore.json.status, 'ready');
+    assert.equal('accounts' in healthBefore.json, false);
+    assert.equal('current_user_id' in healthBefore.json, false);
+    assert.equal('desktop_user_id' in healthBefore.json, false);
+    assert.equal('active_search_user_id' in healthBefore.json, false);
+    assert.equal('active_read_user_id' in healthBefore.json, false);
+    assert.equal(healthBefore.bodyText.includes('acc_a'), false);
+    assert.equal(healthBefore.bodyText.includes('1234'), false);
     assert.equal(healthBefore.bodyText.includes(tokenA), false);
 
     // 2. Upstream returns "用户状态发生变更，刷新 token" -> /health & auth_status mark upstream_rejected WITHOUT upstream body text
@@ -2958,9 +2965,9 @@ test('upstream login rejection uses transport status, strips upstream body from 
     assert.equal(healthRejected.json.status, 'token_expired');
     assert.deepEqual(healthRejected.json.upstream_auth_rejected, {
       rejected_at: '2026-12-07T10:00:00.000Z',
-      user_id: 'acc_a',
       reason: 'upstream_rejected',
     });
+    assert.equal('user_id' in healthRejected.json.upstream_auth_rejected, false);
     assert.equal('message' in healthRejected.json.upstream_auth_rejected, false);
     assert.equal(healthRejected.bodyText.includes('upstream-secret'), false);
     assert.equal(healthRejected.bodyText.includes(tokenA), false);
@@ -3032,7 +3039,8 @@ test('upstream login rejection uses transport status, strips upstream body from 
     assert.equal(healthStillRejected.json.authenticated, false);
     assert.equal(healthStillRejected.json.auth_reason, 'upstream_rejected');
     // Must not mark search quota exhausted because transport 401 took precedence over body 429
-    assert.equal(healthStillRejected.json.accounts[0].search_quota.status, 'available');
+    assert.equal('accounts' in healthStillRejected.json, false);
+    assert.equal((await authStatus({}, h.manager)).accounts[0].search_quota.status, 'available');
 
     // Fresh call (higher seq) succeeds -> clears rejection (still frozen clock!)
     globalThis.fetch = async () =>
@@ -3137,9 +3145,9 @@ test('upstream login rejection uses transport status, strips upstream body from 
     assert.equal(healthAfterBSuccess.json.auth_reason, 'upstream_rejected');
     assert.deepEqual(healthAfterBSuccess.json.upstream_auth_rejected, {
       rejected_at: '2026-12-07T10:00:00.000Z',
-      user_id: 'acc_a',
       reason: 'upstream_rejected',
     });
+    assert.equal('user_id' in healthAfterBSuccess.json.upstream_auth_rejected, false);
     assert.equal('cred_fp' in healthAfterBSuccess.json.upstream_auth_rejected, false);
 
     // User re-logs into Account A with a new token -> /health recovers immediately without another upstream call
@@ -4283,5 +4291,106 @@ test('auth_status stays ready while any account is usable, and /health still rep
     assert.equal(noneLeft.authenticated, false);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test('createHttpHandler enforces DALTON_ALPHAENGINE_MCP_TOKEN on /mcp and keeps /health unauthenticated without account fields', async () => {
+  const startMs = Date.parse('2026-12-07T10:00:00Z');
+  const h = makeTestHarness(startMs);
+  const exp = Math.floor(startMs / 1000) + 20 * 86400;
+  const tok = makeFakeJwt({ user_id: 'secret_uid', nickname: 'Alice', mobile: '13800009876', exp });
+  h.setDesktop({
+    appRunning: true,
+    candidates: [{ userId: 'secret_uid', token: tok, exp, nickname: 'Alice', phoneLast4: '9876' }],
+  });
+
+  async function invoke(handler, { method, url, headers = {}, body = '' }) {
+    let statusCode = 0;
+    let bodyText = '';
+    const chunks = body ? [Buffer.from(body, 'utf8')] : [];
+    const req = {
+      method,
+      url,
+      headers,
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of chunks) yield chunk;
+      },
+    };
+    await handler(req, {
+      writableEnded: false,
+      destroyed: false,
+      writeHead(code) { statusCode = code; },
+      end(text) {
+        this.writableEnded = true;
+        bodyText = String(text || '');
+      },
+    });
+    return { statusCode, bodyText, json: bodyText ? JSON.parse(bodyText) : null };
+  }
+
+  const rpcPing = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+
+  // 1. Token configured: missing or wrong header -> 401; matching header -> 200; /health -> 200 without account info
+  const secured = createHttpHandler(h.manager, { authToken: 's3cr3t-mcp-token' });
+  const missing = await invoke(secured, { method: 'POST', url: '/mcp', body: rpcPing });
+  assert.equal(missing.statusCode, 401);
+  const wrongScheme = await invoke(secured, {
+    method: 'POST',
+    url: '/mcp',
+    headers: { authorization: 'Basic s3cr3t-mcp-token' },
+    body: rpcPing,
+  });
+  assert.equal(wrongScheme.statusCode, 401);
+  const wrongVal = await invoke(secured, {
+    method: 'POST',
+    url: '/mcp',
+    headers: { authorization: 'Bearer wrong-token' },
+    body: rpcPing,
+  });
+  assert.equal(wrongVal.statusCode, 401);
+  const wrongLen = await invoke(secured, {
+    method: 'POST',
+    url: '/mcp',
+    headers: { authorization: 'Bearer s3cr3t' },
+    body: rpcPing,
+  });
+  assert.equal(wrongLen.statusCode, 401);
+  const ok = await invoke(secured, {
+    method: 'POST',
+    url: '/mcp',
+    headers: { authorization: 'Bearer s3cr3t-mcp-token' },
+    body: rpcPing,
+  });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json.id, 1);
+
+  const health = await invoke(secured, { method: 'GET', url: '/health' });
+  assert.equal(health.statusCode, 200);
+  assert.equal(health.json.ok, true);
+  assert.equal(health.json.authenticated, true);
+  assert.equal(health.bodyText.includes('secret_uid'), false);
+  assert.equal(health.bodyText.includes('Alice'), false);
+  assert.equal(health.bodyText.includes('9876'), false);
+  assert.equal('accounts' in health.json, false);
+
+  // 2. No token configured -> /mcp works as before
+  const unsecured = createHttpHandler(h.manager, { authToken: '' });
+  const open = await invoke(unsecured, { method: 'POST', url: '/mcp', body: rpcPing });
+  assert.equal(open.statusCode, 200);
+  assert.equal(open.json.id, 1);
+
+  // 3. resolveMcpAuthToken prefers env over research-host.env
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'ae-tok-'));
+  try {
+    const envFile = path.join(tmpDir, 'research-host.env');
+    writeFileSync(envFile, 'DALTON_ALPHAENGINE_MCP_TOKEN="from-file-tok"\n', 'utf8');
+    assert.equal(resolveMcpAuthToken({ env: {}, envFile }), 'from-file-tok');
+    assert.equal(
+      resolveMcpAuthToken({ env: { DALTON_ALPHAENGINE_MCP_TOKEN: 'from-env-tok' }, envFile }),
+      'from-env-tok',
+    );
+    assert.equal(resolveMcpAuthToken({ env: {}, envFile: path.join(tmpDir, 'missing.env') }), '');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

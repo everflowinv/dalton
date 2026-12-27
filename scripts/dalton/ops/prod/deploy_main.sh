@@ -5742,10 +5742,36 @@ sys.exit(0)
 ' <<< "$body" 2>/dev/null
 }
 
+_read_alphaengine_mcp_token() {
+  local _xtrace_was_on=0 py="" rc=0
+  case "$-" in
+    *x*) _xtrace_was_on=1; set +x ;;
+  esac
+  py=$(_resolve_deploy_python) || py="python3"
+  "$py" -B - "${REPO_ROOT}/scripts/dalton/research_runtime" "http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp" <<'PY' || rc=$?
+import sys
+runtime_dir, target_url = sys.argv[1], sys.argv[2]
+sys.path.insert(0, runtime_dir)
+from legacy_shared_loader import get_legacy_shared
+token = get_legacy_shared().resolve_alphaengine_mcp_token(target_url)
+if token:
+    sys.stdout.write(token)
+    sys.exit(0)
+sys.exit(1)
+PY
+  if [ "$_xtrace_was_on" = "1" ]; then set -x; fi
+  return "$rc"
+}
+
 wait_alphaengine_mcp_health() {
   local timeout="${1:-$ALPHAENGINE_MCP_WAIT_TIMEOUT}"
   local ok=0 deadline=0 now=0 remaining=0 max_time=5 sleep_s=0 body="" rc=0
   local payload='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+  local token="" unauth_code="" _xtrace_was_on=0
+  case "$-" in
+    *x*) _xtrace_was_on=1; set +x ;;
+  esac
+  token=$(_read_alphaengine_mcp_token 2>/dev/null || true)
   deadline=$(( $(date +%s) + timeout ))
   while :; do
     now=$(date +%s)
@@ -5761,11 +5787,20 @@ wait_alphaengine_mcp_health() {
       max_time=1
     fi
     rc=0
-    body=$(curl -q -sf --max-time "$max_time" --noproxy '*' \
-      -H 'Content-Type: application/json' \
-      -H 'Accept: application/json' \
-      -X POST --data "$payload" \
-      "http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp" 2>/dev/null) || rc=$?
+    if [ -n "$token" ]; then
+      body=$(printf 'Authorization: Bearer %s\n' "$token" | curl -q -sf --max-time "$max_time" --noproxy '*' \
+        -H 'Content-Type: application/json' \
+        -H 'Accept: application/json' \
+        -H @- \
+        -X POST --data "$payload" \
+        "http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp" 2>/dev/null) || rc=$?
+    else
+      body=$(curl -q -sf --max-time "$max_time" --noproxy '*' \
+        -H 'Content-Type: application/json' \
+        -H 'Accept: application/json' \
+        -X POST --data "$payload" \
+        "http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp" 2>/dev/null) || rc=$?
+    fi
     if [ "$rc" -eq 0 ] && _alphaengine_mcp_tools_list_ok "$body"; then
       ok=1
       break
@@ -5784,9 +5819,25 @@ wait_alphaengine_mcp_health() {
     fi
   done
   if [ "$ok" = "1" ]; then
+    if [ -n "$token" ]; then
+      token=""
+      unauth_code=$(curl -q -s --max-time 5 --noproxy '*' \
+        -o /dev/null -w '%{http_code}' \
+        -H 'Content-Type: application/json' \
+        -H 'Accept: application/json' \
+        -X POST --data "$payload" \
+        "http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp" 2>/dev/null || echo "000")
+      if [ "$unauth_code" != "401" ]; then
+        echo "WARN: alphaengine-mcp unauthenticated /mcp returned HTTP ${unauth_code} (expected 401 with DALTON_ALPHAENGINE_MCP_TOKEN configured)" >&2
+      fi
+    fi
+    token=""
+    if [ "$_xtrace_was_on" = "1" ]; then set -x; fi
     echo "alphaengine-mcp health ok"
     return 0
   fi
+  token=""
+  if [ "$_xtrace_was_on" = "1" ]; then set -x; fi
   echo "alphaengine-mcp health: failed (not ready within ${timeout}s)"
   return 1
 }
@@ -6200,7 +6251,7 @@ _print_research_services_revert_manual_instructions() {
   fi
   if [ "$ALPHAENGINE_MCP_TOUCHED" = "1" ]; then
     echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.alphaengine-mcp"
-    echo "     curl -fsS -m5 -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}' http://127.0.0.1:${ALPHAENGINE_MCP_PORT}/mcp"
+    echo "     DALTON_REPO_ROOT=\"${REPO_ROOT}\" DALTON_DEPLOY_LIB_ONLY=1 bash -c 'source scripts/dalton/ops/prod/deploy_main.sh && wait_alphaengine_mcp_health'"
   fi
   if [ "$HOST_TASK_DAEMON_TOUCHED" = "1" ] || [ "$HOST_TASK_DAEMON_RESTARTED" = "1" ] || [ "$daemon_skipped" = "1" ] || [ "$daemon_undrain_failed" = "1" ]; then
     echo "     launchctl kickstart -k gui/\$(id -u)/com.dalton.host-task-daemon"
@@ -9316,6 +9367,25 @@ sys.stdout.write("\n".join(lines) + "\n")
   return 0
 }
 
+_check_post_deploy_sandbox_firewall() {
+  local timeout_s="${1:-30}" fw_script="${REPO_ROOT}/scripts/dalton/ops/prod/sandbox_firewall_colima.sh"
+  local fw_rc=0
+  if [ ! -f "$fw_script" ]; then
+    echo "WARN: 沙箱防火墙检查跳过：未找到 ${fw_script}" >&2
+    return 0
+  fi
+  _run_cmd_bounded_timeout "$timeout_s" bash "$fw_script" check >/dev/null 2>&1 || fw_rc=$?
+  if [ "$fw_rc" -eq 124 ]; then
+    echo "WARN: 沙箱防火墙检查超时（${timeout_s}s），不影响本次部署" >&2
+    return 0
+  fi
+  if [ "$fw_rc" -ne 0 ]; then
+    echo "WARN: 沙箱防火墙规则未通过检查（exit=${fw_rc}），不影响本次部署；请执行 bash scripts/dalton/ops/prod/sandbox_firewall_colima.sh check 查看详情" >&2
+    return 0
+  fi
+  return 0
+}
+
 run_deploy_main() {
   local LOG before after out build_rc cur reused target_heads post_ff_head pre_restart_heads gw_diff_rc gw_rev_rc gw_tree_write_ok=0
   local running_deploy_sha="" running_wait_idle_sha="" wait_idle_in_script_dir=0 scripts_changed_rc=0
@@ -10488,6 +10558,7 @@ run_deploy_main() {
     exit 1
   fi
   _check_post_deploy_data_assets_drift || true
+  _check_post_deploy_sandbox_firewall || true
   if [ "${IMAGE_REBUILT:-0}" = "1" ] && [ "${REMOTE_BUILD_DONE:-0}" = "1" ]; then
     DALTON_REPO_ROOT="$REPO_ROOT" bash "$(_resolve_remote_build_script)" --prune-keep "$IMAGE_CANDIDATE_TAG" \
       || echo "WARN: 远程构建机旧镜像清理未完成（不影响本次部署），下次部署会再清理" >&2

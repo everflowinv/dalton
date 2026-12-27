@@ -120,7 +120,7 @@ describe('CustomProviderConnect Core format hint display', () => {
   });
 
   it('displays tool_calling_hint returned on Core custom provider save and does not advance past the warning', async () => {
-    const hint = '网关只支持 Responses 接口，请在提供商设置里打开 Responses 格式';
+    const hint = '当前服务只支持 Responses 格式，请在模型服务商设置中开启该选项。';
     h.testApiKey.mockResolvedValue({
       success: true,
       model: 'resp-only-1',

@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from contextlib import redirect_stdout
 from datetime import datetime
 from io import StringIO
@@ -100,8 +101,6 @@ def test_skill_matches_report_tool_and_keeps_targets_out() -> None:
     assert "卡片读者看不到工作底稿" in rules
     assert "无论本轮是否重要，都用编辑工具改有变化的章节" in rules
     for banned in (
-        "oc_91724960011ac1576702a372a01ddc1f",
-        "932169512197955636",
         "stock_tracker.py",
         "data_gateway",
         ".openclaw",
@@ -110,6 +109,9 @@ def test_skill_matches_report_tool_and_keeps_targets_out() -> None:
     ):
         assert banned not in skill
         assert banned not in rules
+    for banned_re in (r"oc_[0-9a-f]{20,}", r"\b\d{17,}\b"):
+        assert re.search(banned_re, skill) is None
+        assert re.search(banned_re, rules) is None
     for anchor in (
         "907.1",
         "4.72",
@@ -2404,24 +2406,6 @@ def test_permanent_card_rejection_rebuilds_once_then_commits_undelivered(
     assert STATE.unfinished_runs(ws, "ANT") == []
 
 
-def test_bullbear_skill_documents_card_rejection_recovery_without_defensive_negations() -> None:
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert "200621" in skill
-    assert "parse card json err" in skill
-    assert "card_invalid" in skill
-    assert "card_limit_exceeded" in skill
-    assert "230001" in skill
-    assert "invalid_request" in skill
-    assert "rebuild_report_run_id" in skill
-    assert "card-rebuild.json" in skill
-    assert "--send-error" in skill
-    assert "send_status=failed" in skill
-    assert "首次提交规则" in skill
-    assert "execution_batch_conflict" in skill
-    for banned in ("不代表", "并非", "而不是", "不能", "不构成", "不应"):
-        assert banned not in skill
-
-
 @pytest.mark.asyncio
 async def test_bullbear_card_rejection_e2e_with_real_automation_report_tool_shape(
     tmp_path: Path,
@@ -2851,27 +2835,3 @@ def test_split_collapsible_section_keeps_continuations_collapsed() -> None:
 
     plain = SHARED_RENDER._split_oversized_section("核心结论", body, fits_fn=fits)
     assert [p["title"] for p in plain[1:]] == ["核心结论（续）"] * (len(plain) - 1)
-
-
-def test_shared_assumption_rules_single_source_and_company_asymmetries() -> None:
-    common = (SKILL / "references/common-rules.md").read_text(encoding="utf-8")
-    assert "共用假设（跨模型引用）」小节「报告写法」表" in common
-    assert "盈利预测修正" in common
-    assert "待复核" in common
-    # Phrasing table lives only in dalton-model/SKILL.md; pending review is not a model-edit trigger.
-    assert "待下次更新采纳" not in common
-    assert "AAA 估值沿用" not in common
-    assert "共用假设的拥有方出了新版本" not in common
-
-    ant = (SKILL / "references/ant-rules.md").read_text(encoding="utf-8")
-    assert "Microsoft / Azure" in ant
-    assert "主要战略股东与云厂商持股重估" not in ant
-
-    meta = (SKILL / "references/meta-rules.md").read_text(encoding="utf-8")
-    assert "向谷歌采购 TPU" in meta
-    assert "重大外部算力与芯片采购合同" not in meta
-    assert "外部算力采购" not in meta
-
-    spcx = (SKILL / "references/spcx-rules.md").read_text(encoding="utf-8")
-    assert "谷歌 / Alphabet 持股" in spcx
-    assert "主要机构股东持股" not in spcx

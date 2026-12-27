@@ -706,7 +706,7 @@ async def test_item4_flush_expired_source_lag_alerts_covers_missed_window_and_qu
     )
     alert_spy.assert_awaited_once()
     msg = alert_spy.await_args.kwargs["detail_text"]
-    assert "补跑后仍未发布" in msg
+    assert "补跑后看板仍未发布" in msg
     assert "0 次" not in msg
 
 

@@ -300,7 +300,7 @@ async def verify_personal_integration_interrupt_resume(
             status_code=400,
             detail={
                 "code": "confirm_token_mismatch",
-                "message": "确认凭据无效或已过期，请重新发起操作。",
+                "message": "确认信息已失效或已过期，请重新发起操作。",
             },
         )
 

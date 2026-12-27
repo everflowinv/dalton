@@ -47,10 +47,13 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
       </div>
       {/* Each number sits at the end of the track its mark is on. */}
       <div className={cn('automation-mono automation-meter-scale', cur > thr && 'flex-row-reverse')}>
-        <span>
-          <TickerLabel symbol={symbol} className="text-[var(--color-text-secondary)]"><ListingText symbol={symbol} /></TickerLabel> {formatValue(reading, current, locale)}{/* DALTON-HOOK(listing-names) */}
+        {/* DALTON-HOOK(listing-names): let the listing name shrink before the price or threshold */}
+        <span className="flex min-w-0 items-center gap-1">
+          <TickerLabel symbol={symbol} className="flex min-w-0 flex-1 items-center text-[var(--color-text-secondary)]"><ListingText symbol={symbol} /></TickerLabel>
+          <span className="shrink-0 whitespace-nowrap">{formatValue(reading, current, locale)}</span>
         </span>
-        <span>{t('automation:firesAt', { value: formatValue(reading, threshold, locale) })}</span>
+        {/* DALTON-HOOK(listing-names): keep the trigger threshold unclipped */}
+        <span className="shrink-0 whitespace-nowrap">{t('automation:firesAt', { value: formatValue(reading, threshold, locale) })}</span>
       </div>
     </div>
   );

@@ -656,7 +656,7 @@ async def update_automation(
                     if explicit_cv is not None and explicit_cv != raw_cv:
                         raise HTTPException(
                             status_code=409,
-                            detail="任务配置版本已变更，请刷新后重试。",
+                            detail="任务配置已被修改，请刷新页面后重试。",
                         )
                     unchanged_rp_observed_cv = raw_cv
     route_warning: str | None = None

@@ -101,9 +101,9 @@ DEFAULT_TOKEN_THRESHOLD = 120000
 # DALTON-HOOK(empty-turn-guard): explicit user-facing messages emitted via
 # tool_call_result(status="error") when pre-finish tool_calls (Antigravity)
 # are discarded before execution.
-_DISCARDED_TRUNCATED_TEXT = "工具调用未执行：回复超出输出上限被截断"
-_DISCARDED_MALFORMED_TEXT = "工具调用未执行：调用格式错误"
-_DISCARDED_INTERRUPTED_TEXT = "工具调用未执行：模型输出中断"
+_DISCARDED_TRUNCATED_TEXT = "操作未执行：模型回复过长被截断"
+_DISCARDED_MALFORMED_TEXT = "操作未执行：模型输出格式有误"
+_DISCARDED_INTERRUPTED_TEXT = "操作未执行：模型输出意外中断"
 
 
 def resolve_token_threshold(agent_config=None) -> int:

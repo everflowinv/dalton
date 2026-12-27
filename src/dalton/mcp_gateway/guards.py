@@ -1288,11 +1288,26 @@ def _schedule_audit(record: dict[str, Any]) -> None:
     task.add_done_callback(_AUDIT_TASKS.discard)
 
 
-async def flush_audit_tasks() -> None:
+_SHUTDOWN_AUDIT_FLUSH_TIMEOUT_S: float = 5.0
+
+
+async def flush_audit_tasks(*, timeout_s: float | None = None) -> None:
     """Await any pending background audit DB writes (for tests or shutdown)."""
     pending = list(_AUDIT_TASKS)
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
+    if not pending:
+        return
+    gather = asyncio.gather(*pending, return_exceptions=True)
+    if timeout_s is None:
+        await gather
+        return
+    try:
+        await asyncio.wait_for(gather, timeout=timeout_s)
+    except TimeoutError:
+        logger.warning(
+            "Timed out after %.1fs flushing %d pending dalton_mcp_audit_logs write(s)",
+            timeout_s,
+            len(pending),
+        )
 
 
 def _map_http_exception(exc: HTTPException) -> McpToolError:

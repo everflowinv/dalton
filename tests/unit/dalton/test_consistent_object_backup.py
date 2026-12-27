@@ -1171,6 +1171,35 @@ def test_transcription_resubmit_real_endpoint_to_result_and_raw(
         other_resp = client.post(f"/api/v1/dalton/transcriptions/{old_job_id}/resubmit")
         assert other_resp.status_code == 404
 
+        # 6. Ticket caller receives a scoped ticket bound to the NEW job_id (without creating a duplicate row).
+        app.dependency_overrides.pop(transcriptions_app.get_current_user_id, None)
+        monkeypatch.setenv("DALTON_TRANSCRIPTION_TICKET_SECRET", "test-resubmit-ticket-key-0123456789")
+        old_ticket, _old_exp = tr_svc.issue_transcription_ticket(
+            job_id=old_job_id,
+            user_id="user-internal-1",
+            workspace_id="ws-1",
+            thread_id="th-1",
+            source_object_key=source_key,
+            source_size_bytes=len(audio_bytes),
+            source_sha256=audio_sha,
+            allowed_operations=("status", "result", "resubmit"),
+        )
+        t_resp = client.post(
+            f"/api/v1/dalton/transcriptions/{old_job_id}/resubmit",
+            headers={"X-Dalton-Transcription-Ticket": old_ticket},
+        )
+        assert t_resp.status_code == 200, t_resp.text
+        t_body = t_resp.json()
+        assert t_body["job"]["job_id"] == new_job_id
+        assert t_body["resubmitted_from_job_id"] == old_job_id
+        claims = tr_svc.verify_transcription_ticket(
+            t_body["ticket"], required_op="result", expected_job_id=new_job_id
+        )
+        assert claims["job_id"] == new_job_id
+        assert claims["user_id"] == "user-internal-1"
+        assert claims["workspace_id"] == "ws-1"
+        assert set(claims["ops"]) == {"status", "result", "resubmit"}
+
 
 # ---------------------------------------------------------------------------
 # 5. Everflow prod scripts, thin forwarders, launchd templates, deploy_main, standalone

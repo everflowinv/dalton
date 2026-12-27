@@ -102,6 +102,18 @@ def disable_dotenv_loading():
         yield noop_load_dotenv
 
 
+@pytest.fixture(autouse=True)
+def _dalton_integration_guard_and_metrics_isolation(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicitly enable the advisory-lock HTTP guard and isolate public stdio metrics."""
+    monkeypatch.setenv("DALTON_INTEGRATION_LOCK_HTTP_GUARD", "1")
+    monkeypatch.setenv(
+        "DALTON_PUBLIC_STDIO_METRICS_FILE",
+        str(tmp_path / "public_stdio_metrics.json"),
+    )
+
+
 @pytest.fixture(scope="session", autouse=True)
 def dalton_schema(disable_dotenv_loading, test_db_pool, test_db_uri: str):
     """Dalton tables are at head: ``test_db_pool`` upgrades the Dalton chain once per session."""

@@ -143,7 +143,7 @@ function makeSnapshot(
         label: '值班管理员',
       },
       {
-        target: 'discord:channel:1481256083589697566',
+        target: 'discord:channel:100000000000000003',
         platform: 'discord',
         kind: 'group',
         label: '#ops-alerts',
@@ -277,7 +277,7 @@ describe('DaltonOpsNotifyTargetsCard', () => {
       configured: true,
       targets: [
         'feishu:chat:oc_example_ops_group',
-        'discord:channel:1481256083589697566',
+        'discord:channel:100000000000000003',
       ],
     });
 
@@ -286,12 +286,12 @@ describe('DaltonOpsNotifyTargetsCard', () => {
 
     // Add Discord channel from candidate dropdown
     fireEvent.change(screen.getByTestId('dalton-ops-notify-candidate-select'), {
-      target: { value: 'discord:channel:1481256083589697566' },
+      target: { value: 'discord:channel:100000000000000003' },
     });
     fireEvent.click(screen.getByTestId('dalton-ops-notify-candidate-add'));
 
     expect(
-      screen.getByTestId('dalton-ops-notify-row-discord:channel:1481256083589697566'),
+      screen.getByTestId('dalton-ops-notify-row-discord:channel:100000000000000003'),
     ).toBeInTheDocument();
     expect(screen.getByTestId('dalton-ops-notify-unsaved-badge')).toBeInTheDocument();
 
@@ -302,7 +302,7 @@ describe('DaltonOpsNotifyTargetsCard', () => {
         expected_revision: 5,
         targets: [
           'feishu:chat:oc_example_ops_group',
-          'discord:channel:1481256083589697566',
+          'discord:channel:100000000000000003',
         ],
       }),
     );
@@ -320,7 +320,7 @@ describe('DaltonOpsNotifyTargetsCard', () => {
       screen.getByTestId('dalton-ops-notify-remove-feishu:chat:oc_example_ops_group'),
     );
     fireEvent.click(
-      screen.getByTestId('dalton-ops-notify-remove-discord:channel:1481256083589697566'),
+      screen.getByTestId('dalton-ops-notify-remove-discord:channel:100000000000000003'),
     );
 
     expect(screen.getByTestId('dalton-ops-notify-empty-hint')).toHaveTextContent(
@@ -387,7 +387,7 @@ describe('DaltonOpsNotifyTargetsCard', () => {
     h.fetchOpsTargets.mockResolvedValueOnce(
       makeSnapshot({
         revision: 7,
-        targets: ['discord:channel:1481256083589697566'],
+        targets: ['discord:channel:100000000000000003'],
       }),
     );
     fireEvent.click(screen.getByTestId('dalton-ops-notify-refresh'));
@@ -403,14 +403,14 @@ describe('DaltonOpsNotifyTargetsCard', () => {
     h.fetchOpsTargets.mockResolvedValueOnce(
       makeSnapshot({
         revision: 7,
-        targets: ['discord:channel:1481256083589697566'],
+        targets: ['discord:channel:100000000000000003'],
       }),
     );
     fireEvent.click(screen.getByTestId('dalton-ops-notify-conflict-refresh'));
 
     await waitFor(() => expect(h.fetchOpsTargets).toHaveBeenCalledTimes(4));
     expect(
-      await screen.findByTestId('dalton-ops-notify-row-discord:channel:1481256083589697566'),
+      await screen.findByTestId('dalton-ops-notify-row-discord:channel:100000000000000003'),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('dalton-ops-notify-row-feishu:user:ou_admin_001')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dalton-ops-notify-conflict')).not.toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('DaltonOpsNotifyTargetsCard', () => {
       makeSnapshot({
         targets: [
           'feishu:chat:oc_example_ops_group',
-          'discord:channel:1481256083589697566',
+          'discord:channel:100000000000000003',
         ],
       }),
     );
@@ -463,18 +463,18 @@ describe('DaltonOpsNotifyTargetsCard', () => {
     // Backend returns ok: false with detail -> localized explanation + raw detail
     h.testOpsTarget.mockResolvedValueOnce({
       ok: false,
-      target: 'discord:channel:1481256083589697566',
+      target: 'discord:channel:100000000000000003',
       message_id: null,
       error_code: 'missing_access',
       detail: 'Bot lacks Send Messages permission',
     });
     fireEvent.click(
-      screen.getByTestId('dalton-ops-notify-test-discord:channel:1481256083589697566'),
+      screen.getByTestId('dalton-ops-notify-test-discord:channel:100000000000000003'),
     );
 
     expect(
       await screen.findByTestId(
-        'dalton-ops-notify-test-err-discord:channel:1481256083589697566',
+        'dalton-ops-notify-test-err-discord:channel:100000000000000003',
       ),
     ).toHaveTextContent(
       'settings:dalton.opsNotifyTargets.testFailedWithDetail(detail=Bot lacks Send Messages permission)',
@@ -560,10 +560,10 @@ describe('DaltonOpsNotifyTargetsCard', () => {
     });
     expect(
       normalizeOpsNotifyTargetInput(
-        'https://discord.com/channels/123456789012345678/1481256083589697566',
+        'https://discord.com/channels/123456789012345678/100000000000000003',
       ),
     ).toEqual({
-      target: 'discord:channel:1481256083589697566',
+      target: 'discord:channel:100000000000000003',
       platform: 'discord',
       kind: 'group',
     });

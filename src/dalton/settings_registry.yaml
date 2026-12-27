@@ -1245,16 +1245,6 @@ settings:
       - base_url
       - api_key
 
-  - key: dalton.team_models.curated
-    stored_in: dalton_team_model_catalog.payload.curated_setup
-    web_entry: 设置 → 团队管理 → 模型与供应商 → 团队模型目录（入门推荐模型）
-    cos: excluded:管理员专用入门推荐模型列表配置
-    profiles: [everflow, core]
-    routes:
-      - PUT /api/v1/dalton/team-models/curated
-    route_fields:
-      - curated_setup
-
   - key: dalton.watchlist.tier_policy
     stored_in: dalton_watchlist_tier_policies（core / watch / radar 各档监控策略）
     web_entry: 设置 → 覆盖结构 → 各档监控策略

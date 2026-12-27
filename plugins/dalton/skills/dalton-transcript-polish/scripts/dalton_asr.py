@@ -2,7 +2,7 @@
 """Sandbox CLI for Dalton Seed-ASR audio transcription jobs (Backlog A1d).
 
 Pure Python standard library implementation supporting subcommands:
-`run`, `status`, `result`, `retry`, and `cancel`.
+`run`, `status`, `result`, `retry`, `resubmit`, and `cancel`.
 
 Security & Behavioural Invariants:
 1. Reads the task credential strictly from `--ticket-file` after verifying `lstat`
@@ -1535,6 +1535,139 @@ def cmd_retry(
     )
 
 
+RESUBMIT_BILLING_NOTICE = (
+    "Resubmitting starts a new transcription job that may incur new billing charges; "
+    "normal failures should still use 'retry'."
+)
+
+
+def cmd_resubmit(
+    client: BackendTranscriptionClient,
+    ticket_data: Mapping[str, Any],
+    *,
+    ticket_file: Path,
+    output_dir: Path | None = None,
+    wait: bool = False,
+    poll_interval_s: float = 2.0,
+    max_wait_s: float = 0.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    ticket_secret: str,
+    stream: Any = None,
+) -> int:
+    """Resubmit a restored-backup job via `/resubmit`, save the new job's `0600` ticket, and optionally poll it."""
+    old_job_id = str(ticket_data["job_id"])
+    code, resp = client.request_json("POST", f"/{old_job_id}/resubmit", body={})
+    if code >= 400 or resp.get("ok") is False:
+        err_msg = _extract_error_message(resp, code)
+        _emit_json(
+            {
+                "ok": False,
+                "job_id": old_job_id,
+                "error_code": f"http_{code}",
+                "error": err_msg,
+            },
+            ticket_secret=ticket_secret,
+            stream=stream,
+        )
+        return 1
+
+    new_job = resp.get("job") if isinstance(resp.get("job"), Mapping) else {}
+    new_job_id = str(new_job.get("job_id") or "").strip()
+    if not new_job_id or not _SAFE_JOB_ID_RE.fullmatch(new_job_id):
+        raise DaltonAsrCliError(
+            "invalid_resubmit_job_id",
+            "Server response from /resubmit is missing a valid new 'job_id'.",
+            exit_code=1,
+            job_id=old_job_id,
+        )
+    new_ticket = str(resp.get("ticket") or "").strip()
+    if not new_ticket:
+        raise DaltonAsrCliError(
+            "missing_resubmit_ticket",
+            "Server response from /resubmit is missing a scoped 'ticket' for the new job.",
+            exit_code=1,
+            job_id=new_job_id,
+        )
+
+    new_ticket_data: dict[str, Any] = {
+        "job_id": new_job_id,
+        "ticket": new_ticket,
+        "workspace_id": str(new_job.get("workspace_id") or ticket_data.get("workspace_id") or ""),
+        "thread_id": str(new_job.get("thread_id") or ticket_data.get("thread_id") or ""),
+        "source_path": str(ticket_data.get("source_path") or ""),
+        "source_object_key": str(
+            new_job.get("source_object_key") or ticket_data.get("source_object_key") or ""
+        ),
+        "source_size_bytes": int(
+            new_job.get("source_size_bytes") or ticket_data.get("source_size_bytes") or 0
+        ),
+        "source_sha256": str(
+            new_job.get("source_sha256") or ticket_data.get("source_sha256") or ""
+        ),
+        "allowed_operations": list(
+            resp.get("allowed_operations") or ticket_data.get("allowed_operations") or []
+        ),
+        "expires_at": str(resp.get("expires_at") or ""),
+        "resubmitted_from_job_id": str(resp.get("resubmitted_from_job_id") or old_job_id),
+    }
+    ticket_bytes = (json.dumps(new_ticket_data, ensure_ascii=False, indent=2) + "\n").encode(
+        "utf-8"
+    )
+    new_ticket_path = _atomic_write_bytes_in_dir(
+        ticket_file.parent,
+        f"{new_job_id}.ticket.json",
+        ticket_bytes,
+        job_id=new_job_id,
+    )
+
+    summary = _format_job_progress_summary(new_job, event="resubmitted")
+    summary["ok"] = True
+    summary["resubmitted_from_job_id"] = str(resp.get("resubmitted_from_job_id") or old_job_id)
+    summary["ticket_file"] = str(new_ticket_path)
+    summary["billing_notice"] = RESUBMIT_BILLING_NOTICE
+    _emit_json(summary, ticket_secret=new_ticket, stream=stream)
+
+    if not wait or output_dir is None:
+        return 0
+
+    def _on_new_retry(attempt_idx: int, reason: str, backoff: float) -> None:
+        _emit_json(
+            {
+                "event": "poll_retry",
+                "job_id": new_job_id,
+                "attempt": attempt_idx,
+                "reason": reason,
+                "backoff_s": backoff,
+            },
+            ticket_secret=new_ticket,
+            stream=stream,
+        )
+
+    new_client = BackendTranscriptionClient(
+        base_url=client.base_url,
+        ticket=new_ticket,
+        job_id=new_job_id,
+        request_timeout_s=client.request_timeout_s,
+        initial_backoff_s=client.initial_backoff_s,
+        max_backoff_s=client.max_backoff_s,
+        max_transient_retries=client.max_transient_retries,
+        sleep_fn=client._sleep,
+        urlopen_fn=client._urlopen,
+        on_retry_fn=_on_new_retry,
+    )
+    return _poll_until_done_and_save(
+        new_client,
+        new_ticket_data,
+        initial_job=new_job,
+        output_dir=output_dir,
+        poll_interval_s=poll_interval_s,
+        max_wait_s=max_wait_s,
+        sleep_fn=sleep_fn,
+        ticket_secret=new_ticket,
+        stream=stream,
+    )
+
+
 def cmd_run(
     client: BackendTranscriptionClient,
     ticket_data: Mapping[str, Any],
@@ -1798,7 +1931,7 @@ def _poll_until_done_and_save(
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dalton_asr.py",
-        description="Sandbox CLI for Dalton Seed-ASR transcription jobs (run / status / result / retry / cancel).",
+        description="Sandbox CLI for Dalton Seed-ASR transcription jobs (run / status / result / retry / resubmit / cancel).",
     )
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -1885,6 +2018,38 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=2.0,
         help="Seconds between status polls when --wait is enabled.",
+    )
+
+    p_resubmit = subparsers.add_parser(
+        "resubmit",
+        help=(
+            "Create and submit a brand-new transcription job from a restored-backup job's "
+            "archived audio (may incur new billing charges; require user confirmation first; "
+            "normal failures still use 'retry'). Saves a new 0600 ticket file next to --ticket-file."
+        ),
+    )
+    _add_common_args(p_resubmit)
+    p_resubmit.add_argument(
+        "--output-dir",
+        default=None,
+        help="Optional directory to save outputs if --wait is also passed.",
+    )
+    p_resubmit.add_argument(
+        "--wait",
+        action="store_true",
+        help="Poll the NEW job with its new ticket until completion (requires --output-dir).",
+    )
+    p_resubmit.add_argument(
+        "--poll-interval",
+        type=float,
+        default=2.0,
+        help="Seconds between status polls when --wait is enabled.",
+    )
+    p_resubmit.add_argument(
+        "--max-wait",
+        type=float,
+        default=0.0,
+        help="Optional max polling wait in seconds (0 = until job finishes).",
     )
 
     p_cancel = subparsers.add_parser(
@@ -2008,6 +2173,20 @@ def main(
                 output_dir=out_dir,
                 wait=bool(args.wait),
                 poll_interval_s=float(args.poll_interval),
+                sleep_fn=sleep_fn,
+                ticket_secret=ticket_secret_for_redact,
+                stream=out_stream,
+            )
+        if cmd == "resubmit":
+            out_dir = Path(args.output_dir) if args.output_dir else None
+            return cmd_resubmit(
+                client,
+                ticket_data,
+                ticket_file=Path(args.ticket_file),
+                output_dir=out_dir,
+                wait=bool(args.wait),
+                poll_interval_s=float(args.poll_interval),
+                max_wait_s=float(args.max_wait),
                 sleep_fn=sleep_fn,
                 ticket_secret=ticket_secret_for_redact,
                 stream=out_stream,

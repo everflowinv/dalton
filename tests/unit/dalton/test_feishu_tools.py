@@ -386,7 +386,7 @@ async def test_bridge_failure_maps_to_error_payload(monkeypatch: pytest.MonkeyPa
         await create_feishu_tools()[0].ainvoke({"token": "tok"}, config=_config(ADMIN_USER_ID))
     )
     assert payload["ok"] is False and payload["error"] == "bridge_unreachable"
-    assert "渠道网关" in payload["message"]
+    assert "暂时无法连接消息服务" in payload["message"]
 
 
 # ---------------------------------------------------------------------------

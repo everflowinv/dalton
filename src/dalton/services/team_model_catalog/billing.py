@@ -312,32 +312,3 @@ def resolve_model_billing(
             return "subscription"
 
     return "cash"
-
-
-def is_subscription_billing(
-    model_key: str | None = None,
-    provider: str | None = None,
-    model_id: str | None = None,
-    *,
-    billing_type: str = "",
-    model_config: Any = None,
-    provider_info: Mapping[str, Any] | None = None,
-    dalton_meta: Mapping[str, Any] | None = None,
-    dalton_meta_entry: Mapping[str, Any] | None = None,
-    snapshot: Mapping[str, Any] | None = None,
-) -> bool:
-    """Boolean convenience wrapper over :func:`resolve_model_billing`."""
-    return (
-        resolve_model_billing(
-            model_key=model_key,
-            provider=provider,
-            model_id=model_id,
-            billing_type=billing_type,
-            model_config=model_config,
-            provider_info=provider_info,
-            dalton_meta=dalton_meta,
-            dalton_meta_entry=dalton_meta_entry,
-            snapshot=snapshot,
-        )
-        == "subscription"
-    )

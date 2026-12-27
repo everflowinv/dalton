@@ -55,14 +55,3 @@ async def create_report_issue(
             )
             row = await cur.fetchone()
     return dict(row) if row else {}
-
-
-async def get_report_issue(ref: str) -> dict[str, Any] | None:
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT {_ISSUE_COLS} FROM dalton_report_issues WHERE ref = %s",
-                (ref,),
-            )
-            return await cur.fetchone()
-    return None

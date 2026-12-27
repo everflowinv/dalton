@@ -497,7 +497,7 @@ def test_semi_rescue_alert_reads_sec_user_agent_from_config_and_container_env(
         assert f"{sec_key}=ContainerBot sec@example.com" in cfg["Env"]
 
 
-def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
+def test_batch3_messages_targets_require_config_without_defaults_and_read_data_tasks_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without the deployment defaults file, targets fail clearly when unset and read env/config when set."""
@@ -553,10 +553,10 @@ def test_batch3_messages_targets_require_config_and_read_data_tasks_env(
     assert isinstance(ashare, dict) and ashare["target"] == "user:ou_unit_test_ashare"
 
 
-def test_everflow_defaults_preserve_t2_t38_t58_without_env_and_core_fails(
+def test_everflow_defaults_keep_t58_and_omit_real_targets_for_t2_t38(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R5 #1: with the deployment defaults file and ZERO new env vars, T2/T38/T58 match pre-AT3 defaults; env overrides; without the file they fail."""
+    """R5 #1: everflow_defaults.yaml keeps T58 default without env; real account IDs for T2/T38 are omitted and must come from config/data_tasks.env or env."""
     from scripts.dalton.research_runtime.host_runner import helpers as rb
 
     for key in (
@@ -577,25 +577,30 @@ def test_everflow_defaults_preserve_t2_t38_t58_without_env_and_core_fails(
     assert defaults_path.is_file(), "plugins/dalton_data/data_jobs/everflow_defaults.yaml must exist"
     expected_defaults = yaml.safe_load(defaults_path.read_text(encoding="utf-8"))
     assert isinstance(expected_defaults, dict)
-    for req_key in (
+    assert str(expected_defaults.get("DALTON_DATA_TASK_GS_PB_PYTHON") or "").strip(), (
+        "missing DALTON_DATA_TASK_GS_PB_PYTHON in everflow_defaults.yaml"
+    )
+    for omitted_key in (
         "DALTON_DATA_TASK_DISCORD_DM_TARGET",
         "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET",
-        "DALTON_DATA_TASK_GS_PB_PYTHON",
     ):
-        assert str(expected_defaults.get(req_key) or "").strip(), f"missing {req_key} in everflow_defaults.yaml"
+        assert not str(expected_defaults.get(omitted_key) or "").strip(), (
+            f"{omitted_key} must not contain a real account ID in everflow_defaults.yaml"
+        )
 
     empty_ws = tmp_path / "empty_ws"
     empty_ws.mkdir()
 
-    # 1. Defaults file present, ZERO new env vars and empty workspace -> exact pre-AT3 defaults
-    t2 = adjust_batch3_payload(
-        job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
-    )
-    t38 = adjust_batch3_payload(
-        job_key="a-share-bottom-volume-watch", payload=None, stdout_text="vol\n", workspace_dir=empty_ws
-    )
-    assert isinstance(t2, dict) and t2["target"] == expected_defaults["DALTON_DATA_TASK_DISCORD_DM_TARGET"]
-    assert isinstance(t38, dict) and t38["target"] == expected_defaults["DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET"]
+    # 1. Defaults file present, ZERO env vars and empty workspace:
+    #    T2/T38 fail explicitly naming the missing config key; T58 uses everflow_defaults.yaml.
+    with pytest.raises(DataTaskNotificationPrepError, match="DALTON_DATA_TASK_DISCORD_DM_TARGET"):
+        adjust_batch3_payload(
+            job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
+        )
+    with pytest.raises(DataTaskNotificationPrepError, match="DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET"):
+        adjust_batch3_payload(
+            job_key="a-share-bottom-volume-watch", payload=None, stdout_text="vol\n", workspace_dir=empty_ws
+        )
 
     t58_entry = rb._load_host_job_manifest().by_job_key()["gs-pb-weekly-rundown"]
     t58_spec = rb.resolve_host_run_command_spec(
@@ -607,7 +612,23 @@ def test_everflow_defaults_preserve_t2_t38_t58_without_env_and_core_fails(
     )
     assert t58_spec["command_argv"][0] == expected_defaults["DALTON_DATA_TASK_GS_PB_PYTHON"]
 
-    # 2. Environment variable overrides everflow_defaults.yaml
+    # 2. config/data_tasks.env supplies T2/T38; environment variable overrides everything
+    cfg_dir = empty_ws / "config"
+    cfg_dir.mkdir()
+    (cfg_dir / "data_tasks.env").write_text(
+        "DALTON_DATA_TASK_DISCORD_DM_TARGET=user:100000000000000001\n"
+        "DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET=user:ou_unit_test_ashare\n",
+        encoding="utf-8",
+    )
+    t2 = adjust_batch3_payload(
+        job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
+    )
+    t38 = adjust_batch3_payload(
+        job_key="a-share-bottom-volume-watch", payload=None, stdout_text="vol\n", workspace_dir=empty_ws
+    )
+    assert isinstance(t2, dict) and t2["target"] == "user:100000000000000001"
+    assert isinstance(t38, dict) and t38["target"] == "user:ou_unit_test_ashare"
+
     monkeypatch.setenv("DALTON_DATA_TASK_DISCORD_DM_TARGET", "user:999999999999999999")
     monkeypatch.setenv("DALTON_DATA_TASK_GS_PB_PYTHON", "/opt/override/gs-pb/bin/python")
     t2_override = adjust_batch3_payload(
@@ -626,19 +647,21 @@ def test_everflow_defaults_preserve_t2_t38_t58_without_env_and_core_fails(
     # 3. Without the defaults file (Core release) -> fails explicitly when unset
     from src.dalton.data_jobs import task_config
 
+    bare_ws = tmp_path / "bare_ws"
+    bare_ws.mkdir()
     monkeypatch.delenv("DALTON_DATA_TASK_DISCORD_DM_TARGET", raising=False)
     monkeypatch.delenv("DALTON_DATA_TASK_GS_PB_PYTHON", raising=False)
     monkeypatch.setattr(task_config, "_EVERFLOW_DEFAULTS_FILE", tmp_path / "absent" / "everflow_defaults.yaml")
     with pytest.raises(DataTaskNotificationPrepError, match="DALTON_DATA_TASK_DISCORD_DM_TARGET"):
         adjust_batch3_payload(
-            job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=empty_ws
+            job_key="e-watch-intraday", payload=None, stdout_text="watch\n", workspace_dir=bare_ws
         )
     with pytest.raises(rb.HostCommandRejected, match="DALTON_DATA_TASK_GS_PB_PYTHON"):
         rb.resolve_host_run_command_spec(
             job_key="gs-pb-weekly-rundown",
             command_argv=list(t58_entry.command_argv),
             cwd=t58_entry.cwd,
-            data_root=empty_ws,
+            data_root=bare_ws,
             ocw_root=tmp_path / "ocw",
         )
 

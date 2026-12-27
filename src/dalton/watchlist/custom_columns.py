@@ -325,7 +325,7 @@ class CustomColumnNotFoundError(LookupError):
 class CustomColumnTimeoutError(TimeoutError):
     """Raised when evaluating custom columns exceeds the 2.0-second hard budget."""
 
-    def __init__(self, message: str = "自定义指标列计算超过 2.0 秒超时上限。") -> None:
+    def __init__(self, message: str = "自定义指标列计算超时（超过 2 秒）。") -> None:
         super().__init__(message)
         self.code = "evaluation_timeout"
         self.message = message
@@ -1920,23 +1920,6 @@ async def evaluate_custom_columns_async(
 # ---------------------------------------------------------------------------
 # Collect required benchmarks & max lookback across a user's custom columns
 # ---------------------------------------------------------------------------
-def inspect_columns_requirements(
-    columns: Sequence[Mapping[str, Any]],
-) -> tuple[set[str], int]:
-    """Return ``(benchmark_symbols, max_window_days)`` needed to evaluate ``columns``."""
-    benchmarks: set[str] = set()
-    max_window = 0
-    for col in columns:
-        try:
-            parsed = CustomColumnEngine.validate_spec(col.get("formula_spec"))
-            benchmarks.update(parsed.benchmarks)
-            if parsed.max_window_days > max_window:
-                max_window = parsed.max_window_days
-        except CustomColumnValidationError:
-            continue
-    return benchmarks, max_window
-
-
 def inspect_columns_fetch_plan(
     columns: Sequence[Mapping[str, Any]],
 ) -> tuple[set[str], set[str], int]:
@@ -2030,48 +2013,6 @@ async def list_custom_columns(
             return [_normalize_column_row(r) for r in rows if r is not None]  # type: ignore[misc]
 
 
-async def get_custom_column(
-    user_id: str,
-    *,
-    column_id: str | None = None,
-    slug: str | None = None,
-    conn: Any = None,
-) -> dict[str, Any] | None:
-    """Fetch a single custom column owned by ``user_id`` (strictly user-isolated)."""
-    uid = _require_human_user(user_id)
-    if not column_id and not slug:
-        return None
-    async with get_db_connection(conn) as c:
-        async with c.cursor(row_factory=dict_row) as cur:
-            if column_id:
-                try:
-                    cid = str(uuid.UUID(str(column_id).strip()))
-                except ValueError:
-                    return None
-                await cur.execute(
-                    """
-                    SELECT column_id::text AS column_id, user_id, slug, label, description,
-                           format_type, decimals, formula_spec, spec_hash, is_pure_market_spec,
-                           created_at, updated_at
-                    FROM dalton_watchlist_custom_columns
-                    WHERE user_id = %s AND column_id = %s::uuid
-                    """,
-                    (uid, cid),
-                )
-            else:
-                await cur.execute(
-                    """
-                    SELECT column_id::text AS column_id, user_id, slug, label, description,
-                           format_type, decimals, formula_spec, spec_hash, is_pure_market_spec,
-                           created_at, updated_at
-                    FROM dalton_watchlist_custom_columns
-                    WHERE user_id = %s AND slug = %s
-                    """,
-                    (uid, str(slug).strip()),
-                )
-            return _normalize_column_row(await cur.fetchone())
-
-
 async def create_custom_column(
     user_id: str,
     *,
@@ -2109,7 +2050,7 @@ async def create_custom_column(
         if any(row.get("slug") == clean_slug for row in existing):
             raise CustomColumnValidationError(
                 "duplicate_slug",
-                f"标识为 `{clean_slug}` 的自定义列已存在，请更换其他 slug。",
+                f"标识 `{clean_slug}` 已被使用，请换一个名称。",
             )
 
         CustomColumnEngine.validate_dag_and_ownership(
@@ -2384,9 +2325,7 @@ __all__ = [
     "delete_custom_column",
     "detect_dag_and_toposort",
     "evaluate_custom_columns_async",
-    "get_custom_column",
     "inspect_columns_fetch_plan",
-    "inspect_columns_requirements",
     "list_custom_columns",
     "preload_symbol_timezones",
     "update_custom_column",

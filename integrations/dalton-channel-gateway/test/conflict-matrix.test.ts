@@ -1052,7 +1052,7 @@ describe("Conflict Matrix (Types A, B, C, D), Steer Reconciliation & SSE Stream 
       "notice:feishu:m_steer_timeout_keep_steered:steer_queued",
     );
     const noticeText = h.feishuAdapter.sentTexts.at(-1)?.text ?? "";
-    expect(noticeText).toContain("这条补充已排队，宿主回合结束后会处理");
+    expect(noticeText).toContain("这条补充已收到，当前任务结束后会接着处理");
     expect(noticeText).not.toContain("again");
   });
 });

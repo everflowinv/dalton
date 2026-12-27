@@ -409,10 +409,10 @@ async def _deactivate_legacy_non_html_monitor_in_cur(
 
 
 SHARED_DOCUMENT_TAKEOVER_KEEP_UPDATED_DETAIL = (
-    "该文档已由分享文档接管，请在分享设置中调整自动更新"
+    "该文档已转为分享文档，请在分享设置中调整自动更新。"
 )
 ACTIVE_MONITOR_SHARE_CONFLICT_DETAIL = (
-    "该网页已发布为看板，请先切换为普通分享后再发布"
+    "该网页已发布为看板，请先切换为普通分享后再发布。"
 )
 
 
@@ -1905,14 +1905,14 @@ async def switch_share_mode_tx(
                 doc_row = await cur.fetchone()
 
                 if doc_row is None and mon_row is None:
-                    raise HTTPException(status_code=404, detail="该文件尚未分享或发布为看板")
+                    raise HTTPException(status_code=404, detail="该文件尚未分享，也未发布为看板。")
                 if mon_row is not None and str(mon_row.get("source_kind") or "") == "data_job":
                     raise HTTPException(
-                        status_code=400, detail="定时数据任务看板不能切换为普通分享"
+                        status_code=400, detail="数据任务生成的看板不能切换为普通分享。"
                     )
                 if as_monitor and not is_html_entry_path(getattr(locked, "path", None)):
                     raise HTTPException(
-                        status_code=400, detail="只有 HTML 网页文件可以切换为看板"
+                        status_code=400, detail="只有 HTML 网页文件可以切换为看板。"
                     )
 
                 currently_doc = doc_row is not None
@@ -2069,7 +2069,7 @@ async def switch_share_mode_tx(
                     )
                 else:
                     if not new_slug:
-                        raise HTTPException(status_code=500, detail="未能生成看板地址")
+                        raise HTTPException(status_code=500, detail="未能生成看板链接。")
                     next_category = category if category is not None else "other"
                     await cur.execute(
                         """
@@ -2149,10 +2149,10 @@ async def switch_share_mode(
     doc = await get_shared_document_by_artifact_id(payload.artifact_id)
     mon = await monitor_db.get_monitor_by_artifact_id(payload.artifact_id)
     if doc is None and mon is None:
-        raise HTTPException(status_code=404, detail="该文件尚未分享或发布为看板")
+        raise HTTPException(status_code=404, detail="该文件尚未分享，也未发布为看板。")
     if mon is not None and mon.source_kind == "data_job":
         raise HTTPException(
-            status_code=400, detail="定时数据任务看板不能切换为普通分享"
+            status_code=400, detail="数据任务生成的看板不能切换为普通分享。"
         )
 
     entry_path = (doc.entry_path if doc is not None else None) or (
@@ -2160,7 +2160,7 @@ async def switch_share_mode(
     )
     if payload.as_monitor and not is_html_entry_path(entry_path):
         raise HTTPException(
-            status_code=400, detail="只有 HTML 网页文件可以切换为看板"
+            status_code=400, detail="只有 HTML 网页文件可以切换为看板。"
         )
 
     active = doc if doc is not None else mon

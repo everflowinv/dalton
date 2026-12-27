@@ -50,7 +50,6 @@ SHADOW_ONLY_LOOKBACK_1H_MS = 1 * 3600 * 1000
 TOP_JUNCTION_OVERLAP_10M_MS = 10 * 60 * 1000
 DEFAULT_MAX_TOP_PAGES = 25
 DEFAULT_MAX_BACKFILL_PAGES = 25
-_MAX_READ_ERROR_CODES = 10
 DEFAULT_MAX_EXPIRED_PAGE_TOKEN_RETRIES = 3
 
 # Feishu cursor/page_token expiration codes (plus generic invalid page_token detection)
@@ -189,24 +188,6 @@ def read_error_code_for_exception(exc: BaseException) -> str:
     return code if _is_allowed_read_error_code(code) else "read_failed"
 
 
-def top_read_error_codes(
-    counts: Any,
-    *,
-    limit: int = _MAX_READ_ERROR_CODES,
-) -> dict[str, int]:
-    """Sanitize a ``{code: count}`` map to at most ``limit`` allowlisted reason codes ordered by count."""
-    if not isinstance(counts, Mapping):
-        return {}
-    merged: dict[str, int] = {}
-    for raw_code, raw_cnt in counts.items():
-        if isinstance(raw_cnt, bool) or not isinstance(raw_cnt, int) or raw_cnt <= 0:
-            continue
-        tok = raw_code if _is_allowed_read_error_code(raw_code) else "read_failed"
-        merged[tok] = merged.get(tok, 0) + raw_cnt
-    ranked = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[: max(1, int(limit))]
-    return dict(ranked)
-
-
 def _safe_field_length(value: Any) -> int:
     """Return a non-negative integer length for a Feishu detail field without exposing its value."""
     if value is None:
@@ -333,11 +314,6 @@ def compute_mail_dedupe_key(
     if norm_rfc:
         return f"rfc:{norm_rfc}", norm_rfc, body_sha
     return f"sha256:{body_sha}", "", body_sha
-
-
-def strip_chunk_email_prefix(chunk_content: str) -> str:
-    """Strip ``chunk_email``'s ``From: ...\\nSubject: ...\\n\\n`` prefix to recover raw body text."""
-    return re.sub(r"^From: [^\n]*\nSubject: [^\n]*\n\n", "", str(chunk_content or ""), count=1)
 
 
 # ---------------------------------------------------------------------------
@@ -916,24 +892,6 @@ class FeishuLedger:
             )
             conn.commit()
 
-    def mark_rejected(
-        self,
-        mailbox_key: str,
-        feishu_message_id: str,
-        *,
-        status: str = "epoch_mismatch_rejected",
-    ) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE feishu_ingested_messages
-                SET status = ?, staged_payload_path = NULL
-                WHERE mailbox_key = ? AND feishu_message_id = ?
-                """,
-                (str(status), mailbox_key, feishu_message_id),
-            )
-            conn.commit()
-
     def mark_committed(self, mailbox_key: str, feishu_message_id: str, *, stage_mask: int = STAGE_ALL) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -967,7 +925,6 @@ class FeishuLedger:
             if str(row["dedupe_key"]) not in existing_dedupe_keys:
                 return int(row["internal_date_ms"])
         return None
-
 
 
 def _iso_or_date_to_ms(raw: Any) -> int | None:

@@ -614,18 +614,6 @@ def _extract_filings_page_info(raw_resp: Any) -> _FilingsPageInfo:
     )
 
 
-def _extract_filings_meta(raw_resp: Any) -> tuple[bool, list[dict[str, Any]], bool]:
-    """Unwrap bridge response into ``(is_ok, rows, is_truncated)``."""
-    info = _extract_filings_page_info(raw_resp)
-    return info.is_ok, info.rows, info.is_truncated
-
-
-def _extract_filings_from_response(raw_resp: Any) -> tuple[bool, list[dict[str, Any]]]:
-    """Unwrap bridge response into ``(is_ok, rows)``."""
-    is_ok, rows, _truncated = _extract_filings_meta(raw_resp)
-    return is_ok, rows
-
-
 def _parse_iso_date(val: Any) -> Optional[date]:
     if not val:
         return None

@@ -27,12 +27,6 @@ export interface FeishuDirectoryGroupListResult {
   error: string | null;
 }
 
-export interface FeishuDirectoryPeer {
-  kind: "user";
-  id: string;
-  name?: string;
-}
-
 export interface FeishuChatInfo {
   chatId: string;
   name?: string;
@@ -177,98 +171,6 @@ export async function listFeishuDirectoryGroupsDetailed(
     complete: true,
     error: null,
   };
-}
-
-export async function listFeishuDirectoryGroupsLive(
-  client: Lark.Client,
-  params: {
-    query?: string;
-    limit?: number;
-    pageSize?: number;
-    maxPages?: number;
-  } = {},
-): Promise<FeishuDirectoryGroup[]> {
-  const result = await listFeishuDirectoryGroupsDetailed(client, params);
-  return result.groups;
-}
-
-export async function listFeishuDirectoryPeersLive(
-  client: Lark.Client,
-  params: {
-    query?: string;
-    limit?: number;
-    pageSize?: number;
-  } = {},
-): Promise<FeishuDirectoryPeer[]> {
-  const limit = Math.max(1, params.limit ?? 200);
-  const q = params.query?.trim().toLowerCase() || "";
-  const pageSize = Math.min(Math.max(1, params.pageSize ?? Math.min(limit, 50)), 50);
-  const peers: FeishuDirectoryPeer[] = [];
-  const seenPeerIds = new Set<string>();
-  const seenPageTokens = new Set<string>();
-  let pageToken: string | undefined;
-  let pagesFetched = 0;
-
-  while (peers.length < limit && pagesFetched < MAX_FEISHU_DIRECTORY_PAGES) {
-    pagesFetched += 1;
-    const response = (await client.contact.user.list({
-      params: {
-        page_size: pageSize,
-        ...(pageToken ? { page_token: pageToken } : {}),
-      },
-    })) as {
-      code?: number;
-      msg?: string;
-      data?: {
-        items?: Array<{ open_id?: string; name?: string }>;
-        has_more?: boolean;
-        page_token?: string;
-      };
-    };
-
-    if (response.code !== undefined && response.code !== 0) {
-      throw new Error(
-        response.msg ||
-          `Feishu contact.user.list failed (code ${response.code})`,
-      );
-    }
-
-    const items = response.data?.items ?? [];
-    for (const user of items) {
-      const openId = user.open_id?.trim();
-      if (!openId || seenPeerIds.has(openId)) {
-        continue;
-      }
-      const name = user.name?.trim() || undefined;
-      if (
-        !q ||
-        openId.toLowerCase().includes(q) ||
-        (name?.toLowerCase().includes(q) ?? false)
-      ) {
-        seenPeerIds.add(openId);
-        peers.push({
-          kind: "user",
-          id: openId,
-          name,
-        });
-      }
-      if (peers.length >= limit) {
-        break;
-      }
-    }
-
-    if (!response.data?.has_more || peers.length >= limit) {
-      break;
-    }
-    const nextPageToken = response.data.page_token?.trim();
-    if (!nextPageToken || seenPageTokens.has(nextPageToken)) {
-      break;
-    }
-    seenPageTokens.add(nextPageToken);
-    pageToken = nextPageToken;
-  }
-
-  return peers;
 }
 
 export async function getChatInfo(

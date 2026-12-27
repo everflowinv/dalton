@@ -84,15 +84,6 @@ def _strip(val: str | None) -> str:
     return (val or "").strip()
 
 
-def validate_storage_key_prefix(raw: str | None) -> str | None:
-    """Validate ``STORAGE_KEY_PREFIX`` using runtime ``src/utils/storage/key_prefix.py`` rules."""
-    try:
-        normalize_storage_key_prefix(raw)
-    except ValueError as exc:
-        return str(exc)
-    return None
-
-
 def parse_compose_service_env(compose_json_path: Path, service_name: str = "backend") -> dict[str, str]:
     """Extract effective environment variables for ``service_name`` from ``docker compose config --format json``."""
     data = json.loads(compose_json_path.read_text(encoding="utf-8"))

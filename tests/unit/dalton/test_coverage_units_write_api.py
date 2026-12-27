@@ -424,7 +424,14 @@ def test_bind_happy_path_calls_service_with_owner(
         ("workspace belongs to another user", 403, "workspace_not_owned"),
         ("the Home workspace never binds a coverage unit", 400, "home_workspace_refused"),
         ("workspace already bound to another active coverage unit", 409, "workspace_conflict"),
-        ("coverage unit already bound to another workspace; 请先解绑再绑定到新的工作区", 409, "rebind_not_supported"),
+        (
+            cu_db.CoverageUnitConflictError(
+                "该条目已关联其他工作区，请先解除关联，再绑定到新的工作区。",
+                error_code="rebind_not_supported",
+            ),
+            409,
+            "rebind_not_supported",
+        ),
         (
             "coverage unit still has active automations or unstarted executions: 请先关闭该单元的跟踪（会暂停相关任务），再解绑（相关任务：dalton-nvda-watch）",
             409,
@@ -437,17 +444,19 @@ def test_bind_happy_path_calls_service_with_owner(
 def test_bind_refusals_map_to_explicit_4xx(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
-    service_error: str,
+    service_error: str | ValueError,
     status: int,
     code: str,
 ) -> None:
     _install_flag(monkeypatch, True)
+    exc = service_error if isinstance(service_error, ValueError) else ValueError(service_error)
+    message = str(exc)
     monkeypatch.setattr(
         cu_svc,
         "bind_coverage_unit_workspace",
         create_autospec(
             cu_svc.bind_coverage_unit_workspace,
-            side_effect=ValueError(service_error),
+            side_effect=exc,
         ),
     )
 
@@ -456,7 +465,7 @@ def test_bind_refusals_map_to_explicit_4xx(
         f"/api/v1/dalton/coverage/units/{UNIT_ID}/bind", json={"workspace_id": WS_ID}
     )
     assert resp.status_code == status, resp.text
-    assert _detail(resp) == {"error": code, "message": service_error}
+    assert _detail(resp) == {"error": code, "message": message}
 
 
 def test_bind_non_uuid_ids_refused_by_real_service_before_db(
@@ -594,7 +603,7 @@ async def test_tool_bind_sector_unit_returns_init_hint(
     )
     assert out["ok"] is True
     assert out["unit"]["workspace_id"] == WS_ID
-    # 提示（不强制）：绑定行业单元后建议 dalton-init-sector
+    # 提示（不强制）：绑定行业后建议 dalton-init-sector
     assert "dalton-init-sector" in out["hint"]
 
 
@@ -1316,7 +1325,7 @@ async def test_round9_rest_and_tool_refuse_rebind_and_active_tracking_unbind_arc
     unbind_resp = client.post(f"/api/v1/dalton/coverage/units/{UNIT_ID}/unbind")
     assert unbind_resp.status_code == 409
     assert _detail(unbind_resp)["error"] == "active_tracking_blocks_unbind"
-    assert "请先关闭该单元的跟踪（会暂停相关任务），再解绑" in _detail(unbind_resp)["message"]
+    assert "请先关闭该条目的自动跟踪（相关任务会同步暂停），再解绑" in _detail(unbind_resp)["message"]
     assert "dalton-nvda-earn-2026q4-t0" in _detail(unbind_resp)["message"]
     assert _detail(unbind_resp)["blocking_automations"] == [
         "dalton-nvda-watch",
@@ -1360,7 +1369,7 @@ async def test_round9_rest_and_tool_refuse_rebind_and_active_tracking_unbind_arc
     )
     unbind_hidden = client.post(f"/api/v1/dalton/coverage/units/{UNIT_ID}/unbind")
     assert unbind_hidden.status_code == 409
-    assert "该单元下仍有 2 个运行中的受管任务" in _detail(unbind_hidden)["message"]
+    assert "目前仍有 2 个自动跟踪任务运行中或等待运行" in _detail(unbind_hidden)["message"]
     assert "dalton-nvda-watch" not in unbind_hidden.text
     assert "blocking_automations" not in _detail(unbind_hidden)
     assert _detail(unbind_hidden)["blocking_automations_count"] == 2
@@ -1372,7 +1381,7 @@ async def test_round9_rest_and_tool_refuse_rebind_and_active_tracking_unbind_arc
         )
     )
     assert tool_hidden["ok"] is False and tool_hidden["error"] == "active_tracking_blocks_unbind"
-    assert "该单元下仍有 2 个运行中的受管任务" in tool_hidden["message"]
+    assert "目前仍有 2 个自动跟踪任务运行中或等待运行" in tool_hidden["message"]
     assert "dalton-nvda-watch" not in json.dumps(tool_hidden, ensure_ascii=False)
     assert tool_hidden["blocking_automations_count"] == 2
 

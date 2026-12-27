@@ -118,7 +118,7 @@ const DELIVERY_FAILED: ExecutionDeliverySummary = {
   failed_count: 1,
   retrying_count: 0,
   failure_code: 'target_failed',
-  failure_reason: '目标通道投递失败',
+  failure_reason: '接收渠道发送失败',
 };
 
 const DELIVERY_PARTIAL_FAILED: ExecutionDeliverySummary = {
@@ -128,7 +128,7 @@ const DELIVERY_PARTIAL_FAILED: ExecutionDeliverySummary = {
   failed_count: 1,
   retrying_count: 0,
   failure_code: 'target_failed',
-  failure_reason: '目标通道投递失败',
+  failure_reason: '接收渠道发送失败',
 };
 
 const DELIVERY_RETRYING: ExecutionDeliverySummary = {
@@ -374,7 +374,7 @@ describe('Automations list, detail, and feed UI with data_gaps', () => {
     await within(paneZh).findByRole('table');
 
     const reportZh = paneZh.querySelector('.automation-report') as HTMLElement;
-    expect(reportZh).toHaveTextContent('已完成 · 投递失败');
+    expect(reportZh).toHaveTextContent('已完成 · 发送失败');
     expect(reportZh).not.toHaveTextContent('已完成 · 数据不全');
     expect(within(reportZh).getByTestId('execution-data-gaps-list')).toHaveTextContent('韩国信用余额');
     expect(within(reportZh).getByTestId('execution-data-gaps-list')).toHaveTextContent('kr-leverage');
@@ -503,7 +503,7 @@ describe('ScriptInspector data_gaps display', () => {
 
     // Run with delivery failure + gaps: delivery failure text, Data incomplete badge, and gap list all present
     const bothItem = gapLists[1].closest('li')!;
-    expect(bothItem).toHaveTextContent('投递失败');
+    expect(bothItem).toHaveTextContent('发送失败');
     expect(within(bothItem).getByTestId('execution-data-gaps-badge')).toHaveTextContent('数据不全');
     expect(gapLists[1]).toHaveTextContent('sec-edgar');
     expect(gapLists[1]).toHaveTextContent('10-Q 附注');

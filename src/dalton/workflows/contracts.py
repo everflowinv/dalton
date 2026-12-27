@@ -213,11 +213,3 @@ def render_command(template: str, params: dict[str, Any]) -> str:
 def missing_params(contract: dict[str, Any], params: dict[str, Any]) -> list[str]:
     """Declared-required params that the caller did not supply."""
     return [key for key in contract.get("params_required", []) if not params.get(key)]
-
-
-def check_draft_path(contract: dict[str, Any], params: dict[str, Any]) -> str | None:
-    """The draft path the closing check_draft rule targets, if declared."""
-    rule = (contract.get("closing") or {}).get("check_draft")
-    if not rule:
-        return None
-    return render_template(rule["draft"], params)

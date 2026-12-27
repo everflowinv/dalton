@@ -303,7 +303,8 @@ async def test_options(client):
             {
                 "name": "finance",
                 "tool_words": ["web", "files", "code"],
-                "switches": ["connectors", "brokerages"],
+                # DALTON-HOOK(hide-trading): brokerage connections are disabled, so no switch is offered
+                "switches": ["connectors"],
             },
         ],
         "default_profile": "general",

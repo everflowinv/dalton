@@ -471,14 +471,9 @@ class TestDaltonSkillRegistrySingleSource:
         use_chat_messages = (
             repo_root / "web/src/pages/ChatAgent/hooks/useChatMessages.ts"
         ).read_text(encoding="utf-8")
-        chat_drafts = (repo_root / "web/src/lib/dalton/chatDrafts.ts").read_text(
-            encoding="utf-8"
-        )
 
         assert "return stableSendMessage(" in chat_view
         assert "): Promise<boolean> => {" in use_chat_messages
-        assert "(resolved) => pending.finalizeSend(resolved === true)" in chat_drafts
-        assert "pending.finalizeSend(result === true);" in chat_drafts
 
     def test_missing_skill_md_raises_at_load(self, tmp_path: Path) -> None:
         from harness.agent.middleware.skills.dalton_registry import (

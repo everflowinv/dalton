@@ -214,71 +214,6 @@ async def get_embedding_metadata(
             return _row_to_metadata(dict(row))
 
 
-async def upsert_embedding_metadata(
-    meta: EmbeddingMetadata,
-    *,
-    conn: Any = None,
-) -> EmbeddingMetadata:
-    """Lock ``meta`` into ``dalton_embedding_metadata`` if unlocked; verify exact match if already locked."""
-    _validate_dimensions_int(meta.dimensions)
-    norm_task_doc = validate_embedding_task_type(
-        meta.task_type_doc,
-        provider=meta.provider,
-        source="task_type_doc",
-    )
-    norm_task_query = validate_embedding_task_type(
-        meta.task_type_query,
-        provider=meta.provider,
-        source="task_type_query",
-    )
-    insert_sql = """
-        INSERT INTO dalton_embedding_metadata (
-            scope, provider, model_label, api_model_name,
-            dimensions, task_type_doc, task_type_query
-        )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (scope) DO NOTHING
-    """
-    select_sql = """
-        SELECT scope, provider, model_label, api_model_name,
-               dimensions, task_type_doc, task_type_query
-        FROM dalton_embedding_metadata
-        WHERE scope = %s
-    """
-    async with get_db_connection(conn) as db_conn:
-        async with db_conn.transaction():
-            async with db_conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    insert_sql,
-                    (
-                        meta.scope,
-                        meta.provider,
-                        meta.model_label,
-                        meta.api_model_name,
-                        int(meta.dimensions),
-                        norm_task_doc,
-                        norm_task_query,
-                    ),
-                )
-                await cur.execute(select_sql, (meta.scope,))
-                row = await cur.fetchone()
-                if not row:
-                    raise RuntimeError(
-                        f"Failed to read back dalton_embedding_metadata for scope={meta.scope!r}"
-                    )
-                stored = _row_to_metadata(dict(row))
-    cfg = EmbeddingConfig(
-        provider=meta.provider,
-        model_label=meta.model_label,
-        api_model_name=meta.api_model_name,
-        dimensions=meta.dimensions,
-        task_type_doc=norm_task_doc,
-        task_type_query=norm_task_query,
-    )
-    validate_embedding_metadata_match(cfg, stored)
-    return stored
-
-
 async def ensure_conversation_embedding_schema(
     config: EmbeddingConfig,
     *,
@@ -400,28 +335,3 @@ async def ensure_conversation_embedding_schema(
                 locked = _row_to_metadata(dict(locked_row))
                 validate_embedding_metadata_match(config, locked)
                 return locked
-
-
-async def resolve_locked_embedding_dimensions(
-    scope: str = DEFAULT_EMBEDDING_SCOPE,
-    *,
-    conn: Any = None,
-    fallback: int | None = None,
-) -> int:
-    """Return locked dimensions from ``dalton_embedding_metadata``, falling back safely if unlocked."""
-    try:
-        meta = await get_embedding_metadata(scope, conn=conn)
-        if meta is not None:
-            return meta.dimensions
-    except Exception as exc:
-        if not is_metadata_db_unavailable_error(exc):
-            raise
-        logger.debug(
-            "[dalton.embeddings.metadata] unable to read dalton_embedding_metadata (%s); using fallback",
-            type(exc).__name__,
-        )
-    if fallback is not None:
-        return _validate_dimensions_int(fallback)
-    from src.dalton.embeddings.config import resolve_embedding_config
-
-    return resolve_embedding_config().dimensions

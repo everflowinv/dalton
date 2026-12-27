@@ -520,7 +520,7 @@ async def test_p1_delegate_to_analyst_refuses_all_personal_private_threads(
         )
         assert ok is False
         assert err is not None
-        assert "不支持向其他工作区或线程转派任务" in err
+        assert "不能转派到其他工作区或对话" in err
 
     # End-to-end through dispatch.py refuses BEFORE hitl_confirm
     hitl_mock = create_autospec(real_hitl_confirm)
@@ -543,7 +543,7 @@ async def test_p1_delegate_to_analyst_refuses_all_personal_private_threads(
         tool_call_id="tc-disp-priv",
     )
     msg_payload = json.loads(str(cmd.update["messages"][0].content))
-    assert "不支持向其他工作区或线程转派任务" in msg_payload["error"]
+    assert "不能转派到其他工作区或对话" in msg_payload["error"]
     hitl_mock.assert_not_called()
 
 

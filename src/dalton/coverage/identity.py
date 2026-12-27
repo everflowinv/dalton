@@ -342,7 +342,7 @@ async def _load_doc_content(
     except Exception as exc:
         if raise_on_error:
             raise CoverageIdentityUnavailableError(
-                f"工作区知识文档（{doc_key}）查询失败，无法确认标的身份。"
+                f"无法读取工作区文档（{doc_key}），暂时无法确认对应标的。"
             ) from exc
         return None
     if not row:
@@ -394,7 +394,7 @@ async def resolve_workspace_coverage_identity(
                     exc,
                 )
                 raise CoverageIdentityUnavailableError(
-                    "工作区覆盖身份暂时无法解析（覆盖登记表查询失败），请稍后重试。"
+                    "暂时无法获取这个工作区的覆盖信息，请稍后重试。"
                 ) from exc
         if unit is not None:
             kind = str(unit.get("kind") or "").strip().lower()

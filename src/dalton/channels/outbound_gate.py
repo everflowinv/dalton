@@ -30,6 +30,6 @@ async def outbound_refusal(config: Any, thread_id: str | None) -> tuple[str, str
     if await is_thread_personal_private(thread_id):
         return (
             "personal_integration_private_only",
-            "该对话包含个人日历私密数据，不支持通过自动报告对外投递。",
+            "这段对话读过个人邮箱或日历，内容不能发到群聊或渠道。",
         )
     return None

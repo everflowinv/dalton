@@ -32,9 +32,9 @@ async def _verify_feishu_chat_member_detailed(
     cleaned_chat = str(chat_id or "").strip()
     cleaned_open_id = str(open_id or "").strip()
     if not _FEISHU_CHAT_ID_RE.fullmatch(cleaned_chat):
-        return False, "invalid_chat_id", "飞书群 ID 非法"
+        return False, "invalid_chat_id", "飞书群 ID 格式不正确"
     if not _FEISHU_USER_ID_RE.fullmatch(cleaned_open_id):
-        return False, "missing_bound_feishu_open_id", "未绑定飞书账号（open_id 缺失），无法核对群成员资格"
+        return False, "missing_bound_feishu_open_id", "尚未绑定飞书账号，无法核对是否在该群内。"
 
     try:
         data = await post_bridge_feishu(
@@ -44,7 +44,7 @@ async def _verify_feishu_chat_member_detailed(
         logger.warning("[REPORT_DELIVERY] Feishu chat member check failed: %s", exc.error_code)
         return False, "check_unavailable", f"核对飞书群成员资格失败：{describe_feishu_error(exc.error_code)}"
     if data.get("ok") is not True or not isinstance(data.get("is_member"), bool):
-        return False, "check_unavailable", "核对飞书群成员资格失败：渠道网关返回了无法解析的响应"
+        return False, "check_unavailable", "核对飞书群成员失败：消息服务返回异常，请稍后重试。"
     if data["is_member"]:
         return True, "member", None
     return False, "not_member", "你不是该飞书群成员，无法将其设为报告发送对象"

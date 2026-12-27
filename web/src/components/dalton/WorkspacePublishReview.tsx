@@ -931,7 +931,7 @@ export function WorkspacePublishReview({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-9 md:h-6 px-2 text-xs"
               onClick={() => void identity.revalidate()}
             >
               {t('common.retry')}
@@ -948,7 +948,7 @@ export function WorkspacePublishReview({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-9 md:h-6 px-2 text-xs"
               onClick={() => {
                 if (existingSharedDocQuery.isError) void existingSharedDocQuery.refetch();
                 if (isHtmlPage && existingMonitorQuery.isError) void existingMonitorQuery.refetch();
@@ -1083,7 +1083,7 @@ export function WorkspacePublishReview({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7 gap-1.5 px-2.5 text-xs"
+                          className="h-9 md:h-7 gap-1.5 px-2.5 text-xs"
                           onClick={() => void downgradeToOwn()}
                           disabled={busy || isIdentityBlocked}
                         >

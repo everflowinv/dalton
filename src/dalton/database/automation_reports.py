@@ -535,7 +535,7 @@ def failure_alert_text(
                 except Exception:
                     # The alert must still go out; drop the unformattable error text.
                     fallback = ""
-                reason = f"飞书返回: {fallback}" if fallback else "飞书拒收（错误原文无法解析）"
+                reason = f"飞书返回: {fallback}" if fallback else "飞书拒收了这条消息（无法识别具体原因）"
         elif raw_error_message:
             try:
                 reason = sanitize_rejection_error_text(raw_error_message)
@@ -1091,6 +1091,7 @@ async def submit_automation_report(
                                     or identity.get("execution_id")
                                     or ""
                                 ).strip(),
+                                "profile_error": profile_err,
                                 "attempts": claimed_attempt,
                             }
                         return _error(action, "profile_invalid", "Automation metadata has no valid report profile.")

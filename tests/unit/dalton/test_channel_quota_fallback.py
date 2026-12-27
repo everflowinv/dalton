@@ -396,9 +396,9 @@ def test_format_channel_quota_fallback_notice_plain_text_with_and_without_reset(
     )
     assert notice.startswith("（注：")
     assert notice.endswith("）")
-    assert "订阅额度冷却中" in notice
+    assert "订阅额度已用完" in notice
     assert "预计 14:30 恢复" in notice
-    assert "代答" in notice
+    assert "回答" in notice
     # Strictly plain text — no Markdown markup
     for md_ch in ("*", "_", "`", "#", ">"):
         assert md_ch not in notice
@@ -410,9 +410,9 @@ def test_format_channel_quota_fallback_notice_plain_text_with_and_without_reset(
         reset_at=None,
         now=now,
     )
-    assert "订阅额度冷却中" in notice_no_reset
+    assert "订阅额度已用完" in notice_no_reset
     assert "预计" not in notice_no_reset
-    assert "代答" in notice_no_reset
+    assert "回答" in notice_no_reset
 
     # Deterministic standalone notice delivery key combines thread, turn, and fallback model
     key_b = uf.build_channel_fallback_notice_delivery_key(
@@ -588,8 +588,8 @@ async def test_pre_dispatch_channel_chat_switches_in_oauth_pool_with_first_line_
     assert rec["original_model"] == "claude-opus-5-5-oauth"
     assert rec["fallback_model"] == "gemini-4-hydrogen-high-oauth"
     assert rec["notice"].startswith("（注：")
-    assert "订阅额度冷却中" in rec["notice"]
-    assert "代答" in rec["notice"]
+    assert "订阅额度已用完" in rec["notice"]
+    assert "回答" in rec["notice"]
     for md_ch in ("*", "_", "`", "#", ">"):
         assert md_ch not in rec["notice"]
 
@@ -938,7 +938,7 @@ async def test_mid_turn_terminal_quota_refusal_switches_in_oauth_pool_and_stays_
     assert controller.active_record["fallback_model"] == "gemini-4-hydrogen-high-oauth"
     notice = controller.current_notice()
     assert notice is not None and notice.startswith("（注：")
-    assert "订阅额度冷却中" in notice and "代答" in notice
+    assert "订阅额度已用完" in notice and "回答" in notice
 
     # Second step in the same turn stays on active fallback candidate without re-hitting primary
     req2 = _FakeModelRequest(primary_client)
@@ -2785,7 +2785,7 @@ async def test_quota_429_without_reset_time_redis_roundtrip_pre_dispatch_omits_e
     assert cfg.llm.name == model_b
     assert len(records) == 1
     assert records[0]["reset_at"] is None
-    assert "订阅额度冷却中" in records[0]["notice"]
+    assert "订阅额度已用完" in records[0]["notice"]
     assert "预计" not in records[0]["notice"]
     assert "恢复" not in records[0]["notice"]
 
@@ -3789,7 +3789,7 @@ async def test_channel_notice_reformats_at_send_time_when_crossing_recovery_time
     notice_after = ctrl.current_notice() or ""
     assert "预计" not in notice_after
     assert "14:10" not in notice_after
-    assert "订阅额度冷却中" in notice_after
+    assert "订阅额度已用完" in notice_after
     assert uf._resolve_model_display_name("claude-opus-5-5-oauth") in notice_after
     assert uf._resolve_model_display_name("gemini-4-hydrogen-high-oauth") in notice_after
 
@@ -4133,11 +4133,11 @@ def test_legacy_fallback_record_without_notice_kind_falls_back_to_reason_inferen
         "notice": "stale",
     }
     rendered_quota_before = uf.format_channel_fallback_notice_from_record(legacy_quota, now=t_before) or ""
-    assert "订阅额度冷却中" in rendered_quota_before
+    assert "订阅额度已用完" in rendered_quota_before
     assert "预计 14:10 恢复" in rendered_quota_before
 
     rendered_quota_after = uf.format_channel_fallback_notice_from_record(legacy_quota, now=t_after) or ""
-    assert "订阅额度冷却中" in rendered_quota_after
+    assert "订阅额度已用完" in rendered_quota_after
     assert "预计" not in rendered_quota_after
     assert "14:10" not in rendered_quota_after
 
@@ -4239,5 +4239,5 @@ async def test_send_message_standalone_notice_retry_reformats_after_crossing_res
     assert "预计 14:10 恢复" in first_notice["text"]
     assert "预计" not in retry_notice["text"]
     assert "14:10" not in retry_notice["text"]
-    assert "订阅额度冷却中" in retry_notice["text"]
+    assert "订阅额度已用完" in retry_notice["text"]
     assert body_send["text"] == "正文"

@@ -15,7 +15,6 @@ from src.dalton.conversations.search import (
     compute_recency_decay,
     format_conversation_locator,
     hybrid_search_conversations,
-    rank_cards_in_memory,
     rrf_fuse_cards,
 )
 
@@ -26,7 +25,6 @@ __all__ = [
     "embed_texts",
     "format_conversation_locator",
     "hybrid_search_conversations",
-    "rank_cards_in_memory",
     "render_and_write_conversation_digests",
     "render_conversation_digest_md",
     "rrf_fuse_cards",

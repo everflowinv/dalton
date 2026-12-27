@@ -22,8 +22,8 @@
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-gfm-table": "2.0.0",
     "micromark-extension-gfm-table": "2.1.2",
-    "undici": "8.10.2",
-    "ws": "8.22.0"
+    "undici": "8.14.1",
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

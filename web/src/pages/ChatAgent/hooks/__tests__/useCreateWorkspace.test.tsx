@@ -168,7 +168,7 @@ describe('useCreateWorkspace', () => {
         data: {
           detail: {
             code: 'coverage_suggestion',
-            message: '「Nvidia」识别为公司（代码 NVDA）',
+            message: '「Nvidia」已识别为公司（代码 NVDA）',
             suggestion: {
               coverage_kind: 'company',
               ticker: 'NVDA',
@@ -179,7 +179,7 @@ describe('useCreateWorkspace', () => {
       },
     });
     expect(coverageSuggestionOf(suggestionRefusal)).toEqual({
-      message: '「Nvidia」识别为公司（代码 NVDA）',
+      message: '「Nvidia」已识别为公司（代码 NVDA）',
       suggestion: {
         coverage_kind: 'company',
         ticker: 'NVDA',

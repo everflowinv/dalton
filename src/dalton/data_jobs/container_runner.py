@@ -125,10 +125,6 @@ class DataTaskPathMap:
     def backend_run_artifacts_dir(self, run_id: str | UUID) -> Path:
         return self.backend_data_root / ".dalton-runs" / str(run_id)
 
-    def container_outbox_file(self, run_id: str | UUID) -> str:
-        """Persistent redacted outbox location on the data volume."""
-        return str(self.container_workspace_dir / ".dalton-runs" / str(run_id) / "outbox.json")
-
     def container_staging_outbox_file(self) -> str:
         """Unredacted child staging outbox path inside container-internal tmpfs."""
         return str(self.container_outbox_tmp_dir / "outbox.json")

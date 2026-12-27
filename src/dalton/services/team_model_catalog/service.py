@@ -66,7 +66,6 @@ from src.dalton.services.team_model_catalog.validation import (
     CatalogModelUpsertInput,
     CatalogRollbackInput,
     CatalogTestCallInput,
-    CuratedSetupUpdateInput,
     InlineProviderVariantUpdateInput,
     ModelRestoreInput,
     ModelRetireInput,
@@ -2838,65 +2837,6 @@ async def restore_catalog_model(
     await publish_catalog_changed(new_rev)
     await invalidate_catalog_redis_caches(actor_user_id=actor_user_id, compiled=compiled)
     return {"revision": new_rev, "model_key": key, "revision_record": saved["revision_record"]}
-
-
-# ---------------------------------------------------------------------------
-# Curated setup update
-# ---------------------------------------------------------------------------
-
-
-async def update_curated_setup(
-    *,
-    actor_user_id: str,
-    data: CuratedSetupUpdateInput,
-) -> dict[str, Any]:
-    async with get_db_connection() as conn:
-        async with conn.transaction():
-            await acquire_catalog_exclusive_lock(conn)
-            row = await get_catalog_row(conn=conn, for_update=True)
-            if row is None:
-                raise RuntimeError("dalton_team_model_catalog singleton row missing")
-            cur_rev = int(row["revision"])
-            if data.expected_revision is not None and cur_rev != int(data.expected_revision):
-                raise CatalogConflictError(
-                    "revision_conflict",
-                    f"Expected revision {data.expected_revision}, current is {cur_rev}.",
-                    extra={"expected_revision": data.expected_revision, "current_revision": cur_rev},
-                )
-            next_payload = copy.deepcopy(row["payload"])
-            next_payload["schema"] = CATALOG_SCHEMA
-            next_payload["curated_setup"] = (
-                [str(k).strip() for k in data.curated_setup if str(k).strip()]
-                if data.curated_setup is not None
-                else None
-            )
-            compiled = trial_compile_and_validate_catalog(
-                next_payload,
-                revision=cur_rev + 1,
-                legacy_sync_import_status=row["legacy_sync_import_status"],
-                last_known_legacy_retired=row["last_known_legacy_retired"],
-            )
-            saved = await save_catalog_revision(
-                conn,
-                expected_revision=cur_rev,
-                action="update_curated",
-                target_keys=list(next_payload.get("curated_setup") or []),
-                payload=next_payload,
-                diff_summary={"curated_setup": next_payload["curated_setup"]},
-                side_effects=[],
-                actor_user_id=actor_user_id,
-                comment=data.comment,
-            )
-
-    new_rev = int(saved["catalog"]["revision"])
-    cache_compiled_catalog(compiled)
-    await publish_catalog_changed(new_rev)
-    await invalidate_catalog_redis_caches(actor_user_id=actor_user_id, compiled=compiled)
-    return {
-        "revision": new_rev,
-        **derive_curated_setup_for_catalog(compiled),
-        "revision_record": saved["revision_record"],
-    }
 
 
 # ---------------------------------------------------------------------------

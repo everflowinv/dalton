@@ -358,7 +358,7 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
         assert "oauth_active:holder-1" in fake_redis.deleted_keys
         event_mock.assert_called_once()
         event_detail = event_mock.call_args.kwargs["detail"]
-        assert event_detail["summary"] == "上游因违反服务条款停用该账号服务（HTTP 403）"
+        assert event_detail["summary"] == "模型服务商因条款限制停用了该账号（HTTP 403）"
 
         sql, params = executed[-1]
         assert "UPDATE user_oauth_tokens" in sql
@@ -714,8 +714,8 @@ async def test_alert_body_uses_fixed_copy_without_upstream_raw_text_or_credentia
     assert "Muse Code（muse-oauth）" in detail
     assert "muse-spark-1.3" in detail
     assert "client_attestation_denied" in detail
-    assert "上游拒绝当前客户端凭据校验（HTTP 403）" in detail
-    assert "处置：" in detail
+    assert "模型服务商拒绝了当前的账号授权（HTTP 403）" in detail
+    assert "处理方式：" in detail
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,7 @@ unit's rows wholesale with what the new document says, and never merges.
 
 Read helpers come in two shapes: cursor-taking ones (the board already holds a
 connection and a fake-friendly cursor in tests) and connection-opening ones
-(``verify`` / ``rebuild``) for operators.
+(``rebuild``) for operators.
 """
 
 from __future__ import annotations
@@ -251,92 +251,6 @@ async def list_members_for_company(
             return [dict(r) for r in await cur.fetchall()]
 
 
-async def _sector_docs_with_units() -> list[dict[str, Any]]:
-    """Active sector units with a workspace binding, joined to their latest valid sector doc."""
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT u.unit_id::text AS unit_id, u.workspace_id::text AS workspace_id,
-                       kv.version_no, kv.content
-                FROM dalton_coverage_units u
-                JOIN LATERAL (
-                    SELECT version_no, content
-                    FROM dalton_knowledge_versions
-                    WHERE workspace_id = u.workspace_id
-                      AND doc_key = 'sector'
-                      AND schema_valid = TRUE
-                    ORDER BY version_no DESC
-                    LIMIT 1
-                ) kv ON TRUE
-                WHERE u.status = 'active' AND u.kind = 'sector'
-                    AND u.workspace_id IS NOT NULL
-                """
-            )
-            return [dict(r) for r in await cur.fetchall()]
-
-
-def _row_key(row: dict[str, Any]) -> tuple[Any, ...]:
-    return (
-        str(row.get("member_id")),
-        str(row.get("member_name")),
-        str(row.get("ticker") or ""),
-        str(row.get("company_unit_id") or ""),
-        bool(row.get("workspace_created")),
-        str(row.get("scope") or ""),
-        str(row.get("reason") or ""),
-        str(row.get("valid_until") or ""),
-    )
-
-
-async def verify_sector_members_projection(
-    *,
-    conn: Any = None,
-) -> dict[str, Any]:
-    """READ-ONLY check: does the projection match what the sector documents say?
-
-    Returns ``{ok, checked_units, drifts}`` where each drift names the unit and
-    the member rows present on exactly one side. Drift can only come from a
-    database restored without a matching document history, or a write that
-    bypassed the knowledge pipeline; the cure is
-    :func:`rebuild_sector_members_projection` (or simply the sector's next
-    document write, which resyncs in its transaction).
-    """
-    docs: list[dict[str, Any]] = []
-    try:
-        docs = await _sector_docs_with_units()
-    except pg_errors.UndefinedTable:
-        return {"ok": True, "checked_units": 0, "drifts": [], "note": "table missing"}
-    drifts: list[dict[str, Any]] = []
-    async with get_db_connection(conn) as c:
-        async with c.cursor(row_factory=dict_row) as cur:
-            for doc in docs:
-                expected = {
-                    r["member_id"]: r for r in expected_member_rows(doc.get("content"))
-                }
-                actual_rows = await fetch_members_for_sectors(cur, [str(doc["unit_id"])])
-                actual = {r["member_id"]: r for r in actual_rows}
-                for mid, row in expected.items():
-                    if mid not in actual:
-                        drifts.append(
-                            {"sector_unit_id": doc["unit_id"], "member_id": mid, "side": "document_only"}
-                        )
-                    elif _row_key(row) != _row_key(actual[mid]):
-                        drifts.append(
-                            {"sector_unit_id": doc["unit_id"], "member_id": mid, "side": "content_mismatch"}
-                        )
-                for mid in actual:
-                    if mid not in expected:
-                        drifts.append(
-                            {"sector_unit_id": doc["unit_id"], "member_id": mid, "side": "projection_only"}
-                        )
-    return {
-        "ok": not drifts,
-        "checked_units": len(docs),
-        "drifts": drifts,
-    }
-
-
 async def rebuild_sector_members_projection(
     *,
     conn: Any = None,
@@ -345,7 +259,7 @@ async def rebuild_sector_members_projection(
 
     Not called from any production flow — the transactional sync keeps the
     table current; this exists for the d025 cutover (documents written under
-    P1 predate the table) and for restoring after a ``verify`` reports drift.
+    P1 predate the table) and for restoring after drift is detected.
 
     Each unit is rebuilt under the SAME advisory lock and transaction shape
     as ``insert_version`` (codex r1 #8): lock taken first, the latest valid

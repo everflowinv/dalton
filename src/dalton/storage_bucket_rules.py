@@ -482,32 +482,6 @@ def _merge_lifecycle_rules_detailed(
     return [*preserved, *managed], preserved, removed_secondary_uploads, replaced_equivalent
 
 
-def merge_lifecycle_rules(
-    existing_rules: Sequence[dict[str, Any]],
-    *,
-    role: str,
-    key_prefix: str = "",
-    uploads_expire_days: int = 2,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """Merge managed rules with existing rules, preserving unmanaged rule IDs.
-
-    On ``secondary``, unmanaged rules equivalent to
-    ``dalton-transcription-audio-expire`` (same prefix and expiration days) are
-    replaced by the managed rule; all other unmanaged rules are preserved.
-
-    Returns ``(merged_rules, preserved_other_rules, removed_secondary_uploads_rule)``.
-    """
-    merged, preserved, removed_secondary_uploads, _replaced = (
-        _merge_lifecycle_rules_detailed(
-            existing_rules,
-            role=role,
-            key_prefix=key_prefix,
-            uploads_expire_days=uploads_expire_days,
-        )
-    )
-    return merged, preserved, removed_secondary_uploads
-
-
 def verify_lifecycle_rules(
     actual_rules: Sequence[dict[str, Any]],
     *,

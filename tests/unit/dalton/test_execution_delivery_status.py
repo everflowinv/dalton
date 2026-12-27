@@ -152,7 +152,7 @@ def test_summarize_delivery_all_failed_card_limit_30kb() -> None:
     assert summary["sent_count"] == 0
     assert summary["failed_count"] == 1
     assert summary["failure_code"] == "card_limit_exceeded"
-    assert summary["failure_reason"] == "卡片超过 30 KB 上限"
+    assert summary["failure_reason"] == "卡片内容过长，超过 30 KB 上限"
     assert (
         eds.humanize_delivery_error(
             summary["failure_code"], summary["failure_reason"], lang="en"
@@ -193,7 +193,7 @@ def test_summarize_delivery_partial_failed() -> None:
     assert summary["failed_count"] == 1
     assert summary["retrying_count"] == 0
     assert summary["failure_code"] == "card_limit_exceeded"
-    assert summary["failure_reason"] == "卡片超过 30 KB 上限"
+    assert summary["failure_reason"] == "卡片内容过长，超过 30 KB 上限"
 
 
 def test_summarize_delivery_retrying() -> None:
@@ -399,7 +399,7 @@ async def test_enrich_executions_batch_covers_five_states(
     assert executions[0]["delivery_summary"]["status"] == "delivered"
     assert executions[1]["delivery_summary"]["status"] == "failed"
     assert executions[1]["delivery_summary"]["failure_code"] == "card_limit_exceeded"
-    assert executions[1]["delivery_summary"]["failure_reason"] == "卡片超过 30 KB 上限"
+    assert executions[1]["delivery_summary"]["failure_reason"] == "卡片内容过长，超过 30 KB 上限"
     assert executions[2]["delivery_summary"]["status"] == "partial_failed"
     assert executions[2]["delivery_summary"]["sent_count"] == 1
     assert executions[2]["delivery_summary"]["failed_count"] == 1
@@ -434,7 +434,7 @@ def test_cos_activity_renders_all_five_delivery_states() -> None:
                 "failed_count": 1,
                 "retrying_count": 0,
                 "failure_code": "card_limit_exceeded",
-                "failure_reason": "卡片超过 30 KB 上限",
+                "failure_reason": "卡片内容过长，超过 30 KB 上限",
             },
         },
         {
@@ -449,7 +449,7 @@ def test_cos_activity_renders_all_five_delivery_states() -> None:
                 "failed_count": 1,
                 "retrying_count": 0,
                 "failure_code": "target_failed",
-                "failure_reason": "目标通道投递失败",
+                "failure_reason": "接收渠道发送失败",
             },
         },
         {
@@ -563,11 +563,11 @@ def test_system_jobs_summarize_last_execution_five_states() -> None:
                 "failed_count": 1,
                 "retrying_count": 0,
                 "failure_code": "card_limit_exceeded",
-                "failure_reason": "卡片超过 30 KB 上限",
+                "failure_reason": "卡片内容过长，超过 30 KB 上限",
             },
         }
     )
-    assert failed == "已完成 · 投递失败（卡片超过 30 KB 上限）"
+    assert failed == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
 
     _, partial = system_jobs._summarize_last_execution(
         {
@@ -579,16 +579,16 @@ def test_system_jobs_summarize_last_execution_five_states() -> None:
                 "failed_count": 1,
                 "retrying_count": 0,
                 "failure_code": "target_failed",
-                "failure_reason": "目标通道投递失败",
+                "failure_reason": "接收渠道发送失败",
             },
         }
     )
-    assert partial == "已完成 · 部分投递失败（1/2：目标通道投递失败）"
+    assert partial == "已完成 · 部分发送失败（1/2：接收渠道发送失败）"
 
     _, retrying = system_jobs._summarize_last_execution(
         {**base, "delivery_summary": {"status": "retrying", "total_targets": 1, "sent_count": 0, "failed_count": 0, "retrying_count": 1}}
     )
-    assert retrying == "任务已完成，系统正在重试投递"
+    assert retrying == "任务已完成，正在重试发送"
 
     _, no_delivery = system_jobs._summarize_last_execution({**base, "delivery_summary": None})
     assert no_delivery == "市场晚报摘要"
@@ -722,7 +722,7 @@ async def test_runs_page_enriches_delivery_summary_without_changing_status(
     assert run.delivery_summary is not None
     assert run.delivery_summary.status == "failed"
     assert run.delivery_summary.failure_code == "card_limit_exceeded"
-    assert run.delivery_summary.failure_reason == "卡片超过 30 KB 上限"
+    assert run.delivery_summary.failure_reason == "卡片内容过长，超过 30 KB 上限"
 
 
 # ---------------------------------------------------------------------------
@@ -779,7 +779,7 @@ def test_expired_notify_row_past_24h_retry_window_is_terminal_failed() -> None:
     assert expired_uncertain is not None
     assert expired_uncertain["status"] == "failed"
     assert expired_uncertain["failure_code"] == "delivery_uncertain"
-    assert expired_uncertain["failure_reason"] == "投递状态未确认"
+    assert expired_uncertain["failure_reason"] == "发送结果尚未确认"
     assert (
         eds.humanize_delivery_error(
             expired_uncertain["failure_code"],
@@ -873,7 +873,7 @@ async def test_same_channel_multi_target_does_not_leak_channel_error_across_targ
     assert by_target["feishu:user:ou_retry_user"]["error_code"] is None
     assert by_target["feishu:chat:oc_large_group"]["status"] == "failed"
     assert by_target["feishu:chat:oc_large_group"]["error_code"] == "card_limit_exceeded"
-    assert by_target["feishu:chat:oc_large_group"]["error_message"] == "卡片超过 30 KB 上限"
+    assert by_target["feishu:chat:oc_large_group"]["error_message"] == "卡片内容过长，超过 30 KB 上限"
 
 
 @pytest.mark.asyncio
@@ -960,13 +960,13 @@ async def test_script_notify_status_fallback_without_target_rows(
 
     assert runs[0]["delivery_summary"] is not None
     assert runs[0]["delivery_summary"]["status"] == "retrying"
-    assert eds.format_execution_delivery_note(runs[0], lang="zh") == "任务已完成，等待首次发送"
+    assert eds.format_execution_delivery_note(runs[0], lang="zh") == "任务已完成，等待发送"
     assert eds.format_execution_delivery_note(runs[0], lang="en") == "finished · pending first send"
 
     assert runs[1]["delivery_summary"] is not None
     assert runs[1]["delivery_summary"]["status"] == "failed"
     assert runs[1]["delivery_summary"]["failure_code"] == "delivery_failed"
-    assert eds.format_execution_delivery_note(runs[1], lang="zh") == "已完成 · 投递失败（目标通道投递失败）"
+    assert eds.format_execution_delivery_note(runs[1], lang="zh") == "已完成 · 发送失败（接收渠道发送失败）"
 
     assert runs[2]["delivery_summary"] is None
     assert eds.format_execution_delivery_note(runs[2], lang="zh") is None
@@ -1079,7 +1079,7 @@ async def test_system_jobs_data_task_and_cross_owner_sector_batch_enrichment(
     await eds.enrich_executions_with_delivery_summary([failed_data_run])
     _, label_failed, raw_st = system_jobs._summarize_data_task_run(failed_data_run)
     assert raw_st == "succeeded"
-    assert label_failed == "已完成 · 投递失败（目标通道投递失败）"
+    assert label_failed == "已完成 · 发送失败（接收渠道发送失败）"
 
     pending_data_run = {
         "run_id": str(uuid4()),
@@ -1089,7 +1089,7 @@ async def test_system_jobs_data_task_and_cross_owner_sector_batch_enrichment(
     }
     await eds.enrich_executions_with_delivery_summary([pending_data_run])
     _, label_pending, _ = system_jobs._summarize_data_task_run(pending_data_run)
-    assert label_pending == "任务已完成，等待首次发送"
+    assert label_pending == "任务已完成，等待发送"
 
     # 2. list_system_jobs batch-enriches cross-owner sector units (single batch call for foreign owners)
     exec_s1 = str(uuid4())
@@ -1234,8 +1234,8 @@ async def test_system_jobs_data_task_and_cross_owner_sector_batch_enrichment(
 
     result = await system_jobs.list_system_jobs("pm-user")
     sector_by_key = {item["key"]: item for item in result["groups"]["sector"]}
-    assert sector_by_key["sector:semi"]["last_result"] == "已完成 · 投递失败（卡片超过 30 KB 上限）"
-    assert sector_by_key["sector:ai"]["last_result"] == "任务已完成，系统正在重试投递"
+    assert sector_by_key["sector:semi"]["last_result"] == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
+    assert sector_by_key["sector:ai"]["last_result"] == "任务已完成，正在重试发送"
     # 1 call for caller's own rows + 1 single batch call for BOTH foreign owners (no N+1)
     assert len(enrich_calls) == 2
     assert enrich_calls[1] == 2
@@ -1261,7 +1261,7 @@ def test_activity_strips_synced_undelivered_excerpt_suffix() -> None:
                     "failed_count": 1,
                     "retrying_count": 0,
                     "failure_code": "card_limit_exceeded",
-                    "failure_reason": "卡片超过 30 KB 上限",
+                    "failure_reason": "卡片内容过长，超过 30 KB 上限",
                 },
             }
         ],
@@ -1308,7 +1308,7 @@ def test_reconcile_only_uncertain_pending_shows_unconfirmed_and_updates_on_recei
     assert uncertain_third["retrying_count"] == 0
     assert uncertain_third["failed_count"] == 1
     assert uncertain_third["failure_code"] == "delivery_uncertain"
-    assert uncertain_third["failure_reason"] == "投递状态未确认"
+    assert uncertain_third["failure_reason"] == "发送结果尚未确认"
     assert (
         eds.format_execution_delivery_note(
             {"status": "completed", "delivery_summary": uncertain_third}, lang="zh"
@@ -1366,7 +1366,7 @@ def test_reconcile_only_uncertain_pending_shows_unconfirmed_and_updates_on_recei
         assert summary is not None
         assert summary["status"] == "failed"
         assert summary["retrying_count"] == 0
-        assert summary["failure_reason"] == "投递状态未确认"
+        assert summary["failure_reason"] == "发送结果尚未确认"
 
     # Queued report (attempt 0, no error) is still eligible to send -> retrying.
     queued_report = eds.summarize_execution_delivery(
@@ -1859,7 +1859,7 @@ def test_claim_cap_exhausted_pending_immediately_unconfirmed_without_waiting_10m
     assert capped_pending["retrying_count"] == 0
     assert capped_pending["failed_count"] == 1
     assert capped_pending["failure_code"] == "delivery_uncertain"
-    assert capped_pending["failure_reason"] == "投递状态未确认"
+    assert capped_pending["failure_reason"] == "发送结果尚未确认"
 
     # Control: attempt_count=2 freshly claimed (<10m) can still finish or be reclaimed -> retrying.
     mid_flight = eds.summarize_execution_delivery(
@@ -2051,7 +2051,7 @@ def test_attempts_exhausted_failed_row_sets_awaiting_receipt_and_delivered_strip
         eds.format_execution_delivery_note(
             {"status": "completed", "delivery_summary": mixed_receipt_and_failed}, lang="zh"
         )
-        == "任务已完成，仍有目标等待送达确认；另有 1 个目标已确认投递失败（卡片超过 30 KB 上限）"
+        == "任务已完成，仍有目标等待送达确认；另有 1 个目标发送失败（卡片内容过长，超过 30 KB 上限）"
     )
     assert (
         eds.format_execution_delivery_note(
@@ -2084,7 +2084,7 @@ def test_attempts_exhausted_failed_row_sets_awaiting_receipt_and_delivered_strip
         eds.format_execution_delivery_note(
             {"status": "completed", "delivery_summary": first_send_row}, lang="zh"
         )
-        == "任务已完成，等待首次发送"
+        == "任务已完成，等待发送"
     )
     assert (
         eds.format_execution_delivery_note(
@@ -2116,7 +2116,7 @@ def test_attempts_exhausted_failed_row_sets_awaiting_receipt_and_delivered_strip
         eds.format_execution_delivery_note(
             {"status": "completed", "delivery_summary": active_retry_row}, lang="zh"
         )
-        == "任务已完成，系统正在重试投递"
+        == "任务已完成，正在重试发送"
     )
     assert (
         eds.format_execution_delivery_note(
@@ -2295,7 +2295,7 @@ async def test_system_jobs_toggle_home_sector_and_single_sector_status_enrich_de
         force=False,
         respect_user_pause=True,
     )
-    assert paused_res["job"]["last_result"] == "已完成 · 投递失败（卡片超过 30 KB 上限）"
+    assert paused_res["job"]["last_result"] == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
 
     enabled_res = await system_jobs.toggle_system_job(
         "pm-user",
@@ -2303,7 +2303,7 @@ async def test_system_jobs_toggle_home_sector_and_single_sector_status_enrich_de
         enabled=True,
         force=True,
     )
-    assert enabled_res["job"]["last_result"] == "已完成 · 投递失败（卡片超过 30 KB 上限）"
+    assert enabled_res["job"]["last_result"] == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
 
     # 2. toggle_system_job(sector) enriches rows_after before building entry
     sector_unit = {
@@ -2362,7 +2362,7 @@ async def test_system_jobs_toggle_home_sector_and_single_sector_status_enrich_de
         "sector:semi",
         enabled=True,
     )
-    assert sector_toggle_res["job"]["last_result"] == "已完成 · 投递失败（卡片超过 30 KB 上限）"
+    assert sector_toggle_res["job"]["last_result"] == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
 
     # 3. get_system_job_status("pm-user", "sector:semi") resolves lead analyst-a and enriches their rows
     resolve_mock = create_autospec(orig_resolve_sector, return_value=sector_unit)
@@ -2390,7 +2390,7 @@ async def test_system_jobs_toggle_home_sector_and_single_sector_status_enrich_de
     monkeypatch.setattr(system_jobs, "get_tracking_status", tracking_mock)
 
     single_res = await system_jobs.get_system_job_status("pm-user", "sector:semi")
-    assert single_res["job"]["last_result"] == "已完成 · 投递失败（卡片超过 30 KB 上限）"
+    assert single_res["job"]["last_result"] == "已完成 · 发送失败（卡片内容过长，超过 30 KB 上限）"
     resolve_mock.assert_awaited_once_with("pm-user", "semi", include_all_for_pm=True)
     tracking_mock.assert_awaited_once_with("analyst-a", ws_sector, viewer_user_id="pm-user")
 
@@ -2404,7 +2404,7 @@ def test_gateway_retry_without_attempt_count_reads_as_retrying_not_first_send() 
         "targets": [{"channel": "feishu", "status": "retrying"}],
     }
     run = {"status": "completed", "delivery_summary": summary}
-    assert eds.format_execution_delivery_note(run, lang="zh") == "任务已完成，系统正在重试投递"
+    assert eds.format_execution_delivery_note(run, lang="zh") == "任务已完成，正在重试发送"
     assert eds.format_execution_delivery_note(run, lang="en") == "finished · retrying delivery"
 
 
@@ -2418,7 +2418,7 @@ def test_one_target_sent_and_one_pending_reads_as_retrying_not_first_send() -> N
         ],
     }
     run = {"status": "completed", "delivery_summary": summary}
-    assert eds.format_execution_delivery_note(run, lang="zh") == "任务已完成，系统正在重试投递"
+    assert eds.format_execution_delivery_note(run, lang="zh") == "任务已完成，正在重试发送"
 
 
 def test_delivery_target_model_keeps_awaiting_receipt() -> None:

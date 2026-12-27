@@ -518,10 +518,6 @@ def _resolve_alphaengine_entry() -> str:
     return "unavailable"
 
 
-def _is_batch4_alphaengine_active() -> bool:
-    return _resolve_alphaengine_entry() == "dedicated"
-
-
 def _build_get_document_plan(entry: str | None = None) -> dict[str, Any]:
     sample_params = {
         "doc_id": "290001790954279_inst_134249",

@@ -12,6 +12,9 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   // DALTON-HOOK(external-share-guard): disable confirm action when parent permission check is confirming or locked
   confirmDisabled?: boolean;
+  // DALTON-HOOK(watchlist-confirm): forward closeDisabled to DialogContent/cancel and let callers override focus return
+  closeDisabled?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
   /** The button that answers no; Cancel unless the question names what staying does. */
   cancelLabel?: string;
   onConfirm?: () => void | Promise<void>;
@@ -27,7 +30,8 @@ interface ConfirmDialogProps {
  * Reusable confirmation dialog. Uses color tokens only.
  */
 // DALTON-HOOK(external-share-guard): disable confirm action when parent permission check is confirming or locked
-function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confirmDisabled = false, onConfirm, onOpenChange, focusConfirm = false, surface = 'elevated' }: ConfirmDialogProps) {
+// DALTON-HOOK(watchlist-confirm): accept closeDisabled and onCloseAutoFocus
+function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confirmDisabled = false, closeDisabled = false, onCloseAutoFocus, onConfirm, onOpenChange, focusConfirm = false, surface = 'elevated' }: ConfirmDialogProps) {
   const { t } = useTranslation();
   const confirmRef = React.useRef<HTMLButtonElement>(null);
   // Radix hands focus back to a Dialog.Trigger, and this dialog opens from
@@ -42,6 +46,7 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        closeDisabled={closeDisabled} // DALTON-HOOK(watchlist-confirm)
         className={cn('sm:max-w-sm border', surface === 'page' && 'dash-form')}
         style={surface === 'page' ? undefined : { backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))', borderColor: 'var(--color-shell-edge, var(--color-border-elevated))' }}
         onOpenAutoFocus={(e) => {
@@ -51,6 +56,7 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
           confirmRef.current?.focus();
         }}
         onCloseAutoFocus={(e) => {
+          if (onCloseAutoFocus) return onCloseAutoFocus(e); // DALTON-HOOK(watchlist-confirm)
           // After a click DialogContent keeps focus off, as for every overlay.
           if (lastInputWasPointer()) return;
           e.preventDefault();
@@ -66,8 +72,9 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
         <DialogFooter className="gap-2 pt-4">
           <button
             type="button"
-            onClick={() => onOpenChange?.(false)}
-            className="px-3 py-1.5 rounded text-sm border hover:bg-(--color-border-muted)"
+            disabled={Boolean(closeDisabled)} // DALTON-HOOK(watchlist-confirm)
+            onClick={() => !closeDisabled && onOpenChange?.(false)}
+            className="px-3 py-1.5 rounded text-sm border hover:bg-(--color-border-muted) disabled:opacity-50 disabled:pointer-events-none"
             style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-default)' }}
           >
             {cancelLabel || t('common.cancel')}

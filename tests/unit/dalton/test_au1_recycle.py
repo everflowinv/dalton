@@ -1039,7 +1039,7 @@ async def test_rollback_clears_deleted_pinned_thread_and_explains(
     assert result.conversation_thread_id is None
     assert result.thread_strategy == "continue"
     assert result.rollback_warning
-    assert "固定线程" in result.rollback_warning
+    assert "原绑定的对话已删除" in result.rollback_warning
     assert "rollback_warning" in result.model_dump()
     assert get_meta_mock.await_count == 1
     assert get_meta_mock.await_args.args == (_PIN_THREAD_ID,)

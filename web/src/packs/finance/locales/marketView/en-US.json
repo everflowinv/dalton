@@ -663,6 +663,8 @@
       "maxSymbolsTooltip": "Too many symbols to evaluate at once; narrow your filter and try again",
       "errorTooltip": "Custom column temporarily unavailable",
       "deleteAria": "Delete custom column {{label}}",
+      "deleteConfirmTitle": "Delete custom column",
+      "deleteConfirmMessage": "Delete custom column \"{{label}}\"? It will also be removed from any preset that uses it.",
       "createdToast": "Added custom column \"{{label}}\"",
       "deletedToast": "Deleted custom column \"{{label}}\"",
       "errors": {
@@ -689,6 +691,8 @@
       "saveNew": "Save new",
       "updateCurrent": "Update active",
       "deleteAria": "Delete preset {{name}}",
+      "deleteConfirmTitle": "Delete preset",
+      "deleteConfirmMessage": "Delete preset \"{{name}}\"? You will need to recreate it to use it again.",
       "savedToast": "Saved preset \"{{name}}\"",
       "updatedToast": "Updated preset \"{{name}}\"",
       "deletedToast": "Deleted preset \"{{name}}\"",

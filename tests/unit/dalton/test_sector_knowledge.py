@@ -843,7 +843,7 @@ async def test_company_rendering_unchanged_with_residual_sector_row(
 ) -> None:
     """codex r1 #3：开关关闭（公司 profile）时，库里残留的 sector 行不得改变公司渲染。"""
     monkeypatch.setenv("DALTON_CAP_COLLEAGUE_SHARING", "false")
-    # 残留 sector 行：行业单元曾绑定此工作区后归档/开关关闭。
+    # 残留 sector 行：行业曾绑定此工作区后归档/开关关闭。
     knowledge_store["sector"] = [
         {
             "knowledge_version_id": "kv-sector-residual",

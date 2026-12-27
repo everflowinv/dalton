@@ -212,14 +212,6 @@ class ModelRestoreInput(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
 
 
-class CuratedSetupUpdateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    curated_setup: list[str] | None
-    expected_revision: int | None = None
-    comment: str | None = Field(default=None, max_length=500)
-
-
 class RollbackVariantCredentialInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -396,25 +388,6 @@ def validate_provider_variant_input(
             f"Creating catalog provider variant {slug!r} requires a dedicated api_key.",
         )
     return cleaned_url, canonical_bound
-
-
-def _pricing_card_has_nonzero_rate(card: Mapping[str, Any]) -> bool:
-    for field_name in ("input", "output", "cached_input", "cache_read", "cache_5m", "cache_1h"):
-        val = card.get(field_name)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and float(val) > 0.0:
-            return True
-    for tiers_key in ("input_tiers", "output_tiers"):
-        tiers = card.get(tiers_key)
-        if not isinstance(tiers, list):
-            continue
-        for tier in tiers:
-            if not isinstance(tier, Mapping):
-                continue
-            for tf in ("rate", "cached_input", "cache_read"):
-                val = tier.get(tf)
-                if isinstance(val, (int, float)) and not isinstance(val, bool) and float(val) > 0.0:
-                    return True
-    return False
 
 
 def validate_model_fields(

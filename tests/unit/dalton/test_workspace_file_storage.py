@@ -45,7 +45,6 @@ from src.dalton import wsfiles_backfill as bf_mod
 from src.dalton.streaming_redactor import (
     MAX_TOKEN_PREFIX_DIGITS,
     StreamingSecretRedactor,
-    redact_stream,
 )
 from src.dalton.workspace_file_stream import (
     StoredStreamSizeMismatchError,
@@ -95,11 +94,6 @@ async def _collect_stream(body_iter) -> bytes:
     async for chunk in body_iter:
         parts.append(chunk)
     return b"".join(parts)
-
-
-async def _aiter_chunks(chunks: list[bytes]):
-    for ch in chunks:
-        yield ch
 
 
 def _load_backfill_script():
@@ -168,13 +162,9 @@ async def test_streaming_redactor_utf8_non_ascii_secret_across_8mib_boundary():
         stream_r = StreamingSecretRedactor(vault_secrets=None)
         chunks = [payload[:eight_mib], payload[eight_mib:]]
         out_feed = stream_r.feed(chunks[0]) + stream_r.feed(chunks[1]) + stream_r.flush()
-        out_async = await _collect_stream(
-            redact_stream(_aiter_chunks(chunks), vault_secrets=None)
-        )
 
     expected = redactor.redact_bytes(payload)
     assert out_feed == expected
-    assert out_async == expected
     assert secret_bytes not in out_feed
     assert b"[REDACTED:GLOBAL_CN]" in out_feed
 
@@ -244,7 +234,8 @@ async def test_streaming_redactor_unbounded_16kib_tokens_and_prefix_boundaries()
     ]
 
     with _patch_get_redactor(redactor):
-        out = await _collect_stream(redact_stream(_aiter_chunks(chunks)))
+        sr = StreamingSecretRedactor()
+        out = b"".join(sr.feed(c) for c in chunks) + sr.flush()
 
     assert out == (
         b"start [REDACTED:SANDBOX_TOKEN] mid [REDACTED:CLAUDE_SETUP_TOKEN] "

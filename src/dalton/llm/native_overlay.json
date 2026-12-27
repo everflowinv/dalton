@@ -1254,10 +1254,10 @@
     },
     "gpt-6.3-astra": {
       "visible": false,
-      "plain_language": 3
+      "plain_language": 4
     },
     "gpt-6.3-astra-oauth": {
-      "plain_language": 3
+      "plain_language": 4
     },
     "gpt-6.2-sol": {
       "intelligence": 4,

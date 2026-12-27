@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useImperativeHandle, useMemo } from 'react'; // DALTON-HOOK(composer-drafts): useLayoutEffect keeps the failure-restore trampoline current
+import React, { useState, useRef, useEffect, useCallback, useId, useImperativeHandle, useMemo } from 'react';
+import { useLayoutEffect } from 'react'; // DALTON-HOOK(composer-drafts): keeps the failure-restore trampoline current
 import { flushSync } from 'react-dom';
 import { Plus, ChartCandlestick } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -24,8 +25,9 @@ import { cn } from '@/lib/utils';
 import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
-// DALTON-HOOK(composer-drafts): QuoteMention and sameMention restore a draft's quotes beside the given-back text
-import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, QuoteMention, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+// DALTON-HOOK(composer-drafts): QuoteMention restores a draft's quotes beside the given-back text
+import type { QuoteMention } from './chat-input.types';
 import { isLargePaste, MAX_FILES, sameMention, sideChatPrompt, withGivenBack } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
 import { isCodexModel, offersPersistent, persistentClosed } from '@/lib/modelTuning';

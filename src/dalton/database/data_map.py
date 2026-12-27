@@ -75,34 +75,6 @@ def _normalize_status(status: Any) -> str:
     return val if val in VALID_HEALTH_STATUSES else "unprobed"
 
 
-async def upsert_source_health(
-    source_id: str,
-    *,
-    category: str = "",
-    status: str = "unprobed",
-    latency_ms: int | None = None,
-    latest_date: str | None = None,
-    error_type: str | None = None,
-    detail: Mapping[str, Any] | None = None,
-    conn: Any = None,
-) -> None:
-    """Insert or update a single data source health row in `dalton_data_source_health`."""
-    await upsert_source_health_batch(
-        [
-            {
-                "source_id": source_id,
-                "category": category,
-                "status": status,
-                "latency_ms": latency_ms,
-                "latest_date": latest_date,
-                "error_type": error_type,
-                "detail": dict(detail or {}),
-            }
-        ],
-        conn=conn,
-    )
-
-
 async def upsert_source_health_batch(
     records: Sequence[Mapping[str, Any]],
     *,

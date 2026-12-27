@@ -784,33 +784,30 @@ class WatchlistMutationService:
             if act == "add_group":
                 card_title = f"确认添加规则组「{resolved_group_label}」"
                 card_description = (
-                    f"将规则组「{resolved_group_label}」解析出的 {len(norm_tickers)} 只标的加入个人观察名单"
+                    f"将规则组「{resolved_group_label}」解析出的 {len(norm_tickers)} 只标的加入个人关注列表"
                     f"（默认分档：{tier_lbl}）。"
                 )
             else:
-                card_title = f"确认批量添加 {len(norm_tickers)} 只标的到观察名单"
+                card_title = f"确认批量添加 {len(norm_tickers)} 只标的到关注列表"
                 card_description = (
-                    f"将 {len(norm_tickers)} 只标的加入个人观察名单（分档：{tier_lbl}）。"
+                    f"将 {len(norm_tickers)} 只标的加入个人关注列表（分档：{tier_lbl}）。"
                 )
         elif confirm_action_type == "watchlist_set_tier":
             tier_lbl = TIER_DISPLAY_ZH.get(target_tier or "watch", target_tier or "watch")
             card_title = f"确认调整 {len(norm_tickers)} 只标的至 {tier_lbl}"
             card_description = (
-                f"调整 {', '.join(norm_tickers[:5])}{' 等' if len(norm_tickers) > 5 else ''} 至 {tier_lbl}，"
-                f"影响 {len(affected_workspaces)} 个已有研究工作区的受管任务。"
+                f"将 {', '.join(norm_tickers[:5])}{' 等' if len(norm_tickers) > 5 else ''} 调整为 {tier_lbl}，会影响 {len(affected_workspaces)} 个已有工作区的自动跟踪任务。"
             )
         elif confirm_action_type == "watchlist_remove":
             if act == "remove_group":
                 card_title = f"确认删除规则组「{resolved_group_label}」"
                 card_description = (
-                    f"删除规则组「{resolved_group_label}」并移除仅属于该组的 {len(norm_tickers)} 只标的；"
-                    "研究工作区与历史文档完整保留，关联受管定时任务及待执行财报任务同步暂停。"
+                    f"删除规则组「{resolved_group_label}」，并移除仅属于该组的 {len(norm_tickers)} 只标的。已有工作区和历史文档会完整保留，相关的自动跟踪和待执行财报任务会暂停。"
                 )
             else:
-                card_title = f"确认从观察名单移除 {len(norm_tickers)} 只标的"
+                card_title = f"确认从关注列表移除 {len(norm_tickers)} 只标的"
                 card_description = (
-                    f"移除 {', '.join(norm_tickers[:5])}{' 等' if len(norm_tickers) > 5 else ''}；"
-                    "研究工作区与历史文档完整保留，关联受管定时任务及待执行财报任务同步暂停。"
+                    f"移除 {', '.join(norm_tickers[:5])}{' 等' if len(norm_tickers) > 5 else ''}。已有工作区和历史文档会完整保留，相关的自动跟踪和待执行财报任务会暂停。"
                 )
         elif confirm_action_type == "watchlist_tier_policy":
             tier_lbl = TIER_DISPLAY_ZH.get(target_tier or "watch", target_tier or "watch")
@@ -818,14 +815,12 @@ class WatchlistMutationService:
             if act == "reset_tier_policy":
                 card_title = f"确认恢复 {tier_lbl} 默认监控策略"
                 card_description = (
-                    f"将 {tier_lbl} 监控策略恢复为默认值，"
-                    f"覆盖 {len(norm_tickers)} 家公司、影响 {len(affected_workspaces)} 个已有研究工作区的受管任务。"
+                    f"将 {tier_lbl} 监控策略恢复为默认设置，涉及 {len(norm_tickers)} 家公司，会影响 {len(affected_workspaces)} 个已有工作区的自动跟踪任务。"
                 )
             else:
                 card_title = f"确认修改 {tier_lbl} 监控策略"
                 card_description = (
-                    f"更新 {tier_lbl} 监控策略（变更 {changed_n} 项配置），"
-                    f"覆盖 {len(norm_tickers)} 家公司、影响 {len(affected_workspaces)} 个已有研究工作区的受管任务。"
+                    f"更新 {tier_lbl} 监控策略（修改 {changed_n} 项），涉及 {len(norm_tickers)} 家公司，会影响 {len(affected_workspaces)} 个已有工作区的自动跟踪任务。"
                 )
         else:
             card_title = ""
@@ -904,7 +899,7 @@ class WatchlistMutationService:
             "card_title": card_title,
             "card_description": card_description,
             "preserve_workspace_notice": (
-                "研究工作区与历史文档完整保留，关联受管定时任务及待执行财报任务同步暂停。"
+                "已有工作区和历史文档会完整保留，相关的自动跟踪和待执行财报任务会暂停。"
                 if confirm_action_type == "watchlist_remove"
                 else None
             ),
@@ -1048,7 +1043,7 @@ class WatchlistMutationService:
                             conn=db_conn,
                         )
                         if snap_row_res is None:
-                            raise WatchlistScopeChangedError("确认快照无效、已过期或已被使用，请重新预览确认。")
+                            raise WatchlistScopeChangedError("本次确认已失效或已使用，请重新预览并确认。")
                         snap_res = snap_row_res.get("payload")
                         if not isinstance(snap_res, Mapping):
                             raise WatchlistScopeChangedError()
@@ -1078,7 +1073,7 @@ class WatchlistMutationService:
                             uid, clean_snapshot_id or "", conn=db_conn
                         )
                         if consumed_res is None:
-                            raise WatchlistScopeChangedError("确认快照已被使用或已过期，请重新预览确认。")
+                            raise WatchlistScopeChangedError("本次确认已失效或已使用，请重新预览并确认。")
 
                     units_unavailable = False
                     if tickers_needing_membership:
@@ -1198,7 +1193,7 @@ class WatchlistMutationService:
 
         if clean_snapshot_id is None:
             if act != "add" or bool(override_user_pause):
-                raise WatchlistScopeChangedError("此操作会改变观察名单或已有任务，请先预览并确认后再执行。")
+                raise WatchlistScopeChangedError("此操作会改变关注列表或已有任务，请先预览并确认后再执行。")
             if not caller_raw_tickers:
                 raise ValueError("执行 add 时必须提供 tickers。")
             if len(caller_raw_tickers) > EXEMPT_ADD_MAX_TICKERS:
@@ -1483,7 +1478,7 @@ class WatchlistMutationService:
                 # Server-verified exempt `add`: <= 5 requested, ALL net-new, no pause override, no paused task resumed
                 assert act == "add"
                 if any(sym in live_by_ticker for sym in caller_raw_tickers):
-                    raise WatchlistScopeChangedError("标的已在观察名单中，请先预览并确认后再修改。")
+                    raise WatchlistScopeChangedError("标的已在关注列表中，请先预览并确认后再修改。")
                 live_ws_check, _ = await _resolve_ws_map_and_owners(
                     uid, exempt_norm_tickers, live_by_ticker, owned_ws=owned_ws, conn=conn
                 )
@@ -1667,7 +1662,7 @@ class WatchlistMutationService:
                 )
                 preserved_ws = [t for t in removed if t in removed_ws_map or t in owned_ws]
                 notice = (
-                    f"{', '.join(preserved_ws)} 已有公司 workspace，workspace 和历史文档不会被删除，关联受管自动任务将同步暂停。"
+                    f"{', '.join(preserved_ws)} 已有公司工作区，工作区和历史文档会完整保留，相关的自动跟踪任务会暂停。"
                     if preserved_ws
                     else None
                 )

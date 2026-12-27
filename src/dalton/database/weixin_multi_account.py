@@ -100,11 +100,11 @@ AUDIT_DEFAULT_REASONS: dict[str, str] = {
     "member_unbind": "成员本人主动解除微信连接",
     "admin_toggle_channel": "管理员更新团队个人微信接入开关",
     "admin_toggle_external": "管理员更新外部成员个人微信接入开关",
-    "member_removed_revoke": "成员移出团队名册或角色移除，系统自动回收微信连接",
-    "member_reinstated_restore": "成员恢复团队名册资格，系统自动恢复微信连接",
+    "member_removed_revoke": "成员移出团队名单，系统自动断开微信连接",
+    "member_reinstated_restore": "成员恢复团队名单资格，系统自动恢复微信连接",
     "disabled_account_reclaimed": "在职成员扫码接管已离职成员释放的微信号",
     "conflict_auto_unbound": "首条消息核验发现微信号已被团队内其他成员关联，自动解除待验证连接",
-    "ambiguous_legacy_delivery_blocked": "历史后台运行或投递缺少唯一来源账号与机器人代际，置为 unknown 并阻断外发",
+    "ambiguous_legacy_delivery_blocked": "历史任务缺少明确的微信来源账号信息，已停止对外发送",
 }
 
 _TX_RETRY_MAX_ATTEMPTS = 4
@@ -194,7 +194,7 @@ def validate_admin_unbind_reason(
             status_code=400,
             detail={
                 "code": "invalid_admin_unbind_reason",
-                "message": "管理员代解除必须选择预设原因（离职交接 / 手机遗失应急 / 误绑微信号 / 其他原因），不支持自由文本。",
+                "message": "代成员解除微信连接时，请从预设原因中选择一项（离职交接 / 手机遗失应急 / 误绑微信号 / 其他原因）。",
             },
         )
     return cleaned_reason
@@ -2256,12 +2256,12 @@ async def start_weixin_login_session(
     if member_status == "lookup_error":
         raise HTTPException(
             status_code=503,
-            detail={"code": "roster_lookup_error", "message": "成员名册查询异常，请稍后重试"},
+            detail={"code": "roster_lookup_error", "message": "暂时无法核对团队成员名单，请稍后重试。"},
         )
     if member_status != "active":
         raise HTTPException(
             status_code=403,
-            detail={"code": "member_not_in_roster", "message": "当前账号不在团队成员名册中"},
+            detail={"code": "member_not_in_roster", "message": "你的账号不在团队成员名单中。"},
         )
     max_slots = get_weixin_max_concurrent_accounts()
 
@@ -2312,7 +2312,7 @@ async def start_weixin_login_session(
                                 status_code=409,
                                 detail={
                                     "code": WEIXIN_CAPACITY_FULL_CODE,
-                                    "message": f"单实例微信轮询槽位已满（上限 {max_slots}）",
+                                    "message": f"当前微信同时连接数已达上限（{max_slots} 个），请稍后再试或联系管理员。",
                                 },
                             )
 
@@ -2649,7 +2649,7 @@ async def _patch_login_session_save_qr(
                     if peek is None:
                         raise HTTPException(
                             status_code=409,
-                            detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "扫码会话已撤销或不存在"},
+                            detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "本次扫码已取消或不存在，请重新获取二维码。"},
                         )
                     owner_uid = str(peek["user_id"])
 
@@ -2657,12 +2657,12 @@ async def _patch_login_session_save_qr(
                 if member_status == "lookup_error":
                     raise HTTPException(
                         status_code=503,
-                        detail={"code": "roster_lookup_error", "message": "成员名册查询异常"},
+                        detail={"code": "roster_lookup_error", "message": "暂时无法核对团队成员名单"},
                     )
                 if member_status != "active":
                     raise HTTPException(
                         status_code=409,
-                        detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "成员资格已失效，扫码会话已撤销"},
+                        detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "成员资格已失效，本次扫码已取消。"},
                     )
                 user_tier = await get_user_tier(owner_uid, conn=owned_conn)
 
@@ -2683,7 +2683,7 @@ async def _patch_login_session_save_qr(
                             status_code=409,
                             detail={
                                 "code": deny_code or LOGIN_SESSION_REVOKED_CODE,
-                                "message": "渠道或外部成员开关已关闭，扫码会话已撤销",
+                                "message": "个人微信连接已关闭，本次扫码已取消。",
                             },
                         )
                     await cur.execute(
@@ -2718,7 +2718,7 @@ async def _patch_login_session_save_qr(
                             status_code=409,
                             detail={
                                 "code": LOGIN_SESSION_REVOKED_CODE,
-                                "message": "扫码会话已撤销或已过期",
+                                "message": "二维码已失效或已取消，请重新获取。",
                             },
                         )
                     return {
@@ -2798,7 +2798,7 @@ async def _patch_login_session_update(
                         status_code=409,
                         detail={
                             "code": LOGIN_SESSION_REVOKED_CODE,
-                            "message": "扫码会话已撤销或已过期",
+                            "message": "二维码已失效或已取消，请重新获取。",
                         },
                     )
                 return {
@@ -2859,7 +2859,7 @@ async def _patch_login_session_confirm(
                     if sess_peek is None:
                         raise HTTPException(
                             status_code=409,
-                            detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "扫码会话已撤销或不存在"},
+                            detail={"code": LOGIN_SESSION_REVOKED_CODE, "message": "本次扫码已取消或不存在，请重新获取二维码。"},
                         )
                     owner_uid = str(sess_peek["user_id"])
                     reject_company_system_auth(owner_uid)
@@ -2886,12 +2886,12 @@ async def _patch_login_session_confirm(
                 if member_status == "lookup_error":
                     raise HTTPException(
                         status_code=503,
-                        detail={"code": "roster_lookup_error", "message": "成员名册查询异常"},
+                        detail={"code": "roster_lookup_error", "message": "暂时无法核对团队成员名单"},
                     )
                 if member_status != "active":
                     raise HTTPException(
                         status_code=403,
-                        detail={"code": "member_not_in_roster", "message": "成员已不在团队名册中"},
+                        detail={"code": "member_not_in_roster", "message": "该成员已不在团队名单中。"},
                     )
                 user_tier = await get_user_tier(owner_uid, conn=owned_conn)
 
@@ -2980,7 +2980,7 @@ async def _patch_login_session_confirm(
                             status_code=409,
                             detail={
                                 "code": LOGIN_SESSION_REVOKED_CODE,
-                                "message": "扫码会话已撤销或已过期",
+                                "message": "二维码已失效或已取消，请重新获取。",
                             },
                         )
 
@@ -3016,7 +3016,7 @@ async def _patch_login_session_confirm(
                             status_code=403,
                             detail={
                                 "code": deny_code or "weixin_channel_disabled",
-                                "message": "渠道或外部成员开关已关闭",
+                                "message": "个人微信连接开关已关闭。",
                             },
                         )
 
@@ -3109,7 +3109,7 @@ async def _patch_login_session_confirm(
                             status_code=409,
                             detail={
                                 "code": WEIXIN_CAPACITY_FULL_CODE,
-                                "message": f"单实例微信轮询槽位已满（上限 {max_slots}）",
+                                "message": f"当前微信同时连接数已达上限（{max_slots} 个），请稍后再试或联系管理员。",
                             },
                         )
 
@@ -3257,7 +3257,7 @@ async def _patch_login_session_confirm(
                             status_code=403,
                             detail={
                                 "code": "weixin_channel_disabled",
-                                "message": "渠道或外部成员开关已关闭，确认已回滚",
+                                "message": "个人微信连接开关已关闭，本次连接未生效。",
                             },
                         )
                     # Re-check poller slot capacity AFTER acquiring Level 8 config lock
@@ -3269,7 +3269,7 @@ async def _patch_login_session_confirm(
                                 status_code=409,
                                 detail={
                                     "code": WEIXIN_CAPACITY_FULL_CODE,
-                                    "message": f"单实例微信轮询槽位已满（上限 {max_slots}）",
+                                    "message": f"当前微信同时连接数已达上限（{max_slots} 个），请稍后再试或联系管理员。",
                                 },
                             )
                     new_rev = int(rev_row["accounts_revision"])
@@ -3498,7 +3498,7 @@ async def unbind_weixin_account(
                                     status_code=503,
                                     detail={
                                         "code": "roster_lookup_error",
-                                        "message": "成员名册查询异常",
+                                        "message": "暂时无法核对团队成员名单",
                                     },
                                 )
                             if roster_st != "active":
@@ -4393,7 +4393,7 @@ async def verify_pending_weixin_account_first_message(
                             status_code=503,
                             detail={
                                 "code": "roster_lookup_error",
-                                "message": "成员名册查询异常",
+                                "message": "暂时无法核对团队成员名单",
                             },
                         )
                     if roster_st != "active":

@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, useContext } from 'react'; // DALTON-HOOK(share-redaction)
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useContext } from 'react'; // DALTON-HOOK(share-redaction)
 import { Link } from 'react-router';
 import { QueryClientContext } from '@tanstack/react-query'; // DALTON-HOOK(share-redaction)
-import { ArrowLeft, FolderOpen, PanelRight } from 'lucide-react';
+import { ArrowLeft, PanelRight } from 'lucide-react';
+import { FolderOpen } from 'lucide-react'; // DALTON-HOOK(share-redaction)
 // DALTON-HOOK(mobile-web): PanInfo no longer needed after disabling content-area drag-to-close on mobile FilePanel
 import { motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
@@ -27,15 +29,17 @@ import { Trans, useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
   handleHistoryUserMessage,
-  handleHistorySteeringDelivered, // DALTON-HOOK(share-redaction): replay steering follow-ups and notices in shared chats
   handleHistoryReasoningSignal,
   handleHistoryReasoningContent,
   handleHistoryTextContent,
   handleHistoryToolCalls,
   handleHistoryToolCallResult,
   handleHistoryTaskArtifactStatus,
-  handleHistoryHtmlWidget, // DALTON-HOOK(shared-widgets): replay inline widgets in shared chats
 } from '../ChatAgent/hooks/utils/historyEventHandlers';
+// DALTON-HOOK(share-redaction): replay steering follow-ups and notices in shared chats
+import { handleHistorySteeringDelivered } from '../ChatAgent/hooks/utils/historyEventHandlers';
+// DALTON-HOOK(shared-widgets): replay inline widgets in shared chats
+import { handleHistoryHtmlWidget } from '../ChatAgent/hooks/utils/historyEventHandlers';
 import type { PairState } from '../ChatAgent/hooks/utils/historyEventHandlers';
 // DALTON-HOOK(share-redaction): permission-downgrade detection, shared image/file cache revocation, and redaction context
 import { apiErrorStatus } from '@/api/errors';

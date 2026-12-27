@@ -107,7 +107,7 @@ export function WatchlistRowItem({ item, marketStatus, onDelete, attach, extraMe
       onClick={() => navigate(`/market?symbol=${encodeURIComponent(item.symbol)}`)}
     >
       <td className="term-fill term-code term-strong dash-attach-cell">
-        <TickerLabel symbol={item.symbol}><ListingText symbol={item.symbol} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
+        <TickerLabel symbol={item.symbol} className="flex min-w-0 items-center"><ListingText symbol={item.symbol} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
         {attach}
       </td>
       <td className="term-num">
@@ -213,10 +213,11 @@ export function PortfolioRowItem({
       data-clickable=""
       onClick={() => navigate(`/market?symbol=${encodeURIComponent(item.symbol)}`)}
     >
-      <td className="term-code term-strong">
-        <TickerLabel symbol={item.symbol}><ListingText symbol={item.symbol} /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
+      {/* DALTON-HOOK(listing-names): yield width from the name column so shares keep room on narrow cards */}
+      <td className="term-fill term-code term-strong">
+        <TickerLabel symbol={item.symbol} className="flex min-w-0 items-center"><ListingText symbol={item.symbol} nameOnly /></TickerLabel>{/* DALTON-HOOK(listing-names) */}
       </td>
-      <td className="term-fill term-t3 dash-attach-cell">
+      <td className="term-t3 dash-attach-cell">
         {valuesHidden
           ? t('dashboard:widgets.holdings.sharesHidden')
           : item.quantity != null

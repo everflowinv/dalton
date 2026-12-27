@@ -114,7 +114,7 @@ describe('publicConfig runtime loading and fallback', () => {
     expect(brand.isCoreProfileBuild).toBe(false);
     expect(brand.BRAND_NAME).toBe('Everflow');
     expect(brand.BRAND_MARK).toBe('everflow');
-    expect(brand.faviconHref('dark')).toBe('/everflow/favicon-dark.svg');
+    expect(brand.faviconHref('dark')).toBe('/everflow/favicon.svg');
     expect(localUser.hasAuthEnv).toBe(true);
     expect(auth.DALTON_AUTH_MODE).toBe('supabase');
     expect(auth.isDaltonSupabaseAuth).toBe(true);

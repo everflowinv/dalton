@@ -2,9 +2,9 @@
 
 本目录包含 Everflow 生产运维脚本（不随 Standalone Core 发行包分发）。
 
-仓库的通用脚本与核心发布产物中不包含任何 Everflow 专属真实值（飞书群/用户 ID、Discord 用户/频道、宿主机绝对路径、Windows 远端路径、公司邮箱等）。对于原来直接写在 `src/dalton/data_jobs/`（`batch3_messages.py` 与 `manifest.yaml`）里的 3 项默认值（T2/T38 通知目标与 T58 宿主机解释器路径），仓库仅存放在 Everflow 专属配置文件 `plugins/dalton_data/data_jobs/everflow_defaults.yaml` 中：
+仓库的通用脚本与核心发布产物中不包含任何 Everflow 专属真实值（飞书群/用户 ID、Discord 用户/频道、宿主机绝对路径、Windows 远端路径、公司邮箱等）。对于原来直接写在 `src/dalton/data_jobs/`（`batch3_messages.py` 与 `manifest.yaml`）里的默认值，T58 宿主机解释器路径仍留在 `plugins/dalton_data/data_jobs/everflow_defaults.yaml`；T2/T38 的两个真实账号目标（`DALTON_DATA_TASK_DISCORD_DM_TARGET`、`DALTON_DATA_TASK_FEISHU_A_SHARE_DM_TARGET`）已从该文件移除，须写入 `<var_data_root>/config/data_tasks.env`（容器、宿主桥与 `seed --apply` 预检均从此读取）：
 
-- 该文件存在就读，环境变量或 `config/data_tasks.env` 若设置则优先覆盖；核心发布包按 `scripts/standalone/release_exclusions.py` 剔除整个 `plugins/dalton_data/`（`verify_release_tarball.py` 同步拦截），所以 Core 读不到它；这样常规部署无需改动生产 `.env` 即可保持 T2/T38/T58 行为不变。
+- 该文件存在就读，环境变量或 `config/data_tasks.env` 若设置则优先覆盖；核心发布包按 `scripts/standalone/release_exclusions.py` 剔除整个 `plugins/dalton_data/`（`verify_release_tarball.py` 同步拦截），所以 Core 读不到它；T58 的解释器路径因此无需另外配置。T2/T38 的两个账号目标必须写在生产的 `config/data_tasks.env` 里。
 - 当需要执行 `seed_openclaw_data.sh --apply` 同步版本化脚本到生产 `var/dalton/openclaw-data/scripts/` 时，请将下表全部必填键写入：
 
 - **`<var_data_root>/config/data_tasks.env`**（默认 `var/dalton/openclaw-data/config/data_tasks.env`，也可在 `<var_data_root>` 挂载目录内通过 `DALTON_DATA_TASKS_CONFIG` 指定自定义文件）——任务容器（通过数据卷挂载）、宿主任务守护进程（`host_task_daemon.py`，`:8952`）与 `seed_openclaw_data.sh --apply` 预检统一以此为持久化配置源，重复键统一取最后一条；
@@ -156,6 +156,13 @@ bash scripts/dalton/ops/prod/data_backup.sh
 | `usage_collector.py` / `usage_collector_run.sh` | 每 60 秒采集易轮转的模型用量日志写入账本，供 `T61` 周报汇总 | `DALTON_USAGE_STATE_DIR`、`DALTON_USAGE_PYTHON` |
 | `model_availability_watch.py` | 宿主机数据任务 `T87`：每日检测订阅模型可用性并经 Gateway 发送去重告警 | `DALTON_MODEL_AVAILABILITY_STATE_DIR`、`DALTON_HOST_VAR_DIR` |
 | `refresh_etf_features.py` | 离线补全美股 ETF 特点缓存（`config/etf_characteristics.json`），每月 1–2 日在后端容器内运行 | `--dry-run`、`--limit N`（默认 50） |
+
+### AlphaEngine 本机 MCP 令牌（`DALTON_ALPHAENGINE_MCP_TOKEN`）
+
+- 生成：`openssl rand -hex 32`
+- 写入：`~/.config/dalton/research-host.env`（权限 `0600`，`DALTON_ALPHAENGINE_MCP_TOKEN=<生成的令牌>`；勿写入仓库 `.env` 或插件 `mcp.json`）
+- 生效：依次重启 `launchctl kickstart -k gui/$(id -u)/com.dalton.alphaengine-mcp` 和 `launchctl kickstart -k gui/$(id -u)/com.dalton.research-host`
+- 未配置时 `alphaengine-mcp` 照旧免验证运行并打启动警告；配置后 `/mcp` 强制校验 Bearer 令牌（`/health` 保持免验证且不含账号信息）。
 
 ## 7. 关闭主桶前必跑引用核验（`storage_refs`）
 

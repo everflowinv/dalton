@@ -661,7 +661,7 @@ BATCH1_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="oauth",
         provider="google",
         section="calendar_mail",
-        label_zh="Google 个人日历连接能力",
+        label_zh="Google 个人日历连接",
         label_en="Google Personal Calendar",
         secret=False,
         credential_group=None,
@@ -676,7 +676,7 @@ BATCH1_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="oauth",
         provider="google",
         section="calendar_mail",
-        label_zh="Gmail 个人邮箱连接能力",
+        label_zh="Gmail 个人邮箱连接",
         label_en="Gmail Personal Mail",
         secret=False,
         credential_group=None,
@@ -691,7 +691,7 @@ BATCH1_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="feishu",
         provider="feishu",
         section="feishu_app",
-        label_zh="飞书个人日历连接能力",
+        label_zh="飞书个人日历连接",
         label_en="Feishu Personal Calendar",
         secret=False,
         credential_group=None,
@@ -706,7 +706,7 @@ BATCH1_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="feishu",
         provider="feishu",
         section="feishu_app",
-        label_zh="飞书个人邮箱连接能力",
+        label_zh="飞书个人邮箱连接",
         label_en="Feishu Personal Mail",
         secret=False,
         credential_group=None,
@@ -776,7 +776,7 @@ _PLUGIN_BLUEPRINT_FIELD_OVERLAYS: Mapping[str, _PluginBlueprintFieldOverlay] = M
             group="fetch",
             provider="firecrawl",
             section="web_search",
-            label_zh="Firecrawl 网页抓取密钥池",
+            label_zh="Firecrawl 网页抓取 API 密钥列表",
             label_en="Firecrawl API Key Pool",
             secret=True,
             credential_group="firecrawl_keys",
@@ -838,7 +838,7 @@ _WEB_PROVIDER_FIELD_OVERLAYS: Mapping[str, _WebProviderFieldOverlay] = MappingPr
             test_kind="perplexity",
         ),
         "firecrawl": _WebProviderFieldOverlay(
-            label_zh="Firecrawl 网页抓取密钥池",
+            label_zh="Firecrawl 网页抓取 API 密钥列表",
             label_en="Firecrawl API Key Pool",
             credential_group="firecrawl_keys",
             input_kind="secret_list",
@@ -944,7 +944,7 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="general",
         provider="models",
         section="general_policy",
-        label_zh="全局熔断禁用模型供应商列表",
+        label_zh="全局停用的模型服务商列表",
         label_en="Globally Disabled Model Providers",
         secret=False,
         credential_group=None,
@@ -958,7 +958,7 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="general",
         provider="models",
         section="general_policy",
-        label_zh="辅助任务兜底模型列表",
+        label_zh="辅助任务备用模型列表",
         label_en="Assist Task Fallback Models",
         secret=False,
         credential_group=None,
@@ -972,8 +972,8 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="general",
         provider="budget",
         section="general_policy",
-        label_zh="团队每日费用硬门禁开关",
-        label_en="Team Daily Budget Hard Gate",
+        label_zh="团队每日费用超额拦截开关",
+        label_en="Team Daily Spend Hard-Stop Switch",
         secret=False,
         credential_group=None,
         input_kind="boolean_one",
@@ -986,7 +986,7 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="general",
         provider="artifacts",
         section="general_policy",
-        label_zh="产物发布、版本与划词评论总开关",
+        label_zh="研报发布、版本管理与划词评论开关",
         label_en="Artifact Publishing & Comments",
         secret=False,
         credential_group=None,
@@ -1000,7 +1000,7 @@ BATCH2_STATIC_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="general",
         provider="sharing",
         section="general_policy",
-        label_zh="同事工作区共享与跨区访问能力",
+        label_zh="同事工作区共享与跨工作区访问",
         label_en="Colleague Workspace Sharing",
         secret=False,
         credential_group=None,
@@ -1105,7 +1105,7 @@ BATCH3_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="channels",
         provider="channel_gateway",
         section="channels",
-        label_zh="消息渠道网关总能力开关",
+        label_zh="消息渠道总开关",
         label_en="Channel Gateway Capability",
         secret=False,
         credential_group=None,
@@ -1120,7 +1120,7 @@ BATCH3_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="channels",
         provider="feishu",
         section="channels",
-        label_zh="飞书机器人与卡片通知能力开关",
+        label_zh="飞书机器人与通知卡片开关",
         label_en="Feishu Channel Capability",
         secret=False,
         credential_group=None,
@@ -1135,7 +1135,7 @@ BATCH3_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="channels",
         provider="discord",
         section="channels",
-        label_zh="Discord 机器人频道与私信能力开关",
+        label_zh="Discord 机器人与私信开关",
         label_en="Discord Channel Capability",
         secret=False,
         credential_group=None,
@@ -1150,7 +1150,7 @@ BATCH3_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="channels",
         provider="weixin",
         section="channels",
-        label_zh="微信机器人能力开关",
+        label_zh="微信机器人开关",
         label_en="Weixin Channel Capability",
         secret=False,
         credential_group=None,
@@ -1230,7 +1230,7 @@ BATCH3_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="channels",
         provider="channel_gateway",
         section="channels",
-        label_zh="渠道消息卡片前端跳转根地址",
+        label_zh="消息卡片跳转网址",
         label_en="Channel Card Web Base URL",
         secret=False,
         credential_group=None,
@@ -1313,7 +1313,7 @@ BATCH4_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="embedding",
         provider="conversation_archive",
         section="llm_embedding_asr",
-        label_zh="历史对话语义归档与检索能力开关",
+        label_zh="历史对话归档与搜索开关",
         label_en="Conversation Archive Capability",
         secret=False,
         credential_group=None,
@@ -1449,7 +1449,7 @@ BATCH4_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="transcription",
         provider="transcription",
         section="llm_embedding_asr",
-        label_zh="音视频会议录音转写能力总开关",
+        label_zh="会议录音转写开关",
         label_en="Audio Transcription Capability",
         secret=False,
         credential_group="transcription",
@@ -1509,7 +1509,7 @@ BATCH4_FIELD_SPECS: tuple[DaltonDeploymentFieldSpec, ...] = (
         group="transcription",
         provider="whisper",
         section="llm_embedding_asr",
-        label_zh="允许授信自建免鉴权 Whisper 端点",
+        label_zh="允许免密钥连接自建 Whisper 服务",
         label_en="Allow Unauthenticated Self-Hosted Whisper Endpoint",
         secret=False,
         credential_group="whisper_asr",
@@ -1769,28 +1769,6 @@ def iter_all_web_provider_field_specs(
     return tuple(specs)
 
 
-def iter_active_web_provider_field_specs(
-    env_view: Mapping[str, str] | None = None,
-    *,
-    profile: DeploymentProfile | None = None,
-) -> tuple[DaltonDeploymentFieldSpec, ...]:
-    """Return Class c web search & fetch field specs for currently enabled web providers (§2.1)."""
-    web_res = _safe_web_providers()
-    return tuple(
-        spec
-        for spec in iter_all_web_provider_field_specs(
-            active_providers=web_res.active,
-            base_providers=web_res.base,
-        )
-        if _is_field_owner_enabled_with_context(
-            spec.owner,
-            env_view,
-            profile=profile,
-            active_web_providers=web_res.active,
-        )
-    )
-
-
 def iter_all_plugin_deployment_field_specs(
     *,
     plugin_blueprints: Sequence[Any] | None = None,
@@ -1893,35 +1871,6 @@ def iter_all_plugin_deployment_field_specs(
                 )
             )
     return tuple(specs)
-
-
-def iter_active_plugin_deployment_field_specs(
-    env_view: Mapping[str, str] | None = None,
-    *,
-    profile: DeploymentProfile | None = None,
-) -> tuple[DaltonDeploymentFieldSpec, ...]:
-    """Return Class c plugin field specs for currently enabled bundled plugins (§2.1)."""
-    with catalog_eval_scope():
-        plugin_blueprints = _scoped_plugin_blueprints()
-        web_res = _safe_web_providers()
-        enabled_mcp_names = _safe_enabled_mcp_server_names()
-        return tuple(
-            spec
-            for spec in iter_all_plugin_deployment_field_specs(
-                plugin_blueprints=plugin_blueprints,
-                active_web_providers=web_res.active,
-                base_web_providers=web_res.base,
-                web_manifest_loaded=web_res.loaded,
-            )
-            if _is_field_owner_enabled_with_context(
-                spec.owner,
-                env_view,
-                profile=profile,
-                plugin_blueprints=plugin_blueprints,
-                active_web_providers=web_res.active,
-                enabled_mcp_names=enabled_mcp_names,
-            )
-        )
 
 
 def _is_plugin_owner_enabled(
@@ -2848,95 +2797,6 @@ def group_keys(group: str) -> tuple[str, ...]:
     if spec is None:
         raise ValueError(f"Unknown credential group: {group!r}")
     return spec.keys
-
-
-def group_lock_keys(group: str) -> tuple[str, ...]:
-    """Return all environment variable keys that lock ``group`` as ``source='env'``."""
-    spec = get_credential_group_spec(group)
-    if spec is None:
-        raise ValueError(f"Unknown credential group: {group!r}")
-    return spec.lock_keys
-
-
-def group_for_key(name: str) -> str | None:
-    """Return the ``credential_group`` owning ``name``, or ``None`` for standalone keys."""
-    matched = pool_spec_for_key(name)
-    if matched is not None:
-        return matched[0].group
-    for group_name, spec in CREDENTIAL_GROUP_SPECS.items():
-        if name in spec.keys or name in spec.lock_keys:
-            return group_name
-    with catalog_eval_scope():
-        plugin_blueprints = _scoped_plugin_blueprints()
-        web_res = _safe_web_providers()
-        for field in (
-            *_ACTIVE_FIELD_SPECS,
-            *iter_all_plugin_deployment_field_specs(
-                plugin_blueprints=plugin_blueprints,
-                active_web_providers=web_res.active,
-                base_web_providers=web_res.base,
-                web_manifest_loaded=web_res.loaded,
-            ),
-            *iter_all_web_provider_field_specs(
-                active_providers=web_res.active,
-                base_providers=web_res.base,
-            ),
-        ):
-            if field.name == name:
-                return field.credential_group
-    for group_name, spec in _get_catalog_llm_specs_cache().group_specs.items():
-        if name in spec.keys or name in spec.lock_keys:
-            return group_name
-    return None
-
-
-def secret_field_names() -> frozenset[str]:
-    """Return all registered field names marked ``secret=True`` (including plugin, web, LLM, and Firecrawl pool keys)."""
-    static_class_c_secrets = frozenset(
-        key for key, overlay in _PLUGIN_BLUEPRINT_FIELD_OVERLAYS.items() if overlay.secret
-    ) | frozenset(
-        {
-            TAVILY_API_KEY,
-            SERPER_API_KEY,
-            EXA_API_KEY,
-            BOCHA_API_KEY,
-            PARALLEL_API_KEY,
-            PERPLEXITY_API_KEY,
-            FIRECRAWL_API_KEY,
-        }
-    )
-    with catalog_eval_scope():
-        plugin_blueprints = _scoped_plugin_blueprints()
-        web_res = _safe_web_providers()
-        return (
-            frozenset(spec.name for spec in _ACTIVE_FIELD_SPECS if spec.secret)
-            | frozenset(
-                spec.name
-                for spec in iter_all_plugin_deployment_field_specs(
-                    plugin_blueprints=plugin_blueprints,
-                    active_web_providers=web_res.active,
-                    base_web_providers=web_res.base,
-                    web_manifest_loaded=web_res.loaded,
-                )
-                if spec.secret
-            )
-            | frozenset(
-                spec.name
-                for spec in iter_all_web_provider_field_specs(
-                    active_providers=web_res.active,
-                    base_providers=web_res.base,
-                )
-                if spec.secret
-            )
-            | static_class_c_secrets
-            | frozenset(all_catalog_llm_secret_env_names())
-            | frozenset(
-                key
-                for grp in CREDENTIAL_GROUP_SPECS.values()
-                if grp.is_key_pool
-                for key in pool_web_keys(grp)
-            )
-        )
 
 
 def merge_dalton_key_specs(base_specs: Sequence[KeySpec]) -> tuple[KeySpec, ...]:

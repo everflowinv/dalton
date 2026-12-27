@@ -52,7 +52,7 @@ PROVIDER_NAME = "gemini"
 
 ANSWER_ONLY_HEADING = "综合答案（无来源链接）"
 ANSWER_WITH_SOURCES_HEADING = "综合答案（来源见下）"
-RATE_LIMITED_MESSAGE = "网页搜索触发限流，请稍后重试"
+RATE_LIMITED_MESSAGE = "网页搜索请求过于频繁，请稍后重试"
 UNAVAILABLE_MESSAGE = "网页搜索暂不可用"
 
 _MODEL_RE_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")

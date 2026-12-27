@@ -667,15 +667,13 @@ async def test_oss_no_token_user_retry_does_not_inherit():
     # Direct check: from_service=True alone without is_server_retry=True cannot trigger retry branch.
     req = ChatRequest(workspace_id=_WS, messages=[], query_type="system")
     assert (
-        await automation_thread_model.resolve_automation_notification_model(
-            user_id=_USER,
-            thread_id=_THREAD,
-            request=req,
+        automation_thread_model._is_server_notification_turn(
+            req,
             from_service=True,
             is_server_retry=False,
             retry_of_run_id=_RUN_1,
         )
-        is None
+        is False
     )
 
 
@@ -813,8 +811,7 @@ async def test_query_exception_logs_warning_and_falls_back_cleanly(caplog):
     assert len(warnings) == 1
 
 
-@pytest.mark.asyncio
-async def test_automation_origin_non_notification_turn_is_rejected():
+def test_automation_origin_non_notification_turn_is_rejected():
     """Automation-origin non-notification ChatRequest never enters notification inheritance."""
     req = ChatRequest(
         workspace_id=_WS,
@@ -823,13 +820,11 @@ async def test_automation_origin_non_notification_turn_is_rejected():
         origin=ThreadOrigin(type="automation", id=_AUTO_ID),
     )
     assert (
-        await automation_thread_model.resolve_automation_notification_model(
-            user_id=_USER,
-            thread_id=_THREAD,
-            request=req,
+        automation_thread_model._is_server_notification_turn(
+            req,
             from_service=True,
         )
-        is None
+        is False
     )
 
 

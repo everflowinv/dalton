@@ -52,7 +52,6 @@ from src.dalton.database.llm_journal import (
 from src.dalton.llm.notional_pricing import (
     build_notional_price_index,
     calculate_notional_cost,
-    extract_flat_rates_from_card,
     resolve_notional_card,
 )
 from src.dalton.llm.overlay import load_overlay_data
@@ -94,10 +93,6 @@ def _local_day_bounds(
         day_end_utc,
         retry_after,
     )
-
-
-def _extract_rates_from_card(np: dict[str, Any]) -> dict[str, float]:
-    return extract_flat_rates_from_card(np)
 
 
 def _notional_price_index() -> dict[str, dict[str, Any]]:

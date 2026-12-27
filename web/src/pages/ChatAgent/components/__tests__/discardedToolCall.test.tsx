@@ -59,7 +59,7 @@ vi.mock('../ToolCallDetailView', () => ({ default: () => <div data-testid="detai
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => viewport.mobile }));
 
-const FALLBACK_TRUNCATED = '工具调用未执行：回复超出输出上限被截断';
+const FALLBACK_TRUNCATED = '操作未执行：模型回复过长被截断';
 
 function setupStream() {
   const BUBBLE = 'a1';
@@ -224,9 +224,9 @@ describe('discarded pre-finish tool calls & same-frame text', () => {
     expect(zhToolArtifact.a11y.toolCallNotExecuted).toBe('工具调用未执行');
     expect(enToolArtifact.a11y.toolCallNotExecuted).toBe('Tool call not executed');
     expect(zhToolArtifact.discarded).toEqual({
-      output_cap: '工具调用未执行：回复超出输出上限被截断',
-      malformed_call: '工具调用未执行：调用格式错误',
-      interrupted: '工具调用未执行：模型输出中断',
+      output_cap: '操作未执行：模型回复过长被截断',
+      malformed_call: '操作未执行：模型输出格式有误',
+      interrupted: '操作未执行：模型输出意外中断',
     });
     expect(enToolArtifact.discarded).toEqual({
       output_cap: 'Tool call not executed: reply truncated at output limit',

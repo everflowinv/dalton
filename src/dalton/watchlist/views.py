@@ -98,7 +98,7 @@ def _require_human_user(user_id: str) -> str:
     if not uid or is_company_system_user(uid):
         raise WatchlistViewValidationError(
             "invalid_user",
-            "个人视图预设仅限人类用户本人读写。",
+            "个人视图预设只能由本人查看和修改。",
         )
     return uid
 
@@ -869,37 +869,6 @@ def render_watchlist_csv_with_stats(
     return buf.getvalue(), pending_cell_count
 
 
-def render_watchlist_csv(
-    *,
-    companies: Sequence[Mapping[str, Any]],
-    metrics_by_ticker: Mapping[str, Mapping[str, Any]],
-    custom_columns: Sequence[Mapping[str, Any]] = (),
-    columns: Sequence[str] | None = None,
-    tier_filter: str | None = None,
-    pending_symbols: Collection[str] = (),
-    pending_valuation_symbols: Collection[str] = (),
-    pending_custom_column_symbols: Collection[str] = (),
-    snapshot_pending_symbols: Collection[str] = (),
-    pending_benchmark_symbols: Collection[str] = (),
-    pending_placeholder: str = "待更新",
-) -> str:
-    """Render the user's personal watchlist and metrics into a UTF-8 CSV string."""
-    csv_text, _ = render_watchlist_csv_with_stats(
-        companies=companies,
-        metrics_by_ticker=metrics_by_ticker,
-        custom_columns=custom_columns,
-        columns=columns,
-        tier_filter=tier_filter,
-        pending_symbols=pending_symbols,
-        pending_valuation_symbols=pending_valuation_symbols,
-        pending_custom_column_symbols=pending_custom_column_symbols,
-        snapshot_pending_symbols=snapshot_pending_symbols,
-        pending_benchmark_symbols=pending_benchmark_symbols,
-        pending_placeholder=pending_placeholder,
-    )
-    return csv_text
-
-
 __all__ = [
     "DEFAULT_EXPORT_COLUMNS",
     "MAX_VIEW_COLUMNS",
@@ -912,7 +881,6 @@ __all__ = [
     "create_watchlist_view",
     "delete_watchlist_view",
     "list_watchlist_views",
-    "render_watchlist_csv",
     "render_watchlist_csv_with_stats",
     "update_watchlist_view",
     "validate_view_columns",

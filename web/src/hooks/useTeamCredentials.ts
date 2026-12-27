@@ -5,8 +5,7 @@ import { queryKeys } from '@/lib/queryKeys';
 
 // Kept out of config/daltonAuth.ts: that module is imported widely as a plain constant, and
 // pulling the auth context and React Query into it would load them into every importer.
-// DALTON-HOOK(team-credentials): team-shared credentials hint, PM write/disconnect permission
-export const TEAM_SHARED_CREDENTIALS_HINT = '团队共用：在这里连接后全队都能使用';
+// DALTON-HOOK(team-credentials): team-shared credentials PM write/disconnect permission
 
 export interface TeamCredentialsStatus {
   sharing: 'team' | 'off';

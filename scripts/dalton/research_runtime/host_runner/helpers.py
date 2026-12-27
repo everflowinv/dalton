@@ -102,23 +102,6 @@ def _host_argv_is_usable(command_argv: Any) -> bool:
     return True
 
 
-def _cwd_under_ocw(cwd: Any, ocw_root: Path) -> Path:
-    """Keep ``cwd`` only when it is ``ocw_root`` or a child. Anything else stays at the root."""
-    root = Path(ocw_root).resolve()
-    if not isinstance(cwd, str) or not cwd.strip() or "\x00" in cwd:
-        return root
-    candidate = Path(cwd)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    try:
-        resolved = candidate.resolve()
-    except OSError:
-        return root
-    if resolved == root or root in resolved.parents:
-        return resolved
-    return root
-
-
 def _load_host_job_manifest():
     """Load the data-task manifest from this checkout. Fail closed for non-BBG jobs.
 

@@ -27,7 +27,6 @@ vi.mock('@/config/daltonAuth', () => daltonAuthMock({
 })); // DALTON-HOOK(test-isolation)
 // DALTON-HOOK(team-credentials): export shared fetchTeamCredentialsStatus alongside useTeamCredentials mock
 vi.mock('@/hooks/useTeamCredentials', () => ({
-  TEAM_SHARED_CREDENTIALS_HINT: 'team hint',
   fetchTeamCredentialsStatus: vi.fn(async () => ({
     sharing: teamCredsMock.isShared ? 'team' : 'off',
     enabled: teamCredsMock.isShared,
@@ -133,7 +132,7 @@ describe('ManageSheet', () => {
       />,
     );
     expect(
-      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用凭据由管理员管理/),
+      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用的模型账号由管理员管理/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
     unmount();
@@ -142,7 +141,7 @@ describe('ManageSheet', () => {
       <KeySheet option={sampleKeyOption} configured={[]} onSaved={() => {}} />,
     );
     expect(
-      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用凭据由管理员管理/),
+      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用的模型账号由管理员管理/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save key' })).toBeNull();
@@ -152,7 +151,7 @@ describe('ManageSheet', () => {
       <SubscriptionFlow provider="codex-oauth" onConnected={() => {}} />,
     );
     expect(
-      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用凭据由管理员管理/),
+      screen.getByText(/Team-shared credentials are managed by the administrator|团队共用的模型账号由管理员管理/),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     unmountFlow();

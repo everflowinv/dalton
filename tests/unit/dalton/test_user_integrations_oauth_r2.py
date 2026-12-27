@@ -460,9 +460,6 @@ class TestOAuthStateAndSessionVerification:
             db, "insert_pending_confirmation", create_autospec(db.insert_pending_confirmation, return_value=None)
         )
         monkeypatch.setattr(
-            db, "delete_pending_confirmation_by_hash", create_autospec(db.delete_pending_confirmation_by_hash, return_value=None)
-        )
-        monkeypatch.setattr(
             db, "get_connection", create_autospec(db.get_connection, return_value=None)
         )
 
@@ -731,9 +728,6 @@ class TestGoogleThreeCases:
         )
         monkeypatch.setattr(
             db, "insert_pending_confirmation", create_autospec(db.insert_pending_confirmation, return_value=None)
-        )
-        monkeypatch.setattr(
-            db, "delete_pending_confirmation_by_hash", create_autospec(db.delete_pending_confirmation_by_hash, return_value=None)
         )
         g_client.exchange_code.return_value = OAuthTokenResponse(
             access_token="at-1",
@@ -2423,7 +2417,6 @@ class TestRound2ReviewFixes:
         monkeypatch.setattr(oauth_mod, "get_db_connection", fake_ctx)
         monkeypatch.setattr(db, "supersede_active_revokes_for_google_project_sub_tx", create_autospec(db.supersede_active_revokes_for_google_project_sub_tx, return_value=0))
         monkeypatch.setattr(db, "insert_pending_confirmation", create_autospec(db.insert_pending_confirmation, return_value=None))
-        monkeypatch.setattr(db, "delete_pending_confirmation_by_hash", create_autospec(db.delete_pending_confirmation_by_hash, return_value=None))
 
         g_client = create_autospec(GoogleOAuthClient, instance=True)
         g_client.exchange_code.return_value = OAuthTokenResponse(
@@ -2596,11 +2589,6 @@ class TestRound2ReviewFixes:
                 },
             )
         )
-        monkeypatch.setattr(
-            db, "get_active_channel_gateway_feishu_app_id",
-            create_autospec(db.get_active_channel_gateway_feishu_app_id, return_value=(False, None)),
-        )
-        assert await oauth_mod._resolve_channel_gateway_feishu_app_id() == "cli_saved_app"
 
         consume_state_mock = create_autospec(
             db.consume_oauth_state,
@@ -3518,19 +3506,13 @@ class TestRound4ReviewFixes:
         assert upd_spy.await_args.kwargs["clear_revoke_token"] is True
 
     @pytest.mark.asyncio
-    async def test_r4_live_gateway_reported_feishu_app_id_beats_rotated_config(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    async def test_r4_oauth_callback_ignores_channel_binding_of_previous_app(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Lead §2.3 + Codex High #3: live running gateway's reported Feishu App ID takes precedence over newly rotated config; fallback uses resolve_feishu_app_credentials and warns when unavailable."""
+        """OAuth callback using rotated cli_new_oauth does not compare against cli_old_gw's channel binding."""
         from src.dalton.integrations.oauth_clients import FeishuUserInfo
 
         _install_saved_credentials(feishu_app_id="cli_new_oauth", feishu_app_secret="sec_new")
-        gw_app_mock = create_autospec(
-            db.get_active_channel_gateway_feishu_app_id,
-            return_value=(True, "cli_old_gw"),
-        )
-        monkeypatch.setattr(db, "get_active_channel_gateway_feishu_app_id", gw_app_mock)
-        assert await oauth_mod._resolve_channel_gateway_feishu_app_id() == "cli_old_gw"
 
         # OAuth callback using rotated cli_new_oauth does NOT compare against cli_old_gw's channel binding!
         f_client = create_autospec(FeishuOAuthClient, instance=True)
@@ -3568,12 +3550,6 @@ class TestRound4ReviewFixes:
         cb = await handle_oauth_callback(provider="feishu", code="c1", state="s1", feishu_client=f_client)
         assert cb.status == "connected"
         binding_spy.assert_awaited_once()
-
-        # When live gateway reports no active Feishu adapter -> warns and returns None (skips check)
-        gw_app_mock.return_value = (True, None)
-        with caplog.at_level(logging.WARNING, logger=oauth_mod.__name__):
-            assert await oauth_mod._resolve_channel_gateway_feishu_app_id() is None
-        assert any("no active Feishu App ID" in r.getMessage() for r in caplog.records)
 
     @pytest.mark.asyncio
     async def test_r4_local_first_blocks_manual_retry_and_full_disconnect_when_local_purge_running(

@@ -139,7 +139,7 @@ def test_admin_rebind_notice_matches_actual_reason() -> None:
         auto,
         task_owner.WatchlistOwnerResolution(None, "owner_inactive", "user-1", "owner_removed"),
     )
-    assert "当前不是可用的内部成员或管理员" in confirmed_inactive_text
+    assert "目前不具备可用权限" in confirmed_inactive_text
 
 
 @pytest.mark.asyncio
@@ -268,10 +268,10 @@ async def test_prepare_isolated_per_run_file_strips_personal_fields_and_cleans_s
     assert "state/watchlist_input/concurrent-active.yaml" in backend.files
     assert len(sent_notices) == 1
     assert prep_unbound.wake_note is not None
-    assert "未能通知管理员，请管理员在任务设置中绑定观察名单负责人" in prep_unbound.wake_note
-    assert "已提示管理员重新绑定观察名单负责人" not in prep_unbound.wake_note
+    assert "未能通知管理员，请管理员在任务设置中绑定关注列表负责人" in prep_unbound.wake_note
+    assert "已提示管理员重新绑定关注列表负责人" not in prep_unbound.wake_note
 
-    # When notified=True -> wake_note says "已提示管理员重新绑定观察名单负责人"
+    # When notified=True -> wake_note says "已提示管理员重新绑定关注列表负责人"
     notify_ok_flag["notified"] = True
     prep_unbound_sent = await task_owner.prepare_company_task_watchlist_input(
         _company_automation(owner_user_id=None),
@@ -279,7 +279,7 @@ async def test_prepare_isolated_per_run_file_strips_personal_fields_and_cleans_s
         backend=backend,
     )
     assert prep_unbound_sent.wake_note is not None
-    assert "已提示管理员重新绑定观察名单负责人" in prep_unbound_sent.wake_note
+    assert "已提示管理员重新绑定关注列表负责人" in prep_unbound_sent.wake_note
     assert "已向管理员发送" not in prep_unbound_sent.wake_note
 
     # Active owner -> writes per-run minimal YAML without personal or unused fields

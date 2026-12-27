@@ -7,18 +7,14 @@ report, or write the signal database.
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import hashlib
 import json
 import math
 import os
 import re
 import stat
-import tempfile
 import threading
-import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,11 +25,29 @@ try:
     from scripts.dalton.ai_finance.ai_finance_signal_memory import resolve_explicit_path
     from scripts.dalton.ai_finance.batch_retrieval import ConfirmedRetrievalFailure
     from scripts.dalton.ai_finance.prepare import PrepareError, prepare_batch
+    from scripts.dalton.ai_finance_common import (
+        _atomic_write,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _slice_page,
+    )
 except ImportError:
     # The script directory is sys.path[0]. Collectors live in the ai_finance package.
     from ai_finance.ai_finance_signal_memory import resolve_explicit_path
     from ai_finance.batch_retrieval import ConfirmedRetrievalFailure
     from ai_finance.prepare import PrepareError, prepare_batch
+    from ai_finance_common import (
+        _atomic_write,
+        _canonical_uuid,
+        _encode,
+        _flock,
+        _iso_date,
+        _parse_instant,
+        _slice_page,
+    )
 
 PROFILE = "ai-finance-daily"
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -155,22 +169,6 @@ def configured_owner_user_id() -> str | None:
     return _canonical_uuid(os.environ.get("DALTON_AI_FINANCE_OWNER_USER_ID", ""))
 
 
-def _canonical_uuid(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) != 36:
-        return None
-    try:
-        parsed = uuid.UUID(text)
-    except (TypeError, ValueError, AttributeError):
-        return None
-    canonical = str(parsed)
-    if canonical != text.lower():
-        return None
-    return canonical
-
-
 def _message(code: str) -> str:
     return _MESSAGES.get(code, "The prepared batch could not be read.")
 
@@ -193,34 +191,12 @@ def _aware(value: object) -> datetime | None:
     return value
 
 
-def _parse_instant(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value or len(value) > 64 or "/" in value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return _aware(parsed)
-
-
 def _business_date(scheduled_at: datetime, started_at: datetime) -> str | None:
     scheduled_day = scheduled_at.astimezone(HKT).date()
     started_day = started_at.astimezone(HKT).date()
     if scheduled_day != started_day:
         return None
     return started_day.isoformat()
-
-
-def _iso_date(value: object) -> str | None:
-    if not isinstance(value, str) or len(value) != 10:
-        return None
-    try:
-        parsed = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return None
-    if parsed.strftime("%Y-%m-%d") != value:
-        return None
-    return value
 
 
 def _python_executable(value: object) -> Path:
@@ -1227,57 +1203,8 @@ def _fit_page(
     return page
 
 
-def _slice_page(
-    shell: Mapping[str, Any],
-    full: str,
-    offset: int,
-    count: int,
-    total: int,
-) -> dict[str, Any]:
-    end = offset + count
-    page = dict(shell)
-    page["text"] = full[offset:end]
-    page["next_offset"] = None if end >= total else end
-    page["complete"] = end >= total
-    return page
-
-
-def _encode(payload: Mapping[str, Any]) -> bytes:
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
-
-
 def _canonical_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
-
-
-def _atomic_write(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    except Exception:
-        with contextlib.suppress(OSError):
-            os.unlink(temporary)
-        raise
-
-
-@contextlib.contextmanager
-def _flock(path: Path, thread_lock: threading.Lock) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        with thread_lock:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 
 __all__ = [

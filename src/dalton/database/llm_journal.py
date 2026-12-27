@@ -97,13 +97,6 @@ def count_unknown_usage_in_row(row: Mapping[str, Any]) -> int:
     return 1
 
 
-def is_unknown_usage_journal_row(row: Mapping[str, Any]) -> bool:
-    """Return True when a journal or journal-attempt row carries at least one
-    upstream request whose provider usage could not be determined (timeout, 5xx,
-    stream cut, or crash before usage was reported)."""
-    return count_unknown_usage_in_row(row) > 0
-
-
 def is_pricing_failed_journal_row(row: Mapping[str, Any]) -> bool:
     """Return True when a journal or journal-attempt row is marked `pricing_failed=True`."""
     if not isinstance(row, Mapping):

@@ -311,14 +311,14 @@ describe('steer transient 503 SSE flow preserves attachments and prompts retry',
       fireEvent.click(sendButton);
     });
 
-    // Real SSE recoverable 503 error reaches ErrorDisplay with "暂时失败，可重试。"
+    // Real SSE recoverable 503 error reaches ErrorDisplay with "暂时未能发出，请重试。"
     // and ChatInput preserves both the text and the report.pdf attachment for retry.
     await waitFor(() => {
-      expect(screen.getByText('暂时失败，可重试。')).toBeInTheDocument();
+      expect(screen.getByText('暂时未能发出，请重试。')).toBeInTheDocument();
       expect(screen.getByText('report.pdf')).toBeInTheDocument();
     });
     expect(chatHook!.messageError).toEqual({
-      message: '暂时失败，可重试。',
+      message: '暂时未能发出，请重试。',
       kind: 'notice',
     });
     expect(textarea.value).toBe('Also read attached report');

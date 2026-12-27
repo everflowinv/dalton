@@ -60,8 +60,6 @@ from src.dalton.embeddings.metadata import (
     get_embedding_metadata,
     is_metadata_db_unavailable_error,
     parse_vector_dimensions,
-    resolve_locked_embedding_dimensions,
-    upsert_embedding_metadata,
     validate_embedding_metadata_match,
 )
 
@@ -107,9 +105,7 @@ __all__ = [
     "resolve_api_model_name",
     "resolve_embedding_api_key",
     "resolve_embedding_config",
-    "resolve_locked_embedding_dimensions",
     "resolve_max_direct_concurrency",
-    "upsert_embedding_metadata",
     "validate_embedding_metadata_match",
     "validate_embedding_task_type",
 ]
