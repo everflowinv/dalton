@@ -1,5 +1,6 @@
 import React from 'react';
 import { TickerLabel } from '@/components/TickerLogo';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { fixed2, signedFixed2 } from '@/lib/format';
@@ -47,7 +48,7 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
       {/* Each number sits at the end of the track its mark is on. */}
       <div className={cn('automation-mono automation-meter-scale', cur > thr && 'flex-row-reverse')}>
         <span>
-          <TickerLabel symbol={symbol} className="text-[var(--color-text-secondary)]" /> {formatValue(reading, current, locale)}
+          <TickerLabel symbol={symbol} className="text-[var(--color-text-secondary)]"><ListingText symbol={symbol} /></TickerLabel> {formatValue(reading, current, locale)}{/* DALTON-HOOK(listing-names) */}
         </span>
         <span>{t('automation:firesAt', { value: formatValue(reading, threshold, locale) })}</span>
       </div>

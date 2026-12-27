@@ -6,6 +6,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
 import { WatchlistOpenWorkspaceButton } from '@/packs/finance/dalton/WatchlistOpenWorkspaceButton'; // DALTON-HOOK(mobile-web)
 import { DASH } from '@/lib/format';
 import { formatMoney, quoteCurrency } from '@/lib/bars';
+import { listingName } from '@/packs/finance/dalton/listingName';
 import { quoteKey, roundQuote2, type MarketStatusInput, type QuoteRow } from '@/lib/quotes';
 import {
   ExtendedHours,
@@ -892,6 +893,10 @@ export function WatchlistFullTable({
               {section.rows.map((company) => {
                 const isHeld = holdingSymbols.has(company.ticker.toUpperCase());
                 // DALTON-HOOK(mobile-web): one open-workspace button; phones give it its own tap-sized slot
+                // DALTON-HOOK(listing-names): a company saved without a name takes the quote's
+                const companyName = company.name && company.name !== company.ticker
+                  ? company.name
+                  : listingName(company.ticker, quotes?.[quoteKey(company.ticker)]);
                 const workspaceButton = company.workspace_id ? (
                   <WatchlistOpenWorkspaceButton ticker={company.ticker} workspaceId={company.workspace_id} mobile={isMobile} onOpenWorkspace={onOpenWorkspace} />
                 ) : null;
@@ -940,12 +945,12 @@ export function WatchlistFullTable({
                               </span>
                             )}
                           </div>
-                          {company.name && company.name !== company.ticker && (
+                          {companyName && (
                             <div
                               className="text-[11px] whitespace-normal break-words md:whitespace-nowrap md:truncate md:max-w-[180px]"
                               style={{ color: 'var(--color-text-tertiary)' }}
                             >
-                              {company.name}
+                              {companyName}
                             </div>
                           )}
                         </div>

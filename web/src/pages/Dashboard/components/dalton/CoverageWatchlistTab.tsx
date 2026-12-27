@@ -11,6 +11,7 @@ import { AlertTriangle, ArrowRight, BookmarkPlus } from 'lucide-react';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { TickerLabel } from '@/components/TickerLogo';
+import { ListingText } from '@/packs/finance/dalton/ListingText';
 import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useSheetSwipeHold } from '@/lib/dalton/sheetSwipeHold';
@@ -354,7 +355,7 @@ export function CoverageWatchlistRowItem({
     >
       <td className="term-fill term-code term-strong dash-attach-cell">
         <TickerLabel symbol={item.symbol}>
-          <span title={item.name || item.symbol}>{item.symbol}</span>
+          <ListingText symbol={item.symbol} name={item.name} />
         </TickerLabel>
         <span
           className="ml-1.5 text-[10px] font-normal px-1 py-0.5 rounded"

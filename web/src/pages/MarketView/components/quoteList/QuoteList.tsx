@@ -9,6 +9,7 @@ import { DASH, createFormatter, signedFixed2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { useQuoteList } from './useQuoteList';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { QuoteListAdd } from './QuoteListAdd';
 import { SessionIcon } from '../ExtendedHoursPair';
 import { sameListing, type Column, type QuoteListRow, type QuoteListTab } from './quoteRows';
@@ -83,7 +84,7 @@ export function QuoteList({ activeSymbol, onPick }: QuoteListProps): React.React
       return (
         <span key={column.key} className="quote-list-sym">
           <span className="quote-list-logo"><TickerLogo symbol={row.symbol} /></span>
-          <span className="quote-list-ticker">{row.symbol}</span>
+          <span className="quote-list-ticker"><ListingText symbol={row.symbol} /></span>{/* DALTON-HOOK(listing-names) */}
         </span>
       );
     }

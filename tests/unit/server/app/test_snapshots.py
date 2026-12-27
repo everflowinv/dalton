@@ -62,6 +62,23 @@ def _daily_fallback_is_a_miss():
         yield
 
 
+# DALTON-HOOK(listing-names)
+@pytest.fixture(autouse=True)
+def listing_names():
+    """No name lookup leaves the process; a test sets the names it needs."""
+    with patch("src.dalton.market_data.listing_names.listing_names", autospec=True, return_value={}) as names:
+        yield names
+
+
+async def test_a_numbered_listing_is_served_with_its_company_name(client, listing_names):
+    listing_names.return_value = {"0700.HK": ("腾讯控股", None)}
+    with _stub_quotes([{"symbol": "0700.HK", "price": 359.0}]):
+        batch = await client.get("/api/v1/market-data/snapshots/stocks?symbols=0700.HK")
+        single = await client.get("/api/v1/market-data/snapshots/stocks/0700.HK")
+    assert batch.json()["snapshots"][0]["name_local"] == "腾讯控股"
+    assert single.json()["name_local"] == "腾讯控股"
+
+
 async def test_too_many_symbols_is_422(client):
     symbols = ",".join(f"A{i}" for i in range(_MAX + 1))  # 251 distinct tickers
     with _stub_quotes():

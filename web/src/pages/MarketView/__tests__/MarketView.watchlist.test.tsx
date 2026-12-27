@@ -1465,13 +1465,15 @@ describe('MarketView personal watchlist route & deep-link navigation', () => {
         };
 
         const { container: dashContainer, unmount: unmountDash } = render(
-          <MemoryRouter>
-            <table>
-              <tbody>
-                <WatchlistRowItem item={dashRow} marketStatus={status} />
-              </tbody>
-            </table>
-          </MemoryRouter>,
+          <QueryClientProvider client={new QueryClient()}>
+            <MemoryRouter>
+              <table>
+                <tbody>
+                  <WatchlistRowItem item={dashRow} marketStatus={status} />
+                </tbody>
+              </table>
+            </MemoryRouter>
+          </QueryClientProvider>,
         );
 
         const { container: mvContainer, unmount: unmountMv } = render(

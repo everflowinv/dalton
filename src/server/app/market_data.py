@@ -46,6 +46,7 @@ from src.server.services.cache.daily_cache_service import (
     DailyCacheService,
 )
 from src.data_client.normalize import listing_currency, series_lineage
+from src.dalton.market_data.listing_names import name_rows  # DALTON-HOOK(listing-names)
 from src.data_client.fmp.fmp_client import FmpQuotaExhausted  # DALTON-HOOK(market-data-fallback)
 from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.quote_cache_service import QuoteCacheService
@@ -1030,6 +1031,8 @@ async def _get_batch_snapshots(
                 _snapshot(ref, row, symbol=symbol, requested=answers)
                 for symbol, answers in shown.items()
             )
+        if not is_index:
+            await name_rows(snapshots)  # DALTON-HOOK(listing-names)
         return SnapshotResponse(snapshots=snapshots, count=len(snapshots))
 
     except HTTPException:
@@ -1055,7 +1058,9 @@ async def get_single_stock_snapshot(symbol: str, user_id: DataReadUserId) -> Sna
         quotes = await service.get_quotes([ref], user_id=user_id, daily_fallback=True) if ref else []
         if not quotes:
             raise HTTPException(status_code=404, detail="No snapshot data available for this symbol")
-        return _snapshot(ref, quotes[0][1], symbol=requested)
+        snapshot = _snapshot(ref, quotes[0][1], symbol=requested)
+        await name_rows([snapshot])  # DALTON-HOOK(listing-names)
+        return snapshot
 
     except HTTPException:
         raise

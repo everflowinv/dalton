@@ -3,6 +3,8 @@
  * watches, at the thread's live quotes (`threadReadings`).
  */
 import PulseDot from '@/components/ui/pulse-dot';
+import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
+import { WatchingText } from '@/packs/finance/dalton/WatchingText';
 import { mediumTime } from '@/lib/format';
 import { moveTone, signedPercent } from '@/lib/priceMove';
 import { cn } from '@/lib/utils';
@@ -34,7 +36,7 @@ export function watchFace(watch: MarketWatchState, density: TrayDensity, { t, lo
   const updated = watch.timestamp
     ? t('chatView:chat.marketWatch.chipTitleUpdated', { time: mediumTime(watch.timestamp * 1000, locale) })
     : t('chatView:chat.marketWatch.chipTitle');
-  const watching = t('chatView:chat.marketWatch.watching', { symbols: watch.symbols.join(', ') });
+  const watching = <WatchingText symbols={watch.symbols} />; // DALTON-HOOK(listing-names)
   const priced = watch.symbols.length <= WATCH_PRICED_MAX && watch.symbols.every((symbol) => quotes[symbol]?.price != null);
   const quoted = watch.symbols.some((symbol) => quotes[symbol]?.price != null);
   const line = watch.symbols.map((symbol) => {
@@ -68,7 +70,7 @@ export function watchFace(watch: MarketWatchState, density: TrayDensity, { t, lo
               return (
                 <span key={symbol} aria-hidden="true" className="flex items-center gap-1">
                   {i > 0 && !short && <span style={{ color: 'var(--color-text-quaternary)' }}>·</span>}
-                  <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}>{symbol}</span>
+                  <span className="font-medium" style={{ color: 'var(--color-text-secondary)' }}><ListingText symbol={symbol} nameOnly /></span>{/* DALTON-HOOK(listing-names) */}
                   {!short && <span>{quotePrice(quote, locale)}</span>}
                   {quote.pct != null && <span style={{ color: moveTone(quote.pct, places) }}>{signedPercent(quote.pct, places)}</span>}
                 </span>

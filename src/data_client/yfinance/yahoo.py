@@ -356,31 +356,34 @@ def yahoo_symbol_search(symbol: str, **kwargs) -> yf.Search:
     return yf.Search(yahoo_symbol(symbol), **kwargs)
 
 
+# DALTON-HOOK(listing-names): the request on its own, so a name lookup reads other fields through it
+def yahoo_quote_rows(symbols: list[str], fields: str, *, timeout: float = 5, **params: str) -> dict[str, dict[str, Any]]:
+    """The ``fields`` of each Yahoo spelling's quote row; raises when the read fails."""
+    # Use the same session and crumb as Ticker.info, without requesting
+    # company profiles and valuation history for each listing.
+    from yfinance.data import YfData
+
+    payload = YfData().get_raw_json(
+        "https://query1.finance.yahoo.com/v7/finance/quote",
+        params={"symbols": ",".join(symbols), "formatted": "false", "fields": fields, **params},
+        timeout=timeout,
+    )
+    requested = set(symbols)
+    return {
+        row["symbol"]: row for row in payload["quoteResponse"]["result"]
+        if isinstance(row, dict) and isinstance(row.get("symbol"), str) and row["symbol"] in requested
+    }
+
+
 def yahoo_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     """One quote-only read for Yahoo spellings. A missing row leaves the chart intact."""
     try:
-        # Use the same session and crumb as Ticker.info, without requesting
-        # company profiles and valuation history for each listing.
-        from yfinance.data import YfData
-
-        payload = YfData().get_raw_json(
-            "https://query1.finance.yahoo.com/v7/finance/quote",
-            params={
-                "symbols": ",".join(symbols),
-                "formatted": "false",
-                "fields": (
-                    "regularMarketTime,regularMarketPrice,regularMarketPreviousClose,"
-                    "regularMarketOpen,regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,"
-                    "preMarketTime,preMarketPrice"
-                ),
-            },
-            timeout=5,
+        return yahoo_quote_rows(
+            symbols,
+            "regularMarketTime,regularMarketPrice,regularMarketPreviousClose,"
+            "regularMarketOpen,regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,"
+            "preMarketTime,preMarketPrice",
         )
-        requested = set(symbols)
-        return {
-            row["symbol"]: row for row in payload["quoteResponse"]["result"]
-            if isinstance(row, dict) and isinstance(row.get("symbol"), str) and row["symbol"] in requested
-        }
     except Exception as exc:
         if _note_yahoo_error is not None:  # DALTON-HOOK(market-data-fallback)
             _note_yahoo_error(exc)
