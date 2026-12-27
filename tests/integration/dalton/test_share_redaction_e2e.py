@@ -47,7 +47,6 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from pathlib import Path
 import pytest
 
-from scripts.dalton.ops import privatize_shared_thread_objects as ops_script
 from src.dalton import share_media, share_redaction
 from src.dalton.app import transcriptions as asr_router_mod
 from src.dalton.services import transcriptions as asr_svc
@@ -1437,10 +1436,10 @@ async def test_e2e_b7_cold_warm_replay_perf_budget_and_singleflight(
     assert older_page.has_more is True
 
 
-def test_e2e_scheme_a_storage_targets_and_strict_403_verify(
+def test_e2e_scheme_a_storage_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify Scheme A storage target deduplication and strict 403 --verify across 3 topologies + OSS."""
+    """Verify Scheme A storage target deduplication across 3 topologies + OSS."""
     live_endpoint = (os.getenv("TEST_MINIO_ENDPOINT") or "").strip()
     if live_endpoint:
         targets = share_media.resolve_active_storage_targets()
@@ -1449,8 +1448,6 @@ def test_e2e_scheme_a_storage_targets_and_strict_403_verify(
             f"Expected at least 3 distinct physical buckets (primary, chat-upload, transcription), "
             f"got {len(distinct_buckets)}: {sorted(distinct_buckets)}"
         )
-        ok, checks = ops_script.verify_storage_targets(targets=targets, probe_write=True)
-        assert ok is True, f"Live Scheme A verify failed: {checks}"
         return
 
     # Deterministic 3-bucket + legacy S3_* + independent signing endpoint verification
@@ -1472,45 +1469,3 @@ def test_e2e_scheme_a_storage_targets_and_strict_403_verify(
 
     targets = share_media.resolve_active_storage_targets()
     assert {t.bucket_name for t in targets} == {"legacy-primary", "chat-bucket", "asr-bucket"}
-
-    cleaned: list[str] = []
-
-    def _put(target: Any, key: str) -> Any:
-        return lambda: cleaned.append(f"{target.bucket_name}/{key}")
-
-    ok, checks = ops_script.verify_storage_targets(
-        targets=targets,
-        probe_write=True,
-        http_get_fn=lambda url, timeout_s=10.0: (403, "Forbidden"),
-        put_probe_fn=_put,
-        find_existing_fn=lambda t, p: [f"{p}existing1.bin", f"{p}existing2.bin"],
-    )
-    assert ok is True
-    assert len(cleaned) > 0
-    assert any("cdn.legacy.example/provenance/existing2.bin" in c.url for c in checks)
-    assert any("browser-s3.legacy.example" in c.url for c in checks)
-    assert any("chat-bucket/channel-snapshots/" in c.url for c in checks)
-    assert any("asr-bucket/transcriptions/" in c.url for c in checks)
-
-    # 404 MUST NOT pass --verify
-    ok_404, _ = ops_script.verify_storage_targets(
-        targets=targets,
-        probe_write=True,
-        http_get_fn=lambda url, timeout_s=10.0: (404, "Not Found"),
-        put_probe_fn=_put,
-        find_existing_fn=lambda t, p: [],
-    )
-    assert ok_404 is False
-
-    # Listing failure MUST fail --verify
-    def _boom_list(t: Any, p: str) -> list[str]:
-        raise RuntimeError("list denied")
-
-    ok_list_err, _ = ops_script.verify_storage_targets(
-        targets=targets,
-        probe_write=True,
-        http_get_fn=lambda url, timeout_s=10.0: (403, "Forbidden"),
-        put_probe_fn=_put,
-        find_existing_fn=_boom_list,
-    )
-    assert ok_list_err is False

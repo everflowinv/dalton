@@ -34,8 +34,6 @@ BRIDGE_DIR = REPO_ROOT / "scripts" / "dalton"
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
-import asr_usage_report  # noqa: E402
-
 from tests.unit.dalton.test_transcriptions import (  # noqa: E402
     InMemoryTranscriptionLedger,
     _make_test_bridge,
@@ -1371,9 +1369,7 @@ async def test_usage_accounting_colleague_workspace_failed_and_retried_attempts_
         assert r_usage_ticket.status_code == 403
 
     # Verify reconciliation between bridge JSONL (`asr_usage.jsonl`) and backend DB rows by `(job_id, attempt)`
-    bridge_records = asr_usage_report.load_bridge_usage_records(
-        usage_jsonl_path=mgr.usage_ledger_path
-    )
+    bridge_records = ts_jobs.read_usage_jsonl(mgr.usage_ledger_path)
     assert len(bridge_records) == 2
 
     reconciled_summary = db_transcriptions.summarize_transcription_usage(
@@ -1389,17 +1385,6 @@ async def test_usage_accounting_colleague_workspace_failed_and_retried_attempts_
     assert recon["deduplicated_attempt_count"] == 2
     assert reconciled_summary["totals"]["attempt_count"] == 2
     assert reconciled_summary["totals"]["duration_seconds"] == 120.0
-
-    # Verify `asr_usage_report.py` CLI output
-    backend_dump_path = tmp_path / "backend_jobs.json"
-    backend_dump_path.write_text(
-        json.dumps(list(ledger.rows_by_id.values()), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    report_text = asr_usage_report.format_usage_report_text(reconciled_summary)
-    assert "u-initiator-alice" in report_text
-    assert "matched=2" in report_text
-    assert "单价未配置" in report_text
 
 
 # ---------------------------------------------------------------------------

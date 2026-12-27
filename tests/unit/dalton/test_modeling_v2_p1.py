@@ -1187,10 +1187,9 @@ def test_p1_toolless_model_reviewer_compiles_with_empty_tools_and_excluded_from_
     tmp_path: Path,
 ) -> None:
     """§7.2 #3: dalton-model-reviewer.md parses cleanly without warnings, compiles to
-    tools == [], and apply_role_models.py refuses to pin a static model: onto it."""
+    tools == [], with no static model: pinned."""
     from harness.agent.subagents.compiler import SubagentCompiler
     from harness.agent.subagents.merge import plugin_definition
-    from scripts.dalton import apply_role_models
     from src.server.services.plugins.agents import read_agent
 
     agent_md = REPO_ROOT / "plugins" / "dalton" / "agents" / "dalton-model-reviewer.md"
@@ -1225,12 +1224,6 @@ def test_p1_toolless_model_reviewer_compiles_with_empty_tools_and_excluded_from_
     compiled = compiler.compile(defn)
     assert compiled["name"] == "dalton-model-reviewer"
     assert compiled["tools"] == []
-
-    # apply_role_models must refuse to overwrite dalton-model-reviewer.md
-    copy_md = tmp_path / "dalton-model-reviewer.md"
-    copy_md.write_bytes(raw)
-    assert apply_role_models._update_reviewer_frontmatter_model(copy_md, "gpt-6.2-sol-oauth") is False
-    assert "model:" not in copy_md.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

@@ -1288,31 +1288,6 @@ class TestNoOwnerFallbackWhenUserMissing:
         )
         assert "ERROR:" in err_msg and "user_id" in err_msg
 
-    def test_apply_role_models_passes_keyword_user_id_and_does_not_swallow_type_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from scripts.dalton import apply_role_models
-
-        mock_explain = create_autospec(
-            apply_role_models.explain_model_availability,
-            return_value={},
-        )
-        monkeypatch.setattr(
-            apply_role_models, "explain_model_availability", mock_explain
-        )
-        rc = apply_role_models.main(["--user-id", "user-uuid-2", "--dry-run"])
-        assert rc in (0, 1)
-        mock_explain.assert_awaited_once_with(user_id="user-uuid-2")
-
-        mock_explain.side_effect = RuntimeError("transient availability probe error")
-        rc_fallback = apply_role_models.main(["--user-id", "user-uuid-2", "--dry-run"])
-        assert rc_fallback in (0, 1)
-
-        mock_explain.side_effect = TypeError("unexpected positional argument")
-        with pytest.raises(TypeError, match="unexpected positional argument"):
-            apply_role_models.main(["--user-id", "user-uuid-2", "--dry-run"])
-
-
 class TestProviderStatusScopedByUserId:
     """Provider status card queries filter conversation_usages, dalton_llm_journal, and dalton_provider_events by user_id while retaining system events (user_id IS NULL)."""
 

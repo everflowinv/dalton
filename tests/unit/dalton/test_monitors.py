@@ -4638,134 +4638,6 @@ async def test_relative_strength_publishes_only_page_and_dependencies_with_220_p
     assert len(list(portfolio_dir.glob("*.md"))) == 220
 
 
-@pytest.mark.asyncio
-async def test_check_monitor_conflicts_read_only_inspector() -> None:
-    from scripts.dalton import check_monitor_conflicts as cmc
-    from src.dalton.monitors import data_job_registry
-
-    executed_sql: list[str] = []
-
-    def _make_fake_conn(
-        monitor_rows: list[dict[str, Any]],
-        workspace_links: list[dict[str, Any]],
-    ) -> Any:
-        executed_sql.clear()
-        cur = create_autospec(AsyncCursor, instance=True)
-        cur.__aenter__.return_value = cur
-        cur.__aexit__.return_value = False
-        state = {"rows": []}
-
-        async def _exec(sql: str, params: Any = None) -> None:
-            del params
-            executed_sql.append(sql.strip())
-            if "FROM dalton_monitors m" in sql:
-                state["rows"] = list(monitor_rows)
-            elif "FROM share_links l" in sql:
-                state["rows"] = list(workspace_links)
-            else:
-                state["rows"] = []
-
-        cur.execute.side_effect = _exec
-        cur.fetchall.side_effect = lambda: list(state["rows"])
-        conn = create_autospec(AsyncConnection, instance=True)
-        conn.cursor.return_value = cur
-
-        @asynccontextmanager
-        async def _tx():
-            yield
-
-        conn.transaction.side_effect = _tx
-        return conn
-
-    # 1) Clean state: every registered binding has matching source_ref & <slug>/<entry_file>
-    clean_monitors = []
-    clean_links = []
-    for idx, jk in enumerate(data_job_registry.MONITOR_DATA_JOB_REGISTRY):
-        for b in data_job_registry.get_registered_monitor_bindings(jk):
-            aid = f"art-{idx}-{b.slug}"
-            clean_monitors.append(
-                {
-                    "monitor_id": f"mon-{b.slug}",
-                    "slug": b.slug,
-                    "source_kind": "data_job",
-                    "source_ref": b.job_key,
-                    "title": b.title,
-                    "category": b.category,
-                    "published_seq": 1,
-                    "artifact_id": aid,
-                    "entry_path": f"{b.slug}/{b.entry_file}",
-                }
-            )
-            clean_links.append(
-                {"artifact_id": aid, "path": f"{b.slug}/{b.entry_file}", "latest_seq": 1}
-            )
-
-    clean_report = await cmc.inspect_monitor_conflicts(
-        conn=_make_fake_conn(clean_monitors, clean_links)
-    )
-    assert clean_report["has_conflicts"] is False
-    assert clean_report["ok"] is True
-    assert executed_sql[0] == "SET TRANSACTION READ ONLY"
-    assert all(
-        not s.upper().startswith(("INSERT", "UPDATE", "DELETE")) for s in executed_sql
-    )
-
-    # 2) Polluted legacy state: hk-momentum overwritten by cn-intraday on index.html
-    dirty_report = await cmc.inspect_monitor_conflicts(
-        conn=_make_fake_conn(
-            [
-                {
-                    "monitor_id": "mon-hk",
-                    "slug": "hk-momentum",
-                    "source_kind": "data_job",
-                    "source_ref": "cn-intraday",
-                    "title": "A股盘中监测",
-                    "category": "cn",
-                    "published_seq": 4,
-                    "artifact_id": "art-shared",
-                    "entry_path": "index.html",
-                }
-            ],
-            [
-                {
-                    "artifact_id": "art-shared",
-                    "path": "index.html",
-                    "latest_seq": 4,
-                    "is_referenced": True,
-                }
-            ],
-        )
-    )
-    assert dirty_report["has_conflicts"] is True
-    assert len(dirty_report["source_ref_mismatches"]) == 1
-    assert dirty_report["source_ref_mismatches"][0]["expected_source_ref"] == "hk-momentum"
-    assert len(dirty_report["legacy_entry_paths"]) == 1
-    assert len(dirty_report["legacy_shared_links"]) == 1
-    assert dirty_report["historical_shared_links"] == []
-    assert any("UPDATE dalton_monitors" in s for s in dirty_report["remediation_sql"])
-    assert any("重跑该数据任务即可自动迁移" in s for s in dirty_report["remediation_sql"])
-    assert all("DELETE FROM" not in s for s in dirty_report["remediation_sql"])
-
-    # 3) Migrated state: all monitors point to <slug>/index.html; unreferenced index.html is info-only
-    migrated_links = list(clean_links) + [
-        {
-            "artifact_id": "art-legacy-unreferenced",
-            "path": "index.html",
-            "latest_seq": 4,
-            "is_referenced": False,
-        }
-    ]
-    migrated_report = await cmc.inspect_monitor_conflicts(
-        conn=_make_fake_conn(clean_monitors, migrated_links)
-    )
-    assert migrated_report["has_conflicts"] is False
-    assert migrated_report["ok"] is True
-    assert migrated_report["legacy_shared_links"] == []
-    assert len(migrated_report["historical_shared_links"]) == 1
-    assert migrated_report["historical_shared_links"][0]["artifact_id"] == "art-legacy-unreferenced"
-    assert migrated_report["remediation_sql"] == []
-
-
 def _setup_legacy_migration_db(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -5256,8 +5128,6 @@ def _setup_legacy_migration_db(
 async def test_legacy_data_job_monitor_auto_migrates_in_single_tx_preserving_history_and_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.dalton import check_monitor_conflicts as cmc
-
     monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
     data_root = tmp_path / "openclaw-data"
     hk_dir = data_root / "research-outputs" / "hk-momentum"
@@ -5419,33 +5289,6 @@ async def test_legacy_data_job_monitor_auto_migrates_in_single_tx_preserving_his
     assert monitors_table[hk_mid]["artifact_id"] != monitors_table[cn_res["monitor_id"]]["artifact_id"]
 
     # 4) Conflict checker sees no conflicts and no leftover index.html
-    report = cmc.analyze_monitor_conflicts(
-        monitor_rows=[
-            {
-                "monitor_id": row["monitor_id"],
-                "slug": row["slug"],
-                "source_kind": row["source_kind"],
-                "source_ref": row["source_ref"],
-                "artifact_id": row["artifact_id"],
-                "entry_path": share_links[row["artifact_id"]]["path"],
-                "published_seq": row["published_seq"],
-            }
-            for row in monitors_table.values()
-        ],
-        workspace_links=[
-            {
-                "artifact_id": aid,
-                "path": row["path"],
-                "latest_seq": row["latest_seq"],
-                "is_referenced": any(m["artifact_id"] == aid for m in monitors_table.values()),
-            }
-            for aid, row in share_links.items()
-        ],
-    )
-    assert report["has_conflicts"] is False
-    assert report["legacy_shared_links"] == []
-    assert report["historical_shared_links"] == []
-    assert report["remediation_sql"] == []
 
 
 @pytest.mark.asyncio
@@ -6484,7 +6327,3 @@ async def test_update_monitor_settings_enforces_org_public_links_policy(
     )
     assert res["monitor"]["visibility"] == "own"
     tx_spy.assert_awaited_once()
-
-
-
-

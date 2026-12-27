@@ -633,7 +633,7 @@ P2 作为可选辅助步骤接入建模流水线：有披露文件且映射就�
 3. **末尾扩列后的横向聚合与条件格式区间顺延（实现时处理）**：在已有最末列右侧扩列时，`model_edit.py` 核查并顺延横向 `SUM` / `CAGR` 起止列与标准 `<conditionalFormatting>` 的 `sqref` 覆盖范围。
 4. **`as_of`、`.progress.json` 子任务 `Bash` 读取与 `schema` 回传细则（实现时处理）**：`journal.py` 在首个子任务追加日志时写出 `.progress.json`，而 `QuickJS` 无文件读取接口（`prelude.js:108`）；因此阶段 1（`建模准备`）派发返回后，阶段 2（`建模与一致预期对照`，以及异常兜底的 `写入降级账本` 短子任务）在沙箱执行 `python3 -c "import json,os; p='${ctx.progressPath}'; print(json.load(open(p)).get('run_id','') if os.path.exists(p) else '')"`，通过 `STAGE2_OUT` / `LEDGER_OUT` 的 `run_id: { type: ['string', 'null'] }` 字段回传 `modeling_stages.js`，再由工作流脚本拼入后续 `model_check.py check --run-id <runId>` 与 `model_check.py write-ledger --run-id <runId>` 写入账本，同时兼容服务端交易日自动填充后的 `as_of` 路径。
 5. **`dalton_check_done` 继承 `company-model` 的 `model_path` 参数（实现时处理）**：`check_done_tools.py:3798-3808` 在调用 `routing_hint_for_check` 前，若 `workflow == "company-model"` 且调用方 `params` 未显式重传 `model_path`，与继承 `as_of` 一样从本次运行 `args.json` 读取 `model_path` 补入 `params`，确保收尾核对与启动路由命中同一条行业工作区单列放行规则。
-6. **P1 零工具审查子智能体编译与防静态覆写（实现时处理）**：`merge.py` 对 `dalton-model-reviewer` 跳过默认 `filesystem` 挂载（编译后 `tools == []`），并在 `scripts/dalton/apply_role_models.py` 中排除 `dalton-model-reviewer.md`，确保部署脚本不会写入静态 `model:` 字段覆盖运行期异族选模。
+6. **P1 零工具审查子智能体编译与防静态覆写（实现时处理）**：`merge.py` 对 `dalton-model-reviewer` 跳过默认 `filesystem` 挂载（编译后 `tools == []`），它的模型在运行期选择。
 7. **P1 `gridcraft` 落地形态与 P0 误报率实测调优（已定案）**：`gridcraft-cli` v0.20.0 采用形态 A 通过现有 toolset `tar_binary` 单元机制（`units.json` `revision: 2`）分发至 `/usr/local/bin/gridcraft-cli`；小计标签词典、行项推断词典与样式规范化容差按 P0 验收实测收紧微调。
 
 ## 后续事项
