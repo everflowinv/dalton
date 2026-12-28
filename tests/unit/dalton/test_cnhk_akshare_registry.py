@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import inspect
+import json
 import sys
 from pathlib import Path
 from unittest.mock import create_autospec
@@ -12,6 +13,7 @@ from unittest.mock import create_autospec
 import akshare
 import pandas as pd
 import pytest
+import requests
 
 _SCRIPTS = Path(__file__).resolve().parents[3] / "scripts/dalton/research_runtime/skills/cn-hk-findata/scripts"
 
@@ -120,3 +122,26 @@ def test_a_comparison_uses_the_days_both_stocks_traded(adapter, monkeypatch: pyt
     out = adapter.run_ask_akshare("600519和00700 60日对比")
     assert out["comparison"]["return_60d"] == pytest.approx({"600519": 0.1, "00700": 0.2, "diff": -0.1})
     assert "2026-12-24" in out["summary"] and "2026-12-25" not in out["summary"]
+
+
+@pytest.mark.parametrize(
+    ("ticker", "market", "symbol", "path", "bars"),
+    [
+        ("00941", "hk", "hk00941", "/hkfqkline/get", "qfqday"),  # /fqkline/get answers unadjusted prices for Hong Kong
+        ("688981", "a", "sh688981", "/newfqkline/get", "day"),  # never went ex-dividend
+    ],
+)
+def test_tencent_history_asks_the_path_that_adjusts_prices(
+    adapter, monkeypatch: pytest.MonkeyPatch, ticker: str, market: str, symbol: str, path: str, bars: str
+) -> None:
+    def get(url: str, params=None, **kwargs) -> requests.Response:
+        asked = params["param"].split(",")
+        served = url.endswith(path) and (asked[0], asked[-1]) == (symbol, "qfq")
+        response = requests.Response()
+        response.status_code = 200
+        row = ["2026-12-24", "1", "2", "3", "0.5", "10"]
+        response._content = json.dumps({"data": {symbol: {bars: [row]} if served else {}}}).encode()
+        return response
+
+    monkeypatch.setattr(requests, "get", create_autospec(requests.get, side_effect=get))
+    assert [r["close"] for r in adapter.tencent_stock_hist(ticker, market, 60)] == [2.0]

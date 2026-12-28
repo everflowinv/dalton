@@ -297,14 +297,18 @@ def _safe_float(val) -> Optional[float]:
 
 
 def tencent_stock_hist(ticker: str, market: str = "a", days: int = 120) -> list:
-    """Fetch historical daily OHLCV from Tencent Finance."""
+    """Fetch forward-adjusted daily OHLCV from Tencent Finance.
+
+    Hong Kong needs its own path: the general one answers with unadjusted prices there. A stock that never
+    went ex-dividend comes back as ``day`` instead of ``qfqday``.
+    """
     import requests
     from datetime import datetime, timedelta
 
+    if market not in ("a", "hk"):
+        raise ValueError(f"Tencent history covers A-shares and Hong Kong only, not {ticker}")
     if market == "hk":
         symbol = f"hk{ticker.zfill(5)}"
-    elif market == "us":
-        symbol = f"us{ticker.upper()}"
     else:
         t = ticker.zfill(6)
         prefix = "sh" if t.startswith(("6", "5", "9")) else "sz"
@@ -313,21 +317,16 @@ def tencent_stock_hist(ticker: str, market: str = "a", days: int = 120) -> list:
     end_date = datetime.now().strftime("%Y-%m-%d")
     start_date = (datetime.now() - timedelta(days=days * 2)).strftime("%Y-%m-%d")
 
-    url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-    params = {
-        "param": f"{symbol},day,{start_date},{end_date},{days},qfq",
-        "_var": f"kline_dayqfq{symbol}",
-    }
+    if market == "hk":
+        url = "https://web.ifzq.gtimg.cn/appstock/app/hkfqkline/get"
+    else:
+        url = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+    params = {"param": f"{symbol},day,{start_date},{end_date},{days},qfq"}
     headers = {"Referer": "https://finance.qq.com", "User-Agent": "Mozilla/5.0"}
     resp = requests.get(url, params=params, headers=headers, timeout=15)
     resp.raise_for_status()
 
-    # Parse JSONP response
-    text = resp.text
-    json_start = text.index("{")
-    data = json.loads(text[json_start:])
-
-    klines = data.get("data", {}).get(symbol, {})
+    klines = resp.json().get("data", {}).get(symbol, {})
     day_data = klines.get("qfqday", klines.get("day", []))
 
     if not day_data:

@@ -218,10 +218,11 @@ def _fallback_hist(ticker: str, days: int = 120, market: str = None) -> dict:
     providers.append({"name": "akshare", "fetch": akshare_hist})
 
     if HAS_FALLBACK:
-        providers.append({
-            "name": "tencent",
-            "fetch": lambda: tencent_stock_hist(ticker, market, days),
-        })
+        if market in ("a", "hk"):
+            providers.append({
+                "name": "tencent",
+                "fetch": lambda: tencent_stock_hist(ticker, market, days),
+            })
         if market == "a":  # Sina hist only works for A-share
             providers.append({
                 "name": "sina",
