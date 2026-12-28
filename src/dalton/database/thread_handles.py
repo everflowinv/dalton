@@ -85,6 +85,16 @@ def personal_visibility_sql(
     )
 
 
+def not_private_fork_sql(thread: str = "t") -> str:
+    """Whether ``thread`` carries no private side-chat context. Unlike
+    upstream's ``shareable_thread``, says nothing about bot conversations."""
+    fork = f"{thread}.metadata->'fork'"
+    return (
+        f"(({fork}->>'kind') IS DISTINCT FROM 'side_chat'"
+        f" AND ({fork}->>'private_context') IS DISTINCT FROM 'true')"
+    )
+
+
 def event_person_sql(thread: str = "t", workspace: str = "w") -> str:
     """The person a private thread's events are for: its starter, or for a
     thread holding personal integration data its owner when none is recorded."""

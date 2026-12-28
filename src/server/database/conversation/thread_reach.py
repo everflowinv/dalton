@@ -37,9 +37,11 @@ def served_on_computer_sql(thread: str) -> str:
     shared workspace's once shared with it. The workspace's own row decides
     which kind it is."""
     # DALTON-HOOK(personal-integrations): exclude personal-integration threads and side-chat / private_context forks from computer transcript mount
+    from src.dalton.database.thread_handles import not_private_fork_sql
+
     return (
         f"(NOT COALESCE({thread}.has_personal_integration_data, FALSE)"
-        f" AND ({_sql.shareable_thread(thread)})"
+        f" AND {not_private_fork_sql(thread)}"
         f" AND ({thread}.workspace_shared_at IS NOT NULL"
         f" OR {personal_workspace_sql(f'{thread}.workspace_id')}))"
     )

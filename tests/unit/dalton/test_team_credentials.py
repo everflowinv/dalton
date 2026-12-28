@@ -250,7 +250,7 @@ async def test_oauth_connection_and_get_tokens_return_holder_for_member(
     assert has_tok is True
     fake_redis_client.get.assert_called_once_with(f"oauth_active:v3:{MEMBER_ID}")
     fake_redis_client.set.assert_called_once_with(
-        f"oauth_active:v3:{MEMBER_ID}", b"1", ex=86400
+        f"oauth_active:v3:{MEMBER_ID}", b"1", ex=oauth_tokens_db._OAUTH_ACTIVE_TTL
     )
 
     fake_redis_client.get.reset_mock()
@@ -259,7 +259,7 @@ async def test_oauth_connection_and_get_tokens_return_holder_for_member(
     assert has_team_tok is True
     fake_redis_client.get.assert_called_once_with(f"oauth_active:v3:{TEAM_OWNER_ID}")
     fake_redis_client.set.assert_called_once_with(
-        f"oauth_active:v3:{TEAM_OWNER_ID}", b"1", ex=86400
+        f"oauth_active:v3:{TEAM_OWNER_ID}", b"1", ex=oauth_tokens_db._OAUTH_ACTIVE_TTL
     )
 
     await oauth_tokens_db.invalidate_oauth_active_cache(MEMBER_ID)

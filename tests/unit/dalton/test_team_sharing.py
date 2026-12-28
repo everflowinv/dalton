@@ -588,7 +588,7 @@ class TestReadEndpointsAllowColleagues:
         monkeypatch.setattr(
             threads_crud,
             "get_thread_auth_meta",
-            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id="u-richard", workspace_owner_id="u-richard", workspace_id=ws["workspace_id"])),
+            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id="u-richard", workspace_owner_id="u-richard", is_shareable_thread=True, workspace_id=ws["workspace_id"])),
         )
 
         list_resp = await threads_crud.list_threads(
