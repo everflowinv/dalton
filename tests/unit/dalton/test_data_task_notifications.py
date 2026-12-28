@@ -1643,7 +1643,7 @@ def test_concurrent_snapshot_writes_and_failure_cleanup_close_descriptors_and_pr
             )
         # Publish one after the other: a file replaced while its writer still checks it is refused.
         if barrier.wait() == 1:
-            first_done.wait(timeout=3.0)
+            assert first_done.wait(timeout=3.0)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_a = pool.submit(
