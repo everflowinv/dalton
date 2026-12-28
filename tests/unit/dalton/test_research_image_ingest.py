@@ -509,7 +509,7 @@ def test_feishu_attachment_missing_skipped_while_auth_and_rate_limit_retry(
         "reason": "feishu_upstream_error_404",
     }
 
-    # Job 2: 401 auth failure and 429 rate limit stay retryable errors with safe labels
+    # Job 2: 401 stays a retryable error; 429 pauses the image and does not use up an attempt
     enq2 = research_images.enqueue(
         "sales-notes",
         "feishu:msg-transient-2",
@@ -531,7 +531,8 @@ def test_feishu_attachment_missing_skipped_while_auth_and_rate_limit_retry(
     r2 = research_image_ingest.process(store, source="sales-notes", proxy_ctx=proxy_ctx)
     assert r2["status"] == "partial"
     assert r2["skipped"] == 0
-    assert r2["errors"] == 2
+    assert r2["errors"] == 1
+    assert r2["paused"] == 1
     assert r2["pending_jobs"] == 1
     raw2 = job2_file.read_text(encoding="utf-8")
     assert "SECRET_B" not in raw2
@@ -542,9 +543,10 @@ def test_feishu_attachment_missing_skipped_while_auth_and_rate_limit_retry(
         "error": "feishu_token_refresh_failed_401",
     }
     assert saved2["results"]["feishu_att:att_rate_429"] == {
-        "status": "error",
-        "error": "feishu_upstream_error_429",
+        "status": "channel_paused",
+        "reason": "feishu_rate_limited",
     }
+    assert saved2["attempts"] == 0
 
     # Attempt 2 recovers both
     r3 = research_image_ingest.process(store, source="sales-notes", proxy_ctx=proxy_ctx)
@@ -753,6 +755,29 @@ def test_feishu_uds_proxy_rejects_short_read_as_transient_not_200(
     assert resp["ok"] is False
     assert resp["status"] == 502
     assert resp["code"] == "attachment_download_failed"
+
+
+def test_mail_images_newest_mail_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    store = _make_store(tmp_path)
+    qdir = tmp_path / "state" / "research-images" / "queue"
+    for doc_key, created_at, mtime in (
+        ("feishu:backlog", "2026-12-22T13:05:26+00:00", 1_700_000_100),
+        ("feishu:today", "2026-12-28T01:00:47+00:00", 1_700_000_000),
+    ):
+        enq = research_images.enqueue("sales-notes", doc_key, "feishu", {}, {}, root=tmp_path)
+        job_file = qdir / f"{enq['job']}.json"
+        job = json.loads(job_file.read_text(encoding="utf-8"))
+        job["created_at"] = created_at
+        job_file.write_text(json.dumps(job), encoding="utf-8")
+        os.utime(job_file, (mtime, mtime))
+    monkeypatch.setattr(
+        research_image_ingest, "discover", create_autospec(research_image_ingest.discover, return_value=[])
+    )
+
+    res = research_image_ingest.process(store, source="sales-notes", max_jobs=1)
+    assert [j["doc_key"] for j in res["jobs"]] == ["feishu:today"]
 
 
 def test_non_wechat_source_keeps_original_mtime_order(
