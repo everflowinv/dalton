@@ -857,7 +857,7 @@ async def test_real_postgres_concurrent_config_updates_and_multi_step_rollback(
         assert q_row["status"] == "cancelled"
 
         # 4) 4th rollback at earliest version raises ValueError
-        with pytest.raises(ValueError, match="最早配置版本"):
+        with pytest.raises(ValueError, match="已是最早版本"):
             await system_jobs_mod.rollback_data_task_config(
                 "internal-user-1", "cn-leverage-daily"
             )
@@ -1722,7 +1722,7 @@ async def test_trial_run_blocks_enabling_until_finished(
         # 2) Calling enable (`toggle_system_job`) while trial run is `queued` is rejected; task stays disabled
         with pytest.raises(
             ValueError,
-            match=rf"试跑进行中（run_id={trial_run_id}），结束后再开启",
+            match=rf"试运行尚未结束（编号 {trial_run_id}）",
         ):
             await system_jobs_mod.toggle_system_job(
                 pm_user_id,
@@ -1812,7 +1812,7 @@ async def test_trial_run_blocks_enabling_until_finished(
         )
         with pytest.raises(
             ValueError,
-            match=rf"试跑进行中（run_id={trial_run_id_2}），结束后再开启",
+            match=rf"试运行尚未结束（编号 {trial_run_id_2}）",
         ):
             await system_jobs_mod.rollback_data_task_config(
                 pm_user_id,

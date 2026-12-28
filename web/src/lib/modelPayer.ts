@@ -46,6 +46,7 @@ export const paidByUser = (payer: Payer | undefined): boolean =>
 // "Subscription" beside "Credits" reads as the user's plan with this app, which is
 // where credits come from.
 const SUBSCRIPTION_PLANS: Record<string, string> = {
+  // DALTON-HOOK(claude-oauth): the Claude sign-in stays here
   'claude-oauth': 'Claude',
   'codex-oauth': 'ChatGPT',
   'grok-oauth': 'Grok',

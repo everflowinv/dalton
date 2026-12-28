@@ -32,7 +32,7 @@ vi.mock('@/components/modelAccess/DeviceConnect', () => ({
   DeviceConnect: () => <div data-testid="personal-device-connect" />,
 }));
 
-vi.mock('@/components/modelAccess/ClaudeConnect', () => ({
+vi.mock('@/components/dalton/ClaudeConnect', () => ({
   ClaudeConnect: () => <div data-testid="personal-claude-connect" />,
 }));
 

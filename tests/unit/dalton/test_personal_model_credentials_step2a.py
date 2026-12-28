@@ -30,7 +30,8 @@ import src.server.app.api_keys as api_keys_app
 import src.server.app.oauth as oauth_app
 import src.server.database.api_keys as api_keys_db
 import src.server.database.user as user_db
-import src.server.services.claude_oauth as claude_oauth_mod
+import src.dalton.app.oauth_native as oauth_native_mod
+import src.dalton.llm.providers.claude_oauth.oauth as claude_oauth_mod
 import src.server.services.codex_oauth as codex_oauth_mod
 import src.server.services.llm.egress as egress_mod
 import src.server.services.onboarding as onboarding_svc
@@ -39,7 +40,7 @@ from src.server.app.api_keys import (
     EndpointModelsRequest,
     UpdateApiKeysRequest,
 )
-from src.server.app.oauth import ClaudeCallbackRequest
+from src.dalton.app.oauth_native import ClaudeCallbackRequest
 from src.server.services.oauth_protocol import DeviceFlow
 from src.utils.cache.redis_cache import RedisCacheClient
 
@@ -285,13 +286,8 @@ async def test_claude_oauth_cross_scope_callback_returns_403(
     monkeypatch.setenv("DALTON_CAPABILITY_NATIVE_OAUTH_SYNC", "true")
     cache, backing = _make_fake_cache()
     monkeypatch.setattr(
-        "src.server.services.oauth_signin.require_cache",
+        "src.server.services.claude_code.setup_token.require_cache",
         create_autospec(oauth_app.require_cache, return_value=cache),
-    )
-    monkeypatch.setattr(
-        oauth_app,
-        "user_feature_enabled",
-        create_autospec(oauth_app.user_feature_enabled, return_value=True),
     )
     monkeypatch.setattr(
         claude_oauth_mod,
@@ -305,7 +301,7 @@ async def test_claude_oauth_cross_scope_callback_returns_403(
         ),
     )
     exchange_spy = create_autospec(claude_oauth_mod.exchange_code)
-    monkeypatch.setattr(claude_oauth_mod, "exchange_code", exchange_spy)
+    monkeypatch.setattr(oauth_native_mod, "claude_exchange_code", exchange_spy)
 
     # Admin initiates a TEAM Claude flow
     await team_router_mod.team_oauth_claude_initiate_endpoint(admin_user_id=ADMIN_ID)
@@ -313,7 +309,7 @@ async def test_claude_oauth_cross_scope_callback_returns_403(
 
     # Submitting the team state to PERSONAL callback -> 403
     with pytest.raises(HTTPException) as exc_personal:
-        await oauth_app.claude_callback(
+        await oauth_native_mod.claude_callback(
             user_id=ADMIN_ID,
             body=ClaudeCallbackRequest(callback_input="code123#team-state-1"),
         )
@@ -321,7 +317,7 @@ async def test_claude_oauth_cross_scope_callback_returns_403(
     assert exc_personal.value.detail["code"] == pc_mod.OAUTH_SCOPE_MISMATCH_CODE
 
     # Member initiates a PERSONAL Claude flow -> submitting to TEAM callback -> 403
-    await oauth_app.claude_initiate(user_id=ADMIN_ID)
+    await oauth_native_mod.claude_initiate(user_id=ADMIN_ID)
     with pytest.raises(HTTPException) as exc_team:
         await team_router_mod.team_oauth_claude_callback_endpoint(
             admin_user_id=ADMIN_ID,
@@ -649,11 +645,6 @@ async def test_team_credential_get_endpoints_require_admin_web_session(
         oauth_app,
         "get_oauth_connection",
         create_autospec(oauth_app.get_oauth_connection, return_value=None),
-    )
-    monkeypatch.setattr(
-        oauth_app,
-        "user_feature_enabled",
-        create_autospec(oauth_app.user_feature_enabled, return_value=True),
     )
     monkeypatch.setattr(
         oauth_native_app,
@@ -1201,11 +1192,6 @@ async def test_general_api_keys_and_oauth_status_merge_team_availability_and_red
         oauth_app,
         "get_oauth_connection",
         create_autospec(oauth_app.get_oauth_connection, side_effect=_fake_get_oauth_conn),
-    )
-    monkeypatch.setattr(
-        oauth_app,
-        "user_feature_enabled",
-        create_autospec(oauth_app.user_feature_enabled, return_value=True),
     )
     monkeypatch.setattr(
         oauth_native_app,

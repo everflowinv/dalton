@@ -33,7 +33,6 @@ vi.mock('@/lib/lazyWithMotion', async () => {
 vi.mock('@/pages/ChatAgent/ChatAgent', () => ({ default: function ChatAgent() { return null; } }));
 vi.mock('@/components/NetworkBanner/NetworkBanner', () => ({ default: () => null }));
 vi.mock('@/components/organization/RulesUnknownBanner', () => ({ default: () => null }));
-vi.mock('@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement', () => ({ default: () => null }));
 vi.mock('@/components/ui/ContextOverflowPill', () => ({ ContextOverflowPill: () => null }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 vi.mock('@/hooks/useSyncUserLocale', () => ({ useSyncUserLocale: () => {} }));

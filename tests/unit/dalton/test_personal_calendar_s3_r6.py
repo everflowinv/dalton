@@ -85,6 +85,7 @@ from src.server.handlers.chat import request_prep as request_prep_mod
 from src.server.models.chat import ChatRequest
 from src.server.services.report_back.handoff import carry
 from tests.fakes.notify_sender import post_notify_spec
+from tests.unit.server.thread_rows import thread_row
 
 
 @pytest.fixture(autouse=True)
@@ -337,7 +338,7 @@ async def test_r6_retry_endpoint_inherits_unwatched_and_rejects_personal_calenda
         "get_thread_auth_meta",
         create_autospec(
             messaging_mod.get_thread_auth_meta,
-            return_value={"user_id": "user-1", "workspace_id": ws_id},
+            return_value=thread_row(**{"user_id": "user-1", "workspace_id": ws_id}),
         ),
     )
     monkeypatch.setattr(

@@ -23,10 +23,11 @@ const h = vi.hoisted(() => ({
   configured: [] as string[],
   /** Subscriptions stored but needing their sign-in again. */
   reauth: [] as string[],
-  submitClaudeCallback: vi.fn(),
-  initiateClaudeOAuth: vi.fn(),
   initiateDevice: vi.fn(),
   pollDevice: vi.fn(),
+  // DALTON-HOOK(claude-oauth)
+  initiateClaudeOAuth: vi.fn(),
+  submitClaudeCallback: vi.fn(),
 }));
 
 vi.mock('@/config/supportLinks', async (importOriginal) => ({
@@ -90,6 +91,9 @@ vi.mock('@/api/oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/oauth')>()),
   initiateDevice: h.initiateDevice,
   pollDevice: h.pollDevice,
+}));
+// DALTON-HOOK(claude-oauth): the Claude sign-in's calls live in Dalton's own module
+vi.mock('@/lib/dalton/claudeOAuth', () => ({
   initiateClaudeOAuth: h.initiateClaudeOAuth,
   submitClaudeCallback: h.submitClaudeCallback,
 }));
@@ -342,26 +346,6 @@ describe('CustomProviderConnect warning', () => {
 });
 
 describe('SubscriptionConnect with a return', () => {
-  it('goes back naming the sign-in provider', async () => {
-    keepReturn();
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    h.initiateClaudeOAuth.mockResolvedValue({ authorize_url: 'https://auth.example.com/authorize', expires_at: null });
-    h.submitClaudeCallback.mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    renderStep(<SubscriptionConnect state={{ method: 'oauth', provider: 'claude-oauth', displayName: 'Claude' }} />);
-
-    await user.click(screen.getByRole('checkbox'));
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
-    // A paste that is the code connects by itself, with no click on Connect.
-    await user.click(await screen.findByRole('textbox'));
-    await user.paste('code#state');
-
-    await vi.waitFor(() => expect(h.assign).toHaveBeenCalledWith(`${returnUrl()}&connected=claude-oauth`));
-    expect(h.submitClaudeCallback).toHaveBeenCalledWith('code#state');
-    expect(screen.queryByText('models step')).toBeNull();
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it('goes back once the device sign-in completes', async () => {
     keepReturn();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -384,6 +368,19 @@ describe('SubscriptionConnect with a return', () => {
     // "Open OpenAI" does.
     expect(open).not.toHaveBeenCalled();
     expect(screen.queryByText('models step')).toBeNull();
+  });
+
+  it('sends a page reloaded on a sign-in since removed back to the list', () => {
+    // DALTON-HOOK(claude-oauth): Claude is still offered here; upstream's own Grok sign-in is the one that is not.
+    const state: LocationState = { method: 'oauth', provider: 'grok-oauth', displayName: 'Grok', answering: true };
+    renderWithProviders(
+      <Routes>
+        <Route path="/setup/connect" element={<SubscriptionConnect state={state} />} />
+        <Route path="/setup/provider" element={<ConnectedTo />} />
+      </Routes>,
+      { route: '/setup/connect' },
+    );
+    expect(JSON.parse(screen.getByTestId('connect-state').textContent!)).toEqual({ list: 'oauth', answering: true });
   });
 });
 

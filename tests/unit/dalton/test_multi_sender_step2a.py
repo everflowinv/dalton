@@ -51,6 +51,7 @@ from src.server.services.shared_workspaces import access as sw_access
 from src.server.services.shared_workspaces.access import Access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.turns import refuse_others_retry, refuse_others_turns
+from tests.unit.server.thread_rows import thread_row
 
 OWNER = "owner-b"
 COLLEAGUE = "colleague-a"
@@ -357,6 +358,11 @@ class TestSingleOwnerActionsAndParity:
             "get_thread_by_id",
             create_autospec(threads_crud.get_thread_by_id, return_value=base_row),
         )
+        monkeypatch.setattr(
+            threads_crud,
+            "get_thread_auth_meta",
+            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id=OWNER, workspace_id=WS_ID)),
+        )
         other_spy = create_autospec(sharing_hooks.thread_has_other_senders, return_value=False)
         monkeypatch.setattr(sharing_hooks, "thread_has_other_senders", other_spy)
 
@@ -473,7 +479,7 @@ class TestRestartResumeModelFallbackAndReportBack:
                 rr_db.read_resume_state,
                 return_value={
                     "user_id": OWNER,
-                    "run_user_id": COLLEAGUE,
+                    "sender_id": COLLEAGUE,
                     "workspace_id": WS_ID,
                     "no_turn": False,
                     "latest_run_id": RUN_ID,

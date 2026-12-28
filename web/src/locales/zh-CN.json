@@ -306,7 +306,11 @@
       "working": "工作中…",
       "waiting": "等你回复",
       "you": "你：{{text}}",
-      "noMessages": "还没有消息"
+      "noMessages": "还没有消息",
+      "sharedTitle": "{{workspace}} 的 {{name}}",
+      "livesIn": "在 {{workspace}}",
+      "unnamedWorkspace": "共享工作区",
+      "openFailed": "没能打开你和 {{name}} 的聊天，请重试。"
     },
     "sectionDisplayOptions": "{{section}}显示选项",
     "itemsShown": "显示数量"
@@ -703,7 +707,15 @@
         "expired": "这条命令已过期，请运行新的命令。",
         "rateLimited_other": "这个账号在过去一小时内尝试的 SSH 连接过多。请在 {{count}} 分钟后重试。",
         "generic": "无法连接，请重试。"
-      }
+      },
+      "addLinux": "连接 Linux 或 WSL 计算机",
+      "runThere": "在那台计算机的终端中运行。",
+      "withNode": "已安装 Node.js",
+      "withoutNode": "没有 Node.js",
+      "npxNote": "按提示登录后，计算机会显示在这里。无需 sudo，需要 Node.js 20 或更高版本。",
+      "scriptNote": "我们的脚本仅为你的用户安装助手，适用于启用了 systemd 的任意 Linux 或 WSL，无需 sudo。",
+      "helperRuns": "助手在后台运行，并会自动更新。使用 WSL 时，请保持 WSL 运行。",
+      "useSshServer": "改用 SSH 服务器"
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",
@@ -722,11 +734,17 @@
       "thisMacBadge": "这台 Mac",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
-      "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "cardTitlePc": "这台电脑",
       "windowsSoon": "即将支持 Windows",
       "needsApp": "需要桌面应用",
       "needsAppHint": "要添加这台 Mac，请<download>下载桌面应用</download>，并在应用中打开此表单。"
+    },
+    "thisMac": {
+      "stopped": "连接已停止",
+      "reconnecting": "正在重新连接",
+      "paused": "已暂停",
+      "held": "被 macOS 阻止",
+      "noRoute": "无法连接"
     },
     "card": {
       "spec": "配置",
@@ -1371,11 +1389,12 @@
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
     "limitDetail": "{{short}}限额已用完，{{time}} 重置"
   },
-  "claudeCodeAnnouncement": {
-    "title": "原生 Claude Code 模式上线了",
-    "body": "它直接运行 Claude Code，和你自己运行一样，也是我们推荐的用法。",
-    "endsOn": "旧的登录方式将于 {{date}} 停用。如需继续使用你的 Claude 套餐，请在此之前切换。",
-    "switch": "切换到 Claude Code",
+  "claudeSignInRetired": {
+    "title": "Claude 登录方式已停用",
+    "body": "原先选用其模型的地方，现在改用默认模型。",
+    "bodyKeepPlan": "原先选用其模型的地方，现在改用默认模型。如需继续使用你的 Claude 套餐，请设置 Claude Code。",
+    "setUp": "设置 Claude Code",
+    "pickModel": "选择模型",
     "learnMore": "了解更多",
     "dismiss": "关闭"
   },
@@ -1715,7 +1734,9 @@
       "badName": "这个名称不可用，请换一个。",
       "generic": "操作没有成功，请重试。",
       "teamNotYours": "只能选择你所在的团队。",
-      "teamNotFound": "这个团队已不存在，请选择其他团队。"
+      "teamNotFound": "这个团队已不存在，请选择其他团队。",
+      "hasBots": "请先移走或删除它的 Bot：{{bots}}",
+      "hasBotsUnnamed": "请先移走或删除它的 Bot。"
     },
     "shareOut": {
       "label": "在工作区之外分享",
@@ -1745,6 +1766,18 @@
       "noMatches": "没有匹配的团队。",
       "alsoIn": "也在 {{team}} 中",
       "everyoneClears": "组织里的任何人都可以打开。开启后会移除所有已选团队。"
+    },
+    "botMakers": {
+      "label": "谁可以在这里创建 Bot",
+      "help": "在这里创建的 Bot 运行在这个工作区里，用它的电脑和记忆，为这里的每个人服务。",
+      "members": "成员",
+      "membersBody": "这个工作区里的任何人都可以在这里创建 Bot。",
+      "managers": "仅限管理者",
+      "managersBody": "只有管理者可以在这里创建 Bot。已创建的 Bot 会保留。"
+    },
+    "botOutsideCalls": {
+      "label": "接受其他工作区的调用",
+      "help": "允许在其他工作区的群聊里调用本工作区的 Bot。在那里，它们可以读取本工作区的文件和记忆来回答，但不能运行代码，也不能保存任何内容。"
     }
   },
   "cliApproval": {

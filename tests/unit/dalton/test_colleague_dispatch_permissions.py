@@ -26,6 +26,7 @@ from src.server.handlers.chat import error_handling as chat_error_handling
 from src.server.models.chat import ChatRequest
 from src.server.services.report_back import notify_turn
 from src.server.services.runs.admission import RunScope
+from tests.unit.server.thread_rows import thread_row
 
 USERS_BY_ID: dict[str, dict[str, Any]] = {
     "u-admin": {
@@ -252,7 +253,7 @@ async def test_send_thread_message_rejects_mismatched_workspace_id(
         "get_thread_auth_meta",
         create_autospec(
             threads_messaging.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "conversation_thread_id": thread_id,
                 "workspace_id": ws_a,
                 "user_id": "u-internal-a",
@@ -261,7 +262,7 @@ async def test_send_thread_message_rejects_mismatched_workspace_id(
                 "workspace_owner_id": "u-internal-a",
                 "workspace_status": "running",
                 "metadata": {},
-            },
+            }),
         ),
     )
 
@@ -317,7 +318,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
         "get_thread_auth_meta",
         create_autospec(
             conv_db.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "conversation_thread_id": thread_id,
                 "workspace_id": "ws-b",
                 "user_id": "u-internal-a",
@@ -326,7 +327,7 @@ async def test_503_service_unavailable_is_not_misclassified_as_colleague_access_
                 "workspace_owner_id": "u-internal-b",
                 "workspace_status": "running",
                 "metadata": {},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(
@@ -991,13 +992,13 @@ async def test_thread_commands_feedback_and_seen_endpoints_for_non_creator_reade
 
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "workspace_id": "ws-b",
             "user_id": "u-internal-a",
             "thread_user_id": "u-internal-a",
             "workspace_owner_id": "u-internal-b",
             "is_shareable_thread": True,
-        },
+        }),
     )
     monkeypatch.setattr(
         dalton_sharing.conv_db,
@@ -1376,7 +1377,7 @@ async def test_context_menu_backend_guards_across_four_identities(
         return m["user_id"] if m else None
 
     async def _fake_auth_meta(tid: str, *, conn: Any = None) -> dict[str, Any] | None:
-        return meta_by_tid.get(tid)
+        return thread_row(**meta_by_tid[tid]) if tid in meta_by_tid else None
 
     async def _fake_thread_by_id(tid: str) -> dict[str, Any] | None:
         return row_by_tid.get(tid)

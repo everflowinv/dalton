@@ -105,7 +105,7 @@ vi.mock('@/hooks/useConfiguredProviders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useConfiguredProviders')>()),
   useConfiguredProviders: () => ({ providers: [], byokEnabled: true }),
   useOAuthStatus: () => ({
-    data: { connected: false, state: 'disconnected', can_sign_in: true },
+    data: { connected: false, state: 'disconnected' },
     isError: false,
   }),
 }));

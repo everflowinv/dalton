@@ -127,9 +127,9 @@ async def test_a_late_cache_fill_cannot_undo_an_opt_out(seed_user, monkeypatch):
     connection = user.get_db_connection
 
     @asynccontextmanager
-    async def overtaken():
+    async def overtaken(conn=None):  # DALTON-HOOK(dalton-notify): the read passes its caller's connection
         monkeypatch.setattr(user, "get_db_connection", connection)
-        async with connection() as conn:
+        async with connection(conn) as conn:
             yield conn
         # The reader has fetched the old value but has not published it yet.
         await features.set_feature_override(uid, "browser", False)

@@ -294,6 +294,8 @@ def test_result_line_covers_channel_bound_and_all_refusals() -> None:
     assert "chat app" in line
 
     for reason in get_args(svc.Refusal):
+        if reason == "teammate_call":
+            continue  # answered before the send, with the tool's own line
         rendered = msg_tool.result_line(svc.SendResult(TARGET, reason), TARGET)
         if reason == "personal_thread":
             assert rendered == PERSONAL_THREAD_DISPATCH_REFUSAL

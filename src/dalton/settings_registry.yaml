@@ -621,12 +621,6 @@ settings:
       - kind
       - artifactId
 
-  - key: user_preferences.other_preference.claude_sign_in_notice_dismissed
-    stored_in: user_preferences.other_preference.claude_sign_in_notice_dismissed
-    web_entry: 前端公告提示条关闭状态
-    cos: excluded:前端提示条已读记录，属于界面内部状态
-    profiles: [everflow, core]
-
   - key: user_preferences.other_preference.hidden_quick_access_models
     stored_in: user_preferences.other_preference.hidden_quick_access_models
     web_entry: 设置 → 模型 → 收藏的模型（历史兼容字段）
@@ -643,6 +637,18 @@ settings:
     stored_in: user_preferences.other_preference.skills.command_overrides
     web_entry: 侧栏「插件」→ 技能命令覆盖设置
     cos: excluded:技能命令别名覆盖配置，由插件与技能页面维护
+    profiles: [everflow, core]
+
+  - key: user_preferences.other_preference.others_may_call_my_bots
+    stored_in: user_preferences.other_preference.others_may_call_my_bots
+    web_entry: 设置 → 行为 → 让其他人调用我的机器人（仅在开启群聊机器人的部署中显示）
+    cos: excluded:决定他人能否用本人额度调用机器人，仅限本人在网页修改
+    profiles: [everflow, core]
+
+  - key: user_preferences.other_preference.claude_sign_in_retired
+    stored_in: user_preferences.other_preference.claude_sign_in_retired
+    web_entry: 上游「Claude 登录已停用」提示的已读标记（本系统保留该登录，不会写入）
+    cos: excluded:一次性提示标记，由系统维护
     profiles: [everflow, core]
 
   # ===========================================================================

@@ -31,7 +31,7 @@ export function AccessRow({
   limited = false,
   status,
   action,
-  notice,
+  notice, // DALTON-HOOK(personal-credentials)
   testId,
 }: AccessRowMark & {
   name: string;
@@ -50,8 +50,8 @@ export function AccessRow({
   /** None for a row with nothing to report, such as a way to connect. */
   status?: RowStatus;
   action?: React.ReactNode;
-  /** A sentence under the detail that the user should act on, such as the
-   *  day the connection stops working. */
+  /** DALTON-HOOK(personal-credentials): a sentence under the detail that the user should act on, such as
+   *  the team's account answering for a personal one that needs its sign-in again. */
   notice?: React.ReactNode;
   testId?: string;
 }) {
@@ -64,6 +64,7 @@ export function AccessRow({
       </IdentityTile>
     );
   const steps = useContext(UsageTableContext);
+  // DALTON-HOOK(personal-credentials)
   const noticeLine = notice && <span className="text-xs text-pretty wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>{notice}</span>;
   const nameLine = (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"> {/* DALTON-HOOK(personal-credentials) */}
@@ -86,7 +87,7 @@ export function AccessRow({
               {plan ? <UsageDetail text={detail} plan={plan} tail="bars" whole={limited} /> : detail}
             </span>
           )}
-          {noticeLine}
+          {noticeLine /* DALTON-HOOK(personal-credentials) */}
         </div>
         {plan && <UsageCells plan={plan} />}
         <div className={cn('ml-auto flex shrink-0 items-center gap-3', steps.tail)}>
@@ -104,7 +105,7 @@ export function AccessRow({
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5">
         {nameLine}
         {detail && <span className={detailClass} style={{ color: 'var(--color-text-tertiary)' }}>{detail}</span>}
-        {noticeLine}
+        {noticeLine /* DALTON-HOOK(personal-credentials) */}
       </div>
       {status ? (
         <StatusActions status={status}>

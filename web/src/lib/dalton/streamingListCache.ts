@@ -7,6 +7,7 @@ import { planReportBlocks } from '@/pages/ChatAgent/components/messageList/block
 import {
   projectMessageContent, visibleProjection, type ProjectionScope,
 } from '@/pages/ChatAgent/components/messageList/contentProjection';
+import { isCallOut, type CallState } from '@/pages/ChatAgent/components/callState';
 import { threadVoice } from '@/pages/ChatAgent/components/messageList/conversationMessage';
 import {
   isSteeringContinuation, opensTurn,
@@ -221,7 +222,7 @@ interface ChunkMeta {
   nextCounter: number;
   minTurn: number | null;
   maxTurn: number;
-  hasStreamingOrPinnedLive: boolean;
+  hasOpenWork: boolean;
   places: [string, HandoffPlace][];
   touchesHandoffs: boolean;
   lastVisible: MessageRecord | undefined;
@@ -255,7 +256,7 @@ function computeChunkMeta(
   const messageIds = new Set<string>();
   let minTurn: number | null = null;
   let maxTurn = -1;
-  let hasStreamingOrPinnedLive = false;
+  let hasOpenWork = false;
   let hasAssistant = false;
   for (const { message, turnIndex } of projected) {
     if (typeof message.id === 'string') messageIds.add(message.id);
@@ -266,13 +267,13 @@ function computeChunkMeta(
     if ((message.role as string) === 'assistant') {
       if (turnIndex !== null) hasAssistant = true;
       if (
-        !hasStreamingOrPinnedLive
+        !hasOpenWork
         && (
           message.isStreaming
-          || projectMessageContent(message, scope, reportBlocks.leftByMessage.get(message), workOf(message)).hasPinnedLive
+          || Object.values(message.toolCallProcesses ?? {}).some((call) => isCallOut(call as CallState))
         )
       ) {
-        hasStreamingOrPinnedLive = true;
+        hasOpenWork = true;
       }
     }
   }
@@ -297,7 +298,7 @@ function computeChunkMeta(
     nextCounter: counterOut.next,
     minTurn,
     maxTurn,
-    hasStreamingOrPinnedLive,
+    hasOpenWork,
     places,
     touchesHandoffs,
     lastVisible,
@@ -517,7 +518,7 @@ export function useMessageListChunks({
       }
 
       // 4. Validate cross-chunk invariants; collapse any boundary where an earlier
-      //    chunk still has a streaming/pinned-live bubble, shares a wake run, or
+      //    chunk still has a streaming bubble or a call still out, shares a wake run, or
       //    does not strictly precede the next chunk's turn index.
       let merged = true;
       while (merged && raw.length > 1) {
@@ -526,7 +527,7 @@ export function useMessageListChunks({
           const a = raw[i];
           const b = raw[i + 1];
           const invalid = (
-            a.meta.hasStreamingOrPinnedLive
+            a.meta.hasOpenWork
             || (a.meta.endsWithWake && b.meta.startsWithWake)
             || (a.meta.maxTurn >= 0 && b.meta.minTurn !== null && a.meta.maxTurn >= b.meta.minTurn)
           );
@@ -577,7 +578,7 @@ export function useMessageListChunks({
         // Every non-final chunk is strictly settled. The final chunk is also
         // settled when the whole transcript is idle, so the next Send appends a
         // new chunk without flipping the loaded history's `settled` flag or props.
-        const settled = !isLast || (!isLoading && !lastStreaming && !entry.meta.hasStreamingOrPinnedLive);
+        const settled = !isLast || (!isLoading && !lastStreaming && !entry.meta.hasOpenWork);
 
         const rawChunkPlans = settled
           ? filterPlansForIds(plans, entry.meta.messageIds)

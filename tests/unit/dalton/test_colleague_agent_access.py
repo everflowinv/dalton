@@ -1390,8 +1390,27 @@ class TestCrossUserReadOnlyAndLiveFS:
             async def set(self, key: str, val: str, ex: int | None = None) -> None:
                 kv[key] = val
 
-            async def get(self, key: str) -> str | None:
+            async def eval(self, _script: str, _keys: int, key: str, *_args: object) -> str | None:
                 return kv.get(key)
+
+            def pipeline(self, transaction: bool = True) -> _FakePipe:
+                return _FakePipe()
+
+        class _FakePipe:
+            async def __aenter__(self) -> _FakePipe:
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+            def set(self, key: str, val: str, ex: int | None = None) -> None:
+                kv[key] = val
+
+            def expire(self, key: str, ttl: int) -> None:
+                return None
+
+            async def execute(self) -> None:
+                return None
 
         monkeypatch.setattr(livefs_outcomes.cache, "client", lambda: _FakeRedis())
         ctx = CallContext(

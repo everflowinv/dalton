@@ -21,7 +21,7 @@ from src.server.utils.api import (
     database_unavailable,
     is_server_request,
 )
-from src.server.models.chat import ChatRequest
+from src.server.models.chat import ChatRequest, MentionReport
 from src.server.models.workflow import RetryRequest
 from src.server.database.conversation import (
     get_thread_auth_meta,
@@ -30,6 +30,7 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_chat_conversation
 from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
@@ -102,11 +103,12 @@ async def _authorize_foreign_thread_write(
     user_id: str,
     thread_meta: dict[str, Any],
 ) -> Access:
-    """Authorize writing/retrying an existing thread whose recorded owner differs from caller."""
+    """Authorize sending into an existing thread whose recorded owner differs from caller."""
     owner_id = thread_meta["user_id"]
     if is_holder(owner_id):
-        # A shared workspace's member sends into any of its threads, except group chats.
-        return await turn_access(thread_id, user_id, meta=thread_meta)
+        # A shared workspace's member sends into any of its threads they
+        # reach; a call's delivery is sent as its caller.
+        return await thread_access(thread_id, user_id, meta=thread_meta)
     from src.dalton.sharing_hooks import authorize_foreign_thread_write  # DALTON-HOOK(colleague-dispatch)
     return await authorize_foreign_thread_write(thread_id, user_id, thread_meta)  # DALTON-HOOK(colleague-dispatch)
 
@@ -733,20 +735,36 @@ async def _handle_send_message(
         workspace_owner_id_meta = (
             thread_meta.get("workspace_owner_id") if thread_meta else None
         )
+        reached = None
         if owner_id is not None and owner_id != user_id:
-            await _authorize_foreign_thread_write(thread_id, user_id, thread_meta)
+            reached = await _authorize_foreign_thread_write(thread_id, user_id, thread_meta)
         # DALTON-HOOK(multi-sender): a member's turn in someone else's workspace is admitted before any branch or sender check answers
         from src.dalton.sharing import admit_turn_workspace
         is_existing_colleague_thread = bool(thread_meta and workspace_owner_id_meta and str(workspace_owner_id_meta) != str(user_id))
         admitted_early = None
         if is_existing_colleague_thread and not is_holder(workspace_owner_id_meta):
             admitted_early = await admit_turn_workspace(user_id=user_id, workspace_id=str(thread_meta["workspace_id"]), thread_id=thread_id, request=request, is_existing_colleague_thread=True, is_internal=is_internal, is_dispatch=is_dispatch, requested_workspace_fn=requested_workspace)
+        from src.server.models.bot import conversation_bot_id
+
+        if is_holder(owner_id) and conversation_bot_id(thread_meta) is not None:
+            # A workspace bot's model and tuning are its editors'
+            # (``/workspace-bots``): a member's turn runs on them and saves
+            # none of its own on the thread.
+            request = request.model_copy(
+                update={"llm_model": None, "reasoning_effort": None, "fast_mode": None}
+            )
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
         refuse_group_chat_turn(thread_meta)
+        if not is_dispatch:
+            # The chat's calls alone run turns there, dispatched by the server.
+            refuse_chat_conversation(thread_meta)
 
         if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
             raise HTTPException(status_code=404, detail="Side chat no longer available.")
+        if thread_meta is None and isinstance(request.report_source, MentionReport):
+            # A call's conversation went with its group chat.
+            raise HTTPException(status_code=404, detail="Thread not found")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -839,7 +857,7 @@ async def _handle_send_message(
         is_colleague_turn = (not is_holder(ws_owner_id)) and ws_owner_id != str(user_id)
         # DALTON-HOOK(multi-sender): derive sender check & true multi-sender flags
         ms_checks, has_others = await turn_identity_flags(thread_id, thread_meta, user_id=user_id, ws_owner_id=ws_owner_id, workspace_id=workspace_id, workspace=workspace, thread_checks_senders=thread_checks_senders)
-        identity = await TurnIdentity.of(user_id, route.owner_id, multi_sender=ms_checks, has_other_senders=has_others)
+        identity = await TurnIdentity.of(user_id, route.owner_id, meta=thread_meta, multi_sender=ms_checks, has_other_senders=has_others)
         # Here as well as in the workflow: the stream answers 200 before the
         # workflow runs, and this refusal is the request's 422.
         identity.refuse_other_roles(request)
@@ -870,7 +888,7 @@ async def _handle_send_message(
 
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
-        turn_bot = await TurnBot.read(conversation_bot_id(thread_meta), user_id=identity.owner)
+        turn_bot = await TurnBot.of_thread(thread_meta, user_id=identity.owner)
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
@@ -905,6 +923,9 @@ async def _handle_send_message(
         from src.dalton.services.automation_thread_model import (
             resolve_turn_config_with_automation_inheritance,
         )
+        # A workspace bot's model is its editors', which no caller can
+        # change: one their account cannot run gives way to theirs for the turn.
+        fall_back = from_service or identity.bot_conversation
 
         # DALTON-HOOK(team-model-catalog): compare-and-reject resume guard — identify the
         # interrupted source run (restart resume, /retry, web HITL resume, or direct
@@ -1046,7 +1067,7 @@ async def _handle_send_message(
                 flagged_subscription=flagged_subscription,
                 on_fallback=fallback_records.append,
                 on_automation_context=automation_run_ctx.update,
-                colleague_turn=is_colleague_turn,  # DALTON-HOOK(multi-sender)
+                colleague_turn=is_colleague_turn or identity.bot_conversation,  # DALTON-HOOK(multi-sender): a workspace bot's model gives way the same way
             )
         # DALTON-HOOK(cos-settings-tools): HITL resume and web /retry of an automation execution use the execution snapshot and must not stamp the composer's selected model onto the thread
         if (request.hitl_response or retry_of_run_id) and automation_run_ctx.get("automation_source_execution_id"):
@@ -1065,7 +1086,7 @@ async def _handle_send_message(
         from src.server.services.llm import thread_model  # DALTON-HOOK(automation-subscription-fallback)
 
         await thread_model.refuse_late_hosted_persistent(
-            thread_id, config, fall_back=from_service
+            thread_id, config, fall_back=fall_back
         )
 
         # is_byok is True only when the stamped credential_source confirms the user
@@ -1253,6 +1274,9 @@ async def _handle_send_message(
     )
 
     if not is_dispatch:
+        watch = ThreadWatch.of(thread_id, user_id, reached) if reached is not None else None
+        if watch is not None:
+            gen = _watched(gen, watch, setup_over)
         from src.dalton.auth.dispatch import make_prestart_chat_cleanup, wrap_local_sse_stream  # DALTON-HOOK(standalone-core): recheck local session <=30s and clean up prestart upload claims on initial reject
         # DALTON-HOOK(storage-private-bucket-urls): rewrite live run_end private media refs to AU1 controlled media URLs
         from src.dalton.share_media import wrap_owner_live_sse_media
@@ -1305,6 +1329,20 @@ async def _handle_send_message(
         # DALTON-HOOK(chat-large-upload): release preclaimed uploads if priming exits early
         upload_claim_key=upload_claim_key,
     )
+
+
+async def _watched(gen, watch: ThreadWatch, setup_over: asyncio.Event):
+    """A shared thread's turn stream, ended as a dropped one is once its
+    sender may no longer read the thread, as the reconnect stream ends: the
+    run goes on, and the client's reconnect meets the route's refusal. Asked
+    only once the run is streaming, so setup is never cut short."""
+    try:
+        async for frame in gen:
+            if setup_over.is_set() and not await watch.ok():
+                return
+            yield frame
+    finally:
+        await gen.aclose()
 
 
 async def _prime_dispatch(
@@ -2382,12 +2420,19 @@ async def retry_thread(
         if thread_meta is None:
             raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
         owner_id = thread_meta.get("user_id")
-        if owner_id is not None and owner_id != auth.user_id:
+        if owner_id is not None and owner_id != auth.user_id and not is_holder(owner_id):
             access = await _authorize_foreign_thread_write(
                 thread_id, auth.user_id, thread_meta
             )
         else:
-            access = await turn_access(thread_id, auth.user_id, meta=thread_meta)
+            access = await turn_access(
+                thread_id,
+                auth.user_id,
+                meta=thread_meta,
+                delivery=raw_request is not None
+                and is_server_request(raw_request)
+                and raw_request.headers.get("X-Dispatch") == "background",
+            )
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()

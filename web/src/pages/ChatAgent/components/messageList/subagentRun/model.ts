@@ -13,6 +13,7 @@ import { resolveSubagentRowReason, type SubagentFailureContext } from '@/lib/dal
 import { CREDIT_STOP_ERROR_TYPE } from '@/types/sse';
 import { formatClock, formatTook, type TFn } from '@/lib/elapsed';
 import type { SubagentTelemetry } from '../../../session/subagents/resolveSubagentTelemetry';
+import { callStartedAt } from '../../callState';
 import { getActiveLabel } from '../../toolDisplayConfig';
 import { SUBAGENT_ROW_UI, type SubagentRowKind } from '../../taskStatusUi';
 import type { RunGlyphKind, RunGroupPart } from '../runCard';
@@ -62,14 +63,6 @@ export interface SubagentRowView {
   model?: RunModel;
   /** What opening the row opens; absent when there is nothing to open. */
   openInfo?: SubagentInfo;
-}
-
-/** `_createdAt` is stamped 1 on a reconnect, a sentinel rather than a time. */
-const EPOCH_FLOOR_MS = 1_000_000_000_000;
-
-function launchedAt(proc: ToolCallProcessRecord | undefined): number | undefined {
-  const at = proc?._createdAt;
-  return typeof at === 'number' && at > EPOCH_FLOOR_MS ? at : undefined;
 }
 
 /** Any sign the run itself has begun, beyond its launch being accepted. A
@@ -192,7 +185,7 @@ export function describeMember(
   // The ledger's start when the server sent one; while live, the launch call's
   // arrival stands in, which is close and never later than the truth.
   const startMs = ran
-    ? telemetry?.startedAtMs ?? (live ? launchedAt(member.toolCallProcess) : undefined)
+    ? telemetry?.startedAtMs ?? (live ? callStartedAt(member.toolCallProcess) : undefined)
     : undefined;
   // DALTON-HOOK(subagent-actual-model): reuse shared display-model selector;
   // prefer confirmed finalModel when present, falling back to upstream admission model when absent.

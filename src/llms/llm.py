@@ -508,7 +508,7 @@ class ModelConfig:
         """Get supported input modalities for a model. Defaults to ["text"].
 
         Reads directly from models.json entries, so variant providers
-        (codex-oauth, claude-oauth, etc.) are resolved correctly without
+        (codex-oauth, grok-oauth, etc.) are resolved correctly without
         needing parent-provider fallback.
         """
         model_config = self.llm_config.get(model_name)
@@ -1487,9 +1487,8 @@ class LLM:
     def _get_anthropic_llm(self):
         """Get Anthropic LLM."""
         from langchain_anthropic import ChatAnthropic
-        from src.llms.extension import ChatAnthropicOAuth
 
-        is_oauth = self.provider_info.get("access_type") == "oauth"
+        is_oauth = self.provider_info.get("access_type") == "oauth"  # DALTON-HOOK(claude-oauth)
 
         params = {
             "model": self.model,
@@ -1535,10 +1534,10 @@ class LLM:
         self._hold_params_to_egress(params, "anthropic")
         if not is_oauth:
             return ChatAnthropic(**params)
-        # DALTON-HOOK(claude-oauth): use the subscription credential and the SDK client identity.
-        from src.dalton.llm.providers import prepare_claude_oauth_params
-        params = prepare_claude_oauth_params(params, self._resolve_api_key())
-        return ChatAnthropicOAuth(**params)
+        # DALTON-HOOK(claude-oauth): use the subscription credential and Dalton's OAuth client.
+        from src.dalton.llm.providers.claude_oauth import build_claude_oauth_client
+
+        return build_claude_oauth_client(params, self._resolve_api_key())
 
     def _get_gemini_llm(self):
         """Get Gemini LLM."""
@@ -1801,7 +1800,6 @@ def get_input_modalities(
 # a single global cap can't be right: the same document is fine on Sonnet 5 and
 # rejected on Sonnet 4.6. OpenAI documents a size limit but no page limit, hence
 # None — "not bounded by pages" rather than "unknown".
-_ANTHROPIC_SDK_PROVIDERS = frozenset({"anthropic", "claude-oauth"})
 _GEMINI_MAX_PDF_PAGES = 1000
 _ANTHROPIC_MAX_PDF_PAGES_1M = 600
 _ANTHROPIC_MAX_PDF_PAGES = 100
@@ -1817,7 +1815,10 @@ def get_max_pdf_pages(model_name: str) -> int | None:
     model_info = LLM.get_model_config().get_model_config(model_name) or {}
     provider = model_info.get("provider", "")
 
-    if provider in _ANTHROPIC_SDK_PROVIDERS:
+    # DALTON-HOOK(claude-oauth): treat Dalton's Claude subscription provider like Anthropic for PDF caps.
+    from src.dalton.llm.providers.claude_oauth import is_claude_oauth_provider
+
+    if provider == "anthropic" or is_claude_oauth_provider(provider):
         context = model_info.get("context") or 0
         return (
             _ANTHROPIC_MAX_PDF_PAGES_1M
@@ -1869,7 +1870,7 @@ _IMAGE_FAMILIES = frozenset({
 
 def _provider_family(provider: str) -> str:
     """The root of a provider's variant chain, so a regional or plan route
-    (``z-ai-cn-coding``, ``claude-oauth``) is judged as the vendor it serves."""
+    (``z-ai-cn-coding``, ``grok-oauth``) is judged as the vendor it serves."""
     config = LLM.get_model_config()
     seen = {provider}
     while (parent := config.get_parent_provider(provider)) not in seen:

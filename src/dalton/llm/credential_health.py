@@ -230,13 +230,10 @@ def capacity_unavailable_redis_prefix(cred_user: str, provider: str) -> str:
 
 async def _invalidate_oauth_active_cache_async(cred_user: str) -> None:
     """Delete cached ``has_any_oauth_token`` entries for an already-resolved ``cred_user``."""
+    from src.server.database.oauth_tokens import invalidate_oauth_active_cache
+
     try:
-        cache = get_cache_client()
-        if getattr(cache, "enabled", False) and getattr(cache, "client", None):
-            await cache.client.delete(
-                f"oauth_active:v2:{cred_user}",
-                f"oauth_active:{cred_user}",
-            )
+        await invalidate_oauth_active_cache(cred_user, owner_user_id=cred_user)
     except Exception as exc:
         logger.debug(
             "[credential_health] oauth_active cache invalidation skipped: %s",

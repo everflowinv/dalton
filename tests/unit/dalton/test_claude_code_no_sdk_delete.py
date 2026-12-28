@@ -100,7 +100,7 @@ with (
     patch.object(flow, "get_cache_client", return_value=cache),
     patch.object(saved, "get_cache_client", return_value=cache),
     patch.object(checks, "get_cache_client", return_value=cache),
-    patch("src.server.services.oauth_signin.require_cache", return_value=cache),
+    patch("src.server.services.claude_code.setup_token.require_cache", return_value=cache),
     patch.object(saved, "stored_token", stored_token),
     patch.object(saved, "connection_change", connection_change),
     patch.object(saved, "delete_oauth_tokens", delete_tokens),

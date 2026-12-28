@@ -1017,6 +1017,9 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         ALTER TABLE conversation_threads ADD COLUMN created_at TEXT;
         ALTER TABLE conversation_threads ADD COLUMN bot_id TEXT;
         ALTER TABLE conversation_threads ADD COLUMN bot_role TEXT;
+        ALTER TABLE conversation_threads ADD COLUMN bot_member_id TEXT;
+        ALTER TABLE conversation_threads ADD COLUMN bot_chat_id TEXT;
+        ALTER TABLE conversation_threads ADD COLUMN workspace_shared_at TEXT;
         ALTER TABLE conversation_threads ADD COLUMN group_chat INTEGER NOT NULL DEFAULT 0;
         """
     )

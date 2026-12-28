@@ -1982,7 +1982,7 @@ async def test_consecutive_folder_publishes_preserve_left_out_and_exclude_file_c
     monkeypatch.setattr(monitor_service, "owned_workspace_on_computer", _stopped_ws)
     monkeypatch.setattr(artifact_snapshot, "db_get_workspace", _db_get_ws)
     monkeypatch.setattr(artifact_snapshot, "status", _ORIG_SNAPSHOT_STATUS)
-    monkeypatch.setattr(artifact_snapshot, "get_vault_secrets_for_redaction", _no_secrets)
+    monkeypatch.setattr(artifact_snapshot, "get_vault_secrets_of", _no_secrets)
     monkeypatch.setattr(artifact_snapshot, "store_unregistered_blobs", _no_blobs)
     monkeypatch.setattr(monitor_service, "validate_publish_permissions", _validate_perms)
     monkeypatch.setattr(monitor_service, "get_monitor_by_artifact", _get_monitor_by_artifact)

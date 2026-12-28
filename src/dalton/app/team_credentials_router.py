@@ -18,10 +18,11 @@ from src.dalton.capabilities import CapabilityId, require_capability_dep
 from src.dalton.credentials import CREDENTIAL_SCOPE_TEAM, TEAM_CREDENTIAL_OWNER_ID
 from src.dalton.deployment_credentials.auth import AdminSessionUserId
 from src.dalton.personal_credentials import credential_route_context
+from src.dalton.app import oauth_native as oauth_native_app
+from src.dalton.app.oauth_native import ClaudeCallbackRequest
 from src.server.app import api_keys as api_keys_app
 from src.server.app import oauth as oauth_app
 from src.server.app.api_keys import TestApiKeyRequest, UpdateApiKeysRequest
-from src.server.app.oauth import ClaudeCallbackRequest
 from src.server.models.oauth import OAuthStatus
 
 api_keys_router = APIRouter(
@@ -119,7 +120,7 @@ async def team_oauth_claude_initiate_endpoint(
     with credential_route_context(
         owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
     ):
-        return await oauth_app.claude_initiate(admin_user_id)
+        return await oauth_native_app.claude_initiate(admin_user_id)
 
 
 @oauth_router.post("/claude/callback")
@@ -131,7 +132,7 @@ async def team_oauth_claude_callback_endpoint(
     with credential_route_context(
         owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
     ):
-        return await oauth_app.claude_callback(admin_user_id, body)
+        return await oauth_native_app.claude_callback(admin_user_id, body)
 
 
 @oauth_router.get("/{key}/status", response_model=OAuthStatus)

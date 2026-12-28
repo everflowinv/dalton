@@ -68,6 +68,7 @@ from src.server.services import policy as policy_mod
 from src.server.services import share_audience
 from src.server.services.shared_workspaces import access as shared_ws_access
 from src.server.services.shared_workspaces.access import Access
+from tests.unit.server.thread_rows import thread_row
 
 NOW = datetime(2026, 4, 19, 12, 0, 0, tzinfo=timezone.utc)
 ARTIFACT_ID = "11111111-1111-1111-1111-111111111111"
@@ -1217,7 +1218,7 @@ async def test_thread_access_external_isolation_and_home_classification(
         "get_thread_auth_meta",
         create_autospec(
             dalton_sharing.conv_db.get_thread_auth_meta,
-            return_value={"is_shareable_thread": True, "has_personal_integration_data": False},
+            return_value=thread_row(**{"is_shareable_thread": True, "has_personal_integration_data": False}),
         ),
     )
 
@@ -1345,7 +1346,7 @@ async def test_r8_3_explicit_distinction_of_hidden_workspace_write_callers(
         "get_thread_auth_meta",
         create_autospec(
             dalton_sharing.conv_db.get_thread_auth_meta,
-            return_value={"is_shareable_thread": True, "has_personal_integration_data": False},
+            return_value=thread_row(**{"is_shareable_thread": True, "has_personal_integration_data": False}),
         ),
     )
 
@@ -1426,9 +1427,10 @@ async def test_five_thread_routes_and_external_stop_sharing_legacy_payload(
         "workspace_owner_id": "int-1",
         "workspace_id": WS_ID,
     }
-    auth_meta_spy = create_autospec(conv_db.get_thread_auth_meta, return_value=foreign_meta)
+    auth_meta_spy = create_autospec(conv_db.get_thread_auth_meta, return_value=thread_row(**foreign_meta))
     owner_id_spy = create_autospec(conv_db.get_thread_owner_id, return_value="int-1")
     monkeypatch.setattr(conv_db, "get_thread_auth_meta", auth_meta_spy)
+    monkeypatch.setattr(threads_crud, "get_thread_auth_meta", auth_meta_spy)
     monkeypatch.setattr(conv_db, "get_thread_owner_id", owner_id_spy)
 
     # 1) All 5 thread routes return 404 for external member on foreign thread in both modes
@@ -2455,7 +2457,7 @@ async def test_r4_data_job_patch_local_requires_approver_and_reuses_conn(
 
     # 3. require_thread_owner(..., conn=conn) forwards conn=conn to get_user_tier.
     monkeypatch.setattr(conv_db, "get_thread_owner_id", create_autospec(conv_db.get_thread_owner_id, return_value="u-ext"))
-    monkeypatch.setattr(conv_db, "get_thread_auth_meta", create_autospec(conv_db.get_thread_auth_meta, return_value={"workspace_owner_id": "u-ext"}))
+    monkeypatch.setattr(conv_db, "get_thread_auth_meta", create_autospec(conv_db.get_thread_auth_meta, return_value=thread_row(**{"workspace_owner_id": "u-ext"})))
     seen_api_conns: list[Any] = []
 
     async def _api_tier(uid: str, *, conn: Any = None) -> str:

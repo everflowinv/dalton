@@ -324,6 +324,10 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // the rest also wait out the session's running turn (`ownActions`).
   const ownTurn = turnSettled && !borrowedFrom;
   const planStop = !!failure && !!planStopOf(failure);
+  // What a card offers itself, beside the footer's Retry: a plan's stop,
+  // retry now or on a model picked first; a computer that did not answer,
+  // retry once it is back.
+  const cardRetries = planStop || failure?.kind === 'computer_unreachable';
   // DALTON-HOOK(perf-streaming): parameterize loading-sensitive affordances so leaf subscribers update without re-rendering settled bubbles
   const canRetryFor = (loading: boolean) => (
     ownTurn && !loading && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite
@@ -688,13 +692,13 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           its reply. A turn that produced nothing has the card for its reply. */}
       {failure && (!bot || failureKeepsCard(failure) || !!botTurn?.workOpen) && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          {/* DALTON-HOOK(perf-streaming): subscribe plan-stop retry actions via LoadingGate */}
-          {planStop && onRetry ? (
+          {/* DALTON-HOOK(perf-streaming): subscribe the card's retry actions via LoadingGate */}
+          {cardRetries && onRetry ? (
             <LoadingGate store={sessionLoadingStore} fallback={!!isLoading}>
               {(loading) => (
                 <TurnErrorCard
                   err={failure}
-                  planActions={canRetryFor(loading) ? { retry: onRetry, otherModel: onRetryOnPickedModel } : undefined}
+                  actions={canRetryFor(loading) ? { retry: onRetry, otherModel: onRetryOnPickedModel } : undefined}
                 />
               )}
             </LoadingGate>

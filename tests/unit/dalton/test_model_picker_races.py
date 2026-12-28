@@ -20,6 +20,7 @@ from src.server.services.llm import user_models
 from src.server.services.shared_workspaces.access import Access
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
+from tests.unit.server.thread_rows import thread_row
 
 DALTON_SVC_MOD = "src.dalton.llm.thread_model_dalton"
 SVC_MOD = "src.server.services.llm.thread_model"
@@ -656,7 +657,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
 
     route = TurnRoute(workspace_id=WS_ID, role="analyst", owner_id=USER_ID)
     identity = TurnIdentity(sender=USER_ID, owner=USER_ID, recorded_as=USER_ID)
-    thread_row = {"llm_model": "gpt-6.2-sol", "reasoning_effort": "high", "fast_mode": False}
+    picked_row = thread_row(llm_model="gpt-6.2-sol", reasoning_effort="high", fast_mode=False)
 
     get_pref_mock = create_autospec(user_models.get_model_preference, return_value={})
     with (
@@ -680,7 +681,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
             THREAD_ID,
             route,
             identity=identity,
-            thread=thread_row,
+            thread=picked_row,
             is_byok=False,
             reasoning_effort=None,
             preserve_antigravity_variant=True,
@@ -695,7 +696,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
             THREAD_ID,
             route,
             identity=identity,
-            thread=thread_row,
+            thread=picked_row,
             is_byok=False,
             reasoning_effort="high",
             preserve_antigravity_variant=True,
@@ -710,7 +711,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
             THREAD_ID,
             route,
             identity=identity,
-            thread=thread_row,
+            thread=picked_row,
             is_byok=False,
             reasoning_effort="high",
             preserve_antigravity_variant=False,
@@ -725,7 +726,7 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
             THREAD_ID,
             route,
             identity=identity,
-            thread=thread_row,
+            thread=picked_row,
             is_byok=False,
             reasoning_effort=None,
         )
@@ -741,11 +742,11 @@ async def test_thread_resolver_and_resolve_llm_config_preserve_explicit_variant_
         # 6) R4 Codex #1: Thread-following web request (preserve_antigravity_variant=True,
         #    request omitted llm_model -> resolved from thread row or default to Neon Low)
         #    with stale reasoning_effort='high' MUST preserve Neon Low instead of remapping to Neon High.
-        ag_thread_row = {
+        ag_thread_row = thread_row(**{
             "llm_model": "gemini-4-neon-low-oauth",
             "reasoning_effort": None,
             "fast_mode": False,
-        }
+        })
         resolver_web_follow_ag = thread_agent.thread_resolver(
             USER_ID,
             THREAD_ID,

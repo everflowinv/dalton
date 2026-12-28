@@ -23,6 +23,7 @@ from src.server.services.egress import direct_tools
 from src.server.services.egress.relay_jwt import MintedJwt
 from src.server.services.mcp_tool_split import DirectServerTools, DirectTool
 from src.server.services.tool_binding import Resolved
+from tests.unit.server.thread_rows import thread_row
 
 
 def test_filesystem_backend_uses_workspace_owner_id_for_store_namespaces() -> None:
@@ -577,12 +578,12 @@ async def test_thread_maintenance_summarize_uses_workspace_owner_for_session_and
         "get_thread_by_id",
         create_autospec(
             qr_db.get_thread_by_id,
-            return_value={
-                "conversation_thread_id": thread_id,
-                "workspace_id": ws_id,
-                "workspace_owner_id": "u-owner-b",
-                "current_status": "completed",
-            },
+            return_value=thread_row(
+                conversation_thread_id=thread_id,
+                workspace_id=ws_id,
+                workspace_owner_id="u-owner-b",
+                current_status="completed",
+            ),
         ),
     )
 

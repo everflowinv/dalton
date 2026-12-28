@@ -876,8 +876,8 @@ def verify_oauth_flow_state(
 
 
 def extract_callback_state(callback_input: str) -> str | None:
-    """Extract OAuth ``state`` via upstream ``claude_oauth.parse_callback_input`` (supports URL query, fragment, ``code#state``, and ``code=X&state=Y``)."""
-    from src.server.services.claude_oauth import parse_callback_input
+    """Extract OAuth ``state`` via Dalton's ``claude_oauth.parse_callback_input`` (supports URL query, fragment, ``code#state``, and ``code=X&state=Y``)."""
+    from src.dalton.llm.providers.claude_oauth.oauth import parse_callback_input
 
     try:
         _code, state = parse_callback_input(str(callback_input or ""))
@@ -1366,10 +1366,9 @@ async def run_personal_endpoint_discovery(
 async def start_route_claude_flow(
     flow: Any,
     actor_user_id: str,
-    generate_fn: Any,
 ) -> dict[str, Any]:
     """Start a Claude PKCE sign-in and record its ``state`` -> ``{actor, owner, scope}`` binding."""
-    started = await flow.start(generate_fn)
+    started = await flow.start()
     await record_route_claude_state(flow.cache, actor_user_id, started)
     return started
 

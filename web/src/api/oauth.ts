@@ -1,12 +1,12 @@
 /**
- * Subscription sign-ins: the device flow ChatGPT and Grok share, and the
- * Claude paste-back flow.
+ * Subscription sign-ins: the device flow ChatGPT and Grok share.
  *
  * Every refusal from these routes carries `{code, message, retryable}` in its
  * `error`, beside a plain `detail`; `readOAuthError` reads it, and the connect flows word each code
  * themselves rather than showing the server's sentence.
  */
 import { api } from '@/api/client';
+import { CLAUDE_CODE } from '@/lib/claudeCode';
 import { oauthProviderPath, type CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 
 /**
@@ -26,6 +26,11 @@ export const SUBSCRIPTIONS = [
   { provider: 'muse-oauth', key: 'muse', name: 'Muse Code', path: '/api/v1/oauth/muse' },
   { provider: 'xai-oauth', key: 'xai', name: 'Grok (SuperGrok)', path: '/api/v1/oauth/xai' },
 ] as const;
+
+/** Every plan a user signs in to, in the order they are offered: the
+ *  subscriptions, with Claude Code after the Claude sign-in. */
+// DALTON-HOOK(claude-oauth): the Claude sign-in stays here
+export const SIGN_IN_PLANS = SUBSCRIPTIONS.flatMap((s) => (s.provider === 'claude-oauth' ? [s.provider, CLAUDE_CODE] as const : [s.provider]));
 
 export type Subscription = (typeof SUBSCRIPTIONS)[number];
 export type SubscriptionProvider = Subscription['provider'];
@@ -60,19 +65,9 @@ export interface OAuthStatus {
   expires_at: string | null;
   needs_reauth_at: string | null;
   last_error_code: string | null;
-  /** Whether the user may start a sign-in (null from a server that does not
-   *  say, which lets everyone), where signing in stands here, and while it is
-   *  `ending` the day (YYYY-MM-DD) it stops working. */
-  can_sign_in: boolean | null;
-  ends_on: string | null;
-  lifecycle: SignInLifecycle;
   source?: CredentialScope | null; // DALTON-HOOK(personal-credentials)
   personal_needs_reauth?: boolean; // DALTON-HOOK(personal-credentials)
 }
-
-/** `active` where the deployment set no end day, `ending` until it passes,
- *  `legacy` after. */
-export type SignInLifecycle = 'active' | 'ending' | 'legacy';
 
 export interface DeviceCode {
   user_code: string;
@@ -100,7 +95,7 @@ export interface DevicePollResult {
 export interface OAuthErrorDetail {
   code: string;
   message: string;
-  /** Asking again (the same poll, the same paste) can succeed. */
+  /** Asking again (the same poll, the same pasted code) can succeed. */
   retryable: boolean;
   upstream_code?: string;
 }
@@ -117,9 +112,6 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
     expires_at: data?.expires_at ?? null,
     needs_reauth_at: data?.needs_reauth_at ?? null,
     last_error_code: data?.last_error_code ?? null,
-    can_sign_in: data?.can_sign_in ?? null,
-    ends_on: data?.ends_on ?? null,
-    lifecycle: data?.lifecycle ?? 'active',
     ...(data?.source ? { source: data.source } : {}), // DALTON-HOOK(personal-credentials)
     ...(data?.personal_needs_reauth ? { personal_needs_reauth: true } : {}), // DALTON-HOOK(personal-credentials)
   };
@@ -163,19 +155,6 @@ export async function pollDevice(provider: DeviceProvider, scope?: CredentialSco
     plan_type: (d.plan_type as string | null | undefined) ?? null,
     account_id: (d.account_id as string | null | undefined) ?? null,
   };
-}
-
-export async function initiateClaudeOAuth(scope?: CredentialScope): Promise<{ authorize_url: string; expires_at: string | null }> { // DALTON-HOOK(personal-credentials)
-  const { data } = await api.post(`${oauthProviderPath('claude', scope)}/initiate`); // DALTON-HOOK(personal-credentials)
-  const body = data as { authorize_url?: unknown; expires_at?: unknown };
-  return {
-    authorize_url: String(body.authorize_url ?? ''),
-    expires_at: typeof body.expires_at === 'string' ? body.expires_at : null,
-  };
-}
-
-export async function submitClaudeCallback(callbackInput: string, scope?: CredentialScope): Promise<void> { // DALTON-HOOK(personal-credentials)
-  await api.post(`${oauthProviderPath('claude', scope)}/callback`, { callback_input: callbackInput }); // DALTON-HOOK(personal-credentials)
 }
 
 // DALTON-HOOK(native-oauth-ui): Google Antigravity signs in with a browser

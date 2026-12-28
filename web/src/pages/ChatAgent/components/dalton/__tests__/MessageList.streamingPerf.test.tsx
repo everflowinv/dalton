@@ -1,13 +1,14 @@
 // DALTON-HOOK(perf-streaming): unit tests for append-only chunked MessageList streaming cache
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { findSettledPrefixEnd } from '@/lib/dalton/streamingListCache';
+import { findSettledPrefixEnd, useMessageListChunks } from '@/lib/dalton/streamingListCache';
 import * as turnProjection from '../../messageList/turnProjection';
 import * as turnFiles from '../../../utils/turnFiles';
 import * as contentProjection from '../../messageList/contentProjection';
 import { MessageActionsProvider } from '../../messageList/MessageActionsContext';
+import { ProseTyping } from '../../messageList/proseTyping';
 import type { ShownPlan } from '../../messageList/requestPlans';
 import type { MessageRecord } from '../../messageList/types';
 
@@ -597,5 +598,19 @@ describe('MessageList long-history streaming cache', () => {
     expect(view.container.querySelector('[data-message-id="a-5"]')).toBe(reply5Before);
 
     view.unmount();
+  });
+
+  it('keeps the last turn unsettled while one of its calls is still out', () => {
+    const settledWith = (call: Record<string, unknown>) => {
+      const messages = makeHistory(2);
+      Object.assign(messages[3], { toolCallProcesses: { 'call-1': { toolName: 'ExecuteCode', ...call } } });
+      const typing = new ProseTyping();
+      const { result } = renderHook(() => useMessageListChunks({
+        messages, enabled: true, isLoading: false, forkDivider: null, sharedView: null, typing,
+      }));
+      return result.current.chunks.at(-1)?.settled;
+    };
+    expect(settledWith({ isInProgress: true, isComplete: false })).toBe(false);
+    expect(settledWith({ isInProgress: false, isComplete: true, toolCallResult: { content: 'ok' } })).toBe(true);
   });
 });

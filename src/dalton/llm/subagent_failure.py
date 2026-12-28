@@ -52,7 +52,7 @@ def _compute_subagent_error_frame(
     from harness.config.agent import CredentialPayer
     from src.llms.claude_code import ClaudeTurnFailed
     from src.llms.error_classification import iter_exception_chain
-    from src.server.services.claude_oauth import CLAUDE_PROVIDER
+    from src.dalton.llm.providers.claude_oauth import CLAUDE_PROVIDER
     from src.server.services.llm.payers import source_payer
     from src.server.services.oauth_providers import SUBSCRIPTIONS
     from src.server.services.runs import stream_errors

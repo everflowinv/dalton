@@ -268,6 +268,8 @@ export interface ToolCallProcess {
   toolCall: ToolCallData | null;
   toolCallResult: ToolCallResultData | null;
   isInProgress: boolean;
+  /** Still out, but its turn stopped for the user's answer. */
+  isPaused?: boolean;
   isComplete: boolean;
   isFailed?: boolean;
   order: number;
@@ -729,6 +731,8 @@ export type MessageProvenance =
       senderName: string | null; text: string | null;
       /** The post's files; absent or empty for none. */
       files?: ThreadPostFile[];
+      /** Who called the bot, when not its owner; absent for the owner's own call. */
+      caller?: { userId: string; name: string | null } | null;
     }
   /** An automation saved from this thread that the server switched off. */
   | { kind: 'automation_stopped'; automationId: string; name: string };
@@ -845,6 +849,9 @@ export type UserMessage = {
    *  of it: the bubble opens no turn of the server's, and an edit of it goes
    *  out as a send. */
   unadmitted?: boolean;
+  /** The reason a person gave for rejecting a paused call, which replay draws
+   *  as a message: its turn carries on the one before it. */
+  resumesPause?: true;
   /** Sent from this view, as against drawn from history, a replay or a
    *  reconnect: only such a bubble arrives with an entrance (isFreshSend). */
   sentHere?: true;

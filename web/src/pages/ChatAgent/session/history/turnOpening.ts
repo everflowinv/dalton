@@ -237,7 +237,9 @@ export function handleHistoryUserMessage({
 
   // An answer to a pause (an approval, a question) runs as a turn with no
   // words of its own, which names the pauses it answered.
-  const resumesPause = !messageContent && !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
+  // A rejection's reason is stored as its words, so that turn draws a message.
+  const answersPause = !event.query_type && Array.isArray(event.metadata?.hitl_interrupt_ids);
+  const resumesPause = !messageContent && answersPause;
 
   // Whether a bot's chat draws nothing of the settled turn, as the server
   // decided it (`conversationVoice`); absent from a server before the key.
@@ -283,6 +285,7 @@ export function handleHistoryUserMessage({
   const userMessage = turnOpenerRow(event, pairIndex, messageContent, carries, time.timestamp, opensHidden);
   if (userMessage) {
     if (replayRunId) userMessage.replayRunId = replayRunId;
+    if (answersPause) userMessage.resumesPause = true;
     if (time.timestampEstimated) userMessage.timestampEstimated = true;
     const normalized = normalizeAttachments(attachments);
     if (normalized) userMessage.attachments = normalized;

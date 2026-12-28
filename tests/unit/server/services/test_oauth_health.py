@@ -367,9 +367,6 @@ def test_status_disconnected():
         "expires_at": None,
         "needs_reauth_at": None,
         "last_error_code": None,
-        "can_sign_in": True,
-        "ends_on": None,
-        "lifecycle": "active",
         "source": None,  # DALTON-HOOK(personal-credentials)
         "personal_needs_reauth": None,  # DALTON-HOOK(personal-credentials)
     }
@@ -407,7 +404,7 @@ def _model_config(provider="codex-oauth"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["codex-oauth", "claude-oauth"])
+@pytest.mark.parametrize("provider", ["codex-oauth", "grok-oauth"])
 async def test_flagged_connection_refuses_the_turn_with_a_reconnect(provider):
     from fastapi import HTTPException
 

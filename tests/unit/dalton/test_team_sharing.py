@@ -58,6 +58,7 @@ from src.server.services.workspace_file_containment import (
 )
 from harness.core.sandbox import Sandbox
 from harness.core.sandbox.file_version import FileStamp
+from tests.unit.server.thread_rows import thread_row
 
 # DALTON-HOOK(wakeups): listings read the reader's feature flags; no prefs database here
 pytestmark = pytest.mark.usefixtures("deployment_feature_gate")
@@ -297,14 +298,14 @@ class TestPermissionPrimitives:
         home_ws = _sample_workspace(user_id="u-richard", is_home=True, name="Home")
         auth_meta_mock = create_autospec(
             conv_db.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": "u-richard",
                 "workspace_id": home_ws["workspace_id"],
                 "is_shared": False,
                 "is_shareable_thread": True,
                 "msg_type": "ptc",
                 "llm_model": None,
-            },
+            }),
         )
         monkeypatch.setattr(conv_db, "get_thread_auth_meta", auth_meta_mock)
         get_ws_mock = create_autospec(ws_db.get_workspace, return_value=home_ws)
@@ -569,20 +570,25 @@ class TestReadEndpointsAllowColleagues:
             "get_thread_auth_meta",
             create_autospec(
                 conv_db.get_thread_auth_meta,
-                return_value={
+                return_value=thread_row(**{
                     "user_id": "u-richard",
                     "workspace_id": ws["workspace_id"],
                     "is_shared": False,
                     "is_shareable_thread": True,
                     "msg_type": "ptc",
                     "llm_model": None,
-                },
+                }),
             ),
         )
         monkeypatch.setattr(
             threads_crud,
             "get_thread_by_id",
             create_autospec(threads_crud.get_thread_by_id, return_value=sample_thread),
+        )
+        monkeypatch.setattr(
+            threads_crud,
+            "get_thread_auth_meta",
+            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id="u-richard", workspace_owner_id="u-richard", is_shareable_thread=True, workspace_id=ws["workspace_id"])),
         )
 
         list_resp = await threads_crud.list_threads(
@@ -628,7 +634,7 @@ class TestReadEndpointsAllowColleagues:
         )
         auth_meta_mock = create_autospec(
             conv_db.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": "u-richard",
                 "workspace_owner_id": "u-richard",
                 "is_shared": False,
@@ -636,7 +642,7 @@ class TestReadEndpointsAllowColleagues:
                 "msg_type": "ptc",
                 "workspace_id": ws["workspace_id"],
                 "llm_model": None,
-            },
+            }),
         )
         monkeypatch.setattr(conv_db, "get_thread_auth_meta", auth_meta_mock)
         from langchain_core.messages import AIMessage, HumanMessage
@@ -866,14 +872,14 @@ class TestReadEndpointsAllowColleagues:
             "get_thread_auth_meta",
             create_autospec(
                 conv_db.get_thread_auth_meta,
-                return_value={
+                return_value=thread_row(**{
                     "user_id": "u-richard",
                     "workspace_id": ws["workspace_id"],
                     "is_shared": False,
                     "is_shareable_thread": True,
                     "msg_type": "ptc",
                     "llm_model": None,
-                },
+                }),
             ),
         )
         monkeypatch.setattr(
@@ -1260,15 +1266,13 @@ class TestWriteEndpointsRejectColleagues:
         # 2. Step 2a: when shared=True, colleague CAN continue in owner's thread (passes precheck & admission);
         #    when shared=False, colleague is rejected with 404 before branch/sender checks.
         _set_web_sharing(monkeypatch, shared=True)
-        auth_meta_mock.return_value = {
-            "user_id": "u-richard",
-            "workspace_owner_id": "u-richard",
-            "is_shared": False,
-            "is_shareable_thread": True,
-            "msg_type": "ptc",
-            "workspace_id": ws["workspace_id"],
-            "llm_model": None,
-        }
+        auth_meta_mock.return_value = thread_row(
+            user_id="u-richard",
+            workspace_owner_id="u-richard",
+            is_shareable_thread=True,
+            msg_type="ptc",
+            workspace_id=ws["workspace_id"],
+        )
         from src.dalton import sharing_hooks
 
         monkeypatch.setattr(
@@ -1456,7 +1460,7 @@ class TestWriteEndpointsRejectColleagues:
             "get_thread_auth_meta",
             create_autospec(
                 threads_crud.get_thread_auth_meta,
-                return_value={"user_id": "u-richard", "workspace_id": "ws-1"},
+                return_value=thread_row(**{"user_id": "u-richard", "workspace_id": "ws-1"}),
             ),
         )
 

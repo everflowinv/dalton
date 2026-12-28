@@ -16,7 +16,6 @@ const h = vi.hoisted(() => ({
   isDaltonBuild: true,
   isDaltonAuth: false,
   nativeOAuthState: 'on' as CapabilityState,
-  claudeLifecycle: 'active' as 'active' | 'ending' | 'legacy',
   getUserApiKeys: vi.fn(async () => ({ byok_enabled: true, providers: [] as Record<string, unknown>[] })),
   deleteUserApiKey: vi.fn(async () => ({})),
   getOAuthStatus: vi.fn(async () => ({ connected: false, state: 'disconnected' })),
@@ -56,10 +55,6 @@ vi.mock('@/hooks/useCapabilities', () => ({
     capabilityState: (id: string) => (id === 'native_oauth_sync' ? h.nativeOAuthState : 'off'),
     status: 'ready',
   }),
-}));
-
-vi.mock('@/hooks/useClaudeSignInEnd', () => ({
-  useClaudeSignInLifecycle: () => h.claudeLifecycle,
 }));
 
 vi.mock('@/hooks/useProviderCatalog', () => ({
@@ -141,7 +136,6 @@ describe('usePayerLabel personal/team provenance badges', () => {
     h.isDaltonBuild = true;
     h.isDaltonAuth = false;
     h.nativeOAuthState = 'on';
-    h.claudeLifecycle = 'active';
   });
 
   it('formats all four personal/team credential scopes and preserves upstream copy when credentialScope is absent', () => {
@@ -160,10 +154,7 @@ describe('usePayerLabel personal/team provenance badges', () => {
     expect(result.current(subscriptionPayer('codex-oauth'))).toBe('ChatGPT plan');
     expect(result.current('own_key')).toBe('Your key');
     expect(result.current('server_key')).toBe('Server key');
-
-    h.claudeLifecycle = 'legacy';
-    const { result: legacyResult } = renderHook(() => usePayerLabel());
-    expect(legacyResult.current(subscriptionPayer('claude-oauth'))).toBe('Claude plan (legacy)');
+    expect(result.current(subscriptionPayer('claude-oauth'))).toBe('Claude plan');
   });
 
   it('infers personal/team provenance from the React Query credential cache in multi-user mode', () => {

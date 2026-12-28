@@ -37,6 +37,7 @@ from src.server.services.runs import admission as admission_mod
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.thread_rows import thread_row
 
 _USER = "usr-sub-fb-1"
 _WS = "ws-sub-fb-1"
@@ -291,11 +292,11 @@ async def _drive_ptc_pre_start(
             "get_thread_by_id",
             create_autospec(
                 qr_db.get_thread_by_id,
-                return_value={
+                return_value=thread_row(**{
                     "conversation_thread_id": _THREAD,
                     "workspace_id": _WS,
                     "current_status": "completed",
-                },
+                }),
             ),
         ),
         patch.object(
@@ -740,14 +741,14 @@ def _notification_route_stubs(
         patch.object(
             msg_mod,
             "get_thread_auth_meta",
-            create_autospec(qr_db.get_thread_auth_meta, return_value=thread_meta),
+            create_autospec(qr_db.get_thread_auth_meta, return_value=thread_meta and thread_row(**thread_meta)),
         ),
         patch.object(
             msg_mod,
             "get_thread_by_id",
             create_autospec(
                 qr_db.get_thread_by_id,
-                return_value={"conversation_thread_id": _THREAD, "workspace_id": _WS},
+                return_value=thread_row(**{"conversation_thread_id": _THREAD, "workspace_id": _WS}),
             ),
         ),
         patch.object(
@@ -2249,6 +2250,7 @@ async def test_restart_resume_carries_execution_link_for_model_resolution():
         "user_id": _USER,
         "workspace_id": _WS,
         "no_turn": False,
+        "cancel_requested_at": None,
         "latest_run_id": _RUN,
         "status": "cancelled",
         "metadata": {

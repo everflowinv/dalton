@@ -10,7 +10,7 @@ vi.mock('@/hooks/useConfiguredProviders', () => ({
     return {
       data: options?.enabled === false
         ? undefined
-        : { connected: false, state: 'disconnected', can_sign_in: true },
+        : { connected: false, state: 'disconnected' },
       isError: false,
     };
   },
@@ -49,7 +49,7 @@ describe('SubscriptionChoices capability gating', () => {
     await renderChoices();
     expect(screen.getByText('ChatGPT')).toBeInTheDocument();
     expect(screen.getByText('Claude')).toBeInTheDocument();
-    expect(oauthStatusSpy).toHaveBeenCalledWith('claude-oauth', { enabled: true });
+    expect(oauthStatusSpy).not.toHaveBeenCalled();
   });
 
   it('hides all subscription OAuth sign-ins when native_oauth_sync is off', async () => {
@@ -60,13 +60,13 @@ describe('SubscriptionChoices capability gating', () => {
     expect(screen.queryByText('Google Antigravity')).toBeNull();
     expect(screen.queryByText('Muse Code')).toBeNull();
     expect(screen.queryByText('Grok (SuperGrok)')).toBeNull();
-    expect(oauthStatusSpy).toHaveBeenCalledWith('claude-oauth', { enabled: false });
+    expect(oauthStatusSpy).not.toHaveBeenCalled();
   });
 
   it('lists no sign-in and queries nothing while capabilities are unknown', async () => {
     capability.state = 'unknown';
     await renderChoices();
     expect(screen.queryByText('ChatGPT')).toBeNull();
-    expect(oauthStatusSpy).toHaveBeenCalledWith('claude-oauth', { enabled: false });
+    expect(oauthStatusSpy).not.toHaveBeenCalled();
   });
 });

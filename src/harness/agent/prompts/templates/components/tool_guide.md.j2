@@ -42,7 +42,7 @@ Routing:
 {% if crawl_enabled %}
 - A whole site rather than one page → **WebMap** to see what exists, then **WebFetch** the pages you need, and **WebCrawl** only when you genuinely need many at once
 {% endif %}
-{% if dalton_data_map %}
+{% if dalton_data_map and not reads_only | default(false) %}
 
 <data_map>
 {{ dalton_data_map }}

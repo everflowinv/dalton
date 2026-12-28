@@ -328,6 +328,7 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
         patch.object(ch, "get_encryption_key", autospec=True, return_value="enc-key"),
         patch.object(ch, "get_db_connection", autospec=True, side_effect=_get_db_conn),
         patch.object(ch, "get_cache_client", autospec=True, return_value=fake_cache),
+        patch("src.utils.cache.redis_cache.get_cache_client", autospec=True, return_value=fake_cache),
         patch.object(ch, "record_provider_event", autospec=True, return_value=1) as event_mock,
     ):
         # Mismatched digest (0 rows updated): does not overwrite, clear cache, or record event
@@ -355,7 +356,7 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
         assert current_ok is True
         assert async_holder_mock.call_count == 2
         assert "oauth_active:v2:holder-1" in fake_redis.deleted_keys
-        assert "oauth_active:holder-1" in fake_redis.deleted_keys
+        assert "oauth_active:v3:holder-1" in fake_redis.deleted_keys
         event_mock.assert_called_once()
         event_detail = event_mock.call_args.kwargs["detail"]
         assert event_detail["summary"] == "模型服务商因条款限制停用了该账号（HTTP 403）"

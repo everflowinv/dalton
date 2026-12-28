@@ -33,6 +33,7 @@ from src.server.services.llm import user_models
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 from tests.unit.server.access_stub import as_owner
+from tests.unit.server.thread_rows import thread_row
 
 TOOL_MOD = "src.dalton.tools.thread_model_tools"
 DALTON_SVC_MOD = "src.dalton.llm.thread_model_dalton"
@@ -310,7 +311,7 @@ async def test_service_same_model_skips_write_and_handoff():
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={"llm_model": "gemini-4-neon-high-oauth", "workspace_id": WS_ID},
+        return_value=thread_row(**{"llm_model": "gemini-4-neon-high-oauth", "workspace_id": WS_ID}),
     )
     update_spy = create_autospec(threads_write.update_thread_fields)
     brief_spy = create_autospec(handoff_brief.brief_on_switch)
@@ -544,14 +545,14 @@ async def test_publicly_shared_personal_thread_can_switch_model():
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": True,
             "workspace_id": WS_ID,
             "llm_model": "m-old",
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -587,14 +588,14 @@ async def test_shared_workspace_thread_refused():
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": "shared-holder-1",
             "workspace_owner_id": "shared-holder-1",
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": "m-old",
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(threads_write.update_thread_fields)
 
@@ -623,14 +624,14 @@ async def test_tool_following_default_matching_target_short_circuits_without_wri
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": None,
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(threads_write.update_thread_fields)
     mark_spy = create_autospec(model_switch_db.set_thread_metadata_key)
@@ -664,14 +665,14 @@ async def test_tool_defers_handoff_and_records_pending_metadata():
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": "claude-sonnet-5-5",
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -714,7 +715,7 @@ async def test_tool_defers_handoff_and_records_pending_metadata():
 async def test_run_pending_model_handoff_executes_and_clears_marker():
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_id": WS_ID,
             "llm_model": "gemini-4-neon",
@@ -725,7 +726,7 @@ async def test_run_pending_model_handoff_executes_and_clears_marker():
                     "version": "ver-1",
                 }
             },
-        },
+        }),
     )
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
@@ -771,7 +772,7 @@ async def test_run_pending_model_handoff_executes_and_clears_marker():
 async def test_run_pending_model_handoff_keeps_marker_on_failure(caplog):
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_id": WS_ID,
             "llm_model": "gemini-4-neon",
@@ -782,7 +783,7 @@ async def test_run_pending_model_handoff_keeps_marker_on_failure(caplog):
                     "version": "ver-1",
                 }
             },
-        },
+        }),
     )
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
@@ -911,10 +912,10 @@ async def test_request_prep_reads_pending_model_handoff_from_thread_metadata():
     pending = {"previous_model": "m-old", "user_id": USER_ID}
     get_thread = create_autospec(
         threads_read.get_thread_by_id,
-        return_value={
+        return_value=thread_row(**{
             "conversation_thread_id": THREAD_ID,
             "metadata": {thread_model_svc.PENDING_MODEL_HANDOFF_KEY: pending},
-        },
+        }),
     )
 
     with (
@@ -1073,7 +1074,7 @@ async def test_clear_thread_metadata_key_checks_expected_version_and_stale_task_
 async def test_stale_pending_handoff_passes_read_version_to_conditional_clear():
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_id": WS_ID,
             "llm_model": "gemini-4-neon",
@@ -1084,7 +1085,7 @@ async def test_stale_pending_handoff_passes_read_version_to_conditional_clear():
                     "version": "ver-1",
                 }
             },
-        },
+        }),
     )
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
@@ -1150,14 +1151,14 @@ async def test_patch_preserves_pending_marker_content_and_version(handoff_result
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": "m-b",
             "metadata": {thread_model_svc.PENDING_MODEL_HANDOFF_KEY: dict(marker)},
-        },
+        }),
     )
     clear_spy = create_autospec(model_switch_db.clear_thread_metadata_key)
     set_spy = create_autospec(model_switch_db.set_thread_metadata_key)
@@ -1422,7 +1423,7 @@ async def test_new_switch_keeps_old_candidates_and_adds_the_turns_model():
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
@@ -1436,7 +1437,7 @@ async def test_new_switch_keeps_old_candidates_and_adds_the_turns_model():
                     "version": "old",
                 }
             },
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -1490,7 +1491,7 @@ async def test_run_pending_model_handoff_distinguishes_not_needed_vs_retryable_f
         cfg.get_llm_client.return_value = client
         return cfg
 
-    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta)
+    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta and thread_row(**meta))
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
     )
@@ -1538,14 +1539,14 @@ async def test_patch_explicitly_persists_account_default_when_thread_llm_model_i
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": None,
             "metadata": {},
-        },
+        }),
     )
     get_pref = create_autospec(user_models.get_model_preference, return_value=pref)
     update_spy = create_autospec(threads_write.update_thread_fields, return_value=row)
@@ -1783,7 +1784,7 @@ async def test_inspect_hand_off_returns_retryable_failure_and_keeps_marker_when_
             }
         },
     }
-    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta)
+    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta and thread_row(**meta))
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
     )
@@ -1821,14 +1822,14 @@ async def test_tool_records_resolved_default_model_when_thread_llm_model_is_null
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": None,
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -1893,14 +1894,14 @@ async def test_tool_records_the_turns_running_model_over_a_changed_account_defau
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": None,
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -1939,14 +1940,14 @@ async def test_stored_thread_model_beats_a_one_off_running_model_as_handoff_sour
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_owner_id": USER_ID,
             "is_shared": False,
             "workspace_id": WS_ID,
             "llm_model": "gpt-6.2-sol",
             "metadata": {},
-        },
+        }),
     )
     update_spy = create_autospec(
         threads_write.update_thread_fields,
@@ -2201,7 +2202,7 @@ async def test_run_pending_model_handoff_wait_timeout_matches_brief_budget():
     observed_timeouts: list[float] = []
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={
+        return_value=thread_row(**{
             "user_id": USER_ID,
             "workspace_id": WS_ID,
             "llm_model": "gemini-4-neon",
@@ -2212,7 +2213,7 @@ async def test_run_pending_model_handoff_wait_timeout_matches_brief_budget():
                     "version": "ver-1",
                 }
             },
-        },
+        }),
     )
     runs_cc = create_autospec(
         thread_model_svc.next_turn_runs_claude_code, return_value=False
@@ -2269,7 +2270,7 @@ def test_candidate_list_keeps_the_newest_model_when_full():
         },
     }
     require_mock = create_autospec(thread_model_svc.require_selectable_model)
-    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta)
+    meta_mock = create_autospec(threads_read.get_thread_auth_meta, return_value=meta and thread_row(**meta))
     with (
         patch(f"{DALTON_SVC_MOD}.require_selectable_model", new=require_mock),
         patch(f"{DALTON_SVC_MOD}.threads_read.get_thread_auth_meta", new=meta_mock),

@@ -102,6 +102,10 @@ async def _muse_not_refreshable(_refresh_token: str) -> TokenSet:
 def dalton_subscription_providers() -> list[SubscriptionProvider]:
     """The Dalton-owned OAuth lines, as registry entries."""
     from .providers.antigravity.oauth import ANTIGRAVITY_PROVIDER
+    from .providers.claude_oauth.oauth import (
+        CLAUDE_PROVIDER,
+        refresh_tokens as claude_refresh_tokens,
+    )
     from .providers.muse.oauth import MUSE_PROVIDER
     from .providers.xai_grok.oauth import (
         XAI_PROVIDER,
@@ -110,6 +114,11 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
     )
 
     return [
+        SubscriptionProvider(
+            id=CLAUDE_PROVIDER,
+            account_name="Claude",
+            refresh=claude_refresh_tokens,
+        ),
         SubscriptionProvider(
             id=ANTIGRAVITY_PROVIDER,
             account_name="Google Antigravity",

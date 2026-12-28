@@ -261,7 +261,6 @@ async def _thread_agent(
         raise HTTPException(
             status_code=500, detail="Agent configuration not initialized"
         )
-    from src.server.models.bot import conversation_bot_id
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
     from src.server.services.agent_profiles import TurnBot
@@ -287,7 +286,7 @@ async def _thread_agent(
         ),
         acting_for=workspace_id,
         fork=ForkLineage.of(await get_thread_metadata(thread_id)),
-        bot=await TurnBot.read(conversation_bot_id(thread_info), user_id=identity.owner),
+        bot=await TurnBot.of_thread(thread_info, user_id=identity.owner),
     )
     # A summary written here points at the transcript where the turns' agent finds it.
     backend = layout and SandboxBackend(
@@ -295,6 +294,7 @@ async def _thread_agent(
         layout.workspace,
         history=inputs.thread_history,
         transcript_origin=inputs.transcript_origin,
+        saves_nothing=inputs.scope.saves_nothing,
     )
     # DALTON-HOOK(dalton-tools): align automation-only tool mount with thread's latest run for cache prefix parity
     from src.dalton.tools import resolve_thread_automation_tool_mount
@@ -650,7 +650,7 @@ async def _summarize(agent: ThreadAgent, config):
     logger.info(f"[compact] thread {agent.thread_id}: the agent compacts nothing")
     scratchpad = (
         ThreadScratchpad.resolve(config, agent.backend.workspace_dir, agent.thread_id)
-        if agent.backend is not None and config is not None
+        if agent.backend is not None and config is not None and not agent.backend.saves_nothing
         else None
     )
     return await compact_messages(

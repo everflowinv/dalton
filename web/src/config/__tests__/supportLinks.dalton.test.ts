@@ -50,7 +50,6 @@ describe('Dalton supportLinks & docs URL mapping', () => {
       requirements: '/help/concepts/claude-code/#requirements',
       whereItRuns: '/help/concepts/claude-code/#where-it-runs-and-when-it-can-run',
       setUp: '/help/concepts/claude-code/#set-it-up',
-      fromClaudeSignIn: '/help/concepts/claude-code/#moving-from-the-claude-sign-in',
     });
   });
 

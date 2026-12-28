@@ -1,12 +1,10 @@
 """
-OAuth Router: connect subscription providers (ChatGPT Codex, Grok, Claude).
+OAuth Router: connect subscription providers (ChatGPT Codex, Grok).
 
 - POST   /api/v1/oauth/{codex,grok}/device/initiate   Start a device code flow
 - POST   /api/v1/oauth/{codex,grok}/device/poll       Poll for the user's approval
-- POST   /api/v1/oauth/claude/initiate                PKCE authorize URL
-- POST   /api/v1/oauth/claude/callback                Exchange the pasted code#state
-- GET    /api/v1/oauth/{codex,claude,grok}/status     Connection status
-- DELETE /api/v1/oauth/{codex,claude,grok}            Disconnect (delete tokens)
+- GET    /api/v1/oauth/{codex,grok}/status            Connection status
+- DELETE /api/v1/oauth/{codex,grok}                   Disconnect (delete tokens)
 """
 
 import asyncio
@@ -16,12 +14,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
 from src.server.database.oauth_tokens import connection_change, delete_oauth_tokens, get_oauth_connection
 from src.server.models.oauth import OAuthStatus
 # DALTON-HOOK(xai-oauth): grok_oauth stays out — its device flow is not offered below
-from src.server.services import claude_oauth, codex_oauth
+from src.server.services import codex_oauth
 from src.server.services.oauth_health import connection_changed, store_tokens
 from src.server.services.oauth_protocol import (
     SLOW_DOWN_STEP,
@@ -31,7 +28,6 @@ from src.server.services.oauth_protocol import (
     DeviceUpstreamUnavailable,
     TokenSet,
 )
-from src.server.services.features import user_feature_enabled
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.policy import OWN_SUBSCRIPTIONS
@@ -39,7 +35,6 @@ from src.server.services.account import require_policy
 from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.oauth_signin import (
     OAuthRefusal,
-    PendingSignIn,
     exchange_failure,
     require_cache,
 )
@@ -329,147 +324,24 @@ async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
     )
 
 
-# ─── Claude: PKCE authorization code flow ────────────────────────────────────
-
-class ClaudeCallbackRequest(BaseModel):
-    callback_input: str
-
-
-def _claude_key(user_id: str) -> str:
-    return f"oauth:claude:{_holder(user_id)}"
-
-
-async def _sign_in_feature_allows(user_id: str, provider: str) -> bool:
-    """Whether the provider's ``sign_in_feature``, where it has one, lets the
-    user start a new sign-in. A stored connection may always sign in again as
-    it lapses, whatever became of the grant, so every caller ORs that in."""
-    feature = SUBSCRIPTIONS[provider].sign_in_feature
-    return feature is None or await user_feature_enabled(user_id, feature)
-
-
-async def _require_claude_sign_in(user_id: str) -> None:
-    from src.dalton.personal_credentials import current_route_credential_owner  # DALTON-HOOK(personal-credentials)
-    (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
-    provider = claude_oauth.CLAUDE_PROVIDER
-    if await _sign_in_feature_allows(user_id, provider) or await get_oauth_connection(user_id, provider, owner_user_id=current_route_credential_owner(user_id)) is not None:  # DALTON-HOOK(personal-credentials)
-        return
-    raise _fail(403, "unavailable", "Signing in with Claude isn't available for this account.")
-
-
-@router.post("/claude/initiate")
-async def claude_initiate(user_id: CurrentUserId):
-    """Generate a PKCE pair and return the authorize URL.
-
-    The frontend opens it in a new tab; once the user authorizes, Anthropic's
-    page shows a code they paste back via POST /claude/callback.
-    """
-    # DALTON-HOOK(standalone-core): return 404 when native_oauth_sync is disabled
-    from src.dalton.capabilities import require_subscription_oauth_enabled
-    from src.dalton.personal_credentials import start_route_claude_flow  # DALTON-HOOK(personal-credentials)
-
-    require_subscription_oauth_enabled()
-    await _require_claude_sign_in(user_id)
-    flow = PendingSignIn(_claude_key(user_id))
-    started = await start_route_claude_flow(flow, user_id, claude_oauth.generate_authorize_url)  # DALTON-HOOK(personal-credentials)
-    logger.info(f"[oauth] Claude OAuth initiated for user_id={user_id}")
-    return started
-
-
-@router.post("/claude/callback")
-async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
-    """Exchange the pasted callback for tokens.
-
-    Accepts the full callback URL, ``code#state``, or ``code=X&state=Y``.
-
-    One at a time per user: the code is single-use, so a second paste of it (a
-    second tab, a resubmit after the first timed out at the client) would have
-    the provider refuse it and report a failure for a sign-in that worked. The
-    second waits instead, and answers as the first did when that one connected
-    this same sign-in.
-    """
-    # DALTON-HOOK(standalone-core): return 404 when native_oauth_sync is disabled
-    from src.dalton.capabilities import require_subscription_oauth_enabled
-    from src.dalton.personal_credentials import verify_route_claude_callback  # DALTON-HOOK(personal-credentials)
-
-    require_subscription_oauth_enabled()
-    await _require_claude_sign_in(user_id)
-    flow = PendingSignIn(_claude_key(user_id))
-    cache = flow.cache
-    await verify_route_claude_callback(cache, user_id, body.callback_input)  # DALTON-HOOK(personal-credentials)
-    lock_key = f"{flow.key}:callback"
-    lock_token = secrets.token_hex(16)
-    deadline = asyncio.get_running_loop().time() + _CALLBACK_WAIT_S
-    waited = False
-    while (acquired := await cache.acquire_lock(lock_key, lock_token, _CALLBACK_LOCK_TTL_MS)) is False:
-        if asyncio.get_running_loop().time() > deadline:
-            acquired = None
-            break
-        waited = True
-        await asyncio.sleep(0.2)
-    if acquired is None:
-        raise _fail(
-            503, "redis_unavailable",
-            "Connecting an account is unavailable right now. Try again shortly.",
-            retryable=True,
-        )
-    try:
-        if waited and await flow.saved(body.callback_input):
-            return {"success": True}
-        return await _claude_exchange(flow, user_id, body)
-    finally:
-        await cache.release_lock(lock_key, lock_token)
-
-
-# The exchange gets one deadline for the whole of it (httpx's timeout bounds
-# each phase only, so a slow trickle could outlast any lease); the lease
-# outlasts the deadline, and a second paste waits about as long.
-_CALLBACK_DEADLINE_S = 30
-_CALLBACK_LOCK_TTL_MS = 45_000
-_CALLBACK_WAIT_S = 40.0
-
-
-async def _claude_exchange(flow: PendingSignIn, user_id: str, body: ClaudeCallbackRequest) -> dict:
-    from src.dalton.personal_credentials import clear_route_claude_state  # DALTON-HOOK(personal-credentials)
-    stored, verifier, state = await flow.read()
-    code = flow.code(body.callback_input, state)
-
-    try:
-        async with asyncio.timeout(_CALLBACK_DEADLINE_S):
-            tokens = await claude_oauth.exchange_code(code, state, verifier)
-    except Exception as e:
-        logger.error(f"[oauth] Claude token exchange failed for user_id={user_id}: {type(e).__name__}")
-        raise exchange_failure("Claude", e)
-
-    if not await _save(flow.cache, flow.key, stored, user_id, claude_oauth.CLAUDE_PROVIDER, tokens):
-        raise PendingSignIn.expired()
-    await clear_route_claude_state(flow.cache, state)  # DALTON-HOOK(personal-credentials)
-    # For a second paste of this code waiting on this one (``PendingSignIn.saved``).
-    await flow.mark_saved(state, int(_CALLBACK_WAIT_S * 2))
-    logger.info(f"[oauth] Claude connected for user_id={user_id}")
-    return {"success": True}
-
-
 # ─── Status and disconnect ───────────────────────────────────────────────────
 
 @router.get("/{key}/status", response_model=OAuthStatus)
 async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
-    """The connection's status, read without decrypting its tokens. It says
-    whether the user may start a sign-in, so the web never guesses from a
-    flags read that can fail or lag."""
+    """The connection's status, read without decrypting its tokens."""
     from src.dalton.personal_credentials import read_route_oauth_connection  # DALTON-HOOK(personal-credentials)
     provider = _subscription(key)
     row = await read_route_oauth_connection(user_id, provider, fetch=get_oauth_connection)  # DALTON-HOOK(personal-credentials)
-    return OAuthStatus.from_row(
-        row,
-        can_sign_in=row is not None or await _sign_in_feature_allows(user_id, provider),
-        ends_on=SUBSCRIPTIONS[provider].ends_on(),
-    )
+    return OAuthStatus.from_row(row)
 
 
 def _pending_flow_key(key: str, user_id: str) -> str | None:
     if key in _DEVICE_FLOWS:
         return f"{_DEVICE_FLOWS[key].redis_key}:{_holder(user_id)}"
-    return _claude_key(user_id) if key == "claude" else None
+    # DALTON-HOOK(claude-oauth): pending sign-in key for Dalton's Claude OAuth line
+    from src.dalton.app.oauth_native import pending_flow_key
+
+    return pending_flow_key(key, user_id)
 
 
 @router.delete("/{key}")

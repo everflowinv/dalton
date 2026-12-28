@@ -27,7 +27,6 @@ import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useClaudeCodeCustody } from '@/hooks/useClaudeCodeCustody';
-import { useClaudeSignInEnd, useClaudeSignInLifecycle } from '@/hooks/useClaudeSignInEnd';
 import { useWorkspaceClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import {
   CLAUDE_CODE, CLAUDE_CODE_CHOICE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_MODE_LABELS, CLAUDE_CODE_SETUP_STATUS,
@@ -55,7 +54,7 @@ import { NO_FILTER, optionsOf, startingOption, type KeyFilter, type KeyOption, t
 import { AccessRow } from '@/components/modelAccess/AccessRow';
 import { KeyRow } from './modelAccess/AccessRows';
 import { KeySheet } from './modelAccess/KeySheet';
-import { ManageSheet, SubscriptionFlow } from './modelAccess/ManageSheet';
+import { ManageSheet, SubscriptionFlow } from './modelAccess/ManageSheet'; // DALTON-HOOK(native-oauth-ui)
 import { ClaudeCodeSheet } from './modelAccess/ClaudeCodeSheet';
 import { ClaudeCodeSteps } from './modelAccess/ClaudeCodeSteps';
 import { stepsMissing, useClaudeCodeSteps } from '@/hooks/useClaudeCodeSteps';
@@ -167,8 +166,6 @@ export function ModelAccessSection({
   const tokenRows = useClaudeCodeTokenRows();
   const { custody, isLoading: custodyLoading, unread: custodyUnread } = useClaudeCodeCustody();
   const { setup, unread: setupUnread } = useClaudeCodeSetup();
-  const signInEnd = useClaudeSignInEnd();
-  const signInLifecycle = useClaudeSignInLifecycle();
   const locale = useLocale();
   const now = useNow();
   // A rule may keep the user's own keys or sign-ins off: what they saved
@@ -317,35 +314,7 @@ export function ModelAccessSection({
     return t('models:modelAccess.claudeCode.detail');
   };
 
-  /** The Claude sign-in's row says the day it stops working here, and once
-   *  that day has passed, to use Claude Code instead; each with a way to
-   *  Claude Code's view where the server offers Claude Code, and the second
-   *  only there. */
   const claudeCodeOffered = !!setup || setupUnread;
-  const signInNotice = (p: ConfiguredProvider) => {
-    if (p.provider !== 'claude-oauth') return null;
-    const line = signInEnd ? t('models:modelAccess.claude.endsOn', { date: signInEnd.date })
-      : signInLifecycle === 'legacy' && claudeCodeOffered ? t('models:modelAccess.claude.useClaudeCode')
-      : null;
-    return line && (
-      <>
-        {line}
-        {claudeCodeOffered && (
-          <>
-            {' '}
-            <button
-              type="button"
-              className="tap-target underline underline-offset-2 hover:opacity-80"
-              style={{ color: 'var(--color-text-primary)' }}
-              onClick={() => setSheet({ kind: 'claude-code' })}
-            >
-              {t('models:modelAccess.claude.switchToClaudeCode')}
-            </button>
-          </>
-        )}
-      </>
-    );
-  };
 
   const rowStatus = (p: ConfiguredProvider): AccessStatus =>
     p.state === 'needs_reauth' ? 'needs_reauth' : 'connected';
@@ -417,9 +386,8 @@ export function ModelAccessSection({
               provider={p.provider}
               name={nameOf(p)}
               badge={rowBadge}
-              tag={p.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('models:modelAccess.claude.legacy') : null}
               detail={subscriptionDetail(p)}
-              notice={composePersonalSubscriptionNotice(t, accessView.isPersonalMode, p, signInNotice(p))} // DALTON-HOOK(personal-credentials)
+              notice={composePersonalSubscriptionNotice(t, accessView.isPersonalMode, p, null)} // DALTON-HOOK(personal-credentials)
               /* DALTON-HOOK(team-credentials): a member cannot reconnect a team-managed provider */
               status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
               action={
@@ -550,7 +518,7 @@ export function ModelAccessSection({
             />
           )}
           {sheet.kind === 'connect-subscription' && (
-            <SubscriptionFlow
+            <SubscriptionFlow // DALTON-HOOK(native-oauth-ui): each subscription's own sign-in
               key={sheet.provider}
               provider={sheet.provider}
               onConnected={() => setSheet({ kind: 'manage', provider: sheet.provider, from: 'list', justConnected: true })}

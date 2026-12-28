@@ -62,6 +62,7 @@ from tests.unit.dalton.test_channel_action_tokens import (
     _InMemoryBatch3DB,
     _install_db,
 )
+from tests.unit.server.thread_rows import thread_row
 
 ADMIN_ID = "user-admin-1"
 OTHER_ID = "user-other-2"
@@ -613,11 +614,11 @@ def _setup_web_messaging_harness(
         "get_thread_auth_meta",
         create_autospec(
             _REAL_GET_THREAD_AUTH_META,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": ADMIN_ID,
                 "workspace_owner_id": ADMIN_ID,
                 "workspace_id": WORKSPACE_ID,
-            },
+            }),
         ),
     )
     monkeypatch.setattr(

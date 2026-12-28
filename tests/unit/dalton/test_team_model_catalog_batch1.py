@@ -90,6 +90,7 @@ from src.server.services.llm.custom_catalog import refuse_custom_model_endpoints
 from src.server.services.llm.egress import is_operator_endpoint
 from src.utils.egress_guard import EgressBlockedError
 from src.utils.tracking.core import PricingResolver
+from tests.unit.server.thread_rows import thread_row
 
 
 @pytest.fixture(autouse=True)
@@ -7126,11 +7127,11 @@ class TestR8Fixes:
             "get_thread_auth_meta",
             create_autospec(
                 messaging.get_thread_auth_meta,
-                return_value={
+                return_value=thread_row(**{
                     "user_id": "u-r9-retry",
                     "workspace_id": "ws-r9",
                     "workspace_owner_id": "u-r9-retry",
-                },
+                }),
             ),
         )
         monkeypatch.setattr(

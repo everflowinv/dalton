@@ -35,13 +35,15 @@ import {
   disconnectOAuth,
   getOAuthStatus,
   initiateAntigravityOAuth,
-  initiateClaudeOAuth,
   initiateDevice,
   pollAntigravityOAuth,
   pollDevice,
   submitAntigravityCallback,
-  submitClaudeCallback,
 } from '../oauth';
+import {
+  initiateClaudeOAuth,
+  submitClaudeCallback,
+} from '@/lib/dalton/claudeOAuth';
 import {
   deleteUserApiKey,
   getUserApiKeys,

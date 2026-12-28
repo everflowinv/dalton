@@ -732,13 +732,13 @@ async def upsert_user(
 _USER_PREFS_TTL = 86400  # 24h — freshness via explicit invalidation
 
 # Cached-shape version, as for the profile below. A migration that rewrites
-# these rows in raw SQL, as 072 renamed the Background slot's keys and 121
-# granted the Claude sign-in, passes no application write path, so it bumps
+# these rows in raw SQL, as 072 renamed the Background slot's keys and 193
+# retired the Claude sign-in, passes no application write path, so it bumps
 # this to retire every row cached before.
 # DALTON-HOOK(prefs-cache-shape): 096 rewrites agent_preference in raw SQL
 # (output_format becomes a ranking) without bumping these, so a cached row
 # would serve the pre-096 value for up to a day after the upgrade.
-_USER_PREFS_SHAPE = 3
+_USER_PREFS_SHAPE = 4
 
 
 def _user_prefs_cache_keys(user_id: str) -> tuple[str, str]:
@@ -779,9 +779,11 @@ async def get_user_preferences(
     if cached and conn is None and cache.enabled and cache.client:
         try:
             hit, generation = await cache.client.mget([cache_key, epoch_key])
-            if hit is not None:
-                return _json.loads(hit)
             epoch = int(generation or 0)
+            # A worker on another shape version, as during a rollout, bumps the
+            # epoch it shares with this one but deletes only its own key.
+            if hit is not None and (entry := _json.loads(hit))["epoch"] == epoch:
+                return entry["row"]
         except Exception:
             pass  # Without a generation, read Postgres but skip the cache fill.
 
@@ -804,7 +806,7 @@ async def get_user_preferences(
     if epoch is not None:
         # A preference save that overtook this SELECT invalidated its result.
         await cache.set_many_fenced(
-            [(cache_key, result, _USER_PREFS_TTL)],
+            [(cache_key, {"epoch": epoch, "row": result}, _USER_PREFS_TTL)],
             counter=(epoch_key, epoch, _USER_PREFS_TTL),
         )
 

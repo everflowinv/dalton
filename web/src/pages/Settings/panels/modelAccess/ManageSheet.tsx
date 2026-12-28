@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { SERVER_KEY, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { isSubscriptionProvider, type SubscriptionProvider } from '@/api/oauth';
 import { AntigravityConnect } from '@/components/dalton/AntigravityConnect';
-import { ClaudeConnect } from '@/components/modelAccess/ClaudeConnect';
+import { ClaudeConnect } from '@/components/dalton/ClaudeConnect';
 import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { ModelPickerList } from '@/components/modelAccess/ModelPicker';
 import { useModelPicker } from '@/components/modelAccess/useModelPicker';

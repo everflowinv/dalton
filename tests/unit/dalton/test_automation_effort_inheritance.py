@@ -22,6 +22,7 @@ from src.server.services.llm import config as llm_config_mod
 from src.server.services.llm import user_models
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.turn_runtime import TurnRoute
+from tests.unit.server.thread_rows import thread_row
 
 
 @pytest.fixture(autouse=True)
@@ -204,7 +205,7 @@ async def test_wakeup_inherits_creator_automation_effort_not_other_running_task_
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
         # The stored effort applies to the thread's own model (lane 108), so the row names it.
-        thread={"llm_model": "claude-sonnet-5-5", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "claude-sonnet-5-5", "reasoning_effort": "low"}),
         is_byok=False,
     )
 
@@ -374,7 +375,7 @@ async def test_explicit_model_retry_still_inherits_first_turn_effort_and_propaga
         THREAD,
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-        thread={"reasoning_effort": "low"},
+        thread=thread_row(**{"reasoning_effort": "low"}),
         is_byok=False,
     )
 
@@ -519,7 +520,7 @@ async def test_subscription_fallback_inherits_effort_for_multi_tier_and_clamps_a
             THREAD,
             TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
             identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-            thread={"reasoning_effort": "max"},
+            thread=thread_row(**{"reasoning_effort": "max"}),
             is_byok=False,
         )
         req = ChatRequest(
@@ -638,7 +639,7 @@ async def test_normal_user_retry_inherits_first_turn_effort_even_with_explicit_m
         THREAD,
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-        thread={"reasoning_effort": "low"},
+        thread=thread_row(**{"reasoning_effort": "low"}),
         is_byok=False,
     )
 
@@ -709,7 +710,7 @@ async def test_normal_user_retry_inherits_first_turn_effort_even_with_explicit_m
         THREAD,
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-        thread={"reasoning_effort": "low"},
+        thread=thread_row(**{"reasoning_effort": "low"}),
         is_byok=False,
     )
     with pytest.raises(HTTPException) as exc_info:
@@ -791,7 +792,7 @@ async def test_unattributed_legacy_wakeup_does_not_inherit_other_running_automat
         THREAD,
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-        thread={"reasoning_effort": "high"},
+        thread=thread_row(**{"reasoning_effort": "high"}),
         is_byok=False,
     )
 
@@ -1048,6 +1049,7 @@ async def test_wakeup_turn_records_source_execution_id_and_recovers_via_retry_on
                 "user_id": USER,
                 "workspace_id": WS,
                 "no_turn": False,
+                "cancel_requested_at": None,
                 "latest_run_id": wakeup_run_id,
                 "status": "cancelled",
                 "created_at": now,
@@ -1084,6 +1086,7 @@ async def test_wakeup_turn_records_source_execution_id_and_recovers_via_retry_on
                 "user_id": USER,
                 "workspace_id": WS,
                 "no_turn": False,
+                "cancel_requested_at": None,
                 "latest_run_id": RUN_A,
                 "status": "cancelled",
                 "created_at": now,
@@ -1179,7 +1182,7 @@ async def test_follow_default_automation_on_persistent_thread_overrides_stale_th
         THREAD,
         TurnRoute(workspace_id=WS, owner_id=USER, role="analyst"),
         identity=TurnIdentity(sender=USER, owner=USER, recorded_as=USER),
-        thread={"reasoning_effort": "low"},
+        thread=thread_row(**{"reasoning_effort": "low"}),
         is_byok=False,
     )
 
@@ -1251,7 +1254,7 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
     wakeup_run_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     now = datetime.now(UTC)
 
-    # 1. Verify read_resume_state SQL selects r.user_id AS run_user_id
+    # 1. Verify read_resume_state SQL selects r.user_id AS sender_id
     executed_sql: list[str] = []
     fake_conn = create_autospec(AsyncConnection, instance=True)
 
@@ -1271,6 +1274,7 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
             "user_id": ws_owner_b,
             "workspace_id": WS,
             "no_turn": False,
+                "cancel_requested_at": None,
             "latest_run_id": wakeup_run_id,
             "status": "cancelled",
             "metadata": {
@@ -1278,7 +1282,7 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
                 rr_db.RESTART_INTERRUPTED_META: True,
             },
             "created_at": now,
-            "run_user_id": colleague_a,
+            "sender_id": colleague_a,
         }
         yield cur
 
@@ -1289,8 +1293,8 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
         create_autospec(rr_db.pool.get_db_connection, side_effect=_get_conn),
     )
     state = await rr_db.read_resume_state(THREAD, wakeup_run_id)
-    assert any("r.user_id AS run_user_id" in sql for sql in executed_sql)
-    assert state is not None and state["run_user_id"] == colleague_a
+    assert any("r.user_id AS sender_id" in sql for sql in executed_sql)
+    assert state is not None and state["sender_id"] == colleague_a
 
     # 2. resume_verdict uses recorded sender (colleague_a) for /retry, NOT workspace owner B
     monkeypatch.setattr(
