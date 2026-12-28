@@ -24,6 +24,7 @@ from src.dalton.services import personal_integration_trace, purge_fence
 from src.server.database import conversation as conv_db
 from src.server.database import pool as db_pool
 from src.server.database import thread_transcripts as transcript_db
+from src.dalton.database.thread_handles import not_private_fork_sql
 from src.server.database.conversation import _sql
 from src.server.models.transcript import Quote, Reference
 from src.server.services import transcript_output
@@ -602,8 +603,8 @@ async def test_served_on_computer_excludes_side_chats_from_index_and_transcript_
     """Owner's computer thread index and transcript list exclude side chats and private_context forks."""
     from src.server.database.conversation import thread_reach, threads_read
 
-    assert _sql.shareable_thread("t") in thread_reach.served_on_computer_sql("t")
-    assert _sql.shareable_thread("t") in transcript_db.ON_COMPUTER.condition
+    assert not_private_fork_sql("t") in thread_reach.served_on_computer_sql("t")
+    assert not_private_fork_sql("t") in transcript_db.ON_COMPUTER.condition
 
     conn, executed = _make_fake_conn(
         fetchall_seq=[[{"digest": "digest-hex", "conversation_thread_id": None}], [], []]
@@ -628,13 +629,13 @@ async def test_served_on_computer_excludes_side_chats_from_index_and_transcript_
     await threads_read.list_computer_threads("comp-owner", rows=False)
     index_sql = executed[0][0]
     # Both regular workspace branch and Home stand-in branch exclude side chats & private_context forks
-    assert index_sql.count(_sql.shareable_thread("t")) >= 2
+    assert index_sql.count(not_private_fork_sql("t")) >= 2
 
     await transcript_db.workspace_transcripts(ws_id, scope=transcript_db.ON_COMPUTER)
-    assert _sql.shareable_thread("t") in executed[1][0]
+    assert not_private_fork_sql("t") in executed[1][0]
 
     await transcript_db.list_transcript_tree(ws_id, None, 20, scope=transcript_db.ON_COMPUTER)
-    assert _sql.shareable_thread("t") in executed[2][0]
+    assert not_private_fork_sql("t") in executed[2][0]
 
 
 @pytest.mark.asyncio

@@ -775,6 +775,7 @@ async def list_computer_threads(
     changes whenever any of them does; ``rows=False`` returns the digest
     alone, for the price of one row.
     """
+    from src.dalton.database.thread_handles import not_private_fork_sql  # DALTON-HOOK(personal-integrations)
     from src.server.database.home_workspace import home_id_sql, stand_in_id_sql
 
     digest = f"""
@@ -811,7 +812,7 @@ async def list_computer_threads(
               AND si.workspace_id = {stand_in_id_sql("si.user_id")}
               AND h.status <> 'deleted'
               AND h.computer_id IS DISTINCT FROM si.computer_id
-              AND NOT COALESCE(t.has_personal_integration_data, FALSE) AND ({_sql.shareable_thread('t')})  -- DALTON-HOOK(personal-integrations)
+              AND NOT COALESCE(t.has_personal_integration_data, FALSE) AND {not_private_fork_sql('t')}  -- DALTON-HOOK(personal-integrations)
         ),
         digest AS (
             SELECT encode(sha256(convert_to(coalesce(string_agg(
