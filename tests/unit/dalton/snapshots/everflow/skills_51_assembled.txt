@@ -8178,7 +8178,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 - 若第三方职场站点受防爬限制只能获取聚合摘要，如实注明覆盖范围，不在单一站点上耗费过多检索预算。
 
 ### D4. 科技/行业社区与跨平台情绪聚合（`dalton_community.last30days` / HN / YouTube / StockTwits / Polymarket）
-- 调用 `dalton_community.last30days(query=f"{公司名} {TICKER}", days=30)`（不传 `--search` 以自动启用 StockTwits）聚合 Reddit、X、YouTube、Hacker News、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。
+- 调用 `dalton_community.last30days(query=f"{公司名} ${TICKER}", days=30)` 聚合 YouTube、播客、Hacker News、GitHub、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），X 用 `dalton_community.x_timeline`，Reddit 用 `WebSearch` 加 `site:reddit.com`，并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。
 - 关注：公司内部战略转向、核心高管/技术骨干离职内幕、上下游合作伙伴关系变化、产品重大故障或客户维权事件。
 
 ### D5. 招聘与组织扩张/收缩先行信号
@@ -8209,7 +8209,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 | 售后 / 退换 / 续费意愿 | | | | | |
 
 #### 选项 B：当 `profile="tob"`（面向企业公司）——从业者与开发者一线信号表
-采集企业 IT 采购者、系统集成商（SI/渠道伙伴）、开发者社区（GitHub star/issue/release 活跃度、Hacker News、Reddit/技术博客公开索引）与招投标公开信息，输出以下五维信号表：
+采集企业 IT 采购者、系统集成商（SI/渠道伙伴）、开发者社区（GitHub star/issue/release 活跃度、Hacker News、Reddit/技术博客公开索引）与招投标公开信息，输出以下五维信号表。公司自有开源项目的 star、版本发布和下载量用 `dalton_dev_ecosystem` 查询，近 30 天的社区讨论沿用 D4 的结果：
 
 | 评估维度 | 正面信号（采用/扩容/好评证据） | 负面信号（流失/替换/吐槽证据） | 信源平台与样本数 | 近 6–12 个月趋势 | 对 Q1/Q2/Q7 假设的印证结论 |
 |---|---|---|---|---|---|
@@ -13147,7 +13147,7 @@ description: "四维做空风险初筛：核查会计红旗 10 项、高管薪�
 3. **每条发现附来源链接**：第 4 维（员工、投资者社区、负面新闻、技术口碑、Guidepoint）的**每一条发现都必须附上具体来源 URL**（员工评价页面链接、X 原帖 status URL、新闻文章 URL、SEC 8-K URL 等）或 Guidepoint 的 `source_attribution.markdown`。没有来源链接的条目不得写入报告。
 4. **边际变化比绝对值更重要**：重点跟踪最近 2–3 个报告期的会计指标、合同资产/负债与资本化趋势变化。
 5. **外国私人发行人适配**：使用 `20-F` 替代 `10-K`、`6-K` 替代 `10-Q`；无 `DEF 14A` 时，直接审阅 `20-F` 的 `Item 6.B`（Compensation）获取高管薪酬与激励条款。
-6. **诚实标注数据缺口**：拿不到的数据写「本轮未取得」并说明原因；通路受限或无覆盖的平台直接写「未覆盖」（例如 Reddit 当前无通路，报告里必须明确写明「Reddit 未覆盖」，严禁写成「查过没有」或尝试伪造 UA/代理/cookie 绕过）。
+6. **诚实标注数据缺口**：拿不到的数据写「本轮未取得」并说明原因；没有搜成的平台写「未覆盖」，搜过但没有结果的才写「未找到」。
 7. **多源交叉验证**：社交与职场负面评价须多平台交叉印证；单一来源不足以下定论；连接器返回 `ok: false` 时按 `hint` 调整重试，仍失败则如实标注未取得。
 
 ---
@@ -13229,8 +13229,8 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 | Blind（免费） | `dalton_community.employee(operation="blind", company="{COMPANY}", pages=2)`<br>`dalton_community.employee(operation="summary", company="{COMPANY}", pages=40)` | Blind 第 31 条起正文为锁死占位文本（`body_locked: true`），只信评分与前 30 条；附原帖/聚合来源 URL |
 | Indeed / Glassdoor（付费） | **默认不开启** | 仅当用户明确要求时才可传 `allow_paid=True` 调用 `operation="indeed"` 或 `operation="glassdoor"`；否则可先用 `WebSearch` 查公开可见评分与公司主页 URL |
 | X / Twitter | `dalton_community.x_timeline(operation="search", query='"{COMPANY}" (fraud OR short OR "red flag")', since="<两年前>", until="<今天>", count=25)`<br>辅以 `WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前>", end_date="<今天>")` | 按原帖 status URL 去重，记录发布时间；不依赖 `last30days` 替代 X 检索 |
-| 投资者社区（StockTwits / HN / YouTube / 新闻） | `dalton_community.last30days(operation="search", query="{COMPANY} {TICKER}", days=30, quick=True)` | 仅作近 30 天社区情绪与焦点证据 |
-| Reddit | **当前无通路** | 报告中**必须明写「Reddit 未覆盖」**，严禁伪造 UA/代理/cookie/RSS |
+| 投资者社区（StockTwits / HN / YouTube / 新闻） | `dalton_community.last30days(operation="search", query="{COMPANY} ${TICKER}", days=30)` | 仅作近 30 天社区情绪与焦点证据 |
+| Reddit | `WebSearch(query='"{COMPANY}" site:reddit.com', start_date="<两年前>", end_date="<今天>")`<br>需要读原帖时调用 `WebFetch` | 按帖子 URL 去重，记录发帖日期；只作情绪和线索 |
 | 新闻 / 监管 / 诉讼 / 做空报告 | `WebSearch(query='"{COMPANY}" ("SEC investigation" OR restatement OR whistleblower OR "auditor resigned" OR "short report")', start_date="<两年前>", end_date="<今天>")`<br>需要读报告或公告全文时调用 `WebFetch(url="<具体URL>", prompt="提取核心指控、诉讼进展或薪酬评价")` | 必须核对结果发布日期；所有 URL 均须来自搜索或工具返回 |
 | Guidepoint 专家访谈 | `dalton_guidepoint.search_library(query="{COMPANY} competitive position customer churn management execution", limit=8, params={"keywords": ["{TICKER}"]})` | 重点查客户流失/砍单、渠道压货、管理层与财务文化、份额变化；verbatim 引文 ≤20 词并附 `source_attribution.markdown`；无结果时放宽到行业/竞品查 1 次，仍无则写「Guidepoint 无覆盖」 |
 
@@ -13422,12 +13422,12 @@ WebSearch(query='"{COMPANY}" (Glassdoor OR PayScale OR Levels.fyi OR WARN layoff
 ```python
 dalton_community.x_timeline(operation="search", query='"{COMPANY}" (fraud OR short OR "red flag")', since="<两年前 YYYY-MM-DD>", until="<今天 YYYY-MM-DD>", count=25)
 WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")
-dalton_community.last30days(operation="search", query="{COMPANY} {TICKER}", days=30, quick=True)
+dalton_community.last30days(operation="search", query="{COMPANY} ${TICKER}", days=30)
 WebSearch(query='"{COMPANY}" ("short report" OR "short thesis") OR "${TICKER}" "short"', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")
 ```
 - X 平台按原帖 status URL 去重并注明发帖日期。
 - `last30days` 仅用于近 30 天 StockTwits / HN / YouTube / 公开新闻情绪参考。
-- **Reddit 当前无通路，报告正文与来源节必须写明「Reddit 未覆盖」**。
+- Reddit 用 `WebSearch(query='"{COMPANY}" site:reddit.com', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")` 检索，需要读原帖时调用 `WebFetch`。
 
 ### 3. 负面新闻与监管/诉讼
 ```python
@@ -13517,7 +13517,7 @@ get_company_overview(symbol="{TICKER}")
 ## 四、员工、投资者与产品口碑
 <!-- 本节每条发现均须附带具体来源 URL（或 Guidepoint source_attribution）；无来源链接不得写入 -->
 ### 4.1 员工口碑
-### 4.2 投资者社区与做空机构报告（必须写明「Reddit 未覆盖」）
+### 4.2 投资者社区与做空机构报告
 ### 4.3 负面新闻、监管与诉讼
 ### 4.4 技术与产品口碑
 ### 4.5 Guidepoint 专家访谈（无结果则写「Guidepoint 无覆盖」）
@@ -13545,7 +13545,7 @@ get_company_overview(symbol="{TICKER}")
 - **SEC Filings**：逐条列明 Form、报告期、提交日期与 Accession Number
 - **市场与做空数据**：标明接口与取数日期
 - **Web / 社区 / 专家来源**：逐条列明平台与具体 URL（或 Guidepoint `source_attribution`）
-- **未覆盖通路**：明确写明未覆盖平台（如 `Reddit 未覆盖`、付费招聘/评价源默认未开启等）
+- **未覆盖通路**：明确写明未覆盖平台（如 `YouTube 未覆盖`、付费招聘/评价源默认未开启等）
 ```
 
 

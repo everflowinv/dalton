@@ -299,6 +299,7 @@ def build_community_subprocess_env(
     base_env: Mapping[str, str],
     *,
     allow_firecrawl: bool = False,
+    allow_serper: bool = False,
     env_files: Sequence[Path | str | None] = (),
     extra_drop_keys: Sequence[str] = (),
     strip_host_prefixes: bool = False,
@@ -316,6 +317,11 @@ def build_community_subprocess_env(
         if fc_key:
             extra_env["FIRECRAWL_API_KEY"] = fc_key
         allow_keys = ("FIRECRAWL_API_KEY",)
+    if allow_serper:
+        serper_key = read_private_credential("SERPER_API_KEY", environ=base_env, env_files=env_files)
+        if serper_key:
+            extra_env["SERPER_API_KEY"] = serper_key
+        allow_keys = (*allow_keys, "SERPER_API_KEY")
 
     filtered = _bridge_subprocess_env.build_nonarchive_subprocess_env(
         base_env,
@@ -340,9 +346,11 @@ def build_community_subprocess_env(
     env["FROM_BROWSER"] = "off"
     existing_excl = env.get("EXCLUDE_SOURCES", "").strip()
     excl_parts = [p.strip() for p in existing_excl.split(",") if p.strip()]
-    if "reddit" not in [p.lower() for p in excl_parts]:
-        excl_parts.append("reddit")
+    # Agents read Reddit through WebSearch and WebFetch; TikTok and Instagram posts are found through Serper.
+    excluded = ("reddit",) if env.get("SERPER_API_KEY") else ("reddit", "tiktok", "instagram")
+    excl_parts.extend(name for name in excluded if name not in [p.lower() for p in excl_parts])
     env["EXCLUDE_SOURCES"] = ",".join(excl_parts)
+    env["INCLUDE_SOURCES"] = "dripstack"  # financial newsletters; off in the engine unless named
 
     has_proxy = any(
         bool(env.get(pk, "").strip())
@@ -1021,8 +1029,17 @@ LAST30DAYS_FORBIDDEN_QUERY_PREFIXES: tuple[str, ...] = (
 )
 
 
+# Where a plan's subquery looks unless it names its own sources; the engine drops the ones it cannot run.
+LAST30DAYS_PLAN_SOURCES: tuple[str, ...] = (
+    "polymarket", "grounding", "youtube", "podcasts", "hackernews", "github",
+    "tiktok", "instagram", "stocktwits", "dripstack",
+)
+
+
 def validate_last30days_plan(plan: Any) -> dict[str, Any]:
-    """Validate optional `last30days` `plan` JSON object (max 10 subqueries, <= 32 KiB)."""
+    """Validate optional `last30days` `plan` JSON object (max 10 subqueries, <= 32 KiB).
+
+    Returns it with the fields the engine requires and callers rarely set filled in."""
     if not isinstance(plan, dict) or not plan:
         raise ValueError("plan must be a non-empty JSON object")
     subqueries = plan.get("subqueries")
@@ -1037,6 +1054,15 @@ def validate_last30days_plan(plan: Any) -> dict[str, Any]:
             raise ValueError(f"plan.subqueries[{idx}].search_query must be a non-empty string (<=300 chars)")
         if not isinstance(r_q, str) or not r_q.strip() or len(r_q.strip()) > 300:
             raise ValueError(f"plan.subqueries[{idx}].ranking_query must be a non-empty string (<=300 chars)")
+        if "sources" in sq and not isinstance(sq["sources"], list):
+            raise ValueError(f"plan.subqueries[{idx}].sources must be a list")
+    plan = {
+        "intent": "concept",
+        "freshness_mode": "balanced_recent",
+        "cluster_mode": "none",
+        **plan,
+        "subqueries": [{"sources": list(LAST30DAYS_PLAN_SOURCES), **sq} for sq in subqueries],
+    }
     encoded = json.dumps(plan, ensure_ascii=False)
     if len(encoded.encode("utf-8")) > 32768:
         raise ValueError("plan exceeds 32 KiB limit")

@@ -291,15 +291,15 @@
       "disabled": true,
       "hidden": true,
       "rules": [
-        "已停用（原 skills/last30days-research 为空目录，当前不可用）。",
+        "由dalton_community连接器的last30days工具提供，不作为单独技能加载。",
         "保留FROM_BROWSER=off；X走xreach+x_search，雪球独立分流。",
-        "Reddit未覆盖，禁止重试RSS/代理/cookie。",
+        "Reddit由网页搜索（site:reddit.com）和网页读取覆盖，本引擎不搜Reddit。",
         "主agent写plan，每条含search_query和ranking_query；不要用--search白名单关闭StockTwits自动激活。",
         "社区与概率只作相应信号，不代替公司数字或客观事件概率。",
-        "本机固定3.27.2；上游3.31.0已发布。迁移须保留本机Gemini/X路由、FROM_BROWSER=off和Reddit排除；当前尚未迁移，版本差异见references/researchdata-full-audit-2026-10-28.md。"
+        "本机使用上游原版5.1.2；浏览器登录关闭、来源排除由dalton_community连接器设置。TikTok和Instagram需要SERPER_API_KEY。"
       ],
       "health": "disabled",
-      "source_version": "3.27.2-argon-20261013"
+      "source_version": "5.1.2"
     },
     {
       "id": "x-timeline",

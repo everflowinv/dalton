@@ -329,7 +329,10 @@ async def test_r3_item5_firecrawl_host_private_creds_and_last30days_plan(
     )
     assert res_l30["ok"] is True
     assert len(seen_plan_paths) == 1
-    assert seen_plan_contents[0] == plan_obj
+    sent = seen_plan_contents[0]
+    assert {"intent", "freshness_mode", "cluster_mode"} <= sent.keys()
+    assert sent["subqueries"][0].items() >= plan_obj["subqueries"][0].items()
+    assert "polymarket" in sent["subqueries"][0]["sources"]
     # Temp plan file MUST be cleaned up after completion!
     assert not seen_plan_paths[0].exists()
 
@@ -598,3 +601,70 @@ async def test_r3_item7_alphaengine_usage_report_sqlite_json_three_way_parity(
     finally:
         CURRENT_CALLER_IDENTITY.reset(caller_tok)
         ae.release_owner_lock()
+
+
+def test_last30days_searches_short_video_only_with_a_serper_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))  # `~` in the default credential files must not reach the real ones
+    base = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "SERPER_API_KEY": "from-the-shared-env"}
+    with_key = CommunityConnector(data_root=tmp_path, environ=base)
+    without = CommunityConnector(data_root=tmp_path, environ={k: v for k, v in base.items() if k != "SERPER_API_KEY"})
+
+    env = with_key._build_subprocess_env("last30days")
+    assert (env["SERPER_API_KEY"], env["EXCLUDE_SOURCES"]) == ("from-the-shared-env", "reddit")
+    assert env["INCLUDE_SOURCES"] == "dripstack"
+    assert "SERPER_API_KEY" not in with_key._build_subprocess_env("xueqiu")
+    assert without._build_subprocess_env("last30days")["EXCLUDE_SOURCES"] == "reddit,tiktok,instagram"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("states", "status", "failed"),
+    [
+        ({"youtube": "ok", "github": "no-results", "podcasts": "partial"}, "ok", None),
+        ({"youtube": "error", "hackernews": "ok", "grounding": "unreachable"}, "partial", ["grounding", "youtube"]),
+    ],
+)
+async def test_last30days_names_the_sources_it_could_not_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str], status: str, failed: list[str] | None
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    script = tmp_path / "last30days.py"
+    script.write_text("# stub\n", encoding="utf-8")
+    comm = CommunityConnector(
+        data_root=tmp_path,
+        environ={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "DALTON_LAST30DAYS_CLI_SCRIPT": str(script)},
+    )
+    report = json.dumps({"results": [], "source_status": states}).encode()
+    comm._exec = create_autospec(comm._exec, return_value=(0, report, b""))
+    out = await comm.call_tool(
+        "last30days",
+        {"query": "Waystar healthcare payments"},
+        active_caps=frozenset({CapabilityId.COMMUNITY_SOURCES}),
+    )
+    assert (out["ok"], out["status"], out.get("failed_sources")) == (True, status, failed)
+    assert comm._exec.await_args.kwargs["env"]["EXCLUDE_SOURCES"] == "reddit,tiktok,instagram"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sources", "included"), [(["v2ex", "github"], "dripstack,v2ex"), (None, "dripstack")])
+async def test_last30days_searches_v2ex_only_when_the_plan_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sources: list[str] | None, included: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    script = tmp_path / "last30days.py"
+    script.write_text("# stub\n", encoding="utf-8")
+    comm = CommunityConnector(
+        data_root=tmp_path,
+        environ={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "DALTON_LAST30DAYS_CLI_SCRIPT": str(script)},
+    )
+    comm._exec = create_autospec(comm._exec, return_value=(0, b'{"results": [], "source_status": {}}', b""))
+    subquery = {"search_query": "Kimi", "ranking_query": "Kimi 编程体验", **({"sources": sources} if sources else {})}
+    out = await comm.call_tool(
+        "last30days",
+        {"query": "Kimi", "plan": {"subqueries": [subquery]}},
+        active_caps=frozenset({CapabilityId.COMMUNITY_SOURCES}),
+    )
+    assert out["ok"] is True
+    assert comm._exec.await_args.kwargs["env"]["INCLUDE_SOURCES"] == included

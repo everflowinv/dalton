@@ -18,7 +18,7 @@ description: "四维做空风险初筛：核查会计红旗 10 项、高管薪�
 3. **每条发现附来源链接**：第 4 维（员工、投资者社区、负面新闻、技术口碑<!-- DALTON_CAP:guidepoint -->、Guidepoint<!-- /DALTON_CAP -->）的**每一条发现都必须附上具体来源 URL**（员工评价页面链接、X 原帖 status URL、新闻文章 URL、SEC 8-K URL 等）<!-- DALTON_CAP:guidepoint -->或 Guidepoint 的 `source_attribution.markdown`<!-- /DALTON_CAP -->。没有来源链接的条目不得写入报告。
 4. **边际变化比绝对值更重要**：重点跟踪最近 2–3 个报告期的会计指标、合同资产/负债与资本化趋势变化。
 5. **外国私人发行人适配**：使用 `20-F` 替代 `10-K`、`6-K` 替代 `10-Q`；无 `DEF 14A` 时，直接审阅 `20-F` 的 `Item 6.B`（Compensation）获取高管薪酬与激励条款。
-6. **诚实标注数据缺口**：拿不到的数据写「本轮未取得」并说明原因；通路受限或无覆盖的平台直接写「未覆盖」（例如 Reddit 当前无通路，报告里必须明确写明「Reddit 未覆盖」，严禁写成「查过没有」或尝试伪造 UA/代理/cookie 绕过）。
+6. **诚实标注数据缺口**：拿不到的数据写「本轮未取得」并说明原因；没有搜成的平台写「未覆盖」，搜过但没有结果的才写「未找到」。
 7. **多源交叉验证**：社交与职场负面评价须多平台交叉印证；单一来源不足以下定论<!-- DALTON_CAP:community_sources -->；连接器返回 `ok: false` 时按 `hint` 调整重试，仍失败则如实标注未取得<!-- /DALTON_CAP -->。
 
 ---
@@ -100,8 +100,8 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 | Blind（免费） | `dalton_community.employee(operation="blind", company="{COMPANY}", pages=2)`<br>`dalton_community.employee(operation="summary", company="{COMPANY}", pages=40)` | Blind 第 31 条起正文为锁死占位文本（`body_locked: true`），只信评分与前 30 条；附原帖/聚合来源 URL |
 | Indeed / Glassdoor（付费） | **默认不开启** | 仅当用户明确要求时才可传 `allow_paid=True` 调用 `operation="indeed"` 或 `operation="glassdoor"`；否则可先用 `WebSearch` 查公开可见评分与公司主页 URL |
 | X / Twitter | `dalton_community.x_timeline(operation="search", query='"{COMPANY}" (fraud OR short OR "red flag")', since="<两年前>", until="<今天>", count=25)`<br>辅以 `WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前>", end_date="<今天>")` | 按原帖 status URL 去重，记录发布时间；不依赖 `last30days` 替代 X 检索 |
-| 投资者社区（StockTwits / HN / YouTube / 新闻） | `dalton_community.last30days(operation="search", query="{COMPANY} {TICKER}", days=30, quick=True)` | 仅作近 30 天社区情绪与焦点证据 |
-| Reddit | **当前无通路** | 报告中**必须明写「Reddit 未覆盖」**，严禁伪造 UA/代理/cookie/RSS |
+| 投资者社区（StockTwits / HN / YouTube / 新闻） | `dalton_community.last30days(operation="search", query="{COMPANY} ${TICKER}", days=30)` | 仅作近 30 天社区情绪与焦点证据 |
+| Reddit | `WebSearch(query='"{COMPANY}" site:reddit.com', start_date="<两年前>", end_date="<今天>")`<br>需要读原帖时调用 `WebFetch` | 按帖子 URL 去重，记录发帖日期；只作情绪和线索 |
 | 新闻 / 监管 / 诉讼 / 做空报告 | `WebSearch(query='"{COMPANY}" ("SEC investigation" OR restatement OR whistleblower OR "auditor resigned" OR "short report")', start_date="<两年前>", end_date="<今天>")`<br>需要读报告或公告全文时调用 `WebFetch(url="<具体URL>", prompt="提取核心指控、诉讼进展或薪酬评价")` | 必须核对结果发布日期；所有 URL 均须来自搜索或工具返回 |
 <!-- DALTON_CAP:guidepoint -->| Guidepoint 专家访谈 | `dalton_guidepoint.search_library(query="{COMPANY} competitive position customer churn management execution", limit=8, params={"keywords": ["{TICKER}"]})` | 重点查客户流失/砍单、渠道压货、管理层与财务文化、份额变化；verbatim 引文 ≤20 词并附 `source_attribution.markdown`；无结果时放宽到行业/竞品查 1 次，仍无则写「Guidepoint 无覆盖」 |<!-- /DALTON_CAP --><!-- DALTON_CAP_ELSE -->- **数据源与检索方式（不绕过未覆盖平台）**：
 
@@ -110,7 +110,7 @@ WebSearch(query='"{COMPANY}" executive departure OR "CFO change" OR "board chang
 | 员工口碑（Blind / Glassdoor / PayScale / Levels.fyi / WARN） | `WebSearch(query='"{COMPANY}" (Blind OR Glassdoor OR PayScale OR Levels.fyi OR WARN layoffs)', start_date="<两年前>", end_date="<今天>")`<br>需要读公开页面时调用 `WebFetch` | 记录公开可见评分、裁员记录与高频投诉词，每条附来源 URL |
 | X / Twitter | 有 `x_search` 工具时用它：`x_search(query='"{COMPANY}" (fraud OR short OR "red flag")', from_date="<两年前>", to_date="<今天>")`；没有时用网页搜索：`WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前>", end_date="<今天>")` | 按原帖 status URL 去重，记录发布时间 |
 | 投资者社区（StockTwits / HN / YouTube / 垂直论坛） | `WebSearch(query='"{COMPANY}" "{TICKER}" (StockTwits OR "Hacker News" OR "short thesis")', start_date="<近30天>", end_date="<今天>")` | 仅作近 30 天社区情绪与焦点证据 |
-| Reddit | **当前无通路** | 报告中**必须明写「Reddit 未覆盖」**，严禁伪造 UA/代理/cookie/RSS |
+| Reddit | `WebSearch(query='"{COMPANY}" site:reddit.com', start_date="<两年前>", end_date="<今天>")`<br>需要读原帖时调用 `WebFetch` | 按帖子 URL 去重，记录发帖日期；只作情绪和线索 |
 | 新闻 / 监管 / 诉讼 / 做空报告 | `WebSearch(query='"{COMPANY}" ("SEC investigation" OR restatement OR whistleblower OR "auditor resigned" OR "short report")', start_date="<两年前>", end_date="<今天>")`<br>需要读报告或公告全文时调用 `WebFetch(url="<具体URL>", prompt="提取核心指控、诉讼进展或薪酬评价")` | 必须核对结果发布日期；所有 URL 均须来自搜索或工具返回 |
 | 产业链与一线公开访谈 | `WebSearch(query='"{COMPANY}" (customer churn OR channel inventory OR former executive interview OR supply chain)', start_date="<两年前>", end_date="<今天>")` + `WebFetch` | 重点查客户流失/砍单、渠道压货、管理层与财务文化、份额变化；每条附来源 URL，无结果则写「公开一线访谈无覆盖」 |<!-- /DALTON_CAP -->
 

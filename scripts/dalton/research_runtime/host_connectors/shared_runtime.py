@@ -25,6 +25,7 @@ from .wiki_images import make_wiki_image_post_ingest_hook
 EXTRA_HOST_ENV_KEYS: frozenset[str] = frozenset(
     {
         "FIRECRAWL_API_KEY",
+        "SERPER_API_KEY",
         "DALTON_BRIDGE_USAGE_FILE",
         "DALTON_BRIDGE_CACHE_DIR",
         "DALTON_ALPHAENGINE_CACHE_DB",
