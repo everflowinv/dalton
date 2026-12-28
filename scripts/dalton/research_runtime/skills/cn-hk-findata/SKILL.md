@@ -23,12 +23,12 @@ bash skills/cn-hk-findata/run.sh ...
 
 ## Architecture (v2 — Registry-Based)
 
-- **88 intents** defined in `scripts/intent_registry.yaml` (YAML-driven, no code changes to add new intents)
+- **93 intents** defined in `scripts/intent_registry.yaml` (YAML-driven, no code changes to add new intents)
 - **5593 company names** in `scripts/stock_name_cache.json` (O(1) name→ticker lookup)
 - **70+ synonyms** for colloquial Chinese → canonical terms
 - **Two-phase routing**: keyword exact match → fuzzy/synonym scoring → market-aware fallback
 - **Combo queries**: detects "以及/同时/+/还有" → splits into multiple intents → merges results
-- **Per-intent vendor fallback**: 12 个 intent 在东财接口不可用时自动改用腾讯/新浪/同花顺/雪球的等价接口（见第 8 节）
+- **Per-intent vendor fallback**: 13 个 intent 在东财接口不可用时自动改用腾讯/新浪/同花顺/雪球的等价接口（见第 8 节）
 - **Auto-retry**: 只对超时类瞬时错误重试 1 次；连接被拒/重置/502/403 立即失败并换源
 - **Market filter**: 单项与组合查询均先校验市场，再补股票代码位数；港股 00700 不得补成 A股 000700。无兼容港美股接口时返回缺口，不按名称相似度改查其他市场。
 - **Multi-source fallback (v2.1)**: AkShare → Tencent Finance → Sina Finance, with per-capability health tracking; sick sources are demoted, not dropped
@@ -43,7 +43,7 @@ bash skills/cn-hk-findata/run.sh --self-test --json
 
 If `ok=false`: stop, report failing checks with `hint`.
 
-Expected checks: `legacy.runtime`, `akshare.import`, `registry.load` (88), `name_cache` (5500+).
+Expected checks: `legacy.runtime`, `akshare.import`, `registry.load` (93), `name_cache` (5500+).
 
 ---
 
@@ -78,16 +78,16 @@ This is the **default for all stock questions**. The router handles:
 ### 💰 资金流 (5 intents)
 | Intent | 触发示例 | AkShare 函数 |
 |--------|----------|-------------|
-| `fund_flow_individual` | "茅台资金流向"、"谁在买"、"主力在买吗" | `stock_individual_fund_flow` |
-| `fund_flow_market` | "大盘资金流"、"全市场资金" | `stock_market_fund_flow` |
-| `sector_fund_flow_rank` | "哪个行业资金流入最多" | `stock_sector_fund_flow_rank` |
-| `concept_fund_flow` | "概念板块资金流" | `stock_fund_flow_concept` |
-| `industry_fund_flow` | "行业板块资金即时" | `stock_fund_flow_industry` |
+| `fund_flow_individual` | "茅台资金流向"、"谁在买"、"主力在买吗" | `stock_fund_flow_individual_hist_em` |
+| `fund_flow_market` | "大盘资金流"、"全市场资金" | `stock_fund_flow_market_em` |
+| `sector_fund_flow_rank` | "哪个行业资金流入最多" | `stock_fund_flow_sector_rank_em` |
+| `concept_fund_flow` | "概念板块资金流" | `stock_fund_flow_concept_ths` |
+| `industry_fund_flow` | "行业板块资金即时" | `stock_fund_flow_industry_ths` |
 
 ### 🔄 沪深港通 (2)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
-| `hsgt_hold` | "北向持股排行"、"沪股通持股" | `stock_hsgt_hold_stock_em` |
+| `hsgt_hold` | "南向持股"、"港股通持股" | `stock_hsgt_stock_statistics_em`（北向每日持股自 2024-08-19 起不再公布） |
 | `hsgt_fund_flow` | "北向资金"、"外资在买"、"北水流入" | `stock_hsgt_fund_flow_summary_em` |
 
 ### 📊 财务报表 (9)
@@ -110,7 +110,7 @@ This is the **default for all stock questions**. The router handles:
 | `yjkb` | "业绩快报" | `stock_yjkb_em` |
 | `yjbb` | "业绩报表"、"季报" | `stock_yjbb_em` |
 
-### 🔴🟢 涨跌停 & 异动 (6)
+### 🔴🟢 涨跌停 & 异动 (7)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
 | `zt_pool` | "今日涨停"、"封板了几个" | `stock_zt_pool_em` |
@@ -129,26 +129,26 @@ This is the **default for all stock questions**. The router handles:
 | `circulate_holder` | "流通股东" | `stock_circulate_stock_holder` |
 | `fund_holder` | "基金重仓"、"基金持仓明细" | `stock_fund_stock_holder` |
 | `main_holder` | "大股东"、"实控人" | `stock_main_stock_holder` |
-| `hold_management` | "高管持股明细"、"管理层持股" | `stock_hold_management_detail_em` |
+| `hold_management` | "高管持股明细"、"管理层持股" | `stock_management_change_ths` |
 | `hold_num_all` | "全市场股东户数" | `stock_hold_num_cninfo` |
 
 ### 📉 行情 (6)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
-| `hist_a` | "A股走势"、"比亚迪走势怎么样" | `stock_zh_a_hist` |
-| `hist_hk` | "港股行情" | `stock_hk_hist` |
-| `us_hist` | "美股行情"、"纳斯达克" | `stock_us_hist` |
-| `minute_a` | "分钟线"、"分时图" | `stock_zh_a_minute` |
+| `hist_a` | "A股走势"、"比亚迪走势怎么样" | `stock_zh_a_hist_em` |
+| `hist_hk` | "港股行情" | `stock_hk_hist_em` |
+| `us_hist` | "美股行情"、"纳斯达克" | `stock_us_hist_em` |
+| `minute_a` | "分钟线"、"分时图" | `stock_zh_a_hist_min_sina` |
 | `valuation_a` | "PE"、"估值"、"贵不贵" | `stock_zh_valuation_baidu` |
 | `valuation_hk` | "港股估值" | `stock_hk_valuation_baidu` |
 
 ### 📊 指数 (4)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
-| `index_spot_a` | "上证指数"、"沪深300"、"大盘指数" | `stock_zh_index_spot_em` |
-| `index_spot_hk` | "恒生指数"、"恒生科技" | `stock_hk_index_spot_em` |
-| `index_hist_a` | "指数走势"、"大盘走势" | `stock_zh_index_daily_em` |
-| `index_hist_hk` | "恒指走势" | `stock_hk_index_daily_em` |
+| `index_spot_a` | "上证指数"、"沪深300"、"大盘指数" | `index_zh_spot_em` |
+| `index_spot_hk` | "恒生指数"、"恒生科技" | `index_hk_spot_em` |
+| `index_hist_a` | "指数走势"、"大盘走势" | `index_zh_daily_em` |
+| `index_hist_hk` | "恒指走势" | `index_hk_daily_em` |
 
 ### 🏷️ 板块 (6)
 | Intent | 触发示例 | 函数 |
@@ -157,8 +157,8 @@ This is the **default for all stock questions**. The router handles:
 | `board_industry` | "行业板块走势"、"属于什么板块" | `stock_board_industry_hist_em` |
 | `board_concept_cons` | "AI概念有哪些股票" | `stock_board_concept_cons_em` |
 | `board_industry_cons` | "行业有哪些股票" | `stock_board_industry_cons_em` |
-| `sector_fund_flow_summary` | "板块资金汇总" | `stock_sector_fund_flow_summary` |
-| `sector_fund_flow_hist` | "板块资金历史" | `stock_sector_fund_flow_hist` |
+| `sector_fund_flow_summary` | "板块资金汇总" | `stock_fund_flow_sector_summary_em` |
+| `sector_fund_flow_hist` | "板块资金历史" | `stock_fund_flow_sector_hist_em` |
 
 ### 🔥 热度 & 情绪 (8)
 | Intent | 触发示例 | 函数 |
@@ -172,48 +172,53 @@ This is the **default for all stock questions**. The router handles:
 | `comment_score` | "综合评分"、"个股评分" | `stock_comment_detail_zhpj_lspf_em` |
 | `comment_overview` | "千股千评"、"诊股" | `stock_comment_em` |
 
-### 📰 交易 & 监管 (8)
+### 📰 交易 & 监管 (9)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
 | `lhb` | "龙虎榜"、"今日龙虎榜" | `stock_lhb_detail_em` |
 | `lhb_stock_stat` | "龙虎榜统计"、"上榜次数" | `stock_lhb_stock_statistic_em` |
-| `lhb_yyb` | "营业部排名"、"知名游资排名" | `stock_lh_yyb_most` |
-| `dzjy` | "大宗交易" | `stock_dzjy_sctj` |
+| `lhb_yyb` | "营业部排名"、"知名游资排名" | `stock_lhb_yybph_em` |
+| `dzjy` | "大宗交易"（全市场） | `stock_dzjy_sctj` |
+| `dzjy_stock` | "茅台大宗交易"（个股） | `stock_dzjy_detail_em` |
 | `margin_sse` | "两融"、"融资余额" | `stock_margin_sse` |
 | `margin_szse` | "深市两融" | `stock_margin_szse` |
 | `restricted_release` | "解禁"、"限售" | `stock_restricted_release_summary_em` |
 | `pledge_ratio` | "股权质押"、"质押率" | `stock_gpzy_pledge_ratio_em` |
 
-### 📋 公司动态 (7)
+### 📋 公司动态 (9)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
-| `ggcg` | "增减持"、"高管减持" | `stock_ggcg_em` |
+| `ggcg` | "增减持"（全市场，约 3 分钟） | `stock_ggcg_em` |
+| `ggcg_stock` | "徐工机械股东增减持"（个股） | `stock_shareholder_change_ths` |
 | `repurchase` | "回购" | `stock_repurchase_em` |
 | `notice` | "公告" | `stock_notice_report` |
 | `research_report` | "研报"、"目标价"、"券商怎么看" | `stock_research_report_em` |
-| `jgdy` | "机构调研"、"谁来调研了" | `stock_jgdy_detail_em` |
-| `fhps` | "分红"、"派息"、"股息率" | `stock_fhps_em` |
-| `fhps_detail` | "历史分红记录"、"每股分红" | `stock_fhps_detail_em` |
+| `jgdy` | "机构调研"、"谁来调研了" | `stock_jgdy_tj_em` |
+| `fhps` | "分红"（全市场最近一期） | `stock_fhps_em` |
+| `fhps_detail` | A股 "茅台分红"、"每股分红" | `stock_fhps_detail_em` |
+| `fhps_hk` | 港股 "腾讯分红"、"派息" | `stock_hk_dividend_payout_em` |
 
-### 📰 新闻 & 快讯 (6)
+### 📰 新闻 & 快讯 (7)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
-| `global_news_em` | "股市新闻"、"财经快讯" | `stock_info_global_em` |
-| `global_news_cls` | "财联社快讯"、"7x24快讯" | `stock_info_global_cls` |
-| `global_news_futu` | "富途快讯" | `stock_info_global_futu` |
-| `global_news_sina` | "新浪快讯" | `stock_info_global_sina` |
-| `global_news_ths` | "同花顺快讯" | `stock_info_global_ths` |
+| `global_news_em` | "股市新闻"、"财经快讯" | `stock_news_global_em` |
+| `global_news_cls` | "财联社快讯"、"7x24快讯" | `stock_news_global_cls` |
+| `global_news_futu` | "富途快讯" | `stock_news_global_futu` |
+| `global_news_sina` | "新浪快讯" | `stock_news_global_sina` |
+| `global_news_ths` | "同花顺快讯" | `stock_news_global_ths` |
 | `stock_news` | "茅台有什么新闻"、"利好利空" | `stock_news_em` |
 | `stock_news_main` | "财经头条"、"要闻" | `stock_news_main_cx` |
 
-### 🌐 其他 (8)
+### 🌐 其他 (11)
 | Intent | 触发示例 | 函数 |
 |--------|----------|------|
 | `individual_info` | "公司简介"、"做什么的"、"主营业务" | `stock_individual_info_em` |
-| `profit_forecast` | "盈利预测"、"一致预期"、"分析师预测" | `stock_profit_forecast_em` |
-| `ah_spot` | "AH溢价"、"AH比价" | `stock_zh_ah_spot` |
-| `ah_hist` | "AH历史溢价" | `stock_zh_ah_daily` |
-| `kcb_spot` | "科创板行情" | `stock_zh_kcb_spot` |
+| `profit_forecast` | A股 "盈利预测"、"一致预期" | `stock_profit_forecast_ths` |
+| `profit_forecast_hk` | 港股 "盈利预测"、"目标价" | `stock_hk_profit_forecast_et` |
+| `etf_holdings` | "510300 ETF成分"、"ETF权重" | `fund_etf_holdings_tx` |
+| `ah_spot` | A+H 公司的港股实时行情（不含溢价率） | `stock_zh_ah_spot_tx` |
+| `ah_hist` | A+H 公司的港股历史行情 | `stock_zh_ah_daily_tx` |
+| `kcb_spot` | "科创板行情" | `stock_zh_kcb_spot_sina` |
 | `analyst_rank` | "分析师排名"、"金牌分析师" | `stock_analyst_rank_em` |
 | `ipo_dxsyl` | "打新收益率" | `stock_dxsyl_em` |
 | `ipo_xgsglb` | "新股申购"、"IPO" | `stock_xgsglb_em` |
@@ -222,7 +227,7 @@ This is the **default for all stock questions**. The router handles:
 ### ⚡ Specialized Handlers (code, not registry)
 | Handler | 触发示例 | 说明 |
 |---------|----------|------|
-| `compare_60d` | "茅台和五粮液对比" | 60日收益/波动/成交对比 |
+| `compare_60d` | "600519 和 000858 60日对比" | 共同交易日的收益和波动对比 |
 | `xq_hot_rank` | "雪球热股排行榜" | 雪球关注+讨论+交易聚合 |
 
 ---
@@ -294,7 +299,7 @@ Never output markdown tables on Discord; use bullets.
 - `ok=false` → reply with `error` + `hint` + one concrete next step
 - Network/proxy errors → mark as connectivity issue, do not fabricate data
 - 维护行情HTML解析器时，对已经下载的正文使用 `from io import StringIO` 后调用 `pd.read_html(StringIO(html_text))`；复用已保存的响应完成解析，核对表中的日期列与收盘价列后再用于价格交叉检查。
-- Registry miss → falls back to generic score-based router (399 stock_* functions)
+- Registry miss → falls back to generic score-based router (stock_* functions)
 - All candidates fail → suggest narrowing query (market/ticker/date/metric)
 - **`degraded=true` 必须如实转述**：命中的 intent 全部取数失败后，通用路由会按函数名相似度另选一个接口，结果经常答非所问（问行业板块返回分红表）。这种回复里带 `degraded=true` 和 `failed_intents`，要说明原问题没拿到数据，不要把近似结果当答案交付
 - 回复里出现 `plan.fallback_used=true` 时，注明数据来自哪个厂商（`plan.source`），因为同花顺/新浪的口径与东财不完全一致
@@ -357,7 +362,7 @@ registry 条目可以加 `fallbacks:`，每个回退带自己的 `function` / `s
 
 ```yaml
 - id: hist_a
-  function: stock_zh_a_hist          # 东财，主源
+  function: stock_zh_a_hist_em       # 东财，主源
   args: {symbol: "{ticker6}", period: daily, start_date: "{start_date}", end_date: "{end_date}", adjust: qfq}
   fallbacks:
     - function: stock_zh_a_hist_tx   # 腾讯
@@ -369,36 +374,38 @@ registry 条目可以加 `fallbacks:`，每个回退带自己的 `function` / `s
         tail: 250                    # 再取最近 N 行
 ```
 
-`post` 支持的算子，按 `filter_eq → date_column → sort_first → rename → tail/head` 顺序执行：
+`post` 支持的算子，按 `filter_eq → date_column → sort_first → sort_desc → rename → tail/head` 顺序执行：
 
 | 算子 | 作用 | 为什么需要 |
 |---|---|---|
 | `filter_eq` | 按列值筛行，值可用占位符 | 同花顺资金流返回全市场，要按 `{ticker6}` 取出该股 |
 | `date_column` | 按问题里的 `{start_date}`~`{end_date}` 切窗口 | 新浪日线接口不收日期参数，一次返回全部历史 |
 | `sort_first` | 把匹配的行提到最前 | 新浪指数快照是全量列表，目标指数可能被行数上限截掉 |
+| `sort_desc` | 按该列倒序 | 有的接口把最早的记录排在前面 |
 | `rename` | 列名对齐主源 | 各家返回 `date/open/close` 或 `开盘价/收盘价`，下游按东财中文列名读 |
 | `tail` / `head` | 限制行数 | `_df_to_records` 取 `head(N)`，不切窗口会返回 1990 年代的行情 |
 
 回退后结果为空视为该源失败，继续下一个源；全部失败才报错。
 
-### 当前覆盖（12 个 intent，均已用真实网络验证）
+### 当前覆盖（13 个 intent，均已用真实网络验证）
 
 | intent | 东财主源（当前不通） | 回退 |
 |---|---|---|
-| `hist_a` | `stock_zh_a_hist` | 腾讯 `stock_zh_a_hist_tx` → 新浪 `stock_zh_a_daily` |
-| `hist_hk` | `stock_hk_hist` | 新浪 `stock_hk_daily` |
-| `us_hist` | `stock_us_hist` | 新浪 `stock_us_daily` |
-| `index_hist_a` | `stock_zh_index_daily_em` | 腾讯 `stock_zh_index_daily_tx` → 新浪 `stock_zh_index_daily` |
-| `index_hist_hk` | `stock_hk_index_daily_em` | 新浪 `stock_hk_index_daily_sina` |
-| `index_spot_a` | `stock_zh_index_spot_em` | 新浪 `stock_zh_index_spot_sina` |
-| `index_spot_hk` | `stock_hk_index_spot_em` | 新浪 `stock_hk_index_spot_sina` |
+| `hist_a` | `stock_zh_a_hist_em` | 腾讯 `stock_zh_a_hist_tx` → 新浪 `stock_zh_a_hist_sina` |
+| `hist_hk` | `stock_hk_hist_em` | 新浪 `stock_hk_hist_sina` |
+| `us_hist` | `stock_us_hist_em` | 新浪 `stock_us_hist_sina` |
+| `index_hist_a` | `index_zh_daily_em` | 腾讯 `index_zh_daily_tx` → 新浪 `index_zh_daily_sina` |
+| `index_hist_hk` | `index_hk_daily_em` | 新浪 `index_hk_daily_sina` |
+| `index_spot_a` | `index_zh_spot_em` | 新浪 `index_zh_spot_sina` |
+| `index_spot_hk` | `index_hk_spot_em` | 新浪 `index_hk_spot_sina` |
 | `board_concept` | `stock_board_concept_hist_em` | 同花顺 `stock_board_concept_index_ths` |
 | `board_industry` | `stock_board_industry_hist_em` | 同花顺 `stock_board_industry_index_ths` |
-| `fund_flow_individual` | `stock_individual_fund_flow` | 同花顺 `stock_fund_flow_individual`（即时口径） |
-| `sector_fund_flow_rank` | `stock_sector_fund_flow_rank` | 同花顺 `stock_fund_flow_industry` |
+| `fund_flow_individual` | `stock_fund_flow_individual_hist_em` | 同花顺 `stock_fund_flow_individual_ths`（即时口径） |
+| `sector_fund_flow_rank` | `stock_fund_flow_sector_rank_em` | 同花顺 `stock_fund_flow_industry_ths` |
 | `individual_info` | `stock_individual_info_em` | 雪球 `stock_individual_spot_xq` |
+| `hot_rank` | `stock_hot_rank_em` | 百度 `stock_hot_search_baidu`（只有前十余名） |
 
-名称解析（公司名→代码）也加了回退：A 股 `stock_zh_a_spot_tx`、港股 `stock_hk_spot`，东财 spot 列表打不开时仍能认名字。
+名称解析（公司名→代码）也加了回退：A 股 `stock_zh_a_spot_tx`、港股 `stock_hk_spot_sina`，东财 spot 列表打不开时仍能认名字。
 
 ### 口径差异（必须在回复里说明）
 
@@ -422,7 +429,7 @@ registry 条目可以加 `fallbacks:`，每个回退带自己的 `function` / `s
 # self-test
 bash skills/cn-hk-findata/run.sh --self-test --json
 
-# list all 399 stock_* capabilities
+# list all stock_* capabilities
 bash skills/cn-hk-findata/run.sh --json --backend akshare --list-capabilities
 
 # NL examples
@@ -459,6 +466,6 @@ Edit `scripts/intent_registry.yaml` — add one entry:
   description: 中文描述
 ```
 
-Available placeholders: `{ticker}`, `{ticker6}`, `{ticker5}`, `{ticker_cn_prefix}` (SH/SZ), `{ticker_sh_sz_prefix}` (sh/sz), `{index_sh_sz_prefix}` (指数前缀，000xxx→sh、399xxx→sz), `{hk_index_symbol}` (由问题关键词判定 HSI/HSCEI/HSTECH), `{start_date}`, `{end_date}`, `{start_date_dash}`, `{end_date_dash}` (YYYY-MM-DD，新浪接口用), `{today}`, `{latest_quarter}`, `{market_sh_sz}`, `{hsgt_market}`, `{board_name}`, `{board_name_ths_concept}`, `{board_name_ths_industry}` (对齐到同花顺板块名，对不上会报错), `{indicator_annual_quarterly}`.
+Available placeholders: `{ticker}`, `{ticker6}`, `{ticker5}`, `{ticker_cn_prefix}` (SH/SZ), `{ticker_sh_sz_prefix}` (sh/sz), `{index_sh_sz_prefix}` (指数前缀，000xxx→sh、399xxx→sz), `{hk_index_symbol}` (由问题关键词判定 HSI/HSCEI/HSTECH), `{start_date}`, `{end_date}`, `{start_date_dash}`, `{end_date_dash}` (YYYY-MM-DD，新浪接口用), `{today}`, `{last_trade_date}` / `{prev_trade_date}` (最近 / 上一个交易日), `{prev_connect_date}` (沪港两地上一个共同交易日), `{latest_quarter}`, `{market_sh_sz}`, `{board_name}`, `{board_name_ths_concept}`, `{board_name_ths_industry}` (对齐到同花顺板块名，对不上会报错), `{indicator_annual_quarterly}`.
 
 需要跨厂商兜底时加 `fallbacks:`，格式见第 8b 节。No code changes needed. Run `--self-test` to verify.

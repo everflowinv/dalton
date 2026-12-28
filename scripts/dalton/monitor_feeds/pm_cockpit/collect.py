@@ -478,13 +478,13 @@ def fetch_cn(
     for tag, fn in (
         (
             "bench_tx",
-            lambda: ak_module.stock_zh_index_daily_tx(symbol=bench_sym).rename(
+            lambda: ak_module.index_zh_daily_tx(symbol=bench_sym).rename(
                 columns={"date": "d", "close": "c"}
             ),
         ),
         (
             "bench_em",
-            lambda: ak_module.stock_zh_index_daily_em(symbol=bench_sym).rename(
+            lambda: ak_module.index_zh_daily_em(symbol=bench_sym).rename(
                 columns={"date": "d", "close": "c"}
             ),
         ),
@@ -535,7 +535,7 @@ def fetch_cn(
     l2_seen: set[str] = set()
     if "first" in levels:
         err_before_l1 = len(errors)
-        f = _retry(lambda: ak_module.sw_index_first_info(), "first_info", errors)
+        f = _retry(lambda: ak_module.index_first_info_sw(), "first_info", errors)
         l1_bad = 0
         l1_dups = 0
         if f is not None and len(f):

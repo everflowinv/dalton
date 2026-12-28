@@ -37,7 +37,6 @@ _COMPOSE_DALTON = _REPO_ROOT / "docker-compose.dalton.yml"
 _COMPOSE_CORE = _REPO_ROOT / "docker-compose.core.yml"
 _BUILD_SCRIPT = _REPO_ROOT / "scripts/dalton/docker_build_backend.sh"
 _DEPLOY_SCRIPT = _REPO_ROOT / "scripts/dalton/ops/prod/deploy_main.sh"
-_UV_LOCK = _REPO_ROOT / "uv.lock"
 
 _PROXY_VARS = (
     "HTTP_PROXY",
@@ -277,6 +276,28 @@ def test_inline_wheel_filter_excludes_sdist_and_mismatched_arch_packages(tmp_pat
     )
     req_in = tmp_path / "requirements.lock.txt"
     req_in.write_text(sample_reqs, encoding="utf-8")
+    hashes = re.findall(r"sha256:[0-9a-f]{64}", sample_reqs)
+    wheels = {
+        ("aiodocker", "0.26.0"): [("py3-none-any", hashes[0])],
+        ("aiohttp", "3.14.5"): [("cp313-cp313-manylinux_2_17_aarch64", hashes[2]), ("cp313-cp313-manylinux_2_17_x86_64", hashes[2])],
+        ("jsonpath", "0.82.2"): [],
+        ("py-mini-racer", "0.6.0"): [("py2.py3-none-manylinux1_x86_64", hashes[4])],
+    }
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        "version = 1\n"
+        + "".join(
+            f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            'source = { registry = "https://pypi.org/simple" }\nwheels = [\n'
+            + "".join(
+                f'    {{ url = "https://example.test/{name.replace("-", "_")}-{version}-{tag}.whl", hash = "{digest}" }},\n'
+                for tag, digest in files
+            )
+            + "]\n"
+            for (name, version), files in wheels.items()
+        ),
+        encoding="utf-8",
+    )
 
     def _run_for_platform(arch: str) -> str:
         req_out = tmp_path / f"requirements.wheels.{arch}.txt"
@@ -293,7 +314,7 @@ def test_inline_wheel_filter_excludes_sdist_and_mismatched_arch_packages(tmp_pat
             + dev_script
         )
         subprocess.run(
-            [sys.executable, "-c", harness, str(_UV_LOCK), str(req_in), str(req_out)],
+            [sys.executable, "-c", harness, str(lock), str(req_in), str(req_out)],
             check=True,
             capture_output=True,
             text=True,

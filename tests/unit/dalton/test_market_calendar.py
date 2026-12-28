@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 from unittest.mock import create_autospec
 from zoneinfo import ZoneInfo
@@ -633,3 +634,14 @@ def test_range_without_exchange_calendars_matches_nyse_and_rejects_cn_hk(monkeyp
     for market in ("cn", "hk"):
         with pytest.raises(shared_td.CalendarLookupError):
             shared_td.trading_days_in_range(market, start, end)
+
+
+def test_runtime_calendar_works_without_market_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skill environments install ``exchange-calendars`` but not ``market_protocol``."""
+    from scripts.dalton.research_runtime import market_calendar as runtime_calendar
+
+    monkeypatch.setitem(sys.modules, "market_protocol", None)
+    monkeypatch.setitem(sys.modules, "market_protocol.calendars", None)
+    assert runtime_calendar.latest_cn_trading_day(date(2026, 10, 5)) == date(2026, 9, 30)
+    assert runtime_calendar.prev_cn_trading_day(date(2026, 10, 9)) == date(2026, 10, 8)
+    assert not runtime_calendar.is_hk_trading_day(date(2026, 12, 25))

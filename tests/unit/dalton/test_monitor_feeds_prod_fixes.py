@@ -98,17 +98,17 @@ def _make_cn_fake_ak(
     l2_codes = [str(r["行业代码"]).split(".")[0] for r in l2_default]
 
     class _FakeAk:
-        def stock_zh_index_daily_tx(self, symbol: str) -> pd.DataFrame:
+        def index_zh_daily_tx(self, symbol: str) -> pd.DataFrame:
             return pd.DataFrame(
                 {"date": dates.strftime("%Y-%m-%d"), "close": np.linspace(3500.0, 4100.0, len(dates))}
             )
 
-        def stock_zh_index_daily_em(self, symbol: str) -> pd.DataFrame:
+        def index_zh_daily_em(self, symbol: str) -> pd.DataFrame:
             return pd.DataFrame(
                 {"date": dates.strftime("%Y-%m-%d"), "close": np.linspace(3505.0, 4105.0, len(dates))}
             )
 
-        def sw_index_first_info(self) -> pd.DataFrame:
+        def index_first_info_sw(self) -> pd.DataFrame:
             return pd.DataFrame(
                 [
                     {"行业代码": "801010.SI", "行业名称": "农林牧渔", "成份个数": 80, "静态市盈率": 21.0, "TTM(滚动)市盈率": 22.0, "市净率": 2.4, "静态股息率": 1.5},
@@ -162,27 +162,27 @@ def _make_cn_fake_ak(
             ),
         )
     return SimpleNamespace(
-        stock_zh_index_daily_tx=create_autospec(
-            ak.stock_zh_index_daily_tx, side_effect=ak_impl.stock_zh_index_daily_tx
+        index_zh_daily_tx=create_autospec(
+            ak.index_zh_daily_tx, side_effect=ak_impl.index_zh_daily_tx
         ),
-        stock_zh_index_daily_em=create_autospec(
-            ak_impl.stock_zh_index_daily_em, side_effect=ak_impl.stock_zh_index_daily_em
+        index_zh_daily_em=create_autospec(
+            ak.index_zh_daily_em, side_effect=ak_impl.index_zh_daily_em
         ),
-        sw_index_first_info=create_autospec(
-            ak_impl.sw_index_first_info, side_effect=ak_impl.sw_index_first_info
+        index_first_info_sw=create_autospec(
+            ak.index_first_info_sw, side_effect=ak_impl.index_first_info_sw
         ),
         sw_index_second_info=create_autospec(
             ak_impl.sw_index_second_info, side_effect=ak_impl.sw_index_second_info
         ),
-        index_hist_sw=create_autospec(ak_impl.index_hist_sw, side_effect=ak_impl.index_hist_sw),
+        index_hist_sw=create_autospec(ak.index_hist_sw, side_effect=ak_impl.index_hist_sw),
         index_analysis_week_month_sw=create_autospec(
-            ak_impl.index_analysis_week_month_sw, side_effect=ak_impl.index_analysis_week_month_sw
+            ak.index_analysis_week_month_sw, side_effect=ak_impl.index_analysis_week_month_sw
         ),
         index_analysis_weekly_sw=create_autospec(
-            ak_impl.index_analysis_weekly_sw, side_effect=ak_impl.index_analysis_weekly_sw
+            ak.index_analysis_weekly_sw, side_effect=ak_impl.index_analysis_weekly_sw
         ),
         index_analysis_daily_sw=create_autospec(
-            ak_impl.index_analysis_daily_sw, side_effect=ak_impl.index_analysis_daily_sw
+            ak.index_analysis_daily_sw, side_effect=ak_impl.index_analysis_daily_sw
         ),
     )
 
@@ -252,7 +252,7 @@ def test_pm_us_thanksgiving_holiday_uses_prev_trading_day_and_half_day_normal(tm
 def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CSI 300 primary uses stock_zh_index_daily_tx (no py_mini_racer); if tx fails,
+    """CSI 300 primary uses index_zh_daily_tx (no py_mini_racer); if tx fails,
     bench_em fallback succeeds with cn ok=True and stale=False."""
     monkeypatch.setattr(pm_collect.time, "sleep", create_autospec(pm_collect.time.sleep, return_value=None))
     cfg = pm_collect.load_config()
@@ -260,7 +260,7 @@ def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     dates = pd.DatetimeIndex(xshg.sessions_in_range("2025-01-01", "2026-11-25"))
 
     # 1) Primary bench_tx succeeds (only passes symbol="sh000300", filters dates post-return,
-    #    and never touches stock_zh_index_daily or bench_em)
+    #    and never touches index_zh_daily_sina or bench_em)
     fake_ak_tx = _make_cn_fake_ak(dates, monkeypatch=monkeypatch)
     full_tx_df = pd.DataFrame(
         {
@@ -272,7 +272,7 @@ def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     def _tx_symbol_only(symbol: str) -> pd.DataFrame:
         return full_tx_df.copy()
 
-    fake_ak_tx.stock_zh_index_daily_tx.side_effect = _tx_symbol_only
+    fake_ak_tx.index_zh_daily_tx.side_effect = _tx_symbol_only
     raw_tx = tmp_path / "raw_tx"
     res_tx = pm_collect.fetch_cn(
         cfg,
@@ -285,8 +285,8 @@ def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     assert res_tx["bench_source"] == "bench_tx"
     assert res_tx["source_status"]["ok"] is True
     assert res_tx["source_status"]["as_of"] == "2026-11-25"
-    assert fake_ak_tx.stock_zh_index_daily_tx.call_count == 1
-    tx_call = fake_ak_tx.stock_zh_index_daily_tx.call_args
+    assert fake_ak_tx.index_zh_daily_tx.call_count == 1
+    tx_call = fake_ak_tx.index_zh_daily_tx.call_args
     assert tx_call.args == ()
     assert tx_call.kwargs == {"symbol": "sh000300"}
     assert "start_date" not in tx_call.kwargs and "end_date" not in tx_call.kwargs
@@ -295,12 +295,12 @@ def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     assert "2019-01-02" not in set(bench_csv.index.astype(str))
     assert "2026-11-26" not in set(bench_csv.index.astype(str))
     assert "2026-11-25" in set(bench_csv.index.astype(str))
-    assert fake_ak_tx.stock_zh_index_daily_em.call_count == 0
-    assert not hasattr(fake_ak_tx, "stock_zh_index_daily")
+    assert fake_ak_tx.index_zh_daily_em.call_count == 0
+    assert not hasattr(fake_ak_tx, "index_zh_daily_sina")
 
     # 2) Primary bench_tx fails -> falls back to bench_em cleanly (cn still ok=True!)
     fake_ak_fb = _make_cn_fake_ak(dates, monkeypatch=monkeypatch)
-    fake_ak_fb.stock_zh_index_daily_tx.side_effect = RuntimeError("tx 502")
+    fake_ak_fb.index_zh_daily_tx.side_effect = RuntimeError("tx 502")
     res_em = pm_collect.fetch_cn(
         cfg,
         raw_dir=tmp_path / "raw_em",
@@ -312,8 +312,8 @@ def test_pm_cn_csi300_uses_tx_primary_and_falls_back_to_em_cleanly(
     assert res_em["bench_source"] == "bench_em"
     assert res_em["errors"] == []
     assert res_em["source_status"]["ok"] is True
-    assert fake_ak_fb.stock_zh_index_daily_tx.call_count == 3
-    assert fake_ak_fb.stock_zh_index_daily_em.call_count == 1
+    assert fake_ak_fb.index_zh_daily_tx.call_count == 3
+    assert fake_ak_fb.index_zh_daily_em.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -701,8 +701,8 @@ def test_pm_run_exits_nonzero_when_cn_or_cn_valuation_fails(
     xshg = xcals.get_calendar("XSHG")
     cn_dates = pd.DatetimeIndex(xshg.sessions_in_range("2025-01-02", "2026-11-25"))
     fake_ak = _make_cn_fake_ak(cn_dates, monkeypatch=monkeypatch)
-    fake_ak.stock_zh_index_daily_tx.side_effect = RuntimeError("tx down")
-    fake_ak.stock_zh_index_daily_em.side_effect = RuntimeError("em down")
+    fake_ak.index_zh_daily_tx.side_effect = RuntimeError("tx down")
+    fake_ak.index_zh_daily_em.side_effect = RuntimeError("em down")
 
     mod_yf = ModuleType("yfinance")
     mod_yf.download = create_autospec(yf.download, return_value=us_df)  # type: ignore[attr-defined]
@@ -1354,7 +1354,7 @@ def test_pm_freshness_target_trade_date_strict_checks(
     def _lag_em(symbol: str) -> pd.DataFrame:
         return lag_df.copy()
 
-    fake_ak_fb.stock_zh_index_daily_tx.side_effect = _lag_tx
+    fake_ak_fb.index_zh_daily_tx.side_effect = _lag_tx
     res_fb = pm_collect.fetch_cn(
         cfg,
         raw_dir=tmp_path / "cn_bench_fb",
@@ -1365,13 +1365,13 @@ def test_pm_freshness_target_trade_date_strict_checks(
     assert res_fb["stale"] is False
     assert res_fb["bench_source"] == "bench_em"
     assert res_fb["last_date"] == "2026-11-26"
-    assert fake_ak_fb.stock_zh_index_daily_tx.call_count == 1
-    assert fake_ak_fb.stock_zh_index_daily_em.call_count == 1
+    assert fake_ak_fb.index_zh_daily_tx.call_count == 1
+    assert fake_ak_fb.index_zh_daily_em.call_count == 1
 
     # 3) Both bench_tx AND bench_em lag at 11-25 while industries reach 11-26 -> cn MUST FAIL!
     fake_ak_both_lag = _make_cn_fake_ak(dates_26, monkeypatch=monkeypatch)
-    fake_ak_both_lag.stock_zh_index_daily_tx.side_effect = _lag_tx
-    fake_ak_both_lag.stock_zh_index_daily_em.side_effect = _lag_em
+    fake_ak_both_lag.index_zh_daily_tx.side_effect = _lag_tx
+    fake_ak_both_lag.index_zh_daily_em.side_effect = _lag_em
     res_both_lag = pm_collect.fetch_cn(
         cfg,
         raw_dir=tmp_path / "cn_bench_both_lag",

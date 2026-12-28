@@ -80,15 +80,15 @@ def _make_pm_sdks(cfg: dict[str, Any]):
     us_df = pd.DataFrame(data, index=dates, columns=cols)
 
     class _FakeAk:
-        def stock_zh_index_daily_tx(self, symbol: str) -> pd.DataFrame:
+        def index_zh_daily_tx(self, symbol: str) -> pd.DataFrame:
             return pd.DataFrame(
                 {"date": dates.strftime("%Y-%m-%d"), "close": np.linspace(3500.0, 4050.0, len(dates))}
             )
 
-        def stock_zh_index_daily_em(self, symbol: str) -> pd.DataFrame:
-            return self.stock_zh_index_daily_tx(symbol)
+        def index_zh_daily_em(self, symbol: str) -> pd.DataFrame:
+            return self.index_zh_daily_tx(symbol)
 
-        def sw_index_first_info(self) -> pd.DataFrame:
+        def index_first_info_sw(self) -> pd.DataFrame:
             return pd.DataFrame(
                 [
                     {"行业代码": "801010.SI", "行业名称": "农林牧渔", "成份个数": 80, "TTM(滚动)市盈率": 22.0, "市净率": 2.4, "静态股息率": 1.5},
@@ -137,14 +137,14 @@ def _make_pm_sdks(cfg: dict[str, Any]):
     real_ak = _FakeAk()
     fake_yf = SimpleNamespace(download=create_autospec(yf.download, side_effect=lambda *_a, **_kw: us_df.copy()))
     fake_ak = SimpleNamespace(
-        stock_zh_index_daily_tx=create_autospec(ak.stock_zh_index_daily_tx, side_effect=real_ak.stock_zh_index_daily_tx),
-        stock_zh_index_daily_em=create_autospec(real_ak.stock_zh_index_daily_em, side_effect=real_ak.stock_zh_index_daily_em),
-        sw_index_first_info=create_autospec(real_ak.sw_index_first_info, side_effect=real_ak.sw_index_first_info),
+        index_zh_daily_tx=create_autospec(ak.index_zh_daily_tx, side_effect=real_ak.index_zh_daily_tx),
+        index_zh_daily_em=create_autospec(ak.index_zh_daily_em, side_effect=real_ak.index_zh_daily_em),
+        index_first_info_sw=create_autospec(ak.index_first_info_sw, side_effect=real_ak.index_first_info_sw),
         sw_index_second_info=create_autospec(real_ak.sw_index_second_info, side_effect=real_ak.sw_index_second_info),
-        index_hist_sw=create_autospec(real_ak.index_hist_sw, side_effect=real_ak.index_hist_sw),
-        index_analysis_week_month_sw=create_autospec(real_ak.index_analysis_week_month_sw, side_effect=real_ak.index_analysis_week_month_sw),
-        index_analysis_weekly_sw=create_autospec(real_ak.index_analysis_weekly_sw, side_effect=real_ak.index_analysis_weekly_sw),
-        index_analysis_daily_sw=create_autospec(real_ak.index_analysis_daily_sw, side_effect=real_ak.index_analysis_daily_sw),
+        index_hist_sw=create_autospec(ak.index_hist_sw, side_effect=real_ak.index_hist_sw),
+        index_analysis_week_month_sw=create_autospec(ak.index_analysis_week_month_sw, side_effect=real_ak.index_analysis_week_month_sw),
+        index_analysis_weekly_sw=create_autospec(ak.index_analysis_weekly_sw, side_effect=real_ak.index_analysis_weekly_sw),
+        index_analysis_daily_sw=create_autospec(ak.index_analysis_daily_sw, side_effect=real_ak.index_analysis_daily_sw),
     )
     return fake_yf, fake_ak
 
@@ -588,10 +588,10 @@ def test_pm_cockpit_parametrized_failure_matrix(
     if source == "cn":
         orig_hist_sw = fake_ak.index_hist_sw.side_effect
         if mode == "exception":
-            fake_ak.stock_zh_index_daily_tx.side_effect = RuntimeError("tx down")
-            fake_ak.stock_zh_index_daily_em.side_effect = RuntimeError("em down")
+            fake_ak.index_zh_daily_tx.side_effect = RuntimeError("tx down")
+            fake_ak.index_zh_daily_em.side_effect = RuntimeError("em down")
         elif mode == "empty":
-            fake_ak.sw_index_first_info.side_effect = lambda: pd.DataFrame()
+            fake_ak.index_first_info_sw.side_effect = lambda: pd.DataFrame()
         elif mode == "partial":
             fake_ak.index_hist_sw.side_effect = (
                 lambda symbol, period="day": pd.DataFrame() if symbol == "801081" else orig_hist_sw(symbol, period=period)
@@ -1484,9 +1484,9 @@ def test_pm_sw_code_date_level_completeness_hardening(tmp_path: Path, monkeypatc
 
     # 1) fetch_cn: omit an expected L1 code present in prior cn_sw_meta.json -> MUST fail & preserve cn_sw_meta.json
     _, fake_ak_missing_l1 = _make_pm_sdks(cfg)
-    orig_l1 = fake_ak_missing_l1.sw_index_first_info()
+    orig_l1 = fake_ak_missing_l1.index_first_info_sw()
     dropped_l1 = orig_l1.iloc[1:].copy()
-    fake_ak_missing_l1.sw_index_first_info = lambda: dropped_l1
+    fake_ak_missing_l1.index_first_info_sw.side_effect = lambda: dropped_l1
     cn_bad = pm_collect.fetch_cn(cfg, raw_dir=raw_dir, ak_module=fake_ak_missing_l1, as_of_date=as_of)
     assert cn_bad["source_status"]["ok"] is False
     assert "缺失" in (cn_bad["source_status"]["reason"] or "")

@@ -1,7 +1,8 @@
 """Shared NYSE & CN A-share trading-day helpers for host research runtime.
 
 Delegates NYSE stdlib holidays and CN A-share trading-day lookups to
-``src.dalton.market_calendar``.
+``src.dalton.market_calendar``. Only ``is_trading_day`` / ``previous_trading_day`` are used:
+``is_market_trading_day`` needs ``market_protocol``, which skill environments do not install.
 """
 
 from __future__ import annotations
@@ -31,7 +32,11 @@ def is_us_trading_day(d: date) -> bool:
 
 
 def is_cn_trading_day(d: date) -> bool:
-    return bool(_load_market_calendar().is_market_trading_day("cn", d))
+    return bool(_load_market_calendar().is_trading_day("cn", d))
+
+
+def is_hk_trading_day(d: date) -> bool:
+    return bool(_load_market_calendar().is_trading_day("hk", d))
 
 
 def latest_us_trading_day(ref_date: date) -> date:
@@ -44,13 +49,9 @@ def latest_us_trading_day(ref_date: date) -> date:
 
 def latest_cn_trading_day(ref_date: date) -> date:
     """Return `ref_date` if it is an A-share trading day, otherwise step back to the most recent one."""
-    cal = _load_market_calendar()
-    if cal.is_market_trading_day("cn", ref_date):
+    if is_cn_trading_day(ref_date):
         return ref_date
-    prev = cal.previous_market_trading_day("cn", ref_date)
-    if prev is None:
-        raise ValueError(f"No CN trading day found on or before {ref_date.isoformat()}")
-    return prev
+    return _load_market_calendar().previous_trading_day("cn", ref_date)
 
 
 def prev_cn_trading_day(ref_date: date, steps: int = 1) -> date:
@@ -58,15 +59,13 @@ def prev_cn_trading_day(ref_date: date, steps: int = 1) -> date:
     cal = _load_market_calendar()
     d = latest_cn_trading_day(ref_date)
     for _ in range(max(0, steps)):
-        prev = cal.previous_market_trading_day("cn", d)
-        if prev is None:
-            raise ValueError(f"No CN trading day found before {d.isoformat()}")
-        d = prev
+        d = cal.previous_trading_day("cn", d)
     return d
 
 
 __all__ = [
     "is_cn_trading_day",
+    "is_hk_trading_day",
     "is_us_trading_day",
     "latest_cn_trading_day",
     "latest_us_trading_day",

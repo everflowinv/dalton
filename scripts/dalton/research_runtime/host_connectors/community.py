@@ -756,7 +756,10 @@ class CommunityConnector:
         else:
             data_obj = dict(parsed)
 
-        failed = _failed_sources(data_obj) if route == "last30days" else []
+        failed: list[str] = []
+        if route == "last30days":
+            _mark_empty_short_video(data_obj, err_b.decode("utf-8", errors="replace"))
+            failed = _failed_sources(data_obj)
         return {
             "ok": True,
             "status": "partial" if failed else "ok",
@@ -779,6 +782,21 @@ class CommunityConnector:
                 }
             ],
         }
+
+
+def _mark_empty_short_video(report: Mapping[str, Any], log: str) -> None:
+    """The engine reports TikTok and Instagram as `error` when a search found no post; its log tells that from a failure."""
+    states = report.get("source_status")
+    if not isinstance(states, dict):
+        return
+    for source, label in (("tiktok", "[TikTok]"), ("instagram", "[Instagram]")):
+        lines = [line for line in log.splitlines() if label in line]
+        if (
+            states.get(source) == "error"
+            and any("OSS discovery via none: 0 urls" in line for line in lines)
+            and not any("discovery error" in line for line in lines)
+        ):
+            states[source] = "no-results"
 
 
 def _failed_sources(report: Mapping[str, Any]) -> list[str]:

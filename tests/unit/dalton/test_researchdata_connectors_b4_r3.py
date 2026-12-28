@@ -612,22 +612,30 @@ def test_last30days_searches_short_video_only_with_a_serper_key(
     without = CommunityConnector(data_root=tmp_path, environ={k: v for k, v in base.items() if k != "SERPER_API_KEY"})
 
     env = with_key._build_subprocess_env("last30days")
-    assert (env["SERPER_API_KEY"], env["EXCLUDE_SOURCES"]) == ("from-the-shared-env", "reddit")
+    assert (env["SERPER_API_KEY"], env["EXCLUDE_SOURCES"]) == ("from-the-shared-env", "reddit,digg")
     assert env["INCLUDE_SOURCES"] == "dripstack"
     assert "SERPER_API_KEY" not in with_key._build_subprocess_env("xueqiu")
-    assert without._build_subprocess_env("last30days")["EXCLUDE_SOURCES"] == "reddit,tiktok,instagram"
+    assert without._build_subprocess_env("last30days")["EXCLUDE_SOURCES"] == "reddit,digg,tiktok,instagram"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("states", "status", "failed"),
+    ("states", "log", "status", "failed"),
     [
-        ({"youtube": "ok", "github": "no-results", "podcasts": "partial"}, "ok", None),
-        ({"youtube": "error", "hackernews": "ok", "grounding": "unreachable"}, "partial", ["grounding", "youtube"]),
+        ({"youtube": "ok", "github": "no-results", "podcasts": "partial"}, b"", "ok", None),
+        ({"youtube": "error", "hackernews": "ok", "grounding": "unreachable"}, b"", "partial", ["grounding", "youtube"]),
+        # The engine reports a short-video search that found nothing as an error.
+        ({"youtube": "ok", "tiktok": "error"}, b"[TikTok] OSS discovery via none: 0 urls (depth=quick)", "ok", None),
+        (
+            {"youtube": "ok", "tiktok": "error"},
+            b"[TikTok] Serper discovery error: HTTP 403\n[TikTok] OSS discovery via none: 0 urls (depth=quick)",
+            "partial",
+            ["tiktok"],
+        ),
     ],
 )
 async def test_last30days_names_the_sources_it_could_not_search(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str], status: str, failed: list[str] | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, states: dict[str, str], log: bytes, status: str, failed: list[str] | None
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     script = tmp_path / "last30days.py"
@@ -637,14 +645,14 @@ async def test_last30days_names_the_sources_it_could_not_search(
         environ={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "DALTON_LAST30DAYS_CLI_SCRIPT": str(script)},
     )
     report = json.dumps({"results": [], "source_status": states}).encode()
-    comm._exec = create_autospec(comm._exec, return_value=(0, report, b""))
+    comm._exec = create_autospec(comm._exec, return_value=(0, report, log))
     out = await comm.call_tool(
         "last30days",
         {"query": "Waystar healthcare payments"},
         active_caps=frozenset({CapabilityId.COMMUNITY_SOURCES}),
     )
     assert (out["ok"], out["status"], out.get("failed_sources")) == (True, status, failed)
-    assert comm._exec.await_args.kwargs["env"]["EXCLUDE_SOURCES"] == "reddit,tiktok,instagram"
+    assert comm._exec.await_args.kwargs["env"]["EXCLUDE_SOURCES"] == "reddit,digg,tiktok,instagram"
 
 
 @pytest.mark.asyncio
