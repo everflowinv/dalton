@@ -19,7 +19,6 @@ from harness.agent.middleware.compaction import parts
 from harness.agent.middleware.compaction.middleware import CompactionMiddleware
 from harness.agent.middleware.compaction.usage_event import token_usage_fields
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
-from src.dalton.llm.providers.claude_oauth import ChatAnthropicOAuth
 
 SYSTEM = SystemMessage("s" * 200)
 

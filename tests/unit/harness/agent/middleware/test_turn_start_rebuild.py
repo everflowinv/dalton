@@ -27,7 +27,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.dalton.llm.providers.claude_oauth import ChatAnthropicOAuth
 from harness.agent.main_state import MainAgentState
 from harness.agent.middleware.compaction import middleware as mw_module
 from harness.agent.middleware.compaction.between_turns import Compact, ask_between_turns

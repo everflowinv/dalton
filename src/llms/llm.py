@@ -1488,7 +1488,7 @@ class LLM:
         """Get Anthropic LLM."""
         from langchain_anthropic import ChatAnthropic
 
-        is_oauth = self.provider_info.get("access_type") == "oauth"
+        is_oauth = self.provider_info.get("access_type") == "oauth"  # DALTON-HOOK(claude-oauth)
 
         params = {
             "model": self.model,

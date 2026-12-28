@@ -30,7 +30,8 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 
 const MethodStep = React.lazy(() => import('./steps/MethodStep'));
 const ProviderStep = React.lazy(() => import('./steps/ProviderStep'));
-const ConnectStep = React.lazy(() => import('./steps/ConnectStep'));
+// DALTON-HOOK(i18n): the Claude sign-in reads Dalton's copy
+const ConnectStep = React.lazy(withCopy(() => import('./steps/ConnectStep'), ['dalton']));
 const ClaudeCodeStep = React.lazy(withCopy(() => import('./steps/ClaudeCodeStep'), ['chatView', 'computers', 'filePanel', 'org', 'settings']));
 // DALTON-HOOK(personal-credentials): ModelPickStep renders UnpricedNoCapBadge ('settings') with TagBadge from McpPrimitives ('mcp')
 const ModelPickStep = React.lazy(withCopy(() => import('./steps/ModelPickStep'), ['mcp', 'settings']));

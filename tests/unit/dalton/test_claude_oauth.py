@@ -151,8 +151,8 @@ def test_claude_oauth_subscription_registry_order_and_entry():
 
     assert list(SUBSCRIPTIONS.keys()) == [
         "codex-oauth",
-        "claude-oauth",
         "grok-oauth",
+        "claude-oauth",
         "antigravity-oauth",
         "muse-oauth",
         "xai-oauth",

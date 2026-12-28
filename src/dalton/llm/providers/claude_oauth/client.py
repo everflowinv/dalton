@@ -6,7 +6,6 @@ safely from function bodies without crossing layer boundaries.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any, ClassVar, Mapping
 
 from langchain_anthropic import ChatAnthropic
@@ -96,24 +95,10 @@ def apply_anthropic_oauth_list_headers(headers: dict[str, str], api_key: str | N
     headers["anthropic-beta"] = ",".join(beta)
 
 
-def _header(headers: Mapping[str, str] | None, name: str) -> str | None:
-    if headers is None:
-        return None
-    value = headers.get(name)
-    return value if isinstance(value, str) and value else None
-
-
-def _epoch(value: Any) -> datetime | None:
-    try:
-        return datetime.fromtimestamp(int(value), tz=timezone.utc)
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
-
-
 def subscription_limit_refusal(headers: Mapping[str, str] | None):
     """Read a Claude subscription plan-limit refusal from Anthropic unified ratelimit headers."""
     from src.llms.claude_code import PLAN_LIMITS
-    from src.llms.provider_errors import ProviderRefusal
+    from src.llms.provider_errors import ProviderRefusal, _epoch, _header
 
     if (_header(headers, "anthropic-ratelimit-unified-status") or "").lower() == "rejected":
         # Usage credits on the Claude account would have paid; only a refusal

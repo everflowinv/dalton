@@ -89,6 +89,7 @@ vi.mock('@/api/oauth', async (importOriginal) => ({
   initiateDevice: h.initiateDevice,
   pollDevice: h.pollDevice,
 }));
+// DALTON-HOOK(claude-oauth): the Claude sign-in's calls live in Dalton's own module
 vi.mock('@/lib/dalton/claudeOAuth', () => ({
   initiateClaudeOAuth: h.initiateClaudeOAuth,
   submitClaudeCallback: h.submitClaudeCallback,

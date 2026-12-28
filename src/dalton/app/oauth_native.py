@@ -94,11 +94,6 @@ router = APIRouter(
     dependencies=[Depends(require_capability_dep(CapabilityId.NATIVE_OAUTH_SYNC))],
 )
 
-claude_router = APIRouter(
-    prefix="/api/v1/oauth",
-    tags=["Dalton OAuth"],
-)
-
 team_router = APIRouter(
     prefix="/api/v1/dalton/team-credentials/oauth",
     tags=["Dalton Team OAuth"],
@@ -953,7 +948,7 @@ async def _require_claude_sign_in(user_id: str) -> None:
     (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
 
 
-@claude_router.post("/claude/initiate")
+@router.post("/claude/initiate")
 async def claude_initiate(user_id: CurrentUserId):
     """Generate a PKCE pair and return the authorize URL.
 
@@ -971,7 +966,7 @@ async def claude_initiate(user_id: CurrentUserId):
     return started
 
 
-@claude_router.post("/claude/callback")
+@router.post("/claude/callback")
 async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
     """Exchange the pasted callback for tokens.
 

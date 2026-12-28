@@ -68,7 +68,7 @@ class SubscriptionProvider:
 # so model listing, availability and client building treat them like any
 # subscription instead of branching on their ids. Their adapters live in
 # Dalton's own tree.
-from src.dalton.llm.subscriptions import merge_subscription_providers  # noqa: E402
+from src.dalton.llm.subscriptions import dalton_subscription_providers  # noqa: E402
 
 _entries: dict[str, SubscriptionProvider] = {
     provider.id: provider
@@ -92,6 +92,6 @@ _entries: dict[str, SubscriptionProvider] = {
         ),
     )
 }
-_entries = merge_subscription_providers(_entries)  # DALTON-HOOK(oauth-dispatch)
+_entries.update({p.id: p for p in dalton_subscription_providers()})  # DALTON-HOOK(oauth-dispatch)
 
 SUBSCRIPTIONS: Mapping[str, SubscriptionProvider] = MappingProxyType(_entries)

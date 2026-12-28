@@ -12,7 +12,6 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.llms.cache_markers import cache_scope, scoped
 from src.llms.extension import ChatOpenRouterClient
-from src.dalton.llm.providers.claude_oauth import ChatAnthropicOAuth
 
 _MARK = {"type": "ephemeral", "ttl": "5m"}
 

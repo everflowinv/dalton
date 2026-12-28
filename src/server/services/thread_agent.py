@@ -256,7 +256,7 @@ class AgentInputs:
         thread_id: str,
         role: AgentRole,
         user_profile: dict[str, Any] | None,
-        workspace_owner_id: str | None = None,
+        workspace_owner_id: str | None = None,  # DALTON-HOOK(colleague-dispatch)
         acting_for: str | None = None,
         member_context: MemberContext | None = None,
         fork: ForkLineage | None = None,
@@ -338,7 +338,7 @@ class AgentInputs:
             # The connectors are the workspace owner's, as on the computer.
             direct_tools_for_turn(
                 session,
-                user_id=eff_owner_id,
+                user_id=eff_owner_id,  # DALTON-HOOK(colleague-dispatch)
                 workspace_id=workspace_id,
                 view=tool_view,
                 servers=reach,

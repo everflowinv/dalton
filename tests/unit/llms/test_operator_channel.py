@@ -24,7 +24,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_openai import ChatOpenAI
 
 from src.llms.extension import ChatCodexOpenAI
-from src.dalton.llm.providers.claude_oauth import ChatAnthropicOAuth
 from src.llms.llm import LLM
 from src.llms.operator_channel import (
     OPERATOR_CHANNEL_KEY,

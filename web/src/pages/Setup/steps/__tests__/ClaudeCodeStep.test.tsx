@@ -41,7 +41,6 @@ vi.mock('@/hooks/usePreferences', () => ({ usePreferences: () => ({ preferences:
 vi.mock('@/hooks/useConfiguredProviders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useConfiguredProviders')>()),
   useConfiguredProviders: () => ({ providers: [], configuredSet: new Set<string>() }),
-  useOAuthStatus: () => ({ data: { connected: false } }),
 }));
 
 import ClaudeCodeStep from '../ClaudeCodeStep';

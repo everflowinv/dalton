@@ -141,26 +141,6 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
     ]
 
 
-def merge_subscription_providers(
-    upstream_entries: dict[str, SubscriptionProvider],
-) -> dict[str, SubscriptionProvider]:
-    """Merge Dalton-owned OAuth lines while preserving ``claude-oauth`` right after ``codex-oauth``."""
-    from .providers.claude_oauth.client import CLAUDE_PROVIDER
-
-    dalton_by_id = {p.id: p for p in dalton_subscription_providers()}
-    merged: dict[str, SubscriptionProvider] = {}
-    claude_entry = dalton_by_id.pop(CLAUDE_PROVIDER, None)
-    for pid, entry in upstream_entries.items():
-        merged[pid] = entry
-        if pid == "codex-oauth" and claude_entry is not None:
-            merged[claude_entry.id] = claude_entry
-            claude_entry = None
-    if claude_entry is not None:
-        merged[claude_entry.id] = claude_entry
-    merged.update(dalton_by_id)
-    return merged
-
-
 def dalton_owner_subscription_validator(
     provider: str,
 ) -> Optional[Callable[..., Awaitable[Optional[dict[str, Any]]]]]:

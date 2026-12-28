@@ -124,7 +124,7 @@ HARDCODED_LITERAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("llm/providers/__init__.py", "muse-oauth"): "Provider registry key",
     ("llm/providers/__init__.py", "xai-oauth"): "Provider registry key",
     ("llm/providers/antigravity/oauth.py", "antigravity-oauth"): "OAuth token storage provider key",
-    ("llm/providers/claude_oauth/oauth.py", "claude-oauth"): "OAuth token storage provider key",
+    ("llm/providers/claude_oauth/client.py", "claude-oauth"): "OAuth token storage provider key",
     ("llm/providers/codex/oauth.py", "codex-oauth"): "OAuth token storage provider key",
     ("llm/providers/muse/client.py", "muse-oauth"): "Provider key for error tagging",
     ("llm/providers/muse/oauth.py", "muse-oauth"): "OAuth token storage provider key",
