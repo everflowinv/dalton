@@ -4,7 +4,7 @@ A/H/US 股票数据分析 Skill，基于 AkShare + cninfo，支持自然语言�
 
 ## 功能覆盖
 
-- **87 个 intent** — 覆盖资金流、财务三表、业绩预告、涨跌停、股东分析、行情、指数、板块、热度、情绪、新闻、龙虎榜、两融、IPO、ESG 等
+- **93 个 intent** — 覆盖资金流、财务三表、业绩预告、涨跌停、股东分析、行情、指数、板块、热度、情绪、新闻、龙虎榜、两融、IPO、ESG 等
 - **5593 条公司名映射** — 支持 "茅台"、"腾讯"、"英伟达" 等自然语言名称
 - **70+ 同义词** — 支持口语化表达（"贵不贵"、"谁在买"、"业绩暴雷"）
 - **组合查询** — "茅台的业绩预告以及股东户数变化" 自动拆分合并
@@ -37,7 +37,7 @@ bash run.sh --json --ticker 00700 --limit 120 --max-pages 8 --list-filings
 ├── requirements.txt                  # Python 依赖
 ├── fetch_announcements.py            # cninfo 公告抓取（legacy）
 └── scripts/
-    ├── intent_registry.yaml          # 87 个 intent 定义（YAML 驱动）
+    ├── intent_registry.yaml          # 93 个 intent 定义（YAML 驱动）
     ├── financemcp_adapter.py         # 核心路由引擎
     └── stock_name_cache.json         # 5593 条公司名→代码映射
 ```
@@ -48,7 +48,7 @@ bash run.sh --json --ticker 00700 --limit 120 --max-pages 8 --list-filings
 2. **Registry 精确匹配** — YAML 关键词打分 + 模糊匹配
 3. **Market filter** — 按 ticker 格式过滤不兼容的 intent
 4. **多候选 fallback** — 第一个失败自动尝试下一个
-5. **通用 fallback** — 遍历全部 399 个 AkShare stock_* 函数兜底
+5. **通用 fallback** — 遍历 AkShare 的 stock_* 函数兜底
 
 ### 添加新 intent
 
@@ -69,7 +69,7 @@ bash run.sh --json --ticker 00700 --limit 120 --max-pages 8 --list-filings
 ## 依赖
 
 - Python 3.10+
-- akshare >= 1.16.0
+- akshare == 1.20.97
 - pyyaml >= 6.0
 
 ## License

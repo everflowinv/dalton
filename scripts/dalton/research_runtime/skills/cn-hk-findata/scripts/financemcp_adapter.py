@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -40,6 +41,7 @@ _RUNTIME_DIR = str(SKILL_DIR.parent.parent)
 if _RUNTIME_DIR not in sys.path:
     sys.path.insert(0, _RUNTIME_DIR)
 from legacy_shared import classify_financial_error  # noqa: E402
+from market_calendar import is_hk_trading_day, latest_cn_trading_day, prev_cn_trading_day  # noqa: E402
 
 REGISTRY_PATH = SCRIPT_DIR / "intent_registry.yaml"
 NAME_CACHE_PATH = SCRIPT_DIR / "stock_name_cache.json"
@@ -48,6 +50,14 @@ NAME_CACHE_MAX_AGE_S = 86400  # 24h
 _INTENT_REGISTRY: list[dict] | None = None
 _NAME_CACHE: dict | None = None
 _RESOLVE_CACHE: dict = {}
+
+
+CN_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _today_cn() -> dt.date:
+    """The host clock is on US time; the data is dated in Beijing time."""
+    return dt.datetime.now(CN_TZ).date()
 
 
 def emit(payload):
@@ -182,14 +192,14 @@ def _fallback_hist(ticker: str, days: int = 120, market: str = None) -> dict:
     providers = []
 
     def akshare_hist():
-        end = dt.date.today()
+        end = _today_cn()
         start = end - dt.timedelta(days=days * 2)
         if market == "hk":
-            df = ak.stock_hk_hist(symbol=str(ticker).zfill(5), period="daily",
+            df = ak.stock_hk_hist_em(symbol=str(ticker).zfill(5), period="daily",
                                    start_date=start.strftime("%Y%m%d"),
                                    end_date=end.strftime("%Y%m%d"), adjust="")
         else:
-            df = ak.stock_zh_a_hist(symbol=str(ticker).zfill(6), period="daily",
+            df = ak.stock_zh_a_hist_em(symbol=str(ticker).zfill(6), period="daily",
                                      start_date=start.strftime("%Y%m%d"),
                                      end_date=end.strftime("%Y%m%d"), adjust="qfq")
         if df is None or df.empty:
@@ -297,7 +307,7 @@ def _resolve_symbol_via_akshare(name: str, market_hint: str = ""):
     if market_hint in {"hk", ""}:
         sources += [
             (lambda: ak.stock_hk_spot_em(), ["名称", "name", "NAME"], ["代码", "symbol"], 5),
-            (lambda: ak.stock_hk_spot(), ["中文名称", "名称", "name"], ["代码", "symbol"], 5),
+            (lambda: ak.stock_hk_spot_sina(), ["中文名称", "名称", "name"], ["代码", "symbol"], 5),
         ]
     if market_hint in {"cn", ""}:
         sources += [
@@ -321,6 +331,10 @@ def _resolve_symbol_via_akshare(name: str, market_hint: str = ""):
 # ---------------------------------------------------------------------------
 def _extract_ticker_from_text(q: str):
     q = q.strip()
+    # A code in the question wins: the name cache knows one listing of a dual-listed company.
+    m_code = re.search(r"(?<!\d)(\d{5,6})(?!\d)", q)
+    if m_code:
+        return m_code.group(1)
     # name cache lookup
     cache = _load_name_cache()
     # sort by length desc to match longest name first
@@ -328,12 +342,6 @@ def _extract_ticker_from_text(q: str):
         if name in q:
             return cache[name]
 
-    m_hk = re.search(r"(?<!\d)(\d{5})(?!\d)", q)
-    if m_hk:
-        return m_hk.group(1)
-    m_cn = re.search(r"(?<!\d)(\d{6})(?!\d)", q)
-    if m_cn:
-        return m_cn.group(1)
     m_us = re.search(r"\b([A-Z]{1,5})\b", q)
     if m_us:
         return m_us.group(1)
@@ -366,7 +374,7 @@ def _extract_dates(q: str):
     out = re.findall(r"(20\d{2}[-/]?\d{2}[-/]?\d{2})", q)
     norm = [d.replace("/", "-") for d in out]
     norm = [d if "-" in d else f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in norm]
-    today = dt.date.today()
+    today = _today_cn()
     if "近一年" in q or "最近一年" in q:
         norm = [(today - dt.timedelta(days=365)).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d")]
     elif "近三年" in q or "最近三年" in q:
@@ -392,7 +400,7 @@ def _to_yyyymmdd(d: str) -> str:
 
 
 def _get_latest_quarter() -> str:
-    today = dt.date.today()
+    today = _today_cn()
     y = today.year
     m = today.month
     # map to latest completed quarter
@@ -409,8 +417,25 @@ def _get_latest_quarter() -> str:
 # ---------------------------------------------------------------------------
 # Placeholder resolvers
 # ---------------------------------------------------------------------------
+def _latest_dividend_period(today: dt.date) -> str:
+    """The latest half-year or annual report period most companies have reported on."""
+    if today.month >= 9:
+        return f"{today.year}0630"
+    return f"{today.year - 1}{'1231' if today.month >= 4 else '0630'}"
+
+
+def _prev_connect_day(day: dt.date) -> dt.date:
+    """The last day on or before `day` when both Shanghai and Hong Kong traded."""
+    day = latest_cn_trading_day(day)
+    while not is_hk_trading_day(day):
+        day = prev_cn_trading_day(day)
+    return day
+
+
 def _build_resolver_map(question: str, ticker: str | None) -> dict:
-    today = dt.date.today()
+    now_cn = dt.datetime.now(CN_TZ)
+    today = now_cn.date()
+    prev_day = today - dt.timedelta(days=1 if now_cn.hour >= 9 else 2)
     dates = _extract_dates(question)
     period_days = _extract_period_days(question, 30)
     start = today - dt.timedelta(days=period_days)
@@ -418,13 +443,6 @@ def _build_resolver_map(question: str, ticker: str | None) -> dict:
     ticker_str = str(ticker) if ticker else ""
     ticker6 = ticker_str.zfill(6) if ticker_str.isdigit() else ticker_str
     ticker5 = ticker_str.zfill(5) if ticker_str.isdigit() else ticker_str
-
-    # detect hsgt market
-    hsgt_market = "沪股通"
-    if "深股通" in question:
-        hsgt_market = "深股通"
-    elif "港股通" in question:
-        hsgt_market = "港股通"
 
     # detect market sh/sz
     market_sh_sz = "sh"
@@ -500,7 +518,6 @@ def _build_resolver_map(question: str, ticker: str | None) -> dict:
         "{end_date_dash}": _to_dashed(end_date),
         "{today}": today.strftime("%Y%m%d"),
         "{market_sh_sz}": market_sh_sz,
-        "{hsgt_market}": hsgt_market,
         "{board_name}": board_name,
         # Resolved lazily — the THS board lists cost a network call each, and
         # most questions never touch a 同花顺 fallback.
@@ -508,6 +525,13 @@ def _build_resolver_map(question: str, ticker: str | None) -> dict:
         "{board_name_ths_industry}": _LazyThsBoard(board_name, "industry", board_name_explicit),
         "{indicator_annual_quarterly}": indicator,
         "{latest_quarter}": _get_latest_quarter(),
+        "{latest_dividend_period}": _latest_dividend_period(today),
+        "{start_year}": start_date[:4],
+        "{end_year}": end_date[:4],
+        # A session counts from its 09:30 open; 深交所 posts margin data the next morning.
+        "{last_trade_date}": latest_cn_trading_day((now_cn - dt.timedelta(hours=9, minutes=30)).date()).strftime("%Y%m%d"),
+        "{prev_trade_date}": latest_cn_trading_day(prev_day).strftime("%Y%m%d"),
+        "{prev_connect_date}": _prev_connect_day(prev_day).strftime("%Y%m%d"),
     }
 
 
@@ -835,6 +859,10 @@ def _apply_post(df, post: dict, resolver_map: dict):
             if match.any():
                 out = pd.concat([out[match], out[~match]])
 
+    sort_desc = post.get("sort_desc")
+    if sort_desc and sort_desc in out.columns:
+        out = out.sort_values(sort_desc, ascending=False)
+
     rename = post.get("rename") or {}
     if rename:
         out = out.rename(columns={k: v for k, v in rename.items() if k in out.columns})
@@ -845,6 +873,14 @@ def _apply_post(df, post: dict, resolver_map: dict):
         out = out.head(int(post["head"]))
 
     return out
+
+
+def _rows_for_ticker(df, column: str, ticker: str):
+    """Keep the asked stock's rows of a whole-market table, or the row limit would return other companies."""
+    if column not in getattr(df, "columns", []):
+        return None
+    digits = df[column].astype(str).str.extract(r"(\d+)", expand=False)
+    return df[digits.str.zfill(len(ticker)) == ticker]
 
 
 def _entry_source_specs(entry: dict) -> list[dict]:
@@ -869,7 +905,9 @@ def _entry_source_specs(entry: dict) -> list[dict]:
 def _is_market_compatible(entry: dict, ticker: str | None) -> bool:
     """Check the security's market before zero-padding any vendor argument."""
     if not ticker:
-        return True
+        return not entry.get("needs_ticker")
+    if entry.get("without_ticker"):  # a per-stock entry covers the same topic
+        return False
     market = _detect_market(ticker)
     declared = entry.get("markets")
     if declared:
@@ -915,6 +953,11 @@ def _run_registry_entry(entry: dict, question: str, ticker: str | None):
             df = _apply_post(df, spec.get("post", {}), resolver_map)
             if df is None or (hasattr(df, "empty") and df.empty):
                 raise RuntimeError(f"{spec['function']} returned no rows")
+            if ticker and entry.get("ticker_column"):
+                # An empty result here is an answer: the table loaded and the stock is not in it.
+                df = _rows_for_ticker(df, entry["ticker_column"], str(ticker))
+                if df is None:
+                    raise RuntimeError(f"{spec['function']} has no column {entry['ticker_column']}")
             return df
         return fetch
 
@@ -922,7 +965,7 @@ def _run_registry_entry(entry: dict, question: str, ticker: str | None):
         spec = specs[0]
         df = make_fetch(spec)()
         return df, {"function": spec["function"], "source": spec["source"],
-                    "kwargs": spec.get("_kwargs", {}), "fallback_used": False}
+                    "kwargs": spec.get("_kwargs", {}), "fallback_used": False, "note": spec["note"]}
 
     providers = [{"name": s["source"], "fetch": make_fetch(s), "_spec": s} for s in specs]
     result = fallback_fetch(providers, context=f"intent:{entry['id']}",
@@ -948,48 +991,34 @@ def _run_registry_entry(entry: dict, question: str, ticker: str | None):
 # Specialized handlers (compare, xq hot, etc.)
 # ---------------------------------------------------------------------------
 def _compare_two_stocks_60d(question: str):
-    import akshare as ak
+    import pandas as pd
+
     a, b = _extract_two_tickers(question)
     if not a or not b:
         raise RuntimeError("need two tickers for compare")
-    end = dt.date.today()
-    start = end - dt.timedelta(days=90)
 
-    def fetch_hist(code):
-        if str(code).isdigit() and len(str(code)) == 5:
-            return ak.stock_hk_hist(symbol=str(code), period="daily", start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"), adjust="")
-        return ak.stock_zh_a_hist(symbol=str(code).zfill(6), period="daily", start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"), adjust="qfq")
+    # One vendor for both, so the two returns share dates and price adjustment.
+    def fetch_60d(code):
+        return pd.DataFrame(tencent_stock_hist(str(code), _detect_market(str(code)), 60))
 
-    dfa, dfb = fetch_hist(a), fetch_hist(b)
-    if dfa is None or dfa.empty or dfb is None or dfb.empty:
-        raise RuntimeError("hist data empty for one or both tickers")
-
-    def norm(df):
-        close_col = "收盘" if "收盘" in df.columns else ("close" if "close" in df.columns else None)
-        amt_col = "成交额" if "成交额" in df.columns else ("amount" if "amount" in df.columns else None)
-        out = df.tail(60).copy()
-        out["_close"] = out[close_col].astype(float)
-        out["_amt"] = out[amt_col].astype(float) if amt_col else None
-        return out
-
-    a60, b60 = norm(dfa), norm(dfb)
+    a60, b60 = fetch_60d(a), fetch_60d(b)
+    shared = set(a60["date"]) & set(b60["date"])
+    if len(shared) < 2:
+        raise RuntimeError("no shared trading days to compare")
+    a60, b60 = (df[df["date"].isin(shared)] for df in (a60, b60))
 
     def metrics(df):
-        ret = (df["_close"].iloc[-1] / df["_close"].iloc[0] - 1.0) if len(df) > 1 else 0.0
-        vol = df["_close"].pct_change().std() * (252 ** 0.5)
-        avg_amt = float(df["_amt"].dropna().mean()) if "_amt" in df.columns and df["_amt"] is not None else None
-        return ret, vol, avg_amt
+        return df["close"].iloc[-1] / df["close"].iloc[0] - 1.0, df["close"].pct_change().std() * (252 ** 0.5)
 
-    ra, vola, amta = metrics(a60)
-    rb, volb, amtb = metrics(b60)
+    ra, vola = metrics(a60)
+    rb, volb = metrics(b60)
     return {
         "ok": True, "mode": "ask", "backend": "akshare", "question": question,
-        "summary": f"过去60个交易日：{a}收益{ra:.2%}，{b}收益{rb:.2%}，差异{ra - rb:.2%}。",
+        "summary": f"{min(shared)} 至 {max(shared)} 共{len(shared)}个共同交易日（前复权）：{a}收益{ra:.2%}，{b}收益{rb:.2%}，差异{ra - rb:.2%}。",
         "comparison": {
             "ticker_a": a, "ticker_b": b,
             "return_60d": {a: ra, b: rb, "diff": ra - rb},
             "volatility_ann": {a: vola, b: volb, "diff": vola - volb},
-            "avg_amount": {a: amta, b: amtb},
         },
         "data": {"a_rows": a60.tail(20).to_dict(orient="records"), "b_rows": b60.tail(20).to_dict(orient="records")},
     }
@@ -1086,7 +1115,7 @@ def _infer_args_generic(func, question: str, fname: str):
 
 def _route_via_score(question: str, max_rows: int = 50):
     import akshare as ak
-    funcs = [n for n in dir(ak) if n.startswith("stock_") and callable(getattr(ak, n))]
+    funcs = [n for n in dir(ak) if n.startswith(("stock_", "index_")) and callable(getattr(ak, n))]
     bad_keys = ["_ths", "_tx", "_sina"]
     funcs = [f for f in funcs if not any(k in f for k in bad_keys)]
 
@@ -1163,7 +1192,7 @@ def run_ask_akshare(question: str, max_rows: int = 50):
         return _fallback_quote(ticker, market=_detect_market(ticker))
     multi_intents = _match_multi_intents(question, ticker=ticker) if combo_signals else []
     if len(multi_intents) >= 2:
-        results = []
+        results, failed = [], []
         for entry, score in multi_intents:
             if not _is_market_compatible(entry, ticker):
                 continue
@@ -1181,17 +1210,19 @@ def run_ask_akshare(question: str, max_rows: int = 50):
                     "description": entry.get("description", meta["function"]),
                     "score": score,
                     "kwargs": meta.get("kwargs", {}),
+                    "note": meta.get("note", ""),
                     "columns": cols,
                     "rows": rows,
                 })
-            except Exception:
-                continue
-        if len(results) >= 2:
+            except Exception as e:
+                failed.append({"module": entry["id"], "error_code": classify_financial_error(str(e))[0]})
+        if results and len(results) + len(failed) >= 2:
             summaries = [f"[{r['module']}] {r['description']} ({len(r['rows'])}行)" for r in results]
             return {
                 "ok": True, "mode": "combo", "backend": "akshare", "question": question,
                 "summary": f"组合查询命中 {len(results)} 个意图：" + "；".join(summaries),
                 "results": results,
+                "failed_intents": failed,
             }
 
     # 3) Registry-based intent matching (try top candidates, market-aware)
@@ -1211,6 +1242,8 @@ def run_ask_akshare(question: str, max_rows: int = 50):
             plan = {"chosen_function": meta["function"], "kwargs": meta.get("kwargs", {}),
                     "module": entry["id"], "score": score, "source": meta["source"]}
             summary = f"[{entry['id']}] {entry.get('description', meta['function'])} — 返回 {len(rows)} 行"
+            if df.empty:
+                summary = f"[{entry['id']}] {entry.get('description', meta['function'])} — 数据已取到，其中没有 {ticker} 的记录"
             if meta.get("fallback_used"):
                 plan["primary_function"] = entry["function"]
                 plan["fallback_used"] = True
@@ -1305,15 +1338,15 @@ def build_financials_from_akshare(args):
     def _latest(df, item):
         if df is None or df.empty:
             return None, None
-        data = df[df["STD_ITEM_NAME"].astype(str) == item]
+        data = df[df["项目名称"].astype(str) == item]
         if data.empty:
             return None, None
-        latest = data["REPORT_DATE"].max()
-        row = data[data["REPORT_DATE"] == latest].iloc[0]
-        return (float(row["AMOUNT"]) if row.get("AMOUNT") is not None else None), str(latest)[:10]
+        latest = data["报告期"].max()
+        row = data[data["报告期"] == latest].iloc[0]
+        return (float(row["金额"]) if row.get("金额") is not None else None), str(latest)[:10]
 
     ticker = str(args.ticker).strip().zfill(5)
-    df = ak.stock_financial_hk_report_em(stock=ticker, symbol="利润表", indicator="年度")
+    df = ak.stock_financial_hk_report_em(symbol=ticker, indicator="利润表", period="年度")
     if df is None or df.empty:
         raise RuntimeError(f"No HK income data for {ticker}")
 
@@ -1325,7 +1358,7 @@ def build_financials_from_akshare(args):
     net, d6 = _latest(df, "股东应占溢利")
     if net is None:
         net, d6 = _latest(df, "除税后溢利")
-    report_date = next((d for d in [d1, d2, d3, d4, d5, d6] if d), dt.date.today().strftime("%Y-%m-%d"))
+    report_date = next((d for d in [d1, d2, d3, d4, d5, d6] if d), _today_cn().strftime("%Y-%m-%d"))
     etr = abs(tax) / abs(pretax) if pretax and tax and pretax != 0 else None
 
     return {
@@ -1372,7 +1405,7 @@ def run_self_test(python_bin: str, legacy_script: str):
 def list_capabilities_akshare():
     import akshare as ak
     out = []
-    for n in sorted([x for x in dir(ak) if x.startswith("stock_") and callable(getattr(ak, x))]):
+    for n in sorted([x for x in dir(ak) if x.startswith(("stock_", "index_")) and callable(getattr(ak, x))]):
         f = getattr(ak, n)
         try:
             sig = str(inspect.signature(f))

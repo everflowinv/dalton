@@ -122,15 +122,15 @@ def _build_pm_fixtures(cfg: dict[str, Any]):
 
     # Fake akshare module with create_autospec methods
     class _FakeAk:
-        def stock_zh_index_daily_tx(self, symbol: str) -> pd.DataFrame:
+        def index_zh_daily_tx(self, symbol: str) -> pd.DataFrame:
             return pd.DataFrame(
                 {"date": dates.strftime("%Y-%m-%d"), "close": np.linspace(3500.0, 4050.0, len(dates))}
             )
 
-        def stock_zh_index_daily_em(self, symbol: str) -> pd.DataFrame:
-            return self.stock_zh_index_daily_tx(symbol)
+        def index_zh_daily_em(self, symbol: str) -> pd.DataFrame:
+            return self.index_zh_daily_tx(symbol)
 
-        def sw_index_first_info(self) -> pd.DataFrame:
+        def index_first_info_sw(self) -> pd.DataFrame:
             return pd.DataFrame(
                 [
                     {"行业代码": "801010.SI", "行业名称": "农林牧渔", "成份个数": 80, "TTM(滚动)市盈率": 22.0, "市净率": 2.4, "静态股息率": 1.5},
@@ -192,14 +192,14 @@ def _build_pm_fixtures(cfg: dict[str, Any]):
     fake_yf = SimpleNamespace(download=create_autospec(yf.download, side_effect=_yf_download))
     real_ak = _FakeAk()
     fake_ak = SimpleNamespace(
-        stock_zh_index_daily_tx=create_autospec(ak.stock_zh_index_daily_tx, side_effect=real_ak.stock_zh_index_daily_tx),
-        stock_zh_index_daily_em=create_autospec(real_ak.stock_zh_index_daily_em, side_effect=real_ak.stock_zh_index_daily_em),
-        sw_index_first_info=create_autospec(real_ak.sw_index_first_info, side_effect=real_ak.sw_index_first_info),
+        index_zh_daily_tx=create_autospec(ak.index_zh_daily_tx, side_effect=real_ak.index_zh_daily_tx),
+        index_zh_daily_em=create_autospec(ak.index_zh_daily_em, side_effect=real_ak.index_zh_daily_em),
+        index_first_info_sw=create_autospec(ak.index_first_info_sw, side_effect=real_ak.index_first_info_sw),
         sw_index_second_info=create_autospec(real_ak.sw_index_second_info, side_effect=real_ak.sw_index_second_info),
-        index_hist_sw=create_autospec(real_ak.index_hist_sw, side_effect=real_ak.index_hist_sw),
-        index_analysis_week_month_sw=create_autospec(real_ak.index_analysis_week_month_sw, side_effect=real_ak.index_analysis_week_month_sw),
-        index_analysis_weekly_sw=create_autospec(real_ak.index_analysis_weekly_sw, side_effect=real_ak.index_analysis_weekly_sw),
-        index_analysis_daily_sw=create_autospec(real_ak.index_analysis_daily_sw, side_effect=real_ak.index_analysis_daily_sw),
+        index_hist_sw=create_autospec(ak.index_hist_sw, side_effect=real_ak.index_hist_sw),
+        index_analysis_week_month_sw=create_autospec(ak.index_analysis_week_month_sw, side_effect=real_ak.index_analysis_week_month_sw),
+        index_analysis_weekly_sw=create_autospec(ak.index_analysis_weekly_sw, side_effect=real_ak.index_analysis_weekly_sw),
+        index_analysis_daily_sw=create_autospec(ak.index_analysis_daily_sw, side_effect=real_ak.index_analysis_daily_sw),
     )
     return fake_yf, fake_ak
 

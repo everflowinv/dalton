@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import create_autospec
 from zoneinfo import ZoneInfo
 
+import akshare
 import pandas as pd
 import psycopg
 import pytest
@@ -175,10 +176,10 @@ def _make_sw_ak(
         )
 
     ak = types.SimpleNamespace(
-        stock_zh_index_daily_tx=lambda symbol: bench_df.copy(),
-        stock_zh_index_daily_em=lambda symbol: bench_df.copy(),
-        sw_index_first_info=lambda: first_df.copy(),
-        index_hist_sw=_index_hist_sw,
+        index_zh_daily_tx=create_autospec(akshare.index_zh_daily_tx, return_value=bench_df),
+        index_zh_daily_em=create_autospec(akshare.index_zh_daily_em, return_value=bench_df),
+        index_first_info_sw=create_autospec(akshare.index_first_info_sw, return_value=first_df),
+        index_hist_sw=create_autospec(akshare.index_hist_sw, side_effect=_index_hist_sw),
     )
     return ak
 

@@ -347,7 +347,8 @@ def build_community_subprocess_env(
     existing_excl = env.get("EXCLUDE_SOURCES", "").strip()
     excl_parts = [p.strip() for p in existing_excl.split(",") if p.strip()]
     # Agents read Reddit through WebSearch and WebFetch; TikTok and Instagram posts are found through Serper.
-    excluded = ("reddit",) if env.get("SERPER_API_KEY") else ("reddit", "tiktok", "instagram")
+    # Digg answers every search with "temporarily unavailable"; it would mark each result partial.
+    excluded = ("reddit", "digg") if env.get("SERPER_API_KEY") else ("reddit", "digg", "tiktok", "instagram")
     excl_parts.extend(name for name in excluded if name not in [p.lower() for p in excl_parts])
     env["EXCLUDE_SOURCES"] = ",".join(excl_parts)
     env["INCLUDE_SOURCES"] = "dripstack"  # financial newsletters; off in the engine unless named
