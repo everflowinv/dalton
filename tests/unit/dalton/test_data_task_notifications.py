@@ -1634,13 +1634,16 @@ def test_concurrent_snapshot_writes_and_failure_cleanup_close_descriptors_and_pr
     barrier = threading.Barrier(2, timeout=3.0)
     observed_temp_snapshots: list[list[str]] = []
     lock = threading.Lock()
+    first_done = threading.Event()
 
     def _sync_before_publish() -> None:
         with lock:
             observed_temp_snapshots.append(
                 sorted(p.name for p in images_dir.iterdir() if p.name.startswith(".tmp."))
             )
-        barrier.wait()
+        # Publish one after the other: a file replaced while its writer still checks it is refused.
+        if barrier.wait() == 1:
+            first_done.wait(timeout=3.0)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_a = pool.submit(
@@ -1657,6 +1660,8 @@ def test_concurrent_snapshot_writes_and_failure_cleanup_close_descriptors_and_pr
             payload_b,
             _on_before_publish=_sync_before_publish,
         )
+        for fut in (fut_a, fut_b):
+            fut.add_done_callback(lambda _: first_done.set())
         fut_a.result(timeout=5.0)
         fut_b.result(timeout=5.0)
 
