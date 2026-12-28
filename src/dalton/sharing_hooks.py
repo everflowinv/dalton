@@ -320,7 +320,7 @@ async def thread_turn_identity(
         workspace=None,
     )
     return await TurnIdentity.of(
-        user_id, owner_id, carried=carried, multi_sender=checks, has_other_senders=others
+        user_id, owner_id, carried=carried, meta=thread_meta, multi_sender=checks, has_other_senders=others
     )
 
 

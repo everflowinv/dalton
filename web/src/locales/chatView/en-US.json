@@ -235,14 +235,19 @@
     "mention": {
       "noMatching": "No matching files",
       "noFiles": "No files available",
-      "onlyOwner": "Only {{owner}} can call {{name}}",
-      "onePerMessage": "One bot per message",
+      "ownerNotLetting": "Its owner hasn't let others call it",
+      "ruleNotLetting": {
+        "organization": "Blocked by your organization",
+        "deployment": "Blocked by this deployment"
+      },
+      "callsFull": "Up to {{max}} bots per message",
       "inThisChat": "In this group chat",
       "otherBots": "Your other bots",
       "joinsOnSend": "Joins when you send",
       "keepTyping_one": "Keep typing to find one of your {{count}} bots",
       "keepTyping_other": "Keep typing to find one of your {{count}} bots",
-      "joinsNote": "{{name}} joins this group chat when you send.",
+      "joinsNote_one": "{{name}} joins this group chat when you send.",
+      "joinsNote_other": "{{name}} join this group chat when you send.",
       "noBots": "No bot of yours by that name"
     },
     "widgetContext": {
@@ -276,7 +281,17 @@
       "checkMac": "Wake your Mac and check that it's online, then try again.",
       "checkNamed": "Check that {{name}} is on and online, then try again.",
       "check": "Check that the computer is on and online, then try again.",
-      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment."
+      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment.",
+      "sinceMac": "Your Mac has been offline since {{time}}",
+      "sinceNamed": "{{name}} has been offline since {{time}}",
+      "backMac": "Your Mac is connected again",
+      "backNamed": "{{name}} is connected again",
+      "backDetail": "Send your message again to continue.",
+      "sendAgain": "Send again",
+      "elsewhereMac": "Your Mac is connected to another account",
+      "elsewhereNamed": "{{name}} is connected to another account",
+      "elsewhereDetail": "Reconnect it to use it here.",
+      "openDetails": "Open details"
     },
     "autoRetryExhausted": "Couldn't finish this reply after a few tries. Try again in a moment.",
     "forkStaleEdit": "This chat changed somewhere else, so it was refreshed. Your edited message is ready to send again.",
@@ -529,7 +544,8 @@
         "loop_limit": "too many messages back and forth",
         "report_back_cap_thread": "too many report-backs due here",
         "report_back_cap_user": "too many report-backs due",
-        "failed": "couldn't be saved"
+        "failed": "couldn't be saved",
+        "teammate_call": "asked by a teammate"
       },
       "open": "Open",
       "openConversation": "Open conversation"

@@ -338,6 +338,8 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("oauth_native.py", "team_xai_device_poll"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("oauth_native.py", "team_xai_status"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("oauth_native.py", "team_xai_disconnect"): CapabilityId.NATIVE_OAUTH_SYNC,
+        ("oauth_native.py", "claude_initiate"): CapabilityId.NATIVE_OAUTH_SYNC,
+        ("oauth_native.py", "claude_callback"): CapabilityId.NATIVE_OAUTH_SYNC,
         # --- team_credentials_router.py ---
         ("team_credentials_router.py", "get_team_api_keys_endpoint"): CORE_CAPABILITY,
         ("team_credentials_router.py", "update_team_api_keys_endpoint"): CORE_CAPABILITY,

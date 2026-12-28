@@ -148,12 +148,12 @@ async def get_cli_auth():
         return found
     from src.config.env import PLATFORM_SERVICE_URL, OAUTH_CLI_CLIENT_ID, OAUTH_RESOURCE_ISSUER
     from src.config.settings import HOST_MODE
-    from src.server.auth.oauth_resource import oauth_resource_enabled
+    from src.server.auth.oauth_resource import cli_signs_in
     from src.server.services.cli_tokens import SCOPES
 
     from src.dalton.auth.dispatch import is_cli_auth_required  # DALTON-HOOK(standalone-core): report auth_required=True in local auth mode
 
-    signs_in = oauth_resource_enabled() and bool(OAUTH_CLI_CLIENT_ID)
+    signs_in = cli_signs_in()
     return CliAuthResponse(
         auth_required=is_cli_auth_required(host_mode=HOST_MODE),  # DALTON-HOOK(standalone-core): local mode requires authentication even under HOST_MODE=oss
         issuer=OAUTH_RESOURCE_ISSUER if signs_in else None,

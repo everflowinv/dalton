@@ -46,7 +46,7 @@ import { ChatAppsPromptCard } from '@/pages/Onboarding/ChatAppsPromptCard';
 import { cardDownloadKey, trackPending } from '../utils/downloadNotice';
 import { summarizeThread, offloadThread, cancelSubagentTask, triggerFileDownload, resolveWorkspaceFile, sendSteerNow, type NextSummary } from '../utils/api';
 import { downloadTarget } from '../utils/fileRefResolver';
-import { automationsSavedFromQuery } from '../utils/threadQueries';
+import { automationsSavedFromQuery, useLiveThread } from '../utils/threadQueries';
 import { toast } from '@/components/ui/use-toast';
 import { mergeWarmingDisplay } from '../utils/warmWorkspace';
 import { useChatMessages } from '../hooks/useChatMessages';
@@ -227,10 +227,12 @@ import { useBotChat } from './bots/useBotChat';
 import { publishComposerHeight } from './chatView/composerHeight';
 import { composerPlaceholder } from './chatView/composerPlaceholder';
 import { useBotDescriptionNotice } from './bots/useBotDescriptionNotice';
-import { BotChatTitle, BotHeaderMenu, BotSettingsButton } from './bots/BotChatHeader';
+import { BotChatTitle, BotHeaderMenu, BotSettingsButton, SharedBotChatNote } from './bots/BotChatHeader';
+import { mayShareBotChat } from '@/lib/bots';
 import { ThreadHandle } from './chatView/ThreadHandle';
 import { BotMotionContext, type BotMotionHandle } from './bots/useBotChatMotion';
 import { BotChatEmpty } from './bots/BotChatEmpty';
+import { GroupChatWorkFoot } from './bots/GroupChatWorkFoot';
 import { turnModelsOf } from '@/lib/modelTuning';
 
 // Clears the composer floating over the transcript's bottom edge (its height
@@ -522,6 +524,17 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // What each turn on screen ran, for the composer's persistent rule.
   const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const subagentTranscripts = useTaskTranscripts(cards, subagentHistoryEntries);
+  // A bot's conversation (bots/useBotChat): its header, its words in bubbles,
+  // the composer's placeholder and its empty state all follow this one value.
+  const botChat = useBotChat(currentThreadId || threadId);
+  // A workspace bot's: the person's own chat with it, a private thread of its
+  // workspace.
+  const sharedBot = botChat?.bot?.shared ?? null;
+  // A workspace bot's work for one group chat, opened to read: calls made in
+  // that chat are its only messages, and the server takes no other. Off the
+  // thread's own record, which says so though the bot is gone.
+  const groupChat = useLiveThread(currentThreadId || threadId)?.bot_chat ?? null;
+  const readOnly = !!groupChat;
   const { view: sharedThreadView, othersTurn } = useSharedThreadView(workspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, currentThreadId); // DALTON-HOOK(multi-sender)
   const othersComposer = othersTurnComposerFlags(othersTurn, pendingInterrupt); // DALTON-HOOK(multi-sender)
   const capabilities = useWorkspaceCapabilities(workspaceId);
@@ -632,9 +645,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const compaction = compactionOf(isCompacting, compactionTokens, displayTurnStatus.turnHeld);
   const compactionAbove = heldBeforeWork ? compaction : null;
 
-  // A bot's conversation (bots/useBotChat): its header, its words in bubbles,
-  // the composer's placeholder and its empty state all follow this one value.
-  const botChat = useBotChat(currentThreadId || threadId);
   // A bot that keeps its own description says so once it writes one.
   useBotDescriptionNotice(botChat, !!isLoading);
   const botMotion = useRef<BotMotionHandle>(null);
@@ -982,7 +992,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // The file comments queued for this thread's next send, shown above the
   // text box and carried by its send, and the sender the file panel uses.
   const commentSends = useChatCommentSends({
-    threadId: panelThreadId, workspaceId, running: isLoading, watch: watchCommentSends, chatCovered: coverReads.covered,
+    // One opened to read takes no comments, so a file beside it has no chat to send to.
+    threadId: readOnly ? undefined : panelThreadId, workspaceId: readOnly ? null : workspaceId,
+    running: isLoading, watch: watchCommentSends, chatCovered: coverReads.covered,
     sendToChat: (artifactComments) => whenTaken((onTaken) =>
       stableSendMessage('', null, null, composerSendOptions({ ...readComposerOptions(), artifactComments, onTaken }))),
   });
@@ -1589,7 +1601,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { onPublishFile, dialog: publishDialog } = usePublishFile(workspaceId || null);
 
   const threadMessage = useThreadMessageAction({
-    workspaceId: isActive && activeAgentId === 'main' && !othersComposer.blocksSend && !isThreadReadOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)/(multi-sender)
+    workspaceId: isActive && activeAgentId === 'main' && !othersComposer.blocksSend && !isThreadReadOnly && !readOnly ? workspaceId : null, // DALTON-HOOK(team-sharing)/(multi-sender)
     chat,
     handleSendMessage: (...args) => {
       if (!panelThreadId && composerDraftKey) setStandaloneOpener(true);
@@ -1606,7 +1618,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // Send now on the reader's own waiting message in the main transcript.
   const sendSteerNowHere = async (requestKey: string): Promise<boolean> =>
     !!savedThreadId && sendSteerNow(savedThreadId, requestKey);
-  const { messageActions, subagentMessageActions } = useMessageActionBundles({
+  const { messageActions: ownThreadActions, subagentMessageActions } = useMessageActionBundles({
     reportThreadId: savedThreadId,
     feedbackLoading,
     onOpenThread: leaveToThread,
@@ -1664,6 +1676,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     readOnly: isThreadReadOnly,
   });
 
+  // Read-only, a turn is nobody's to rewrite, run again or fork from here, and
+  // nothing in one sends: the server takes no message. A rating stays.
+  const messageActions = useMemo(() => (readOnly ? {
+    ...ownThreadActions,
+    onEditMessage: undefined, onRegenerate: undefined, onRetry: undefined, onRetryOnPickedModel: undefined, onForkFromTurn: undefined,
+    onThumbDownFollowUp: undefined, widgetPrompts: undefined, onAppContext: undefined,
+  } : ownThreadActions), [ownThreadActions, readOnly]);
+  const instructSubagent = readOnly ? undefined : handleSubagentInstruction;
+
   // Panel resizes and composer edits should not rescan every open tool tab.
   const transcriptSource = useMemo(() => ({
     messages, subagentTranscripts, collectWrites, getAgent,
@@ -1673,14 +1694,14 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     chatActions: {
       threadId: savedThreadId,
       navigation: subagentMessageActions,
-      sendInstruction: handleSubagentInstruction,
+      sendInstruction: instructSubagent,
       readRuns: hydrateTaskTranscript,
       // DALTON-HOOK(team-sharing): forward read-only state into panel subagent tabs
       readOnly: isThreadReadOnly,
       allowFiles: isThreadReadOnly,
     },
   }), [messages, subagentTranscripts, collectWrites, getAgent, resolveSubagentModel, isLoadingHistory, isReconnecting,
-    savedThreadId, subagentMessageActions, handleSubagentInstruction, hydrateTaskTranscript, isThreadReadOnly]);
+    savedThreadId, subagentMessageActions, instructSubagent, hydrateTaskTranscript, isThreadReadOnly]);
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
@@ -2114,6 +2135,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               name={botChat.name}
               isMobile={isMobile}
               onScrollToTop={scrollThreadToTop}
+              side={groupChat ? 'work' : 'chat'}
             />
           )}
           <div className={cn('flex items-center', botChat ? 'justify-self-end gap-1 md:gap-2' : isMobile ? 'gap-2 shrink-0' : 'gap-2')}>
@@ -2141,22 +2163,23 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             {/* DALTON-HOOK(workspace-sharing-settings): hide ShareButton for colleagues */}
             {/* DALTON-HOOK(colleague-dispatch): hide ShareButton and SideChats on read-only foreign threads */}
             {/* DALTON-HOOK(external-share-guard): ShareButton reads unified caller identity directly */}
-            {isActive && panelThreadId && activeAgentId === 'main' && !isThreadReadOnly && (
+            {isActive && panelThreadId && activeAgentId === 'main' && !isThreadReadOnly && !readOnly && (
               <SideChats key={panelThreadId} parentId={panelThreadId} workspaceId={workspaceId} openChat={handleOpenChat} />
             )}
             {botChat && isMobile ? (
               <BotHeaderMenu
-                botId={botChat.botId}
+                bot={botChat.bot}
                 name={botChat.name}
                 threadId={currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && shareMode === 'full' ? currentThreadId : null}
                 workspaceId={workspaceId}
                 tracking={!isHome && workspaceId ? { workspaceId, readOnly: colleagueWs.isColleague } : null} // DALTON-HOOK(coverage-tracking)
+                side={groupChat ? 'work' : 'chat'}
               />
             ) : (
               <>
-                {botChat && <BotSettingsButton botId={botChat.botId} />}
+                {botChat && <BotSettingsButton bot={botChat.bot} />}
                 {/* DALTON-HOOK(company-knowledge): a thread started in a colleague's workspace offers its two owners the KB publish row only */}
-                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && shareMode !== 'none' && (
+                {currentThreadId && currentThreadId !== '__default__' && !isThreadReadOnly && !readOnly && mayShareBotChat(botChat) && shareMode !== 'none' && (
                   <ShareButton threadId={currentThreadId} initialIsShared={threadIsShared} workspaceId={workspaceId} botConversation={!!botChat} knowledgeOnly={shareMode === 'knowledge'} />
                 )}
               </>
@@ -2226,7 +2249,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               <MessageSelectionQuote
                 key={`${threadId}:${activeAgentId}:${isActive}`}
                 surfaceRef={msgAreaRef}
-                active={!!isActive && activeAgentId === 'main' && !isThreadReadOnly}
+                active={!!isActive && activeAgentId === 'main' && !isThreadReadOnly && !readOnly}
                 agentName={agentName}
                 onAddContext={handleAddContext}
               />
@@ -2299,7 +2322,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               holding={heldBeforeWork}
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
-                              emptyState={botChat && <BotChatEmpty name={botChat.name} description={botChat.bot?.description} />}
+                              // Nothing to say hello in: its record may load with no turns.
+                              emptyState={botChat && <BotChatEmpty name={readOnly ? '' : botChat.name} description={botChat.bot?.description} />}
                               onCountedRows={setCountedRows}
                               openWork={openWork}
                             />
@@ -2444,6 +2468,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 {/* DALTON-HOOK(workspace-sharing-settings): replace composer only when workspace access is lost */}
                 {colleagueWs.accessLost ? (
                   <UnavailableWorkspaceComposer />
+                ) : activeAgentId === 'main' && groupChat ? (
+                  <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
+                    <GroupChatWorkFoot chat={groupChat} />
+                  </ComposerGround>
                 ) : activeAgentId === 'main' ? (
                   <>
                     {/* Only rows with a surface of their own sit here: the
@@ -2503,6 +2531,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           tuning={threadTuning.tuning}
                           onPickReasoningEffort={threadTuning.setReasoningEffort}
                           onPickFastMode={threadTuning.setFastMode}
+                          modelHidden={!!sharedBot}
                           selectedWorkspaceId={workspaceId}
                           inHome={isHome}
                           header={tray.strip}
@@ -2520,6 +2549,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           threadId={panelThreadId ?? null}
                           tokenUsage={tokenUsage}
                           running={isLoading}
+                          note={sharedBot && botChat ? <SharedBotChatNote workspace={sharedBot.workspace_name} /> : undefined}
                         />
                       )}
                     </ComposerGround>
@@ -2534,7 +2564,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   <SubagentStatusBar
                     agent={activeAgent}
                     model={activeAgent.model}
-                    onSendInstruction={handleSubagentInstruction}
+                    onSendInstruction={instructSubagent}
                   />
                 ) : null}
               </div>
@@ -2554,9 +2584,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         >
           <Suspense fallback={null}>
             <DetailPanel
+              key={detailToolCall?.toolCall?.id}
               toolCallProcess={detailToolCall}
               onOpenFile={handleOpenFileFromChat}
               onOpenSubagentTask={handleOpenSubagentTask}
+              active={isActive}
             />
           </Suspense>
         </MobileBottomSheet>
@@ -2631,7 +2663,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
                   onFileArtifact={handleFileArtifact}
-                  onAddContext={!isThreadReadOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
+                  onAddContext={!isThreadReadOnly && !readOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
                   // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
                   threadReadOnly={isThreadReadOnly}
                   readOnly={filePanelAccess.readOnly}
@@ -2715,7 +2747,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
                       onFileArtifact={handleFileArtifact}
-                      onAddContext={!isThreadReadOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
+                      onAddContext={!isThreadReadOnly && !readOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
                       // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
                       threadReadOnly={isThreadReadOnly}
                       readOnly={filePanelAccess.readOnly}

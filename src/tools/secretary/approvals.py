@@ -13,6 +13,7 @@ import re
 from typing import Annotated, Any
 
 from langchain.agents.middleware.types import PrivateStateAttr
+from langgraph.config import get_config
 from typing_extensions import NotRequired
 
 from harness.agent.middleware.preapproval import (
@@ -21,6 +22,7 @@ from harness.agent.middleware.preapproval import (
     preapproved,  # noqa: F401
 )
 from harness.agent.pending_calls import runnable_calls
+from src.server.contracts.group_chat import teammate_call
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 
 logger = logging.getLogger(__name__)
@@ -753,7 +755,9 @@ class StandingApprovalMiddleware(PreapprovalMiddleware):
         }
         if not wanted and not archive_calls and not watchlist_calls and not company_task_calls:
             return None
-        granted = await _granted(self._user_id) if wanted else set()
+        # A teammate's call to the user's bot runs as the user, but the user
+        # approved in advance only their own agents' hand-offs.
+        granted = await _granted(self._user_id) if wanted and not teammate_call(_run_config()) else set()
         # DALTON-HOOK(workspace-duplicate-guard): the duplicate check reads the proposed call
         by_id = {call["id"]: call for call in calls}
         existing_snapshots = state.get("approval_snapshots")
@@ -836,3 +840,10 @@ def approval_snapshot(
     snap = snapshots.get(tool_call_id)
     return dict(snap) if isinstance(snap, dict) else None
 # --- DALTON-HOOK(cos-settings-tools): end ---
+
+def _run_config() -> dict[str, Any]:
+    """The config of the run this is called in; empty outside one."""
+    try:
+        return get_config()
+    except RuntimeError:
+        return {}

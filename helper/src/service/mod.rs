@@ -59,6 +59,9 @@ pub async fn run(dir: &Path) -> Result<()> {
     // Before anything else, while a shell that started it may still be its
     // parent.
     supervision::record();
+    // While the app's bundle is still where this process was started from.
+    #[cfg(target_os = "macos")]
+    crate::tls::keep_policy_past_a_move();
     folder::prepare(dir)?;
     let facts = marker::begin(dir)?;
     marker::on_panic(dir.to_path_buf());
@@ -522,7 +525,9 @@ mod tests {
         let held = service.held.as_ref().unwrap();
         assert!(held.live.is_none(), "it still holds the removed tunnel");
         drop(service);
-        // What the first run said before it was removed.
+        // What the first run said before it was removed: all of it is in once
+        // the gateway has seen that login's control channel end.
+        tokio::time::timeout(Duration::from_secs(10), fake.closed.recv()).await?;
         while fake.seen.try_recv().is_ok() {}
 
         let mut service = start();

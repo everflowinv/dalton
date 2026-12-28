@@ -97,9 +97,6 @@ vi.mock('@/api/oauth', async (importOriginal) => {
         expires_at: null,
         needs_reauth_at: null,
         last_error_code: null,
-        can_sign_in: true,
-        ends_on: null,
-        lifecycle: 'active',
         ...override,
       } satisfies OAuthStatus;
     }),

@@ -6310,6 +6310,11 @@ class TestStep4cPrimeOwnerGating:
         # Redaction & server-only sandbox isolation still cover the secret even while paused.
         dc_snapshot.set_active_snapshot(dc_snapshot.build_snapshot(3, fake_db.rows))
         assert ("DALTON_EMBEDDING_API_KEY", emb_secret) in dc_snapshot.active_deployment_secret_values()
+        from src.server.utils.secret_redactor import get_redactor
+
+        # A running command's output is read in pieces, which may cut the secret.
+        for piece in (f"key={emb_secret} done", f"key={emb_secret[:-2]}"):
+            assert emb_secret[:-2] not in get_redactor().redact_excerpt(piece, {})
         assert "DALTON_EMBEDDING_API_KEY" in dc_catalog.DEPLOYMENT_SECRET_ENV_NAMES
         assert dalton_settings.is_server_only_credential_env_name("DALTON_EMBEDDING_API_KEY")
 

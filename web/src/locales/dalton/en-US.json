@@ -1,4 +1,37 @@
 {
+  "claudeOAuth": {
+    "start": "Continue",
+    "starting": "Preparing sign-in",
+    "stepOpen": "Open claude.ai and approve",
+    "stepPaste": "Copy the code Claude shows and paste it below. A correct code connects by itself.",
+    "pasteLabel": "Code from claude.ai",
+    "pastePlaceholder": "code#state",
+    "pasteBarePage": "That's the address of Claude's page, not the code. Copy the code shown on the page.",
+    "pasteCodeOnly": "This looks cut short. Copy the whole code, including the part after #.",
+    "pasteUnknown": "That doesn't look like the code from Claude's page.",
+    "submit": "Connect",
+    "connecting": "Connecting",
+    "openAgain": "Open claude.ai again",
+    "restart": "Start again",
+    "failNext": "Start again to get a new code.",
+    "failNextTransient": "This is usually brief. Try again in a moment.",
+    "fail": {
+      "invalid_callback_input": "That doesn't look like the code from Claude's page. Paste the whole code.",
+      "state_mismatch": "That code belongs to a different sign-in.",
+      "no_pending_flow": "This sign-in expired or was already used.",
+      "exchange_failed": "Claude didn't accept the code.",
+      "upstream_unavailable": "Claude couldn't be reached. Send the code again.",
+      "save_failed": "Your account couldn't be saved.",
+      "redis_unavailable": "Connecting accounts isn't available right now. Send the code again in a moment.",
+      "unavailable": "Signing in with Claude isn't available for this account.",
+      "unknown": "Something went wrong while connecting."
+    },
+    "signInLabel": "Sign in on claude.ai",
+    "open": "Open claude.ai",
+    "expiresIn": "Sign-in link expires in {{time}}",
+    "stepConnect": "Connecting your plan",
+    "paste": "Paste"
+  },
   "common": {
     "close": "Close",
     "confirm": "Confirm",

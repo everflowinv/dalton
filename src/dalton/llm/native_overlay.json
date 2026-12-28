@@ -1083,6 +1083,172 @@
         "write": "parameters.output_config.effort"
       }
     },
+    "claude-fable-5-2-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-fable-5-2",
+      "provider": "claude-oauth",
+      "display_name": "Claude Fable 5.2",
+      "visible": true,
+      "speed": 3,
+      "intelligence": 5,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "high",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-opus-5-6-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-opus-5-6",
+      "provider": "claude-oauth",
+      "display_name": "Claude Opus 5.6",
+      "visible": true,
+      "speed": 3,
+      "intelligence": 5,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04",
+        "thinking-token-count-2026-05-13"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      },
+      "plain_language": 4
+    },
+    "claude-sonnet-5-6-oauth": {
+      "prompt_guidance": "lean",
+      "model_id": "claude-sonnet-5-6",
+      "provider": "claude-oauth",
+      "display_name": "Claude Sonnet 5.6",
+      "visible": true,
+      "speed": 4,
+      "intelligence": 5,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04",
+        "thinking-token-count-2026-05-13"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
+    "claude-haiku-5-5-oauth": {
+      "model_id": "claude-haiku-5-5",
+      "provider": "claude-oauth",
+      "display_name": "Claude Haiku 5.5",
+      "visible": true,
+      "speed": 5,
+      "intelligence": 2,
+      "context": 1000000,
+      "compaction_profile": "expansive",
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "parameters": {
+        "max_tokens": 128000,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized",
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          }
+        }
+      },
+      "additional_betas": [
+        "thinking-binding-controls-2026-08-01",
+        "compact-2026-09-04"
+      ],
+      "reasoning": {
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default": "medium",
+        "write": "parameters.output_config.effort"
+      }
+    },
     "claude-opus-5-5-oauth": {
       "prompt_guidance": "lean",
       "model_id": "claude-opus-5-5",
@@ -1238,11 +1404,6 @@
         "default": "high"
       }
     },
-    "claude-fable-5-2-oauth": {
-      "reasoning": {
-        "default": "high"
-      }
-    },
     "gemini-4-carbon": {
       "display_name": "Gemini Carbon",
       "compaction_profile": "expansive",
@@ -1268,9 +1429,6 @@
       "plain_language": 3
     },
     "claude-opus-5-6": {
-      "plain_language": 4
-    },
-    "claude-opus-5-6-oauth": {
       "plain_language": 4
     },
     "claude-opus-5-6-code": {
@@ -1343,7 +1501,22 @@
         "display_name": "xAI (Grok)"
       }
     },
-    "provider_variants": {},
+    "provider_variants": {
+      "anthropic": {
+        "claude-oauth": {
+          "base_url": "https://api.anthropic.com",
+          "env_key": null,
+          "access_type": "oauth",
+          "display_name": "Claude",
+          "default_headers": {
+            "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
+            "user-agent": "claude-cli/2.1.77",
+            "x-app": "cli"
+          },
+          "operator_channel": "system"
+        }
+      }
+    },
     "models": {
       "gemini": [
         {

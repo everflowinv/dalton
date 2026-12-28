@@ -430,8 +430,8 @@ _OWN: dict[str, FeatureSpec] = {
     ),
     # Each user opts in. For one who has, a completed turn arms its thread's
     # summary while the thread is idle on a warm cache
-    # (``services.idle_compaction``), on routes whose cache entries live an
-    # hour only, Claude Code's among them, whose CLI compacts the session;
+    # (``services.idle_compaction``), only where cache entries live an hour,
+    # which today is Claude Code, whose CLI compacts the session;
     # "Summarize long threads after a break" (``Tuning.cold_compaction``)
     # turned off still keeps it from summarizing.
     "idle_compaction": FeatureSpec(
@@ -442,15 +442,15 @@ _OWN: dict[str, FeatureSpec] = {
             "hour-long prompt cache expires, so the next message neither waits "
             "for a summary nor sends the whole conversation again. Applies "
             "where the cache lasts an hour: Claude Code mode, and the Claude "
-            "sign-in (legacy)."
+            "sign-in."  # DALTON-HOOK(claude-oauth): the sign-in stays here
         ),
         enabled=True,
         gate=FeatureGate.OPT_IN,
         category=FeatureCategory.LONG_THREADS,
         guide=FeatureGuide(
             on_if=(
-                "you use Claude Code mode or the Claude sign-in and come back to "
-                "long threads after a break."
+                "you use Claude Code mode and come back to long threads "
+                "after a break."
             ),
             off_if=(
                 "you often leave long threads for good: the summary runs whether "
@@ -481,22 +481,6 @@ _OWN: dict[str, FeatureSpec] = {
         enabled=True,
         gate=FeatureGate.NONE,
         home="model_access",
-    ),
-    # Who may start a new Claude sign-in (the ``claude-oauth`` provider),
-    # which Claude Code replaces: only the users migration 121 granted it to,
-    # every one with a Claude sign-in stored, who keep reconnecting it. A
-    # sign-in already stored keeps working either way. A deployment still
-    # offering it to everyone sets the gate to ``none``.
-    "claude_oauth": FeatureSpec(
-        key="claude_oauth",
-        label="Claude sign-in (legacy)",
-        description=(
-            "Uses a Claude Pro or Max plan through a sign-in to your Claude "
-            "account, with {product} calling Claude directly. Claude Code mode "
-            "replaces it."
-        ),
-        enabled=True,
-        gate=FeatureGate.GRANT,
     ),
     # Off in every deployment until one turns it on. Even then it resolves on
     # only for an account the auth service places in an organization that
@@ -596,6 +580,22 @@ _OWN: dict[str, FeatureSpec] = {
         enabled=False,
         gate=FeatureGate.NONE,
         requires=("bots", "shared_workspaces"),
+    ),
+    # Off in every deployment until one turns it on; then on for whoever has
+    # bots in shared workspaces, with nothing to choose or grant of its own.
+    # Off, every ``/workspace-bots`` route answers 404 and no workspace bot is
+    # listed or called; the bots made stay until it is on again.
+    "workspace_bots": FeatureSpec(
+        key="workspace_bots",
+        label="Workspace bots",
+        description=(
+            "Make a bot inside a shared workspace for its people: each talks to it "
+            "in a private chat of their own, anyone in the workspace calls it in "
+            "group chats, and it keeps the workspace's memory."
+        ),
+        enabled=False,
+        gate=FeatureGate.NONE,
+        requires=("shared_workspaces", "bots_in_shared_workspaces"),
     ),
 }
 

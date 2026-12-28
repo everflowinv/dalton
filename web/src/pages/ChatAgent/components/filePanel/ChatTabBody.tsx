@@ -61,7 +61,7 @@ function ChatReader({ chat, session }: { chat: Conversation; session: ChatSessio
           initialDraft={session.readDraft()}
           onDraftChange={session.saveDraft}
           // DALTON-HOOK(team-sharing): withhold instruction input in read-only mode
-          onSendInstruction={!readOnly && threadId ? (text) => sendInstruction(text, agent.id) : undefined}
+          onSendInstruction={!readOnly && threadId && sendInstruction ? (text) => sendInstruction(text, agent.id) : undefined}
         />
       </div>
     </div>

@@ -37,6 +37,10 @@ class Scope:
     #: The threads whose turns ``thread_id``, a fork, shows before its own,
     #: each with the last turn it shows of it and the newest run it saw there.
     borrowed: Sequence[tuple[str, int, int]] = ()
+    #: Whether ``thread_id`` is a workspace bot's conversation for another
+    #: workspace's group chat that ``thread_access`` has let the user into:
+    #: the thread rule opens it to nobody.
+    outside: bool = False
     #: In ``[since, until)``: threads updated, words said, files changed.
     since: datetime | None = None
     until: datetime | None = None
@@ -76,11 +80,12 @@ def _visible(scope: Scope, alias: str = "t") -> str:
 
 def listed_sql(scope: Scope) -> str:
     """The threads found by title: a group chat is found in its workspace's
-    list of them, and a side chat under its parent."""
+    list of them, a side chat under its parent, and a workspace bot's work
+    for a group chat from the message that called it."""
     from src.dalton.database.thread_handles import personal_visibility_sql  # DALTON-HOOK(personal-integrations)
     return (
-        f"NOT {_sql.group_chat('t')} AND {_sql.not_side_chat()} AND {_visible(scope)}"
-        f" AND {personal_visibility_sql('t', 'w.user_id', '%(user_id)s')}"
+        f"NOT {_sql.group_chat('t')} AND {_sql.not_side_chat()} AND t.bot_chat_id IS NULL"
+        f" AND {_visible(scope)} AND {personal_visibility_sql('t', 'w.user_id', '%(user_id)s')}"
     )
 
 
@@ -113,7 +118,9 @@ def said_in_sql(params: dict[str, Any], scope: Scope) -> str:
     A side chat is its author's alone, while its parent is still there for
     them to open it under, as the parent's own list of them has it. A group
     chat is read by whoever reaches its shared workspace
-    (``thread_posts.service.reach_chat``)."""
+    (``thread_posts.service.reach_chat``). A workspace bot's conversation for
+    a group chat is searched only inside itself: what it answered is found in
+    the chat."""
     from src.dalton.database.thread_handles import personal_visibility_sql  # DALTON-HOOK(personal-integrations)
     owned = reached_sql(params, scope)
     if scope.thread_id is not None:
@@ -123,7 +130,12 @@ def said_in_sql(params: dict[str, Any], scope: Scope) -> str:
         AND (t.metadata->'fork'->>'closed') IS DISTINCT FROM 'true'
         AND t.metadata->'fork'->>'by' = %(user_id)s AND {_visible(scope, "parent")}
         AND {personal_visibility_sql("parent", "w.user_id", "%(user_id)s")}"""
-    kinds = f"""(NOT {_sql.group_chat('t')} AND {_visible(scope)}
+    visible = _visible(scope)
+    if scope.thread_id is None:
+        visible += " AND t.bot_chat_id IS NULL"
+    elif scope.outside:
+        visible = f"({visible} OR {_sql.outside_conversation('t')})"
+    kinds = f"""(NOT {_sql.group_chat('t')} AND {visible}
         AND ({_sql.not_side_chat()} OR ({side_chat})))"""
     if scope.posts and scope.shared:
         kinds += (

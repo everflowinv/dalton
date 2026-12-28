@@ -31,7 +31,6 @@ export function AccessRow({
   limited = false,
   status,
   action,
-  notice,
   testId,
 }: AccessRowMark & {
   name: string;
@@ -50,9 +49,6 @@ export function AccessRow({
   /** None for a row with nothing to report, such as a way to connect. */
   status?: RowStatus;
   action?: React.ReactNode;
-  /** A sentence under the detail that the user should act on, such as the
-   *  day the connection stops working. */
-  notice?: React.ReactNode;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -64,7 +60,6 @@ export function AccessRow({
       </IdentityTile>
     );
   const steps = useContext(UsageTableContext);
-  const noticeLine = notice && <span className="text-xs text-pretty wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>{notice}</span>;
   const nameLine = (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"> {/* DALTON-HOOK(personal-credentials) */}
       <span className="min-w-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
@@ -86,7 +81,6 @@ export function AccessRow({
               {plan ? <UsageDetail text={detail} plan={plan} tail="bars" whole={limited} /> : detail}
             </span>
           )}
-          {noticeLine}
         </div>
         {plan && <UsageCells plan={plan} />}
         <div className={cn('ml-auto flex shrink-0 items-center gap-3', steps.tail)}>
@@ -104,7 +98,6 @@ export function AccessRow({
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5">
         {nameLine}
         {detail && <span className={detailClass} style={{ color: 'var(--color-text-tertiary)' }}>{detail}</span>}
-        {noticeLine}
       </div>
       {status ? (
         <StatusActions status={status}>

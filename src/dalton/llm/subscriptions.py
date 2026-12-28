@@ -102,6 +102,10 @@ async def _muse_not_refreshable(_refresh_token: str) -> TokenSet:
 def dalton_subscription_providers() -> list[SubscriptionProvider]:
     """The Dalton-owned OAuth lines, as registry entries."""
     from .providers.antigravity.oauth import ANTIGRAVITY_PROVIDER
+    from .providers.claude_oauth.oauth import (
+        CLAUDE_PROVIDER,
+        refresh_tokens as claude_refresh_tokens,
+    )
     from .providers.muse.oauth import MUSE_PROVIDER
     from .providers.xai_grok.oauth import (
         XAI_PROVIDER,
@@ -110,6 +114,11 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
     )
 
     return [
+        SubscriptionProvider(
+            id=CLAUDE_PROVIDER,
+            account_name="Claude",
+            refresh=claude_refresh_tokens,
+        ),
         SubscriptionProvider(
             id=ANTIGRAVITY_PROVIDER,
             account_name="Google Antigravity",
@@ -130,6 +139,26 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             lock_ttl_ms=int(XAI_REFRESH_LOCK_TTL_MS),
         ),
     ]
+
+
+def merge_subscription_providers(
+    upstream_entries: dict[str, SubscriptionProvider],
+) -> dict[str, SubscriptionProvider]:
+    """Merge Dalton-owned OAuth lines while preserving ``claude-oauth`` right after ``codex-oauth``."""
+    from .providers.claude_oauth.client import CLAUDE_PROVIDER
+
+    dalton_by_id = {p.id: p for p in dalton_subscription_providers()}
+    merged: dict[str, SubscriptionProvider] = {}
+    claude_entry = dalton_by_id.pop(CLAUDE_PROVIDER, None)
+    for pid, entry in upstream_entries.items():
+        merged[pid] = entry
+        if pid == "codex-oauth" and claude_entry is not None:
+            merged[claude_entry.id] = claude_entry
+            claude_entry = None
+    if claude_entry is not None:
+        merged[claude_entry.id] = claude_entry
+    merged.update(dalton_by_id)
+    return merged
 
 
 def dalton_owner_subscription_validator(

@@ -621,12 +621,6 @@ settings:
       - kind
       - artifactId
 
-  - key: user_preferences.other_preference.claude_sign_in_notice_dismissed
-    stored_in: user_preferences.other_preference.claude_sign_in_notice_dismissed
-    web_entry: 前端公告提示条关闭状态
-    cos: excluded:前端提示条已读记录，属于界面内部状态
-    profiles: [everflow, core]
-
   - key: user_preferences.other_preference.hidden_quick_access_models
     stored_in: user_preferences.other_preference.hidden_quick_access_models
     web_entry: 设置 → 模型 → 收藏的模型（历史兼容字段）

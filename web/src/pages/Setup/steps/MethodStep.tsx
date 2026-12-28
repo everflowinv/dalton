@@ -60,6 +60,7 @@ function MethodMark({ method }: { method: Method }) {
   if (method === 'oauth') {
     return (
       <span className="flex shrink-0 gap-1">
+        {/* DALTON-HOOK(dalton-setup): Claude Code is not offered here */}
         {SUBSCRIPTIONS.map((s) => <BrandMark key={s.provider} name={s.provider} art={llmProviderArt(s.provider)} size="xs" />)}
       </span>
     );

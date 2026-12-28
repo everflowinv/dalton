@@ -544,7 +544,7 @@ _MIX_EXPLICIT_CACHE = (0.00, 0.73, 0.23, 0.04)
 # openrouter-routed model on a platform card, so no call reaches this mix
 # through that route. The set stays literal because ``src/llms`` cannot import
 # from ``harness``.
-_EXPLICIT_CACHE_PROVIDERS = frozenset({"anthropic", "claude-oauth"})
+_EXPLICIT_CACHE_PROVIDERS = frozenset({"anthropic"})
 
 # What one call bills at, per 1M tokens, on the model carrying most of our
 # traffic. A constant rather than a live lookup on that model: a vendor price
@@ -593,9 +593,12 @@ def blended_rate(
         r_in if r_write is None else r_write,
         r_out,
     )
+    # DALTON-HOOK(claude-oauth): Claude subscription bills explicit cache writes like Anthropic.
+    from src.dalton.llm.providers.claude_oauth import is_claude_oauth_provider
+
     mix = (
         _MIX_EXPLICIT_CACHE
-        if provider in _EXPLICIT_CACHE_PROVIDERS
+        if provider in _EXPLICIT_CACHE_PROVIDERS or is_claude_oauth_provider(provider)
         else _MIX_IMPLICIT_CACHE
     )
     return sum(rate * weight for rate, weight in zip(rates, mix))

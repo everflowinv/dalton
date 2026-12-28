@@ -71,7 +71,7 @@ vi.mock('@/api/oauth', async (importOriginal) => {
     ...actual,
     getOAuthStatus: (...args: unknown[]) => {
       getOAuthStatusSpy(...args);
-      return Promise.resolve({ connected: false, state: 'disconnected', can_sign_in: true });
+      return Promise.resolve({ connected: false, state: 'disconnected' });
     },
   };
 });

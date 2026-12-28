@@ -1117,18 +1117,10 @@ class TestCoreSubscriptionOAuthGate:
         async def _no_conn(_user_id: str, _provider: str, *, owner_user_id: str | None = None) -> None:
             return None
 
-        async def _flag_on(_user_id: str, _feature: str) -> bool:
-            return True
-
         monkeypatch.setattr(
             oauth_app,
             "get_oauth_connection",
             create_autospec(oauth_app.get_oauth_connection, side_effect=_no_conn),
-        )
-        monkeypatch.setattr(
-            oauth_app,
-            "user_feature_enabled",
-            create_autospec(oauth_app.user_feature_enabled, side_effect=_flag_on),
         )
 
         app = create_test_app(oauth_app.router)

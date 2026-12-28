@@ -328,6 +328,7 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
         patch.object(ch, "get_encryption_key", autospec=True, return_value="enc-key"),
         patch.object(ch, "get_db_connection", autospec=True, side_effect=_get_db_conn),
         patch.object(ch, "get_cache_client", autospec=True, return_value=fake_cache),
+        patch("src.utils.cache.redis_cache.get_cache_client", autospec=True, return_value=fake_cache),
         patch.object(ch, "record_provider_event", autospec=True, return_value=1) as event_mock,
     ):
         # Mismatched digest (0 rows updated): does not overwrite, clear cache, or record event

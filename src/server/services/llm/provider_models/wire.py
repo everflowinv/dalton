@@ -38,7 +38,6 @@ _ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com"
 _GEMINI_DEFAULT_BASE = "https://generativelanguage.googleapis.com"
 # DALTON-HOOK(llm-sdk-dispatch): Antigravity native Cloud Code endpoint default
 _ANTIGRAVITY_DEFAULT_BASE = "https://daily-cloudcode-pa.googleapis.com"
-_ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 
 # Shapes of list endpoint, one per SDK family that answers differently.
 # DALTON-HOOK(llm-sdk-dispatch): add ANTIGRAVITY native list shape
@@ -150,15 +149,13 @@ def build_list_request(
     """
     url, shape = list_url(info, list_shape(info), base_url)
     headers: dict[str, str] = {str(k): str(v) for k, v in (info.get("default_headers") or {}).items()}
-    oauth = info.get("access_type") == "oauth"
     if shape == ANTHROPIC:
         headers["anthropic-version"] = "2023-06-01"
-        if oauth:
-            headers["Authorization"] = f"Bearer {api_key}"
-            beta = [b for b in headers.get("anthropic-beta", "").split(",") if b]
-            if _ANTHROPIC_OAUTH_BETA not in beta:
-                beta.append(_ANTHROPIC_OAUTH_BETA)
-            headers["anthropic-beta"] = ",".join(beta)
+        if info.get("access_type") == "oauth":
+            # DALTON-HOOK(claude-oauth): send Bearer token and OAuth beta header when listing subscription models.
+            from src.dalton.llm.providers.claude_oauth import apply_anthropic_oauth_list_headers
+
+            apply_anthropic_oauth_list_headers(headers, api_key)
         elif api_key:
             headers["x-api-key"] = api_key
     elif shape == GEMINI:

@@ -30,7 +30,8 @@ import src.server.app.oauth as oauth_app
 import src.server.database.api_keys as api_keys_db
 import src.server.database.oauth_tokens as oauth_tokens_db
 import src.server.database.user as user_db
-import src.server.services.claude_oauth as claude_oauth_mod
+import src.dalton.app.oauth_native as oauth_native_mod
+import src.dalton.llm.providers.claude_oauth.oauth as claude_oauth_mod
 import src.server.services.codex_oauth as codex_oauth_mod
 import src.server.services.onboarding as onboarding_svc
 from src.server.app.api_keys import UpdateApiKeysRequest
@@ -1318,9 +1319,9 @@ async def test_upstream_pending_flows_keyed_by_holder(monkeypatch: pytest.Monkey
 
     # Claude's team flow key is scoped under team:{TEAM_OWNER_ID}; personal under user_id.
     with credential_route_context(owner_user_id=TEAM_OWNER_ID, scope="team"):
-        assert oauth_app_mod._claude_key(HOLDER_ID) == f"oauth:claude:team:{TEAM_OWNER_ID}"
+        assert oauth_native_mod._claude_key(HOLDER_ID) == f"oauth:claude:team:{TEAM_OWNER_ID}"
     with credential_route_context(owner_user_id=MEMBER_ID, scope="personal"):
-        assert oauth_app_mod._claude_key(MEMBER_ID) == f"oauth:claude:{MEMBER_ID}"
+        assert oauth_native_mod._claude_key(MEMBER_ID) == f"oauth:claude:{MEMBER_ID}"
 
 
 # ---------------------------------------------------------------------------

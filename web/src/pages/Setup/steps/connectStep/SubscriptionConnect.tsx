@@ -1,11 +1,11 @@
 import { useCallback, useId } from 'react';
-import { useNavigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { AntigravityConnect } from '@/components/dalton/AntigravityConnect'; // DALTON-HOOK(native-oauth-ui)
 import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { isSubscriptionProvider, subscriptionKey } from '@/api/oauth';
-import { ClaudeConnect } from '@/components/modelAccess/ClaudeConnect';
+import { ClaudeConnect } from '@/components/dalton/ClaudeConnect';
 import { useProviderConnected, type LocationState } from './shared';
 import { SetupFooter } from '../../SetupFooter';
 // DALTON-HOOK(team-credentials): a non-PM member under team sharing cannot
@@ -29,6 +29,11 @@ export function SubscriptionConnect({ state }: { state: LocationState }) {
   const done = useCallback(() => {
     connected({ method: 'oauth', list: 'oauth', provider, displayName, modelsFrom: state.modelsFrom ?? provider, justConnected: true });
   }, [connected, provider, displayName, state.modelsFrom]);
+
+  // A reload keeps the page's state, which can name a sign-in since removed.
+  if (state.provider && state.provider !== provider) {
+    return <Navigate to="/setup/provider" replace state={{ list: 'oauth', answering: state.answering }} />;
+  }
 
   return (
     <div>

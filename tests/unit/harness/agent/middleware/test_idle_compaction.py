@@ -37,11 +37,12 @@ from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
 from harness.agent.prompts import release
 from harness.config.agent import CompactionConfig
 # DALTON-HOOK(native-compaction-lines): with_ttl is what writes the hour onto the request.
-from src.llms.cache_markers import with_ttl
+from src.dalton.llm.providers.claude_oauth import with_ttl
 from src.server.services.idle_compaction import plan_firing
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    hour_cache_model,
     is_compaction_request,
     refusal,
     reply,
@@ -164,7 +165,7 @@ def _asked(model, tools=(get_data,), **settings):
     return SimpleNamespace(model=model, tools=list(tools), model_settings=settings)
 
 
-def test_the_request_digest_follows_the_tools_and_the_model_settings():
+def test_the_request_digest_follows_the_tools_the_model_settings_and_the_account():
     model = anthropic_model()
     digest = request_digest(_asked(model))
     thinking = model.model_copy(update={"thinking": {"type": "enabled", "budget_tokens": 2_048}})
@@ -173,6 +174,9 @@ def test_the_request_digest_follows_the_tools_and_the_model_settings():
     assert request_digest(_asked(model, tools=(get_data, get_more))) != digest
     assert request_digest(_asked(model, effort="low")) != digest
     assert request_digest(_asked(thinking)) != digest
+    # The same model on another credential reads none of the first one's cache.
+    paid = [model.model_copy(update={"metadata": {"billing_type": by}}) for by in ("oauth", "byok")]
+    assert request_digest(_asked(paid[0])) != request_digest(_asked(paid[1]))
 
 
 # -- the threads ---------------------------------------------------------------

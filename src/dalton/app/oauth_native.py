@@ -1,7 +1,9 @@
 """
-Dalton-owned OAuth routes for Google Antigravity, Meta Muse, and xAI Grok (P0N.2, G5.2).
+Dalton-owned OAuth routes for Claude, Google Antigravity, Meta Muse, and xAI Grok (P0N.2, G5.2).
 
 Personal routes (mounted at ``/api/v1/oauth`` via ``dalton_router`` — strictly read/write ``CurrentUserId``):
+- POST   /api/v1/oauth/claude/initiate
+- POST   /api/v1/oauth/claude/callback
 - POST   /api/v1/oauth/antigravity/initiate
 - POST   /api/v1/oauth/antigravity/poll
 - POST   /api/v1/oauth/antigravity/callback  (R6-5 manual URL paste fallback for Docker)
@@ -24,8 +26,10 @@ Team routes (mounted at ``/api/v1/dalton/team-credentials/oauth`` — writes req
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -45,6 +49,11 @@ from src.dalton.llm.providers.antigravity.oauth import (
     check_login_complete as antigravity_check_login_complete,
     start_login as antigravity_start_login,
     submit_callback_url as antigravity_submit_callback_url,
+)
+from src.dalton.llm.providers.claude_oauth.oauth import (
+    CLAUDE_PROVIDER,
+    ClaudePendingSignIn,
+    exchange_code as claude_exchange_code,
 )
 from src.dalton.llm.providers.muse.oauth import (
     MUSE_PROVIDER,
@@ -83,6 +92,11 @@ router = APIRouter(
     prefix="/api/v1/oauth",
     tags=["Dalton OAuth"],
     dependencies=[Depends(require_capability_dep(CapabilityId.NATIVE_OAUTH_SYNC))],
+)
+
+claude_router = APIRouter(
+    prefix="/api/v1/oauth",
+    tags=["Dalton OAuth"],
 )
 
 team_router = APIRouter(
@@ -910,3 +924,128 @@ async def team_xai_disconnect(admin_user_id: AdminSessionUserId):
     return await _xai_disconnect_impl(
         admin_user_id, owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
     )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Claude subscription OAuth — PKCE authorization code flow (moved from upstream)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class ClaudeCallbackRequest(BaseModel):
+    callback_input: str
+
+
+def _claude_key(user_id: str) -> str:
+    from src.server.app.oauth import _holder
+
+    return f"oauth:claude:{_holder(user_id)}"
+
+
+def pending_flow_key(key: str, user_id: str) -> str | None:
+    """Pending sign-in Redis key for Dalton-owned Claude OAuth (used by upstream disconnect)."""
+    return _claude_key(user_id) if key == "claude" else None
+
+
+async def _require_claude_sign_in(user_id: str) -> None:
+    from src.server.services.account import require_policy
+    from src.server.services.policy import OWN_SUBSCRIPTIONS
+
+    (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
+
+
+@claude_router.post("/claude/initiate")
+async def claude_initiate(user_id: CurrentUserId):
+    """Generate a PKCE pair and return the authorize URL.
+
+    The frontend opens it in a new tab; once the user authorizes, Anthropic's
+    page shows a code they paste back via POST /claude/callback.
+    """
+    from src.dalton.capabilities import require_subscription_oauth_enabled
+    from src.dalton.personal_credentials import start_route_claude_flow
+
+    require_subscription_oauth_enabled()
+    await _require_claude_sign_in(user_id)
+    flow = ClaudePendingSignIn(_claude_key(user_id))
+    started = await start_route_claude_flow(flow, user_id)
+    logger.info(f"[oauth] Claude OAuth initiated for user_id={user_id}")
+    return started
+
+
+@claude_router.post("/claude/callback")
+async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
+    """Exchange the pasted callback for tokens.
+
+    Accepts the full callback URL, ``code#state``, or ``code=X&state=Y``.
+
+    One at a time per user: the code is single-use, so a second paste of it (a
+    second tab, a resubmit after the first timed out at the client) would have
+    the provider refuse it and report a failure for a sign-in that worked. The
+    second waits instead, and answers as the first did when that one connected
+    this same sign-in.
+    """
+    from src.dalton.capabilities import require_subscription_oauth_enabled
+    from src.dalton.personal_credentials import verify_route_claude_callback
+    from src.server.services.oauth_signin import OAuthRefusal
+
+    require_subscription_oauth_enabled()
+    await _require_claude_sign_in(user_id)
+    flow = ClaudePendingSignIn(_claude_key(user_id))
+    cache = flow.cache
+    await verify_route_claude_callback(cache, user_id, body.callback_input)
+    lock_key = f"{flow.key}:callback"
+    lock_token = secrets.token_hex(16)
+    deadline = asyncio.get_running_loop().time() + _CALLBACK_WAIT_S
+    waited = False
+    while (acquired := await cache.acquire_lock(lock_key, lock_token, _CALLBACK_LOCK_TTL_MS)) is False:
+        if asyncio.get_running_loop().time() > deadline:
+            acquired = None
+            break
+        waited = True
+        await asyncio.sleep(0.2)
+    if acquired is None:
+        raise OAuthRefusal(
+            503,
+            "redis_unavailable",
+            "Connecting an account is unavailable right now. Try again shortly.",
+            retryable=True,
+        )
+    try:
+        if waited and await flow.saved(body.callback_input):
+            return {"success": True}
+        return await _claude_exchange(flow, user_id, body)
+    finally:
+        await cache.release_lock(lock_key, lock_token)
+
+
+# The exchange gets one deadline for the whole of it (httpx's timeout bounds
+# each phase only, so a slow trickle could outlast any lease); the lease
+# outlasts the deadline, and a second paste waits about as long.
+_CALLBACK_DEADLINE_S = 30
+_CALLBACK_LOCK_TTL_MS = 45_000
+_CALLBACK_WAIT_S = 40.0
+
+
+async def _claude_exchange(
+    flow: ClaudePendingSignIn, user_id: str, body: ClaudeCallbackRequest
+) -> dict:
+    from src.dalton.personal_credentials import clear_route_claude_state
+    from src.server.app.oauth import _save
+    from src.server.services.oauth_signin import exchange_failure
+
+    stored, verifier, state = await flow.read()
+    code = flow.code(body.callback_input, state)
+
+    try:
+        async with asyncio.timeout(_CALLBACK_DEADLINE_S):
+            tokens = await claude_exchange_code(code, state, verifier)
+    except Exception as e:
+        logger.error(f"[oauth] Claude token exchange failed for user_id={user_id}: {type(e).__name__}")
+        raise exchange_failure("Claude", e)
+
+    if not await _save(flow.cache, flow.key, stored, user_id, CLAUDE_PROVIDER, tokens):
+        raise ClaudePendingSignIn.expired()
+    await clear_route_claude_state(flow.cache, state)
+    # For a second paste of this code waiting on this one (``PendingSignIn.saved``).
+    await flow.mark_saved(state, int(_CALLBACK_WAIT_S * 2))
+    logger.info(f"[oauth] Claude connected for user_id={user_id}")
+    return {"success": True}

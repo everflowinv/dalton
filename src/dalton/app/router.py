@@ -3213,11 +3213,13 @@ def _format_removed_member_row(row: Mapping[str, Any]) -> dict[str, Any]:
 def _personal_credential_display_name(provider: str, mc: Any) -> str:
     """Name a provider the way the upstream model picker does; a provider the
     catalog lacks (a member's own gateway) keeps the id the member gave it."""
-    from src.server.services.llm.payers import _plan_name
     from src.server.services.oauth_providers import SUBSCRIPTIONS
 
-    if provider in SUBSCRIPTIONS or mc.get_provider_info(provider):
-        return _plan_name(provider, mc)
+    subscription = SUBSCRIPTIONS.get(provider)
+    if subscription is not None:
+        return subscription.account_name
+    if mc.get_provider_info(provider):
+        return mc.get_display_name(provider)
     return provider
 
 

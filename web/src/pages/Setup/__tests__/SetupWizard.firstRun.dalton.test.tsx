@@ -345,9 +345,6 @@ vi.mock('@/api/client', async (importOriginal) => {
         expires_at: null,
         needs_reauth_at: null,
         last_error_code: null,
-        can_sign_in: true,
-        ends_on: null,
-        lifecycle: 'active',
       } as T);
     }
     if (url.startsWith('/api/v1/providers/') && url.endsWith('/available-models')) {

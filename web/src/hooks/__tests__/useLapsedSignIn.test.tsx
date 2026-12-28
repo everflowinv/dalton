@@ -8,12 +8,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
 const status = vi.hoisted(() => ({ statusLoading: false, statusPending: false, statusError: false }));
+const grok = vi.hoisted(() => ({ connected: false }));
 
 vi.mock('../useConfiguredProviders', () => ({
   useConfiguredProviders: () => ({
     providers: [
       { provider: 'codex-oauth', access_type: 'oauth', state: 'needs_reauth' },
-      { provider: 'claude-oauth', access_type: 'oauth', state: 'connected' },
+      ...(grok.connected ? [{ provider: 'grok-oauth', access_type: 'oauth', state: 'connected' }] : []),
       { provider: 'openai', access_type: 'api_key', state: 'connected' },
     ],
     ...status,
@@ -35,6 +36,7 @@ import { useLapsedSignIn } from '../useLapsedSignIn';
 
 describe('useLapsedSignIn', () => {
   beforeEach(() => {
+    grok.connected = false;
     status.statusLoading = false;
     status.statusPending = false;
     status.statusError = false;
@@ -49,6 +51,12 @@ describe('useLapsedSignIn', () => {
     expect(result.current('gpt-keyed')).toBeNull();
     expect(result.current('unknown')).toBeNull();
     expect(result.current(null)).toBeNull();
+  });
+
+  it('never names a working sign-in', () => {
+    grok.connected = true;
+    const { result } = renderHook(() => useLapsedSignIn());
+    expect(result.current('grok-x')).toBeNull();
   });
 
   it.each([

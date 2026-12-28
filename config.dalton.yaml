@@ -77,13 +77,6 @@ features:
   # the operator decision that opens those surfaces.
   claude_code_runtime:
     enabled: false
-  # SYNC5 S6 (#772 #776 #781): upstream gates new Claude sign-ins by grant
-  # because Claude Code mode replaces them. Dalton keeps Claude Code off and its
-  # Claude models (Fable, Opus) run on each user's own Claude sign-in, so a new
-  # colleague must still be able to sign in: the gate stays open to everyone.
-  claude_oauth:
-    enabled: true
-    gate: none
   # SYNC10 (#831): keep upstream's built-in computer browser off by default.
   # The kill switch hides the Settings toggle, the agent's browser skill, and
   # the web Browser tab/menu, makes workspace browser-* routes return

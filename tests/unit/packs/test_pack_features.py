@@ -51,7 +51,6 @@ WITH_FINANCE = (
     "a_share_pack",
     "tradingview_chart",
     "claude_code_runtime",
-    "claude_oauth",
     "teams",
     "org_connectors",
     "org_library",
@@ -59,6 +58,7 @@ WITH_FINANCE = (
     "shared_workspaces",
     "shared_workspaces_member_context",
     "bots_in_shared_workspaces",
+    "workspace_bots",
 )
 
 

@@ -15,14 +15,19 @@ logger = logging.getLogger(__name__)
 
 NATIVE_OVERLAY_PATH = Path(__file__).resolve().parent / "native_overlay.json"
 
-# DALTON-HOOK(llm-overlay): model keys Dalton pins to its own OAuth line.
-# Upstream's manifest later grew same-named entries pointing at its
-# `grok-oauth` (api.x.ai); Dalton's SuperGrok subscription rides its own
-# `xai-oauth` provider and the CLI proxy, so for exactly these keys the
-# Dalton overlay's definition replaces the manifest's. Any other name
+# DALTON-HOOK(llm-overlay): model keys Dalton pins to its own OAuth lines.
+# Upstream's manifest either grew same-named entries pointing at its own
+# `grok-oauth` (api.x.ai) or dropped `claude-oauth` in #1167; for these keys
+# the Dalton overlay's definition replaces the manifest's. Any other name
 # collision remains an error, and the checked-in overlay has the last word on
 # the routing fields.
-PINNED_OVERLAY_MODEL_KEYS = frozenset({"grok-4.7-oauth"})
+PINNED_OVERLAY_MODEL_KEYS = frozenset({
+    "grok-4.7-oauth",
+    "claude-fable-5-2-oauth",
+    "claude-opus-5-6-oauth",
+    "claude-sonnet-5-6-oauth",
+    "claude-haiku-5-5-oauth",
+})
 
 # Checked-in factory overlay source. Dynamic team/subscription catalog entries
 # live in PostgreSQL (`dalton_team_model_catalog`).

@@ -21,8 +21,10 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.app import oauth as oauth_app
-from src.server.services import claude_oauth, codex_oauth
+from src.dalton.app import oauth_native as oauth_native_app
+from src.server.services import codex_oauth
 from src.server.services.codex_oauth import classify_device_poll
+from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.oauth_protocol import (
     DevicePoll,
     DevicePollFailed,
@@ -43,12 +45,6 @@ def _connection_locks(monkeypatch):
             yield MagicMock(name="conn")
 
     monkeypatch.setattr(oauth_app, "connection_change", change)
-
-
-@pytest.fixture(autouse=True)
-def _claude_sign_in_granted(monkeypatch):
-    """Every user here may start a Claude sign-in (the ``claude_oauth`` flag)."""
-    monkeypatch.setattr(oauth_app, "user_feature_enabled", AsyncMock(return_value=True))
 
 
 # --- Reading the device token endpoint -----------------------------------------
@@ -205,7 +201,7 @@ async def test_a_poll_redis_cannot_lock_waits_rather_than_asking_the_provider():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key, flow_key", [("codex", "oauth:device:u1"), ("claude", "oauth:claude:u1")])
+@pytest.mark.parametrize("key, flow_key", [("codex", "oauth:device:u1"), ("grok", "oauth:grok:device:u1")])
 async def test_disconnecting_ends_a_pending_sign_in_before_the_tokens(key, flow_key):
     # The pending save claims its flow before it writes, so with the flow gone
     # an approval arriving after the disconnect saves nothing.
@@ -325,10 +321,6 @@ def _flow(flow_id):
     return json.dumps({**json.loads(_pending_flow()), "flow_id": flow_id})
 
 
-def _claude_flow(state="state-1"):
-    return json.dumps({"verifier": "verifier", "state": state})
-
-
 def _restarted(first, second):
     # The poll read the first sign-in, then the user started again while it
     # waited on the provider.
@@ -427,10 +419,10 @@ async def test_claude_callback_leaves_a_restarted_sign_in_alone():
 async def _claude(cache, callback_input, exchange=None):
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch.object(claude_oauth, "exchange_code", exchange or AsyncMock()),
+        patch.object(oauth_native_app, "claude_exchange_code", exchange or AsyncMock()),
     ):
-        return await oauth_app.claude_callback(
-            user_id="u1", body=oauth_app.ClaudeCallbackRequest(callback_input=callback_input)
+        return await oauth_native_app.claude_callback(
+            user_id="u1", body=oauth_native_app.ClaudeCallbackRequest(callback_input=callback_input)
         )
 
 
@@ -478,14 +470,14 @@ async def _two_pastes(store_result):
     exchange_mock = AsyncMock(side_effect=exchange)
 
     def paste():
-        body = oauth_app.ClaudeCallbackRequest(callback_input="code#state-1")
-        return asyncio.create_task(oauth_app.claude_callback(user_id="u1", body=body))
+        body = oauth_native_app.ClaudeCallbackRequest(callback_input="code#state-1")
+        return asyncio.create_task(oauth_native_app.claude_callback(user_id="u1", body=body))
 
     # Patched once around both: patches the two tasks entered and left in
     # turn would restore each other's mocks rather than the originals.
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
-        patch.object(claude_oauth, "exchange_code", exchange_mock),
+        patch.object(oauth_native_app, "claude_exchange_code", exchange_mock),
         patch.object(oauth_app, "store_tokens", AsyncMock(side_effect=store_result)),
         patch.object(oauth_app, "connection_changed", AsyncMock()),
         # A reconnect: an earlier Claude connection is already stored.
@@ -536,7 +528,7 @@ async def test_claude_exchange_outage_is_retryable():
 async def test_a_claude_exchange_that_outlasts_its_deadline_is_retryable(monkeypatch):
     # httpx bounds each phase only; the whole exchange must end before the
     # callback's lease, or a second paste could spend the same code.
-    monkeypatch.setattr(oauth_app, "_CALLBACK_DEADLINE_S", 0.05)
+    monkeypatch.setattr(oauth_native_app, "_CALLBACK_DEADLINE_S", 0.05)
 
     async def trickle(*_):
         await asyncio.sleep(5)
@@ -552,18 +544,20 @@ async def test_redis_down_has_a_code():
     cache = _cache()
     cache.enabled = False
     with pytest.raises(HTTPException) as raised:
-        await _claude(cache, "code#state-1")
+        await _poll(cache, DevicePoll("pending"))
     assert raised.value.status_code == 503
     assert raised.value.error["code"] == "redis_unavailable"
 
 
 def test_routes_keep_the_paths_the_client_calls():
-    paths = {(m, r.path) for r in oauth_app.router.routes for m in r.methods}
+    paths = {
+        (m, r.path)
+        for r in [*oauth_app.router.routes, *oauth_native_app.claude_router.routes]
+        for m in r.methods
+    }
     assert {
         ("POST", "/api/v1/oauth/{key}/device/initiate"),
         ("POST", "/api/v1/oauth/{key}/device/poll"),
-        ("POST", "/api/v1/oauth/claude/initiate"),
-        ("POST", "/api/v1/oauth/claude/callback"),
         ("GET", "/api/v1/oauth/{key}/status"),
         ("DELETE", "/api/v1/oauth/{key}"),
     } <= paths
@@ -577,6 +571,9 @@ def test_routes_keep_the_paths_the_client_calls():
     assert {oauth_app._subscription(k) for k in ("codex", "claude", "grok")} == {
         "codex-oauth", "claude-oauth", "grok-oauth",
     }
-    with pytest.raises(HTTPException) as raised:
-        oauth_app._subscription("gemini")
-    assert raised.value.status_code == 404
+    assert {flow.provider for flow in oauth_app._DEVICE_FLOWS.values()} == set(SUBSCRIPTIONS)
+    # The Claude sign-in is retired: a page still open on it finds no route.
+    for gone in ("claude", "gemini"):
+        with pytest.raises(HTTPException) as raised:
+            oauth_app._device_flow(gone)
+        assert raised.value.status_code == 404

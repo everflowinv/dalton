@@ -47,8 +47,9 @@ def test_native_overlay_does_not_collide_with_upstream():
     # added; gemini-3.8-flash-{low,medium,high}-oauth, gemini-3-flash-oauth, grok-4.3-oauth,
     # gemini-4-argon-{low,medium,high}-oauth, and gpt-oss-120b-medium-oauth removed;
     # glm-5.4-plan, glm-5.4, gemini-helium, gemini-helium-{low,medium,high,xhigh}-oauth,
-    # and claude-{opus,sonnet}-5-5{,-oauth,-code} kept after upstream retired them (36 + 6 = 42).
-    assert len(native_models) == 42
+    # and claude-{opus,sonnet}-5-5{,-oauth,-code} kept after upstream retired them;
+    # 4 claude-*-oauth subscription models added ahead of upstream #1167 (42 + 4 = 46).
+    assert len(native_models) == 46
     overlap = set(native_models) & set(upstream_models)
     # The Grok subscription keys are Dalton's pinned routes: upstream grew
     # same-named entries on its own grok-oauth (api.x.ai) line, and the
@@ -101,7 +102,8 @@ def test_grok_pin_enforced_over_hostile_entries():
     }
     apply_model_overlay(llm_config, {})
     for key in PINNED_OVERLAY_MODEL_KEYS:
-        assert llm_config[key].get("provider") == "xai-oauth", f"{key} was repointed"
+        expected_provider = "xai-oauth" if key == "grok-4.7-oauth" else "claude-oauth"
+        assert llm_config[key].get("provider") == expected_provider, f"{key} was repointed"
     assert "grok-4.3-oauth" not in llm_config
 
 

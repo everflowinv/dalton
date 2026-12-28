@@ -229,13 +229,17 @@
     "mention": {
       "noMatching": "无匹配文件",
       "noFiles": "暂无可用文件",
-      "onlyOwner": "只有 {{owner}} 能调用 {{name}}",
-      "onePerMessage": "每条消息只能调用一个 Bot",
+      "ownerNotLetting": "它的主人没有允许别人调用",
+      "ruleNotLetting": {
+        "organization": "你的组织不允许这样做",
+        "deployment": "此部署不允许这样做"
+      },
+      "callsFull": "每条消息最多调用 {{max}} 个 Bot",
       "inThisChat": "此群聊中",
       "otherBots": "你的其他 Bot",
       "joinsOnSend": "发送时加入",
       "keepTyping_other": "继续输入，从你的 {{count}} 个 Bot 中查找",
-      "joinsNote": "发送后，{{name}} 会加入此群聊。",
+      "joinsNote_other": "发送后，{{name}} 会加入此群聊。",
       "noBots": "没有这个名字的 Bot"
     },
     "widgetContext": {
@@ -269,7 +273,17 @@
       "checkMac": "请唤醒你的 Mac，确认它已联网，然后重试。",
       "checkNamed": "请确认 {{name}} 已开机并联网，然后重试。",
       "check": "请确认这台电脑已开机并联网，然后重试。",
-      "checkService": "负责连接电脑的服务暂时没有响应，请稍后重试。"
+      "checkService": "负责连接电脑的服务暂时没有响应，请稍后重试。",
+      "sinceMac": "你的 Mac 从 {{time}} 起一直离线",
+      "sinceNamed": "{{name}} 从 {{time}} 起一直离线",
+      "backMac": "你的 Mac 已重新连接",
+      "backNamed": "{{name}} 已重新连接",
+      "backDetail": "重新发送消息即可继续。",
+      "sendAgain": "重新发送",
+      "elsewhereMac": "你的 Mac 已连接到另一个账号",
+      "elsewhereNamed": "{{name}} 已连接到另一个账号",
+      "elsewhereDetail": "重新连接后才能在这里使用。",
+      "openDetails": "查看详情"
     },
     "autoRetryExhausted": "多次尝试后回复仍未完成，请稍后重试。",
     "forkStaleEdit": "此对话已在别处更改，现已刷新。你编辑的消息已保留，可以重新发送。",
@@ -516,7 +530,8 @@
         "loop_limit": "来回消息过多",
         "report_back_cap_thread": "此处待回报的任务过多",
         "report_back_cap_user": "待回报的任务过多",
-        "failed": "保存失败"
+        "failed": "保存失败",
+        "teammate_call": "是队友的请求"
       },
       "open": "打开",
       "openConversation": "打开对话"

@@ -111,10 +111,10 @@ def test_merged_catalogue_registers_both_routes_without_touching_upstream():
     assert OAUTH in raw_models
     upstream_ids = [item["id"] for item in raw_providers["models"]["anthropic"]]
     assert MODEL_ID in upstream_ids
-    # Downstream overlay must not duplicate upstream #751 Fable 5.2 definitions.
+    # Downstream overlay keeps API out of overlay and owns the retained claude-oauth route.
     overlay_models = raw_overlay.get("models") or {}
     assert API not in overlay_models
-    assert OAUTH not in overlay_models
+    assert OAUTH in overlay_models
     overlay_anthropic = ((raw_overlay.get("providers") or {}).get("models") or {}).get("anthropic") or []
     assert MODEL_ID not in [item["id"] for item in overlay_anthropic]
 
