@@ -60,6 +60,14 @@ def test_a_northbound_question_says_the_answer_is_southbound(adapter, monkeypatc
     assert "2024-08-19" in adapter.run_ask_akshare("北向持股")["summary"]
 
 
+def test_half_an_answer_names_the_half_that_failed(adapter, monkeypatch: pytest.MonkeyPatch) -> None:
+    _answer(monkeypatch, "stock_repurchase_em", pd.DataFrame({"股票代码": ["600519"]}))
+    _answer(monkeypatch, "stock_fhps_detail_em", pd.DataFrame()).side_effect = RuntimeError("HTTP 403")
+    out = adapter.run_ask_akshare("600519回购以及分红")
+    assert [r["module"] for r in out["results"]] == ["repurchase"]
+    assert [f["module"] for f in out["failed_intents"]] == ["fhps_detail"]
+
+
 def test_a_board_list_is_not_cut_to_the_company_the_board_shares_a_name_with(
     adapter, monkeypatch: pytest.MonkeyPatch
 ) -> None:

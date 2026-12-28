@@ -1216,7 +1216,7 @@ def run_ask_akshare(question: str, max_rows: int = 50):
                 })
             except Exception as e:
                 failed.append({"module": entry["id"], "error_code": classify_financial_error(str(e))[0]})
-        if len(results) >= 2:
+        if results and len(results) + len(failed) >= 2:
             summaries = [f"[{r['module']}] {r['description']} ({len(r['rows'])}行)" for r in results]
             return {
                 "ok": True, "mode": "combo", "backend": "akshare", "question": question,
