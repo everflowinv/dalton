@@ -139,7 +139,7 @@ function SharedCommentComposer({ value, onChange, placeholder, onSubmit, mode, r
       noteOnly={!canAsk}
       noteLabel={t('pageViewer:comments.comment')}
       onSubmit={async (route) => {
-        const call: SharedCommentCall = { text: value.trim(), bot: null, canAsk, askAgent: canAsk && route === 'send' };
+        const call: SharedCommentCall = { text: value.trim(), bots: [], canAsk, askAgent: canAsk && route === 'send' };
         try {
           await onSubmit(call);
         } catch (err) {

@@ -18,6 +18,7 @@ from tests.unit.server.app.test_oauth_connect_flow import (  # noqa: F401 - _con
     _connection_locks,
     _restarted,
 )
+from tests.unit.server.test_policy_own_access import DENY_ALL_OWN, _client, standing_under
 
 def _claude_flow(state="state-1"):
     return json.dumps({"verifier": "verifier", "state": state})
@@ -157,3 +158,12 @@ async def test_a_claude_exchange_that_outlasts_its_deadline_is_retryable(monkeyp
         await _claude(_cache(_claude_flow()), "code#state-1", AsyncMock(side_effect=trickle))
     assert raised.value.error["code"] == "upstream_unavailable"
     assert raised.value.error["retryable"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_policy_against_own_sign_ins_refuses_the_claude_one():
+    with standing_under(DENY_ALL_OWN):
+        async with await _client(oauth_native_app.router) as c:
+            claude = await c.post("/api/v1/oauth/claude/initiate")
+    assert claude.status_code == 403
+    assert claude.json()["detail"]["rule"] == "own_model_access.subscriptions"

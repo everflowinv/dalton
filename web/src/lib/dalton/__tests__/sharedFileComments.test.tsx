@@ -694,7 +694,7 @@ describe('SharedFileCommentsShell', () => {
       .mockImplementationOnce(() => new Promise((res) => { resolveSecond = res; }))
       .mockResolvedValueOnce({ data: makeComment({ comment_id: 'c-2', number: 2 }) });
 
-    const callsHolder: { current: { create: (at: { path: string; anchor: { kind: 'text'; quote: string } }, call: { text: string; bot: null }) => Promise<unknown> } | null } = { current: null };
+    const callsHolder: { current: { create: (at: { path: string; anchor: { kind: 'text'; quote: string } }, call: { text: string; bots: [] }) => Promise<unknown> } | null } = { current: null };
     function CaptureCalls() {
       const store = useProvidedCommentStore()!;
       const sending = store.useSending({
@@ -718,11 +718,11 @@ describe('SharedFileCommentsShell', () => {
     );
     await waitFor(() => expect(commentGetCalls()).toHaveLength(1));
 
-    const p1 = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'First', bot: null });
+    const p1 = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'First', bots: [] });
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
     const trackerFirstKey = mockApi.post.mock.calls[0][1].request_key;
 
-    const p2 = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'Second', bot: null });
+    const p2 = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'Second', bots: [] });
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
     const secondKey = mockApi.post.mock.calls[1][1].request_key;
     expect(secondKey).not.toBe(trackerFirstKey);
@@ -754,7 +754,7 @@ describe('SharedFileCommentsShell', () => {
     });
     mockApi.post.mockImplementationOnce(() => new Promise((res) => { resolveWrite = res; }));
 
-    const callsHolder: { current: { create: (at: { path: string; anchor: { kind: 'text'; quote: string } }, call: { text: string; bot: null }) => Promise<unknown> } | null } = { current: null };
+    const callsHolder: { current: { create: (at: { path: string; anchor: { kind: 'text'; quote: string } }, call: { text: string; bots: [] }) => Promise<unknown> } | null } = { current: null };
     const seenProps: { hasTools: boolean; hasComments: boolean }[] = [];
 
     function Harness() {
@@ -784,7 +784,7 @@ describe('SharedFileCommentsShell', () => {
 
     await waitFor(() => expect(commentGetCalls()).toHaveLength(1));
     // Start a write while still permitted.
-    const writePromise = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'Late', bot: null });
+    const writePromise = callsHolder.current!.create({ path: 'report.html', anchor: { kind: 'text', quote: 'margin' } }, { text: 'Late', bots: [] });
     await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
 
     // Next list read gets 403.

@@ -86,7 +86,9 @@
 {% include 'components/output_guidelines.md.j2' %}
 </output_guidelines>
 {# DALTON-HOOK(html-md-canonical): static, so an empty user profile still carries the Markdown rule. #}
+{% if not reads_only | default(false) %}
 {% include 'components/dalton_deliverable.md.j2' %}
+{% endif %}
 {# DALTON-HOOK(research-writing) #}
 {% if research_writing_enabled | default(false) and finance_profile_active | default(true) %}
 

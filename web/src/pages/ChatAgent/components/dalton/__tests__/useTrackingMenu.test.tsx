@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { BotHeaderMenu } from '../../bots/BotChatHeader';
-import { botsClient } from '../../bots/__tests__/fixtures';
+import { botsClient, makeBot } from '../../bots/__tests__/fixtures';
 
 vi.mock('../WorkspaceTrackingToggle', async () => {
   const { DropdownMenuItem } = await import('@/components/ui/dropdown-menu');
@@ -19,11 +19,13 @@ vi.mock('../WorkspaceTrackingToggle', async () => {
   };
 });
 
+const bot = makeBot({ name: 'Max' });
+
 function renderMenu(tracking: { workspaceId: string; readOnly: boolean } | null) {
   return render(
-    <QueryClientProvider client={botsClient({ bots: [] })}>
+    <QueryClientProvider client={botsClient({ bots: [bot] })}>
       <MemoryRouter>
-        <BotHeaderMenu botId="b1" name="Max" threadId={null} workspaceId="ws-1" tracking={tracking} />
+        <BotHeaderMenu bot={bot} name="Max" threadId={null} workspaceId="ws-1" tracking={tracking} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

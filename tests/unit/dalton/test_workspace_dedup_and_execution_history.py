@@ -2058,6 +2058,9 @@ def _build_sqlite_execution_history_db(
             created_at TEXT,
             bot_id TEXT,
             bot_role TEXT,
+            bot_member_id TEXT,
+            bot_chat_id TEXT,
+            workspace_shared_at TEXT,
             group_chat INTEGER NOT NULL DEFAULT 0,
             has_personal_integration_data INTEGER NOT NULL DEFAULT 0
         );
@@ -2126,7 +2129,7 @@ def _sqlite_async_wrapper(sq: sqlite3.Connection):
     async def _execute(sql: str, params=()):
         nonlocal last_rows
         executed_sql.append(sql)
-        sqlite_sql = sql.replace("::uuid", "").replace("%s", "?")
+        sqlite_sql = sql.replace("::uuid", "").replace("::text", "").replace("%s", "?")
         sq_cur = sq.execute(sqlite_sql, tuple(params) if params is not None else ())
         rows = []
         for row in sq_cur.fetchall():

@@ -200,7 +200,8 @@ async def test_a_poll_redis_cannot_lock_waits_rather_than_asking_the_provider():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key, flow_key", [("codex", "oauth:device:u1"), ("grok", "oauth:grok:device:u1")])
+# DALTON-HOOK(xai-oauth): no grok case, its device sign-in is not offered here.
+@pytest.mark.parametrize("key, flow_key", [("codex", "oauth:device:u1")])
 async def test_disconnecting_ends_a_pending_sign_in_before_the_tokens(key, flow_key):
     # The pending save claims its flow before it writes, so with the flow gone
     # an approval arriving after the disconnect saves nothing.

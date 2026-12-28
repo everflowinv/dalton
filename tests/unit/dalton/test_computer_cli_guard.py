@@ -40,6 +40,7 @@ from src.server.services.subagent_run_coordinator import (
     SubagentRunCoordinator,
     TaskRunRejected,
 )
+from tests.unit.server.thread_rows import thread_row
 
 COMP_ID = "c0ffee00-0000-4000-8000-000000000011"
 WS_ID = "11111111-1111-4111-8111-111111111111"
@@ -354,7 +355,8 @@ async def test_computer_has_active_cross_user_run_checks_command_runs(monkeypatc
 async def test_restart_resume_uses_run_user_id_for_post_graph_colleague_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     state = {
         "user_id": OWNER,
-        "run_user_id": COLLEAGUE,
+        "sender_id": COLLEAGUE,
+        "cancel_requested_at": None,
         "workspace_id": WS_ID,
         "no_turn": False,
         "latest_run_id": RUN_ID,
@@ -838,7 +840,7 @@ async def test_should_quote_side_chat_attachment_for_cross_user_and_private(
 
     meta_mock = create_autospec(
         threads_read.get_thread_auth_meta,
-        return_value={"has_personal_integration_data": False},
+        return_value=thread_row(**{"has_personal_integration_data": False}),
     )
     monkeypatch.setattr(threads_read, "get_thread_auth_meta", meta_mock)
 

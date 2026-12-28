@@ -103,11 +103,12 @@ async def _authorize_foreign_thread_write(
     user_id: str,
     thread_meta: dict[str, Any],
 ) -> Access:
-    """Authorize writing/retrying an existing thread whose recorded owner differs from caller."""
+    """Authorize sending into an existing thread whose recorded owner differs from caller."""
     owner_id = thread_meta["user_id"]
     if is_holder(owner_id):
-        # A shared workspace's member sends into any of its threads, except group chats.
-        return await turn_access(thread_id, user_id, meta=thread_meta)
+        # A shared workspace's member sends into any of its threads they
+        # reach; a call's delivery is sent as its caller.
+        return await thread_access(thread_id, user_id, meta=thread_meta)
     from src.dalton.sharing_hooks import authorize_foreign_thread_write  # DALTON-HOOK(colleague-dispatch)
     return await authorize_foreign_thread_write(thread_id, user_id, thread_meta)  # DALTON-HOOK(colleague-dispatch)
 
@@ -2419,7 +2420,7 @@ async def retry_thread(
         if thread_meta is None:
             raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
         owner_id = thread_meta.get("user_id")
-        if owner_id is not None and owner_id != auth.user_id:
+        if owner_id is not None and owner_id != auth.user_id and not is_holder(owner_id):
             access = await _authorize_foreign_thread_write(
                 thread_id, auth.user_id, thread_meta
             )

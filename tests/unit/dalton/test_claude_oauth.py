@@ -193,7 +193,7 @@ async def test_claude_pending_sign_in_start_uses_subscription_url_without_args()
     fake_cache.enabled = True
     fake_cache.client = fake_redis
 
-    with patch("src.server.services.oauth_signin.require_cache", return_value=fake_cache):
+    with patch("src.server.services.claude_code.setup_token.require_cache", return_value=fake_cache):
         flow = ClaudePendingSignIn("oauth:claude:u1")
         started = await flow.start()
 
@@ -219,10 +219,9 @@ def test_claude_oauth_models_and_provider_resolve_from_overlay_alone(monkeypatch
         (REPO_ROOT / "src/llms/manifest/providers.json").read_text(encoding="utf-8")
     )
 
-    # Strip the 4 models and claude-oauth variant as upstream #1167 does.
-    stripped_models = {k: v for k, v in upstream_models.items() if k not in CLAUDE_OAUTH_MODELS}
-    stripped_providers = copy.deepcopy(upstream_providers)
-    stripped_providers["provider_config"]["anthropic"]["variants"].pop("claude-oauth", None)
+    # Upstream dropped these in #1167, so the overlay is their only source.
+    assert not set(CLAUDE_OAUTH_MODELS) & set(upstream_models)
+    assert "claude-oauth" not in upstream_providers["provider_config"]["anthropic"].get("variants", {})
 
     overlay = load_overlay_data(NATIVE_OVERLAY_PATH)
     assert overlay is not None
@@ -232,13 +231,13 @@ def test_claude_oauth_models_and_provider_resolve_from_overlay_alone(monkeypatch
     assert "claude-fable-5-2-oauth" not in (overlay.get("model_overrides") or {})
     assert "claude-opus-5-6-oauth" not in (overlay.get("model_overrides") or {})
 
-    llm_cfg = copy.deepcopy(stripped_models)
-    manifest = copy.deepcopy(stripped_providers)
+    llm_cfg = copy.deepcopy(upstream_models)
+    manifest = copy.deepcopy(upstream_providers)
     monkeypatch.setenv("DALTON_CAPABILITY_NATIVE_OAUTH_SYNC", "true")
     apply_model_overlay(llm_cfg, manifest)
 
     for key in CLAUDE_OAUTH_MODELS:
-        assert key in llm_cfg, f"{key} missing after overlay merge on stripped manifest"
+        assert key in llm_cfg, f"{key} missing after overlay merge on the upstream manifest"
         assert llm_cfg[key]["provider"] == "claude-oauth"
     assert llm_cfg["claude-fable-5-2-oauth"]["reasoning"]["default"] == "high"
     assert llm_cfg["claude-opus-5-6-oauth"]["plain_language"] == 4
@@ -246,20 +245,6 @@ def test_claude_oauth_models_and_provider_resolve_from_overlay_alone(monkeypatch
     assert variant["access_type"] == "oauth"
     assert variant["base_url"] == "https://api.anthropic.com"
 
-    # Also verify ModelConfig itself resolves all 4 models from stripped manifests + overlay.
-    import src.llms.llm as llm_mod
-
-    orig_json_load = llm_mod.json.load
-
-    def _stripped_json_load(fh):
-        name = str(getattr(fh, "name", ""))
-        if name.endswith("models.json"):
-            return copy.deepcopy(stripped_models)
-        if name.endswith("providers.json"):
-            return copy.deepcopy(stripped_providers)
-        return orig_json_load(fh)
-
-    monkeypatch.setattr(llm_mod.json, "load", _stripped_json_load)
     mc = ModelConfig()
     for key in CLAUDE_OAUTH_MODELS:
         entry = mc.get_model_config(key)

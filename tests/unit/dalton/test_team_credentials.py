@@ -246,7 +246,7 @@ async def test_oauth_connection_and_get_tokens_return_holder_for_member(
     assert executed[1][1][-2:] == (TEAM_OWNER_ID, "codex-oauth")
 
     # has_any_oauth_token checks personal first, then team; explicit owner_user_id checks that owner only.
-    has_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID)
+    has_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID, ["codex-oauth"])
     assert has_tok is True
     fake_redis_client.get.assert_called_once_with(f"oauth_active:v2:{MEMBER_ID}")
     fake_redis_client.set.assert_called_once_with(
@@ -255,7 +255,7 @@ async def test_oauth_connection_and_get_tokens_return_holder_for_member(
 
     fake_redis_client.get.reset_mock()
     fake_redis_client.set.reset_mock()
-    has_team_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID, owner_user_id=TEAM_OWNER_ID)
+    has_team_tok = await oauth_tokens_db.has_any_oauth_token(MEMBER_ID, ["codex-oauth"], owner_user_id=TEAM_OWNER_ID)
     assert has_team_tok is True
     fake_redis_client.get.assert_called_once_with(f"oauth_active:v2:{TEAM_OWNER_ID}")
     fake_redis_client.set.assert_called_once_with(

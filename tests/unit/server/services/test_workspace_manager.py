@@ -2429,6 +2429,7 @@ class TestDeleteWorkspace:
             keep_folder: bool = False,
             # DALTON-HOOK(bot-profiles): accept upstream retired_bots parameter
             retired_bots: Any = None,
+            force_bots: bool = False,
         ) -> bool:
             call_order.append("db_delete")
             raise WorkspaceBoundToCoverageUnitError()

@@ -15,6 +15,7 @@ from src.server.handlers import chat as chat_handlers
 from src.server.models.chat import SubagentMessageRequest
 from src.server.services.report_back import task_steer as task_steer_mod
 from src.server.services.runs import admission as admission_mod
+from tests.unit.server.thread_rows import thread_row
 
 
 def _colleague_thread_meta(
@@ -37,7 +38,7 @@ def _wire_sharing_toggle(
 ) -> None:
     async def _fake_get_meta(tid: str, conn=None):
         assert tid == thread_id
-        return meta
+        return thread_row(**meta)
 
     async def _fake_require_ws(workspace_id, user_id, *, workspace=None, conn=None):
         eff_id = workspace_id.get("workspace_id") if isinstance(workspace_id, dict) else workspace_id

@@ -920,16 +920,18 @@ async def astream_agent_workflow(
                     isinstance(_pending_ucash, dict) and _pending_ucash.get("pending") is True
                 )
 
+                take_calls = calls_of and partial(
+                    posts_db.take_over_calls,
+                    bot_id=prior_thread.bot_id,
+                    from_run=calls_of,
+                    run_id=run_id,
+                    answering=mention_rb.answers(answering),
+                )
+
                 # DALTON-HOOK(automation-continuation-identity): take over firing inside START txn after FOR UPDATE lock on execution
                 async def _on_start(conn) -> None:
-                    if calls_of:
-                        await posts_db.take_over_calls(
-                            conn,
-                            bot_id=prior_thread.bot_id,
-                            from_run=calls_of,
-                            run_id=run_id,
-                            answering=mention_rb.answers(answering),
-                        )
+                    if take_calls:
+                        await take_calls(conn)
                     if turn_attachments:
                         await _admit_attachments(
                             turn_attachments,

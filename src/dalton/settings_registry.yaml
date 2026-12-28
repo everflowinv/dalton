@@ -639,6 +639,18 @@ settings:
     cos: excluded:技能命令别名覆盖配置，由插件与技能页面维护
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.others_may_call_my_bots
+    stored_in: user_preferences.other_preference.others_may_call_my_bots
+    web_entry: 设置 → 行为 → 让其他人调用我的机器人（仅在开启群聊机器人的部署中显示）
+    cos: excluded:决定他人能否用本人额度调用机器人，仅限本人在网页修改
+    profiles: [everflow, core]
+
+  - key: user_preferences.other_preference.claude_sign_in_retired
+    stored_in: user_preferences.other_preference.claude_sign_in_retired
+    web_entry: 上游「Claude 登录已停用」提示的已读标记（本系统保留该登录，不会写入）
+    cos: excluded:一次性提示标记，由系统维护
+    profiles: [everflow, core]
+
   # ===========================================================================
   # 5. 对话线程设置（conversation_threads，ThreadUpdateRequest / Visibility / Share）
   # ===========================================================================

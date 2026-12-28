@@ -108,7 +108,7 @@ def test_merged_catalogue_registers_both_routes_without_touching_upstream():
     raw_providers = json.loads((REPO_ROOT / "src/llms/manifest/providers.json").read_text(encoding="utf-8"))
     raw_overlay = json.loads((REPO_ROOT / "src/dalton/llm/native_overlay.json").read_text(encoding="utf-8"))
     assert API in raw_models
-    assert OAUTH in raw_models
+    assert OAUTH not in raw_models  # retired upstream in #1167
     upstream_ids = [item["id"] for item in raw_providers["models"]["anthropic"]]
     assert MODEL_ID in upstream_ids
     # Downstream overlay keeps API out of overlay and owns the retained claude-oauth route.

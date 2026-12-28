@@ -3915,7 +3915,12 @@ export function useChatMessages(
         disconnected: result?.disconnected, isResendNotice: refs.retryNotice?.recovery === 'resend', hasRetryNotice: Boolean(notice),
         contentLocation: result?.contentLocation, assistantMessageId, onConfirmedRun: latchAdmittedRun, setMessages, attemptReconnect: attemptReconnectAfterDisconnect,
       });
-      if (disconnect) { if (disconnect !== 'unadmitted') ({ admitted, pauseGone, wasDisconnected } = disconnect); return; }
+      if (disconnect) {
+        if (disconnect !== 'unadmitted') ({ admitted, pauseGone, wasDisconnected } = disconnect);
+        // A refusal before the drop started no run, so the pause still waits.
+        if (refused) admitted = false;
+        return;
+      }
 
       // Mark message as complete (use live ref in case steering_delivered switched it)
       {

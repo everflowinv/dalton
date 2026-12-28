@@ -14,7 +14,10 @@ vi.mock('../useConfiguredProviders', () => ({
   useConfiguredProviders: () => ({
     providers: [
       { provider: 'codex-oauth', access_type: 'oauth', state: 'needs_reauth' },
-      ...(grok.connected ? [{ provider: 'grok-oauth', access_type: 'oauth', state: 'connected' }] : []),
+      // DALTON-HOOK(claude-oauth): the Claude sign-in is one of our subscriptions
+      { provider: 'claude-oauth', access_type: 'oauth', state: 'connected' },
+      // DALTON-HOOK(native-oauth-ui): Dalton's Grok provider
+      ...(grok.connected ? [{ provider: 'xai-oauth', access_type: 'oauth', state: 'connected' }] : []),
       { provider: 'openai', access_type: 'api_key', state: 'connected' },
     ],
     ...status,

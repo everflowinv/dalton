@@ -192,7 +192,7 @@ export function BotHeaderMenu({ bot, name, threadId, workspaceId, side = 'chat',
   // opening from it takes focus instead.
   const toShare = useRef(false);
   const label = t('nav.bots.options', { name });
-  if (!settingsPath && !shareId && !sides) return null;
+  if (!settingsPath && !shareId && !sides && !tracking) return null; // DALTON-HOOK(coverage-tracking)
   const trigger = (
     <DropdownMenuTrigger asChild>
       <button

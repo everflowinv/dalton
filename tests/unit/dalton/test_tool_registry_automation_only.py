@@ -49,6 +49,7 @@ from src.server.services.thread_agent import AgentInputs
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.wakeups import cancel_notice
 from src.server.services.workspace_manager import WorkspaceManager
+from tests.unit.server.thread_rows import thread_row
 
 _ROLES = ("analyst", "chief_of_staff")
 
@@ -1007,7 +1008,7 @@ async def test_handoff_brief_aligns_is_automation_turn_with_latest_attempt(
     monkeypatch.setattr(
         conv_db,
         "get_thread_auth_meta",
-        create_autospec(conv_db.get_thread_auth_meta, return_value={}),
+        create_autospec(conv_db.get_thread_auth_meta, return_value=thread_row()),
     )
     async def _resolver_stub(*_args: Any, **_kwargs: Any) -> object:
         return object()

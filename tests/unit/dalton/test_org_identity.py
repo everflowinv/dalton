@@ -1,7 +1,7 @@
 """Unit tests for Dalton organization identity integration (Step 1).
 
 Covers:
-- ``ACCOUNT_CONTRACT == 6`` sentinel.
+- ``ACCOUNT_CONTRACT == 7`` sentinel.
 - Internal/admin members resolve to single org ``dalton-org`` with brand name;
   external members and single-user OSS mode resolve to ``NO_ORG`` (zero DB reads in OSS).
 - Company system user (``system:dalton-company``) resolves to ``NO_ORG`` with zero DB reads.
@@ -104,7 +104,7 @@ def _wire_roles(
 
 
 def test_account_contract_version_sentinel() -> None:
-    assert ACCOUNT_CONTRACT == 6
+    assert ACCOUNT_CONTRACT == 7
 
 
 @pytest.mark.asyncio

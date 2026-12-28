@@ -604,8 +604,9 @@ describe('MessageList long-history streaming cache', () => {
     const settledWith = (call: Record<string, unknown>) => {
       const messages = makeHistory(2);
       Object.assign(messages[3], { toolCallProcesses: { 'call-1': { toolName: 'ExecuteCode', ...call } } });
+      const typing = new ProseTyping();
       const { result } = renderHook(() => useMessageListChunks({
-        messages, enabled: true, isLoading: false, forkDivider: null, sharedView: null, typing: new ProseTyping(),
+        messages, enabled: true, isLoading: false, forkDivider: null, sharedView: null, typing,
       }));
       return result.current.chunks.at(-1)?.settled;
     };

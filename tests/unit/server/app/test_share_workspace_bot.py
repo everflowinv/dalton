@@ -36,7 +36,8 @@ def _patched(meta: dict, owner: str, update: AsyncMock):
             AsyncMock(return_value=Access(owner)),
         ),
         patch(f"{SHARING}.refuse_link_change", AsyncMock()),
-        patch(f"{SHARING}.refuse_public_link_of", AsyncMock()),
+        # DALTON-HOOK(external-share-guard): the audience check asks it from its own module
+        patch("src.server.services.share_audience.refuse_public_link_of", AsyncMock()),
         patch(f"{SHARING}.offered", AsyncMock(return_value=[])),
         patch(f"{SHARING}.get_thread_by_id", AsyncMock(return_value={**meta, "share_permissions": {}})),
         patch(f"{SHARING}.update_thread_sharing", update),

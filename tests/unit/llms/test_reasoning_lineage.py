@@ -79,7 +79,8 @@ class TestNoAccidentalMerges:
             for name, cfg in _providers().items()
             if cfg.get("reasoning_compat_group") and not cfg.get("platform")
         }
-        assert declared == {"anthropic", "claude-code", "openai", "codex-oauth"}
+        # DALTON-HOOK(claude-oauth): the Claude sign-in stays here, on Anthropic's own API
+        assert declared == {"anthropic", "claude-code", "openai", "codex-oauth", "claude-oauth"}
 
     def test_sibling_shim_variants_stay_separate(self):
         """Sibling variants of one brand are usually *different* upstreams.

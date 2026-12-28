@@ -43,6 +43,7 @@ from src.server.services.llm import user_models
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.turn_runtime import TurnRoute
 from tests.fakes.db_conn import install_fake_pool_connection
+from tests.unit.server.thread_rows import thread_row
 
 
 @pytest.fixture(autouse=True)
@@ -1216,7 +1217,7 @@ async def test_continuation_turn_inherits_system_only_into_thread_resolver_and_f
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"reasoning_effort": "low"},
+        thread=thread_row(**{"reasoning_effort": "low"}),
         is_byok=False,
         ignore_custom_models=False,
     )
@@ -1309,7 +1310,7 @@ async def test_thread_maintenance_resolver_forwards_system_only_for_compaction_a
             },
         ),
     )
-    resolve_sys = await maint_mod._resolver(OWNER, THREAD_ID, {"llm_model": "claude-sonnet-4-6"}, route)
+    resolve_sys = await maint_mod._resolver(OWNER, THREAD_ID, thread_row(llm_model="claude-sonnet-4-6"), route)
     await resolve_sys("claude-sonnet-4-6")
     assert seen_flags[-1] is True
 
@@ -1325,7 +1326,7 @@ async def test_thread_maintenance_resolver_forwards_system_only_for_compaction_a
             },
         ),
     )
-    resolve_norm = await maint_mod._resolver(OWNER, THREAD_ID, {"llm_model": "claude-sonnet-4-6"}, route)
+    resolve_norm = await maint_mod._resolver(OWNER, THREAD_ID, thread_row(llm_model="claude-sonnet-4-6"), route)
     await resolve_norm("claude-sonnet-4-6")
     assert seen_flags[-1] is False
 
@@ -1540,7 +1541,7 @@ async def test_continuation_turn_subscription_fallback_forwards_ignore_custom_mo
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={},
+        thread=thread_row(),
         is_byok=False,
     )
     req = ChatRequest(
@@ -1661,7 +1662,7 @@ async def test_system_only_preserved_on_web_retry_hitl_resume_and_running_thread
             THREAD_ID,
             TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-            thread={"llm_model": "claude-sonnet-4-6"},
+            thread=thread_row(**{"llm_model": "claude-sonnet-4-6"}),
             is_byok=False,
             reasoning_effort=effort,
         )
@@ -2487,7 +2488,7 @@ async def test_hitl_resume_reads_interrupt_checkpoint_run_even_after_later_faile
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "claude-sonnet-4-6"},
+        thread=thread_row(**{"llm_model": "claude-sonnet-4-6"}),
         is_byok=False,
     )
     req = ChatRequest(
@@ -2585,7 +2586,7 @@ async def test_running_thread_continuation_wakeup_chain_and_server_explicit_mode
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={},
+        thread=thread_row(),
         is_byok=False,
     )
     await atm_mod.resolve_turn_config_with_automation_inheritance(
@@ -2630,7 +2631,7 @@ async def test_running_thread_continuation_wakeup_chain_and_server_explicit_mode
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={},
+        thread=thread_row(),
         is_byok=False,
     )
     await atm_mod.resolve_turn_config_with_automation_inheritance(
@@ -2659,7 +2660,7 @@ async def test_running_thread_continuation_wakeup_chain_and_server_explicit_mode
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={},
+        thread=thread_row(),
         is_byok=False,
         reasoning_effort="high",
     )
@@ -2911,7 +2912,7 @@ async def test_same_name_system_to_custom_switch_triggers_handoff_and_post_hando
     monkeypatch.setattr(
         crud_mod,
         "get_thread_auth_meta",
-        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: dict(thread_state)),
+        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: thread_row(**thread_state)),
     )
     monkeypatch.setattr(
         crud_mod,
@@ -2976,7 +2977,7 @@ async def test_same_name_system_to_custom_switch_triggers_handoff_and_post_hando
         monkeypatch.setattr(
             threads_read,
             "get_thread_auth_meta",
-            create_autospec(orig_get_auth_meta, side_effect=lambda _t, _st=inchat_state: dict(_st)),
+            create_autospec(orig_get_auth_meta, side_effect=lambda _t, _st=inchat_state: thread_row(**_st)),
         )
         monkeypatch.setattr(
             threads_write,
@@ -3092,7 +3093,7 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         "get_thread_auth_meta",
         create_autospec(
             msg_mod.get_thread_auth_meta,
-            return_value={"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+            return_value=thread_row(**{"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
         ),
     )
     monkeypatch.setattr(
@@ -3739,7 +3740,7 @@ async def test_web_patch_handoff_uses_latest_run_model_not_stored_thread_model(
     monkeypatch.setattr(
         crud_mod,
         "get_thread_auth_meta",
-        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: dict(thread_state)),
+        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: thread_row(**thread_state)),
     )
     monkeypatch.setattr(
         crud_mod,
@@ -4684,7 +4685,7 @@ async def test_r6_hitl_resume_ignores_composer_model_effort_and_thread_model(
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "gpt-6.2-sol", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "gpt-6.2-sol", "reasoning_effort": "low"}),
         is_byok=False,
         reasoning_effort="low",
     )
@@ -5081,7 +5082,7 @@ async def test_r6_handoff_uses_same_run_snapshot_across_concurrent_new_run_for_w
     monkeypatch.setattr(
         crud_mod,
         "get_thread_auth_meta",
-        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: dict(thread_state)),
+        create_autospec(crud_mod.get_thread_auth_meta, side_effect=lambda _t: thread_row(**thread_state)),
     )
     monkeypatch.setattr(
         crud_mod,
@@ -5147,7 +5148,7 @@ async def test_r6_handoff_uses_same_run_snapshot_across_concurrent_new_run_for_w
     monkeypatch.setattr(
         threads_read,
         "get_thread_auth_meta",
-        create_autospec(threads_read.get_thread_auth_meta, side_effect=lambda _t: dict(thread_state)),
+        create_autospec(threads_read.get_thread_auth_meta, side_effect=lambda _t: thread_row(**thread_state)),
     )
     monkeypatch.setattr(
         threads_write,
@@ -5311,7 +5312,7 @@ async def test_r7_running_thread_false_records_execution_id_and_subsequent_wakeu
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "claude-sonnet-4-6", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "claude-sonnet-4-6", "reasoning_effort": "low"}),
         is_byok=False,
     )
     await atm_mod.resolve_turn_config_with_automation_inheritance(
@@ -5646,7 +5647,7 @@ async def test_r8_linked_continuations_use_snapshot_and_null_model_inherits_acco
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "owner-thread-model", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "owner-thread-model", "reasoning_effort": "low"}),
         is_byok=False,
         reasoning_effort="low",
     )
@@ -5817,7 +5818,7 @@ async def test_r8_rolling_upgrade_snapshot_taken_false_lazily_backfills_on_first
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "owner-thread-model", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "owner-thread-model", "reasoning_effort": "low"}),
         is_byok=False,
     )
     await atm_mod.resolve_turn_config_with_automation_inheritance(
@@ -6030,12 +6031,12 @@ async def test_r8_legacy_pending_handoff_candidate_resolves_non_system_only_neve
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": "gemini-2.5-pro",
                 "metadata": {thread_model_mod.PENDING_MODEL_HANDOFF_KEY: legacy_marker},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(
@@ -6281,7 +6282,7 @@ async def test_r9_confirmed_execution_pref_timeout_keeps_snapshot_and_removed_mo
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "owner-thread-model", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "owner-thread-model", "reasoning_effort": "low"}),
         is_byok=False,
         reasoning_effort="low",
     )
@@ -6361,7 +6362,7 @@ async def test_r9_confirmed_execution_pref_timeout_keeps_snapshot_and_removed_mo
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "owner-thread-model", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "owner-thread-model", "reasoning_effort": "low"}),
         is_byok=False,
         reasoning_effort="low",
     )
@@ -6404,7 +6405,7 @@ async def test_r9_confirmed_execution_pref_timeout_keeps_snapshot_and_removed_mo
         THREAD_ID,
         TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
         identity=TurnIdentity(sender=OWNER, owner=OWNER, recorded_as=OWNER),
-        thread={"llm_model": "owner-thread-model", "reasoning_effort": "low"},
+        thread=thread_row(**{"llm_model": "owner-thread-model", "reasoning_effort": "low"}),
         is_byok=False,
         reasoning_effort="low",
     )
@@ -6657,12 +6658,12 @@ async def test_r9_running_model_reads_flag_by_running_run_id_not_previous_automa
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": "gpt-6.2-sol",
                 "metadata": {},
-            },
+            }),
         ),
     )
     from src.dalton.llm import thread_model_dalton as thread_model_dalton_mod
@@ -6753,7 +6754,7 @@ async def test_r9_web_patch_read_failure_returns_none_and_lets_handoff_reread_or
         "get_thread_auth_meta",
         create_autospec(
             threads_read.get_thread_auth_meta,
-            return_value={"workspace_id": WS, "llm_model": "claude-sonnet-4-6", "user_id": OWNER},
+            return_value=thread_row(**{"workspace_id": WS, "llm_model": "claude-sonnet-4-6", "user_id": OWNER}),
         ),
     )
     monkeypatch.setattr(
@@ -6898,7 +6899,7 @@ async def test_r10_web_retry_and_explicit_execution_lookup_timeout_fail_closed_5
         "get_thread_auth_meta",
         create_autospec(
             msg_mod.get_thread_auth_meta,
-            return_value={"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+            return_value=thread_row(**{"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
         ),
     )
     monkeypatch.setattr(
@@ -7274,12 +7275,12 @@ async def test_r10_handoff_strict_system_only_propagates_get_latest_attempt_time
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": "claude-sonnet-4-6",
                 "metadata": {thread_model_mod.PENDING_MODEL_HANDOFF_KEY: marker},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(
@@ -7344,12 +7345,12 @@ async def test_r10_default_short_circuit_does_not_skip_when_prev_system_only_is_
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": None,
                 "metadata": {},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(
@@ -7432,7 +7433,7 @@ async def test_r10_web_patch_same_name_switch_triggers_strict_handoff_on_read_ti
         "get_thread_auth_meta",
         create_autospec(
             threads_read.get_thread_auth_meta,
-            return_value={"workspace_id": WS, "llm_model": "claude-sonnet-4-6", "user_id": OWNER},
+            return_value=thread_row(**{"workspace_id": WS, "llm_model": "claude-sonnet-4-6", "user_id": OWNER}),
         ),
     )
     monkeypatch.setattr(
@@ -7602,7 +7603,7 @@ async def test_r11_web_retry_with_known_execution_id_zero_rows_fails_closed_503(
         "get_thread_auth_meta",
         create_autospec(
             msg_mod.get_thread_auth_meta,
-            return_value={"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+            return_value=thread_row(**{"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
         ),
     )
     monkeypatch.setattr(
@@ -7742,12 +7743,12 @@ async def test_r11_handoff_source_run_id_missing_row_or_purged_execution_vs_conf
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": "claude-sonnet-4-6",
                 "metadata": {thread_model_mod.PENDING_MODEL_HANDOFF_KEY: marker},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(
@@ -8059,7 +8060,7 @@ async def test_r12_web_retry_with_known_execution_id_on_wakeup_never_borrows_wak
         "get_thread_auth_meta",
         create_autospec(
             msg_mod.get_thread_auth_meta,
-            return_value={"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+            return_value=thread_row(**{"user_id": OWNER, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
         ),
     )
     monkeypatch.setattr(
@@ -8336,12 +8337,12 @@ async def test_r12_handoff_source_run_id_get_run_exception_returns_retryable_fai
         "get_thread_auth_meta",
         create_autospec(
             thread_model_mod.threads_read.get_thread_auth_meta,
-            return_value={
+            return_value=thread_row(**{
                 "user_id": OWNER,
                 "workspace_id": WS,
                 "llm_model": "claude-sonnet-4-6",
                 "metadata": {thread_model_mod.PENDING_MODEL_HANDOFF_KEY: marker},
-            },
+            }),
         ),
     )
     monkeypatch.setattr(

@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   reauth: [] as string[],
   initiateDevice: vi.fn(),
   pollDevice: vi.fn(),
+  // DALTON-HOOK(claude-oauth)
+  initiateClaudeOAuth: vi.fn(),
+  submitClaudeCallback: vi.fn(),
 }));
 
 vi.mock('@/config/supportLinks', async (importOriginal) => ({
@@ -368,7 +371,8 @@ describe('SubscriptionConnect with a return', () => {
   });
 
   it('sends a page reloaded on a sign-in since removed back to the list', () => {
-    const state: LocationState = { method: 'oauth', provider: 'claude-oauth', displayName: 'Claude', answering: true };
+    // DALTON-HOOK(claude-oauth): Claude is still offered here; upstream's own Grok sign-in is the one that is not.
+    const state: LocationState = { method: 'oauth', provider: 'grok-oauth', displayName: 'Grok', answering: true };
     renderWithProviders(
       <Routes>
         <Route path="/setup/connect" element={<SubscriptionConnect state={state} />} />

@@ -23,6 +23,7 @@ from src.server.models.chat import ChatMessage, ChatRequest, ThreadOrigin
 from src.server.services.llm import thread_model
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.thread_rows import thread_row
 
 _THREADS_MOD = "src.server.app.threads.messaging"
 _ATM_MOD = "src.dalton.services.automation_thread_model"
@@ -173,13 +174,13 @@ def _send_route_stubs(
     patches = [
         patch(
             f"{_THREADS_MOD}.get_thread_auth_meta",
-            create_autospec(request_prep.qr_db.get_thread_auth_meta, return_value=meta),
+            create_autospec(request_prep.qr_db.get_thread_auth_meta, return_value=meta and thread_row(**meta)),
         ),
         patch(
             f"{_THREADS_MOD}.get_thread_by_id",
             create_autospec(
                 request_prep.qr_db.get_thread_by_id,
-                return_value={"conversation_thread_id": _THREAD, "workspace_id": _WS},
+                return_value=thread_row(**{"conversation_thread_id": _THREAD, "workspace_id": _WS}),
             ),
         ),
         patch(
@@ -1105,11 +1106,11 @@ async def _drive_automation_ptc_through_begin_run(
             "get_thread_by_id",
             create_autospec(
                 qr_db.get_thread_by_id,
-                return_value={
+                return_value=thread_row(**{
                     "conversation_thread_id": _THREAD,
                     "workspace_id": _WS,
                     "current_status": "completed",
-                },
+                }),
             ),
         ),
         patch.object(
@@ -1578,7 +1579,7 @@ async def test_precreated_empty_thread_end_to_end_via_executor_continue_strategy
             "get_thread_auth_meta",
             create_autospec(
                 qr_db.get_thread_auth_meta,
-                return_value={"workspace_id": _WS, "user_id": _USER},
+                return_value=thread_row(**{"workspace_id": _WS, "user_id": _USER}),
             ),
         ),
         patch.object(

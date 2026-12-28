@@ -286,7 +286,7 @@ async def test_claude_oauth_cross_scope_callback_returns_403(
     monkeypatch.setenv("DALTON_CAPABILITY_NATIVE_OAUTH_SYNC", "true")
     cache, backing = _make_fake_cache()
     monkeypatch.setattr(
-        "src.server.services.oauth_signin.require_cache",
+        "src.server.services.claude_code.setup_token.require_cache",
         create_autospec(oauth_app.require_cache, return_value=cache),
     )
     monkeypatch.setattr(
