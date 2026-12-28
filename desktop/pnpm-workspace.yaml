@@ -2,3 +2,7 @@ allowBuilds:
   # DALTON-HOOK(dependency-updates): only the Squirrel target needs this script; we build NSIS.
   electron-winstaller: false
   sharp: true
+# DALTON-HOOK(dependency-updates): 7.1 quotes arguments to .cmd files in a way makensis.cmd cannot read,
+# which breaks the installer when it is built on Windows. Build-time only.
+overrides:
+  cross-spawn: 7.0.6
