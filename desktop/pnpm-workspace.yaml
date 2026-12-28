@@ -1,2 +1,4 @@
 allowBuilds:
+  # DALTON-HOOK(dependency-updates): only the Squirrel target needs this script; we build NSIS.
+  electron-winstaller: false
   sharp: true
