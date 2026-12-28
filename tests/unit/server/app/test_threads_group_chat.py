@@ -51,13 +51,13 @@ async def test_a_message_to_a_group_chat_is_refused_before_the_send_touches_it()
 @pytest.mark.asyncio
 async def test_a_message_to_a_colleagues_group_chat_is_refused_the_same_way():
     app = _app_for(CALLER)
-    # DALTON-HOOK(colleague-dispatch): holder writes authorize via turn_access -> access.thread_access with meta
+    # DALTON-HOOK(colleague-dispatch): holder writes authorize through thread_access with the row already read
     holder_meta = {**CHAT, "user_id": "shared-holder"}
     with (
         _stub_downstream(owner_id="shared-holder"),
         patch(f"{MESSAGING}.get_thread_auth_meta", _group_chat(user_id="shared-holder")),
         patch(
-            "src.server.services.shared_workspaces.access.thread_access",
+            f"{MESSAGING}.thread_access",
             new=create_autospec(
                 access_mod.thread_access,
                 return_value=access_mod.Access("shared-holder"),

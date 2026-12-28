@@ -2284,7 +2284,7 @@ async def test_handoff_and_manual_compaction_only_apply_system_only_to_old_model
         "thread_route",
         create_autospec(
             orig_thread_route,
-            return_value=({"llm_model": "owner-custom-only"}, route),
+            return_value=(thread_row(**{"llm_model": "owner-custom-only"}), route),
         ),
     )
     monkeypatch.setattr(
@@ -3774,7 +3774,7 @@ async def test_web_patch_handoff_uses_latest_run_model_not_stored_thread_model(
     monkeypatch.setattr(
         maint_mod,
         "thread_route",
-        create_autospec(maint_mod.thread_route, side_effect=lambda _t, _u: (dict(thread_state), route)),
+        create_autospec(maint_mod.thread_route, side_effect=lambda _t, _u: (thread_row(**thread_state), route)),
     )
     monkeypatch.setattr(
         maint_mod,
@@ -5041,7 +5041,7 @@ async def test_r6_handoff_uses_same_run_snapshot_across_concurrent_new_run_for_w
     monkeypatch.setattr(
         maint_mod,
         "thread_route",
-        create_autospec(maint_mod.thread_route, side_effect=lambda _t, _u: (dict(thread_state), route)),
+        create_autospec(maint_mod.thread_route, side_effect=lambda _t, _u: (thread_row(**thread_state), route)),
     )
     monkeypatch.setattr(
         maint_mod,
@@ -6051,7 +6051,7 @@ async def test_r8_legacy_pending_handoff_candidate_resolves_non_system_only_neve
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "gemini-2.5-pro"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "gemini-2.5-pro"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),
@@ -6828,7 +6828,7 @@ async def test_r9_web_patch_read_failure_returns_none_and_lets_handoff_reread_or
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "gemini-2.5-pro"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "gemini-2.5-pro"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),
@@ -7159,7 +7159,7 @@ async def test_r10_deferred_handoff_rereads_exact_candidate_run_id_never_borrowi
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),
@@ -7299,7 +7299,7 @@ async def test_r10_handoff_strict_system_only_propagates_get_latest_attempt_time
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),
@@ -7767,7 +7767,7 @@ async def test_r11_handoff_source_run_id_missing_row_or_purged_execution_vs_conf
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),
@@ -8361,7 +8361,7 @@ async def test_r12_handoff_source_run_id_get_run_exception_returns_retryable_fai
         create_autospec(
             maint_mod.thread_route,
             return_value=(
-                {"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"},
+                thread_row(**{"conversation_thread_id": THREAD_ID, "workspace_id": WS, "llm_model": "claude-sonnet-4-6"}),
                 TurnRoute(workspace_id=WS, owner_id=OWNER, role="analyst"),
             ),
         ),

@@ -588,7 +588,7 @@ class TestReadEndpointsAllowColleagues:
         monkeypatch.setattr(
             threads_crud,
             "get_thread_auth_meta",
-            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id="u-bob", workspace_id=ws["workspace_id"])),
+            create_autospec(threads_crud.get_thread_auth_meta, return_value=thread_row(user_id="u-richard", workspace_owner_id="u-richard", workspace_id=ws["workspace_id"])),
         )
 
         list_resp = await threads_crud.list_threads(
@@ -1266,15 +1266,13 @@ class TestWriteEndpointsRejectColleagues:
         # 2. Step 2a: when shared=True, colleague CAN continue in owner's thread (passes precheck & admission);
         #    when shared=False, colleague is rejected with 404 before branch/sender checks.
         _set_web_sharing(monkeypatch, shared=True)
-        auth_meta_mock.return_value = {
-            "user_id": "u-richard",
-            "workspace_owner_id": "u-richard",
-            "is_shared": False,
-            "is_shareable_thread": True,
-            "msg_type": "ptc",
-            "workspace_id": ws["workspace_id"],
-            "llm_model": None,
-        }
+        auth_meta_mock.return_value = thread_row(
+            user_id="u-richard",
+            workspace_owner_id="u-richard",
+            is_shareable_thread=True,
+            msg_type="ptc",
+            workspace_id=ws["workspace_id"],
+        )
         from src.dalton import sharing_hooks
 
         monkeypatch.setattr(
