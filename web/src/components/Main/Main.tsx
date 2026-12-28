@@ -80,8 +80,8 @@ const Plugins = lazyWithMotion(routeChunks.plugins);
 // A bot's settings, under /chat so the sidebar keeps its place and the pane
 // does not re-animate between a bot's chat and its settings.
 const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'dalton', 'models', 'org', 'settings', 'workspaces'])); // DALTON-HOOK(i18n)
-const SharedBotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/SharedBotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
-const BotCalls = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotCalls'), ['bots', 'chatView', 'computers', 'filePanel', 'models', 'org', 'workspaces']));
+const SharedBotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/SharedBotSettings'), ['bots', 'chatView', 'dalton', 'models', 'org', 'settings', 'workspaces'])); // DALTON-HOOK(i18n)
+const BotCalls = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotCalls'), ['bots', 'chatView', 'computers', 'dalton', 'filePanel', 'models', 'org', 'workspaces'])); // DALTON-HOOK(i18n)
 const Settings = lazyWithMotion(routeChunks.settings);
 const SharedInApp = lazyWithMotion(routeChunks.shared);
 
