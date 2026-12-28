@@ -441,8 +441,7 @@ _OWN: dict[str, FeatureSpec] = {
             "Summarizes a long Claude thread while it sits idle, before its "
             "hour-long prompt cache expires, so the next message neither waits "
             "for a summary nor sends the whole conversation again. Applies "
-            "where the cache lasts an hour: Claude Code mode, and the Claude "
-            "sign-in."  # DALTON-HOOK(claude-oauth): the sign-in stays here
+            "in Claude Code mode, where the cache lasts an hour."
         ),
         enabled=True,
         gate=FeatureGate.OPT_IN,

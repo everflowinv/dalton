@@ -3,7 +3,7 @@ the run reads it itself, with the group chat its thread is for."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 
@@ -23,6 +23,8 @@ class _Read(Exception):
 
 @pytest.mark.asyncio
 async def test_a_turn_off_the_web_reads_its_bot_with_the_threads_chat():
+    from src.server.database.runs import lifecycle
+    from src.server.handlers.chat import agent_run
     from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     chat = ChatFor("chat-1", outside=False)
@@ -30,11 +32,11 @@ async def test_a_turn_off_the_web_reads_its_bot_with_the_threads_chat():
     with (
         patch(f"{AGENT_RUN}.runtime"),
         patch(f"{AGENT_RUN}.WorkspaceManager"),
-        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread(bot_id="b-1", chat=chat))),
+        patch(f"{AGENT_RUN}.ensure_thread", new=create_autospec(agent_run.ensure_thread, return_value=PriorThread(bot_id="b-1", chat=chat))),
         patch(f"{AGENT_RUN}.TurnBot.read", new=read),
-        patch(f"{AGENT_RUN}.wait_or_steer", new=AsyncMock(return_value=(True, None))),
+        patch(f"{AGENT_RUN}.wait_or_steer", new=create_autospec(agent_run.wait_or_steer, return_value=(True, None))),
         patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
-        patch("src.server.database.runs.lifecycle.get_latest_attempt", new=AsyncMock(return_value=None)),
+        patch.object(lifecycle, "get_latest_attempt", new=create_autospec(lifecycle.get_latest_attempt, return_value=None)),
     ):
         gen = astream_agent_workflow(
             request=ChatRequest(workspace_id="ws-1", messages=[{"role": "user", "content": "hi"}]),

@@ -163,6 +163,17 @@ def test_claude_oauth_subscription_registry_order_and_entry():
     assert not hasattr(entry, "ends_on")
 
 
+def test_claude_sign_in_has_its_own_routes_and_no_device_flow():
+    from fastapi import HTTPException
+
+    from src.server.app import oauth as oauth_app
+
+    assert oauth_app._subscription("claude") == CLAUDE_PROVIDER
+    with pytest.raises(HTTPException) as raised:
+        oauth_app._device_flow("claude")
+    assert raised.value.status_code == 404
+
+
 def test_claude_oauth_routes_registered_ahead_of_wildcards():
     from starlette.routing import Match
 

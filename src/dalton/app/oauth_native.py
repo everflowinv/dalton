@@ -986,6 +986,8 @@ async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
     await _require_claude_sign_in(user_id)
     flow = ClaudePendingSignIn(_claude_key(user_id))
     cache = flow.cache
+    if await flow.saved(body.callback_input):  # sent again after it connected, which cleared its binding
+        return {"success": True}
     await verify_route_claude_callback(cache, user_id, body.callback_input)
     lock_key = f"{flow.key}:callback"
     lock_token = secrets.token_hex(16)

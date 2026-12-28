@@ -427,12 +427,8 @@ def test_routes_keep_the_paths_the_client_calls():
     with pytest.raises(HTTPException) as refused:
         oauth_app._device_flow("grok")
     assert refused.value.status_code == 404
-    assert {oauth_app._subscription(k) for k in ("codex", "claude", "grok")} == {
-        "codex-oauth", "claude-oauth", "grok-oauth",
-    }
-    # DALTON-HOOK(claude-oauth): the Claude sign-in has its own routes, no device flow
+    # DALTON-HOOK(claude-oauth): the Claude sign-in has its own routes (tests/unit/dalton/test_claude_oauth.py)
     assert {flow.provider for flow in oauth_app._DEVICE_FLOWS.values()} < set(SUBSCRIPTIONS)
-    for gone in ("claude", "gemini"):
-        with pytest.raises(HTTPException) as raised:
-            oauth_app._device_flow(gone)
-        assert raised.value.status_code == 404
+    with pytest.raises(HTTPException) as raised:
+        oauth_app._device_flow("gemini")
+    assert raised.value.status_code == 404

@@ -364,7 +364,7 @@ async def attach_request_files(
         messages = await _materialize_chat_uploads_for_turn(
             additional_context,
             messages,
-            session,
+            session if saves else None,
             project=project,
             user_id=user_id,
             workspace_id=workspace_id,

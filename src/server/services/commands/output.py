@@ -69,7 +69,7 @@ async def call_output(
         )
         if job is None or await cr_db.get_thread_command(thread_id, job.address.command_id):
             return CommandOutputOut(running=False)
-        read = await _read(job.address.job_ref, job.address.computer_id, owner_id)
+        read = await _read(job.address.job_ref, job.address.computer_id, owner_id, sender=job.address.user_id)
     if read.running and job.at:
         read.elapsed_s = max(time.time() - job.at, 0.0)
     return read
@@ -86,14 +86,22 @@ async def command_output(
     async with _reading(command_id):
         row = await cr_db.get_thread_command(thread_id, command_id)
         if row is not None:
-            return await _read(row["job_ref"], str(row["computer_id"]), owner_id)
+            return await _read(row["job_ref"], str(row["computer_id"]), owner_id, sender=row.get("user_id"))
         for job in await registry.thread_jobs(thread_id):
             if job.address.command_id == command_id:
-                return await _read(job.address.job_ref, job.address.computer_id, owner_id)
+                return await _read(
+                    job.address.job_ref, job.address.computer_id, owner_id, sender=job.address.user_id
+                )
     return None
 
 
-async def _read(job_ref: Mapping[str, Any], computer_id: str, owner_id: str) -> CommandOutputOut:
+async def _read(
+    job_ref: Mapping[str, Any],
+    computer_id: str,
+    owner_id: str,
+    *,
+    sender: Optional[str] = None,  # DALTON-HOOK(colleague-dispatch): who sent the turn that ran it
+) -> CommandOutputOut:
     ref = jobs.JobRef.from_dict(dict(job_ref))
     computer = await get_computer(computer_id)
     async with computer_jobs_runtime(computer) as runtime:
@@ -104,7 +112,7 @@ async def _read(job_ref: Mapping[str, Any], computer_id: str, owner_id: str) -> 
     output, truncated = _from_a_line_start(state.tail)
     return CommandOutputOut(
         running=state.running,
-        output=await _redacted(output, owner_id, computer),
+        output=await _redacted(output, owner_id, computer, sender),
         truncated=truncated,
     )
 
@@ -123,14 +131,15 @@ def _from_a_line_start(tail: str) -> tuple[str, bool]:
 
 
 async def _redacted(
-    output: str, owner_id: str, computer: Optional[Mapping[str, Any]]
+    output: str, owner_id: str, computer: Optional[Mapping[str, Any]], sender: Optional[str] = None
 ) -> str:
     """``output`` without the secrets of the thread's owner, nor of the
     computer's, whose environment a call run on a shared one prints from. The
     log may stop inside one the command is still writing."""
     if not output:
         return output
+    # DALTON-HOOK(colleague-dispatch): a colleague's turn also hides its sender's secrets, as its result does.
     secrets = await get_vault_secrets_of(
-        [owner_id, str((computer or {}).get("user_id") or owner_id)]
+        [owner_id, str((computer or {}).get("user_id") or owner_id), str(sender or owner_id)]
     )
     return get_redactor().redact_excerpt(output, secrets)

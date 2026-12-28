@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import httpx
 import pytest
@@ -74,6 +74,7 @@ async def _two_pastes(store_result):
 
     async def acquire(key, token, ttl_ms):
         if key in held:
+            waiting.set()
             return False
         held.add(key)
         return True
@@ -81,14 +82,14 @@ async def _two_pastes(store_result):
     cache.claim = AsyncMock(side_effect=claim)
     cache.acquire_lock = AsyncMock(side_effect=acquire)
     cache.release_lock = AsyncMock(side_effect=lambda key, token: held.discard(key))
-    exchanging, release = asyncio.Event(), asyncio.Event()
+    exchanging, waiting, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def exchange(*_):
         exchanging.set()
         await release.wait()
         return MagicMock()
 
-    exchange_mock = AsyncMock(side_effect=exchange)
+    exchange_mock = create_autospec(oauth_native_app.claude_exchange_code, side_effect=exchange)
 
     def paste():
         body = oauth_native_app.ClaudeCallbackRequest(callback_input="code#state-1")
@@ -99,7 +100,7 @@ async def _two_pastes(store_result):
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch.object(oauth_native_app, "claude_exchange_code", exchange_mock),
-        patch.object(oauth_app, "store_tokens", AsyncMock(side_effect=store_result)),
+        patch.object(oauth_app, "store_tokens", create_autospec(oauth_app.store_tokens, side_effect=store_result)),
         patch.object(oauth_app, "connection_changed", AsyncMock()),
         # A reconnect: an earlier Claude connection is already stored.
         patch.object(oauth_app, "get_oauth_connection", AsyncMock(return_value={"account_id": "account-example"})),
@@ -107,7 +108,7 @@ async def _two_pastes(store_result):
         first = paste()
         await exchanging.wait()
         second = paste()
-        await asyncio.sleep(0.3)
+        await waiting.wait()
         release.set()
         results = await asyncio.gather(first, second, return_exceptions=True)
     exchange_mock.assert_awaited_once()
@@ -128,6 +129,20 @@ async def test_a_second_paste_is_not_told_a_failed_save_worked():
     first, second = await _two_pastes(RuntimeError("db down"))
     assert first.error["code"] == "save_failed"
     assert isinstance(second, HTTPException) and second.error["code"] == "no_pending_flow"
+
+
+@pytest.mark.asyncio
+async def test_a_paste_sent_again_after_it_connected_answers_as_it_did():
+    # The first one cleared the sign-in's binding, so the check would refuse this one.
+    cache = _cache()
+    cache.client.get = AsyncMock(side_effect=lambda k: b"state-1" if k.endswith(":saved") else None)
+    exchange = create_autospec(oauth_native_app.claude_exchange_code)
+    with patch("src.dalton.personal_credentials.is_dalton_auth_enabled", return_value=True):
+        assert await _claude(cache, "code#state-1", exchange) == {"success": True}
+        with pytest.raises(HTTPException) as raised:
+            await _claude(cache, "code#another-state", exchange)
+    assert raised.value.status_code == 403
+    exchange.assert_not_awaited()
 
 
 @pytest.mark.asyncio
