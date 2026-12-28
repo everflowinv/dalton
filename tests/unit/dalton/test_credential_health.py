@@ -356,7 +356,7 @@ async def test_record_account_ban_digest_match_vs_mismatch_and_no_sync_db() -> N
         assert current_ok is True
         assert async_holder_mock.call_count == 2
         assert "oauth_active:v2:holder-1" in fake_redis.deleted_keys
-        assert "oauth_active:holder-1" in fake_redis.deleted_keys
+        assert "oauth_active:v3:holder-1" in fake_redis.deleted_keys
         event_mock.assert_called_once()
         event_detail = event_mock.call_args.kwargs["detail"]
         assert event_detail["summary"] == "模型服务商因条款限制停用了该账号（HTTP 403）"
