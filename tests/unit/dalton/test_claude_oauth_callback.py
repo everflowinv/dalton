@@ -108,9 +108,12 @@ async def _two_pastes(store_result):
         first = paste()
         await exchanging.wait()
         second = paste()
-        await waiting.wait()
+        blocked = asyncio.create_task(waiting.wait())
+        await asyncio.wait({second, blocked}, return_when=asyncio.FIRST_COMPLETED)
+        blocked.cancel()
         release.set()
         results = await asyncio.gather(first, second, return_exceptions=True)
+    assert waiting.is_set(), "the second paste never waited for the first"
     exchange_mock.assert_awaited_once()
     return results
 
@@ -135,7 +138,11 @@ async def test_a_second_paste_is_not_told_a_failed_save_worked():
 async def test_a_paste_sent_again_after_it_connected_answers_as_it_did():
     # The first one cleared the sign-in's binding, so the check would refuse this one.
     cache = _cache()
-    cache.client.get = AsyncMock(side_effect=lambda k: b"state-1" if k.endswith(":saved") else None)
+
+    async def read(name: str):
+        return {"oauth:claude:u1:saved": b"state-1"}.get(name)
+
+    cache.client.get = read
     exchange = create_autospec(oauth_native_app.claude_exchange_code)
     with patch("src.dalton.personal_credentials.is_dalton_auth_enabled", return_value=True):
         assert await _claude(cache, "code#state-1", exchange) == {"success": True}

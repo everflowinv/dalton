@@ -822,6 +822,7 @@ async def list_computer_threads(
             FROM threads
         )
     """
+    # DALTON-HOOK(personal-integrations): Home's half above leaves out what the mount does
     query = (
         # One statement, so the digest is of exactly the rows returned. The
         # join keeps the digest's row when there are no threads.

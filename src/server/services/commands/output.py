@@ -69,6 +69,7 @@ async def call_output(
         )
         if job is None or await cr_db.get_thread_command(thread_id, job.address.command_id):
             return CommandOutputOut(running=False)
+        # DALTON-HOOK(colleague-dispatch): the sender's secrets are hidden too
         read = await _read(job.address.job_ref, job.address.computer_id, owner_id, sender=job.address.user_id)
     if read.running and job.at:
         read.elapsed_s = max(time.time() - job.at, 0.0)
