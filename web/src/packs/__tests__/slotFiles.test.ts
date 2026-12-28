@@ -127,7 +127,7 @@ describe('the packs plugin', () => {
     };
     const run = (plugin: ReturnType<typeof packs>, name: 'load' | 'transform', ...args: string[]) => {
       const value = plugin[name];
-      const fn = (typeof value === 'function' ? value : value?.handler) as unknown as (this: unknown, ...a: string[]) => unknown;
+      const fn = (typeof value === 'function' ? value : value?.handler) as unknown as (this: unknown, ...a: string[]) => unknown; // DALTON-HOOK(dependency-updates): Vite 8.4 types
       return fn.call({ addWatchFile: () => {} }, ...args);
     };
 
