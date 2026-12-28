@@ -167,7 +167,7 @@ WebSearch(query='"{COMPANY}" (Blind OR Glassdoor OR PayScale OR Levels.fyi OR WA
 <!-- DALTON_CAP:community_sources -->```python
 dalton_community.x_timeline(operation="search", query='"{COMPANY}" (fraud OR short OR "red flag")', since="<两年前 YYYY-MM-DD>", until="<今天 YYYY-MM-DD>", count=25)
 WebSearch(query='"{COMPANY}" (fraud OR short OR "red flag") site:x.com', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")
-dalton_community.last30days(operation="search", query="{COMPANY} {TICKER}", days=30, quick=True)
+dalton_community.last30days(operation="search", query="{COMPANY} ${TICKER}", days=30)
 WebSearch(query='"{COMPANY}" ("short report" OR "short thesis") OR "${TICKER}" "short"', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")
 ```
 - X 平台按原帖 status URL 去重并注明发帖日期。
@@ -179,7 +179,7 @@ WebSearch(query='"{COMPANY}" ("short report" OR "short thesis") OR "${TICKER}" "
 ```
 - X 平台按原帖 status URL 去重并注明发帖日期。
 - 可辅以 `WebSearch` 检索近 30 天 StockTwits / HN / YouTube / 公开社区的情绪参考。<!-- /DALTON_CAP -->
-- **Reddit 当前无通路，报告正文与来源节必须写明「Reddit 未覆盖」**。
+- Reddit 用 `WebSearch(query='"{COMPANY}" site:reddit.com', start_date="<两年前 YYYY-MM-DD>", end_date="<今天 YYYY-MM-DD>")` 检索，需要读原帖时调用 `WebFetch`。
 
 ### 3. 负面新闻与监管/诉讼
 ```python

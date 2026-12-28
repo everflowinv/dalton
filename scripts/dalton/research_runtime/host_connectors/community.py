@@ -42,6 +42,8 @@ COMMUNITY_ROUTE_TIMEOUTS: dict[str, float] = {
 
 _XUEQIU_OPS = frozenset({"posts", "post", "comments", "search", "user"})
 _EMPLOYEE_OPS = frozenset({"blind", "summary", "indeed", "glassdoor"})
+# `last30days` source states that are not a failure; `partial` still returned posts.
+_SEARCHED_STATES = frozenset({"ok", "no-results", "partial", "skipped-unconfigured"})
 _X_TIMELINE_OPS = frozenset({"tweets", "tweet", "thread", "search"})
 _TICKER_RE = re.compile(r"^[A-Za-z0-9.\-]{1,32}$")
 _COMPANY_RE = re.compile(r"^[A-Za-z0-9 .,&'()/_+\-\u4e00-\u9fff]{1,120}$")
@@ -201,7 +203,7 @@ class CommunityConnector:
             )
         ).expanduser()
         default_l30 = Path(
-            str(env.get("DALTON_LAST30DAYS_ENGINE_DIR") or "~/.local/share/last30days/3.27.2-openclaw-argon-20261013")
+            str(env.get("DALTON_LAST30DAYS_ENGINE_DIR") or "~/.local/share/last30days/5.1.2")
         ).expanduser()
         self.last30days_python = Path(
             str(env.get("DALTON_LAST30DAYS_PYTHON") or (default_l30 / "venv" / "bin" / "python"))
@@ -242,6 +244,7 @@ class CommunityConnector:
         return _legacy_shared.build_community_subprocess_env(
             base_env,
             allow_firecrawl=(route == "employee"),
+            allow_serper=(route == "last30days"),
             env_files=_legacy_shared.default_private_cred_files(base_env),
             extra_drop_keys=_EXTRA_STRIPPED_SECRET_KEYS,
             strip_host_prefixes=True,
@@ -300,7 +303,17 @@ class CommunityConnector:
             },
             {
                 "name": "last30days",
-                "description": "Cross-community last-30-days topic synthesis (`search`).",
+                "description": (
+                    "Last-30-days posts on a topic across YouTube, podcasts, TikTok, Instagram, Hacker News, GitHub, "
+                    "StockTwits, Polymarket, financial newsletters, hiring pages and the web (`search`). Query with the full company or product name plus its "
+                    "ticker as `$TICKER` (StockTwits needs the `$`) or one industry word, and drop results about a namesake. "
+                    "For a Chinese AI or developer product, search V2EX and the developer sites with "
+                    "`plan={\"subqueries\": [{\"search_query\": ..., \"ranking_query\": ..., \"sources\": "
+                    "[\"v2ex\", \"hackernews\", \"github\"]}]}`. For whether something will happen "
+                    "(rates, IPOs, deals, regulation, management changes) add `plan={\"intent\": \"prediction\", "
+                    "\"subqueries\": [{\"search_query\": ..., \"ranking_query\": ...}]}` to include prediction markets. "
+                    "`status: partial` means the search of the sources in `failed_sources` failed; report them as not covered."
+                ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -574,6 +587,9 @@ class CommunityConnector:
                 }
 
         subproc_env = self._build_subprocess_env(route)
+        if plan_obj and any("v2ex" in sq["sources"] for sq in plan_obj["subqueries"]):
+            # The engine leaves V2EX off unless named here; most of its posts are ads and job offers.
+            subproc_env["INCLUDE_SOURCES"] += ",v2ex"
         plan_file: Path | None = None
         try:
             if plan_obj is not None:
@@ -740,9 +756,11 @@ class CommunityConnector:
         else:
             data_obj = dict(parsed)
 
+        failed = _failed_sources(data_obj) if route == "last30days" else []
         return {
             "ok": True,
-            "status": "ok",
+            "status": "partial" if failed else "ok",
+            **({"failed_sources": failed} if failed else {}),
             "route": route,
             "operation": op,
             "data": data_obj,
@@ -761,6 +779,14 @@ class CommunityConnector:
                 }
             ],
         }
+
+
+def _failed_sources(report: Mapping[str, Any]) -> list[str]:
+    """Sources the engine tried and got nothing from because the search failed."""
+    states = report.get("source_status")
+    if not isinstance(states, Mapping):
+        return []
+    return sorted(str(name) for name, state in states.items() if state not in _SEARCHED_STATES)
 
 
 __all__ = ["COMMUNITY_ROUTE_TIMEOUTS", "CommunityConnector"]

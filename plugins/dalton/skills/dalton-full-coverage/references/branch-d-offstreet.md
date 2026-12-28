@@ -26,7 +26,7 @@
 - 若第三方职场站点受防爬限制只能获取聚合摘要，如实注明覆盖范围，不在单一站点上耗费过多检索预算。
 
 ### D4. 科技/行业社区与跨平台情绪聚合（<!-- DALTON_CAP:community_sources -->`dalton_community.last30days` / <!-- /DALTON_CAP -->HN / YouTube / StockTwits / Polymarket）
-- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.last30days(query=f"{公司名} {TICKER}", days=30)`（不传 `--search` 以自动启用 StockTwits）聚合 Reddit、X、YouTube、Hacker News、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 检索近 30 天 Hacker News、YouTube、StockTwits、垂直技术论坛及深度调查报道中的社区讨论焦点与市场情绪（排除公司公关通稿复述）；检索 X 讨论时有 `x_search` 就用它，没有时用网页搜索。<!-- /DALTON_CAP -->
+- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.last30days(query=f"{公司名} ${TICKER}", days=30)` 聚合 YouTube、播客、Hacker News、GitHub、StockTwits 与 Polymarket 的近 30 天跨平台社区情绪与讨论焦点（Polymarket 仅作市场定价信号，不算事实证据），X 用 `dalton_community.x_timeline`，Reddit 用 `WebSearch` 加 `site:reddit.com`，并配合检索垂直论坛及深度调查报道（排除公司公关通稿复述）。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 检索近 30 天 Hacker News、YouTube、StockTwits、垂直技术论坛及深度调查报道中的社区讨论焦点与市场情绪（排除公司公关通稿复述）；检索 X 讨论时有 `x_search` 就用它，没有时用网页搜索。<!-- /DALTON_CAP -->
 - 关注：公司内部战略转向、核心高管/技术骨干离职内幕、上下游合作伙伴关系变化、产品重大故障或客户维权事件。
 
 ### D5. 招聘与组织扩张/收缩先行信号
@@ -57,7 +57,7 @@
 | 售后 / 退换 / 续费意愿 | | | | | |
 
 #### 选项 B：当 `profile="tob"`（面向企业公司）——从业者与开发者一线信号表
-采集企业 IT 采购者、系统集成商（SI/渠道伙伴）、开发者社区（GitHub star/issue/release 活跃度、Hacker News、Reddit/技术博客公开索引）与招投标公开信息，输出以下五维信号表：
+采集企业 IT 采购者、系统集成商（SI/渠道伙伴）、开发者社区（GitHub star/issue/release 活跃度、Hacker News、Reddit/技术博客公开索引）与招投标公开信息，输出以下五维信号表。公司自有开源项目的 star、版本发布和下载量用 `dalton_dev_ecosystem` 查询，近 30 天的社区讨论沿用 D4 的结果：
 
 | 评估维度 | 正面信号（采用/扩容/好评证据） | 负面信号（流失/替换/吐槽证据） | 信源平台与样本数 | 近 6–12 个月趋势 | 对 Q1/Q2/Q7 假设的印证结论 |
 |---|---|---|---|---|---|

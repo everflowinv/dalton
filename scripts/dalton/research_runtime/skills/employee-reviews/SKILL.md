@@ -144,7 +144,7 @@ agent-reach 的 `ALL_CHANNELS` 是写死在包里的列表，没有插件入口�
 社区信源路由（与 AGENTS.md 的 Tools 本地说明 一致）：
 
 - 员工评论 → 本 skill
-- 社区情绪 → [近30天社区研究](../last30days-research/SKILL.md)（固定引擎与来源分流；Reddit 未覆盖）
+- 社区情绪 → `dalton_community.last30days`（Reddit 用网页搜索）
 - 雪球帖子 → `scripts/xueqiu_posts.py`；雪球行情/热股 → agent-reach `XueqiuChannel`
 - X/Twitter → `xreach` + `x_search`
 
