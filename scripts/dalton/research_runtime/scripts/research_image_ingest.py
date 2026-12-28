@@ -389,7 +389,7 @@ def file_items(path,store,job):
 
 
 class ChannelPausedError(RuntimeError):
-    """Raised when an item's upstream channel (e.g. Feishu proxy) is paused during rollback."""
+    """Raised when an item's upstream channel (e.g. Feishu proxy) is paused or rate limited."""
 
 
 def feishu_items(payload):
@@ -514,6 +514,9 @@ def _call_feishu_attachment_proxy(proxy_ctx, mailbox_key, feishu_message_id, att
         status = int(raw_status) if isinstance(raw_status, int) and not isinstance(raw_status, bool) and 100 <= raw_status <= 599 else None
         raw_fc = resp.get('feishu_code')
         feishu_code = int(raw_fc) if isinstance(raw_fc, int) and not isinstance(raw_fc, bool) else None
+        if status == 429:
+            # Rate limiting says nothing about the image: keep it for the next run without using up an attempt.
+            raise ChannelPausedError('feishu_rate_limited')
         raise FeishuAttachmentProxyError(safe_code, status=status, feishu_code=feishu_code)
     b64 = (resp.get('data') or {}).get('content_b64')
     if not isinstance(b64, str) or not b64:
@@ -604,8 +607,8 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
     wechat_discover_limit=min(wechat_remaining_today,max_discoveries) if max_discoveries is not None else wechat_remaining_today
     deadline=time.monotonic()+seconds;processed=0;indexed=0;skipped=0;errors=0;paused=0;discoveries=0;wechat_discoveries=0;jobs=[];upstream_error=None
     try:
-        # New mail arrivals precede historical EML backfill, so history cannot
-        # hold up the image evidence needed for the next market digest.
+        # Mail goes first, newest first, so a backlog cannot hold up the image
+        # evidence needed for the current market digest.
         # Only wechat-mp reserves min(remaining discovery budget, legacy jobs) slots ahead of
         # pre-discovered jobs; all other sources keep the original mtime ordering.
         mail_entries=[]
@@ -620,7 +623,7 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
             kind=qdoc.get('kind')
             is_mail=kind in ('feishu','gmail')
             if is_mail:
-                mail_entries.append((mtime,qf))
+                mail_entries.append((str(qdoc.get('created_at') or ''),qf))
             elif qdoc.get('source')=='wechat-mp':
                 if 'items' in qdoc:
                     wechat_predisc.append((mtime,qf))
@@ -628,7 +631,7 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
                     wechat_legacy.append((mtime,qf))
             else:
                 other_non_mail.append((mtime,qf))
-        mail_entries.sort(key=lambda pair:pair[0])
+        mail_entries.sort(key=lambda pair:pair[0],reverse=True)
         other_non_mail.sort(key=lambda pair:pair[0])
         wechat_legacy.sort(key=lambda pair:pair[0])
         wechat_predisc.sort(key=lambda pair:pair[0])
