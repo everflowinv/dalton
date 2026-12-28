@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 import pytest_asyncio
@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from harness.core.sandbox.livefs_mount import CallContext
+from src.dalton import computer_cli_guard
 from src.server.database import turn_targets
 from src.server.dependencies.principal import CALL_HEADER, Principal, require_scopes
 from src.server.services import cli_tokens, membership
@@ -79,6 +80,12 @@ async def send(computer, monkeypatch):
     )
     monkeypatch.setattr(membership, "teams_door_open", lambda: False)
     monkeypatch.setattr(turn_targets, "turn_sender", AsyncMock(return_value=None))
+    # DALTON-HOOK(computer-cli-guard): the thread boundary reads Postgres, which these tests have none of
+    monkeypatch.setattr(
+        computer_cli_guard,
+        "enforce_computer_token_boundary",
+        create_autospec(computer_cli_guard.enforce_computer_token_boundary, return_value=None),
+    )
     app = FastAPI()
 
     @app.post("/t/{thread_id}/messages")

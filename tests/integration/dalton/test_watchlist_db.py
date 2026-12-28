@@ -30,6 +30,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from src.dalton.coverage import service as coverage_svc
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PG_DSN = os.getenv("DALTON_TEST_PG_DSN", "").strip()
 
@@ -468,6 +470,8 @@ def test_d056_upgrade_backfill_and_downgrade_with_radar_samples() -> None:
             reconciler_mod.sync_user_coverage_to_home = create_autospec(
                 orig_sync, return_value=True
             )
+            orig_backend = coverage_svc._resolve_home_sandbox_backend
+            coverage_svc._resolve_home_sandbox_backend = create_autospec(orig_backend, return_value=None)
             try:
                 async with _isolated_pool(iso_dsn, max_size=2):
                     res = await reconciler_mod.TierPolicyReconciler().reconcile_job(
@@ -476,6 +480,7 @@ def test_d056_upgrade_backfill_and_downgrade_with_radar_samples() -> None:
                     assert res["status"] == "completed"
             finally:
                 reconciler_mod.sync_user_coverage_to_home = orig_sync
+                coverage_svc._resolve_home_sandbox_backend = orig_backend
 
         asyncio.run(_consume_restore_job())
 
@@ -548,6 +553,11 @@ async def test_concurrent_reconcile_job_exclusive_claim_real_pg(
             reconciler_mod,
             "sync_user_coverage_to_home",
             create_autospec(reconciler_mod.sync_user_coverage_to_home, return_value=True),
+        )
+        monkeypatch.setattr(
+            coverage_svc,
+            "_resolve_home_sandbox_backend",
+            create_autospec(coverage_svc._resolve_home_sandbox_backend, return_value=None),
         )
 
         rec = reconciler_mod.TierPolicyReconciler()
@@ -624,6 +634,11 @@ async def test_r4_startup_vs_worker_lease_and_first_failure_interleaving_real_pg
             reconciler_mod,
             "sync_user_coverage_to_home",
             create_autospec(reconciler_mod.sync_user_coverage_to_home, return_value=True),
+        )
+        monkeypatch.setattr(
+            coverage_svc,
+            "_resolve_home_sandbox_backend",
+            create_autospec(coverage_svc._resolve_home_sandbox_backend, return_value=None),
         )
 
         rec = reconciler_mod.TierPolicyReconciler()
@@ -783,6 +798,11 @@ async def test_r5_expired_lease_takeover_blocks_old_worker_side_effects_real_pg(
             reconciler_mod,
             "sync_user_coverage_to_home",
             create_autospec(reconciler_mod.sync_user_coverage_to_home, return_value=True),
+        )
+        monkeypatch.setattr(
+            coverage_svc,
+            "_resolve_home_sandbox_backend",
+            create_autospec(coverage_svc._resolve_home_sandbox_backend, return_value=None),
         )
 
         # Old Worker A resumes with its stale preclaimed job -> MUST abort BEFORE reconcile_company!

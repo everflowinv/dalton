@@ -87,7 +87,9 @@ async def _cron(thread, n: int):
 
 async def _notices(db_conn, wakeup_id: str) -> list[dict]:
     cur = await db_conn.execute(
-        "SELECT payload FROM hook_outbox WHERE payload->>'wakeup_id' = %s ORDER BY created_at",
+        # DALTON-HOOK(native-clients): the web push beside each notice is Dalton's own
+        "SELECT payload FROM hook_outbox WHERE payload->>'wakeup_id' = %s"
+        " AND hook_type <> 'dalton_web_push' ORDER BY created_at",
         (str(wakeup_id),),
     )
     return [r["payload"] for r in await cur.fetchall()]
