@@ -310,7 +310,7 @@ Never output markdown tables on Discord; use bullets.
 
 ### Data Source Priority Chain
 1. **AkShare** (primary) — 东方财富数据
-2. **Tencent Finance** — 腾讯财经 qt.gtimg.cn API
+2. **Tencent Finance** — 腾讯财经，历史行情为 A 股和港股的前复权价
 3. **Sina Finance** — 新浪财经 hq.sinajs.cn API
 
 `--fallback-quote` / `--fallback-hist` 走这条链。`--ask` 走的是下面的 **per-intent 回退**。
