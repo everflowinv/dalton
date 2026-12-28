@@ -653,14 +653,14 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
                     wechat_discoveries+=1
                 discoveries+=1
             job['attempts']=job.get('attempts',0)+1
-            had_channel_pause=False
+            had_channel_pause=cut_short=False
             try:
                 if needs_discover:
                     job['items']=discover(job,store)
                 for item in job['items']:
                     locator=item['locator'];prev=job['results'].get(locator,{})
                     if prev.get('status') in ('indexed','skipped'):continue
-                    if time.monotonic()>=deadline or processed>=max_images:break
+                    if time.monotonic()>=deadline or processed>=max_images:cut_short=True;break
                     if decoration(item):job['results'][locator]={'status':'skipped','reason':'decoration_or_tracking'};skipped+=1;continue
                     processed+=1
                     try:
@@ -688,7 +688,7 @@ def process(store,source=None,seconds=120,max_images=48,retry=False,proxy_ctx=No
                 else:job['status']='complete' if done else 'pending'
                 if done:job.pop('error',None)
                 # A size/time cap or channel pause is not a failed attempt; preserve retry budget (§7.4).
-                if had_channel_pause or any(i['locator'] not in job['results'] for i in job.get('items',[])):
+                if had_channel_pause or cut_short:
                     job['attempts']=max(0,job['attempts']-1)
             except MCPUpstreamError as exc:
                 # Preserve retry budget on MCP auth/transport failures and stop remaining jobs.

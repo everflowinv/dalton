@@ -780,6 +780,33 @@ def test_mail_images_newest_mail_first(tmp_path: Path, monkeypatch: pytest.Monke
     assert [j["doc_key"] for j in res["jobs"]] == ["feishu:today"]
 
 
+def test_job_cut_short_keeps_its_attempts_when_images_carry_an_old_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _make_store(tmp_path)
+    urls = [f"https://cdn.example.com/backlog-{n}.png" for n in range(2)]
+    items = [
+        {"kind": "url", "src": u, "name": "", "locator": f"html:{research_images.sha(u.encode())}"} for u in urls
+    ]
+    enq = research_images.enqueue("sales-notes", "feishu:backlog", "feishu", {}, {}, root=tmp_path, items=items)
+    job_file = tmp_path / "state" / "research-images" / "queue" / f"{enq['job']}.json"
+    job = json.loads(job_file.read_text(encoding="utf-8"))
+    job["results"] = {i["locator"]: {"status": "channel_paused", "reason": "feishu_channel_paused"} for i in items}
+    job_file.write_text(json.dumps(job), encoding="utf-8")
+    monkeypatch.setattr(
+        research_image_ingest,
+        "download_image",
+        create_autospec(research_image_ingest.download_image, return_value=_make_image_bytes("PNG")),
+    )
+
+    research_image_ingest.process(store, source="sales-notes", max_images=1)
+    job = json.loads(job_file.read_text(encoding="utf-8"))
+    assert (job["status"], job["attempts"]) == ("pending", 0)
+
+    research_image_ingest.process(store, source="sales-notes")
+    assert json.loads(job_file.read_text(encoding="utf-8"))["status"] == "complete"
+
+
 def test_non_wechat_source_keeps_original_mtime_order(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
