@@ -811,7 +811,7 @@ def register_more_agent_tools(server: MCPServer) -> None:
                 await conv_db.create_thread(
                     conversation_thread_id=thread_id,
                     workspace_id=target_ws_id,
-                    current_status="pending",
+                    current_status="completed",
                     title=title,
                     platform="mcp",
                     metadata=origin_meta,
