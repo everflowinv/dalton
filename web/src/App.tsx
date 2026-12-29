@@ -25,6 +25,8 @@ import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useServerPacks } from './hooks/useServerPacks';
 import { useSyncAppearance } from './hooks/useAppearance';
+import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
+import { useDeploymentLocale } from '@/lib/dalton/userLocale'; // DALTON-HOOK(i18n)
 import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
 import { setupSkipped } from './hooks/useSetupGate';
@@ -546,11 +548,13 @@ function AriaLocale({ children }: { children: React.ReactNode }) {
   return <I18nProvider locale={locale}>{children}</I18nProvider>;
 }
 
-/** The account's look, applied on every signed-in page: the setup wizard and
+/** The account's language and look, applied on every signed-in page: the setup wizard and
  *  the welcome flow render outside Main, and a fresh browser has to show the
- *  account's look there too. Mounted only while signed in, so a sign-out ends
+ *  account's there too. Mounted only while signed in, so a sign-out ends
  *  it and the next account's sign-in starts it afresh. */
-function AppearanceSync() {
+function AccountSync() {
+  useSyncUserLocale();
+  useDeploymentLocale(); // DALTON-HOOK(i18n): an account with no saved language
   useSyncAppearance();
   return null;
 }
@@ -617,7 +621,7 @@ function App() {
   return (
     <AriaLocale>
     <ThreadOpenClock signedOut={!isLoggedIn} />
-    {isLoggedIn && <AppearanceSync />}
+    {isLoggedIn && <AccountSync />}
     <Routes>
       <Route path={APP_ENTRY_PATH} element={appEntryElement} />
       {isPlatformMode && APP_ENTRY_PATH === '/' && (

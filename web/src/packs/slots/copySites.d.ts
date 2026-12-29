@@ -11,6 +11,7 @@ declare const __PACK_COPY_PALETTE__: readonly string[];
 declare const __PACK_COPY_SETTINGS__: readonly string[];
 declare const __PACK_COPY_SHARE_PAGE__: readonly string[];
 declare const __PACK_COPY_SHARED_CHAT__: readonly string[];
+declare const __PACK_COPY_TAB_EMBED__: readonly string[];
 declare const __PACK_COPY_THREAD_GALLERY__: readonly string[];
 // DALTON-HOOK(i18n): Dalton lazy routes whose chunks read a pack's namespaces
 declare const __PACK_COPY_MONITORS__: readonly string[];

@@ -3,11 +3,12 @@
 Open **New computer → Your machine (SSH)** and run the command it shows on
 the Linux or WSL computer, as the user the agent should work as.
 
-- **With Node.js** (20 or newer) runs `npx langalpha connect`. The CLI signs
-  you in through a link you can open on any device, installs the helper and
-  adds the computer. The sign-in is never saved on the computer.
+- **With Node.js** (20 or newer) runs `npx langalpha@latest connect` with a
+  code the app made for this connection.
 - **Without Node.js** runs the server's script. You can read it first with
-  **View script**. Return to the app to add the computer.
+  **View script**.
+
+Then return to the app to add the computer. Both commands work for 15 minutes.
 
 Both leave the same standalone helper: no sudo, updated by the server. The
 app shows them when your server hosts the helper download. Without it, the
@@ -24,6 +25,39 @@ app walks through the [signed APT feed](debian/README.md) and
 Treat the pairing link or command as a temporary credential. Run the
 helper as the account that will execute the agent's commands. That account
 must be able to reach the pairing API and SSH gateway outbound.
+
+## Windows
+
+On a Windows PC, choose **This PC** and run the command in PowerShell. From
+another computer it is under **Your machine (SSH) → Windows**. It needs WSL
+0.67.6 or newer, and no administrator rights where WSL already works. On a PC
+without WSL it offers to install that, which takes an administrator's approval,
+a restart and then a new command. It asks for that approval once more where the
+network service WSL uses is stopped, as on Windows 10 after that restart.
+
+- **A Linux environment of its own.** The command adds one, named after the
+  product, and runs the helper there as `agent`, who may use `sudo`. Where the
+  PC has other WSL distributions it asks first, and connects one of those
+  instead if you pick it. Nothing in that one's settings is changed.
+- **Kept running.** WSL stops a distribution nothing runs in, so a scheduled
+  task holds it open while you are signed in, and brings it back within a
+  minute if it stops.
+- **Where things are.** Workspaces go in `/home/agent/langalpha`, unless you
+  pick another folder as you add the computer. "<environment> workspaces" in
+  the Start menu opens it. The PC's own drives are at `/mnt/c` and so on. The
+  environment is one disk file under
+  `%LOCALAPPDATA%\langalpha-computers\<server>`. For another drive, run
+  `$env:LANGALPHA_DISK = 'D:\LangAlpha'` before the command.
+- **Reconnect and repair.** The command from **Reconnect** finds the
+  distribution that holds the computer and installs what is missing.
+- **Remove.** Windows Settings → Apps → Installed apps, "<product> on this
+  PC". It offers to copy the workspaces out before it deletes the environment,
+  and keeps the environment if any file could not be copied. A distribution of
+  your own stays, with the workspaces in it. The helper there is removed, or only
+  disconnected where it came from the APT package.
+
+The server shows the command when its release has the environment, `windows`
+in the release manifest. See [Operator rollout](#operator-rollout).
 
 ## Standalone requirements
 
@@ -136,10 +170,10 @@ Free space or correct the cache permissions before retrying.
 
 During pairing, a supported Linux machine has up to two seconds to report
 what it can reuse. This read-only check uses the existing SSH connection.
-Setup shows estimated downloads for both profiles and updates the numbers
-when you select **Reuse Python and local packages**. Full stays selected
-and reuse starts off. Setup recommends reuse for estimated savings of
-at least 25 MiB. While setup is running, the computer shows the transfer
+Setup shows the estimated download for the profile you pick. Full stays
+selected and reuse starts off. **Use Python and packages already on this
+computer** appears when it would save at least 25 MiB, and is always in the
+computer's details while it is stopped. While setup is running, the computer shows the transfer
 size and the number of packages verified locally when progress is available. A timeout, an older release or no system Python
 leaves the typical first-install sizes visible. Pairing can continue.
 
@@ -364,10 +398,22 @@ in place. Keep custom code in your workspace because a reinstall can overwrite
 edits under `_internal/src`.
 
 One service per gateway lives under ~/.langalpha/helpers/tunnel-<id>/.
-Rerun a fresh install command to update in place. The service keeps the same
-pairing. Use Reconnect on the existing computer to request a new pairing.
-For an older manually managed helper use Existing helper. Check the named
-service with systemctl --user status and journalctl --user -u. Run the
+Rerun a fresh install command to update or repair it in place. The service
+keeps the same pairing. If the computer is offline and that does not bring it
+back, or the helper is gone, choose **Reconnect** on the computer and run the
+command it shows on the machine. It installs the helper again and connects the
+same computer, with its folder and workspaces. If the machine is connected to
+another of your computers or to another account, the command asks before it
+replaces that connection, and the script leaves it and prints how to replace
+it. If that machine was reset, the app asks before moving the computer there. With file backup on, workspace
+files come back from their last backup.
+
+If you run the helper from a service of your own, that command installs
+another beside it and moves the computer there, so stop and disable your
+service afterwards. Where the server hosts no helper to install, choose
+**Existing helper** to pair the one you run.
+
+Check the named service with systemctl --user status and journalctl --user -u. Run the
 printed uninstall.sh with sh to disable this service and remove its pairing
 state. Workspace data and shared downloads remain.
 
@@ -397,9 +443,12 @@ available while computers have custom selections or pending upgrades.
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,
    credentials, workspace files or private application assets to these archives.
-2. Put the archives, individual wheels and trusted manifests in a read-only directory on each
+   The `<digest>.wsl` file named by `windows` is the environment for Windows
+   PCs, built by `helper/windows/build.sh`. A manifest without it offers no
+   Windows command.
+2. Put the archives, individual wheels, Windows environments and trusted manifests in a read-only directory on each
    backend worker. Set SSH_RELEASE_DIR to that directory. Optionally serve the
-   same archives and wheels under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
+   same files under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
    backend copies for fallback. Stage files before switching manifests.
    Check that both architectures have a nonempty `options` catalog covering
    the extra wheels. A split release without it offers only Minimal and Full.

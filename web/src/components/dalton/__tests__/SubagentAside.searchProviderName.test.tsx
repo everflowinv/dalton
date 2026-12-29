@@ -6,8 +6,8 @@ import i18n from '@/i18n';
 import { ToolsBlock, type SubagentModels } from '@/pages/Plugins/components/subagents/SubagentAside';
 import type { SubagentsResponse, SubagentView } from '@/pages/ChatAgent/utils/api';
 
-vi.mock('@/hooks/useSearchTierAllows', () => ({
-  useSearchTierAllows: () => () => true,
+vi.mock('@/hooks/useTierAllows', () => ({
+  useTierAllows: () => () => true,
 }));
 
 const VIEW: SubagentView = {

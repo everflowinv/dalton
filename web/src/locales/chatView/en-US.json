@@ -11,7 +11,35 @@
       "restoring": "Restoring from storage"
     },
     "usagePanel": {
-      "tokens": "tokens",
+      "own": {
+        "whose": {
+          "oauth": "Your subscription",
+          "byok": "Your API key",
+          "mixed": "Your subscription and API key"
+        },
+        "value": "≈ {{amount}} at API prices",
+        "share": "{{whose}}: {{value}}",
+        "notCredits": "Separate from your credits",
+        "notCost": "Not part of the cost above",
+        "note": {
+          "oauth": "These calls ran on your own subscription, so {{brand}} didn't charge for them. The amount isn't a bill: it's what the same tokens would cost at API prices.",
+          "byok": "These calls ran on your own API key. Your provider bills you for them, not {{brand}}. The amount is an estimate at API prices.",
+          "mixed": "These calls ran on your own subscription and API key, so {{brand}} didn't charge for them. The amount is what the same tokens would cost at API prices. Your provider bills you only for the API key's part."
+        }
+      },
+      "bot": {
+        "scope": "Everything {{name}} has used",
+        "chat": "This chat",
+        "threads_one": "{{amount}} thread it started",
+        "threads_other": "{{amount}} threads it started",
+        "byThread": "By thread",
+        "untitled": "Untitled thread",
+        "unnamed_one": "and {{amount}} smaller thread",
+        "unnamed_other": "and {{amount}} smaller threads",
+        "deleted_one": "{{amount}} deleted thread",
+        "deleted_other": "{{amount}} deleted threads",
+        "computerNote": "How long computers were on while this chat or a thread it started was working. Threads deleted since aren't counted here. They also stay on for a while after, and for other threads, so their total running time is longer."
+      },
       "cacheHit": "{{percent}} cache hit",
       "runningNote": "The turn under way is added once it ends.",
       "loading": "Loading usage",
@@ -22,25 +50,10 @@
         "input": "Input",
         "output": "Output"
       },
-      "paidBy": "Paid by",
-      "estimate": "≈ {{amount}}",
-      "estimateNote": "Billed by your provider. ≈ is the API list price.",
-      "charged": "Charged",
-      "spent": "Spent",
-      "listValue": "Est. API value",
       "credits": "{{amount}} credits",
-      "spentAmount": "{{amount}} spent",
-      "chargedAmount": "{{amount}} charged",
-      "view": "Usage view",
-      "breakdown": "Breakdown",
-      "subagents": "Subagents",
       "empty": "Nothing used yet.",
       "subagent": "Subagent",
       "sections": {
-        "credits": "{{brand}} credits",
-        "serverKey": "Server keys",
-        "ownKeys": "Your keys",
-        "plans": "Your plans",
         "members": "Other members",
         "tools": "Web search and fetch"
       },
@@ -48,8 +61,6 @@
         "oauth": "Your plan",
         "mixed": "Several payers"
       },
-      "web": "Web",
-      "models": "Models",
       "calls_one": "{{amount}} call",
       "calls_other": "{{amount}} calls",
       "toolKinds": {
@@ -66,7 +77,50 @@
         "firecrawl_crawl": "Crawls",
         "firecrawl_map": "Site maps",
         "run_channel": "Channel runs"
-      }
+      },
+      "usage": "Usage",
+      "cost": "Cost",
+      "computer": "Computer",
+      "computerNote": "How long the computer was on while this thread was working. It also stays on for a while after, and for other threads, so its total running time is longer.",
+      "time": {
+        "underMinute": "<1 min",
+        "minutes": "{{amount}} min",
+        "hours": "{{amount}} hr"
+      },
+      "countOf": "{{name}} {{amount}}",
+      "estimate": "≈ {{amount}}",
+      "item": "Item",
+      "subagentCount_one": "{{amount}} subagent",
+      "subagentCount_other": "{{amount}} subagents",
+      "included": "{{amount}} of the total",
+      "dataChannels": {
+        "appstore": "App Store",
+        "company": "Company data",
+        "congress": "Congress trades",
+        "crypto": "Crypto",
+        "feargreed": "Fear & Greed",
+        "finviz": "Finviz",
+        "glassdoor": "Glassdoor",
+        "googleplay": "Google Play",
+        "jobs": "Job postings",
+        "kalshi": "Kalshi",
+        "nasdaq": "Nasdaq",
+        "polymarket": "Polymarket",
+        "prediction-markets": "Prediction markets",
+        "reddit": "Reddit",
+        "traffic": "Web traffic",
+        "trends": "Google Trends",
+        "trustpilot": "Trustpilot",
+        "truthsocial": "Truth Social",
+        "wechat": "WeChat",
+        "weibo": "Weibo",
+        "x": "X",
+        "xiaohongshu": "Xiaohongshu",
+        "zhihu": "Zhihu"
+      },
+      "details": "Details in Usage",
+      "moreModels_one": "{{amount}} more model",
+      "moreModels_other": "{{amount}} more models"
     },
     "contextPanel": {
       "trigger": "Context window, {{percent}} used",
@@ -202,6 +256,7 @@
       "captureChart": "Capture chart",
       "chartAlt": "Chart",
       "send": "Send message",
+      "suggestions": "Suggestions",
       "messageLabel": "Message to the agent",
       "useSuggestion": "Use this suggestion",
       "dropFiles": "Drop files to upload",
@@ -233,7 +288,17 @@
       "inFlightDraftMore": "{{count}} more unanswered send(s)"
     },
     "mention": {
-      "noMatching": "No matching files",
+      "workspaceThreads": "In this workspace",
+      "botThreads": "{{name}}'s threads",
+      "recentThreads": "Recent threads",
+      "bots": "Bots",
+      "searching": "Searching…",
+      "noMatching": "No matching threads or bots",
+      "nothing": "No threads or bots yet",
+      "files": "Files",
+      "filesPlaceholder": "Type / for skills, @ for files",
+      "filesPlaceholderShared": "Type / for commands, @ for files",
+      "noMatchingFiles": "No matching files",
       "noFiles": "No files available",
       "ownerNotLetting": "Its owner hasn't let others call it",
       "ruleNotLetting": {
@@ -359,6 +424,7 @@
     "modelFallingBackPaid": "Falling back to {{model}} ({{payer}})…",
     "modelFallbackNotification": "{{from}} failed — switched to {{to}}",
     "modelFallbackNotificationPaid": "{{from}} failed — switched to {{to}} ({{payer}})",
+    "fastUnavailableNotification": "Fast wasn't available · switched to standard speed",
     "modelFallbackAttempts_one": "{{count}} attempt",
     "modelFallbackAttempts_other": "{{count}} attempts",
     "viewErrorDetail": "View error",
@@ -748,6 +814,7 @@
     "loadingOlderHistory": "Loading earlier messages",
     "olderHistoryFailed": "Couldn't load earlier messages.",
     "workspaceFiles": "Workspace Files",
+    "workspaceSettings": "Workspace settings",
     "computerSettings": "Computer settings",
     "questionStarted": "Question started",
     "questionDeclined": "Question declined",
@@ -859,7 +926,10 @@
       "speed": "Speed",
       "speedStandard": "Standard",
       "speedFast": "Fast",
-      "speedFastHint": "2× usage",
+      "speedFastUsage": "{{multiple}}× usage",
+      "speedFastCredits": "{{multiple}}× credits",
+      "speedFastPrice": "{{multiple}}× price",
+      "speedFastNeedsPlan": "Needs a higher plan",
       "select": "Select model",
       "fallbackName": "Model",
       "search": "Search models",

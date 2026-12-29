@@ -77,9 +77,13 @@ def test_build_guarded_search_rows_clears_sent_during_for_purged_turns() -> None
     live_src = search_index_db.TurnSource(
         turn_index=3,
         response_id="resp-live",
-        user_text="public question",
+        user_text=(
+            "public question\n\n<file-comments>\n<comment path=\"a.md\">\n"
+            "<message>public comment</message>\n</comment>\n</file-comments>"
+        ),
         query_type=None,
         turn_at=now,
+        comments={"comments": []},
     )
     read = CommittedTexts(
         replies={"resp-purged": "secret reply", "resp-live": "public reply"},
@@ -101,7 +105,8 @@ def test_build_guarded_search_rows_clears_sent_during_for_purged_turns() -> None
     assert by_id["resp-purged"].answer_text == ""
     assert list(by_id["resp-purged"].sent_during) == []
     assert by_id["resp-purged"].answer_read is True
-    assert by_id["resp-live"].user_text == "public question"
+    # A send of comments is found by the words the person wrote, not by its markup.
+    assert by_id["resp-live"].user_text == "public question\n\npublic comment"
     assert [m.text for m in by_id["resp-live"].sent_during] == ["public steer"]
 
 

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
+import { useNow } from '@/hooks/useNow';
 import { motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ import {
   formStateToPayload,
   formStateToUpdatePayload,
   isFormChanged,
+  onceProblem,
   validateForm,
   withZone,
 } from '../utils/form';
@@ -75,6 +77,8 @@ export default function AutomationInlineForm({
   const [opened] = useState(() => ({ values: initialValues, automation: original }));
   const isEdit = !!opened.automation;
   const [form, setForm] = useState<FormState>(initialValues);
+  // A moment set a while ago can pass while the rest is being filled in.
+  const now = useNow();
   const queryClient = useQueryClient();
   // Reading Home's id for the Chief of Staff, before the save starts.
   const [placing, setPlacing] = useState(false);
@@ -182,6 +186,7 @@ export default function AutomationInlineForm({
             form={form}
             patch={patch}
             isEdit={isEdit}
+            passed={onceProblem(form, now, isEdit ? opened.values : undefined) === 'automation:oncePassed'}
             onZone={(tz) => setForm((f) => withZone(f, tz))}
           />
 

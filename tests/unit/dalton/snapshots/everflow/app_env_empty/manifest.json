@@ -659,7 +659,7 @@
         "daily_markets": null,
         "intraday_markets": null,
         "markets": [
-          "all"
+          "us"
         ],
         "name": "langalpha-data",
         "snapshot_markets": null
@@ -668,7 +668,8 @@
         "daily_markets": null,
         "intraday_markets": null,
         "markets": [
-          "all"
+          "us",
+          "ca"
         ],
         "name": "fmp",
         "snapshot_markets": null

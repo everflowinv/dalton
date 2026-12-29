@@ -1549,14 +1549,12 @@ class ChannelTurnQuotaFallbackController:
         from src.server.services.account import require_policy
         from src.server.services.llm.clients import resolve_model_client
         from src.llms.preferences import resolve_turn_tuning
-        from src.server.services.llm.clients import _tier_for
 
         policy = await require_policy(self.user_id)
         tuning = resolve_turn_tuning(
             self.model_pref,
             candidate_model,
             reasoning_effort=self.reasoning_effort,
-            fast_mode=self.fast_mode,
         )
         resolved = await resolve_model_client(
             self.user_id,
@@ -1564,7 +1562,8 @@ class ChannelTurnQuotaFallbackController:
             is_byok=self.is_byok,
             cache_key=None,
             allow_platform_fallback=False,
-            service_tier=_tier_for(tuning.fast_mode),
+            # The candidate's own speed setting, as upstream's fallbacks take (`resolve_fallback_clients`).
+            fast=self.fast_mode is not False and bool(tuning.fast_mode),
             reasoning_effort=tuning.reasoning_effort,
             policy=policy,
             _pref_cache=self.model_pref,

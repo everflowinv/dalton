@@ -9,14 +9,16 @@ import {
 } from 'react';
 import * as z from 'zod/mini';
 import { useUser } from '@/hooks/useUser';
-import type { ComposerDraft, ComposerSend, QuoteMention, ReturnedDraft } from '@/components/ui/chat-input.types';
+import { tokenMentions } from '@/components/ui/chat-input.draftTokens';
+import type { ComposerDraft, ComposerSend, ReturnedDraft, TokenMention } from '@/components/ui/chat-input.types';
 import { draftContentKey, flushDrafts, readDraft, scheduleDraftSave } from '@/lib/composerDrafts';
+import { mentionsOf } from '@/lib/composerDrafts/store';
 import { storageUser } from '@/lib/userStorage';
 
 /**
  * DALTON-HOOK(composer-drafts): where the copy of a send still awaiting its
- * verdict lives — the text, quote chips and attachment presence as they were
- * sent. It is a separate entry from the live draft (`lib/composerDrafts`):
+ * verdict lives — the text, what its tokens stand for (quotes, conversations,
+ * bots) and attachment presence as they were sent. It is a separate entry from the live draft (`lib/composerDrafts`):
  * whatever the user types, clears or autosaves afterwards never touches it, an
  * acceptance deletes only it, and a definite not-taken puts it back and then
  * removes it. A reload with it still present offers it above the input with
@@ -27,47 +29,23 @@ export const INFLIGHT_STORAGE_PREFIX = 'dalton.chatInFlight.v1:';
 /** Unresolved in-flight copies expire after 7 days; upstream's 14-day/50-draft TTL does not manage this prefix. */
 export const INFLIGHT_COPY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-const StoredQuoteOriginSchema = z.union([
-  z.object({
-    kind: z.literal('file'),
-    path: z.string(),
-    label: z.string(),
-    // Null is what QuoteOrigin allows (a file quoted without lines read back);
-    // rejecting it here would drop the whole stored copy on one such quote.
-    lineStart: z.optional(z.nullable(z.number())),
-    lineEnd: z.optional(z.nullable(z.number())),
-    lineCount: z.number(),
-  }),
-  z.object({
-    kind: z.literal('message'),
-    speaker: z.string(),
-    message: z.optional(z.string()),
-  }),
-]);
-
-const StoredDraftQuoteSchema = z.object({
-  kind: z.literal('quote'),
-  token: z.string(),
-  snippet: z.string(),
-  reply: z.optional(z.string()),
-  from: StoredQuoteOriginSchema,
-});
-
 /** A send still awaiting its verdict, as it went out (see INFLIGHT_STORAGE_PREFIX). */
 export const StoredInFlightCopySchema = z.object({
   /** Which send this copy belongs to — a settle addresses its own copy alone. */
   id: z.string(),
   text: z.string(),
   savedAt: z.number(),
-  quotes: z.optional(z.array(StoredDraftQuoteSchema)),
+  /** Read with upstream's own draft reader: one unreadable entry is dropped, not the copy. */
+  quotes: z.optional(z.array(z.unknown())),
   hadAttachments: z.optional(z.boolean()),
 });
 
-export type StoredInFlightCopy = z.output<typeof StoredInFlightCopySchema>;
+export type StoredInFlightCopy = Omit<z.output<typeof StoredInFlightCopySchema>, 'quotes'> & Pick<DraftParts, 'quotes'>;
 
 /** The rich parts of a send beyond its text, read at send time from the composer. */
 export interface DraftParts {
-  quotes?: QuoteMention[];
+  /** What the text holds as a token: quotes, conversations and bots. */
+  quotes?: TokenMention[];
   hadAttachments?: boolean;
 }
 
@@ -138,7 +116,7 @@ const parseInFlightCopies = (raw: string): StoredInFlightCopy[] | null => {
     const parsed = z.array(StoredInFlightCopySchema).safeParse(json);
     if (!parsed.success) return null;
     if (parsed.data.some((c) => !Number.isFinite(c.savedAt))) return null;
-    return parsed.data;
+    return parsed.data.map(({ quotes, ...copy }) => ({ ...copy, ...(quotes && { quotes: tokenMentions(mentionsOf(quotes)) }) }));
   } catch {
     return null;
   }
@@ -300,10 +278,10 @@ function isThreadDraftKey(key?: string): boolean {
 // reads, writes, or clears it only on send handoff, failure settle, give-back,
 // or standalone clear, always flushing synchronously and verifying writes.
 
-function readSharedDraft(draftKey: string): { text: string; quotes?: QuoteMention[] } | null {
+function readSharedDraft(draftKey: string): { text: string; quotes?: TokenMention[] } | null {
   const draft = readDraft(draftKey);
   if (!draft || !draft.text.trim()) return null;
-  const quotes = draft.mentions.filter((m): m is QuoteMention => m.kind === 'quote');
+  const quotes = tokenMentions(draft.mentions);
   return { text: draft.text, ...(quotes.length ? { quotes } : {}) };
 }
 
@@ -311,7 +289,7 @@ function saveSharedDraft(draftKey: string, text: string, parts?: DraftParts): bo
   const prev = readDraft(draftKey);
   const mentions = prev?.mentions ?? [];
   const quotes = (parts?.quotes ?? []).filter(
-    (q) => !mentions.some((m) => m.kind === 'quote' && m.token === q.token),
+    (q) => !tokenMentions(mentions).some((m) => m.token === q.token),
   );
   scheduleDraftSave(draftKey, {
     text,
@@ -339,13 +317,13 @@ export interface UseComposerDraftOptions {
   prefillMessage?: string;
   /**
    * The rich parts of the draft as it stands now, read at send time — so what
-   * a restore brings back (quote chips, the attachments-lost hint) tracks the
+   * a restore brings back (quotes, conversations, bots, the attachments-lost hint) tracks the
    * send at the moment it went out.
    */
   getDraftParts?: () => DraftParts;
   /**
-   * Re-seats a failed send's text and quote chips into the composer,
-   * collision-safe against quotes added since. Called by the failure settle
+   * Re-seats a failed send's text and what its tokens stand for into the composer,
+   * collision-safe against those added since. Called by the failure settle
    * only when no host giveBack took the send back (see markHostReturned).
    */
   onSendReturned?: (sentText: string, parts: DraftParts) => void;
@@ -456,8 +434,8 @@ export interface SubmitOptions {
 export interface UseComposerDraftResult {
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
-  /** Quotes a restored send carried, a fresh array per restore; seed them into the composer's mentions once. */
-  restoredQuotes: QuoteMention[];
+  /** Quotes, conversations and bots a restored send carried, a fresh array per restore; seed them into the composer's mentions once. */
+  restoredQuotes: TokenMention[];
   /** A restored send had attachments that are not kept; the composer says to add them again. */
   restoredHadAttachments: boolean;
   /** Unresolved sends' copies offered above the box until put back or discarded. */
@@ -518,7 +496,7 @@ export function useComposerDraft({
   // The last `new:` place left for no place: a new chat's first send whose
   // thread is named only after the box let go of its draft.
   const lastNewKeyRef = useRef<string | undefined>(undefined);
-  const [restoredQuotes, setRestoredQuotesState] = useState<QuoteMention[]>([]);
+  const [restoredQuotes, setRestoredQuotesState] = useState<TokenMention[]>([]);
   const [restoredHadAttachments, setRestoredHadAttachmentsState] = useState<boolean>(false);
 
   const latestMessageRef = useRef<string>(message);
@@ -600,7 +578,7 @@ export function useComposerDraft({
 
   /** Applies what a restore brought back; `null` resets on send or clear. */
   const applyRestored = useCallback(
-    (record: { quotes?: QuoteMention[]; hadAttachments?: boolean } | null) => {
+    (record: { quotes?: TokenMention[]; hadAttachments?: boolean } | null) => {
       if (record === null) {
         rewroteBetweenRendersRef.current = true;
         currentPartsRef.current = {};

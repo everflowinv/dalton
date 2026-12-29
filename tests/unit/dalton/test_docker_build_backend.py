@@ -87,6 +87,10 @@ def _extract_wheel_filter_script(dockerfile_text: str) -> str:
     return proc.stdout
 
 
+# The dependency layer leaves out the project and its path packages, whose sources come after it.
+_DEPS_ONLY = r"--no-install-project(?:\s*\\\s*--no-install-package langalpha-[a-z-]+){3}"
+
+
 def test_dockerfile_dev_classic_builder_compat_hash_verified_wheels_and_retries() -> None:
     text = _DOCKERFILE_DEV.read_text(encoding="utf-8")
 
@@ -111,22 +115,18 @@ def test_dockerfile_dev_classic_builder_compat_hash_verified_wheels_and_retries(
         r"uv export --frozen --no-dev \$extras --no-emit-workspace --no-emit-local.*?"
         r'uv pip install --python /app/\.venv/bin/python --require-hashes --only-binary :all: --no-deps --default-index "\$DALTON_PYPI_MIRROR" -r /tmp/requirements\.wheels\.txt.*?'
         r"rm -f /tmp/requirements\.lock\.txt /tmp/requirements\.wheels\.txt.*?"
-        r"&& uv sync --frozen --no-dev \$extras;\s*\\\s*"
+        rf"&& uv sync --frozen --no-dev {_DEPS_ONLY} \$extras;\s*\\\s*"
         r"else\s*\\\s*"
-        r"uv sync --frozen --no-dev \$extras;\s*\\\s*"
+        rf"uv sync --frozen --no-dev {_DEPS_ONLY} \$extras;\s*\\\s*"
         r"fi",
         text,
         re.DOTALL,
     ), "deploy/Dockerfile.dev mirror/default uv sync branches did not match expected structure"
 
     # Second-stage uv sync must NEVER receive --default-index "$DALTON_PYPI_MIRROR".
-    assert 'uv sync --frozen --no-dev $extras --default-index' not in text
+    assert "$extras --default-index" not in text
 
-    # Browser downloads keep exact upstream `uv run ...` commands (no --no-sync) with bounded 3-attempt retries.
-    assert "uv run --no-sync" not in text
-    assert "retry uv run patchright install --with-deps chromium;" in text
-    assert "retry uv run playwright install --only-shell chromium;" in text
-    assert "retry uv run scrapling install" in text
+    # Browser downloads have bounded 3-attempt retries.
     assert '[ "$attempt" -ge 3 ]' in text
 
 
@@ -151,22 +151,17 @@ def test_dockerfile_dalton_compose_and_dockerignore_configs() -> None:
         r"uv export --frozen --no-dev \$extras --no-emit-workspace --no-emit-local.*?"
         r'uv pip install --no-cache --python /app/\.venv/bin/python --require-hashes --only-binary :all: --no-deps --default-index "\$DALTON_PYPI_MIRROR" -r /tmp/requirements\.wheels\.txt.*?'
         r"rm -f /tmp/requirements\.lock\.txt /tmp/requirements\.wheels\.txt.*?"
-        r"&& uv sync --no-cache --frozen --no-dev \$extras;\s*\\\s*"
+        rf"&& uv sync --no-cache --frozen --no-dev {_DEPS_ONLY} \$extras;\s*\\\s*"
         r"else\s*\\\s*"
-        r"uv sync --no-cache --frozen --no-dev \$extras;\s*\\\s*"
+        rf"uv sync --no-cache --frozen --no-dev {_DEPS_ONLY} \$extras;\s*\\\s*"
         r"fi",
         dalton_df,
         re.DOTALL,
     ), "scripts/dalton/Dockerfile.dalton mirror/default uv sync branches did not match expected structure"
-    assert "uv sync --no-cache --frozen --no-dev $extras --default-index" not in dalton_df
+    assert "$extras --default-index" not in dalton_df
     assert "rm -rf /root/.cache/uv" in dalton_df
 
-    assert "uv run --no-sync" not in dalton_df
     assert "ARG INSTALL_FULL_CHROMIUM=true" in dalton_df
-    assert "retry uv run --no-cache patchright install --with-deps --only-shell chromium;" in dalton_df
-    assert "retry uv run --no-cache playwright install --with-deps --only-shell chromium;" in dalton_df
-    assert "retry uv run --no-cache patchright install --with-deps chromium;" in dalton_df
-    assert "retry uv run --no-cache scrapling install;" in dalton_df
     assert "rm -rf /var/lib/apt/lists/* /root/.cache/uv;" in dalton_df
     assert '[ "$attempt" -ge 3 ]' in dalton_df
 
@@ -185,8 +180,9 @@ def test_dockerfile_dalton_compose_and_dockerignore_configs() -> None:
     assert "\nweb/releases/\n" in f"\n{dockerignore}\n"
 
 
-def test_browser_install_layer_matches_upstream_without_no_sync() -> None:
-    """Lock browser install commands against upstream deploy/Dockerfile.backend (no --no-sync)."""
+def test_browser_install_layer_matches_upstream_and_leaves_the_project_out() -> None:
+    """Dalton's images install the browsers upstream's do, before the project's sources are
+    there, so none of the commands may sync them in."""
     backend_blocks = [
         b for b in _extract_run_blocks(_DOCKERFILE_BACKEND.read_text(encoding="utf-8"))
         if "patchright install" in b
@@ -218,20 +214,19 @@ def test_browser_install_layer_matches_upstream_without_no_sync() -> None:
         " ".join(m.group(1).split())
         for m in re.finditer(r"retry\s+(uv run [^;\n]+)", dev_blocks[0])
     ]
-    assert dev_cmds == upstream_cmds
-    assert "--no-sync" not in dev_blocks[0]
+    assert dev_cmds == [cmd.replace("uv run ", "uv run --no-sync ") for cmd in upstream_cmds]
 
     dalton_cmds = [
         " ".join(m.group(1).split())
         for m in re.finditer(r"retry\s+(uv run [^;\n]+)", dalton_blocks[0])
     ]
     assert dalton_cmds == [
-        "uv run --no-cache patchright install --with-deps --only-shell chromium",
-        "uv run --no-cache playwright install --with-deps --only-shell chromium",
-        "uv run --no-cache patchright install --with-deps chromium",
-        "uv run --no-cache scrapling install",
+        "uv run --no-sync --no-cache patchright install --with-deps --only-shell chromium",
+        "uv run --no-sync --no-cache playwright install --with-deps --only-shell chromium",
+        "uv run --no-sync --no-cache patchright install --with-deps chromium",
+        "uv run --no-sync --no-cache scrapling install",
     ]
-    assert "--no-sync" not in dalton_blocks[0]
+    assert dalton_blocks[0].count("uv run ") == dalton_blocks[0].count("uv run --no-sync ")
     assert "rm -rf /var/lib/apt/lists/* /root/.cache/uv" in dalton_blocks[0]
 
 

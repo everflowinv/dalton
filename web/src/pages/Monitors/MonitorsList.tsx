@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { buttonClass, buttonSlot } from '@/components/ui/button-class';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { toast } from '@/components/ui/use-toast';
-import { ListEmpty, ListError, ListSkeleton, MetaText, SectionHeader, TagBadge } from '@/components/mcp/McpPrimitives';
+import { ListEmpty, ListError, ListSkeleton, MetaText, TagBadge } from '@/components/mcp/McpPrimitives';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { CapabilitiesUnread } from '@/components/dalton/CapabilitiesUnread';
@@ -35,6 +35,15 @@ import {
 } from './monitorVisibility';
 import './Monitors.css';
 import '../Automations/Automations.css';
+
+/** Small caps label above a group of rows. */
+function SectionHeader({ children }: { children: React.ReactNode }) {
+  return (
+    <h3 className="text-[0.6875rem] font-medium uppercase tracking-wide" style={{ color: 'var(--color-text-tertiary)' }}>
+      {children}
+    </h3>
+  );
+}
 
 function VisibilityTrigger({
   canEdit,

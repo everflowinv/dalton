@@ -137,6 +137,9 @@ interface ClientState {
   /** A call to a bot was made or answered, or a run moved, since the last
    *  flush, while a calls page is cached to show it. */
   pendingBotCalls: boolean;
+  /** Since the last flush a turn settled or a thread was deleted, either of
+   *  which may be work a bot handed off. */
+  pendingBotUsage: boolean;
   /** A turn ended in a shared workspace since the last flush: the shared
    *  list says per workspace whether one is unread, so it is read again. */
   pendingSharedUnread: boolean;
@@ -166,6 +169,7 @@ const client: ClientState =
     pendingAutomations: false,
     pendingBotConversations: false,
     pendingBotCalls: false,
+    pendingBotUsage: false,
     pendingSharedUnread: false,
     invalidateTimer: null,
     unsubscribeCache: null,
@@ -291,6 +295,8 @@ function scheduleInvalidate(workspaceId?: string | null): void {
       client.pendingBotCalls = false;
       void qc.invalidateQueries({ queryKey: queryKeys.workspaceBots.allCalls() });
     }
+    const botUsage = client.pendingBotUsage;
+    client.pendingBotUsage = false;
     if (client.pendingSharedUnread) {
       client.pendingSharedUnread = false;
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
@@ -315,6 +321,8 @@ function scheduleInvalidate(workspaceId?: string | null): void {
     // A run starting may be work a bot just handed off, which its bot's list
     // (keyed by bot, not workspace) shows. Only the lists on screen refetch.
     void qc.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
+    // Only the bot's chat on screen reads.
+    if (botUsage) void qc.invalidateQueries({ queryKey: queryKeys.threads.botUsageAll() });
     // DALTON-HOOK(mobile-web): the coverage tree's activity sort reads
     // the full workspace list; refresh its timestamps when a turn ends.
     if (workspaces.length > 0) {
@@ -495,6 +503,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         markWatchedThreadSeen(evt.thread_id, evt.run_id);
       }
       if (evt.type === 'run_settled') {
+        client.pendingBotUsage = true;
         const qc = getLifecycleQueryClient();
         if (qc) refreshSharedFiles(qc, evt.workspace_id);
         if (qc && isCachedSharedWorkspace(qc, evt.workspace_id)) client.pendingSharedUnread = true;
@@ -637,6 +646,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
           pruneThread(tid);
         }
       }
+      // A bot's thread moves to its deleted ones.
+      if (!archived) client.pendingBotUsage = true;
       scheduleInvalidate(evt.workspace_id);
       return;
     }
@@ -915,6 +926,7 @@ export function stopThreadLifecycleFeed(): void {
   client.pendingFullInvalidate = false;
   client.pendingBotConversations = false;
   client.pendingBotCalls = false;
+  client.pendingBotUsage = false;
   client.pendingSharedUnread = false;
   client.backoffMs = BACKOFF_START_MS;
 }

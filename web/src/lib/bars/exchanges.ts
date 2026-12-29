@@ -35,11 +35,8 @@ export interface ExchangeInfo {
    *  partitioned by instrument type, so the code alone names the class
    *  (the backend's `_CN_INDEX_PREFIXES`). */
   indexCodePrefix?: string;
-  /** A code range that trades in another currency than the venue's (the
-   *  backend's `_CODE_CURRENCY`): codes of `width` digits, leading zeros
-   *  dropped, that start with `prefix`. HKEX's 80000 to 89999 are its RMB
-   *  counters; a four-digit 8xxx GEM stock stays in HKD. */
-  codeCurrency?: { prefix: string; width: number; currency: string };
+  /** Its row of {@link CODE_CURRENCY}. */
+  codeCurrency?: CodeCurrency;
 }
 
 /**
@@ -65,9 +62,26 @@ const KOREA_HOURS: SessionHours = [[540, 930]];
 const TAIWAN_HOURS: SessionHours = [[540, 810]];
 const INDIA_HOURS: SessionHours = [[555, 930]];
 
+type CodeCurrency = readonly (readonly [first: number, last: number, currency: string])[];
+
+/** Code ranges, both ends included, that trade in another currency than their
+ *  venue's (the backend's `_CODE_CURRENCY`): B-shares, and HKEX's US dollar
+ *  and renminbi counters. */
+export const CODE_CURRENCY = {
+  SH: [[900000, 900999, 'USD']],
+  SZ: [[200000, 200999, 'HKD']],
+  HK: [
+    [9000, 9599, 'USD'],
+    [9700, 9849, 'USD'],
+    [10900, 10999, 'USD'],
+    [41500, 41599, 'USD'],
+    [80000, 89999, 'CNY'],
+  ],
+} satisfies Record<string, CodeCurrency>;
+
 const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   L: { currency: 'GBP', foreign: true, tz: 'Europe/London', hours: LONDON_HOURS, label: 'LON', minorUnitPlaces: 2 }, // London
-  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeCurrency: { prefix: '8', width: 5, currency: 'CNY' } }, // Hong Kong // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
+  HK: { currency: 'HKD', foreign: true, tz: 'Asia/Hong_Kong', hours: HK_HOURS, label: 'HK', codeCurrency: CODE_CURRENCY.HK }, // Hong Kong // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
   T: { currency: 'JPY', foreign: true, tz: 'Asia/Tokyo', hours: TOKYO_HOURS, label: 'TYO' }, // Tokyo
   TO: { currency: 'CAD', foreign: true, tz: 'America/Toronto', hours: TORONTO_HOURS, label: 'TSX' }, // Toronto
   PA: { currency: 'EUR', foreign: true, tz: 'Europe/Paris', hours: EU_HOURS, label: 'PAR' }, // Paris
@@ -76,9 +90,9 @@ const EXCHANGE_SUFFIXES: Record<string, ExchangeInfo> = {
   MI: { currency: 'EUR', foreign: true, tz: 'Europe/Rome', hours: EU_HOURS, label: 'MIL' }, // Milan
   MC: { currency: 'EUR', foreign: true, tz: 'Europe/Madrid', hours: EU_HOURS, label: 'BME' }, // Madrid
   SW: { currency: 'CHF', foreign: true, tz: 'Europe/Zurich', label: 'SIX' }, // Switzerland (SIX)
-  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000' }, // Shanghai (vendor spelling, still accepted) // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
-  SH: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000' }, // Shanghai
-  SZ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SZ', indexCodePrefix: '399' }, // Shenzhen
+  SS: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000', codeCurrency: CODE_CURRENCY.SH }, // Shanghai (vendor spelling, still accepted) // DALTON-HOOK(watchlist): spelling rules live in lib/dalton/symbolSpelling
+  SH: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SH', indexCodePrefix: '000', codeCurrency: CODE_CURRENCY.SH }, // Shanghai
+  SZ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'SZ', indexCodePrefix: '399', codeCurrency: CODE_CURRENCY.SZ }, // Shenzhen
   BJ: { currency: 'CNY', foreign: true, tz: 'Asia/Shanghai', hours: CN_HOURS, label: 'BJ', indexCodePrefix: '899' }, // Beijing (BSE)
   KS: { currency: 'KRW', foreign: true, tz: 'Asia/Seoul', hours: KOREA_HOURS, label: 'KRX' }, // Korea (KOSPI)
   KQ: { currency: 'KRW', foreign: true, tz: 'Asia/Seoul', hours: KOREA_HOURS, label: 'KOSDAQ' }, // Korea (KOSDAQ)
@@ -156,10 +170,9 @@ export function isIndexListing(symbol: string | null | undefined, assetClass?: s
 function codeRangeCurrency(symbol: string): string | null {
   if (isIndexFamilySpelling(symbol)) return null;
   const venue = splitVenueSuffix(symbol);
-  const rule = venue?.info.codeCurrency;
-  if (!venue || !rule || !/^\d+$/.test(venue.stem)) return null;
-  const code = venue.stem.replace(/^0+/, '');
-  return code.length === rule.width && code.startsWith(rule.prefix) ? rule.currency : null;
+  if (!venue || !/^\d+$/.test(venue.stem)) return null;
+  const code = Number(venue.stem);
+  return venue.info.codeCurrency?.find(([first, last]) => code >= first && code <= last)?.[2] ?? null;
 }
 
 /**

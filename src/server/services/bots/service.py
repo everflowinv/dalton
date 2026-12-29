@@ -42,6 +42,7 @@ from src.server.models.bot import (
     BotUpdateIn,
     stored_tools,
 )
+from src.server.models.thread_usage import BotUsageResponse, BotUsageSort
 from src.server.services.features import user_feature_enabled
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_handles import issue_new
@@ -461,8 +462,9 @@ async def _audience_org(owner_id: str, workspace_id: str) -> str | None:
 async def delete_bot(user_id: str, bot_id: str) -> None:
     """Archive the bot's conversations and delete the bot in one transaction,
     then end what archiving a thread ends (its wakeups and background
-    commands), and delete its photo. The threads it handed work to stay
-    where they are, unmarked."""
+    commands), and delete its memory and its photo. The threads it handed
+    work to stay where they are, unmarked."""
+    from src.server.services.bots import memory
     from src.server.services.bots.avatar import drop_removed
     from src.server.services.thread_archive import thread_archived
 
@@ -474,6 +476,7 @@ async def delete_bot(user_id: str, bot_id: str) -> None:
     for thread in archived:
         await thread_archived(user_id=user_id, **thread, shared_org=org)
     logger.info("[bots] deleted bot_id=%s", bot_id)
+    await memory.drop_removed(removed)
     # Last: a slow or failed storage call must not hold up or skip what
     # archiving ends, and a photo left behind is only storage.
     await drop_removed(removed)
@@ -492,6 +495,19 @@ async def bot_work_threads(
     return await get_threads_for_user(
         user_id, limit=limit, offset=offset, sort_by="created_at", work_of_bot=bot_id
     )
+
+
+async def bot_usage(
+    user_id: str, bot_id: str, *, sort: BotUsageSort, limit: int
+) -> BotUsageResponse:
+    """All the person's bot has used, the threads it handed work to included,
+    up to ``limit`` of them by name."""
+    from src.server.services.thread_usage import read_bot_usage
+
+    usage = await read_bot_usage(_bot_id(bot_id), user_id, sort=sort, limit=limit)
+    if usage is None:
+        _not_found()
+    return usage
 
 
 async def set_avatar(

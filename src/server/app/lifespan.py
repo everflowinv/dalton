@@ -1271,6 +1271,12 @@ async def _lifespan(
         await restart_drain.stop()
     except Exception as e:
         logger.warning(f"Error draining for restart: {e}")
+    # Then let those runs settle, before the steps below take the subagent
+    # registry, the computers and the sessions their endings still use.
+    try:
+        await LocalRunExecutor.get_instance().shutdown()
+    except Exception as e:
+        logger.error(f"Error settling runs for shutdown: {e}")
     # DALTON-HOOK(data-map): cancel startup data-source health task on shutdown
     if _dalton_health_startup_task is not None:
         _dalton_health_startup_task.cancel()
@@ -1558,7 +1564,7 @@ async def _lifespan(
     except Exception as e:
         logger.debug(f"Error clearing global MCP registry: {e}")
 
-    # 6. Gracefully shutdown background workflows
+    # 6. Again, for a turn that slipped in while the steps above ran.
     try:
         manager = LocalRunExecutor.get_instance()
         await manager.shutdown()  # Uses shutdown_timeout from config.yaml

@@ -3806,8 +3806,9 @@ class StrictNoFilesShareRedactor:
             "timestamp": data.get("timestamp"),
             "metadata": safe_meta,
         }
-        if data.get("run_completed_at") is not None:
-            rebuilt["run_completed_at"] = data["run_completed_at"]
+        for key in ("run_started_at", "run_completed_at"):
+            if data.get(key) is not None:
+                rebuilt[key] = data[key]
 
         if qtype == "wakeup":
             rebuilt["query_type"] = "wakeup"

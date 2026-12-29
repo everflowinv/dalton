@@ -243,6 +243,14 @@ async def test_catalog_delivery_real_path_and_materialize_bundle(tmp_path: Path,
     ):
         assert await load_team_catalog_delivery("user-1") is org_delivery.NO_CATALOG
 
+    # Unreadable ones are unknown, not absent, so nothing stored about them is dropped
+    with patch.object(
+        team_delivery,
+        "list_team_skills",
+        create_autospec(team_delivery.list_team_skills, side_effect=RuntimeError("db down")),
+    ):
+        assert (await load_team_catalog_delivery("user-1")).known is False
+
     # Direct fetch_team_skill_archive uses object storage when archive_key present
     mock_fetch = create_autospec(skill_archive_storage.fetch_archive, return_value=data)
     with patch.object(skill_archive_storage, "fetch_archive", mock_fetch):

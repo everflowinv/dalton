@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from harness.config.agent import CredentialSource
 from src.llms.claude_code import is_claude_code_model
+from src.llms.client_copy import at_standard_speed
 from src.llms.model_spec import (
     canonical_reasoning_efforts,
     reasoning_block,
@@ -32,32 +33,11 @@ from .availability import (
     raise_oauth_refresh_unavailable,
 )
 from .byok import byok_candidates, call_endpoint, stored_key, walk_byok_candidates
+from .speed import plan_runs_fast, speed_kwargs
 from .user_models import ModelSource
 
 if TYPE_CHECKING:
     from src.server.services.oauth_providers import SubscriptionProvider
-
-#: Providers that accept a request-time service tier. The rule had no owner:
-#: an ``access_type == "oauth"`` gate, a per-provider exclusion and four
-#: routes that hard-coded ``None`` between them meant one route could emit the
-#: setting while the rest silently dropped it. Nothing in the manifest declares
-#: tier support, so a provider is assumed not to accept one until it is added
-#: here. Every route asks this function, so widening is a one-line change.
-_SERVICE_TIER_PROVIDERS = frozenset({"codex-oauth"})
-
-
-def supports_service_tier(provider: str | None) -> bool:
-    """Whether ``provider`` accepts a request-time service tier."""
-    return provider in _SERVICE_TIER_PROVIDERS
-
-
-def _tier_kwargs(service_tier: str | None, provider: str | None) -> dict[str, str]:
-    """``service_tier=`` for a provider that accepts one, nothing otherwise."""
-    return (
-        {"service_tier": service_tier}
-        if service_tier and supports_service_tier(provider)
-        else {}
-    )
 
 
 @dataclass(frozen=True)
@@ -404,7 +384,7 @@ async def resolve_byok_llm_client(
     _pref_cache: dict | None = None,
     cache_key: str | None = None,
     _byok_cache: dict | None = None,
-    service_tier: str | None = None,
+    fast: bool = False,
     # DALTON-HOOK(workspace-dedup): ignore user custom_models/custom_providers when resolving built-in catalog models.
     ignore_custom_models: bool = False,
 ):
@@ -419,8 +399,8 @@ async def resolve_byok_llm_client(
     ``classify_model`` is O(1) with ``_pref_cache`` populated, so callers
     don't need to pre-classify — pass the cache and this function does its
     own lookup. ``_byok_cache`` is a request-scoped tri-state cache threaded
-    into ``walk_byok_candidates`` (see its contract). ``service_tier`` is
-    forwarded only to providers ``supports_service_tier`` accepts.
+    into ``walk_byok_candidates`` (see its contract). ``fast`` counts
+    only for a model with a fast speed (``speed_kwargs``).
     """
     if not is_byok:
         return None
@@ -444,8 +424,8 @@ async def resolve_byok_llm_client(
             from src.dalton.personal_credentials import build_catalog_variant_client_for_dalton
 
             return await build_catalog_variant_client_for_dalton(
-                user_id=user_id, model_name=model_name, sys_provider=sys_provider,
-                reasoning_effort=reasoning_effort, cache_key=cache_key, service_tier=service_tier,
+                user_id=user_id, model_name=model_name, sys_provider=sys_provider, entry=config_entry,
+                reasoning_effort=reasoning_effort, cache_key=cache_key, fast=fast,
             )
     route = await byok_key(
         user_id,
@@ -463,7 +443,7 @@ async def resolve_byok_llm_client(
     return await build_byok_client_for_dalton(
         user_id=user_id, model_name=model_name, source=source, config_entry=config_entry,
         route=route, mc=mc, reasoning_effort=reasoning_effort, cache_key=cache_key,
-        service_tier=service_tier, _pref_cache=_pref_cache, _byok_cache=_byok_cache,
+        fast=fast, _pref_cache=_pref_cache, _byok_cache=_byok_cache,
     )
 
 
@@ -471,7 +451,7 @@ async def resolve_oauth_llm_client(
     user_id: str,
     model_name: str,
     reasoning_effort: str | None = None,
-    service_tier: str | None = None,
+    fast: bool = False,
     cache_key: str | None = None,
     *,
     custom_entry: dict | None = None,
@@ -585,7 +565,7 @@ async def resolve_oauth_llm_client(
             api_key=token.access_token,
             cache_key=cache_key,
             reasoning_effort=reasoning_effort,
-            **_tier_kwargs(service_tier, provider),
+            **speed_kwargs(fast, provider),
             **egress_kw,
             **extra,
         )
@@ -598,7 +578,7 @@ async def resolve_oauth_llm_client(
             default_headers=headers or None,
             reasoning_effort=reasoning_effort,
             cache_key=cache_key,
-            **_tier_kwargs(service_tier, provider),
+            **speed_kwargs(fast, provider, model_info),
             **egress_kw,
         )
     stamp_client_credential_metadata(client, owner_kind=cred_owner.owner_kind, owner_user_id=cred_owner.owner_user_id)  # DALTON-HOOK(personal-credentials)
@@ -619,7 +599,7 @@ async def resolve_oauth_llm_client(
             provider=provider,
             token_digest=token_digest(token.access_token),
             reasoning_effort=reasoning_effort,
-            service_tier=service_tier,
+            fast=fast,
             cache_key=cache_key,
             # A custom model the manifest does not carry rebuilds only from
             # its own saved entry, so the 401 path must keep it (DALTON-HOOK(oauth-dispatch)).
@@ -642,7 +622,7 @@ async def resolve_model_client(
     is_byok,
     cache_key=None,
     reasoning_effort=None,
-    service_tier=None,
+    fast=False,
     allow_platform_fallback=False,
     policy: Policy | None = None,
     _pref_cache=None,
@@ -658,8 +638,10 @@ async def resolve_model_client(
     ``credential_source`` records which credential produced the client — the two
     are orthogonal. An OAuth-required HTTPException is allowed to propagate.
 
-    ``service_tier`` is offered to all three routes; each drops it unless
-    ``supports_service_tier`` says its provider takes one. ``credential_route``
+    ``fast`` is offered to all three routes; each drops it for a model with
+    one speed (``speed_kwargs``). On the platform's key the user's plan has to
+    reach the model's fast id (``plan_runs_fast``), and one that does not runs
+    the model at standard speed, as the composer shows. ``credential_route``
     answers which of the three serves a model without building a client; its
     steps are the ones the builders here ask, so keep the two in this order.
 
@@ -698,7 +680,7 @@ async def resolve_model_client(
     if policy.allows(OWN_SUBSCRIPTIONS):
         client = await resolve_oauth_llm_client(
             user_id, model_name, reasoning_effort,
-            service_tier=service_tier, cache_key=cache_key,
+            fast=fast, cache_key=cache_key,
             custom_entry=custom_entry,
         )
         if client:
@@ -714,7 +696,7 @@ async def resolve_model_client(
         client = await resolve_byok_llm_client(
             user_id, model_name, is_byok, reasoning_effort,
             _pref_cache=_pref_cache, cache_key=cache_key, _byok_cache=_byok_cache,
-            service_tier=service_tier,
+            fast=fast,
             **({"ignore_custom_models": True} if ignore_custom_models else {}),
         )
         if client:
@@ -728,18 +710,19 @@ async def resolve_model_client(
         from src.dalton.personal_credentials import egress_scope_context  # DALTON-HOOK(personal-credentials)
         from src.llms.llm import MissingProviderKeyError, create_llm
 
+        fast = fast and await plan_runs_fast(user_id, entry)
         try:
             with egress_scope_context("team"):  # DALTON-HOOK(personal-credentials)
                 egress_kw = await _egress_kwargs(model_name, None)
             client = create_llm(
                 model_name, reasoning_effort=reasoning_effort, cache_key=cache_key,
-                **_tier_kwargs(service_tier, entry.get("provider")),
+                **speed_kwargs(fast, entry.get("provider"), entry),
                 **egress_kw,
             )
             stamp_client_credential_metadata(client, owner_kind="team", owner_user_id=get_team_credential_owner_id() or user_id)  # DALTON-HOOK(personal-credentials)
         except MissingProviderKeyError as exc:
-            # Built eagerly only because an effort was asked for. Without a
-            # key the turn takes the lazy path a turn with no effort takes,
+            # Built eagerly only because the model was tuned. Without a key
+            # the turn takes the lazy path an untuned turn takes,
             # and fails there as a run the user can see and retry, not as a
             # 500 before it starts.
             logger.warning("[CHAT] No platform client for %s: %s", model_name, exc)
@@ -817,8 +800,8 @@ class LLMRole:
     compaction role is the exception: a summary runs at the summary level
     (``summary_reasoning_effort``), whatever the model is set to for
     conversations, and so does the model a summary falls back to.
-    ``service_tier`` stays unset by decision rather than by
-    omission: priority routing is bought per call, so honoring it here would
+    ``fast`` stays unset by decision rather than by
+    omission: speed is bought per call, so honoring it here would
     multiply one fast turn across compaction, fetch and every enabled
     subagent. The resolver reads it off the role so that decision has one
     place to change.
@@ -832,7 +815,7 @@ class LLMRole:
     key: str
     model: str | None
     fallback_to_main: bool = True
-    service_tier: str | None = None
+    fast: bool = False
     reasoning_effort: str | None = None
     effort_follows: bool = False
     # DALTON-HOOK(antigravity-series): subagent's original requested effort so
@@ -940,11 +923,6 @@ async def _prefetch_byok_cache(
             exc_info=True,
         )
         return {}
-
-
-def _tier_for(fast_mode: bool | None) -> str | None:
-    """The service tier a fast turn buys. One place, so "fast" means one thing."""
-    return "priority" if fast_mode else None
 
 
 def _stamp(config, client, prompt_guidance: str | None) -> None:
@@ -1060,7 +1038,7 @@ async def _resolve_role_clients(
             return role, await resolve_model_client(
                 user_id, role.model, is_byok=is_byok, cache_key=cache_key,
                 allow_platform_fallback=_needs_own_client(role),
-                service_tier=role.service_tier,
+                fast=role.fast,
                 reasoning_effort=role.reasoning_effort, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
                 # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to resolve_model_client
@@ -1230,10 +1208,10 @@ async def _resolve_fallback_clients(
     keeps each call to fallbacks its own payer bills. Custom/unknown
     fallbacks without a usable key warn + skip.
 
-    A fallback takes the turn-level overrides, unlike a role: it stands in for
-    the model the request named, so "think harder this turn" still applies.
-    Everything under that resolves on the fallback's own name, so the primary's
-    speed is not charged to a model whose profile did not ask for it.
+    A fallback takes the turn's effort, unlike a role: it stands in for the
+    model the request named, so "think harder this turn" still applies. Its
+    speed is its own settings': fast was picked at the primary's price, so a
+    fast turn does not make a fallback fast, though a standard one keeps it so.
     """
     fallback_models = config.llm.fallback or []
     if not fallback_models:
@@ -1252,12 +1230,12 @@ async def _resolve_fallback_clients(
         try:
             tuning = resolve_turn_tuning(
                 model_pref, model_name,
-                reasoning_effort=reasoning_effort, fast_mode=fast_mode,
+                reasoning_effort=reasoning_effort,
             )
             return model_name, await resolve_model_client(
                 user_id, model_name, is_byok=is_byok, cache_key=cache_key,
                 allow_platform_fallback=platform_ok,
-                service_tier=_tier_for(tuning.fast_mode),
+                fast=fast_mode is not False and bool(tuning.fast_mode),
                 reasoning_effort=tuning.reasoning_effort, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
                 # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to resolve_model_client
@@ -1411,16 +1389,16 @@ async def resolve_clients(
     )
 
     # Main model — single primitive call. OAuth-first → BYOK → platform fallback
-    # (only when allow_platform_fallback and the model is SYSTEM). The
-    # ``bool(reasoning_effort)`` gate preserves the old behavior exactly: a
-    # non-credentialed reasoning request gets an eager platform client (tagged
-    # PLATFORM); a non-reasoning non-credentialed request leaves llm_client=None
-    # (NONE) for the lazy OSS path. An OAuth-required HTTPException propagates.
+    # (only when allow_platform_fallback and the model is SYSTEM).
+    # A non-credentialed request that tunes the model gets an eager platform
+    # client (tagged PLATFORM), since a client is what carries tuning; an
+    # untuned one leaves llm_client=None (NONE) for the lazy OSS path, which
+    # builds from the name. An OAuth-required HTTPException propagates.
     main = await resolve_model_client(
         user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
         reasoning_effort=main_tuning.reasoning_effort,
-        service_tier=_tier_for(main_tuning.fast_mode),
-        allow_platform_fallback=bool(main_tuning.reasoning_effort),
+        fast=bool(main_tuning.fast_mode),
+        allow_platform_fallback=bool(main_tuning.reasoning_effort or main_tuning.fast_mode),
         policy=policy,
         _pref_cache=model_pref, _byok_cache=byok_cache,
         # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to resolve_model_client
@@ -1445,7 +1423,7 @@ async def resolve_clients(
             steady = await resolve_model_client(
                 user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
                 reasoning_effort=resolve_tuning(model_pref, effective_model).reasoning_effort,
-                service_tier=_tier_for(main_tuning.fast_mode),
+                fast=bool(main_tuning.fast_mode),
                 allow_platform_fallback=True, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
                 # DALTON-HOOK(workspace-dedup): forward ignore_custom_models to resolve_model_client
@@ -1460,6 +1438,11 @@ async def resolve_clients(
                     config.llm_client = steady.client
                 else:
                     config.steady_llm_client = steady.client
+        # What fast costs is the person's own turn's to pay: roles that would
+        # copy the client run it at standard speed (``LLMRole.fast``).
+        standard = at_standard_speed(config.role_base_client())
+        if standard is not None:
+            config.steady_llm_client = standard
     elif user_defined:
         # Custom model selected but no usable key — fail loud with a CTA.
         raise_byok_key_required(effective_model)

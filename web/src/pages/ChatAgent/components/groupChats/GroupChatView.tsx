@@ -71,9 +71,8 @@ import { usePostSender } from './postSend';
 import { useGroupChatPosts } from './useGroupChatPosts';
 
 // Preloadable, as a thread's: a lazy panel suspends on its first render even with its code in.
-// `mcp` and `plugins` are spare where a pack's code already loaded them, and needed where none did.
 // DALTON-HOOK(monitors): FilePanel reaches PublishDialog ('monitors')
-const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['mcp', 'monitors', 'plugins', 'publish', 'vault', ...__PACK_COPY_FILE_PANEL__]));
+const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['monitors', 'publish', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
 
 const NO_POSTS: never[] = [];

@@ -746,8 +746,8 @@ class ChatRequest(BaseModel):
 
     fast_mode: Optional[bool] = Field(
         default=None,
-        description="When True, enables priority service tier for faster "
-        "responses (Codex OAuth models only), for this turn only. Omitted, the "
+        description="When True, runs this turn's model at its fast speed, which "
+        "usually costs more. Ignored on a model with one speed. Omitted, the "
         "turn runs the thread's own, else the user's Settings.",
     )
 
@@ -837,6 +837,16 @@ class ChatRequest(BaseModel):
     disable_subagents: Optional[bool] = Field(
         default=None,
         description="Build this turn's agent without subagent tools. "
+        "Internal use only.",
+    )
+
+    # Internal: the background tasks a turn the server makes is about without
+    # reporting on one, as ``report_source`` does: those a restart stopped, or
+    # one that ended with a follow-up unread. Whose call started them decides
+    # what a bot's turn may do (``bots.teammate_turns``).
+    about_tasks: Optional[List[str]] = Field(
+        default=None,
+        description="The background tasks this server-made turn is about. "
         "Internal use only.",
     )
 

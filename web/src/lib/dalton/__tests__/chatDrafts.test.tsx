@@ -7,8 +7,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChatInput, { type ChatInputHandle, type ChatInputProps } from '@/components/ui/chat-input';
 import ChatInputCard from '@/pages/Dashboard/components/ChatInputCard';
 import { queryKeys } from '@/lib/queryKeys';
-import { quoteToken } from '@/components/ui/chat-input.quoteTokens';
-import type { QuoteMention } from '@/components/ui/chat-input.types';
+import { quoteToken } from '@/components/ui/chat-input.draftTokens';
+import type { QuoteMention, ThreadMention } from '@/components/ui/chat-input.types';
 import {
   INFLIGHT_COPY_TTL_MS,
   INFLIGHT_STORAGE_PREFIX,
@@ -941,6 +941,24 @@ describe('chatDrafts v2 — quotes and the attachments-lost notice', () => {
     reopened.unmount();
   });
 
+  it('a refused send that names a conversation comes back naming it, and a reload offers it whole', () => {
+    const launch: ThreadMention = { kind: 'thread', ref: 'launch-plan-4821', title: 'Launch plan', token: quoteToken('Launch plan', []), workspaceId: 'ws-2' };
+    const text = `Compare with ${launch.token} please`;
+    const onSend = vi.fn<ChatInputProps['onSend']>().mockReturnValue(false);
+    scheduleDraftSave('thread:t-link', { text, mentions: [launch], commands: [], files: [] });
+    flushDrafts();
+    const view = renderComposer({ draftKey: 'thread:t-link', onSend }, { userId: 'u-1' });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    expect(view.getTextarea().value).toBe(text);
+    fireEvent.click(screen.getByLabelText('Send message'));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    for (const [sent] of onSend.mock.calls) expect(sent.message).toContain('[Launch plan](/chat/t/launch-plan-4821)');
+    view.unmount();
+
+    appendInFlightCopy('thread:t-copy', text, 'u-1', { quotes: [launch] });
+    expect(loadInFlightCopies('thread:t-copy', 'u-1')[0]).toMatchObject({ text, quotes: [launch] });
+  });
+
   it('a failed send whose quote meets a same-started quote added since seats each once, paired with its own words', async () => {
     const resolvers: Array<(v: boolean) => void> = [];
     const onSend = vi.fn<ChatInputProps['onSend']>().mockImplementation(
@@ -1615,7 +1633,7 @@ describe('chatDrafts v2 — quotes and the attachments-lost notice', () => {
     });
   });
 
-  it('replacing a returned quote with a same-token quote before a plain send returns keeps the new quote body on later failure and resend', async () => {
+  it('replacing a returned quote with one that starts alike before a plain send returns keeps the new quote body on later failure and resend', async () => {
     const snippetA = 'Revenue grew by a lot\nfirst quote body';
     const snippetB = 'Revenue grew by a lot\nsecond quote body';
     const resolvers: Array<(v: boolean) => void> = [];
@@ -1640,13 +1658,14 @@ describe('chatDrafts v2 — quotes and the attachments-lost notice', () => {
     });
     expect(view.getTextarea().value).toBe(tokenA);
 
-    // User deletes quote A and adds quote B (same first line -> same token, different body).
+    // User deletes quote A and adds quote B (same first line, different body).
     fireEvent.change(view.getTextarea(), { target: { value: '', selectionStart: 0 } });
     act(() => {
       ref.current!.addContext({ kind: 'quote', snippet: snippetB, from: ANALYST });
     });
     const tokenB = view.getTextarea().value;
-    expect(tokenB).toBe(tokenA);
+    // The words a deleted chip left are not handed to another.
+    expect(tokenB).not.toBe(tokenA);
 
     // Now the plain send (Send 0) returns; it must not re-inject deleted quote A into mentions.
     await act(async () => {

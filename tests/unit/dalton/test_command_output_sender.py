@@ -8,7 +8,7 @@ import pytest
 
 from src.server.services.commands import output
 from src.server.services.job_progress import registry
-from tests.unit.server.app.test_command_output_route import THREAD_ID, _computer, _followed
+from tests.unit.server.app.test_command_output_route import THREAD_ID, _computer, _followed, _left, _registry
 
 OWNER, SENDER = "u-owner", "u-sender"
 SECRETS = {OWNER: {"OWN": "owner-secret-value"}, SENDER: {"MINE": "sender-secret-value"}}
@@ -27,6 +27,15 @@ async def test_a_running_call_hides_its_senders_secrets():
     with patch.object(registry, "thread_jobs", new=jobs):
         async with _computer(TAILS, secrets=SECRETS):
             call = await output.call_output(THREAD_ID, "call_0", "main", owner_id=OWNER)
+            command = await output.command_output(THREAD_ID, "bg-1", owner_id=OWNER)
+    assert (call.output, command.output) == (HIDDEN, HIDDEN)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_command_hides_its_senders_secrets():
+    with _registry(), _left(_job()):
+        async with _computer(TAILS, secrets=SECRETS):
+            call = await output.call_output(THREAD_ID, "call_0", "main", owner_id=OWNER, ended=True)
             command = await output.command_output(THREAD_ID, "bg-1", owner_id=OWNER)
     assert (call.output, command.output) == (HIDDEN, HIDDEN)
 

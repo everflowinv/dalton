@@ -7,7 +7,7 @@ import { NoticePopover, type ComposerNotice } from './chat-input.notices';
 import { getModelDisplayName, noticeLabel } from './chat-input.helpers';
 import { ModelPicker, type ModelListProps } from './chat-input.modelPicker';
 import type { ModelTuning } from './chat-input.modelTuning';
-import { EFFORT_LABELS, effortLabelFor, isCodexModel, tuningMenuLevels } from '@/lib/modelTuning';
+import { EFFORT_LABELS, effortLabelFor, offersFast, tuningMenuLevels } from '@/lib/modelTuning';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { MarkedModelName } from '@/components/model/ModelMark';
 import { llmProviderArt } from '@/lib/providerArt';
@@ -25,7 +25,7 @@ const TRIGGER_CLASS = 'inline-flex min-w-0 items-center gap-1 rounded-lg py-1.5 
 const NAME_FLOOR = 'max-w-8';
 
 /** What the pill says of the model's tuning: its level, quieter than the
- *  name, and a bolt while a Codex model runs fast. */
+ *  name, and a bolt while the model runs fast. */
 function TuningReadout({ level, fast }: { level: ReactNode; fast: boolean }) {
   const { t } = useTranslation();
   return (
@@ -68,11 +68,11 @@ function ModelTriggerBody({ selectedModel, displayName, metadata, floor = false,
 
 /**
  * Measure-row twin of the model pill: same geometry, no interactivity. The
- * whole twin holds the model's longest level and the bolt a Codex model can
- * show, so a pick in the open picker never moves the fold under it; it holds
- * the level shown now too, which may be one the ladder no longer lists. The
- * `floor` twin is the least the toolbar keeps before the name goes: no level,
- * and the name cut to its floor.
+ * whole twin holds the model's longest level and the bolt a model with a fast
+ * speed can show, so a pick in the open picker never moves the fold under it;
+ * it holds the level shown now too, which may be one the ladder no longer
+ * lists. The `floor` twin is the least the toolbar keeps before the name goes:
+ * no level, and the name cut to its floor.
  */
 // DALTON-HOOK(antigravity-series): carry displayName, series reasoningEfforts & readOnlyEffort into ModelTriggerMeasure
 export function ModelTriggerMeasure({
@@ -107,8 +107,8 @@ export function ModelTriggerMeasure({
             {labels.map((label) => <span key={label} className="col-start-1 row-start-1">{label}</span>)}
           </span>
         )}
-        // DALTON-HOOK(antigravity-series): Antigravity series never measures Codex fast bolt
-        fast={!floor && !reasoningEfforts && isCodexModel(meta)}
+        // DALTON-HOOK(antigravity-series): Antigravity series never measures the fast bolt
+        fast={!floor && !reasoningEfforts && offersFast(meta)}
       />
     </button>
   );
@@ -255,7 +255,7 @@ export function ChatInputModelMenu({
           )
             ? effortLabelFor(t, tuning.reasoningEffort)
             : null}
-          fast={!levelHidden && !tuning?.reasoningEfforts && isCodexModel(meta) && tuning?.fastMode === true}
+          fast={!levelHidden && !tuning?.reasoningEfforts && offersFast(meta) && tuning?.fastMode === true}
         />
       </Pill>
       <NoticePopover notice={notice} anchorRef={triggerRef} blocked={open} side={dropdownDirection === 'down' ? 'bottom' : 'top'} />

@@ -1853,6 +1853,18 @@ async def is_builtin_mcp_server_hidden_for_user(
     return server_name in hidden_servers
 
 
+async def refuse_hidden_builtin_mcp_server(server_name: str, user_id: str) -> None:
+    """Answer a builtin hidden from ``user_id`` as one that does not exist."""
+    from fastapi import HTTPException
+
+    from src.server import runtime
+
+    if await is_builtin_mcp_server_hidden_for_user(
+        server_name, user_id, agent_config=runtime.agent_config
+    ):
+        raise HTTPException(status_code=404, detail="Unknown builtin server")
+
+
 async def filter_bundled_plugins_for_user(
     plugins: Sequence[Any],
     user_id: str | None,

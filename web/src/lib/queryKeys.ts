@@ -120,6 +120,12 @@ export const queryKeys = {
     /** A workspace bot's saves, as a mutation key. */
     save:   (botId: string) => [...queryKeys.workspaceBots.all, 'save', botId],
   },
+  // What a bot keeps for itself, a person's bot's or a workspace's. Not under
+  // `bots` or `workspaceBots`: it goes along when the bot moves.
+  botMemory: {
+    all: ['botMemory'],
+    one: (botId: string) => [...queryKeys.botMemory.all, botId],
+  },
   // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
   // handle lowercased. Not under `threads`: a handle keeps naming its thread,
   // so the prefix invalidations a rename or an archive sends would only ask
@@ -289,9 +295,9 @@ export const queryKeys = {
   // must never mint a new command under the one the user is running.
   sshPairings: {
     all:    ['ssh-pairings'],
-    // One per computer it reconnects, and one for a new machine, so a create
-    // and a reconnect never show each other's command.
-    mint:   (computerId?: string | null) => [...queryKeys.sshPairings.all, 'mint', computerId ?? 'new'],
+    // One per computer it reconnects, one for a new machine and one for this
+    // PC, so none ever shows another's command or failure.
+    mint:   (of: string) => [...queryKeys.sshPairings.all, 'mint', of],
     status: (token: string) => [...queryKeys.sshPairings.all, 'status', token],
   },
   // Read from the desktop shell, not the server: what this Mac's own helper
@@ -375,8 +381,9 @@ export const queryKeys = {
     // background. Under the prefix for the same reason as the wakeups.
     commands:    (threadId: string) => [...queryKeys.threads.all, 'commands', threadId],
     // What a command has printed, read while the call showing it is open.
-    commandOutput: (threadId: string, source: CommandOutputSource | null) =>
-      [...queryKeys.threads.all, 'commandOutput', threadId, source],
+    // `nth` tells later calls given the same id apart, in one open panel.
+    commandOutput: (threadId: string, source: CommandOutputSource | null, nth: number) =>
+      [...queryKeys.threads.all, 'commandOutput', threadId, source, nth],
     // The live progress of every job the server follows in the thread, read
     // while a turn or command runs. Under the prefix for the same reason.
     progress:    (threadId: string) => [...queryKeys.threads.all, 'progress', threadId],
@@ -386,6 +393,10 @@ export const queryKeys = {
     // What the thread has used and what it cost, read by the composer's bar
     // and reread as each turn settles.
     usage:       (threadId: string) => [...queryKeys.threads.all, 'usage', threadId],
+    // All a bot has used, which its own conversation shows. Any turn that
+    // settles may be one of its threads', so the lifecycle feed rereads it.
+    botUsageAll: () => [...queryKeys.threads.all, 'botUsage'],
+    botUsage:    (botId: string) => [...queryKeys.threads.botUsageAll(), botId],
     // Batched dispatch-liveness read for a turn's hand-off cards: their threads,
     // the hand-offs' own runs, and the steers of those steered into a run
     // already going. The base key targets every id-set variant for
@@ -487,6 +498,7 @@ export const queryKeys = {
       [...queryKeys.chartReplay.all, 'feed', workspaceId, source, ref],
     tape: (symbol: string, interval: string, chartTz: string | null, start: number, end: number, priceTreatment: string | null) =>
       [...queryKeys.chartReplay.all, 'tape', symbol, interval, chartTz, start, end, priceTreatment],
+    closes: (symbol: string) => [...queryKeys.chartReplay.all, 'closes', symbol],
   },
   // The brokerage connectors this build ships. Deliberately its own family
   // rather than a child of `mcp`: it is static and user-independent, so the
@@ -729,8 +741,11 @@ export const queryKeys = {
   },
   insights: {
     all:         ['insights'],
+    // Today's briefs, in one language. `todays` is every language's.
+    todays:      () => [...queryKeys.insights.all, 'today'],
+    today:       (language: string) => [...queryKeys.insights.todays(), language],
     // Today's market-wide brief, as markdown for the agent.
-    marketBrief: () => [...queryKeys.insights.all, 'market-brief'],
+    marketBrief: (language: string) => [...queryKeys.insights.all, 'market-brief', language],
   },
   // DALTON-HOOK(query-keys): Dalton native-model sync, budget, and coverage board query keys
     // DALTON-HOOK(standalone-core): runtime capabilities query key

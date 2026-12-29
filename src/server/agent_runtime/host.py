@@ -62,6 +62,16 @@ class _JobProgress:
         await end_job(address)
 
 
+class _CommandOutputs:
+    """A person's view of a command no result answers for: its log, read off
+    the computer by the job address the registry keeps."""
+
+    async def keep(self, address: JobAddress) -> None:
+        from src.server.services.job_progress import registry
+
+        await registry.keep_unanswered(address)
+
+
 class _ProvenanceStore:
     """The provenance body store and the relay's held sources."""
 
@@ -219,6 +229,7 @@ HOST = Host(
     artifacts=_ArtifactRecords(),
     mcp_words=_McpWords(),
     mcp_discovery=_McpDiscovery(),
+    outputs=_CommandOutputs(),
     subagent_policies=_SubagentPolicies(),  # DALTON-HOOK(toolless-reviewer)
     failure_frames=build_subagent_error_frame,  # DALTON-HOOK(subagent-upstream-failure)
 )

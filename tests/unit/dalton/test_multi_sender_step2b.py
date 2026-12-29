@@ -33,6 +33,8 @@ from harness.agent.filesystem_routes import resolve_identity_gates
 from harness.agent.middleware.compaction.summary_request import _summarizable
 from harness.agent.middleware.runtime_context.baseline import (
     BaselineContextMiddleware,
+    BaselineSources,
+    MemoryTierSource,
 )
 from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
@@ -132,12 +134,12 @@ def _owner_personal_epoch() -> dict:
     return epoch.to_state()
 
 
-def _make_memory_source(path: str, text: str) -> tuple[SimpleNamespace, SimpleNamespace]:
+def _make_memory_source(path: str, text: str) -> tuple[object, MemoryTierSource]:
     class _Store:
         async def aget(self, _ns, _key):
             return SimpleNamespace(value={"content": text})
 
-    return _Store(), SimpleNamespace(namespace_factory=lambda: ("ns",), display_path=path)
+    return _Store(), MemoryTierSource(namespace_factory=lambda: ("ns",), display_path=path)
 
 
 class TestAlternatingSendersAndGates:
@@ -256,7 +258,7 @@ class TestTransitionRebuildAndMixedModels:
         store, ws_mem = _make_memory_source("/root/nvda/.agents/memory/memory.md", "- NVDA FY26 notes")
         baseline = BaselineContextMiddleware(
             workspace=Workspace(name="NVDA Research"),
-            sources=SimpleNamespace(store=store, store_cache=None, index_key="memory.md", memory={"workspace": ws_mem}),
+            sources=BaselineSources(store=store, store_cache=None, index_key="memory.md", memory={"workspace": ws_mem}),
             user_profile=None,
             user_data_counts=None,
             guidance="full",
@@ -794,10 +796,10 @@ class TestRound2Bypasses:
             async def aget(self, _ns, _key):
                 return SimpleNamespace(value={"content": mem_text})
 
-        ws_mem = SimpleNamespace(namespace_factory=lambda: ("ns",), display_path="/root/nvda/.agents/memory/memory.md")
+        ws_mem = MemoryTierSource(namespace_factory=lambda: ("ns",), display_path="/root/nvda/.agents/memory/memory.md")
         baseline = BaselineContextMiddleware(
             workspace=Workspace(name="NVDA Research"),
-            sources=SimpleNamespace(store=_Store(), store_cache=None, index_key="memory.md", memory={"workspace": ws_mem}),
+            sources=BaselineSources(store=_Store(), store_cache=None, index_key="memory.md", memory={"workspace": ws_mem}),
             user_profile=None,
             user_data_counts=None,
             guidance="full",

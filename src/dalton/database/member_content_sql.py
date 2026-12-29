@@ -107,6 +107,16 @@ async def select_store_prefixes(conn: Any, label: str) -> list[str]:
     )
 
 
+async def select_personal_bots(conn: Any, user_id: str) -> list[str]:
+    """The member's own bots; a workspace's bot (``created_by`` set) stays with the workspace."""
+    return await _ids(
+        conn,
+        "SELECT bot_id::text AS id FROM bots "
+        "WHERE user_id = %(user_id)s AND created_by IS NULL ORDER BY bot_id",
+        {"user_id": user_id},
+    )
+
+
 async def select_personal_drive_spaces(conn: Any, user_id: str) -> list[str]:
     return await _ids(
         conn,

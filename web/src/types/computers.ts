@@ -468,6 +468,8 @@ export interface ComputerProvidersResponse {
   providers: ComputerProviderOption[];
   /** Whether this server runs a tunnel gateway, which a machine that cannot be dialed connects out to. */
   tunnels: boolean;
+  /** Whether a pairing here gives a command that adds a Windows PC. */
+  windows?: boolean;
 }
 
 // --- Workspace move ---
@@ -623,8 +625,10 @@ export interface SshPairing {
   /** `echo 'url = "<script_url>"' | curl -fsSL -K - | sh`, run on the machine as the login to use. */
   command: string;
   linux_helper_command?: string | null;
-  /** The same install through the CLI on npm, which adds the computer itself. */
+  /** The same install through the CLI on npm, for a machine with Node.js. */
   cli_command?: string | null;
+  /** One line for PowerShell on a Windows PC. */
+  windows_command?: string | null;
   linux_helper_pairing_code?: string | null;
   script_url: string;
   expires_at: string;

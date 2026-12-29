@@ -891,7 +891,7 @@ class TestAntigravityCapacityRetry:
             user_id,
             model_name,
             reasoning_effort=None,
-            service_tier=None,
+            fast=False,
             cache_key=None,
             custom_entry=None,
         ):
@@ -969,7 +969,7 @@ class TestAntigravityCapacityRetry:
             user_id,
             model_name,
             reasoning_effort=None,
-            service_tier=None,
+            fast=False,
             cache_key=None,
             custom_entry=None,
         ):

@@ -56,6 +56,12 @@ const SUBSCRIPTION_PLANS: Record<string, string> = {
   'muse-oauth': 'Muse',
 };
 
+// A plan tagged with its product name alone. The model picker heads the tag
+// with the maker's name, which the full "Fireworks Nexus plan" would cut off.
+const PLAN_TAGS: Record<string, string> = {
+  'fireworks-nexus': 'Nexus',
+};
+
 const PAYER_LABEL_KEYS = {
   own_key: 'payer.ownKey',
   credits: 'payer.credits',
@@ -75,6 +81,7 @@ export function payerLabel(
   if (!isSubscription(payer)) return t(PAYER_LABEL_KEYS[payer]);
   const provider = payer.slice(SUBSCRIPTION.length);
   if (provider === CLAUDE_CODE) return t('payer.claudeCode');
+  if (PLAN_TAGS[provider]) return PLAN_TAGS[provider];
   const plan = SUBSCRIPTION_PLANS[provider] ?? planName?.(provider);
   if (!plan) return t('payer.subscription');
   return /\bplan$/i.test(plan) ? plan : t('payer.plan', { plan });

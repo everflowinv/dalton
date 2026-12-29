@@ -23,7 +23,7 @@ async def load_team_catalog_delivery(_user_id: str = "") -> CatalogDelivery:
         # Same policy as the catalog path: a turn goes without the team's skills
         # rather than fail when they cannot be read.
         logger.warning("[team_skills] team skills unreadable; none this turn", exc_info=True)
-        return NO_CATALOG
+        return CatalogDelivery(known=False)
     if not rows:
         return NO_CATALOG
     return CatalogDelivery(

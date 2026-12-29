@@ -22,9 +22,12 @@ from typing import Any, NamedTuple
 
 from harness.agent.backends import CompositeFilesystemBackend
 from harness.agent.filesystem_routes import (
+    bot_store,
     build_filesystem_backend,
     resolve_identity_gates,
+    subagent_refusals,
 )
+from harness.agent.bot_memory import file_refusal, refusals_in
 from harness.core.paths import USER_DATA_DIRS, SandboxLayout, WorkspaceLayout, logged_path
 from harness.core.path_fold import ROOT_MOUNTED_AGENT_SUBDIRS
 from harness.core.sandbox.livefs_mount import CallContext
@@ -42,6 +45,7 @@ from src.server.database.home_workspace import acting_for
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_folders import is_top_level
 from src.server.services import transcripts
+from src.server.services.livefs.bot_files import BotsRoute
 from src.server.services.livefs.history import IndexRoute, TranscriptRoute
 from src.server.services.livefs.routes import (
     InlineBudget,
@@ -77,6 +81,8 @@ class MountPoint:
     tiers: tuple[str, ...] = ()
     #: The route of past threads, from (computer id, workspace id, layout).
     history: Callable[[str, str | None, WorkspaceLayout], MountRoute] | None = None
+    #: The bots' memories (``BotsRoute``), which each request resolves by bot.
+    bots: bool = False
 
     @property
     def in_folders(self) -> bool:
@@ -99,6 +105,7 @@ POINTS = (
         ),
     ),
     MountPoint("workflows", SandboxLayout.WORKFLOWS_DIR),
+    MountPoint("bots", SandboxLayout.BOTS_DIR, bots=True),
     MountPoint(
         "computer",
         SandboxLayout.AGENTS_DIR,
@@ -202,6 +209,8 @@ class Routed:
 
     route: MountRoute
     path: str
+    #: Why the call's turn may not change it (``file_refusal``), None where it may.
+    refusal: str | None = None
 
     @property
     def is_root(self) -> bool:
@@ -256,6 +265,9 @@ class LivefsTree:
         self._store = store
         # The token names the computer a save comes from (``CallContext``).
         self._context = replace(context or CallContext(), computer_id=identity.computer_id)
+        given = self._context.memory_refusals or {}
+        main = self._context.agent in (None, "main")
+        self._refusals = given if main else subagent_refusals(given)
         self._layout = SandboxLayout.for_root(identity.root_dir)
         self._built: dict[_Scope, CompositeFilesystemBackend | None] = {}
         self._narrowed: bool | None = None  # DALTON-HOOK(colleague-access): unknown until a request asks
@@ -278,11 +290,17 @@ class LivefsTree:
         # A route kept to the file tools is no point here, whatever the gates.
         return found if getattr(found, "mountable", True) else None
 
+    # DALTON-HOOK(colleague-access): whether the call is a colleague's, and the user its routes are built for
+    def _cross_user(self) -> tuple[bool, str]:
+        from src.dalton.colleague_gates import resolve_livefs_identity
+
+        return resolve_livefs_identity(self._identity.user_id, self._context.caller_user_id, bool(self._narrowed))
+
     def _build(self, scope: _Scope) -> CompositeFilesystemBackend | None:
         # DALTON-HOOK(colleague-access): resolve cross-user identity and narrow owner-personal gates in Dalton
-        from src.dalton.colleague_gates import narrow_gates_for_colleague, resolve_livefs_identity
+        from src.dalton.colleague_gates import narrow_gates_for_colleague
         owner_user_id = self._identity.user_id
-        is_cross_user, effective_uid = resolve_livefs_identity(owner_user_id, self._context.caller_user_id, bool(self._narrowed))
+        is_cross_user, effective_uid = self._cross_user()
         gates = resolve_identity_gates(
             store=self._store,
             user_id=owner_user_id,
@@ -303,6 +321,32 @@ class LivefsTree:
         )
         return backend if isinstance(backend, CompositeFilesystemBackend) else None
 
+    def _is_the_calls(self, scope: _Scope) -> bool:
+        """Whether ``scope`` is the workspace the call's turn works for."""
+        served = scope.workspace_id
+        return served == self._context.workspace_id or (
+            served is not None
+            and acting_for(self._identity.user_id, served) == self._context.workspace_id
+        )
+
+    def _routed(self, route: MountRoute, path: str, scope: _Scope) -> Routed:
+        refusal = file_refusal(
+            path,
+            refusals_in(self._refusals, here=self._is_the_calls(scope)),
+            workspace_dir=scope.layout.workspace,
+            computer_root=self._layout.root,
+        )
+        return Routed(route, path, refusal)
+
+    def _bots(self) -> BotsRoute:
+        sandbox = _PathOnlySandbox(self._layout.root)
+        return BotsRoute(
+            self._identity.user_id,
+            self._layout.root,
+            lambda bot: adapt(bot_store(sandbox, bot, self._store)),
+            bot_id=self._context.bot_id,
+        )
+
     def _computer(self) -> _Scope:
         # The call's workspace is where a new automation runs by default.
         return _Scope(self._context.workspace_id, self._layout.for_workspace(None))
@@ -320,6 +364,8 @@ class LivefsTree:
     def _present(self, point: MountPoint, scope: _Scope) -> bool:
         if point.history is not None:
             return True
+        if point.bots:
+            return self._store is not None and not self._cross_user()[0]  # DALTON-HOOK(colleague-access): the owner's bots' memories are theirs
         target = scope.layout.join(point.target)
         return any(
             self._route_for(scope, path) is not None
@@ -334,7 +380,11 @@ class LivefsTree:
                 acting_for(self._identity.user_id, scope.workspace_id),
                 scope.layout,
             )
-            return Routed(route, path)
+            return self._routed(route, path, scope)
+        if point.bots:
+            if self._store is None or self._cross_user()[0]:  # DALTON-HOOK(colleague-access)
+                raise not_found(path)
+            return self._routed(self._bots(), path, scope)
         if point.tiers and not rest:
             tiers = tuple(
                 t for t in point.tiers if self._route_for(scope, f"{path}/{t}") is not None
@@ -343,7 +393,7 @@ class LivefsTree:
         found = self._route_for(scope, path)
         if found is None:
             raise not_found(path)
-        return Routed(adapt(found), path)
+        return self._routed(adapt(found), path, scope)
 
     async def _resolve(self, parts: tuple[str, ...]) -> Directory | Routed:
         mounted = mounted_path("/".join(parts))
@@ -383,6 +433,13 @@ class LivefsTree:
         node = await self._node(path)
         if isinstance(node, Directory) or node.is_root:
             raise _is_directory(node.path)
+        return node
+
+    async def _changing(self, path: str) -> Routed:
+        """The file a call is about to save, delete or move."""
+        node = await self._file(path)
+        if node.refusal is not None:
+            raise LivefsError(Refusal.READ_ONLY, node.refusal, node.path)
         return node
 
     async def _missing(self, node: Routed) -> LivefsError:
@@ -475,7 +532,7 @@ class LivefsTree:
         a change the caller did not see."""
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
         await self._ensure_access_guard()
-        node = await self._file(path)
+        node = await self._changing(path)
         with _answering(node.path):
             if len(data) > MAX_FILE_BYTES:
                 raise LivefsError(
@@ -514,7 +571,7 @@ class LivefsTree:
         reports that."""
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
         await self._ensure_access_guard()
-        node = await self._file(path)
+        node = await self._changing(path)
         with _answering(node.path):
             removed = await node.route.delete(node.path)
             if removed is None:
@@ -531,8 +588,8 @@ class LivefsTree:
         """
         # DALTON-HOOK(colleague-access): check active cross-user run fallback when CallContext is absent
         await self._ensure_access_guard()
-        source = await self._file(path)
-        target = await self._file(to)
+        source = await self._changing(path)
+        target = await self._changing(to)
         if source.path == target.path:
             return source.path, target.path, None
         with _answering(source.path):

@@ -76,7 +76,7 @@ _POST_NEWER = "(lp.created_at IS NOT NULL AND (lt.turn_at IS NULL OR lp.created_
 #: reads (``EXCERPT_RAW_CHARS``), so it still knows a longer one was cut. A
 #: message of the person's that quotes is read whole, since what they typed
 #: follows the quote and ``typed_words`` needs its closing tag.
-_READ = 801
+_READ = 1201
 
 
 def _bot_select(conversation: str) -> str:
@@ -202,6 +202,11 @@ async def _delete_bots(cur, where: str, params: tuple) -> list[dict[str, Any]]:
     )
     await cur.execute(
         "UPDATE conversation_threads SET bot_id = NULL, bot_role = NULL"
+        f" WHERE bot_id IN (SELECT bot_id FROM bots WHERE {where})",
+        params,
+    )
+    await cur.execute(
+        "DELETE FROM bot_deleted_threads"
         f" WHERE bot_id IN (SELECT bot_id FROM bots WHERE {where})",
         params,
     )
@@ -411,6 +416,55 @@ async def has_bot(bot_id: str, user_id: str, *, conn=None) -> bool:
         return await cur.fetchone() is not None
 
 
+class BotUsageThreads(NamedTuple):
+    name: str
+    threads: list[dict[str, Any]]
+    deleted: list[str]
+
+
+async def usage_threads(bot_id: str, user_id: str) -> Optional[BotUsageThreads]:
+    """The name of the person's bot, every thread that is its own (its
+    conversation, ``is_conversation``, and each it handed work to, archived or
+    not), and the ids of those since deleted, all of whose usage counts. None
+    when they have no such bot. ``can_open`` is false for a thread of a
+    deleted workspace.
+
+    One statement, so a thread deleted meanwhile is in one list or the other.
+    One made again under a deleted id is whoever's its row says."""
+    async with pool.get_db_connection() as db:
+        async with db.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT b.name, u.*
+                FROM bots b
+                LEFT JOIN LATERAL (
+                    SELECT t.conversation_thread_id::text AS thread_id, FALSE AS deleted,
+                           {_sql.TITLE_OR_FIRST_QUERY} AS title, t.created_at,
+                           {_sql.bot_conversation("t")} AS is_conversation,
+                           w.status <> 'deleted' AS can_open
+                    FROM conversation_threads t
+                    JOIN workspaces w ON w.workspace_id = t.workspace_id
+                    WHERE t.bot_id = b.bot_id AND w.user_id = b.user_id
+                    UNION ALL
+                    SELECT d.thread_id::text, TRUE, NULL, NULL, NULL, NULL
+                    FROM bot_deleted_threads d
+                    WHERE d.bot_id = b.bot_id AND NOT EXISTS (
+                        SELECT 1 FROM conversation_threads again
+                        WHERE again.conversation_thread_id = d.thread_id)
+                ) u ON TRUE
+                WHERE b.bot_id = %s AND b.user_id = %s
+                """,
+                (bot_id, user_id),
+            )
+            rows = await cur.fetchall()
+    if not rows:
+        return None
+    # A bot with neither still has its one row, for the name.
+    threads = [r for r in rows if r["deleted"] is False]
+    deleted = [r["thread_id"] for r in rows if r["deleted"]]
+    return BotUsageThreads(rows[0]["name"], threads, deleted)
+
+
 async def get_turn_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
     """The bot as a turn in its conversation reads it: the row without its
     conversation, ``workspace_name``, the name of its workspace, which
@@ -442,6 +496,33 @@ async def conversation_by_handle(user_id: str, handle: str) -> Optional[str]:
             )
             row = await cur.fetchone()
     return str(row[0]) if row else None
+
+
+async def bot_ids(user_id: str) -> list[str]:
+    """The ids of the bots ``user_id`` owns: a person's, or a shared
+    workspace's holder's."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT bot_id FROM bots WHERE user_id = %s", (user_id,))
+            return [str(r[0]) for r in await cur.fetchall()]
+
+
+async def owed_from_home(bot_id: str) -> Optional[str]:
+    """What the bot kept in Home that is still to be copied to its own memory:
+    ``all``, ``open_work``, or None once it was, was cleared, or the bot is gone."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT memory_from_home FROM bots WHERE bot_id = %s", (bot_id,))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+
+async def set_owed_from_home(bot_id: str, owed: Optional[str]) -> None:
+    async with pool.get_db_connection() as conn:
+        await conn.execute(
+            "UPDATE bots SET memory_from_home = %s WHERE bot_id = %s AND memory_from_home IS NOT NULL",
+            (owed, bot_id),
+        )
 
 
 async def list_handles(user_id: str) -> set[str]:

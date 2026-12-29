@@ -76,6 +76,7 @@ import src.utils.storage as main_storage
 import src.server.services.skill_archive_storage as skill_archive_storage
 import src.server.services.writer_guard as writer_guard
 from harness.agent.backends.langgraph_store import store_label
+from harness.agent.bot_memory import bot_memory_namespace
 from src.dalton.auth.supabase_admin import SupabaseAdminError, SupabaseAdminResult
 from src.dalton.services.member_purge import claim_next_member_purge, run_member_purge_row
 from src.dalton.services.member_removal_worker import MemberRemovalWorker
@@ -1358,6 +1359,8 @@ async def test_pg_content_steps_delete_private_threads_and_sweep_keeps_colleague
     upkey_kept = f"private-media/chat-uploads/{ws_own}/{up_kept}/kept.zip"
     upkey_own = f"private-media/chat-uploads/{ws_own}/{up_own}/own.zip"
     other_prefix = f"{store_label(colleague_uid)}.memory"
+    bot_own, bot_coll = _u(), _u()
+    bot_prefixes = {b: ".".join(bot_memory_namespace(b)) for b in (bot_own, bot_coll)}
     all_ws = [ws_own, home, ws_shared, ws_pub]
     all_threads = [t_own, t_coll, t_sh_private, t_sh_shared, t_pub_pi]
     # Attachments: one only the kept personal-integration thread names, one only the member's own.
@@ -1638,7 +1641,13 @@ async def test_pg_content_steps_delete_private_threads_and_sweep_keeps_colleague
                         """,
                         (resp_id, t_coll, replay_lines.encode([replay_lines.line_of(steer)])),
                     )
-                    for prefix in (f"{label}.memory", other_prefix):
+                    for bot, owner in ((bot_own, target_uid), (bot_coll, colleague_uid)):
+                        await cur.execute(
+                            "INSERT INTO bots (bot_id, user_id, name, handle, description, reach) "
+                            "VALUES (%s::uuid, %s, 'B', %s, 'd', 'all')",
+                            (bot, owner, f"b-{bot[:8]}"),
+                        )
+                    for prefix in (f"{label}.memory", other_prefix, *bot_prefixes.values()):
                         await cur.execute(
                             "INSERT INTO store (prefix, key, value) VALUES (%s, 'm.md', '{\"v\":1}'::jsonb)",
                             (prefix,),
@@ -1699,9 +1708,9 @@ async def test_pg_content_steps_delete_private_threads_and_sweep_keeps_colleague
                 assert {r["thread_id"] for r in await cur.fetchall()} == {t_coll, t_sh_shared, t_pub_pi}
                 await cur.execute(
                     "SELECT prefix FROM store WHERE prefix = ANY(%s::text[])",
-                    ([f"{label}.memory", other_prefix],),
+                    ([f"{label}.memory", other_prefix, *bot_prefixes.values()],),
                 )
-                assert [r["prefix"] for r in await cur.fetchall()] == [other_prefix]
+                assert {r["prefix"] for r in await cur.fetchall()} == {other_prefix, bot_prefixes[bot_coll]}
                 await cur.execute(
                     "SELECT workspace_id::text AS id, status FROM workspaces WHERE workspace_id = ANY(%s::uuid[])",
                     (all_ws,),
@@ -1753,7 +1762,7 @@ async def test_pg_content_steps_delete_private_threads_and_sweep_keeps_colleague
             async with conn.cursor() as cur:
                 await cur.execute("DELETE FROM checkpoints WHERE thread_id = ANY(%s::text[])", (all_threads,))
                 await cur.execute(
-                    "DELETE FROM store WHERE prefix = ANY(%s::text[])", ([f"{label}.memory", other_prefix],)
+                    "DELETE FROM store WHERE prefix = ANY(%s::text[])", ([f"{label}.memory", other_prefix, *bot_prefixes.values()],)
                 )
                 await cur.execute(
                     "DELETE FROM conversation_threads WHERE workspace_id = ANY(%s::uuid[])", (all_ws,)

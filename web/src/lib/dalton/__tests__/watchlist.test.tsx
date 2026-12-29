@@ -1065,6 +1065,15 @@ describe('watchlist pending-only subset polling', () => {
     }
   });
 
+  it("a source's new previous close brings its snapshot whole over a live price from the session before", () => {
+    const T1 = 1_764_151_200_000;
+    const live = { symbol: 'AAPL', source: 'ginlix-data', price: 105, change: 5, previous_close: 100, live_tick_at: T1 } as QuoteRow;
+    const next = { symbol: 'AAPL', source: 'ginlix-data', price: 105, change: 0, previous_close: 105, last_trade_at: T1 - 1 } as QuoteRow;
+    expect(mergeRestQuoteRow(live, next).change).toBe(0);
+    // Two sources that disagree on the close are not a new session.
+    expect(mergeRestQuoteRow(live, { ...next, source: 'fmp', as_of: T1 - 1 }).change).toBe(5);
+  });
+
   it('r6: preserves winning price provenance on REST merge and switches daily source to ws on WS update', async () => {
     const T1 = 1_764_151_200_000;
     const T2 = 1_764_151_260_000;

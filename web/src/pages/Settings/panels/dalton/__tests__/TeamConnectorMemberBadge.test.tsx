@@ -1,18 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import i18n from '@/i18n';
 import { orgWords } from '@/lib/accountRules';
 import { OrgConnectorsSection } from '@/pages/Plugins/components/connectors/OrgConnectors';
-import { McpServerRow } from '@/pages/ChatAgent/components/mcp/McpServerRow';
-import type { EffectiveServer, OrgConnector } from '@/pages/ChatAgent/utils/api';
+import { ConnectorsTab } from '@/pages/ChatAgent/components/workspaceSettings/ConnectorsTab';
+import type { EffectiveServer, EffectiveServerList, OrgConnector } from '@/pages/ChatAgent/utils/api';
 
 const mocks = vi.hoisted(() => ({
   isMultiUserAuth: true,
   organization: null as { id: string; name: string } | null,
   getOrgConnectors: vi.fn<() => Promise<OrgConnector[]>>(),
+  getWorkspaceMcpServers: vi.fn<(workspaceId: string) => Promise<EffectiveServerList>>(),
 }));
 
 vi.mock('@/hooks/useCallerIdentity', () => ({
@@ -52,6 +54,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
     ...actual,
     getOrgConnectors: (...args: Parameters<typeof actual.getOrgConnectors>) =>
       mocks.getOrgConnectors(...args),
+    getWorkspaceMcpServers: (workspaceId: string) => mocks.getWorkspaceMcpServers(workspaceId),
   };
 });
 
@@ -133,14 +136,6 @@ function renderWithClient(ui: React.ReactElement) {
   });
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
-
-const rowHandlers = () => ({
-  onToggle: vi.fn(),
-  onEdit: vi.fn(),
-  onDiscover: vi.fn(),
-  onSetupSecret: vi.fn(),
-  onManageInPlugins: vi.fn(),
-});
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -224,67 +219,49 @@ describe('OrgConnectorsSection — Dalton multi-user copy and external access', 
   });
 });
 
-describe('McpServerRow — team connector badge and sign-in button', () => {
-  it('shows "团队" badge and sign-in button for never-connected member connector', async () => {
-    mocks.getOrgConnectors.mockResolvedValue([
-      makeConnector({ name: 'bloomberg_mcp', auth: 'member', connection_status: null }),
-    ]);
-    const h = rowHandlers();
+describe('ConnectorsTab: the team connectors of a workspace', () => {
+  const renderTab = (servers: EffectiveServer[]) => {
+    mocks.getWorkspaceMcpServers.mockResolvedValue({ servers, sandbox_running: true, max_servers: 20, config_version: 1 });
+    renderWithClient(
+      <MemoryRouter>
+        <ConnectorsTab workspaceId="ws-1" workspaceName="Research" onClose={vi.fn()} onCovered={vi.fn()} />
+      </MemoryRouter>,
+    );
+  };
 
-    renderWithClient(<McpServerRow server={makeServer({ name: 'bloomberg_mcp' })} {...h} />);
+  it('offers the sign-in of a member connector never signed in to, under the team heading', async () => {
+    mocks.getOrgConnectors.mockResolvedValue([makeConnector({ auth: 'member', connection_status: null })]);
+    renderTab([makeServer()]);
 
-    expect(screen.getByText('团队')).toBeInTheDocument();
-    const button = await screen.findByRole('button', { name: '在插件页登录' });
-    fireEvent.click(button);
-    expect(h.onManageInPlugins).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('团队')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /登录/ })).toBeInTheDocument();
   });
 
-  it('hides sign-in button for connected member and shared team connectors', async () => {
+  it('offers none for a shared connector or one switched off', async () => {
     mocks.getOrgConnectors.mockResolvedValue([
-      makeConnector({ name: 'connected_member', auth: 'member', connection_status: 'connected' }),
-      makeConnector({ id: 'tc-shared', name: 'shared_conn', auth: 'shared', connection_status: null }),
+      makeConnector({ id: 'tc-shared', name: 'shared_conn', auth: 'shared' }),
+      makeConnector({ name: 'off_conn', auth: 'member' }),
     ]);
+    renderTab([makeServer({ name: 'shared_conn', status: 'connected' }), makeServer({ name: 'off_conn', enabled: false })]);
 
-    renderWithClient(
-      <>
-        <McpServerRow
-          server={makeServer({ name: 'connected_member', status: 'connected', oauth_status: 'connected' })}
-          {...rowHandlers()}
-        />
-        <McpServerRow
-          server={makeServer({ name: 'shared_conn', status: 'connected' })}
-          {...rowHandlers()}
-        />
-      </>,
-    );
-
-    await waitFor(() => {
-      expect(mocks.getOrgConnectors).toHaveBeenCalledTimes(1);
-    });
-    expect(screen.queryByRole('button', { name: '在插件页登录' })).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.getOrgConnectors).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: /登录/ })).not.toBeInTheDocument();
   });
 
-  it('makes no request for a row whose sign-in is already connected', () => {
-    renderWithClient(
-      <McpServerRow
-        server={makeServer({ name: 'connected_member', status: 'connected', oauth_status: 'connected' })}
-        {...rowHandlers()}
-      />,
-    );
+  it('asks for nothing more when every sign-in is made', async () => {
+    renderTab([makeServer({ status: 'connected', oauth_status: 'connected' })]);
 
-    expect(screen.getByText('团队')).toBeInTheDocument();
+    expect(await screen.findByText('团队')).toBeInTheDocument();
     expect(mocks.getOrgConnectors).not.toHaveBeenCalled();
   });
 
-  it('keeps upstream badge and makes no request outside multi-user mode', () => {
+  it("keeps upstream's heading outside multi-user mode", async () => {
     mocks.isMultiUserAuth = false;
     mocks.organization = { id: 'org-1', name: 'Acme' };
+    renderTab([makeServer({ name: 'acme_conn' })]);
 
-    renderWithClient(<McpServerRow server={makeServer({ name: 'acme_conn' })} {...rowHandlers()} />);
-
-    expect(screen.getByText('账户')).toBeInTheDocument();
+    expect(await screen.findByText('组织')).toBeInTheDocument();
     expect(screen.queryByText('团队')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '在插件页登录' })).not.toBeInTheDocument();
     expect(mocks.getOrgConnectors).not.toHaveBeenCalled();
   });
 });

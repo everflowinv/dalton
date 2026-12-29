@@ -84,6 +84,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import type { HtmlWidgetData, MessageRecord, SetMessages } from '../ChatAgent/hooks/utils/types';
 import { applyPlanSnapshot, readPlanSteps } from '@/pages/ChatAgent/session/planUpdate';
 import { eventOrder } from '@/pages/ChatAgent/session/eventOrder';
+import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '@/pages/ChatAgent/session/stream/runTimes';
 import { threadPlans } from '../ChatAgent/components/messageList/requestPlans';
 
 
@@ -126,7 +127,7 @@ async function replaySharedPage(
   let forkDivider: ForkDividerEvent | null = null;
   const assistantMessagesByPair = new Map<number, string>();
   const pairStateByPair = new Map<number, PairState>();
-  const runSettledAtByPair = new Map<number, number>();
+  const runTimesByPair = new Map<number, ReplayedTimes>();
   const sharedRefs = {
     recentlySentTracker: { isRecentlySent: (_content: string) => false },
     currentMessageRef: { current: null as string | null },
@@ -134,19 +135,6 @@ async function replaySharedPage(
   };
   const setPageMessages: SetMessages = (updater) => {
     pageMessages = updater(pageMessages);
-  };
-  const stampSettledTurns = () => {
-    if (runSettledAtByPair.size === 0) return;
-    const settledAtByMessageId = new Map<string, number>();
-    for (const [pairIndex, settledAt] of runSettledAtByPair) {
-      const tailId = assistantMessagesByPair.get(pairIndex);
-      if (tailId) settledAtByMessageId.set(tailId, settledAt);
-    }
-    if (settledAtByMessageId.size === 0) return;
-    pageMessages = pageMessages.map((msg) => {
-      const settledAt = settledAtByMessageId.get(msg.id as string);
-      return msg.role === 'assistant' && settledAt !== undefined ? { ...msg, completedAt: settledAt } : msg;
-    });
   };
   // DALTON-HOOK(share-redaction): materialize a hidden-opener report-back turn if assistant frames arrive without a preceding user_message
   const ensureAssistantTurn = (pairIndex: number, timestamp?: unknown) => {
@@ -188,7 +176,7 @@ async function replaySharedPage(
     }
 
     if (eventType === 'replay_done') {
-      stampSettledTurns();
+      pageMessages = stampReplayedTimes(pageMessages, assistantMessagesByPair, runTimesByPair);
       return;
     }
 
@@ -201,10 +189,8 @@ async function replaySharedPage(
     if (isTaskAgentId(event.agent)) return;
 
     if (eventType === 'user_message' && hasPairIndex) {
-      if (typeof event.run_completed_at === 'string') {
-        const settledAt = Date.parse(event.run_completed_at);
-        if (Number.isFinite(settledAt)) runSettledAtByPair.set(event.turn_index as number, settledAt);
-      }
+      const times = replayedRunTimes(event);
+      if (times) runTimesByPair.set(event.turn_index as number, times);
       handleHistoryUserMessage({
         event,
         pairIndex: event.turn_index as number,
@@ -359,7 +345,6 @@ async function replaySharedPage(
     }
   }, opts);
 
-  stampSettledTurns();
   return {
     messages: pageMessages.map((m) => ({ ...m, isStreaming: false })),
     firstTurnIndex,

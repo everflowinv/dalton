@@ -381,8 +381,8 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
             overlap = inv[left] & inv[right]
             assert overlap == set(), f"Categories {left} and {right} overlap: {sorted(overlap)}"
 
-    baseline_total = sum(len(inv[c]) for c in categories)  # lane 575 dropped DALTON_ENABLED; lane 569 dropped retired transcription env keys; sync24c added PERPLEXITY_API_KEY; lane 703 dropped 2 retired calendar/gws env keys; core gateway 去掉 DALTON_HEALTH_TOKEN; 783 退役一个稳定开关; lane 797 dropped GUIDEPOINT_PROXY_PORT; sync32 added two SSH_GATEWAY_WSS keys; sync34 added SSH_GATEWAY_WSS_HOST; the old computer CLI switch retired; the widget render switch retired
-    assert baseline_total == 451, f"Expected 451 baseline env keys across A/B/C/D, got {baseline_total}"
+    baseline_total = sum(len(inv[c]) for c in categories)  # lane 575 dropped DALTON_ENABLED; lane 569 dropped retired transcription env keys; sync24c added PERPLEXITY_API_KEY; lane 703 dropped 2 retired calendar/gws env keys; core gateway 去掉 DALTON_HEALTH_TOKEN; 783 退役一个稳定开关; lane 797 dropped GUIDEPOINT_PROXY_PORT; sync32 added two SSH_GATEWAY_WSS keys; sync34 added SSH_GATEWAY_WSS_HOST; the old computer CLI switch retired; the widget render switch retired; sync42 added two Fireworks keys
+    assert baseline_total == 453, f"Expected 453 baseline env keys across A/B/C/D, got {baseline_total}"
 
     # §1.7 incremental ledger: 29 standalone A6 + 156 ops C3 (lane 555 dropped 23; lane 797 dropped DALTON_GUIDEPOINT_OWNERSHIP_FILE) + 71 src/gateway/plugin additions (sync26 added 3 Monid keys; lane 703 dropped 3 retired earnings-calendar keys; lane 794 dropped DALTON_MAIL_INGEST_BACKEND; lane 797 dropped DALTON_ALPHAENGINE_OWNERSHIP_FILE) = 256
     assert len(inv["1_7_2_a6"]) == 29, f"Expected 29 §1.7.2 A6 keys, got {len(inv['1_7_2_a6'])}"
@@ -395,7 +395,7 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
     baseline_all = inv["A"] | inv["B"] | inv["C"] | inv["D"]
     overlap_17 = baseline_all & inv["1_7"]
     assert overlap_17 == set(), f"§1.7 overlaps §1.2-§1.5 baseline: {sorted(overlap_17)}"
-    assert len(baseline_all | inv["1_7"]) == 707
+    assert len(baseline_all | inv["1_7"]) == 709
 
     b1_catalog_names = {spec.name for spec in BATCH1_FIELD_SPECS}
     assert len(b1_catalog_names) == 10
@@ -429,8 +429,8 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
 
     # Step 4c': Batch 4 static specs hold the 14 non-LLM fields (archive toggle + 8 embedding +
     # transcription toggle + 4 whisper; DALTON_EMBEDDING_BASE_URL and DALTON_WHISPER_API_BASE_URL
-    # stay in A6 .env), while the 22 LLM keys are derived dynamically from read-only
-    # providers.json + native_overlay.json (13 active in the default catalog).
+    # stay in A6 .env), while the 24 LLM keys are derived dynamically from read-only
+    # providers.json + native_overlay.json (15 active in the default catalog).
     b4_static_names = {spec.name for spec in BATCH4_FIELD_SPECS}
     assert len(b4_static_names) == 14
     assert "DALTON_EMBEDDING_BASE_URL" not in b4_static_names
@@ -440,12 +440,12 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
 
     all_llm_specs = iter_all_catalog_llm_field_specs()
     b4_llm_names = {spec.name for spec in all_llm_specs}
-    assert len(b4_llm_names) == 22
-    assert len(iter_active_llm_field_specs(env_view={})) == 13
+    assert len(b4_llm_names) == 24
+    assert len(iter_active_llm_field_specs(env_view={})) == 15
     assert b4_static_names & b4_llm_names == set()
 
     b4_catalog_names = b4_static_names | b4_llm_names
-    assert len(b4_catalog_names) == 36
+    assert len(b4_catalog_names) == 38
     b4_aliases = set(BATCH4_ENV_LOCK_ALIASES)
     assert b4_aliases == {
         "GOOGLE_API_KEY",
@@ -465,7 +465,7 @@ def test_design_doc_four_categories_are_disjoint_and_cover_all_b1_and_b2_fields(
         f"Batch 4 aliases missing from batch-4 group lock_keys: "
         f"{sorted(b4_aliases - b4_group_lock_keys)}"
     )
-    assert len(inv["B6"]) == 37
+    assert len(inv["B6"]) == 39
     assert b4_catalog_names | b4_aliases == inv["B6"], (
         f"Batch 4 catalog + 1 compat alias differ from §1.3 B6: "
         f"extra={sorted((b4_catalog_names | b4_aliases) - inv['B6'])}, "

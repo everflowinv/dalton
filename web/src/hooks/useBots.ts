@@ -136,6 +136,14 @@ export function useBots({ fresh = false, read = true }: { fresh?: boolean; read?
   return { data, isPending, isError, refetch, enabled };
 }
 
+const NO_BOTS: Bot[] = [];
+
+/** The person's own bots, none while the feature is off, though the list stays cached. */
+export function useOwnBots(): Bot[] {
+  const { data, enabled } = useBots();
+  return useMemo(() => (enabled && data ? data.filter((bot) => !bot.shared) : NO_BOTS), [enabled, data]);
+}
+
 /** The conversations of `bots` the sidebar follows, by thread id. */
 export interface BotsAtWork {
   /** At work or waiting on their person, as the run states have it. */
@@ -317,6 +325,7 @@ export function useDeleteBot() {
         threads: data.threads.filter((t) => t.thread_id !== bot.thread_id),
       });
       queryClient.removeQueries({ queryKey: queryKeys.threads.byBot(bot.bot_id) });
+      queryClient.removeQueries({ queryKey: queryKeys.botMemory.one(bot.bot_id) });
       refreshBots(queryClient);
       if (bot.thread_id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(bot.thread_id) });
     },

@@ -6,10 +6,10 @@ import { SETTINGS } from '../../sections';
 import { useSaveFailureToast } from '../usePreferenceWrite';
 import { settableFeature, type GeneralFeature } from './featureToggles';
 
-const TOGGLES: readonly { feature: GeneralFeature; groupKey: string }[] = [
-  { feature: 'prompt_suggestions', groupKey: 'settings:features.groups.chat.title' },
-  { feature: 'wakeups', groupKey: 'settings:dalton.wakeupsGroup' },
-  { feature: 'scratchpad', groupKey: 'settings:features.groups.long_threads.title' },
+const GROUPS: readonly { titleKey: string; features: readonly GeneralFeature[] }[] = [
+  { titleKey: 'settings:features.groups.chat.title', features: ['prompt_suggestions', 'file_mentions'] },
+  { titleKey: 'settings:dalton.wakeupsGroup', features: ['wakeups'] },
+  { titleKey: 'settings:features.groups.long_threads.title', features: ['scratchpad'] },
 ];
 
 /** Feature opt-ins and opt-outs, through the same per-user override the
@@ -21,18 +21,21 @@ export function DaltonFeatureToggles() {
   const { data: features } = useFeatures();
   const setFeatureOverride = useSetFeatureOverride();
 
-  return TOGGLES.map(({ feature, groupKey }) => {
-    const state = settableFeature(features, feature);
-    if (state == null) return null;
+  return GROUPS.map(({ titleKey, features: keys }) => {
+    const rows = keys.flatMap((key) => settableFeature(features, key) ?? []);
+    if (rows.length === 0) return null;
     return (
-      <SettingsGroup key={feature} title={t(groupKey)}>
-        <ToggleRow
-          {...copy(SETTINGS[feature])}
-          checked={state.enabled}
-          onChange={() => {
-            void reportFailure(setFeatureOverride.mutateAsync({ key: feature, enabled: !state.enabled }));
-          }}
-        />
+      <SettingsGroup key={titleKey} title={t(titleKey)}>
+        {rows.map(({ key, enabled }) => (
+          <ToggleRow
+            key={key}
+            {...copy(SETTINGS[key as GeneralFeature])}
+            checked={enabled}
+            onChange={() => {
+              void reportFailure(setFeatureOverride.mutateAsync({ key, enabled: !enabled }));
+            }}
+          />
+        ))}
       </SettingsGroup>
     );
   });

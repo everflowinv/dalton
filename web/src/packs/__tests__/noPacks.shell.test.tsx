@@ -35,7 +35,6 @@ vi.mock('@/components/NetworkBanner/NetworkBanner', () => ({ default: () => null
 vi.mock('@/components/organization/RulesUnknownBanner', () => ({ default: () => null }));
 vi.mock('@/components/ui/ContextOverflowPill', () => ({ ContextOverflowPill: () => null }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
-vi.mock('@/hooks/useSyncUserLocale', () => ({ useSyncUserLocale: () => {} }));
 vi.mock('@/lib/preferencesChannel', () => ({ usePreferencesSync: () => {} }));
 vi.mock('@/lib/whenIdle', () => ({ whenIdle: () => () => {} }));
 vi.mock('@/pages/ChatAgent/routePrefetch', () => ({ preloadChatRoute: () => {} }));

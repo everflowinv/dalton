@@ -1442,9 +1442,10 @@ async def build_catalog_variant_client_for_dalton(
     user_id: str,
     model_name: str,
     sys_provider: str,
+    entry: dict[str, Any],
     reasoning_effort: str | None = None,
     cache_key: str | None = None,
-    service_tier: str | None = None,
+    fast: bool = False,
 ) -> Any:
     """Resolve a team catalog-defined provider variant binding, build its client, and stamp team ownership."""
     from src.dalton.llm.client_identity import stamp_client_credential_metadata
@@ -1452,7 +1453,7 @@ async def build_catalog_variant_client_for_dalton(
         resolve_catalog_variant_binding_async,
     )
     from src.llms.llm import create_llm
-    from src.server.services.llm.clients import _tier_kwargs
+    from src.server.services.llm.speed import speed_kwargs
 
     binding = await resolve_catalog_variant_binding_async(
         sys_provider, model_key=model_name
@@ -1466,7 +1467,7 @@ async def build_catalog_variant_client_for_dalton(
         egress_transport=binding["egress_transport"],
         follow_redirects=False,
         _catalog_credential_source=binding["credential_source"],
-        **_tier_kwargs(service_tier, sys_provider),
+        **speed_kwargs(fast, sys_provider, entry),
     )
     return stamp_client_credential_metadata(
         client,
@@ -1485,14 +1486,15 @@ async def build_byok_client_for_dalton(
     mc: Any,
     reasoning_effort: str | None = None,
     cache_key: str | None = None,
-    service_tier: str | None = None,
+    fast: bool = False,
     _pref_cache: dict[str, Any] | None = None,
     _byok_cache: Mapping[str, Any] | DualKeyByokCache | None = None,
 ) -> Any:
     """Enforce BYOK policy, bind egress scope, build LLM client, and stamp ownership metadata."""
     from src.dalton.llm.client_identity import stamp_client_credential_metadata
     from src.llms.llm import create_llm, create_llm_from_custom
-    from src.server.services.llm.clients import _egress_kwargs, _tier_kwargs
+    from src.server.services.llm.clients import _egress_kwargs
+    from src.server.services.llm.speed import speed_kwargs
     from src.server.services.llm.user_models import ModelSource
 
     policy_ctx = await prepare_byok_client_policy(
@@ -1532,7 +1534,7 @@ async def build_byok_client_for_dalton(
             base_url=route.base_url,
             cache_key=cache_key,
             reasoning_effort=reasoning_effort,
-            **_tier_kwargs(service_tier, route.provider),
+            **speed_kwargs(fast, route.provider),
             **egress_kw,
             **policy_ctx.client_kwargs,
         )
@@ -1555,7 +1557,7 @@ async def build_byok_client_for_dalton(
         base_url=route.base_url,
         reasoning_effort=reasoning_effort,
         cache_key=cache_key,
-        **_tier_kwargs(service_tier, route.provider),
+        **speed_kwargs(fast, route.provider, config_entry),
         **egress_kw,
         **policy_ctx.client_kwargs,
     )

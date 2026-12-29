@@ -31,6 +31,7 @@ from harness.agent.backends import (
 )
 from harness.agent.backends.langgraph_store import ReadOnlyStoreError
 from harness.agent.backends.sandbox import SandboxBackend
+from harness.agent.bot_memory import bot_memory_namespace, folder_name
 from harness.agent.filesystem_routes import (
     build_filesystem_backend,
     resolve_identity_gates,
@@ -58,6 +59,7 @@ from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.channels import ChannelsBackend
 from src.server.agent_files.subagents import SubagentsBackend
 from src.server.agent_files.user_data import UserDataBackend
+from src.server.database import bots as bots_db
 from src.server.services.livefs.routes import LivefsError
 from src.server.services.livefs.tokens import LivefsIdentity
 from src.server.services.livefs.tree import LivefsTree
@@ -68,6 +70,7 @@ OWNER = "user-b"
 CALLER = "user-a"
 WS_ID = "ws-shared-1"
 COMP_ID = "cccccccc-1111-4222-8333-444444444444"
+BOT_ID = "4994ebdb-e6d5-4746-b2be-65340a76da7a"
 
 
 def _sandbox_backend() -> SandboxBackend:
@@ -387,6 +390,9 @@ async def test_livefs_tree_hides_owner_personal_data_on_both_cross_user_branches
     )
     store = InMemoryStore()
     _seed_store(store)
+    store.put(bot_memory_namespace(BOT_ID), "memory/memory.md", {"content": "OWNER'S BOT"})
+    monkeypatch.setattr(bots_db, "bot_ids", create_autospec(bots_db.bot_ids, return_value=[BOT_ID]))
+    bot_memory_file = f"bots/{folder_name(BOT_ID)}/memory/memory.md"
     identity = LivefsIdentity(computer_id=COMP_ID, user_id=OWNER, root_dir=ROOT)
     ctx = (
         CallContext(workspace_id=WS_ID, thread_id="th-1", caller_user_id=CALLER)
@@ -401,10 +407,12 @@ async def test_livefs_tree_hides_owner_personal_data_on_both_cross_user_branches
         "user/automations/a.json",
         "user/agents/sub.md",
         "workflows/owner-only.js",
+        bot_memory_file,
     ):
         with pytest.raises(LivefsError) as exc:
             await tree.read(hidden)
         assert exc.value.code == "not_found", hidden
+    assert "bots" not in {entry["name"] for entry in (await tree.list("")).entries}
 
     # Workspace memory stays readable & read-only via the tree builder
     scope_backend = tree._build(tree._computer())
@@ -428,6 +436,8 @@ async def test_livefs_tree_hides_owner_personal_data_on_both_cross_user_branches
     )
     content, _, _ = await owner_tree.read("user/memory/memory.md")
     assert content == "OWNER PERSONAL SECRET INDEX"
+    assert (await owner_tree.read(bot_memory_file))[0] == "OWNER'S BOT"
+    assert "bots" in {entry["name"] for entry in (await owner_tree.list("")).entries}
     saved = await owner_tree.write(
         "user/memory/owner_note.md",
         b"still writable",

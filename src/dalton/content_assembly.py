@@ -326,7 +326,8 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
             "MCP server, brokerage connection or plugin",
             "MCP server or plugin",
         )
-        return out
+        # SSH computers are off here (`sandbox.offered_providers`), so nobody brings one.
+        return re.sub(r"(?m)^- \*\*The user's own machines\*\*:.*\n", "", out)
 
     if path_str.endswith("langalpha-doc/references/plugins.md"):
         out = out.replace(

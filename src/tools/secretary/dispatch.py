@@ -529,7 +529,7 @@ async def dispatch(
                 cleanup_exc,
             )
             try:
-                await update_thread_status(thread_id, "failed")
+                await update_thread_status(thread_id, "error")
             except Exception:
                 pass
 

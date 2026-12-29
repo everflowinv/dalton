@@ -114,3 +114,18 @@ describe('FilePanel — pending ownership gate', () => {
     expect(stored.tabs?.some((tab) => tab.path === 'report.html')).toBe(true);
   });
 });
+
+describe('FilePanel: the workspace settings entry', () => {
+  const entry = () => screen.queryByRole('button', { name: 'Workspace settings' });
+  const panel = (colleague: boolean) => (
+    <FilePanel workspaceId={WS} threadId={THREAD} files={['existing.md']} onClose={vi.fn()} readOnly={false} teamReadOnly={colleague} singleFileMode={false} />
+  );
+
+  it("is the owner's, not a colleague's", async () => {
+    userLocalStorage.removeItem(STORAGE_KEY);
+    const { rerender } = renderWithProviders(panel(false));
+    await waitFor(() => expect(entry()).toBeInTheDocument());
+    rerender(panel(true));
+    await waitFor(() => expect(entry()).not.toBeInTheDocument());
+  });
+});

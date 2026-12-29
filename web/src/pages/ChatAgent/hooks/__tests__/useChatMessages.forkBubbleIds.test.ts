@@ -52,6 +52,7 @@ async function sent() {
   await act(async () => {
     await result.current.handleSendMessage('hello');
   });
+  // DALTON-HOOK(fork-message-identifiers): no wait for the next millisecond; the clock stands still on purpose.
   return result;
 }
 

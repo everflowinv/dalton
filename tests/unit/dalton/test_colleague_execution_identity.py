@@ -545,6 +545,38 @@ async def test_agent_inputs_and_budget_attribution_keep_caller_for_billing_and_o
     assert built_kwargs["owner_id"] == "u-owner-b"
     assert built_kwargs["workspace_owner_id"] == "u-owner-b"
 
+    # In the conversation of the owner's own bot, a colleague's turn may write none
+    # of what the bot or its owner keeps; the owner's turn may.
+    from harness.agent.bot_memory import BotMemory
+    from src.server.services.agent_profiles import TurnBot
+    from src.server.services.bots.profile import BotTurn
+
+    bot = TurnBot(
+        bot_id="bot-1",
+        bot=BotTurn(
+            name="Atlas", handle="atlas", description="", keeps_description=False,
+            work_style="in_chat", reply_style="one_answer", hands_to=None,
+            memory=BotMemory("bot-1", shared=False),
+        ),
+    )
+    refused = {}
+    for sender in ("u-caller-a", "u-owner-b"):
+        turn = await thread_agent.AgentInputs.read(
+            session,
+            identity=TurnIdentity(sender=sender, owner="u-owner-b", recorded_as=sender),
+            workspace_id="ws-b",
+            thread_id=None,
+            role="analyst",
+            user_profile=None,
+            workspace_owner_id="u-owner-b",
+            bot=bot,
+        )
+        refused[sender] = set(turn.build_kwargs()["memory_refusals"] or ())
+    assert refused == {
+        "u-caller-a": {"user", "workspace", "bot", "open_work", "agent_md"},
+        "u-owner-b": set(),
+    }
+
 
 @pytest.mark.asyncio
 async def test_thread_maintenance_summarize_uses_workspace_owner_for_session_and_store_and_caller_for_model(

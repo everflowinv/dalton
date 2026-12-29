@@ -25,6 +25,7 @@ export function usePaletteAccess() {
     isPending: teamPending,
     isLoading: teamLoading,
     isFetching: teamFetching,
+    isError: teamFailed,
   } = useTeamWorkspaces(isDaltonAuth);
   const currentUserId = isDaltonAuth ? (currentUser?.user_id ?? null) : undefined;
   // Source caller tier from useCallerIdentity instead of /workspaces/team.
@@ -46,6 +47,12 @@ export function usePaletteAccess() {
         (isDaltonAuth && userLoading) ||
         (teamQueryActive && (teamPending || teamLoading || (!teamData && teamFetching))),
     );
+
+  // Whether colleagues' workspaces may be missing from the map: a failed read is not an empty list.
+  const teamUnread =
+    permissionsLoading ||
+    (isDaltonAuth && !identity.isPlatform && identity.status !== 'ready') ||
+    (teamQueryActive && (teamFailed || !teamData));
 
   const teamWorkspaceById = new Map<string, Workspace>();
   // Do not surface colleague workspaces while loading, for external/unknown members,
@@ -70,7 +77,7 @@ export function usePaletteAccess() {
       }
     }
   }
-  return { access, permissionsLoading, teamWorkspaceById };
+  return { access, permissionsLoading, teamUnread, teamWorkspaceById };
 }
 
 /** Whether the palette's Ask row may ask `place`, or start new work when there is none. */

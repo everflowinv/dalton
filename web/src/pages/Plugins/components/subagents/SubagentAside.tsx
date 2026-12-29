@@ -23,7 +23,7 @@ import {
 import { useClaudeCodeSetup } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useSearchTierAllows } from '@/hooks/useSearchTierAllows';
+import { useTierAllows } from '@/hooks/useTierAllows';
 import { useSkills } from '@/hooks/useSkills';
 import { cn } from '@/lib/utils';
 import { accountClaudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
@@ -340,7 +340,7 @@ function PresetMenu({ view, write }: Pick<AsideProps, 'view' | 'write'>) {
  */
 function SearchSettings({ view, data, models, write }: AsideProps) {
   const { t } = useTranslation();
-  const tierAllows = useSearchTierAllows();
+  const tierAllows = useTierAllows();
   const catalog = models.searchProviders ?? {};
   const providerName = (name: string) => searchProviderDisplayName(models, name); // DALTON-HOOK(search-providers-configured)
   const levelName = (provider: string | null, level: string) => {
@@ -543,7 +543,7 @@ export function BrokeragesBlock({ view, write }: Pick<AsideProps, 'view' | 'writ
   const access = view.brokerages !== 'off';
   const base = view.base;
   // DALTON-HOOK(hide-trading): do not render subagent brokerage access block in Dalton
-  if (Boolean(view)) return null;
+  if (view) return null;
   return (
     <DetailAsideBlock
       title={t('plugins:subagents.brokerages')}

@@ -1,5 +1,5 @@
 // DALTON-HOOK(company-automations): paged reads for agent and script tasks.
-import { type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

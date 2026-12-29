@@ -9,7 +9,7 @@ import filePanelZh from '@/locales/filePanel/zh-CN.json';
 import { threadFileScenes } from '@/pages/Onboarding/engine/introScenes/threadFiles';
 import { FrozenSceneTime, SceneClock } from '@/pages/Onboarding/engine/introScenes/clock';
 import zhMain from '@/locales/zh-CN.json';
-import { PackageManager, RefreshTools, WorkspaceStats } from '@/pages/ChatAgent/components/WorkspaceControls';
+import { PackageManager, WorkspaceStats } from '@/pages/ChatAgent/components/WorkspaceControls';
 import type { getSandboxStats } from '@/pages/ChatAgent/utils/api/sandbox';
 
 const statsFixture: Awaited<ReturnType<typeof getSandboxStats>> = {
@@ -77,19 +77,12 @@ describe('Audit B-5 UI fixes (B-14, B-18)', () => {
     expect(onRender.container.querySelectorAll('.lucide-hard-drive').length).toBe(2);
   });
 
-  it('B-18: localizes WorkspaceControls (RefreshTools, WorkspaceStats, PackageManager) in zh-CN', async () => {
+  it('B-18: localizes WorkspaceControls (WorkspaceStats, PackageManager) in zh-CN', async () => {
     await i18n.changeLanguage('zh-CN');
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(queryKeys.computers.workspaceStats('comp-1', 'ws-1'), statsFixture);
 
     const { rerender } = render(
-      <QueryClientProvider client={qc}>
-        <RefreshTools id="comp-1" workspaceId="ws-1" />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByRole('button', { name: zhMain.computer.options.refreshTools })).toBeInTheDocument();
-
-    rerender(
       <QueryClientProvider client={qc}>
         <WorkspaceStats id="comp-1" workspaceId="ws-1" />
       </QueryClientProvider>,

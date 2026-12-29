@@ -12,6 +12,8 @@ import type { ReplaySession } from '../ReplaySession';
 import type { ReplayTape } from '../replayTape';
 
 const { fetchReplayTape } = vi.hoisted(() => ({ fetchReplayTape: vi.fn() }));
+const { fetchStockData } = vi.hoisted(() => ({ fetchStockData: vi.fn() }));
+vi.mock('@/lib/bars/legacyBars', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/bars/legacyBars')>()), fetchStockData }));
 vi.mock('../replayTape', async (importOriginal) => ({ ...(await importOriginal<typeof import('../replayTape')>()), fetchReplayTape }));
 
 const DAY = 86400;
@@ -75,6 +77,7 @@ beforeEach(() => {
   renders.chart.mockClear();
   renders.legend.mockClear();
   fetchReplayTape.mockReset();
+  fetchStockData.mockReset().mockResolvedValue({ data: [] });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
 });
 afterEach(() => vi.useRealTimers());
@@ -169,7 +172,7 @@ describe('a feed replay\'s own bars', () => {
     fetchReplayTape.mockResolvedValue({ bars: bars(500) });
     // The chart's own bars start well after the window.
     const liveTape = { current: bars(1000).slice(450) };
-    const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+    const request = (): ReplayRequest => ({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} });
     const { rerender } = mount(request(), liveTape);
     await act(async () => {});
     expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
@@ -181,6 +184,38 @@ describe('a feed replay\'s own bars', () => {
     expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
     expect(fetchReplayTape).toHaveBeenCalledTimes(1);
   });
+
+  it('reads nothing again on coming back to a symbol', async () => {
+    fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500), priceTreatment: 'split_adjusted' }));
+    mount({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} }, { current: bars(1000).slice(450) });
+    await act(async () => {});
+    for (const symbol of ['MSFT', 'AAPL']) {
+      await act(async () => {
+        session().setContext({ symbol, interval: '1day' });
+        session().liveLoaded('split_adjusted');
+        session().redraw();
+      });
+      expect(session().getState()).toMatchObject({ status: 'ready', idx: 400, symbol });
+    }
+    expect(fetchReplayTape.mock.calls.map(([ask]) => ask.symbol)).toEqual(['AAPL', 'MSFT']);
+  });
+});
+
+it('reads the bars of an account still going on again each time, keeping none', async () => {
+  fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500) }));
+  const feed: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] }, open: { since: at(420), asOf: at(420), refresh: 60 },
+  };
+  const request = (): ReplayRequest => ({ account: 'run-12', feed, status: 'ready', onExit: () => {} });
+  const { rerender } = mount(request(), { current: bars(1000).slice(450) });
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 420 });
+  rerender(null);
+  rerender(request());
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 420 });
+  expect(fetchReplayTape).toHaveBeenCalledTimes(2);
 });
 
 it('does not read bars that failed again, whatever the app retries', async () => {
@@ -192,7 +227,7 @@ it('does not read bars that failed again, whatever the app retries', async () =>
     title: 'Run', interval: '1day', start: at(400), end: at(420), symbols: ['AAPL'],
     fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
   };
-  const request: ReplayRequest = { feed, status: 'ready', onExit: () => {} };
+  const request: ReplayRequest = { account: 'run-12', feed, status: 'ready', onExit: () => {} };
   render(<QueryClientProvider client={client}><Chart request={request} liveTape={{ current: bars(1000).slice(450) }} /></QueryClientProvider>);
   for (let i = 0; i < 5; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(session().getState()).toMatchObject({ status: 'error', error: 'bars' });
@@ -204,7 +239,7 @@ describe('charts sharing a read of their bars', () => {
     title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
     fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
   };
-  const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+  const request = (): ReplayRequest => ({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} });
 
   function two() {
     let resolve!: (tape: ReplayTape) => void;
@@ -274,4 +309,51 @@ describe('a chart kept mounted out of sight', () => {
     expect(b.getState().playing).toBe(true);
     expect(a.getState()).toMatchObject({ playing: false, idx: at });
   });
+});
+
+describe('the daily closes an intraday replay is measured from', () => {
+  const mounted = (interval: string) => {
+    const client = createTestQueryClient();
+    render(<QueryClientProvider client={client}><Chart request={null} liveTape={{ current: bars(300) }} interval={interval} /></QueryClientProvider>);
+  };
+
+  it('are read once a replay starts, not before', async () => {
+    fetchStockData.mockResolvedValue({ data: bars(300).map((b) => ({ ...b, close: 7 })) });
+    mounted('1hour');
+    await act(async () => {});
+    expect(fetchStockData).not.toHaveBeenCalled();
+    act(() => session().startPlain());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(fetchStockData).toHaveBeenCalledTimes(1);
+    expect(fetchStockData.mock.calls[0].slice(0, 2)).toEqual(['AAPL', '1day']);
+    expect(session().getState().quote?.prevClose).toBe(7);
+  });
+
+  it('are not read for a daily chart', async () => {
+    mounted('1day');
+    act(() => session().startPlain());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(fetchStockData).not.toHaveBeenCalled();
+  });
+});
+
+it('offers no way out of a replay a page is about, and keeps the rest of the controls', async () => {
+  fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500) }));
+  const feed: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL', 'MSFT'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] }, open: { since: at(420), asOf: at(420), refresh: 60 },
+  };
+  const view = mount({ account: 'ws|demo|run', feed, status: 'ready', onExit: null, onSymbol: () => {} }, { current: bars(1000).slice(450) });
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ active: true, status: 'ready' });
+  const names = Array.from(document.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') ?? b.textContent);
+  expect(names.some((n) => /Exit|Start a replay/.test(n ?? ''))).toBe(false);
+  expect(document.querySelector('.replay-btn')).toBeNull();
+  for (const kept of [/Follow/, /Show future/, /Live/]) expect(names.some((n) => kept.test(n ?? ''))).toBe(true);
+  expect(document.querySelector('select')).not.toBeNull();
+  act(() => session().exit());
+  expect(session().getState().active).toBe(true);
+  // Where leaving goes back to the live chart, Exit is there.
+  view.rerender({ account: 'ws|demo|run', feed, status: 'ready', onExit: () => {} });
+  expect(Array.from(document.querySelectorAll('button')).some((b) => /Exit/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))).toBe(true);
 });

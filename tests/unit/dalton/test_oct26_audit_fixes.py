@@ -58,7 +58,7 @@ from src.dalton.extended_hours import format_quote_change_parts
 from src.dalton.workflows.journal import worker_lost_failure
 from src.data_client.base import NewsDataSource
 from src.data_client.fmp.fmp_client import FmpQuotaExhausted
-from src.data_client.news_data_provider import NewsDataProvider
+from src.data_client.news_data_provider import NewsDataProvider, NewsEntry
 from src.data_client.normalize import route_ref
 from src.data_client.yfinance import data_source as yf_ds_mod
 from src.server.app import workspace_sandbox
@@ -462,7 +462,7 @@ async def test_news_refresh_service_excludes_fmp_and_skips_when_only_fmp_configu
 
     fmp_src = create_autospec(NewsDataSource, instance=True)
     yf_src = create_autospec(NewsDataSource, instance=True)
-    full_chain = NewsDataProvider([("fmp", fmp_src), ("yfinance", yf_src)])
+    full_chain = NewsDataProvider([NewsEntry("fmp", fmp_src), NewsEntry("yfinance", yf_src)])
 
     get_provider_mock = create_autospec(
         data_client_mod.get_news_data_provider, return_value=full_chain
@@ -482,7 +482,7 @@ async def test_news_refresh_service_excludes_fmp_and_skips_when_only_fmp_configu
 
     # When only FMP is in the provider chain, _resolve_source(None) returns None
     # and _refresh_feed skips the feed with an INFO log (never falling back to FMP).
-    fmp_only_chain = NewsDataProvider([("fmp", fmp_src)])
+    fmp_only_chain = NewsDataProvider([NewsEntry("fmp", fmp_src)])
     get_provider_mock.return_value = fmp_only_chain
     fake_cache = create_autospec(NewsCacheService, instance=True)
     fake_cache.acquire_lock.return_value = True

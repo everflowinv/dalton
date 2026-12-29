@@ -180,6 +180,8 @@ interface MarketChartProps {
    * keyboard to the chart in front.
    */
   active?: boolean;
+  /** Drawn among a page's own content (`PackTabEmbed`), whose keys a replay leaves alone unless the reader is on the chart. */
+  embedded?: boolean;
 }
 
 export interface MarketChartHandle {
@@ -285,6 +287,7 @@ const MarketChart = React.memo(function MarketChart({
   replay: replayRequest,
   replayView,
   active = true,
+  embedded = false,
   ref,
 }: MarketChartProps & { ref?: React.Ref<MarketChartHandle> }) {
   const { t } = useTranslation();
@@ -518,7 +521,7 @@ const MarketChart = React.memo(function MarketChart({
     request: replayRequest, symbol, interval, chartTz, theme: theme === 'light' ? 'light' : 'dark',
     chartRef, seriesRef: candlestickSeriesRef, containerRef: chartContainerRef, liveTape: allDataRef,
     enabled: effectiveChartMode === 'custom', futureToggle: !showBaseline, viewStore: replayView,
-    hostActive: active, priceFormat: { code: displayCurrency.code, places: displayCurrency.decimals },
+    hostActive: active, embedded, priceFormat: { code: displayCurrency.code, places: displayCurrency.decimals },
   });
   const replaySession = replay.session;
   // The host's slots were built from the live quote; under a replay they read the playhead's.
@@ -893,6 +896,9 @@ const MarketChart = React.memo(function MarketChart({
         borderColor: t0.grid,
         // Only very short daily histories need space before the first bar.
         fixLeftEdge: true,
+        // A panel opening beside the chart keeps the dates in view, not the
+        // width of a candle, which would push them out of a narrower plot.
+        lockVisibleTimeRangeOnResize: true,
         timeVisible: true,
         secondsVisible: false,
       },
@@ -1129,10 +1135,10 @@ const MarketChart = React.memo(function MarketChart({
         if (s) s.applyOptions({ visible: false });
       });
 
-      // Under a replay, the close before the playhead, as the replayed header
-      // measures its change (the effect below follows it); else the live quote's.
+      // Under a replay, the session's previous close, as the replayed header
+      // measures its change (the effect below follows it), never the live quote's.
       const prevClose = replaySession.active
-        ? replayBaseline(replaySession.getState().quote)
+        ? replayBaseline(replaySession.getState().quote, shownRef.current.bars[0]?.open)
         : (quoteData?.previousClose || quoteData?.open) as number | undefined;
       const basePrice: number = prevClose || (shownBars()[0]?.open ?? 0);
 
@@ -1183,7 +1189,7 @@ const MarketChart = React.memo(function MarketChart({
     if (!showBaseline || !replay.active) return;
     let base: number | null = null;
     const follow = () => {
-      const next = replayBaseline(replaySession.getState().quote);
+      const next = replayBaseline(replaySession.getState().quote, shownRef.current.bars[0]?.open);
       if (next == null || next === base) return;
       base = next;
       baselineSeriesRef.current?.applyOptions({ baseValue: { type: 'price', price: next } });

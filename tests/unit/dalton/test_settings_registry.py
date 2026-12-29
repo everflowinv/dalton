@@ -3051,7 +3051,7 @@ def test_deployment_credentials_catalog_matches_settings_registry():
     assert len(BATCH2_FIELD_SPECS) == 26
     assert len(BATCH3_FIELD_SPECS) == 13
     assert len(BATCH4_FIELD_SPECS) == 14
-    assert len(llm_specs) == 22
+    assert len(llm_specs) == 24
     all_names = {s.name for s in all_specs}
     assert "DALTON_EMBEDDING_BASE_URL" not in all_names
     assert "DALTON_WHISPER_API_BASE_URL" not in all_names

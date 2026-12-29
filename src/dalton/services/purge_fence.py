@@ -667,6 +667,7 @@ def build_guarded_search_rows(
     """
     from src.server.contracts.turn_kinds import is_notification_type
     from src.server.database.search import index as search_db
+    from src.server.services.artifacts.comments import sent_words
 
     def _is_notif(query_type: Any) -> bool:
         if notification_query_types is None:
@@ -690,7 +691,7 @@ def build_guarded_search_rows(
             response_id=s.response_id,
             user_text=""
             if _is_notif(s.query_type)
-            else clean_fn(s.user_text),
+            else clean_fn(sent_words(s.user_text or "") if s.comments else s.user_text),
             answer_text=(
                 clean_fn(replies.get(s.response_id))
                 if told is None or s.response_id in told

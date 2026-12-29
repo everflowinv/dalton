@@ -2,7 +2,7 @@ import type { FeatureState } from '@/types/api';
 import type { DaltonSettingVisibilityContext } from './visibilityContext';
 
 /** The feature switches General carries while Experiments stays hidden. */
-export type GeneralFeature = 'wakeups' | 'scratchpad' | 'prompt_suggestions';
+export type GeneralFeature = 'wakeups' | 'scratchpad' | 'prompt_suggestions' | 'file_mentions';
 
 /** The feature's flag when the person may switch it themselves: listed (on for
  *  the deployment), on a gate a person sets, and not set by the organization. */
@@ -44,5 +44,13 @@ export const DALTON_FEATURE_TOGGLE_SETTINGS = {
     descKey: 'settings:dalton.promptSuggestionsDesc',
     keywords: '下一条消息建议 预测下一句 输入框 suggested next message suggestion',
     visibleWhen: showsFeatureToggle('prompt_suggestions'),
+  },
+  file_mentions: {
+    section: 'general',
+    anchor: 'file-mentions',
+    labelKey: 'settings:dalton.fileMentionsLabel',
+    descKey: 'settings:dalton.fileMentionsDesc',
+    keywords: '引用文件 提及文件 输入框 @ mention files',
+    visibleWhen: showsFeatureToggle('file_mentions'),
   },
 } as const;

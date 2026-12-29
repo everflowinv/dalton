@@ -25,7 +25,7 @@ vi.mock('../utils/threadStorage', () => ({
 vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
 import { replayThreadHistory, sendChatMessageStream } from '../../utils/api';
-import { quoteToken } from '@/components/ui/chat-input.quoteTokens';
+import { quoteToken } from '@/components/ui/chat-input.draftTokens';
 import { useChatMessages } from '../useChatMessages';
 
 const mockReplay = replayThreadHistory as Mock;

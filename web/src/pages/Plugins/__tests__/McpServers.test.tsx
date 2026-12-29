@@ -34,8 +34,6 @@ const mutateAsync = {
   disconnect: vi.fn(),
   refresh: vi.fn(),
   createSecret: vi.fn(),
-  wsEnable: vi.fn(),
-  newWorkspaces: vi.fn(),
 };
 
 let catalogData: CatalogServerList | undefined;
@@ -75,8 +73,6 @@ vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
     useToggleBuiltinMcpServer: () => ({ mutateAsync: vi.fn(), isPending: false }),
     // An account with no organization lists none.
     useOrgConnectors: () => ({ data: undefined, isLoading: false, error: null }),
-    useSetMcpServerEnabledInWorkspace: () => ({ mutateAsync: mutateAsync.wsEnable, isPending: false }),
-    useSetMcpServerNewWorkspaces: () => ({ mutateAsync: mutateAsync.newWorkspaces, isPending: false }),
     // What a connector's own page reads beside its row, which no test here is about.
     useMcpCatalogServerTools: () => ({ data: undefined, isLoading: false, error: null }),
     useBuiltinMcpServerTools: () => ({ data: undefined, isLoading: false, error: null }),
@@ -117,8 +113,7 @@ let catalogConfigured = true;
 const mockBulkApi = {
   setBuiltinMcpServerEnabled: vi.fn(),
   setMcpCatalogServerEnabled: vi.fn(),
-  setWorkspaceMcpServerEnabled: vi.fn(),
-  setMcpCatalogServerNewWorkspaces: vi.fn(),
+  saveWorkspaceSelection: vi.fn(),
   deleteMcpCatalogServer: vi.fn(),
 };
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
@@ -138,10 +133,8 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
       mockBulkApi.setBuiltinMcpServerEnabled(...args),
     setMcpCatalogServerEnabled: (...args: unknown[]) =>
       mockBulkApi.setMcpCatalogServerEnabled(...args),
-    setWorkspaceMcpServerEnabled: (...args: unknown[]) =>
-      mockBulkApi.setWorkspaceMcpServerEnabled(...args),
-    setMcpCatalogServerNewWorkspaces: (...args: unknown[]) =>
-      mockBulkApi.setMcpCatalogServerNewWorkspaces(...args),
+    saveWorkspaceSelection: (...args: unknown[]) =>
+      mockBulkApi.saveWorkspaceSelection(...args),
     deleteMcpCatalogServer: (...args: unknown[]) =>
       mockBulkApi.deleteMcpCatalogServer(...args),
   };

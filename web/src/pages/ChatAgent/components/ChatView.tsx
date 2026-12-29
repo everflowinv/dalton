@@ -380,6 +380,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     refreshAfterWrite,
     mentionFiles,
     panelAccess: filePanelAccess,
+    mentionFilesLoading,
     panelOrigin,
   } = usePanelFiles({
     isHome,
@@ -2512,7 +2513,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           isLoading={isLoading || othersComposer.showsStop} // DALTON-HOOK(multi-sender)
                           isCompacting={!!isCompacting}
                           {...suggestedMessage}
-                          files={mentionFiles}
+                          files={mentionFilesLoading ? null : mentionFiles}
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}
                           threadId={panelThreadId}
@@ -2547,8 +2548,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           computer={(standInId ? standInComputer : chatComputer) ?? null}
                           starting={displayTurnStatus.workspaceStarting}
                           threadId={panelThreadId ?? null}
+                          botId={botChat?.bot && !sharedBot ? botChat.botId : null}
                           tokenUsage={tokenUsage}
                           running={isLoading}
+                          active={isActive}
                           note={sharedBot && botChat ? <SharedBotChatNote workspace={sharedBot.workspace_name} /> : undefined}
                         />
                       )}

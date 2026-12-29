@@ -80,6 +80,7 @@ import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
+import { joinDrafts } from '@/components/ui/chat-input.draftTokens';
 import type { ComposerDraft, ReturnedDraft } from '@/components/ui/chat-input.types';
 import type { HeldFile } from '@/components/ui/chat-input.types'; // DALTON-HOOK(chat-large-upload): files carried by returned steers
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
@@ -145,6 +146,8 @@ import {
   cleanupAfterStreamEnd as cleanupAfterStreamEndImpl,
   type RecoveryDeps, type ReconnectOptions, type RetryOptions,
 } from '../session/stream/lifecycle';
+import { fetchRunTimes } from '../session/stream/fetchRunTimes';
+import { holdsContent } from '../session/stream/continuedBubbles';
 import { collectRenderedInterruptIds } from './utils/messageFinalizers';
 export { mapToolCallIdToAgentId } from './utils/messageFinalizers';
 
@@ -770,6 +773,9 @@ export function useChatMessages(
     threadIdRef,
     isStreamingRef,
     currentRunIdRef,
+    latestRunEpochRef,
+    showsRun: (runId) => liveMessages.get().some((m) => m.role === 'assistant' && m.replayRunId === runId
+      && (holdsContent(m) || m.completedAt !== undefined || m.completionObservedAt !== undefined)),
     lastRenderedTurnIndexRef,
     historyLoadedKeyRef,
     threadLoadingRef,
@@ -1854,6 +1860,9 @@ export function useChatMessages(
         );
       }
 
+      // Counted back from when the status was read, never from the server's
+      // time for the run, which this browser's clock can be minutes from.
+      const clockFrom = typeof status.running_ms === 'number' ? snapshotAtMs - status.running_ms : undefined;
       // The report-back watch attaches its runs on a wake, which can land
       // while this load reads; a second reader would stream the run twice.
       const watchStreamsRun =
@@ -1876,7 +1885,7 @@ export function useChatMessages(
         // Workflow is active → interrupt was answered, reconnect will deliver resolution
         console.log('[Reconnect] Unresolved interrupt from history, reconnecting to get resolution events');
         historyHasUnresolvedInterruptRef.current = false;
-        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs });
+        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs, clockFrom });
         unresolvedHistoryInterruptRef.current = [];
       } else if (historyHasUnresolvedInterruptRef.current && !status.can_reconnect) {
         // Workflow genuinely paused → make interrupt(s) interactive
@@ -1907,7 +1916,7 @@ export function useChatMessages(
         historyHasUnresolvedInterruptRef.current = false;
       } else if (status.can_reconnect && !watchStreamsRun) {
         console.log('[Reconnect] Workflow status:', status.status, 'can_reconnect:', status.can_reconnect, 'active_tasks:', status.active_tasks);
-        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs });
+        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs, clockFrom });
       } else if ((status.active_tasks || []).some((t) => !isSettledTask(t))) {
         // Main workflow completed, or the report-back watch streams it, but
         // subagent tasks still running; this load's cleanup detached the mux.
@@ -2365,6 +2374,9 @@ export function useChatMessages(
       if (!outcome || outcome.state === 'another_run_active') {
         toast({ description: t('chatView:chat.stopFailed'), variant: 'destructive' });
       }
+      // This tab closed the stream before the run ended, so the end it showed
+      // is its own; the server's takes its place once the run settles.
+      if (outcome) void fetchRunTimes(runtime, tid, { runId: stoppedRunId, bubbleId: finalId });
       // DALTON-HOOK(composer-drafts): keep unsent steers that restore via full ComposerDraft or have no draft lifecycle
       giveBackStoppedSteers(
         outcome?.returned_steers ?? [],
@@ -2407,7 +2419,7 @@ export function useChatMessages(
     const transcript = liveMessages.get();
     const keyOf = (m: ChatMessage) => (m as { requestKey?: string }).requestKey;
     const drop = new Set<string>(unsent.map((u) => u.steerId));
-    const texts: string[] = [];
+    const parts: (string | ComposerDraft)[] = [];
     const seen = new Set<string>();
     const returnedKeys = new Set<string>();
     const restore: HeldSteer[] = [];
@@ -2457,20 +2469,19 @@ export function useChatMessages(
       const restored = steer.request_key ? chips?.get(steer.request_key) : undefined;
       if (restored) drafts.push(restored);
       if (!restored?.files.length) files.push(...(shownFiles.get(steer) ?? []));
-      const text = restored ? restored.text : steer.content;
-      if (text) texts.push(text);
+      parts.push(restored || steer.content);
     }
     // One that never went comes back as the composer held it, its pills and
     // files with its text; one sent without that, as the text that went.
     for (const u of unsent) {
       const draft = u.modelOptions?.draft;
       if (draft) drafts.push(draft);
-      const text = draft?.text ?? u.message;
-      if (text) texts.push(text);
+      parts.push(draft ?? u.message);
     }
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
     // One handoff preserves the order of plain and chip-bearing steers.
-    if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
+    const plain = drafts.length ? '' : joinDrafts(parts).text;
+    if (plain) giveBackSteering(plain);
     // The box's draft has its files, but not a picture its host sent beside them.
     files.push(...unsent.flatMap((u) => [
       ...(u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)),
@@ -2482,9 +2493,9 @@ export function useChatMessages(
     ];
     if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
-        text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
+        // Joined to what an earlier stop gave back too, whose tokens may read as these.
+        ...joinDrafts([...(prev ? [prev] : []), ...(drafts.length ? parts : [])]),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
-        mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
         widgetSnapshots: cards.length > 0 ? [...(prev?.widgetSnapshots ?? []), ...cards] : prev?.widgetSnapshots,
       }));
@@ -4239,6 +4250,8 @@ export function useChatMessages(
     const reopensHidden = plainSend && rerunsHidden;
     const assistantMessage: AssistantMessage = {
       ...createAssistantMessage(assistantMessageId, turnIndex),
+      // The message above can be an hour old: this run counts from here.
+      clockFrom: Date.now(),
       ...(rerunsHidden ? { hiddenOpener: true } : {}),
     };
     if (rerunsHidden) holdHiddenOpenerRetry(assistantMessageId, request.additionalContext);
@@ -4818,7 +4831,7 @@ export function useChatMessages(
     const assistantId = `assistant-${randomUUID()}`;
     setMessages((prev) => [
       ...prev.slice(0, truncateIndex),
-      createAssistantMessage(assistantId, turnIndex),
+      { ...createAssistantMessage(assistantId, turnIndex), clockFrom: Date.now() },
     ]);
 
     const turnsData = await getTurnCheckpoints();
