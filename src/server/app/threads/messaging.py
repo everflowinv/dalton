@@ -374,6 +374,7 @@ _SERVER_ONLY_FIELDS = (
     "surface_rules",
     "external_thread_id",
     "steer_job_id",
+    "about_tasks",
     "artifact_comments",
     "checked_computer_id",
     # DALTON-HOOK(team-model-catalog): strip resume_of_run_id on any non-service request
@@ -2085,6 +2086,31 @@ async def get_thread_status(
     )
 
 
+@router.get("/{thread_id}/runs/{run_id}/times")
+async def get_run_times(thread_id: str, run_id: str, x_user_id: ReadUserId):
+    """A run's saved times (``run_times``), for a client that did not hear its
+    ``run_end``: one that stopped the run closed the stream first, and the
+    frame is best effort.
+
+    Waits for a run still ending, up to ``RUN_SETTLE_WAIT_S``, since ``/cancel``
+    answers before the run it stopped has settled. One still running after that
+    answers with none.
+    """
+    await thread_access(thread_id, x_user_id)
+    from src.server.contracts.run_times import run_times
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.runs.settled import wait_run_settled
+    from src.server.utils.pg_sanitize import normalize_uuid
+
+    run_id = normalize_uuid(run_id) or ""
+    run = await tl_db.get_run_times(thread_id, run_id) if run_id else None
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run["status"] == "in_progress" and await wait_run_settled(run_id):
+        run = await tl_db.get_run_times(thread_id, run_id)
+    return {"run_id": run_id, **run_times(run)}
+
+
 # Upper bound on ids of each kind (threads, runs, steers) per liveness request,
 # so one request stays one bounded query per kind. Ids past the cap are dropped
 # for that request; the client sends at most this many of each kind per request
@@ -2554,6 +2580,8 @@ async def retry_thread(
         request = request.model_copy(update={"checked_computer_id": checked})
     if body and body.require_side_chat:
         request = request.model_copy(update={"require_side_chat": True})
+    if body and body.about_tasks and is_server_request(raw_request):
+        request = request.model_copy(update={"about_tasks": body.about_tasks})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     # DALTON-HOOK(team-model-catalog): forward retried DB row & explicit retry checkpoint so _handle_send_message runs verify_resume_route on the right run before client build

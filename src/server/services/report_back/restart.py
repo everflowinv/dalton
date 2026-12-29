@@ -174,6 +174,8 @@ def resume_turn(owed: OwedResume, request_key: str) -> tuple[str, dict]:
     a directive beside it, else the hidden message."""
     if owed.retry_run_id is None:
         route, body = message_turn(owed, request_key)
+        if owed.tasks:
+            body["about_tasks"] = [task.task_id for task in owed.tasks]
         if owed.subagents_enabled is not None:
             body["subagents_enabled"] = list(owed.subagents_enabled)
         # DALTON-HOOK(automation-subscription-fallback): carry interrupted execution link on restart resume
@@ -193,6 +195,7 @@ def resume_turn(owed: OwedResume, request_key: str) -> tuple[str, dict]:
     }
     # DALTON-HOOK(team-model-catalog): /retry loads effective_catalog_snapshot authoritatively from DB using run_id (never untrusted body rates)
     if owed.tasks:
+        body["about_tasks"] = [task.task_id for task in owed.tasks]
         body["additional_context"] = [
             {"type": "directive", "content": owed.stopped_tasks_notice(also=False)}
         ]

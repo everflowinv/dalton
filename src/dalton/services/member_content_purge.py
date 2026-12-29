@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from harness.agent.wire import store_label
+from harness.agent.bot_memory import bot_memory_namespace
 from src.dalton.database import member_content_sql as sql
 from src.dalton.storage_refs import (
     memo_binary_keys,
@@ -118,6 +119,10 @@ async def compute_content_plan(conn: Any, user_id: str, *, transfer: bool = Fals
     )
     prefixes = [
         p for p in await sql.select_store_prefixes(conn, label) if not _keep_prefix(p, label, keep)
+    ]
+    # A bot keeps its memory and open work under its own id, not its owner's label.
+    prefixes += [
+        ".".join(bot_memory_namespace(b)) for b in await sql.select_personal_bots(conn, user_id)
     ]
     plan = ContentPlan(
         user_id=user_id,

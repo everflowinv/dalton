@@ -206,6 +206,9 @@ services:
           export STORAGE_PUBLIC_URL_BASE="$${STORAGE_PUBLIC_URL_BASE:-$${PUBLIC_APP_URL%/}/storage}"
         fi
         exec uv run --no-sync python server.py --host 0.0.0.0 --port 8000 --workers "$${BACKEND_WORKERS:-2}"
+    # Room for the runs to record how they ended before Docker kills the process. Open
+    # streams hold the shutdown first, for LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS below.
+    stop_grace_period: 90s
     oom_score_adj: -500
     shm_size: "1gb"
     env_file: .env
@@ -217,6 +220,7 @@ services:
       PYTHONPATH: /app/src
       APP_ENV: core
       DALTON_PROFILE: core
+      LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS: "5"
       DB_HOST: ${DB_HOST:-postgres}
       # Interpolated like the network's IPAM subnet so trusted proxies never drift from it.
       DALTON_TRUSTED_PROXIES: ${DALTON_CORE_INTERNAL_SUBNET:-172.31.250.0/24}

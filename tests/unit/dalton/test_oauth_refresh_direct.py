@@ -147,3 +147,27 @@ async def test_prepare_mutates_the_fresh_client_before_retry(
 
     assert await call_with_oauth_refresh(_client(), _fn, prepare=_prepare) == "ok"
     assert prepared == [fresh]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slowed", [False, True])
+async def test_rebuild_keeps_the_speed_the_refused_client_ran_at(
+    monkeypatch: pytest.MonkeyPatch, slowed: bool
+) -> None:
+    from langchain_openai import ChatOpenAI
+
+    from src.llms.client_copy import at_standard_speed, mark_fast
+
+    fast = ChatOpenAI(model="m", api_key="k", service_tier="priority")
+    mark_fast(fast, {"service_tier": None})
+    spec = OAuthRebuildSpec(user_id="u1", model_name="m", provider="codex-oauth", fast=True)
+    client = tag_oauth_client(fast, spec)
+    if slowed:
+        client = at_standard_speed(client)
+        assert oauth_refresh.oauth_rebuild_spec(client) == spec
+    resolve = create_autospec(oauth_refresh._resolve, return_value=None)
+    monkeypatch.setattr(oauth_refresh, "_resolve", resolve)
+
+    await oauth_refresh.rebuild_oauth_client(client)
+
+    assert resolve.await_args.args[0].fast is not slowed

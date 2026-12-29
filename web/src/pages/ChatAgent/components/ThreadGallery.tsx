@@ -5,7 +5,9 @@ import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
 import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ArrowLeft, Folder, FileText, Archive } from 'lucide-react';
+import { HeaderButton } from '@/components/mcp/HeaderButton';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
+import { ArrowLeft, Blocks, Folder, FileText, Archive } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
@@ -144,6 +146,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const { machineSettings } = useWorkspaceCapabilities(workspaceId);
   // DALTON-HOOK(workspace-sharing-settings): disable computer settings on colleague shared workspaces
   const openComputer = workspaceComputerAction(wsData, machineSettings && !colleagueWs.isColleague);
+  // DALTON-HOOK(workspace-sharing-settings): only the owner's workspace settings are offered
+  const hasSettings = !!wsData && machineSettings && !isHome && !colleagueWs.isColleague;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Latched: losing the workspace drops it from the list too, and leaving
   // still has to say why.
   const [wasShared, setWasShared] = useState(false);
@@ -510,7 +515,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               <ArrowLeft className="h-5 w-5" />
             </button>
           </div>
-          {isMobile && <PaletteSearchButton />}
+          <div className="flex items-center gap-2">
+            {hasSettings && (
+              <HeaderButton icon={Blocks} className="tap-target" onClick={() => setSettingsOpen(true)}>
+                {t('chatView:chat.workspaceSettings')}
+              </HeaderButton>
+            )}
+            {isMobile && <PaletteSearchButton />}
+          </div>
         </div>
 
         {/* Main Content - Centered with max width */}
@@ -594,7 +606,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
                   // DALTON-HOOK(team-sharing): disable new-thread composer while workspace is unavailable
                   disabled={isSendingMessage || !workspaceId || colleagueWs.isUnavailable}
-                  files={ownFiles}
+                  files={ownFilesLoading ? null : ownFiles}
                   dropdownDirection="down"
                   // The turn this composer sends lands in this workspace, so the
                   // slash menu has to be scoped to it too: without this it lists
@@ -815,6 +827,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
       </SidePanelColumn>
 
       {rows.dialogs}
+      {hasSettings && (
+        <WorkspaceSettingsHost
+          open={settingsOpen}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

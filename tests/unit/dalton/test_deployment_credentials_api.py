@@ -559,9 +559,9 @@ class TestReadWriteValidationAndConflicts:
             assert len([f for f in data0["fields"] if f["name"] in b1_names]) == 10
             # Everflow:
             # 10 B1 (6 creds + 4 personal connector caps) + 26 B2 (excludes Core-only DALTON_INVITE_EMAIL_DOMAIN) + 13 B3
-            # + 13 default active LLM + 1 archive cap + 8 embedding (archive default ON in Everflow)
-            # + 1 transcription cap = 72; FMP_API_KEY comes with the finance pack
-            assert len(data0["fields"]) == (71 if runs("finance") else 70)
+            # + 15 default active LLM + 1 archive cap + 8 embedding (archive default ON in Everflow)
+            # + 1 transcription cap = 74; FMP_API_KEY comes with the finance pack
+            assert len(data0["fields"]) == (73 if runs("finance") else 72)
             assert all(f["owner_enabled"] is True and isinstance(f["owner"], dict) for f in data0["fields"])
 
             # Write all 6 B1 credentials in one atomic request
@@ -2075,7 +2075,7 @@ class TestBatch2DeploymentCredentials:
         ef_names = {f["name"] for f in res_ef.json()["fields"]}
         assert "DALTON_INVITE_EMAIL_DOMAIN" not in ef_names
         assert "DALTON_GOOGLE_OAUTH_CLIENT_ID" in ef_names
-        assert len(ef_names) == (71 if runs("finance") else 70)
+        assert len(ef_names) == (73 if runs("finance") else 72)
 
     def test_batch2_local_validators_and_apns_pem_check(
         self, monkeypatch: pytest.MonkeyPatch
@@ -4710,12 +4710,12 @@ class TestBatch4Step4cDeploymentCredentials:
         assert len(dc_catalog.BATCH4_FIELD_SPECS) == 14
         all_llm_specs = dc_catalog.iter_all_catalog_llm_field_specs()
         active_llm_specs = dc_catalog.iter_active_llm_field_specs(env_view={})
-        assert len(all_llm_specs) == 22
-        assert len(active_llm_specs) == 13
-        assert len(dc_catalog.BATCH4_LLM_SECRET_ENV_NAMES) == 22
+        assert len(all_llm_specs) == 24
+        assert len(active_llm_specs) == 15
+        assert len(dc_catalog.BATCH4_LLM_SECRET_ENV_NAMES) == 24
         assert len(dc_catalog.BATCH4_ENV_LOCK_ALIASES) == 1
         b4_spec_names = {s.name for s in dc_catalog.BATCH4_FIELD_SPECS} | {s.name for s in all_llm_specs}
-        assert len(b4_spec_names) == 36
+        assert len(b4_spec_names) == 38
         assert "OPENAI_BASE_URL" not in b4_spec_names
         assert "ANTHROPIC_BASE_URL" not in b4_spec_names
         assert "DALTON_EMBEDDING_BASE_URL" not in b4_spec_names

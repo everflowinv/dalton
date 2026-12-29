@@ -20,6 +20,7 @@
     },
     "kind": {
       "workspace": "工作区",
+      "sharedWorkspace": "共享工作区",
       "page": "页面",
       "bot": "Bot"
     },
@@ -121,7 +122,8 @@
       "turns": "对话内容",
       "workspaces": "工作区",
       "actions": "操作",
-      "dates": "日期"
+      "dates": "日期",
+      "lastWeek": "最近 7 天"
     },
     "editLabel": "{{action}}：{{name}}",
     "searchFileContent": "在文件内容中搜索「{{query}}」",

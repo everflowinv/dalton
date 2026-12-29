@@ -1663,6 +1663,7 @@ async def test_federated_and_connector_manifests_healthz_builtin_mcp_and_empty_s
     from src.server import runtime as server_runtime
     from src.server.app import mcp_builtin
     from src.server.models.mcp_server import EnabledInput
+    from src.server.models.workspace_selection import WorkspaceSelectionInput
 
     cache = rsa.get_backend_external_access_cache()
     cache.update_overrides({})
@@ -1757,6 +1758,12 @@ async def test_federated_and_connector_manifests_healthz_builtin_mcp_and_empty_s
     with pytest.raises(HTTPException) as exc_toggle:
         await mcp_builtin.set_builtin_enabled("dalton_company_wiki", EnabledInput(enabled=True), user_id="ext-user")
     assert exc_toggle.value.status_code == 404
+
+    with pytest.raises(HTTPException) as exc_scope:
+        await mcp_builtin.set_builtin_workspaces(
+            "dalton_company_wiki", WorkspaceSelectionInput(new_workspaces=True), user_id="ext-user"
+        )
+    assert exc_scope.value.status_code == 404
 
     fed_ui_tools = await mcp_builtin.get_builtin_server_tools("dalton_research_all", user_id="ext-user")
     assert "company-wiki" not in json.dumps(fed_ui_tools, ensure_ascii=False)

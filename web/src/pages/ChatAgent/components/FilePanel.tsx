@@ -70,7 +70,9 @@ import { useChangedFiles } from './filePanel/useChangedFiles';
 import { countLines } from '../utils/fileLocation';
 import { TabStrip } from './filePanel/TabStrip';
 import { AnimatePresence } from '@/lib/framer';
+import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { TreeColumn } from './filePanel/TreeColumn';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
 import { FileCrumbs } from './filePanel/FileCrumbs';
 import { BrowserCrumbs } from './filePanel/BrowserCrumbs';
 import { PreviewCrumbs } from './filePanel/PreviewCrumbs';
@@ -979,6 +981,8 @@ function WorkspacePanel({
   // forward. A panel with no thread (the gallery's) has no Status to show.
   // DALTON-HOOK(workspace-sharing-settings): disable computer settings on colleague shared workspaces
   const openSettings = workspaceComputerAction(wsData, !readOnly && !teamReadOnly && capabilities.machineSettings);
+  const settingsWorkspace = !readOnly && !teamReadOnly && capabilities.machineSettings && wsData && !isHomeWorkspace(wsData) ? wsData : null;
+  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
   const openStatus = threadId ? () => { cancelPending(); tabs.openStatus(); } : null;
 
   // A right click on the new tab button picks what the tab opens on: the
@@ -1328,6 +1332,7 @@ function WorkspacePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
+              onOpenWorkspaceSettings={settingsWorkspace ? () => { cancelPending(); setWorkspaceSettingsOpen(true); } : null}
               onOpenSettings={openSettings ? () => { cancelPending(); openSettings(); } : null}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
@@ -1342,6 +1347,11 @@ function WorkspacePanel({
 
       {/* DALTON-HOOK(multi-file-upload): multi-select picker */}
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileInputChange} />
+
+      {settingsWorkspace && (
+        <WorkspaceSettingsHost open={workspaceSettingsOpen} workspaceId={settingsWorkspace.workspace_id}
+          workspaceName={settingsWorkspace.name} onClose={() => setWorkspaceSettingsOpen(false)} />
+      )}
 
       {/* DALTON-HOOK(mobile-web): a cached, hidden panel never shows its file menu over another chat */}
       {contextMenu && isActive !== false && (

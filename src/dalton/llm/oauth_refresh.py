@@ -13,8 +13,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextvars import ContextVar
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
+
+from src.llms.client_copy import at_standard_speed
 
 _ATTR = "_dalton_oauth_rebuild"
 _TRANSIENT_REFRESH_ATTR = "_dalton_oauth_refresh_error"
@@ -70,7 +72,7 @@ class OAuthRebuildSpec:
     # tells a rebuild that came back with the very token the provider just refused.
     token_digest: str = ""
     reasoning_effort: str | None = None
-    service_tier: str | None = None
+    fast: bool = False
     cache_key: str | None = None
     # A custom model of this name shadowing the manifest (an untuned model the
     # subscription lists): without it a rebuild cannot re-resolve a model the
@@ -149,7 +151,7 @@ async def _resolve(spec: OAuthRebuildSpec) -> Any | None:
             spec.user_id,
             spec.model_name,
             spec.reasoning_effort,
-            service_tier=spec.service_tier,
+            fast=spec.fast,
             cache_key=spec.cache_key,
             custom_entry=spec.custom_entry,
         )
@@ -186,6 +188,9 @@ async def rebuild_oauth_client(client: Any) -> Any | None:
     spec = oauth_rebuild_spec(client)
     if spec is None:
         return None
+    # A standard-speed copy of a fast client carries the fast one's spec.
+    if spec.fast and at_standard_speed(client) is None:
+        spec = replace(spec, fast=False)
     try:
         fresh = await _resolve(spec)
         fresh_spec = oauth_rebuild_spec(fresh)

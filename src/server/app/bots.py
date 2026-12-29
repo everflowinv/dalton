@@ -20,10 +20,14 @@ from starlette.requests import ClientDisconnect
 
 from src.config.settings import HOST_MODE
 from src.server.app.threads.items import thread_list_item
+from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
     BotLastMessage,
+    BotMemoryFile,
+    BotMemoryFileIn,
+    BotMemoryOut,
     BotOptionsOut,
     BotProfileOption,
     BotOut,
@@ -37,12 +41,19 @@ from src.server.models.bot import (
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
+from src.server.models.thread_usage import (
+    BOT_THREADS_DEFAULT,
+    BOT_THREADS_MAX,
+    BotUsageResponse,
+    BotUsageSort,
+)
 from src.server.services.bots import avatar as bot_avatar
+from src.server.services.bots import memory as bot_memory
 from src.server.services.bots import seats
 from src.server.services.automation_excerpt import plain_excerpt
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
-from src.server.utils.api import CurrentUserId
+from src.server.utils.api import CurrentUserId, database_unavailable
 from src.server.utils.thread_stamp import typed_words
 from src.utils.cache.throttle import throttle
 
@@ -334,6 +345,43 @@ async def delete_bot(bot_id: str, user_id: Owner) -> None:
     await bots.delete_bot(user_id, bot_id)
 
 
+async def _own_bot(user_id: str, bot_id: str) -> str:
+    return str((await bots.get_bot(user_id, bot_id))["bot_id"])
+
+
+_MEMORY_KEY = Query(min_length=1, max_length=512, description="The file's ``key``.")
+
+
+@router.get("/{bot_id}/memory", response_model=BotMemoryOut)
+async def read_bot_memory(bot_id: str, user_id: Owner) -> BotMemoryOut:
+    """What the bot keeps for itself: how it does its job, apart from what
+    every agent of the person knows."""
+    return await bot_memory.read(await _own_bot(user_id, bot_id))
+
+
+@router.put("/{bot_id}/memory", response_model=BotMemoryFile)
+async def write_bot_memory(bot_id: str, body: BotMemoryFileIn, user_id: Owner) -> BotMemoryFile:
+    """Replace one file. 409 ``memory_changed`` once the bot or anyone saved
+    it since ``modified_at``; 413 past 256 KiB."""
+    return await bot_memory.write(
+        await _own_bot(user_id, bot_id), body.key, body.content, body.modified_at
+    )
+
+
+@router.delete("/{bot_id}/memory/file", status_code=204)
+async def delete_bot_memory_file(
+    bot_id: str, user_id: Owner, key: Annotated[str, _MEMORY_KEY]
+) -> None:
+    """Delete one file, and the index's lines that link to it."""
+    await bot_memory.delete(await _own_bot(user_id, bot_id), key)
+
+
+@router.delete("/{bot_id}/memory", status_code=204)
+async def clear_bot_memory(bot_id: str, user_id: Owner) -> None:
+    """Delete everything the bot keeps for itself."""
+    await bot_memory.clear(await _own_bot(user_id, bot_id))
+
+
 @router.get("/{bot_id}/threads", response_model=WorkspaceThreadsListResponse)
 async def list_bot_threads(
     bot_id: str,
@@ -350,6 +398,26 @@ async def list_bot_threads(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/{bot_id}/usage", response_model=BotUsageResponse)
+async def get_bot_usage(
+    bot_id: str,
+    user_id: Reader,
+    sort: BotUsageSort = Query(
+        "tokens",
+        description="Which threads are named first. By `recent`, one with no usage "
+        "yet counts from when it was made.",
+    ),
+    limit: int = Query(BOT_THREADS_DEFAULT, ge=1, le=BOT_THREADS_MAX),
+) -> BotUsageResponse:
+    """Everything the bot has used: its conversation and every thread it
+    handed work to, summed as one, with each thread's share. The sums
+    cover every thread, those past ``limit`` too."""
+    try:
+        return await bots.bot_usage(user_id, bot_id, sort=sort, limit=limit)
+    except DATABASE_UNAVAILABLE as e:
+        raise database_unavailable(f"reading usage of bot {bot_id}", logger, e)
 
 
 _SEAT_THREAD = Query(

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from harness.agent.filesystem_routes import IdentityGates
+    from src.server.services.shared_workspaces.turn import TurnIdentity
 
 _CROSS_USER_ACTIVE_UID = "__cross_user_active__"
 
@@ -25,6 +26,16 @@ def is_cross_user_turn(caller_id: str | None, owner_id: str | None) -> bool:
     return is_colleague_workspace_turn(
         shared=False, sender_id=caller_id, workspace_owner_id=owner_id
     )
+
+
+def colleague_sender(identity: TurnIdentity, owner_id: str | None) -> str | None:
+    """The sender of a turn in someone else's personal workspace, else None."""
+    from src.dalton.sharing import is_colleague_workspace_turn
+
+    is_colleague = is_colleague_workspace_turn(
+        shared=identity.shared, sender_id=identity.sender, workspace_owner_id=owner_id
+    )
+    return identity.sender if is_colleague else None
 
 
 def narrow_gates_for_colleague(

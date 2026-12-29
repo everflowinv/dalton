@@ -868,6 +868,7 @@ def test_strict_redactor_emits_redacted_user_message_for_system_report_back_turn
                     "timestamp": "2026-12-03T01:10:00Z",
                     "run_id": "SECRET_RUN_ID_01",
                     "report_run_id": "SECRET_REPORT_RUN_01",
+                    "run_started_at": "2026-12-03T01:10:05Z",
                     "run_completed_at": "2026-12-03T01:11:30Z",
                     "metadata": {
                         "msg_type": "ptc",
@@ -977,6 +978,7 @@ def test_strict_redactor_emits_redacted_user_message_for_system_report_back_turn
     assert t1_user["query_type"] == "system"
     assert t1_user["content"] == ""
     assert t1_user["metadata"] == {"msg_type": "ptc"}
+    assert t1_user["run_started_at"] == "2026-12-03T01:10:05Z"
     assert t1_user["run_completed_at"] == "2026-12-03T01:11:30Z"
     assert "第二版定稿已完成" in t1_events[1]["data"]["content"]
     assert "完整报告" in t1_events[1]["data"]["content"]

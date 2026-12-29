@@ -60,6 +60,8 @@ interface MarketChartSurfaceProps {
   replay?: ReplayRequest | null;
   /** The host shows the surface (`MarketChart`'s `active`); false while it is kept mounted out of sight. */
   active?: boolean;
+  /** Drawn among a page's own content (`MarketChart`'s `embedded`). */
+  embedded?: boolean;
 }
 
 /** The chart sits as a card inset on the panel's own page ground, not a
@@ -77,6 +79,7 @@ function MarketChartSurfaceInner({
   comments = null,
   replay = null,
   active = true,
+  embedded = false,
   library,
   layoutTab,
 }: MarketChartSurfaceProps & { library?: Library }): React.ReactElement {
@@ -102,7 +105,6 @@ function MarketChartSurfaceInner({
   // reads it; the chart resets it to null on a symbol switch.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
   const wsHasData = wsPrices.has(symbol);
-  const streamsLive = wsStatus === 'connected' && wsHasData;
 
   const {
     stockInfo,
@@ -111,7 +113,7 @@ function MarketChartSurfaceInner({
     overviewData,
     overlayData,
     marketStatus,
-  } = useStockData({ selectedStock: symbol, streamsLive });
+  } = useStockData(symbol);
 
   // Subscribe to the live feed for this symbol.
   useEffect(() => {
@@ -207,6 +209,7 @@ function MarketChartSurfaceInner({
           toolbarSubrow={legend.toolbarSubrow}
           replay={replay}
           active={active}
+          embedded={embedded}
         />}
       </div>
     </div>

@@ -499,6 +499,12 @@ settings:
     cos: excluded:输入框提示的个人开关，由本人在设置页切换
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.feature_overrides.file_mentions
+    stored_in: user_preferences.other_preference.feature_overrides.file_mentions（通过 PUT /api/v1/features/file_mentions 写入）
+    web_entry: 设置 → 通用与外观 → 对话中 → 用 @ 引用文件
+    cos: excluded:输入框 @ 菜单的个人开关，由本人在设置页切换
+    profiles: [everflow, core]
+
   - key: user_preferences.other_preference.account_setup_completed_at
     stored_in: user_preferences.other_preference.account_setup_completed_at
     web_entry: 托管引导完成时间（服务端只读标记）

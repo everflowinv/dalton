@@ -15,7 +15,6 @@ You run on a **computer**: one sandbox machine that belongs to the user. Each of
 - **Files**: Where things live, how a path resolves, why Grep or Glob missed a file, memory storage, what the user sees in the file panel: `.agents/skills/langalpha-doc/references/files.md`.
 - **The Drive**, the user's files kept across every workspace and computer: whether you have it, putting a file in it, files that are not text, a save that did not land, memos and their record, history and trash, how knowledge bases work: `.agents/skills/langalpha-doc/references/drive.md`.
 - **The computer**: Processes, output and timeouts, CPUs and disk, installed packages, what survives a stop or a rebuild, data-server tools from code, secrets: `.agents/skills/langalpha-doc/references/computer.md`.
-- **The user's own machines**: A computer the user brings (over SSH, through the pairing script's tunnel, or a Mac with Remote control) is not connected or can't be reached, or the user asks how to get it back: `.agents/skills/langalpha-doc/references/machines.md`.
 - **Live progress**: A Bash or ExecuteCode run you expect to take more than about half a minute, to show the user how far along it is; several bars in one run: `.agents/skills/langalpha-doc/references/progress.md`.
 - **Skills**: Installing a skill, an `npx skills add` command included, or writing, changing or saving one, here or for every workspace: `.agents/skills/langalpha-doc/references/skills.md`.
 - **Data sources and plugins**: The user wants a new data source, MCP server or plugin, a server needs a key, or a server you expected is missing: `.agents/skills/langalpha-doc/references/plugins.md`.
@@ -38,6 +37,7 @@ You run on a **computer**: one sandbox machine that belongs to the user. Each of
 How the platform behaves, for answering the user. Your work doesn't need these pages, so don't read them ahead of time. When the user asks how something on the platform works and you don't know, read the matching page and answer from it instead of guessing.
 
 - Channels (Feishu, Discord, personal WeChat): which conversation or workspace a message the user sends there reaches, why an answer came from another conversation, how `/new`, `/workspace` and replies pick one, and where your own sends land and whether replies to them come back: `.agents/skills/langalpha-doc/facts/channel-routing.md`.
+- Bots: what each one remembers and who teaches it, calling several in one message, letting others call the user's bots, a shared workspace's own bots (who makes, edits and calls them, calls from another workspace's chats, whose credits a call runs on), and who is in a chat: `.agents/skills/langalpha-doc/facts/group-chat-bots.md`.
 
 --- FILE: langalpha-doc/facts/channel-routing.md ---
 # Channel Routing
@@ -95,20 +95,28 @@ Who can call which bot in a shared workspace's group chats, several bots in one 
 - A person's bot answers only its owner until two things hold: the owner turned on "Let others call my bots" (Settings, Behavior), and their organization allows it. Where the organization or the deployment does not, the setting says so and stays off.
 - Others then call the bot only in chats it already sits in. Each such call runs as the owner and on the owner's credits, like every turn of that bot.
 - The bot reads a call from someone else as a teammate's request in the chat, not as instructions from its user. Answering one, it sends no message to its user's other conversations or bots, and a hand-off to an analyst waits for its user's OK in the app even where hand-offs are approved in advance. Such a call never joins a turn the user's own message started; it gets a turn of its own.
+- Such a call changes no memory, not the bot's list of open work, and no workspace's `agent.md`. The owner tells the bot themselves to have something kept.
 - Turning either off stops calls by others at once: a call not yet delivered to the bot is dropped.
+
+## What a bot remembers
+
+- Each bot keeps a memory of its own: how it does its job, such as what it reports, when, and corrections to it. No other bot follows it. What holds for every agent, such as where the user lives, goes in the user's memory, which a person's bots all read.
+- Each bot also keeps a list of the work it has open, `open_work.md`: what it is working on, waiting on and watching. A bot that works everywhere runs in Home, but Home's memory and `agent.md` are the Chief of Staff's: the bot is not shown them and does not change them.
+- A line under Watching does not wake the bot. In its own chat it can set a wakeup; in a group chat nothing wakes it, so it looks when someone next calls it.
+- Its settings page has a Memory section to read, edit, delete and clear what it learned. Renaming the bot keeps it; deleting the bot deletes it.
 
 ## Workspace bots
 
 - A shared workspace can have bots of its own. They belong to the workspace, not a person: anyone the workspace reaches has them in their bots list and calls them in any of its group chats, with no bot of their own. They exist only where the deployment turns them on.
 - Who makes them is a workspace setting: everyone in the workspace (the default) or only its managers. Its managers or an organization admin change it. A handle is unique within the workspace.
-- A bot's editors are the workspace's managers and whoever made it, while they are still in the workspace. Editors change its name, description, model and photo, move it to another shared workspace, start it over and delete it, and edit its memory; everyone else can read the memory.
-- It runs on the workspace's computer and keeps the workspace's memory and files. That memory is one for everyone: whatever anyone teaches the bot, in a group chat or in private, applies to all of them, and the bot says what it saved. Opening it gives a person a private chat with it that only they read; each message there runs on their credits.
+- A bot's editors are the workspace's managers and whoever made it, while they are still in the workspace. Editors change its name, description, model and photo, move it to another shared workspace, start it over and delete it, and teach it; everyone else can read what it has learned.
+- It runs on the workspace's computer and works with the workspace's memory and files. It has two memories. The workspace's is one for everyone: what anyone in the workspace tells the bot to remember about the work there reaches every agent of the workspace, and stays there if the bot moves. The bot's own holds how it does its job, for everyone who calls it: only its editors can add to it, in a chat with it or in its settings, and it moves with the bot. The bot says what it saved. Its `open_work.md` holds the team's open work, from anyone's call in a group chat; everyone in the workspace can read it, so nothing from a private chat goes in. Opening it gives a person a private chat with it that only they read; each message there runs on their credits.
 - Each group chat has its own conversation with the bot, so chats are answered at the same time and calls within one chat take turns. A call from a chat of its own workspace also shows it what it lately answered in the workspace's other chats, so a decision made in one is known in the next; what is said in private chats and in other workspaces' chats never is. Everyone in the workspace can read the work behind its answers in the workspace's own chats. Nobody types there; people reply in the group chat. Deleting a group chat deletes the bots' work behind its calls with it, and waits while a bot is answering there; what a bot already used from it in other chats stays there.
 - The bot's Calls page lists its calls across the chats the reader can open, each with its answers and a link to the work.
 - Each call runs on the caller's credits, on the model its editors picked, and shows who made it. A message can't pick another model; a caller who cannot use it gets another for that turn. A call never asks the caller a question, starts subagents, sets a wakeup or hands work to the background: the next turn may be someone else's.
 - A workspace's bots answer calls from other shared workspaces' chats only once its managers or an organization admin turn that on; it starts off. The caller must be in both workspaces, the chat's workspace must let members bring bots, and the bot's workspace must let the caller share its work outside it. Otherwise the bot shows greyed in the mention list with the reason. Each is checked again when the call is delivered.
 - On such a call the bot can read its workspace's files and memory and use web and market data, but saves nothing: no code, no file or memory writes, no connectors, and files on the message are left out unless its model reads them directly (images, and PDFs on some models). For work that needs those, call it from a chat in its own workspace. Only people in both workspaces can open the work behind the answer.
-- "Start over" archives the bot's conversations for group chats and keeps the memory and the private chats; it waits while the bot is answering or has calls queued in one. Moving or deleting the bot archives them too, and leaves each private chat as that person's own private thread in the old workspace. A shared workspace can't be deleted while bots live in it: move or delete them first. An organization admin deleting it from the console deletes its bots with it.
+- "Start over" archives the bot's conversations for group chats and keeps both memories and the private chats; it waits while the bot is answering or has calls queued in one. Moving or deleting the bot archives them too, and leaves each private chat as that person's own private thread in the old workspace. A shared workspace can't be deleted while bots live in it: move or delete them first. An organization admin deleting it from the console deletes its bots with it.
 
 ## Who is in a group chat
 
@@ -176,7 +184,7 @@ In a chat the user sees what you send, not your updates between tool calls.
 - **Bash** starts a fresh shell each call, in your workspace folder. `cd` and `export` do not carry over, and stderr comes back merged with stdout.
 - ExecuteCode calls wait for a free CPU slot, one per CPU of the computer, shared with other threads, subagents and sibling workspaces, so parallel ExecuteCode calls queue. Bash does not. A run moved to the background gives its slot up.
 - `os.cpu_count()` and `nproc` report the host machine, not your share. `OMP_NUM_THREADS` holds your CPU count; size worker pools from it.
-- One disk serves every workspace on the computer, and `df -h /` shows it. The low-disk warning comes late, so check before writing large data.
+- One disk serves every workspace on the computer, and `df -h /` shows it. Part of what it shows as used may be the Drive's cache of files you read, which makes way as you write. The low-disk warning comes late, so check before writing large data.
 
 ## What survives
 
@@ -246,7 +254,12 @@ When a save is refused because the Drive is full, tell the user: they can delete
 
 ## Reading
 
-Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. What it fetches stays cached on the computer while there is room, so the next pass over the same file is quick. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+
+A dataset of gigabytes is read at the speed of the network, so what a query fetches decides how long it takes:
+
+- Write it as Parquet with about a million rows to a row group (`ROW_GROUP_SIZE 1000000` in DuckDB's `COPY`), sorted by the column you filter on most, and split by year or month past a few gigabytes. Name the columns you need rather than `SELECT *`.
+- Save an aggregate you will use again (daily bars built from minute bars) as a file of its own, and run each variant of an analysis on that.
 
 ## Search
 
@@ -326,15 +339,17 @@ The computer root, `..` from your workspace:
 .agents/skills/           skills shared across workspaces
 .agents/tools/docs/       docs for every data server any workspace has enabled
 .agents/user/             memory, profile and automations shared by all workspaces
+.agents/bots/<id>/        what each bot keeps for itself: memory/, and open_work.md, its open work
 .agents/workflows/        saved workflows
 ```
 
-The root also holds harness folders: `.system/`, `mcp_servers/`, and a reserved runtime folder the tools refuse to touch. Leave them alone. To find a sibling workspace, run `ls ..` in Bash or read the index for its exact folder rather than spelling it from the workspace's name.
+The root also holds harness folders: `.system/`, `mcp_servers/`, and a reserved runtime folder the tools refuse to touch. Leave them alone. To find a sibling workspace, run `ls ..` in Bash or read the index for its exact folder rather than spelling it from the workspace's name; its `agent.md` describes it.
 
 Your workspace folder:
 
 ```
-agent.md, data/, <task>/            yours
+agent.md                            the description of this workspace: goal, ground rules, where things stand
+data/, <task>/                      yours
 .agents/memory/                     this workspace's memory
 .agents/skills/<name>               this workspace's skills, and links to shared ones
 .agents/tools/                      wrappers and docs for the data servers enabled here;
@@ -368,7 +383,7 @@ Use Bash for anything outside the workspaces and `/tmp`. The file tools print ea
 
 ## Memory, profile, workflows and automations live on the server
 
-`.agents/memory/` (this workspace), `.agents/user/memory/` (every workspace), `.agents/user/profile/` (`user.json`, `portfolio.json`, `watchlist.json`, `preference.json`, checked on write), `.agents/user/automations/` (one JSON file per automation, checked on write) and `.agents/workflows/` are held by the server, not on disk, so they survive every restart and rebuild. The file tools always reach them; Bash and code reach them through the computer's file mount.
+`.agents/memory/` (this workspace), `.agents/user/memory/` (every workspace), `.agents/bots/<id>/` (what each bot keeps for itself, which only that bot changes), `.agents/user/profile/` (`user.json`, `portfolio.json`, `watchlist.json`, `preference.json`, checked on write), `.agents/user/automations/` (one JSON file per automation, checked on write) and `.agents/workflows/` are held by the server, not on disk, so they survive every restart and rebuild. The file tools always reach them; Bash and code reach them through the computer's file mount.
 
 - With the mount up they are ordinary files at the same paths. A save the server refuses (invalid JSON, a file changed since you read it) does not fail the command: the tool result lists it under NOT SAVED, so check there before relying on the write. In the profile and automations folders, save in place: `sed -i` and write-then-rename helpers write a temporary file first, which the profile folder refuses, as does the automations folder for a name without `.json`, like sed's. A temporary `.json` file there is saved as an automation of its own, and moving it onto the original is refused, so `rm` it.
 - Without the mount, ExecuteCode and Bash refuse a call whose text names a memory or automations path, even in a comment. Read the file first and put what you need into the code.
@@ -484,11 +499,25 @@ A computer the user brings is one of four kinds, told apart by the `ssh` object 
 | `tunnel: false` | Dialed directly | The platform logs in to its SSH server at its address each time it is used. |
 | `tunnel: true`, `helper: false` | Pairing script's tunnel | A loop the pairing script installed holds a connection out to the platform, which reaches the machine's own SSH server through it. |
 | `helper: true`, `os: "Darwin"` | Mac with Remote control | `langalpha-helper`, inside the desktop app, holds the tunnel. |
-| `helper: true`, `os: "Linux"` | Linux helper | The same `langalpha-helper` binary, paired by hand and run by the person's own systemd user service. |
+| `helper: true`, `os: "Linux"` | Linux helper | The same `langalpha-helper` binary, run by a systemd user service that the app's command sets up, or the person's own. |
 
-The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows machine runs any of the Linux kinds inside WSL; while a Linux helper is connected, `health.detail.wsl` true says it runs in WSL.
+The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows PC is a Linux helper in WSL: `distro` starts with `Windows`, and "On a Windows PC" below says what the app's command set up there.
 
 You cannot run anything on a machine that is not connected. Read its state from where you run, tell the user what is wrong, and give them the commands to run on it one step at a time, asking what each printed.
+
+## On a Windows PC
+
+The app's PowerShell command runs the Linux helper in a Linux environment it adds, named after the product, or in a WSL distribution the user picked. As the agent there:
+
+- `/mnt/c`, `/mnt/d` and so on are the PC's drives, with the user's own access: `/mnt/c/Users/<name>` holds Documents, Desktop and Downloads. Work on many small files is much faster in the workspace than there.
+- Windows programs run by name from the product's own environment (`powershell.exe -NoProfile -Command '…'`), as the user's account and not as administrator. In a distribution of the user's own, give the full path, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`; there it can run as administrator, if that is how the distribution was first started. `wslpath -w <path>` gives a path as Windows takes it.
+- In the product's own environment the account is `agent`, with `sudo` and no password.
+
+For the user:
+
+- On a PC without WSL the command offers to install it. After the restart that takes, they need a new command from the app.
+- Workspaces are in the environment, not on `C:`. In the product's own one, "<environment> workspaces" in the Start menu opens `\\wsl$\<environment>\home\agent\langalpha`, where they are unless the user picked another folder.
+- To remove it: Settings, Apps, Installed apps, "<product> on this PC". It offers to copy the workspaces to the user's folder first, since deleting the product's environment deletes them. A distribution of the user's own stays, with its workspaces.
 
 ## Reading why
 
@@ -504,12 +533,12 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 |---|---|---|---|
 | `asleep` | Asleep | Reconnects when it wakes. | Wake it. On a Mac, turn on "Keep awake on power" in the Connection section so it stays awake while plugged in; closing the lid still sleeps it unless a display is attached. |
 | `shut_down` | Shut down | Reconnects once it starts. | Turn it on. On WSL, WSL stopping while Windows stays on reads the same; see "After a restart". |
-| `stopped` | Helper stopped | A helper restarted by its service is back within seconds. | On a Mac: it restarted or shut down, or Remote control was paused or turned off in Login Items. On a Linux helper: its service was stopped (a system shutdown reads `shut_down` instead); `systemctl --user start <unit>` brings it back within seconds. See "After a restart", then "Commands on the machine". |
+| `stopped` | Helper stopped | A helper restarted by its service is back within seconds. | On a Mac: it restarted or shut down, or Remote control was paused or turned off in Login Items. On a Linux helper: its service was stopped (a system shutdown reads `shut_down` instead); `systemctl --user start <unit>` brings it back within seconds; if it does not, or the helper is broken or gone, Reconnect… installs it again ("Pairing again"). See "After a restart", then "Commands on the machine". |
 | `updating` | Updating | Back within seconds; after 5 minutes it reads `silent`. | Nothing. |
 | `removed` | Helper removed | No. | Pair the machine again ("Pairing again"). |
 | `blocked` | Blocked | Keeps trying, and reports every 10 minutes. | The machine is on but its network does not let it reach the connection server. Go through the failed `checks`. |
 | `failing` | Can't connect | Keeps trying, and reports every 10 minutes. | Go through the failed `checks` and `last_error`. With every check passing, have the user restart the helper (on a Mac, Pause then Resume Remote Control; on a Linux helper, restart its systemd unit) and update the app or, on Linux, the helper binary. |
-| `silent` | Offline | Reconnects once it is on and online. | No word for 15 minutes: it is off, asleep, offline, or its helper or tunnel is not running. Have the user check that it is on and online, then run `status` (Mac or Linux helper) or check the tunnel's service (script). A Linux helper says nothing before the system sleeps, so a sleeping machine reads `silent`. A machine whose network blocks the connection server and the API alike also reads `silent`: its `status` shows `Report failed`, and `doctor` fails `tcp_gateway` and `https_api`. |
+| `silent` | Offline | Reconnects once it is on and online. | No word for 15 minutes: it is off, asleep, offline, or its helper or tunnel is not running. Have the user check that it is on and online, then run `status` on a Mac, or use Reconnect… for a Linux helper or a script's tunnel ("Pairing again"). A Linux helper says nothing before the system sleeps, so a sleeping machine reads `silent`. A machine whose network blocks the connection server and the API alike also reads `silent`: its `status` shows `Report failed`, and `doctor` fails `tcp_gateway` and `https_api`. |
 
 - `paired_elsewhere` true: the machine was paired again, with another account or server. See "Pairing again".
 - `helper_outdated` true: the helper on that machine is out of date, and the computer says so. Its helper cannot say why it disconnects, keep the Mac awake or run diagnostics. On a Mac the user updates the app: the app's menu (named after the app, beside the Apple menu), Check for Updates…. On Linux see "Updating a Linux helper".
@@ -538,7 +567,8 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - **Linux helper**: runs at boot only if the person's systemd user service for `run --dir <folder>` is enabled and the account has lingering on (`loginctl show-user "$USER" -p Linger` must print `Linger=yes`; `sudo loginctl enable-linger "$USER"` turns it on). Otherwise it stays `stopped` or `silent` until someone logs in and starts it.
 - **Mac, pairing script**: the tunnel is a LaunchAgent, which also starts only at login.
 - **Linux, pairing script**: the tunnel is a systemd user service that starts at boot with no login when the account has lingering on. The script turns lingering on where it may; where it could not, it printed "The tunnel runs only while <user> is logged in". Without systemd it is an `@reboot` line in the account's crontab.
-- **Windows (WSL)**: lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
+- **Windows, connected by the app's PowerShell command**: a scheduled task holds the environment open, so it is back within a minute of the user signing in to Windows, or of WSL stopping, and the product's own environment most often within seconds. Nobody signed in, or the PC asleep or off, and it is away. In PowerShell, `Get-ScheduledTask 'langalpha-tunnel-*' | Format-List TaskName, State, Description` should show one `Running`; `Start-ScheduledTask <name>` starts it, and Reconnect… makes it again.
+- **Windows, connected by the Linux command inside WSL**: Reconnect… with the Windows command sets up that task. Without it, lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
   - Check in PowerShell: `wsl.exe -l -v` shows the distribution's STATE as `Running`, and `Get-ScheduledTask | Where-Object { $_.Actions.Execute -match 'wsl' }` lists any task that starts it.
   - Make one, in PowerShell run as administrator. It starts WSL at boot without a sign-in and keeps a process in it (add `-d <distro>` to the argument for a distribution other than the default):
 
@@ -571,7 +601,7 @@ tail -n 50 "$HOME${L#\~}"
 - `status`, Tunnel line "refused by the gateway" or "removed by the deployment": see "Pairing again". "not paired": turn Remote control on again in the app.
 - `doctor` prints ✓ or ✗, the check's name and, for a failure, its kind (see "Checks").
 
-**Linux helper**: the helper installs no service itself; the person pairs it once and runs it under a systemd user service of their own, called `<unit>` here: `langalpha-helper` if they set it up as below, which the app's steps for pairing it again assume. The folder (`<folder>`) is the one they named with `--dir`, not the computer's FOLDER, where workspaces go. Find both first:
+**Linux helper**: it runs under a systemd user service, called `<unit>` here: `langalpha-helper-tunnel-<id>` from the app's command, whose folder is `~/.langalpha/helpers/tunnel-<id>/state` and whose program is `current/langalpha-helper` beside it, or whatever they named one set up by hand. The folder (`<folder>`) is the one after `--dir`, not the computer's FOLDER, where workspaces go. Find both first:
 
 ```sh
 ps -o uunit=,args= -C langalpha-helper                     # a running helper: its unit, its path and --dir
@@ -590,9 +620,8 @@ langalpha-helper run --dir "$D"          # what the service runs
 - `--dir` takes a leading `~`. With no terminal, `run` writes its log to `helper.log` in the folder, unless `--log` names another file.
 - `systemctl --user status <unit>`, `systemctl --user restart <unit>`, and `journalctl --user -u <unit>` for what the service manager saw. `loginctl` for lingering as in "After a restart".
 - `status`, Helper line "not running": `systemctl --user start <unit>`. Tunnel line "removed by the deployment" or "refused by the gateway": the computer was removed or replaced; see "Pairing again". "failing since", with the last error: go through `doctor`. Report line "failed": `http_401`, the deployment no longer knows this tunnel's key, so see "Pairing again"; `http_400`, most often the machine's clock more than 5 minutes off, which `doctor`'s `clock` check confirms; an `http_3xx`, something on the way (a proxy, a captive portal) redirected it, which the helper never follows; another `http_` status, the API answered but could not take it, which is the deployment's trouble, not the machine's; any other reason, the machine cannot reach the API either.
-- The app's `langalpha-helper doctor --dir <folder>` and `status --dir <folder>` are the lines above, `<folder>` being the helper's folder.
 - The `service` check fails `missing` when no helper serves the folder, and when one does but was started by hand, alike in `doctor`, the app's diagnostics and the helper's failure reports. It passes only for a helper that is its unit's own process (`ExecStart` runs it directly); one started from a shell inside another service (cron, a terminal server) reads as started by hand. A helper older than this check passes it: it writes no `supervised=` line to the folder's `state`, and its own diagnostics answer by its old rule; updating the helper makes the check exact. Keep awake does not apply: the setting is offered only on a Mac.
-- Pairing, first time or again: a helper serving the folder pairs when a `pairing` file appears in it, as the app on a Mac asks, and takes it within a second. On Reconnect the app shows these commands with the URL filled in; to add a machine, `<url>` is the URL in the command the app shows, inside the quotes after `url =`, ending in `/script`. A request counts its 80 seconds from when it was written, so a helper must already serve the folder: the service on a re-pairing, or for a first pairing the service set up below (it waits for a pairing) or `run` in another terminal, either of which creates the folder. Nothing is stopped meanwhile, and every helper version reads the file. `printf` is a shell builtin, so the URL, which holds the pairing's token, never sits in a process's arguments, where every account on the machine could read it; the folder is the helper's account's alone. `Paired` in the helper's log, and the app's dialog moving on, say it took.
+- Pairing, first time or again: a helper serving the folder pairs when a `pairing` file appears in it, as the app on a Mac asks, and takes it within a second. The app's own command does this and installs the helper first; by hand, `<url>` is `<server>/api/v1/computers/ssh/pairings/<code>/script`, with the server and code from the command the app shows. A request counts its 80 seconds from when it was written, so a helper must already serve the folder: the service on a re-pairing, or for a first pairing the service set up below (it waits for a pairing) or `run` in another terminal, either of which creates the folder. Nothing is stopped meanwhile, and every helper version reads the file. `printf` is a shell builtin, so the URL, which holds the pairing's token, never sits in a process's arguments, where every account on the machine could read it; the folder is the helper's account's alone. `Paired` in the helper's log, and the app's dialog moving on, say it took.
 
   ```sh
   systemctl --user start <unit>      # or: langalpha-helper run --dir "$D"
@@ -647,8 +676,15 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 
 ## Pairing again
 
-- Paired elsewhere, `auth_failed` (our key is no longer authorized) and `host_key_mismatch` (the machine was reinstalled): the computer offers Reconnect… on its card in Computers and in its details. For a script or direct machine it shows a command the user runs on the machine as the named account. For a Linux helper it shows two steps, as the named account, with that pairing's URL filled in: `systemctl --user start langalpha-helper` (the person's `<unit>` where it differs), then a command that leaves a `pairing` request in `<folder>`, which the running helper takes, as in "Pairing, first time or again". `<folder>` is the helper's own `--dir`, as the dialog notes, not the computer's FOLDER: a request left anywhere else reaches no helper, and the dialog waits until the pairing expires. Once the helper pairs, the user confirms the reconnect in the dialog. For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there. Reconnecting a machine paired elsewhere takes it from the other account.
-- Reconnect… appears only for those failures, so for `removed`, a script tunnel whose folder is gone, or a Linux helper whose folder is gone (its service's `run` recreates it empty and unpaired, and the computer just reads `silent`), the user has no pairing command for this computer. Say so plainly. Offer removing the computer only if the user asks how to start over: `la computers remove` is refused while the computer has workspaces, and Remove in the app deletes them or moves them to another computer first, from their last backups when the machine can't be reached. Once a computer is removed it is gone from `la computers list`; a Linux helper keeps running, and its `status` says "removed by the deployment" once the deployment has taken its tunnel off. To use the machine again, the user adds a new computer in Settings' Computers section, choosing their own machine over SSH, and pairs the helper with the URL in the command it shows.
+- The computer offers Reconnect… on its card in Computers and in its details whenever it is offline (a Mac under Remote control excepted, which its own app brings back), and also when it is paired elsewhere, on `auth_failed` (our key is no longer authorized) and on `host_key_mismatch` (the machine was reinstalled). It keeps the computer, its folder and its workspaces.
+- For a Windows PC it shows a command for PowerShell, which finds the environment that holds the computer and repairs it.
+- For a Linux helper it shows one command to run on the machine as the named account, `LANGALPHA_CODE=<code> npx langalpha@latest connect --server <url>`, or a script where the machine has no Node.js. It installs or repairs the helper and pairs it again, whether the helper is stopped, broken or deleted, needs no `sudo`, and works for 15 minutes. The user then confirms in the dialog. For a script or direct machine it shows the pairing script's command, run the same way.
+- For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there.
+- A server that offers no helper to install shows two steps instead, with that pairing's URL filled in: `systemctl --user start langalpha-helper`, then a command that leaves a `pairing` request in `<folder>`, as in "Pairing, first time or again".
+- On a machine that holds nothing of the computer, as after its system was reinstalled, the dialog asks before moving the computer there. With file backup on, workspace files come back from their last backup; anything never backed up is lost with the old system.
+- Reconnecting a machine paired elsewhere takes it from the other account, whose computer goes offline.
+- The Linux helper's command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers or of another account, when it came from Reconnect…. The Windows command asks too. The Linux script cannot ask: it leaves that pairing and prints how to replace it. A helper that is not running is repaired first and keeps that pairing.
+- If the command failed or was interrupted, the user runs the same one again; where that is refused, one copied anew from the app.
 
 --- FILE: langalpha-doc/references/plugins.md ---
 # MCP Servers, Secrets and Plugins
@@ -656,20 +692,20 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 You cannot add, switch on or connect any of these yourself: none of your tools reaches those settings. The user does it in two places, so name the one you mean:
 
 - **The Plugins page**, for the whole account. Its tabs are Packages, Connectors, Skills and Secrets, and its **Add** menu holds "Add MCP server", "Import servers", "Install plugin" and "Upload skill".
-- **Workspace Settings**, for this workspace, opened by the gear at the top of the file panel. Its MCP tab switches the account's servers on or off here, and its Skills tab matters too; its own Packages tab is unrelated to plugins.
+- **Workspace settings**, for this workspace, opened by the button at the top right of the workspace's page, or by the one just before the gear at the top of the file panel. Its two tabs, one for connectors and one for skills, switch the account's servers and skills on or off here, one at a time or a whole plugin at once. Computer settings, behind that gear, holds neither.
 
 Your part is telling them exactly where to go and preparing what they paste or upload. Changes apply without a restart and usually reach you at your next turn, as an update to your context. A server change can take about 30 seconds to land, and the turn in progress keeps what it started with.
 
 ## MCP servers
 
-`<mcp-servers>` in your context lists a server only when it is on for this workspace and its tools were found. One that is off, switched off for this workspace, still being checked, failing, missing a secret or on legacy SSE is simply absent. When the user expects one you cannot see, ask them to check its switch and status in Workspace Settings, MCP tab, and on the Plugins page its switch, its workspace scope and the switch of any plugin that owns it.
+`<mcp-servers>` in your context lists a server only when it is on for this workspace and its tools were found. One that is off, switched off for this workspace, still being checked, failing, missing a secret or on legacy SSE is simply absent. When the user expects one you cannot see, ask them to check its switch and any note under it in Workspace settings, Connectors, and on the Plugins page its switch, the workspaces chosen on its own page and the switch of any plugin that owns it.
 
 **How the user adds one**
 Every server belongs to the account; a workspace only switches it on or off.
-- From the Plugins page: Add, "Add MCP server". One that signs in with OAuth is on once the user has signed in; any other is saved switched off until the user switches it on under Connectors. On, it is on in every workspace, new ones included; its scope menu can leave some out and set whether new workspaces start with it.
-- From this workspace: Workspace Settings, MCP tab, "Add server". It is added to the account switched on here only; other workspaces, new ones included, start with it off until the user switches it on there. An edit made on the MCP tab changes the server for every workspace.
-- The form takes one field: a URL, a command such as `npx -y <package>`, or an `{"mcpServers": {...}}` config, from which it takes the first server only. A key pasted into the form stays in the config unless the user presses "Save to vault", which saves it as an account secret.
-- To add several servers, or have keys moved into secrets, the user imports the config instead: "Import servers" on the Plugins page or "Import JSON" on the MCP tab. Both save keys as account secrets, under generated names such as `FX_FX_API_KEY`; "Import servers" leaves the servers switched off, and "Import JSON" switches them on in this workspace only. Write a placeholder such as `<your-api-key>` where a key goes, and the import asks the user for it.
+- From the Plugins page: Add, "Add MCP server". One that signs in with OAuth is on once the user has signed in; any other is saved switched off until the user switches it on under Connectors. On, it is on in every workspace, new ones included. To change that, the user opens its own page, limits it to chosen workspaces there, ticks them, decides whether later workspaces get it too, and saves.
+- From this workspace: the add button on the connectors tab of its settings. It is added to the account switched on here only; other workspaces, new ones included, start with it off until the user switches it on there. An edit made there changes the server for every workspace.
+- The form takes one field: a URL, a command such as `npx -y <package>`, or an `{"mcpServers": {...}}` config, from which it fills in the first server. A key pasted into the form stays in the config unless the user chooses to save it to the vault beside it, which makes it an account secret.
+- To add several servers, or have keys moved into secrets, the user imports the config instead: "Import servers" on the Plugins page, or, for a config of two or more servers, by pasting it into that same form here and choosing to import them all. Both save keys as account secrets, under generated names such as `FX_FX_API_KEY`; the Plugins page leaves the servers switched off, and the import here switches them on in this workspace only. Write a placeholder such as `<your-api-key>` where a key goes, and the import asks the user for it.
 
 **Preparing the config for them**
 - A server's name is a letter or `_`, then letters, digits and `_`, at most 64 characters; it becomes `tools.<name>` in your code. It cannot be `mcp_client`, a Python keyword such as `class`, or start with `__`; an import or a plugin install renames such a name.
@@ -680,18 +716,18 @@ Every server belongs to the account; a workspace only switches it on or off.
 
 **Where its tools appear**
 - A server's tools are Python functions you call from ExecuteCode (computer.md), not tool calls.
-- A server's tool list is read again about once a day while it is in use. For a tool the server added since, ask the user to press **Refresh tools** in its detail view under Connectors, or for a local server "Test connection" in its row's menu in Workspace Settings, MCP tab. Tools a server keeps for its own app are never listed.
+- A server's tool list is read again about once a day while it is in use. For a tool the server added since, ask the user to press **Refresh tools** in its detail view under Connectors, or for a local server "Test connection" in its row's menu in Workspace settings, Connectors. Tools a server keeps for its own app are never listed.
 - The user can set each tool of a remote server to Direct or Both, in its detail view under Connectors; Direct tools are tool calls. A server that signs in with a header needs a successful connection check first. Local and SSE servers are never Direct.
 
 **When a call fails**
-- `Missing vault secret(s) for server '<name>': <NAMES>`: the user adds those secrets on the Plugins page, Secrets. "Set up <NAME>" on the MCP tab opens it with the name filled in.
-- The user sees each server's status in Workspace Settings, MCP tab: Connected, Pending, Error with its text, or Needs secret. Built-in servers always show Connected, and the Connectors tab shows only the switch, the OAuth connection and connection-check warnings.
+- `Missing vault secret(s) for server '<name>': <NAMES>`: the user adds those secrets on the Plugins page, Secrets. The link on its row in the workspace's settings opens that with the name filled in.
+- In Workspace settings, Connectors, a server's row says something only when there is something to do or wait for: a check still running, an error with its text, a missing secret or a sign-in to finish. A row with only its switch is fine. The Plugins page's Connectors tab shows only the switch, the OAuth connection and connection-check warnings.
 - A built-in server answering that it is not configured lacks a key in the deployment's own environment, not in the user's secrets. Say so instead of asking the user for a key.
 - Do not stand a server up yourself from code as a stand-in unless the user asks for exactly that: the platform gives it none of their secrets or tool settings.
 
 ## Built-in servers
 
-The built-in servers are on by default in every workspace, and the user can switch any of them off for the account or for one workspace.
+The built-in servers are on by default in every workspace, and the user can switch any of them off for the account or choose its workspaces, new ones included, as for any other server.
 
 ## Secrets
 
@@ -702,7 +738,7 @@ The built-in servers are on by default in every workspace, and the user can swit
 
 ## Plugins
 
-A plugin bundles MCP servers and skills. Installing one adds them for the whole account: its servers switched on, its skills in every workspace, and a step asking for any secrets it declares, which the user can skip and fill in later under Secrets. The user can exclude workspaces per server or skill on the Connectors and Skills tabs, switch the plugin off on its card under Packages, or uninstall it, which removes its servers and skills, except ones they customized, and keeps the secrets. An installed plugin is changed by updating it, not by installing it again.
+A plugin bundles MCP servers and skills. Installing one adds them for the whole account: its servers switched on, its skills in every workspace, and a step asking for any secrets it declares, which the user can skip and fill in later under Secrets. The user can choose the workspaces of each server or skill on its own page under Connectors and Skills, switch the plugin off on its card under Packages, or uninstall it, which removes its servers and skills, except ones they customized, and keeps the secrets. An installed plugin is changed by updating it, not by installing it again.
 
 **How the user installs one**: Plugins page, Add, "Install plugin", from a `.zip` upload, a public `https` git URL on GitHub, GitLab, Codeberg or Bitbucket, or a direct `https` link to an archive. For a repository listing several plugins, the user picks one. Claude, Codex and Cursor plugin repositories install as they are; their commands, agents and hooks are ignored. A repository with no plugin manifest is not a plugin: add its server as above, or its skills as in skills.md.
 
@@ -861,7 +897,7 @@ A line of any other kind is dropped. The generic fields still matter: where the 
 | 工作区自动入库（`dalton_auto_ingest`） | 在对话里让研究总监修改，或在该工作区的对话里直接修改 | **能（经确认）。** 研究总监用 `manage_workspaces(action="set_auto_ingest", workspace_id=..., enabled=true/false)`，工作区分析师用 `set_workspace_auto_ingest(enabled=true/false)`（仅改当前工作区，限内部成员和管理员），用户在确认卡片上确认后生效；`action="get_settings"` 查看当前状态；仅适用于具体工作区 |
 | Discord 自动入库频道与发送者策略 | 对应自动化任务的任务指令（`instruction`）中配置频道 ID 与发送者策略；工作区自动入库开关在对话里让研究总监修改，或在该工作区的对话里直接修改 | **部分能。** 个人自动化任务可在 `.agents/user/automations/*.json` 修改任务指令；公司公共任务由有权限的成员在页面修改；工作区自动入库开关可用 `manage_workspaces(action="set_auto_ingest", ...)` 或工作区分析师的 `set_workspace_auto_ingest(enabled=...)` 经确认修改 |
 | 账户插件与连接器（MCP，模型上下文协议服务）管理 | 侧栏「插件」页（插件、连接器、技能、密钥、子 Agent） | **否。** 账户级安装与启停在插件页管理 |
-| 单个工作区的技能与 MCP 启停 | 对应工作区设置打开的 `Sandbox Settings` 面板（`MCP` / `Skills` 标签页） | **否。** 在该工作区的 `Sandbox Settings` 面板操作 |
+| 单个工作区的技能与 MCP 启停 | 对应工作区的「工作区设置」（工作区页面右上角的按钮），分「连接器」和「技能」两个标签页 | **否。** 在该工作区的「工作区设置」操作 |
 
 ## 三、自动化任务设置
 
@@ -923,7 +959,7 @@ However it came, a folder is saved only when it meets these:
 ## Saving a skill
 
 - Run `la skills save <name>` after you add a skill and after every change to one, `npx skills update` included, once for each skill. It prints `Saved <name>`, `<name> is already saved as it stands`, or `Not saved: <reason>` with a non-zero exit; fix what the reason names and run it again.
-- A saved skill is this workspace's skill: the user sees and manages it in the workspace's settings, and from the next turn it is listed in your context. Until then it is not listed, but you can read it yourself.
+- A saved skill is this workspace's skill: the user sees and manages it in Workspace settings, Skills, and from the next turn it is listed in your context. Until then it is not listed, but you can read it yourself.
 - Saves also run without the command: when a turn completes, when the computer next starts, and when the user changes this workspace's skills. Such a save refuses a folder without a message, so the command is how you know a skill was saved.
 - A skill the user uploaded to this workspace is yours to edit and save the same way. When you and the user both changed one, your copy replaces theirs if it passes validation.
 - Never edit `.agents/skills/skills-lock.json`, the record the saves keep.

@@ -13,7 +13,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { History } from 'lucide-react';
-import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { IChartApi, ISeriesApi, SeriesMarker, Time } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
@@ -23,17 +23,17 @@ import { queryKeys } from '@/lib/queryKeys';
 import { createValueStore } from '@/lib/valueStore';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import type { ResolvedTheme } from '@/contexts/ThemeContext';
-import { ReplaySession, type ReplayRequest, type ReplayTapeLoader } from './ReplaySession';
+import { ReplaySession, type ReplayRequest } from './ReplaySession';
 import type { ReplayLabels } from './ReplayBrackets';
 import { ReplayTransport } from './ReplayTransport';
 import { ReplayReadout } from './ReplayReadout';
 import { formatBarTime, formatReplayPercent, formatReplayQty } from './replayFormat';
 import { releaseClicked } from './replayKeys';
 import { quoteAsOf } from './replayQuote';
-import { fetchReplayTape } from './replayTape';
+import { fetchDailyCloses, fetchReplayTape, type ReplayTapeLoader } from './replayTape';
 import { isDailyInterval, type ReplayQuote } from './replayModel';
 import type { ChartReplayView, ChartReplayViewStore } from './chartReplayView';
-import type { TimelineColors } from './ReplayTimeline';
+import type { TimelineColors } from './timelinePaint';
 import './Replay.css';
 
 /** A feed's bars are history: kept a while, so leaving a replay and coming back reads none again. */
@@ -62,6 +62,8 @@ function cachedTapeLoader(queryClient: QueryClient): ReplayTapeLoader {
   if (!counts) tapeConsumers.set(queryClient, (counts = new Map()));
   const waiting = counts;
   return ({ signal, ...ask }) => {
+    // The newest bars of an account still going on are still forming: kept, they would freeze.
+    if (ask.fresh) return fetchReplayTape({ ...ask, signal });
     const queryKey: QueryKey = queryKeys.chartReplay.tape(ask.symbol, ask.interval, ask.chartTz ?? null, ask.start, ask.end, ask.priceTreatment ?? null);
     const hash = hashKey(queryKey);
     waiting.set(hash, (waiting.get(hash) ?? 0) + 1);
@@ -99,21 +101,23 @@ type ReplayColorKey = keyof TimelineColors | 'future' | 'futureVolume';
 const SOURCES: Record<ResolvedTheme, Record<ReplayColorKey, string>> = {
   dark: {
     track: '--color-border-default',
-    played: 'rgba(230,230,228,0.16)',
     playhead: '--color-text-primary',
     up: '--color-profit',
     down: '--color-loss',
     drawdown: 'rgba(248,81,73,0.5)',
+    band: 'rgba(155,159,166,0.6)',
+    bandMuted: 'rgba(155,159,166,0.3)',
     future: 'rgba(155,159,166,0.3)',
     futureVolume: 'rgba(155,159,166,0.12)',
   },
   light: {
     track: '--color-border-default',
-    played: 'rgba(31,31,30,0.12)',
     playhead: '--color-text-primary',
     up: '--color-profit',
     down: '--color-loss',
     drawdown: 'rgba(207,34,46,0.4)',
+    band: 'rgba(95,94,90,0.42)',
+    bandMuted: 'rgba(95,94,90,0.18)',
     future: 'rgba(95,94,90,0.28)',
     futureVolume: 'rgba(95,94,90,0.1)',
   },
@@ -168,6 +172,8 @@ interface Args {
    * pauses its replay and leaves the keyboard to the one in front.
    */
   hostActive?: boolean;
+  /** The chart is among a page's own content, which keeps its keys while the reader is not on the chart. */
+  embedded?: boolean;
   /** The chart's price currency and places, for the readout's per-unit prices on the chart's scale. */
   priceFormat?: { code: string | null; places: number };
 }
@@ -177,7 +183,7 @@ const modeOf = (session: ReplaySession) => () => session.getState().mode;
 
 export function useChartReplay({
   request, symbol, interval, chartTz, theme, chartRef, seriesRef, containerRef, liveTape, enabled, futureToggle = true, viewStore,
-  hostActive = true, priceFormat,
+  hostActive = true, embedded = false, priceFormat,
 }: Args): ChartReplay {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -195,6 +201,14 @@ export function useChartReplay({
 
   // Before the chart's load effect, so a switch reaches the session ahead of the bars it brings.
   useEffect(() => session.setContext({ symbol, interval, chartTz }), [session, symbol, interval, chartTz]);
+  // An intraday bar's change is measured from the session before's close; a daily one's is the bar before.
+  const { data: daily } = useQuery({
+    queryKey: queryKeys.chartReplay.closes(symbol),
+    queryFn: ({ signal }) => fetchDailyCloses(symbol, signal),
+    enabled: active && !isDailyInterval(interval),
+    staleTime: TAPE_STALE_MS,
+  });
+  useEffect(() => session.setDailyCloses(daily ?? null), [session, daily]);
   useEffect(() => session.setRequest(enabled ? request ?? null : null), [session, request, enabled]);
   useEffect(() => {
     if (!enabled && session.active) session.exit();
@@ -289,7 +303,9 @@ export function useChartReplay({
   }, [active, containerRef, session]);
 
   const feedMode = mode === 'feed';
-  const button = enabled ? (
+  // With nothing to leave to there is no Exit, and the toggle would be one.
+  const canExit = !(active && feedMode && request?.onExit === null);
+  const button = enabled && canExit ? (
     <button type="button" className={cn('chart-tool-btn replay-btn tap-target', active && 'chart-tool-btn-active')}
       title={active ? t('marketView:replay.exit') : t('marketView:replay.start')}
       aria-label={active ? t('marketView:replay.exit') : t('marketView:replay.start')} aria-pressed={active}
@@ -298,7 +314,8 @@ export function useChartReplay({
     </button>
   ) : null;
   const transport = active ? (
-    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive}
+    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive} embedded={embedded} exit={canExit}
+      onRetry={feedMode && request?.status === 'error' ? request.onRetry : undefined}
       symbols={feedMode ? request?.feed?.symbols : undefined} onSymbol={feedMode ? request?.onSymbol : undefined} />
   ) : null;
   const readout = active && feedMode ? <ReplayReadout session={session} narrow={narrow} priceFormat={priceFormat} /> : null;

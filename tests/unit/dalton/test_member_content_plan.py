@@ -143,6 +143,7 @@ async def test_compute_plan_dedupes_history_against_rows_and_freezes_lists(
         [f"{label}.memory", f"{label}.memos", f"{label}.workspaces.wk.memory", f"{label}.workspaces.wd.memory"],
     )
     stub(sql, "select_member_computers", ["c1"])
+    stub(sql, "select_personal_bots", ["b1"])
     stub(sql, "select_personal_drive_spaces", ["s1"])
     stub(sql, "select_personal_automations", ["a1"])
     stub(sql, "select_upload_keys_by_id", [("up-h", "private-media/chat-uploads/w/up-h/f")])
@@ -170,6 +171,7 @@ async def test_compute_plan_dedupes_history_against_rows_and_freezes_lists(
         f"{label}.memory",
         f"{label}.memos",
         f"{label}.workspaces.wd.memory",
+        "bots.b1.memory",
     ]
     assert plan.computer_ids == ["c1"]
     assert plan.drive_space_ids == ["s1"]
@@ -220,6 +222,7 @@ async def test_rows_sharing_one_object_are_all_deleted_and_the_object_once(
     stub(sql, "select_member_threads", ["t1"])
     stub(sql, "select_store_prefixes", [])
     stub(sql, "select_member_computers", [])
+    stub(sql, "select_personal_bots", [])
     stub(sql, "select_personal_drive_spaces", [])
     stub(sql, "select_personal_automations", [])
     stub(sql, "select_upload_keys_by_id", [])

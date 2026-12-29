@@ -226,10 +226,5 @@ class NewsRefreshService:
         # stripping FMP leaves an empty chain, return None so _refresh_feed
         # logs and skips the feed instead of falling back to FMP.
         chain = await get_news_data_provider()
-        sources = getattr(chain, "_sources", None)
-        if isinstance(sources, list):
-            non_fmp = [(name, src) for name, src in sources if name != "fmp"]
-            if non_fmp:
-                return NewsDataProvider(non_fmp)
-            return None
-        return chain
+        non_fmp = [entry for entry in chain._entries if entry.name != "fmp"]
+        return NewsDataProvider(non_fmp) if non_fmp else None

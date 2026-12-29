@@ -31,7 +31,7 @@ from src.dalton.yahoo_cooldown import (
     is_yahoo_rate_limited,
     note_yahoo_error,
 )
-from src.data_client.financial_data_provider import _close_all
+from src.data_client.financial_data_provider import PartialSearch, _close_all
 from src.data_client.fmp.fmp_client import FMPRequestError, FmpQuotaExhausted
 
 logger = logging.getLogger(__name__)
@@ -236,6 +236,10 @@ class FallbackFinancialSource:
         )
         try:
             fmp_result = await getattr(self._fmp, method)(*args, **kwargs)
+        except PartialSearch:
+            # One half of FMP's search failed: the caller shows the rows it
+            # carries and does not cache them.
+            raise
         except Exception as fmp_exc:  # noqa: BLE101 — yfinance's empty answer survives
             # DALTON-HOOK(market-data-fallback): FMP *unavailable* (quota
             # gone, transport, 5xx) after yfinance answered nothing has no

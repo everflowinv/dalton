@@ -345,6 +345,7 @@ _PERSONAL_IDENTITY_AND_CONFIG_TABLES_IN_ORDER: tuple[tuple[str, str], ...] = (
     ("user_vault_secrets", "user_id"),
     ("user_mcp_tool_schemas", "user_id"),
     ("user_mcp_builtin_disables", "user_id"),
+    ("user_new_workspace_disables", "user_id"),
     ("mcp_oauth_pending", "user_id"),
     ("mcp_description_jobs", "user_id"),
     ("user_ssh_keys", "user_id"),

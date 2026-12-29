@@ -3,6 +3,9 @@
 A key is checked by listing the provider's models with it, the request a
 turn's model list makes, and where the endpoint serves no list, by a one-token
 call. OpenRouter is checked against ``GET /key`` instead: its list is public.
+A provider's ``key_test_model`` is called straight away: it answers only the
+keys of that plan, where the list and the plan's other models answer any key of
+the vendor's, which would then be billed for what looks like plan usage.
 """
 
 from __future__ import annotations
@@ -129,9 +132,10 @@ async def _test_anthropic_key(
     # DALTON-HOOK(standalone-core): optional Core override for unsupported /models status codes
     absent_list_statuses: tuple[int, ...] | None = None,
 ) -> dict:
-    listed = await _listed(info, api_key, base_url, timeout, transport, absent=absent_list_statuses or (404, 405, 422))
-    if listed is not None:
-        return listed
+    if not info.get("key_test_model"):
+        listed = await _listed(info, api_key, base_url, timeout, transport, absent=absent_list_statuses or (404, 405, 422))
+        if listed is not None:
+            return listed
     from src.llms.endpoints import anthropic_sdk_base_url
 
     base = anthropic_sdk_base_url(_base(info, base_url, "https://api.anthropic.com"))
@@ -322,6 +326,7 @@ async def check_key(
     listed = manifest_models.get(provider) or manifest_models.get(mc.models_from(provider)) or []
     if listed:
         model = listed[0].get("id", model)
+    model = info.get("key_test_model") or model
     # DALTON-HOOK(standalone-core): honor caller-selected model when testing a gateway without /models
     if probe_model and probe_model.strip():
         model = probe_model.strip()

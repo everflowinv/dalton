@@ -61,6 +61,18 @@ _DALTON_CONTRACT_DELTAS: frozenset[tuple[str, str, str | None, str | None]] = fr
     (
         "harness.agent.parts",
         "changed",
+        "harness.agent.parts.CallContext.bot_id: field #9 str | None = None",
+        "harness.agent.parts.CallContext.bot_id: field #10 str | None = None",
+    ),
+    (
+        "harness.agent.parts",
+        "changed",
+        "harness.agent.parts.CallContext.memory_refusals: field #10 Mapping[str, str] | None = None",
+        "harness.agent.parts.CallContext.memory_refusals: field #11 Mapping[str, str] | None = None",
+    ),
+    (
+        "harness.agent.parts",
+        "changed",
         "harness.agent.parts.CallContext.no_bash: field #6 tuple[str, ...] = ()",
         "harness.agent.parts.CallContext.no_bash: field #7 tuple[str, ...] = ()",
     ),

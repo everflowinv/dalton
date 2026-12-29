@@ -3,14 +3,17 @@ import { TickerLabel } from '@/components/TickerLogo';
 import { ListingText } from '@/packs/finance/dalton/ListingText'; // DALTON-HOOK(listing-names)
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2, signedFixed2 } from '@/lib/format';
+import { signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { MeterReading } from './price';
+import { formatLevel, formatQuoted, type MeterReading } from './price';
 import '@/pages/Automations/components/MeterTrack.css';
 import './PriceMeter.css';
 
-function formatValue(reading: MeterReading, v: number, locale: string): string {
-  return reading.unit === 'pct' ? `${signedFixed2(v, locale)}%` : fixed2(v, locale);
+/** Where the value stands and where it fires, each in the reading's own unit. */
+function formatEnds(reading: MeterReading, locale: string): [current: string, threshold: string] {
+  const { current, threshold } = reading;
+  if (reading.unit === 'pct') return [`${signedFixed2(current, locale)}%`, `${signedFixed2(threshold, locale)}%`];
+  return [formatQuoted(current, reading.listed, locale), formatLevel(threshold, reading.listed, locale)];
 }
 
 /**
@@ -32,6 +35,7 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
   const cur = pos(current);
   const thr = pos(threshold);
   const met = reading.remaining <= 0;
+  const [now, fires] = formatEnds(reading, locale);
 
   return (
     <div className="automation-meter">
@@ -50,10 +54,10 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
         {/* DALTON-HOOK(listing-names): let the listing name shrink before the price or threshold */}
         <span className="flex min-w-0 items-center gap-1">
           <TickerLabel symbol={symbol} className="flex min-w-0 flex-1 items-center text-[var(--color-text-secondary)]"><ListingText symbol={symbol} /></TickerLabel>
-          <span className="shrink-0 whitespace-nowrap">{formatValue(reading, current, locale)}</span>
+          <span className="shrink-0 whitespace-nowrap">{now}</span>
         </span>
         {/* DALTON-HOOK(listing-names): keep the trigger threshold unclipped */}
-        <span className="shrink-0 whitespace-nowrap">{t('automation:firesAt', { value: formatValue(reading, threshold, locale) })}</span>
+        <span className="shrink-0 whitespace-nowrap">{t('automation:firesAt', { value: fires })}</span>
       </div>
     </div>
   );

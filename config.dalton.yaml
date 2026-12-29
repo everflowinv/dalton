@@ -37,8 +37,15 @@ product:
 news_data:
   providers:
     - name: langalpha-data
+      markets: [us]
     - name: yfinance
+      markets: [all]
     - name: fmp
+      markets: [us, ca]
+
+# Scheduled market briefs are translated into the deployment's default language.
+market_insight:
+  translate_to: [zh-CN]
 
 # Background subagent concurrency caps (per thread and across all backend workers).
 subagent_limits:

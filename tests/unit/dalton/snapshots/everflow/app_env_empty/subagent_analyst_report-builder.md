@@ -25,7 +25,7 @@ The paths below are relative to it.
 
 | Path | Purpose |
 |------|---------|
-| `agent.md` | Workspace map: purpose, reusable tools, open items, deliverable index |
+| `agent.md` | The description of this workspace, for every thread here and for agents outside it |
 | `<task_name>/` | One directory per task, directly here: scripts, drafts, and the finished deliverable |
 | `<task_name>/data/` | Data for this task |
 | `<task_name>/charts/` | Visualizations for this task |

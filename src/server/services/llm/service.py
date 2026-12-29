@@ -134,7 +134,6 @@ class LLMService:
                 is_byok=is_byok,
                 slot=slot,
                 reasoning_effort=reasoning_effort,
-                fast_mode=None,
                 user_facing=False,
                 # DALTON-HOOK(workspace-dedup): forward ignore_custom_models only when requested.
                 **({"ignore_custom_models": True} if ignore_custom_models else {}),

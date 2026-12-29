@@ -16,6 +16,7 @@ from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
+from .client_copy import mark_fast
 from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
@@ -111,12 +112,13 @@ class ModelConfig:
         )
 
         # A gateway's catalog routes each model to one of its APIs, each a
-        # variant of the gateway: the same connection, called another way.
+        # variant of the gateway: the same connection, called another way. One
+        # that names no routes serves every model on its own API.
         self._connections: dict[str, str] = {}
         for name, info in self._flat_providers.items():
             catalog = info.get("model_catalog")
             if catalog and not info.get("parent_provider"):
-                for route in [*catalog["routes"].values(), catalog["fallback_route"]]:
+                for route in [*catalog.get("routes", {}).values(), catalog.get("fallback_route", name)]:
                     if route != name:
                         self._connections[route] = name
 
@@ -477,6 +479,9 @@ class ModelConfig:
                     "input": round(rates[0], 4),
                     "output": round(rates[1], 4),
                 }
+            fast = self._fast_metadata(model_info, provider, rates)
+            if fast is not None:
+                entry["fast"] = fast
             # What a typical benchmark task costs at each level the model
             # offers, against a baseline model (see task_costs.py), else the
             # estimate its list price gives on the same scale.
@@ -503,6 +508,29 @@ class ModelConfig:
                     entry["requires_own_key"] = "true"
             result[model_name] = entry
         return result
+
+    @staticmethod
+    def _fast_metadata(
+        model_info: dict[str, Any], provider: str, rates: Any
+    ) -> dict[str, Any] | None:
+        """What the speed control says of a model with a fast id: its list
+        price, how many times the standard price that is, and the tier it
+        asks for where the entry sets one. None for a model without one."""
+        fast = model_info.get("fast")
+        if not fast:
+            return None
+        entry: dict[str, Any] = {}
+        if "tier" in fast:
+            entry["tier"] = fast["tier"]
+        fast_rates = get_list_rates(fast["model_id"], provider)
+        if fast_rates is not None:
+            entry["pricing"] = {
+                "input": round(fast_rates[0], 4),
+                "output": round(fast_rates[1], 4),
+            }
+            if rates is not None and rates[1]:
+                entry["cost"] = round(fast_rates[1] / rates[1], 2)
+        return entry
 
     def get_input_modalities(self, model_name: str) -> list[str]:
         """Get supported input modalities for a model. Defaults to ["text"].
@@ -722,6 +750,10 @@ class LLM:
     # DALTON-HOOK(team-credentials): shared-key clients disable HTTP redirects across all SDKs.
     follow_redirects: bool = True
 
+    # What the model's standard client differs by while this one runs fast
+    # (``mark_fast``).
+    standard: dict[str, Any] | None = None
+
     @classmethod
     def get_model_config(cls) -> ModelConfig:
         """Get or create the model configuration singleton."""
@@ -738,6 +770,7 @@ class LLM:
         reasoning_effort: str | None = None,
         *,
         egress_transport: Callable[[str], Any] | None = None,
+        fast: bool = False,
         # DALTON-HOOK(team-credentials): disable HTTP redirects on shared-key clients when False.
         follow_redirects: bool = True,
         # DALTON-HOOK(team-model-catalog): explicit credential source tag for catalog-defined variants.
@@ -758,6 +791,8 @@ class LLM:
                 is sent through, given its SDK family ("openai", "anthropic",
                 "gemini" or "openrouter"). None leaves each SDK its own; whether an endpoint
                 needs one is the caller's call, not the factory's.
+            fast: Call the model under its fast id, priced as that id. Nothing
+                changes for a model whose entry names none.
             follow_redirects: Whether the client's HTTP transport follows redirects.
                 Defaults to True; set to False for team-shared credentials.
             **override_params: Additional parameters to override defaults.
@@ -774,6 +809,8 @@ class LLM:
 
         self.custom_model_name = spec.name  # Store the custom name
         self.model = spec.model_id  # Use model_id for API calls
+        if fast and spec.fast_model_id:
+            self.model, self.standard = spec.fast_model_id, {"model": spec.model_id}
         self.provider = spec.provider
 
         # System serving: route through platform proxy when no BYOK key. An
@@ -822,6 +859,12 @@ class LLM:
                 )
 
         # Override with any provided parameters
+        if fast_tier := override_params.get("service_tier"):
+            # The tier a caller asks for is the turn's speed (``speed_kwargs``);
+            # one the entry declares is the model's own at any speed.
+            own_tier = self.parameters.get("service_tier")
+            if own_tier != fast_tier:
+                self.standard = {"service_tier": own_tier}
         self.parameters.update(override_params)
 
         # A level the caller asked for outright is the request being answered,
@@ -1068,6 +1111,8 @@ class LLM:
             if client is None:
                 raise ValueError(f"Unsupported SDK: {self.sdk} for provider {self.provider}")
 
+        if self.standard:
+            mark_fast(client, self.standard)
         if self.api_key_override is not None:
             env_isolation.isolate_client(self.sdk, client, self.parameters, self.custom_model_name)
 

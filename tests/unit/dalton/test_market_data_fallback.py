@@ -471,6 +471,7 @@ async def test_fmp_search_raises_when_symbol_is_empty_and_name_is_429(monkeypatc
 
 @pytest.mark.asyncio
 async def test_fmp_search_keeps_symbol_rows_when_name_is_429(monkeypatch):
+    from src.data_client.financial_data_provider import PartialSearch
     from src.data_client.fmp.fmp_client import FMPClient
 
     client = FMPClient(api_key="test")
@@ -486,10 +487,13 @@ async def test_fmp_search_keeps_symbol_rows_when_name_is_429(monkeypatch):
     monkeypatch.setattr(client, "_make_request", make_request)
 
     yf = create_autospec(YFinanceFinancialSource, instance=True)
-    yf.search_stocks.side_effect = ValueError("yahoo down")
     source = FallbackFinancialSource(FMPFinancialSource(client), yf)
-
-    assert await source.search_stocks("AAPL", limit=5) == sym_rows
+    # The rows reach the caller marked partial, so it shows them without caching them.
+    for yahoo in ({"side_effect": ValueError("yahoo down")}, {"side_effect": None, "return_value": []}):
+        yf.search_stocks.configure_mock(**yahoo)
+        with pytest.raises(PartialSearch) as partial:
+            await source.search_stocks("AAPL", limit=5)
+        assert partial.value.rows == sym_rows
 
 
 @pytest.mark.asyncio

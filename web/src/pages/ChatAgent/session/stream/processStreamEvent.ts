@@ -79,6 +79,7 @@ import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
 import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
 import { stampReplyTurn } from './settledTurn';
+import { readRunTimes, stampRunTimes } from './runTimes';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { recordSubagentErrorEvent } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { latestRun, runsOfTask } from '../subagents/taskRuns'; // DALTON-HOOK(subagent-upstream-failure)
@@ -200,6 +201,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   // Whether this stream has carried the run's `metadata`, which the server
   // writes only once the run is with the background executor.
   let metadataSeen = false;
+  // What the server holds this send for (`turn_held`), while it does.
+  let heldFor: string | null = null;
   // Whether the turn shows its failure already, which a later internal signal
   // for it (a second frame, the run's closing outcome) must not show again.
   // After a drop the failure sits on a bubble of the turn's chain
@@ -376,6 +379,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       deps.refreshClaudeCodePlan();
       const settledId = assistantMessageId;
       queueMessagesForHandlers((prev) => stampReplyTurn(prev, settledId, event));
+      const times = readRunTimes(event);
+      if (times) rt.setMessages((prev) => stampRunTimes(prev, { runId: event.run_id, bubbleId: settledId }, times));
       const counted = event.token_totals;
       if (counted) rt.setTokenUsage((prev) => withServerTotals(prev, counted));
       // A frame without the field could not read it, and the stream's end
@@ -434,7 +439,15 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // model-switch handoff). `released` ends the wait; the stream's end clears
     // it too, so an error frame in between cannot leave the line up.
     if (eventType === 'turn_held') {
-      rt.setTurnStatus({ turnHeld: event.status === 'held' ? String(event.reason ?? '') : null });
+      const reason = event.status === 'held' ? String(event.reason ?? '') : null;
+      rt.setTurnStatus({ turnHeld: reason });
+      // The server starts the run only once a hold ends, save one to brief the
+      // model, which the run itself waits on: its count starts here with it.
+      if (reason === null && heldFor !== null && heldFor !== 'brief') {
+        const clockFrom = Date.now();
+        rt.setMessages((prev) => updateMessage(prev, assistantMessageId, (m) => ({ ...m, clockFrom })));
+      }
+      heldFor = reason;
       return;
     }
 
@@ -582,7 +595,11 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       const newAssistantId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       rt.setMessages((prev) => {
         const turn = turnOf(prev, steeredId);
-        return withContinuation(prev, withContinuedRunId(prev, steeredId, { ...createAssistantMessage(newAssistantId, turn), isSteering: true }), turn); // DALTON-HOOK(fresh-eyes)
+        const steered = prev.find((m) => m.id === steeredId);
+        const runId = steered?.role === 'assistant' ? steered.replayRunId : undefined;
+        return withContinuation(prev, withContinuedRunId(prev, steeredId, { // DALTON-HOOK(fresh-eyes)
+          ...createAssistantMessage(newAssistantId, turn), isSteering: true, ...(runId && { replayRunId: runId }),
+        }), turn);
       });
 
       // 4. Switch closure & refs to new assistant message
@@ -705,8 +722,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const toModel = (event.to_model as string) || '';
         const paidBy = typeof event.to_paid_by === 'string' ? event.to_paid_by : undefined;
         const provider = typeof event.to_provider === 'string' ? event.to_provider : undefined;
-        deps.applyModelStatus({ kind: 'fallback', fromModel, toModel, paidBy, provider });
-        deps.applyFallbackSuggestion(event);
+        // A change of speed is still the model the user picked: nothing to
+        // name as answering instead, and no other model to offer.
+        if (event.to_speed) {
+          deps.clearModelStatus();
+        } else {
+          deps.applyModelStatus({ kind: 'fallback', fromModel, toModel, paidBy, provider });
+          deps.applyFallbackSuggestion(event);
+        }
         // Persistent transcript notification — survives reload via the
         // persisted model_fallback replay in loadConversationHistory.
         const order = eventOrder(event, nextCount);

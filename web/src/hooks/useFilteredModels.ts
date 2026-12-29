@@ -58,6 +58,10 @@ export interface ModelMetadataEntry {
   task_cost_estimate?: number;
   /** List price in USD per million tokens. Absent = no price known. */
   pricing?: { input: number; output: number };
+  /** The model's fast speed, where its provider serves one under another id:
+   *  its list price, that price as a multiple of the standard one, and the
+   *  tier it needs on credits. Absent = one speed (or a ChatGPT plan's). */
+  fast?: { pricing?: { input: number; output: number }; cost?: number; tier?: number };
   // DALTON-HOOK(team-model-catalog): read-only price source metadata for model picker badges
   pricing_meta?: { source_kind?: 'official' | 'estimated' | 'third_party'; estimated?: boolean };
   notional_pricing?: {
@@ -377,11 +381,12 @@ export interface GatewayIndex {
   borrows: Record<string, string[]>;
 }
 
-/** `vendor/name.with.dots:suffix` -> `name-with-dots`, lowercased: the
- *  server's `gateway_slug`, which the index is keyed by. */
+/** `vendor/name.with.dots:suffix` -> `name-with-dots`, lowercased, a point
+ *  spelled `p` (`glm-5p3`) read as one: the server's `gateway_slug`, which the
+ *  index is keyed by. */
 export function gatewaySlug(modelId: string): string {
   const id = modelId.split(':', 1)[0];
-  return id.slice(id.lastIndexOf('/') + 1).toLowerCase().replaceAll('.', '-');
+  return id.slice(id.lastIndexOf('/') + 1).toLowerCase().replaceAll('.', '-').replace(/(?<=\d)p(?=\d)/g, '-');
 }
 
 /** The tuning defaults a gateway's pick takes from the built-in its id matches
@@ -437,7 +442,8 @@ export interface ProviderRow {
  * or the name a gateway's catalog gives the model, while the built-in's
  * display_name names the manifest's model, which this entry may not route to.
  * Provider compaction does not carry over either: it rides on the manifest's
- * own request settings, which a custom entry never inherits.
+ * own request settings, which a custom entry never inherits. Nor does a fast
+ * speed: it is another id of the manifest's, and the entry calls its own.
  */
 export function withCustomModels(
   rawMetadata: Record<string, ModelMetadataEntry>,
@@ -452,6 +458,7 @@ export function withCustomModels(
     const {
       display_name: _shadowedLabel,
       native_compaction: _shadowedNative,
+      fast: _shadowedFast,
       pricing,
       // DALTON-HOOK(team-model-catalog): keep price source metadata scoped to the same provider and model_id
       pricing_meta: pricingMeta,

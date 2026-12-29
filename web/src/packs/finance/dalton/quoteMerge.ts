@@ -140,6 +140,18 @@ export function mergeRestQuoteRow(
     incomingIsRegularOnly &&
     parsePriceTimestampMs(incoming.regular_as_of ?? incomingRecord.regular_as_of) == null;
 
+  // The same source moving its previous close has started a session that the held
+  // trade's change was not measured in (as upstream's `underNewerTrade` reads it).
+  if (
+    !incomingRegularUntimed &&
+    incoming.source === prev.source &&
+    typeof incoming.previous_close === 'number' &&
+    typeof prev.previous_close === 'number' &&
+    incoming.previous_close !== prev.previous_close
+  ) {
+    return incoming;
+  }
+
   const existingCand = quotePriceCandidateForCache(prev);
   const incomingCand = quotePriceCandidateForCache(incoming);
   const tieBreaker = prevHasLiveWs ? 'existing' : 'incoming';

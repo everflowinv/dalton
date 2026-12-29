@@ -90,18 +90,14 @@ def _stub_items(
     open_run: str | None,
     failed_steers: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    if open_run:
+        # A turn still going shows what its run streams. The settled row is an
+        # earlier attempt's, whose output, error and end are not this run's.
+        response = None
     response_id = str(response.get("conversation_response_id")) if response else None
-    # A turn still going shows what its run streams; an archive on its row is
-    # an earlier attempt's.
-    archived = (
-        []
-        if open_run
-        else [
-            row
-            for stored in archived_stream(response) or []
-            if (row := current_row(stored))
-        ]
-    )
+    archived = [
+        row for stored in archived_stream(response) or [] if (row := current_row(stored))
+    ]
     # DALTON-HOOK(chat-large-upload): include permanently failed steers on stub turns
     failed_items = [
         items._failed_steer_item(thread_id, f) for f in (failed_steers or ())

@@ -4,7 +4,6 @@ import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNavItems } from '@/components/nav/useNavItems';
 import { useTheme } from '@/contexts/ThemeContext';
 import { isDaltonAuth } from '@/config/daltonAuth'; // DALTON-HOOK(colleague-dispatch)
-import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useAppearance } from '@/hooks/useAppearance';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
@@ -28,14 +27,15 @@ import { usePortalHost } from '@/components/AccountPortal/PortalHost';
 import { portalNavIcon, portalSearchPages } from '@/components/AccountPortal/portalNav';
 import { portalSettingsPath } from '@/components/AccountPortal/portalPaths';
 import type { Workspace } from '@/types/api';
+import { useWorkspaces } from './newWork';
 import { inNewTab, runs, type Verbs } from './rows';
 import { usePaletteAccess } from '@/lib/dalton/paletteAccess'; // DALTON-HOOK(colleague-dispatch)
 import type { PaletteItem } from './types';
 
 /**
- * What the palette finds in the browser, as rows: the user's workspaces, the
- * skills of where new work goes, and the app's pages, settings and actions.
- * Every keystroke matches these at once.
+ * What the palette finds in the browser, as rows: the workspaces the user can
+ * open, the skills of where new work goes, and the app's pages, settings and
+ * actions. Every keystroke matches these at once.
  */
 // DALTON-HOOK(dialog-focus-return): accept the palette's return-focus callback for modal actions
 export function useLocalSources(v: Verbs, returnFocus?: () => HTMLElement | null) {
@@ -56,7 +56,7 @@ export function useLocalSources(v: Verbs, returnFocus?: () => HTMLElement | null
   // DALTON-HOOK(settings-section): settings in the palette use the same card visibility as the settings rail
   // DALTON-HOOK(hide-trading): trading settings stay out through sectionShown
   const daltonVisibility = useDaltonSettingsVisibility();
-  const { data: workspacesData } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
+  const { workspaces, sharedIds } = useWorkspaces();
   // The skills of the place a picked skill's thread runs in, Home's included.
   const { data: skills = [] } = useSkills({ workspaceId: newWork.workspaceId ?? null });
 
@@ -69,7 +69,7 @@ export function useLocalSources(v: Verbs, returnFocus?: () => HTMLElement | null
       icon: isHome ? Layers : FolderOpen,
       title: name,
       keywords: isHome ? t('agents.home') : undefined,
-      meta: isHome ? t('agents.home') : t('commandPalette:palette.kind.workspace'),
+      meta: isHome ? t('agents.home') : t(`commandPalette:palette.kind.${sharedIds.has(ws.workspace_id) ? 'sharedWorkspace' : 'workspace'}`),
       place: { kind: 'workspace', workspaceId: ws.workspace_id, name },
       actions: [
         runs('open', t('commandPalette:palette.do.open'), FolderOpen, () =>
@@ -218,7 +218,7 @@ export function useLocalSources(v: Verbs, returnFocus?: () => HTMLElement | null
 
   // DALTON-HOOK(external-share-guard): an isolated external member does not see colleague workspaces,
   // and colleague rows stay hidden until identity/team permissions settle.
-  const candidateWorkspaces: Workspace[] = [...(workspacesData?.workspaces ?? [])];
+  const candidateWorkspaces: Workspace[] = [...workspaces];
   const seenWorkspaceIds = new Set(candidateWorkspaces.map((ws) => ws.workspace_id));
   for (const [wsId, ws] of teamWorkspaceById) {
     if (!seenWorkspaceIds.has(wsId)) {

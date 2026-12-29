@@ -36,6 +36,9 @@ services:
     # the backend and cancels every running turn. Code changes are applied by an explicit
     # `docker restart dalton-langalpha-backend-1` once no turn is in progress.
     command: ["uv", "run", "python", "server.py", "--host", "0.0.0.0", "--port", "8000"]
+    # Room for the runs to record how they ended before Docker kills the process. Open
+    # streams hold the shutdown first, for LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS below.
+    stop_grace_period: 90s
     # 6g: the Colima VM grew to 10 GB plus 4 GB swap after OpenClaw was retired
     # (11-18 a global OOM killed a backend worker at 6 GB). Concurrent background
     # subagents (up to 8 per thread / 24 globally) and scrapling's Chromium run here.
@@ -51,6 +54,7 @@ services:
     environment:
       REDIS_URL: "redis://:${REDIS_PASSWORD:-redis}@redis:6379/0"
       DALTON_HOST_VAR_DIR: "${DALTON_HOST_VAR_DIR:-${PWD}/var/dalton}"
+      LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS: "5"
       # Trust reverse-proxy chain (Tailscale Funnel -> Caddy edge container -> backend)
       # so per-IP rate limiting keys on real client IPs instead of the edge container IP.
       DALTON_TRUSTED_PROXIES: "${DALTON_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}"

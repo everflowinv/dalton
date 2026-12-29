@@ -40,11 +40,6 @@ export function getTeamConnectorSectionCopy({
   };
 }
 
-/** Origin badge label for an `origin === 'org'` row in a workspace MCP list. */
-export function teamConnectorBadgeLabel(t: TFunction, isTeamMode: boolean): string {
-  return isTeamMode ? t('mcp:row.team') : t('mcp:row.account');
-}
-
 /** True when a workspace `org` row matches a `member` connector the user has never signed in to. */
 export function teamConnectorNeedsSignIn(
   server: { name: string; id?: string },

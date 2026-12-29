@@ -18,7 +18,9 @@ market_data:
 news_data:
   providers:
     - name: yfinance
+      markets: [all]
     - name: fmp
+      markets: [us, ca]
 
 subagent_limits:
   max_running_per_thread: 8

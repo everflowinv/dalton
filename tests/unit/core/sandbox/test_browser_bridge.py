@@ -1936,12 +1936,14 @@ def test_dockerfile_installs_the_toolset_as_the_recipe_does():
     assert command.endswith(" converge --strict")
     # DALTON-HOOK(browser-kill-switch): Dockerfile.sandbox gates the toolset
     # converge on ARG INSTALL_AGENT_BROWSER=1 (upstream default=1 runs the
-    # exact recipe command; Dalton builds pass INSTALL_AGENT_BROWSER=0 to skip).
+    # exact recipe command; Dalton builds pass INSTALL_AGENT_BROWSER=0, which
+    # leaves out the browser's units and installs the rest).
     assert "\nARG INSTALL_AGENT_BROWSER=1\n" in _DOCKERFILE
     assert (
-        f'\nRUN if [ "${{INSTALL_AGENT_BROWSER}}" = "1" ]; then {command}; fi\n'
+        f'\nRUN if [ "${{INSTALL_AGENT_BROWSER}}" = "1" ]; then {command}; \\\n'
         in _DOCKERFILE
     )
+    assert f"&& {command} $skip; fi\n" in _DOCKERFILE
     # The browser's pins live in the table now, not beside the Dockerfile.
     assert "AGENT_BROWSER_VERSION" not in _DOCKERFILE
     assert "AGENT_BROWSER_SHA256" not in _DOCKERFILE

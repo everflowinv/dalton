@@ -159,6 +159,14 @@
       "label": "Claude Code 模式",
       "description": "通过 Claude Code 运行你的 Claude 对话，用量计入你自己的 Claude 套餐。它用专为 {{brand}} 生成的 setup token 登录。Claude Code 在你自己的电脑上运行；如果此服务器提供该选项，也可以在云端计算机上运行，使用你的 setup token。请在设置的“模型接入”中选择运行位置。"
     },
+    "file_mentions": {
+      "label": "用 @ 引用文件",
+      "description": "在输入框中输入 @ 时，列出工作区的文件，而不是你的对话和 Bot。输入对话或 Bot 的标识，也能找到它。",
+      "cost": "不产生额外费用",
+      "on_if": "你经常边输入边让 Agent 看某个文件。",
+      "off_if": "你提到对话和 Bot 的时候比文件多。",
+      "good_to_know": "无论开关，都可以从文件面板把文件加进消息。在群聊中，@ 仍用来呼叫 Bot。"
+    },
     "page_tabs": {
       "label": "页面标签",
       "description": "把打开的页面作为标签排在窗口顶部，不用侧边栏也能在对话、行情和仪表盘之间切换。",
@@ -1130,6 +1138,8 @@
     "homeTeamMemoryDesc": "允许研究总监在跨工作区统筹时，查阅团队过往的公开研究结论与对话记录。",
     "promptSuggestionsLabel": "下一条消息建议",
     "promptSuggestionsDesc": "你的提问全部回答完后，空输入框里显示一条你可能想接着发的话，按 Tab 键（手机上点箭头）填入，点发送才会发出。每次提问多一次简短的模型调用。",
+    "fileMentionsLabel": "用 @ 引用文件",
+    "fileMentionsDesc": "打开后，在输入框里打 @ 会先列出工作区的文件。想找对话或 Bot，接着输入它的短名。",
     "scratchpadLabel": "草稿本",
     "scratchpadDesc": "研究助手在每个对话里放临时文件，长任务随手记下要求、决定、纠正和进度，对话很长时靠它接着做。关闭后不再记笔记，长任务可能丢失早先的细节。归档对话时一并删除。",
     "wakeupsGroup": "自动跟进",

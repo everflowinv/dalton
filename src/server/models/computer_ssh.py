@@ -194,9 +194,15 @@ class ComputerSSHPairingResponse(BaseModel):
     cli_command: str | None = Field(
         None,
         description=(
-            "The Linux helper's install through the CLI on npm, for a machine "
-            "with Node.js. It signs in and adds the computer itself, so it "
-            "holds nothing of this pairing"
+            "The same install as linux_helper_command through the CLI on npm, "
+            "for a machine with Node.js"
+        ),
+    )
+    windows_command: str | None = Field(
+        None,
+        description=(
+            "One line for PowerShell on a Windows PC: it runs the "
+            "helper in a Linux environment there and keeps it running"
         ),
     )
     linux_helper_pairing_code: str | None = None
@@ -530,7 +536,7 @@ class ComputerSSHInfo(BaseModel):
     )
     distro: Optional[str] = Field(
         None,
-        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS")',
+        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS", "Windows (Ubuntu 24.04 LTS)" in WSL)',
     )
     arch: Optional[str] = Field(
         None, description="The processor architecture, as uname -m names it"

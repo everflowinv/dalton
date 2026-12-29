@@ -49,6 +49,17 @@ describe('DaltonFeatureToggles', () => {
     expect(h.mutateAsync).toHaveBeenCalledWith({ key: 'wakeups', enabled: true });
   });
 
+  it('offers the @ files switch beside the suggested message', () => {
+    h.features = [
+      wakeupsFeature({ key: 'file_mentions' }),
+      wakeupsFeature({ key: 'prompt_suggestions', gate: 'opt_out', enabled: true }),
+    ];
+    renderWithProviders(<DaltonFeatureToggles />);
+    fireEvent.click(screen.getByRole('switch', { name: /mention files with @|用 @ 引用文件/i }));
+    expect(h.mutateAsync).toHaveBeenCalledWith({ key: 'file_mentions', enabled: true });
+    expect(screen.getAllByRole('switch')).toHaveLength(2);
+  });
+
   it.each([
     ['the feature is off for the deployment', []],
     ['the gate is not one the person sets', [wakeupsFeature({ gate: 'none', enabled: true })]],

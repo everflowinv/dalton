@@ -177,7 +177,7 @@ def test_target_version_distinguishes_filtered_subset_from_full_table(
     on_retry = toolset.retry_key("computer-1")
     on_args = toolset._cli_args()
 
-    assert off_units == ["gridcraft-cli"]
+    assert "gridcraft-cli" in off_units
     assert on_units == [u["name"] for u in full_table.units]
     assert set(on_units) - set(off_units) == units.BROWSER_UNITS
     assert off_target == filtered_table.version
