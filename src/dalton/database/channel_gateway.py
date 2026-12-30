@@ -125,9 +125,11 @@ def _coerce_utc_datetime(val: Any) -> datetime | None:
 
 
 def _is_session_expired(last_activity_at: Any, db_now: datetime) -> bool:
+    """Whether the next message starts afresh: 6 quiet hours, or nothing said since
+    the account was linked or unlinked."""
     dt = _coerce_utc_datetime(last_activity_at)
     if dt is None:
-        return False
+        return True
     return db_now >= dt + SESSION_INACTIVITY_TIMEOUT
 
 
@@ -320,9 +322,35 @@ async def _resolve_active_bot_override_in_tx(
     return matched[0] if matched else None
 
 
+async def _default_dm_workspace_in_tx(
+    cur: Any, *, platform: str, dalton_user_id: str, home_workspace_id: str, conn: Any
+) -> str | None:
+    """The workspace the user's settings give their direct messages on ``platform``:
+    the DM's own entry in ``chats``, else ``default``. None is Home, also when the
+    workspace is gone or no longer writable."""
+    apps = await get_user_channel_apps(dalton_user_id, conn=conn) or {}
+    chats = (apps.get(platform) or {}).get("chats") or {}
+    binding = next(
+        (
+            b
+            for address, b in chats.items()
+            if _normalize_dm_target_address(platform, address) == f"{platform}:@me"
+        ),
+        apps.get("default"),
+    )
+    ws_id = normalize_uuid((binding or {}).get("workspace_id"))
+    if ws_id is None or ws_id == normalize_uuid(home_workspace_id):
+        return None
+    ok, _, _ = await _verify_workspace_write_permission(
+        cur, ws_id, dalton_user_id, conn=conn
+    )
+    return ws_id if ok else None
+
+
 async def _normalize_session_state_in_tx(
     cur: Any,
     *,
+    conn: Any,
     platform: str,
     scope_key: str,
     dalton_user_id: str,
@@ -342,24 +370,37 @@ async def _normalize_session_state_in_tx(
 ) -> tuple[str | None, str | None, dict[str, Any] | None, Any, bool, str | None]:
     """Single source of truth for session target & pending-interrupt normalization.
 
-    6-hour inactivity expires only ``override_workspace_id``; ``override_bot_id`` persists.
+    A new DM, and one quiet for 6 hours, is in the user's default workspace
+    (``_default_dm_workspace_in_tx``); a group is in Home. ``override_bot_id`` persists.
     When the active Bot is still valid, a ``pending_interrupt`` belonging to that Bot's
     conversation is preserved; one pointing to another thread clears and advances generation.
     """
     need_advance = False
     bot_fallback_notice: str | None = None
+    default_ws_id: str | None = None
+    if is_verified_dm and (
+        is_uninitialized or (is_expired and override_bot_id is None)
+    ):
+        default_ws_id = await _default_dm_workspace_in_tx(
+            cur,
+            platform=platform,
+            dalton_user_id=dalton_user_id,
+            home_workspace_id=home_workspace_id,
+            conn=conn,
+        )
     if is_uninitialized:
         if not inserted_new and (
             override_ws_id is not None
             or override_bot_id is not None
+            or default_ws_id is not None
             or chat_type == "group"
         ):
             need_advance = True
             pending_interrupt = None
-        override_ws_id = None
+        override_ws_id = default_ws_id
         override_bot_id = None
-    elif is_expired and override_ws_id is not None:
-        override_ws_id = None
+    elif is_expired and normalize_uuid(override_ws_id) != default_ws_id:
+        override_ws_id = default_ws_id
         need_advance = True
         pending_interrupt = None
 
@@ -3650,6 +3691,7 @@ async def _register_and_resolve_weixin_inbound(
                             bot_fallback_notice,
                         ) = await _normalize_session_state_in_tx(
                             cur,
+                            conn=owned_conn,
                             platform="weixin",
                             scope_key=cleaned_scope,
                             dalton_user_id=acc_uid,
@@ -4504,6 +4546,7 @@ async def _register_and_resolve_inbound_once(
                     bot_fallback_notice,
                 ) = await _normalize_session_state_in_tx(
                     cur,
+                    conn=owned_conn,
                     platform=cleaned_platform,
                     scope_key=cleaned_scope,
                     dalton_user_id=dalton_user_id,
@@ -5000,7 +5043,7 @@ async def _bind_identity_in_tx(
             override_bot_id = NULL,
             pending_interrupt = NULL,
             selection_initialized_at = NOW(),
-            last_conversation_activity_at = NOW(),
+            last_conversation_activity_at = NULL,
             updated_at = NOW()
         WHERE platform = %s AND dalton_user_id = %s
         """,
@@ -5012,9 +5055,9 @@ async def _bind_identity_in_tx(
         """
         INSERT INTO dalton_channel_session_generations (
             platform, scope_key, dalton_user_id, generation, override_workspace_id,
-            pending_interrupt, selection_initialized_at, last_conversation_activity_at
+            pending_interrupt, selection_initialized_at
         )
-        VALUES (%s, %s, %s, 1, NULL, NULL, NOW(), NOW())
+        VALUES (%s, %s, %s, 1, NULL, NULL, NOW())
         ON CONFLICT (platform, scope_key, dalton_user_id) DO NOTHING
         """,
         (platform, dm_scope, user_id),
@@ -7177,7 +7220,7 @@ async def _execute_session_command_once(
                     writable_names = await _get_writable_workspace_names(cleaned_uid)
                     await cur.execute(
                         """
-                        SELECT generation, override_workspace_id,
+                        SELECT generation, override_workspace_id, override_bot_id,
                                last_conversation_activity_at, selection_initialized_at
                         FROM dalton_channel_session_generations
                         WHERE platform = %s AND scope_key = %s AND dalton_user_id = %s
@@ -7188,6 +7231,7 @@ async def _execute_session_command_once(
                     db_now = await _fetch_db_now(cur)
                     eff_override_ws: str | None = None
                     gen_val = 1
+                    on_default = is_verified_dm
                     if g_row:
                         gen_val = int(g_row.get("generation") or 1)
                         raw_ov = (
@@ -7199,6 +7243,17 @@ async def _execute_session_command_once(
                         act_at = g_row.get("last_conversation_activity_at")
                         if init_at is not None and not _is_session_expired(act_at, db_now):
                             eff_override_ws = raw_ov
+                            on_default = False
+                        elif init_at is not None and g_row.get("override_bot_id"):
+                            on_default = False
+                    if on_default:
+                        eff_override_ws = await _default_dm_workspace_in_tx(
+                            cur,
+                            platform=cleaned_platform,
+                            dalton_user_id=cleaned_uid,
+                            home_workspace_id=home_ws_id,
+                            conn=owned_conn,
+                        )
                     from src.server.database.home_workspace import is_home_id
 
                     if is_home_id(cleaned_uid, eff_override_ws):
@@ -7418,6 +7473,7 @@ async def _execute_session_command_once(
                         _,
                     ) = await _normalize_session_state_in_tx(
                         cur,
+                        conn=owned_conn,
                         platform=cleaned_platform,
                         scope_key=cleaned_scope,
                         dalton_user_id=cleaned_uid,
@@ -7586,6 +7642,7 @@ async def _execute_session_command_once(
                         _,
                     ) = await _normalize_session_state_in_tx(
                         cur,
+                        conn=owned_conn,
                         platform=cleaned_platform,
                         scope_key=cleaned_scope,
                         dalton_user_id=cleaned_uid,
@@ -7903,9 +7960,19 @@ async def _execute_session_command_once(
                             ),
                         }
                     else:
-                        eff_override_ws = (
-                            None if (is_uninitialized or is_expired) else override_ws_id
-                        )
+                        eff_override_ws = override_ws_id
+                        if is_uninitialized or is_expired:
+                            eff_override_ws = (
+                                await _default_dm_workspace_in_tx(
+                                    cur,
+                                    platform=cleaned_platform,
+                                    dalton_user_id=cleaned_uid,
+                                    home_workspace_id=home_ws_id,
+                                    conn=owned_conn,
+                                )
+                                if is_verified_dm
+                                else None
+                            )
                         deny_reason = None
                         ws_name = CHIEF_OF_STAFF_DISPLAY_NAME
                         if eff_override_ws is not None:
@@ -7972,10 +8039,11 @@ async def _execute_session_command_once(
                         override_bot_id,
                         active_bot_stop,
                         pending_interrupt,
-                        expired_switched_to_home,
+                        target_reset,
                         _,
                     ) = await _normalize_session_state_in_tx(
                         cur,
+                        conn=owned_conn,
                         platform=cleaned_platform,
                         scope_key=cleaned_scope,
                         dalton_user_id=cleaned_uid,
@@ -8022,7 +8090,7 @@ async def _execute_session_command_once(
                             override_bot_id=override_bot_id,
                             pending_interrupt=pending_interrupt,
                             db_now=db_now,
-                            advance_generation=expired_switched_to_home,
+                            advance_generation=target_reset,
                         )
                         thread_id: str | None = None
                         active_run_id: str | None = None
@@ -8038,7 +8106,7 @@ async def _execute_session_command_once(
                                 chat_address=cleaned_address,
                             )
                         else:
-                            if expired_switched_to_home:
+                            if target_reset:
                                 ext_id = format_external_thread_id(
                                     cleaned_platform,
                                     cleaned_scope,
@@ -8056,7 +8124,7 @@ async def _execute_session_command_once(
                                     generation,
                                     cleaned_chat_type,
                                 )
-                            if not expired_switched_to_home:
+                            if not target_reset:
                                 thread_id = await lookup_thread_by_external_id(
                                     cleaned_platform, ext_id, cleaned_uid
                                 )
@@ -8338,6 +8406,8 @@ async def get_channel_internal_state(
                 }
             if not weixin_cap_on:
                 settings_apps.pop("weixin", None)
+            # A save may only change the keys it was shown.
+            settings_apps.setdefault("default", {"workspace_id": None})
 
             # Accessible group chat bindings
             chat_bindings: list[dict[str, Any]] = []
@@ -20551,6 +20621,7 @@ async def consume_discord_context_menu_draft(
                             _,
                         ) = await _normalize_session_state_in_tx(
                             cur,
+                            conn=owned_conn,
                             platform="discord",
                             scope_key=target_scope_key,
                             dalton_user_id=dalton_user_id,

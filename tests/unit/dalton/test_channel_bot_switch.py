@@ -1825,3 +1825,91 @@ def test_discord_context_menu_follows_bot_session_target(
     assert inb_row["external_thread_id"] is None
     assert store.thread_watches[bot_tid]["platform"] == "discord"
     assert store.thread_watches[bot_tid]["scope_key"] == "dm:dc_alice"
+
+
+@pytest.mark.parametrize("platform", ["feishu", "discord"])
+def test_dm_starts_in_and_returns_to_the_default_workspace(
+    env: dict[str, Any], platform: str
+) -> None:
+    """The DM's own ``chats`` entry, else ``default``, is where a DM starts and where six
+    quiet hours return it; what the user picks holds until then, and a lost workspace is Home."""
+    store: BotChannelStore = env["store"]
+    client: TestClient = env["client"]
+    store.add_identity(user_id="u-alice", platform=platform, platform_user_id="p_alice")
+    home = get_home_workspace_id("u-alice")
+    review = store.add_workspace(user_id="u-alice", name="Review")
+    other = store.add_workspace(user_id="u-alice", name="Other")
+    _, bot_tid = store.add_bot(user_id="u-alice", name="Orange", handle="orange")
+    address = f"{platform}:@me"
+    n = 0
+
+    def settings(default: str | None, **chats: str | None) -> None:
+        store.user_settings["u-alice"] = {
+            "user_id": "u-alice",
+            "version": "v1",
+            "apps": {
+                "default": {"workspace_id": default},
+                platform: {"chats": {address: {"workspace_id": ws} for ws in chats.values()}},
+            },
+        }
+
+    def post(path: str, scope: str, **body: Any) -> dict[str, Any]:
+        nonlocal n
+        n += 1
+        return client.post(
+            f"/api/v1/dalton/channels/internal/{path}",
+            headers=env["headers"],
+            json={
+                "platform": platform,
+                "platform_user_id": "p_alice",
+                "chat_type": "dm",
+                "chat_address": address,
+                "message_id": f"m{n}",
+                scope: "dm:p_alice",
+                "raw_payload": {"chat_id": "dm_channel_alice"},
+                **({"chat_id": "dm_channel_alice"} if scope == "scope_key" else {}),
+                **body,
+            },
+        ).json()
+
+    def say() -> dict[str, Any]:
+        return post("inbound/register-and-resolve", "thread_scope_key")
+
+    def command(cmd: str, **body: Any) -> dict[str, Any]:
+        return post("session/command", "scope_key", cmd=cmd, **body)
+
+    def quiet() -> None:
+        store.current_time += timedelta(hours=6, minutes=1)
+        store.gateway_lease["expires_at"] = store.current_time + timedelta(hours=1)
+
+    settings(None, dm=review)
+    first = say()
+    assert first["workspace_id"] == review
+    quiet()
+    assert say()["external_thread_id"] == first["external_thread_id"]
+
+    assert command("workspace_switch", target_kind="home")["is_home"] is True
+    assert say()["workspace_id"] == home
+    assert command("new")["workspace_id"] == home
+    quiet()
+    assert command("workspace_list", message_id=None, is_internal_query=True)[
+        "current_workspace_id"
+    ] == review
+    assert command("new")["workspace_id"] == review
+
+    assert command("bot_switch", bot_handle="orange")["ok"] is True
+    quiet()
+    assert say()["thread_id"] == bot_tid
+    assert command("workspace_switch", workspace_id=other)["workspace_id"] == other
+    quiet()
+    settings(other, dm=None)
+    assert say()["workspace_id"] == home
+
+    settings(other)
+    assert say()["workspace_id"] == home
+    quiet()
+    assert say()["workspace_id"] == other
+
+    del store.workspaces[other]
+    quiet()
+    assert say()["workspace_id"] == home

@@ -1805,10 +1805,10 @@ async def test_ch1_dm_default_home_switch_new_main_ambiguous_and_real_permission
         is_group=False,
     )
 
-    # Set default notification workspace to ws_a1; DM conversation still starts in Chief of Staff (Home)
+    # No default workspace set: the DM starts in Chief of Staff (Home)
     await cg_db.update_user_channel_settings(
         user_id=user_a,
-        settings={"default": {"workspace_id": ws_a1}},
+        settings={"default": {"workspace_id": None}},
     )
     home_ws_a = cg_db.get_home_workspace_id(user_a)
 
@@ -4468,8 +4468,7 @@ async def _seed_real_http_e2e_fixture(
         is_group=False,
     )
 
-    # Configure both default notification workspace and group notification binding to `ws_a1`;
-    # conversations must still default to Chief of Staff (Home)!
+    # A group's binding is for notifications: conversations in it still start in Home.
     member_message_id = f"{prefix}_group_membership"
     await cg_db.register_and_resolve_inbound(
         platform="feishu",
@@ -4485,7 +4484,7 @@ async def _seed_real_http_e2e_fixture(
     await cg_db.update_user_channel_settings(
         user_id=user_a,
         settings={
-            "default": {"workspace_id": ws_a1},
+            "default": {"workspace_id": None},
             "feishu": {
                 "preferred": "feishu:@me",
                 "automation_output": {},
@@ -6393,6 +6392,42 @@ async def test_weixin_settings_sender_lock_order_and_command_context_real_pg(
 
 
 @pytest.mark.asyncio
+async def test_first_dm_after_linking_starts_in_the_default_workspace_real_pg(
+    db_env: dict[str, Any],
+) -> None:
+    """Linking writes a session row of its own; the first message still goes to the default."""
+    user_a, ws_a1 = db_env["user_a"], db_env["ws_a1"]
+    ou = f"{db_env['prefix']}_ou_first"
+    await _seed_user_roles(db_env["pool"], {user_a: "internal"})
+    code = await cg_db.create_bind_code(user_id=user_a, platform="feishu")
+    await cg_db.consume_bind_code_or_unbind(
+        action="bind", platform="feishu", platform_user_id=ou, code=code["code"], is_group=False
+    )
+    state = await cg_db.get_channel_internal_state(user_id=user_a)
+    settings = state["settings"]["apps"]
+    assert settings["default"] == {"workspace_id": None}
+    await cg_db.update_user_channel_settings(
+        user_id=user_a,
+        version=state["settings"]["version"],
+        settings={**settings, "default": {"workspace_id": ws_a1}},
+    )
+    first, second = [
+        await cg_db.register_and_resolve_inbound(
+            platform="feishu",
+            platform_user_id=ou,
+            chat_type="dm",
+            chat_address="feishu:@me",
+            thread_scope_key=f"dm:{ou}",
+            message_id=f"{db_env['prefix']}_first_{n}",
+            raw_payload={"chat_id": f"{db_env['prefix']}_oc"},
+        )
+        for n in range(2)
+    ]
+    assert first["workspace_id"] == second["workspace_id"] == ws_a1
+    assert first["external_thread_id"] == second["external_thread_id"]
+
+
+@pytest.mark.asyncio
 async def test_weixin_dm_talks_to_the_chosen_bot_real_pg(
     db_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6489,7 +6524,7 @@ async def test_weixin_dm_talks_to_the_chosen_bot_real_pg(
                 thread_scope_key=f"dm:{wx_a}",
                 message_id=f"{ilink_bot}:say-{n}",
                 weixin_context_token=f"T-{n}",
-                raw_payload={"ilink_bot_id": ilink_bot, "seq": n},
+                raw_payload={"ilink_bot_id": ilink_bot, "seq": n, "chat_id": wx_a},
                 **account,
             )
 
@@ -6506,7 +6541,7 @@ async def test_weixin_dm_talks_to_the_chosen_bot_real_pg(
                 weixin_context_token=f"T-{n}",
                 weixin_context_source="protocol",
                 weixin_context_seq=n,
-                raw_payload={"ilink_bot_id": ilink_bot, "seq": n},
+                raw_payload={"ilink_bot_id": ilink_bot, "seq": n, "chat_id": wx_a},
                 **account,
                 **extra,
             )
@@ -6582,6 +6617,31 @@ async def test_weixin_dm_talks_to_the_chosen_bot_real_pg(
         assert (await command(7, "bot_switch", bot_handle=handle))["ok"] is True
         assert (await say(8))["thread_id"] == bot_tid
         assert await watch() == on_weixin
+
+        # The user's default workspace takes a WeChat DM back after six quiet hours; /main holds until then.
+        review = str(uuid4())
+        db_env["cleanup_workspace_ids"].append(review)
+        await fetch(
+            "INSERT INTO workspaces (workspace_id, user_id, name, status) VALUES (%s, %s, 'Review', 'running')",
+            review,
+            user_a,
+        )
+        await fetch(
+            "INSERT INTO dalton_channel_user_settings (user_id, version, apps) VALUES (%s, 'v1', %s::jsonb) "
+            "ON CONFLICT (user_id) DO UPDATE SET apps = EXCLUDED.apps",
+            user_a,
+            json.dumps({"weixin": {"chats": {"weixin:@me": {"workspace_id": review}}}}),
+        )
+        assert (await command(9, "workspace_switch", target_kind="home"))["ok"] is True
+        assert (await say(10))["workspace_id"] == home
+        await fetch(
+            "UPDATE dalton_channel_session_generations SET last_conversation_activity_at = NOW() - INTERVAL '7 hours' "
+            "WHERE platform = 'weixin' AND dalton_user_id = %s",
+            user_a,
+        )
+        assert (await say(11))["workspace_id"] == review
+        assert (await command(12, "new"))["workspace_id"] == review
+        assert (await command(13, "bot_switch", bot_handle=handle))["ok"] is True
         await wx_db.unbind_weixin_account(
             target_user_id=user_a,
             account_id=aid,

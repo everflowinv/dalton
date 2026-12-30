@@ -53,7 +53,7 @@ How messages on connected chat apps (Feishu, Discord, personal WeChat) route to 
 - Send `/stop` by itself to stop the active reply in that conversation.
 - Send slash commands as a single line.
 - While a reply is running, a follow-up message in the same conversation joins that thread.
-- When a workspace is selected, after 6 hours of inactivity the next message returns to Home in a new thread; a thread in Home continues.
+- After 6 hours of inactivity the next message returns to the default place in a new thread; a thread already there continues. The default is Home, or in a DM the workspace set for it in `.agents/user/channels/channels.json`. A selected Bot stays selected.
 - A result handed off to an Analyst returns to the conversation where the request started.
 - To start chatting, link your chat account first: generate a bind code in Settings → Messaging & Channels and send `/bind <CODE>` in a DM on Feishu or Discord (send `/unbind` to disconnect); scan the QR code in Settings → Messaging & Channels to link personal WeChat (send `/unbind` to disconnect).
 - In a group chat, each linked internal member has their own conversation.
