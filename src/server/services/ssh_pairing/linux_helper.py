@@ -12,6 +12,7 @@ from importlib.resources import files
 from src.config.cli import CLI_PACKAGE
 from src.config.product import get_product
 from src.config.ssh_release import helper_release
+from src.dalton.own_computer_names import is_renamed_product  # DALTON-HOOK(own-computers)
 from src.server.database.computer import get_computers_for_user
 from src.server.services.ssh_computers import ensure_client_key
 from src.server.services.ssh_pairing import state
@@ -64,7 +65,8 @@ def cli_command(token: str, base: str) -> str | None:
 
     None in a build whose CLI goes by another name, since npm's is not that one.
     """
-    if CLI_PACKAGE != "langalpha":
+    # DALTON-HOOK(own-computers): a renamed product does not hand out upstream's npm command
+    if CLI_PACKAGE != "langalpha" or is_renamed_product():
         return None
     return f"LANGALPHA_CODE={token} npx {CLI_PACKAGE}@latest connect --server {shlex.quote(base)}"
 

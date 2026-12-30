@@ -32,6 +32,7 @@ from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 # Past the cap the rest of a command's output is read and dropped, so the
 # command is never blocked writing.
 from harness.core.sandbox.runtime import OUTPUT_CAP
+from src.dalton.own_computer_names import FIND_NODE_SH  # DALTON-HOOK(own-computers)
 
 # The login shell parses only this line. Its quoted part holds no ' or \, which
 # every shell takes literally, and the script it evals arrives on stdin.
@@ -460,6 +461,7 @@ def env_file(env: Mapping[str, str], home: str, root: str, computer: str) -> str
         # Where the install leaves the font cache a Mac needs (see bootstrap).
         f'export MPLCONFIGDIR="{p.matplotlib}"',
         "unset __la_R __la_n",
+        FIND_NODE_SH.rstrip("\n"),  # DALTON-HOOK(own-computers): a Node outside the login's PATH
         bootstrap.package_sources(q(base), q(computer_dir(home, computer))),
         f"export LANGALPHA_DATA_TOKEN_FILE={q(SandboxLayout(root).mcp_tokens)}",
         # A client synced before the rename reads only the former name, and the

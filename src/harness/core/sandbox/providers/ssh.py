@@ -91,6 +91,7 @@ from harness.core.sandbox.runtime import (
     SandboxTransientError,
 )
 from src.config.product import get_product
+from src.dalton.own_computer_names import FIND_NODE_SH, command_line_name, own_computer_folder  # DALTON-HOOK(own-computers)
 from src.config.ssh_release import RuntimeChoice
 
 __all__ = [
@@ -193,7 +194,9 @@ if [ "$(id -u)" = 0 ]; then echo sudo=1
 elif e=$(LC_ALL=C sudo -n true </dev/null 2>&1 >/dev/null); then echo sudo=1
 else case "$e" in *tty*) echo sudo=tty ;; *) echo sudo=0 ;; esac; fi
 if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then echo fetch=1; fi
-echo "node=$(node -v 2>/dev/null)"
+"""
++ FIND_NODE_SH  # DALTON-HOOK(own-computers)
++ r"""echo "node=$(node -v 2>/dev/null)"
 tools="TOOLS"; [ "$(uname -s)" = Darwin ] && tools="DARWIN_TOOLS"
 m=""; for t in $tools; do command -v "$t" >/dev/null 2>&1 || m="$m $t"; done; echo "missing=${m# }"
 if [ "$(uname -s)" = Linux ] && is_musl; then echo libc=musl; fi
@@ -652,7 +655,7 @@ async def _one_off(target: SSHTarget, private_key: str) -> AsyncIterator[Link]:
 
 async def _probe_facts(link: Link, timeout: float) -> dict[str, str]:
     """Key=value facts from the probe script, or from ``uname`` without bash."""
-    result = await link.run(_PROBE_SCRIPT, timeout=timeout + 20)
+    result = await link.run(_probe_script(), timeout=timeout + 20)  # DALTON-HOOK(own-computers)
     facts: dict[str, str] = {}
     if result.exit_code == 0:
         for raw in result.stdout.decode(errors="replace").splitlines():
@@ -736,6 +739,10 @@ def read_machine(stdout: str) -> tuple[str, dict[str, Any]]:
     return _mac_model(facts.get("model", "")), machine_facts(facts)
 
 
+def _probe_script() -> str:  # DALTON-HOOK(own-computers): with the default folder's name
+    return f"root_name={own_computer_folder()}\n{_PROBE_SCRIPT}"
+
+
 def _node_problem(version: str) -> str | None:
     """Why the agent's `langalpha` CLI will not run here, if it will not.
     Not blocking: everything else on the computer works without it."""
@@ -744,7 +751,7 @@ def _node_problem(version: str) -> str | None:
         return None
     found = f"Node {version} is too old" if major.isdigit() else "Node is not installed"
     return (
-        f"{found} for the agent's langalpha command line; everything else "
+        f"{found} for the agent's {command_line_name()} command line; everything else "  # DALTON-HOOK(own-computers)
         f"works. Installing Node {_CLI_NODE_MAJOR} or newer turns it on."
     )
 

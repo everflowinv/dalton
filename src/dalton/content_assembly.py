@@ -311,6 +311,12 @@ _DALTON_DRIVE_DOC_NOTE = (
 )
 
 
+_DALTON_MAC_DOC_NOTE = (
+    "In this deployment the desktop app cannot add a Mac. The user turns on Remote Login "
+    "(System Settings, General, Sharing), then adds it in the web app with the SSH command.\n\n"
+)
+
+
 def _assemble_langalpha_doc_markdown(
     text: str, path_str: str, active_caps: frozenset[CapabilityId]
 ) -> str:
@@ -331,6 +337,19 @@ def _assemble_langalpha_doc_markdown(
         if CapabilityId.OWN_COMPUTERS in active_caps:
             return out
         return re.sub(r"(?m)^- \*\*The user's own machines\*\*:.*\n", "", out)
+
+    if path_str.endswith("langalpha-doc/references/machines.md"):
+        from src.dalton.own_computer_names import is_renamed_product, own_computer_folder
+
+        if is_renamed_product():
+            out = out.replace(r"\home\agent\langalpha", rf"\home\agent\{own_computer_folder()}")
+            out = out.replace(
+                "one command to run on the machine as the named account, `LANGALPHA_CODE=<code> "
+                "npx langalpha@latest connect --server <url>`, or a script where the machine has no Node.js.",
+                "one command to run on the machine as the named account.",
+            )
+        head, sep, tail = out.partition("\n\n")
+        return head + sep + _DALTON_MAC_DOC_NOTE + tail
 
     if path_str.endswith("langalpha-doc/references/plugins.md"):
         out = out.replace(

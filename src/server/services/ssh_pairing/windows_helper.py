@@ -14,6 +14,7 @@ import re
 from src.config import env
 from src.config.product import get_product
 from src.config.ssh_release import Artifact, helper_release, windows_release
+from src.dalton.own_computer_names import windows_workspaces_folder  # DALTON-HOOK(own-computers)
 from src.server.database.computer import get_computer
 from src.server.services.ssh_pairing import linux_helper, state
 from src.server.services.ssh_tunnel_reach import tunnel_of
@@ -80,6 +81,7 @@ async def render(pairing: state.PairingState) -> str:
         "ENVIRONMENT": environment_name(product),
         "DEPLOYMENT": deployment,
         "KEY": _key(deployment),
+        "WORKSPACES": windows_workspaces_folder((computer or {}).get("root_dir")),  # DALTON-HOOK(own-computers)
         "SERVER": pairing.base,
         "AMD_DIGEST": image.digest if (image := images["x86_64"]) else "",
         "ARM_DIGEST": image.digest if (image := images["aarch64"]) else "",

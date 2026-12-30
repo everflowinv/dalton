@@ -22,6 +22,8 @@ from harness.core.sandbox.providers.ssh_errors import (
 )
 from harness.core.sandbox.runtime import SandboxTransientError
 from src.config.product import get_product
+# DALTON-HOOK(own-computers): a renamed product has a default folder of its own
+from src.dalton.own_computer_names import own_computer_folder
 
 # A file, not ``.langalpha``: that is the runtime's folder in the home, and a
 # home holding it must not read as some computer's root.
@@ -36,7 +38,7 @@ _DEFAULT_ROOTS = 99
 def default_root_dirs(home: str) -> list[str]:
     """The folders a new computer on a login with *home* may be given, in
     the order they are offered."""
-    base = posixpath.join(home or "/", _DEFAULT_ROOT)
+    base = posixpath.join(home or "/", own_computer_folder())  # DALTON-HOOK(own-computers)
     return [base] + [f"{base}-{n}" for n in range(2, _DEFAULT_ROOTS + 1)]
 
 
@@ -49,7 +51,8 @@ def default_root_dirs(home: str) -> list[str]:
 DEFAULT_ROOT_MARKS_SH = (
     f'(c="$h/{bootstrap.STATE_DIR}/computers"; n=1\n'
     f'while [ "$n" -le {_DEFAULT_ROOTS} ]; do\n'
-    f'  r="$h"/{_DEFAULT_ROOT}; [ "$n" = 1 ] || r="$r-$n"\n'
+    f'  r="$h"/${{root_name:-{_DEFAULT_ROOT}}};'  # DALTON-HOOK(own-computers): the probe names it
+    ' [ "$n" = 1 ] || r="$r-$n"\n'
     f'  if [ -f "$r/{ROOT_MARKER}" ] && [ ! -L "$r" ]; then\n'
     f'    o=; {{ read -r o < "$r/{ROOT_MARKER}"; }} 2>/dev/null\n'
     '    [ -n "$o" ] && [ -d "$c/$o" ] && printf \'rootmark%s=%s\\n\' "$n" "$o"\n'

@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { isPlatformMode } from '@/config/hostMode';
 import { clientOs } from '@/lib/clientOs';
+import { memberCard, oneCardForOwnComputers } from '@/lib/dalton/ownComputerCards'; // DALTON-HOOK(own-computers)
 import { appOnPc, isDesktopShell } from '@/lib/desktop';
 import { useHereT } from '@/lib/hereT';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
@@ -173,11 +174,11 @@ function CreateComputerDialog({
   let thisMacCard: ThisMacCard | null = null;
   if (thisMac.offered) {
     if (thisMac.added !== undefined) thisMacCard = thisMac.added ? 'added' : 'offered';
-  } else if (serverTakesRemoteControl(providerData)) {
+  } else if (!oneCardForOwnComputers() /* DALTON-HOOK(own-computers) */ && serverTakesRemoteControl(providerData)) {
     if (clientOs() === 'mac' && !isDesktopShell()) thisMacCard = 'needsApp';
   }
   // The desktop app on a PC adds it itself; a browser there, or an app too old to, gives the command.
-  const pcCommandCard = !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
+  const pcCommandCard = !oneCardForOwnComputers() /* DALTON-HOOK(own-computers) */ && !thisMacCard && !thisMac.offered && clientOs() === 'windows' && serverTakesWindows(providerData);
 
   const source = sourceOf(picked, providers, thisMacCard, pcCommandCard, gate);
   const hosted = typeof source === 'object' ? source.hosted : null;
@@ -298,7 +299,9 @@ function CreateComputerDialog({
       ...(serverTakesWindows(providerData) ? { description: t('computers:computer.ssh.anyMachine') } : {}),
       note: t('computer.ssh.previewLabel', 'Preview'),
     } : o,
-  );
+  ).map((o) => memberCard(t, o, { // DALTON-HOOK(own-computers)
+    besideThisComputer: thisMacCard !== null, takesWindows: serverTakesWindows(providerData),
+  }));
   const options: RadioCardOption<string>[] = [
     ...providerCards.filter((o) => providerManagesSpec(o.value)),
     ...(thisMacCard ? [thisMacOption(t, thisMacCard, gate)] : []),

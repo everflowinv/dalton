@@ -21,7 +21,7 @@ from harness.core.mcp_sanitize import (
     wrapper_name,
 )
 from harness.core.mcp_schema import MCPToolInfo, base_annotation, prompt_parameters
-from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLayout
+from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SANDBOX_ROOTS, SandboxLayout, WorkspaceLayout  # DALTON-HOOK(own-computers)
 
 logger = structlog.get_logger(__name__)
 
@@ -62,6 +62,8 @@ def workspace_path_vars(
         # Transcripts and the computer's thread index exist only for a
         # workspace with its own folder beside its siblings.
         "workspace_folder": bool(layout.dir_name),
+        # DALTON-HOOK(own-computers): the live root, since ``root`` can be the deployment's default
+        "own_computer": layout.root not in SANDBOX_ROOTS,
         "legacy_layout": legacy_layout,
         "legacy_root": root,
         "legacy_tools_docs": LEGACY_ROOT_TOOLS_DIR + "/docs",

@@ -1,0 +1,7 @@
+{# How to open what the file tools and links do not reach #}
+{% if own_computer | default(false) and not reads_only | default(false) and (code_enabled | default(true) or bash_enabled | default(true)) %}
+
+This is the user's own computer. Code and commands can open files anywhere on it, but the file tools open only `{{ computer_root }}/` and `/tmp`, and links in your replies only `{{ computer_root }}/`. For a file they do not reach, such as one on the Desktop, first copy it into a task directory and use the copy; leave the original as it is.
+
+The user can open this workspace's folder directly. When they ask where a file is, give its full path; on a Windows PC, `wslpath -w <path>` prints the one File Explorer opens.
+{% endif %}

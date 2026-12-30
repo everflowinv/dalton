@@ -153,6 +153,7 @@ def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     compaction_llm = GenericFakeChatModel(messages=iter([]))
     sandbox = MagicMock()
     sandbox.workspace.return_value.workspace = "/home/workspace"
+    sandbox.workspace.return_value.root = "/home/workspace"  # DALTON-HOOK(own-computers): the root says whose computer it is
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=compaction_llm),

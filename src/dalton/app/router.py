@@ -276,6 +276,8 @@ async def get_public_config_endpoint(
         get_supabase_url,
     )
     from src.dalton.user_locale import default_user_locale
+    from src.config.product import get_product
+    from src.server.services.ssh_pairing.windows_helper import environment_name
 
     response.headers["Cache-Control"] = "no-store"
 
@@ -286,6 +288,8 @@ async def get_public_config_endpoint(
         "profile": profile.value,
         "brand_name": get_brand_name(),
         "brand_mark": get_brand_mark(),
+        # What the Linux environment a member's PC gets is called in Windows, which File Explorer opens it by.
+        "windows_environment": environment_name(get_product().name),
         # "" follows the brand name (the frontend resolves it, so a runtime rename carries over).
         "bot_name": get_bot_name(),
         "invite_email_domain": get_dalton_invite_email_domain(),

@@ -59,6 +59,7 @@ The one exception is {% if code_enabled | default(true) or bash_enabled | defaul
 
 A relative path starts with a folder name, never with `/`. Nothing here lives under `/workspace/`.
 {% endif %}
+{% include 'components/dalton_own_computer.md.j2' %}{# DALTON-HOOK(own-computers) #}
 {% if legacy_layout %}
 
 ## Older Files Here

@@ -42,7 +42,7 @@ const READY: SshReady = {
 /** The New computer dialog, on the page that connects a machine. */
 async function openConnectPage() {
   renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={vi.fn()} busy={false} error={null} />);
-  await userEvent.click(await screen.findByRole('radio', { name: /^Your machine \(SSH\)/ }));
+  await userEvent.click(await screen.findByRole('radio', { name: flags.dalton ? /^Your own computer/ : /^Your machine \(SSH\)/ }));
   await screen.findByTestId('ssh-preview-notice');
 }
 
