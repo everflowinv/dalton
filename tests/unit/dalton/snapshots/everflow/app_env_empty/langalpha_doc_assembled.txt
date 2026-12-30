@@ -492,6 +492,8 @@ A tool result over about 160,000 characters is saved to `.agents/large_tool_resu
 --- FILE: langalpha-doc/references/machines.md ---
 # The User's Own Machines
 
+In this deployment the desktop app cannot add a Mac. The user turns on Remote Login (System Settings, General, Sharing), then adds it in the web app with the SSH command.
+
 A computer the user brings is one of four kinds, told apart by the `ssh` object (`os` is `uname -s`) in `la computers list --json`:
 
 | `ssh` | Kind | How it connects |

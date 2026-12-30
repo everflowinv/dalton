@@ -23,7 +23,7 @@ import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
-import { OwnComputerNoticeSlot } from '@/lib/dalton/OwnComputerNoticeSlot'; // DALTON-HOOK(own-computers)
+import { ComputerProblemSlot, MacCommandHintSlot, OwnComputerNoticeSlot, startsWithMacCommand } from '@/lib/dalton/OwnComputerNoticeSlot'; // DALTON-HOOK(own-computers)
 import type { SshTarget } from '@/types/api';
 
 import { apiErrorStatus } from '@/api/errors';
@@ -154,7 +154,7 @@ function ProblemList({ problems, style }: { problems: string[]; style?: CSSPrope
   if (problems.length === 0) return null;
   return (
     <ul className="list-disc pl-4" style={style}>
-      {problems.map((p) => <li key={p}>{p}</li>)}
+      {problems.map((p) => <li key={p}><ComputerProblemSlot text={p} /></li>)} {/* DALTON-HOOK(own-computers) */}
     </ul>
   );
 }
@@ -268,7 +268,9 @@ function PairingView({
   const oneCommand = !reconnecting || helper ? pairing.installer : null;
   // Null shows no command until the user picks: each carries the private link's credential.
   const method = only === 'windows' ? 'helper' : !offerLinux ? 'ssh'
-    : pairing.method ?? (oneCommand ? 'helper' : pairing.packageCode ? null : 'ssh');
+    : pairing.method
+      // DALTON-HOOK(own-computers): the helper's command refuses a Mac, so one starts on the SSH command
+      ?? (oneCommand ? (!reconnecting && startsWithMacCommand() ? 'ssh' : 'helper') : pairing.packageCode ? null : 'ssh');
   const failed = status?.status === 'failed' && !pairing.expired ? status : null;
   const byHelper = helper || method === 'helper';
   const failure: SshFailure | null = failed?.error
@@ -360,6 +362,8 @@ function PairingView({
         </>
       )}
 
+      {/* DALTON-HOOK(own-computers): which command a Mac takes */}
+      {oneCommand && !reconnecting && only !== 'windows' && <MacCommandHintSlot method={method} />}
       {!reconnecting && <AgentAccess />}
 
       {/* Mounted throughout so each change of state is announced. */}
@@ -399,7 +403,8 @@ function PairingView({
           </LinkButton>
         )}
         {oneCommand && !reconnecting && only !== 'windows' && (
-          <LinkButton onClick={() => switchMethod(method === 'ssh' ? null : 'ssh')} disabled={busy}>
+          /* DALTON-HOOK(own-computers): names the helper, since null opens on SSH again on a Mac */
+          <LinkButton onClick={() => switchMethod(method === 'ssh' ? 'helper' : 'ssh')} disabled={busy}>
             {t(method === 'ssh' ? 'computer.ssh.addLinux' : 'computer.ssh.useSshServer')}
           </LinkButton>
         )}

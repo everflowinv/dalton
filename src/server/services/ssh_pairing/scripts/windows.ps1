@@ -4,6 +4,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $environment = ENVIRONMENT
+$workspaces = WORKSPACES # DALTON-HOOK(own-computers)
 $reconnecting = RECONNECTING
 # include windows_common.ps1
 $saved = @{ WSL_UTF8 = $env:WSL_UTF8; WSLENV = $env:WSLENV; LANGALPHA_RUN = $env:LANGALPHA_RUN }
@@ -147,7 +148,8 @@ function Register-Programs($own) {
   $name = $title; $n = 1
   while (Test-Path -LiteralPath "$menu\$name.lnk") { $n++; $name = "$title $n" }
   $links = @(, @("$menu\$name.lnk", $powershell, "$run `"$folder\fix.ps1`""))
-  if ($own) { $links += , @("$menu\$($own.Name) workspaces.lnk", "\\wsl$\$($own.Name)\home\agent\langalpha", '') }
+  # DALTON-HOOK(own-computers)
+  if ($own) { $links += , @("$menu\$($own.Name) workspaces.lnk", "\\wsl$\$($own.Name)\home\agent\$workspaces", '') }
   Set-Content -LiteralPath "$folder\shortcut" ($links | ForEach-Object { $_[0] }) -Encoding UTF8
   $shell = New-Object -ComObject WScript.Shell
   foreach ($made in $links) {

@@ -167,6 +167,7 @@ web/src/pages/Automations/__tests__/Automations.recycle.test.tsx
 web/src/pages/Automations/__tests__/Automations.companyTier.test.tsx
 
 src/harness/agent/prompts/templates/components/dalton_deliverable.md.j2
+src/harness/agent/prompts/templates/components/dalton_own_computer.md.j2
 tests/unit/harness/agent/prompts/test_prompt_compaction.py
 
 # P7: display filter for harness thinking markers leaked into assistant text.

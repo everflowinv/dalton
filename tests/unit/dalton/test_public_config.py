@@ -12,6 +12,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.config import settings as app_settings
+from src.config.product import get_product
+from src.server.services.ssh_pairing.windows_helper import environment_name
 from src.dalton import settings as dalton_settings_mod
 from src.dalton.app import dalton_router
 from src.dalton.deployment_credentials.catalog import BRAND_NAME_KEY, get_field_spec
@@ -84,6 +86,7 @@ class TestPublicConfigEndpoint:
             "profile": "core",
             "brand_name": "Acme Research",
             "brand_mark": "langalpha",
+            "windows_environment": environment_name(get_product().name),
             "bot_name": "",
             "invite_email_domain": "acme.internal",
             "default_user_locale": "",
@@ -117,6 +120,7 @@ class TestPublicConfigEndpoint:
             "profile": "everflow",
             "brand_name": "Everflow",
             "brand_mark": "everflow",
+            "windows_environment": environment_name(get_product().name),
             "bot_name": "Dalton",
             "invite_email_domain": "team.dalton.local",
             "default_user_locale": "zh-CN",
@@ -151,6 +155,7 @@ class TestPublicConfigEndpoint:
             "profile": "core",
             "brand_name": "Dalton",
             "brand_mark": "langalpha",
+            "windows_environment": environment_name(get_product().name),
             "bot_name": "",
             "invite_email_domain": "team.dalton.local",
             "default_user_locale": "",
@@ -385,6 +390,7 @@ class TestPublicConfigEndpoint:
             "profile": "everflow",
             "brand_name": "Everflow",
             "brand_mark": "everflow",
+            "windows_environment": environment_name(get_product().name),
             "bot_name": "Dalton",
             "invite_email_domain": "team.dalton.local",
             "default_user_locale": "zh-CN",

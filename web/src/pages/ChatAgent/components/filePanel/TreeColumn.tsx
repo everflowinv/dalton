@@ -73,6 +73,8 @@ export interface TreeColumnProps {
   filesRestoreIncomplete: boolean;
   /** Set when the listing was cut (the folder holds more files than one listing brings back): the number of files it did bring. */
   truncatedAt: number | null;
+  // DALTON-HOOK(own-computers): where the files are on the member's own computer, under the listing
+  folder?: React.ReactNode;
 
   /** Under a narrow panel the column floats over the viewer instead of beside it. */
   overlay: boolean;
@@ -483,6 +485,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
             {t('filePanel:listingTruncated', { count: props.truncatedAt })}
           </p>
         )}
+        {props.folder /* DALTON-HOOK(own-computers) */}
        </div>
       </motion.aside>
     </>

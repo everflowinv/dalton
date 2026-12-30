@@ -85,6 +85,7 @@ import { useBrowserView } from './filePanel/useBrowserView';
 import { useBrowserGone, useBrowserHere } from '../hooks/useBrowserHere';
 import type { BrowserViewSession } from './filePanel/browserStream';
 import { useComputer } from '../hooks/useComputers';
+import { WorkspaceFolderSlot } from '@/lib/dalton/OwnComputerNoticeSlot'; // DALTON-HOOK(own-computers)
 import { usePreviews } from './filePanel/usePreviews';
 import { usePanelTarget } from './filePanel/usePanelTarget';
 import { useCommentUi } from './viewers/html/comments/useCommentUi';
@@ -1304,6 +1305,7 @@ function WorkspacePanel({
           {treeShown && (
             <TreeColumn
               key="tree"
+              folder={<WorkspaceFolderSlot computer={computer} dirName={wsData?.dir_name} />} // DALTON-HOOK(own-computers)
               filter={filter}
               selection={selection}
               backup={backup}

@@ -76,7 +76,7 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 // Off the chat page's first load, since it carries the SSH setup. Preloadable,
 // so the panel fetches it as it opens and New computer renders at once rather
 // than suspending on its first open.
-const CreateComputerDialog = lazyWithMotion(withCopy(() => import('./CreateComputerDialog'), ['plugins']));
+const CreateComputerDialog = lazyWithMotion(withCopy(() => import('./CreateComputerDialog'), ['plugins', 'dalton'])); // DALTON-HOOK(own-computers)
 // Off it for the same reason: it pairs a machine as New computer does.
 const ReconnectDialog = lazyWithMotion(() => import('./ReconnectDialog'));
 

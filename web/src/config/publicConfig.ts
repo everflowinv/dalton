@@ -7,6 +7,8 @@ export interface DaltonPublicConfig {
   profile?: PublicProfile;
   brand_name?: string;
   brand_mark?: PublicBrandMark;
+  /** What the Linux environment a member's PC gets is called in Windows. */
+  windows_environment?: string;
   /** The chat bot's name in UI copy; `''` follows the brand name. */
   bot_name?: string;
   invite_email_domain?: string;
@@ -270,6 +272,9 @@ function parsePublicConfig(raw: unknown): DaltonPublicConfig {
   if (brandMark === 'langalpha' || brandMark === 'everflow') {
     out.brand_mark = brandMark;
   }
+
+  const windowsEnvironment = readStr(data.windows_environment);
+  if (windowsEnvironment) out.windows_environment = windowsEnvironment;
 
   if (typeof data.bot_name === 'string') out.bot_name = data.bot_name.trim();
 
