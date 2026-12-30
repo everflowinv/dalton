@@ -568,6 +568,19 @@ def test_general_profile_withholds_finance_skills_and_market_data_off_drops_pric
     with parts.scope(installed_all, ceiling=None):
         reg_default, withheld_default = turn_skill_registry(cfg, None, reach=None, connected=None)
 
+    # Workspace settings' finance button names exactly what a general bot goes without.
+    from harness.agent.subagents.ceiling import left_out_bundles
+    from src.dalton.bot_profiles import finance_components
+
+    named = finance_components()
+    assert set(named["skills"]) & set(reg_default) == set(reg_default) - set(reg_general)
+    with parts.scope(runtime_only, ceiling=None):
+        assert set(named["connectors"]) == plugins.bundle_servers(left_out_bundles())
+        assert finance_components() == named
+    assert {"price_data", "yf_price", "dalton_dev_ecosystem"} <= set(named["connectors"])
+    assert "scrape" not in named["connectors"]
+    assert "xlsx" not in named["skills"]
+
     for sk in platform_skills:
         assert sk not in withheld_general, sk
     assert "dalton-conventions" in withheld_general

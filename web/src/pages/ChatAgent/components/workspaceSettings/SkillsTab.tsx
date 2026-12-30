@@ -34,6 +34,7 @@ import { runBulk } from '@/pages/Plugins/utils/bulkRun';
 import { detailHref } from '@/pages/Plugins/utils/detailParam';
 import { skillScope, skillScopeParam, skillSections } from '@/pages/Plugins/utils/provenance';
 import { formatApiErrorDetail, setWorkspaceSkillEnabled, type SkillInfo } from '../../utils/api';
+import { useFinanceComponents } from '@/lib/dalton/financeComponents'; // DALTON-HOOK(finance-toggle)
 import { SettingList, type SettingItem } from './SettingList';
 import { TabToolbar } from './TabToolbar';
 
@@ -63,6 +64,7 @@ export function SkillsTab({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
+  const finance = useFinanceComponents(); // DALTON-HOOK(finance-toggle)
   const { data: skills, isLoading, error, refetch } = useSkills({ workspaceId, includeDisabled: true });
   const { data: pluginData } = usePlugins();
   const uploadMutation = useUploadWorkspaceSkill(workspaceId);
@@ -118,6 +120,7 @@ export function SkillsTab({
       enabled: skill.enabled,
       // A shadowed skill's switch would reach the organization's instead.
       locked: lockedByAccount || shadowed,
+      finance: finance.isSkill(skill), // DALTON-HOOK(finance-toggle)
       onOpen: () => {
         onClose();
         // By its scope: an organization's skill and the user's own may share a name.

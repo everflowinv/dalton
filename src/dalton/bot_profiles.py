@@ -89,6 +89,25 @@ def extra_left_out_bundles(left: Iterable[Any]) -> tuple[str, ...]:
     return tuple(out)
 
 
+def finance_components() -> dict[str, list[str]]:
+    """The shipped connectors and skills a turn without the finance profile goes without.
+
+    Read from the same declarations: the finance part's bundles and skills, and
+    the ``profile_scope`` of Dalton's own plugins and skills.
+    """
+    from harness.agent.middleware.skills.dalton_registry import DALTON_SKILL_PROFILE_SCOPES
+    from harness.agent.middleware.skills.registry import part_skills
+    from harness.agent.parts import process_parts
+    from harness.config.plugins import bundle_servers, bundle_skills
+
+    parts = tuple(part for part in process_parts()[0] if part.name == "finance")
+    bundles = {name for part in parts if part.bundles is not None for name in part.bundles()}
+    bundles.update(extra_left_out_bundles(parts))
+    skills = {*bundle_skills(bundles), *part_skills(parts)}
+    skills.update(name for name, scope in DALTON_SKILL_PROFILE_SCOPES.items() if scope == "finance")
+    return {"connectors": sorted(bundle_servers(bundles)), "skills": sorted(skills)}
+
+
 def read_subagent_profile_scope(
     loaded: Mapping[str, Any],
     fields: dict[str, Any],

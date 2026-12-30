@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { EnabledToggle, ListEmpty } from '@/components/mcp/McpPrimitives';
 import { GroupToggle } from './GroupToggle';
+import { FinanceToggle } from '@/lib/dalton/FinanceToggle'; // DALTON-HOOK(finance-toggle)
 
 /**
  * What a workspace uses, grouped by where it came from: the list both tabs of
@@ -19,6 +20,8 @@ export interface SettingItem {
   enabled: boolean;
   /** Off for the whole account, or not this workspace's to switch. */
   locked: boolean;
+  // DALTON-HOOK(finance-toggle): one of the finance connectors or skills that ship with the app
+  finance?: boolean;
   /** Opens its own page on Plugins; absent where it has none. */
   onOpen?: () => void;
   tags?: ReactNode;
@@ -88,6 +91,8 @@ export function SettingList({
 
   return (
     <div>
+      {/* DALTON-HOOK(finance-toggle): one button for the finance rows of every group */}
+      {!find && <FinanceToggle items={groups.flatMap((group) => group.items)} asked={asked} onSet={set} />}
       {shown.map((group) => (
         <Group
           key={group.key}

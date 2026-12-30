@@ -49,6 +49,7 @@ import { isOauthBroken } from '../mcp/oauthState';
 import { useMcpServerList } from '../mcp/useMcpServerList';
 import { connectorGroups } from './connectorGroups';
 import { useTeamConnectorSettings } from '@/lib/dalton/teamConnectorSettings'; // DALTON-HOOK(team-connectors)
+import { useFinanceComponents } from '@/lib/dalton/financeComponents'; // DALTON-HOOK(finance-toggle)
 import { SettingList, type SettingItem } from './SettingList';
 import { TabToolbar } from './TabToolbar';
 
@@ -81,6 +82,7 @@ export function ConnectorsTab({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
+  const finance = useFinanceComponents(); // DALTON-HOOK(finance-toggle)
 
   const { data, isLoading, error, refetch } = useWorkspaceMcpServers(workspaceId);
   const addMutation = useAddWorkspaceMcpServer(workspaceId);
@@ -220,6 +222,7 @@ export function ConnectorsTab({
       description: server.description,
       enabled: server.enabled,
       locked,
+      finance: finance.isConnector(server), // DALTON-HOOK(finance-toggle)
       onOpen:
         server.origin === 'org'
           ? undefined

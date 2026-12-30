@@ -1172,6 +1172,8 @@ class TestDaltonRoutesRegistrationGate:
         assert body["brand_name"] == "Dalton"
         assert body["brand"] == {"name": "Dalton"}
         assert body["fingerprint"] == capabilities_fingerprint()
+        assert "dalton-conventions" in body["finance_components"]["skills"]
+        assert "dalton-language" not in body["finance_components"]["skills"]
 
         monkeypatch.setenv("BRAND_NAME", "Acme Research")
         resp_brand = client.get("/api/v1/dalton/capabilities")
