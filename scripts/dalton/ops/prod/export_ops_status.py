@@ -55,6 +55,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -77,6 +78,13 @@ DEFAULT_PG_BASEBACKUP_FULL_MAX_AGE_HOURS = 8 * 24.0
 DEFAULT_PG_BASEBACKUP_WEEKLY_FULL_EXEMPT_HOURS = 26.0
 DEFAULT_PG_BASEBACKUP_WEEKLY_FULL_INCR_GRACE_HOURS = 62.0
 DEFAULT_PG_BASEBACKUP_ALERT_COOLDOWN_SECONDS = 6 * 3600
+DEFAULT_DISK_ALERT_COOLDOWN_SECONDS = 24 * 3600
+# Free space below which an administrator is told, in GiB. The data disk (database, files and
+# containers) gains about 10 GiB on a busy day, so 100 leaves over a week to act.
+DATA_DISK_MIN_FREE_GIB = 100
+EXTERNAL_DISK_MIN_FREE_GIB = 100
+INTERNAL_DISK_MIN_FREE_GIB = 15
+DATA_DISK_PROBE = ("dalton-langalpha-postgres-1", "/var/lib/postgresql")
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8962"
 DEFAULT_GATEWAY_ALERT_TIMEOUT_SECONDS = 30.0  # Matches Feishu DEFAULT_FEISHU_HTTP_TIMEOUT_MS (30s)
 REDIS_DIAG_P2_RECOVERED_THRESHOLD = 5
@@ -1376,6 +1384,99 @@ def _normalize_gateway_base_url(raw: str) -> str:
     return cleaned
 
 
+def read_disk_space() -> list[dict[str, Any]]:
+    """Free space of the disks production writes to; a disk that cannot be read is left out.
+
+    A full data disk does not show on the Mac: it is a virtual disk inside Docker, so it is read
+    from a container on it.
+    """
+    home = Path.home()
+    # Follows the link to the volume the virtual disk's file is on.
+    vm_dir = (home / ".colima").resolve()
+    paths = [("Mac 内置硬盘", home, INTERNAL_DISK_MIN_FREE_GIB)]
+    try:
+        if vm_dir.stat().st_dev != home.stat().st_dev:
+            paths.append(("外置硬盘", vm_dir, EXTERNAL_DISK_MIN_FREE_GIB))
+    except OSError:
+        pass
+    disks: list[dict[str, Any]] = []
+    for name, path, min_free in paths:
+        try:
+            usage = shutil.disk_usage(path)
+        except OSError:
+            continue
+        disks.append({"name": name, "free": usage.free, "total": usage.total, "min_free_gib": min_free})
+
+    container, mount = DATA_DISK_PROBE
+    try:
+        out = subprocess.run(
+            ["docker", "exec", container, "df", "-Pk", mount],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout
+        fields = out.strip().splitlines()[-1].split()
+        total, free = int(fields[1]) * 1024, int(fields[3]) * 1024
+    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+        return disks
+    disks.append(
+        {"name": "服务器数据盘", "free": free, "total": total, "min_free_gib": DATA_DISK_MIN_FREE_GIB}
+    )
+    return disks
+
+
+def dispatch_disk_space_alert(
+    disks: list[dict[str, Any]],
+    *,
+    state_file: Path,
+    gateway_url: str = "",
+    service_token: str = "",
+    gateway_env_file: Path | None = None,
+    now: datetime | None = None,
+    sender: Callable[[str, str], tuple[bool, int | None, str | None]] | None = None,
+) -> str | None:
+    """Tell the administrators which disks are low: at once for a disk newly low, then daily.
+
+    ``state_file`` keeps when each low disk was last told. Returns the text sent, or None.
+    A send that fails is tried again at the next run.
+    """
+    now_ts = (now or datetime.now(UTC)).timestamp()
+    try:
+        told = {str(k): float(v) for k, v in json.loads(state_file.read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        told = {}
+
+    low = {d["name"]: d for d in disks if d["free"] < d["min_free_gib"] * 1024**3}
+    # A disk that could not be read this time keeps its entry, so it is not announced again.
+    recovered = {d["name"] for d in disks} - low.keys()
+    if recovered & told.keys():
+        told = {name: ts for name, ts in told.items() if name not in recovered}
+        write_ops_status_atomic(state_file, told)
+
+    due = [d for name, d in low.items() if now_ts - told.get(name, 0.0) >= DEFAULT_DISK_ALERT_COOLDOWN_SECONDS]
+    if not due:
+        return None
+
+    detail = "硬盘空间不足，写满后对话和数据库会出错，请清理或扩容：" + "；".join(
+        f"{d['name']}剩 {d['free'] / 1024**3:.0f} GB（共 {d['total'] / 1024**3:.0f} GB）" for d in due
+    )
+    if sender is not None:
+        ok, _, error = sender("host_monitor_alert", detail)
+    else:
+        url, token = resolve_ops_alert_transport(
+            gateway_url=gateway_url, service_token=service_token, gateway_env_file=gateway_env_file
+        )
+        ok, _, error = post_gateway_ops_alert(
+            "host_monitor_alert", detail, gateway_url=url, service_token=token
+        )
+    if not ok:
+        logger.warning("[export_ops_status] disk space alert not sent: %s", error)
+        return None
+    write_ops_status_atomic(state_file, {**told, **{d["name"]: now_ts for d in due}})
+    return detail
+
+
 def resolve_ops_alert_transport(
     *,
     gateway_url: str = "",
@@ -1764,6 +1865,7 @@ def resolve_default_paths() -> dict[str, Path]:
                 str(repo_root / "var" / "dalton" / "ops" / "redis_diag_alert_state.json"),
             )
         ).expanduser(),
+        "disk_alert_state": repo_root / "var" / "dalton" / "ops" / "disk_alert_state.json",
         "gateway_env_file": Path(
             os.environ.get(
                 "DALTON_CHANNEL_GATEWAY_ENV_FILE",
@@ -1794,6 +1896,7 @@ def export_once(
     pg_basebackup_dir: Path | None = None,
     pg_basebackup_plist_file: Path | None = None,
     pg_basebackup_alert_state_file: Path | None = None,
+    disk_alert_state_file: Path | None = None,
 ) -> dict[str, Any]:
     """Collect host ops job states and write ``ops_jobs_status.json`` atomically."""
     jobs = collect_ops_jobs(
@@ -1860,6 +1963,20 @@ def export_once(
         redis_diagnostics=redis_diag_summary,
     )
     write_ops_status_atomic(output_path, payload)
+    # After the status file is written, so a slow Docker never makes it stale.
+    if disk_alert_state_file is not None:
+        try:
+            dispatch_disk_space_alert(
+                read_disk_space(),
+                state_file=disk_alert_state_file,
+                gateway_url=gateway_url,
+                service_token=service_token,
+                gateway_env_file=gateway_env_file,
+                now=now,
+                sender=alert_sender,
+            )
+        except Exception as exc:
+            logger.warning("[export_ops_status] disk space check failed: %s", type(exc).__name__)
     return payload
 
 
@@ -1889,6 +2006,7 @@ def build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--watchdog-failures", type=Path, default=defaults["watchdog_failures"])
     parser.add_argument("--redis-diag-dir", type=Path, default=defaults["redis_diag_dir"])
     parser.add_argument("--redis-alert-state", type=Path, default=defaults["redis_alert_state"])
+    parser.add_argument("--disk-alert-state", type=Path, default=defaults["disk_alert_state"])
     parser.add_argument("--gateway-url", type=str, default=os.environ.get("DALTON_CHANNEL_GATEWAY_URL", ""))
     parser.add_argument("--gateway-env-file", type=Path, default=defaults["gateway_env_file"])
     parser.add_argument("--print-json", action="store_true", help="Also print the exported JSON to stdout")
@@ -1916,6 +2034,7 @@ def main(argv: list[str] | None = None) -> int:
         pg_basebackup_dir=eff_pg_basebackup_dir,
         pg_basebackup_plist_file=eff_pg_basebackup_plist,
         pg_basebackup_alert_state_file=args.pg_basebackup_alert_state.expanduser(),
+        disk_alert_state_file=args.disk_alert_state.expanduser(),
     )
     if args.print_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))

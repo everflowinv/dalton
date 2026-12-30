@@ -2599,6 +2599,8 @@ exit 1
         return orig_export_once(*args, **kwargs)
 
     monkeypatch.setattr(ops_mod, "export_once", create_autospec(ops_mod.export_once, side_effect=_pinned_export_once))
+    # A disk running low on this machine is not this test's business.
+    monkeypatch.setattr(ops_mod, "read_disk_space", create_autospec(ops_mod.read_disk_space, return_value=[]))
     rc = ops_mod.main(
         [
             "--output",
@@ -2611,6 +2613,8 @@ exit 1
             str(cli_plist),
             "--pg-basebackup-alert-state",
             str(tmp_path / "cli_alert_state.json"),
+            "--disk-alert-state",
+            str(tmp_path / "cli_disk_state.json"),
             "--watchdog-plist",
             str(wd_plist),
             "--watchdog-failures",
